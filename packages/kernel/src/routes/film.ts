@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { equal } from '@picreation/core'
 import { requireScope } from '../auth'
-import { preflightCut, renderCut, type FilmRuntime } from '../film/render'
+import { clipNamed, preflightCut, probe, renderCut, type FilmRuntime } from '../film/render'
 import { transcribe } from '../film/transcribe'
 import type { KernelParts } from '../parts'
 import { runSpecSchema, type ProcessSupervisor } from '../processes'
@@ -75,22 +75,6 @@ function rendering(processes: ProcessSupervisor): FilmRuntime['process'] {
   }
 }
 
-async function probeAudio(runtime: FilmRuntime, path: string, signal: AbortSignal): Promise<{ duration: number; audio: boolean }> {
-  const lines: string[] = []
-  const ended = await runtime.process.run({
-    name: 'ffprobe',
-    command: runtime.ffprobe,
-    args: ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', path],
-    signal,
-    onLine: (_stream, line) => lines.push(line),
-  })
-  if (ended.code !== 0) throw new Error(ended.tail.at(-1) ?? 'FFmpeg 探测失败')
-  const value = JSON.parse(lines.join('\n')) as { format?: { duration?: string }; streams?: { codec_type?: string }[] }
-  const duration = Number(value.format?.duration)
-  if (!(duration > 0)) throw new Error('读不出视频时长')
-  return { duration, audio: value.streams?.some((stream) => stream.codec_type === 'audio') ?? false }
-}
-
 const seconds = (frames: number, fps: number) => frames / fps
 
 function tempo(speed: number) {
@@ -154,8 +138,9 @@ export function filmRoutes({ current, components, emit, library }: KernelParts, 
           throw new KernelError('unavailable', '需要 FFmpeg 才能分离原声')
         }
         guard()
-        const source = await probeAudio(tools, path, controller.signal)
+        const source = await probe(tools, path, controller.signal)
         guard()
+        if (!source) throw new KernelError('unavailable', `${clipNamed(clip)}无法读取`)
         if (!source.audio) throw new KernelError('invalid', '视频没有原声')
         const duration = seconds(clip.frames, cut.fps)
         dir = await mkdtemp(join(tmpdir(), 'picreation-film-audio-'))
@@ -192,8 +177,8 @@ export function filmRoutes({ current, components, emit, library }: KernelParts, 
         })
         if (ended.code !== 0) throw new Error(ended.tail.at(-1) ?? 'FFmpeg 分离失败')
         guard()
-        const checked = await probeAudio(tools, output, controller.signal)
-        if (!checked.audio || Math.abs(checked.duration - duration) > 1 / 48000) throw new Error('原声时长不符')
+        const checked = await probe(tools, output, controller.signal)
+        if (!checked?.audio || Math.abs(checked.duration - duration) > 1 / 48000) throw new Error('原声时长不符')
         guard()
         const asset = await session.project.putFile(output)
         guard()

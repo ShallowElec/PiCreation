@@ -8,6 +8,7 @@ import type { Principal } from '../shared/auth'
 import type { Cut, FilmSource } from '../shared/timeline'
 import { createKernel, type Kernel } from '../kernel'
 import { loadSharp } from '../loadSharp'
+import { ProcessSupervisor } from '../processes'
 
 let root: string
 let kernel: Kernel
@@ -365,6 +366,18 @@ it('refuses a current video clip that has no original audio', async () => {
       principal: owner,
     }),
   ).rejects.toMatchObject({ code: 'invalid', message: '视频没有原声' })
+})
+
+it('names the clip whose file cannot be read when it detaches the sound', async () => {
+  const asset = await media(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]))
+  cut = { ...cut, clips: [{ ...cut.clips[0]!, name: '渡轮', source: { asset, kind: 'video', name: '渡轮.webm' } }] }
+  film = { ...film, episodes: [{ ...activeEpisode(film), cuts: [cut] }] }
+  await save()
+  vi.spyOn(ProcessSupervisor.prototype, 'run').mockResolvedValue({ code: 1, tail: ['Invalid data found when processing input'] })
+  const { documentId, episodeId } = await output()
+  await expect(kernel.dispatch('filmAudioSource', [documentId, episodeId, cut.id, 'clip-0'], { principal: owner })).rejects.toThrow(
+    '镜头「渡轮」无法读取',
+  )
 })
 
 it('refuses an export when a newer cut reaches the document while its renderer is active', async () => {

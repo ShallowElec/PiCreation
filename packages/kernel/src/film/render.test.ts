@@ -43,10 +43,15 @@ function cut(a: FilmSource, b: FilmSource, voice: FilmSource): Cut {
 }
 
 /**
- * FFmpeg and ffprobe without either. It lists `encoders`; `refuses` says which of them fail here, at what width; and what
- * it is asked to export comes out as `film` says.
+ * FFmpeg and ffprobe without either. It lists `encoders`; `refuses` says which of them fail here, at what width; `state`
+ * is what is wrong with a file, by its path; and what it is asked to export comes out as `film` says.
  */
-function fakeFfmpeg(film: Cut, encoders: string[], refuses: (encoder: string, width: number) => boolean = () => false) {
+function fakeFfmpeg(
+  film: Cut,
+  encoders: string[],
+  refuses: (encoder: string, width: number) => boolean = () => false,
+  state: Record<string, 'warned about' | 'of no known kind' | 'without a picture that decodes' | 'cut off'> = {},
+) {
   const runs: string[][] = []
   const value = (args: string[], option: string) => args[args.indexOf(option) + 1]!
   const streams = [
@@ -62,16 +67,24 @@ function fakeFfmpeg(film: Cut, encoders: string[], refuses: (encoder: string, wi
   const process: FilmRuntime['process'] = {
     async run({ command, args, cwd, onLine }) {
       runs.push(args)
+      const states = args.map((arg) => state[arg])
       if (command === 'ffprobe') {
+        if (states.includes('of no known kind')) return { code: 1, tail: ['Invalid data found when processing input'] }
+        if (states.includes('warned about')) onLine?.('stderr', '[h264] co located POCs unavailable')
         const duration = basename(args.at(-1)!).startsWith('film.') ? pictureLength(film) / film.fps : 10
         onLine?.('stdout', JSON.stringify({ format: { duration: `${duration}` }, streams }))
         return { code: 0, tail: [] }
       }
       const width = Number(/color=s=(\d+)x/.exec(args.join(' '))?.[1] ?? film.width)
       if (args.includes('-c:v') && refuses(value(args, '-c:v'), width)) return { code: 1, tail: ['Error while opening encoder'] }
+      if (states.includes('without a picture that decodes')) return { code: 1, tail: ['Error while decoding'] }
+      // Every picture is trimmed to its frames, so they add up to what the run writes.
+      const trims = [...args.join(' ').matchAll(/(start|end)_frame=(\d+)/g)]
+      const frames = trims.reduce((sum, [, edge, at]) => sum + (edge === 'end' ? Number(at) : -Number(at)), 0)
+      onLine?.('stdout', `frame=${states.includes('cut off') ? frames - 9 : frames}`)
       const still = args.find((arg) => arg.endsWith('frame-%d.png'))
       if (still) await Promise.all([0, 1, 2].map((n) => writeFile(still.replace('%d', `${n}`), '')))
-      else if (cwd) await writeFile(join(cwd, args.at(-1)!), '')
+      else if (cwd && args.at(-1) !== '-') await writeFile(join(cwd, args.at(-1)!), '')
       return { code: 0, tail: [] }
     },
   }
@@ -241,6 +254,19 @@ describe('film render', () => {
     // Mixed in groups, no sound starts before the group it is mixed in.
     expect(runs.join(' ')).not.toContain('adelay=-')
   })
+
+  const damaged = (state: NonNullable<Parameters<typeof fakeFfmpeg>[3]>[string]) => {
+    const value = cut(video(media('mp4', 'c')), video(media('mp4', 'd')), sound(media('wav', 'e')))
+    const { runtime } = fakeFfmpeg(value, ['libx264', 'aac'], undefined, { [media('mp4', 'd')]: state })
+    const dir = join(folder, 'damaged')
+    return renderCut({ cut: value, runtime, resolve: (asset) => asset, dir, format: 'mp4', captions: 'none' })
+  }
+  it('exports a video that ffprobe warns about', async () => {
+    expect((await damaged('warned about')).inspection.frames).toBe(48)
+  })
+  it.each(['of no known kind', 'without a picture that decodes', 'cut off'] as const)('names the clip whose file is %s', async (state) => {
+    await expect(damaged(state)).rejects.toThrow('镜头「B」无法读取')
+  })
 })
 
 describe('real FFmpeg export', () => {
@@ -308,6 +334,27 @@ describe('real FFmpeg export', () => {
       blue,
     ])
     await make(['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=220:duration=2', wav])
+    const late = join(directory, 'late.mp4')
+    await make([
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-y',
+      '-i',
+      red,
+      '-i',
+      wav,
+      '-map',
+      '0:v',
+      '-map',
+      '1:a',
+      '-c:v',
+      'copy',
+      '-c:a',
+      'aac',
+      late,
+    ])
+    paths.set(media('mp4', '1'), late)
     paths.set(a.asset, red)
     paths.set(b.asset, blue)
     paths.set(voice.asset, wav)
@@ -389,6 +436,21 @@ describe('real FFmpeg export', () => {
       captions: 'none',
     })
     expect(result.inspection).toMatchObject({ frames: 72, fps: 24, audio: true })
+  })
+
+  it('holds the last picture of a video whose sound goes on after it', async () => {
+    const source = { ...video(media('mp4', '1')), duration: 2 }
+    const timeline = cut(source, b, voice)
+    timeline.clips[0]!.frames = 48
+    const result = await renderCut({
+      cut: timeline,
+      runtime: runtime(),
+      resolve: (asset) => paths.get(asset),
+      dir: join(directory, 'long-sound'),
+      format: 'webm',
+      captions: 'none',
+    })
+    expect(result.inspection.frames).toBe(72)
   })
 
   it('dissolves between two clips that are encoded apart', async () => {

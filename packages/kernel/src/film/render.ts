@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type { CancelSignal, ProcessService } from '@picreation/plugin-api'
 import { cutSchema, audible, fadeFrames, pictureLength, type Cut, type FilmClip, type SoundClip } from '../shared/timeline'
 import type { CaptionExport, ExportFormat, FilmCodec, FilmIssue, FilmPreflight } from '../shared/filmExport'
+import { KernelError } from '../shared/rpc'
 export type { ExportFormat, FilmPreflight } from '../shared/filmExport'
 export type ResolveFilmAsset = (asset: string) => string | undefined | Promise<string | undefined>
 
@@ -58,17 +59,22 @@ export interface RenderedFilm {
 
 interface Probe {
   duration: number
+  /** Where its picture ends, in seconds; its sound may go on. */
+  pictureEnd: number
   width: number
   height: number
   frames: number
   fps: number
   audio: boolean
 }
-/** A clip of the film with its file; `audio` is whether that has a sound. */
+/** A clip of the film with its file. */
 interface ClipInput {
   clip: FilmClip
   path: string
+  /** Whether the file has a sound. */
   audio: boolean
+  /** For how many frames the film may show the file's last picture. */
+  hold: number
 }
 interface SoundInput {
   sound: SoundClip
@@ -81,6 +87,8 @@ const number = (value: number): string => {
 }
 const seconds = (frames: number, fps: number): number => frames / fps
 const clipSourceFrames = (clip: FilmClip): number => clip.inFrame + Math.ceil(clip.frames * clip.speed)
+export const clipNamed = (clip: FilmClip): string => `镜头「${clip.name}」`
+const soundNamed = (sound: SoundClip): string => `声音「${sound.source.name}」`
 const dissolveFrames = (clip: FilmClip): number => (clip.transition === 'dissolve' ? Math.min(clip.transitionFrames, clip.frames) : 0)
 
 /** The cut's picture timing is authoritative: effects never silently shorten a clip. */
@@ -274,36 +282,46 @@ function srtTime(value: number): string {
   return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')},${String(ms % 1_000).padStart(3, '0')}`
 }
 
+/** Runs FFmpeg, and answers what it wrote to stderr, where its filters report. */
 async function run(
   runtime: FilmRuntime,
-  command: string,
   args: string[],
   options: { cwd?: string; signal?: CancelSignal; onLine?: (stream: 'stdout' | 'stderr', line: string) => void } = {},
 ): Promise<string[]> {
-  const lines: string[] = []
+  const report: string[] = []
   const ended = await runtime.process.run({
-    name: command === runtime.ffprobe ? 'ffprobe' : 'FFmpeg',
-    command,
-    args,
+    name: 'FFmpeg',
+    command: runtime.ffmpeg,
+    args: ['-hide_banner', '-y', ...args],
     ...(options.cwd ? { cwd: options.cwd } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
     onLine(stream, line) {
-      lines.push(line)
+      if (stream === 'stderr') report.push(line)
       options.onLine?.(stream, line)
     },
   })
   if (ended.code !== 0)
     throw new Error(`FFmpeg 导出失败：${ended.tail.at(-1) ?? (ended.code === null ? '已取消' : `退出代码 ${ended.code}`)}`)
-  return lines
+  return report
 }
 
-async function probe(runtime: FilmRuntime, path: string, signal?: CancelSignal): Promise<Probe> {
-  const lines = await run(
-    runtime,
-    runtime.ffprobe,
-    ['-v', 'error', '-count_frames', '-show_format', '-show_streams', '-of', 'json', path],
-    { signal },
-  )
+/** `5.04`, or `00:00:05.04` as WebM says it. */
+const secondsOf = (time: string): number => time.split(':').reduce((total, part) => total * 60 + Number(part), 0)
+
+/** What ffprobe says of a file, with its frames counted if `count`; undefined when it cannot read the file. */
+export async function probe(runtime: FilmRuntime, path: string, signal?: CancelSignal, count = false): Promise<Probe | undefined> {
+  const lines: string[] = []
+  const ended = await runtime.process.run({
+    name: 'ffprobe',
+    command: runtime.ffprobe,
+    args: ['-v', 'error', ...(count ? ['-count_frames'] : []), '-show_format', '-show_streams', '-of', 'json', path],
+    ...(signal ? { signal } : {}),
+    // What it warns of goes to stderr, about many a file that plays all the same.
+    onLine(stream, line) {
+      if (stream === 'stdout') lines.push(line)
+    },
+  })
+  if (ended.code !== 0) return
   const value = JSON.parse(lines.join('\n')) as {
     format?: { duration?: string }
     streams?: {
@@ -311,18 +329,20 @@ async function probe(runtime: FilmRuntime, path: string, signal?: CancelSignal):
       width?: number
       height?: number
       nb_read_frames?: string
-      nb_frames?: string
       duration?: string
       avg_frame_rate?: string
+      tags?: { DURATION?: string }
     }[]
   }
   const video = value.streams?.find((stream) => stream.codec_type === 'video')
+  const length = video?.duration ?? video?.tags?.DURATION
   const duration = Number(value.format?.duration ?? video?.duration)
-  if (!(duration > 0)) throw new Error('读不出导出文件的时长')
-  const frames = Number(video?.nb_read_frames ?? video?.nb_frames)
+  if (!(duration > 0)) return
+  const frames = Number(video?.nb_read_frames)
   const [rateNumerator, rateDenominator] = (video?.avg_frame_rate ?? '').split('/').map(Number)
   return {
     duration,
+    pictureEnd: length ? secondsOf(length) : duration,
     width: video?.width ?? 0,
     height: video?.height ?? 0,
     frames: Number.isFinite(frames) ? frames : 0,
@@ -346,15 +366,19 @@ function atempo(speed: number): string[] {
   return filters
 }
 
+/** What FFmpeg reads for a clip's pictures. */
+const inputOf = ({ clip, path }: ClipInput, cut: Cut): string[] =>
+  clip.source!.kind === 'image' ? ['-framerate', String(cut.fps), '-i', path] : ['-threads', '1', '-i', path]
+
 /** A clip's pictures as the film shows them, `clip.frames` of them exactly. */
-function clipPictures(clip: FilmClip, cut: Cut): string[] {
-  const still = clip.source!.kind === 'image'
-  const filters = still
-    ? []
-    : [
-        `trim=start=${number(seconds(clip.inFrame, cut.fps))}:duration=${number(seconds(clip.frames * clip.speed, cut.fps))}`,
-        `setpts=(PTS-STARTPTS)/${number(clip.speed)}`,
-      ]
+function clipPictures({ clip, hold }: ClipInput, cut: Cut): string[] {
+  const filters =
+    clip.source!.kind === 'image'
+      ? []
+      : [
+          `trim=start=${number(seconds(clip.inFrame, cut.fps))}:duration=${number(seconds(clip.frames * clip.speed, cut.fps))}`,
+          `setpts=(PTS-STARTPTS)/${number(clip.speed)}`,
+        ]
   if (clip.fit === 'contain')
     filters.push(
       `scale=${cut.width}:${cut.height}:force_original_aspect_ratio=decrease`,
@@ -374,8 +398,7 @@ function clipPictures(clip: FilmClip, cut: Cut): string[] {
     )
   }
   filters.push(`fps=${cut.fps}`, 'setsar=1', 'format=yuv420p')
-  // A picture is read once and held. A video whose own frames fall short of its length by a rounding holds its last.
-  filters.push(`tpad=stop_mode=clone:stop=${still ? clip.frames : 1}`, `trim=end_frame=${clip.frames}`)
+  filters.push(`tpad=stop_mode=clone:stop=${hold}`, `trim=end_frame=${clip.frames}`)
   return filters
 }
 
@@ -442,8 +465,9 @@ function pictureOf(clips: ClipInput[], part: Part, cut: Cut, burn: boolean, enco
   const lead = part.from > 0 && dissolveFrames(clips[part.from]!.clip) > 0
   const first = lead ? part.from - 1 : part.from
   const read = clips.slice(first, part.to)
-  const graph = read.map(({ clip }, i) => {
-    const filters = clipPictures(clip, cut)
+  const graph = read.map((input, i) => {
+    const { clip } = input
+    const filters = clipPictures(input, cut)
     if (lead && i === 0) filters.push(`trim=start_frame=${clip.frames - 1}`, 'setpts=PTS-STARTPTS')
     else {
       const fadeIn = fadeFrames(clip, clips[first + i - 1]?.clip)
@@ -485,8 +509,9 @@ function pictureOf(clips: ClipInput[], part: Part, cut: Cut, burn: boolean, enco
   return { read, graph: graph.join(';') }
 }
 
-/** Something the film sounds of: its file, what is done to it, and the frame it starts at. */
+/** Something the film sounds of: what the person calls it, its file, what is done to that, and the frame it starts at. */
 interface Layer {
+  what: string
   path: string
   filters: string[]
   start: number
@@ -497,10 +522,10 @@ function layersOf(clips: ClipInput[], sounds: SoundInput[], cut: Cut): Layer[] {
   const layers: Layer[] = []
   let start = 0
   for (const { clip, path, audio } of clips) {
-    if (audio && audible(cut, 'dialogue')) layers.push({ path, filters: clipSound(clip, cut), start })
+    if (audio && audible(cut, 'dialogue')) layers.push({ what: clipNamed(clip), path, filters: clipSound(clip, cut), start })
     start += clip.frames
   }
-  for (const { sound, path } of sounds) layers.push({ path, filters: trackSound(sound, cut), start: sound.start })
+  for (const { sound, path } of sounds) layers.push({ what: soundNamed(sound), path, filters: trackSound(sound, cut), start: sound.start })
   return layers.sort((a, b) => a.start - b.start)
 }
 
@@ -534,20 +559,17 @@ function silenceOf(lines: string[]): BlackInterval[] {
 }
 
 async function inspect(runtime: FilmRuntime, output: string, dir: string, signal?: CancelSignal): Promise<ExportInspection> {
-  const probed = await probe(runtime, output, signal)
-  if (!probed.width || !probed.height || !probed.frames) throw new Error('导出文件无法解码画面')
+  const probed = await probe(runtime, output, signal, true)
+  if (!probed?.width || !probed.height || !probed.frames) throw new Error('导出文件无法解码画面')
   // A container can outlast its last picture by an audio frame. Select decoded video frames by index.
   const requested = [0, Math.floor(probed.frames / 2), probed.frames - 1]
   const unique = [...new Set(requested)]
   const select = unique.map((n) => 'eq(n,' + n + ')').join('+')
   const inspection = await run(
     runtime,
-    runtime.ffmpeg,
     [
-      '-hide_banner',
       '-loglevel',
       'info',
-      '-y',
       '-i',
       output,
       '-map',
@@ -605,23 +627,29 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   for (const clip of cut.clips.filter((value) => !value.excluded)) {
     if (!clip.source) continue
     const path = await options.resolve(clip.source.asset)
-    if (!path) throw new Error('找不到镜头媒体')
+    if (!path) throw new KernelError('not-found', `${clipNamed(clip)}找不到媒体`)
     if (clip.source.kind === 'image') {
-      clips.push({ clip, path, audio: false })
+      clips.push({ clip, path, audio: false, hold: clip.frames })
       continue
     }
     const source = await probe(options.runtime, path, options.signal)
-    if (!source.width || !source.height) throw new Error('镜头媒体没有画面')
-    if (seconds(clipSourceFrames(clip), cut.fps) > source.duration + 1 / cut.fps) throw new Error('镜头超过源媒体时长')
-    clips.push({ clip, path, audio: source.audio })
+    if (!source) throw new KernelError('unavailable', `${clipNamed(clip)}无法读取`)
+    if (!source.width || !source.height) throw new KernelError('invalid', `${clipNamed(clip)}没有画面`)
+    if (seconds(clipSourceFrames(clip), cut.fps) > source.duration + 1 / cut.fps)
+      throw new KernelError('invalid', `${clipNamed(clip)}超过源媒体时长`)
+    const own = Math.floor(((source.pictureEnd - seconds(clip.inFrame, cut.fps)) / clip.speed) * cut.fps)
+    // One more, for a rounding. A file that gives less than it says it holds is damaged.
+    clips.push({ clip, path, audio: source.audio, hold: Math.max(0, clip.frames - own) + 1 })
   }
   const sounds: SoundInput[] = []
   for (const sound of cut.sounds.filter((sound) => audible(cut, sound.track))) {
     const path = await options.resolve(sound.source.asset)
-    if (!path) throw new Error('找不到声音媒体')
+    if (!path) throw new KernelError('not-found', `${soundNamed(sound)}找不到媒体`)
     const source = await probe(options.runtime, path, options.signal)
-    if (!source.audio) throw new Error('声音媒体没有音频')
-    if (seconds(sound.inFrame + sound.frames, cut.fps) > source.duration + 1 / cut.fps) throw new Error('声音超过源媒体时长')
+    if (!source) throw new KernelError('unavailable', `${soundNamed(sound)}无法读取`)
+    if (!source.audio) throw new KernelError('invalid', `${soundNamed(sound)}没有音频`)
+    if (seconds(sound.inFrame + sound.frames, cut.fps) > source.duration + 1 / cut.fps)
+      throw new KernelError('invalid', `${soundNamed(sound)}超过源媒体时长`)
     sounds.push({ sound, path })
   }
   const duration = seconds(check.durationFrames, cut.fps)
@@ -631,39 +659,67 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   const layers = layersOf(clips, sounds, cut)
   const audioEncoder = audioEncoderFor(options.format, options.runtime.encoders)
   if (layers.length && !audioEncoder) throw new Error('本机没有可用的音频编码器')
-  const ffmpeg = (args: string[], frame?: (done: number) => void) =>
-    run(options.runtime, options.runtime.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', ...args], {
+  /** Runs FFmpeg in the export's folder, and answers how many frames it wrote. */
+  const ffmpeg = async (args: string[], progress?: (frames: number) => void): Promise<number> => {
+    let frames = 0
+    await run(options.runtime, ['-loglevel', 'error', '-progress', 'pipe:1', ...args], {
       cwd: options.dir,
       signal: options.signal,
       onLine(stream, line) {
-        const done = stream === 'stdout' && /^frame=\s*(\d+)$/.exec(line)
-        if (done) frame?.(Number(done[1]))
+        const written = stream === 'stdout' && /^frame=\s*(\d+)$/.exec(line)
+        if (!written) return
+        frames = Number(written[1])
+        progress?.(frames)
       },
     })
+    return frames
+  }
+  /** Why a run of several files failed: each is read by itself, and the first that cannot be is named. */
+  const blame = async (error: unknown, files: { what: string; args: string[]; frames?: number }[]): Promise<unknown> => {
+    for (const { what, args, frames = 0 } of files) {
+      const read = await ffmpeg([...args, '-f', 'null', '-']).catch(() => -1)
+      if (options.signal?.aborted) break
+      if (read < frames) return new KernelError('unavailable', `${what}无法读取`)
+    }
+    return error
+  }
   const parts = partsOf(clips)
-  try {
-    for (const [n, part] of parts.entries()) {
-      const { read, graph } = pictureOf(clips, part, cut, options.captions === 'burn' && srt !== '', encoder)
-      const files = read.flatMap(({ clip, path }) =>
-        clip.source!.kind === 'image' ? ['-framerate', String(cut.fps), '-i', path] : ['-threads', '1', '-i', path],
-      )
-      await ffmpeg(
+  for (const [n, part] of parts.entries()) {
+    const { read, graph } = pictureOf(clips, part, cut, options.captions === 'burn' && srt !== '', encoder)
+    try {
+      const frames = await ffmpeg(
         [
-          ...['-progress', 'pipe:1', ...(encoder.upload?.device ?? []), ...files],
+          ...(encoder.upload?.device ?? []),
+          ...read.flatMap((input) => inputOf(input, cut)),
           ...['-filter_complex', graph, '-map', '[picture]', '-c:v', encoder.name, ...encoder.args, `part-${n}.mp4`],
         ],
         (done) => options.progress?.(Math.min(1, (part.start + done) / check.durationFrames)),
       )
+      if (frames !== part.frames) throw new Error('导出帧数与时间线不一致')
+    } catch (error) {
+      // A card may have stopped working since it was tried, as when a model fills its memory: the next export tries again.
+      if (!options.signal?.aborted) chosen.get(options.runtime.encoders)?.delete(kindOf(options.format, cut))
+      throw await blame(
+        error,
+        read.map((input) => ({
+          what: clipNamed(input.clip),
+          args: [...inputOf(input, cut), '-vf', clipPictures(input, cut).join(',')],
+          frames: input.clip.frames,
+        })),
+      )
     }
-  } catch (error) {
-    // A card may have stopped working since it was tried, as when a model fills its memory: the next export tries again.
-    if (!options.signal?.aborted) chosen.get(options.runtime.encoders)?.delete(kindOf(options.format, cut))
-    throw error
   }
   await writeFile(
     join(options.dir, 'parts.txt'),
     parts.map(({ frames }, n) => `file part-${n}.mp4\nduration ${number(seconds(frames, cut.fps))}\n`).join(''),
   )
+  const mix = (group: Layer[], args: string[]) =>
+    ffmpeg(args).catch(async (error: unknown) => {
+      throw await blame(
+        error,
+        group.map(({ what, path }) => ({ what, args: ['-i', path, '-map', '0:a:0'] })),
+      )
+    })
   const files = (group: Layer[]) => group.flatMap(({ path }) => ['-i', path])
   for (let n = 0; layers.length > OPEN_SOUNDS; n++) {
     const group = layers.splice(0, OPEN_SOUNDS)
@@ -671,11 +727,11 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     const start = Math.min(...group.map((layer) => layer.start))
     const path = `sound-${n}.wav`
     // In floats, which keep what is louder than a file can hold until the last of the mix.
-    await ffmpeg([...files(group), '-filter_complex', mixOf(group, cut, 0, start), '-map', '[mix]', '-c:a', 'pcm_f32le', path])
-    layers.push({ path, filters: [], start })
+    await mix(group, [...files(group), '-filter_complex', mixOf(group, cut, 0, start), '-map', '[mix]', '-c:a', 'pcm_f32le', path])
+    layers.push({ what: '声音', path, filters: [], start })
   }
   const embedded = options.captions === 'embedded' && srt !== ''
-  await ffmpeg([
+  await mix(layers, [
     ...['-f', 'concat', '-i', 'parts.txt', ...files(layers)],
     ...(embedded ? ['-i', captions] : []),
     ...['-map', '0:v', '-c:v', 'copy'],
