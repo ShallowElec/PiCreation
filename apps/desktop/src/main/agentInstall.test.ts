@@ -2,8 +2,8 @@ import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { AgentClient } from '../shared/shell'
-import { installAgent, type AgentInstallation } from './agentInstall'
+import { AGENT_SKILLS, type AgentClient } from '../shared/shell'
+import { installAgent, saveSkill, type AgentInstallation } from './agentInstall'
 
 // Lets a test have something happen just as a file is written: the agent saving its configuration, or the disk refusing.
 const disk = vi.hoisted(() => ({ writing: undefined as ((path: string) => Promise<void> | void) | undefined }))
@@ -16,6 +16,8 @@ vi.mock(import('node:fs/promises'), async (original) => {
   return { ...actual, writeFile: write }
 })
 
+/** The skills as the app ships them. */
+const SKILLS = join(import.meta.dirname, '../../../../packages/agent/skills')
 const URL = 'http://127.0.0.1:47620/mcp'
 const TOKEN = 'pc_made_for_this_install'
 const CODEX = `[mcp_servers.picreation]\nurl = "${URL}"\nhttp_headers = { "Authorization" = "Bearer ${TOKEN}" }\n`
@@ -39,8 +41,7 @@ beforeEach(async () => {
   token = { undo: vi.fn(() => Promise.resolve()), done: vi.fn(() => Promise.resolve()) }
   await mkdir(home)
   await put(join(shipped, 'picreation', 'references', 'tools.md'), 'tools\n')
-  for (const name of ['picreation', 'picreation-scene-draft', 'picreation-shot-list', 'picreation-continuity'])
-    await put(join(shipped, name, 'SKILL.md'), `# ${name}\n`)
+  for (const name of AGENT_SKILLS) await put(join(shipped, name, 'SKILL.md'), `# ${name}\n`)
 })
 
 afterEach(async () => {
@@ -275,4 +276,22 @@ it.each<[AgentClient, string, string]>([
   expect(await readFile(join(elsewhere, config), 'utf8')).toContain(TOKEN)
   expect(await tree(join(elsewhere, 'skills'))).toMatchObject(await tree(shipped))
   expect(await tree(home)).toEqual({})
+})
+
+it('offers every skill the app ships', async () => {
+  expect([...AGENT_SKILLS].sort()).toEqual((await readdir(SKILLS)).sort())
+})
+
+it('saves a skill by hand as its whole folder, with every file its SKILL.md links to', async () => {
+  expect(await saveSkill(SKILLS, 'picreation', home)).toEqual({ state: 'installed', kept: [] })
+  const links = (await readFile(join(home, 'picreation', 'SKILL.md'), 'utf8')).matchAll(/\]\((references\/[^)]+)\)/g)
+  const linked = [...links].map(([, path = '']) => path)
+  expect(linked).toEqual(['references/domain.md', 'references/tools.md'])
+  const read = (path: string) => readFile(join(home, 'picreation', path), 'utf8')
+  expect(await Promise.all(linked.map(read))).toEqual([expect.stringMatching(/\S/), expect.stringMatching(/\S/)])
+})
+
+it('saves no folder but a skill’s, whatever the page names', async () => {
+  await expect(saveSkill(shipped, '../home', join(root, 'picked'))).rejects.toThrow()
+  expect((await readdir(root)).sort()).toEqual(['home', 'shipped'])
 })

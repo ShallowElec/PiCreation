@@ -10,8 +10,8 @@
  * Downloads readied by `prepareDownload` are `GET /export/<id>/<file name>`, and the small pictures of a project in the
  * library `GET /library/<key>/thumbs/<width>/<id>`, by the key `listProjects` gave it. A plugin's page module and the
  * files beside it are `GET /plugins/<id>[@<tag>]/ui/<path>`, the files `Kernel.pluginFile` allows. The skills
- * external agents are offered over MCP are also files, `GET /skills/<skill>/<path>`, for clients that install skills as
- * files.
+ * external agents are offered over MCP are also files, `GET /skills/<skill>/<path>`, and zips of a whole one,
+ * `GET /skills/<skill>.zip`, for clients that install skills as files.
  *
  * A page names its browser tab with the same id in the `x-picreation-client` header of its calls and in
  * `GET /events?client=<id>`; it counts as there while that stream is open. `POST /events` is the same stream, for a page
@@ -194,6 +194,7 @@ const TYPES: Record<string, string> = {
   ...ASSET_TYPES,
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
+  '.zip': 'application/zip',
 }
 
 const json = (res: ServerResponse, status: number, value: unknown) =>

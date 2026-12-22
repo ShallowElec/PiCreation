@@ -1,18 +1,20 @@
 import { createHash } from 'node:crypto'
-import { readdir, readFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join, relative, sep } from 'node:path'
 import { SKILLS_DIR } from '@picreation/agent/skills'
 import { describe, expect, it } from 'vitest'
+import { extract } from '../extract'
 import { skillsIn } from './skills'
 import { agent, modern, testServer } from './testing'
 
 const NAMES = ['picreation', 'picreation-scene-draft', 'picreation-shot-list', 'picreation-continuity'] as const
 
-/** The files of one skill as it ships, by their paths under the skills' folder. */
-async function shipped(name: string): Promise<Map<string, Buffer>> {
-  const files = await readdir(join(SKILLS_DIR, name), { recursive: true, withFileTypes: true })
-  const paths = files.filter((f) => f.isFile()).map((f) => relative(SKILLS_DIR, join(f.parentPath, f.name)).split(sep).join('/'))
-  return new Map(await Promise.all(paths.map(async (path) => [path, await readFile(join(SKILLS_DIR, path))] as const)))
+/** The files in folder `name` of `root`, one skill as it ships unless told otherwise, by their paths under `root`. */
+async function shipped(name: string, root = SKILLS_DIR): Promise<Map<string, Buffer>> {
+  const files = await readdir(join(root, name), { recursive: true, withFileTypes: true })
+  const paths = files.filter((f) => f.isFile()).map((f) => relative(root, join(f.parentPath, f.name)).split(sep).join('/'))
+  return new Map(await Promise.all(paths.map(async (path) => [path, await readFile(join(root, path))] as const)))
 }
 
 describe('the skills offered over MCP', () => {
@@ -50,6 +52,20 @@ describe('the skills offered over MCP', () => {
     expect(Buffer.from((await skills.file(path)) ?? [])).toEqual(bytes)
   })
 
+  it('gives a skill as a zip that unpacks to its whole folder, the files its SKILL.md links to among them', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'picreation-skills-'))
+    try {
+      const zip = await skillsIn(SKILLS_DIR, () => undefined).file('picreation.zip')
+      await writeFile(join(dir, 'picreation.zip'), zip ?? '')
+      await extract(join(dir, 'picreation.zip'), join(dir, 'out'))
+      const unpacked = await shipped('.', join(dir, 'out'))
+      expect(unpacked).toEqual(await shipped('picreation'))
+      expect([...unpacked.keys()]).toEqual(expect.arrayContaining(['picreation/references/domain.md', 'picreation/references/tools.md']))
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it.each([
     '../package.json',
     'picreation/../../package.json',
@@ -59,6 +75,8 @@ describe('the skills offered over MCP', () => {
     'picreation',
     'picreation/references',
     'picreation/SKILL.md/',
+    'references.zip',
+    '.zip',
     '',
   ])('serves no file at %j, which no skill publishes', async (path) => {
     expect(await skillsIn(SKILLS_DIR, () => undefined).file(path)).toBeNull()

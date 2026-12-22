@@ -14,10 +14,12 @@ import { PAGE_TOKEN_DAYS, type AgentMcp, type AgentTokenInfo } from '@picreation
 import { money } from '@picreation/kernel/shared/image'
 import {
   AGENT_CLIENTS,
+  AGENT_SKILLS,
   SERVER_TOKENS_VERSION,
   type AgentClient,
   type AgentConflict,
   type AgentInstallRequest,
+  type AgentSkill,
   type AgentTokenRequest,
   type LocalPort,
   type Shell,
@@ -62,12 +64,12 @@ const CURRENCIES = [
   { value: 'USD', label: 'USD' },
 ]
 
-const OFFICIAL_SKILLS = [
-  { slug: 'picreation', title: 'PiCreation 基础操作' },
-  { slug: 'picreation-scene-draft', title: '场景起草' },
-  { slug: 'picreation-shot-list', title: '文字分镜' },
-  { slug: 'picreation-continuity', title: '连续性检查' },
-] as const
+const SKILL_TITLES: Record<AgentSkill, string> = {
+  picreation: 'PiCreation 基础操作',
+  'picreation-scene-draft': '场景起草',
+  'picreation-shot-list': '文字分镜',
+  'picreation-continuity': '连续性检查',
+}
 
 /** A token as the list shows it: the kernel's own (`Principal`) or, on a server, one the gateway keeps (`AgentTokenInfo`). */
 export type ListedToken = Pick<Principal, 'id' | 'name' | 'scopes' | 'limits' | 'lastUsedAt' | 'expiresAt'>
@@ -147,20 +149,30 @@ export function ExternalAgents({ store }: { store: Store }) {
           )}
         </Group>
       </div>
-      <Group title="技能" note="支持 Skills 扩展的 MCP 客户端可读取官方技能。其他客户端可下载后放进自己的技能文件夹。">
-        {OFFICIAL_SKILLS.map((skill) => (
-          <Row key={skill.slug} label={skill.title} detail={`安装位置：${skill.slug}/SKILL.md`}>
-            <button
-              aria-label={`下载${skill.title}技能`}
-              className="link"
-              onClick={() => download(`skills/${skill.slug}/SKILL.md`, 'SKILL.md')}
-            >
-              下载 SKILL.md
-            </button>
-          </Row>
-        ))}
-      </Group>
+      <Skills />
     </>
+  )
+}
+
+/** The skills the app ships, for an agent set up by hand: each its whole folder, or in a browser a zip of it. */
+function Skills() {
+  const save = async (skill: AgentSkill) => {
+    if (!shell) return download(`skills/${skill}.zip`, `${skill}.zip`)
+    const result = await shell.saveSkill(skill)
+    if (result.state === 'conflict') toast(STOPPED[result.kind](result.path, 'Agent'))
+    if (result.state === 'installed') toast(result.kept.length > 0 ? keptSkills(result.kept) : '已保存 Skill')
+  }
+  const [into, action] = shell ? ['放进', '保存'] : ['解压到', '下载']
+  return (
+    <Group title="Skill" note={`${into} Agent 的 skills 文件夹即可使用；支持 MCP Skills 扩展的客户端无需安装。`}>
+      {AGENT_SKILLS.map((skill) => (
+        <Row key={skill} label={SKILL_TITLES[skill]} detail={skill}>
+          <button aria-label={`${action}「${SKILL_TITLES[skill]}」`} className="link" onClick={() => void save(skill).catch(act.failed)}>
+            {shell ? `${action}…` : action}
+          </button>
+        </Row>
+      ))}
+    </Group>
   )
 }
 
@@ -401,6 +413,8 @@ const STOPPED: Record<AgentConflict, (path: string, agent: string) => string> = 
   denied: (path) => `无法写入 ${path}，未改动。检查权限后重试`,
 }
 
+const keptSkills = (kept: string[]) => `已保留你改过的 Skill：${kept.join('、')}`
+
 /** Installs into a coding agent on this computer with what the form grants, and says how it went and what comes next. */
 function Install({ install, granted, made }: { install: Shell['security']['installAgent']; granted(): Grants | undefined; made(): void }) {
   const [said, setSaid] = useState<{ text: string; bad?: boolean } | null>(null)
@@ -417,7 +431,7 @@ function Install({ install, granted, made }: { install: Shell['security']['insta
       const agent = AGENT_CLIENTS[client]
       if (result.state === 'conflict') setSaid({ text: STOPPED[result.kind](result.path, agent), bad: true })
       if (result.state !== 'installed') return
-      const kept = result.kept.length > 0 ? `。已保留你改过的 Skill：${result.kept.join('、')}` : ''
+      const kept = result.kept.length > 0 ? `。${keptSkills(result.kept)}` : ''
       setSaid({ text: `已安装，重启 ${agent} 后生效${kept}` })
       made()
     } finally {
@@ -428,7 +442,7 @@ function Install({ install, granted, made }: { install: Shell['security']['insta
     <>
       <Row
         label="一键安装"
-        note={`添加 MCP 连接和 ${OFFICIAL_SKILLS.length} 个 Skill，使用时需保持 PiCreation 运行。`}
+        note={`添加 MCP 连接和 ${AGENT_SKILLS.length} 个 Skill，使用时需保持 PiCreation 运行。`}
         detail={
           said && (
             <small role="status" className={said.bad ? 'bad' : undefined}>

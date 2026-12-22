@@ -2,18 +2,16 @@
  * Installs PiCreation into a coding agent the person has: its skills into the agent's folder of them, then its MCP
  * connection into the agent's own configuration. All of it or nothing: a step that fails takes back the ones before.
  * What is the person's is never lost: a skill they changed is kept, and the connection is merged into what the
- * configuration holds as it is written, since the agent saves it too. The caller gives the folders; no path, address
- * or command comes from the page.
+ * configuration holds as it is written, since the agent saves it too. A skill saved by hand goes the same way, alone.
+ * The caller gives the folders; no path, address or command comes from the page.
  */
 import { isUtf8 } from 'node:buffer'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync } from 'node:fs'
 import { access, constants, cp, lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve } from 'node:path'
-import type { AgentClient, AgentInstallResult } from '../shared/shell'
+import { AGENT_SKILLS, type AgentClient, type AgentInstallResult } from '../shared/shell'
 import { claudeConfig, codexConfig, Conflict, type Connection } from './agentConfig'
-
-const SKILLS = ['picreation', 'picreation-scene-draft', 'picreation-shot-list', 'picreation-continuity'] as const
 
 /** The file in an installed skill with the hash of the others as the app put them, which tells whether they changed since. */
 const MARK = '.picreation'
@@ -57,16 +55,20 @@ export interface AgentInstallation {
   connect(config: string): Promise<Connection & Required<Step>>
 }
 
-/** Runs `work`; when it fails, takes back the steps it noted, the last first, and tidies up after them when it does not. */
-async function allOrNothing<T>(work: (steps: Step[]) => Promise<T>): Promise<T> {
+/**
+ * Runs `work`; when it fails, takes back the steps it noted, the last first, and tidies up after them when it does not.
+ * A conflict it met is how it ended.
+ */
+async function allOrNothing(work: (steps: Step[]) => Promise<AgentInstallResult>): Promise<AgentInstallResult> {
   const steps: Step[] = []
   // One that fails is no reason to leave the others.
   const failed = (error: unknown) => console.error('[agent install] could not clean up:', error)
-  let result: T
+  let result: AgentInstallResult
   try {
     result = await work(steps)
   } catch (error) {
     for (const { undo } of steps.reverse()) await undo?.().catch(failed)
+    if (error instanceof Conflict) return { state: 'conflict', kind: error.kind, path: error.path }
     throw error
   }
   for (const { done } of steps) await done?.().catch(failed)
@@ -165,6 +167,23 @@ async function putSkill(source: string, folder: string, steps: Step[]): Promise<
   }
 }
 
+/** Puts the app's skills `names`, from `source`, in `folder`; answers those the person changed, which stay. */
+async function putSkills(source: string, names: readonly string[], folder: string, steps: Step[]): Promise<string[]> {
+  const kept: string[] = []
+  await permitted(folder, async () => {
+    await makeFolder(folder, steps)
+    for (const name of names) if (!(await putSkill(join(source, name), await real(join(folder, name)), steps))) kept.push(name)
+  })
+  return kept
+}
+
+/** Puts the app's skill `name`, from `source`, in `folder`, which the person picked, for an agent they set up by hand. */
+export async function saveSkill(source: string, name: string, folder: string): Promise<AgentInstallResult> {
+  // The page names it, and another name could lead out of both folders.
+  if (!AGENT_SKILLS.some((skill) => skill === name)) throw new Error('expected a skill the app ships')
+  return allOrNothing(async (steps) => ({ state: 'installed', kept: await putSkills(source, [name], folder, steps) }))
+}
+
 /** Configuration `file` as it is, empty when there is none yet. */
 async function read(file: string): Promise<Buffer> {
   const bytes = await readFile(file).catch(absent)
@@ -202,27 +221,18 @@ async function writeConfig(link: string, file: string, edit: (current: string) =
 export async function installAgent(installation: AgentInstallation): Promise<AgentInstallResult> {
   const { client, home, env, skillSource } = installation
   const edit = client === 'codex' ? codexConfig : claudeConfig
-  try {
-    return await allOrNothing(async (steps) => {
-      const places = placesOf(client, home, env)
-      const config = await real(places.config)
-      const skills = await real(places.skills)
-      // What stops the install is better said now than after the person agreed to it.
-      edit(config, (await permitted(config, () => read(config))).toString(), { url: '', token: '' })
-      if (!(await installation.confirm({ config, skills, count: SKILLS.length }))) return { state: 'cancelled' }
+  return allOrNothing(async (steps) => {
+    const places = placesOf(client, home, env)
+    const config = await real(places.config)
+    const skills = await real(places.skills)
+    // What stops the install is better said now than after the person agreed to it.
+    edit(config, (await permitted(config, () => read(config))).toString(), { url: '', token: '' })
+    if (!(await installation.confirm({ config, skills, count: AGENT_SKILLS.length }))) return { state: 'cancelled' }
 
-      const kept: string[] = []
-      await permitted(skills, async () => {
-        await makeFolder(skills, steps)
-        for (const name of SKILLS) if (!(await putSkill(join(skillSource, name), await real(join(skills, name)), steps))) kept.push(name)
-      })
-      const { undo, done, ...connection } = await installation.connect(config)
-      steps.push({ undo, done })
-      await permitted(config, () => writeConfig(places.config, config, (current) => edit(config, current, connection)))
-      return { state: 'installed', kept }
-    })
-  } catch (error) {
-    if (error instanceof Conflict) return { state: 'conflict', kind: error.kind, path: error.path }
-    throw error
-  }
+    const kept = await putSkills(skillSource, AGENT_SKILLS, skills, steps)
+    const { undo, done, ...connection } = await installation.connect(config)
+    steps.push({ undo, done })
+    await permitted(config, () => writeConfig(places.config, config, (current) => edit(config, current, connection)))
+    return { state: 'installed', kept }
+  })
 }

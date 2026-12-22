@@ -41,6 +41,7 @@ import { trackSessions } from './proxy'
 import { busyDialog, mayQuit, QUIT_CHOICES, quitDialog, QuitQuestion } from './quitGuard'
 import { agentTokenRequest, confirmAgentToken, ownAppImage, security, type AdminCalls } from './remote'
 import { AppWindow } from './appWindow'
+import { saveSkill } from './agentInstall'
 import { serve, type Shown } from './senders'
 import { startMark, type StartMark } from './startMark'
 import type { Keychain, ServerEntry } from './serverList'
@@ -380,6 +381,10 @@ function handleShellRequests(): void {
       if (!(await stat(path)).isDirectory()) return shell.showItemInFolder(path)
       const problem = await shell.openPath(path)
       if (problem) throw new Error(problem)
+    },
+    saveSkill: async (_event, skill: unknown) => {
+      const [folder] = await pick(['openDirectory', 'createDirectory'], '保存 Skill 到文件夹')
+      return folder === undefined ? { state: 'cancelled' } : saveSkill(builtInSkills(), text(skill), folder)
     },
     copyImage: async (_event, png: unknown, text: unknown, html: unknown) => {
       // A server's page from before the HTML was passed sends none: its picture and text still go.

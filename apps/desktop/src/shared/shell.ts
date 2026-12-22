@@ -56,6 +56,11 @@ export const AGENT_CLIENTS = { codex: 'Codex', 'claude-code': 'Claude Code' } as
 
 export type AgentClient = keyof typeof AGENT_CLIENTS
 
+/** The skills the app ships to agents, by the names of their folders. */
+export const AGENT_SKILLS = ['picreation', 'picreation-scene-draft', 'picreation-shot-list', 'picreation-continuity'] as const
+
+export type AgentSkill = (typeof AGENT_SKILLS)[number]
+
 /**
  * What the token an install makes for `client` may do. The token takes the agent's name and works until it is revoked;
  * the page never sees it.
@@ -69,8 +74,8 @@ export type AgentInstallRequest = { client: AgentClient } & Pick<AgentTokenReque
 export type AgentConflict = 'taken' | 'unreadable' | 'link' | 'busy' | 'denied'
 
 /**
- * How an install ended: in place, `kept` naming the skills the person changed, which stay as they are; or with nothing
- * changed, `path` being what stopped it, from the home folder's `~` on when it is in there.
+ * How an install ended, of a skill alone too: in place, `kept` naming the skills the person changed, which stay as they
+ * are; or with nothing changed, `path` being what stopped it, from the home folder's `~` on when it is in there.
  */
 export type AgentInstallResult =
   { state: 'installed'; kept: string[] } | { state: 'cancelled' } | { state: 'conflict'; kind: AgentConflict; path: string }
@@ -234,6 +239,8 @@ export interface Shell {
   pickPaths(kind: 'file' | 'folder', title: string): Promise<string[]>
   /** Opens a folder in the file manager; a file is shown selected in its folder, never opened. */
   reveal(path: string): Promise<void>
+  /** Saves the whole folder of `skill` into a folder the user picks, for an agent they set up by hand. */
+  saveSkill(skill: AgentSkill): Promise<AgentInstallResult>
   /** Puts a PNG on the system clipboard as a picture, with `text` and `html` beside it for what pastes words. */
   copyImage(png: Uint8Array, text: string, html: string): Promise<void>
   /**
@@ -312,6 +319,7 @@ export const shellChannels = {
   pickPath: 'shell:pick',
   pickPaths: 'shell:pick-many',
   reveal: 'shell:reveal',
+  saveSkill: 'shell:save-skill',
   copyImage: 'shell:copy-image',
   dragOut: 'shell:drag-out',
   updates: 'updates:get',

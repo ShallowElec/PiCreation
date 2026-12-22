@@ -14,7 +14,7 @@ import { ConfigPort, ExternalAgents } from './ExternalAgents'
 // The page's modules read the window and location at import. React checks the window for a focused iframe on each
 // commit, and `act` warns unless told it runs in a test. The window's focus listeners are kept, for a test to focus it,
 // and the gateway stream's, for a test to tell them news.
-const { createToken, installAgent, focused, tell } = vi.hoisted(() => {
+const { createToken, installAgent, saveSkill, focused, tell } = vi.hoisted(() => {
   const focused = new Set<() => void>()
   vi.stubGlobal('window', {
     HTMLIFrameElement: class {},
@@ -36,21 +36,26 @@ const { createToken, installAgent, focused, tell } = vi.hoisted(() => {
     },
   )
   const tell = (channel: string, payload: unknown) => listening.get(channel)?.forEach((heard) => heard({ data: JSON.stringify(payload) }))
-  return { createToken: vi.fn(), installAgent: vi.fn(), focused, tell }
+  return { createToken: vi.fn(), installAgent: vi.fn(), saveSkill: vi.fn(), focused, tell }
 })
-/** The shell of a desktop window on a server, when the test puts the page in one; a browser has none. */
-const desk = vi.hoisted(() => ({ server: undefined as Partial<ServerShell> | undefined }))
+/** Whether the test puts the page in a browser, and the shell of a desktop window on a server, when it is in one. */
+const desk = vi.hoisted(() => ({ browser: false, server: undefined as Partial<ServerShell> | undefined }))
 // The desktop app's window, whose shell makes tokens after its native confirmation.
-vi.mock(import('../../shell'), async (original) => ({
-  ...(await original()),
-  shell: { security: { createToken, installAgent }, localPort: () => new Promise(() => undefined) } as never,
-  get serverShell() {
-    return desk.server as never
-  },
-}))
+vi.mock(import('../../shell'), async (original) => {
+  const local = { security: { createToken, installAgent }, saveSkill, localPort: () => new Promise(() => undefined) }
+  return {
+    ...(await original()),
+    get shell() {
+      return (desk.browser ? undefined : local) as never
+    },
+    get serverShell() {
+      return desk.server as never
+    },
+  }
+})
 afterEach(() => {
+  desk.browser = false
   desk.server = undefined
-  skillDownload.mockReset()
 })
 const toasted = vi.hoisted(() => vi.fn())
 vi.mock(import('../../toast'), async (original) => ({ ...(await original()), toast: toasted }))
@@ -80,22 +85,26 @@ async function section(backs: (() => void)[] = []) {
   return shown
 }
 
-it('offers every official skill as a distinct manual download', async () => {
+it('in a browser, gives each skill as a zip of its whole folder', async () => {
+  desk.browser = true
   const shown = await section()
-  expect(shown.text()).toContain('支持 Skills 扩展的 MCP 客户端可读取官方技能')
-  expect(shown.text()).not.toContain('通过 MCP 连接的客户端会自动读到它')
-  const skills = [
-    ['PiCreation 基础操作', 'picreation'],
-    ['场景起草', 'picreation-scene-draft'],
-    ['文字分镜', 'picreation-shot-list'],
-    ['连续性检查', 'picreation-continuity'],
-  ] as const
-  for (const [title, slug] of skills) {
-    expect(shown.text()).toContain(title)
-    expect(shown.text()).toContain(`安装位置：${slug}/SKILL.md`)
-    await shown.click(`下载${title}技能`)
-  }
-  expect(skillDownload.mock.calls).toEqual(skills.map(([, slug]) => [`skills/${slug}/SKILL.md`, 'SKILL.md']))
+  for (const title of ['PiCreation 基础操作', '场景起草', '文字分镜', '连续性检查']) await shown.click(`下载「${title}」`)
+  const names = ['picreation', 'picreation-scene-draft', 'picreation-shot-list', 'picreation-continuity']
+  expect(skillDownload.mock.calls).toEqual(names.map((name) => [`skills/${name}.zip`, `${name}.zip`]))
+})
+
+it.each<[string, AgentInstallResult, string[]]>([
+  ['is saved', { state: 'installed', kept: [] }, ['已保存 Skill']],
+  ['stays as the person changed it', { state: 'installed', kept: ['picreation'] }, ['已保留你改过的 Skill：picreation']],
+  ['cannot be written', { state: 'conflict', kind: 'denied', path: '/usr' }, ['无法写入 /usr，未改动。检查权限后重试']],
+  ['goes nowhere, as they cancelled', { state: 'cancelled' }, []],
+])('in the desktop app, saves a skill where the person picks, and says so when it %s', async (_, result, words) => {
+  saveSkill.mockResolvedValue(result)
+  toasted.mockClear()
+  const shown = await section()
+  await shown.click('保存「场景起草」')
+  expect(saveSkill).toHaveBeenLastCalledWith('picreation-scene-draft')
+  expect(toasted.mock.calls.flat()).toEqual(words)
 })
 
 it('whether the client may be asked to confirm is a switch', async () => {
