@@ -347,6 +347,22 @@ it.each<[string, ProjectSummary, ProjectSummary, (page: ReturnType<typeof mount>
   expect(page.said().includes('重新定位')).toBe(after === gone)
 })
 
+it('keeps its list when that cannot be read again, and reads it as the connection comes back', async () => {
+  const list = vi.spyOn(api, 'listProjects').mockResolvedValue([harbor])
+  const store = homeStore()
+  const page = mount(<ProjectsHome store={store} />)
+  await page.settle()
+
+  list.mockRejectedValue(new Error('Failed to fetch'))
+  await page.settle(() => heard['focus']?.forEach((listener) => listener()))
+  await page.settle(() => store.set({ online: false }))
+  expect(page.headings()).toEqual(['项目', '海边灯塔', '雾港'])
+
+  list.mockResolvedValue([{ ...harbor, name: '夜港' }])
+  await page.settle(() => store.set({ online: true }))
+  expect(page.headings()).toEqual(['项目', '海边灯塔', '夜港'])
+})
+
 it('leaves another person’s project whose folder is gone to them', async () => {
   vi.spyOn(api, 'listProjects').mockResolvedValue([{ ...gone, name: '合作片', owner: '阿明', role: 'edit' }])
   const page = mount(<ProjectsHome store={homeStore({ server: { name: '机房', role: 'member' } })} />)

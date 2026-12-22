@@ -197,12 +197,14 @@ export function ProjectsHome({ store }: { store: Store }) {
     )
   }, [])
 
+  // Read anew as the connection comes back, for want of which it may not have been read.
+  const online = useStore(store, (s) => s.online)
   useEffect(() => {
     refresh()
     // A disk plugged in or another window may have changed it by the time the person comes back to this one.
     window.addEventListener('focus', refresh)
     return () => window.removeEventListener('focus', refresh)
-  }, [refresh])
+  }, [refresh, online])
 
   const merged = useMemo(() => (summaries ? mergeCurrentProject(summaries, project, doc) : []), [summaries, project, doc])
   // By what the list says of it, as another window may have named it since; not while someone else is in it, or its
@@ -236,7 +238,7 @@ export function ProjectsHome({ store }: { store: Store }) {
   })
   // Until the projects are read, the page cannot tell whether the open one is what 新建项目 would make.
   const reading = summaries === null && !error
-  const none = !reading && !error && !query.trim() && visible.length === 0
+  const none = summaries !== null && !query.trim() && visible.length === 0
   const sample = useSample(mayOwn && none)
 
   /** Says why a listed project did not open, and lists them again: what its card tells of it is out of date. */
@@ -449,7 +451,7 @@ export function ProjectsHome({ store }: { store: Store }) {
             </div>
           </header>
 
-          {error ? (
+          {error && !summaries ? (
             <Empty title="无法读取项目列表" text={error}>
               <button type="button" className="pill" onClick={refresh}>
                 重试
