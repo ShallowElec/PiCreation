@@ -1,16 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { agentRequest, readShots } from './plan'
+import { agentRequest, emptyShot, readShots } from './plan'
+
+const shotsIn = (text: string) => readShots(text).shots
 
 describe('readShots', () => {
   it('imports an unnumbered shot table with optional camera notes', () => {
-    expect(readShots('画面\t景别\t运镜\n候船室空了\t全景\t缓推')).toMatchObject([
+    expect(shotsIn('画面\t景别\t运镜\n候船室空了\t全景\t缓推')).toMatchObject([
       { number: '', action: '候船室空了', size: '全景', camera: '缓推' },
     ])
   })
 
   it('reads the horizontal table returned by the shot-list skill', () => {
     expect(
-      readShots(String.raw`| Shot | 12 | 12A |
+      shotsIn(String.raw`| Shot | 12 | 12A |
 | --- | --- | --- |
 | Source | 船靠岸 | 她下船 |
 | Action | 船\|灯靠岸 | 她走上码头 |
@@ -44,7 +46,7 @@ describe('readShots', () => {
   })
 
   it('reads a copied Chinese tab-separated table', () => {
-    expect(readShots('镜号\t画面\t人物\t场景\t声音\t时长\t参考图\t来源\n3\t合上信\t林\t甲板\t纸声\t2s\t信，缺\t林读完信')).toEqual([
+    expect(shotsIn('镜号\t画面\t人物\t场景\t声音\t时长\t参考图\t来源\n3\t合上信\t林\t甲板\t纸声\t2s\t信，缺\t林读完信')).toEqual([
       {
         number: '3',
         action: '合上信',
@@ -59,13 +61,72 @@ describe('readShots', () => {
   })
 
   it('reads a vertical Markdown table without turning its column names into shot IDs', () => {
-    expect(readShots('| 镜号 | 画面 | 人物 | 场景 |\n| --- | --- | --- | --- |\n| 4 | 熄灭灯塔 | 林 | 岛上 |')).toEqual([
+    expect(shotsIn('| 镜号 | 画面 | 人物 | 场景 |\n| --- | --- | --- | --- |\n| 4 | 熄灭灯塔 | 林 | 岛上 |')).toEqual([
       { number: '4', action: '熄灭灯塔', people: '林', scene: '岛上', sound: '', duration: '', references: '', source: '' },
     ])
   })
 
+  it.each([
+    [
+      '镜号\t景别\t画面内容\t台词\t时长（秒）\t备注\t机型',
+      '1\t近景\t她转身\t林晚：走吧。\t3\t手持\tA7',
+      { number: '1', size: '近景', action: '她转身', sound: '林晚：走吧。', duration: '3' },
+      ['备注', '机型'],
+    ],
+    [
+      '镜号\t机号\t景别\t技巧\t时间(s)\t画面内容\t解说词\t音响\t音乐\t备注',
+      '2\t1\t特写\t摇\t4\t宿舍的窗亮着\t夜深了。\t虫鸣\t钢琴\t无',
+      { number: '2', size: '特写', camera: '摇', duration: '4', action: '宿舍的窗亮着', sound: '旁白：夜深了。\n虫鸣\n钢琴' },
+      ['机号'],
+    ],
+    [
+      '场次\t镜号\t拍摄角度\t镜头运动\t画面\t动作\t出场角色\t场景地点\t时间码／时长\t',
+      '1\t3\t俯拍\t跟拍\t雨夜\t他掀帘进门\t小周\t烧烤店\t4s\t重拍',
+      { number: '3', camera: '跟拍', action: '雨夜\n他掀帘进门', people: '小周', scene: '烧烤店', duration: '4s' },
+      ['场次', '拍摄角度', '第 10 列'],
+    ],
+    [
+      'Scene\tShot #\tShot Size\tCamera\tCamera Movement\tDescription\tCast\tLocation\tAudio\tMusic\tLength',
+      '1\t1A\tCU\tCamera B\tPush\tA kettle\tMaya\tKitchen\tHiss\tNone\t2.5',
+      { number: '1A', size: 'CU', camera: 'Push', action: 'A kettle', people: 'Maya', scene: 'Kitchen', sound: 'Hiss', duration: '2.5' },
+      ['Scene', 'Camera'],
+    ],
+  ])('reads the columns %s and names what it leaves out', (header, row, shot, leftOut) => {
+    expect(readShots(`${header}\n${row}`)).toEqual({ shots: [{ ...emptyShot(''), ...shot }], leftOut })
+  })
+
+  it.each([
+    ['台词', '林晚', '阿澈：走吧。<br>好。', '阿澈：走吧。\n林晚：好。'],
+    ['对白', '林晚（红大衣）', '走吧。', '林晚：走吧。'],
+    ['对白', '林晚、阿澈', '走吧。', '对白：走吧。'],
+    ['对话', '林晚 阿澈', '走吧。', '对白：走吧。'],
+    ['旁白', '林晚', '夜深了。', '旁白：夜深了。'],
+    ['画外音', '林晚', '喂？', '画外音：喂？'],
+    ['台词', '林晚', '无', ''],
+    ['台词 / 声音', '林晚', '雨声', '雨声'],
+  ])('puts under %s, with %s in the picture, %s into the sound as %s', (heading, people, cell, sound) => {
+    expect(shotsIn(`| 镜号 | 人物 | ${heading} | 画面 |\n| --- | --- | --- | --- |\n| 1 | ${people} | ${cell} | 码头 |`)).toMatchObject([
+      { sound },
+    ])
+  })
+
+  it('keeps every line of a cell that a spreadsheet copied in quotes', () => {
+    expect(shotsIn('镜号\t画面\t声音\r\n1\t她说"走"\t"雨声\n林晚：""走吧。"""\r\n2\t码头\t海浪')).toMatchObject([
+      { action: '她说"走"', sound: '雨声\n林晚："走吧。"' },
+      { action: '码头', sound: '海浪' },
+    ])
+  })
+
+  it('reads one table after the other instead of writing the second over the first', () => {
+    const table = (shot: string, action: string) => `| Shot | ${shot} |\n| --- | --- |\n| Sound | 音乐 |\n| Action | ${action} |`
+    expect(shotsIn(`第一场\n\n${table('1', '靠岸')}\n\n第二场\n\n${table('2', '下船')}`)).toMatchObject([
+      { number: '1', action: '靠岸', sound: '音乐' },
+      { number: '2', action: '下船', sound: '音乐' },
+    ])
+  })
+
   it('does not shift a horizontal table with a missing shot ID', () => {
-    expect(() => readShots('| Shot | 4 | | 6 |\n| --- | --- | --- | --- |\n| Action | 一 | 二 | 三 |')).toThrow('分镜表缺少镜号')
+    expect(() => shotsIn('| Shot | 4 | | 6 |\n| --- | --- | --- | --- |\n| Action | 一 | 二 | 三 |')).toThrow('分镜表缺少镜号')
   })
 
   it.each([
@@ -73,15 +134,15 @@ describe('readShots', () => {
     ['剧本\n\n| Shot | 1 |\n| --- | --- |\n| Action | 一 | 二 |', '第 5 行有 3 列，应为 2 列'],
     ['片段\r\n镜号\t画面\t场景\r\n\r\n1\t回头', '第 4 行有 2 列，应为 3 列'],
   ])('points at the mismatched line in the original paste %s', (text, message) => {
-    expect(() => readShots(text)).toThrow(message)
+    expect(() => shotsIn(text)).toThrow(message)
   })
 
   it('identifies the pasted line missing a shot number', () => {
-    expect(() => readShots('海边\n镜号\t画面\n1\t回头\n\t留白')).toThrow('第 4 行缺少镜号')
+    expect(() => shotsIn('海边\n镜号\t画面\n1\t回头\n\t留白')).toThrow('第 4 行缺少镜号')
   })
 
   it('keeps explicit scene, people and speech when making a manual first pass', () => {
-    expect(readShots('场景：雨夜码头\n人物：林\n林：船要开了。\n远处的汽笛响起。')).toEqual([
+    expect(shotsIn('场景：雨夜码头\n人物：林\n林：船要开了。\n远处的汽笛响起。')).toEqual([
       {
         number: '1',
         action: '林：船要开了。',
@@ -106,7 +167,7 @@ describe('readShots', () => {
   })
 
   it('does not turn an offscreen speaker into a pictured person or carry people to a new scene', () => {
-    expect(readShots('人物：林\n画外音：船已经走远。\n场景：灯塔\n风吹灭了灯。')).toEqual([
+    expect(shotsIn('人物：林\n画外音：船已经走远。\n场景：灯塔\n风吹灭了灯。')).toEqual([
       {
         number: '1',
         action: '画外音：船已经走远。',
@@ -125,12 +186,12 @@ describe('readShots', () => {
     'keeps %s as audio without asking for a portrait',
     (speaker) => {
       const line = speaker + '：往左看。'
-      expect(readShots(line)).toMatchObject([{ people: '', source: line, sound: line }])
+      expect(shotsIn(line)).toMatchObject([{ people: '', source: line, sound: line }])
     },
   )
 
   it('keeps consecutive people and scene headings before the first action', () => {
-    expect(readShots('人物：阿遥\n场景：海岛码头，黄昏\n她抬头看向远海。')).toEqual([
+    expect(shotsIn('人物：阿遥\n场景：海岛码头，黄昏\n她抬头看向远海。')).toEqual([
       {
         number: '1',
         action: '她抬头看向远海。',
@@ -145,7 +206,7 @@ describe('readShots', () => {
   })
 
   it('explains a recognizable but empty shot table', () => {
-    expect(() => readShots('| Shot |\n| --- |\n| Action |')).toThrow('分镜表缺少镜号')
+    expect(() => shotsIn('| Shot |\n| --- |\n| Action |')).toThrow('分镜表缺少镜号')
   })
 })
 
