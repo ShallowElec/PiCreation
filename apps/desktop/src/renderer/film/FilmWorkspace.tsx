@@ -280,7 +280,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     }
   }
   const detachAudio = async (clip: FilmClip) => {
-    if (readOnly || !own || !(await editor.flush())) throw new Error('请先保存剪辑')
+    if (readOnly || !(await editor.flush())) throw new Error('请先保存剪辑')
     if (!editor.isCurrent(film)) throw new Error('剪辑已变更')
     const source = await api.filmAudioSource(store.state.documentId, episode.id, cut.id, clip.id)
     if (!editor.isCurrent(film)) throw new Error('剪辑已变更，请重试')
@@ -601,7 +601,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
               onClose={() => setPanel(undefined)}
               takes={episode.takes}
               soundSources={film.materials.map((material) => material.source)}
-              {...(own ? { onDetachAudio: detachAudio } : {})}
+              onDetachAudio={detachAudio}
               {...(mayTranscribe ? { onTranscribe: transcribe } : {})}
             />
           </>

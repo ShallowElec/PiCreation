@@ -59,7 +59,7 @@ const film = (exports: FilmExport[] = []): Film => {
     transitionFrames: 0,
     volume: 1,
   }
-  const cuts = [{ ...emptyCut('cut'), name: '初剪', clips: [clip] }]
+  const cuts = [{ ...emptyCut('cut'), name: '初剪', clips: [clip, { ...clip, id: 'ferry', name: '渡轮', source: record.video }] }]
   return { ...readFilm({}).film, episodes: [{ ...emptyEpisode('episode', '第 1 集'), cuts, activeCut: 'cut', exports }] }
 }
 const documentOf = (value: Film) => ({
@@ -197,6 +197,14 @@ it('tells of an export that failed while no page was open as the next one loads,
   expect([text, action?.label]).toEqual(['导出「初剪」失败：镜头「灯塔」无法读取', '重试'])
   followExports(page(failed), storage)
   expect(toast).not.toHaveBeenCalled()
+})
+
+it('offers whoever may edit a project on a server to detach a video’s sound', async () => {
+  const store = page(failed)
+  store.set({ server: { name: '书房', role: 'member' }, principal: { ...store.state.principal, scopes: ['view', 'edit'] } })
+  const shown = mount(<FilmWorkspace store={store} />)
+  await shown.click('渡轮，48 帧')
+  expect(shown.said()).toContain('分离音频')
 })
 
 it('does not tell again of the failures of two projects as the device goes from one to the other', () => {

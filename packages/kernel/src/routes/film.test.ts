@@ -29,6 +29,7 @@ const owner: Principal = {
   expiresAt: null,
 }
 const viewer: Principal = { ...owner, id: 'viewer', name: 'Viewer', kind: 'person', scopes: ['view'] }
+const editor: Principal = { ...viewer, id: 'editor', name: 'Editor', scopes: ['view', 'edit'] }
 
 const output = async () => ({
   documentId: (await kernel.session()).documentId,
@@ -262,15 +263,34 @@ it('transcribes only saved sounds and requires explicit generation access and a 
   expect(activeEpisode(film).cuts[0]?.captions).toEqual([])
 })
 
-it('requires both project ownership and edit access to generate project media', async () => {
+it('requires both project ownership and edit access to export', async () => {
   const request = await output()
   for (const scope of ['own', 'edit'] as const) {
     const principal: Principal = { ...owner, scopes: ['view', scope] }
     await expect(kernel.dispatch('exportFilm', [request], { principal })).rejects.toMatchObject({ code: 'forbidden' })
-    await expect(
-      kernel.dispatch('filmAudioSource', [request.documentId, request.episodeId, cut.id, 'clip-0'], { principal }),
-    ).rejects.toMatchObject({ code: 'forbidden' })
   }
+})
+
+it('has whoever may edit the project detach a clip’s sound, and stop that again', async () => {
+  const asset = await media(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]))
+  cut = { ...cut, clips: [{ ...cut.clips[0]!, source: { asset, kind: 'video', name: '渡轮.webm' } }] }
+  film = { ...film, episodes: [{ ...activeEpisode(film), cuts: [cut] }] }
+  await save()
+  const stopped = Promise.withResolvers<{ code: null; tail: string[] }>()
+  vi.spyOn(ProcessSupervisor.prototype, 'stop').mockImplementation(async () => stopped.resolve({ code: null, tail: [] }))
+  const probing = new Promise<void>((resolve) => {
+    vi.spyOn(ProcessSupervisor.prototype, 'run').mockImplementation(() => {
+      resolve()
+      return stopped.promise
+    })
+  })
+  const { documentId, episodeId } = await output()
+  const args = [documentId, episodeId, cut.id, 'clip-0']
+  const detaching = expect(kernel.dispatch('filmAudioSource', args, { principal: editor })).rejects.toThrow('已取消原声分离')
+  await probing
+  const { filmJob } = await kernel.session()
+  await kernel.dispatch('cancelFilm', [filmJob!.id], { principal: editor })
+  await detaching
 })
 
 it('warns before delivering reviewed captions but not when captions are omitted', async () => {

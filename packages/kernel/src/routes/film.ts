@@ -162,7 +162,6 @@ export function filmRoutes(
       })
     },
     async filmAudioSource(documentId, episodeId, cutId, clipId, ctx) {
-      requireScope(ctx.principal, 'edit')
       const session = current()
       const { cut, clip } = savedVideoClip(session, documentId, episodeId, cutId, clipId)
       const about = { id: randomUUID(), kind: 'detach' as const, cut: cut.name, by: namedAccount(ctx.principal) }
@@ -230,7 +229,6 @@ export function filmRoutes(
       }).done
     },
     async cancelFilm(job, ctx) {
-      requireScope(ctx.principal, 'edit')
       await current().films.cancel(job, ctx.principal)
     },
     async transcribeFilmSound(request, job, ctx) {
