@@ -15,7 +15,7 @@ import { inspectorRest } from './geometry'
 export type FocusCard = { aspect: number } & (
   | { kind: 'input'; edge: string; from: string; role: Role }
   | { kind: 'text'; edge: string; from: string }
-  | { kind: 'result'; index: number }
+  | { kind: 'result'; index: number; asset: string }
   /** 原图, the picture as made, which its edit steps start from. */
   | { kind: 'base' }
   | { kind: 'step'; step: string }
@@ -67,7 +67,9 @@ export function focusGroups(doc: ProjectDocument, id: string, depthCards: readon
     const box = textBox(text.text.text)
     inputs.push({ kind: 'text', edge: text.edge.id, from: text.edge.from.node, aspect: box.h / box.w })
   }
-  const older = p.results.flatMap((r, index) => (index === p.current ? [] : [{ kind: 'result' as const, index, aspect: aspectOf(r, own) }]))
+  const older = p.results.flatMap((r, index) =>
+    index === p.current ? [] : [{ kind: 'result' as const, index, asset: r.asset, aspect: aspectOf(r, own) }],
+  )
   older.reverse()
   const steps: FocusCard[] = p.steps.map((s) => ({ kind: 'step', step: s.id, aspect: aspectOf(p.outputs[s.id], own) }))
   if (steps.length) steps.unshift({ kind: 'base', aspect: aspectOf(currentResult(p), own) })
@@ -82,13 +84,14 @@ export function focusGroups(doc: ProjectDocument, id: string, depthCards: readon
 }
 
 /** What `card` stands for: the same for the same input, result, step or plugin card however the groups change. */
-export function cardKey(card: FocusCard): string {
+export function cardKey(card: FocusCard | { kind: 'step'; step: string }): string {
   switch (card.kind) {
     case 'input':
     case 'text':
       return `input ${card.edge}`
     case 'result':
-      return `result ${card.index}`
+      // Its file, not its place, which another result takes once one before it is deleted.
+      return `result ${card.asset}`
     case 'base':
       return 'base'
     case 'step':
@@ -163,7 +166,7 @@ export interface FocusLayout {
   under: { y: number; room: number }
   /**
    * The picture in every shape it shows in, with room for its tab and its run button, then each card drawn, with room
-   * for a tab above it and a name under it: what the camera fits.
+   * for a tab above it and a name under it, as near as it comes: what the camera fits.
    */
   boxes: [Placed, ...Placed[]]
 }
@@ -290,14 +293,21 @@ export function focusLayout(rect: Rect, groups: readonly FocusGroup[], deep: boo
     }),
   )
 
-  const cards = [inputCards, historyCards, ...rowCards]
-  const others = [...cards.flat(), ...(more ? [more] : []), ...(lifted ? [lifted] : [])]
+  // Chosen, an input or a card of the row stands LIFT nearer in its place, which shows it further from the window's middle.
+  const near = (at: Placed): Placed => ({ ...at, z: at.z + (deep ? LIFT * u : 0) })
+  const others = [
+    ...inputCards.map(near),
+    ...rowCards.flat().map(near),
+    ...historyCards,
+    ...(more ? [more] : []),
+    ...(lifted ? [lifted] : []),
+  ]
   const boxes: FocusLayout['boxes'] = [
     { ...slot, z: 0, y: slot.y - TAB * u, h: slot.h + (TAB + RUN) * u },
     ...others.map((r) => ({ ...r, y: r.y - TAB * u, h: r.h + (TAB + NAME) * u })),
   ]
   const under = { y: slot.y + slot.h, room: slot.w + 2 * RUN_SIDE * u }
-  return { cards, more, lifted, under, boxes }
+  return { cards: [inputCards, historyCards, ...rowCards], more, lifted, under, boxes }
 }
 
 /** The most of the room's width and height the picture with its tab and run button takes. */

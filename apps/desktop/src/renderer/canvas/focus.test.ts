@@ -12,6 +12,7 @@ import {
   focusLayout,
   HISTORY,
   INPUTS,
+  LIFT,
   RUN_ROW,
   stateBox,
   STEPS,
@@ -319,6 +320,8 @@ describe('focusCamera', () => {
     ['1596×971 whose inspector is folded', { w: 1596, h: 971 }, false, { x: 88, y: 72, w: 1420, h: 819 }],
     ['1024×640', { w: 1024, h: 640 }, true, { x: 88, y: 72, w: 568, h: 488 }],
     ['860×640', { w: 860, h: 640 }, true, { x: 88, y: 72, w: 684, h: 200 }],
+    ['2560×1440', { w: 2560, h: 1440 }, true, { x: 88, y: 72, w: 2104, h: 1288 }],
+    ['3840×2160', { w: 3840, h: 2160 }, true, { x: 88, y: 72, w: 3384, h: 2008 }],
   ]
   const around: [string, FocusGroup[], boolean?][] = [
     ['nothing', groupsOf(picture('p', 1))],
@@ -338,7 +341,10 @@ describe('focusCamera', () => {
     ({ view, inspector, room, groups, chosen, deep }) => {
       const layout = focusFit(rect, groups, deep, chosen, view, inspector)
       const camera = focusCamera(layout, middleOf(rect), view, inspector)
-      const cards = [...layout.cards.flat(), layout.more, layout.lifted].filter((c) => c !== null)
+      const [inputs = [], older = [], ...row] = layout.cards
+      // Chosen in 3D, an input or a card of the row stands LIFT nearer, at a picture 420 wide.
+      const chosenAt = [...inputs, ...row.flat()].map((c) => ({ ...c, z: c.z + (deep ? LIFT : 0) }))
+      const cards = [...inputs, ...older, ...row.flat(), ...chosenAt, layout.more, layout.lifted].filter((c) => c !== null)
       const shown = [...layout.boxes, ...cards].map((b) => shownBox(camera, b, view))
       const picture = shownBox(camera, { ...rect, z: 0 }, view)
       const [left, top] = [Math.min(...shown.map((b) => b.x)), Math.min(...shown.map((b) => b.y))]

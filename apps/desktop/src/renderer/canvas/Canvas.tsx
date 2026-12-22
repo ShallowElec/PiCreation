@@ -234,7 +234,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     id: focusId,
     rect: focusId ? restOf(focusId) : null,
     inspector: inspectorShown,
-    shown: !!held && (held.open || held.leaving),
+    open: !!held?.open,
+    editing: held?.leaving ? editing : null,
   })
   // The focus view shows while its picture is open, flattening into the editor too; its keys, bar and inspector are
   // there only until the editor takes over.

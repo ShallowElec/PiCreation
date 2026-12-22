@@ -34,11 +34,11 @@ import { holds, useStore, type Store } from '../store'
 import * as icon from '../icons'
 import { toast } from '../toast'
 import { ASK_TO_EDIT, BLOCKED, CountBadge } from '../ui/labels'
-import type { Rect } from './camera'
+import { PERSPECTIVE, type Rect } from './camera'
 import { BusyRun, choosePlace, RunGo, runOrFix, useNeeding, type CardActions } from './CardControls'
 import { DiffChips } from './DiffChips'
 import { useStepChecks, type StepKinds } from './EditLayer'
-import { Clip } from './ImageNode'
+import { Clip, useDecodedSrc } from './ImageNode'
 import { RunOverlay } from './NodeCard'
 import { othersOf } from './RecipeBar'
 import {
@@ -80,9 +80,9 @@ export interface FocusView {
 
 /**
  * The focus view of picture `id` at `rect`, or null without one. `inspector` says whether the inspector shows, whose
- * part of the window the camera keeps the view out of. `shown` says whether the view is open, or flattened into the
- * editor it comes back from. The card chosen goes back to none for another picture, and once the view is left, so it
- * opens again on the picture itself.
+ * part of the window the camera keeps the view out of. `open` says whether the view shows, and `editing` the step of the
+ * editor it has flattened into and comes back from, if it has. The card chosen goes back to none for another picture, and
+ * once the view is left, so it opens again on the picture itself.
  */
 export function useFocusView({
   store,
@@ -91,7 +91,8 @@ export function useFocusView({
   id,
   rect,
   inspector,
-  shown,
+  open,
+  editing,
 }: {
   store: Store
   view: View
@@ -99,7 +100,8 @@ export function useFocusView({
   id: string | null
   rect: Rect | null
   inspector: boolean
-  shown: boolean
+  open: boolean
+  editing: { step: string | null } | null
 }): FocusView | null {
   const { entries } = useStore(store, (s) => s.contributions)
   const context = useWhenContext(store)
@@ -117,6 +119,7 @@ export function useFocusView({
   // The card chosen is kept as what it stands for, so a result made current or a step added moves no choice onto
   // another card; one no longer in the view is no choice.
   const [chosen, setChosen] = useState<{ id: string; key: string | null }>({ id: '', key: null })
+  const shown = open || editing !== null
   useEffect(() => {
     if (!shown) setChosen({ id: '', key: null })
   }, [shown])
@@ -125,6 +128,15 @@ export function useFocusView({
   useEffect(() => {
     if (asking) setChosen({ id: '', key: null })
   }, [asking])
+  // Back from the editor, the view opens on what that showed: the step it was on, or with none the picture as it is now,
+  // never 原图. On the way in it keeps what it shows.
+  const [edited, setEdited] = useState(editing)
+  if (editing !== edited) setEdited(editing)
+  const last = editing ?? edited
+  if (id && last && !(editing && open)) {
+    const key = last.step && cardKey({ kind: 'step', step: last.step })
+    if (chosen.id !== id || chosen.key !== key) setChosen({ id, key })
+  }
   const groups = useMemo(() => (id ? focusGroups(doc, id, cards) : []), [doc, id, cards])
   // `rect` is a new object on every render of the canvas; its values are what count.
   const placed = rect !== null
@@ -342,16 +354,24 @@ export const FocusScene = memo(function FocusScene({
   const p = readImage(doc.nodes[id])
   // The step cards' dots say why a step cannot run, so the steps are checked while the view is built.
   const { checks } = useStepChecks(store, id, p?.steps.length ? p : null, kinds)
+  // 原图 or a step chosen in the row shows large in the picture's place, in its own shape; a step with nothing made yet
+  // leaves the picture there.
+  const chosen = choice && groups[choice.group]?.cards[choice.card]
+  const asked = chosen?.kind === 'base' || chosen?.kind === 'step' ? chosen : null
+  const next = p ? ((asked?.kind === 'step' ? p.outputs[asked.step] : asked && currentResult(p)) ?? shownResult(p)) : undefined
+  // It takes the place of what is `drawn` once its file is decoded, with its shape and its tab: before that, the file
+  // drawn would be cropped to the new shape. To `useDecodedSrc` they are all one picture, `id`.
+  const [drawn, setDrawn] = useState({ state: asked, shown: next })
+  const file = next && stillOf(next)
+  const url = file && assetUrl(file)
+  const ready = useDecodedSrc(id, url) === url || !url
+  if (ready && (drawn.state !== asked || drawn.shown?.asset !== next?.asset)) setDrawn({ state: asked, shown: next })
   if (!p) return null
   const u = rect.w / 420
   const still = motionOff()
   // The current result before its edit steps: 原图, and what the seed on the picture's tab made.
   const result = currentResult(p)
-  // 原图 or a step chosen in the row shows large in the picture's place, in its own shape; a step with nothing made yet
-  // leaves the picture there.
-  const chosen = choice && groups[choice.group]?.cards[choice.card]
-  const state = chosen?.kind === 'base' || chosen?.kind === 'step' ? chosen : null
-  const shown = (state?.kind === 'step' ? p.outputs[state.step] : state && result) ?? shownResult(p)
+  const { state, shown } = ready ? { state: asked, shown: next } : drawn
   const box = state ? stateBox(rect, state.aspect) : rect
   const stopped = shown !== undefined && paused === shown.asset
   // A clip plays in the view, as on its card, with its scrubber; a picture shows its full file.
@@ -362,7 +382,7 @@ export const FocusScene = memo(function FocusScene({
         result={shown}
         name={p.name}
         small={false}
-        playing={open && (!choice || state !== null) && !stopped}
+        playing={open && (!choice || asked !== null) && !stopped}
         hidden={false}
         src={assetUrl}
       />
@@ -489,6 +509,8 @@ export const FocusScene = memo(function FocusScene({
   const step = named?.kind === 'step' ? stepOf(named.step) : null
   const seed = previewing ? (p.recipe?.seed ?? '随机') : result?.made?.seed
   const value = step ? step.badge?.text : seed !== undefined && `种子 ${seed}`
+  const rest = (groups[HISTORY]?.count ?? 0) - (groups[HISTORY]?.cards.length ?? 0)
+  const restWords = `还有 ${rest} 张`
   return (
     <div
       ref={scene}
@@ -538,15 +560,16 @@ export const FocusScene = memo(function FocusScene({
           <RunOverlay store={store} id={id} run={run} />
           {run?.state === 'failed' && <FocusFailed store={store} id={id} run={run} actions={actions} />}
           {shown?.kind === 'video' && (
-            <span className="focus-play">
+            // A click on it is for the clip that shows, which the card's own click would change.
+            <span className="focus-play" onClick={(e) => e.stopPropagation()}>
               <icon.IconButton small label={stopped ? '播放' : '暂停'} onClick={() => setPaused(stopped ? null : shown.asset)}>
                 <icon.Play playing={!stopped} />
               </icon.IconButton>
             </span>
           )}
         </div>
-        {/* What is current is a result: before the first, as while a first run fails, there is none. */}
-        {result && (
+        {/* What is current is a result: before the first, as while a first run fails, only a step chosen has a tab. */}
+        {(result || step) && (
           <span className="focus-tab">
             {step ? step.name : named ? '原图' : '当前'}
             {value && <span className="focus-value">{value}</span>}
@@ -562,9 +585,17 @@ export const FocusScene = memo(function FocusScene({
           type="button"
           className="focus-card more"
           style={placeStyle(layout.more, 0, faded(groups[HISTORY]?.cards.length ?? 0))}
+          {...(deep && { 'aria-label': restWords, 'data-tip': restWords })}
           onClick={more}
         >
-          还有 {(groups[1]?.count ?? 0) - (groups[1]?.cards.length ?? 0)} 张
+          {deep ? (
+            // Undoes the camera's zoom and how small the card's place far back shows it, so it reads at its size there.
+            <span className="focus-rest" style={{ zoom: (1 - (layout.more.z * zoom) / PERSPECTIVE) / zoom }}>
+              +{rest}
+            </span>
+          ) : (
+            restWords
+          )}
         </button>
       )}
       {layout.cards.map((placed, g) =>

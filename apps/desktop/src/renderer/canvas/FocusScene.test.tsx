@@ -1,13 +1,13 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { Session } from '@picreation/kernel/shared/api'
-import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE, type ImageParams } from '@picreation/kernel/shared/image'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import * as toasts from '../toast'
 import { ASK_TO_EDIT } from '../ui/labels'
-import type { Camera } from './camera'
+import { depthPoint, type Camera } from './camera'
 import type { FocusChoice } from './focus'
 import type { CardActions } from './CardControls'
 import { FocusBar, FocusScene, focusKeysOf, useFocusView, type FocusView } from './FocusScene'
@@ -20,6 +20,16 @@ vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {} })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  // Every file the view asks for is decoded as soon as it is asked for.
+  vi.stubGlobal(
+    'Image',
+    class {
+      src = ''
+      decode() {
+        return Promise.resolve()
+      }
+    },
+  )
 })
 
 const asset = (n: number) => `${String(n).padStart(64, '0')}.png`
@@ -43,6 +53,8 @@ const docOf = (results: number, current: number, steps: string[] = []) =>
     },
     edges: {},
   }) as unknown as ProjectDocument
+/** Where picture `p` is on the canvas. */
+const rect = { x: 0, y: 0, w: 420, h: 315 }
 
 /** Picture `p` of `doc` in its focus view, with `choice` chosen, if any; the view as it is after each render. */
 async function focused(doc: ProjectDocument, choice?: FocusChoice) {
@@ -59,8 +71,8 @@ async function focused(doc: ProjectDocument, choice?: FocusChoice) {
   const view = new View()
   view.setViewport({ w: 1600, h: 1000 })
   let focus: FocusView | null = null
-  function Probe({ doc, open = true }: { doc: ProjectDocument; open?: boolean }) {
-    focus = useFocusView({ store, view, doc, id: 'p', rect: { x: 0, y: 0, w: 420, h: 315 }, inspector: true, shown: open })
+  function Probe({ doc, open = true, editing = null }: { doc: ProjectDocument; open?: boolean; editing?: { step: string | null } | null }) {
+    focus = useFocusView({ store, view, doc, id: 'p', rect, inspector: true, open, editing })
     return null
   }
   const shown = (): FocusView => {
@@ -69,24 +81,54 @@ async function focused(doc: ProjectDocument, choice?: FocusChoice) {
   }
   const page = mount(<Probe doc={doc} />)
   if (choice) await page.settle(() => shown().choose(choice))
-  return { store, shown, show: (next: ProjectDocument, open = true) => page.show(<Probe doc={next} open={open} />), settle: page.settle }
+  const show = (next: ProjectDocument, open = true, editing: { step: string | null } | null = null) =>
+    page.show(<Probe doc={next} open={open} editing={editing} />)
+  return { store, shown, show, settle: page.settle }
+}
+
+/** `docOf(4, 3)` with its result `n` deleted. */
+const without = (n: number) => {
+  const doc = docOf(4, 2)
+  const p = doc.nodes.p!.params as { results: object[] }
+  p.results.splice(n, 1)
+  return doc
 }
 
 it.each([
-  ['made current, is chosen no more', docOf(4, 0), null],
-  ['still chosen when a new result arrives', docOf(5, 4), 0],
+  ['made current, is chosen no more', docOf(4, 1), null],
+  ['still chosen when a new result arrives', docOf(5, 4), 1],
+  ['deleted by someone else, gives way to the picture, not to the result now in its place', without(1), null],
+  ['still chosen when one before it is deleted', without(0), 0],
 ])('an older result chosen in a focus view, %s', async (_, after, chosen) => {
-  // 历史 holds results 2, 1 and 0, newest first: its third card is the first result.
-  const { shown, show } = await focused(docOf(4, 3), { group: 1, card: 2 })
+  // 历史 holds results 2, 1 and 0, newest first: its second card is the second result.
+  const { shown, show } = await focused(docOf(4, 3), { group: 1, card: 1 })
   show(after)
   const { choice, groups } = shown()
   const card = choice && groups[choice.group]?.cards[choice.card]
   expect(card && card.kind === 'result' ? card.index : null).toBe(chosen)
 })
 
-it('a focus view left and opened again opens on the picture, with no card chosen', async () => {
-  const doc = docOf(4, 3)
+it.each<[string, FocusChoice, string | null, boolean, FocusChoice | null]>([
+  ['the step the editor was on', { group: 2, card: 1 }, 's2', true, { group: 2, card: 2 }],
+  ['the picture as it is now, not 原图 chosen before, when the editor was on no step', { group: 2, card: 0 }, null, true, null],
+  ['the step the editor was on, though Esc came as the view still flattened', { group: 2, card: 0 }, 's2', false, { group: 2, card: 2 }],
+])('a focus view keeps what it shows on its way into the editor, and comes back on %s', async (_, before, step, there, after) => {
+  const doc = docOf(1, 0, ['s1', 's2'])
+  const { shown, show } = await focused(doc, before)
+  show(doc, true, { step })
+  const into = shown().choice
+  if (there) show(doc, false, { step })
+  show(doc, true)
+  expect({ into, back: shown().choice }).toEqual({ into: before, back: after })
+})
+
+it.each([
+  ['left', null],
+  ['left from the editor it had flattened into', { step: 's1' }],
+])('a focus view %s and opened again opens on the picture, with no card chosen', async (_, editing) => {
+  const doc = docOf(4, 3, ['s1'])
   const { shown, show } = await focused(doc, { group: 1, card: 0 })
+  show(doc, false, editing)
   show(doc, false)
   show(doc, true)
   expect(shown().choice).toBeNull()
@@ -170,7 +212,7 @@ function scene(doc: ProjectDocument, session: Partial<Session> = {}, actions = {
   const view = new View()
   view.setViewport({ w: 1600, h: 1000 })
   function Scene() {
-    const focus = useFocusView({ store, view, doc, id: 'p', rect: { x: 0, y: 0, w: 420, h: 315 }, inspector: true, shown: true })
+    const focus = useFocusView({ store, view, doc, id: 'p', rect, inspector: true, open: true, editing: null })
     if (!focus) throw new Error('no focus view')
     const none = () => undefined
     return (
@@ -207,13 +249,35 @@ it.each([
   expect(Number(page.styleOf(card)?.['--faded'] ?? 0)).toBeCloseTo(covered)
 })
 
+it.each([
+  ['in 3D, where only a corner of it shows, by +1 there, and 还有 1 张 to who points at it or hears it', true, '+1', '还有 1 张'],
+  ['flat, by 还有 1 张', false, '还有 1 张', undefined],
+])('the card for the older results not drawn in a focus view counts them, %s', (_, depthView, shows, said) => {
+  const page = scene(docOf(10, 9), { preferences: { depthView } as Session['preferences'] })
+  const more = page.tagged('button').find((b) => b.class?.includes('more'))
+  expect({ shown: page.text().includes(shows), name: more?.['aria-label'], tip: more?.['data-tip'] }).toEqual({
+    shown: true,
+    name: said,
+    tip: said,
+  })
+})
+
+it('the count of the older results not drawn shows at its own size on screen, however far back in 3D its card stands', () => {
+  const page = scene(docOf(10, 9), { preferences: { depthView: true } as Session['preferences'] })
+  const camera = { x: 0, y: 0, z: 1 / Number(page.styleOf('focus-scene')?.['--control']) }
+  const z = Number(/(-?[\d.]+)px\)$/.exec(String(page.styleOf('more')?.transform))?.[1])
+  const at = (x: number) => depthPoint(camera, { x, y: 0, z }, { w: 1600, h: 1000 }).x
+  expect(Number(page.styleOf('focus-rest')?.zoom) * (at(1) - at(0))).toBeCloseTo(1)
+})
+
 const NO_BACKEND = { models: [], backends: [], runsOn: {} } as unknown as Session['backend']
 
 /**
  * Picture `p` with a reference and an older result in its focus view, on a page whose session also has `session`: made
- * square with seed 7, cropped to the 4:3 it is on the canvas, then upscaled; its third step, 抠图's, has not run.
+ * square with seed 7, cropped to the 4:3 it is on the canvas, then upscaled; its third step, 抠图's, has not run. `change`
+ * makes it another picture first.
  */
-function reshaped(session: Partial<Session> = {}) {
+function reshaped(session: Partial<Session> = {}, change: (p: ImageParams) => void = () => undefined) {
   vi.spyOn(api, 'checkSteps').mockResolvedValue([])
   const recipe = defaultRecipe(
     { model: 'm', tier: '', width: 512, height: 512, count: 1 },
@@ -235,6 +299,7 @@ function reshaped(session: Partial<Session> = {}) {
     steps: ['crop', 'upscale', 'cutout'].map((name) => ({ id: name, on: true, ...call(name) })),
     outputs: { crop: output(1, 0, 'crop'), upscale: output(2, 1, 'upscale') },
   })
+  change(doc.nodes.p!.params as ImageParams)
   Object.assign(doc.nodes, { ref: { ...docOf(1, 0).nodes.p, id: 'ref' } })
   Object.assign(doc.edges, { e: { id: 'e', from: { node: 'ref', port: 'out' }, to: { node: 'p', port: 'reference' } } })
   return scene(doc, { backend: NO_BACKEND, ...session })
@@ -253,7 +318,7 @@ function large(page: ReturnType<typeof scene>) {
   }
 }
 
-it.each<[string, string[], { file: string; tab: unknown; box: number[] }, Partial<Session>?]>([
+it.each<[string, string[], { file: string; tab: unknown; box: number[] }, Partial<Session>?, ((p: ImageParams) => void)?]>([
   [
     '原图 chosen shows the picture as made, a square of the area and about the middle of the 4:3 one it is now',
     ['原图'],
@@ -276,11 +341,48 @@ it.each<[string, string[], { file: string; tab: unknown; box: number[] }, Partia
     { file: asset(0), tab: expect.stringMatching(/当前种子 随机$/), box: [28, -24, 364, 364] },
     { runs: [{ node: 'p', kind: 'generate', state: 'running', progress: 0.4, preview: 1 }] } as unknown as Partial<Session>,
   ],
-])('in a focus view, %s', async (_, clicks, shown, session) => {
-  const page = reshaped(session)
+  [
+    'a step chosen once the picture’s results are deleted names itself over what it made',
+    ['test.edit:crop'],
+    { file: asset(1), tab: expect.stringMatching(/^test\.edit:crop/), box: [0, 0, 420, 315] },
+    {},
+    (p) => (p.results = []),
+  ],
+])('in a focus view, %s', async (_, clicks, shown, session, change) => {
+  const page = reshaped(session, change)
   for (const card of clicks) await page.fire('click', card)
   // The wire ends at the picture's left edge, whatever its shape.
   expect(large(page)).toEqual({ ...shown, wire: shown.box[0] })
+})
+
+it('原图 chosen in a focus view shows large only once its file is decoded, the picture before keeping its shape until then', async () => {
+  const page = reshaped()
+  const before = large(page)
+  let decoded: () => void = () => undefined
+  vi.spyOn(Image.prototype, 'decode').mockReturnValueOnce(new Promise<void>((done) => (decoded = done)))
+  await page.fire('click', '原图')
+  const loading = large(page)
+  await page.settle(decoded)
+  expect({ loading, loaded: large(page).file }).toEqual({ loading: before, loaded: asset(0) })
+})
+
+/** The name of the card chosen on `page`, the picture's own while none is. */
+const chosenOn = (page: ReturnType<typeof scene>) => page.tagged('div').find((d) => String(d['aria-pressed']) === 'true')?.['aria-label']
+
+it.each([
+  ['原图', '暂停', 1],
+  ['原图', '播放位置', 0],
+  ['test.edit:crop', '暂停', 1],
+  ['test.edit:crop', '播放位置', 0],
+])('in a focus view, %s chosen on a clip stays chosen at a click on its %s, which pauses it %d times', async (card, control, times) => {
+  const page = reshaped({}, (p) => {
+    for (const clip of [...p.results, ...Object.values(p.outputs)]) clip.kind = 'video'
+  })
+  await page.fire('click', card)
+  const pause = vi.fn()
+  await page.fire('loadedmetadata', '灯塔', {}, { pause })
+  await page.fire('click', control)
+  expect({ chosen: chosenOn(page), paused: pause.mock.calls.length }).toEqual({ chosen: card, paused: times })
 })
 
 it.each<[string, string, { file: string; chosen: string }, Camera?]>([
@@ -300,8 +402,7 @@ it.each<[string, string, { file: string; chosen: string }, Camera?]>([
   // The page runs no frame here, so this is what it shows before the camera's first.
   await page.settle(() => page.view.closeDepth(600, editor))
   const { file, box } = large(page)
-  const chosen = page.tagged('div').find((d) => String(d['aria-pressed']) === 'true')?.['aria-label']
-  expect({ file, box, chosen }).toEqual({ ...after, box: [0, 0, 420, 315] })
+  expect({ file, box, chosen: chosenOn(page) }).toEqual({ ...after, box: [0, 0, 420, 315] })
 })
 
 it('a clip in its focus view plays on as one of its edit steps is chosen, and stands still as an older result is', async () => {

@@ -1,6 +1,7 @@
 import type { Preferences } from '@picreation/kernel/shared/api'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setMotion } from '../motion'
+import type { Camera } from './camera'
 import { View, ZOOM_REST } from './view'
 
 beforeEach(() => {
@@ -101,6 +102,46 @@ describe('flight', () => {
     void other.fly({ x: 0, y: 0, z: 1 }, 600)
     const out = [reached(), view.open?.depth]
     expect([into[1], out[1]]).toEqual([into[0], out[0]])
+  })
+
+  it.each([
+    ['on every frame, as the steps of a pinch ask', 16],
+    ['once more half way, as a second Esc does', 304],
+  ])('flies out of a picture as if asked once, when asked %s', (_, every) => {
+    setMotion({ motion: 'normal', still: [] })
+    const [once, often] = [new View(), new View()]
+    for (const view of [once, often]) view.openFocus('a')
+    vi.advanceTimersByTime(700)
+    once.closeDepth()
+    const depths = Array.from({ length: 40 }, (_, frame) => {
+      if ((frame * 16) % every === 0) often.closeDepth()
+      vi.advanceTimersByTime(16)
+      return { once: once.open?.depth, often: often.open?.depth }
+    })
+    expect(depths.map((d) => d.often)).toEqual(depths.map((d) => d.once))
+    expect(often.open).toBeNull()
+  })
+
+  it.each<[string, (view: View) => void, Camera]>([
+    [
+      'asked again once another move of the camera cut its flight short',
+      (view) => {
+        view.setCamera({ x: 5, y: 0, z: 1 })
+        view.closeDepth()
+      },
+      { x: 5, y: 0, z: 1 },
+    ],
+    ['sent into the editor instead', (view) => view.closeDepth(420, { x: 9, y: 9, z: 2 }), { x: 9, y: 9, z: 2 }],
+  ])('a picture on its way out still closes, %s', (_, then, camera) => {
+    setMotion({ motion: 'normal', still: [] })
+    const view = new View()
+    view.openFocus('a')
+    vi.advanceTimersByTime(700)
+    view.closeDepth()
+    vi.advanceTimersByTime(160)
+    then(view)
+    vi.advanceTimersByTime(700)
+    expect([view.open, view.camera]).toEqual([null, camera])
   })
 })
 

@@ -54,8 +54,8 @@ describe('zoomPath', () => {
 describe('focusTransform', () => {
   const from = { x: 40, y: -20, z: 0.6 }
   const to = { x: -700, y: -500, z: 2 }
-  /** Where `css` puts world point (x, y), its functions applied from the right as a browser does: [x, y, z] in px. */
-  const put = (css: string, x: number, y: number) =>
+  /** Where `css` puts world point (x, y, z), its functions applied from the right as a browser does: [x, y, z] in px. */
+  const put = (css: string, x: number, y: number, z = 0) =>
     [...css.matchAll(/(\w+)\(([^)]*)\)/g)].reverse().reduce(
       ([x, y, z], [call, name, args = '']) => {
         const [a = 0, b = 0, c = 0] = args.split(',').map(parseFloat)
@@ -66,7 +66,7 @@ describe('focusTransform', () => {
         if (name === 'rotateZ') return [x * cos - y * sin, x * sin + y * cos, z] as const
         throw new Error(`cannot follow ${call}`)
       },
-      [x, y, 0] as readonly [number, number, number],
+      [x, y, z] as readonly [number, number, number],
     )
 
   // Turned or leaning at any moment of the flight, the picture would not face the camera, which it does all the way in.
@@ -88,5 +88,10 @@ describe('focusTransform', () => {
   ])('%s', (_, depth, camera) => {
     const at = toScreen(camera, { x: 500, y: 400 })
     expect(put(focusTransform(from, to, depth, viewport), 500, 400)).toEqual([at.x, at.y, 0])
+  })
+
+  // The camera is fitted to cards whose depth grows with the zoom, as their size does (`depthPoint`).
+  it('enlarges how far a card stands out of the picture’s plane as much as the card', () => {
+    expect(put(focusTransform(from, to, 1, viewport), 500, 400, 30)[2]).toBe(30 * to.z)
   })
 })

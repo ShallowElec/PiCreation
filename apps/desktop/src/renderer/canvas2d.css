@@ -886,6 +886,12 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
+/* Makes its line as tall as that of the larger word beside it, so that, both centred, they share a baseline. */
+.card2d-estimate::before {
+  content: '\200b' / '';
+  font-size: 13px;
+}
+
 .card2d-warn {
   min-width: 0;
   overflow: hidden;
@@ -3496,9 +3502,9 @@ body,
  * The further back in 3D an older result, or the card for the rest of them, stands, the more the page's background covers
  * it (--faded, FocusScene.tsx), so the picture in front stands out of the stack; the one pointed at or chosen shows as
  * it is. A cover rather than a filter, which would draw each card apart from the 3D scene first, on every frame the
- * camera flies.
+ * camera flies. It comes before what the card holds, so the number of the rest (.focus-rest) lies over it.
  */
-.focus-card:is(.result, .more):not(:hover, .chosen)::after {
+.focus-card:is(.result, .more):not(:hover, .chosen)::before {
   content: '';
   position: absolute;
   inset: 0;
@@ -3727,6 +3733,17 @@ body,
   justify-content: center;
   color: var(--sr-t3);
   font-size: 14px;
+}
+
+/* In 3D the stack hides the card but for a strip along its top and right, so the number of the rest is in that corner. */
+.focus-rest {
+  position: absolute;
+  top: 3px;
+  right: 7px;
+  color: var(--sr-t2);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 14px;
 }
 
 .focus-plugin {

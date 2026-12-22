@@ -218,6 +218,7 @@ export class View {
     // Every move of the camera starts by ending the one before, so a flight taken over is over.
     this.flight = 0
     this.#heading = null
+    if (this.open?.closing) this.open = { ...this.open, closing: false }
     const landing = this.#landing
     this.#landing = null
     landing?.(arrived)
@@ -253,15 +254,15 @@ export class View {
   /**
    * Flies the camera back out of the open picture's focus view in `ms`, onto the camera `onto` if given, the editor's,
    * else onto the canvas's camera behind it (`Open.back`), else staying where it is. The focus view hears that it is
-   * left for the canvas (`Open.closing`) before the camera starts to move, as the canvas hears that a picture opens.
+   * left for the canvas (`Open.closing`) before the camera starts to move, as the canvas hears that a picture opens. On
+   * its way there already, it carries on: each step of a pinch asks again, and eased in anew each time it would get
+   * nowhere until the fingers stopped.
    */
   closeDepth(ms = FOCUS_MS, onto?: Camera): void {
-    if (!this.open) return
+    if (!this.open || (this.open.closing && !onto)) return
     const { depth: start } = this.open
     const from = this.camera
     const to = onto ?? this.open.back
-    this.open = { ...this.open, closing: !onto }
-    this.#emit()
     this.#tween(
       ms * start,
       true,
@@ -274,6 +275,9 @@ export class View {
         this.open = null
       },
     )
+    // Said once the tween has ended the move before it, which takes this back.
+    this.open = { ...this.open, closing: !onto }
+    this.#emit()
   }
 
   /** A `flight` takes the camera somewhere else; a plain glide is a nudge where it already is, however long it takes. */
