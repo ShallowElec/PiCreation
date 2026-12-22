@@ -268,8 +268,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     startDraft,
     steps,
   })
-  const { actions, variant, openDepth, enterEdit, canEdit, exitEdit, chooseStep, drawFrom, imageToVideo, imageToVideoBlocker, sameAs } =
-    edit
+  const { actions, variant, openDepth, enterEdit, canEdit, exitEdit, chooseStep, drawFrom, imageToVideo, sameAs } = edit
   /** Escape on the draft: it is left, kept or not (`leaveDraft`), and the camera goes back to where it came to it from. */
   const escapeDraft = () => {
     const back = edit.beforeDraft()
@@ -523,11 +522,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     reference: () => {
       if (!drawFrom(id)) chooseFrom(id, 'image')
     },
-    ...(!imageToVideoBlocker() && {
-      imageToVideo: () => {
-        if (!imageToVideo(id)) chooseFrom(id, 'video')
-      },
-    }),
+    imageToVideo: () => {
+      if (!imageToVideo(id)) chooseFrom(id, 'video')
+    },
     compare: () => void compareResults(id),
     focus: () => openDepth(id),
     ...(canEdit(id) && { edit: () => enterEdit(id) }),

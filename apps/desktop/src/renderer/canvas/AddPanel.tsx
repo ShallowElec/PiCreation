@@ -3,18 +3,24 @@
  * Both sit over the canvas at the point they opened from, kept inside the window, and hold the keys while they show.
  */
 import { newPictureRecipe } from '@picreation/kernel/shared/standing'
+import { placeOf } from '@picreation/kernel/shared/image'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { failed } from '../actions'
+import { api } from '../bridge'
 import * as icon from '../icons'
 import { isEnter } from '../keys'
 import { holdModal } from '../modal'
+import { jump, placeAt } from '../places/places'
 import { moveInMenu } from '../popover'
 import { useKeymap, useWhenContext } from '../registry'
 import { holds, useStore, type Store } from '../store'
+import { toast } from '../toast'
 import { Chip, Stat } from '../ui/labels'
 import { addRows, chipsOf, SECTIONS, shownRows, type AddFrom, type AddRow, type Category } from './addRows'
 import type { Point, Rect } from './camera'
 import { MenuBadge } from './controls'
 import { intersects } from './geometry'
+import { PlaceChooser } from './ModelPicker'
 
 /** The panel's width and its greatest height. */
 export const PANEL = { w: 340, h: 460 }
@@ -161,15 +167,18 @@ export function AddPanel({
   const context = useWhenContext(store)
   const keymap = useKeymap(store)
   const [query, setQuery] = useState('')
-  const [category, setCategory] = useState<Category | 'all'>(() => (from.from === 'output' ? (from.category ?? 'all') : 'all'))
+  const shortcut = from.from === 'output' && from.category
+  const [category, setCategory] = useState<Category | 'all'>('all')
   const [active, setActive] = useState(0)
+  const [asking, setAsking] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
   const [now] = useState(() => Date.now())
   const model = useStore(store, (s) => newPictureRecipe(s.settings, s.backend).model)
   const rows = useMemo(
     () => addRows({ from, mayEdit, doc, backend, envs, entries, context, keymap, solo, canEdit, query, model, now, pasteBlocked }),
     [from, mayEdit, doc, backend, envs, entries, context, keymap, solo, canEdit, query, model, now, pasteBlocked],
   )
-  const shown = shownRows(rows, category, query, recent)
+  const shown = shownRows(rows, shortcut || category, query, recent)
   const current = shown[Math.min(active, shown.length - 1)]?.row
   const ref = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLInputElement>(null)
@@ -180,7 +189,12 @@ export function AddPanel({
     activeRow.current?.scrollIntoView({ block: 'nearest' })
   }, [active])
 
-  const choose = (row: AddRow | undefined) => row && !row.disabled && pick(row)
+  const choose = (row: AddRow | undefined) => {
+    if (!row || row.disabled) return
+    if (!row.places) return pick(row)
+    if (!holds(store.state, 'run')) return toast('选择运行位置需要运行权限')
+    setAsking(row.key)
+  }
   const keys = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
@@ -209,6 +223,61 @@ export function AddPanel({
 
   // Only a wire's end is a point to keep clear; elsewhere `at` is where the panel's corner was asked to be.
   const box = from.from === 'output' ? panelSpot(at, room, source, others) : inside(at, PANEL, room)
+  const requested = asking && rows.find((row) => row.key === asking)
+  if (requested && requested.action.do === 'picture' && requested.action.model && (requested.places || saving)) {
+    const id = requested.action.model
+    const select = async (where: string) => {
+      if (saving) return
+      setSaving(true)
+      try {
+        await api.runOn(id, where)
+        if (!ref.current) return
+        if (placeOf(store.state.backend, id) === where) pick(requested)
+        else toast('运行位置已更改，请重新选择')
+        setAsking(null)
+      } finally {
+        setSaving(false)
+      }
+    }
+    return (
+      <div
+        ref={ref}
+        className="add-panel add-places"
+        style={{ left: box.x, top: box.y }}
+        role="dialog"
+        aria-label="选择运行位置"
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.stopPropagation()
+            if (!saving) setAsking(null)
+          } else if (moveInMenu(e.currentTarget, e.key)) e.preventDefault()
+        }}
+      >
+        <button className="menu-item" autoFocus disabled={saving} onClick={() => setAsking(null)}>
+          <icon.ArrowBack />
+          返回
+        </button>
+        <div inert={saving} aria-busy={saving}>
+          <PlaceChooser
+            store={store}
+            info={backend}
+            doc={doc}
+            library={store.state.models.models}
+            gpu={store.state.gpu}
+            model={id}
+            tier={store.state.settings.tier}
+            ask
+            places={requested.places}
+            choose={(where) => void select(where).catch(failed)}
+            onKeys={(plugin) => {
+              close()
+              jump(store, placeAt('engine', plugin))
+            }}
+          />
+        </div>
+      </div>
+    )
+  }
   // Beside the panel on the right, or on its left where the room has none there. Where both would cover the card it was
   // opened from, its run button and chips among them, or the wire's end, which the panel was placed off, it does not
   // show: the rows still say what each adds.
@@ -218,6 +287,7 @@ export function AddPanel({
   const clear = (left: number) => kept.every((r) => !intersects({ x: box.x + left, y: box.y, w: CARD_W, h: PANEL.h }, r))
   const cardLeft = kept.length ? sides.find((l) => fits(l) && clear(l)) : (sides.find(fits) ?? -CARD_W - GAP)
   let section: string | null = null
+  const searchLabel = shortcut ? '搜索模型' : '搜索卡片、模型、步骤、命令'
   return (
     <div
       ref={ref}
@@ -234,18 +304,20 @@ export function AddPanel({
         className="add-search"
         autoFocus
         value={query}
-        placeholder="搜索卡片、模型、步骤、命令"
-        aria-label="搜索卡片、模型、步骤、命令"
+        placeholder={searchLabel}
+        aria-label={searchLabel}
         onChange={(e) => narrow(() => setQuery(e.target.value))}
         onKeyDown={keys}
       />
-      <div className="add-chips">
-        {chipsOf(rows).map(([c, name]) => (
-          <Chip key={c} selected={c === category} onClick={() => narrow(() => setCategory(c))}>
-            {name}
-          </Chip>
-        ))}
-      </div>
+      {!shortcut && (
+        <div className="add-chips">
+          {chipsOf(rows).map(([c, name]) => (
+            <Chip key={c} selected={c === category} onClick={() => narrow(() => setCategory(c))}>
+              {name}
+            </Chip>
+          ))}
+        </div>
+      )}
       <div className="add-list" role="listbox" aria-label="可以添加的">
         {shown.length === 0 && <p className="add-none">{query ? '没有找到' : '这里没有可以添加的'}</p>}
         {shown.map(({ row, section: s }, i) => {

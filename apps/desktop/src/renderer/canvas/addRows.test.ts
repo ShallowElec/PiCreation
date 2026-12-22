@@ -230,9 +230,19 @@ it('a wire let go on empty canvas names each compatible model input instead of t
   expect(names(listed.filter((r) => r.section === 'steps'))).toEqual(['去背景'])
 })
 
+it('a wire does not offer an unavailable chosen location just because another one runs the model', () => {
+  const pinned = { ...backend, runsOn: { motion: 'offline' } }
+  const listed = rows({ from: 'output', node: 'lighthouse' }, { backend: pinned })
+  expect(names(shownRows(listed, 'video', '', []).map((item) => item.row))).toEqual(['Ending · 首帧', 'Ending · 尾帧'])
+})
+
 it('an output menu can open straight to compatible video inputs without hiding its role names', () => {
   const listed = rows({ from: 'output', node: 'lighthouse', category: 'video' })
   expect(names(shownRows(listed, 'video', '', []).map((item) => item.row))).toEqual(['Motion · 首帧', 'Ending · 首帧', 'Ending · 尾帧'])
+})
+
+it('the reference shortcut lists reference models without originals, base images or unrelated steps', () => {
+  expect(names(rows({ from: 'output', node: 'lighthouse', category: 'image' }))).toEqual(['Sketch · 参考图'])
 })
 
 it.each([

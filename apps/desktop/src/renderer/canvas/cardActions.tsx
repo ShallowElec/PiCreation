@@ -8,7 +8,18 @@ import type { ReactNode } from 'react'
 import { assetUrl, type BackendSummary, type RunState } from '@picreation/kernel/shared/api'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
-import { freshness, isVideo, olderMade, placeOf, readImage, shownResult, stepChain, type Recipe } from '@picreation/kernel/shared/image'
+import {
+  canStartFromPicture,
+  freshness,
+  isVideo,
+  kindOf,
+  olderMade,
+  placeOf,
+  readImage,
+  shownResult,
+  stepChain,
+  type Recipe,
+} from '@picreation/kernel/shared/image'
 import { staleSteps } from '@picreation/kernel/shared/steps'
 import { pageElsewhere, placeBlocker, type Blocker } from '@picreation/kernel/shared/standing'
 import { readWords } from '@picreation/kernel/shared/text'
@@ -40,10 +51,8 @@ export interface PictureVerbs {
   same(result?: number): void
   /** 用作参考: starts a new draft with it as the reference. */
   reference(): void
-  /** 图生视频: starts a video draft with this picture as its first frame. It never runs the draft. */
+  /** 图生视频: starts a video draft or asks how the picture should be used. It never runs the draft. */
   imageToVideo?: () => void
-  /** Set when no available model can make a video from a first frame. */
-  imageToVideoBlocked?: string
   /** 对比 of the result it shows with the one beside it, as C does with the picture alone selected. */
   compare?: () => void
 }
@@ -194,6 +203,7 @@ export function cardActions(
   const result = p?.results[p.current]
   const liked = !!result?.liked
   const shown = p && shownResult(p)
+  const mayUseImage = mayEdit && !!shown && kindOf(shown) === 'image'
   const copied = copy(doc, ids, stepFieldsOf(store.state.contributions.entries))
   const keepBlocked = p && act.keepLikedBlocker(p)
   // 导出 says what it hands out: 视频 or 图片 when they are all one kind, neither for some of each.
@@ -266,21 +276,20 @@ export function cardActions(
         run: one.verbs.compare,
       },
     one &&
-      mayEdit &&
-      !isVideo(one.p) &&
+      mayUseImage &&
       !!one.verbs.imageToVideo &&
-      one.verbs.imageToVideoBlocked === undefined && {
+      canStartFromPicture(store.state.backend, 'video') && {
         id: 'imageToVideo',
         label: '图生视频',
         group: 'make',
-        about: '把这张图作为首帧',
+        about: '用这张图新建视频',
         icon: <icon.Film />,
         bar: true,
         run: one.verbs.imageToVideo,
       },
     one &&
-      mayEdit &&
-      !isVideo(one.p) && {
+      mayUseImage &&
+      canStartFromPicture(store.state.backend, 'image') && {
         id: 'reference',
         label: '用作参考',
         group: 'make',

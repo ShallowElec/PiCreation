@@ -554,6 +554,7 @@ export function PlaceChooser({
   refs = [],
   tier,
   ask,
+  places,
   choose,
   onKeys,
 }: {
@@ -570,13 +571,15 @@ export function PlaceChooser({
   tier: string
   /** The first time: the chooser says it asks once. */
   ask: boolean
+  /** When adding from a picture, only locations that accept the requested use. */
+  places?: readonly string[]
   choose(backend: string): void
   onKeys(plugin: string): void
 }) {
   const envs = useStore(store, (s) => s.envs)
   const results = Object.values(doc.nodes).flatMap((node) => readImage(node)?.results ?? [])
   const at = placeOf(info, model)
-  const entries = placesOf(info, model).flatMap((p) => info.models.find((m) => m.id === model && m.backend === p) ?? [])
+  const entries = (places ?? placesOf(info, model)).flatMap((p) => info.models.find((m) => m.id === model && m.backend === p) ?? [])
   const name = modelTitle(info, library, { model, refs })
   // The kernel checks a picture only where it runs now, so another place's time is what it declares or took before.
   const check = useCheck(store, node, [])?.[0]?.result
@@ -598,7 +601,11 @@ export function PlaceChooser({
   return (
     <div className="places">
       <div className="menu-head">选择「{name}」的运行位置</div>
-      {ask && <p className="places-note">第一次用这个模型时问一次，之后记住。随时可以在「运行于」中改。</p>}
+      {ask && (
+        <p className="places-note">
+          {places ? '记住本次选择，可在「运行于」更改。' : '第一次用这个模型时问一次，之后记住。随时可以在「运行于」中改。'}
+        </p>
+      )}
       {entries.map((m) => {
         const { name: where, cloud } = placeName(info, m.backend)
         const id = machineOf(m.backend)
@@ -610,7 +617,10 @@ export function PlaceChooser({
         const tip = away ?? blocker?.reason ?? unreachedTip(info, m.backend)
         const price = m.prices?.find((p) => p.tier === tier) ?? m.prices?.[0]
         // A machine's rate is its chip; one not heard of yet may have one.
-        const cost = price ? priceText(price) : cloud ? '价格未知' : id === undefined || (machine && !machine.rate) ? '免费' : undefined
+        let cost: string | undefined
+        if (price) cost = price.amount ? priceText(price) : '免费'
+        else if (!machine?.rate && (cloud || platform?.billed)) cost = '价格未知'
+        else if (id === undefined || (machine && !machine.rate)) cost = '免费'
         const s = seconds.get(m.backend)
         const size = entryOf(m, library)?.size
         const vram = id === undefined ? gpu.devices[0]?.totalBytes : machine?.gpus?.[0]?.totalBytes

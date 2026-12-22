@@ -74,6 +74,14 @@ function reviewing(review: Review, scopes: string[] = ['view', 'edit', 'run'], o
 
 const opened = openReview(['p'], pictures)!
 
+it('review has no reference shortcut when no model can take a reference', () => {
+  expect(
+    reviewing(opened)
+      .said()
+      .some((s) => s.startsWith('用作参考')),
+  ).toBe(false)
+})
+
 it.each([
   ['a page that may edit', ['view', 'edit', 'run'], true],
   ['a page that may only view', ['view'], false],

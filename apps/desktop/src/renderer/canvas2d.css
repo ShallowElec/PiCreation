@@ -4179,6 +4179,34 @@ body,
   max-height: 460px;
 }
 
+.add-places {
+  overflow: auto;
+  padding: 6px;
+}
+
+.add-places > .menu-item {
+  justify-content: flex-start;
+  align-items: center;
+  gap: 6px;
+}
+
+.add-places .place-pick {
+  flex-flow: row wrap;
+  align-items: center;
+}
+
+.add-places .place-stats .ui-stat:only-child {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.add-places .menu-head {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .add-search {
   flex: none;
   height: 36px;

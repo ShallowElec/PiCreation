@@ -1,4 +1,5 @@
 import {
+  canMake,
   currentResult,
   fitChange,
   inputEdges,
@@ -411,6 +412,7 @@ export function useEditMode(m: EditMode) {
         (m) =>
           m.id === settings.model &&
           placeOf(backend, m.id) === m.backend &&
+          canMake(backend, m.id, output) &&
           modelInputs(backend, m.id, output).images.some((input) => input.role === role),
       )?.id
       if (!model) return false
@@ -432,18 +434,6 @@ export function useEditMode(m: EditMode) {
 
   /** A video draft with `id` as its first frame; selection never changes model or run location. */
   const imageToVideo = useCallback((id: string) => startFrom(id, 'video', 'first'), [startFrom])
-
-  /** The selected model is the only automatic 图生视频 shortcut. Other compatible choices are presented by the add menu. */
-  const imageToVideoBlocker = useCallback(() => {
-    const { backend } = store.state
-    return runnableModels(backend).some(
-      (model) =>
-        placeOf(backend, model.id) === model.backend &&
-        modelInputs(backend, model.id, 'video').images.some((input) => input.role === 'first'),
-    )
-      ? undefined
-      : '没有可用的图生视频模型'
-  }, [store])
 
   /**
    * A new picture beside `id` with the settings of its result `result`, by default the one it shows (做同款): the recipe
@@ -612,7 +602,6 @@ export function useEditMode(m: EditMode) {
     moveChosen,
     drawFrom,
     imageToVideo,
-    imageToVideoBlocker,
     sameAs,
     beforeDraft,
   }

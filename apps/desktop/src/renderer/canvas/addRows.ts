@@ -13,7 +13,7 @@ import {
   connectBlocker,
   currentResult,
   kindOf,
-  modelInputs,
+  pictureTargets,
   placeOf,
   readImage,
   runnableModels,
@@ -96,6 +96,8 @@ export interface AddRow {
   search?: string
   /** Where a model runs, as an icon at the right. */
   runsOn?: 'local' | 'cloud' | 'machine'
+  /** Places that can take this precise input when a model's location still needs to be chosen. */
+  places?: string[]
   /** Why it cannot be used now; the row stays, saying so. */
   disabled?: string
   /**
@@ -161,6 +163,7 @@ export function addRows(s: AddSources): AddRow[] {
   const source = from.from === 'output' ? readImage(s.doc.nodes[from.node]) : null
   // A video feeds nothing a picture takes; only the steps that edit it apply to it.
   const feeds = !source || mediaOf(source) === 'image'
+  if (from.from === 'output' && from.category) return feeds ? wireRows(s, from.category) : []
   return [
     ...(from.from === 'canvas' ? topRows(s) : []),
     ...(feeds && from.from !== 'output' ? nodeRows(s) : []),
@@ -315,10 +318,9 @@ function nodeRows(s: AddSources): AddRow[] {
  * do, where it runs, and its price or about how long a run takes, from the project's own runs when its backend does
  * not say.
  */
-function modelFacts(s: Project, m: BackendModel): Pick<AddRow, 'runsOn'> & { about: AddRow['about'] } {
+function modelFacts(s: Project, m: BackendModel, at = placeOf(s.backend, m.id)): Pick<AddRow, 'runsOn'> & { about: AddRow['about'] } {
   const { backend, doc } = s
   const results = Object.values(doc.nodes).flatMap((n) => readImage(n)?.results ?? [])
-  const at = placeOf(backend, m.id)
   const where = at === undefined ? undefined : backend.backends.find((b) => b.id === at)
   const here = backend.models.find((x) => x.id === m.id && x.backend === at) ?? m
   const prices = where ? (here.prices ?? []) : []
@@ -348,40 +350,50 @@ function startsWith(s: Project, model: string | undefined, text: string): AddRow
   return { text, ...(m ? modelFacts(s, m).about : {}) }
 }
 
+function wireRows(s: AddSources, shortcut?: 'image' | 'video'): AddRow[] {
+  const groups = Map.groupBy(
+    pictureTargets(s.backend, shortcut),
+    ({ model, output, input }) => `model:${model.id}:${output}:${input.name === '原图' ? 'source' : input.role}`,
+  )
+  return [...groups].map(([key, targets]) => {
+    const { model, output, input } = targets[0]!
+    const at = placeOf(s.backend, model.id)
+    // A single eligible place already has a price, even if the user still needs to confirm that location.
+    const { runsOn, about } = modelFacts(s, model, targets.length === 1 ? model.backend : at)
+    return {
+      key,
+      section: 'models',
+      name: `${model.name} · ${input.name}`,
+      search: `${model.name} ${input.name}`,
+      tile: output,
+      category: output,
+      ...(runsOn && { runsOn }),
+      ...(at === undefined && { places: targets.map((t) => t.model.backend) }),
+      action: { do: 'picture', output, model: model.id, role: input.role },
+      about: { text: model.note ? `作为${input.name}。${model.note}` : `作为${input.name}`, ...about },
+    }
+  })
+}
+
 function modelRows(s: AddSources): AddRow[] {
   const { backend, from } = s
+  if (from.from === 'output') return wireRows(s)
   const seen = new Set<string>()
   return runnableModels(backend).flatMap((m): AddRow[] => {
     if (seen.has(m.id)) return []
     seen.add(m.id)
     const { runsOn, about } = modelFacts(s, m)
     const outputs = (['image', 'video'] as const).filter((output) => canMake(backend, m.id, output))
-    if (from.from !== 'output')
-      return outputs.map((output) => ({
-        key: `model:${m.id}:${output}`,
-        section: 'models',
-        name: m.name,
-        tile: output,
-        category: output,
-        ...(runsOn ? { runsOn } : {}),
-        action: { do: 'picture', output, model: m.id },
-        about: { ...(m.note ? { text: m.note } : {}), ...about },
-      }))
-    // A pure text model has no place in this list. A model that takes a picture in several ways gets one explicit row
-    // for each, so choosing a row cannot silently reinterpret 底图 or 构图 as 首帧.
-    return outputs.flatMap((output) =>
-      modelInputs(backend, m.id, output).images.map((input) => ({
-        key: `model:${m.id}:${output}:${input.role}`,
-        section: 'models' as const,
-        name: `${m.name} · ${input.name}`,
-        search: `${m.name} ${input.name}`,
-        tile: output,
-        category: output,
-        ...(runsOn ? { runsOn } : {}),
-        action: { do: 'picture' as const, output, model: m.id, role: input.role },
-        about: { text: m.note ? `作为${input.name}。${m.note}` : `作为${input.name}`, ...about },
-      })),
-    )
+    return outputs.map((output) => ({
+      key: `model:${m.id}:${output}`,
+      section: 'models',
+      name: m.name,
+      tile: output,
+      category: output,
+      ...(runsOn ? { runsOn } : {}),
+      action: { do: 'picture', output, model: m.id },
+      about: { ...(m.note ? { text: m.note } : {}), ...about },
+    }))
   })
 }
 

@@ -853,6 +853,29 @@ export const runnableModels = <M extends { backend: string; lacking?: readonly s
   info: { models: M[] } & Pick<BackendInfo, 'backends'>,
 ): M[] => info.models.filter((m) => !m.lacking?.length && !m.approval && info.backends.some((b) => b.id === m.backend && canRun(b)))
 
+/** Different engines can offer different inputs for the same file. Until a location is chosen, check each separately. */
+export function* pictureTargets(info: BackendInfo, shortcut?: 'image' | 'video') {
+  for (const model of runnableModels(info)) {
+    const chosen = info.runsOn[model.id]
+    if (chosen !== undefined && chosen !== model.backend) continue
+    const here = { models: [model], backends: info.backends }
+    for (const output of ['image', 'video'] as const) {
+      if (shortcut && shortcut !== output) continue
+      if (!canMake(here, model.id, output)) continue
+      for (const input of modelInputs(here, model.id, output).images) {
+        // 用作参考 promises that exact role. 图生视频 lets the user choose how the picture feeds a video.
+        if (shortcut === 'image' && input.role !== 'reference') continue
+        yield { model, output, input }
+      }
+    }
+  }
+}
+
+/** Never open a shortcut with no choices. */
+export function canStartFromPicture(info: BackendInfo, output: 'image' | 'video'): boolean {
+  return !pictureTargets(info, output).next().done
+}
+
 /** The model a new video starts with, wherever one is started: the first that makes videos and can run now; undefined when none can. */
 export const videoModel = (info: BackendInfo): string | undefined => runnableModels(info).find((m) => canMake(info, m.id, 'video'))?.id
 

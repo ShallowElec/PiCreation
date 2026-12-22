@@ -1,5 +1,6 @@
 import type { Contribution, Session } from '@picreation/kernel/shared/api'
 import { expect, it, vi } from 'vitest'
+import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { AddPanel, ContextMenu, PANEL, panelSpot } from './AddPanel'
@@ -28,11 +29,70 @@ function page(recentAdds: string[] = []) {
     backend: { models: [], backends: [], runsOn: {} },
     contributions: { entries },
     downloads: { downloads: [] },
+    envs: [],
+    settings: { model: '', tier: '', width: 512, height: 512, count: 1 },
+    models: { models: [] },
+    gpu: { devices: [] },
     preferences: { keys: {}, recentAdds },
     principal: { scopes: ['view', 'edit', 'run'] },
   }
   return new Store(session as unknown as Session, { state: 'idle' })
 }
+
+it('a first frame is offered at a compatible second location and opens no draft until the user chooses it', async () => {
+  const store = page()
+  const model = { id: 'v', name: 'Motion', tiers: [''] }
+  const offers = { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] }
+  store.set({
+    backend: {
+      models: [
+        { ...model, backend: 'local', capabilities: ['text-to-video'] },
+        { ...model, backend: 'web', capabilities: ['image-to-video'] },
+      ],
+      backends: [
+        { id: 'local', name: '本机引擎', ready: true, offers },
+        { id: 'web', name: '视频平台', ready: true, billed: true, offers },
+      ],
+      runsOn: {},
+    } as unknown as Session['backend'],
+  })
+  const pick = vi.fn()
+  const runOn = vi.spyOn(api, 'runOn').mockImplementation(async (id, where) => {
+    store.set({ backend: { ...store.state.backend, runsOn: { [id]: where } } })
+  })
+  try {
+    const shown = mount(
+      <AddPanel
+        store={store}
+        from={{ from: 'output', node: 'p', category: 'video' }}
+        at={{ x: 600, y: 300 }}
+        room={{ x: 0, y: 0, w: 1440, h: 900 }}
+        solo={null}
+        canEdit={() => true}
+        close={() => undefined}
+        pick={pick}
+      />,
+    )
+    expect(shown.text()).toContain('视频平台')
+    expect(shown.text()).toContain('价格未知')
+    await shown.click('Motion · 首帧')
+    expect(shown.said()).toContain('视频平台')
+    expect(shown.said()).not.toContain('本机引擎')
+    expect(shown.text()).toContain('价格未知')
+    expect(shown.text()).not.toContain('免费')
+    await shown.click('返回')
+    expect(runOn).not.toHaveBeenCalled()
+    expect(pick).not.toHaveBeenCalled()
+    await shown.click('Motion · 首帧')
+    await shown.click('视频平台')
+    expect(runOn.mock.calls).toEqual([['v', 'web']])
+    expect(pick).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ action: { do: 'picture', model: 'v', output: 'video', role: 'first' } }),
+    )
+  } finally {
+    runOn.mockRestore()
+  }
+})
 
 function panel(recentAdds?: string[]) {
   const picked: string[] = []

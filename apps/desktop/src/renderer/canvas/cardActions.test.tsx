@@ -109,11 +109,79 @@ it.each([
   })
 })
 
+function withInputs() {
+  const store = page(['view', 'edit', 'run'], true)
+  store.set({
+    backend: {
+      models: [
+        { id: 'm', backend: 'b', name: 'Sketch', tiers: [''], capabilities: ['text-to-image', 'references'] },
+        { id: 'v', backend: 'b', name: 'Motion', tiers: [''], capabilities: ['image-to-video'] },
+      ],
+      backends: [{ id: 'b', ready: true, name: '本机' }],
+      runsOn: {},
+    } as unknown as Session['backend'],
+  })
+  return store
+}
+
+it.each([
+  ['no installed models', [], []],
+  ['text only', ['text-to-image', 'text-to-video'], []],
+  ['a base image only', ['image-to-image'], []],
+  ['a reference for video only', ['text-to-video', 'references'], ['图生视频']],
+  ['a video first frame', ['image-to-video'], ['图生视频']],
+  ['a reference picture', ['text-to-image', 'references'], ['用作参考']],
+])('the picture toolbar and menu only open compatible choices with %s', async (_, capabilities, expected) => {
+  const store = page(['view', 'edit', 'run'], false)
+  if (capabilities.length)
+    store.set({
+      backend: {
+        models: [{ id: 'm', backend: 'b', capabilities }],
+        backends: [{ id: 'b', ready: true, billed: true }],
+        runsOn: {},
+      } as unknown as Session['backend'],
+    })
+  const verbs = { variant: none, same: none, reference: none, imageToVideo: none }
+  const toolbar = mount(<CardTools store={store} id="p" verbs={verbs} />)
+  const menu = await menuOf(store, ['p'], { verbs: () => verbs })
+  const choices = ['图生视频', '用作参考']
+  expect(choices.filter((name) => toolbar.said().some((s) => s.startsWith(name)))).toEqual(expected)
+  expect(choices.filter((name) => entry(menu, name))).toEqual(expected)
+})
+
+it('the video shortcut follows the compatible location until the user chooses another one', async () => {
+  const store = withInputs()
+  const backend = store.state.backend
+  const clip = backend.models[1]!
+  store.set({
+    backend: {
+      ...backend,
+      models: [{ ...clip, backend: 'other', capabilities: ['text-to-video'] }, clip],
+      backends: [...backend.backends, { ...backend.backends[0]!, id: 'other' }],
+    },
+  })
+  const verbs = { variant: none, same: none, reference: none, imageToVideo: none }
+  const toolbar = mount(<CardTools store={store} id="p" verbs={verbs} />)
+  expect(toolbar.said().some((name) => name.startsWith('图生视频'))).toBe(true)
+  store.set({ backend: { ...store.state.backend, runsOn: { v: 'other' } } })
+  await toolbar.settle()
+  expect(toolbar.said().some((name) => name.startsWith('图生视频'))).toBe(false)
+})
+
+it('a picture without a result offers no shortcuts that need an image', () => {
+  const store = withInputs()
+  const p = store.state.doc.nodes.p!
+  store.set({ doc: { ...store.state.doc, nodes: { p: { ...p, params: { ...p.params, results: [] } } } } })
+  const verbs = { variant: none, same: none, reference: none, imageToVideo: none }
+  const toolbar = mount(<CardTools store={store} id="p" verbs={verbs} />)
+  expect(toolbar.said().filter((name) => /^(图生视频|用作参考)/.test(name))).toEqual([])
+})
+
 it('图生视频, 用作参考 and 做同款 are visible picture actions in that order', async () => {
   const imageToVideo = vi.fn()
   const reference = vi.fn()
   const verbs = { variant: none, same: none, reference, imageToVideo }
-  const toolbar = mount(<CardTools store={page(['view', 'edit', 'run'], true)} id="p" verbs={verbs} />)
+  const toolbar = mount(<CardTools store={withInputs()} id="p" verbs={verbs} />)
   const labels = toolbar.said()
   const index = (label: string) => labels.findIndex((name) => name.startsWith(label))
   const video = index('图生视频')
@@ -132,7 +200,7 @@ it('图生视频, 用作参考 and 做同款 are visible picture actions in that
 
 it('keeps creation tools together and the card’s duplicate like action in More', async () => {
   const verbs = { variant: none, same: none, reference: none, imageToVideo: none, focus: none, edit: none }
-  const toolbar = mount(<CardTools store={page(['view', 'edit', 'run'], true)} id="p" verbs={verbs} />)
+  const toolbar = mount(<CardTools store={withInputs()} id="p" verbs={verbs} />)
   const labels = toolbar.said().map((name) => name.split(/[： ]/)[0])
   expect(labels).toEqual(['变体', '编辑', '图生视频', '用作参考', '做同款', '聚焦', '更多'])
   await toolbar.click('更多')
@@ -448,7 +516,7 @@ it.each([
 })
 
 it('does not offer 用作参考 on a video because videos cannot be connected as references', async () => {
-  const store = page(['view', 'edit', 'run'], true)
+  const store = withInputs()
   const p = store.state.doc.nodes.p!
   const params = p.params as { results: object[] }
   const clip = { asset: `${'b'.repeat(64)}.mp4`, kind: 'video', width: 4, height: 3 }

@@ -8,7 +8,7 @@
  */
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { assetUrl, thumbUrl } from '@picreation/kernel/shared/api'
-import { kindOf, shownResult, stillOf, type ImageParams, type Result } from '@picreation/kernel/shared/image'
+import { canStartFromPicture, kindOf, shownResult, stillOf, type ImageParams, type Result } from '@picreation/kernel/shared/image'
 import { steppedWidth } from '@picreation/kernel/shared/thumbs'
 import { FocusBack } from '../chrome/TopClusters'
 import * as act from '../actions'
@@ -171,6 +171,7 @@ function trace(elements: Iterable<HTMLElement>, flights: Animation[]) {
 export function ReviewView({ store, review, pictures, commands, from, viewport, back, onClosed }: Props) {
   const key = useKeyOf(store)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const backend = useStore(store, (s) => s.backend)
   const shown = shownOf(review, pictures)
   const current = currentOf(review, pictures)
   const ms = duration('glide', STEP_MS)
@@ -435,7 +436,7 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
               <Recipe />
             </TextButton>
           )}
-          {mayEdit && (
+          {mayEdit && named && kindOf(named.r) === 'image' && canStartFromPicture(backend, 'image') && (
             <TextButton label="用作参考" disabled={!current} onClick={commands.reference}>
               <Plus />
             </TextButton>
