@@ -431,6 +431,7 @@ function stop(): void {
       await unlock()
     },
     (message) => kernel.log('warn', message),
+    () => kernel.logged(),
   )
 }
 process.on('SIGINT', stop)

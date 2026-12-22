@@ -9,7 +9,7 @@ import { stopAndExit } from './stopping'
 describe('a stop', () => {
   const said: string[] = []
   const exit = vi.fn()
-  const stopping = (last: Promise<void>) =>
+  const stopping = (last: Promise<void>, logged = Promise.resolve()) =>
     stopAndExit(
       async (next) => {
         next('the machines')
@@ -18,6 +18,7 @@ describe('a stop', () => {
         await last
       },
       (message) => said.push(message),
+      () => logged,
       exit,
     )
 
@@ -42,6 +43,17 @@ describe('a stop', () => {
     expect(exit).toHaveBeenCalledExactlyOnceWith(1)
     expect(said).toEqual(['could not stop the downloads: Error: disk full'])
   })
+
+  it.each<[string, () => Promise<void>, number]>([
+    ['fails', () => Promise.reject(new Error('disk full')), 0],
+    ['never ends', () => new Promise(() => undefined), 40_000],
+  ])('that %s leaves the log a second at most to be written before the process ends', async (_, last, ms) => {
+    void stopping(last(), new Promise(() => undefined))
+    await vi.advanceTimersByTimeAsync(ms + 999)
+    expect(exit).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(exit).toHaveBeenCalledExactlyOnceWith(1)
+  })
 })
 
 it.skipIf(process.platform === 'win32')(
@@ -54,7 +66,7 @@ it.skipIf(process.platform === 'win32')(
     import { open } from 'node:fs'
     import { stopAndExit } from ${JSON.stringify(new URL('./stopping.ts', import.meta.url).href)}
     open(${JSON.stringify(file)}, 'r', () => undefined)
-    setImmediate(() => stopAndExit(async () => undefined, console.error))
+    setImmediate(() => stopAndExit(async () => undefined, console.error, async () => undefined))
   `
     // With a channel, as a shell starts a kernel.
     const child = spawn(process.execPath, ['--input-type=module', '--eval', program], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] })

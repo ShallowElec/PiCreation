@@ -7,6 +7,8 @@
 const SAY_EVERY_S = 10
 /** When the process ends without it: before a server's gateway, after a minute, kills it with nothing said. */
 const MOST_S = 40
+/** How long the process stays for the log to be written, whose file may be on the drive that does not answer. */
+const LOG_MS = 1_000
 
 /**
  * Ends the process with `code`. Node's own exit waits for its threads: for a name looked up on a network that does not
@@ -21,11 +23,12 @@ function exitNow(code: number): void {
 
 /**
  * Runs `stop`, which tells `next` each part before it waits for it, then ends the process: with 0, or with 1 when it
- * failed or took `MOST_S`, `log` having said which part it was.
+ * failed or took `MOST_S`, `log` having said which part it was. `logged` resolves once what was said is in the log's file.
  */
 export async function stopAndExit(
   stop: (next: (part: string) => void) => Promise<void>,
   log: (message: string) => void,
+  logged: () => Promise<void>,
   exit: (code: number) => void = exitNow,
 ): Promise<void> {
   let part = ''
@@ -33,15 +36,18 @@ export async function stopAndExit(
   const saying = setInterval(() => {
     seconds += SAY_EVERY_S
     log(`still stopping after ${seconds} s, waiting for ${part}`)
-    if (seconds >= MOST_S) exit(1)
+    if (seconds >= MOST_S) void end(1)
   }, SAY_EVERY_S * 1000)
-  let code = 0
+  async function end(code: number) {
+    clearInterval(saying)
+    await Promise.race([logged(), new Promise((resolve) => setTimeout(resolve, LOG_MS))])
+    exit(code)
+  }
   try {
     await stop((name) => (part = name))
   } catch (error) {
     log(`could not stop ${part}: ${String(error)}`)
-    code = 1
+    return end(1)
   }
-  clearInterval(saying)
-  exit(code)
+  await end(0)
 }

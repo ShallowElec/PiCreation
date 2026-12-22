@@ -386,6 +386,8 @@ export interface Kernel extends Api {
   skillFile(path: string): Promise<Uint8Array | null>
   /** Adds a line of the kernel's own to the app's log, where the user reads what went wrong. */
   log(level: LogLevel, message: string): void
+  /** Resolves once the log's file has every line so far. */
+  logged(): Promise<void>
   /**
    * Answers a call of the admin channel (`ADMIN_CALLS`), by name, with its arguments as they arrived. Not a page call:
    * `serve` takes it only from this machine with the admin secret.
@@ -1603,6 +1605,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     mcp: (request, principal) => mcp.fetch(request, principal),
     skillFile: (path) => skills.file(path),
     log: (level, message) => logs.add('kernel', level, message),
+    logged: () => logs.close(),
     admin: (name, args) => admin.dispatch(name, args, {}),
     async close(next = () => undefined) {
       const part = <T>(name: string, work: T): T => {
