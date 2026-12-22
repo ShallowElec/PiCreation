@@ -165,6 +165,17 @@ it('marks a recent whose folder is gone as missing', async () => {
   expect(await library.list(OWNER)).toMatchObject([{ dir: gone, missing: true }])
 })
 
+it('calls a recent that is gone or cannot be read what it was called when last listed', async () => {
+  const gone = await project(join(root, '未命名项目 3'), '海边灯塔')
+  const damaged = await project(join(root, '未命名项目 4'), '旧城')
+  await library.opened(damaged, OWNER)
+  await library.opened(gone, OWNER)
+  await library.list(OWNER)
+  await rm(gone, { recursive: true })
+  await writeFile(join(damaged, 'project.json'), '{')
+  expect((await library.list(OWNER)).map((p) => p.name)).toEqual(['海边灯塔', '旧城'])
+})
+
 it('forgets a recent without touching its folder', async () => {
   const outside = await project(join(root, 'elsewhere', 'C'))
   await library.opened(outside, OWNER)

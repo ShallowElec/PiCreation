@@ -1257,6 +1257,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     await other?.close()
     if (unlock) await before?.unlock()
     await projects.opened(dir, account)
+    await projects.named({ [at]: opened.project.name }, account)
   }
 
   /** Where a model download goes on a kernel that runs on a server's worker: to the worker, for the person who asked. */
@@ -1695,7 +1696,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   await carried.load()
   await prefs.update({ installs: recordInstall(prefs.value.installs ?? [], { version, format: FORMAT, at: Date.now() }) })
   const notices = [await plugins.loadSecrets()]
-  const { projects: chosen, lastProject: last, recentProjects: recent = [] } = persons.get(OWNER)
+  const { projects: chosen, lastProject: last, recentProjects: recent = [], projectNames = {} } = persons.get(OWNER)
   backends.remember({
     get: (account) => persons.get(account).runsOn ?? {},
     save: (account, runsOn) => persons.patch(account, { runsOn }),
@@ -1727,14 +1728,15 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
    */
   const openFirst = async (): Promise<void> => {
     if (last) {
+      const name = projectNames[last] ?? basename(last)
       try {
         // Opened without its project.json, the folder would become a new, empty project under the name of theirs.
         if (await hasProject(last)) return await openProject(last, basename(last), OWNER)
         logs.add('kernel', 'warn', `could not find the last project ${last}`)
-        notices.push(`找不到上次的项目「${basename(last)}」`)
+        notices.push(`找不到上次的项目「${name}」`)
       } catch (error) {
         logs.add('kernel', 'warn', `could not reopen ${last}: ${messageOf(error)}`)
-        notices.push(`无法打开上次的项目「${basename(last)}」（${messageOf(error)}）`)
+        notices.push(`无法打开上次的项目「${name}」（${messageOf(error)}）`)
       }
     }
     for (;;) {
@@ -1759,7 +1761,13 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     // Before the project opens, so a run it picks up on a machine finds that machine's backends.
     await machines.sync()
     if (options.project === undefined) await openFirst()
-    else await openProject(options.project, basename(options.project), OWNER)
+    else {
+      await openProject(options.project, basename(options.project), OWNER)
+      // The gateway may know it only by the folder it was registered at.
+      void gateway
+        ?.ask('renamed', { name: current().project.name })
+        .catch((error: unknown) => logs.add('kernel', 'warn', `could not tell the gateway the project's name: ${messageOf(error)}`))
+    }
   }
   notice = notices.filter((said) => said !== undefined).join('；') || undefined
   const { sharesChanged } = options

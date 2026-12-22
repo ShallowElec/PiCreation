@@ -5,6 +5,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { cp, lstat, mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import type { ProjectDocument } from '@picreation/core'
 import { OWNER } from './auth'
 import { refsOf } from './bundle'
@@ -434,6 +435,17 @@ export class Projects {
     return this.#o.persons.patch(account, { lastProject: at, recentProjects: openedLast(this.#recent(account), at) })
   }
 
+  /** Keeps what the person's recent projects are called, by folder: as `read` now, else as they were before. */
+  async named(read: Record<string, string>, account: string): Promise<void> {
+    const { projectNames = {} } = this.#o.persons.get(account)
+    const names: Record<string, string> = {}
+    for (const dir of this.#recent(account)) {
+      const name = read[dir] ?? projectNames[dir]
+      if (name !== undefined) names[dir] = name
+    }
+    if (!isDeepStrictEqual(names, projectNames)) await this.#o.persons.patch(account, { projectNames: names })
+  }
+
   /**
    * A name for a project of the person's in `folder` that nothing there uses yet: `base`, `base 2`, … A name only a
    * letter's case apart from one in use counts as used: the file systems macOS and Windows use by default, and exFAT
@@ -499,6 +511,7 @@ export class Projects {
     const indexed = gateway ? await gateway.ask('list', { account }) : null
     const away = new Set(indexed?.filter((p) => p.elsewhere).map((p) => p.dir))
     const elsewhere = (dir: string) => (indexed ? away.has(dir) : !this.#inProjectsFolder(dir))
+    const names = indexed ? Object.fromEntries(indexed.map((p) => [p.dir, p.name])) : (this.#o.persons.get(account).projectNames ?? {})
     const shared = new Map(
       indexed?.flatMap(({ dir, owner, role }) => (owner === undefined ? [] : [[dir, { owner, ...(role ? { role } : {}) }] as const])),
     )
@@ -519,7 +532,8 @@ export class Projects {
         }
         const blank = {
           ...about,
-          name: basename(dir),
+          // Its folder keeps the name the app gave it, whatever the person has called the project since.
+          name: names[dir] ?? basename(dir),
           modified: 0,
           format: 0,
           pictures: 0,
@@ -556,6 +570,7 @@ export class Projects {
       }),
     )
     this.#read = read
+    if (!indexed) await this.named(Object.fromEntries([...read].map(([dir, { contents }]) => [dir, contents.name])), account)
     const listed = summaries.filter((s) => s !== null)
     this.#listed = new Map(listed.map((s) => [s.key, s.dir]))
     return listed.sort((a, b) => (a.opened ?? Infinity) - (b.opened ?? Infinity) || b.modified - a.modified)

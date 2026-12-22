@@ -683,7 +683,9 @@ describe("a server's people and their projects", () => {
     const owner = await ownerId()
     const projects = join(root, 'people', owner, 'projects')
     expect(await ask(url, a, cookie, { op: 'forget', account: owner, dir: join(projects, `项目${b}`) })).toEqual({ value: null })
-    expect(await ask(url, a, cookie, { op: 'list', account: owner })).toEqual({ value: [{ dir: join(projects, `项目${a}`) }] })
+    expect(await ask(url, a, cookie, { op: 'list', account: owner })).toEqual({
+      value: [{ dir: join(projects, `项目${a}`), name: `项目${a}` }],
+    })
     expect(existsSync(join(projects, `项目${b}`))).toBe(true)
   })
 
@@ -697,9 +699,9 @@ describe("a server's people and their projects", () => {
     await mkdir(join(home, '别处'))
     await ask(url, ids[0]!, cookie, { op: 'open', account: owner, dir: join(home, '别处') })
     expect((await ask(url, ids[0]!, cookie, { op: 'list', account: owner })).value).toEqual([
-      { dir: join(home, 'projects', `项目${ids[0]}`), elsewhere: true },
-      { dir: join(home, '作品', '未命名项目') },
-      { dir: join(home, '别处'), elsewhere: true },
+      { dir: join(home, 'projects', `项目${ids[0]}`), name: `项目${ids[0]}`, elsewhere: true },
+      { dir: join(home, '作品', '未命名项目'), name: '未命名项目' },
+      { dir: join(home, '别处'), name: '别处', elsewhere: true },
     ])
     expect(existsSync(join(home, '别处', 'project.json'))).toBe(true)
   })
@@ -1613,7 +1615,7 @@ describe('sharing a project', () => {
       const folder = await folderOf(project)
       expect(JSON.parse(echo.headers['x-picreation-principal']!)).toMatchObject({ granted: [folder] })
       const { value } = await ask(url, own, cookie, { op: 'list', account: memberId })
-      expect(value).toContainEqual({ dir: folder, owner: '阿明', role })
+      expect(value).toContainEqual({ dir: folder, name: '未命名项目', owner: '阿明', role })
     },
   )
 

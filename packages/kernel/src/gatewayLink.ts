@@ -20,13 +20,13 @@ export interface GatewayAsks {
   /** The project in folder `dir` of the person's, registered if it was not; answers its address. */
   open: { ask: { account: string; dir: string }; answer: { navigate: string } }
   /**
-   * The folders of the projects the person may open, each `elsewhere` when it is not in their projects folder, so it
-   * cannot be trashed, only forgotten, and with `owner`'s name when it is another's shared with them.
+   * The folders and names of the projects the person may open, each `elsewhere` when it is not in their projects folder,
+   * so it cannot be trashed, only forgotten, and with `owner`'s name when it is another's shared with them.
    */
-  list: { ask: { account: string }; answer: { dir: string; elsewhere?: true; owner?: string; role?: ProjectRole }[] }
+  list: { ask: { account: string }; answer: { dir: string; name: string; elsewhere?: true; owner?: string; role?: ProjectRole }[] }
   /** Renames the project in `dir`, another kernel's or none's. */
   rename: { ask: { account: string; dir: string; name: string }; answer: null }
-  /** The kernel's own project was renamed `name`. */
+  /** The kernel's own project is called `name`, as it opened or was renamed. */
   renamed: { ask: { name: string }; answer: null }
   /** Moves the project in `dir` to the trash, closing its pages first. */
   trash: { ask: { account: string; dir: string }; answer: { batch: string } }

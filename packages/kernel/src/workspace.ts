@@ -14,6 +14,8 @@ export const personSchema = z.object({
   lastProject: z.string().optional(),
   /** The projects opened last, most recent first; see projects.ts. */
   recentProjects: z.array(z.string()).optional(),
+  /** What each of `recentProjects` is called, by folder, as last read: one that is gone can no longer say. */
+  projectNames: z.record(z.string(), z.string()).optional(),
   settings: settingsSchema.optional(),
   /** The backend each model runs on, as the person chose it, by model id. */
   runsOn: z.record(z.string(), z.string()).optional(),

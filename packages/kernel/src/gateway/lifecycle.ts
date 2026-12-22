@@ -270,7 +270,7 @@ export class Lifecycle {
   }
 
   /**
-   * The folders of `account`'s projects, those outside their projects folder marked, then those shared with them with
+   * The folders and names of `account`'s projects, those outside their projects folder marked, then those shared with them with
    * their owner's name and the person's role; those trashed and gone from the trash since are forgotten.
    */
   async #list(account: string): Promise<GatewayAsks['list']['answer']> {
@@ -280,10 +280,12 @@ export class Lifecycle {
     return [
       ...projects.ownedBy(account).map((project) => ({
         dir: join(root, project.folder),
+        name: project.name,
         ...(directlyIn(folder, project.folder) ? {} : { elsewhere: true as const }),
       })),
       ...projects.sharedWith(account).map((project) => ({
         dir: join(root, project.folder),
+        name: project.name,
         owner: accounts.get(project.owner)?.name ?? project.owner,
         role: roleIn(project, account) === 'edit' ? ('edit' as const) : ('view' as const),
       })),

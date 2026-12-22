@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { API_VERSION, type ModelRef } from '@picreation/plugin-api'
 import { FORMAT } from './formats'
-import type { ShellMessage } from './cli'
+import type { KernelReport, ShellMessage } from './cli'
 import { fakeComfy } from '../../../plugins/backend-comfyui/test/fakeComfy.ts'
 import { GatewayLink } from './gatewayLink'
 import { createKernel, type Kernel } from './kernel'
@@ -168,6 +168,20 @@ describe('a project whose folder is gone', () => {
     await startedWith([join(dir, 'disk', '灯塔')])
     const { project, notice } = await kernel!.session()
     expect([project.dir, notice]).toEqual([join(projects, '未命名项目 2'), '找不到上次的项目「灯塔」'])
+  })
+
+  it.each([
+    ['as it was when it opened', async () => undefined, '灯塔'],
+    ['as it was renamed since', () => kernel!.renameProject('海边灯塔'), '海边灯塔'],
+  ])('is named %s, not by its folder, when the last one is gone at a start', async (_, since, name) => {
+    const last = join(dir, '未命名项目 3')
+    await withProject(last, '灯塔')
+    await startedWith([last])
+    await since()
+    await kernel!.close()
+    await rm(last, { recursive: true })
+    kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: projects, version: '1.2.3' })
+    expect((await kernel.session()).notice).toBe(`找不到上次的项目「${name}」`)
   })
 
   it('says besides that the saved credentials cannot be read', async () => {
@@ -736,6 +750,24 @@ it('opens the project a server gives it, and no other', async () => {
     await expect(kernel.newProject()).rejects.toThrow('每个项目在自己的页面里打开')
     await expect(kernel.openProject(join(dir, 'projects', '山间'))).rejects.toThrow('每个项目在自己的页面里打开')
     expect((await kernel.session()).project.dir).toBe(project)
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('tells a server what its project is called, which the folder it was registered at may not say', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const project = join(dir, 'projects', '未命名项目 3')
+  await withProject(project, '海边灯塔')
+  const reports: KernelReport[] = []
+  const gateway = new GatewayLink(
+    (report) => reports.push(report),
+    () => undefined,
+  )
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), project, version: '1.2.3', gateway })
+  try {
+    expect(reports).toMatchObject([{ type: 'ask', ask: { op: 'renamed', name: '海边灯塔' } }])
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })

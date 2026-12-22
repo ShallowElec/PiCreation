@@ -139,6 +139,7 @@ export class ProjectIndex {
 
   /** Entries are changed as they are, so the kernel of one, which holds it, follows. */
   async rename(project: ProjectEntry, name: string): Promise<void> {
+    if (project.name === name) return
     project.name = name
     await this.#save()
   }
