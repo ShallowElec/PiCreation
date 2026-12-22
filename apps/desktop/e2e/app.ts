@@ -283,7 +283,9 @@ export async function makePicture(window: Page, at: [number, number], prompt: st
   await expect(window.locator('.inspector')).toBeVisible()
 }
 
-export const node = (window: Page, name: string) => window.locator('.node', { has: window.locator(`.card2d-media img[alt="${name}"]`) })
+// Only the main picture names a card. Editing swaps the canvas media for the editor's pile.
+export const node = (window: Page, name: string) =>
+  window.locator('.node', { has: window.locator(`:is(.card2d-media, .pile .card) img[alt="${name}"]`) })
 
 /** The canvas captures a line's pointer. Enter the card first, then aim at the named area it reveals. */
 export async function aimInput(window: Page, card: Locator, role: 'reference' | 'init' | 'control' | 'first' | 'last' | 'prompt') {

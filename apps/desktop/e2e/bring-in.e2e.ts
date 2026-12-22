@@ -66,7 +66,7 @@ test('text pasted onto the canvas starts a new picture with it as the descriptio
   }
 })
 
-test('two image files dragged over the canvas glow where they will land, and land there clear of the picture under them', async () => {
+test('two files dropped on a picture preview their places and land clear of it as references once chosen', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -95,10 +95,16 @@ test('two image files dragged over the canvas glow where they will land, and lan
     expect(glows.some((g) => overlap(g, under))).toBe(false)
     await canvas.dispatchEvent('drop', { dataTransfer, ...at })
     await expect(window.locator('.drop-glow')).toHaveCount(0)
+    const uses = window.getByRole('menu')
+    await expect(uses.getByRole('menuitem', { name: /^底图/ })).toBeDisabled()
+    await expect(uses.getByRole('menuitem', { name: /^构图/ })).toBeDisabled()
+    await expect(node(window, '红')).toHaveCount(0)
+    await uses.getByRole('menuitem', { name: '参考图', exact: true }).click()
     // The camera may have moved to bring them in, so the picture under them is measured again with the camera where it ends.
     const [red, blue, still] = [await boxOf(window, '红'), await boxOf(window, '蓝'), await boxOf(window, '原图')]
     expect([overlap(red, blue), overlap(red, still), overlap(blue, still)]).toEqual([false, false, false])
     expect(Math.abs(red.y + red.height / 2 - (blue.y + blue.height / 2))).toBeLessThan(2)
+    await expect(node(window, '原图').getByLabel('参考图：已连接 2')).toBeVisible()
   } finally {
     await app.close()
   }
