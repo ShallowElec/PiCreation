@@ -73,6 +73,7 @@ function canvas(query: () => string[] = () => [], tool: 'select' | 'pan' = 'sele
     return null
   }
   mount(<Probe />)
+  const prevented: string[] = []
   /**
    * Sends a press, move or release at `x`, `y` over `on`: the selector what is under the pointer matches, if any; or the
    * elements it is in, by selector, with what each `getAttribute` gives, which a list of selectors finds by any of them.
@@ -104,7 +105,7 @@ function canvas(query: () => string[] = () => [], tool: 'select' | 'pan' = 'sele
         clientX: x,
         clientY: y,
         timeStamp: t,
-        preventDefault: () => undefined,
+        preventDefault: () => prevented.push(type),
       } as unknown as React.PointerEvent),
     )
   /** Double-clicks at `x`, `y` on an element that matches the selectors `on` says, with what each `getAttribute` gives. */
@@ -113,7 +114,7 @@ function canvas(query: () => string[] = () => [], tool: 'select' | 'pan' = 'sele
     Object.assign(document, { elementFromPoint: () => target })
     act(() => handlers?.onDoubleClick({ clientX: x, clientY: y, target } as unknown as React.MouseEvent))
   }
-  return { view, said, send, doubleClick }
+  return { view, said, send, doubleClick, prevented }
 }
 
 it.each([
@@ -195,6 +196,16 @@ it.each([
   send('onPointerMove', 40 + to, 10, button, 10)
   send('onPointerUp', 40 + to, 10, button, 20)
   expect(opened).toEqual(menus)
+})
+
+it('a middle-button pan cancels primary-selection paste on release without intercepting a text field', () => {
+  const { send, prevented } = canvas()
+  send('onPointerDown', 5, 10, 1)
+  send('onPointerMove', 50, 30, 1)
+  send('onPointerUp', 50, 30, 1)
+  send('onPointerDown', 30, 30, 1, 1, { textarea: '' })
+  send('onPointerUp', 30, 30, 1, 2, { textarea: '' })
+  expect(prevented).toEqual(['onPointerDown', 'onPointerUp'])
 })
 
 it.each([

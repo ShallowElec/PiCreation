@@ -440,6 +440,8 @@ export function usePointerGestures(input: Gestures) {
       selectBoxed(g)
     }
     if (g.kind === 'pan') {
+      // On Linux a middle-button release pastes the primary selection even after a cancelled pointerdown.
+      if (e.button === 1) e.preventDefault()
       // Thrown: keeps going at the speed of the last moment of the drag.
       const first = g.trail.find((p) => e.timeStamp - p.t < COAST_WINDOW)
       const dt = first ? e.timeStamp - first.t : 0
