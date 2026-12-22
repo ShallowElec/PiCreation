@@ -23,7 +23,14 @@ export function fakeFfmpeg(
   refuses: (encoder: string, width: number, trial: boolean) => boolean = () => false,
   state: Record<
     string,
-    'warned about' | 'of no known kind' | 'without a picture that decodes' | 'cut off' | 'tagged' | 'in mono' | 'short of sound'
+    | 'warned about'
+    | 'of no known kind'
+    | 'without a picture that decodes'
+    | 'cut off'
+    | 'tagged'
+    | 'in mono'
+    | 'short of sound'
+    | 'too large for the disk'
   > = {},
 ) {
   const runs: string[][] = []
@@ -58,6 +65,10 @@ export function fakeFfmpeg(
       if (args.includes('-c:v') && refuses(value(args, '-c:v'), width, args.at(-1) === '-'))
         return { code: 1, tail: ['Error while opening encoder'] }
       if (states.includes('without a picture that decodes')) return { code: 1, tail: ['Error while decoding'] }
+      if (states.includes('too large for the disk')) {
+        onLine?.('stderr', '[out#0/mp4 @ 0x55] Error writing trailer: No space left on device')
+        return { code: 228, tail: ['Conversion failed!'] }
+      }
       // Every picture is trimmed to its frames, so they add up to what the run writes.
       const trims = [...args.join(' ').matchAll(/(start|end)_frame=(\d+)/g)]
       const frames = trims.reduce((sum, [, edge, at]) => sum + (edge === 'end' ? Number(at) : -Number(at)), 0)

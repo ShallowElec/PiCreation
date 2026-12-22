@@ -204,6 +204,14 @@ describe('film render', () => {
     expect(encoded().map((args) => args[args.indexOf('-c:v') + 1])).toEqual(['h264_nvenc', 'libsvtav1', 'h264_nvenc'])
   })
 
+  it.each(['part-0.mp4', 'film.mp4'])('says that the disk is full when %s does not fit, and tries no other encoder', async (file) => {
+    const value = cut(video(media('mp4', 'c')), video(media('mp4', 'c')), sound(media('wav', 'd')))
+    const { runtime, encoded } = fakeFfmpeg(value, ['h264_nvenc', 'libsvtav1', 'aac'], undefined, { [file]: 'too large for the disk' })
+    const film = { cut: value, resolve: () => '/approved/media', dir: join(folder, 'disk'), format: 'mp4', captions: 'none' } as const
+    await expect(renderCut({ ...film, runtime })).rejects.toThrow('磁盘空间不足，腾出空间后重试')
+    expect(encoded()).toHaveLength(1)
+  })
+
   it('shares a WebM out among the cores, which libvpx leaves to be asked for', async () => {
     const source = video(media('mp4', 'c'))
     const value = cut(source, source, sound(media('wav', 'd')))

@@ -316,6 +316,8 @@ function srtTime(value: number): string {
   return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')},${String(ms % 1_000).padStart(3, '0')}`
 }
 
+export const diskFull = () => new KernelError('unavailable', '磁盘空间不足，腾出空间后重试')
+
 /** Runs FFmpeg, and answers what it wrote to stderr, where its filters report. */
 async function run(
   runtime: FilmRuntime,
@@ -334,8 +336,9 @@ async function run(
       options.onLine?.(stream, line)
     },
   })
-  if (ended.code !== 0) throw new Error(`FFmpeg: ${ended.tail.at(-1) ?? `exit code ${ended.code}`}`)
-  return report
+  if (ended.code === 0) return report
+  if (report.some((line) => line.includes('No space left on device'))) throw diskFull()
+  throw new Error(`FFmpeg: ${ended.tail.at(-1) ?? `exit code ${ended.code}`}`)
 }
 
 /** `5.04`, or `00:00:05.04` as WebM says it. */
@@ -786,7 +789,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
         ],
         (done) => options.progress?.(PICTURE * Math.min(1, (part.start + done) / check.durationFrames)),
       ).catch((error: unknown) => {
-        if (options.signal?.aborted) throw error
+        if (options.signal?.aborted || error instanceof KernelError) throw error
       })
       if (frames === part.frames) continue
       const broken = await unreadable(
@@ -811,6 +814,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   )
   const mix = (group: Layer[], args: string[]) =>
     ffmpeg(args).catch(async (error: unknown) => {
+      if (error instanceof KernelError) throw error
       throw (await unreadable(group.map(({ what, path }) => ({ what, args: ['-i', path, '-map', '0:a:0'] })))) ?? error
     })
   const files = (group: Layer[]) => group.flatMap(({ path }) => ['-i', path])
