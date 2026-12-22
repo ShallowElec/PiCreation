@@ -1,4 +1,6 @@
-import type { ProjectSummary, Session } from '@picreation/kernel/shared/api'
+import type { AgentState } from '@picreation/kernel/shared/agent'
+import type { ProjectSummary, RunState, Session } from '@picreation/kernel/shared/api'
+import type { FilmJob } from '@picreation/kernel/shared/filmExport'
 import type { FirstRunInfo } from '@picreation/kernel/shared/firstRun'
 import type { Recipe } from '@picreation/kernel/shared/image'
 import type { ReactNode } from 'react'
@@ -90,6 +92,13 @@ function homeStore(over: object = {}) {
   const store = new Store(session as unknown as Session, { state: 'idle' })
   store.set({ home: true })
   return store
+}
+
+let toasts: Toast[] = []
+/** Reads the page's toasts, which the page itself does not show. */
+function Toasts() {
+  toasts = useToasts()
+  return null
 }
 
 it('shows each project by its cover, and goes back into the open one as it is', async () => {
@@ -347,6 +356,85 @@ it.each<[string, ProjectSummary, ProjectSummary, (page: ReturnType<typeof mount>
   expect(page.said().includes('重新定位')).toBe(after === gone)
 })
 
+it('has the next project of its own that can be opened take the place of the open one, to delete that', async () => {
+  vi.spyOn(api, 'listProjects').mockResolvedValue([
+    item({ open: true }),
+    item({ key: 'k4', dir: '/usb/film', name: '外盘的', missing: true, opened: 1 }),
+    item({ key: 'k5', dir: '/projects/broken', name: '坏稿', problem: '无法读取', opened: 2 }),
+    item({ key: 'k6', dir: '/srv/shared', name: '合作片', owner: '阿明', role: 'view', opened: 3 }),
+    { ...harbor, opened: 5 },
+    { ...old, opened: 4 },
+  ])
+  const open = vi.spyOn(api, 'openProject').mockResolvedValue(null)
+  const trash = vi.spyOn(api, 'trashProject')
+  // Held since the app was closed, a run is not under way.
+  const paused: RunState = { node: 'p', state: 'queued', kind: 'generate', paused: true }
+  const page = mount(<ProjectsHome store={homeStore({ runs: [paused] })} />)
+  await page.settle()
+
+  await page.click('更多操作：海边灯塔')
+  await page.click('删除')
+  await page.settle()
+  // Still this page's, the project is the next page's to delete.
+  expect([open.mock.calls, trash.mock.calls]).toEqual([[[old.dir]], []])
+})
+
+it.each<[string, (store: Store) => void, string]>([
+  ['people are let into it', () => vi.mocked(useHosting).mockReturnValue(true), '先结束协作'],
+  [
+    'a picture of it is being made',
+    (store) => store.set({ runs: new Map([['p', { node: 'p', state: 'running', kind: 'generate', progress: 0 }]]) }),
+    '先停止进行中的任务',
+  ],
+  ['the agent works on it', (store) => store.set({ agent: { running: [{}] } as AgentState }), '先停止进行中的任务'],
+  ['its film is being exported', (store) => store.set({ filmJob: { state: 'running' } as FilmJob }), '先停止进行中的任务'],
+])('keeps the open project, and says what to do first, while %s', async (_, holding, why) => {
+  vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true }), harbor])
+  const open = vi.spyOn(api, 'openProject').mockResolvedValue(null)
+  const store = homeStore()
+  holding(store)
+  const page = mount(<ProjectsHome store={store} />)
+  await page.settle()
+
+  await page.click('更多操作：海边灯塔')
+  await page.click('删除')
+  expect([page.tagged('button').some((b) => b['data-tip'] === why), open.mock.calls]).toEqual([true, []])
+})
+
+it.each([
+  ['deletes', false],
+  ['takes off the list', true],
+])('%s the project this window had open until now, whose card never shows, and brings it back with 撤销', async (_, forget) => {
+  let there = true
+  const list = vi.spyOn(api, 'listProjects').mockImplementation(() => Promise.resolve(there ? [harbor, old] : [harbor]))
+  const trash = vi.spyOn(api, 'trashProject').mockImplementation(() => {
+    there = false
+    return Promise.resolve({ batch: '旧稿-1' })
+  })
+  vi.spyOn(api, 'restoreProject').mockImplementation(() => {
+    there = true
+    return Promise.resolve()
+  })
+  const store = homeStore({ project: { name: harbor.name, dir: harbor.dir } })
+  store.set({ toRemove: { dir: old.dir, name: old.name, forget, keyed: false } })
+  const page = mount(
+    <>
+      <ProjectsHome store={store} />
+      <Toasts />
+    </>,
+  )
+  await page.settle()
+  expect([page.headings(), trash.mock.calls.length, list.mock.calls.length]).toEqual([['项目', '雾港'], forget ? 0 : 1, 1])
+
+  await page.settle(() => toasts.findLast((toast) => toast.text.includes('旧稿'))?.action?.run())
+  expect(page.headings()).toEqual(['项目', '雾港', '旧稿'])
+  // Shown again later, as after a look at the canvas, the page has nothing left to remove.
+  page.show(null)
+  page.show(<ProjectsHome store={store} />)
+  await page.settle()
+  expect(page.headings()).toEqual(['项目', '雾港', '旧稿'])
+})
+
 it('keeps its list when that cannot be read again, and reads it as the connection comes back', async () => {
   const list = vi.spyOn(api, 'listProjects').mockResolvedValue([harbor])
   const store = homeStore()
@@ -398,11 +486,6 @@ it.each([
     item({ dir: '/projects/lighthouse', name: '海边灯塔', open: true }),
     item({ key: 'k2', dir: '/projects/harbor', name: '雾港' }),
   ])
-  let toasts: Toast[] = []
-  function Toasts() {
-    toasts = useToasts()
-    return null
-  }
   const page = mount(
     <>
       <ProjectsHome store={homeStore()} />

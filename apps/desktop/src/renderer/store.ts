@@ -72,6 +72,15 @@ export interface StartDraft {
   offer?: string | undefined
 }
 
+/** A project deleted while it was the open one, or only taken off the list with `forget` (`State.toRemove`). */
+export interface ToRemove {
+  dir: string
+  name: string
+  forget: boolean
+  /** It was done by the keyboard, whose focus goes on among the cards left. */
+  keyed: boolean
+}
+
 export interface State {
   documentId: Session['documentId']
   project: Session['project']
@@ -158,6 +167,11 @@ export interface State {
   openSearch: boolean
   /** The independent Projects Home page is shown in place of the canvas. */
   home: boolean
+  /**
+   * The project this window had open as the person deleted it on the project page. Only one that is not open can go, so
+   * that page, loaded anew with another open, takes it from here and deletes it.
+   */
+  toRemove: ToRemove | null
   /** The active project workspace. */
   workspace: Workspace
   focusShot?: string | null
@@ -424,6 +438,7 @@ export class Store {
       search: '',
       openSearch: false,
       home: false,
+      toRemove: null,
       workspace: 'canvas',
       exportDialog: null,
       storyAt: null,
@@ -667,6 +682,11 @@ export const holds = (state: Pick<State, 'principal'>, scope: Scope): boolean =>
 
 /** Where a page keeps, over the reload, who opened the project it reloads into; per tab, as the reload is. */
 const SWITCHED_BY = 'picreation.switchedBy'
+/** Where a page keeps, over the reload, what the next one is to remove (`State.toRemove`). */
+const TO_REMOVE = 'picreation.toRemove'
+
+/** Has the page that loads next, with another project open, remove `project`. */
+export const removeNext = (project: ToRemove): void => sessionStorage.setItem(TO_REMOVE, JSON.stringify(project))
 
 /** What this page asked for that opens a project and answers what the next page needs; reloading waits for it. */
 let opening: Promise<unknown> = Promise.resolve()
@@ -732,6 +752,8 @@ export async function connect(options: { imported?: boolean } = {}): Promise<Sto
     if (switchedBy) toast(`${switchedBy} 打开了另一个项目`)
   }
   const ready = new Store(session, updates)
+  ready.set({ toRemove: JSON.parse(sessionStorage.getItem(TO_REMOVE) ?? 'null') as ToRemove | null })
+  sessionStorage.removeItem(TO_REMOVE)
   keepFolds(ready, localStorage)
   keepStart(ready, sessionStorage)
   void restoreBackground(ready).catch((error: unknown) => console.warn('[background] could not restore device background:', error))

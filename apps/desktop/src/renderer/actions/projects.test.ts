@@ -31,6 +31,7 @@ vi.mock('../bridge', () => ({
     importProject: vi.fn(() => Promise.resolve({ navigate: '/p/fedcba9876543210/' })),
     forgetProject: vi.fn(() => Promise.resolve()),
     openProject: vi.fn(() => Promise.resolve(null)),
+    newProject: vi.fn(() => Promise.resolve(null)),
     trashProject: vi.fn(() => Promise.resolve({ batch: 'b' })),
     restoreProject: vi.fn(() => Promise.resolve()),
   },
@@ -60,7 +61,7 @@ it('what was written on a deleted project’s empty canvas is not in a new one o
     '海边的灯塔',
   )
   words().store.set({ start: { recipe } })
-  await projects.trash({ dir: '/projects/a', name: '未命名项目', open: false }, () => undefined)
+  await projects.trash({ dir: '/projects/a', name: '未命名项目' }, () => undefined)
   const deleted = words().prompt
   vi.mocked(toast).mock.lastCall?.[2]?.run()
   await vi.waitFor(() => expect(words().prompt).toBe('海边的灯塔'))
@@ -73,7 +74,7 @@ function forgetLighthouse() {
   vi.mocked(api.forgetProject).mockClear()
   const hidden: boolean[] = []
   projects.forget(
-    { dir: '/elsewhere/灯塔', name: '灯塔', open: false },
+    { dir: '/elsewhere/灯塔', name: '灯塔' },
     (on) => hidden.push(on),
     () => undefined,
   )
@@ -100,4 +101,17 @@ it.each([
   await vi.runAllTimersAsync()
   expect(hidden).toEqual([true])
   expect(vi.mocked(api.forgetProject).mock.calls).toEqual([['/elsewhere/灯塔']])
+})
+
+it.each([
+  ['the first of the others that opens', ['/projects/a', '/projects/b', '/projects/c'], ['/projects/a', '/projects/b'], 0],
+  ['a new one, as none of them opens', ['/projects/a'], ['/projects/a'], 1],
+])('for the open project to go, opens in its place %s', async (_, others, tried, made) => {
+  vi.mocked(api.openProject).mockClear().mockRejectedValueOnce(new Error('这个项目在另一个窗口里打开着'))
+  vi.mocked(api.newProject).mockClear()
+  vi.spyOn(console, 'warn').mockImplementationOnce(() => undefined)
+  await projects.removeOpen({ dir: '/projects/灯塔', name: '灯塔', forget: false, keyed: false }, others)
+
+  expect(vi.mocked(api.openProject).mock.calls).toEqual(tried.map((dir) => [dir]))
+  expect(api.newProject).toHaveBeenCalledTimes(made)
 })

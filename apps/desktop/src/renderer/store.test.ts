@@ -4,7 +4,7 @@ import type { AgentState, AgentTurn } from '@picreation/kernel/shared/agent'
 import { PROTOCOL, type Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe } from '@picreation/kernel/shared/image'
 import { api, client, start } from './bridge'
-import { connect, keepStart, onPluginEvent, Store, type StartDraft } from './store'
+import { connect, keepStart, onPluginEvent, removeNext, Store, type StartDraft } from './store'
 import { toast } from './toast'
 
 vi.mock(import('./toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
@@ -128,7 +128,8 @@ it('a page someone else signs in to shows nothing of what was written on its emp
   expect(store.state.start).toEqual({})
 })
 
-it('lands on home on fresh launch and enters canvas after project switch, toasting only for another tab', async () => {
+/** The page in one tab of a browser, loaded as often as `openOnce` is called. */
+function tab() {
   const sessionStorageMap = new Map<string, string>()
   const localStorageMap = new Map<string, string>()
   const reload = vi.fn()
@@ -183,7 +184,11 @@ it('lands on home on fresh launch and enters canvas after project switch, toasti
     lastSource()?.fire('open')
     return pending
   }
+  return { sessionStorageMap, reload, lastSource, openOnce }
+}
 
+it('lands on home on fresh launch and enters canvas after project switch, toasting only for another tab', async () => {
+  const { sessionStorageMap, reload, lastSource, openOnce } = tab()
   const fresh = await openOnce()
   expect(fresh.state.home).toBe(true)
   expect(toast).not.toHaveBeenCalled()
@@ -207,4 +212,17 @@ it('lands on home on fresh launch and enters canvas after project switch, toasti
   expect(otherSwitched.state.home).toBe(false)
   expect(sessionStorageMap.has('picreation.switchedBy')).toBe(false)
   expect(toast).toHaveBeenCalledWith('小林 打开了另一个项目')
+})
+
+it('lands on home after a switch made to delete the project before, which that page is to do and no later one', async () => {
+  const { reload, lastSource, openOnce } = tab()
+  await openOnce()
+  const before = { dir: '/projects/b', name: '旧稿', forget: false, keyed: false }
+  removeNext(before)
+  lastSource()?.fire('project', { by: '本机', client })
+  await vi.waitFor(() => expect(reload).toHaveBeenCalled())
+
+  const next = await openOnce()
+  expect([next.state.home, next.state.toRemove]).toEqual([true, before])
+  expect((await openOnce()).state.toRemove).toBeNull()
 })

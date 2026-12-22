@@ -26,13 +26,15 @@ afterEach(() => vi.unstubAllGlobals())
 
 const emptyDoc = { nodes: {}, edges: {} }
 
-type HomeState = Pick<State, 'principal' | 'server'>
+type HomeState = Pick<State, 'principal' | 'server' | 'toRemove'>
 type StartOptions = Parameters<typeof shouldStartOnHome>[1]
 
 const baseState = (): HomeState => ({
   principal: { id: 'owner', name: '本机', kind: 'person', scopes: ['view', 'edit', 'run', 'own'] },
   server: undefined,
+  toRemove: null,
 })
+const toRemove = { dir: '/projects/b', name: '旧稿', forget: false, keyed: false }
 
 const baseOptions: StartOptions = { pathname: '/', imported: false, switched: false }
 
@@ -54,6 +56,13 @@ it.each<[string, Partial<HomeState>, Partial<StartOptions>, boolean]>([
   ['explicit server project URL goes straight to canvas', {}, { pathname: '/p/0123456789abcdef/' }, false],
   ['freshly imported project or sample board goes straight to canvas', {}, { imported: true }, false],
   ['reload triggered by switching or creating a project goes straight to canvas', {}, { switched: true }, false],
+  ['switch made to delete the project before lands on home', { toRemove }, { switched: true }, true],
+  [
+    'server project opened to delete the one before lands on home',
+    { toRemove, server: { name: '机房', role: 'member' } },
+    { pathname: '/p/0123456789abcdef/' },
+    true,
+  ],
 ])('startup landing: %s', (_, statePatch, optPatch, expected) => {
   expect(shouldStartOnHome({ ...baseState(), ...statePatch }, { ...baseOptions, ...optPatch })).toBe(expected)
 })

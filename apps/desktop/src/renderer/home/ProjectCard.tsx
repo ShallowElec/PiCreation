@@ -112,8 +112,10 @@ interface CardProps {
   organize(change: (current: HomeOrganization) => HomeOrganization): void
   open(): void
   removeGroup(name: string): void
-  /** Takes the project off the list, its folder left as it is. */
-  forget(): void
+  /** Deletes the project, or takes it off the list when its folder is elsewhere or gone. */
+  remove(): void
+  /** Why it cannot go now: what the person is to do first. */
+  held: string | undefined
   /** Lists the projects again. */
   refresh(): void
 }
@@ -242,11 +244,7 @@ function CardMenu({ card, rename, close, button }: { card: CardProps; rename(): 
               删除
             </Unavailable>
           ) : (
-            <Item
-              disabled={p.open}
-              tip={p.open ? '先打开其他项目' : undefined}
-              onClick={pick(() => (p.elsewhere ? card.forget() : void act.projects.trash(p, card.refresh).catch(act.failed)))}
-            >
+            <Item disabled={card.held !== undefined} tip={card.held} onClick={pick(card.remove)}>
               {p.elsewhere ? '从列表移除' : '删除'}
             </Item>
           )}
@@ -349,7 +347,7 @@ export function ProjectCard({
                   <button type="button" className="btn small" onClick={locate}>
                     重新定位
                   </button>
-                  <button type="button" className="btn small" onClick={card.forget}>
+                  <button type="button" className="btn small" disabled={card.held !== undefined} data-tip={card.held} onClick={card.remove}>
                     从列表移除
                   </button>
                 </>

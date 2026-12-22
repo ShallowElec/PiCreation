@@ -63,6 +63,52 @@ test('deleting a project by the keyboard moves the focus to the project beside i
   }
 })
 
+test('deleting the project one has just left keeps the project page, and 撤销 brings it back', async () => {
+  const app = await launch()
+  try {
+    const page = await app.firstWindow()
+    const home = page.getByRole('main', { name: '项目', exact: true })
+    await makePicture(page, [0.4, 0.3], '雾中灯塔')
+    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await home.getByRole('button', { name: '更多操作：未命名项目', exact: true }).click()
+    await page.getByRole('button', { name: '删除', exact: true }).click()
+    const undo = page.locator('.toasts').getByRole('button', { name: '撤销', exact: true })
+    await expect(undo).toBeVisible()
+    // Once the projects are read, the new one opened in its place is not among them.
+    await expect(home.getByRole('button', { name: '新建项目', exact: true })).toBeEnabled()
+    await expect(home.getByRole('article')).toHaveCount(0)
+    await undo.click()
+    await expect(home.getByRole('article')).toHaveCount(1)
+    await home.getByRole('button', { name: '打开「未命名项目」', exact: true }).click()
+    await expect(node(page, '雾中灯塔')).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+test('deleting the project one has just left by the keyboard moves the focus to the next one', async () => {
+  const app = await launch()
+  try {
+    const page = await app.firstWindow()
+    const home = page.getByRole('main', { name: '项目', exact: true })
+    await makePicture(page, [0.4, 0.3], '雾中灯塔')
+    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await home.getByRole('button', { name: '新建项目', exact: true }).click()
+    await expect(page.locator('.project-name')).toHaveText('未命名项目 2')
+    await makePicture(page, [0.4, 0.3], '海边的小屋')
+    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await home.getByRole('button', { name: '更多操作：未命名项目 2', exact: true }).press('Enter')
+    const remove = page.getByRole('button', { name: '删除', exact: true })
+    // Its picture is made by then.
+    await expect(remove).toBeEnabled()
+    await remove.press('Enter')
+    await expect(home.getByRole('button', { name: '打开「未命名项目」', exact: true })).toBeFocused()
+    await expect(home.getByRole('article')).toHaveCount(1)
+  } finally {
+    await app.close()
+  }
+})
+
 test('a group named in a project’s menu is made by Enter, which puts the focus back on the menu’s button, or by a click elsewhere', async () => {
   const app = await launch()
   try {

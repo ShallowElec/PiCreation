@@ -10,12 +10,13 @@ import { BUNDLE_EXTENSION } from '@picreation/kernel/shared/calls/bundle'
 import { api, uploadProject } from '../bridge'
 import { bytes } from '../chrome/settings/primitives'
 import { pickPath, serverPath, serverShell, shell } from '../shell'
-import { dropStart, reloadAfter, type Store } from '../store'
+import { dropStart, reloadAfter, removeNext, type Store, type ToRemove } from '../store'
 import { toast } from '../toast'
 import { failed } from './commands'
 import { chooseFile, download } from './files'
 
 type Listed = Pick<ProjectSummary, 'dir' | 'name' | 'open'>
+type Named = Pick<ProjectSummary, 'dir' | 'name'>
 
 /** How long a toast with a button stays: long enough to read it and reach the button. */
 export const ACTION_MS = 8000
@@ -41,6 +42,17 @@ const forgetNow = () => Promise.all([...forgetting].map((now) => now()))
 /** Goes to the page of the project a server answered, if it did. */
 function go(answer: Navigation | null): void {
   if (answer) location.assign(answer.navigate)
+}
+
+/** Opens the first project of `dirs` that opens, which one another copy of the app has open does not, else a new one. */
+async function openAny(dirs: readonly string[]): Promise<Navigation | null> {
+  for (const dir of dirs)
+    try {
+      return await api.openProject(dir)
+    } catch (error) {
+      console.warn(`[projects] could not open ${dir} in place of the project to remove:`, error)
+    }
+  return api.newProject()
 }
 
 /**
@@ -130,8 +142,23 @@ export const projects = {
     if (path) toast(`已导出「${p.name}」`, ACTION_MS, { label: '在文件夹中显示', run: () => void shell?.reveal(path).catch(failed) })
   },
 
+  /**
+   * Deletes the open project, or takes it off the list, which only one that is not open can be: the kernel opens the
+   * first of `others`, the folders of other projects, that opens, else a new one, and the page that loads for that one
+   * removes this one (`State.toRemove`).
+   */
+  async removeOpen(project: ToRemove, others: readonly string[]): Promise<void> {
+    await forgetNow()
+    const leaving = openAny(others).then((answer) => {
+      removeNext(project)
+      return answer
+    })
+    reloadAfter(leaving)
+    go(await leaving)
+  },
+
   /** Moves the project to the trash; `listed` lists the projects again, after the move and after 撤销. */
-  async trash(p: Listed, listed: () => void): Promise<void> {
+  async trash(p: Named, listed: () => void): Promise<void> {
     const { batch } = await api.trashProject(p.dir)
     const putBack = dropStart(p.dir)
     listed()
@@ -148,7 +175,7 @@ export const projects = {
    * so until then the library only hides it. `hidden(false)` shows it again after 撤销 or a failure; `listed` lists the
    * projects once it is off.
    */
-  forget(p: Listed, hidden: (on: boolean) => void, listed: () => void): void {
+  forget(p: Named, hidden: (on: boolean) => void, listed: () => void): void {
     hidden(true)
     const now = () => {
       clearTimeout(later)
