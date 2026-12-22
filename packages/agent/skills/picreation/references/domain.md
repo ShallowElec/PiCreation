@@ -47,6 +47,7 @@ A picture offers only the sockets its model can use. A new line into a socket th
 After a picture is made it can go through edit steps, in order, left to right on its timeline:
 
 - inpaint (局部重绘): redraws a painted area, with its own prompt and strength;
+- erase (擦除): takes out what is marked and fills in the background, without a prompt;
 - outpaint (扩图): adds pixels on each side and draws them to fit;
 - upscale (放大): enlarges by a factor of 1 to 4, adding detail by its strength (0 only resizes);
 - adjust (裁剪与调整): crop, turn, flip, brightness, contrast and saturation;

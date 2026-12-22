@@ -80,6 +80,24 @@ export const MODELS: Model[] = [
       },
     ],
   },
+  {
+    id: 'lama-onnx',
+    name: 'LaMa',
+    task: 'erase',
+    note: '擦除',
+    repo: 'Carve/LaMa-ONNX',
+    revision: 'c3c0c9e468934d62e79c329e35d82dd09ff8c444',
+    licence: 'Apache-2.0',
+    files: [
+      {
+        part: 'model',
+        path: 'lama_fp32.onnx',
+        name: 'lama_fp32.onnx',
+        size: 208044816,
+        sha256: '1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6',
+      },
+    ],
+  },
 ]
 
 export const RULES: ClassifierRule[] = MODELS.map((m) => ({ kind: 'other', architecture: m.id, folder: m.files.map((f) => f.name) }))

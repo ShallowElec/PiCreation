@@ -34,6 +34,7 @@ import type { Contributions } from './contributions'
 import type { Bitmap, Codec } from './edits'
 import type { StepRunScope } from './plugin-host/protocol'
 import type { InvokeOptions } from './pluginHost'
+import { maskBox, type Redrawn } from './redraw'
 import type { RequestFolders } from './requestFolders'
 import { originAccount, type RunOrigin } from './runs'
 import { readImage, sumCosts, type Recipe } from './shared/image'
@@ -117,7 +118,7 @@ export interface StepRuns {
 export interface EditStepsDeps {
   contributions: Pick<Contributions, 'get'>
   invoke: StepInvoke
-  backends: Pick<Backends, 'checkTask' | 'checkRedraw' | 'checkInstruct' | 'task' | 'redraw' | 'instruct'>
+  backends: Pick<Backends, 'checkTask' | 'checkRedraw' | 'checkInstruct' | 'task' | 'redraw' | 'instruct' | 'erase'>
   /** The kernel's picture codec, with writing in the format a path's extension names. */
   codec: Codec & { write(bitmap: Bitmap, path: string): Promise<void> }
   /** The file of a project asset; null when the project has none of that id. */
@@ -337,16 +338,21 @@ export class EditSteps implements StepRuns {
     const { codec } = this.#d
     const files = runFiles(scope)
     const [input, mask] = await Promise.all([codec.read(readable(files, r.input)), r.mask ? codec.read(readable(files, r.mask)) : null])
+    const account = originAccount(scope.origin)
+    const on = { width: input.width, height: input.height, ...(r.model ? { model: r.model } : {}) }
+    if (r.mode === 'erase') {
+      if (!mask) throw new Error('擦除需要选区')
+      const { recipe, signal, progress } = scope
+      const erased = () => this.#d.backends.erase(recipe, account, r.model, { input, mask }, codec, signal, progress)
+      return this.#keep(scope, [await this.#paid(scope, { task: 'erase', ...on }, erased)])
+    }
     const ask = { input, mask, prompt: r.prompt, seed: r.seed, ...(r.count ? { count: r.count } : {}) }
     const call: PlannedCall = {
       task: r.mode === 'instruct' ? INSTRUCT : r.mask ? 'inpaint' : 'image-to-image',
-      width: input.width,
-      height: input.height,
+      ...on,
       ...(r.count ? { count: r.count } : {}),
       ...(r.mask ? { mask: r.mask } : {}),
-      ...(r.model ? { model: r.model } : {}),
     }
-    const account = originAccount(scope.origin)
     const drawn = await this.#paid(scope, call, () =>
       r.mode === 'instruct'
         ? this.#d.backends.instruct(scope.recipe, account, r.model, ask, codec, scope.signal, scope.progress)
@@ -359,12 +365,17 @@ export class EditSteps implements StepRuns {
             scope.progress,
           ),
     )
+    return this.#keep(scope, drawn)
+  }
+
+  /** Counts what `drawn` cost towards the run's and writes the pictures into its folder. */
+  async #keep(scope: RunScope, drawn: Redrawn[]): Promise<Drawn[]> {
     scope.spent.push(...drawn.flatMap((d) => (d.cost ? [d.cost] : [])))
     scope.signal.throwIfAborted()
     return Promise.all(
       drawn.map(async ({ bitmap, seed, cost }) => {
         const file = join(scope.dir, `drawn-${randomUUID()}.png`)
-        await writeFile(file, await codec.encode(bitmap))
+        await writeFile(file, await this.#d.codec.encode(bitmap))
         return { file, width: bitmap.width, height: bitmap.height, ...(seed === undefined ? {} : { seed }), ...(cost ? { cost } : {}) }
       }),
     )
@@ -575,8 +586,8 @@ export class EditSteps implements StepRuns {
   /**
    * The call `step`'s runner gets for `input`, its settings migrated and checked; or why it cannot run, which is the
    * first of: its plugin is missing or off, its media does not fit, its settings are not valid, a required field is
-   * empty, the input is not known, a file it uses is gone. Its plugin's state or fault is a `fault`, a media it cannot
-   * take a refusal; the rest are what the step lacks.
+   * empty, the input is not known, a file it uses is gone, a required mask marks nothing. Its plugin's state or fault is
+   * a `fault`, a media it cannot take a refusal; the rest are what the step lacks.
    */
   async #prepare(step: ContributedStep, input: StepMedia | string, job: Pick<StepJob, 'description'>): Promise<Prepared | Unready> {
     const [plugin, id] = splitKind(step.kind)
@@ -607,6 +618,9 @@ export class EditSteps implements StepRuns {
       if (typeof asset !== 'string') continue
       const file = this.#d.assetPath(asset)
       if (!file) return { blocker: '这一步用到的文件在项目里找不到了' }
+      const field = c.settings[key]
+      // Wiped clean, a mask is as good as none: a run would come back with the picture as it was.
+      if (field && 'required' in field && field.required && !maskBox(await this.#d.codec.read(file))) return { blocker: field.required }
       assets[key] = file
     }
     return {

@@ -1,7 +1,8 @@
 /**
  * The stand-in's engine tasks, so edit steps and their tests have an engine without a GPU. Each answers the same every
  * time: `remove-background` keeps an ellipse in the middle of the picture and makes the rest transparent, `segment`
- * selects a disc around each point to include and takes away one around each point to exclude, and `instruct-edit` gives the picture back tinted warm.
+ * selects a disc around each point to include and takes away one around each point to exclude, `erase` paints what its mask
+ * marks gray, and `instruct-edit` gives the picture back tinted warm.
  */
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -9,7 +10,7 @@ import type { Capability, GenerateRequest, Made } from '@picreation/plugin-api'
 import { readSized } from './init.ts'
 import { encodePng } from './png.ts'
 
-export const TASKS: Capability[] = ['remove-background', 'segment', 'instruct-edit']
+export const TASKS: Capability[] = ['remove-background', 'segment', 'erase', 'instruct-edit']
 
 /** The colour `instruct-edit` tints towards. */
 const WARM = [255, 160, 64]
@@ -43,6 +44,7 @@ export async function runTask(r: GenerateRequest): Promise<Made> {
   if (!input) throw new Error('演示引擎只能读取 PNG 图片')
   const out = new Uint8Array(input.length)
   const points = r.task === 'segment' ? pointsOf(r) : null
+  const marked = r.task === 'erase' ? await readSized(r.media?.[1] ?? '', r.width, r.height) : null
   const radius = Math.min(r.width, r.height) / 8
   const near = (x: number, y: number, include: boolean) =>
     points?.some((p) => p.include === include && Math.hypot(x - p.x, y - p.y) <= radius)
@@ -51,6 +53,7 @@ export async function runTask(r: GenerateRequest): Promise<Made> {
       const i = (y * r.width + x) * 4
       out[i + 3] = 255
       if (points) out.fill(near(x, y, true) && !near(x, y, false) ? 255 : 0, i, i + 3)
+      else if (marked) out.set(marked[i] ? [128, 128, 128] : input.subarray(i, i + 3), i)
       else if (r.task === 'instruct-edit') WARM.forEach((tint, c) => (out[i + c] = Math.round((input[i + c] ?? 0) * 0.7 + tint * 0.3)))
       else {
         out.set(input.subarray(i, i + 3), i)

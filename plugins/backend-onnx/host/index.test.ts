@@ -51,7 +51,11 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-const [sam, birefnet] = MODELS.map((m) => ({ architecture: m.id, path: `/models/${m.id}`, card: { name: m.name, licence: m.licence } }))
+const [sam, birefnet, lama] = MODELS.map((m) => ({
+  architecture: m.id,
+  path: `/models/${m.id}`,
+  card: { name: m.name, licence: m.licence },
+}))
 
 /** The environment as the kernel gives it: its Python, or why there is none; `change` is the kernel saying it changed. */
 interface Env {
@@ -173,12 +177,13 @@ it.each([
 })
 
 it('offers each model for its one task, at the lowest quality level', async () => {
-  const { b } = await backend(installed(), [sam!, birefnet!])
+  const { b } = await backend(installed(), [sam!, birefnet!, lama!])
   expect(b.catalog()).toMatchObject({
     ready: true,
     models: [
       { name: 'SAM 2.1 Small', tiers: ['turbo'], capabilities: ['segment'] },
       { name: 'BiRefNet Lite', tiers: ['turbo'], capabilities: ['remove-background'] },
+      { name: 'LaMa', tiers: ['turbo'], capabilities: ['erase'] },
     ],
   })
 })

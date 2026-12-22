@@ -20,15 +20,17 @@ import { SpendGate, type Spending } from './spend'
 import type { StepCause } from './shared/steps'
 
 const PLUGIN = 'acme.steps'
-/** The project's assets: the picture edited, a mask and another picture, 8×6 each. */
+/** The project's assets: the picture edited, a mask, one that marks nothing and another picture, 8×6 each. */
 const ROOT = mkdtempSync(join(tmpdir(), 'picreation-steps-test-'))
 const MASK = `${'a'.repeat(64)}.png`
+const BLACK = `${'b'.repeat(64)}.png`
 const picture = { width: 8, height: 6, data: new Uint8Array(8 * 6 * 4).fill(255) }
 
 let requests: RequestFolders
 
 beforeAll(async () => {
   await Promise.all(['base.png', MASK, 'other.png'].map((name) => writePicture(picture, join(ROOT, name))))
+  await writePicture({ ...picture, data: picture.data.map((_, i) => (i % 4 < 3 ? 0 : 255)) }, join(ROOT, BLACK))
   requests = await RequestFolders.create()
 })
 
@@ -202,6 +204,7 @@ describe('EditSteps.check', () => {
     ['whose plugin is missing, naming it', step('s', {}, 'gone.plugin:cut'), {}, {}, '插件「gone.plugin」未安装'],
     ['whose settings are not valid', step('s', { strength: 2 }), {}, {}, '步骤设置无效：「强度」不能大于 1'],
     ['whose required field is empty', step('s', { mask: null }), {}, {}, '尚未选择区域'],
+    ['whose required mask marks nothing', step('s', { mask: BLACK }), {}, {}, '尚未选择区域'],
     ['that edits videos, on a picture', step('s', {}, `${PLUGIN}:clip`), {}, {}, '这一步不能用于图片'],
     ['by its plan', step('s'), { 'cut.plan': () => ({ blocker: '区域太小', output: { width: 1, height: 1 }, calls: [] }) }, {}, '区域太小'],
     [
@@ -256,6 +259,7 @@ describe('EditSteps.check', () => {
     ],
     ['its plan says what it lacks', step('s'), () => ({ blocker: '区域太小', output: { width: 1, height: 1 }, calls: [] }), {}, undefined],
     ['a setting is not valid', step('s', { strength: 2 }), planned, {}, undefined],
+    ['its required mask marks nothing', step('s', { mask: BLACK }), planned, {}, undefined],
   ])(
     'a step is blocked as a refusal, a fault, a missing model or an engine to install only when %s',
     async (_, s, plan, backends, cause) => {
@@ -385,7 +389,9 @@ describe('EditSteps.check', () => {
 
   it('says the plugin does not answer when its plan takes longer than 3 s', async () => {
     vi.useFakeTimers()
-    const checking = editSteps({ 'cut.plan': () => new Promise(() => {}) }).check(job([step('s')]))
+    const plan = vi.fn(() => new Promise(() => {}))
+    const checking = editSteps({ 'cut.plan': plan }).check(job([step('s')]))
+    await vi.waitFor(() => expect(plan).toHaveBeenCalled())
     await vi.advanceTimersByTimeAsync(3_000)
     expect(await checking).toMatchObject([{ blocker: '插件无响应' }])
   })
@@ -700,6 +706,18 @@ describe('EditSteps.run', () => {
       'an instruction edit',
       (steps, call, run) => steps.redraw(PLUGIN, run, { input: call.input.path, prompt: '海', strength: 0.5, seed: 3, mode: 'instruct' }),
     ],
+    [
+      'an erase',
+      (steps, call, run) =>
+        steps.redraw(PLUGIN, run, {
+          input: call.input.path,
+          mask: call.assets['mask']!,
+          prompt: '',
+          strength: 1,
+          seed: null,
+          mode: 'erase',
+        }),
+    ],
   ])('makes %s for the account of the run’s origin', async (_, engineCall) => {
     const accounts: unknown[] = []
     const steps: EditSteps = editSteps(
@@ -722,6 +740,10 @@ describe('EditSteps.run', () => {
         instruct: async (...args) => {
           accounts.push(args[1])
           return []
+        },
+        erase: async (...args) => {
+          accounts.push(args[1])
+          return { bitmap: picture }
         },
       },
     )

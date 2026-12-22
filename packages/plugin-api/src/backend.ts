@@ -25,7 +25,9 @@ export type MediaKind = 'image' | 'video' | 'audio'
  * click of an object selection asks `segment` again with all the object's points, and the app keeps nothing between
  * the requests, so a backend whose model encodes the picture first (as SAM does) keeps that per input file itself. With
  * no points it does only that and answers with an empty mask: the app asks so before the first click, of a backend of the
- * person's own machine that names no price, and a backend may refuse;
+ * person's own machine that names no price, and a backend may refuse; `erase` takes a second file, a mask of the
+ * picture's size, white on what goes and black on the rest, and answers with the picture at the same size, what goes made
+ * up from what is round it: the app puts back only that, so the rest need not come back exact;
  * `video-interpolate` adds frames between a video's frames; `video-upscale` enlarges a video; `video-to-audio` gives a
  * video sound that fits it; `text-to-speech` speaks the prompt.
  */
@@ -44,6 +46,7 @@ export type KnownCapability =
   | 'text-to-audio'
   | 'remove-background'
   | 'segment'
+  | 'erase'
   | 'instruct-edit'
   | 'video-interpolate'
   | 'video-upscale'

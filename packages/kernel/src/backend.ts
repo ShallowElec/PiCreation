@@ -68,6 +68,7 @@ import type { ProviderHealth } from './providerHealth'
 import type { RequestFolders } from './requestFolders'
 import {
   engineLimits,
+  erase,
   redraw,
   redrawPasses,
   redrawPlan,
@@ -77,6 +78,8 @@ import {
   instructPlan,
   maskBox,
   type EngineLimits,
+  type EraseEngine,
+  type EraseSpec,
   type InstructEngine,
   type InstructSpec,
   type Redrawn,
@@ -1524,27 +1527,66 @@ export class Backends {
     const chosen = this.#choose(call)
     if (typeof chosen === 'string') throw new Error(chosen)
     const on = chosen.model
-    const engine: InstructEngine = async (reference, size, ask, report) => {
-      // The kernel's own: `task` hands the backend a copy of the reference.
-      const dir = await mkdtemp(join(tmpdir(), 'picreation-instruct-'))
-      try {
-        const file = join(dir, 'reference.png')
-        await writeFile(file, await codec.encode(reference))
-        const out = join(dir, 'out')
-        await mkdir(out)
-        // Every call goes to the model chosen above, whose sizes the plan was made for.
-        const task = { ...call, model: on.id, references: [file], prompt: ask.prompt, seed: ask.seed, ...size }
-        const made = await this.task(task, out, signal, report)
-        const picture = made.outputs.find((output) => output.kind === 'image')
-        if (!picture) throw new Error('引擎没有返回图片')
-        const seed = made.seed ?? ask.seed
-        return { bitmap: await codec.read(picture.file), ...(seed === null ? {} : { seed }), ...(made.cost ? { cost: made.cost } : {}) }
-      } finally {
-        await rm(dir, { recursive: true, force: true })
-      }
-    }
+    // Every call goes to the model chosen above, whose sizes the plan was made for.
+    const engine: InstructEngine = (reference, size, ask, report) =>
+      this.#pictured({ ...call, model: on.id, ...ask, ...size }, 'references', [reference], codec, signal, report)
     const sizes = on.limits?.sizes
     return instruct(spec, { codec, engine, limits: engineLimits(on.limits), ...(sizes ? { sizes } : {}), progress })
+  }
+
+  /**
+   * `spec.input` without what `spec.mask` marks, by a model that offers `erase`: `model`, or else the one a task would
+   * get (see #choose), for `account` (`Call.account`); see redraw.ts.
+   */
+  async erase(
+    recipe: Recipe,
+    account: Account | undefined,
+    model: string | undefined,
+    spec: EraseSpec,
+    codec: Codec,
+    signal: AbortSignal,
+    progress: (progress: RunProgress) => void,
+  ): Promise<Redrawn> {
+    const { width, height } = spec.input
+    const call: TaskCall = {
+      task: 'erase',
+      recipe,
+      ...(model ? { model } : {}),
+      width,
+      height,
+      ...(account === undefined ? {} : { account: account.id, accountName: account.name }),
+    }
+    const engine: EraseEngine = (picture, hole) => this.#pictured(call, 'media', [picture, hole], codec, signal, progress)
+    return erase(spec, { codec, engine })
+  }
+
+  /** Runs `call` on `pictures`, handed over as its media or its references, and reads the picture it makes. */
+  async #pictured(
+    call: TaskCall,
+    as: 'media' | 'references',
+    pictures: Bitmap[],
+    codec: Codec,
+    signal: AbortSignal,
+    progress: (progress: RunProgress) => void,
+  ): Promise<Redrawn> {
+    // The kernel's own: `task` hands the backend copies of them.
+    const dir = await mkdtemp(join(tmpdir(), 'picreation-task-'))
+    try {
+      const files = pictures.map((_, i) => join(dir, `${i}.png`))
+      await Promise.all(files.map(async (file, i) => writeFile(file, await codec.encode(pictures[i] as Bitmap))))
+      const out = join(dir, 'out')
+      await mkdir(out)
+      const made = await this.task({ ...call, [as]: files }, out, signal, progress)
+      const picture = made.outputs.find((output) => output.kind === 'image')
+      if (!picture) throw new Error('引擎没有返回图片')
+      return {
+        bitmap: await codec.read(picture.file),
+        ...(made.seed === undefined ? {} : { seed: made.seed }),
+        ...(made.cost ? { cost: made.cost } : {}),
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   }
 
   /**

@@ -11,6 +11,7 @@ import hashlib
 import os
 from collections import OrderedDict
 
+import hole
 import numpy
 import onnxruntime
 from PIL import Image, ImageOps
@@ -212,4 +213,42 @@ def remove_background(run, p):
     return write((numpy.dstack([*own_colours(picture, alpha), alpha]) * 255).round().astype(numpy.uint8), p["output"])
 
 
-TASKS = {"segment": segment, "remove-background": remove_background}
+# LaMa sees squares of this many pixels.
+LAMA_SIDE = 512
+
+
+def fill(run, picture, marked):
+    """`picture` (height × width × 3 bytes) with what is true in `marked` made up from what is round it, by LaMa."""
+    height, width = marked.shape
+    side = max(LAMA_SIDE, height, width)
+    # What the picture lacks of a square is its own mirror image, and what is marked there stays marked.
+    rest = ((0, side - height), (0, side - width))
+    square = Image.fromarray(numpy.pad(picture, (*rest, (0, 0)), "symmetric"))
+    away = Image.fromarray(numpy.pad(marked, rest, "symmetric").astype(numpy.uint8) * 255)
+    # Each pixel the model sees is the plain mean of those it stands for: with one of them marked it is marked itself, so
+    # nothing of what goes shows in those that are not.
+    small = (LAMA_SIDE, LAMA_SIDE)
+    square, away = (numpy.asarray(image.resize(small, Image.Resampling.BOX), numpy.float32) for image in (square, away))
+    (made,) = run("model", {"image": square.transpose(2, 0, 1)[None] / 255, "mask": (away > 0).astype(numpy.float32)[None, None]})
+    made = Image.fromarray(numpy.clip(made[0].transpose(1, 2, 0), 0, 255).round().astype(numpy.uint8))
+    large = numpy.asarray(made.resize((side, side), Image.Resampling.BICUBIC))[:height, :width]
+    return numpy.where(marked[..., None], large, picture)
+
+
+def erase(run, p):
+    """The first picture without what the second, a mask of its size, marks in any shade above black."""
+    picture, mask = p["media"]
+    picture = numpy.array(read(picture))
+    marked = numpy.asarray(Image.open(mask).convert("L")) > 0
+    height, width = marked.shape
+    # A grid is enough to tell the holes apart, and quick to go over.
+    cell = max(1, max(height, width) // 128)
+    grid = numpy.logical_or.reduceat(numpy.logical_or.reduceat(marked, range(0, height, cell), 0), range(0, width, cell), 1)
+    boxes = [tuple(cell * edge for edge in box) for box in hole.holes(grid.tolist())]
+    for x0, y0, x1, y1 in hole.squares(boxes, width, height):
+        part = (slice(y0, y1), slice(x0, x1))
+        picture[part] = fill(run, picture[part], marked[part])
+    return write(picture, p["output"])
+
+
+TASKS = {"segment": segment, "remove-background": remove_background, "erase": erase}

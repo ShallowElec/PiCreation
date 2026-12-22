@@ -4,6 +4,7 @@ import { codec } from './codec'
 import type { Bitmap } from './edits'
 import {
   engineLimits,
+  erase,
   instruct,
   instructPlan,
   redraw,
@@ -267,5 +268,57 @@ describe('an instruction edit', () => {
   ])('is planned as one call, never tiles: %s', (_, width, height, painted, sizes, box, size, noted) => {
     const plan = instructPlan({ width, height }, painted, engineLimits(), sizes)
     expect(typeof plan === 'string' ? plan : [plan.pass, !!plan.note]).toEqual([{ box, size }, noted])
+  })
+})
+
+describe('an erase', () => {
+  const [width, height] = [640, 480]
+  const FILL = 99
+  type Boxes = { x: number; y: number; width: number; height: number }[]
+
+  /** `boxes` erased from a picture of 640×480, where one hundredth of the longer side is 6 px, by a model that answers `answer`. */
+  async function erased(boxes: Boxes, answer: (picture: Bitmap, hole: Bitmap) => Bitmap | Promise<Bitmap>) {
+    const input = picture(width, height)
+    const m = mask(width, height, boxes[0]!)
+    for (const b of boxes)
+      for (let y = b.y; y < b.y + b.height; y++) m.data.fill(255, (y * width + b.x) * 4, (y * width + b.x + b.width) * 4)
+    const { bitmap } = await erase({ input, mask: m }, { codec, engine: async (p, h) => ({ bitmap: await answer(p, h) }) })
+    /** The pixels at least `from` and at most `to` from the nearest box whose colour is not `colour`. */
+    const others = (from: number, to: number, colour: (i: number) => number) => {
+      const found: number[] = []
+      for (let i = 0; i < width * height; i++) {
+        const [x, y] = [i % width, Math.floor(i / width)]
+        const away = Math.min(...boxes.map((b) => Math.max(b.x - x, x - (b.x + b.width - 1), b.y - y, y - (b.y + b.height - 1), 0)))
+        if (away >= from && away <= to && [0, 1, 2].some((c) => bitmap.data[i * 4 + c] !== colour(i * 4 + c))) found.push(i)
+      }
+      return found
+    }
+    return { input, others }
+  }
+  /** As LaMa answers: what is marked filled in, the rest as it was. */
+  const filled = (p: Bitmap, hole: Bitmap) => ({ ...p, data: p.data.map((v, i) => (i % 4 < 3 && hole.data[i] ? FILL : v)) })
+
+  it.each<[string, Boxes]>([
+    ['a thing', [{ x: 300, y: 200, width: 60, height: 40 }]],
+    ['one the picture’s edge cuts off', [{ x: 0, y: 400, width: 90, height: 80 }]],
+    [
+      'two far apart',
+      [
+        { x: 40, y: 30, width: 30, height: 30 },
+        { x: 560, y: 410, width: 50, height: 40 },
+      ],
+    ],
+  ])('takes out %s with its rim, and past a soft edge leaves every pixel as it was', async (_, boxes) => {
+    const { input, others } = await erased(boxes, filled)
+    expect(others(0, 5, () => FILL)).toEqual([])
+    expect(others(14, Infinity, (i) => input.data[i]!)).toEqual([])
+  })
+
+  it('keeps the rest exact with a model that answers all of it anew, at a size of its own', async () => {
+    const { input, others } = await erased([{ x: 300, y: 200, width: 60, height: 40 }], (p) =>
+      codec.resize({ ...p, data: p.data.map((v, i) => (i % 4 < 3 ? 255 - v : v)) }, 320, 240),
+    )
+    expect(others(14, Infinity, (i) => input.data[i]!)).toEqual([])
+    expect(others(0, 0, (i) => input.data[i]!).length).toBeGreaterThan(2000)
   })
 })

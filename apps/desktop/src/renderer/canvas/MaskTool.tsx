@@ -1,7 +1,7 @@
 /**
  * The mask tool of a step whose kind declares a mask field: the selection is the mask, white on black at the picture's
  * own size, shown over it in the step's colour. Three ways to select: paint it with the brush, draw round it with the
- * lasso, or click an object, which the engine task `segment` finds; the panel's 擦除 takes away in each, and Alt held
+ * lasso, or click an object, which the engine task `segment` finds; the panel's 减选 takes away in each, and Alt held
  * does the other of what it is set to. Every change that settles stores the mask in the project and puts it in the step.
  * The tool works on the picture (`MaskTool`); its mode, the brush size and the actions on the whole mask are in the
  * step's panel (`MaskPanel`).
@@ -84,7 +84,7 @@ export function resizeBrush(by: -1 | 1): void {
   update({ size: Math.min(BRUSH.max, Math.max(BRUSH.min, size)) })
 }
 
-/** Whether a press takes away: the 擦除 switch, turned the other way while Alt is held. */
+/** Whether a press takes away: the 减选 switch, turned the other way while Alt is held. */
 const subtracting = (alt: boolean): boolean => state.erase !== alt
 
 /**
@@ -215,7 +215,7 @@ export function MaskTool({
   const [lasso, setLasso] = useState<{ path: Point[]; erase: boolean } | null>(null)
   /** Where the pointer is over the picture, in its pixels, which the brush's outline follows; null off it. */
   const [pointer, setPointer] = useState<Point | null>(null)
-  /** Alt was held as the pointer last moved, which turns 擦除 the other way: the brush's outline shows which way it paints. */
+  /** Alt was held as the pointer last moved, which turns 减选 the other way: the brush's outline shows which way it paints. */
   const [alt, setAlt] = useState(false)
   /** The clicks of the object being selected, drawn on the picture; null once it ends. */
   const [picked, setPicked] = useState<Pick<Selecting, 'points' | 'erase'> | null>(null)
@@ -463,7 +463,7 @@ export function MaskTool({
 }
 
 const MODES: { mode: MaskMode; label: string; tip: string; icon: ReactNode }[] = [
-  { mode: 'brush', label: '画笔', tip: '画笔 B（Alt 擦除）', icon: <Pencil /> },
+  { mode: 'brush', label: '画笔', tip: '画笔 B（Alt 减选）', icon: <Pencil /> },
   { mode: 'lasso', label: '套索', tip: `套索 ${chordText('Shift+L')}（Alt 减选）`, icon: <Lasso /> },
   { mode: 'object', label: '选择对象', tip: '选择对象 O（Alt 排除）', icon: <ObjectSelect /> },
 ]
@@ -525,9 +525,9 @@ export function MaskPanel({
         })}
         <button
           className={`icon-button${erase ? ' on' : ''}`}
-          aria-label="擦除"
+          aria-label="减选"
           aria-pressed={erase}
-          data-tip="擦除（或按住 Alt）"
+          data-tip="减选（或按住 Alt）"
           onClick={() => update({ erase: !erase })}
         >
           <Eraser />

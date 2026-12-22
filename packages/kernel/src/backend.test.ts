@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type {
@@ -16,7 +16,7 @@ import type {
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createProvider } from '@picreation/provider-kit'
 import { OWNER } from './auth'
-import { pictureSize } from './codec'
+import { codec as realCodec, pictureSize } from './codec'
 import type { BackendInfo, KeyCheck, UpdatePolicy } from './shared/api'
 import { SERVER_MACHINE } from './shared/calls/machines'
 import { OWNER as OWNER_ACCOUNT } from './shared/calls/worker'
@@ -2062,6 +2062,32 @@ describe('Backends', () => {
       expect(check.mock.calls[0]?.[1]).toMatchObject({ task: 'instruct-edit', width: 1344, height: 768 })
       // 1344×768 is fewer pixels than the 1600×900 it edits.
       expect(checked).toMatchObject({ ok: true, cost, runs: { model: '编辑器', backend: '云端' }, note: expect.any(String) as unknown })
+    })
+
+    it('hands an erase the picture whole with a black and white mask of its size, and gives back what it made with its cost', async () => {
+      const cost = { amount: 0.01, currency: 'USD' }
+      const sent: unknown[] = []
+      const generate = async (_backend: string, r: GenerateRequest) => {
+        const shades = [...new Set((await realCodec.read(r.media![1]!)).data)]
+        sent.push([r.task, r.model, r.width, r.height, await Promise.all(r.media!.map(pictureSize)), shades])
+        const file = join(r.dir, 'erased.png')
+        await copyFile(r.media![0]!, file)
+        return { outputs: [{ kind: 'image' as const, file, mime: 'image/png', width: r.width, height: r.height }], cost }
+      }
+      const input = { width: 96, height: 64, data: new Uint8Array(96 * 64 * 4).fill(200) }
+      const mask = { ...input, data: input.data.map((_, i) => (i < 40 ? 255 : 0)) }
+      const made = await editing({ generate }, ['erase']).erase(
+        recipe,
+        OWNER_ACCOUNT,
+        undefined,
+        { input, mask },
+        realCodec,
+        new AbortController().signal,
+        () => {},
+      )
+      const size = { width: 96, height: 64 }
+      expect(sent).toEqual([['erase', 'm', 96, 64, [size, size], [255, 0]]])
+      expect(made).toEqual({ bitmap: input, cost })
     })
 
     it('says a redraw the model cannot do will not run, without asking the backend', async () => {

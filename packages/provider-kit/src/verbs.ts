@@ -20,6 +20,7 @@ const VERBS: Record<KnownCapability, string> = {
   'text-to-audio': '生成声音',
   'remove-background': '抠图',
   segment: '选出物体',
+  erase: '擦除',
   'instruct-edit': '指令编辑',
   'video-interpolate': '给视频补帧',
   'video-upscale': '放大视频',

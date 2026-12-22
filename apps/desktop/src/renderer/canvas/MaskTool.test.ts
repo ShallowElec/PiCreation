@@ -206,10 +206,10 @@ function brush(onMask: (mask: string) => void = none) {
   show(false)
   const pointer = (type: string, id: number, at: number, altKey = false) =>
     page.fire(type, 'mask-tool', { button: 0, buttons: 1, pointerId: id, clientX: at, clientY: at, altKey })
-  /** Turns the panel's 擦除 to `on`, whatever an earlier test left it at. */
+  /** Turns the panel's 减选 to `on`, whatever an earlier test left it at. */
   const erase = async (on: boolean) => {
-    const pressed = String(page.tagged('button').find((b) => b['aria-label'] === '擦除')?.['aria-pressed']) === 'true'
-    if (pressed !== on) await page.click('擦除')
+    const pressed = String(page.tagged('button').find((b) => b['aria-label'] === '减选')?.['aria-pressed']) === 'true'
+    if (pressed !== on) await page.click('减选')
   }
   return { page, show, strokes, restored, pointer, erase }
 }
@@ -264,9 +264,9 @@ it('a stroke the pointer was taken from leaves no point behind: the next press p
 
 it.each([
   ['paints', false, false, '#fff'],
-  ['rubs out with 擦除 on', true, false, '#000'],
+  ['takes away with 减选 on', true, false, '#000'],
   ['rubs out with Alt held', false, true, '#000'],
-  ['paints with 擦除 on and Alt held, which turns it the other way', true, true, '#fff'],
+  ['paints with 减选 on and Alt held, which turns it the other way', true, true, '#fff'],
 ])('the brush %s', async (_, on, alt, colour) => {
   const { strokes, pointer, erase } = brush()
   await erase(on)

@@ -12,11 +12,12 @@ beforeEach(async () => {
 })
 afterEach(() => rm(dir, { recursive: true, force: true }))
 
-/** Task `task` with `params` on a `size` × `size` picture of gray 100; the pixels it answers with. */
+/** Task `task` with `params` on a `size` × `size` picture of gray 100 and a mask of its lower half; the pixels it answers with. */
 async function answer(task: string, params: Record<string, JobState>, size: number): Promise<Uint8Array> {
-  const input = join(dir, 'input.png')
+  const [input, mask] = [join(dir, 'input.png'), join(dir, 'mask.png')]
   await writeFile(input, encodePng(new Uint8Array(size * size * 4).fill(100), size, size))
-  const r = { kind: 'image', task, media: [input], params, width: size, height: size, seed: null, dir } as GenerateRequest
+  await writeFile(mask, encodePng(new Uint8Array(size * size * 4).fill(255, size * size * 2), size, size))
+  const r = { kind: 'image', task, media: [input, mask], params, width: size, height: size, seed: null, dir } as GenerateRequest
   return decodePng(await readFile((await runTask(r)).outputs[0]?.file ?? '')).rgba
 }
 
@@ -26,6 +27,7 @@ describe('runTask', () => {
     ['remove-background', {}, [100, 100, 100, 255], [100, 100, 100, 0]],
     ['segment', { points: [{ x: 4, y: 4, include: true }] }, [255, 255, 255, 255], [0, 0, 0, 255]],
     ['segment', { points: [] }, [0, 0, 0, 255], [0, 0, 0, 255]],
+    ['erase', {}, [128, 128, 128, 255], [100, 100, 100, 255]],
     ['instruct-edit', {}, [147, 118, 89, 255], [147, 118, 89, 255]],
   ])('answers %s the same way every time', async (task, params: Record<string, JobState>, middle, corner) => {
     const rgba = await answer(task, params, 8)
