@@ -4,7 +4,7 @@
  * computer opens the one of the person at it.
  */
 import { randomUUID } from 'node:crypto'
-import { copyFile, mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises'
+import { constants, copyFile, mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import type { MediaKind } from '@picreation/plugin-api'
 import { receiveUpload, uploadPath } from '../bundle'
@@ -321,15 +321,15 @@ export class Materials {
   }
 
   async #take(entry: MaterialEntry, into: number[]): Promise<AddedMaterial> {
-    // A copy of its own first, so that what is hashed is what is kept, whatever becomes of the person's file meanwhile.
     const file = uploadPath(this.#incoming, 'upload' in entry ? entry.upload : randomUUID())
     try {
-      if ('path' in entry) {
-        if ((await stat(entry.path)).isDirectory()) throw new KernelError('refused', '不能添加文件夹')
-        await copyFile(entry.path, file)
-      }
-      const format = formatOf(await headOf(file))
+      const given = 'path' in entry ? entry.path : file
+      if ((await stat(given)).isDirectory()) throw new KernelError('refused', '不能添加文件夹')
+      const format = formatOf(await headOf(given))
       if (format === null) throw new KernelError('refused', '不支持这种文件：素材库只收图片、视频和声音')
+      // A copy of its own, so that what is hashed is what is kept, whatever becomes of the person's file meanwhile. Where
+      // the disk can, it shares the original's space.
+      if (given !== file) await copyFile(given, file, constants.COPYFILE_FICLONE)
       const hash = await sha256Of(file)
       const said = 'path' in entry ? { name: basename(entry.path), ...entry } : entry
       return await this.#serially(async () => {

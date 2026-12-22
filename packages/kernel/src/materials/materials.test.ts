@@ -119,7 +119,9 @@ describe('bringing files in', () => {
     expect(materials.state().counts).toEqual({ all: 1, unsorted: 1, bin: 0 })
   })
 
-  it('says why it does not take a file, and takes the ones beside it', async () => {
+  it('says why it does not take a file, takes the ones beside it, and leaves nothing of either behind', async () => {
+    // Its small picture would be on its way, too, once it was read.
+    facts.set('海.png', new Promise(() => {}))
     await mkdir(join(dir, 'folder'))
     const added = await materials.add([
       await entry('说明.txt'),
