@@ -479,6 +479,8 @@ describe('the HTTP layer', () => {
       'text/markdown; charset=utf-8',
       await readFile(join(SKILLS_DIR, 'picreation', 'SKILL.md'), 'utf8'),
     ])
+    const whole = await fetch(`${base}/skills/picreation.zip`, { headers: auth })
+    expect([whole.status, whole.headers.get('content-type')]).toEqual([200, 'application/zip'])
     expect((await fetch(`${base}/skills/picreation/SKILL.md`)).status).toBe(401)
     expect((await fetch(`${base}/skills/picreation/nothing.md`, { headers: auth })).status).toBe(404)
   })

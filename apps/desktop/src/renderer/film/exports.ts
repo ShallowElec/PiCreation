@@ -4,9 +4,8 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import { OWNER } from '@picreation/kernel/shared/calls/worker'
-import { filmSchema, type Film, type FilmExport } from '@picreation/kernel/shared/film'
+import { readFilm, type FilmExport } from '@picreation/kernel/shared/film'
 import type { FilmJob } from '@picreation/kernel/shared/filmExport'
-import { FILM } from '@picreation/kernel/shared/nodeTypes'
 import * as act from '../actions'
 import { ACTION_MS } from '../actions/projects'
 import { api } from '../bridge'
@@ -20,18 +19,16 @@ export const exportUnderWay = ({ filmJob }: State): FilmJob | null =>
 /** Whether the page's person started `job`, on whichever page: they alone may stop it. */
 export const mayCancel = ({ principal }: State, job: FilmJob): boolean => job.by.id === (principal.account ?? OWNER.id)
 
-const filmIn = (doc: ProjectDocument): Film | undefined => filmSchema.safeParse(doc.nodes[FILM]?.params).data
-
-/** The record export `id` left, of whichever episode; none while it runs, or once its step is undone. */
+/** The record export `id` left, of whichever episode; none while it runs, or once that episode is deleted. */
 export const exportRecord = (doc: ProjectDocument, id: string): FilmExport | undefined =>
-  filmIn(doc)
-    ?.episodes.flatMap((episode) => episode.exports)
+  readFilm(doc.nodes)
+    .film.episodes.flatMap((episode) => episode.exports)
     .find((record) => record.id === id)
 
 /** Starts an export again as `job` was asked for, of its cut as the project has it by now. */
 async function again(store: Store, { output }: FilmJob): Promise<void> {
   const { documentId, doc } = store.state
-  const episode = filmIn(doc)?.episodes.find(({ id }) => id === output?.episodeId)
+  const episode = readFilm(doc.nodes).film.episodes.find(({ id }) => id === output?.episodeId)
   const cut = episode?.cuts.find(({ id }) => id === output?.cutId)
   if (!output || !cut) toast('剪辑已删除')
   else {

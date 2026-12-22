@@ -1,7 +1,6 @@
 import type { Session } from '@picreation/kernel/shared/api'
-import { emptyEpisode, emptyFilm, openEpisode, type Film, type FilmExport } from '@picreation/kernel/shared/film'
+import { emptyEpisode, filmEdit, filmPlace, readFilm, type Film, type FilmExport } from '@picreation/kernel/shared/film'
 import type { FilmJob } from '@picreation/kernel/shared/filmExport'
-import { FILM } from '@picreation/kernel/shared/nodeTypes'
 import { emptyCut } from '@picreation/kernel/shared/timeline'
 import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -62,13 +61,17 @@ const film = (exports: FilmExport[] = []): Film => {
     volume: 1,
   }
   const cuts = [{ ...emptyCut('cut'), name: '初剪', clips: [clip] }]
-  return {
-    ...emptyFilm(),
-    activeEpisode: 'episode',
-    episodes: [{ ...emptyEpisode('episode', '第 1 集'), cuts, activeCut: 'cut', exports }],
-  }
+  return { ...readFilm({}).film, episodes: [{ ...emptyEpisode('episode', '第 1 集'), cuts, activeCut: 'cut', exports }] }
 }
-const documentOf = (params: Film) => ({ nodes: { [FILM]: { id: FILM, type: FILM, position: { x: 0, y: 0 }, params } }, edges: {} })
+const documentOf = (value: Film) => ({
+  nodes: Object.fromEntries(
+    filmEdit(readFilm({}).film, value, {}, 1).put.map(({ id, params }) => [
+      id,
+      { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params },
+    ]),
+  ),
+  edges: {},
+})
 const job = (over: Partial<FilmJob> = {}): FilmJob => ({
   id: 'render',
   kind: 'export',
@@ -112,6 +115,20 @@ function page(filmJob = job()) {
   }
   return new Store(session as unknown as Session, { state: 'idle' })
 }
+
+it('stores a new rate in the cut alone, whose comments stay at their time', async () => {
+  const [store, commented] = [page(job({ state: 'done' })), film()]
+  const comment = { id: 'note', cutId: 'cut', created: 1, time: 0.5, text: '太暗', author: '导演', assignee: '', status: 'open' as const }
+  commented.episodes[0]!.reviews = [comment]
+  store.set({ doc: documentOf(commented) })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null })
+  const shown = mount(<FilmWorkspace store={store} />)
+  await shown.click('剪辑设置')
+  await shown.fire('change', '帧率', {}, { value: '48' })
+  expect(execute).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ args: { put: [expect.objectContaining({ id: 'cut/episode/cut' })], remove: [] } }),
+  )
+})
 
 type Shown = ReturnType<typeof mount>
 it.each<[string, (shown: Shown) => Promise<void>]>([
@@ -217,23 +234,22 @@ it('tells of an export that the opening of another project ended once the page h
   expect([text, action]).toEqual(['导出「初剪」已中断', undefined])
 })
 
-/** 剪辑 opened at shot `focusShot`, with the shots s1, s3 and s8 cut in, three seconds of each. */
+/** 剪辑 opened at shot `focusShot`, with the shots s1, s3 and s8 cut in, three seconds of each, and a second episode. */
 function cutPage(focusShot: string) {
-  const shots = emptyFilm()
+  const shots = film()
   shots.episodes[0]!.cuts[0]!.clips = ['s1', 's3', 's8'].map((shotId) => ({ ...makePicture(24), shotId }))
+  shots.episodes.push(emptyEpisode('second', '第 2 集'))
   const store = page(job({ state: 'done' }))
   store.set({ doc: documentOf(shots), workspace: 'edit', focusShot })
   const shown = mount(<FilmWorkspace store={store} />)
-  return { store, shown, shots, playhead: () => shown.tagged('div').find((d) => d.role === 'slider')?.['aria-valuenow'] }
+  return { store, shown, playhead: () => shown.tagged('div').find((d) => d.role === 'slider')?.['aria-valuenow'] }
 }
 
 it('opens at the shot asked for once, and an episode opened again where its playhead was left', async () => {
-  const { store, shown, shots, playhead } = cutPage('s3')
+  const { store, shown, playhead } = cutPage('s3')
   const asked = playhead()
   await shown.click('下一个切点')
-  const other = openEpisode(shots, { title: '', script: '', shots: [] }, 'e2', '第 2 集').film
-  await shown.settle(() => store.set({ doc: documentOf(other) }))
-  await shown.settle(() => store.set({ doc: documentOf(shots) }))
+  for (const episode of ['second', 'episode']) await shown.settle(() => store.set({ opened: { episode, cuts: {} } }))
   expect([asked, playhead()]).toEqual([72, 144])
 })
 

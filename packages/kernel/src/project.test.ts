@@ -22,7 +22,7 @@ afterEach(async () => {
 const png = (shade: number) => Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, shade)
 const node = { id: 'n', type: 'image', position: { x: 1, y: 2 }, params: { name: '灯塔' } }
 const story = {
-  id: 'story',
+  id: 'story/episode-1',
   type: 'story',
   position: { x: -10000, y: -10000 },
   params: {
@@ -68,13 +68,12 @@ describe('Project', () => {
 
   it('reopens a hidden story node with its shot order and picture links', async () => {
     const picture = { ...node, id: 'picture' }
-    await (await Project.open(dir, '海边', '0.1.0')).save({ nodes: { story, picture }, edges: {} })
+    await (await Project.open(dir, '海边', '0.1.0')).save({ nodes: { [story.id]: story, picture }, edges: {} })
 
     const reopened = await Project.open(dir, 'ignored', '0.1.0')
-    expect(reopened.document.nodes['story']).toEqual(story)
-    expect(
-      (reopened.document.nodes['story']?.params['shots'] as { id: string; imageIds: string[] }[]).map((shot) => [shot.id, shot.imageIds]),
-    ).toEqual([
+    const restored = reopened.document.nodes[story.id]
+    expect(restored).toEqual(story)
+    expect((restored?.params['shots'] as { id: string; imageIds: string[] }[]).map((shot) => [shot.id, shot.imageIds])).toEqual([
       ['shot-2', ['picture']],
       ['shot-1', []],
     ])

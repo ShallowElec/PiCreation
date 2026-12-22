@@ -15,12 +15,10 @@ import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
 import type { BackendInfo, Contribution } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
-import { emptyEpisode } from '../shared/film'
+import { emptyEpisode, filmEdit, filmPlace, readFilm } from '../shared/film'
 import { FRAME } from '../shared/frame'
 import { defaultRecipe, IMAGE, nodeRect, OUT, PROMPT, readImage, runRecipe, type Offering } from '../shared/image'
 import { CARD_CHROME, cardRect, CONTROL_ROW, pictureFootprint } from '../shared/layout'
-import { FILM } from '../shared/nodeTypes'
-import { STORY } from '../shared/story'
 import { NOTE, readText, TEXT, textBox, TEXT_OUT } from '../shared/text'
 import { tidyMoves, type TidyTarget } from '../shared/tidy'
 import type { ClientView, ViewCommand } from '../shared/view'
@@ -732,7 +730,7 @@ describe('edit tools', () => {
   /**
    * The agent's tools on 第 1 集, whose storyboard has shot `s1`, with no number, and shot `s3`, numbered 3, and what
    * canvas_view shows of it: selected, so that it is p1, picture `a`, for shot `shotId`, with LoRA `ink` and with picture `b`
-   * as its reference. With `later`, 第 2 集 is the one open.
+   * as its reference. With `later`, there is 第 2 集 too.
    */
   async function storyboarded(shotId = 's3', later = false) {
     const blank = { action: '', source: '', people: '', scene: '', sound: '', duration: '', references: '', imageIds: [] }
@@ -744,15 +742,16 @@ describe('edit tools', () => {
         { ...blank, id: 's3', number: '3' },
       ],
     }
-    const episodes = [{ ...emptyEpisode('e1', '第 1 集'), story }, emptyEpisode('e2', '第 2 集')]
-    const record = later
-      ? { id: FILM, type: FILM, params: { activeEpisode: 'e2', episodes, entities: [], materials: [] } }
-      : { id: STORY, type: STORY, params: story }
+    const { film } = readFilm({})
+    const episodes = [{ ...film.episodes[0]!, story }, ...(later ? [emptyEpisode('e2', '第 2 集')] : [])]
+    const records = filmEdit(film, { ...film, episodes }, {}, 1).put.map(({ id, params }) => {
+      return [id, { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params }] as const
+    })
     const recipe = { ...defaultRecipe({ ...settings, height: 576 }, catalog, '灯塔'), loras: [{ id: 'ink', strength: 1 }], seed: 7 }
     const card = { results: [], current: 0, size: 256, steps: [], outputs: {} }
     const { call, views } = await setup('accept', false, {
       nodes: {
-        [record.id]: { ...record, position: { x: 0, y: 0 } },
+        ...Object.fromEntries(records),
         a: { id: 'a', type: IMAGE, position: { x: 0, y: 0 }, params: { ...card, name: '镜头 3', shotId, recipe } },
         b: { id: 'b', type: IMAGE, position: { x: 600, y: 0 }, params: { ...card, name: '参考', recipe: null } },
       },

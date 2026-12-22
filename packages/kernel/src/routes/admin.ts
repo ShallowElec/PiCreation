@@ -14,12 +14,13 @@ export function adminRoutes(
   mcpLaunch?: () => McpLaunch,
 ): Handlers<typeof ADMIN_CALLS> {
   return {
-    async 'tokens.create'(request) {
-      const made = await principals.create(request)
+    async 'tokens.create'(request, installedIn) {
+      const made = await principals.create(request, installedIn)
       return request.kind === 'agent' && mcpLaunch ? { ...made, mcp: mcpLaunch() } : made
     },
     'tokens.list': () => principals.list(),
     'tokens.revoke': ({ id }) => principals.revoke(id),
+    'tokens.installed': ({ id, replaced }) => principals.installed(id, replaced),
     'pair.start': (request) => ({
       ...principals.startPairing({ scopes: 'role' in request ? [...ROLES[request.role]] : request.scopes, ttlMs: request.ttlMs }),
       urls: remote.get().urls,

@@ -4,12 +4,30 @@
  */
 import type { Contribution } from './api'
 import { VIEW } from './savedView'
-import { STORY } from './story'
 
-export const FILM = 'film'
+/**
+ * The records a film is stored as (`film.ts`), one for each thing people edit. An edit of several is named after the first
+ * of them here: a take made for a shot and chosen there is an edit of the shot.
+ */
+export const FILM_TYPES = [
+  'story',
+  'cut',
+  'entity',
+  'material',
+  'episode',
+  'shot',
+  'take',
+  'review',
+  'story-version',
+  'suggestion',
+  'story-request',
+  'export',
+] as const
+export type FilmType = (typeof FILM_TYPES)[number]
+export const isFilmType = (type: unknown): type is FilmType => (FILM_TYPES as readonly unknown[]).includes(type)
 
 /** Project records that do not occupy space must not be selected or moved with the cards. */
-export const onCanvas = (type: string): boolean => type !== VIEW && type !== STORY && type !== FILM
+export const onCanvas = (type: string): boolean => type !== VIEW && !isFilmType(type)
 
 /** The app's id in the contributions index. */
 export const APP = 'picreation.app'

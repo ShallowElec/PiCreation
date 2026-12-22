@@ -84,12 +84,20 @@ function meaning(file: RawProject) {
 
 const below = Array.from({ length: FORMAT - 1 }, (_, i) => i + 1)
 
-it('warns before dropping the series for format 5 while keeping the active script', () => {
-  const story = { id: 'story', type: 'story', params: { title: '灯塔', script: '第二集', shots: [] } }
-  const document = { nodes: { story, film: { id: 'film', type: 'film', params: {} } }, edges: {} }
-  const { file, lost } = downgrade({ ...plain, document }, 5)
-  expect(file['document']).toEqual({ nodes: { story }, edges: {} })
-  expect(lost.join('')).toContain('其他剧集')
+it('takes away every record of a film on the way to format 5, saying how many of each are lost', () => {
+  const ids = [
+    ...['story/episode-1', 'story/episode-2', 'episode/episode-1', 'episode/episode-2', 'story-version/episode-1/v1'],
+    ...['cut/episode-1/cut-1', 'shot/episode-1/s1', 'take/episode-1/t1', 'review/episode-1/r1', 'export/episode-1/x1'],
+    ...['suggestion/episode-1/g1', 'story-request/episode-1', 'entity/lin', 'material/pier'],
+  ]
+  const film = Object.fromEntries(ids.map((id) => [id, { id, type: id.split('/')[0], position: { x: 0, y: 0 }, params: {} }]))
+  const { nodes, edges } = plain['document'] as ProjectDocument
+  const { file, lost } = downgrade({ ...plain, document: { nodes: { ...nodes, ...film }, edges } }, 5)
+  expect(file['document']).toEqual({ nodes, edges })
+  expect(lost).toEqual([
+    ...['2 份剧本与分镜', '1 个剪辑', '1 个设定', '1 个素材', '2 个剧集', '1 个镜头', '1 个镜头版本', '1 条批注'],
+    ...['1 个剧本版本', '1 个分镜建议', '1 个分镜请求', '1 条导出记录'],
+  ])
 })
 
 describe('downgrade', () => {

@@ -132,7 +132,8 @@ async function deliver(from, to, room) {
   return update.outgoing
 }
 async function script(value) {
-  const result = await owner.execute({ command: 'story.save', args: { title: '港口', script: value, shots: [] } })
+  const put = [{ id: 'story/episode-1', params: { title: '港口', script: value, shots: [] } }]
+  const result = await owner.execute({ command: 'film.save', args: { put, remove: [] } })
   expect(result.ok).toBe(true)
 }
 
@@ -208,8 +209,8 @@ it('limits a viewer to the approved project view and never sends script text to 
   await script('连夜赶到港口')
   const room = await connect('view')
   const { document } = await member.peerPoll(room)
-  expect(document.items).toContainEqual({ key: 'story', kind: 'script', name: '港口', value: '连夜赶到港口' })
-  await expect(member.peerDraft(room, 'story', '改动')).rejects.toThrow('仅查看')
+  expect(document.items).toContainEqual({ key: 'story:episode-1', kind: 'script', name: '港口', value: '连夜赶到港口' })
+  await expect(member.peerDraft(room, 'story:episode-1', '改动')).rejects.toThrow('仅查看')
   expect(JSON.stringify(sent)).not.toContain('连夜赶到港口')
   expect(JSON.stringify(document)).not.toContain(directory)
 })
@@ -235,7 +236,7 @@ it('allows a repeated local exit to finish even if the original window missed th
 
 it('commits a signed edit once and recovers its lost acknowledgement after reapproval', async () => {
   const room = await connect()
-  await member.peerDraft(room, 'story', '渡轮已经离开')
+  await member.peerDraft(room, 'story:episode-1', '渡轮已经离开')
   await member.peerSubmit(room, false, 0)
   const frames = await deliver(member, owner, room)
   const { rev } = await owner.session()
@@ -252,7 +253,7 @@ it('commits a signed edit once and recovers its lost acknowledgement after reapp
 
 it('keeps the member draft through restart, stops submissions offline and requires explicit conflict resolution', async () => {
   const room = await connect()
-  await member.peerDraft(room, 'story', '我的版本')
+  await member.peerDraft(room, 'story:episode-1', '我的版本')
   await member.peerPause(room)
   await expect(member.peerSubmit(room, false, 0)).rejects.toThrow('已暂停')
   await member.close()
@@ -275,9 +276,9 @@ it('keeps the member draft through restart, stops submissions offline and requir
 it('retains the last local keystroke if the channel drops before its queued save', async () => {
   await script('连夜赶到港口')
   const room = await connect()
-  await member.peerDraft(room, 'story', '渡')
+  await member.peerDraft(room, 'story:episode-1', '渡')
   await member.peerPause(room)
-  await member.peerDraft(room, 'story', '渡轮')
+  await member.peerDraft(room, 'story:episode-1', '渡轮')
   await expect(member.peerSubmit(room, false, 0)).rejects.toThrow('已暂停')
   await member.peerLeave(room)
   await owner.peerLeave(room)
@@ -301,7 +302,7 @@ it('lets the owner start again after closing the last stream of the controlling 
 
 it('pauses without acknowledging a change when the project file cannot be written', async () => {
   const room = await connect()
-  await member.peerDraft(room, 'story', '等待保存')
+  await member.peerDraft(room, 'story:episode-1', '等待保存')
   await member.peerSubmit(room, false, 0)
   const path = join((await owner.session()).project.dir, 'project.json')
   await rename(path, path + '.bak')
