@@ -12,6 +12,8 @@ export interface ColabStatus {
   message?: string
   /** Unconfirmed releases, identified by local task IDs, never Google credentials. */
   pending: string[]
+  /** The next task waits for one of `pending`; one whose record is damaged holds up none. */
+  blocked?: true
   busy: boolean
 }
 

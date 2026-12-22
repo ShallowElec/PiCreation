@@ -1,5 +1,5 @@
 import type * as FsPromises from 'node:fs/promises'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -88,6 +88,8 @@ class Commands implements ColabCommand {
     }
     if (action === 'sessions') return this.sessions
     if (action === 'stop' && !this.stop) return { code: 1, stdout: '', stderr: this.stopText }
+    const session = args[args.indexOf('--session') + 1]!
+    if (action === 'stop' && !this.held.has(session)) return { code: 1, stdout: '', stderr: `[colab] Session '${session}' not found.\n` }
     return { code: 0, stdout: '', stderr: '' }
   }
 }
@@ -150,6 +152,86 @@ it('clears a stale task only after the CLI confirms there are no active sessions
   expect(commands.calls.map((args) => args.find((arg) => ['stop', 'sessions'].includes(arg)))).toContain('sessions')
   await expect(colab.pending()).resolves.toEqual([])
   await expect(colab.status('node_5')).resolves.toBeNull()
+})
+
+const NONE = '[colab] No active sessions found on server.\n'
+const NOTICE = '\n[colab] A new version of Colab CLI is available: 0.8.2 (current: 0.8.1)\n\n'
+const NOTEBOOK = '[?] m-s-abc | Hardware: CPU | Shape: Standard | Variant: DEFAULT\n'
+const NAMELESS_GPU = '[?] gpu-t4-s-abc | Hardware: T4 | Shape: Standard | Variant: GPU\n'
+
+it.each<[string, string, string[]]>([
+  ['no session, after a notice of a newer CLI', NOTICE + NONE, []],
+  ['only a notebook of the person without a GPU', NOTEBOOK, []],
+  ['a GPU it has no name for', NOTEBOOK + NAMELESS_GPU, ['node_10']],
+  ['nothing this app can read', '[colab] Sessions:\n', ['node_10']],
+])('of a session `stop` does not find, trusts a list of %s only as far as it goes', async (_, stdout, pending) => {
+  const commands = new Commands()
+  commands.stop = false
+  commands.stopText = "[colab] Session 'picreation-node_10-worker10' not found."
+  commands.sessions = { code: 0, stdout, stderr: '' }
+  const colab = new ColabCli({ dataDir: dir, runner: commands, id: () => 'worker-10' })
+
+  await colab.execute('node_10', png(), { prompt: '海', seed: 0 })
+
+  await expect(colab.pending()).resolves.toEqual(pending)
+})
+
+/** Writes `text` as the record of job `id`. */
+async function recorded(id: string, text: string) {
+  await mkdir(join(dir, 'records'), { recursive: true })
+  await writeFile(join(dir, 'records', `${id}.json`), text)
+}
+
+it.each([
+  ['an empty record', ''],
+  ['a record cut short', '{"version":1,"id":"bro'],
+  ['another job’s record', '{"version":1,"id":"node_11"}'],
+])('lists %s beside a whole one, whose GPU can still be given back', async (_, text) => {
+  const commands = new Commands()
+  commands.stop = false
+  const colab = new ColabCli({ dataDir: dir, runner: commands })
+  await recorded('broken', text)
+  await colab.execute('node_11', png(), { prompt: '海', seed: 0 })
+  await expect(colab.pending()).resolves.toEqual(['broken', 'node_11'])
+
+  commands.stop = true
+  await expect(colab.release('node_11')).resolves.toMatchObject({ phase: 'released' })
+
+  await expect(colab.pending()).resolves.toEqual(['broken'])
+})
+
+it('gives back the GPU of a damaged record by the one session listed under its job, and no other', async () => {
+  const commands = new Commands()
+  const others = ['picreation-broken_2-abc', 'picreation-other-abc']
+  for (const session of ['picreation-broken-abc', ...others]) commands.held.add(session)
+  commands.sessions = {
+    code: 0,
+    stdout: [...commands.held].map((name) => `[${name}] gpu-t4-s-${name} | Hardware: T4 | Shape: Standard | Variant: GPU\n`).join(''),
+    stderr: '',
+  }
+  const colab = new ColabCli({ dataDir: dir, runner: commands })
+  await recorded('broken', '')
+
+  await expect(colab.release('broken')).resolves.toEqual({ phase: 'released' })
+
+  expect([...commands.held]).toEqual(others)
+  await expect(colab.pending()).resolves.toEqual([])
+})
+
+it.each<[string, ColabCommandResult]>([
+  ['the CLI cannot list the sessions', { code: 1, stdout: '', stderr: 'unable to list sessions' }],
+  ['the only GPU running has no name', { code: 0, stdout: NAMELESS_GPU, stderr: '' }],
+])('keeps a damaged record, and stops nothing, while %s', async (_, sessions) => {
+  const commands = new Commands()
+  commands.held.add('picreation-other-abc')
+  commands.sessions = sessions
+  const colab = new ColabCli({ dataDir: dir, runner: commands })
+  await recorded('broken', '')
+
+  await expect(colab.release('broken')).resolves.toMatchObject({ phase: 'release-unconfirmed' })
+
+  expect([...commands.held]).toEqual(['picreation-other-abc'])
+  await expect(colab.pending()).resolves.toEqual(['broken'])
 })
 
 it('keeps a task when the missing-session message is not paired with a clean sessions result', async () => {

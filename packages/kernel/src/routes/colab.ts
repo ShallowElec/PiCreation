@@ -35,6 +35,11 @@ export function colabRoutes(
     if (!machinePreferences().remoteMachines || !prefs.value.colab) throw new KernelError('unavailable', '请先添加 Google Colab')
     if (changing || active) throw new KernelError('conflict', '请等待 Colab 任务结束')
   }
+  /** Whether an earlier task may still hold its GPU, which the next one waits for; a damaged record cannot tell. */
+  async function blocked(pending: string[]) {
+    const records = await Promise.all(pending.map((id) => cli.status(id).catch(() => null)))
+    return records.some((record) => record !== null)
+  }
   async function status(ctx: CallContext, probe = true): Promise<ColabStatus> {
     const unconfigured: ColabStatus = { available: false, added: false, name: 'Google Colab', cli: 'unknown', pending: [], busy: false }
     if (!local(ctx)) return unconfigured
@@ -42,6 +47,7 @@ export function colabRoutes(
     const available = machinePreferences().remoteMachines
     if (!probe && !name) return { ...unconfigured, available }
     const [check, ids] = await Promise.all([probe ? cli.add() : undefined, cli.pending()])
+    const pending = ids.filter((id) => id !== active)
     return {
       available,
       added: name !== undefined,
@@ -49,7 +55,8 @@ export function colabRoutes(
       cli: !check ? 'unknown' : check.available ? check.authorization : check.version ? 'unsupported' : 'missing',
       ...(check?.version ? { version: check.version } : {}),
       ...(check?.reason ? { message: check.reason } : {}),
-      pending: ids.filter((id) => id !== active),
+      pending,
+      ...((await blocked(pending)) ? { blocked: true } : {}),
       busy: active !== undefined,
     }
   }
@@ -103,7 +110,7 @@ export function colabRoutes(
           active = id
           const started = performance.now()
           try {
-            if ((await cli.pending()).length) throw new KernelError('conflict', '请先确认上次任务的 GPU 已释放')
+            if (await blocked(await cli.pending())) throw new KernelError('conflict', '请先确认上次任务的 GPU 已释放')
             progress({ fraction: 0.02, phase: '准备底图' })
             const input = await colabInput(session, asset)
             signal.throwIfAborted()
@@ -128,7 +135,7 @@ export function colabRoutes(
       try {
         if (!(await cli.pending()).includes(id)) throw new KernelError('not-found', '找不到待释放的任务')
         const released = await cli.release(id)
-        if (released.phase !== 'released') throw new KernelError('unavailable', released.releaseError ?? 'GPU 释放未确认')
+        if (released.phase !== 'released') throw new KernelError('unavailable', released.releaseError)
         return await status(ctx, false)
       } finally {
         changing = false

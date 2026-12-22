@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -57,6 +57,13 @@ afterEach(async () => {
   vi.restoreAllMocks()
   await rm(folder, { recursive: true, force: true })
 })
+
+/** Leaves `text` as the record of task `id`, as a kernel that ended in the middle of it does. */
+async function recorded(id: string, text: string) {
+  const records = join(folder, 'data', 'colab', 'records')
+  await mkdir(records, { recursive: true })
+  await writeFile(join(records, `${id}.json`), text)
+}
 
 function ended() {
   return new Promise<void>((resolve) => {
@@ -167,9 +174,10 @@ it('refuses an asset that is not visible in the current project', async () => {
 it('holds an unconfirmed release across a restart and does not spend again', async () => {
   await kernel.colabConfigure('GPU')
   await kernel.close()
+  const record = { version: 1, id: 'unconfirmed', session: 'picreation-unconfirmed-abc', phase: 'running', createdAt: '', updatedAt: '' }
+  await recorded('unconfirmed', JSON.stringify(record))
   kernel = await createKernel({ dataDir: join(folder, 'data'), projectsDir: join(folder, 'projects'), version: '1.0', fakeBackend: true })
-  vi.spyOn(ColabCli.prototype, 'pending').mockResolvedValue(['unconfirmed'])
-  expect(await kernel.colabStatus(false)).toMatchObject({ name: 'GPU', added: true, pending: ['unconfirmed'] })
+  expect(await kernel.colabStatus(false)).toMatchObject({ name: 'GPU', added: true, pending: ['unconfirmed'], blocked: true })
   await expect(kernel.colabConfigure(null)).rejects.toMatchObject({ code: 'conflict' })
   const preview = await kernel.colabPreview(node, asset)
   const done = ended()
@@ -177,4 +185,17 @@ it('holds an unconfirmed release across a restart and does not spend again', asy
   await done
   expect(execute).not.toHaveBeenCalled()
   expect((await kernel.session()).runs).toMatchObject([{ node, state: 'failed', message: expect.stringContaining('释放') }])
+})
+
+it('lists a damaged record and generates all the same', async () => {
+  await kernel.colabConfigure('GPU')
+  await recorded('broken', '')
+  const status = await kernel.colabStatus(false)
+  expect([status.pending, status.blocked]).toEqual([['broken'], undefined])
+  execute.mockImplementation(async (_id, input) => ({ image: input, release: 'released' }))
+  const preview = await kernel.colabPreview(node, asset)
+  const done = ended()
+  await kernel.colabGenerate(preview.id)
+  await done
+  expect(readImage((await kernel.session()).document.nodes[node])?.results).toHaveLength(1)
 })

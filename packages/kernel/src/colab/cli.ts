@@ -10,9 +10,9 @@ const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const RUN_TIMEOUT_MS = colabSd15Recipe.deadlineMs
 const OUTPUT_LIMIT = 16 * 1024
 
-export type ColabPhase = 'allocating' | 'allocated' | 'uploading' | 'running' | 'downloading' | 'released' | 'release-unconfirmed'
+/** How far a job got; one whose GPU was given back has no record. */
+export type ColabPhase = 'allocating' | 'allocated' | 'uploading' | 'running' | 'downloading' | 'release-unconfirmed'
 
-/** What a record on disk can say; a released job has none. */
 const PHASES = new Set<ColabPhase>(['allocating', 'allocated', 'uploading', 'running', 'downloading', 'release-unconfirmed'])
 
 export interface ColabRecord {
@@ -43,9 +43,12 @@ export interface ColabAvailability {
   reason?: string
 }
 
+/** What came of giving a job's GPU back, and if that is not known, why. */
+export type ColabRelease = { phase: 'released' } | { phase: 'release-unconfirmed'; releaseError: string }
+
 export interface ColabJobResult {
   image: Uint8Array
-  release: 'released' | 'release-unconfirmed'
+  release: ColabRelease['phase']
 }
 
 export interface ColabTask {
@@ -105,6 +108,8 @@ const text = (value: string) =>
     .trim()
     .slice(0, 500)
 const validId = (id: string) => /^[A-Za-z0-9_-]{1,64}$/.test(id)
+/** What the name of job `id`'s session starts with; the rest is random. */
+const sessionPrefix = (id: string) => `picreation-${id.slice(0, 32)}-`
 const isRecipePng = (bytes: Uint8Array, limit: number) =>
   bytes.length >= 24 &&
   bytes.length <= limit &&
@@ -172,24 +177,29 @@ export class ColabCli {
     }
   }
 
-  /** Records which jobs must be checked after a restart because their release was not confirmed. */
+  /**
+   * The jobs whose GPU was not seen to be given back, which must be checked after a restart. The name of a record's file
+   * says enough, so a damaged one is listed like the others.
+   */
   async pending(): Promise<string[]> {
     await this.#prepare()
-    const records = await readdir(join(this.#dir, 'records'), { withFileTypes: true })
-    const ids = await Promise.all(
-      records
-        .filter((entry) => entry.isFile() && entry.name.endsWith('.json'))
-        .map(async (entry) => this.status(entry.name.slice(0, -'.json'.length))),
-    )
-    return ids
-      .filter((record): record is ColabRecord => record !== null && !this.#released.has(record.id))
-      .map((record) => record.id)
+    const files = await readdir(join(this.#dir, 'records'))
+    return files
+      .filter((file) => file.endsWith('.json'))
+      .map((file) => file.slice(0, -'.json'.length))
+      .filter((id) => validId(id) && !this.#released.has(id))
       .sort()
   }
 
-  /** Stops exactly this recorded session. It never calls `stop --all` or a session inferred by the CLI. */
-  async release(id: string, signal?: AbortSignal): Promise<ColabRecord> {
-    return this.#release(await this.#need(id), signal)
+  /**
+   * Stops exactly the session of job `id`: the one its record names, or the one the CLI lists under the job's id when
+   * the record is damaged. It never calls `stop --all` or a session inferred by the CLI.
+   */
+  async release(id: string): Promise<ColabRelease> {
+    this.#assertId(id)
+    const record = await this.status(id).catch(() => undefined)
+    if (record === null) throw new Error('找不到 Google Colab 任务')
+    return this.#release(id, record)
   }
 
   /**
@@ -215,7 +225,7 @@ export class ColabCli {
     const record: ColabRecord = {
       version: 1,
       id,
-      session: `picreation-${id.slice(0, 32)}-${this.#id()
+      session: `${sessionPrefix(id)}${this.#id()
         .replaceAll(/[^A-Za-z0-9]/g, '')
         .slice(0, 12)}`,
       phase: 'allocating',
@@ -282,60 +292,80 @@ export class ColabCli {
       const image = new Uint8Array(await readFile(localOutput))
       if (!isRecipePng(image, colabSd15Recipe.outputLimit)) throw new Error('Google Colab 返回的图片无效')
       progress?.({ phase: '释放 GPU', fraction: 0.9 })
-      const released = await this.#release(record)
-      return { image, release: released.phase === 'released' ? 'released' : 'release-unconfirmed' }
+      const { phase: release } = await this.#release(id, record)
+      return { image, release }
     } catch (error) {
-      const released = await this.#release(record)
-      if (released.phase === 'release-unconfirmed')
-        throw new Error(`任务失败，GPU 释放未确认：${released.releaseError ?? text(String(error))}`, { cause: error })
+      const released = await this.#release(id, record)
+      if (released.phase === 'release-unconfirmed') throw new Error(`任务失败，GPU 释放未确认：${released.releaseError}`, { cause: error })
       throw error
     }
   }
 
-  /**
-   * Stops the job's session whatever can still be written about it: its record from before `new` already counts the GPU
-   * as held, and a full disk must not keep it so.
-   */
-  async #release(record: ColabRecord, signal?: AbortSignal): Promise<ColabRecord> {
-    try {
-      await this.#call(record, ['stop', '--session', record.session], signal)
-    } catch (error) {
-      if (!this.#missingSession(error, record.session) || !(await this.#noActiveSessions(record, signal))) {
-        record.phase = 'release-unconfirmed'
-        record.releaseError = text(error instanceof Error ? error.message : String(error))
-        await this.#files(record, async () => {
-          await this.#removeArtifacts(record.id)
-          await this.#save(record)
-        })
-        return record
-      }
-    }
-    record.phase = 'released'
-    this.#released.add(record.id)
-    await this.#files(record, () => this.#remove(record))
-    return record
+  /** Gives the GPU of job `id` back; `record` is undefined when it is damaged, and is then left as it is. */
+  async #release(id: string, record: ColabRecord | undefined): Promise<ColabRelease> {
+    const releaseError = await this.#stop(id, record?.session ?? (await this.#listed(id)))
+    if (releaseError === null) return { phase: 'released' }
+    if (record) await this.#files(id, () => this.#save(Object.assign(record, { phase: 'release-unconfirmed', releaseError })))
+    return { phase: 'release-unconfirmed', releaseError }
   }
 
-  /** Does `work` on the job's files. A failure is only logged, as it says nothing about the GPU. */
-  async #files(record: ColabRecord, work: () => Promise<void>): Promise<void> {
+  /**
+   * Stops `session` of job `id` whatever can still be written about it: its record from before `new` already counts the
+   * GPU as held, and a full disk must not keep it so. Null once the GPU is given back, else why that is not known.
+   */
+  async #stop(id: string, session: string): Promise<string | null> {
+    try {
+      await this.#call({ id }, ['stop', '--session', session])
+    } catch (error) {
+      if (!this.#missingSession(error, session) || !(await this.#gone(id))) {
+        await this.#files(id, () => this.#removeArtifacts(id))
+        return text(error instanceof Error ? error.message : String(error))
+      }
+    }
+    this.#released.add(id)
+    await this.#files(id, () => this.#remove(id))
+    return null
+  }
+
+  /** Does `work` on the files of job `id`. A failure is only logged, as it says nothing about the GPU. */
+  async #files(id: string, work: () => Promise<void>): Promise<void> {
     await work().catch((error: unknown) =>
-      this.#log(`Google Colab: could not update the files of job ${record.id}: ${error instanceof Error ? error.message : String(error)}`),
+      this.#log(`Google Colab: could not update the files of job ${id}: ${error instanceof Error ? error.message : String(error)}`),
     )
   }
 
-  /** This runs only after `stop` authenticated and reported the exact session missing. */
-  async #noActiveSessions(record: ColabRecord, signal?: AbortSignal): Promise<boolean> {
-    try {
-      signal?.throwIfAborted()
-      const result = await this.#runner.run(this.#command, ['--config', this.#configPath(record.id), 'sessions'], {
-        signal,
-        timeoutMs: 90_000,
-      })
-      signal?.throwIfAborted()
-      return result.code === 0 && result.stdout.trim() === '[colab] No active sessions found on server.' && !result.stderr.trim()
-    } catch {
-      return false
-    }
+  /**
+   * The one session the CLI lists under job `id`. Without one it is the start of its name, which no session has: `stop`
+   * then answers whether the CLI is signed in, which `#gone` needs.
+   */
+  async #listed(id: string): Promise<string> {
+    const prefix = sessionPrefix(id)
+    const own = (await this.#sessions(id))?.filter(({ name }) => name.startsWith(prefix)) ?? []
+    return own.length === 1 ? own[0]!.name : prefix
+  }
+
+  /**
+   * Whether the server runs no GPU that can be job `id`'s: none under its name, nor one without a name, as a `new` that
+   * was cut off leaves. This runs only after `stop` authenticated and reported the exact session missing.
+   */
+  async #gone(id: string): Promise<boolean> {
+    const sessions = await this.#sessions(id)
+    return sessions !== null && !sessions.some(({ name, gpu }) => name.startsWith(sessionPrefix(id)) || (name === '?' && gpu))
+  }
+
+  /**
+   * The sessions the server runs, as the CLI lists them for job `id`: its store of its own names that job's alone, and
+   * the person's others are `?`. Null without a clear answer. A notice of a newer CLI may stand before the list.
+   */
+  async #sessions(id: string): Promise<{ name: string; gpu: boolean }[] | null> {
+    const result = await this.#call({ id }, ['sessions']).catch(() => null)
+    if (!result || result.stderr.trim()) return null
+    const lines = result.stdout.split(/\r?\n/)
+    const sessions = lines.flatMap((line) => {
+      const [, name, variant] = /^\[([^\]]+)\] \S+ \| .*Variant: (\w+)/.exec(line) ?? []
+      return name === undefined ? [] : [{ name, gpu: variant === 'GPU' }]
+    })
+    return sessions.length > 0 || lines.includes('[colab] No active sessions found on server.') ? sessions : null
   }
 
   #missingSession(error: unknown, session: string): boolean {
@@ -346,10 +376,10 @@ export class ColabCli {
     )
   }
 
-  async #remove(record: ColabRecord): Promise<void> {
+  async #remove(id: string): Promise<void> {
     // The record first, as the job counts as unreleased while it is there.
-    await rm(this.#recordPath(record.id), { force: true })
-    await rm(this.#jobDir(record.id), { recursive: true, force: true })
+    await rm(this.#recordPath(id), { force: true })
+    await rm(this.#jobDir(id), { recursive: true, force: true })
   }
 
   /** Keep the CLI state for a later exact stop, but never retain image inputs or generated code after an unconfirmed release. */
@@ -364,9 +394,14 @@ export class ColabCli {
     ])
   }
 
-  async #call(record: ColabRecord, command: readonly string[], signal?: AbortSignal, timeoutMs = 90_000): Promise<void> {
+  async #call(
+    job: Pick<ColabRecord, 'id'>,
+    command: readonly string[],
+    signal?: AbortSignal,
+    timeoutMs = 90_000,
+  ): Promise<ColabCommandResult> {
     // The CLI's debug log includes auth traces even on success. Keep it separate from the task's diagnostics.
-    await this.#run(['--config', this.#configPath(record.id), ...command], timeoutMs, signal)
+    return this.#run(['--config', this.#configPath(job.id), ...command], timeoutMs, signal)
   }
 
   async #run(args: readonly string[], timeoutMs: number, signal?: AbortSignal): Promise<ColabCommandResult> {
@@ -407,12 +442,6 @@ export class ColabCli {
     await mkdir(join(this.#dir, 'records'), { recursive: true, mode: 0o700 })
     await mkdir(join(this.#dir, 'jobs'), { recursive: true, mode: 0o700 })
     await chmod(this.#dir, 0o700)
-  }
-
-  async #need(id: string): Promise<ColabRecord> {
-    const record = await this.status(id)
-    if (!record) throw new Error('找不到 Google Colab 任务')
-    return record
   }
 
   #assertId(id: string): void {
@@ -460,7 +489,7 @@ function isRecord(value: unknown): value is ColabRecord {
     record.version === 1 &&
     typeof record.id === 'string' &&
     typeof record.session === 'string' &&
-    record.session.startsWith('picreation-' + record.id.slice(0, 32) + '-') &&
+    record.session.startsWith(sessionPrefix(record.id)) &&
     /^[a-zA-Z0-9_-]{1,64}$/.test(record.session) &&
     typeof record.phase === 'string' &&
     PHASES.has(record.phase as ColabPhase) &&

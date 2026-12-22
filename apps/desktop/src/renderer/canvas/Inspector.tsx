@@ -504,7 +504,7 @@ function ColabRun({ store, id, run }: { store: Store; id: string; run: ReturnTyp
       .then(setColab, (reason: unknown) => setError(act.reason(reason)))
       .finally(() => setSending(false))
   }
-  const available = colab?.available && colab.added && !colab.busy && colab.pending.length === 0
+  const available = colab?.available && colab.added && !colab.busy && !colab.blocked
   if (!active && !preview && !colab?.added && !colab?.pending.length) return null
   return (
     <Section store={store} name="Google Colab">
