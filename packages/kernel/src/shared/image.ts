@@ -396,12 +396,18 @@ export const sameShot = (p: ImageParams): Pick<ImageParams, 'name' | 'shotId'> =
   ...(p.shotId !== undefined && { shotId: p.shotId }),
 })
 
-/** What a new card making `output` takes of picture `source`, which it sets in motion (`sameShot`); nothing when it makes a still. */
+/**
+ * What a new card making `output` from `inputs` takes of the picture it sets in motion (`sameShot`): the one it starts
+ * on, the last given as its 首帧 as that port keeps, else `asked`, the one 图生视频 was asked of. Nothing when it makes a
+ * still or has neither.
+ */
 export function videoOf(
   doc: ProjectDocument,
   output: MediaKind,
-  source: string | undefined,
+  inputs: readonly { from: string; role: Socket }[],
+  asked?: string,
 ): Partial<Pick<ImageParams, 'name' | 'shotId'>> {
+  const source = inputs.findLast(({ role }) => role === 'first')?.from ?? asked
   const p = output === 'video' && source !== undefined ? readImage(doc.nodes[source]) : null
   return p ? sameShot(p) : {}
 }

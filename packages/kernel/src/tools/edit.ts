@@ -480,7 +480,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           size: NODE_SIZE,
           steps: [],
           outputs: {},
-          ...videoOf(doc, recipe.output, inputs?.findLast(({ role }) => role === 'first')?.from),
+          ...videoOf(doc, recipe.output, inputs ?? []),
           ...(name !== undefined && { name }),
         }
         return { params, size: { w: NODE_SIZE, h: (NODE_SIZE * recipe.height) / recipe.width }, inputs: inputs ?? [] }

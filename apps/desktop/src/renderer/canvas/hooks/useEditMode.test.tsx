@@ -674,7 +674,7 @@ it('图生视频 creates a video draft with the selected picture as its first fr
   }
   expect(startedFrom((modes) => modes.imageToVideo('p'), backend, 'clip')).toEqual({
     prompt: '',
-    inputs: [{ from: 'p', role: 'first', moves: true }],
+    inputs: [{ from: 'p', role: 'first' }],
     model: 'clip',
     output: 'video',
   })
@@ -869,6 +869,11 @@ const shotRecipe = defaultRecipe(
   '雨夜',
 )
 const same = { name: '镜头 3', shotId: 's3' }
+/** Has 图生视频 of card `p` start on card `id` instead. */
+const startingOn = (id: string) => (m: Making) => {
+  m.edit.imageToVideo('p')
+  m.drafting.feedDraft(id, 'first')
+}
 it.each<[string, (m: Making) => unknown, { name: string; shotId?: string }]>([
   ['图生视频 shows that shot, under its name', drafted((m) => m.edit.imageToVideo('p')), same],
   ['图生视频 through its panel does too, whichever input is picked', drafted(picked('last', 'video')), same],
@@ -879,11 +884,22 @@ it.each<[string, (m: Making) => unknown, { name: string; shotId?: string }]>([
     (m) => createSweep(m.store, 'p', [{ row: 0, col: 0, name: 'CFG 5', recipe: shotRecipe }], '网格', () => false),
     { name: 'CFG 5', shotId: 's3' },
   ],
+  ['图生视频 given another picture of the shot to start on does too', drafted(startingOn('q')), same],
   [
-    '图生视频 given another picture to start on is of no shot',
+    '图生视频 whose line is taken off and drawn again does too',
     drafted((m) => {
-      picked('last', 'video')(m)
-      m.drafting.feedDraft('q', 'first')
+      m.edit.imageToVideo('p')
+      m.drafting.changeDraft((d) => ({ ...d, inputs: [] }))
+      m.drafting.feedDraft('p', 'first')
+    }),
+    same,
+  ],
+  ['图生视频 given 镜头 5 to start on shows that shot instead', drafted(startingOn('r')), { name: '镜头 5', shotId: 's5' }],
+  [
+    '图生视频 changed to make a picture is of no shot',
+    drafted((m) => {
+      m.edit.imageToVideo('p')
+      m.drafting.changeDraft((d) => ({ ...d, recipe: { ...d.recipe, output: 'image' } }))
     }),
     { name: '未命名' },
   ],
@@ -897,7 +913,8 @@ it.each<[string, (m: Making) => unknown, { name: string; shotId?: string }]>([
   const results = [{ ...picture.params.results[0], made: { recipe: shotRecipe, inputs: [], seed: 1 } }]
   const nodes = {
     p: { ...picture, params: { ...picture.params, ...same, recipe: shotRecipe, results } },
-    q: { ...picture, id: 'q', position: { x: 0, y: 900 } },
+    q: { ...picture, id: 'q', position: { x: 0, y: 900 }, params: { ...picture.params, ...same } },
+    r: { ...picture, id: 'r', position: { x: 900, y: 900 }, params: { ...picture.params, name: '镜头 5', shotId: 's5' } },
   }
   const capabilities = ['text-to-image', 'references', 'text-to-video', 'image-to-video', 'last-frame']
   const offers = { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] }

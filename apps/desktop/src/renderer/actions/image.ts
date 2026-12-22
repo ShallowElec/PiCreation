@@ -99,11 +99,10 @@ export const pictureEdit = (store: Store, id: string): RecipeEdit => ({
 export interface Draft {
   at: { x: number; y: number }
   recipe: Recipe
-  /**
-   * What feeds it once made: pictures in their roles, and a text adding its words to its prompt. `moves` marks the picture
-   * 图生视频 was asked of, which the video made of it shows the same shot as (`videoOf`).
-   */
-  inputs: { from: string; role: Socket; moves?: boolean }[]
+  /** What feeds it once made: pictures in their roles, and a text adding its words to its prompt. */
+  inputs: { from: string; role: Socket }[]
+  /** The picture 图生视频 was asked of, whose shot the video shows unless it is given another to start on (`videoOf`). */
+  moves?: string
   /** The picture it will feed, and in what role: one started from an empty input port. */
   feeds?: { node: string; role: Role }
   /** Other models to make it with too, each into a picture of its own. */
@@ -120,11 +119,8 @@ export const draftTextMode = (d: Draft): TextMode | undefined => (d.textMode ===
 
 /** Adds the drafted picture with its inputs and, when `start`, starts making it. */
 export async function createPicture(store: Store, draft: Draft, start: boolean): Promise<string | null> {
-  const { recipe, at } = draft
+  const { recipe, at, inputs, moves } = draft
   const h = (NODE_SIZE * recipe.height) / recipe.width
-  // Given another picture to start on since it was asked for, the video may show another shot.
-  const elsewhere = draft.inputs.some((i) => i.role === 'first' && !i.moves)
-  const moved = elsewhere ? undefined : draft.inputs.find((i) => i.moves)?.from
   const params: ImageParams = {
     name: nameFromPrompt(recipe.prompt),
     recipe,
@@ -134,11 +130,12 @@ export async function createPicture(store: Store, draft: Draft, start: boolean):
     steps: [],
     outputs: {},
     ...(draft.textMode && { textMode: draft.textMode }),
-    ...videoOf(store.state.doc, recipe.output, moved),
+    // A first frame alone does not tell: a wire let go on empty canvas may start another shot on it.
+    ...(moves !== undefined && videoOf(store.state.doc, recipe.output, inputs, moves)),
   }
   const id = createdId(await send('node.create', { type: IMAGE, position: { x: at.x - NODE_SIZE / 2, y: at.y - h / 2 }, params }))
   if (!id) return null
-  for (const input of draft.inputs) {
+  for (const input of inputs) {
     // A kept join is the picture's from the start, which a line drawn now would put its own in place of.
     if (input.role === PROMPT && draft.textMode !== undefined)
       await send('edge.connect', { from: { node: input.from, port: TEXT_OUT }, to: { node: id, port: PROMPT } })

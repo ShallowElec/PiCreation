@@ -417,8 +417,8 @@ export function useEditMode(m: EditMode) {
         size,
         items.map((i) => i.rect),
       )
-      const input = { from: id, role, ...(output === 'video' && { moves: true }) }
-      startDraft({ x: at.x + size.w / 2, y: at.y + size.h / 2 }, [input], recipe)
+      const middle = { x: at.x + size.w / 2, y: at.y + size.h / 2 }
+      startDraft(middle, [{ from: id, role }], recipe, output === 'video' ? { moves: id } : undefined)
       return true
     },
     [byId, items, store, startDraft],

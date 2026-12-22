@@ -702,17 +702,26 @@ describe('edit tools', () => {
 
   const clip = { model: 'clip', output: 'video' }
   it.each([
-    ['a video that starts on it shows that shot, under its name', clip, 'first', { name: '镜头 3', shotId: 's3' }],
-    ['a video given a name shows that shot under the name', { ...clip, name: '夜航' }, 'first', { name: '夜航', shotId: 's3' }],
-    ['a video that only ends on it is of no shot', clip, 'last', { name: '夜' }],
-    ['a picture with it as reference is of no shot', {}, 'reference', { name: '夜' }],
-  ])('of what create_pictures feeds a shot’s picture, %s', async (_, fields, role, made) => {
+    ['a video that starts on it shows that shot, under its name', clip, ['first'], { name: '镜头 3', shotId: 's3' }],
+    ['a video given a name shows that shot under the name', { ...clip, name: '夜航' }, ['first'], { name: '夜航', shotId: 's3' }],
+    ['a video that only ends on it is of no shot', clip, ['last'], { name: '夜' }],
+    ['a picture with it as reference is of no shot', {}, ['reference'], { name: '夜' }],
+    [
+      'a video then given 镜头 5 to start on, which its 首帧 keeps, shows that shot',
+      clip,
+      ['first', 'first'],
+      { name: '镜头 5', shotId: 's5' },
+    ],
+  ])('of what create_pictures feeds a shot’s picture, %s', async (_, fields, given, made) => {
     const { call, user } = await setup()
-    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '海浪' }] })
     user('node.setParams', { id: pictureIds()[0], params: { name: '镜头 3', shotId: 's3' } })
-    await call('inspect_item', { item: 'p1' })
-    await call('create_pictures', { pictures: [{ prompt: '夜', ...fields, inputs: [{ from: 'p1', role }] }] })
-    const { name, shotId } = picture(pictureIds()[1]!)!
+    user('node.setParams', { id: pictureIds()[1], params: { name: '镜头 5', shotId: 's5' } })
+    for (const item of ['p1', 'p2']) await call('inspect_item', { item })
+    await call('create_pictures', {
+      pictures: [{ prompt: '夜', ...fields, inputs: given.map((role, i) => ({ from: `p${i + 1}`, role })) }],
+    })
+    const { name, shotId } = picture(pictureIds()[2]!)!
     expect({ name, shotId }).toEqual(made)
   })
 
