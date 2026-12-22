@@ -26,7 +26,6 @@ import {
   type SetStateAction,
 } from 'react'
 import * as act from '../../actions'
-import { motionOff } from '../../motion'
 import { isNarrow, isSheet } from '../../narrow'
 import { useStore, type Store } from '../../store'
 import { fitInto, toScreen, type Camera, type Rect, type Viewport } from '../camera'
@@ -61,7 +60,6 @@ import {
 import type { NodeActions } from '../ImageNode'
 import { chooseMaskMode } from '../MaskTool'
 import type { Picture } from '../layers/NodesLayer'
-import { FOCUS_SWING, swingOver, type Swing } from '../flight'
 import type { View } from '../view'
 import type { DraftState } from './useDraft'
 
@@ -117,13 +115,6 @@ const besideArea = (viewport: Viewport): Rect => {
  * whether it is framed beside the open inspector (`besideArea`).
  */
 const framing = (node: string, border: object | null, h: number | null, beside = false): string => JSON.stringify([node, border, h, beside])
-
-/**
- * How the camera swings into a focus view: it flies and tilts, or, with the 3D view off or motion reduced (which keep
- * the view flat, FocusScene.tsx), only flies.
- */
-const focusSwing = (store: Store): Swing =>
-  store.state.preferences.depthView && !motionOff() ? FOCUS_SWING : { fly: FOCUS_SWING.fly, tilt: 0 }
 
 /**
  * The picture being edited on its own (the third layer), the step chosen on its timeline, whether its other side is held
@@ -218,15 +209,15 @@ export function useEditMode(m: EditMode) {
     [store, setSelection],
   )
   /**
-   * Looks into picture `id`, flat with the 3D view off; its settings are the inspector's. A phone's screen has no room
-   * for a focus view, so there it is only selected, its settings in the inspector's sheet.
+   * Looks into picture `id`; its settings are the inspector's. A phone's screen has no room for a focus view, so there
+   * it is only selected, its settings in the inspector's sheet.
    */
   const openDepth = useCallback(
     (id: string) => {
       setSelection(new Set([id]))
-      if (!isNarrow()) view.openFocus(id, focusSwing(store))
+      if (!isNarrow()) view.openFocus(id)
     },
-    [store, view, setSelection],
+    [view, setSelection],
   )
   /**
    * What the camera last framed the edited picture for (`framing`): its node, the border kept around it and its height.
@@ -235,8 +226,8 @@ export function useEditMode(m: EditMode) {
   const framed = useRef<string | null>(null)
   /**
    * Pushes the camera into picture `id` until it fills the window above the timeline, and opens its timeline at `step`;
-   * nothing for one no step can edit, which it returns false for. From the picture's focus view the camera untilts on
-   * its way there, as the focus view flattens into the editor.
+   * nothing for one no step can edit, which it returns false for. From the picture's focus view the camera goes straight
+   * there, as the focus view flattens into the editor.
    */
   const enterEdit = useCallback(
     (id: string, asked: string | null = null) => {
@@ -258,8 +249,8 @@ export function useEditMode(m: EditMode) {
       // The camera behind the focus view is the canvas's as it was before; that is where leaving both goes back to.
       setEditing({ node: id, step, held: false, back: view.open?.back ?? view.camera, focused })
       if (focused) {
-        // Fully open, the focus view shows the same whatever the flat camera is, so the camera moves there unseen and the
-        // focus view closes onto it.
+        // Fully open, the focus view shows the same whatever the camera behind it is, so that one moves there unseen and
+        // the focus view closes onto it.
         view.setCamera(target)
         view.closeDepth(FLATTEN_MS, target)
       } else view.glide(target, FLATTEN_MS)
@@ -285,8 +276,8 @@ export function useEditMode(m: EditMode) {
     }
     // Back into the focus view it came from, from where the camera is; leaving the focus view, even before it is fully
     // open, lands where the canvas was.
-    view.openFocus(e.node, swingOver(focusSwing(store), FLATTEN_MS), e.back)
-  }, [store, view, editingRef, setEditing])
+    view.openFocus(e.node, FLATTEN_MS, e.back)
+  }, [view, editingRef, setEditing])
   /** Shows the edited picture as it is after `step` of its timeline; null for the latest. */
   const chooseStep = useCallback((step: string | null) => setEditing((e) => (e ? { ...e, step, held: false } : e)), [setEditing])
   /** Holds the chosen step's other side up to compare (hold to compare), or lets it go. */

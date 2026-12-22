@@ -201,7 +201,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const { rectOf, restOf } = placed
 
   const projects = useLibrary(store, view, doc, () => {
-    // The depth view has its own camera swing; the library waits for it to close.
+    // The focus view has a camera flight of its own; the library waits for it to close.
     if (view.open) return false
     if (draftRef.current) void finishDraft(false)
     setEditing(null)
@@ -234,7 +234,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     id: focusId,
     rect: focusId ? restOf(focusId) : null,
     inspector: inspectorShown,
-    shown: !!held && (held.open || held.leaving),
+    open: !!held?.open,
+    editing: held?.leaving ? editing : null,
   })
   // The focus view shows while its picture is open, flattening into the editor too; its keys, bar and inspector are
   // there only until the editor takes over.
@@ -791,7 +792,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const inspected: Inspected | null = inFocus
     ? focusCard?.kind === 'step'
       ? { kind: 'step', id: focus.id, step: focusCard.step }
-      : focusCard && focusCard.kind !== 'plugin'
+      : focusCard && focusCard.kind !== 'plugin' && focusCard.kind !== 'base'
         ? { kind: 'focus', id: focus.id, card: focusCard }
         : { kind: 'picture', id: focus.id }
     : stepInspected && editing?.step

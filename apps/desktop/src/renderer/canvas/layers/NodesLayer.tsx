@@ -187,7 +187,7 @@ export function NodesLayer({
   // This layer draws again on its own as a zoom settles; what reads the tiers follows before the page is painted.
   useLayoutEffect(() => tiers.drew())
   // Selected on its own, a picture is the one that opens in focus, where it shows its full file. Decoding that file now
-  // keeps the decode out of the first frames of the camera's turn.
+  // keeps the decode out of the first frames of the camera's flight.
   const soloPicture = solo !== null && solo !== openNode && solo !== editing ? items.find((i) => i.node.id === solo) : undefined
   const soloResult = soloPicture && shownResult(soloPicture.p)
   const opensNext = soloResult?.kind === 'video' ? undefined : soloResult?.asset

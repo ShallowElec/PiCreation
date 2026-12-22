@@ -306,7 +306,7 @@ export interface Preferences {
   minimap: 'auto' | 'shown' | 'hidden'
   /** How fast everything moves; `off` puts things in place at once, `system` is off when the system asks for less motion. */
   motion: 'system' | 'off' | 'slow' | 'normal' | 'fast'
-  /** Focusing a picture tilts the camera into 3D round it; without it, the focus view stays flat. */
+  /** The focus view fans a picture's older results back behind it in 3D; without it, they stand in a row above it. */
   depthView: boolean
   /** Animations the user turned off one by one; anything not listed moves as `motion` says. */
   still: AnimationId[]
