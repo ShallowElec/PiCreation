@@ -205,6 +205,8 @@ export const runSpecSchema = z.strictObject({ ...baseSpec, timeoutMs })
 export interface ProcessOwner {
   /** The plugin's id, which its programs' log lines go under. */
   id: string
+  /** What the log is to say for a line of theirs; the line itself when not given. */
+  words?(line: string): string
 }
 
 export interface ProcessDeps {
@@ -304,7 +306,7 @@ class Launcher {
   }
 
   log(level: LogLevel, message: string): void {
-    this.#deps.log(this.#owner.id, level, message)
+    this.#deps.log(this.#owner.id, level, this.#owner.words?.(message) ?? message)
   }
 
   /** Base environment, then the Net service's, then the libraries' folders, then the spec's own. */

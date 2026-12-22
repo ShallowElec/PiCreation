@@ -1,6 +1,7 @@
 /** Encode a saved cut. Pictures, audio and inspection frames never pass through the RPC as bytes or file paths. */
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { equal } from '@picreation/core'
 import { namedAccount, requireScope } from '../auth'
@@ -8,12 +9,13 @@ import { untilStopped, type FilmJobs, type FilmWork } from '../film/jobs'
 import { atempo, clipNamed, diskFull, preflightCut, probe, renderCut, type FilmRuntime } from '../film/render'
 import { transcribe } from '../film/transcribe'
 import type { KernelParts } from '../parts'
-import { runSpecSchema, type ProcessSupervisor } from '../processes'
+import { runSpecSchema, type ProcessOwner, type ProcessSupervisor } from '../processes'
 import type { Session } from '../session'
 import type { filmCalls } from '../shared/calls/film'
 import { filmId, readFilm, type FilmExport } from '../shared/film'
 import { KernelError, type ArgsOut, type Handlers } from '../shared/rpc'
 import type { FilmSource } from '../shared/timeline'
+import { pathCutter } from '../withoutPaths'
 
 type Output = ArgsOut<typeof filmCalls.exportFilm>[0]
 
@@ -65,8 +67,7 @@ function resolveAsset(s: Session) {
   }
 }
 
-function rendering(processes: ProcessSupervisor): FilmRuntime['process'] {
-  const owner = { id: 'picreation.film' }
+function rendering(processes: ProcessSupervisor, owner: ProcessOwner): FilmRuntime['process'] {
   return {
     async run({ signal, onLine, ...spec }) {
       if (signal?.aborted) throw new KernelError('refused', '已取消导出')
@@ -88,10 +89,16 @@ function rendering(processes: ProcessSupervisor): FilmRuntime['process'] {
 
 const seconds = (frames: number, fps: number) => frames / fps
 
+const CHECK_MEDIA = '请检查媒体文件和 FFmpeg'
+
 export function filmRoutes(
-  { current, ffmpeg, library, logs, temp }: KernelParts,
+  { current, ffmpeg, library, logs, dataDir, temp, accountNeeded }: KernelParts,
   processes: ProcessSupervisor,
 ): Handlers<typeof filmCalls> {
+  // On a server its owner reads the log of everyone's project, and learns from it where no one's files are.
+  const words = accountNeeded ? pathCutter([homedir(), dataDir]) : (text: string) => text
+  const warn = (message: string) => logs.add('kernel', 'warn', words(message))
+  const owner: ProcessOwner = { id: 'picreation.film', words }
   /** The FFmpeg in use. It may have to be downloaded first, which a job that is stopped does not wait for. */
   const runtime = async (signal?: AbortSignal): Promise<FilmRuntime> => {
     const found = await untilStopped(ffmpeg, signal)
@@ -99,7 +106,7 @@ export function filmRoutes(
       ffmpeg: found.path,
       ffprobe: join(dirname(found.path), process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe'),
       encoders: found.encoders ?? [],
-      process: rendering(processes),
+      process: rendering(processes, owner),
     }
   }
   /** Has `work` done in a folder of its own, which goes after; one that cannot go does as the kernel starts next. */
@@ -108,30 +115,32 @@ export function filmRoutes(
     try {
       return await work(dir)
     } finally {
-      await rm(dir, { recursive: true, force: true }).catch((error: unknown) =>
-        logs.add('kernel', 'warn', `could not remove ${dir}: ${String(error)}`),
-      )
+      await rm(dir, { recursive: true, force: true }).catch((error: unknown) => warn(`could not remove ${dir}: ${String(error)}`))
     }
   }
-  /** Starts `work` as `s`'s film job. When it fails, the person hears a reason of ours as it is, or `said`, and the log why. */
+  /** Does `work`. When it fails, the person hears a reason of ours as it is, or `said`, and the log why. */
+  const explained = async <T>(said: string, work: () => Promise<T>, signal?: AbortSignal): Promise<T> => {
+    try {
+      return await work()
+    } catch (error) {
+      if (error instanceof KernelError || signal?.aborted) throw error
+      warn(`a film's work failed: ${error instanceof Error ? error.message : String(error)}`)
+      throw (error as NodeJS.ErrnoException).code === 'ENOSPC' ? diskFull() : new KernelError('unavailable', said)
+    }
+  }
+  /** Starts `work` as `s`'s film job. */
   const start = <T>(s: Session, about: Parameters<FilmJobs['start']>[0], said: string, work: (at: FilmWork) => Promise<T>) =>
-    s.films.start(about, async (at) => {
-      try {
-        return await work(at)
-      } catch (error) {
-        if (error instanceof KernelError || at.signal.aborted) throw error
-        logs.add('kernel', 'warn', `a film job failed: ${error instanceof Error ? error.message : String(error)}`)
-        throw (error as NodeJS.ErrnoException).code === 'ENOSPC' ? diskFull() : new KernelError('unavailable', said)
-      }
-    })
+    s.films.start(about, (at) => explained(said, () => work(at), at.signal))
   return {
     async checkFilm(output) {
       const session = current()
       savedCut(session, output)
       const resolve = resolveAsset(session)
-      const media = await preflightCut(output.cut, resolve, { captions: output.captions })
-      if (media.errors.length) return media
-      return preflightCut(output.cut, resolve, { format: output.format, captions: output.captions, runtime: await runtime() })
+      return explained(CHECK_MEDIA, async () => {
+        const media = await preflightCut(output.cut, resolve, { captions: output.captions })
+        if (media.errors.length) return media
+        return preflightCut(output.cut, resolve, { format: output.format, captions: output.captions, runtime: await runtime() })
+      })
     },
     async filmAudioSource(documentId, episodeId, cutId, clipId, ctx) {
       requireScope(ctx.principal, 'edit')
@@ -234,7 +243,7 @@ export function filmRoutes(
       const id = randomUUID()
       const of = { episodeId, cutId: cut.id, format, captions }
       const about = { id, kind: 'export' as const, cut: cut.name, by: namedAccount(ctx.principal), output: of }
-      return start(s, about, '请检查媒体文件和 FFmpeg', async ({ signal, progress }) => {
+      return start(s, about, CHECK_MEDIA, async ({ signal, progress }) => {
         const tools = await runtime(signal)
         await inFolder('film-', async (dir) => {
           const rendered = await renderCut({ cut, dir, runtime: tools, resolve: resolveAsset(s), format, captions, signal, progress })

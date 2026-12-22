@@ -1,7 +1,7 @@
 /** A project's film on a server, whose kernel works it with the FFmpeg of the server's worker. No FFmpeg runs here. */
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { Components } from '../components'
 import { serve, type Server } from '../http'
@@ -34,6 +34,8 @@ let server: Server
 let kernel: Kernel
 let cut: Cut
 let commands: string[]
+/** Each test's FFmpeg is another version, so that none knows the encoder that worked for the one before. */
+let version = 0
 
 const output = async () => ({
   documentId: (await kernel.session()).documentId,
@@ -101,10 +103,11 @@ beforeAll(async () => {
 beforeEach(async () => {
   const { found } = Components.prototype
   const asked = new Set<Components>()
+  version++
   // The worker's components, asked here first. A project's kernel has none of its own, and is refused as ever.
   vi.spyOn(Components.prototype, 'found').mockImplementation(async function (this: Components, ...args) {
     asked.add(this)
-    return asked.size === 1 ? { path: join(BIN, 'ffmpeg'), version: '9.0.2', encoders: ENCODERS } : found.apply(this, args)
+    return asked.size === 1 ? { path: join(BIN, 'ffmpeg'), version: `9.0.${version}`, encoders: ENCODERS } : found.apply(this, args)
   })
   await worker.dispatch('filmTools', [], {})
   commands = []
@@ -151,4 +154,24 @@ it('has the worker say after a minute that it still downloads, before the reques
   } finally {
     vi.useRealTimers()
   }
+})
+
+it('says in the page’s words why a film cannot be checked, and logs no folder of the server’s', async () => {
+  vi.mocked(ProcessSupervisor.prototype.run).mockRejectedValue(new Error(`spawn ${join(BIN, 'ffmpeg')} EACCES`))
+  await expect(kernel.dispatch('checkFilm', [await output()], { principal: ALICE })).rejects.toMatchObject({
+    code: 'unavailable',
+    message: '请检查媒体文件和 FFmpeg',
+  })
+  const { entries } = await kernel.logs()
+  expect(entries.map((entry) => entry.message)).toContain("a film's work failed: spawn ffmpeg EACCES")
+})
+
+it('logs what FFmpeg says without the folders it names', async () => {
+  vi.mocked(ProcessSupervisor.prototype.run).mockRestore()
+  // Node is no FFmpeg: it stops at the first option, naming itself by its path.
+  vi.mocked(Components.prototype.found).mockResolvedValue({ path: process.execPath, encoders: ENCODERS })
+  await kernel.dispatch('checkFilm', [await output()], { principal: ALICE })
+  const { entries } = await kernel.logs()
+  const said = entries.filter((entry) => entry.source === 'picreation.film').map((entry) => entry.message)
+  expect(said).toContain(`FFmpeg: ${basename(process.execPath)}: bad option: -hide_banner`)
 })
