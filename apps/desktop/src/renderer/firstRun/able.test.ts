@@ -1,6 +1,12 @@
 import type { BackendInfo, KeyCheck } from '@picreation/kernel/shared/api'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { ableNow } from './able'
+
+// The page in a browser, which has no shell: the page's modules read the window and location at import.
+vi.hoisted(() => {
+  vi.stubGlobal('window', {})
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+})
 
 /** One backend with a model that makes pictures from words. */
 const running = (backend: object): BackendInfo =>

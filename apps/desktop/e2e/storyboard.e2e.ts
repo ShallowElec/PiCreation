@@ -53,7 +53,7 @@ test('a scene script becomes editable text shots, then unrun canvas cards that o
   }
 })
 
-test('做分镜 on an empty canvas opens 分镜 with one empty shot, whose 画面 takes what is typed next', async () => {
+test('做分镜 on an empty canvas opens 分镜 with one empty shot, whose 画面 takes and keeps what is typed next', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -63,6 +63,8 @@ test('做分镜 on an empty canvas opens 分镜 with one empty shot, whose 画�
     await expect(shots.getByLabel('画面')).toBeFocused()
     await window.keyboard.type('阿遥提着录音机跑向灯塔')
     await expect(shots.getByLabel('画面')).toHaveValue('阿遥提着录音机跑向灯塔')
+    // Until then the page holds its window open.
+    await expect(window.locator('.story-topbar').getByText('已保存', { exact: true })).toBeVisible()
   } finally {
     await app.close()
   }
