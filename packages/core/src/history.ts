@@ -160,6 +160,7 @@ export function revert(
   editedSince: (table: Table, id: string, rev: number) => boolean,
   { check, basis }: Rules,
 ): Reverted {
+  const start = doc
   const applied: Change[] = []
   const conflicts = new Map<string, Conflict>()
   /** The records that stay whole, by `keyOf`. */
@@ -229,7 +230,8 @@ export function revert(
   const told = refused.size > 0 || changes.some((write) => write.shown && conflicts.has(keyOf(write)))
   return {
     outcome: made.length > 0 ? 'done' : told ? 'conflict' : 'nothing',
-    doc,
+    // A record written and put back leaves an equal copy, which whoever compares documents would take for a change.
+    doc: made.length > 0 ? doc : start,
     applied: made,
     conflicts: [...conflicts.values()],
     reverted: changes.filter((write) => !refused.has(keyOf(write))),
