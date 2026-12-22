@@ -129,6 +129,13 @@ export function savePreferences(store: Store, patch: Partial<Preferences>): void
   void api.savePreferences(next).catch(failed)
 }
 
+/** Has exports show 「AI 生成」 on what a model made, or not: one choice for every export, kept for the next time. */
+export function setAiMark(store: Store, aiMark: boolean): void {
+  // Who holds nothing of their own here, and may only see or edit another's project, keeps it while the page is open.
+  if (holds(store.state, 'own')) savePreferences(store, { aiMark })
+  else store.set({ preferences: { ...store.state.preferences, aiMark } })
+}
+
 /** Changes some of the defaults for new pictures, as `savePreferences` does the preferences. */
 export function saveSettings(store: Store, patch: Partial<Settings>): void {
   const next = { ...store.state.settings, ...patch }

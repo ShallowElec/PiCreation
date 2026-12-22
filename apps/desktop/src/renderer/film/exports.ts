@@ -35,8 +35,8 @@ async function again(store: Store, { output }: FilmJob): Promise<void> {
   const cut = episode?.cuts.find(({ id }) => id === output?.cutId)
   if (!output || !cut) toast('剪辑已删除')
   else {
-    const { episodeId, format, captions } = output
-    await api.exportFilm({ documentId, episodeId, cut, format, captions }).catch(act.failed)
+    const { episodeId, format, captions, mark } = output
+    await api.exportFilm({ documentId, episodeId, cut, format, captions, mark }).catch(act.failed)
   }
 }
 

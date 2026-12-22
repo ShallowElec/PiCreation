@@ -2,6 +2,7 @@
 import { access, mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { CancelSignal, ProcessService } from '@picreation/plugin-api'
+import { cornerMark } from '../label/mark'
 import { loadSharp } from '../loadSharp'
 import { cutSchema, audible, fadeFrames, pictureLength, type Cut, type FilmClip, type SoundClip } from '../shared/timeline'
 import type { CaptionExport, ExportFormat, FilmCodec, FilmIssue, FilmPreflight } from '../shared/filmExport'
@@ -25,6 +26,8 @@ export interface RenderFilm {
   dir: string
   format: ExportFormat
   captions: CaptionExport
+  /** Shows 「AI 生成」 at its start. */
+  mark?: boolean
   signal?: CancelSignal
   /** Hears how far it is, from 0 to 1. */
   progress?: (value: number) => void
@@ -555,8 +558,17 @@ function partsOf(clips: ClipInput[]): Part[] {
   })
 }
 
-/** The clips `part` reads, and the filters that make its picture, `[picture]`, of them. */
-function pictureOf(clips: ClipInput[], part: Part, cut: Cut, burn: boolean, encoder: VideoEncoder): { read: ClipInput[]; graph: string } {
+/** For how many seconds a film shows 「AI 生成」, from its first frame on. GB 45438—2025 asks for two. */
+const MARK_SECONDS = 3
+
+/** The clips `part` reads, and the filters that make its picture, `[picture]`, of them, with the film's captions or mark on it. */
+function pictureOf(
+  clips: ClipInput[],
+  part: Part,
+  cut: Cut,
+  encoder: VideoEncoder,
+  { burn, mark }: { burn: boolean; mark: boolean },
+): { read: ClipInput[]; graph: string } {
   // A part that opens on a dissolve starts from the last frame of the clip before it, which it reads for that alone.
   const lead = part.from > 0 && dissolveFrames(clips[part.from]!.clip) > 0
   const first = lead ? part.from - 1 : part.from
@@ -588,6 +600,11 @@ function pictureOf(clips: ClipInput[], part: Part, cut: Cut, burn: boolean, enco
     } else graph.push(`[${label}][v${i}]concat=n=2:v=1:a=0,settb=1/${cut.fps},setpts=N[${next}]`)
     frames += clip.frames
     label = next
+  }
+  const marked = mark ? Math.round(MARK_SECONDS * cut.fps) - part.start : 0
+  if (marked > 0) {
+    graph.push(`movie=mark.png[mark]`, `[${label}][mark]overlay=W-w:H-h:enable='lt(n,${marked + (lead ? 1 : 0)})'[marked]`)
+    label = 'marked'
   }
   const finish = [
     ...(lead ? ['trim=start_frame=1', 'setpts=PTS-STARTPTS'] : []),
@@ -801,11 +818,12 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
       if (read < frames) return new KernelError('unavailable', `${what}无法读取`)
     }
   }
+  if (options.mark) await (await loadSharp())(cornerMark(cut.width, cut.height)).png().toFile(join(options.dir, 'mark.png'))
   const parts = partsOf(clips)
   /** Encodes the film's picture with `by`; answers what to say when that failed although every clip can be read. */
   const encode = async (by: VideoEncoder): Promise<string | undefined> => {
     for (const [n, part] of parts.entries()) {
-      const { read, graph } = pictureOf(clips, part, cut, options.captions === 'burn' && srt !== '', by)
+      const { read, graph } = pictureOf(clips, part, cut, by, { burn: options.captions === 'burn' && srt !== '', mark: !!options.mark })
       const frames = await ffmpeg(
         [
           ...(by.upload?.device ?? []),

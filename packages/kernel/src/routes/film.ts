@@ -238,16 +238,17 @@ export function filmRoutes(
       requireScope(ctx.principal, 'edit')
       const s = current()
       savedCut(s, output)
-      const { episodeId, cut, format, captions } = output
+      const { episodeId, cut, format, captions, mark } = output
       const id = randomUUID()
-      const of = { episodeId, cutId: cut.id, format, captions }
+      const of = { episodeId, cutId: cut.id, format, captions, mark }
       const about = { id, kind: 'export' as const, cut: cut.name, by: namedAccount(ctx.principal), output: of }
       return start(s, about, '请检查媒体文件和 FFmpeg', async ({ signal, progress }) => {
         const tools = await runtime(signal)
         await inFolder('film-', async (dir) => {
-          const rendered = await renderCut({ cut, dir, runtime: tools, resolve: resolveAsset(s), format, captions, signal, progress })
-          const { width, height, frames, duration, audio, black, framesAt } = rendered.inspection
           const label = await filmLabel(s, cut)
+          const as = { format, captions, mark: mark && label !== undefined }
+          const rendered = await renderCut({ cut, dir, runtime: tools, resolve: resolveAsset(s), ...as, signal, progress })
+          const { width, height, frames, duration, audio, black, framesAt } = rendered.inspection
           // Before each copy: the project keeps one that a cancelled export made until its unused files are cleaned.
           signal.throwIfAborted()
           const stills = await Promise.all(

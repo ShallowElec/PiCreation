@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Components } from '../components'
 import { fakeFfmpeg } from '../film/fakeFfmpeg'
 import { fileSays, labelFile } from '../label/file'
+import { whiteOf } from '../label/testing'
 import { aiLabel, APP } from '../shared/aiLabel'
 import { activeEpisode, emptyFilm, type Film, type FilmExport } from '../shared/film'
 import type { FilmJob } from '../shared/filmExport'
@@ -104,7 +105,7 @@ const saved = async () => activeEpisode((await kernel.session()).document.nodes[
 
 /** Exports to the end, for the record. */
 async function exported(request: object): Promise<FilmExport> {
-  const { id } = (await kernel.dispatch('exportFilm', [request], { principal: owner })) as FilmJob
+  const { id } = (await kernel.dispatch('exportFilm', [{ mark: false, ...request }], { principal: owner })) as FilmJob
   expect(await ended()).toMatchObject({ id, state: 'done' })
   return (await saved()).exports.find((record) => record.id === id)!
 }
@@ -129,7 +130,8 @@ function heldFfmpeg() {
 /** An export that waits in its encoding. */
 async function exporting() {
   const { encoding, ...held } = heldFfmpeg()
-  const job = (await kernel.dispatch('exportFilm', [await output()], { principal: owner, client: 'page-a' })) as FilmJob
+  const request = { ...(await output()), mark: false }
+  const job = (await kernel.dispatch('exportFilm', [request], { principal: owner, client: 'page-a' })) as FilmJob
   await encoding
   return { job, ...held }
 }
@@ -247,7 +249,7 @@ it('transcribes only saved sounds and requires explicit generation access and a 
 })
 
 it('requires both project ownership and edit access to generate project media', async () => {
-  const request = await output()
+  const request = { ...(await output()), mark: false }
   for (const scope of ['own', 'edit'] as const) {
     const principal: Principal = { ...owner, scopes: ['view', scope] }
     await expect(kernel.dispatch('exportFilm', [request], { principal })).rejects.toMatchObject({ code: 'forbidden' })
@@ -362,6 +364,21 @@ it.each([
     (label) => label && (JSON.parse(label) as { ContentProducer: string }).ContentProducer,
   )
   expect(makers).toEqual(Array(4).fill(labelled ? APP : undefined))
+})
+
+it.each([
+  { what: 'a film with a picture that a model made', made: true, mark: true, shown: true },
+  { what: 'such a film when nobody asked for it', made: true, mark: false, shown: false },
+  { what: 'a film of what was brought in', made: false, mark: true, shown: false },
+])('「AI 生成」 is on $what: $shown', async ({ made, mark, shown }) => {
+  const [clip, ...others] = cut.clips
+  const source = clip!.source!
+  const asset = made ? await generated(await readFile(kernel.assetPath(source.asset)!)) : source.asset
+  cut = { ...cut, width: 640, height: 360, clips: [{ ...clip!, source: { ...source, asset } }, ...others] }
+  film = { ...film, episodes: [{ ...activeEpisode(film), cuts: [cut] }] }
+  await save()
+  const { stills } = await exported({ ...(await output()), mark })
+  expect((await whiteOf(kernel.assetPath(stills[0]!.asset)!)) !== undefined).toBe(shown)
 })
 
 it('extracts a saved current video clip’s actual original audio as a duration-matched WAV', async () => {
@@ -481,7 +498,7 @@ it('shows an export to every page, and lets only the person who started it cance
 it('does one film job at a time, and counts it as work until it ends', async () => {
   const { finish } = await exporting()
   expect(busy).toHaveBeenLastCalledWith({ runs: 0, turns: 0, films: 1 })
-  await expect(kernel.dispatch('exportFilm', [await output()], { principal: owner })).rejects.toMatchObject({
+  await expect(kernel.dispatch('exportFilm', [{ ...(await output()), mark: false }], { principal: owner })).rejects.toMatchObject({
     code: 'conflict',
     message: '请等待导出完成',
   })
@@ -511,7 +528,7 @@ it('tells the pages of another project nothing of an export that ended before it
 
 it('closes a project without waiting for the FFmpeg its export is having downloaded', async () => {
   vi.spyOn(Components.prototype, 'found').mockReturnValue(new Promise(() => undefined))
-  await kernel.dispatch('exportFilm', [await output()], { principal: owner })
+  await kernel.dispatch('exportFilm', [{ ...(await output()), mark: false }], { principal: owner })
   const end = ended()
   await kernel.dispatch('newProject', [], { principal: owner })
   expect(await end).toMatchObject({ state: 'interrupted' })
@@ -525,7 +542,7 @@ it('cancels an export at once while the encoder being tried for it never answers
     trying.resolve()
     return new Promise(() => undefined)
   })
-  const { id } = (await kernel.dispatch('exportFilm', [await output()], { principal: owner })) as FilmJob
+  const { id } = (await kernel.dispatch('exportFilm', [{ ...(await output()), mark: false }], { principal: owner })) as FilmJob
   await trying.promise
   await kernel.dispatch('cancelFilm', [id], { principal: owner })
   expect((await kernel.session()).filmJob).toMatchObject({ id, state: 'cancelled' })

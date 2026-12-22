@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { API_VERSION, type ModelEntry } from '@picreation/plugin-api'
@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { extract } from './extract'
 import { createKernel, type Kernel } from './kernel'
 import { fileSays } from './label/file'
+import { whiteOf } from './label/testing'
 import { aiLabel, APP, labelledPicture } from './shared/aiLabel'
 import type { BackendInfo, RunState } from './shared/api'
 import { NAMING, type ExportOptions } from './shared/delivery'
@@ -140,6 +141,7 @@ const options = (pictures: string[], o: Partial<ExportOptions> = {}): ExportOpti
   size: { kind: 'original' },
   naming: NAMING.name,
   metadata: false,
+  mark: false,
   ...o,
 })
 
@@ -242,6 +244,38 @@ describe('exporting pictures', () => {
       APP,
       undefined,
     ])
+  })
+
+  it.each([{ kind: 'original' }, { kind: 'long', px: 480 }, { kind: 'scale', factor: 2 }] as const)(
+    'shows 「AI 生成」 at the bottom right of a picture that a model made, a twentieth of its shorter side high, at the size %j',
+    async (size) => {
+      const ids = [await picture('a', recipe('雾中灯塔', 11), 640, 480), await picture('b', null, 640, 480)]
+      const seen = async (mark: boolean) => {
+        const out = await folder()
+        await kernel.exportPictures(options(ids, { size, mark }), out, 'job')
+        return Promise.all(['a.png', 'b.png'].map((name) => whiteOf(join(out, name))))
+      }
+      const part = expect.closeTo(0.05, 2)
+      expect(await seen(true)).toEqual([{ high: part, right: part, bottom: part }, undefined])
+      expect(await seen(false)).toEqual([undefined, undefined])
+    },
+  )
+
+  it('changes nothing in the project, whatever the files say and show', async () => {
+    const id = await picture('塔', recipe('雾中灯塔', 11), 640, 480)
+    const project = async () => {
+      const { document, rev } = await kernel.session()
+      const assets = dirname(kernel.assetPath(readImage(document.nodes[id])!.results[0]!.asset)!)
+      const files = (await readdir(assets)).sort()
+      return { document, rev, files, bytes: await Promise.all(files.map((name) => readFile(join(assets, name)))) }
+    }
+    const before = await project()
+    for (const on of [true, false]) await kernel.exportPictures(options([id], { mark: on, metadata: on }), await folder(), 'job')
+    await kernel.saveSheet(
+      { pictures: [{ node: id }], title: '', columns: 1, tile: 96, background: 'dark', format: 'png', mark: true },
+      await folder(),
+    )
+    expect(await project()).toEqual(before)
   })
 
   it('names files by the naming rule, and never writes over a file already in the folder', async () => {
@@ -395,7 +429,7 @@ describe('contact sheets', () => {
     const sheet = async (columns: number, tile: number) => {
       const out = await folder()
       await kernel.saveSheet(
-        { pictures: ids.map((node) => ({ node })), title: '海边', columns, tile, background: 'white', format: 'png' },
+        { pictures: ids.map((node) => ({ node })), title: '海边', columns, tile, background: 'white', format: 'png', mark: false },
         out,
       )
       const [file] = await readdir(out)
@@ -419,11 +453,40 @@ describe('contact sheets', () => {
     const ids = [await picture('照片', null), await picture('图', made)]
     const out = await folder()
     await kernel.saveSheet(
-      { pictures: ids.map((node) => ({ node })), title: '', columns: 2, tile: 96, background: 'white', format: 'webp' },
+      { pictures: ids.map((node) => ({ node })), title: '', columns: 2, tile: 96, background: 'white', format: 'webp', mark: false },
       out,
     )
     const { label } = await fileSays(join(out, (await readdir(out))[0]!))
     expect(label && (JSON.parse(label) as { ContentProducer: string }).ContentProducer).toBe(producer)
+  })
+
+  /** The file of a sheet of pictures `ids` that shows 「AI 生成」 where it should, or that nobody asked for it. */
+  async function sheetOf(ids: string[], mark: boolean): Promise<Buffer> {
+    const out = await folder()
+    const pictures = ids.map((node) => ({ node }))
+    await kernel.saveSheet({ pictures, title: '海边', columns: 2, tile: 320, background: 'dark', format: 'png', mark }, out)
+    return readFile(join(out, (await readdir(out))[0]!))
+  }
+
+  it('show 「AI 生成」 in a strip of its own below the pictures when a model made any of them', async () => {
+    const ids = [await picture('照片', null), await picture('图', recipe('a', 1))]
+    const [plain, marked] = [await sheetOf(ids, false), await sheetOf(ids, true)]
+    const { width, height } = await sharp(plain).metadata()
+    const above = await sharp(marked).extract({ left: 0, top: 0, width, height }).raw().toBuffer()
+    expect(above.equals(await sharp(plain).raw().toBuffer())).toBe(true)
+    // What the sheet has anyway is covered, which leaves the strip.
+    const cover = { create: { width, height, channels: 3, background: 'black' } } as const
+    const strip = await sharp(marked)
+      .composite([{ input: cover, gravity: 'north' }])
+      .png()
+      .toBuffer()
+    // At least a twentieth of the sheet's shorter side, but for the soft edge of the letters.
+    expect((await whiteOf(strip))?.high).toBeGreaterThan(0.048)
+  })
+
+  it('show no 「AI 生成」 when all of their pictures were brought in', async () => {
+    const ids = [await picture('照片', null), await picture('图', null)]
+    expect((await sheetOf(ids, true)).equals(await sheetOf(ids, false))).toBe(true)
   })
 
   it('names a model missing from the library as the recipe does, never by its hash', async () => {
@@ -434,7 +497,7 @@ describe('contact sheets', () => {
     const composite = vi.spyOn(sharp.prototype as Sharp, 'composite')
     try {
       await kernel.saveSheet(
-        { pictures: [{ node: id }], title: '', columns: 1, tile: 400, background: 'white', format: 'png' },
+        { pictures: [{ node: id }], title: '', columns: 1, tile: 400, background: 'white', format: 'png', mark: false },
         await folder(),
       )
       const svg = composite.mock.calls.flatMap(([layers]) => layers ?? []).map((l) => String(l.input))
@@ -453,7 +516,7 @@ describe('contact sheets', () => {
     const composite = vi.spyOn(sharp.prototype as Sharp, 'composite')
     try {
       await kernel.saveSheet(
-        { pictures: [{ node: id }], title: '', columns: 1, tile: 320, background: 'white', format: 'png' },
+        { pictures: [{ node: id }], title: '', columns: 1, tile: 320, background: 'white', format: 'png', mark: false },
         await folder(),
       )
       const svg = composite.mock.calls.flatMap(([layers]) => layers ?? []).map((l) => String(l.input))
@@ -473,6 +536,7 @@ describe('contact sheets', () => {
       tile: 1024,
       background: 'dark' as const,
       format: 'webp' as const,
+      mark: false,
     }
     await expect(kernel.saveSheet(o, await folder())).rejects.toThrow(/过大/)
   })

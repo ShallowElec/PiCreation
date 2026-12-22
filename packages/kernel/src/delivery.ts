@@ -25,6 +25,7 @@ import {
   type SheetOptions,
 } from './shared/delivery'
 import { fileSays, labelFile } from './label/file'
+import { cornerMark, letters, MARK_HEIGHT } from './label/mark'
 import { loadSharp } from './loadSharp'
 import {
   ASSET_TYPES,
@@ -239,10 +240,21 @@ export function settingsMetas(
   )
 }
 
-/** One picture as a file, in the format, size and with the metadata asked for; a video or sound as it is. */
-async function encode(p: Picture, o: Pick<ExportOptions, 'format' | 'quality' | 'size' | 'metadata'>, by: Making): Promise<Uint8Array> {
+/** Lays 「AI 生成」 over `image`, picture `p` in the size asked for. */
+async function marked(image: Sharp, p: Picture, size: ExportOptions['size']): Promise<Sharp> {
+  const long = Math.max(p.width, p.height)
+  const scale = size.kind === 'scale' ? size.factor : size.kind === 'long' ? Math.min(1, size.px / long) : 1
+  const { hasAlpha } = await image.metadata()
+  image.composite([{ input: cornerMark(p.width * scale, p.height * scale), gravity: 'southeast' }])
+  // Laying something over a picture gives it an alpha channel.
+  return hasAlpha ? image : image.removeAlpha()
+}
+
+/** One picture as a file, in the format, size and with the metadata and the mark asked for; a video or sound as it is. */
+async function encode(p: Picture, o: Omit<ExportOptions, 'pictures' | 'naming'>, by: Making): Promise<Uint8Array> {
   if (p.kind !== 'image') return media(p, by)
-  const image = sized((await loadSharp())(p.path), p, o.size)
+  const plain = sized((await loadSharp())(p.path), p, o.size)
+  const image = o.mark && p.label !== undefined ? await marked(plain, p, o.size) : plain
   const encoded =
     o.format === 'png'
       ? image.png()
@@ -384,7 +396,7 @@ const SHEET_MAX = 16000
  * One picture of the pictures side by side: a title and the date at the top, then a grid of frames `tile` wide, each
  * picture fitted into one with its name and its model, steps and seed under it. The text is SVG drawn by sharp with the system's
  * sans-serif, which fontconfig falls back from for Chinese. With a picture in it that a model made, the sheet has an AI
- * label of its own.
+ * label of its own, and shows 「AI 生成」 when asked to.
  */
 export async function contactSheet(pictures: Picture[], o: SheetOptions, date = new Date()): Promise<Uint8Array> {
   const sharp = await loadSharp()
@@ -405,7 +417,11 @@ export async function contactSheet(pictures: Picture[], o: SheetOptions, date = 
   const frame = Math.round(t * Math.min(1.5, Math.max(0.5, ...pictures.map((p) => p.height / p.width))))
   const cell = frame + caption
   const width = margin * 2 + columns * t + (columns - 1) * gap
-  const height = Math.round(header + rows * cell + (rows - 1) * gap + margin * 0.8)
+  const body = Math.round(header + rows * cell + (rows - 1) * gap + margin * 0.8)
+  const generated = pictures.some((p) => p.label !== undefined)
+  // In a strip of its own at the bottom, where it covers no caption; its height goes by a sheet that has the strip.
+  const mark = o.mark && generated ? MARK_HEIGHT * Math.min(width, (body + margin) / (1 - MARK_HEIGHT)) : 0
+  const height = mark ? Math.ceil(body + mark + margin) : body
   if (width > SHEET_MAX || height > SHEET_MAX) throw new Error(`拼图尺寸 ${width}×${height} 过大，请减少列数、缩小格子或分批拼图`)
   const radius = Math.round(t * 0.025)
   const at = (i: number) => ({ x: margin + (i % columns) * (t + gap), y: Math.round(header + Math.floor(i / columns) * (cell + gap)) })
@@ -428,6 +444,7 @@ export async function contactSheet(pictures: Picture[], o: SheetOptions, date = 
         `<text x="${x}" y="${nameY + lineSize * 1.45}" ${font} font-size="${lineSize}" fill="${theme.quiet}">${xml(sheetLine(p, lineSize, t))}</text>`,
       ]
     }),
+    ...(mark ? [letters(width - margin, height - margin, mark, `fill="${theme.title}"`)] : []),
   ]
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${text.join('')}</svg>`
   // A video shows by its poster; one without, and sound, keep the empty frame.
@@ -457,6 +474,6 @@ export async function contactSheet(pictures: Picture[], o: SheetOptions, date = 
   const encoded =
     o.format === 'png' ? sheet.png() : o.format === 'jpeg' ? sheet.jpeg({ quality: 90, mozjpeg: true }) : sheet.webp({ quality: 90 })
   const bytes = await encoded.toBuffer()
-  if (pictures.every((p) => p.label === undefined)) return bytes
+  if (!generated) return bytes
   return labelledPicture(bytes, aiLabel(APP, createHash('sha256').update(bytes).digest('hex').slice(0, 32)))
 }

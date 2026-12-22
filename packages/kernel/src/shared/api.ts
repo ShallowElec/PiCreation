@@ -345,6 +345,8 @@ export interface Preferences {
   advanced: boolean
   /** The folder an export card saved to last, which its 保存到上次的文件夹 saves to again; empty until one has. */
   exportFolder: string
+  /** Exports show 「AI 生成」 on what a model made, as their AI 标识 was last left. */
+  aiMark: boolean
   /**
    * The projects folder before the person last changed it, whose projects 设置 offers to bring along until it holds none
    * or the person dismisses it; empty when there is none.

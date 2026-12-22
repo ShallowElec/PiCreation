@@ -2,6 +2,7 @@ import { access, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { whiteOf } from '../label/testing'
 import { localProcesses } from '../testing'
 import { loadSharp } from '../loadSharp'
 import type { Cut, FilmSource } from '../shared/timeline'
@@ -656,6 +657,31 @@ describe('real FFmpeg export', () => {
     const [r, , b2] = await sharp(result.inspection.framesAt.middle).removeAlpha().raw().toBuffer()
     expect(Math.abs(r! - b2!)).toBeLessThan(40)
     expect(r).toBeGreaterThan(80)
+  })
+
+  it('shows 「AI 生成」 at the bottom right through the first 3 s, also where the film is encoded apart', async () => {
+    const file = join(directory, 'grey.png')
+    await (
+      await loadSharp()
+    )({ create: { width: 64, height: 36, channels: 3, background: '#405060' } })
+      .png()
+      .toFile(file)
+    const timeline = cut({ asset: `${'8'.repeat(64)}.png`, kind: 'image', name: '画面' }, b, voice)
+    // Nine clips are encoded in halves; the second starts at frame 50 and opens on the dissolve.
+    const clips = Array.from({ length: 9 }, (_, i) => ({ ...timeline.clips[0]!, id: `${i}`, frames: 10 }))
+    clips[5] = { ...clips[5]!, transition: 'dissolve', transitionFrames: 4 }
+    Object.assign(timeline, { width: 1280, height: 720, clips, sounds: [], captions: [] })
+    const film = { cut: timeline, dir: join(directory, 'mark'), format: 'webm', captions: 'none', mark: true } as const
+    const { output } = await renderCut({ ...film, runtime: runtime(), resolve: () => file })
+    const frames = [0, 49, 50, 71, 72]
+    const select = `select='${frames.map((n) => `eq(n,${n})`).join('+')}'`
+    await make(['-loglevel', 'error', '-i', output, '-vf', select, '-fps_mode', 'passthrough', join(film.dir, 'frame-%d.png')])
+    const part = expect.closeTo(0.05, 2)
+    const mark = { high: part, right: part, bottom: part }
+    expect(await Promise.all(frames.map((_, i) => whiteOf(join(film.dir, `frame-${i + 1}.png`))))).toEqual([
+      ...Array<typeof mark>(4).fill(mark),
+      undefined,
+    ])
   })
 
   it('crops a padded edge out of an enlarged picture without changing its frame count', async () => {

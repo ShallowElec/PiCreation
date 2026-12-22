@@ -32,6 +32,8 @@ export const exportSchema = z.strictObject({
   naming: z.string().trim().min(1).max(200),
   /** Embed the recipe in the files; without it a file has no metadata but the AI label of what a model made. */
   metadata: z.boolean(),
+  /** Show 「AI 生成」 on the pictures a model made; videos are copied without it. */
+  mark: z.boolean(),
 })
 export type ExportOptions = z.infer<typeof exportSchema>
 
@@ -78,6 +80,8 @@ export const sheetSchema = z.strictObject({
   tile: z.int().min(96).max(1024),
   background: z.enum(['dark', 'white']),
   format: z.enum(FORMATS),
+  /** Show 「AI 生成」 on the sheet, once, when a model made any of the pictures. */
+  mark: z.boolean(),
 })
 export type SheetOptions = z.infer<typeof sheetSchema>
 

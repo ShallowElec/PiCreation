@@ -11,6 +11,7 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { useEscapeBack } from '../modal'
 import { holds, useStore, type Store } from '../store'
+import { Switch } from '../ui/inputs'
 import { Chip } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { exportRecord, exportUnderWay, mayCancel } from './exports'
@@ -305,6 +306,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
   const running = job?.state === 'running' ? job : undefined
   const exporting = useStore(store, exportUnderWay)?.id
   const [chosen, setChosen] = useState<Output>({ format: 'mp4', captions: 'none' })
+  const mark = useStore(store, (s) => s.preferences.aiMark)
   const [preflight, setPreflight] = useState<FilmPreflight | null>(null)
   const [checking, setChecking] = useState(true)
   const [problem, setProblem] = useState<string | null>(null)
@@ -376,7 +378,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
       const latest = await api.checkFilm(payload)
       setPreflight(latest)
       if (latest.errors.length) return
-      const { id } = await api.exportFilm(payload)
+      const { id } = await api.exportFilm({ ...payload, mark })
       setAt(id)
     } catch (error) {
       setProblem(errorText(error))
@@ -398,6 +400,18 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
             disabled={busy}
             onChange={(captions) => choose('captions', captions)}
           />
+          <div className="film-export-switch">
+            AI 标识
+            <Switch
+              checked={running?.output?.mark ?? mark}
+              label="AI 标识"
+              disabled={busy}
+              onChange={(on) => {
+                act.setAiMark(store, on)
+                setAt(null)
+              }}
+            />
+          </div>
         </div>
         {shown ? (
           <Inspection record={shown} label={shown.id === job?.id ? '刚导出' : '历史'} />

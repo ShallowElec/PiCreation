@@ -47,5 +47,5 @@ export interface FilmJob {
   /** Why it failed. */
   error?: string
   /** Of which cut an export is, and as what. */
-  output?: { episodeId: string; cutId: string; format: ExportFormat; captions: CaptionExport }
+  output?: { episodeId: string; cutId: string; format: ExportFormat; captions: CaptionExport; mark: boolean }
 }
