@@ -105,6 +105,7 @@ export type Outcome =
        */
       by?: Actor
     }
+type Failure = Extract<Outcome, { ok: false }>
 
 /**
  * Sent to every subscriber after each change to the document, in revision order. One without changes follows an undo or
@@ -541,7 +542,7 @@ export class CommandBus {
     return since.sort((a, b) => b.rev - a.rev)[0]?.actor
   }
 
-  #fail(code: Extract<Outcome, { ok: false }>['code'], message: string): Outcome {
+  #fail(code: Failure['code'], message: string): Failure {
     return { ok: false, code, message, rev: this.#rev }
   }
 }
