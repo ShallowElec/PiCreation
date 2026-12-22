@@ -98,7 +98,7 @@ export function filmRoutes(
   { current, ffmpeg, library, logs, dataDir, temp, diskFloor, accountNeeded, gateway }: KernelParts,
   processes: ProcessSupervisor,
 ): Handlers<typeof filmCalls> {
-  // On a server a film gives way to everyone's pictures and pages, and names no one's folders in the log its owner reads.
+  // On a server a film gives way to its project's kernel, and names no one's folders in the log the server's owner reads.
   const owner: ProcessOwner = {
     id: 'picreation.film',
     ...(accountNeeded ? { nice: 10, words: pathCutter([homedir(), dataDir]) } : {}),
