@@ -102,11 +102,11 @@ describe('film render', () => {
     const value = cut(source, source, sound(media('wav', 'd')))
     const { runtime } = fakeFfmpeg(value, ['libx264'])
     const withAudio = await preflightCut(value, async () => '/approved/media', { runtime, format: 'mp4' })
-    expect(withAudio.errors).toContainEqual(expect.objectContaining({ code: 'encoder', message: '本机没有可用的音频编码器' }))
+    expect(withAudio.errors).toContainEqual(expect.objectContaining({ code: 'encoder', message: '没有可用的音频编码器' }))
 
     value.muted = ['dialogue']
     const silent = await preflightCut(value, async () => '/approved/media', { runtime, format: 'mp4' })
-    expect(silent.errors).not.toContainEqual(expect.objectContaining({ message: '本机没有可用的音频编码器' }))
+    expect(silent.errors).not.toContainEqual(expect.objectContaining({ message: '没有可用的音频编码器' }))
   })
 
   it.each([
@@ -138,7 +138,7 @@ describe('film render', () => {
     const check = await preflightCut(value, async () => '/approved/media', { runtime, format: 'mp4' })
     expect(check).toMatchObject({ codec, errors: [] })
     expect(check.warnings.map((warning) => warning.message)).toEqual(
-      codec === 'AV1' ? ['本机没有可用的 H.264 编码器，将使用 AV1，旧设备可能无法播放'] : [],
+      codec === 'AV1' ? ['没有可用的 H.264 编码器，将使用 AV1，旧设备可能无法播放'] : [],
     )
     await renderCut({ cut: value, runtime, resolve: () => '/approved/media', dir: join(folder, encoder), format: 'mp4', captions: 'none' })
     expect(encoded().map((args) => args[args.indexOf('-c:v') + 1])).toEqual([encoder])
@@ -149,7 +149,7 @@ describe('film render', () => {
     const value = cut(source, source, sound(media('wav', 'd')))
     const { runtime } = fakeFfmpeg(value, ['mpeg4', 'h264_nvenc', 'aac'], (name) => name === 'h264_nvenc')
     const check = await preflightCut(value, async () => '/approved/media', { runtime, format: 'mp4' })
-    expect(check.errors).toEqual([{ code: 'encoder', message: '本机没有可用的视频编码器' }])
+    expect(check.errors).toEqual([{ code: 'encoder', message: '没有可用的视频编码器' }])
     expect(check.codec).toBeUndefined()
   })
 

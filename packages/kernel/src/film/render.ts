@@ -252,11 +252,11 @@ export async function preflightCut(
   if (!clips.length || !durationFrames) errors.push({ code: 'empty-picture', message: '没有可导出的画面' })
   const format = options?.format ?? 'mp4'
   const encoder = options?.runtime && (await videoEncoder(options.runtime, format, cut))
-  if (options?.runtime && !encoder) errors.push({ code: 'encoder', message: '本机没有可用的视频编码器' })
+  if (options?.runtime && !encoder) errors.push({ code: 'encoder', message: '没有可用的视频编码器' })
   if (format === 'mp4' && encoder?.codec === 'AV1')
-    warnings.push({ code: 'encoder', message: '本机没有可用的 H.264 编码器，将使用 AV1，旧设备可能无法播放' })
+    warnings.push({ code: 'encoder', message: '没有可用的 H.264 编码器，将使用 AV1，旧设备可能无法播放' })
   if (options?.runtime && sounds.length && !audioEncoderFor(format, options.runtime.encoders)) {
-    errors.push({ code: 'encoder', message: '本机没有可用的音频编码器' })
+    errors.push({ code: 'encoder', message: '没有可用的音频编码器' })
   }
   if (options?.runtime && options.captions === 'burn' && srtOf(cut) && !(await drawsCaptions(options.runtime)))
     errors.push({ code: 'caption-burn', message: '当前 FFmpeg 不支持烧录字幕，请改用「内嵌字幕」或「单独 SRT」' })
@@ -736,7 +736,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   const choose = (failed?: VideoEncoder) => untilStopped(() => videoEncoder(options.runtime, options.format, cut, failed), options.signal)
   if (check.errors.length) throw new KernelError('invalid', check.errors.map((issue) => issue.message).join('；'))
   let encoder = await choose()
-  if (!encoder) throw new KernelError('unavailable', '本机没有可用的视频编码器')
+  if (!encoder) throw new KernelError('unavailable', '没有可用的视频编码器')
   await mkdir(options.dir, { recursive: true })
   const clips: ClipInput[] = []
   for (const clip of cut.clips.filter((value) => !value.excluded)) {
@@ -781,7 +781,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   if (options.captions !== 'none' && srt) await writeFile(captions, text, 'utf8')
   const layers = layersOf(clips, sounds, cut)
   const audioEncoder = audioEncoderFor(options.format, options.runtime.encoders)
-  if (layers.length && !audioEncoder) throw new KernelError('unavailable', '本机没有可用的音频编码器')
+  if (layers.length && !audioEncoder) throw new KernelError('unavailable', '没有可用的音频编码器')
   /** The clips and sounds whose file breaks off, as a WebM does whose recorder crashed: FFmpeg takes that for its end, and only says so. */
   const incomplete = new Set<string>()
   /** Runs FFmpeg in the export's folder on what `inputs` names in turn, and answers how many frames it wrote. */

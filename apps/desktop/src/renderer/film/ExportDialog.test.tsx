@@ -190,7 +190,7 @@ it('fills the preflight side with current cut media and output details before a 
 })
 
 it('names the codec beside the format, and warns when old devices may not play it', async () => {
-  const warning = '本机没有可用的 H.264 编码器，将使用 AV1，旧设备可能无法播放'
+  const warning = '没有可用的 H.264 编码器，将使用 AV1，旧设备可能无法播放'
   vi.spyOn(api, 'checkFilm').mockResolvedValue({
     durationFrames: 48,
     codec: 'AV1',
