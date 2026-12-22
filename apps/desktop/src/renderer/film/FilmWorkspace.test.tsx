@@ -91,15 +91,15 @@ const device = () => {
   return { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) }
 }
 
-/** A page of the owner's, loaded while the project's film job is `filmJob`: under way, unless it ended before. */
-function page(filmJob = job()) {
+/** A page of the owner's, loaded while the film job of the project in `dir` is `filmJob`: under way, unless it ended before. */
+function page(filmJob = job(), dir = '/projects/tide') {
   vi.spyOn(api, 'checkFilm').mockResolvedValue({ durationFrames: 48, errors: [], warnings: [] })
   vi.mocked(toast).mockClear()
   const session = {
     documentId: 'document',
     document: documentOf(film()),
     rev: 0,
-    project: { name: '潮汐来信', dir: '/projects/tide' },
+    project: { name: '潮汐来信', dir },
     runs: [],
     asks: [],
     plugins: { plugins: [] },
@@ -131,6 +131,16 @@ it.each<[string, (shown: Shown) => Promise<void>]>([
   expect(dialogs()).toEqual([])
   await shown.settle(() => store.set({ filmJob: job({ progress: 43 }) }))
   await shown.click('正在导出 43%')
+  await shown.click('取消')
+  expect(cancelFilm).toHaveBeenCalledWith('render')
+})
+
+it('says of an export that waits for others that it is queued, with no measure of it, and lets it be cancelled', async () => {
+  const cancelFilm = vi.spyOn(api, 'cancelFilm').mockResolvedValue(undefined)
+  const shown = mount(<FilmWorkspace store={page(job({ state: 'queued', progress: 0 }))} />)
+  await shown.click('排队中')
+  expect(shown.tagged('section').map((section) => section['aria-label'])).toContain('排队中')
+  expect(shown.tagged('span').filter((span) => span.role === 'progressbar')).toEqual([])
   await shown.click('取消')
   expect(cancelFilm).toHaveBeenCalledWith('render')
 })
@@ -187,6 +197,20 @@ it('tells of an export that failed while no page was open as the next one loads,
   expect([text, action?.label]).toEqual(['导出「初剪」失败：镜头「灯塔」无法读取', '重试'])
   followExports(page(failed), storage)
   expect(toast).not.toHaveBeenCalled()
+})
+
+it('does not tell again of the failures of two projects as the device goes from one to the other', () => {
+  const storage = device()
+  const tide = () => followExports(page(failed), storage)
+  const harbour = () => followExports(page({ ...failed, id: 'render-2' }, '/projects/harbour'), storage)
+  for (const opens of [tide, harbour]) {
+    opens()
+    expect(toast).toHaveBeenCalledOnce()
+  }
+  for (const opens of [tide, harbour]) {
+    opens()
+    expect(toast).not.toHaveBeenCalled()
+  }
 })
 
 it.each([

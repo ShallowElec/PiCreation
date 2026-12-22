@@ -11,7 +11,7 @@ import { holds, useStore, type Store, type Workspace } from '../store'
 import { toast } from '../toast'
 import { Ring } from '../ui/meters'
 import { changeRate, fromBoard, makePicture, timecode } from './assemble'
-import { ExportDialog } from './ExportDialog'
+import { ExportDialog, OTHERS_EXPORT } from './ExportDialog'
 import { exportUnderWay } from './exports'
 import { Inspector } from './Inspector'
 import { ImportCaptions } from './ImportCaptions'
@@ -43,9 +43,15 @@ export function FilmWorkspace({ store }: { store: Store }) {
   return <EpisodeWorkspace key={documentId + '-' + activeEpisode(editor.film).id} editor={editor} store={store} />
 }
 
-/** 导出, which while an export is under way shows how far it is and opens on it. Each percent draws this alone again. */
+/** 导出, which while an export is under way shows how far it is, or that it waits, and opens on it. Each percent draws this alone again. */
 function ExportButton({ store, readOnly, empty, onOpen }: { store: Store; readOnly: boolean; empty: boolean; onOpen(): void }) {
   const job = useStore(store, exportUnderWay)
+  if (job?.state === 'queued')
+    return (
+      <button className="film-export-button" type="button" data-tip={`排队中：${OTHERS_EXPORT}`} onClick={onOpen}>
+        排队中
+      </button>
+    )
   if (job)
     return (
       <button

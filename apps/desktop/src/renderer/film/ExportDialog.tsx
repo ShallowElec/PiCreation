@@ -4,7 +4,7 @@
  */
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { activeCut, type Episode, type FilmExport } from '@picreation/kernel/shared/film'
-import type { CaptionExport, ExportFormat, FilmJob, FilmPreflight } from '@picreation/kernel/shared/filmExport'
+import { filmUnderWay, type CaptionExport, type ExportFormat, type FilmJob, type FilmPreflight } from '@picreation/kernel/shared/filmExport'
 import { audible, pictureLength, type Cut } from '@picreation/kernel/shared/timeline'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as act from '../actions'
@@ -37,6 +37,10 @@ const captionOptions: readonly { value: CaptionExport; label: string }[] = [
 ]
 
 const underWay: Record<FilmJob['kind'], string> = { export: '正在导出', transcribe: '正在转写', detach: '正在分离原声' }
+/** What a job under way is at. */
+const stateOf = ({ state, kind }: FilmJob) => (state === 'queued' ? '排队中' : underWay[kind])
+/** What an export in the queue waits for. */
+export const OTHERS_EXPORT = '服务器正在导出其他成片'
 
 const duration = (frames: number, fps: number) => {
   const seconds = frames / fps
@@ -193,15 +197,19 @@ function Preflight({
 
 function UnderWay({ job }: { job: FilmJob }) {
   return (
-    <section className="film-export-preflight" aria-label={underWay[job.kind]}>
+    <section className="film-export-preflight" aria-label={stateOf(job)}>
       <div className="film-export-preflight-head">
         <div>
-          <strong>{underWay[job.kind]}</strong>
+          <strong>{stateOf(job)}</strong>
           <small>{job.cut}</small>
         </div>
         <span>{formats.find((format) => format.value === job.output?.format)?.label}</span>
       </div>
-      {job.kind === 'export' && <Meter progress label="进度" valueText={`${job.progress}%`} value={job.progress} max={100} />}
+      {job.state === 'queued' ? (
+        <p className="film-export-note">{OTHERS_EXPORT}</p>
+      ) : (
+        job.kind === 'export' && <Meter progress label="进度" valueText={`${job.progress}%`} value={job.progress} max={100} />
+      )}
     </section>
   )
 }
@@ -302,7 +310,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
   const cut = activeCut(episode)
   const doc = useStore(store, (s) => s.doc)
   const job = useStore(store, (s) => s.filmJob)
-  const running = job?.state === 'running' ? job : undefined
+  const ongoing = filmUnderWay(job) ? job : undefined
   const exporting = useStore(store, exportUnderWay)?.id
   const [chosen, setChosen] = useState<Output>({ format: 'mp4', captions: 'none' })
   const [preflight, setPreflight] = useState<FilmPreflight | null>(null)
@@ -322,7 +330,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
     [at, doc, history],
   )
   const records = shown && !history.includes(shown) ? [shown, ...history] : history
-  const output = running?.output ?? chosen
+  const output = ongoing?.output ?? chosen
 
   // Another cut brings records of its own. The project's last export is looked at first when it failed and was of this cut,
   // for why; one under way, whichever cut it is of, is looked at until it ends. The episodes' cuts share their ids.
@@ -334,7 +342,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
   useEffect(() => {
     if (exporting) setAt(exporting)
   }, [exporting, episode.id, cut.id])
-  const busy = running !== undefined
+  const busy = ongoing !== undefined
   useEffect(() => {
     // Nothing can start meanwhile, and the check would try the encoder the export is using.
     if (busy) return
@@ -401,8 +409,8 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
         </div>
         {shown ? (
           <Inspection record={shown} label={shown.id === job?.id ? '刚导出' : '历史'} />
-        ) : running ? (
-          <UnderWay job={running} />
+        ) : ongoing ? (
+          <UnderWay job={ongoing} />
         ) : (
           <Preflight
             cut={cut}
@@ -420,7 +428,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
           <label className="film-export-history">
             记录
             <select aria-label="导出记录" value={shown?.id ?? ''} onChange={(event) => setAt(event.target.value || null)}>
-              <option value="">{running ? underWay[running.kind] : '当前方案 · 预检'}</option>
+              <option value="">{ongoing ? stateOf(ongoing) : '当前方案 · 预检'}</option>
               {records.map((record) => (
                 <option key={record.id} value={record.id}>
                   {new Date(record.created).toLocaleString('zh-CN', { hour12: false })} · {recordSummary(record)}
@@ -430,8 +438,8 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
           </label>
         )}
         <span />
-        {running && mayCancel(store.state, running) ? (
-          <button type="button" className="pill" onClick={() => void api.cancelFilm(running.id).catch(act.failed)}>
+        {ongoing && mayCancel(store.state, ongoing) ? (
+          <button type="button" className="pill" onClick={() => void api.cancelFilm(ongoing.id).catch(act.failed)}>
             取消
           </button>
         ) : (
