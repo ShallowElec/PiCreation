@@ -25,8 +25,8 @@ import type { Scene } from './useScene'
 
 /** What is open over the canvas, at `at` on its screen: the add panel, or the right-click menu of a card or a wire. */
 export type Opened =
-  /** `world` is where what it adds goes. */
-  | { kind: 'add'; at: Point; world: Point; from: AddFrom }
+  /** `world` is where what it adds goes, and `by` the box on screen of what asked for it, which it opens at instead. */
+  | { kind: 'add'; at: Point; world: Point; from: AddFrom; by?: Rect }
   | { kind: 'card'; at: Point; node: string }
   | { kind: 'wire'; at: Point; edge: string }
 
@@ -44,8 +44,8 @@ interface Adding {
   bring: Pick<BringIn, 'bringIn' | 'inView'>
   enterEdit(id: string): void
   chooseStep(step: string): void
-  /** What picture `id` can be made to do, as its toolbar does it. */
-  verbs(id: string): PictureVerbs
+  /** What picture `id` can be made to do, as its toolbar does it, or its right-click menu at `menu` on screen. */
+  verbs(id: string, menu?: Point): PictureVerbs
   /** What several pictures selected can be made to do, as the selection bar does it. */
   several: SelectionVerbs
   keys: Pick<CanvasKeys, 'handlers' | 'runCommand'>
@@ -108,8 +108,8 @@ export function useAdding(a: Adding) {
   const keyOf = useKeyOf(store)
   const pasteBlocked = usePasteBlocker()
 
-  /** Opens the add panel at `at` on screen, adding at `world`, or where `at` is when not given. */
-  const add = (at: Point, from: AddFrom, world = toWorld(view.camera, at)) => setOpened({ kind: 'add', at, world, from })
+  /** Opens the add panel at `at` on screen, or by `by`, adding at `world`, or where `at` is when not given. */
+  const add = (at: Point, from: AddFrom, world = toWorld(view.camera, at), by?: Rect) => setOpened({ kind: 'add', at, world, from, by })
   const story = (at: Point, world = toWorld(view.camera, at)) => store.set({ workspace: 'script', storyAt: world })
 
   /** A right-click let go at `at` on screen, on `target`. */
@@ -242,7 +242,7 @@ export function useAdding(a: Adding) {
       ...(drag ? { drag } : {}),
       run: () => run(null),
     })
-    const actions = cardActions(store, ids, ids.length === 1 ? a.verbs(node) : null, keyOf, a.several)
+    const actions = cardActions(store, ids, ids.length === 1 ? a.verbs(node, opened?.at) : null, keyOf, a.several)
     const paste: MenuEntry = {
       label: '粘贴',
       hint: `${MOD}V`,

@@ -507,22 +507,24 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   }, [draft, draftAsked, port])
   const asked = port.picking ?? port.open
   const sources = useMemo(() => asked && sourcesFor(pickDoc, asked, backend), [asked, pickDoc, backend])
-  const chooseFrom = (id: string, category: 'video' | 'image'): void => {
+  /** Asks what to make of picture `id`, by the control `from`, or where its right-click menu stood, `menu`. */
+  const chooseFrom = (id: string, category: 'video' | 'image', from: Element | null, menu?: Point): void => {
     const item = byId.get(id)
     if (!item) return
     const { x, y, w, h } = item.rect
     const at = toScreen(view.camera, { x: x + w, y: y + h / 2 })
-    adding.add(at, { from: 'output', node: id, category }, { x: x + w + 160 + act.NODE_SIZE / 2, y: y + h / 2 })
+    const by = from ? measured([from])[0] : menu && { ...menu, w: 0, h: 0 }
+    adding.add(at, { from: 'output', node: id, category }, { x: x + w + 160 + act.NODE_SIZE / 2, y: y + h / 2 }, by)
   }
-  /** What picture `id` can be made to do, for its selection toolbar and its right-click menu alike. */
-  const verbsOf = (id: string): PictureVerbs => ({
+  /** What picture `id` can be made to do, for its selection toolbar and its right-click menu, which is at `menu`, alike. */
+  const verbsOf = (id: string, menu?: Point): PictureVerbs => ({
     variant: () => variant(id),
     same: (result) => sameAs(id, result),
-    reference: () => {
-      if (!drawFrom(id)) chooseFrom(id, 'image')
+    reference: (from) => {
+      if (!drawFrom(id)) chooseFrom(id, 'image', from, menu)
     },
-    imageToVideo: () => {
-      if (!imageToVideo(id)) chooseFrom(id, 'video')
+    imageToVideo: (from) => {
+      if (!imageToVideo(id)) chooseFrom(id, 'video', from, menu)
     },
     compare: () => void compareResults(id),
     focus: () => openDepth(id),
@@ -697,11 +699,11 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       selected,
       wire: edgeSelected,
       // A wire let go on empty canvas stays drawn, to the panel opened where it was let go, until the panel adds what it
-      // feeds or closes.
+      // feeds or closes. A control that asked for the panel drew none.
       drawing: () =>
         gestureRef.current?.kind === 'link'
           ? gestureRef.current
-          : opened?.kind === 'add' && opened.from.from === 'output'
+          : opened?.kind === 'add' && opened.from.from === 'output' && !opened.by
             ? { from: opened.from.node, at: toWorld(view.camera, opened.at), target: null, zone: 'reference' }
             : null,
       tierOf: tiers.of,
@@ -1100,6 +1102,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
               store={store}
               from={opened.from}
               at={opened.at}
+              by={opened.by}
               room={toolbarRoom()}
               source={opened.from.from === 'canvas' ? null : onScreen(wiredFrom(opened.from.node))}
               others={opened.from.from === 'output' ? othersInView(opened.from.node) : []}

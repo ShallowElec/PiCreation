@@ -4,7 +4,7 @@
  */
 import { newPictureRecipe } from '@picreation/kernel/shared/standing'
 import { placeOf } from '@picreation/kernel/shared/image'
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { failed } from '../actions'
 import { api } from '../bridge'
 import * as icon from '../icons'
@@ -112,6 +112,23 @@ export function panelSpot(at: Point, room: Rect, source: Rect | null | undefined
     }).p
 }
 
+/**
+ * Where the panel, `h` tall, goes when a control asked for it (its top-left corner): `by` is that control's box on
+ * screen, or the empty one where a right-click menu stood. Under it, else over it, else at its level beside `source`,
+ * the card it is asked for, on the nearer side: the first of these in `room` that leaves both in sight, or, where the
+ * card leaves no room for that, the control.
+ */
+function panelBy(by: Rect, h: number, room: Rect, source: Rect | null | undefined): Point {
+  const size = { w: PANEL.w, h }
+  const y = by.y + by.h + GAP
+  const far = (x: number) => Math.abs(x + (PANEL.w - by.w) / 2 - by.x)
+  const sides = source ? [source.x + source.w + GAP, source.x - GAP - PANEL.w].sort((a, b) => far(a) - far(b)) : []
+  const spots = [{ x: by.x, y }, { x: by.x, y: by.y - GAP - h }, ...sides.map((x) => ({ x, y }))].map((p) => inside(p, size, room))
+  const leaves = (r: Rect) => (p: Point) => !intersects({ ...p, ...size }, r)
+  const seen = spots.filter(leaves(by))
+  return (source && seen.find(leaves(source))) ?? seen[0] ?? spots[0]!
+}
+
 /** Closes on a press anywhere outside `ref`'s element, and holds the canvas's keys while open. */
 function useDismiss(ref: { current: HTMLElement | null }, close: () => void) {
   useEffect(() => holdModal('add'), [])
@@ -125,13 +142,15 @@ function useDismiss(ref: { current: HTMLElement | null }, close: () => void) {
 }
 
 /**
- * The add panel opened `from` somewhere, at `at` on the canvas's screen, kept in `room` there, the part the inspector
- * leaves. On a drop from a picture, each model row carries its own input role.
+ * The add panel opened `from` somewhere, at `at` on the canvas's screen, or by `by`, the box there of what asked for it
+ * (`panelBy`), kept in `room` there, the part the inspector leaves. On a drop from a picture, each model row carries its
+ * own input role.
  */
 export function AddPanel({
   store,
   from,
   at,
+  by,
   room,
   source,
   others,
@@ -144,6 +163,7 @@ export function AddPanel({
   store: Store
   from: AddFrom
   at: Point
+  by?: Rect | undefined
   room: Rect
   /** Where the card it was opened from is drawn on the screen, with its controls, which the preview keeps off. */
   source?: Rect | null
@@ -184,6 +204,13 @@ export function AddPanel({
   const field = useRef<HTMLInputElement>(null)
   const activeRow = useRef<HTMLButtonElement>(null)
   useDismiss(ref, close)
+  // Its greatest height so far: over the control that asked, its foot stands right at it, and a search that shortens its
+  // list does not move it.
+  const [tall, setTall] = useState(0)
+  useLayoutEffect(() => {
+    const h = ref.current?.offsetHeight ?? 0
+    if (h > tall) setTall(h)
+  })
   // In braces: Chromium's scrollIntoView now returns a promise, which React would take for the effect's cleanup.
   useEffect(() => {
     activeRow.current?.scrollIntoView({ block: 'nearest' })
@@ -222,7 +249,7 @@ export function AddPanel({
   }
 
   // Only a wire's end is a point to keep clear; elsewhere `at` is where the panel's corner was asked to be.
-  const box = from.from === 'output' ? panelSpot(at, room, source, others) : inside(at, PANEL, room)
+  const box = by ? panelBy(by, tall, room, source) : from.from === 'output' ? panelSpot(at, room, source, others) : inside(at, PANEL, room)
   const requested = asking && rows.find((row) => row.key === asking)
   if (requested && requested.action.do === 'picture' && requested.action.model && (requested.places || saving)) {
     const id = requested.action.model

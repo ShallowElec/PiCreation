@@ -1,5 +1,5 @@
 import type { Contribution, Session } from '@picreation/kernel/shared/api'
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
@@ -265,6 +265,37 @@ it('a wire let go near the room’s right edge opens the preview off the wire en
   const px = (name: string, side: string) => parseFloat(String(shown.styleOf(name)?.[side]))
   const preview = { x: px('add-panel', 'left') + px('add-about', 'left'), y: px('add-panel', 'top'), w: 260, h: 460 }
   expect({ shown: !Number.isNaN(preview.x), onEnd: intersects(preview, { ...at, w: 1, h: 1 }) }).toEqual({ shown: true, onEnd: false })
+})
+
+// Each card as drawn with its controls, and the button of its toolbar, or the point right-clicked, that asked.
+it.each([
+  ['under its button, of a toolbar below the card', [400, 70, 372, 330], [560, 416, 96, 28], [560, 452]],
+  ['over its button, of a toolbar above the card', [400, 520, 372, 330], [560, 476, 96, 28], [560, 168]],
+  ['beside the card, with too little room over its button', [400, 368, 372, 330], [560, 324, 96, 28], [780, 360]],
+  ['beside the card, on the side nearer the right-click', [480, 300, 372, 330], [520, 450, 0, 0], [132, 458]],
+  ['under its button, on a card with no room beside it', [100, 60, 1100, 820], [600, 64, 96, 28], [600, 100]],
+  ['over its button by the window’s foot, on a card with no room beside it', [100, -300, 1100, 1000], [600, 716, 96, 28], [600, 408]],
+] as const)('the add panel 图生视频 asks with opens %s', (_, [x, y, w, h], [byX, byY, byW, byH], at) => {
+  const shown = mount(null)
+  // As a browser lays the panel out, 300 px tall; the fake DOM's elements have no size.
+  const element = Object.getPrototypeOf(document.body) as object
+  Object.defineProperty(element, 'offsetHeight', { configurable: true, value: 300 })
+  onTestFinished(() => void Reflect.deleteProperty(element, 'offsetHeight'))
+  shown.show(
+    <AddPanel
+      store={page()}
+      from={{ from: 'output', node: 'p', category: 'video' }}
+      at={{ x: x + w, y: y + h / 2 }}
+      by={{ x: byX, y: byY, w: byW, h: byH }}
+      room={{ x: 64, y: 56, w: 1180, h: 836 }}
+      source={{ x, y, w, h }}
+      solo={null}
+      canEdit={() => true}
+      close={() => undefined}
+      pick={() => undefined}
+    />,
+  )
+  expect(['left', 'top'].map((side) => parseFloat(String(shown.styleOf('add-panel')?.[side])))).toEqual(at)
 })
 
 it('a right-click menu does what its entry says once, and closes', async () => {
