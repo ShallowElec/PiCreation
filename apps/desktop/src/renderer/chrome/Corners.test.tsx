@@ -614,6 +614,17 @@ it('returns to the Projects Home page from the visible 项目 button and hides c
   expect(page.said()).not.toContain('剧本')
 })
 
+it('offers no other page until the camera is back from the projects', async () => {
+  let store: Store | undefined
+  const page = rail('canvas', {}, (s) => (store = s))
+  const flying = (library: boolean) => page.settle(() => store?.set({ focus: { ...store.state.focus, library } }))
+  const offered = () => page.said().filter((name) => name === '项目' || name === '剧本')
+  await flying(true)
+  const before = offered()
+  await flying(false)
+  expect([before, offered()]).toEqual([[], ['项目', '剧本']])
+})
+
 it('switches to 剧本 from the canvas view tabs and hides canvas-only clusters while keeping the corner star', async () => {
   let store: Store | undefined
   const page = rail('canvas', {}, (s) => (store = s))
