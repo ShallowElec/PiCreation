@@ -359,7 +359,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
         setRequestLoading(false)
       },
       () => {
-        setRequestError('无法读取外部助手')
+        setRequestError('无法读取外部 Agent')
         setRequestLoading(false)
       },
     )
@@ -369,7 +369,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     if (!mayRequestStoryboard || busy || selection.text.length > 6000) return false
     const agent = requestAgents?.find((item) => item.id === agentId)
     if (!agent || (agent.expiresAt !== null && agent.expiresAt <= Date.now())) {
-      setRequestError('请选择可用的外部助手')
+      setRequestError('请选择可用的外部 Agent')
       return false
     }
     setApplying(true)
