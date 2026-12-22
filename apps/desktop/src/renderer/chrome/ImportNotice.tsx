@@ -16,8 +16,8 @@ import * as act from '../actions'
 import { useLacking } from '../canvas/CardControls'
 import { ModelWays, RemovePart, SwapModel } from '../canvas/RecipeBar'
 import type { View } from '../canvas/view'
+import { useHover } from '../hover'
 import * as icon from '../icons'
-import { usePointerLeave } from '../pointerLeave'
 import { useStore, type Store } from '../store'
 import { Chip, Status } from '../ui/labels'
 import { overlapsAny } from './overlap'
@@ -47,7 +47,7 @@ export function ImportNotice({ store, view, report, close }: { store: Store; vie
   // Each model's line offers a way forward; a plugin's offers none.
   const offers = models.length > 0
   const [hovered, setHovered] = useState(false)
-  const leave = usePointerLeave(() => setHovered(false))
+  const hover = useHover(setHovered)
   const notice = useRef<HTMLDivElement>(null)
   const folded = useYielding(notice, view)
   useEffect(() => {
@@ -56,16 +56,7 @@ export function ImportNotice({ store, view, report, close }: { store: Store; vie
     return () => clearTimeout(later)
   }, [offers, hovered, folded, close])
   return (
-    <div
-      ref={(el) => {
-        notice.current = el
-        return leave.ref(el)
-      }}
-      className={`flyout import-notice${folded ? ' folded' : ''}`}
-      role="status"
-      onPointerEnter={() => setHovered(true)}
-      onPointerLeave={leave.onPointerLeave}
-    >
+    <div ref={notice} className={`flyout import-notice${folded ? ' folded' : ''}`} role="status" {...hover}>
       <h3>
         已导入「{report.name}」
         <icon.IconButton label="关闭" small onClick={close}>

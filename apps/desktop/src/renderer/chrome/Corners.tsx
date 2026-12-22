@@ -30,9 +30,9 @@ import { madeCount, phaseOf, useQueuePlace, waiting } from '../canvas/RecipeBar'
 import { useFailure, useRunStep } from '../canvas/hooks/useCheck'
 import { type Navigation } from '../canvas/navigation'
 import { useView, type View } from '../canvas/view'
+import { useHover } from '../hover'
 import { stayed } from '../modal'
 import { CANVAS, jump, openPlace, PLACE_NAMES, placeAt, type Away } from '../places/places'
-import { usePointerLeave } from '../pointerLeave'
 import { backToLocal, servers, shell } from '../shell'
 import * as icon from '../icons'
 import { EditTools } from './EditTools'
@@ -762,7 +762,7 @@ function useSteadyRows(list: readonly RunState[], nameOf: (id: string) => string
         return run ? [{ run, ended: !now.has(node), name: seen?.name }] : []
       })
     : list.map((run) => ({ run, ended: false, name: nameOf(run.node) }))
-  const hold = { ...usePointerLeave(() => setHeld(null)), onPointerEnter: () => setHeld(list.map((r) => r.node)) }
+  const hold = useHover((on) => setHeld(on ? list.map((r) => r.node) : null))
   return { rows, held: held !== null, hold }
 }
 

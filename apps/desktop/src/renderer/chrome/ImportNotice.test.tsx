@@ -247,8 +247,8 @@ it('an import notice whose last missing model is swapped from under the pointer 
       return [n.id, { ...n, params: { ...n.params, recipe: { ...r, model: 'mine' } } }]
     })
     await page.settle(() => store.set({ doc: { ...store.state.doc, nodes: Object.fromEntries(swapped) } }))
-    // All a browser sends when what was under the pointer is gone: no `pointerout`, by which React tells of a leave.
-    await page.fire('pointerleave', 'import-notice')
+    // The pointer comes onto something else. What it was on is gone, so no `pointerout`, by which React tells of a leave.
+    await page.tell('pointerover', {})
     await page.settle(() => vi.advanceTimersByTime(READ_MS))
   } finally {
     vi.useRealTimers()
