@@ -34,7 +34,7 @@ export interface FilmPreflight {
 export interface FilmJob {
   /** An export's is its record's too, once it is done. */
   id: string
-  kind: 'export' | 'transcribe' | 'detach'
+  kind: 'export' | 'transcribe'
   /** The name the cut had as the job started. */
   cut: string
   /** Who started it, and alone may stop it. */

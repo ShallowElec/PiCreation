@@ -6,6 +6,7 @@ const id = z.string().min(1).max(256)
 const frame = z.int().min(0).max(10_000_000)
 const length = frame.positive()
 const gain = z.number().min(0).max(4)
+const speed = z.number().min(0.1).max(8)
 const asset = z.string().regex(MEDIA_ID)
 
 export const sourceSchema = z.strictObject({
@@ -34,7 +35,7 @@ export const clipSchema = z.strictObject({
   source: sourceSchema.optional(),
   inFrame: frame,
   frames: length,
-  speed: z.number().min(0.1).max(8),
+  speed,
   fit: z.enum(['contain', 'cover']),
   zoom: z.number().min(1).max(4).optional(),
   panX: z.number().min(-1).max(1).optional(),
@@ -51,6 +52,8 @@ const soundSchema = z.strictObject({
   track: z.enum(audioTracks),
   source: sourceSchema,
   inFrame: frame,
+  /** 1 when absent. */
+  speed: speed.optional(),
   volume: gain,
   fadeIn: frame,
   fadeOut: frame,
@@ -109,6 +112,19 @@ export function emptyCut(id: string, name = '剪辑 1'): Cut {
 
 export function pictureLength(cut: Cut): number {
   return cut.clips.reduce((end, clip) => end + (clip.excluded ? 0 : clip.frames), 0)
+}
+
+/** The part of its file a clip or a sound plays. */
+export type SourceWindow = Pick<SoundClip, 'inFrame' | 'frames' | 'speed'> & { source?: FilmSource }
+
+/** How far into its file a clip or a sound goes. */
+export function sourceEnd({ inFrame, frames, speed = 1 }: SourceWindow): number {
+  return inFrame + frames * speed
+}
+
+/** Whether its file is long enough for a clip or a sound, give or take a sample; one of unknown length is. */
+export function fitsSource(item: SourceWindow, fps: number): boolean {
+  return item.source?.duration === undefined || sourceEnd(item) / fps <= item.source.duration + 1 / 48_000
 }
 
 /** A dip-to-black transition cannot consume more than half of either adjacent picture. */

@@ -276,11 +276,10 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   }
   const detachAudio = async (clip: FilmClip) => {
     if (readOnly || !own || !(await editor.flush())) throw new Error('请先保存剪辑')
-    if (!editor.isCurrent(film)) throw new Error('剪辑已变更')
-    const source = await api.filmAudioSource(store.state.documentId, episode.id, cut.id, clip.id)
+    if (!(await api.filmHasSound(clip.source!.asset))) throw new Error('视频没有原声')
     if (!editor.isCurrent(film)) throw new Error('剪辑已变更，请重试')
     const nextId = randomId()
-    update(editCut(cut, { type: 'detachAudio', clip: clip.id, source, nextId }))
+    update(editCut(cut, { type: 'detachAudio', clip: clip.id, nextId }))
     setSelected(nextId)
   }
   const transcribe = async (sound: SoundClip, language: 'auto' | 'zh' | 'en', signal: AbortSignal) => {

@@ -138,6 +138,7 @@ export function Monitor({ cut, frame, playing, onSeek, onPause }: MonitorProps) 
           running.current.delete(media)
           continue
         }
+        media.playbackRate = entry.sound.speed ?? 1
         audio.current.set(media, entry.volume, run)
         media.muted = false
         align(media, soundSourceTime(entry.sound, at, cut.fps))

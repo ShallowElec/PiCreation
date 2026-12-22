@@ -36,7 +36,7 @@ const captionOptions: readonly { value: CaptionExport; label: string }[] = [
   { value: 'burn', label: '烧录字幕' },
 ]
 
-const underWay: Record<FilmJob['kind'], string> = { export: '正在导出', transcribe: '正在转写', detach: '正在分离原声' }
+const underWay: Record<FilmJob['kind'], string> = { export: '正在导出', transcribe: '正在转写' }
 
 const duration = (frames: number, fps: number) => {
   const seconds = frames / fps

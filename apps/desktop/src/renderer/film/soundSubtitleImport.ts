@@ -49,20 +49,21 @@ function prepareSoundCaptionImportFromCues(
   let rounded = 0
   let outside = 0
   let duplicates = 0
-  const sourceEnd = sound.inFrame + sound.frames
+  /** The frame of the sound at which it plays `seconds` of the cues' clock. */
+  const frameAt = (seconds: number) => (sourceStart + seconds * cut.fps - sound.inFrame) / (sound.speed ?? 1)
   for (const cue of parsed.cues) {
-    const exactStart = sourceStart + cue.start * cut.fps
-    const exactEnd = sourceStart + cue.end * cut.fps
+    const exactStart = frameAt(cue.start)
+    const exactEnd = frameAt(cue.end)
     const start = Math.round(exactStart)
     const end = Math.round(exactEnd)
     if (start !== exactStart || end !== exactEnd) rounded++
-    if (end <= start || start < sound.inFrame || end > sourceEnd) {
+    if (end <= start || start < 0 || end > sound.frames) {
       outside++
       continue
     }
     const caption: Caption = {
       id: nextTimelineId({ ...cut, captions: [...cut.captions, ...captions] }, `subtitle-${sound.id}`),
-      start: sound.start + start - sound.inFrame,
+      start: sound.start + start,
       frames: end - start,
       text: cue.text,
       soundId: sound.id,

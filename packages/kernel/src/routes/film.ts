@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { equal } from '@picreation/core'
 import { namedAccount, requireScope } from '../auth'
 import type { FilmJobs, FilmWork } from '../film/jobs'
-import { atempo, clipNamed, preflightCut, probe, renderCut, type FilmRuntime } from '../film/render'
+import { preflightCut, probe, renderCut, type FilmRuntime } from '../film/render'
 import { transcribe } from '../film/transcribe'
 import type { KernelParts } from '../parts'
 import { runSpecSchema, type ProcessSupervisor } from '../processes'
@@ -42,17 +42,6 @@ async function keepRecord(s: Session, episodeId: string, record: FilmExport, pri
   if (s.saved.state === 'failed') throw new KernelError('unavailable', '导出记录保存失败')
 }
 
-function savedVideoClip(s: Session, documentId: string, episodeId: string, cutId: string, clipId: string) {
-  const film = filmSchema.safeParse(s.bus.document.nodes[FILM]?.params)
-  const episode = film.success ? activeEpisode(film.data) : undefined
-  const cut = episode && activeCut(episode)
-  if (s.documentId !== documentId || !film.success || episode?.id !== episodeId || cut?.id !== cutId)
-    throw new KernelError('conflict', '剪辑已更改，请重新打开')
-  const clip = cut.clips.find((item) => item.id === clipId)
-  if (!clip || clip.excluded || !clip.source || clip.source.kind !== 'video') throw new KernelError('invalid', '请选择视频片段')
-  return { cut, clip }
-}
-
 function resolveAsset(s: Session) {
   return async (asset: string) => {
     const path = s.project.assetPath(asset)
@@ -86,8 +75,6 @@ function rendering(processes: ProcessSupervisor): FilmRuntime['process'] {
     },
   }
 }
-
-const seconds = (frames: number, fps: number) => frames / fps
 
 export function filmRoutes(
   { current, components, library, logs, temp }: KernelParts,
@@ -138,74 +125,12 @@ export function filmRoutes(
       if (media.errors.length) return media
       return preflightCut(output.cut, resolve, { format: output.format, captions: output.captions, runtime: await runtime() })
     },
-    async filmAudioSource(documentId, episodeId, cutId, clipId, ctx) {
-      requireScope(ctx.principal, 'edit')
-      const session = current()
-      const { cut, clip } = savedVideoClip(session, documentId, episodeId, cutId, clipId)
-      const about = { id: randomUUID(), kind: 'detach' as const, cut: cut.name, by: namedAccount(ctx.principal) }
-      return start(session, about, '原声分离失败，请检查视频和 FFmpeg', async ({ signal }): Promise<FilmSource> => {
-        const guard = () => {
-          signal.throwIfAborted()
-          const latest = savedVideoClip(session, documentId, episodeId, cutId, clipId)
-          if (!equal(clip, latest.clip) || cut.fps !== latest.cut.fps) throw new KernelError('conflict', '原片已变更')
-        }
-        const path = await resolveAsset(session)(clip.source!.asset)
-        guard()
-        if (!path) throw new KernelError('not-found', '找不到视频媒体')
-        let tools: FilmRuntime
-        try {
-          tools = await runtime(signal)
-        } catch {
-          throw new KernelError('unavailable', '需要 FFmpeg 才能分离原声')
-        }
-        guard()
-        const source = await probe(tools, path, signal)
-        guard()
-        if (!source) throw new KernelError('unavailable', `${clipNamed(clip)}无法读取`)
-        if (!source.audio) throw new KernelError('invalid', '视频没有原声')
-        const duration = seconds(clip.frames, cut.fps)
-        return inFolder('sound-', async (dir) => {
-          const output = join(dir, 'source.wav')
-          const ended = await tools.process.run({
-            name: 'FFmpeg',
-            command: tools.ffmpeg,
-            args: [
-              '-hide_banner',
-              '-loglevel',
-              'error',
-              '-y',
-              '-i',
-              path,
-              '-map',
-              '0:a:0',
-              '-vn',
-              '-af',
-              [
-                `atrim=start=${seconds(clip.inFrame, cut.fps)}:duration=${seconds(clip.frames * clip.speed, cut.fps)}`,
-                'asetpts=PTS-STARTPTS',
-                ...atempo(clip.speed),
-                'aresample=48000',
-                'apad',
-              ].join(','),
-              '-t',
-              String(duration),
-              '-c:a',
-              'pcm_s16le',
-              output,
-            ],
-            signal,
-            onLine: () => undefined,
-          })
-          if (ended.code !== 0) throw new Error(ended.tail.at(-1) ?? 'FFmpeg 分离失败')
-          guard()
-          const checked = await probe(tools, output, signal)
-          if (!checked?.audio || Math.abs(checked.duration - duration) > 1 / 48000) throw new Error('原声时长不符')
-          guard()
-          const asset = await session.project.putFile(output)
-          guard()
-          return { asset, kind: 'audio', name: `${clip.name} 原声`, duration: checked.duration }
-        })
-      }).done
+    async filmHasSound(asset) {
+      const path = await resolveAsset(current())(asset)
+      if (!path) throw new KernelError('not-found', '找不到视频媒体')
+      const source = await probe(await runtime(), path)
+      if (!source) throw new KernelError('unavailable', '视频无法读取')
+      return source.audio
     },
     async cancelFilm(job, ctx) {
       requireScope(ctx.principal, 'edit')
@@ -219,7 +144,7 @@ export function filmRoutes(
       savedCut(session, request)
       const { cut, soundId, language } = request
       const sound = cut.sounds.find((sound) => sound.id === soundId)
-      if (!sound || sound.source.kind !== 'audio') throw new KernelError('not-found', '找不到这段声音')
+      if (!sound) throw new KernelError('not-found', '找不到这段声音')
       if (cut.locked.includes(sound.track) || cut.locked.includes('captions')) throw new KernelError('refused', '轨道已锁定')
       const about = { id: job, kind: 'transcribe' as const, cut: cut.name, by: namedAccount(ctx.principal) }
       return start(session, about, '转写失败，请检查音频和 Whisper 模型', async ({ signal }) => {

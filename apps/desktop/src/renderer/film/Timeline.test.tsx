@@ -83,6 +83,25 @@ it('shows populated audio tracks and lets the editor toggle subtitles separately
   expect(props.onChange).toHaveBeenCalledWith(expect.objectContaining({ muted: ['captions'] }))
 })
 
+it('leaves a file too large for the page to hold without a waveform', async () => {
+  vi.stubGlobal(
+    'AudioContext',
+    class {
+      decodeAudioData = async () => ({ sampleRate: 1, getChannelData: () => new Float32Array(9) })
+      close = async () => undefined
+    },
+  )
+  const labels = async (name: string, bytes: number) => {
+    const headers = new Headers({ 'content-length': `${bytes}` })
+    vi.stubGlobal('fetch', async () => ({ headers, arrayBuffer: async () => new ArrayBuffer(0) }))
+    const { page } = render({ audioUrl: () => name })
+    await page.settle()
+    return page.tagged('span').flatMap((span) => (span.class?.startsWith('film-wave') ? [span['aria-label']] : []))
+  }
+  expect(await labels('voice.wav', 2_000_000)).toEqual(['声音波形'])
+  expect(await labels('film.mp4', 2_000_000_000)).toEqual(['未读取波形'])
+})
+
 it('repairs an overflowing recording by moving it to the prior cut or extending the final picture', async () => {
   const { props, page } = render()
   await page.click('移到前一切点')

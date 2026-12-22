@@ -1,8 +1,17 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import type { EditAction } from '@picreation/kernel/shared/editCut'
 import type { Take } from '@picreation/kernel/shared/film'
-import type { Caption, Cut, FilmClip, FilmSource, SoundClip, Track } from '@picreation/kernel/shared/timeline'
-import { markCaptionsForReview, nextTimelineId, selectedTimelineItem, sourceEnd, splitCaption, tracksLocked } from './clipProperties'
+import {
+  fitsSource,
+  sourceEnd,
+  type Caption,
+  type Cut,
+  type FilmClip,
+  type FilmSource,
+  type SoundClip,
+  type Track,
+} from '@picreation/kernel/shared/timeline'
+import { markCaptionsForReview, nextTimelineId, selectedTimelineItem, splitCaption, tracksLocked } from './clipProperties'
 import {
   applySoundCaptionImport,
   prepareSoundCaptionImport,
@@ -30,8 +39,6 @@ const clipTracks: Track[] = ['picture']
 const captionTracks: Track[] = ['captions']
 const soundTracks = (sound: SoundClip): Track[] => [sound.track]
 const soundTrackName: Record<SoundClip['track'], string> = { dialogue: '对白', ambience: '环境', effects: '音效', music: '配乐' }
-const sourceFrames = (cut: Cut, source: FilmClip['source']) =>
-  source?.duration === undefined ? undefined : Math.floor(source.duration * cut.fps)
 const seconds = (frame: number, fps: number) => `${(frame / fps).toFixed(2)} 秒`
 const range = (start: number, frames: number, fps: number) => `${seconds(start, fps)}–${seconds(start + frames, fps)}`
 
@@ -227,11 +234,9 @@ export function Inspector({
   }
   const renderClip = (clip: FilmClip) => {
     const unavailable = locked(...clipTracks)
-    const available = sourceFrames(cut, clip.source)
-    const end = sourceEnd(clip.inFrame, clip.frames, clip.speed)
     const setSourceIn = (value: number) => {
       if (!Number.isInteger(value) || value < 0) return fail('源入点必须是非负帧')
-      if (available !== undefined && sourceEnd(value, clip.frames, clip.speed) > available) return fail('源素材余量不足')
+      if (!fitsSource({ ...clip, inFrame: value }, cut.fps)) return fail('源素材余量不足')
       updateClip(clip, { inFrame: value })
     }
     const setSourceEnd = (value: number) => {
@@ -242,7 +247,7 @@ export function Inspector({
     }
     const setSpeed = (value: number) => {
       if (!Number.isFinite(value) || value < 0.1 || value > 8) return fail('速度范围为 0.1 到 8')
-      if (available !== undefined && sourceEnd(clip.inFrame, clip.frames, value) > available) return fail('源素材余量不足')
+      if (!fitsSource({ ...clip, speed: value }, cut.fps)) return fail('源素材余量不足')
       updateClip(clip, { speed: value })
     }
     return (
@@ -258,7 +263,14 @@ export function Inspector({
         </Section>
         <Section title={`素材 · 帧 · ${cut.fps} fps`}>
           <NumberField label="源入" unit="帧" value={clip.inFrame} min={0} disabled={unavailable} onValue={setSourceIn} />
-          <NumberField label="源出" unit="帧" value={end} min={clip.inFrame + 1} disabled={unavailable} onValue={setSourceEnd} />
+          <NumberField
+            label="源出"
+            unit="帧"
+            value={Math.ceil(sourceEnd(clip))}
+            min={clip.inFrame + 1}
+            disabled={unavailable}
+            onValue={setSourceEnd}
+          />
           <NumberField
             label="时长"
             unit="帧"
@@ -467,8 +479,7 @@ export function Inspector({
     const transcriptTracks = [...soundTracks(sound), ...(captionLinks.length ? captionTracks : [])]
     const audioSources = [sound.source, ...soundSources].filter(
       (source, index, sources) =>
-        source.kind === 'audio' &&
-        (source.asset === sound.source.asset || source.duration !== undefined) &&
+        (source.asset === sound.source.asset || (source.kind === 'audio' && source.duration !== undefined)) &&
         sources.findIndex((item) => item.asset === source.asset) === index,
     )
     const requested = replacement[sound.id]
@@ -595,10 +606,15 @@ export function Inspector({
           <NumberField
             label="源出"
             unit="帧"
-            value={sound.inFrame + sound.frames}
+            value={Math.ceil(sourceEnd(sound))}
             min={sound.inFrame + 1}
             disabled={unavailable}
-            onValue={(end) => applyEdit({ type: 'trimSound', sound: sound.id, frames: end - sound.inFrame }, soundTracks(sound))}
+            onValue={(end) =>
+              applyEdit(
+                { type: 'trimSound', sound: sound.id, frames: Math.floor((end - sound.inFrame) / (sound.speed ?? 1)) },
+                soundTracks(sound),
+              )
+            }
           />
           <NumberField
             label="时长"

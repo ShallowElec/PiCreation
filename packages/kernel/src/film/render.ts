@@ -2,7 +2,17 @@
 import { access, mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { CancelSignal, ProcessService } from '@picreation/plugin-api'
-import { cutSchema, audible, fadeFrames, pictureLength, type Cut, type FilmClip, type SoundClip } from '../shared/timeline'
+import {
+  audible,
+  cutSchema,
+  fadeFrames,
+  fitsSource,
+  pictureLength,
+  sourceEnd,
+  type Cut,
+  type FilmClip,
+  type SoundClip,
+} from '../shared/timeline'
 import type { CaptionExport, ExportFormat, FilmCodec, FilmIssue, FilmPreflight } from '../shared/filmExport'
 import { KernelError } from '../shared/rpc'
 export type { ExportFormat, FilmPreflight } from '../shared/filmExport'
@@ -91,8 +101,7 @@ const number = (value: number): string => {
   return String(Math.round(value * 1_000_000) / 1_000_000)
 }
 const seconds = (frames: number, fps: number): number => frames / fps
-const clipSourceFrames = (clip: FilmClip): number => clip.inFrame + Math.ceil(clip.frames * clip.speed)
-export const clipNamed = (clip: FilmClip): string => `镜头「${clip.name}」`
+const clipNamed = (clip: FilmClip): string => `镜头「${clip.name}」`
 const soundNamed = (sound: SoundClip): string => `声音「${sound.source.name}」`
 const dissolveFrames = (clip: FilmClip): number => (clip.transition === 'dissolve' ? Math.min(clip.transitionFrames, clip.frames) : 0)
 
@@ -228,7 +237,7 @@ export async function preflightCut(
       continue
     }
     if (!(await resolve(clip.source.asset))) errors.push({ code: 'missing-media', message: '找不到镜头媒体', item: clip.id })
-    if (clip.source.kind !== 'image' && clip.source.duration && clipSourceFrames(clip) > Math.floor(clip.source.duration * cut.fps)) {
+    if (clip.source.kind !== 'image' && !fitsSource(clip, cut.fps)) {
       errors.push({ code: 'source-range', message: '镜头超过源媒体时长', item: clip.id })
     }
     const maximumTransition =
@@ -252,7 +261,7 @@ export async function preflightCut(
       continue
     }
     if (!(await resolve(sound.source.asset))) errors.push({ code: 'missing-media', message: '找不到声音媒体', item: sound.id })
-    if (sound.source.duration && seconds(sound.inFrame + sound.frames, cut.fps) > sound.source.duration + 1 / 48000) {
+    if (!fitsSource(sound, cut.fps)) {
       errors.push({ code: 'source-range', message: '声音超过源媒体时长', item: sound.id })
     }
     if (sound.start + sound.frames > durationFrames) {
@@ -358,7 +367,7 @@ export async function probe(runtime: FilmRuntime, path: string, signal?: CancelS
 }
 
 /** The filters that play a sound at `speed`. */
-export function atempo(speed: number): string[] {
+function atempo(speed: number): string[] {
   const filters: string[] = []
   let remaining = speed
   while (remaining > 2) {
@@ -416,19 +425,15 @@ function clipPictures({ clip, hold, hd }: ClipInput, cut: Cut): string[] {
   return filters
 }
 
-const clipSound = (clip: FilmClip, cut: Cut): string[] => [
-  `atrim=start=${number(seconds(clip.inFrame, cut.fps))}:duration=${number(seconds(clip.frames * clip.speed, cut.fps))}`,
+const clipSound = ({ inFrame, frames, speed = 1, volume }: FilmClip | SoundClip, cut: Cut): string[] => [
+  `atrim=start=${number(seconds(inFrame, cut.fps))}:duration=${number(seconds(frames * speed, cut.fps))}`,
   'asetpts=PTS-STARTPTS',
-  ...atempo(clip.speed),
-  `volume=${number(clip.volume)}`,
+  ...atempo(speed),
+  `volume=${number(volume)}`,
 ]
 
 function trackSound(sound: SoundClip, cut: Cut): string[] {
-  const filters = [
-    `atrim=start=${number(seconds(sound.inFrame, cut.fps))}:duration=${number(seconds(sound.frames, cut.fps))}`,
-    'asetpts=PTS-STARTPTS',
-    `volume=${number(sound.volume)}`,
-  ]
+  const filters = clipSound(sound, cut)
   if (sound.fadeIn) filters.push(`afade=t=in:st=0:d=${number(seconds(Math.min(sound.fadeIn, sound.frames), cut.fps))}`)
   if (sound.fadeOut)
     filters.push(
@@ -654,7 +659,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     const source = await probe(options.runtime, path, options.signal)
     if (!source) throw new KernelError('unavailable', `${clipNamed(clip)}无法读取`)
     if (!source.width || !source.height) throw new KernelError('invalid', `${clipNamed(clip)}没有画面`)
-    if (seconds(clipSourceFrames(clip), cut.fps) > source.duration + 1 / cut.fps)
+    if (seconds(sourceEnd(clip), cut.fps) > source.duration + 1 / cut.fps)
       throw new KernelError('invalid', `${clipNamed(clip)}超过源媒体时长`)
     const own = Math.floor(((source.pictureEnd - seconds(clip.inFrame, cut.fps)) / clip.speed) * cut.fps)
     // One more, for a rounding. A file that gives less than it says it holds is damaged.
@@ -668,7 +673,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     const source = await probe(options.runtime, path, options.signal)
     if (!source) throw new KernelError('unavailable', `${soundNamed(sound)}无法读取`)
     if (!source.audio) throw new KernelError('invalid', `${soundNamed(sound)}没有音频`)
-    if (seconds(sound.inFrame + sound.frames, cut.fps) > source.duration + 1 / cut.fps)
+    if (seconds(sourceEnd(sound), cut.fps) > source.duration + 1 / cut.fps)
       throw new KernelError('invalid', `${soundNamed(sound)}超过源媒体时长`)
     sounds.push({ sound, path })
   }

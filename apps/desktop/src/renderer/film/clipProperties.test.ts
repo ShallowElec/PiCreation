@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { Caption, Cut } from '@picreation/kernel/shared/timeline'
-import { markCaptionsForReview, nextTimelineId, selectedTimelineItem, sourceEnd, splitCaption, tracksLocked } from './clipProperties'
+import { markCaptionsForReview, nextTimelineId, selectedTimelineItem, splitCaption, tracksLocked } from './clipProperties'
 
 const cut: Cut = {
   id: 'cut',
@@ -26,9 +26,8 @@ it('identifies one selected timeline item and exact locked tracks', () => {
   expect(tracksLocked({ ...cut, locked: ['captions'] }, ['captions'])).toBe(true)
 })
 
-it('creates unique ids and calculates source endpoints in source frames', () => {
+it('creates unique ids', () => {
   expect(nextTimelineId(cut, 'caption-caption')).toBe('caption-caption-1')
-  expect(sourceEnd(10, 7, 1.5)).toBe(21)
 })
 
 it('marks linked captions for review without overwriting revised text', () => {

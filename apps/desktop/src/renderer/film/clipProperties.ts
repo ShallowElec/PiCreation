@@ -24,10 +24,6 @@ export function nextTimelineId(cut: Cut, prefix: string): string {
   }
 }
 
-export function sourceEnd(inFrame: number, frames: number, speed: number): number {
-  return inFrame + Math.ceil(frames * speed)
-}
-
 export function markCaptionsForReview(cut: Cut, soundId: string): Cut {
   return {
     ...cut,

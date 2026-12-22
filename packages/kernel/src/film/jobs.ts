@@ -1,14 +1,14 @@
 /**
- * What the open project does with FFmpeg for its film: an export, a transcription, or the sound taken out of a clip, one
- * at a time. The job is the project's, not the page's that asked for it: every page follows it, also one opened later,
- * and the person who started it may stop it from any page of theirs.
+ * What the open project does with FFmpeg for its film: an export or a transcription, one at a time. The job is the
+ * project's, not the page's that asked for it: every page follows it, also one opened later, and the person who started
+ * it may stop it from any page of theirs.
  */
 import { accountOf } from '../auth'
 import type { Principal } from '../shared/auth'
 import type { FilmJob } from '../shared/filmExport'
 import { KernelError } from '../shared/rpc'
 
-const NAMES: Record<FilmJob['kind'], string> = { export: '导出', transcribe: '转写', detach: '原声分离' }
+const NAMES: Record<FilmJob['kind'], string> = { export: '导出', transcribe: '转写' }
 
 /** What a job's work is given: when to stop, and how to tell how far it is, from 0 to 1. */
 export interface FilmWork {

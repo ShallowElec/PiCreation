@@ -52,6 +52,15 @@ it('maps fragment-relative transcription cues from zero through the selected sou
   expect(prepared.captions).toEqual([expect.objectContaining({ start: 60, frames: 12, text: '第一句', soundId: 'voice' })])
 })
 
+it('puts the cues of a sound at another speed where it plays them', () => {
+  // From 3 s into the file it plays 4 s in 2.
+  const fast = { ...sound, speed: 2 }
+  const value = { ...cut, sounds: [fast] }
+  const at = [expect.objectContaining({ start: 60, frames: 12, text: '第一句' })]
+  expect(prepareSoundCaptionImport(value, fast, '1\n00:00:04,000 --> 00:00:05,000\n第一句').captions).toEqual(at)
+  expect(prepareSoundCaptionTranscription(value, fast, '1\n00:00:01,000 --> 00:00:02,000\n第一句').captions).toEqual(at)
+})
+
 it('preserves hand edits and makes a repeated import a no-op', () => {
   const text = '1\n00:00:03,000 --> 00:00:03,500\n新字幕'
   const first = prepareSoundCaptionImport(cut, sound, text)

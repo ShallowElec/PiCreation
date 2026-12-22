@@ -86,7 +86,7 @@ export function activeSounds(cut: Cut, frame: number): ActiveSound[] {
 
 /** Seconds inside an independent audio source at this timeline frame. */
 export function soundSourceTime(sound: SoundClip, frame: number, fps: number): number {
-  return (sound.inFrame + frame - sound.start) / fps
+  return (sound.inFrame + (frame - sound.start) * (sound.speed ?? 1)) / fps
 }
 
 export function activeCaptions(cut: Cut, frame: number): string[] {

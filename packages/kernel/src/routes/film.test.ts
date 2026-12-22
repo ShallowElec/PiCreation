@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -243,14 +243,32 @@ it('transcribes only saved sounds and requires explicit generation access and a 
   expect(activeEpisode(film).cuts[0]?.captions).toEqual([])
 })
 
+it('has Whisper hear the part of a video that a sound at another speed plays', async () => {
+  const asset = await media(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]))
+  const source: FilmSource = { asset, name: '渡轮', kind: 'video', duration: 5 }
+  cut.sounds = [{ id: 'voice', start: 0, inFrame: 24, frames: 24, speed: 0.5, track: 'dialogue', volume: 1, fadeIn: 0, fadeOut: 0, source }]
+  await save()
+  const models = join(root, 'data', 'models', 'whisper')
+  await mkdir(models, { recursive: true })
+  await writeFile(join(models, 'ggml-base.bin'), '')
+  vi.spyOn(Components.prototype, 'found').mockResolvedValue({ path: 'ffmpeg', encoders })
+  const run = vi.spyOn(ProcessSupervisor.prototype, 'run').mockImplementation(async (_owner, _handle, { args, cwd }, onLine) => {
+    if (cwd) await writeFile(join(cwd, 'captions.srt'), '1\n00:00:00,000 --> 00:00:00,500\n潮声')
+    else if (args.includes('filter=whisper'))
+      for (const option of ['model', 'language', 'destination', 'format', 'use_gpu', 'queue']) onLine('stdout', `   ${option} <string>`)
+    return { code: 0, tail: [] }
+  })
+  const { documentId, episodeId } = await output()
+  const request = { documentId, episodeId, cut, soundId: 'voice', language: 'zh' }
+  expect(await kernel.dispatch('transcribeFilmSound', [request, 'asr'], { principal: owner })).toContain('潮声')
+  expect(run.mock.lastCall![2].args.join(' ')).toContain(`-ss 1 -t 0.5 -i ${kernel.assetPath(asset)}`)
+})
+
 it('requires both project ownership and edit access to generate project media', async () => {
   const request = await output()
   for (const scope of ['own', 'edit'] as const) {
     const principal: Principal = { ...owner, scopes: ['view', scope] }
     await expect(kernel.dispatch('exportFilm', [request], { principal })).rejects.toMatchObject({ code: 'forbidden' })
-    await expect(
-      kernel.dispatch('filmAudioSource', [request.documentId, request.episodeId, cut.id, 'clip-0'], { principal }),
-    ).rejects.toMatchObject({ code: 'forbidden' })
   }
 })
 
@@ -325,95 +343,22 @@ it('exports cropped video cuts with cross-cut sound and selected SRT captions fr
   expect(await stat(kernel.assetPath(record.video.asset)!)).toMatchObject({ size: expect.any(Number) })
 })
 
-it('extracts a saved current video clip’s actual original audio as a duration-matched WAV', async () => {
-  const voice = await media(wav(2))
-  cut = {
-    ...cut,
-    sounds: [
-      {
-        id: 'voice',
-        start: 0,
-        frames: 36,
-        track: 'dialogue',
-        source: { asset: voice, kind: 'audio', duration: 2, name: '对白' },
-        inFrame: 0,
-        volume: 1,
-        fadeIn: 0,
-        fadeOut: 0,
-      },
-    ],
-  }
-  film = {
-    ...film,
-    episodes: film.episodes.map((episode) =>
-      episode.id === film.activeEpisode ? { ...episode, cuts: [cut], activeCut: cut.id } : episode,
-    ),
-  }
-  await save()
-  const rendered = await exported(await output())
-  cut = {
-    ...cut,
-    clips: [
-      { ...cut.clips[0]!, id: 'video-audio', name: '带原声镜头', source: rendered.video, inFrame: 12, frames: 12, speed: 1 },
-      ...cut.clips.slice(1),
-    ],
-  }
-  film = {
-    ...film,
-    episodes: film.episodes.map((episode) =>
-      episode.id === film.activeEpisode ? { ...episode, cuts: [cut], activeCut: cut.id } : episode,
-    ),
-  }
-  await save()
-  const documentId = (await kernel.session()).documentId
-  const result = (await kernel.dispatch('filmAudioSource', [documentId, film.activeEpisode, cut.id, 'video-audio'], {
-    principal: owner,
-  })) as FilmSource
-
-  expect(result).toMatchObject({ kind: 'audio', name: '带原声镜头 原声' })
-  expect(result.duration).toBeCloseTo(0.5, 2)
-  const header = await readFile(kernel.assetPath(result.asset)!)
-  expect([header.subarray(0, 4).toString('ascii'), header.subarray(8, 12).toString('ascii')]).toEqual(['RIFF', 'WAVE'])
-  await expect(
-    kernel.dispatch('filmAudioSource', [documentId, film.activeEpisode, 'old-cut', 'video-audio'], { principal: owner }),
-  ).rejects.toMatchObject({
-    code: 'conflict',
-  })
-  await expect(
-    kernel.dispatch('filmAudioSource', [documentId, film.activeEpisode, cut.id, 'video-audio'], { principal: viewer }),
-  ).rejects.toMatchObject({
-    code: 'forbidden',
-  })
-})
-
-it('refuses a current video clip that has no original audio', async () => {
-  const rendered = await exported(await output())
-  cut = { ...cut, clips: [{ ...cut.clips[0]!, id: 'silent-video', source: rendered.video }] }
-  film = {
-    ...film,
-    episodes: film.episodes.map((episode) =>
-      episode.id === film.activeEpisode ? { ...episode, cuts: [cut], activeCut: cut.id } : episode,
-    ),
-  }
-  await save()
-
-  await expect(
-    kernel.dispatch('filmAudioSource', [(await kernel.session()).documentId, film.activeEpisode, cut.id, 'silent-video'], {
-      principal: owner,
-    }),
-  ).rejects.toMatchObject({ code: 'invalid', message: '视频没有原声' })
-})
-
-it('names the clip whose file cannot be read when it detaches the sound', async () => {
+it('says whether a video has a sound to detach, and when it cannot be read', async () => {
   const asset = await media(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]))
-  cut = { ...cut, clips: [{ ...cut.clips[0]!, name: '渡轮', source: { asset, kind: 'video', name: '渡轮.webm' } }] }
-  film = { ...film, episodes: [{ ...activeEpisode(film), cuts: [cut] }] }
-  await save()
-  vi.spyOn(ProcessSupervisor.prototype, 'run').mockResolvedValue({ code: 1, tail: ['Invalid data found when processing input'] })
-  const { documentId, episodeId } = await output()
-  await expect(kernel.dispatch('filmAudioSource', [documentId, episodeId, cut.id, 'clip-0'], { principal: owner })).rejects.toThrow(
-    '镜头「渡轮」无法读取',
-  )
+  vi.spyOn(Components.prototype, 'found').mockResolvedValue({ path: 'ffmpeg', encoders })
+  const run = vi.spyOn(ProcessSupervisor.prototype, 'run')
+  const ask = () => kernel.dispatch('filmHasSound', [asset], { principal: owner })
+  const having = (...kinds: string[]) => {
+    run.mockImplementation(async (_owner, _handle, _spec, onLine) => {
+      onLine('stdout', JSON.stringify({ format: { duration: '5' }, streams: kinds.map((codec_type) => ({ codec_type })) }))
+      return { code: 0, tail: [] }
+    })
+    return ask()
+  }
+  expect(await having('video', 'audio')).toBe(true)
+  expect(await having('video')).toBe(false)
+  run.mockResolvedValue({ code: 1, tail: ['Invalid data found when processing input'] })
+  await expect(ask()).rejects.toThrow('视频无法读取')
 })
 
 it('exports the cut as it was when started, and keeps what was edited meanwhile', async () => {

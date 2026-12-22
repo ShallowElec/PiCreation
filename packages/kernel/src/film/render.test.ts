@@ -216,6 +216,28 @@ describe('film render', () => {
     expect(mix).toMatch(/amix=.*,asetpts=N\/SR\/TB\[mix\]$/)
   })
 
+  it('plays a detached sound out of the file of its clip, at the speed of the clip', async () => {
+    const source = video(media('mp4', 'c'))
+    const value = cut(source, source, source)
+    value.sounds[0] = { ...value.sounds[0]!, inFrame: 6, speed: 0.5 }
+    const { runtime, runs } = fakeFfmpeg(value, ['libx264', 'aac'])
+    await renderCut({ cut: value, runtime, resolve: (asset) => asset, dir: join(folder, 'detached'), format: 'mp4', captions: 'none' })
+    const film = runs.find((args) => args.at(-1) === 'film.mp4')!
+    expect(film[film.indexOf('-filter_complex') + 1]).toContain(
+      'atrim=start=0.25:duration=0.75,asetpts=PTS-STARTPTS,atempo=0.5,volume=0.4,afade=t=in:st=0:d=0.125,afade=t=out:st=1.375:d=0.125',
+    )
+  })
+
+  it.each([
+    [4 / 3, []],
+    [1.5, ['source-range']],
+  ])('counts what a sound at %f times the speed takes of its file', async (speed, problems) => {
+    const source = video(media('mp4', 'c'))
+    const value = cut(source, source, sound(media('wav', 'd')))
+    value.sounds[0]!.speed = speed
+    expect((await preflightCut(value, async () => '/approved/media')).errors.map(({ code }) => code)).toEqual(problems)
+  })
+
   const damaged = (state: NonNullable<Parameters<typeof fakeFfmpeg>[3]>[string]) => {
     const value = cut(video(media('mp4', 'c')), video(media('mp4', 'd')), sound(media('wav', 'e')))
     const { runtime } = fakeFfmpeg(value, ['libx264', 'aac'], undefined, { [media('mp4', 'd')]: state })

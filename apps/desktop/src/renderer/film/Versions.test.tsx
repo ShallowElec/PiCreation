@@ -124,6 +124,12 @@ it('compares real trim, picture, sound and caption changes at their timeline loc
   )
 })
 
+it('compares sounds by their speed too, which is 1 when they have none', () => {
+  const at = (speed: number): Cut => ({ ...base, sounds: [{ ...base.sounds[0]!, speed }] })
+  expect(compareCuts(base, at(1))).toEqual([])
+  expect(compareCuts(base, at(2)).map(({ text }) => text)).toEqual(['父亲录音：时间不同'])
+})
+
 it('keeps the playhead when switching an active version and can locate comparison differences', async () => {
   const { props, page } = render()
   await page.click('切到 B')

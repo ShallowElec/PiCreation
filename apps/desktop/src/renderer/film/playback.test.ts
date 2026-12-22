@@ -80,6 +80,7 @@ it('mixes only audible sounds with fade gain and keeps captions in absolute time
   const timeline = cut()
   expect(activeSounds(timeline, 18)).toEqual([{ sound: timeline.sounds[0], volume: 0.4 }])
   expect(soundSourceTime(timeline.sounds[0]!, 18, 24)).toBe(1.25)
+  expect(soundSourceTime({ ...timeline.sounds[0]!, speed: 2 }, 18, 24)).toBe(1.5)
   expect(activeCaptions(timeline, 24)).toEqual(['潮水正在上涨'])
   expect(activeCaptions({ ...timeline, muted: ['captions'] }, 24)).toEqual([])
   expect(activeCaptions({ ...timeline, solo: ['dialogue'] }, 24)).toEqual(activeCaptions(timeline, 24))

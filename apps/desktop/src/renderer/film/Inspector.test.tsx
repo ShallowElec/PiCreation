@@ -259,6 +259,18 @@ it('requires confirmation before replacing a voice with a project audio source',
   expect(props.onEdit).toHaveBeenCalledWith({ type: 'replaceSound', sound: 'voice', source: replacement })
 })
 
+it('shows the video a detached sound plays as its source, and where in it the sound ends at its speed', async () => {
+  const source = { asset: `${'c'.repeat(64)}.mp4`, kind: 'video' as const, duration: 5, name: '渡轮' }
+  const { props, page } = render({
+    cut: { ...cut, sounds: [{ ...cut.sounds[0]!, source, inFrame: 24, speed: 1.5 }] },
+    selected: 'voice',
+  })
+  expect(page.tagged('option').map((option) => option.value)).toContain(source.asset)
+  expect(page.valueOf('源出')).toBe('78')
+  await page.type('源出', '51')
+  expect(props.onEdit).toHaveBeenCalledWith({ type: 'trimSound', sound: 'voice', frames: 18 })
+})
+
 it('keeps the current voice selected when a pending library replacement disappears', async () => {
   const replacement = { asset: `${'b'.repeat(64)}.wav`, kind: 'audio' as const, duration: 2, name: '新配音' }
   const { props, page } = render({ selected: 'voice', soundSources: [replacement] })

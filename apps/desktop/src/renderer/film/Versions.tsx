@@ -39,7 +39,12 @@ const clipChanges = (left: FilmClip, right: FilmClip): Change[] => [
 
 const soundChanges = (left: SoundClip, right: SoundClip) => [
   ...(left.source.asset !== right.source.asset ? ['素材不同'] : []),
-  ...(left.start !== right.start || left.inFrame !== right.inFrame || left.frames !== right.frames ? ['时间不同'] : []),
+  ...(left.start !== right.start ||
+  left.inFrame !== right.inFrame ||
+  left.frames !== right.frames ||
+  (left.speed ?? 1) !== (right.speed ?? 1)
+    ? ['时间不同']
+    : []),
   ...(left.track !== right.track || left.volume !== right.volume || left.fadeIn !== right.fadeIn || left.fadeOut !== right.fadeOut
     ? ['混音不同']
     : []),

@@ -120,6 +120,25 @@ it('keeps Web Audio routes mounted across a monitor render', () => {
   expect(gain.disconnect).not.toHaveBeenCalled()
 })
 
+it('plays a sound at its own speed', () => {
+  const node = { connect: vi.fn(), disconnect: vi.fn(), gain: { value: 0 } }
+  const routed = vi.fn((_media: HTMLMediaElement) => node)
+  class Context {
+    state = 'running'
+    createMediaElementSource = routed
+    createGain = () => node
+    close = async () => undefined
+  }
+  vi.stubGlobal('AudioContext', Context)
+  const edit = cut()
+  edit.sounds[0]!.speed = 0.5
+  mount(<Monitor cut={edit} frame={12} playing onSeek={vi.fn()} onPause={vi.fn()} />)
+  expect(routed.mock.calls.map(([media]) => [media.tagName, media.playbackRate])).toEqual([
+    ['VIDEO', 1],
+    ['AUDIO', 0.5],
+  ])
+})
+
 it.each([0, 48])('does not step back from frame %i when playback starts during a paint', (frame) => {
   const firstPaint = performance.now() - 1
   const request = vi.fn<(callback: FrameRequestCallback) => number>(() => 1)

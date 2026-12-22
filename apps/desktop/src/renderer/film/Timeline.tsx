@@ -74,6 +74,8 @@ const time = (frame: number, fps: number) =>
   `${String(Math.floor(frame / fps / 60)).padStart(2, '0')}:${String(Math.floor(frame / fps) % 60).padStart(2, '0')}:${String(frame % fps).padStart(2, '0')}`
 
 type DecodedWave = { sampleRate: number; values: Float32Array }
+/** The largest file read for a waveform, as the page holds all of it: a video's sound comes with its pictures. */
+const WAVE_BYTES = 256 * 2 ** 20
 const decodedWaves = new Map<string, Promise<DecodedWave>>()
 
 function decodedWave(url: string) {
@@ -83,6 +85,10 @@ function decodedWave(url: string) {
     const context = new AudioContext()
     try {
       const response = await fetch(url)
+      if (Number(response.headers.get('content-length')) > WAVE_BYTES) {
+        await response.body?.cancel()
+        throw new Error('the file is too large')
+      }
       const data = await response.arrayBuffer()
       const decoded = await context.decodeAudioData(data)
       return { sampleRate: decoded.sampleRate, values: decoded.getChannelData(0).slice() }
@@ -541,7 +547,7 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
                                     url={audioUrl?.(item.source)}
                                     pixels={x(item.frames)}
                                     inFrame={item.inFrame}
-                                    frames={item.frames}
+                                    frames={item.frames * (item.speed ?? 1)}
                                     fps={cut.fps}
                                     sourceDuration={item.source.duration}
                                   />

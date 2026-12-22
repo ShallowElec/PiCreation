@@ -334,59 +334,52 @@ describe('editCut', () => {
     )
   })
 
-  it('detaches a backend-extracted WAV to the first available unlocked audio track', () => {
+  it('detaches the sound of a clip as the same part of its file, at its speed and loudness', () => {
     const initial = cut()
-    const extracted: FilmSource = { ...audio, asset: 'f'.repeat(64) + '.wav', duration: 3, name: 'A 原声' }
-    const next = editCut(initial, { type: 'detachAudio', clip: 'a', source: extracted, nextId: 'a-audio' })
-    expect(next.clips[0]?.volume).toBe(0)
-    expect(next.sounds.at(-1)).toMatchObject({
-      id: 'a-audio',
-      source: extracted,
+    initial.clips[1] = { ...initial.clips[1]!, speed: 1.5, volume: 0.6 }
+    const next = editCut(initial, { type: 'detachAudio', clip: 'b', nextId: 'b-audio' })
+    expect(next.clips[1]).toEqual({ ...initial.clips[1], volume: 0 })
+    expect(next.sounds.at(-1)).toEqual({
+      id: 'b-audio',
+      source: video,
       track: 'dialogue',
-      start: 0,
-      inFrame: 0,
-      frames: 30,
-      volume: 1,
-      linkedClip: 'a',
+      start: 30,
+      inFrame: 30,
+      frames: 25,
+      speed: 1.5,
+      volume: 0.6,
+      fadeIn: 0,
+      fadeOut: 0,
+      linkedClip: 'b',
     })
-    expect(() => editCut(next, { type: 'detachAudio', clip: 'a', source: extracted, nextId: 'again' })).toThrow('镜头已静音')
+    expect(() => editCut(next, { type: 'detachAudio', clip: 'b', nextId: 'again' })).toThrow('镜头已静音')
   })
 
-  it('accepts an extracted WAV that is short by one 48 kHz sample', () => {
-    const extracted: FilmSource = {
-      ...audio,
-      asset: 'f'.repeat(64) + '.wav',
-      duration: 3 - 1 / 48_000,
-      name: 'A 原声',
-    }
-    expect(editCut(cut(), { type: 'detachAudio', clip: 'a', source: extracted, nextId: 'a-audio' }).sounds.at(-1)?.frames).toBe(30)
+  it('detaches the sound of a clip once, whatever else is linked to the clip', () => {
+    const detach = (value: Cut, nextId: string) => editCut(value, { type: 'detachAudio', clip: 'c', nextId })
+    const next = detach(cut(), 'c-audio')
+    expect(next.sounds.at(-1)).toMatchObject({ id: 'c-audio', track: 'ambience', linkedClip: 'c' })
+    const loud = { ...next, clips: next.clips.map((clip) => ({ ...clip, volume: 1 })) }
+    expect(() => detach(loud, 'again')).toThrow('镜头原声已分离')
   })
 
-  it('rejects invalid or unavailable detached audio without changing the picture', () => {
+  it('detaches no sound without an unlocked track for it, nor from a still', () => {
     const initial = cut()
-    const extracted: FilmSource = { ...audio, asset: 'f'.repeat(64) + '.wav', duration: 3, name: 'A 原声' }
-    expect(() => editCut(initial, { type: 'detachAudio', clip: 'a', source: { ...extracted, duration: 2.9 }, nextId: 'a-audio' })).toThrow(
-      '原声时长与镜头不符',
-    )
-    expect(() =>
-      editCut(initial, { type: 'detachAudio', clip: 'a', source: { ...extracted, asset: asset('mp4') }, nextId: 'a-audio' }),
-    ).toThrow('请提供已提取的 WAV 原声')
-    expect(() =>
-      editCut(
-        { ...initial, locked: ['dialogue', 'ambience', 'effects', 'music'] },
-        { type: 'detachAudio', clip: 'a', source: extracted, nextId: 'a-audio' },
-      ),
-    ).toThrow('轨道已锁定')
-    expect(() =>
-      editCut(
-        {
-          ...initial,
-          clips: initial.clips.map((clip) => (clip.id === 'a' ? { ...clip, source: { ...video, kind: 'image' as const } } : clip)),
-        },
-        { type: 'detachAudio', clip: 'a', source: extracted, nextId: 'a-audio' },
-      ),
-    ).toThrow('镜头没有可分离原声')
-    expect(initial.clips[0]?.volume).toBe(1)
+    const detach = (value: Cut) => editCut(value, { type: 'detachAudio', clip: 'a', nextId: 'a-audio' })
+    expect(() => detach({ ...initial, locked: ['dialogue', 'ambience', 'effects', 'music'] })).toThrow('轨道已锁定')
+    const still = { ...initial.clips[0]!, source: { ...video, kind: 'image' as const } }
+    expect(() => detach({ ...initial, clips: [still, ...initial.clips.slice(1)] })).toThrow('镜头没有可分离原声')
+  })
+
+  it('lets a sound go as far into its file as its speed takes it', () => {
+    const initial = cut()
+    initial.sounds[0] = { ...initial.sounds[0]!, speed: 1.5 }
+    const trim = (frames: number) => editCut(initial, { type: 'trimSound', sound: 'voice', frames }).sounds[0]
+    // The file has 200 frames, of which 133 at this speed play 199.5.
+    expect(trim(133)).toMatchObject({ frames: 133, speed: 1.5 })
+    expect(() => trim(134)).toThrow('源素材余量不足')
+    const other = { ...audio, asset: 'r'.repeat(64) + '.wav' }
+    expect(editCut(initial, { type: 'replaceSound', sound: 'voice', source: other }).sounds[0]).toMatchObject({ frames: 200, speed: 1 })
   })
 
   it('moves a clip without changing its linked media or changing a locked sequence', () => {

@@ -1,6 +1,5 @@
-import { pictureLength } from './timeline'
-import { audioTracks } from './timeline'
-import type { Caption, Cut, FilmSource, SoundClip, Track } from './timeline'
+import { audioTracks, fitsSource, pictureLength } from './timeline'
+import type { Caption, Cut, FilmSource, SoundClip, SourceWindow, Track } from './timeline'
 
 export type EditAction =
   | { type: 'split'; clip: string; at: number; nextId: string }
@@ -12,7 +11,7 @@ export type EditAction =
   | { type: 'moveClip'; clip: string; to: number }
   | { type: 'exclude'; clip: string; excluded?: boolean }
   | { type: 'replaceTake'; clip: string; source: FilmSource; ripple?: boolean }
-  | { type: 'detachAudio'; clip: string; source: FilmSource; nextId: string }
+  | { type: 'detachAudio'; clip: string; nextId: string }
   | { type: 'addSound'; sound: SoundClip }
   | { type: 'replaceSound'; sound: string; source: FilmSource }
   | { type: 'moveSound'; sound: string; start: number; inFrame?: number }
@@ -58,12 +57,10 @@ const unlocked = (cut: Cut, ...tracks: Track[]) => {
   if (blocked) fail('轨道已锁定')
 }
 
-function sourceWindow(cut: Cut, source: FilmSource | undefined, inFrame: number, frames: number, speed = 1) {
-  nonnegative(inFrame, '素材入点不能小于零')
-  positive(frames)
-  const available = sourceFrames(source, cut.fps)
-  const last = inFrame + Math.ceil(frames * speed)
-  if (available !== undefined && last > available) fail('源素材余量不足')
+function sourceWindow(cut: Cut, item: SourceWindow) {
+  nonnegative(item.inFrame, '素材入点不能小于零')
+  positive(item.frames)
+  if (!fitsSource(item, cut.fps)) fail('源素材余量不足')
 }
 
 function withPictureDelta(cut: Cut, at: number, delta: number): Pick<Cut, 'sounds' | 'captions'> {
@@ -169,18 +166,17 @@ export function editCut(cut: Cut, action: EditAction): Cut {
       cut.captions.some((value) => value.id === action.nextId)
     )
       fail('片段 ID 已存在')
-    const rightIn = clip.inFrame + Math.ceil(at * clip.speed)
-    sourceWindow(cut, clip.source, rightIn, clip.frames - at, clip.speed)
     const left = { ...clip, frames: at }
     // A transition belongs to the incoming edge. The right piece begins within the same source, not a new shot.
     const right = {
       ...clip,
       id: action.nextId,
-      inFrame: rightIn,
+      inFrame: clip.inFrame + Math.ceil(at * clip.speed),
       frames: clip.frames - at,
       transition: 'cut' as const,
       transitionFrames: 0,
     }
+    sourceWindow(cut, right)
     const sync = withPictureDelta(cut, start + at, 0)
     return { ...cut, clips: [...cut.clips.slice(0, index), left, right, ...cut.clips.slice(index + 1)], ...sync }
   }
@@ -198,7 +194,7 @@ export function editCut(cut: Cut, action: EditAction): Cut {
     const frames = positive(action.frames)
     if (clip.excluded || frames >= clip.frames) fail('镜头不能缩成空白')
     const start = clipStart(cut, clip.id)!
-    sourceWindow(cut, clip.source, clip.inFrame, frames, clip.speed)
+    sourceWindow(cut, { ...clip, frames })
     const delta = frames - clip.frames
     const sync = withPictureDelta(cut, start + clip.frames, delta)
     return { ...cut, clips: replaceAt(cut.clips, index, { ...clip, frames }), ...sync }
@@ -212,25 +208,19 @@ export function editCut(cut: Cut, action: EditAction): Cut {
     const delta = integer(action.frames)
     if (!delta) return cut
     if (left.frames + delta < 1 || adjacent.frames - delta < 1) fail('相邻镜头至少保留一帧')
-    sourceWindow(cut, left.source, left.inFrame, left.frames + delta, left.speed)
-    sourceWindow(cut, adjacent.source, adjacent.inFrame + Math.ceil(delta * adjacent.speed), adjacent.frames - delta, adjacent.speed)
-    return {
-      ...cut,
-      clips: [
-        ...cut.clips.slice(0, index),
-        { ...left, frames: left.frames + delta },
-        { ...adjacent, inFrame: adjacent.inFrame + Math.ceil(delta * adjacent.speed), frames: adjacent.frames - delta },
-        ...cut.clips.slice(index + 2),
-      ],
-    }
+    const longer = { ...left, frames: left.frames + delta }
+    const shorter = { ...adjacent, inFrame: adjacent.inFrame + Math.ceil(delta * adjacent.speed), frames: adjacent.frames - delta }
+    sourceWindow(cut, longer)
+    sourceWindow(cut, shorter)
+    return { ...cut, clips: [...cut.clips.slice(0, index), longer, shorter, ...cut.clips.slice(index + 2)] }
   }
   if (action.type === 'slip') {
     unlocked(cut, 'picture')
     const [clip, index] = item(cut.clips, action.clip, '画面片段')
     if (clip.excluded) fail('不能调整已排除的镜头')
-    const inFrame = clip.inFrame + Math.ceil(integer(action.frames) * clip.speed)
-    sourceWindow(cut, clip.source, inFrame, clip.frames, clip.speed)
-    return { ...cut, clips: replaceAt(cut.clips, index, { ...clip, inFrame }) }
+    const next = { ...clip, inFrame: clip.inFrame + Math.ceil(integer(action.frames) * clip.speed) }
+    sourceWindow(cut, next)
+    return { ...cut, clips: replaceAt(cut.clips, index, next) }
   }
   if (action.type === 'slide') {
     unlocked(cut, 'picture')
@@ -242,18 +232,11 @@ export function editCut(cut: Cut, action: EditAction): Cut {
     const previous = left!
     const following = right!
     if (previous.frames + delta < 1 || following.frames - delta < 1) fail('相邻镜头至少保留一帧')
-    sourceWindow(cut, previous.source, previous.inFrame, previous.frames + delta, previous.speed)
-    sourceWindow(cut, following.source, following.inFrame + Math.ceil(delta * following.speed), following.frames - delta, following.speed)
-    return {
-      ...cut,
-      clips: [
-        ...cut.clips.slice(0, index - 1),
-        { ...previous, frames: previous.frames + delta },
-        clip,
-        { ...following, inFrame: following.inFrame + Math.ceil(delta * following.speed), frames: following.frames - delta },
-        ...cut.clips.slice(index + 2),
-      ],
-    }
+    const longer = { ...previous, frames: previous.frames + delta }
+    const shorter = { ...following, inFrame: following.inFrame + Math.ceil(delta * following.speed), frames: following.frames - delta }
+    sourceWindow(cut, longer)
+    sourceWindow(cut, shorter)
+    return { ...cut, clips: [...cut.clips.slice(0, index - 1), longer, clip, shorter, ...cut.clips.slice(index + 2)] }
   }
   if (action.type === 'moveClip') {
     unlocked(cut, 'picture')
@@ -286,10 +269,11 @@ export function editCut(cut: Cut, action: EditAction): Cut {
         ? Math.floor((available - clip.inFrame) / clip.speed)
         : clip.frames
     if (frames < 1) fail('源素材余量不足')
-    sourceWindow(cut, action.source, clip.inFrame, frames, clip.speed)
+    const next = { ...clip, source: action.source, frames }
+    sourceWindow(cut, next)
     const delta = clip.excluded ? 0 : frames - clip.frames
     const sync = withPictureDelta(cut, clipStart(cut, clip.id)! + clip.frames, delta)
-    return { ...cut, clips: replaceAt(cut.clips, index, { ...clip, source: action.source, frames }), ...sync }
+    return { ...cut, clips: replaceAt(cut.clips, index, next), ...sync }
   }
   if (action.type === 'detachAudio') {
     unlocked(cut, 'picture')
@@ -297,10 +281,7 @@ export function editCut(cut: Cut, action: EditAction): Cut {
     if (clip.excluded) fail('不能分离已排除镜头')
     if (clip.source?.kind !== 'video') fail('镜头没有可分离原声')
     if (clip.volume === 0) fail('镜头已静音')
-    if (cut.sounds.some((sound) => sound.linkedClip === clip.id)) fail('镜头原声已分离')
-    if (action.source.kind !== 'audio' || !action.source.asset.endsWith('.wav')) fail('请提供已提取的 WAV 原声')
-    if (action.source.duration === undefined || Math.abs(action.source.duration - clip.frames / cut.fps) > 1 / 48_000 + Number.EPSILON)
-      fail('原声时长与镜头不符')
+    if (cut.sounds.some((sound) => sound.linkedClip === clip.id && sound.source.asset === clip.source!.asset)) fail('镜头原声已分离')
     if (
       cut.clips.some((item) => item.id === action.nextId) ||
       cut.sounds.some((item) => item.id === action.nextId) ||
@@ -320,11 +301,12 @@ export function editCut(cut: Cut, action: EditAction): Cut {
         ...cut.sounds,
         {
           id: action.nextId,
-          source: action.source,
+          source: clip.source!,
           track: track!,
           start,
-          inFrame: 0,
+          inFrame: clip.inFrame,
           frames: clip.frames,
+          speed: clip.speed,
           volume: clip.volume,
           fadeIn: 0,
           fadeOut: 0,
@@ -341,7 +323,7 @@ export function editCut(cut: Cut, action: EditAction): Cut {
       cut.captions.some((caption) => caption.id === action.sound.id)
     )
       fail('片段 ID 已存在')
-    sourceWindow(cut, action.sound.source, action.sound.inFrame, action.sound.frames)
+    sourceWindow(cut, action.sound)
     return { ...cut, sounds: [...cut.sounds, { ...action.sound }] }
   }
   if (action.type === 'replaceSound') {
@@ -351,7 +333,7 @@ export function editCut(cut: Cut, action: EditAction): Cut {
     if (action.source.asset === sound.source.asset) return cut
     const frames = sourceFrames(action.source, cut.fps)
     if (!frames) return fail('素材没有可用时长')
-    const next = { ...sound, source: action.source, inFrame: 0, frames }
+    const next = { ...sound, source: action.source, inFrame: 0, frames, speed: 1 }
     const captions = withLinkedCaptions(cut, sound, next, true)
     return { ...cut, sounds: replaceAt(cut.sounds, index, next), ...captions }
   }
@@ -362,8 +344,8 @@ export function editCut(cut: Cut, action: EditAction): Cut {
     const inFrame = action.type === 'moveSound' ? (action.inFrame ?? sound.inFrame) : (action.inFrame ?? sound.inFrame)
     const frames = action.type === 'trimSound' ? (action.frames ?? sound.frames) : sound.frames
     nonnegative(start)
-    sourceWindow(cut, sound.source, inFrame, frames)
     const next = { ...sound, start, inFrame, frames }
+    sourceWindow(cut, next)
     const contentChanged = inFrame !== sound.inFrame || frames !== sound.frames
     const captions = withLinkedCaptions(cut, sound, next, contentChanged)
     return { ...cut, sounds: replaceAt(cut.sounds, index, next), ...captions }
@@ -404,6 +386,7 @@ export function editCut(cut: Cut, action: EditAction): Cut {
   if (!last) fail('没有可延长的画面')
   const ending = last!
   const lastIndex = cut.clips.lastIndexOf(ending)
-  sourceWindow(cut, ending.source, ending.inFrame, ending.frames + missing, ending.speed)
-  return { ...cut, clips: replaceAt(cut.clips, lastIndex, { ...ending, frames: ending.frames + missing }) }
+  const longer = { ...ending, frames: ending.frames + missing }
+  sourceWindow(cut, longer)
+  return { ...cut, clips: replaceAt(cut.clips, lastIndex, longer) }
 }

@@ -123,6 +123,23 @@ it.each<[string, (shown: Shown) => Promise<void>]>([
   expect(cancelFilm).toHaveBeenCalledWith('render')
 })
 
+it('detaches the sound of a clip as soon as its video is known to have one', async () => {
+  const store = page()
+  const edited = film()
+  edited.episodes[0]!.cuts[0]!.clips[0]!.source = record.video
+  store.set({ doc: documentOf(edited) })
+  vi.spyOn(api, 'execute').mockReturnValue(new Promise(() => undefined))
+  const filmHasSound = vi.spyOn(api, 'filmHasSound').mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+  const shown = mount(<FilmWorkspace store={store} />)
+  await shown.click('灯塔，48 帧')
+  await shown.click('分离音频')
+  expect(filmHasSound).toHaveBeenCalledWith(record.video.asset)
+  expect(shown.text()).toContain('视频没有原声')
+  expect(shown.headings()).not.toContain('混音')
+  await shown.click('分离音频')
+  expect(shown.headings()).toContain('混音')
+})
+
 it('says an export is done while its dialog is closed, and shows its record over what the window is at', async () => {
   const store = page()
   followExports(store)
