@@ -269,6 +269,16 @@ it('says that the CLI is gone when it keeps a GPU from being released', async ()
   await expect(colab.release('node_18')).resolves.toEqual({ phase: 'release-unconfirmed', releaseError: '未找到 Google Colab CLI' })
 })
 
+it('asks for no GPU while the disk is full, as nothing on it could tell of one left held', async () => {
+  disk.now = 'full'
+  const commands = new Commands()
+  const colab = new ColabCli({ dataDir: dir, runner: commands })
+
+  await run(colab, 'node_19')
+
+  expect(commands.calls).toEqual([['version']])
+})
+
 it.each(['new', 'upload', 'exec', 'download'])('gives the GPU back when the disk fills up during %s', async (action) => {
   const commands = new Commands()
   commands.after = (done) => {
