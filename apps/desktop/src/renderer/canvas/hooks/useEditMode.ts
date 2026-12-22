@@ -14,6 +14,7 @@ import {
   shownResult,
   wordedRecipe,
 } from '@picreation/kernel/shared/image'
+import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
 import { chain, failedStep } from '@picreation/kernel/shared/steps'
 import {
   useCallback,
@@ -405,7 +406,7 @@ export function useEditMode(m: EditMode) {
     (id: string, output: 'image' | 'video', role: 'reference' | 'first'): boolean => {
       const item = byId.get(id)
       if (!item || isVideo(item.p) || !shownResult(item.p)) return false
-      const { backend, settings } = store.state
+      const { doc, backend, settings } = store.state
       const model = runnableModels(backend).find(
         (m) =>
           m.id === settings.model &&
@@ -414,7 +415,8 @@ export function useEditMode(m: EditMode) {
           modelInputs(backend, m.id, output).images.some((input) => input.role === role),
       )?.id
       if (!model) return false
-      const recipe = fitChange(act.newRecipe(store), { model, output }, backend)
+      const fitted = fitChange(act.newRecipe(store), { model, output }, backend)
+      const recipe = output === 'video' ? shotRecipe(doc, item.p.shotId, fitted, backend) : fitted
       const size = { w: act.NODE_SIZE, h: (act.NODE_SIZE * recipe.height) / recipe.width }
       const at = besides(
         item.rect,

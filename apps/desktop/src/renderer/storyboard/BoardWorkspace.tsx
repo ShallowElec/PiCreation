@@ -5,7 +5,7 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { OpenFilm } from '@picreation/kernel/shared/film'
-import { shotLength } from '@picreation/kernel/shared/shotLength'
+import { lengthText, shotLength } from '@picreation/kernel/shared/shotLength'
 import { shotVersions, type Version } from '@picreation/kernel/shared/shots'
 import { useCallback, useId, useState, type DragEvent } from 'react'
 import { Flyout } from '../chrome/Flyout'
@@ -13,7 +13,7 @@ import { Item } from '../chrome/ViewMenu'
 import * as icon from '../icons'
 import { Card, Chip, Status } from '../ui/labels'
 import type { StoryDraft, StoryShot } from './draft'
-import { lengthText, resolveShotMedia, shotDisplayNumber, shotRefStatus, ShotThumbImage, stillUrl } from './StoryEditor'
+import { resolveShotMedia, shotDisplayNumber, shotRefStatus, ShotThumbImage, stillUrl } from './StoryEditor'
 import { canMergeShots } from './shotEditing'
 
 export type BoardLayout = 'read' | 'grid' | 'strip'

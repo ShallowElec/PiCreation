@@ -855,6 +855,22 @@ describe('edit tools', () => {
     expect(text.includes('for shot 3, whose words it follows')).toBe(prompt === '')
   })
 
+  it('has a shot show the video create_pictures makes of its picture, as long as the shot, however often it is asked', async () => {
+    const { call } = await storyboarded('s3', false, '船靠岸')
+    const params = { results: [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3 }] }
+    session.bus.execute({ command: 'node.setParams', args: { id: 'a', params }, actor: 'system' })
+    await call('inspect_item', { item: 'p1' })
+    for (const item of ['p3', 'p4']) {
+      const { text } = await call('create_pictures', { pictures: [{ ...clip, inputs: [{ from: 'p1', role: 'first' }] }] })
+      expect(text).toContain(
+        `Added ${item} "镜头 3" for shot 3, whose words it follows, which shows it from now on (clip, 1024×1024, 3 s, `,
+      )
+      const [episode] = readFilm(doc().nodes).film.episodes
+      expect(episode!.shots).toEqual([{ id: 's3', references: [], card: pictureIds().at(-1) }])
+      expect(episode!.story.shots[1]).toMatchObject({ duration: '3s', held: true })
+    }
+  })
+
   it.each([
     ['one of no shot', {}],
     ['a variant of an imported picture', { variantOf: 'p2' }],

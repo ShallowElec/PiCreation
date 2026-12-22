@@ -985,6 +985,16 @@ it.each<[string, (m: Making) => unknown, { name: string; shotId?: string }]>([
   expect((await madeBy(make, '雨夜')).map(({ name, shotId }) => ({ name, shotId }))).toEqual([expected])
 })
 
+it.each<[string, (m: Making) => unknown, unknown]>([
+  ['what 图生视频 makes of the picture it shows', drafted((m) => m.edit.imageToVideo('p')), [{ key: 'new', seconds: 3 }]],
+  ['what 图生视频 makes of that through its panel', drafted(picked('last', 'video')), [{ key: 'new', seconds: 3 }]],
+  ['nothing 图生视频 makes of another picture of it', drafted(startingOn('q')), []],
+  ['nothing 变体 makes', (m) => m.edit.variant('p'), []],
+])('from then on a shot shows %s', async (_, make, use) => {
+  await madeBy(make, '')
+  expect(vi.mocked(api.execute).mock.calls.flatMap(([{ args }]) => (args as { use?: unknown[] }).use ?? [])).toEqual(use)
+})
+
 const cell = (prompt: string) => (m: Making) =>
   createSweep(m.store, 'p', [{ row: 0, col: 0, name: prompt, recipe: { ...shotRecipe, prompt } }], '网格', () => false)
 it.each<[string, (m: Making) => unknown, string]>([

@@ -6,7 +6,7 @@ import { readFrame } from './shared/frame'
 import { FILM_TYPES } from './shared/nodeTypes'
 import { keptRecipe, PROMPT, readImage, storedTextMode, type Recipe } from './shared/image'
 import { TEXT_MODES, TEXT_OUT, type TextMode } from './shared/text'
-import { shotCommands, storeFilm } from './shotCommands'
+import { shotCommands, storeFilm, takeOver } from './shotCommands'
 
 /**
  * Puts `recipe`'s fields over those of picture `id`'s recipe as the kernel's document has it, and names it `name` if given.
@@ -237,7 +237,8 @@ const connectText = defineCommand({
  * picture has a `key` that the connections use to name it, since its id is only made here. A connection may also come
  * from or go to a node already there, by its id, so pictures made beside another can take its inputs in the same step,
  * and a text made for a picture can feed its prompt, joining it by the connection's `mode`. With `replace`, the line
- * already arriving where a connection goes leaves in the same step, as `edge.connect` replaces one.
+ * already arriving where a connection goes leaves in the same step, as `edge.connect` replaces one. A video in `use` is
+ * what its shot shows from now on (`takeOver`).
  */
 const paste = defineCommand({
   id: 'canvas.paste',
@@ -255,8 +256,9 @@ const paste = defineCommand({
         mode: z.enum(TEXT_MODES).optional(),
       }),
     ),
+    use: z.array(z.strictObject({ key: z.string(), seconds: z.number().positive() })).optional(),
   }),
-  run(tx, { nodes, edges }) {
+  run(tx, { nodes, edges, use = [] }) {
     const ids = new Map<string, string>()
     for (const { key, type, position, params } of nodes) {
       const id = tx.newId()
@@ -273,6 +275,7 @@ const paste = defineCommand({
       if (edge.mode !== undefined) joinBy(tx, to, edge.mode)
       tx.add('edges', { id: tx.newId(), from: { node: from, port: edge.fromPort }, to: { node: to, port: edge.port } })
     }
+    for (const { key, seconds } of use) takeOver(tx, ids.get(key) ?? key, seconds)
     return { ids: [...ids.values()] }
   },
 })

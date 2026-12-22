@@ -6,7 +6,8 @@ import { appCommands } from './commands'
 import { NodeTypes } from './nodeTypes'
 import { filmEdit, filmId, readFilm, replaceEpisode, type Episode } from './shared/film'
 import { defaultRecipe, IMAGE, OUT, readImage, runRecipe, type Recipe, type Result } from './shared/image'
-import { shotShows, shotVersions } from './shared/shots'
+import { shotLength } from './shared/shotLength'
+import { shotShows, shotVersions, takesOver } from './shared/shots'
 import type { StoryShot } from './shared/story'
 
 const types = new NodeTypes(APP_NODE_TYPES)
@@ -213,5 +214,54 @@ describe('using a version of a shot', () => {
     const before = film.bus.document
     expect(film.run('shot.use', args)).toMatchObject({ ok: false, code: 'failed' })
     expect(film.bus.document).toBe(before)
+  })
+})
+
+describe('a video made of what a shot shows', () => {
+  const picture = card('picture', [file('1')])
+  const make = ({ run }: ReturnType<typeof setup>) => {
+    const params = { ...card('镜头 1').params, recipe: { ...recipe, output: 'video', duration: 5 } }
+    const edges = [{ from: 'picture', to: 'new', port: 'first', fromPort: OUT }]
+    const nodes = [{ key: 'new', type: IMAGE, position: { x: 0, y: 0 }, params }]
+    return run('canvas.paste', { nodes, edges, use: [{ key: 'new', seconds: 5 }] })
+  }
+
+  it('is what the shot shows once it is there, and one undo takes it back with the length', () => {
+    const film = setup([picture])
+    const before = film.bus.document
+    expect(make(film)).toMatchObject({ ok: true })
+    expect(film.shows()?.card).toBe('picture')
+    film.run('node.setParams', { id: 'unused', params: { results: [result(file('2', 'mp4'))] } }, 'worker')
+    expect(film.shows()?.card).toBe('unused')
+    film.undo('worker')
+    film.undo()
+    expect(film.bus.document).toEqual(before)
+  })
+
+  it.each<[string, Partial<StoryShot>, { seconds: number; held: boolean }]>([
+    ['its own length, whatever is said in the shot later', {}, { seconds: 5, held: true }],
+    ['its own length in place of one an agent proposed', { duration: '8s' }, { seconds: 5, held: true }],
+    ['the length somebody gave the shot, which it covers', { duration: '3s', held: true }, { seconds: 3, held: true }],
+    ['its own length where it is shorter than the one given', { duration: '8s', held: true }, { seconds: 5, held: true }],
+  ])('leaves the shot %s', (_, given, length) => {
+    const film = setup([picture], { shots: [shot('s1', given)] })
+    make(film)
+    expect(shotLength(film.episode().story.shots[0]!)).toMatchObject(length)
+  })
+
+  it.each<[string, { from?: string; cards?: NodeRecord[]; edges?: EdgeRecord[]; named?: string }, boolean]>([
+    ['the picture the shot shows', {}, true],
+    [
+      'that picture again, while a video of it is being made',
+      { cards: [card('video')], edges: [starts('picture', 'video')], named: 'video' },
+      true,
+    ],
+    ['that picture again, once the shot shows a video of it', { cards: [card('video', [file('2', 'mp4')])] }, false],
+    ['another picture of the shot', { from: 'other', cards: [card('other', [file('3')])] }, false],
+    ['a picture of a shot that is in no storyboard', { from: 'other', cards: [card('other', [file('3')], 'gone')] }, false],
+  ])('takes the shot over when it is made of %s: %s', (_, { from = 'picture', cards = [], edges = [], named }, takes) => {
+    const { bus, edit } = setup([picture, ...cards], { edges })
+    if (named) edit({ shots: [{ id: 's1', references: [], card: named }] })
+    expect(takesOver(bus.document, 'video', [{ from, role: 'first' }])).toBe(takes)
   })
 })

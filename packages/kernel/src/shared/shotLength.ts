@@ -79,6 +79,9 @@ export function shotLength(shot: Pick<StoryShot, 'duration' | 'held' | 'sound'>,
   return { seconds: Math.max(given ?? PLAIN, needed), held: false, said }
 }
 
+/** `seconds` as a shot's length is written. */
+export const lengthText = (seconds: number): string => `${Number(seconds.toFixed(2))}s`
+
 /** `shot` with the length somebody typed for it; with none, it is as long as its words again. */
 export function withLength({ held: _held, ...shot }: StoryShot, text: string): StoryShot {
   return { ...shot, duration: text, ...(text.trim() && { held: true as const }) }

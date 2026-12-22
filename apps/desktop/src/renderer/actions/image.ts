@@ -32,6 +32,7 @@ import {
 import { FRAME, frameBox, readFrame } from '@picreation/kernel/shared/frame'
 import { NODE_SIZE, pictureFootprint } from '@picreation/kernel/shared/layout'
 import { frameAroundCards } from '@picreation/kernel/shared/tidy'
+import { takesOver } from '@picreation/kernel/shared/shots'
 import { newPictureRecipe } from '@picreation/kernel/shared/standing'
 import { applyRefs } from '@picreation/kernel/shared/refs'
 import type { Cell } from '@picreation/kernel/shared/sweep'
@@ -153,11 +154,21 @@ const sameInputs = (doc: ProjectDocument, id: string, key: string): PastedLine[]
 
 /**
  * Adds a picture with `lines`, which call it `NEW`, as one step, so undo never leaves it on the canvas without them; its
- * id, or null when it was refused. One with no line is no paste, and the undo button does not call it one.
+ * id, or null when it was refused. A video its shot shows from now on (`use`) takes the shot over in the same step. A
+ * picture with neither is no paste, and the undo button does not call it one.
  */
-async function addPicture(position: { x: number; y: number }, params: ImageParams, lines: PastedLine[]): Promise<string | null> {
-  if (!lines.length) return createdId(await send('node.create', { type: IMAGE, position, params }))
-  const outcome = await send('canvas.paste', { nodes: [{ key: NEW, type: IMAGE, position, params }], edges: lines })
+async function addPicture(
+  position: { x: number; y: number },
+  params: ImageParams,
+  lines: PastedLine[],
+  use = false,
+): Promise<string | null> {
+  if (!lines.length && !use) return createdId(await send('node.create', { type: IMAGE, position, params }))
+  const outcome = await send('canvas.paste', {
+    nodes: [{ key: NEW, type: IMAGE, position, params }],
+    edges: lines,
+    ...(use && { use: [{ key: NEW, seconds: params.recipe!.duration }] }),
+  })
   return outcome.ok ? ((outcome.result as { ids: string[] }).ids[0] ?? null) : null
 }
 
@@ -193,7 +204,8 @@ export async function createPicture(store: Store, draft: Draft, start: boolean):
   }
   for (const { from, role } of inputs) draw(from, NEW, role)
   if (feeds) draw(NEW, feeds.node, feeds.role)
-  const id = await addPicture(position, params, lines)
+  const use = draft.moves !== undefined && takesOver(doc, recipe.output, inputs, draft.moves)
+  const id = await addPicture(position, params, lines, use)
   if (id && start) await started([id])
   return id
 }

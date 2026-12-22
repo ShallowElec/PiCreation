@@ -4,7 +4,7 @@
  * kernel and the agent tell the same, and a result that arrives is in the film by itself.
  */
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
-import { inputEdges, kindOf, readImage, shownResult, type ImageParams, type Result } from './image'
+import { inputEdges, kindOf, readImage, setInMotion, shownResult, type ImageParams, type Result } from './image'
 import { shotAt } from './shotPlaces'
 import type { Output } from './steps'
 import type { FilmSource } from './timeline'
@@ -95,6 +95,16 @@ export function shotShows(doc: ProjectDocument, shot: string): Shown | undefined
     shows(cards.find(({ source }) => source?.kind === 'video')) ??
     shows(cards.find(({ source }) => source))
   )
+}
+
+/**
+ * Whether a new card that sets a picture in motion (`setInMotion`) is what its shot shows from then on: when that picture
+ * is what the shot shows now. A video of another version is one more to choose from.
+ */
+export function takesOver(doc: ProjectDocument, ...card: Parameters<typeof setInMotion>): boolean {
+  const source = setInMotion(...card)
+  const shot = source === undefined ? undefined : readImage(doc.nodes[source])?.shotId
+  return shot !== undefined && shotAt(doc.nodes, shot) !== undefined && shotShows(doc, shot)?.card === source
 }
 
 /** Every version of shot `shot`: the results of its cards, in the order the document has them. */

@@ -396,19 +396,24 @@ export const sameShot = (p: ImageParams): Pick<ImageParams, 'name' | 'shotId'> =
   ...(p.shotId !== undefined && { shotId: p.shotId }),
 })
 
+type Inputs = readonly { from: string; role: Socket }[]
+
 /**
- * What a new card making `output` from `inputs` takes of the picture it sets in motion (`sameShot`): the one it starts
- * on, the last given as its 首帧 as that port keeps, else `asked`, the one 图生视频 was asked of. Nothing when it makes a
- * still or has neither.
+ * The picture a new card making `output` from `inputs` sets in motion: the one it starts on, the last given as its 首帧 as
+ * that port keeps, else `asked`, the one 图生视频 was asked of. None when it makes a still or has neither.
  */
+export const setInMotion = (output: MediaKind, inputs: Inputs, asked?: string): string | undefined =>
+  output === 'video' ? (inputs.findLast(({ role }) => role === 'first')?.from ?? asked) : undefined
+
+/** What a new card takes of the picture it sets in motion (`setInMotion`), as one of the same shot (`sameShot`). */
 export function videoOf(
   doc: ProjectDocument,
   output: MediaKind,
-  inputs: readonly { from: string; role: Socket }[],
+  inputs: Inputs,
   asked?: string,
 ): Partial<Pick<ImageParams, 'name' | 'shotId'>> {
-  const source = inputs.findLast(({ role }) => role === 'first')?.from ?? asked
-  const p = output === 'video' && source !== undefined ? readImage(doc.nodes[source]) : null
+  const source = setInMotion(output, inputs, asked)
+  const p = source === undefined ? null : readImage(doc.nodes[source])
   return p ? sameShot(p) : {}
 }
 

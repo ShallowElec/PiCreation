@@ -42,6 +42,8 @@ import {
 import { aligned, besides, bounds, distributed, NODE_SIZE, placeAround, type Alignment } from '../shared/layout'
 import { fieldPatch, fieldsProblemInEnglish, type FieldValue } from '../shared/modelFields'
 import { KernelError } from '../shared/rpc'
+import { shotRecipe } from '../shared/shotRecipe'
+import { takesOver } from '../shared/shots'
 import type { Step } from '../shared/steps'
 import {
   NEW_TEXT_MODE,
@@ -169,7 +171,8 @@ const changedRecipe = (recipe: Recipe, patch: Partial<Recipe>, catalog: Offering
 const given = <T extends object>(fields: T): Partial<T> =>
   Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)) as Partial<T>
 
-const describe = (r: Recipe) => `${r.model}, ${r.width}×${r.height}, ${r.count} per run`
+const describe = (r: Recipe) =>
+  [r.model, `${r.width}×${r.height}`, ...(r.output === 'video' ? [`${r.duration} s`] : []), `${r.count} per run`].join(', ')
 
 /** Where the models of the pictures run from now on, kept for each model as the person's 运行于 is. */
 const runsOnField = z
@@ -506,9 +509,12 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       // Read once the files are in, so the lines are checked on the canvas the pictures are added to.
       const doc = ctx.session.bus.document
       const made = wanted.map(({ prompt, name, variantOf, inputs: chosen }, i) => {
-        const recipe = carrying(recipes[i]!, kept.get(recipes[i]!.model))
         const inputs =
           chosen ?? (variantOf === undefined ? [] : inputEdges(doc, variantOf).map(({ edge, role }) => ({ from: edge.from.node, role })))
+        const { output } = recipes[i]!
+        const shows = videoOf(doc, output, inputs)
+        const fresh = variantOf === undefined ? shotRecipe(doc, shows.shotId, recipes[i]!, offering) : recipes[i]!
+        const recipe = carrying(fresh, kept.get(fresh.model))
         const params: ImageParams = {
           name: nameFromPrompt(prompt ?? ''),
           recipe,
@@ -517,7 +523,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           size: NODE_SIZE,
           steps: [],
           outputs: {},
-          ...videoOf(doc, recipe.output, inputs),
+          ...shows,
           ...(variantOf !== undefined && { ...sameShot(pictureOf(ctx, variantOf)), from: variantOf }),
           ...(name !== undefined && { name }),
         }
@@ -527,7 +533,8 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
             `Nothing added: picture ${i + 1} needs a prompt, as it is no variant and follows no storyboard shot.`,
           )
         const words = variantOf === undefined ? null : promptSource(doc, variantOf)
-        return { params, size: { w: NODE_SIZE, h: (NODE_SIZE * recipe.height) / recipe.width }, inputs, words }
+        const inUse = variantOf === undefined && takesOver(doc, output, inputs)
+        return { params, size: { w: NODE_SIZE, h: (NODE_SIZE * recipe.height) / recipe.width }, inputs, words, inUse }
       })
       const positions = place(
         ctx,
@@ -572,17 +579,21 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       })
       const nodes = made.map(({ params }, i) => ({ key: `new-${i}`, type: IMAGE, position: positions[i]!, params }))
       const edges = [...lines.values()]
+      const use = made.flatMap(({ inUse, params }, i) => (inUse ? [{ key: `new-${i}`, seconds: params.recipe!.duration }] : []))
       // The pictures that feed the new ones are read too, as the lines were chosen on what they showed, and so are the
       // originals of variants.
       const sources = [...new Set([...edges.map((e) => e.from), ...wanted.flatMap((p) => p.variantOf ?? [])])]
-      const { ids } = write(ctx, 'canvas.paste', { nodes, edges }, sources) as { ids: string[] }
+      // A shot taken over is changed as the storyboard has it now, whoever wrote there since: only its card and its length.
+      const { ids } = write(ctx, 'canvas.paste', { nodes, edges, use }, sources, { lines: [] }) as { ids: string[] }
       ctx.handles.saw(ids, ctx.session.bus.rev)
       const shots = shotNames(doc)
       const added = ids.map((id, i) => {
-        const { name, shotId, recipe } = made[i]!.params
+        const { inUse, params } = made[i]!
+        const { name, shotId, recipe } = params
         const shot = shots.get(shotId ?? '')
         const follows = promptOf(ctx.session.bus.document, id).follows ? ', whose words it follows' : ''
-        return `${handleOf(ctx, id)} "${name}"${shot ? ` for ${shot}${follows}` : ''} (${describe(recipe!)})`
+        const shown = inUse ? ', which shows it from now on' : ''
+        return `${handleOf(ctx, id)} "${name}"${shot ? ` for ${shot}${follows}${shown}` : ''} (${describe(recipe!)})`
       })
       const instead = replaced.map(
         ({ picture, from, line }) =>

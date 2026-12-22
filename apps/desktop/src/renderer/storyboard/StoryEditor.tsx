@@ -64,9 +64,6 @@ interface ShotRefStatus {
 /** Display number for a shot: explicit number when given, otherwise its 1-based position in the list. */
 export const shotDisplayNumber = (shot: Pick<StoryShot, 'number'>, index: number): string => shot.number.trim() || String(index + 1)
 
-/** A length as it is shown: 5s or 3.5s. */
-export const lengthText = (seconds: number): string => `${Number(seconds.toFixed(2))}s`
-
 /** Evaluates a shot's reference picture state, catching both missing references and removed/invalid canvas image ids. */
 export function shotRefStatus(shot: StoryShot, validIds: ReadonlySet<string>, film?: OpenFilm): ShotRefStatus {
   const staleIds = shot.imageIds.filter((id) => !validIds.has(id))

@@ -5,19 +5,11 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { OpenFilm } from '@picreation/kernel/shared/film'
-import { shotLength } from '@picreation/kernel/shared/shotLength'
+import { lengthText, shotLength } from '@picreation/kernel/shared/shotLength'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import * as icon from '../icons'
 import type { StoryDraft, StoryShot } from './draft'
-import {
-  findSourceRange,
-  isSourceChanged,
-  lengthText,
-  resolveShotMedia,
-  shotDisplayNumber,
-  shotRefStatus,
-  ShotThumbImage,
-} from './StoryEditor'
+import { findSourceRange, isSourceChanged, resolveShotMedia, shotDisplayNumber, shotRefStatus, ShotThumbImage } from './StoryEditor'
 
 export interface SelectionSpan {
   start: number
