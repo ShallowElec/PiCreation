@@ -9,7 +9,7 @@
 import { useEffect, useState, type KeyboardEvent } from 'react'
 import { flushSync } from 'react-dom'
 import type { GpuState, ServerInfo } from '@picreation/kernel/shared/api'
-import type { ColabPending, ColabStatus } from '@picreation/kernel/shared/calls/colab'
+import { COLAB_URL, type ColabPending, type ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import type { KeyProtection, MachineInfo, MachineState } from '@picreation/kernel/shared/calls/machines'
 import { gb } from '@picreation/kernel/shared/gpu'
 import { money } from '@picreation/kernel/shared/image'
@@ -374,7 +374,7 @@ export function ColabLeft({ gpu, onStatus }: { gpu: ColabPending; onStatus(statu
       </button>
       {gpu.error && (
         <>
-          <a className="link" href="https://colab.research.google.com/" target="_blank" rel="noreferrer">
+          <a className="link" href={COLAB_URL} target="_blank" rel="noreferrer">
             打开 Colab
           </a>
           <button className="link" disabled={busy} onClick={() => call(api.colabEnded(gpu.id))}>

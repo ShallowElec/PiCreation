@@ -63,9 +63,9 @@ export class RunFailure extends Error {
   }
 }
 
-/** A fix as a page sees it: its label, and the machine whose card the page opens for one the person does there. */
-const shownFix = ({ label, action }: Fix): { label: string; machine?: string } =>
-  action.kind === 'machineCard' ? { label, machine: action.machine } : { label }
+/** A fix as a page sees it: its label, and what the page opens for one the person does there, a machine's card or an address. */
+const shownFix = ({ label, action }: Fix): { label: string; machine?: string; url?: string } =>
+  action.kind === 'machineCard' ? { label, machine: action.machine } : action.kind === 'link' ? { label, url: action.url } : { label }
 
 /**
  * Who started a run, and in which agent turn or task, so what it spends is put down to them; and the account

@@ -63,7 +63,7 @@ export interface ColabTask {
 }
 
 /** What a failed command's output says. */
-export type ColabFailure = 'login' | 'offline' | 'busy' | 'quota' | 'failed'
+export type ColabFailure = 'login' | 'offline' | 'busy' | 'quota' | 'terms' | 'failed'
 export type ColabFailureStage = 'check' | 'create' | 'upload' | 'run' | 'download'
 
 /** A command that failed. What it wrote can carry traces of the sign-in, so it is not in here: an error may be logged whole. */
@@ -84,6 +84,8 @@ export class ColabCommandError extends Error {
       offline: '无法连接 Google Colab，请检查网络',
       busy: '请先关闭 Colab 中的其他会话',
       quota: 'Google Colab 当前额度不足',
+      // The CLI cannot tell the two apart, and names both.
+      terms: '请先在浏览器中打开 Colab 并接受条款；如已接受，请稍后重试',
       failed,
     }[failure]
     super(message)
@@ -102,8 +104,12 @@ const WORDS: [ColabFailure, RegExp][] = [
   ['offline', /HTTPSConnectionPool\(|'Connection aborted\.'|^\[colab\] whoami: tokeninfo request failed: /m],
   ['busy', /^\[colab\] Allocation refused \(precondition failed\)/m],
   ['quota', /^\[colab\] Backend rejected accelerator /m],
+  ['terms', /^\[colab\] Backend returned HTTP \d+ while allocating .*\bTerms of Service\b/m],
 ]
-/** A `new` that fails so took no GPU: the CLI asked Colab for none yet, or Colab refused to give one. */
+/**
+ * A `new` that fails so took no GPU: the CLI asked Colab for none yet, or Colab refused to give one. Not `terms`, as the
+ * gateway error it stands for can hide the answer that gave one.
+ */
 const REFUSED = new Set<ColabFailure>(['login', 'busy', 'quota'])
 /** What to say of a GPU that may still be there: what kept that from being told, if the person can change it, and where to look. */
 const unclear = (error?: unknown) => {

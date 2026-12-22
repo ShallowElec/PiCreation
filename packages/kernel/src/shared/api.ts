@@ -249,8 +249,9 @@ export type RunState =
   /**
    * `kind` is what the run that failed did, so a generation's failure is never put on an edit step. `fixes` are what
    * the kernel can do about the failure, each `applyFix(node, index)` away, then the run goes again; one with a
-   * `machine` is the person's to do on that machine's card, which the page opens instead. `step` is the edit step a
-   * run of steps stopped on; none when it stopped before reaching one, such as on a picture with nothing to edit.
+   * `machine` is the person's to do on that machine's card, and one with a `url` at that address in their browser, which
+   * the page opens instead. `step` is the edit step a run of steps stopped on; none when it stopped before reaching one,
+   * such as on a picture with nothing to edit.
    * `lane` is where it was, as for a queued run; absent too for one refused before it was queued.
    * `interrupted` says the app stopped the run, as one it was closed on, rather than that it failed: pages show it apart
    * from a failure, with `message` in the status form, and offer to make the picture again rather than to retry.
@@ -260,7 +261,7 @@ export type RunState =
       state: 'failed'
       kind: RunKind
       message: string
-      fixes?: { label: string; machine?: string }[]
+      fixes?: { label: string; machine?: string; url?: string }[]
       step?: FailedStep
       lane?: RunLane
       interrupted?: true

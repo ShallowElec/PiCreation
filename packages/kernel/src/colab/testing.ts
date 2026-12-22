@@ -52,6 +52,8 @@ ${traceback('EOFError: EOF when reading a line')}`,
     '[colab] Allocation refused (precondition failed). This can mean too many active sessions, or a temporary usage or capacity limit for the requested runtime. Run `colab stop` to free up a session, wait and retry, or try a different accelerator.\n',
   noQuota:
     "[colab] Backend rejected accelerator 'T4'. You may not have quota or entitlement for this accelerator on your account. Try a different one (e.g. --gpu T4) or omit --gpu/--tpu for a CPU runtime.\n",
+  firstTime:
+    '[colab] Backend returned HTTP 503 while allocating T4. If this is a newly entitled or first-time Colab account, open https://colab.research.google.com/ once in a browser to accept the Colab Terms of Service. Otherwise, capacity for this runtime may be temporarily unavailable; wait and retry, try another accelerator, or check `colab sessions`.\n',
   timedOut:
     '[colab] Allocation request for T4 timed out. Run `colab sessions` to check if an assignment succeeded on the server, or set COLAB_CLI_REQUEST_TIMEOUT to allow a longer wait.\n',
   diskFull: traceback('OSError: [Errno 28] No space left on device'),

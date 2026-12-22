@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type * as Colab from '../colab/cli'
-import { ColabCli, type ColabCliOptions } from '../colab/cli'
+import { ColabCli, ColabCommandError, type ColabCliOptions } from '../colab/cli'
 import { Commands, failed, SAID } from '../colab/testing'
 import { createKernel, type Kernel } from '../kernel'
 import { loadSharp } from '../loadSharp'
@@ -183,6 +183,18 @@ it.each([
   await kernel.colabGenerate(preview.id)
   await done
   expect((await kernel.session()).runs).toMatchObject([{ node, state: 'failed', message: 'Google Colab 返回的图片无效' }])
+})
+
+it('gives the way to Colab with the failure of a task that waits for the person to accept its terms', async () => {
+  await kernel.colabConfigure('个人 GPU')
+  const { id } = await kernel.colabPreview(node, asset)
+  const refused = new ColabCommandError('terms', 'create')
+  execute.mockRejectedValue(refused)
+  const done = ended()
+  await kernel.colabGenerate(id)
+  await done
+  const fixes = [{ label: '打开 Colab', url: 'https://colab.research.google.com/' }]
+  expect((await kernel.session()).runs).toMatchObject([{ node, state: 'failed', message: refused.message, fixes }])
 })
 
 it('compares a Colab result to its confirmed source and text independently of the local model controls', async () => {

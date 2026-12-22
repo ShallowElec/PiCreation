@@ -4,6 +4,9 @@ import type { RunLane } from '../api'
 import { ASSET_ID } from '../image'
 import { call, nodeId, type CallTable } from '../rpc'
 
+/** Where the person accepts Colab's terms, and sees and ends their sessions. */
+export const COLAB_URL = 'https://colab.research.google.com/'
+
 /** Google Colab's GPU, where a task confirmed for it waits its turn whatever its picture's own recipe runs on. */
 export const COLAB_LANE: RunLane = { id: 'machine:colab', slots: 1 }
 

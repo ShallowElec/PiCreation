@@ -346,6 +346,17 @@ it.each([
   expect(commands.actions).toContain('stop')
 })
 
+it('tells a first-time account to accept the terms in a browser, and one that did to try again later', async () => {
+  const commands = new Commands()
+  commands.on.new = () => failed(SAID.firstTime)
+  const colab = new ColabCli({ dataDir: dir, runner: commands })
+
+  const said = '请先在浏览器中打开 Colab 并接受条款；如已接受，请稍后重试'
+  await expect(colab.execute('node_37', png(), { prompt: '海', seed: 0 })).rejects.toThrow(said)
+
+  await colab.settled()
+})
+
 it.each(['whoami', 'new', 'upload', 'exec', 'download', 'stop'] as const)(
   'logs that %s failed with its exit code, never what it wrote',
   async (action) => {
@@ -569,6 +580,7 @@ describe('a `new` that did not end well', () => {
     ['was cut off at its limit', (commands) => (commands.takes.new = 6)],
     ['was given no answer', (commands) => (commands.on.new = () => failed(SAID.timedOut))],
     ['lost its connection', (commands) => (commands.on.new = () => failed(SAID.reset))],
+    ['met a gateway’s error', (commands) => (commands.on.new = () => failed(SAID.firstTime))],
   ])('can still get its GPU, which is then told of: it %s', async (_, end) => {
     const commands = new Commands()
     end(commands)

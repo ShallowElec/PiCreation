@@ -1,13 +1,13 @@
 /** Personal, one-shot GPU jobs. Neither a normal Generate call nor an automatic retry can allocate a runtime. */
 import { join } from 'node:path'
 import { originOf } from '../auth'
-import { ColabCli } from '../colab/cli'
+import { ColabCli, ColabCommandError } from '../colab/cli'
 import { colabInput, colabPicture, colabResult, confirmedJob } from '../colab/picture'
 import type { KernelParts } from '../parts'
 import { within } from '../processes'
-import type { Run } from '../runs'
+import { RunFailure, type Run } from '../runs'
 import type { Session } from '../session'
-import { COLAB_LANE, type ColabPending, type ColabPreview, type ColabStatus, type colabCalls } from '../shared/calls/colab'
+import { COLAB_LANE, COLAB_URL, type ColabPending, type ColabPreview, type ColabStatus, type colabCalls } from '../shared/calls/colab'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
 
 interface PendingPreview {
@@ -126,7 +126,10 @@ export function colabRoutes({ current, emit, prefs, dataDir, logs, machinePrefer
           if (!machinePreferences().remoteMachines || !prefs.value.colab || current() !== session)
             throw new KernelError('conflict', '项目或运行位置已更改')
           confirmedJob(session, entry.preview)
-          const image = await cli.execute(id, input, { prompt, seed }, signal, progress)
+          const image = await cli.execute(id, input, { prompt, seed }, signal, progress).catch((error: unknown) => {
+            if (!(error instanceof ColabCommandError && error.failure === 'terms')) throw error
+            throw new RunFailure(error.message, [{ label: '打开 Colab', action: { kind: 'link', url: COLAB_URL } }])
+          })
           progress({ fraction: 0.95, phase: '保存图片' })
           const made = await colabResult(session, job, image, version, started)
           session.finishGeneration({ job, results: [made] }, signal)
