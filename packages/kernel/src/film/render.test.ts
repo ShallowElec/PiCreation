@@ -201,7 +201,7 @@ describe('film render', () => {
     expect(runs.join(' ')).not.toContain('adelay=-')
   })
 
-  it('starts every sound at its own sample, and stretches only what plays at another speed', async () => {
+  it('places and times every sound by its samples, and stretches only what plays at another speed', async () => {
     const source = video(media('mp4', 'c'))
     const value = cut(source, source, sound(media('wav', 'd')))
     value.clips[0]!.frames = 20
@@ -209,10 +209,11 @@ describe('film render', () => {
     const { runtime, runs } = fakeFfmpeg(value, ['libx264', 'aac'])
     await renderCut({ cut: value, runtime, resolve: () => '/approved/media', dir: join(folder, 'sound'), format: 'mp4', captions: 'none' })
     const film = runs.find((args) => args.at(-1) === 'film.mp4')!
-    const [first, voice, second] = film[film.indexOf('-filter_complex') + 1]!.split(';')
+    const [first, voice, second, mix] = film[film.indexOf('-filter_complex') + 1]!.split(';')
     expect(first).not.toContain('atempo')
     expect(voice).toContain('adelay=12000S')
     expect(second).toMatch(/atempo=0.5,.*adelay=40000S/)
+    expect(mix).toMatch(/amix=.*,asetpts=N\/SR\/TB\[mix\]$/)
   })
 
   const damaged = (state: NonNullable<Parameters<typeof fakeFfmpeg>[3]>[string]) => {

@@ -548,7 +548,9 @@ function mixOf(layers: Layer[], cut: Cut, first = 0, start = 0): string {
     const delay = `aresample=48000,adelay=${Math.round(seconds(layer.start - start, cut.fps) * 48_000)}S:all=1`
     return `[${first + i}:a]${[...layer.filters, delay].join(',')}[a${i}]`
   })
-  graph.push(`${layers.map((_, i) => `[a${i}]`).join('')}amix=inputs=${layers.length}:duration=longest:normalize=0[mix]`)
+  const inputs = layers.map((_, i) => `[a${i}]`).join('')
+  // Timed by its samples: `adelay` may send its silence without a time, and `amix` passes on the times of its first input.
+  graph.push(`${inputs}amix=inputs=${layers.length}:duration=longest:normalize=0,asetpts=N/SR/TB[mix]`)
   return graph.join(';')
 }
 
