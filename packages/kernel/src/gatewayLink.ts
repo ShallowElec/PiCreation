@@ -17,8 +17,11 @@ export interface GatewayAsks {
   patch: { ask: { account: string; patch: Partial<Person> }; answer: Person }
   /** Makes a new project of the person's; answers its address. */
   create: { ask: { account: string }; answer: { navigate: string } }
-  /** The project in folder `dir` of the person's, registered if it was not; answers its address. */
-  open: { ask: { account: string; dir: string }; answer: { navigate: string } }
+  /**
+   * The project in folder `dir` of the person's, registered if it was not; answers its address. `missing` is the folder
+   * of the one the person says went there, whose entry leads there from then on (`Lifecycle`).
+   */
+  open: { ask: { account: string; dir: string; missing?: string }; answer: { navigate: string } }
   /**
    * The folders and names of the projects the person may open, each `elsewhere` when it is not in their projects folder,
    * so it cannot be trashed, only forgotten, and with `owner`'s name when it is another's shared with them.

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises'
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -307,6 +307,45 @@ describe('a project whose folder is gone', () => {
     await startedWith([gone])
     await expect(kernel!.openProject(found, gone)).rejects.toThrow(message)
     expect(await listed()).toContainEqual([gone, true])
+  })
+
+  it.each([
+    ['opened before', () => join(dir, '雾港'), (found: string) => [found]],
+    ['of the projects folder', () => join(projects, '雾港'), () => []],
+  ])('stays on the list when the folder given for it is another project %s, which opens', async (_, place, recent) => {
+    const gone = join(dir, '灯塔')
+    const found = place()
+    await withProject(found)
+    await startedWith([gone, ...recent(found)])
+    await kernel!.openProject(found, gone)
+    expect((await kernel!.session()).project.dir).toBe(found)
+    expect(await listed()).toContainEqual([gone, true])
+  })
+
+  it('opens where it was once it is back there, whatever folder was given for it', async () => {
+    const gone = join(dir, '灯塔')
+    const given = join(dir, '雾港')
+    await withProject(given)
+    await startedWith([gone])
+    await withProject(gone)
+    await kernel!.openProject(given, gone)
+    expect((await kernel!.session()).project.dir).toBe(gone)
+    expect((await listed()).map(([at]) => at)).not.toContain(given)
+  })
+
+  it('follows its folder renamed in the projects folder, where the list has that as one more project', async () => {
+    const gone = join(projects, '未命名项目 3')
+    const renamed = join(projects, '海边')
+    await withProject(renamed, '海边灯塔')
+    await startedWith([gone], { projectNames: { [gone]: '海边灯塔' } })
+    expect(await listed()).toEqual(
+      expect.arrayContaining([
+        [gone, true],
+        [renamed, false],
+      ]),
+    )
+    await kernel!.openProject(renamed, gone)
+    expect((await listed()).map(([at]) => at)).toEqual([renamed, join(projects, '未命名项目')])
   })
 
   it('leaves the list once the folder given for it has opened', async () => {
@@ -756,7 +795,7 @@ it('opens the project a server gives it, and no other', async () => {
   }
 })
 
-it('tells a server what its project is called, which the folder it was registered at may not say', async () => {
+it('tells a server what its project is called, which its folder may not say, and asks it nothing about where that is', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const project = join(dir, 'projects', '未命名项目 3')
   await withProject(project, '海边灯塔')
@@ -768,6 +807,9 @@ it('tells a server what its project is called, which the folder it was registere
   const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), project, version: '1.2.3', gateway })
   try {
     expect(reports).toMatchObject([{ type: 'ask', ask: { op: 'renamed', name: '海边灯塔' } }])
+    // Asked where that project is now, the gateway would stop this kernel, which is still to answer the page.
+    await expect(kernel.openProject(join(dir, '别处'), project)).rejects.toThrow('先打开其他项目')
+    expect(reports).toHaveLength(1)
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })
@@ -1009,25 +1051,41 @@ it('renames a project that is not open in its own file, and leaves the open one 
   }
 })
 
-it('takes the failures kept for a project along when it moves to another folder', async () => {
+it.each<[string, (kernel: Kernel, before: string, dir: string) => Promise<string | undefined>]>([
+  ['the app moves it', async (kernel, before, dir) => (await kernel.relocateProjects([before], join(dir, 'bigger')))[0]?.to],
+  [
+    'the person moved it',
+    async (kernel, before, dir) => {
+      const to = join(dir, '灯塔')
+      await rename(before, to)
+      await kernel.openProject(to, before)
+      return to
+    },
+  ],
+])('takes the share links and the failures kept for a project along to the folder it is in now when %s', async (_, move) => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const dataDir = join(dir, 'data')
   const kernel = await createKernel({ dataDir, projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
   try {
     const before = (await kernel.session()).project.dir
-    const params: ImageParams = { name: '灯塔', recipe: null, results: [], current: 0, size: 100, steps: [], outputs: {} }
+    const asset = await kernel.importImage(Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a))
+    const results = [{ asset, width: 1, height: 1 }]
+    const params: ImageParams = { name: '灯塔', recipe: null, results, current: 0, size: 100, steps: [], outputs: {} }
     const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
     if (!outcome.ok) throw new Error(outcome.message)
     const node = (outcome.result as { id: string }).id
+    const share = await kernel.createShare([{ node }], '分享')
     await kernel.newProject()
     // As a run of the picture failed before the project was closed.
     const kept = await KeptRuns.open(KeptRuns.fileOf(dataDir, before), (error) => {
       throw error
     })
     await kept.fail([{ node, kind: 'generate', message: '显存不足' }])
-    const [moved] = await kernel.relocateProjects([before], join(dir, 'bigger'))
-    await kernel.openProject(moved?.to ?? '')
-    expect((await kernel.session()).runs).toEqual([{ node, state: 'failed', kind: 'generate', message: '显存不足' }])
+    await kernel.openProject((await move(kernel, before, dir)) ?? '')
+    expect([(await kernel.listShares()).map((s) => s.id), (await kernel.session()).runs]).toEqual([
+      [share.id],
+      [{ node, state: 'failed', kind: 'generate', message: '显存不足' }],
+    ])
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })

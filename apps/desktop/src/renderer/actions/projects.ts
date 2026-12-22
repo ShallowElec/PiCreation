@@ -81,10 +81,29 @@ export function importedReport(): ImportReport | null {
 }
 
 export const projects = {
-  /** Opens the project in `dir`; with `missing`, as the listed one whose folder is gone, which it takes off the list. */
-  async open(dir: string, missing?: string): Promise<void> {
+  async open(dir: string): Promise<void> {
     await forgetNow()
-    go(await api.openProject(dir, missing))
+    go(await api.openProject(dir))
+  },
+
+  /**
+   * Opens the listed project `gone`, whose folder is gone, in `dir`, where the person says it is now. `followed` hears
+   * how it is listed there, for what the page keeps about it by its key, before the page that then loads anew reads
+   * that; not when the kernel opened another project instead (`openProject`).
+   */
+  async locate(gone: string, dir: string, followed: (now: ProjectSummary) => void): Promise<void> {
+    await forgetNow()
+    const locating = (async () => {
+      const before = new Set((await api.listProjects()).map((p) => p.dir))
+      const answer = await api.openProject(dir, gone)
+      const listed = await api.listProjects()
+      // On a server this page's own project stays the open one.
+      const now = listed.find((p) => (answer ? !before.has(p.dir) : p.open))
+      if (now && !listed.some((p) => p.dir === gone)) followed(now)
+      return answer
+    })()
+    reloadAfter(locating)
+    go(await locating)
   },
 
   /** Opens a new project. */

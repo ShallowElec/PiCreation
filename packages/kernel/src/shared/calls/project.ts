@@ -21,8 +21,10 @@ export const projectCalls = {
   /**
    * Opens the project in `dir`, making one there when the folder holds none and is not on the list, and refuses a
    * folder that is not there; pages hear `project` and load it, or on a server the page goes to the address answered.
-   * With `missing`, the listed project whose folder is gone and which the person says is in `dir` now, `dir` has to
-   * hold a project, and once that opened `missing` leaves the list.
+   * `missing` is the listed project whose folder is gone and which the person says is in `dir` now: `dir` has to hold
+   * a project, and the list, the project's share links, the people it is shared with and the runs kept for it follow it
+   * there. When it is back where it was, that is opened instead; and when `dir` is another project of the list, that
+   * one is opened and `missing` stays listed.
    */
   openProject: call('own', absolutePath('项目文件夹'), absolutePath('项目文件夹').optional()).returns<Navigation | null>(),
   /** Renames the project in `dir`, the open one without it. */

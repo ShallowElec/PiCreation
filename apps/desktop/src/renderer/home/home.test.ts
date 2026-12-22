@@ -12,6 +12,7 @@ import {
   homeProjectKey,
   isBlank,
   mergeCurrentProject,
+  moveHomeProject,
   readHomeOrganization,
   shouldStartOnHome,
   sortProjects,
@@ -145,6 +146,15 @@ it.each<[string, boolean, Partial<ProjectSummary>, object]>([
 ])('takes %s for nothing yet: %s', (_, blank, over, nodes) => {
   const project = summary({ name: '未命名项目', bytes: 0, open: true, ...over })
   expect(isBlank(project, { nodes, edges: {} } as Parameters<typeof isBlank>[1])).toBe(blank)
+})
+
+it('gives a project’s star, archive and group to the key it has in another folder, out of the group that key had', () => {
+  const organization = { favorites: ['a', 'old'], archived: ['old'], groups: { 短片: ['old', 'a'], 旧片: ['new'] } }
+  expect(moveHomeProject(organization, 'old', 'new')).toEqual({
+    favorites: ['a', 'new'],
+    archived: ['new'],
+    groups: { 短片: ['a', 'new'], 旧片: [] },
+  })
 })
 
 it('keeps favorites, archives and named groups in this browser and filters archived projects out of ordinary views', () => {

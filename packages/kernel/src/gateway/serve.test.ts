@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import type * as FsPromises from 'node:fs/promises'
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { request, ServerResponse } from 'node:http'
 import { connect, createServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { FORMAT } from '../formats'
 import { takeLock } from '../lock'
+import { Shares } from '../shares'
+import type { Person } from '../workspace'
 import { OWNER_INVITE, startGateway, type Gateway } from './serve'
 
 // A file or folder whose name ends in `.vanishing` is deleted just as the gateway looks at it, as a project's kernel
@@ -674,6 +676,50 @@ describe("a server's people and their projects", () => {
     expect(await ask(url, a, cookie, { op: 'removeEmpty', account: owner, dir })).toEqual({ value: null })
     const listed = ((await ask(url, a, cookie, { op: 'list', account: owner })).value as { dir: string }[]).map((p) => p.dir)
     expect([existsSync(dir), listed.includes(dir), (await get(url, `/p/${id}/`, cookie, PAGE)).status !== 404]).toEqual([kept, kept, kept])
+  })
+
+  it('has a project follow its folder, with its address, its people, its share links and its place among theirs', async () => {
+    const { url, cookie, ids } = await serverWith(2)
+    const [a, b] = ids as [string, string]
+    const red = await member(url, cookie, '小红')
+    const [owner, redId] = ((await accounts()) as { id: string }[]).map((person) => person.id) as [string, string]
+    await callGateway(url, cookie, 'projects.share', b, redId, 'edit')
+    const from = join(root, 'people', owner, 'projects', `项目${b}`)
+    const to = join(root, 'people', owner, '海边')
+    const kept = async () => {
+      const shares = new Shares(join(root, 'kernels', b, 'shares'), () => undefined)
+      await shares.load()
+      return shares
+    }
+    const picture = { name: '灯塔', asset: `${'a'.repeat(64)}.png`, width: 40, height: 30 }
+    const share = await (await kept()).create(from, '作品', [picture])
+    const recent = async () => (JSON.parse(await readFile(join(root, 'people', redId, 'prefs.json'), 'utf8')) as Person).recentProjects
+    await opened(url, b, red)
+    await vi.waitFor(async () => expect(await recent()).toEqual([from]))
+    await opened(url, a, cookie)
+    await rename(from, to)
+
+    const { value } = await ask(url, a, cookie, { op: 'open', account: owner, dir: to, missing: from })
+    expect(value).toEqual({ navigate: `/p/${b}/` })
+    expect(await readFile(join(root, 'kernels', b, 'shut-down'), 'utf8')).toBe('阿明 重新定位了这个项目')
+    expect((await opened(url, b, red)).heard.project).toBe(to)
+    expect((await kept()).list(to).map(({ id }) => id)).toEqual([share.id])
+    expect(await recent()).toEqual([to])
+  })
+
+  it.each([
+    ['opens another project of theirs, picked by mistake, as itself', 0, false, 0],
+    ['opens it where it was once it is back there', 1, true, 2],
+  ])('asked to open one whose folder is gone in another folder %s, and keeps both', async (_, given, back, to) => {
+    const { url, cookie, ids } = await serverWith(3)
+    await opened(url, ids[0]!, cookie)
+    const owner = await ownerId()
+    const at = (i: number) => join(root, 'people', owner, 'projects', `项目${ids[i]}`)
+    if (!back) await rm(at(2), { recursive: true })
+    const { value } = await ask(url, ids[0]!, cookie, { op: 'open', account: owner, dir: at(given), missing: at(2) })
+    expect(value).toEqual({ navigate: `/p/${ids[to]}/` })
+    const listed = ((await ask(url, ids[0]!, cookie, { op: 'list', account: owner })).value as { dir: string }[]).map((p) => p.dir)
+    expect(listed).toEqual([at(0), at(1), at(2)])
   })
 
   it('takes a project removed from the list off the index, leaving its folder', async () => {

@@ -144,6 +144,12 @@ export class ProjectIndex {
     await this.#save()
   }
 
+  /** Has `project` lead to `folder`, where its folder went. */
+  async move(project: ProjectEntry, folder: string): Promise<void> {
+    project.folder = folder
+    await this.#save()
+  }
+
   /** Moves `project` into the trash as `batch`, at `folder`; or back out to `folder` without `batch`. */
   async trash(project: ProjectEntry, folder: string, batch?: string): Promise<void> {
     project.folder = folder

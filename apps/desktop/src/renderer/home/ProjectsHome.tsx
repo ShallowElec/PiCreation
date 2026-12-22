@@ -27,8 +27,10 @@ import {
   HOME_SORTS,
   homeFilters,
   homeOrganizationKey,
+  homeProjectKey,
   isBlank,
   mergeCurrentProject,
+  moveHomeProject,
   readHomeOrganization,
   sortProjects,
   writeHomeOrganization,
@@ -237,8 +239,11 @@ export function ProjectsHome({ store }: { store: Store }) {
   /** Asks where the project whose folder is gone is now, and opens it there. */
   const locateMissing = (p: ProjectSummary) => {
     if (busy) return
+    // Written as it is, not through the page's state, which the page loading anew may cut off.
+    const followed = (now: ProjectSummary) =>
+      writeHomeOrganization(organizationKey, moveHomeProject(readHomeOrganization(organizationKey), homeProjectKey(p), homeProjectKey(now)))
     void pickPath('folder', `重新定位「${p.name}」`)
-      .then((dir) => (dir ? act.projects.open(dir, p.dir) : undefined))
+      .then((dir) => (dir ? act.projects.locate(p.dir, dir, followed) : undefined))
       .catch(act.failed)
   }
 

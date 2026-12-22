@@ -12,12 +12,14 @@ import { mkdir, realpath, rename, stat } from 'node:fs/promises'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import type { GatewayAnswer, GatewayAsk, GatewayAsks, WorkerAsk } from '../gatewayLink'
 import { jailedTo } from '../jail'
+import { KeptRuns } from '../keptRuns'
 import { lockProject } from '../lock'
 import { Project, refuseMissing } from '../project'
 import { Offers } from '../sites/registry'
 import { deleteEmpty, hasProject, holdsProject, ONLY_IN_FOLDER, openedLast } from '../projects'
 import { NEW_PROJECT, TRASH_BATCH, UNTITLED } from '../shared/calls/project'
 import { KernelError } from '../shared/rpc'
+import { Shares } from '../shares'
 import { newBatch } from '../trash'
 import type { Person } from '../workspace'
 import type { Accounts } from './accounts'
@@ -86,7 +88,9 @@ export class Lifecycle {
       case 'create':
         return this.#navigation(await this.create(account))
       case 'open':
-        return this.#navigation(await this.#open(account, ask.dir))
+        return this.#navigation(
+          await (ask.missing === undefined ? this.#open(account, ask.dir) : this.#locate(account, ask.missing, ask.dir)),
+        )
       case 'list':
         return this.#list(account)
       case 'rename':
@@ -251,6 +255,63 @@ export class Lifecycle {
     })().finally(() => this.#adding.delete(folder))
     this.#adding.set(folder, adding)
     return adding
+  }
+
+  /**
+   * The project to open when `account` says that theirs in folder `gone`, which is not there any more, is in `dir` now:
+   * the same one, whose entry leads there from then on, so its address, the people it is shared with, its share links
+   * and the runs kept for it stay. It is opened where it was when it is back there, and another project on the index,
+   * picked by mistake, as itself.
+   */
+  async #locate(account: string, gone: string, dir: string): Promise<ProjectEntry> {
+    const { root, projects, kernels, accounts, log } = this.#o
+    const project = await this.#owned(account, gone)
+    return this.#inTurn(project, async () => {
+      if (projects.get(project.id) !== project) throw new KernelError('not-found', NO_PROJECT)
+      const from = join(root, project.folder)
+      if (await hasProject(from)) return project
+      const home = await jailedTo(this.#home(account), this.#home(account))
+      const at = await jailedTo(home, dir)
+      const [folder, own, into] = await Promise.all([
+        this.#folder(at),
+        this.#folder(home),
+        this.#projectsFolder(account).then((p) => this.#folder(p)),
+      ])
+      if (projects.at(folder) || this.#adding.has(folder)) return this.#open(account, dir)
+      this.#mayBeProject(folder, own, into)
+      const moving = (async () => {
+        await holdsProject(at)
+        const to = join(root, folder)
+        // Its kernel keeps both by the project's folder, and is stopped meanwhile.
+        await kernels.alone(
+          project.id,
+          async () => {
+            const data = join(root, 'kernels', project.id)
+            const shares = new Shares(join(data, 'shares'), () => undefined)
+            await shares.load()
+            await shares.move(from, to)
+            await KeptRuns.move(data, from, to)
+            await projects.move(project, folder)
+          },
+          `${accounts.get(account)?.name ?? account} 重新定位了这个项目`,
+        )
+        log(`project ${project.id} of ${account} is in another folder now`)
+        for (const person of [account, ...project.members.map((member) => member.account)]) await this.#follow(person, from, to)
+        return project
+      })().finally(() => this.#adding.delete(folder))
+      this.#adding.set(folder, moving)
+      return moving
+    })
+  }
+
+  /** Has `account`'s recent projects, and the one they opened last, lead to `to`, where the project in `from` went. */
+  async #follow(account: string, from: string, to: string): Promise<void> {
+    const { lastProject, recentProjects = [] } = await this.#o.people.get(account)
+    if (!recentProjects.includes(from)) return
+    await this.#patch(account, {
+      recentProjects: recentProjects.map((dir) => (dir === from ? to : dir)),
+      ...(lastProject === from ? { lastProject: to } : {}),
+    })
   }
 
   /**

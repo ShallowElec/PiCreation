@@ -2,9 +2,8 @@ import { basename, resolve } from 'node:path'
 import { accountOf, OWNER, refusal } from '../auth'
 import { jailed, ownersOnly } from '../jail'
 import type { KernelParts } from '../parts'
-import { holdsProject } from '../projects'
 import type { projectCalls } from '../shared/calls/project'
-import type { Handlers } from '../shared/rpc'
+import { KernelError, type Handlers } from '../shared/rpc'
 
 export function projectRoutes({
   version,
@@ -27,12 +26,15 @@ export function projectRoutes({
     },
     async openProject(given, missing, ctx) {
       const dir = resolve(await jailed(ctx.principal, given, true))
-      if (missing !== undefined) await holdsProject(dir)
-      const opened = await openProject(dir, basename(dir), ctx)
-      // It may be back where it was; and on a server the project of this kernel stays open here.
-      if (missing !== undefined && resolve(missing) !== dir && !projects.isOpen(missing))
-        await projects.forget(missing, accountOf(ctx.principal))
-      return opened
+      if (missing === undefined) return openProject(dir, basename(dir), ctx)
+      const account = accountOf(ctx.principal)
+      if (gateway) {
+        // Its own kernel, which would be stopped, is this one, still to answer the page.
+        if (projects.isOpen(missing)) throw new KernelError('refused', '先打开其他项目')
+        return gateway.ask('open', { account, dir, missing: resolve(missing) })
+      }
+      const at = await projects.locate(resolve(missing), dir, account, version)
+      return openProject(at, basename(at), ctx)
     },
     async renameProject(name, given, ctx) {
       // The open project too, which on a server may be one only shared with the person: its owner names it.

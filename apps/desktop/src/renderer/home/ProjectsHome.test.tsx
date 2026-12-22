@@ -11,11 +11,23 @@ import { useToasts, type Toast } from '../toast'
 import { OnServer } from '../ui/labels'
 import { ProjectsHome } from './ProjectsHome'
 
-vi.hoisted(() => {
+const storages = vi.hoisted(() => {
+  const storage = () => {
+    const items = new Map<string, string>()
+    return {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => void items.set(key, value),
+      removeItem: (key: string) => void items.delete(key),
+      clear: () => items.clear(),
+    }
+  }
+  const [session, local] = [storage(), storage()]
   vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
   vi.stubGlobal('location', { hostname: '127.0.0.1', pathname: '/' })
-  vi.stubGlobal('sessionStorage', { getItem: () => null, setItem: () => undefined, removeItem: () => undefined })
+  vi.stubGlobal('sessionStorage', session)
+  vi.stubGlobal('localStorage', local)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  return [session, local]
 })
 
 vi.mock('../popover', async (original) => ({
@@ -24,6 +36,7 @@ vi.mock('../popover', async (original) => ({
 }))
 
 beforeEach(() => {
+  for (const storage of storages) storage.clear()
   vi.spyOn(api, 'firstRun').mockResolvedValue({ sampleBoard: true } as FirstRunInfo)
   vi.spyOn(api, 'unusedFiles').mockResolvedValue({ count: 0, bytes: 0 })
 })
@@ -237,25 +250,55 @@ it('leaves out a cover that fails to load, and shows a new image when the cover 
   expect(page.tagged('img').map((img) => img.src)).toEqual([`thumbs/512/${d}`, `library/k1/thumbs/512/${a}`])
 })
 
-it('offers a project whose folder is gone the folder it is in now, or to leave the list', async () => {
+it('lets a project whose folder is gone leave the list', async () => {
   vi.spyOn(api, 'listProjects').mockResolvedValue([
     item({ dir: '/projects/lighthouse', name: '海边灯塔', open: true }),
     item({ key: 'k2', dir: '/gone/old', name: '旧稿', missing: true }),
   ])
   const forget = vi.spyOn(act.projects, 'forget').mockImplementation(() => undefined)
-  const pick = vi.spyOn(shell, 'pickPath').mockResolvedValue('/projects/recovered')
-  const open = vi.spyOn(api, 'openProject').mockResolvedValue(null)
   const page = mount(<ProjectsHome store={homeStore()} />)
   await page.settle()
 
   expect(page.text()).toContain('找不到文件夹')
-  await page.click('重新定位')
-  expect(pick).toHaveBeenCalledWith('folder', '重新定位「旧稿」')
-  // The kernel takes the gone one off the list, and only once the folder opened.
-  expect(open).toHaveBeenCalledWith('/projects/recovered', '/gone/old')
-  expect(forget).not.toHaveBeenCalled()
   await page.click('从列表移除')
   expect(forget).toHaveBeenCalledOnce()
+})
+
+const old = item({ key: 'k2', dir: '/gone/old', name: '旧稿' })
+const harbor = item({ key: 'k3', dir: '/projects/harbor', name: '雾港' })
+it.each([
+  ['goes with it to the folder it is in now', [item({ key: 'k9', dir: '/found/old', name: '旧稿', open: true }), harbor]],
+  [
+    'stays its own when another project of the list was picked',
+    [
+      { ...harbor, open: true },
+      { ...old, missing: true as const },
+    ],
+  ],
+])('asks which folder a project whose folder is gone is in now, and its star %s', async (_, after) => {
+  let listed = [item({ dir: '/projects/lighthouse', name: '海边灯塔', open: true }), harbor, old]
+  vi.spyOn(api, 'listProjects').mockImplementation(() => Promise.resolve(listed))
+  const pick = vi.spyOn(shell, 'pickPath').mockResolvedValue('/found/old')
+  const open = vi.spyOn(api, 'openProject').mockImplementation(() => {
+    listed = after
+    return Promise.resolve(null)
+  })
+  const before = mount(<ProjectsHome store={homeStore()} />)
+  await before.settle()
+  await before.click('收藏「旧稿」')
+  listed = listed.map((p) => (p === old ? { ...old, missing: true } : p))
+  const page = mount(<ProjectsHome store={homeStore()} />)
+  await page.settle()
+  await page.click('重新定位')
+  await page.settle()
+  expect([pick.mock.calls, open.mock.calls]).toEqual([[['folder', '重新定位「旧稿」']], [['/found/old', '/gone/old']]])
+
+  // The kernel then has the page load anew with the project it opened.
+  const { name, dir } = after[0]!
+  const anew = mount(<ProjectsHome store={homeStore({ project: { name, dir } })} />)
+  await anew.settle()
+  await anew.click('收藏')
+  expect(anew.headings()).toEqual(['项目', '旧稿'])
 })
 
 it('blocks owner-only actions on a project shared with the person', async () => {

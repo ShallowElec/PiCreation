@@ -189,6 +189,14 @@ export function setHomeGroup(organization: HomeOrganization, key: string, name?:
   return { ...organization, groups }
 }
 
+/** Gives the star, archive and group of the project kept as `from` to `to`, its key since its folder is another. */
+export function moveHomeProject(organization: HomeOrganization, from: string, to: string): HomeOrganization {
+  const follow = (keys: readonly string[]) => keys.map((key) => (key === from ? to : key))
+  const group = homeGroups(organization).find((name) => includes(organization.groups[name] ?? [], from))
+  const grouped = group === undefined ? organization : setHomeGroup(setHomeGroup(organization, from), to, group)
+  return { ...grouped, favorites: follow(organization.favorites), archived: follow(organization.archived) }
+}
+
 /** Filters ordinary project scope first, then this person's local favorite, archive or named-group view. */
 export function filterOrganizedProjects(
   summaries: readonly ProjectSummary[],

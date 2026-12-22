@@ -249,8 +249,9 @@ export interface ProjectsOptions {
   /** Closes the open project after its last save, so nothing saves it again; nothing is open afterwards. */
   close(): Promise<void>
   /**
-   * Hears that `relocate` moved the project in `from` whole to `to`, before the one it came from is deleted: what is
-   * kept about a project by its folder outside it, such as its share links, goes with it.
+   * Hears that the project in `from` is in `to` now: `relocate` moved it whole, and the one it came from is not deleted
+   * yet, or the person found it there (`locate`). What is kept about a project by its folder outside it, such as its
+   * share links, goes with it.
    */
   moved(from: string, to: string): Promise<void>
   warn(message: string): void
@@ -394,7 +395,6 @@ export class Projects {
             )
             continue
           }
-          await this.#o.moved(record.from, record.to)
           await this.#follow(record.account, record.from, record.to)
           await this.#forgetMove(file)
         } finally {
@@ -658,7 +658,6 @@ export class Projects {
             // The lock went along with the folder, where nothing holds it.
             await rm(join(to, LOCK), { force: true })
             moved.push({ from, to })
-            await this.#o.moved(from, to)
             await this.#follow(account, from, to)
             if (record) await this.#forgetMove(record.file)
             continue
@@ -670,7 +669,6 @@ export class Projects {
           // file: the app stopping meanwhile leaves no half project where it was, only a folder `sweep` takes away. One
           // that cannot be set aside stays whole, and the error says why.
           moved.push({ from, to })
-          await this.#o.moved(from, to)
           await this.#follow(account, from, to)
           const holder = await movingHolder(dirname(from))
           const aside = join(holder, basename(from))
@@ -694,10 +692,32 @@ export class Projects {
     return moved
   }
 
-  /** Has the person's recent projects, and the one they opened last, lead to `to`, where the project in `from` went. */
-  #follow(account: string, from: string, to: string): Promise<void> {
+  /**
+   * The folder to open when the person says that the listed project in `gone`, which is not there any more, is in `to`
+   * now, both resolved: `to`, where all that is kept about the project follows it once the one there is seen to open.
+   * It is `gone` again when the project is back in it, as with its disk in once more. Another project of the list,
+   * picked by mistake, is opened as itself, and the gone one stays listed.
+   */
+  async locate(gone: string, to: string, account: string, app: string): Promise<string> {
+    if (await hasProject(gone)) return gone
+    if (this.#recent(account).includes(to)) return to
+    const { name } = await this.other(to, app)
+    const { projectNames = {} } = this.#o.persons.get(account)
+    // The projects folder lists whatever is in it. One never opened there that goes by the gone one's name is the gone
+    // one, its folder renamed by hand; any other is another project.
+    const another = (await this.#inFolder()).includes(to) && name !== (projectNames[gone] ?? basename(gone))
+    if (!another) await this.#follow(account, gone, to)
+    return to
+  }
+
+  /**
+   * Has all that is kept about the project in `from` go with it to `to`: what is kept by its folder (`moved`), its place
+   * among the person's recent projects, and that it is the one they opened last.
+   */
+  async #follow(account: string, from: string, to: string): Promise<void> {
+    await this.#o.moved(from, to)
     const { lastProject } = this.#o.persons.get(account)
-    return this.#o.persons.patch(account, {
+    await this.#o.persons.patch(account, {
       recentProjects: this.#recent(account).map((d) => (d === from ? to : d)),
       ...(lastProject === from ? { lastProject: to } : {}),
     })
