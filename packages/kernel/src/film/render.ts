@@ -34,7 +34,7 @@ interface BlackInterval {
   end: number
 }
 interface ExportWarning {
-  code: 'black' | 'silence' | 'duration-drift'
+  code: 'black' | 'silence' | 'duration-drift' | 'encoder'
   message: string
   start?: number
   end?: number
@@ -192,24 +192,25 @@ interface Choice {
 /** By the list of encoders tried, which is made anew when the FFmpeg in use changes. */
 const choices = new WeakMap<readonly string[], Map<string, Choice>>()
 
-/** The encoder to use for a film like `cut`: the first of `format`'s that works here. */
-function videoEncoder(runtime: FilmRuntime, format: ExportFormat, cut: Cut): Promise<VideoEncoder | undefined> {
+/** The encoder to use for a film like `cut`: the first of `format`'s that works here, after `failed` when that gave up on the film. */
+function videoEncoder(runtime: FilmRuntime, format: ExportFormat, cut: Cut, failed?: VideoEncoder): Promise<VideoEncoder | undefined> {
   const known = choices.get(runtime.encoders) ?? new Map<string, Choice>()
   choices.set(runtime.encoders, known)
   const kind = [format, cut.width, cut.height, cut.fps].join(' ')
   const before = known.get(kind)
-  if (before && Date.now() < before.until) return before.encoder
+  if (before && !failed && Date.now() < before.until) return before.encoder
   const listed = VIDEO_ENCODERS[format].filter(({ name }) => runtime.encoders.includes(name))
   const choice: Choice = {
     encoder: (async () => {
-      for (const encoder of listed) if (await works(runtime, encoder, cut)) return encoder
+      for (const encoder of listed.slice(failed ? listed.indexOf(failed) + 1 : 0)) if (await works(runtime, encoder, cut)) return encoder
     })(),
     until: Infinity,
   }
   known.set(kind, choice)
   choice.encoder.then(
     (encoder) => {
-      if (encoder !== listed[0]) choice.until = Date.now() + RETRY_MS
+      // When none gets through the film, the next export starts over with the first.
+      if (encoder !== listed[0]) choice.until = encoder || !failed ? Date.now() + RETRY_MS : 0
     },
     // An FFmpeg that could not be started says nothing about its encoders.
     () => {
@@ -698,7 +699,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     runtime: options.runtime,
   })
   if (check.errors.length) throw new KernelError('invalid', check.errors.map((issue) => issue.message).join('；'))
-  const encoder = await videoEncoder(options.runtime, options.format, cut)
+  let encoder = await videoEncoder(options.runtime, options.format, cut)
   if (!encoder) throw new KernelError('unavailable', '本机没有可用的视频编码器')
   await mkdir(options.dir, { recursive: true })
   const clips: ClipInput[] = []
@@ -762,40 +763,45 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     })
     return frames
   }
-  /** Why a run of several files failed: each is read by itself, and the first that cannot be is named. */
-  const blame = async (error: unknown, files: { what: string; args: string[]; frames?: number }[]): Promise<unknown> => {
+  /** After a run of several files failed: each is read by itself, and the first that cannot be is named. */
+  const unreadable = async (files: { what: string; args: string[]; frames?: number }[]): Promise<KernelError | undefined> => {
     for (const { what, args, frames = 0 } of files) {
       const read = await ffmpeg([...args, '-f', 'null', '-']).catch(() => -1)
-      if (options.signal?.aborted) break
+      if (options.signal?.aborted) return
       if (read < frames) return new KernelError('unavailable', `${what}无法读取`)
     }
-    return error
   }
   const parts = partsOf(clips)
-  for (const [n, part] of parts.entries()) {
-    const { read, graph } = pictureOf(clips, part, cut, options.captions === 'burn' && srt !== '', encoder)
-    try {
+  /** Encodes the film's picture with `by`; answers what to say when that failed although every clip can be read. */
+  const encode = async (by: VideoEncoder): Promise<string | undefined> => {
+    for (const [n, part] of parts.entries()) {
+      const { read, graph } = pictureOf(clips, part, cut, options.captions === 'burn' && srt !== '', by)
       const frames = await ffmpeg(
         [
-          ...(encoder.upload?.device ?? []),
+          ...(by.upload?.device ?? []),
           ...read.flatMap((input) => inputOf(input, cut)),
-          ...['-filter_complex', graph, '-map', '[picture]', '-c:v', encoder.name, ...encoder.args, `part-${n}.mp4`],
+          ...['-filter_complex', graph, '-map', '[picture]', '-c:v', by.name, ...by.args, `part-${n}.mp4`],
         ],
         (done) => options.progress?.(PICTURE * Math.min(1, (part.start + done) / check.durationFrames)),
-      )
-      if (frames !== part.frames) throw new KernelError('unavailable', '导出帧数与时间线不一致')
-    } catch (error) {
-      // A card may have stopped working since it was tried, as when a model fills its memory: the next export tries again.
-      if (!options.signal?.aborted) choices.delete(options.runtime.encoders)
-      throw await blame(
-        error,
+      ).catch((error: unknown) => {
+        if (options.signal?.aborted) throw error
+      })
+      if (frames === part.frames) continue
+      const broken = await unreadable(
         read.map((input) => ({
           what: clipNamed(input.clip),
           args: [...inputOf(input, cut), '-vf', clipPictures(input, cut).join(',')],
           frames: input.clip.frames,
         })),
       )
+      if (broken) throw broken
+      return frames === undefined ? '视频编码失败，请关闭占用显存或内存的程序后重试' : '导出帧数与时间线不一致'
     }
+  }
+  for (let failure = await encode(encoder); failure; failure = await encode(encoder)) {
+    // As a card does whose memory a model fills meanwhile. The next starts over, as it cannot go on with another's film.
+    encoder = await videoEncoder(options.runtime, options.format, cut, encoder)
+    if (!encoder) throw new KernelError('unavailable', failure)
   }
   await writeFile(
     join(options.dir, 'parts.txt'),
@@ -803,10 +809,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   )
   const mix = (group: Layer[], args: string[]) =>
     ffmpeg(args).catch(async (error: unknown) => {
-      throw await blame(
-        error,
-        group.map(({ what, path }) => ({ what, args: ['-i', path, '-map', '0:a:0'] })),
-      )
+      throw (await unreadable(group.map(({ what, path }) => ({ what, args: ['-i', path, '-map', '0:a:0'] })))) ?? error
     })
   const files = (group: Layer[]) => group.flatMap(({ path }) => ['-i', path])
   for (let n = 0; layers.length > OPEN_SOUNDS; n++) {
@@ -841,5 +844,8 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   if (Math.abs(inspection.duration - duration) > 1 / cut.fps + 0.001) {
     inspection.warnings.push({ code: 'duration-drift', message: '导出时长与时间线不一致，请检查后再发布' })
   }
+  // The check before the export may have promised H.264.
+  if (options.format === 'mp4' && encoder.codec === 'AV1')
+    inspection.warnings.push({ code: 'encoder', message: '视频使用 AV1 编码，旧设备可能无法播放' })
   return { output, ...(options.captions === 'srt' && srt ? { captions } : {}), inspection }
 }

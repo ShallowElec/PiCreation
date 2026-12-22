@@ -14,13 +14,13 @@ const HEADS: Record<string, number[]> = {
 const write = (file: string) => writeFile(file, new Uint8Array(HEADS[extname(file)] ?? []))
 
 /**
- * It lists `encoders`; `refuses` says which of them fail here, at what width; `state` is what there is to a file, by its
- * path; and what it is asked to export comes out as `film` says.
+ * It lists `encoders`; `refuses` says which of them fail here, at what width, in their trial or on the film; `state` is
+ * what there is to a file, by its path; and what it is asked to export comes out as `film` says.
  */
 export function fakeFfmpeg(
   film: Cut,
   encoders: string[],
-  refuses: (encoder: string, width: number) => boolean = () => false,
+  refuses: (encoder: string, width: number, trial: boolean) => boolean = () => false,
   state: Record<
     string,
     'warned about' | 'of no known kind' | 'without a picture that decodes' | 'cut off' | 'tagged' | 'in mono' | 'short of sound'
@@ -55,7 +55,8 @@ export function fakeFfmpeg(
         return { code: 0, tail: [] }
       }
       const width = Number(/color=s=(\d+)x/.exec(args.join(' '))?.[1] ?? film.width)
-      if (args.includes('-c:v') && refuses(value(args, '-c:v'), width)) return { code: 1, tail: ['Error while opening encoder'] }
+      if (args.includes('-c:v') && refuses(value(args, '-c:v'), width, args.at(-1) === '-'))
+        return { code: 1, tail: ['Error while opening encoder'] }
       if (states.includes('without a picture that decodes')) return { code: 1, tail: ['Error while decoding'] }
       // Every picture is trimmed to its frames, so they add up to what the run writes.
       const trims = [...args.join(' ').matchAll(/(start|end)_frame=(\d+)/g)]
