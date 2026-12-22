@@ -215,6 +215,16 @@ it('stops no session of another job whose id starts like that of a damaged recor
   expect(commands.actions).not.toContain('stop')
 })
 
+it('says in its own words that the records cannot be read, and logs the system’s', async () => {
+  await writeFile(join(dir, 'records'), 'a file where the folder was')
+  const logged: string[] = []
+  const colab = new ColabCli({ dataDir: dir, runner: new Commands(), log: (message) => logged.push(message) })
+
+  await expect(colab.pending()).rejects.toThrow(/^无法读取任务记录$/)
+
+  expect(logged).toEqual([expect.stringContaining('ENOTDIR')])
+})
+
 it.each([
   ['whole', undefined],
   ['damaged', ''],

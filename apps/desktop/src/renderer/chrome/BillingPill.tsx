@@ -2,10 +2,10 @@
  * While a remote machine paid for by the time is billing (`billingNow`), a pill beside ✦ for it, so what it costs is
  * never out of sight: a dot that pulses while the machine is connected, its name under how its connection stands, the
  * countdown to the next try of a lost one, this session's cost, and the idle countdown, 生成中 while a job holds it,
- * with 保持开机 +15 分钟 beside it. Google Colab has one too, first in line, while a task holds its GPU or an ended task's
- * was not seen to be given back. Two pills at most, then how many more. A pill takes the page to its machine's card in
- * 引擎与平台. In a browser, leaving the page while a machine would go on billing with nothing to shut it down asks first;
- * the desktop app asks natively as it quits (main/quitGuard.ts).
+ * with 保持开机 +15 分钟 beside it. Google Colab has one too, first in line, while a task holds its GPU, or an ended task's
+ * was not seen to be given back or cannot be told of. Two pills at most, then how many more. A pill takes the page to its
+ * machine's card in 引擎与平台. In a browser, leaving the page while a machine would go on billing with nothing to shut it
+ * down asks first; the desktop app asks natively as it quits (main/quitGuard.ts).
  */
 import { useEffect } from 'react'
 import type { ColabHeld, ColabStatus } from '@picreation/kernel/shared/calls/colab'
@@ -34,9 +34,10 @@ export function BillingPills({ store }: { store: Store }) {
   const { colab } = useColab(store)
   const billing = on ? (machines?.machines.filter(billingNow) ?? []) : []
   const now = useNow(billing.length > 0 || !!colab?.held.length)
-  useLeaveWarning(billing.some(staysBilling) || !!colab?.pending.length)
+  const left = !!colab && (colab.pending.length > 0 || colab.unread !== undefined)
+  useLeaveWarning(billing.some(staysBilling) || left)
   const pills = [
-    ...(colab?.pending.length ? [<ColabPill key="unreleased" colab={colab} now={now} store={store} />] : []),
+    ...(left ? [<ColabPill key="unreleased" colab={colab} now={now} store={store} />] : []),
     ...(colab?.held.map((gpu) => <ColabPill key={gpu.id} colab={colab} gpu={gpu} now={now} store={store} />) ?? []),
     ...billing.map((m) => <Pill key={m.id} m={m} now={now} store={store} />),
   ]
@@ -103,9 +104,12 @@ function Pill({ m, now, store }: { m: MachineInfo; now: number; store: Store }) 
   )
 }
 
-/** Google Colab's pill: for the GPU a task holds, `gpu`, or else for those not seen to be given back, which it gives back. */
+/**
+ * Google Colab's pill: for the GPU a task holds, `gpu`, or else for those not seen to be given back, which it gives back,
+ * or why there is no telling.
+ */
 function ColabPill({ colab, gpu, now, store }: { colab: ColabStatus; gpu?: ColabHeld; now: number; store: Store }) {
-  const label = !gpu ? 'GPU 未释放' : gpu.confirming ? '正在确认释放' : gpu.releasing ? '释放中' : '占用中'
+  const label = !gpu ? (colab.unread ?? 'GPU 未释放') : gpu.confirming ? '正在确认释放' : gpu.releasing ? '释放中' : '占用中'
   return (
     <div className="billing-pill" role="group" aria-label={`${colab.name} ${label}`}>
       <button
@@ -121,7 +125,7 @@ function ColabPill({ colab, gpu, now, store }: { colab: ColabStatus; gpu?: Colab
           </Stat>
         )}
       </button>
-      {!gpu && (
+      {!gpu && colab.pending.length > 0 && (
         <IconButton label="释放" name="释放" onClick={() => colab.pending.forEach(({ id }) => void api.colabRelease(id).catch(act.failed))}>
           <Power />
         </IconButton>

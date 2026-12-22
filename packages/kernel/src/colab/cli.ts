@@ -226,7 +226,8 @@ export class ColabCli {
   async pending(): Promise<ColabPending[]> {
     const files = await readdir(join(this.#dir, 'records')).catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') return []
-      throw error
+      this.#log(`Google Colab: could not list the records of jobs: ${error.message}`)
+      throw new Error('无法读取任务记录', { cause: error })
     })
     const ids = files
       .filter((file) => file.endsWith('.json'))

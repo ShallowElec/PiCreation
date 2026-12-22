@@ -1,6 +1,6 @@
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { expect, it } from 'vitest'
-import { busyDialog, COLAB_DIALOG, mayQuit, quitDialog, QuitQuestion, type QuitAnswer, type ServerLoad } from './quitGuard'
+import { busyDialog, COLAB_DIALOG, mayQuit, quitDialog, QuitQuestion, unreadDialog, type QuitAnswer, type ServerLoad } from './quitGuard'
 
 const BILLING: MachineInfo = {
   id: 'm-aaaaaaaaaa',
@@ -23,7 +23,7 @@ const SERVER: MachineInfo = {
 /**
  * Quitting with `machines`, the person answering `answer`, and `confirmed` when asked again about the servers in use
  * (`load`); what was asked, shut down and said. With `gpu`, the answer about them, one task of Google Colab holds a GPU
- * and another left one held; `release` is why they cannot be given back.
+ * and another left one held; `release` is why they cannot be given back, and `unread` why none can be told of.
  */
 async function quit(
   machines: MachineInfo[] | Error,
@@ -34,7 +34,8 @@ async function quit(
     confirmed = false,
     gpu,
     release,
-  }: { load?: ServerLoad | Error; confirmed?: boolean; gpu?: QuitAnswer; release?: Error } = {},
+    unread,
+  }: { load?: ServerLoad | Error; confirmed?: boolean; gpu?: QuitAnswer; release?: Error; unread?: string } = {},
 ) {
   const asked: string[] = []
   const confirms: string[] = []
@@ -48,7 +49,7 @@ async function quit(
     },
     colab: async () => {
       if (machines instanceof Error) throw machines
-      return gpu ? { held: [{ id: 'job-1' }], pending: [{ id: 'job-2' }] } : { held: [], pending: [] }
+      return gpu ? { held: [{ id: 'job-1' }], pending: [{ id: 'job-2' }] } : { held: [], pending: [], unread }
     },
     ask: async ({ message, detail = message }) => {
       asked.push(detail)
@@ -58,8 +59,8 @@ async function quit(
       if (load instanceof Error) throw load
       return load
     },
-    confirm: async (message) => {
-      confirms.push(message)
+    confirm: async ({ detail = '' }) => {
+      confirms.push(detail)
       return confirmed
     },
     shutdown: async (id) => {
@@ -124,6 +125,14 @@ it('stays open, saying why, when a GPU could not be given back, with the machine
   expect({ quits, shut, failed }).toEqual({ quits: false, shut: [BILLING.id], failed: ['GPU 释放失败：连接中断'] })
 })
 
+it.each([
+  ['quits on 仍然退出', true],
+  ['stays on 取消', false],
+])('asks while there is no telling of GPUs of Google Colab, and %s', async (_, confirmed) => {
+  const { quits, confirms } = await quit([], 'cancel', undefined, { unread: '无法读取任务记录', confirmed })
+  expect({ quits, confirms }).toEqual({ quits: confirmed, confirms: ['无法读取任务记录'] })
+})
+
 it('asks about a GPU of Google Colab with 释放并退出 first, which Enter picks, and 取消 last, which Escape does', () => {
   expect(COLAB_DIALOG).toMatchObject({ buttons: ['释放并退出', '仍然退出', '取消'], defaultId: 0, cancelId: 2 })
 })
@@ -150,8 +159,11 @@ it('shuts a server down when the person confirms, and one nobody uses without as
   expect(idle).toMatchObject({ quits: true, confirms: [], shut: [SERVER.id] })
 })
 
-it('asks about a server in use with 取消 first, which Escape and Enter pick', () => {
-  expect(busyDialog('小林 在线')).toMatchObject({ buttons: ['取消', '关闭机器并退出'], defaultId: 0, cancelId: 0 })
+it.each([
+  ['a server in use', busyDialog('小林 在线'), '关闭机器并退出'],
+  ['GPUs there is no telling of', unreadDialog('无法读取任务记录'), '仍然退出'],
+])('asks about %s with 取消 first, which Escape and Enter pick', (_, dialog, other) => {
+  expect(dialog).toMatchObject({ buttons: ['取消', other], defaultId: 0, cancelId: 0 })
 })
 
 it('asks in a dialog titled 仍有机器在计费, with the question under the title and its three answers', () => {

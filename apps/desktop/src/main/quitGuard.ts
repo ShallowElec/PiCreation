@@ -3,7 +3,8 @@
  * idle shutdown off, which nothing turns off once the app is gone. The shell asks once, natively, before the kernel
  * stops; a machine with idle shutdown on is left to its worker, which turns it off by itself. Shutting down a machine
  * opened to several people asks again first, naming who is online there and how many jobs run and wait, as they lose
- * their work with it. A GPU of Google Colab that a task holds, or that was not seen to be given back, is asked about too.
+ * their work with it. A GPU of Google Colab that a task holds, or that was not seen to be given back, is asked about too,
+ * and so is a kernel that cannot tell of any.
  */
 import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import { staysBilling, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
@@ -51,6 +52,20 @@ export const COLAB_DIALOG: Electron.MessageBoxOptions = {
   noLink: true,
 }
 
+const UNREAD_TITLE = '无法确认 Google Colab 的 GPU 是否已释放'
+
+/** The question while it cannot be told whether a GPU of Google Colab is left, and why: its safe answer first. */
+export const unreadDialog = (unread: string): Electron.MessageBoxOptions => ({
+  type: 'warning',
+  title: UNREAD_TITLE,
+  message: UNREAD_TITLE,
+  detail: unread,
+  buttons: ['取消', '仍然退出'],
+  defaultId: 0,
+  cancelId: 0,
+  noLink: true,
+})
+
 /** The question before shutting down servers people are using: its safe answer first, which Escape picks too. */
 export const busyDialog = (message: string): Electron.MessageBoxOptions => ({
   type: 'warning',
@@ -70,17 +85,19 @@ export interface ServerLoad {
   queued: number
 }
 
+/** The tasks of Google Colab that hold a GPU, and those that left one held, or why that cannot be told. */
+type ColabLeft = Pick<ColabStatus, 'held' | 'pending' | 'unread'>
+
 export interface QuitDeps {
   /** The machines, none while remote machines are off. */
   machines(): Promise<MachineInfo[]>
-  /** The tasks of Google Colab that hold a GPU, and those that left one held. */
-  colab(): Promise<Pick<ColabStatus, 'held' | 'pending'>>
+  colab(): Promise<ColabLeft>
   /** Asks the person with `dialog`, whose buttons are answered as `QUIT_CHOICES` are. */
   ask(dialog: Electron.MessageBoxOptions): Promise<QuitAnswer>
   /** Who uses the server on machine `m`, opened to several people. */
   serverLoad(m: MachineInfo): Promise<ServerLoad>
-  /** Asks `message` with `busyDialog`'s buttons: whether to shut the servers down all the same. */
-  confirm(message: string): Promise<boolean>
+  /** Asks with `dialog`, whose first button leaves everything as it is: whether the second was picked. */
+  confirm(dialog: Electron.MessageBoxOptions): Promise<boolean>
   /** Has machine `id` shut down once its jobs end (`machineShutdown`). */
   shutdown(id: string): Promise<void>
   /** Gives back the GPU of Google Colab's task `id`, which ends if it still runs (`colabRelease`). */
@@ -95,22 +112,25 @@ const reason = (error: unknown) => (error instanceof Error ? error.message : Str
 /** Whether the app may quit now, having asked about what would go on billing and done what was chosen. */
 export async function mayQuit(d: QuitDeps): Promise<boolean> {
   // A kernel that cannot say quits as it would have before: the question would only hold the app open.
-  const cannotSay = (what: string) => (error: unknown) => {
-    d.log(`could not read ${what} before quitting: ${reason(error)}`)
-    return []
-  }
-  const [staying, gpus] = await Promise.all([
-    d.machines().then((machines) => machines.filter(staysBilling), cannotSay('the machines')),
-    d.colab().then(({ held, pending }) => [...held, ...pending].map((gpu) => gpu.id), cannotSay('Google Colab’s GPUs')),
+  const cannotSay =
+    <T>(what: string, nothing: T) =>
+    (error: unknown) => {
+      d.log(`could not read ${what} before quitting: ${reason(error)}`)
+      return nothing
+    }
+  const [billed, left] = await Promise.all([
+    d.machines().catch(cannotSay<MachineInfo[]>('the machines', [])),
+    d.colab().catch(cannotSay<ColabLeft>('Google Colab’s GPUs', { held: [], pending: [] })),
   ])
+  const staying = billed.filter(staysBilling)
   // Nothing is done before both are answered, as 取消 to the second is to leave everything as it was.
   const machines = staying.length ? await askMachines(d, staying) : 'quit'
   if (machines === 'cancel') return false
-  const colab = gpus.length ? await d.ask(COLAB_DIALOG) : 'quit'
+  const colab = await askColab(d, left)
   if (colab === 'cancel') return false
   const failures = await Promise.all([
     failure('远程机器关机失败', machines === 'shutdown' ? staying.map((m) => d.shutdown(m.id)) : []),
-    failure('GPU 释放失败', colab === 'shutdown' ? gpus.map((id) => d.release(id)) : []),
+    failure('GPU 释放失败', colab === 'shutdown' ? [...left.held, ...left.pending].map((gpu) => d.release(gpu.id)) : []),
   ])
   const said = failures.filter((why) => why !== null)
   // The person wanted them off; quitting now would leave them billing with nobody told.
@@ -130,7 +150,13 @@ async function askMachines(d: QuitDeps, staying: MachineInfo[]): Promise<QuitAns
   const answer = await d.ask(quitDialog(`${staying.map((m) => m.name).join('、')} 仍开着并在计费，关闭应用后它不会自己关机`))
   if (answer !== 'shutdown') return answer
   const used = (await Promise.all(staying.map((m) => inUse(d, m)))).filter((said) => said !== null)
-  return used.length && !(await d.confirm(`${used.join('\n')}\n关机后，他们没做完的工作会中断`)) ? 'cancel' : answer
+  return used.length && !(await d.confirm(busyDialog(`${used.join('\n')}\n关机后，他们没做完的工作会中断`))) ? 'cancel' : answer
+}
+
+/** What to do about the GPUs of Google Colab, asked only while there is one, or may be. */
+async function askColab(d: QuitDeps, { held, pending, unread }: ColabLeft): Promise<QuitAnswer> {
+  if (held.length + pending.length > 0) return d.ask(COLAB_DIALOG)
+  return unread === undefined || (await d.confirm(unreadDialog(unread))) ? 'quit' : 'cancel'
 }
 
 /** Who uses machine `m` now in words, if it is a server; null when nobody is online and no job runs or waits there. */

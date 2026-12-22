@@ -138,6 +138,7 @@ it.each<[string, Partial<ColabStatus>, string[]]>([
   ['one being given back', { held: [{ id: 'job-1', since: NOW - 5 * MINUTE, releasing: true }] }, ['释放中', '5 分']],
   ['one that may still come', { held: [{ id: 'job-1', releasing: true, confirming: true }] }, ['正在确认释放']],
   ['one not seen to be given back', { pending: [{ id: 'job-1' }] }, ['GPU 未释放']],
+  ['why it cannot tell of any', { unread: '无法读取任务记录' }, ['无法读取任务记录']],
 ])('shows Google Colab before the machines: %s', async (_, colab, said) => {
   const { shown } = pills([MACHINE, { ...MACHINE, id: 'm-bbbbbbbbbb' }], colab)
   await shown.settle()
@@ -172,6 +173,7 @@ it.each<[string, Partial<MachineInfo>, Partial<ColabStatus>, boolean]>([
   ['a machine that would go on billing', { idleShutdown: false }, {}, true],
   ['one whose worker shuts it down when idle', {}, {}, false],
   ['a GPU of Google Colab that was not given back', {}, { pending: [{ id: 'job-1' }] }, true],
+  ['no telling whether one was', {}, { unread: '无法读取任务记录' }, true],
   ['one that is given back as its task ends', {}, { held: [{ id: 'job-1', since: NOW }] }, false],
 ])('asks before the browser leaves the page with %s', async (_, more, colab, asks) => {
   // The pills of earlier tests stay mounted with what they listen for.

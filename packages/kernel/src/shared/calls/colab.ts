@@ -31,7 +31,9 @@ export interface ColabStatus {
   version?: string
   message?: string
   pending: ColabPending[]
-  /** The next task waits for one of `pending`; one whose record is damaged holds up none. */
+  /** Why `pending` could not be told: an ended task may have left a GPU all the same. */
+  unread?: string
+  /** The next task waits for one of `pending`, or until that can be told; one whose record is damaged holds up none. */
   blocked?: true
   held: ColabHeld[]
   busy: boolean

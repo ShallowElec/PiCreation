@@ -290,6 +290,22 @@ it('lists a damaged record and generates all the same', async () => {
   expect(readImage((await kernel.session()).document.nodes[node])?.results).toHaveLength(1)
 })
 
+it('says why it cannot tell of a GPU left held, and neither starts a task nor removes Colab meanwhile', async () => {
+  await kernel.colabConfigure('GPU')
+  await mkdir(join(folder, 'data', 'colab'), { recursive: true })
+  await writeFile(join(folder, 'data', 'colab', 'records'), 'a file where the folder was')
+  expect(await kernel.colabStatus(false)).toMatchObject({ pending: [], unread: '无法读取任务记录', blocked: true })
+  await expect(kernel.colabConfigure(null)).rejects.toMatchObject({ code: 'conflict' })
+
+  const preview = await kernel.colabPreview(node, asset)
+  const done = ended()
+  await kernel.colabGenerate(preview.id)
+  await done
+
+  expect(execute).not.toHaveBeenCalled()
+  expect((await kernel.session()).runs).toMatchObject([{ node, state: 'failed', message: '无法读取任务记录' }])
+})
+
 it('keeps the picture of a task whose GPU was not given back, and tells of the GPU until it is', async () => {
   onCli()
   cli.commands.on.stop = () => failed(SAID.unavailable)

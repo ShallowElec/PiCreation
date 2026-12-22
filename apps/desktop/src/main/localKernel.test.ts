@@ -64,6 +64,7 @@ it.each<[string, Reliance | Error, boolean]>([
   ['keeps running while remote access is on', { ...NOTHING, remote: true }, false],
   ['keeps running while a machine would go on billing without it', { ...NOTHING, machines: [BILLING] }, false],
   ['keeps running while a GPU of Google Colab was not given back', { ...NOTHING, colab: { held: [], pending: [{ id: 'job-1' }] } }, false],
+  ['keeps running while it cannot tell of such a GPU', { ...NOTHING, colab: { held: [], pending: [], unread: '无法读取任务记录' } }, false],
   ['keeps running while a generation is queued', { ...NOTHING, runs: [{ state: 'queued' }] }, false],
   ['keeps running while a generation runs', { ...NOTHING, runs: [{ state: 'running' }] }, false],
   ['stops when the only generation failed', { ...NOTHING, runs: [{ state: 'failed' }] }, true],

@@ -53,9 +53,10 @@ export function colabRoutes({ current, emit, prefs, dataDir, logs, machinePrefer
     const name = 'Google Colab'
     if (!local(ctx)) return { available: false, added: false, name, cli: 'unknown', pending: [], held: [], busy: false }
     const check = probe ? await cli.add() : undefined
-    const pending = await cli.pending()
+    const [left] = await Promise.allSettled([cli.pending()])
     // Right after `pending`, as a GPU that could not be given back goes from one to the other.
     const held = cli.held()
+    const pending = left.status === 'fulfilled' ? left.value : []
     return {
       available: machinePreferences().remoteMachines,
       added: !!prefs.value.colab,
@@ -64,6 +65,7 @@ export function colabRoutes({ current, emit, prefs, dataDir, logs, machinePrefer
       ...(check?.version ? { version: check.version } : {}),
       ...(check?.reason ? { message: check.reason } : {}),
       pending,
+      ...(left.status === 'rejected' ? { unread: (left.reason as Error).message, blocked: true } : {}),
       ...((await blocked(pending)) ? { blocked: true } : {}),
       held,
       busy: busy(),
@@ -78,7 +80,8 @@ export function colabRoutes({ current, emit, prefs, dataDir, logs, machinePrefer
       changing = true
       try {
         const checked = await status(ctx)
-        if (!name && (checked.pending.length || checked.held.length)) throw new KernelError('conflict', '请先确认 GPU 已释放')
+        if (!name && (checked.pending.length || checked.unread || checked.held.length))
+          throw new KernelError('conflict', '请先确认 GPU 已释放')
         if (name && (!checked.available || checked.cli === 'missing' || checked.cli === 'unsupported'))
           throw new KernelError('unavailable', checked.message ?? '请检查 Google Colab CLI')
         previews.clear()

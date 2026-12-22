@@ -316,6 +316,7 @@ function ColabCard({ store }: { store: Store }) {
         </p>
       )}
       {error && <p className="engine-problem bad">{error}</p>}
+      {status?.unread && <p className="engine-problem bad">{status.unread}</p>}
       {status?.pending.map((gpu) => (
         <ColabLeft key={gpu.id} gpu={gpu} onStatus={setStatus} />
       ))}
@@ -337,7 +338,11 @@ function ColabCard({ store }: { store: Store }) {
         </div>
       ) : (
         <div className="machine-remove">
-          <button className="link" disabled={busy || status.held.length + status.pending.length > 0} onClick={() => change(null)}>
+          <button
+            className="link"
+            disabled={busy || !!status.unread || status.held.length + status.pending.length > 0}
+            onClick={() => change(null)}
+          >
             移除
           </button>
           <button className="link" disabled={busy} onClick={refresh}>

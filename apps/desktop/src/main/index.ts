@@ -39,7 +39,7 @@ import { LocalKernel } from './localKernel'
 import { readLocalPort, saveLocalPort } from './localPort'
 import { pasteOnGesture, takeGesture, watchGestures } from './pasteGate'
 import { trackSessions } from './proxy'
-import { busyDialog, mayQuit, QUIT_CHOICES, QuitQuestion } from './quitGuard'
+import { mayQuit, QUIT_CHOICES, QuitQuestion } from './quitGuard'
 import { agentTokenRequest, confirmAgentToken, ownAppImage, security, type AdminCalls } from './remote'
 import { AppWindow } from './appWindow'
 import { installAgent, type AgentInstallPlan } from './agentInstall'
@@ -699,7 +699,7 @@ const askQuit = () =>
       const [jobs, online] = await Promise.all([rpc('machineJobs', m.id), servers.online(entry)])
       return { ...jobs, online }
     },
-    confirm: async (message) => (await askWith(busyDialog(message))) === 1,
+    confirm: async (question) => (await askWith(question)) === 1,
     shutdown: async (id) => void (await rpc('machineShutdown', id)),
     release: async (id) => void (await rpc('colabRelease', id)),
     failed: (message) => dialog.showErrorBox('PiCreation 没有退出', message),

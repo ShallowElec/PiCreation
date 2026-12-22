@@ -17,7 +17,7 @@ export interface Reliance extends Work {
   /** Whether remote access is on, which lets other devices reach it. */
   remote: boolean
   machines: MachineInfo[]
-  colab: Pick<ColabStatus, 'held' | 'pending'>
+  colab: Pick<ColabStatus, 'held' | 'pending' | 'unread'>
 }
 
 /** Whether something besides the window relies on the kernel at `now`, so it must keep running. */
@@ -30,7 +30,9 @@ function reliedOn({ tokens, remote, machines, colab, runs, turns, downloads }: R
     runs.some((r) => r.state !== 'failed') ||
     turns > 0 ||
     downloads.some((d) => d.state === 'queued' || d.state === 'running' || d.state === 'verifying')
-  return paired || remote || machines.some(staysBilling) || colab.held.length + colab.pending.length > 0 || working
+  // One that cannot be told of may be there.
+  const gpus = colab.held.length + colab.pending.length > 0 || colab.unread !== undefined
+  return paired || remote || machines.some(staysBilling) || gpus || working
 }
 
 export interface KernelDeps {
