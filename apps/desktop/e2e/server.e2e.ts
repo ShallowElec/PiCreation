@@ -3,7 +3,8 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, type Page } from '@playwright/test'
-import { catalogIn, newHome, test } from './app'
+import { emptyCut } from '@picreation/kernel/shared/timeline'
+import { catalogIn, newHome, startKernel, test } from './app'
 
 // The browser is Chrome, launched once for the file by Playwright's worker-scoped `browser` (see browser.e2e.ts). The
 // gateway's pages are posted by the browser itself here: a test that sends the form with a hand-made `Origin` never sees
@@ -172,6 +173,25 @@ for (const [ended, signal] of [
       await server.stop()
     }
   })
+
+test('a kernel exports no film while the disk has less free than its command line names', async () => {
+  const { kernel, url } = await startKernel(newHome(), ['--disk-floor', String(2 ** 60)])
+  try {
+    const { origin, searchParams } = new URL(url)
+    // Nothing of this film is saved, which would be the reason if the disk had the room.
+    const output = { documentId: 'none', episodeId: 'none', cut: emptyCut('none'), format: 'webm', captions: 'none' }
+    const answer = await fetch(`${origin}/rpc/exportFilm`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${searchParams.get('token')}` },
+      body: JSON.stringify([output]),
+    })
+    expect(await answer.json()).toMatchObject({ error: '服务器磁盘空间不足' })
+  } finally {
+    const exited = new Promise((resolve) => kernel.once('exit', resolve))
+    kernel.kill('SIGTERM')
+    await exited
+  }
+})
 
 test('a kernel stops when what started it died before it listened', async () => {
   const home = newHome()
