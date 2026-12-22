@@ -34,6 +34,7 @@ import type { DiskInfo, JoinInfo, SignedOutWhy } from '@picreation/kernel/shared
 import { recipeSchema, runnableModels, type Recipe } from '@picreation/kernel/shared/image'
 import type { DownloadsState, ModelsState } from '@picreation/kernel/shared/models'
 import type { UpdateState } from '../shared/shell'
+import type { Draft } from './actions/image'
 import { backgroundKey, DEFAULT_BACKGROUND, restoreBackground, type CanvasBackground } from './background'
 import { api, client, onConnection, start } from './bridge'
 import { followGateway } from './gateway'
@@ -276,6 +277,11 @@ export interface State {
    */
   awaitingStart: AwaitedStart | null
   /**
+   * The new picture being written as this window's last page of the project went without making it, for the canvas to go
+   * on with as it opens (`useDraft`). Not saved in the project; this window keeps it (`keepStart`).
+   */
+  keptDraft: Draft | null
+  /**
    * The page opened the sample board the app came with and no card of it has been run yet: while nothing can run,
    * what its pictures lack waits to be told until the person runs one (`quietSample`).
    */
@@ -478,6 +484,7 @@ export class Store {
       sweeping: null,
       needsAsked: null,
       awaitingStart: null,
+      keptDraft: null,
       quietSample: false,
       writePrompt: null,
       promptDraft: null,
@@ -586,7 +593,7 @@ export class Store {
       const changedPerson = backgroundKey(session.principal) !== backgroundKey(this.#state.principal)
       this.set({
         ...fromSession(session),
-        ...(changedPerson ? { background: { ...DEFAULT_BACKGROUND }, start: {}, awaitingStart: null } : {}),
+        ...(changedPerson ? { background: { ...DEFAULT_BACKGROUND }, start: {}, awaitingStart: null, keptDraft: null } : {}),
         machines: null,
       })
       if (changedPerson)
@@ -636,31 +643,41 @@ const startKey = (dir: string) => `picreation.start.${dir}`
 
 /**
  * Takes what `storage` kept of how the person started the open project, then keeps it there as it changes: what they
- * wrote on its empty canvas (`State.start`), while that holds words, and the start its picture waits on
- * (`State.awaitingStart`). The page loads anew with each project it opens, and both are there again when the person
- * comes back to this one, as from the sample. A project without words is cleared away then, and a new one may get its
- * folder.
+ * wrote on its empty canvas (`State.start`), while that holds words, the start its picture waits on
+ * (`State.awaitingStart`), and a new picture still being written as the page went (`State.keptDraft`). The page loads
+ * anew with each project it opens, and all of it is there again when the person comes back to this one, as from the
+ * sample. A project without words is cleared away then, and a new one may get its folder.
  */
 export function keepStart(store: Store, storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>): void {
   const key = startKey(store.state.project.dir)
   /** Whose it is: on a server someone else may sign in here next. */
   const person = () => store.state.principal.account ?? store.state.principal.id
-  const { by, recipe, picked, offer, awaited } = JSON.parse(storage.getItem(key) ?? '{}') as StartDraft & {
+  const { by, recipe, picked, offer, awaited, draft } = JSON.parse(storage.getItem(key) ?? '{}') as StartDraft & {
     by?: string
     awaited?: AwaitedStart
+    draft?: Draft
   }
   if (by === person()) {
     // One an older version of the app wrote may not fit this one.
     const read = recipeSchema.safeParse(recipe)
-    store.set({ start: { ...(read.success && { recipe: read.data, picked }), offer } })
-    // The kernel answers an ask to the page that made it, which has gone.
-    if (awaited) store.set({ awaitingStart: { ...awaited, ask: 0, call: awaited.call === 'failed' ? 'failed' : 'taken' } })
+    const drafted = recipeSchema.safeParse(draft?.recipe)
+    const keptDraft = draft && drafted.success ? { ...draft, recipe: drafted.data } : null
+    store.set({ start: { ...(read.success && { recipe: read.data, picked }), offer }, keptDraft })
+    // The kernel answers an ask to the page that made it, which has gone. One a new picture waited on goes with that
+    // picture, or the next one written would wait on it instead.
+    if (awaited && (awaited.picture || keptDraft))
+      store.set({ awaitingStart: { ...awaited, ask: 0, call: awaited.call === 'failed' ? 'failed' : 'taken' } })
   }
-  let { start, awaitingStart } = store.state
+  let { start, awaitingStart, keptDraft } = store.state
   store.subscribe(() => {
-    if (store.state.start === start && store.state.awaitingStart === awaitingStart) return
-    ;({ start, awaitingStart } = store.state)
-    const kept = { ...(startWritten(store.state) && start), ...(awaitingStart?.picture && { awaited: awaitingStart }) }
+    const now = store.state
+    if (now.start === start && now.awaitingStart === awaitingStart && now.keptDraft === keptDraft) return
+    ;({ start, awaitingStart, keptDraft } = now)
+    const kept = {
+      ...(startWritten(now) && start),
+      ...(keptDraft && { draft: keptDraft }),
+      ...(awaitingStart && { awaited: awaitingStart }),
+    }
     if (Object.keys(kept).length) storage.setItem(key, JSON.stringify({ ...kept, by: person() }))
     else storage.removeItem(key)
   })
@@ -679,8 +696,9 @@ export function dropStart(dir: string): () => void {
   }
 }
 
-/** Whether the empty canvas's field holds words, which only this page knows of. */
-export const startWritten = (state: Pick<State, 'start'>): boolean => !!state.start.recipe?.prompt.trim()
+/** Whether something is written for the project that only this page knows of: words on its empty canvas, or a new picture. */
+export const startWritten = (state: Pick<State, 'start' | 'keptDraft'>): boolean =>
+  !!state.start.recipe?.prompt.trim() || state.keptDraft !== null
 
 /**
  * Whether what the sample board's pictures lack waits to be told: on the page that opened it, until a card of it is

@@ -85,5 +85,5 @@ export {
   updateFromCatalog,
   type CatalogOffer,
 } from './plugins'
-export { importedReport, projects } from './projects'
+export { beforeOpening, importedReport, projects } from './projects'
 export { sites } from './sites'

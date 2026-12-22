@@ -64,6 +64,11 @@ export function withDraft(doc: ProjectDocument, d: act.Draft): ProjectDocument {
   return { nodes: { ...doc.nodes, [DRAFT]: node }, edges: { ...doc.edges, ...Object.fromEntries(edges.map((e) => [e.id, e])) } }
 }
 
+/** Has the field one types in send what was typed, as leaving it does. */
+const leaveField = () => {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+}
+
 const draftSize = (recipe: act.Draft['recipe']) => ({ w: act.NODE_SIZE, h: (act.NODE_SIZE * recipe.height) / recipe.width })
 
 const draftRect = (d: act.Draft): Rect => {
@@ -158,10 +163,10 @@ export interface DraftState {
     exact?: boolean,
   ): void
   /**
-   * Makes the drafted picture. Leaving a draft with words or lines in it, for another view too, keeps it as a picture
-   * not run yet, which then waits on the start the draft waited on (`awaitingStart`) and runs once something can; one
-   * with neither goes, and the start with it. Words typed for another model before one that takes none was picked stay
-   * out of the picture and come back in the next draft, as a closed draft's do.
+   * Makes the drafted picture. Leaving a draft with words or lines in it, for another view or project too, keeps it as
+   * a picture not run yet, which then waits on the start the draft waited on (`awaitingStart`) and runs once something
+   * can; one with neither goes, and the start with it. Words typed for another model before one that takes none was
+   * picked stay out of the picture and come back in the next draft, as a closed draft's do.
    */
   finishDraft(start: boolean, others?: act.ModelPick[]): Promise<void>
   /**
@@ -191,8 +196,12 @@ export interface DraftState {
 
 /** The new picture being written, and pictures made from one recipe with several models until they are compared. */
 export function useDraft({ store, runs, byId, selection, setSelection, elsewhere, compare, pulse, firstPicture }: Drafting): DraftState {
-  const [draft, setDraftState] = useState<act.Draft | null>(null)
-  const draftRef = useRef<act.Draft | null>(null)
+  const [draft, setDraftState] = useState(store.state.keptDraft)
+  const draftRef = useRef(draft)
+  // Taken over from the page before, once.
+  useEffect(() => {
+    if (store.state.keptDraft) store.set({ keptDraft: null })
+  }, [store])
   /**
    * The words of the draft last closed, or those one left out as its model takes none, which the next draft without
    * words of its own starts with.
@@ -393,8 +402,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
   )
   const finishDraft = useCallback(
     (start: boolean, others?: act.ModelPick[]) => {
-      // Sends what is still being typed into the draft.
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+      leaveField()
       return makeDraft(start, others)
     },
     [makeDraft],
@@ -403,7 +411,36 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
   // Its field sends what was typed as it goes too, which is after this hook does; the keys are the next view's by then.
   const leaving = useRef(makeDraft)
   leaving.current = makeDraft
-  useEffect(() => () => queueMicrotask(() => void leaving.current(false)), [])
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      // Not as StrictMode runs an effect twice, which is over by then.
+      queueMicrotask(() => {
+        if (!mounted.current) void leaving.current(false)
+      })
+    }
+  }, [])
+  // Another project opened from the canvas loads the page anew without that.
+  useEffect(
+    () =>
+      act.beforeOpening(async () => {
+        if (draftRef.current) await finishDraft(false)
+      }),
+    [finishDraft],
+  )
+  // Loaded anew by anything else, as when another window opens another project, this window keeps the draft for when the
+  // project is open in it again; one with no words and no line goes, as a press away drops it.
+  useEffect(() => {
+    const keep = () => {
+      if (draftRef.current) leaveField()
+      const d = draftRef.current
+      store.set({ keptDraft: d && (d.recipe.prompt.trim() || d.inputs.length || d.feeds) ? d : null })
+    }
+    window.addEventListener('pagehide', keep)
+    return () => window.removeEventListener('pagehide', keep)
+  }, [store])
   const startDraft = useCallback(
     (
       at: Point,
@@ -467,8 +504,8 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       dropStart()
     },
     leaveDraft: async () => {
-      // Sends what is still being typed into the draft, which is what decides whether it stays.
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+      // What is still being typed into the draft decides whether it stays.
+      leaveField()
       const d = draftRef.current
       if (!d) return
       // Words typed for another model before one that takes none was picked are not shown, so they do not keep the

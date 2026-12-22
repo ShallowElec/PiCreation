@@ -2,7 +2,7 @@ import type { NodeRecord, Outcome } from '@picreation/core'
 import type { BackendInfo, RunState, Session } from '@picreation/kernel/shared/api'
 import { connectBlocker, defaultRecipe, IMAGE, PROMPT, readImage, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
 import { TEXT, type TextMode } from '@picreation/kernel/shared/text'
-import { act as react, createElement, useState } from 'react'
+import { act as react, createElement, StrictMode, useState } from 'react'
 import { expect, it, vi } from 'vitest'
 import * as act from '../../actions'
 import { api } from '../../bridge'
@@ -17,12 +17,19 @@ import { NOTHING } from './useScene'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test. Finishing a draft
-// blurs the focused element, which it tells from other things on the page by `HTMLElement`.
-vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+// blurs the focused element, which it tells from other things on the page by `HTMLElement`. What listens on the window
+// is kept for a test to tell it the page goes.
+const onWindow = vi.hoisted(() => {
+  const heard = new Map<string, () => void>()
+  vi.stubGlobal('window', {
+    HTMLIFrameElement: class {},
+    addEventListener: (type: string, listener: () => void) => heard.set(type, listener),
+    removeEventListener: (type: string) => heard.delete(type),
+  })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('HTMLElement', class {})
+  return heard
 })
 
 vi.mock(import('../../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
@@ -89,7 +96,8 @@ const mountDrafting = (
     const onCommit = (prompt: string) => changeDraft((d) => ({ ...d, recipe: { ...d.recipe, prompt } }))
     return createElement(Text, { name: '提示词', value: draft.recipe.prompt, onCommit })
   }
-  return mount(createElement(Canvas))
+  // Under StrictMode, as the app's page is, which runs each effect twice as it mounts.
+  return mount(createElement(StrictMode, null, createElement(Canvas)))
 }
 
 it.each<[string, NodeRecord]>([
@@ -528,6 +536,59 @@ it.each<[string, Outcome, string | undefined]>([
   await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], recipe))
   await react(() => seen.drafting.finishDraft(false))
   expect(store.state.start.recipe?.prompt).toBe(left)
+})
+
+it('a new picture being written is kept in this project, not run, before another opens from the canvas', async () => {
+  let made: (outcome: Outcome) => void = () => undefined
+  const execute = vi.spyOn(api, 'execute').mockReturnValueOnce(new Promise((resolve) => (made = resolve)))
+  execute.mockClear()
+  const run = vi.spyOn(api, 'run')
+  run.mockClear()
+  const another = vi.spyOn(api, 'newProject').mockResolvedValueOnce(null)
+  const store = storeOf({})
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], act.newRecipe(store, '雾中灯塔')))
+  let opening = Promise.resolve()
+  await page.settle(() => {
+    opening = act.projects.create()
+  })
+  const early = another.mock.calls.length
+  made({ ok: true, rev: 1, result: { id: 'a' } })
+  await react(() => opening)
+  expect({
+    sent: execute.mock.calls.map(([r]) => r.command),
+    early,
+    opened: another.mock.calls.length,
+    ran: run.mock.calls.length,
+  }).toEqual({
+    sent: ['node.create'],
+    early: 0,
+    opened: 1,
+    ran: 0,
+  })
+})
+
+it.each<[string, string, act.Draft['inputs'], boolean]>([
+  ['with words still being typed goes on once the project is open in the window again', '雾中灯塔', [], true],
+  ['with a line goes on too', '', [{ from: 'p', role: 'reference' }], true],
+  ['with neither goes, as a press away drops it', '', [], false],
+])('a new picture the page is loaded anew under, %s', async (_, typed, inputs, back) => {
+  const store = storeOf({})
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  await page.settle(() => seen.drafting.startDraft({ x: 3, y: 4 }, inputs, act.newRecipe(store)))
+  // The field typed in sends its words only as it is left.
+  const type = () => seen.drafting.changeDraft((d) => ({ ...d, recipe: { ...d.recipe, prompt: typed } }))
+  Object.assign(document, { activeElement: Object.assign(new HTMLElement(), { blur: type }) })
+  await page.settle(() => onWindow.get('pagehide')?.())
+  const written = seen.drafting.draft
+  expect(written?.recipe.prompt).toBe(typed)
+
+  const next = storeOf({})
+  next.set({ keptDraft: store.state.keptDraft })
+  mountDrafting(next, (s) => (seen = s))
+  expect({ draft: seen.drafting.draft, left: next.state.keptDraft }).toEqual({ draft: back ? written : null, left: null })
 })
 
 it.each<[string, TextMode | null]>([

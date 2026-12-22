@@ -33,11 +33,19 @@ function keep(report: ImportReport): void {
   }
 }
 
-/** The projects taken off the list whose 撤销 is still offered, each taking itself off at once when called. */
-const forgetting = new Set<() => Promise<void>>()
+/**
+ * What is done at once before another project opens from this page, as the page that then loads would undo or lose it: a
+ * project still waiting out its 撤销 comes off the list, and a new picture being written is kept (`beforeOpening`).
+ */
+const unfinished = new Set<() => Promise<void>>()
 
-/** Takes off the list at once every project still waiting out its 撤销: the page about to load would list them again. */
-const forgetNow = () => Promise.all([...forgetting].map((now) => now()))
+const finishNow = () => Promise.all([...unfinished].map((finish) => finish()))
+
+/** Has every way from this page to another project wait for `finish` first, until what it returns is called. */
+export function beforeOpening(finish: () => Promise<void>): () => void {
+  unfinished.add(finish)
+  return () => void unfinished.delete(finish)
+}
 
 /** Goes to the page of the project a server answered, if it did. */
 function go(answer: Navigation | null): void {
@@ -56,11 +64,11 @@ async function openAny(dirs: readonly string[]): Promise<Navigation | null> {
 }
 
 /**
- * Imports a project file and waits for it, keeping its report for the page that then loads anew with the project. The
- * projects still waiting out their 撤销 come off the list first, as that page would list them again.
+ * Imports a project file and waits for it, keeping its report for the page that then loads anew with the project, once
+ * what this page has unfinished is done.
  */
 async function opened(importing: () => Promise<ImportReport>): Promise<void> {
-  await forgetNow()
+  await finishNow()
   const imported = importing().then((report) => {
     keep(report)
     return report
@@ -94,7 +102,7 @@ export function importedReport(): ImportReport | null {
 
 export const projects = {
   async open(dir: string): Promise<void> {
-    await forgetNow()
+    await finishNow()
     go(await api.openProject(dir))
   },
 
@@ -104,7 +112,7 @@ export const projects = {
    * that; not when the kernel opened another project instead (`openProject`).
    */
   async locate(gone: string, dir: string, followed: (now: ProjectSummary) => void): Promise<void> {
-    await forgetNow()
+    await finishNow()
     const locating = (async () => {
       const before = new Set((await api.listProjects()).map((p) => p.dir))
       const answer = await api.openProject(dir, gone)
@@ -120,7 +128,7 @@ export const projects = {
 
   /** Opens a new project. */
   async create(): Promise<void> {
-    await forgetNow()
+    await finishNow()
     go(await api.newProject())
   },
 
@@ -148,7 +156,7 @@ export const projects = {
    * removes this one (`State.toRemove`).
    */
   async removeOpen(project: ToRemove, others: readonly string[]): Promise<void> {
-    await forgetNow()
+    await finishNow()
     const leaving = openAny(others).then((answer) => {
       removeNext(project)
       return answer
@@ -179,19 +187,19 @@ export const projects = {
     hidden(true)
     const now = () => {
       clearTimeout(later)
-      forgetting.delete(now)
+      unfinished.delete(now)
       return api.forgetProject(p.dir).then(listed, (error: unknown) => {
         hidden(false)
         failed(error)
       })
     }
     const later = setTimeout(() => void now(), ACTION_MS)
-    forgetting.add(now)
+    unfinished.add(now)
     toast(`已从列表移除「${p.name}」`, ACTION_MS, {
       label: '撤销',
       run: () => {
         clearTimeout(later)
-        forgetting.delete(now)
+        unfinished.delete(now)
         hidden(false)
       },
     })

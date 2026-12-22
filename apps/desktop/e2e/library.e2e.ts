@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { expect, type Locator, type Page } from '@playwright/test'
-import { canvasKeys, launch, launchAtStart, makePicture, media, newHome, node, openCurrentProject, test } from './app'
+import { canvasKeys, draftAt, launch, launchAtStart, makePicture, media, newHome, node, openCurrentProject, test } from './app'
 
 test('a returning owner chooses a project before seeing the canvas and can return to the list', async () => {
   const app = await launchAtStart()
@@ -415,6 +415,35 @@ for (const [where, make] of [
     }
   })
 }
+
+test('a new picture still being written outlasts another project opened from the canvas, and the page loaded anew', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await draftAt(window, [0.4, 0.3])
+    await window.keyboard.type('雾中灯塔')
+    await window.getByRole('button', { name: '项目菜单' }).click()
+    await window.getByRole('button', { name: '新建项目', exact: true }).click()
+    await expect(window.locator('.project-name')).toHaveText('未命名项目 2')
+
+    await window.getByRole('button', { name: '项目', exact: true }).click()
+    const home = window.getByRole('main', { name: '项目', exact: true })
+    await home.getByRole('button', { name: '打开「未命名项目」', exact: true }).click()
+    // Kept as a press away keeps it: a picture not run.
+    const cards = window.locator('.node')
+    await expect(cards.locator('.card2d-prompt')).toHaveText('雾中灯塔')
+    await expect(cards.locator('.card2d-media img')).toHaveCount(0)
+
+    await draftAt(window, [0.7, 0.3])
+    await window.keyboard.type('海边的红色灯塔')
+    await window.reload()
+    await openCurrentProject(window)
+    await expect(window.locator('.draft-card .card2d-field')).toHaveValue('海边的红色灯塔')
+    await expect(cards).toHaveCount(1)
+  } finally {
+    await app.close()
+  }
+})
 
 test('the library moves with the camera, and Escape flies back to where the project was', async () => {
   const app = await launch()
