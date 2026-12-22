@@ -964,6 +964,25 @@ describe('Session', () => {
     expect(await session.estimate(id, 'generate', undefined, planned && { ...params().recipe!, ...planned })).toEqual(expected)
   })
 
+  it('undoes each of a person’s stays in a field as one step, and keeps what someone else changed meanwhile', async () => {
+    const { session, create } = await open()
+    const id = create(params())
+    const write = (person: string, visit: string, recipe: object) =>
+      session.execute({ command: 'image.setRecipe', args: { id, recipe }, visit }, pageOf(person))
+    write('p1', 'first', { prompt: '雨' })
+    write('p2', 'first', { width: 64 })
+    write('p1', 'first', { prompt: '雨中的灯塔' })
+    write('p1', 'second', { prompt: '雨中的船' })
+    const back = () => {
+      session.bus.undoByActor('user:p1', { actor: 'user:p1' })
+      return readImage(session.bus.document.nodes[id])?.recipe
+    }
+    expect([back(), back()]).toMatchObject([
+      { prompt: '雨中的灯塔', width: 64 },
+      { prompt: '雾中灯塔', width: 64 },
+    ])
+  })
+
   describe('through the spend gate', () => {
     /** A session with a ¥0.4 budget, whose gate asks with `ask`, and a priced picture of two that costs ¥0.5. */
     async function gated(ask: SpendOptions['ask']) {

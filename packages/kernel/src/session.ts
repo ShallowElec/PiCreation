@@ -59,7 +59,7 @@ import { referencedAssets, unusedFiles, type AssetFile } from './assetUsage'
 import { appCommands } from './commands'
 import { estimate, type Pricing } from './estimate'
 import { throttleRuns } from './runsThrottle'
-import { undoTarget } from './undo'
+import { undoTarget, visitTurn } from './undo'
 import type { KeptRun, KeptRuns } from './keptRuns'
 import type { Ledger } from './ledger'
 import { unpaid, type Spend } from './spend'
@@ -376,11 +376,17 @@ export class Session {
    * an in-process caller, which is the owner. It has no default: a step left without its person on a server's kernel
    * is one nobody's undo takes.
    */
-  execute({ command, args, baseRev, documentId }: Request, principal: Principal | undefined): Outcome {
+  execute({ command, args, baseRev, documentId, visit }: Request, principal: Principal | undefined): Outcome {
     if (documentId !== undefined && documentId !== this.documentId)
       return { ok: false, code: 'stale', message: '项目已切换', rev: this.bus.rev }
     const by = { actor: actorOf(principal), ...this.stepAccount(accountOf(principal)) }
-    const outcome = this.bus.execute({ command, args, ...by, ...(baseRev === undefined ? {} : { baseRev }) })
+    const outcome = this.bus.execute({
+      command,
+      args,
+      ...by,
+      ...(baseRev === undefined ? {} : { baseRev }),
+      ...(visit === undefined ? {} : { turn: visitTurn(visit) }),
+    })
     // Retrying an identical draft after a failed write produces no changes and hence no broadcast to save it.
     if (['story.save', 'film.save', 'film.switch'].includes(command) && outcome.ok && this.#saved.state === 'failed') this.#saveDocument()
     return outcome

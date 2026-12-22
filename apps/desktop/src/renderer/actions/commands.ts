@@ -143,7 +143,8 @@ export function runPluginCommand(id: string): void {
 
 /**
  * Runs a command as the person, or as plugin `plugin` for its page components, and says what went wrong. A person who
- * said no when asked first chose so, and a write sent with `baseRev` that is stale is its sender's to tell.
+ * said no when asked first chose so, and a write sent with `baseRev` that is stale is its sender's to tell. The writes
+ * of one `visit`, an id made when the caret goes into a field, undo as one step.
  */
 export async function send(
   command: string,
@@ -151,8 +152,15 @@ export async function send(
   plugin?: string,
   baseRev?: number,
   documentId?: string,
+  visit?: string,
 ): Promise<Outcome | Declined> {
-  const request = { command, args, ...(baseRev === undefined ? {} : { baseRev }), ...(documentId === undefined ? {} : { documentId }) }
+  const request = {
+    command,
+    args,
+    ...(baseRev === undefined ? {} : { baseRev }),
+    ...(documentId === undefined ? {} : { documentId }),
+    ...(visit === undefined ? {} : { visit }),
+  }
   const outcome = await noteSending(
     (plugin ? api.pluginExecute(plugin, request) : api.execute(request)).catch((error: unknown) => {
       failed(error)
@@ -171,10 +179,10 @@ export async function send(
  * commands still on their way, or a run storing its results, wrote it since, it is sent again once the page has caught
  * up: the person knows their own changes, and a run never writes these lists.
  */
-async function sendSeen(store: Store, command: string, args: unknown): Promise<void> {
+async function sendSeen(store: Store, command: string, args: unknown, visit?: string): Promise<void> {
   for (;;) {
     const baseRev = store.state.rev
-    const outcome = await send(command, args, undefined, baseRev)
+    const outcome = await send(command, args, undefined, baseRev, undefined, visit)
     if (outcome.ok || outcome.code !== 'stale') return
     // A revision past the kernel's is of another document, such as one open before a restart: nothing to wait for.
     if (outcome.rev <= baseRev) {
@@ -376,10 +384,13 @@ export async function keepLiked(store: Store, id: string): Promise<void> {
   await removeResults(store, id, unliked, (sent) => `已删除 ${sent.length} ${isVideo(p) ? '段' : '张'}未喜欢的结果`)
 }
 
-/** Replaces picture `id`'s edit steps: adding, changing, moving, turning off and removing one all come here. */
-export async function setSteps(store: Store, id: string, steps: Step[]): Promise<void> {
+/**
+ * Replaces picture `id`'s edit steps: adding, changing, moving, turning off and removing one all come here. `visit` as
+ * in `send`.
+ */
+export async function setSteps(store: Store, id: string, steps: Step[], visit?: string): Promise<void> {
   if (!readImage(store.state.doc.nodes[id])) return
-  await sendSeen(store, 'image.setSteps', { id, steps })
+  await sendSeen(store, 'image.setSteps', { id, steps }, visit)
 }
 
 /** Shows variant `variant` of what step `step` of picture `id` made last, as one undo step. */
