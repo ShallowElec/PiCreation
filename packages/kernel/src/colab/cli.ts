@@ -456,8 +456,8 @@ export class ColabCli {
 
   /**
    * Stops the session `record` names, or with a damaged one the only session the CLI lists under job `id`; never `--all`,
-   * nor one the CLI picks. Answers whether that worked, and if not, whether Colab still runs a GPU that can be the job's;
-   * throws while that cannot be told.
+   * nor one the CLI picks. Answers whether that worked, and if not, whether Colab still runs a GPU that can be the job's,
+   * which with a damaged record is always so; throws while that cannot be told.
    */
   async #stop(id: string, record: ColabRecord | undefined, later: boolean): Promise<'stopped' | 'seen' | 'none'> {
     const own = (name: string) => name.startsWith(sessionPrefix(id))
@@ -472,7 +472,9 @@ export class ColabCli {
       )
       if (stopped) return 'stopped'
     }
-    if (record && !later) await this.#sameAccount(record)
+    // Only the record tells which account the job ran under, and another lists none of its sessions.
+    if (!record) return 'seen'
+    if (!later) await this.#sameAccount(record)
     // However `stop` failed, the GPU may be gone: given back by one that lost its answer, or ended by Colab or the person.
     // One listed without a name can be the job's, as a `new` that was cut off leaves it.
     return (await this.#sessions(id)).some(({ name, gpu }) => own(name) || (name === '?' && gpu)) ? 'seen' : 'none'
@@ -485,7 +487,8 @@ export class ColabCli {
   /** The Google account signed in, as the record of job `id` keeps it: a hash of its address, which names nobody, and the id. */
   async #account(id: string, signal?: AbortSignal): Promise<string> {
     const { stdout } = await this.#call({ id }, ['whoami'], signal)
-    const address = /^Email:\s+(\S.*)$/m.exec(stdout)?.[1]
+    // A sign-in that does not tell its address has a note there instead, the same for every account.
+    const address = /^Email:\s+(\S+@\S+)$/m.exec(stdout)?.[1]
     if (!address) throw new ColabCommandError('failed', 'check')
     return createHash('sha256').update(`${id} ${address}`).digest('hex')
   }

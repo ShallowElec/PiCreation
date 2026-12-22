@@ -193,6 +193,7 @@ it.each([
   ['the CLI cannot list the sessions', failed(SAID.unavailable)],
   ['the only GPU running has no name', listed('?')],
   ['several sessions run under its job', listed('picreation-broken-abc', 'picreation-broken-def')],
+  ['none is listed, as for another account than the job’s', ok('[colab] No active sessions found on server.\n')],
 ])('keeps a damaged record, and stops nothing, while %s', async (_, sessions) => {
   const commands = new Commands()
   commands.on.sessions = () => sessions
@@ -266,6 +267,15 @@ it.each([
   commands.account = account
   await expect(colab.release('node_31')).resolves.toEqual({ phase: 'released' })
   expect(commands.running).toEqual([])
+})
+
+it('asks for no GPU while the sign-in does not tell its account, as another could not be told from it later', async () => {
+  const commands = new Commands()
+  commands.account = '<unavailable: token has no userinfo.email scope>'
+
+  await run(new ColabCli({ dataDir: dir, runner: commands }), 'node_36')
+
+  expect(commands.actions).toEqual(['version', 'whoami'])
 })
 
 it('records the account a task runs under without its address', async () => {
