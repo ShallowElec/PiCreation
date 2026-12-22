@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { chmod, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -22,6 +22,8 @@ export interface ColabRecord {
   version: 1
   id: string
   session: string
+  /** Tells the Google account the job runs under from another (`#account`), without its address. */
+  account: string
   phase: ColabPhase
   createdAt: string
   updatedAt: string
@@ -90,8 +92,8 @@ export class ColabCommandError extends Error {
  * the code that asked, which is full of `auth` whatever went wrong.
  */
 const WORDS: [ColabFailure, RegExp][] = [
-  ['login', /To authorize colab-cli, visit this URL|^ColabRequestError: [\s\S]*:\s+(?:Unauthorized|Forbidden)\b/m],
-  ['offline', /HTTPSConnectionPool\(|'Connection aborted\.'/],
+  ['login', /To authorize colab-cli, visit this URL|^ColabRequestError: [\s\S]*:\s+(?:Unauthorized|Forbidden)\b|\('invalid_grant: /m],
+  ['offline', /HTTPSConnectionPool\(|'Connection aborted\.'|^\[colab\] whoami: tokeninfo request failed: /m],
   ['busy', /^\[colab\] Allocation refused \(precondition failed\)/m],
   ['quota', /^\[colab\] Backend rejected accelerator /m],
 ]
@@ -263,6 +265,7 @@ export class ColabCli {
     const availability = await this.add(signal)
     if (!availability.available) throw new Error(availability.reason ?? 'Google Colab CLI 不可用')
     if (await this.status(id)) throw new Error('这个任务已有 Google Colab 记录')
+    const account = await this.#account(id, signal)
 
     const now = this.#now()
     const record: ColabRecord = {
@@ -271,6 +274,7 @@ export class ColabCli {
       session: `${sessionPrefix(id)}${this.#id()
         .replaceAll(/[^A-Za-z0-9]/g, '')
         .slice(0, 12)}`,
+      account,
       phase: 'allocating',
       createdAt: now.toISOString(),
       updatedAt: now.toISOString(),
@@ -375,7 +379,7 @@ export class ColabCli {
     const none = asked.status === 'rejected' && asked.reason instanceof ColabCommandError && REFUSED.has(asked.reason.failure)
     // Whatever can still be written about it: the record from before `new` already counts the GPU as held, and a full
     // disk must not keep it so.
-    const left = none ? null : await this.#stop(id, record?.session).then((gone) => (gone ? null : unclear()), unclear)
+    const left = none ? null : await this.#stop(id, record, !allocated).then((gone) => (gone ? null : unclear()), unclear)
     if (left === null) await this.#forget(id)
     else {
       this.#unclear.set(id, left)
@@ -388,23 +392,39 @@ export class ColabCli {
   }
 
   /**
-   * Stops `session`, that of job `id`, or with a damaged record the one session the CLI lists under the job; never
-   * `--all`, nor one the CLI picks. Answers whether the job's GPU is gone, and throws while that cannot be told.
+   * Stops the session `record` names, or with a damaged one the only session the CLI lists under job `id`; never `--all`,
+   * nor one the CLI picks. Answers whether the job's GPU is gone, and throws while that cannot be told. `later` than
+   * right after the job, another account may be signed in.
    */
-  async #stop(id: string, session?: string): Promise<boolean> {
-    if (session !== undefined) {
-      const stopped = await this.#call({ id }, ['stop', '--session', session]).then(
+  async #stop(id: string, record: ColabRecord | undefined, later: boolean): Promise<boolean> {
+    const own = (name: string) => name.startsWith(sessionPrefix(id))
+    // Another account finds no session, and has the CLI forget the name of this one. Right after the job, which asked who
+    // is signed in as it began, `stop` goes first: a kernel that is closing waits only so long.
+    if (record && later) await this.#sameAccount(record)
+    const names = record ? [record.session] : (await this.#sessions(id)).map(({ name }) => name).filter(own)
+    if (names.length === 1) {
+      const stopped = await this.#call({ id }, ['stop', '--session', names[0]!]).then(
         () => true,
         () => false,
       )
       if (stopped) return true
     }
+    if (record && !later) await this.#sameAccount(record)
     // However `stop` failed, the GPU may be gone: given back by one that lost its answer, or ended by Colab or the person.
-    const sessions = await this.#sessions(id)
-    const own = sessions.filter(({ name }) => name.startsWith(sessionPrefix(id)))
-    if (session === undefined && own.length === 1) return this.#stop(id, own[0]!.name)
-    // One without a name can be the job's, as a `new` that was cut off leaves it.
-    return own.length === 0 && !sessions.some(({ name, gpu }) => name === '?' && gpu)
+    // One listed without a name can be the job's, as a `new` that was cut off leaves it.
+    return !(await this.#sessions(id)).some(({ name, gpu }) => own(name) || (name === '?' && gpu))
+  }
+
+  async #sameAccount({ id, account }: ColabRecord): Promise<void> {
+    if ((await this.#account(id)) !== account) throw new Error('请登录开始任务时使用的 Google 账号')
+  }
+
+  /** The Google account signed in, as the record of job `id` keeps it: a hash of its address, which names nobody, and the id. */
+  async #account(id: string, signal?: AbortSignal): Promise<string> {
+    const { stdout } = await this.#call({ id }, ['whoami'], signal)
+    const address = /^Email:\s+(\S.*)$/m.exec(stdout)?.[1]
+    if (!address) throw new ColabCommandError('failed', 'check')
+    return createHash('sha256').update(`${id} ${address}`).digest('hex')
   }
 
   /** Job `id` holds no GPU: its files go, and it counts as released even while they cannot. */
@@ -562,6 +582,7 @@ function isRecord(value: unknown): value is ColabRecord {
     typeof record.session === 'string' &&
     record.session.startsWith(sessionPrefix(record.id)) &&
     /^[a-zA-Z0-9_-]{1,64}$/.test(record.session) &&
+    typeof record.account === 'string' &&
     typeof record.phase === 'string' &&
     PHASES.has(record.phase as ColabPhase) &&
     typeof record.createdAt === 'string' &&

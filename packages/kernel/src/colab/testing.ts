@@ -41,6 +41,9 @@ ${traceback('EOFError: EOF when reading a line')}`,
   unauthorized: answered("\nUnauthorized (Run 'colab test-public-api' or 'colab whoami' to check auth access)"),
   forbidden: answered('Forbidden \n(Tunnel API access denied; pass --public-api to use the Public API)'),
   unavailable: answered('Service \nUnavailable'),
+  revoked:
+    "[colab] whoami: failed to refresh credentials: ('invalid_grant: Token has been expired or revoked.', {'error': 'invalid_grant', 'error_description': 'Token has been expired or revoked.'})\n",
+  unknown: '[colab] whoami: tokeninfo request failed: <urlopen error [Errno -2] Name or service not known>\n',
   offline: traceback(
     "ConnectionError: HTTPSConnectionPool(host='colab.research.google.com', \nport=443): Max retries exceeded with url: /tun/m/assignments?authuser=0",
   ),

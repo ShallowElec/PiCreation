@@ -85,7 +85,15 @@ afterEach(async () => {
 })
 
 /** The record of a task whose kernel ended in the middle of it. */
-const RECORD = { version: 1, id: 'unconfirmed', session: 'picreation-unconfirmed-abc', phase: 'running', createdAt: '', updatedAt: '' }
+const RECORD = {
+  version: 1,
+  id: 'unconfirmed',
+  session: 'picreation-unconfirmed-abc',
+  account: '',
+  phase: 'running',
+  createdAt: '',
+  updatedAt: '',
+}
 
 /** Leaves `text` as the record of task `id`, as a kernel that ended in the middle of it does. */
 async function recorded(id: string, text: string) {

@@ -63,7 +63,7 @@ it('runs only the fixed T4 recipe and removes private state after a confirmed re
   await colab.settled()
 
   expect(stages).toEqual(['申请 T4', '上传底图与参数', '生成图片', '下载图片'])
-  expect(commands.actions).toEqual(['version', 'new', 'upload', 'upload', 'upload', 'upload', 'exec', 'download', 'stop'])
+  expect(commands.actions).toEqual(['version', 'whoami', 'new', 'upload', 'upload', 'upload', 'upload', 'exec', 'download', 'stop'])
   expect(commands.calls).toContainEqual(expect.arrayContaining(['new', '--session', 'picreation-node_1-worker1', '--gpu', 'T4']))
   expect(commands.calls).toContainEqual(expect.arrayContaining(['upload', `${colabSd15Recipe.remoteDir}/${colabSd15Recipe.input}`]))
   expect(commands.calls).toContainEqual(expect.arrayContaining(['upload', `${colabSd15Recipe.remoteDir}/${colabSd15Recipe.task}`]))
@@ -141,7 +141,15 @@ async function recorded(id: string, text: string) {
   await writeFile(join(dir, 'records', `${id}.json`), text)
 }
 
-const RECORD = { version: 1, id: 'broken', session: 'picreation-broken-abc', phase: 'running', createdAt: '', updatedAt: '' }
+const RECORD = {
+  version: 1,
+  id: 'broken',
+  session: 'picreation-broken-abc',
+  account: '',
+  phase: 'running',
+  createdAt: '',
+  updatedAt: '',
+}
 const DAMAGED: [string, string][] = [
   ['an empty record', ''],
   ['a record cut short', '{"version":1,"id":"bro'],
@@ -223,6 +231,60 @@ it.each([
   await expect(new ColabCli({ dataDir: dir, runner: commands }).pending()).resolves.toEqual([])
 })
 
+it.each([
+  ['during its task', 'download'],
+  ['since', 'stop'],
+] as const)('leaves a GPU alone and unreleased while another Google account, signed in %s, cannot see it', async (_, action) => {
+  const commands = new Commands()
+  const { account } = commands
+  commands.on[action] = async (go) => {
+    const did = action === 'stop' ? failed(SAID.unavailable) : await go()
+    commands.account = 'other@example.com'
+    return did
+  }
+  const colab = new ColabCli({ dataDir: dir, runner: commands })
+  await run(colab, 'node_31')
+  await expect(left(colab)).resolves.toEqual(['node_31'])
+  delete commands.on[action]
+
+  const asked = commands.actions.length
+  await expect(colab.release('node_31')).resolves.toMatchObject({ releaseError: `请登录开始任务时使用的 Google 账号。${UNCLEAR}` })
+  expect(commands.actions.slice(asked)).toEqual(['whoami'])
+
+  commands.account = account
+  await expect(colab.release('node_31')).resolves.toEqual({ phase: 'released' })
+  expect(commands.running).toEqual([])
+})
+
+it('records the account a task runs under without its address', async () => {
+  const commands = new Commands()
+  let kept = ''
+  commands.on.new = async (go) => {
+    kept = await readFile(join(dir, 'records', 'node_32.json'), 'utf8')
+    return go()
+  }
+
+  await run(new ColabCli({ dataDir: dir, runner: commands }), 'node_32')
+
+  expect(kept).toContain('"account":"')
+  expect(kept).not.toContain('someone')
+})
+
+it.each([
+  ['nobody is signed in', SAID.signIn, '请在终端运行 colab sessions 登录'],
+  ['the sign-in was taken back', SAID.revoked, '请在终端运行 colab sessions 登录'],
+  ['Google does not answer who is', SAID.unknown, '无法连接 Google Colab，请检查网络'],
+])('asks for no GPU while %s', async (_, stderr, message) => {
+  const commands = new Commands()
+  commands.on.whoami = () => failed(stderr)
+  const colab = new ColabCli({ dataDir: dir, runner: commands })
+
+  await expect(colab.execute('node_33', png(), { prompt: '海', seed: 0 })).rejects.toThrow(message)
+
+  expect(commands.actions).not.toContain('new')
+  await expect(colab.pending()).resolves.toEqual([])
+})
+
 it('gives back the GPU of a `new` that failed after it got one', async () => {
   const commands = new Commands()
   commands.on.new = async (go) => {
@@ -233,7 +295,7 @@ it('gives back the GPU of a `new` that failed after it got one', async () => {
 
   await run(colab, 'node_3')
 
-  expect(commands.actions).toEqual(['version', 'new', 'stop'])
+  expect(commands.actions).toEqual(['version', 'whoami', 'new', 'stop'])
   expect(commands.calls.flat()).not.toContain('--all')
   expect(commands.running).toEqual([])
   await expect(colab.pending()).resolves.toEqual([])
@@ -272,7 +334,7 @@ it.each([
   expect(commands.actions).toContain('stop')
 })
 
-it.each(['new', 'upload', 'exec', 'download', 'stop'] as const)(
+it.each(['whoami', 'new', 'upload', 'exec', 'download', 'stop'] as const)(
   'logs that %s failed with its exit code, never what it wrote',
   async (action) => {
     const commands = new Commands()
