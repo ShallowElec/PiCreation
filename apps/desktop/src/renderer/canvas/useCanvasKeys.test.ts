@@ -121,16 +121,30 @@ it('a paste the shell makes for a menu’s 粘贴 lands where the menu was, and 
   const { paste } = keyHandlers({
     store,
     scene: {},
-    pointer: { current: null },
+    view: { camera: { x: 20, y: 10, z: 2 } },
+    local: (e: PointerEvent) => ({ x: e.clientX, y: e.clientY }),
     center: () => ({ x: 0, y: 0 }),
     menuPaste: { current: { x: 40, y: 50 } },
     bring: { bringIn, busyElsewhere: () => false },
   } as unknown as Parameters<typeof keyHandlers>[0])
-  const words = { clipboardData: { files: [], getData: (type: string) => (type === 'text/plain' ? '雾中灯塔' : '') }, preventDefault() {} }
-  paste(words as unknown as ClipboardEvent)
-  paste(words as unknown as ClipboardEvent)
+  vi.stubGlobal('HTMLElement', class {})
+  function Keys() {
+    useCanvasKeys({ paste } as CanvasKeys, { current: null })
+    return null
+  }
+  const page = mount(createElement(Keys))
+  const words = { files: [], getData: (type: string) => (type === 'text/plain' ? '雾中灯塔' : '') }
+  const pasteWords = () => window.dispatchEvent(Object.assign(new Event('paste'), { clipboardData: words }))
+  // The project bar overlaps the canvas but is a sibling of it, so only the window hears this move.
+  window.dispatchEvent(Object.assign(new Event('pointermove'), { clientX: 120, clientY: 30 }))
+  pasteWords()
+  pasteWords()
+  window.dispatchEvent(Object.assign(new Event('pointerout'), { relatedTarget: null }))
+  pasteWords()
+  page.show(null)
   expect(bringIn.mock.calls.map(([, at]) => at)).toEqual([
     { x: 40, y: 50 },
+    { x: 50, y: 10 },
     { x: 0, y: 0 },
   ])
 })
@@ -143,7 +157,6 @@ function pasted(scopes: string[], data: { files: File[]; getData(type: string): 
   const { paste } = keyHandlers({
     store,
     scene: {},
-    pointer: { current: null },
     center: () => ({ x: 0, y: 0 }),
     menuPaste: { current: null },
     bring: { bringIn, busyElsewhere: () => false },

@@ -62,7 +62,7 @@ export interface CanvasKeys {
   deselect(): void
   /** Copies or cuts the selection; not called while a field or the settings have the keys, or text is selected. */
   copy(e: ClipboardEvent, cut: boolean): void
-  paste(e: ClipboardEvent): void
+  paste(e: ClipboardEvent, pointer?: Pick<PointerEvent, 'clientX' | 'clientY'>): void
 }
 
 /**
@@ -132,15 +132,27 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
     const onCut = (e: ClipboardEvent) => {
       if (copying(e)) latest.current.copy(e, true)
     }
-    const onPaste = (e: ClipboardEvent) => {
-      if (ours(e)) latest.current.paste(e)
+    // The floating project bar is outside the canvas in the DOM. Crossing it must not send a paste to the centre.
+    let pointer: Pick<PointerEvent, 'clientX' | 'clientY'> | undefined
+    const move = ({ clientX, clientY }: PointerEvent) => {
+      pointer = { clientX, clientY }
     }
+    const leave = (e: PointerEvent) => {
+      if (e.relatedTarget === null) pointer = undefined
+    }
+    const onPaste = (e: ClipboardEvent) => {
+      if (ours(e)) latest.current.paste(e, pointer)
+    }
+    window.addEventListener('pointermove', move, true)
+    window.addEventListener('pointerout', leave, true)
     window.addEventListener('keydown', down)
     window.addEventListener('keyup', up)
     window.addEventListener('paste', onPaste)
     window.addEventListener('copy', onCopy)
     window.addEventListener('cut', onCut)
     return () => {
+      window.removeEventListener('pointermove', move, true)
+      window.removeEventListener('pointerout', leave, true)
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
       window.removeEventListener('paste', onPaste)
@@ -190,8 +202,7 @@ interface KeyTargets {
   tidy(): void
   navigation: Navigation
   center(): Point
-  /** Where the pointer is over the canvas, on screen; pasted things land there. */
-  pointer: RefObject<Point | null>
+  local(e: Pick<PointerEvent, 'clientX' | 'clientY'>): Point
   /** Where the paste the shell makes for a menu's 粘贴 lands, on the canvas; the next paste event takes it. */
   menuPaste: RefObject<Point | null>
   bring: Pick<BringIn, 'bringIn' | 'busyElsewhere'>
@@ -369,7 +380,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       if (only && copied.nodes.length === 1) void act.copyImage(store, only.key, words).catch(act.failed)
       if (cut) void act.remove(copied.nodes.map((n) => n.key))
     },
-    paste: (e) => {
+    paste: (e, pointer) => {
       const menu = t.menuPaste.current
       t.menuPaste.current = null
       const data = e.clipboardData
@@ -381,7 +392,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       // (`own`) brings it in where it only looks. One that may edit but not open projects is refused by the kernel in its
       // words; one that may do neither is told it only looks, as for anything else.
       if (holds(store.state, 'edit') || (what.kind === 'project' && holds(store.state, 'own')))
-        t.bring.bringIn(what, menu ?? (t.pointer.current ? toWorld(view.camera, t.pointer.current) : center()))
+        t.bring.bringIn(what, menu ?? (pointer ? toWorld(view.camera, t.local(pointer)) : center()))
       else toast(ASK_TO_EDIT)
     },
   }

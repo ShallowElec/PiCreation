@@ -101,7 +101,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const [selection, setSelectionState] = useState<ReadonlySet<string>>(NOTHING)
   const [edgeSelected, setEdgeSelected] = useState<string | null>(null)
   const gestureState = useGesture()
-  const { gesture, gestureRef, pointer } = gestureState
+  const { gesture, gestureRef } = gestureState
   const rootRef = useRef<HTMLDivElement>(null)
   const worldRef = useRef<HTMLDivElement>(null)
   const menuPaste = useRef<Point | null>(null)
@@ -471,7 +471,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     tidy: tidySelected,
     navigation,
     center,
-    pointer,
+    local,
     menuPaste,
     bring,
   })
@@ -896,7 +896,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         wires.hoverCard(over.closest('[data-node]')?.getAttribute('data-node') ?? null)
       }}
       onPointerLeave={() => {
-        pointerHandlers.onPointerLeave()
         wires.hover(null)
         wires.hoverCard(null)
       }}

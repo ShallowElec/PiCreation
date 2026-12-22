@@ -61,8 +61,6 @@ export interface GestureState {
   subscribe(listener: () => void): () => void
   /** The box being dragged to select, which each move sizes directly. */
   marquee: RefObject<HTMLDivElement | null>
-  /** Where the pointer is over the canvas, on screen; null when it is elsewhere. Pasted things land there. */
-  pointer: RefObject<Point | null>
 }
 
 /**
@@ -72,7 +70,6 @@ export interface GestureState {
 export function useGesture(): GestureState {
   const [gesture, setGesture] = useState<Gesture | null>(null)
   const gestureRef = useRef<Gesture | null>(null)
-  const pointer = useRef<Point | null>(null)
   const marquee = useRef<HTMLDivElement>(null)
   const listeners = useRef(new Set<() => void>()).current
   const follow = useCallback(
@@ -96,7 +93,7 @@ export function useGesture(): GestureState {
     },
     [listeners],
   )
-  return { gesture, gestureRef, track, follow, subscribe, marquee, pointer }
+  return { gesture, gestureRef, track, follow, subscribe, marquee }
 }
 
 interface Gestures {
@@ -158,7 +155,7 @@ export function usePointerGestures(input: Gestures) {
   const { finishDraft, pickingForDraft, startDraft, enterEdit, focus, scene, setSelection, setEdgeSelected, landing, wireAt, dragOut } =
     input
   const { items, cards, frames, byId, cardById, frameById, membersOfFrame, hidden, index, selected } = scene
-  const { gestureRef, track, follow, pointer } = state
+  const { gestureRef, track, follow } = state
   /** The fingers on the canvas, two at most, in the order they went down. */
   const fingers = useRef(new Map<number, Finger>()).current
   /** The last tap let go, which the next may make a double tap with. */
@@ -321,7 +318,6 @@ export function usePointerGestures(input: Gestures) {
   }
 
   const onPointerMove = (e: React.PointerEvent) => {
-    pointer.current = local(e)
     const at = local(e)
     const held = contextPress.current
     if (held && Math.hypot(at.x - held.at.x, at.y - held.at.y) > (held.touch ? TOUCH_SLOP : CLICK_SLOP)) contextPress.current = null
@@ -536,7 +532,6 @@ export function usePointerGestures(input: Gestures) {
       fingers.delete(e.pointerId)
       track(null)
     },
-    onPointerLeave: () => (pointer.current = null),
     onDoubleClick: (e: React.MouseEvent) => {
       if (lastPointer.current !== 'touch') doubleClick(e)
     },
