@@ -49,10 +49,10 @@ export interface PictureVerbs {
   edit?: () => void
   /** 做同款: starts a new picture with the settings of its result `result`, by default the one it shows. */
   same(result?: number): void
-  /** 用作参考: starts a new draft with it as the reference. */
-  reference(): void
-  /** 图生视频: starts a video draft or asks how the picture should be used. It never runs the draft. */
-  imageToVideo?: () => void
+  /** 用作参考: starts a new draft with it as the reference, or asks by `from`, the control picked, which model to use. */
+  reference(from: Element | null): void
+  /** 图生视频: starts a video draft, or asks by `from` how the picture should be used. It never runs the draft. */
+  imageToVideo?: (from: Element | null) => void
   /** 对比 of the result it shows with the one beside it, as C does with the picture alone selected. */
   compare?: () => void
 }

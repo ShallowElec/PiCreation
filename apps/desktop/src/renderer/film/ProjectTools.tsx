@@ -5,7 +5,7 @@ import type { StoryDraft } from '@picreation/kernel/shared/story'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
-import { bringIntoSight, send } from '../actions/commands'
+import { send } from '../actions/commands'
 import { randomId } from '../bridge'
 import * as icon from '../icons'
 import { holds, useStore, type Store } from '../store'
@@ -169,8 +169,9 @@ async function addCard(store: Store, source: FilmSource) {
     store.state.documentId,
   )
   if (!result.ok) return
-  store.set({ workspace: 'canvas', storyAt: null })
-  await bringIntoSight(store, [(result.result as { id: string }).id])
+  // The canvas looks for the card it is to show among what it draws.
+  await store.caughtUp()
+  store.set({ workspace: 'canvas', storyAt: null, focusShot: null, showNode: (result.result as { id: string }).id })
 }
 
 export function ProjectTools({
@@ -206,7 +207,7 @@ export function ProjectTools({
   const showCard = async (id: string) => {
     if (before && !(await before())) return
     close()
-    store.set({ workspace: 'canvas', storyAt: null, showNode: id })
+    store.set({ workspace: 'canvas', storyAt: null, focusShot: null, showNode: id })
   }
   return (
     <>

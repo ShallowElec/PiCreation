@@ -198,6 +198,24 @@ it('图生视频, 用作参考 and 做同款 are visible picture actions in that
   })
 })
 
+it('图生视频 says what asked for it: its button on the toolbar, or where the right-click menu stood', async () => {
+  const imageToVideo = vi.fn()
+  const verbs = vi.fn((_id: string, _menu?: object) => ({ variant: none, same: none, reference: none, imageToVideo }))
+  const store = withInputs()
+  const toolbar = mount(<CardTools store={store} id="p" verbs={verbs('p')} />)
+  await toolbar.click(toolbar.said().find((name) => name.startsWith('图生视频')) ?? '')
+  expect(imageToVideo).toHaveBeenLastCalledWith(expect.objectContaining({ nodeName: 'BUTTON', textContent: '图生视频' }))
+  const got: { now?: ReturnType<typeof useAdding> } = {}
+  function Menu() {
+    got.now = useAdding({ store, scene: { selected: new Set(['p']) }, verbs } as unknown as Parameters<typeof useAdding>[0])
+    return null
+  }
+  const card = { closest: () => ({ getAttribute: () => 'p' }) } as unknown as Element
+  await mount(<Menu />).settle(() => got.now?.context({ x: 300, y: 200 }, card))
+  entry(got.now?.cardEntries('p') ?? [], '图生视频')?.run()
+  expect({ menu: verbs.mock.lastCall?.[1], from: imageToVideo.mock.lastCall?.[0] }).toEqual({ menu: { x: 300, y: 200 }, from: null })
+})
+
 it('keeps creation tools together and the card’s duplicate like action in More', async () => {
   const verbs = { variant: none, same: none, reference: none, imageToVideo: none, focus: none, edit: none }
   const toolbar = mount(<CardTools store={withInputs()} id="p" verbs={verbs} />)

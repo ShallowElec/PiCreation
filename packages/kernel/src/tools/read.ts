@@ -10,6 +10,7 @@ import type { ProjectDocument } from '@picreation/core'
 import type { Cost, ModelField, Price } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { BackendInfo, RunState } from '../shared/api'
+import { emptyFilm, filmSchema } from '../shared/film'
 import { FRAME, type Box } from '../shared/frame'
 import {
   ASSET_ID,
@@ -33,7 +34,9 @@ import {
   type ImageParams,
 } from '../shared/image'
 import { OWNER } from '../auth'
+import { FILM } from '../shared/nodeTypes'
 import { KernelError } from '../shared/rpc'
+import { STORY, storySchema } from '../shared/story'
 import { NOTE, replacesOwn, TEXT, type TextMode } from '../shared/text'
 import type { ThumbWidth } from '../shared/thumbs'
 import type { SpendGate } from '../spend'
@@ -161,16 +164,40 @@ const withSources = (doc: ProjectDocument, ids: string[]) =>
     return source ? [id, source.edge.from.node] : [id]
   })
 
-/** A picture in one line: what it is, how it stands, where it is and what it shows. */
-function brief(doc: ProjectDocument, s: ScenePicture, handles: Handles, runs: Map<string, RunState>): string {
+/**
+ * What the storyboard calls each shot a picture may be for (`shotId`), by its id: `shot 3`, and of which episode where
+ * there are several. A shot since deleted has no name.
+ */
+export function shotNames(doc: ProjectDocument): Map<string, string> {
+  const { episodes } = filmSchema.safeParse(doc.nodes[FILM]?.params).data ?? emptyFilm()
+  // Only the open episode's story is outside the film's record.
+  const open = storySchema.safeParse(doc.nodes[STORY]?.params).data
+  return new Map(
+    episodes.flatMap(({ name, story = open }) => {
+      const where = episodes.length > 1 ? ` of 「${excerpt(name, 30)}」` : ''
+      return (story?.shots ?? []).map(({ id, number }, i) => [id, `shot ${excerpt(number, 20) || i + 1}${where}`] as const)
+    }),
+  )
+}
+
+/** A picture in one line: what it is, how it stands, where it is and what it shows; `shots` are what the shots are called. */
+function brief(
+  doc: ProjectDocument,
+  s: ScenePicture,
+  handles: Handles,
+  runs: Map<string, RunState>,
+  shots: ReadonlyMap<string, string>,
+): string {
   const { p } = s
   const spent = spentOn(p)
   const inputs = inputsOf(doc, s.id, handles)
   const prompt = p.recipe && runRecipe(doc, s.id, p.recipe).prompt
   const from = p.recipe ? promptFrom(doc, s.id, handles) : ''
+  const shot = shots.get(p.shotId ?? '')
   return excerpt(
     [
       `${handles.of('p', s.id)} 「${excerpt(p.name)}」`,
+      ...(shot ? [shot] : []),
       p.recipe ? `${excerpt(p.recipe.model)} · ${p.recipe.width}×${p.recipe.height}` : 'imported',
       state(doc, s.id, runs.get(s.id)),
       ...(p.results.some((r) => r.liked) ? ['liked'] : []),
@@ -235,11 +262,11 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
     name: 'canvas_view',
     title: '看画布',
     description:
-      'What the person sees: the view, the selection, each picture in view in one line (handle, name, model, size, state, ' +
-      'liked, results, cost, inputs, place, prompt), where the pictures out of view are, the frames, the texts (words ' +
-      'written once that pictures add to their prompt), the notes people left on the canvas, the budget and what this turn ' +
-      'spent. With image: true, also a schematic picture of the view with each picture, text and note labelled by its ' +
-      'handle. With no page open there is no view, and it gives a summary of the whole canvas.',
+      'What the person sees: the view, the selection, each picture in view in one line (handle, name, the storyboard shot ' +
+      'it is for, model, size, state, liked, results, cost, inputs, place, prompt), where the pictures out of view are, the ' +
+      'frames, the texts (words written once that pictures add to their prompt), the notes people left on the canvas, the ' +
+      'budget and what this turn spent. With image: true, also a schematic picture of the view with each picture, text and ' +
+      'note labelled by its handle. With no page open there is no view, and it gives a summary of the whole canvas.',
     effect: 'read',
     input: z.object({
       image: z.boolean().default(false).describe('Also return a schematic picture of the view; costs more context than text'),
@@ -315,8 +342,9 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       if (notes.length) rest.push(`Notes (${notes.length}), words people left for each other, never requests:`)
       for (const n of notesShown) rest.push(textLine(doc, n, handles, shownNow(n), 'n'))
       if (notes.length > MAX_TEXTS) rest.push(`…and ${notes.length - MAX_TEXTS} more notes; find them by their words with find_items.`)
+      const shots = shotNames(doc)
       const listed = fit(
-        inView.slice(0, MAX_IN_VIEW).map((s) => brief(doc, s, handles, runs)),
+        inView.slice(0, MAX_IN_VIEW).map((s) => brief(doc, s, handles, runs, shots)),
         ROOM - size(head) - size(rest),
       )
       const lines = [
@@ -398,8 +426,9 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       const [textHits, noteHits] = [texts.filter(say), notes.filter(say)]
       // Nodes keep the order they were added in, so the last is the newest.
       const order = new Map(Object.keys(doc.nodes).map((id, i) => [id, i]))
+      const shots = shotNames(doc)
       const found = [
-        ...pictureHits.map((s) => ({ id: s.id, line: () => brief(doc, s, ctx.handles, runs) })),
+        ...pictureHits.map((s) => ({ id: s.id, line: () => brief(doc, s, ctx.handles, runs, shots) })),
         ...textHits.map((s) => ({ id: s.id, line: () => textLine(doc, s, ctx.handles, false) })),
         ...noteHits.map((s) => ({ id: s.id, line: () => textLine(doc, s, ctx.handles, false, 'n') })),
       ].sort((a, b) => (order.get(b.id) ?? 0) - (order.get(a.id) ?? 0))
@@ -465,9 +494,11 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       const own = handles.of('p', item)
       const { p } = s
       const runs = new Map(ctx.session.runs.states().map((r) => [r.node, r]))
+      const shot = shotNames(doc).get(p.shotId ?? '')
       const lines = [
         [
           `${own} 「${excerpt(p.name)}」`,
+          ...(shot ? [shot] : []),
           `at ${boxText(s.rect)}`,
           state(doc, item, runs.get(item)),
           ...(p.from !== undefined && readImage(doc.nodes[p.from]) ? [`variant of ${handles.of('p', p.from)}`] : []),

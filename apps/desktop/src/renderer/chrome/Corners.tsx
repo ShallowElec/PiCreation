@@ -109,6 +109,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const workspace = useStore(store, (s) => s.workspace)
   const inStory = workspace !== 'canvas'
   const library = useStore(store, (s) => s.library)
+  // On the way back from the projects the camera is still theirs, and a canvas left before it has landed would keep it.
+  const inLibrary = useStore(store, (s) => s.library || s.focus.library)
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
   const history = useStore(store, (s) => s.history)
   const open = useView(view, (v) => v.open !== null)
@@ -386,7 +388,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const lib = homes('project')[0]
   const back = lib?.onClick ? { label: lib.label, onClick: lib.onClick } : null
   const goHome =
-    mayOwn && !library
+    mayOwn && !inLibrary
       ? () => {
           setPanel(null)
           store.set({ home: true, library: false, workspace: 'canvas', storyAt: null })
@@ -556,7 +558,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
           ) : (
             !edited && <ProjectCluster store={store} back={back} onHome={goHome} />
           )}
-          {!covered && !open && !edited && !library && (
+          {!covered && !open && !edited && !inLibrary && (
             <WorkspaceTabs store={store} floating active="canvas" onSelect={(next) => store.set({ workspace: next, storyAt: null })} />
           )}
           <PeopleCluster store={store} people={homes('people')[0]?.label ?? null} />

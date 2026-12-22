@@ -49,6 +49,13 @@ export class View {
    * are passed straight by.
    */
   settledZoom = 1
+  /**
+   * What the camera has been put in place for: the folder of the project framed whole, and the card or frame brought
+   * into sight, as `useEditMode` names it. Kept here because other pages take the canvas's place: opened again, it
+   * leaves the camera where the person had it. Read when needed, so setting them emits nothing.
+   */
+  framed: string | null = null
+  brought: string | null = null
   #settling: ReturnType<typeof setTimeout> | undefined
   /**
    * What stands over the canvas, read when needed, so setting it emits nothing. `bottomRight` is the room, in screen px
