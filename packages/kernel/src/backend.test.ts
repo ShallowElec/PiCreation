@@ -1721,6 +1721,34 @@ describe('Backends', () => {
       expect(check.mock.calls[0]?.[1]).toMatchObject({ task: 'remove-background', model: runs.model.toLowerCase() })
     })
 
+    /** A model for `task` whose best level is `tier`. */
+    const at = (task: Capability, id: string, tier?: string): ModelChoice => ({
+      ...cut(id),
+      tiers: tier ? [tier] : [],
+      capabilities: [task],
+    })
+
+    it.each([
+      ['selecting an object goes to the quickest local model', 'segment', 'standard', 'turbo', 'B'],
+      ['cutting out goes to the best local model', 'remove-background', 'turbo', 'standard', 'B'],
+      ['a model without a level counts as an ordinary one', 'segment', undefined, 'turbo', 'B'],
+      ['equal models keep the order they are declared in', 'segment', 'turbo', 'low', 'A'],
+      ['erasing goes to the first declared', 'erase', 'turbo', 'high', 'A'],
+    ] as const)('%s, and no platform is asked', async (_, task, first, second, expected) => {
+      const check = vi.fn(async (_backend: string, _request: GenerateRequest) => ({ ok: true }))
+      const models = { active: [r, at(task, 'a', first)], local: [at(task, 'b', second)], cloud: [at(task, 'c', 'reference')] }
+      expect(await tasks(models, { check }).checkTask(call({ task }))).toMatchObject({ runs: { model: expected } })
+      expect(check).toHaveBeenCalledOnce()
+    })
+
+    it('a task stays on this computer where a remote machine has a better model for it', async () => {
+      const calls = { check: vi.fn(async () => ({ ok: true })) } as Partial<BackendCalls>
+      const backends = tasks({ active: [], local: [at('remove-background', 'here', 'turbo')], cloud: [] }, calls)
+      const far = { ...backends.reported('local')!, models: [at('remove-background', 'there', 'high')] }
+      backends.declare({ id: 'far', name: '机房', plugin: 'l', version: '1.0.0', machine: 'm-a' }, calls as BackendCalls, far)
+      expect(await backends.checkTask(call())).toMatchObject({ runs: { model: 'HERE', backend: '本机' } })
+    })
+
     it.each([
       ['no backend offers it', { active: [r], local: [], cloud: [] }, {}, '没有能抠图的模型：在「引擎与平台」中安装引擎或启用平台'],
       ['the model chosen for it cannot do it', { active: [r], local: [], cloud: [] }, { model: 'r' }, '「R」不能抠图'],

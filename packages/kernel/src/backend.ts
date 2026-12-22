@@ -27,7 +27,7 @@ import {
   recipeFieldProblem,
   type RequestDescription,
 } from '@picreation/plugin-api'
-import { QUALITY_LEVEL_IDS, unmappedTier } from '@picreation/plugin-api/quality'
+import { QUALITY_LEVEL_IDS, qualityLevel, unmappedTier } from '@picreation/plugin-api/quality'
 import { outsideDefinition, refusedKey, stalled, unreachable } from '@picreation/provider-kit'
 import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import { OWNER } from './auth'
@@ -214,6 +214,13 @@ export interface BackendCalls {
 
 /** Why a backend without `edit` is asked to put a request into its engine's editor. */
 const NO_EDITOR = '不支持：这个引擎没有可以打开的编辑器'
+
+/**
+ * Which of several local backends able to do a task answers it, by the level of its model (`QualityLevel`): an object is
+ * selected with a click, which must neither wait for a large model nor take the GPU from a picture being made, so the
+ * quickest does it; a cut-out is waited for, so the best does. Any other task goes to the first declared.
+ */
+const PREFERS: Partial<Record<Capability, 'quickest' | 'best'>> = { segment: 'quickest', 'remove-background': 'best' }
 
 /** A backend a plugin's manifest declares. */
 export interface DeclaredBackend {
@@ -1728,8 +1735,8 @@ export class Backends {
 
   /**
    * The model a task runs on: the one the user chose; else the recipe's, when it can do the task; else the first that
-   * can on a ready local backend, then on a ready cloud one. A string says why there is none:
-   * what a backend able to do it lacks, that backends are still starting, or that none offers it.
+   * can on a ready local backend, in the order `PREFERS` gives the task, then on a ready cloud one. A string says why
+   * there is none: what a backend able to do it lacks, that backends are still starting, or that none offers it.
    */
   #choose(asked: TaskCall): { ready: Ready; model: ModelChoice } | string {
     const call = this.#currentCall(asked)
@@ -1751,11 +1758,22 @@ export class Backends {
       return typeof ready === 'string' ? ready : { ready, model }
     }
     // A machine billed by the time runs only what the person sent there: a task is never moved onto one.
-    const where = (cloud: boolean) =>
-      this.#declared.filter((d) => !d.billed && !!this.#catalogs.get(d.id)?.cloud === cloud).map((d) => d.id)
+    const where = (cloud: boolean) => this.#declared.filter((d) => !d.billed && !!this.#catalogs.get(d.id)?.cloud === cloud)
+    const local = where(false)
+    const prefers = PREFERS[call.task]
+    if (prefers) {
+      const away = (d: DeclaredBackend) => Number(d.machine !== undefined && d.machine !== SERVER_MACHINE)
+      // The level the task runs at is the model's first; a model that names none counts as an ordinary one.
+      const level = (d: DeclaredBackend) => {
+        const model = able(d.id)
+        return QUALITY_LEVEL_IDS.indexOf(qualityLevel(model?.tiers[0] ?? 'standard', model) ?? 'standard')
+      }
+      // A remote machine's stay behind this computer's, however good: the picture would have to travel there and back.
+      local.sort((a, b) => away(a) - away(b) || (prefers === 'best' ? level(b) - level(a) : level(a) - level(b)))
+    }
     const tries: [string | undefined, string?][] = [
       [this.#placeOf(call.recipe.model, call.account), call.recipe.model],
-      ...[...where(false), ...where(true)].map((id): [string] => [id]),
+      ...[...local, ...where(true)].map((d): [string] => [d.id]),
     ]
     // A backend that could do the task but cannot run now says what would let it, so the user is not left at a dead end.
     let blocked: string | undefined
