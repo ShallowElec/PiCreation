@@ -28,19 +28,27 @@ const sessionOf = (wheel: 'zoom' | 'pan', scopes: Scope[]) =>
  * The hint on a canvas whose person has moved round none yet, with the wheel set to `wheel`, at a page whose token holds
  * `scopes`: by default one that may change the person's preferences (`own`).
  */
-function canvas(wheel: 'zoom' | 'pan' = 'zoom', scopes: Scope[] = ['view', 'edit', 'run', 'own']) {
+function canvas(wheel: 'zoom' | 'pan' = 'zoom', scopes: Scope[] = ['view', 'edit', 'run', 'own'], busy = false) {
   const store = new Store(sessionOf(wheel, scopes), { state: 'idle' })
   const saved = vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined)
   function Canvas() {
     const root = useRef<HTMLDivElement>(null)
     return (
       <div ref={root} className="canvas">
-        <NavHint store={store} rootRef={root} />
+        <NavHint store={store} rootRef={root} busy={busy} />
       </div>
     )
   }
   return { page: mount(<Canvas />), saved, store }
 }
+
+it('keeps the hint off the active draft while still noticing the user’s first zoom', async () => {
+  const { page, saved } = canvas('zoom', undefined, true)
+  await page.settle()
+  expect(page.text()).toBe('')
+  await page.fire('wheel', 'canvas', {})
+  expect(saved).toHaveBeenCalledWith(expect.objectContaining({ navNoticed: true }))
+})
 
 it.each([
   ['the wheel', 'wheel', {}],

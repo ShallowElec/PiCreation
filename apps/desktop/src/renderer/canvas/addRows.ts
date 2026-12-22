@@ -323,13 +323,12 @@ function modelFacts(s: Project, m: BackendModel): Pick<AddRow, 'runsOn'> & { abo
   const here = backend.models.find((x) => x.id === m.id && x.backend === at) ?? m
   const prices = where ? (here.prices ?? []) : []
   const lowest = prices.reduce((min, p) => (min && min.amount <= p.amount ? min : p), prices[0])
-  const cost = !lowest
-    ? where && !where.cloud && !where.billed
-      ? '免费'
-      : '价格未知'
-    : prices.some((p) => p.per !== lowest.per || p.currency !== lowest.currency)
-      ? '按档位计费'
-      : priceText(lowest) + (prices.some((p) => p.amount > lowest.amount) ? '起' : '')
+  const priceLabel = () => {
+    if (!lowest) return where && !where.cloud && !where.billed ? '免费' : '价格未知'
+    if (prices.every((p) => !p.amount)) return '免费'
+    if (prices.some((p) => p.per !== lowest.per || p.currency !== lowest.currency)) return '按档位计费'
+    return priceText(lowest) + (prices.some((p) => p.amount > lowest.amount) ? '起' : '')
+  }
   const seconds = runSeconds(here, results)
   return {
     // Where it runs is never guessed: with no place chosen yet, no icon, and the card says it is chosen on first use.
@@ -337,7 +336,7 @@ function modelFacts(s: Project, m: BackendModel): Pick<AddRow, 'runsOn'> & { abo
     about: {
       tags: capabilityTags(here.capabilities),
       place: where?.name ?? '第一次用时选择',
-      cost,
+      cost: priceLabel(),
       ...(seconds === undefined ? {} : { seconds }),
     },
   }

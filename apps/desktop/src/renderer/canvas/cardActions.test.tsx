@@ -130,6 +130,15 @@ it('图生视频, 用作参考 and 做同款 are visible picture actions in that
   })
 })
 
+it('keeps creation tools together and the card’s duplicate like action in More', async () => {
+  const verbs = { variant: none, same: none, reference: none, imageToVideo: none, focus: none, edit: none }
+  const toolbar = mount(<CardTools store={page(['view', 'edit', 'run'], true)} id="p" verbs={verbs} />)
+  const labels = toolbar.said().map((name) => name.split(/[： ]/)[0])
+  expect(labels).toEqual(['变体', '编辑', '图生视频', '用作参考', '做同款', '聚焦', '更多'])
+  await toolbar.click('更多')
+  expect(toolbar.said()).toContain('取消喜欢')
+})
+
 /** Picture `p` with an edit step `s`: its picture made from `made`'s prompt, the step run on it when `ran`. */
 function stepped(made: string, ran: boolean) {
   const store = page(['view', 'edit', 'run'], true)

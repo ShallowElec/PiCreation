@@ -1019,7 +1019,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         !review &&
         !comparing &&
         !port.picking &&
-        (items.length > 0 || cards.length > 0) && <NavHint store={store} rootRef={rootRef} />}
+        (items.length > 0 || cards.length > 0) && <NavHint store={store} rootRef={rootRef} busy={!!draft || !!link || selected.size > 0} />}
       {inspected && (
         <Inspector
           store={store}

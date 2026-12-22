@@ -139,6 +139,19 @@ function addedTo(): Store {
   return new Store(session as unknown as Session, { state: 'idle' })
 }
 
+it('does not start the first comparison when another model cannot take its shared prompt', async () => {
+  const store = addedTo()
+  store.set({ backend: { ...backend, models: backend.models.map((m) => (m.id === 'b' ? { ...m, takes: ['size'] } : m)) } })
+  const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+  const execute = vi
+    .spyOn(api, 'execute')
+    .mockClear()
+    .mockResolvedValue({ ok: true, result: { ids: ['q'] }, rev: 1 })
+  expect(await runWithModels(store, 'p', [{ model: 'b', tier: 'high' }])).toEqual([])
+  expect(run).not.toHaveBeenCalled()
+  expect(execute).not.toHaveBeenCalled()
+})
+
 it.each([
   ['a variant', (store: Store) => createVariant(store, 'p')],
   ['each picture compared with other models', (store: Store) => runWithModels(store, 'p', [{ model: 'b', tier: 'high' }])],

@@ -242,19 +242,8 @@ export function cardActions(
         group: 'make',
         icon: <icon.Heart filled={liked} />,
         hint: key('like'),
-        bar: true,
         run: () => void act.like(store, ids, !liked),
       },
-    one?.verbs.focus && {
-      id: 'focus',
-      label: '聚焦',
-      group: 'make',
-      about: '输入、历史和细节',
-      icon: <icon.Layers />,
-      hint: key('openDepth'),
-      bar: true,
-      run: one.verbs.focus,
-    },
     one?.verbs.edit &&
       mayEdit && {
         id: 'edit',
@@ -311,6 +300,16 @@ export function cardActions(
         bar: true,
         run: () => one.verbs.same(),
       },
+    one?.verbs.focus && {
+      id: 'focus',
+      label: '聚焦',
+      group: 'make',
+      about: '输入、历史和细节',
+      icon: <icon.Layers />,
+      hint: key('openDepth'),
+      bar: true,
+      run: one.verbs.focus,
+    },
     one &&
       mayEdit &&
       holds(store.state, 'run') &&

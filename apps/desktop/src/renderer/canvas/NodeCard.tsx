@@ -1196,7 +1196,7 @@ export function DraftCard({
               backend={backend}
               envs={envs}
               recipe={recipe}
-              roles={roles}
+              roles={draft.inputs.map((input) => input.role)}
               also={others}
               refused={refused}
               toggle={(pick) =>

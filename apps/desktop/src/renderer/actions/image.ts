@@ -6,10 +6,12 @@ import type { ProjectDocument } from '@picreation/core'
 import {
   canMake,
   cardRects,
+  connectedSockets,
   fitChange,
   fitRecipe,
   IMAGE,
   inputEdges,
+  inputIssue,
   nameFromPrompt,
   PROMPT,
   promptSource,
@@ -33,6 +35,7 @@ import type { Rect } from '../canvas/camera'
 import type { DraggedModel } from '../canvas/incoming'
 import { besides, nodeRect } from '../canvas/geometry'
 import type { State, Store } from '../store'
+import { toast } from '../toast'
 import { connect, createdId, failed, send, setRecipe, setRecipes } from './commands'
 
 export { NODE_SIZE }
@@ -87,11 +90,7 @@ export interface RecipeEdit {
 export const pictureEdit = (store: Store, id: string): RecipeEdit => ({
   set: (patch) => void setRecipe(store, id, patch),
   roles: (doc) => inputEdges(doc, id).map((e) => e.role),
-  inputs: (doc) => {
-    const roles: Socket[] = inputEdges(doc, id).map((edge) => edge.role)
-    if (promptSource(doc, id)) roles.push(PROMPT)
-    return roles
-  },
+  inputs: (doc) => connectedSockets(doc, id),
 })
 
 /** A picture not made yet: where its middle will be, its recipe, and the pictures that will feed it. */
@@ -285,6 +284,16 @@ export async function runWithModels(store: Store, id: string, others: ModelPick[
   const p = readImage(node)
   if (!node || !p?.recipe) return []
   const recipe = p.recipe
+  // A new input may have arrived after the models were picked. Check every copy before the first paid run.
+  const { backend, doc } = store.state
+  const sockets = connectedSockets(doc, id)
+  for (const { model } of [recipe, ...others]) {
+    const issue = inputIssue(backend, model, recipe.output, sockets)
+    if (issue) {
+      toast(`${backend.models.find((m) => m.id === model)?.name ?? model}：${issue}`)
+      return []
+    }
+  }
   const source = nodeRect(node, p)
   // All are placed before any is added, so each keeps the next out of its place.
   const taken = allRects(store)

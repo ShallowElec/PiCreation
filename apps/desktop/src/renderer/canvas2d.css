@@ -2991,6 +2991,20 @@ body,
 
 .toolbar2d .icon-button.named {
   width: auto;
+  padding-inline: 8px;
+}
+
+.toolbar2d .icon-button.named + .icon-button:not(.named) {
+  margin-left: 6px;
+}
+
+.toolbar2d .icon-button.named + .icon-button:not(.named)::after {
+  content: '';
+  position: absolute;
+  left: -4px;
+  height: 14px;
+  border-left: 1px solid var(--sr-field);
+  pointer-events: none;
 }
 
 /*
@@ -4233,6 +4247,20 @@ body,
   height: 48px;
 }
 
+.add-input-title {
+  display: flex;
+  gap: 4px;
+}
+
+.add-input-title > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.add-input-title > :last-child {
+  flex: none;
+}
+
 .add-location,
 .add-price {
   color: var(--sr-t2);
@@ -4246,6 +4274,12 @@ body,
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--sr-t3);
+}
+
+.add-price {
+  align-self: flex-start;
+  margin-top: 7px;
+  font-variant-numeric: tabular-nums;
 }
 
 .add-item.on,

@@ -594,6 +594,13 @@ export function madeNow(doc: ProjectDocument, node: string): ReturnType<typeof m
 
 export const outputName: Record<MediaKind, string> = { image: '图片', video: '视频', audio: '声音' }
 
+/** Comparison and model selection must account for a shared prompt as well as the pictures. */
+export function connectedSockets(doc: ProjectDocument, node: string): Socket[] {
+  const roles: Socket[] = inputEdges(doc, node).map((e) => e.role)
+  if (promptSource(doc, node)) roles.push(PROMPT)
+  return roles
+}
+
 /** Why `node` cannot run now, or null when it can; `info` says whether its model takes words (`wordsTaken`). */
 export function runBlocker(doc: ProjectDocument, node: string, info: Offering): string | null {
   const p = readImage(doc.nodes[node])

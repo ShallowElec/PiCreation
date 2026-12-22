@@ -18,7 +18,7 @@ const onCanvas = (e: Event, panels: string) => !(e.target as Element | null)?.cl
 const RIGHT = 2
 const MIDDLE = 4
 
-export function NavHint({ store, rootRef }: { store: Store; rootRef: RefObject<HTMLElement | null> }) {
+export function NavHint({ store, rootRef, busy }: { store: Store; rootRef: RefObject<HTMLElement | null>; busy: boolean }) {
   const noticed = useStore(store, (s) => s.preferences.navNoticed || s.navNoticedHere)
   const wheel = useStore(store, (s) => s.preferences.wheel)
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
@@ -47,7 +47,7 @@ export function NavHint({ store, rootRef }: { store: Store; rootRef: RefObject<H
       root.removeEventListener('pointermove', drag)
     }
   }, [noticed, rootRef, store])
-  if (noticed || away) return null
+  if (noticed || away || busy) return null
   const zooms = wheel === 'zoom'
   return (
     <p className="nav-hint cluster">

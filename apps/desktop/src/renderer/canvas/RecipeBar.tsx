@@ -12,6 +12,7 @@ import type { StepCheck } from '@picreation/kernel/shared/steps'
 import {
   canMake,
   type Freshness,
+  inputIssue,
   isStale,
   levelOf,
   modelBlocker,
@@ -25,6 +26,7 @@ import {
   type Recipe,
   type Result,
   type Role,
+  type Socket,
   unfitWords,
 } from '@picreation/kernel/shared/image'
 import { droppedWords, withoutField } from '@picreation/kernel/shared/modelFields'
@@ -290,7 +292,7 @@ export function CompareMenu({
   backend: BackendInfo
   envs: readonly EnvInfo[]
   recipe: Recipe
-  roles: Role[]
+  roles: Socket[]
   also: act.ModelPick[]
   refused?: act.ModelPick | null
   toggle(pick: act.ModelPick): void
@@ -298,7 +300,7 @@ export function CompareMenu({
   // A model several backends offer is listed once, by the entry of the backend it runs on.
   const models = backend.models.filter((m, i, all) => all.findIndex((o) => o.id === m.id) === i && canMake(backend, m.id, recipe.output))
   return models.flatMap((m) => {
-    const blocker = modelBlocker(backend, m.id, roles) ?? runBlocker(backend, m.id, envs)?.reason ?? null
+    const blocker = inputIssue(backend, m.id, recipe.output, roles) ?? runBlocker(backend, m.id, envs)?.reason ?? null
     return m.tiers.flatMap((tier) => {
       if (m.id === recipe.model && tier === recipe.tier) return []
       const name = modelName(backend, [], { model: m.id, tier, refs: [] })
@@ -312,10 +314,10 @@ export function CompareMenu({
           role="menuitemcheckbox"
           aria-checked={added}
           aria-label={`同时用 ${name} 生成`}
-          aria-disabled={blocker ? 'true' : undefined}
+          aria-disabled={blocker && !added ? 'true' : undefined}
           aria-description={why}
           data-tip={why}
-          onClick={blocker ? undefined : () => toggle({ model: m.id, tier })}
+          onClick={blocker && !added ? undefined : () => toggle({ model: m.id, tier })}
         >
           <NameChip name={m.name} chip={pickTier(backend, { model: m.id, tier })} />
           <span className="menu-check">{added ? '✓' : '+'}</span>

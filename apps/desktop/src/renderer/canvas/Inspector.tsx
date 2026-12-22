@@ -838,7 +838,7 @@ function RecipeSections({
                 backend={backend}
                 envs={envs}
                 recipe={recipe}
-                roles={roles}
+                roles={source ? [...roles, PROMPT] : roles}
                 also={others}
                 refused={refused}
                 toggle={(pick) =>

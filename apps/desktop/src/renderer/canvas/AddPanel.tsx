@@ -254,6 +254,8 @@ export function AddPanel({
           const Tile = TILES[row.tile]
           const where = row.runsOn && RUNS_ON[row.runsOn]
           const input = row.action.do === 'picture' && row.action.role
+          // Clip a long model name before the role so that two frame choices stay distinguishable.
+          const split = input ? row.name.lastIndexOf(' · ') : -1
           const location = [where?.name, row.about.place].filter((n, i, all) => n && all.indexOf(n) === i).join(' · ')
           return (
             <div key={`${s} ${row.key}`} className="add-group">
@@ -274,7 +276,14 @@ export function AddPanel({
                   <Tile />
                 </span>
                 <span className="add-name">
-                  {row.name}
+                  {split < 0 ? (
+                    row.name
+                  ) : (
+                    <span className="add-input-title">
+                      <span>{row.name.slice(0, split)}</span>
+                      <span>{row.name.slice(split)}</span>
+                    </span>
+                  )}
                   {input && <small className="add-location">{location}</small>}
                 </span>
                 {row.needs ? (

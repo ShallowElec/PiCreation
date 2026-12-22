@@ -18,7 +18,7 @@ import { CANVAS, placeAt } from '../places/places'
 import { useDraft, type DraftState } from './hooks/useDraft'
 import { NOTHING } from './hooks/useScene'
 import { DraftCard, PictureCard } from './NodeCard'
-import { declared, RemovePart, shapeOf, SizeItems, statusOf, TierItems, useQueuePlace } from './RecipeBar'
+import { CompareMenu, declared, RemovePart, shapeOf, SizeItems, statusOf, TierItems, useQueuePlace } from './RecipeBar'
 import { noteStepChecks, runStepOf, stepChecksKey } from './stepState'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
@@ -970,6 +970,27 @@ it('a new picture whose row has no room for 比例 keeps ⚙, its only menu, and
   await page.click(SETTINGS)
   await page.click('16:91344×768')
   expect(seen.draft?.recipe).toMatchObject({ width: 1344, height: 768 })
+})
+
+it('comparison checks every model’s required inputs and still lets an incompatible selection be removed', async () => {
+  const backend = reported(true)
+  backend.models.push(
+    { ...model('original', 'local'), capabilities: ['image-to-image'], imageInputs: { mode: 'source', maxImages: 1 } },
+    { ...model('wordless', 'local'), capabilities: ['text-to-image'], takes: ['size'] },
+  )
+  const recipe = defaultRecipe({ model: 'sketch', tier: 'high', width: 64, height: 64, count: 1 }, backend)
+  const pick = { model: 'wordless', tier: 'high' }
+  const toggle = vi.fn()
+  const menu = (also: (typeof pick)[]) =>
+    mount(<CompareMenu backend={backend} envs={[]} recipe={recipe} roles={[PROMPT]} also={also} toggle={toggle} />)
+  const page = menu([])
+  const blocked = page
+    .tagged('button')
+    .filter((b) => b['aria-disabled'] === 'true')
+    .map((b) => b['aria-description'])
+  expect(blocked).toEqual(expect.arrayContaining(['请添加原图', '当前工作流不接收提示词']))
+  await menu([pick]).click('同时用 wordless 生成')
+  expect(toggle).toHaveBeenCalledWith(pick)
 })
 
 it('a new picture run with a model picked in 对比 that needs the words it lacks flashes ⚙ and marks that model in 对比', async () => {

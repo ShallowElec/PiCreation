@@ -238,6 +238,7 @@ it('an output menu can open straight to compatible video inputs without hiding i
 it.each([
   [false, undefined, '免费'],
   [true, undefined, '价格未知'],
+  [true, 0, '免费'],
   [true, 0.25, '¥0.25/秒'],
 ] as const)('describes the actual place and price on input choices (cloud %s, rate %s)', (cloud, rate, expected) => {
   const places = backend.backends.map((b) => ({ ...b, cloud }))

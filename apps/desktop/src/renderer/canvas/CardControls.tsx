@@ -8,6 +8,7 @@ import type { ProjectDocument } from '@picreation/core'
 import type { Cost, MediaKind } from '@picreation/plugin-api'
 import { thumbUrl, type BackendInfo, type EnvInfo, type RunState } from '@picreation/kernel/shared/api'
 import {
+  connectedSockets,
   fitBlocker,
   fitChange,
   inputEdges,
@@ -352,13 +353,6 @@ function wordless(store: Store, id: string): boolean {
   const source = promptSource(doc, id)
   const own = act.latestPrompt(store, id)
   return !(source ? composePrompt(own, act.latestText(store, source.edge.from.node), source.mode) : own).trim()
-}
-
-/** Every socket connected into picture `id`: its input images and its prompt snippet, if any. */
-function connectedSockets(doc: ProjectDocument, id: string): Socket[] {
-  const roles: Socket[] = inputEdges(doc, id).map((e) => e.role)
-  if (promptSource(doc, id)) roles.push(PROMPT)
-  return roles
 }
 
 /** Input conflict or missing required input for `recipe` on a known model; null when the model is absent or inputs fit. */
