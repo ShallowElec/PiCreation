@@ -144,6 +144,14 @@ describe('film render', () => {
     expect(encoded().map((args) => args[args.indexOf('-c:v') + 1])).toEqual([encoder])
   })
 
+  it('lets a Mac without a hardware encoder make its H.264 in software', async () => {
+    const source = video(media('mp4', 'c'))
+    const value = { ...cut(source, source, sound(media('wav', 'd'))), sounds: [] }
+    const { runtime, encoded } = fakeFfmpeg(value, ['libsvtav1', 'h264_videotoolbox', 'aac'])
+    await renderCut({ cut: value, runtime, resolve: () => '/approved/media', dir: join(folder, 'mac'), format: 'mp4', captions: 'none' })
+    expect(encoded()[0]!.join(' ')).toContain('-c:v h264_videotoolbox -allow_sw 1')
+  })
+
   it('says there is no encoder when neither H.264 nor AV1 works, whatever else FFmpeg lists', async () => {
     const source = video(media('mp4', 'c'))
     const value = cut(source, source, sound(media('wav', 'd')))
