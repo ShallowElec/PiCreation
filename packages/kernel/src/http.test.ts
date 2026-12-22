@@ -3,7 +3,7 @@ import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, wri
 import { get as getPlain, request } from 'node:http'
 import { get } from 'node:https'
 import { tmpdir } from 'node:os'
-import { join, relative } from 'node:path'
+import { basename, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { SKILLS_DIR } from '@picreation/agent/skills'
 import type { NodeRecord } from '@picreation/core'
@@ -1436,6 +1436,7 @@ describe('a gateway naming the person a request is for', () => {
     const people = new Map<string, Person>()
     /** Each person's projects in the gateway's index, beside the open one, which 阿明 shared. */
     const indexed = new Map<string, string[]>()
+    const theirs = (account: string) => (indexed.get(account) ?? []).map((dir) => ({ dir, name: basename(dir) }))
     const gateway = new GatewayLink(
       (report) => {
         if (report.type === 'answer') return void answered.push(report)
@@ -1444,9 +1445,9 @@ describe('a gateway naming the person a request is for', () => {
         asked.push(ask)
         if (ask.op === 'open') {
           // As the gateway registers a folder only in the person's own folder, as theirs (`Lifecycle`).
-          const theirs = !relative(join(dir, ask.account), ask.dir).startsWith('..')
-          if (theirs) indexed.set(ask.account, [...(indexed.get(ask.account) ?? []), ask.dir])
-          const answer = theirs
+          const own = !relative(join(dir, ask.account), ask.dir).startsWith('..')
+          if (own) indexed.set(ask.account, [...(indexed.get(ask.account) ?? []), ask.dir])
+          const answer = own
             ? { value: { navigate: '/p/fedcba9876543210/' } }
             : { error: { code: 'refused' as const, message: OUTSIDE_ERROR.error } }
           return void queueMicrotask(() => push({ type: 'answer', id: report.id, ...answer }))
@@ -1459,7 +1460,7 @@ describe('a gateway naming the person a request is for', () => {
               : ask.op === 'create'
                 ? { navigate: '/p/0123456789abcdef/' }
                 : ask.op === 'list'
-                  ? [{ dir: dirOf(), owner: '阿明' }, ...(indexed.get(ask.account) ?? []).map((dir) => ({ dir }))]
+                  ? [{ dir: dirOf(), name: '海边', owner: '阿明' }, ...theirs(ask.account)]
                   : null
         queueMicrotask(() => push({ type: 'answer', id: report.id, value }))
       },
@@ -1470,6 +1471,8 @@ describe('a gateway naming the person a request is for', () => {
     const sampleOf = () => join(dir, 'sample.picreation')
     beforeAll(async () => {
       await mkdir(dirOf(), { recursive: true })
+      const empty = { version: FORMAT, name: '海边', document: { nodes: {}, edges: {} } }
+      await writeFile(join(dirOf(), 'project.json'), JSON.stringify(empty))
       project = await createKernel({
         dataDir: join(dir, 'gateway-data'),
         projectsDir: join(dir, 'gateway-projects'),
