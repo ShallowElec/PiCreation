@@ -45,12 +45,14 @@ import {
   NEW_TEXT_MODE,
   nextTextName,
   readText,
+  repeats,
   replacesOwn,
   TEXT,
   TEXT_MODES,
   TEXT_ROOM,
   textBox,
   TEXT_OUT,
+  type TextMode,
   type TextParams,
 } from '../shared/text'
 import { frameAroundCards, tidyMoves } from '../shared/tidy'
@@ -210,7 +212,7 @@ const createInput = z.object({
         variantOf: picture
           .optional()
           .describe(
-            'Makes it another version of this picture, for the same storyboard shot. Recipe fields and inputs left out are then those of this picture.',
+            'Makes it another version of this picture, for the same storyboard shot. Recipe fields and inputs left out are then those of this picture. A text that adds words to its prompt adds them to this one too: leave them out of prompt.',
           ),
         ...recipeFields,
         runsOn: runsOnField,
@@ -508,7 +510,8 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           ...(variantOf !== undefined && { ...sameShot(pictureOf(ctx, variantOf)), from: variantOf }),
           ...(name !== undefined && { name }),
         }
-        return { params, size: { w: NODE_SIZE, h: (NODE_SIZE * recipe.height) / recipe.width }, inputs }
+        const words = variantOf === undefined ? null : promptSource(doc, variantOf)
+        return { params, size: { w: NODE_SIZE, h: (NODE_SIZE * recipe.height) / recipe.width }, inputs, words }
       })
       const positions = place(
         ctx,
@@ -519,8 +522,10 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       let ahead: ProjectDocument = doc
       // A picture given two inputs in a role that takes one takes the later, as a second drop on its socket would.
       const replaced: { picture: number; from: string; line: EdgeRecord }[] = []
-      const lines = new Map<string, { from: string; to: string; port: string; fromPort: string }>()
-      made.forEach(({ params, inputs }, i) => {
+      const lines = new Map<string, { from: string; to: string; port: string; fromPort: string; mode?: TextMode | undefined }>()
+      /** The texts that feed the originals of variants, and why a variant goes without the words of one; null when it takes them. */
+      const texts: { picture: number; from: string; name: string; why: string | null }[] = []
+      made.forEach(({ params, inputs, words }, i) => {
         const key = `new-${i}`
         ahead = { ...ahead, nodes: { ...ahead.nodes, [key]: { id: key, type: IMAGE, position: positions[i]!, params } } }
         for (const { from, role } of inputs) {
@@ -536,6 +541,16 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           ahead = { ...ahead, edges: { ...without(ahead.edges, taken?.id), [edge.id]: edge } }
           lines.set(edge.id, { from, to: key, port: role, fromPort: OUT })
         }
+        if (!words) return
+        const { text, name } = words.text
+        const from = words.edge.from.node
+        const why = replacesOwn(text, words.mode)
+          ? 'they would replace its prompt'
+          : repeats(params.recipe!.prompt, text)
+            ? 'its prompt has them already'
+            : connectBlocker(ahead, from, key, PROMPT, offering)
+        texts.push({ picture: i, from, name, why })
+        if (why === null) lines.set(`${key}-text`, { from, to: key, port: PROMPT, fromPort: TEXT_OUT, mode: words.mode })
       })
       const nodes = made.map(({ params }, i) => ({ key: `new-${i}`, type: IMAGE, position: positions[i]!, params }))
       const edges = [...lines.values()]
@@ -554,7 +569,13 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         ({ picture, from, line }) =>
           ` ${handleOf(ctx, ids[picture]!)} takes one ${line.to.port} line: ${handleOf(ctx, from)} replaced ${handleOf(ctx, line.from.node)} there.`,
       )
-      return { text: `Added ${added.join('; ')}.${instead.join('')} Nothing is made yet.${await runOn(placed, personOf(ctx))}` }
+      const worded = texts.map(({ picture, from, name, why }) => {
+        const words = `the words of text ${handleOf(ctx, from)} 「${name}」`
+        const own = handleOf(ctx, ids[picture]!)
+        return why === null ? ` ${own} takes ${words} too.` : ` ${own} goes without ${words}: ${why}.`
+      })
+      const said = [...instead, ...worded].join('')
+      return { text: `Added ${added.join('; ')}.${said} Nothing is made yet.${await runOn(placed, personOf(ctx))}` }
     },
   }
 

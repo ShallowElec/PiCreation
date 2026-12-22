@@ -69,6 +69,7 @@ const catalog: Offering = {
     { id: 'm1', name: 'M1', tiers: ['high'], backend: 'fake@m-aaaaaaaaaa' },
     { id: 'plain', name: 'Plain', tiers: ['high'], capabilities: ['text-to-image'] },
     { id: 'clip', name: 'Clip', tiers: ['high'], capabilities: ['text-to-video', 'image-to-video', 'last-frame'] },
+    { id: 'wordless', name: 'Wordless', tiers: ['high'], takes: ['size'] },
     // A workflow of plugin acme.flow, whose author marked its length as an input.
     {
       id: 'flow',
@@ -781,6 +782,38 @@ describe('edit tools', () => {
     expect(picture(variant)).toMatchObject({ shotId: 's3', from: 'a', ...made })
     const lines = Object.values(doc().edges).filter((e) => e.to.node === variant)
     expect(lines.map((e) => [e.from.node, e.to.port])).toEqual(inputs)
+  })
+
+  it.each([
+    ['after its own', '水彩，柔和的光', 'after', {}, '夜里的灯塔，水彩，柔和的光', 'p2 takes the words of text x1 「提示词片段 1」 too.'],
+    ['before its own', '水彩，柔和的光', 'before', {}, '水彩，柔和的光，夜里的灯塔', 'p2 takes the words of text x1'],
+    ['once written, on a text still empty', '', 'after', {}, '夜里的灯塔', 'p2 takes the words of text x1'],
+    [
+      'but not one that replaces them',
+      '水彩，柔和的光',
+      'replace',
+      {},
+      '夜里的灯塔',
+      'p2 goes without the words of text x1 「提示词片段 1」: they',
+    ],
+    [
+      'but not one whose words the agent wrote too',
+      '水彩，{prompt}，柔和的光',
+      'after',
+      { prompt: '水彩、夜里的灯塔, 柔和的光' },
+      '水彩、夜里的灯塔, 柔和的光',
+      'its prompt has them already.',
+    ],
+    ['but not one its model cannot take', '水彩，柔和的光', 'after', { model: 'wordless' }, '夜里的灯塔', '不接收提示词.'],
+  ])('a variant takes along a text that adds to the original’s words, %s', async (_, words, join, fields, prompt, said) => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    await call('edit_texts', { texts: [{ create: words, feeds: ['p1'] }] })
+    await call('connect', { links: [{ from: 'x1', to: 'p1', role: 'prompt', join }] })
+    const { text } = await call('create_pictures', { pictures: [{ prompt: '夜里的灯塔', variantOf: 'p1', ...fields }] })
+    const variant = pictureIds().at(-1)!
+    expect(runRecipe(doc(), variant, picture(variant)!.recipe!).prompt).toBe(prompt)
+    expect(text).toContain(said)
   })
 
   it.each<[string, Parameters<typeof storyboarded>, string]>([
