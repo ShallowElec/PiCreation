@@ -1,6 +1,7 @@
 /** What the queue's button and panel say about the runs in it. */
 import type { ProjectDocument } from '@picreation/core'
 import type { BackendInfo, RunState } from '@picreation/kernel/shared/api'
+import { onColab } from '@picreation/kernel/shared/calls/colab'
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { money, readImage, sumCosts } from '@picreation/kernel/shared/image'
 import { runsFree } from '../canvas/RecipeBar'
@@ -40,8 +41,8 @@ export function comingText(runs: readonly RunState[], nodes: ProjectDocument['no
 
 /**
  * Where run `r` waits its turn (`RunState.lane`), as 运行于 names the place: the GPU of the machine the page is of, the
- * server's on a `server` page (`OWN_MACHINE`), the remote machine by its name among `machines`, or the platform; each
- * place has a queue of its own. Undefined for a run that waits nowhere, as one that failed.
+ * server's on a `server` page (`OWN_MACHINE`), Google Colab, the remote machine by its name among `machines`, or the
+ * platform; each place has a queue of its own. Undefined for a run that waits nowhere, as one that failed.
  */
 export function laneName(
   r: RunState,
@@ -52,6 +53,7 @@ export function laneName(
   if (r.state === 'failed') return undefined
   const id = r.lane?.id
   if (id === undefined) return OWN_MACHINE[server ? 'server' : 'here'].gpu
+  if (onColab(r)) return 'Google Colab'
   if (id.startsWith('machine:')) return machines?.find((m) => `machine:${m.id}` === id)?.name ?? '远程机器'
   return info.backends.find((b) => b.cloud && `cloud:${b.plugin}` === id)?.name ?? '云端平台'
 }

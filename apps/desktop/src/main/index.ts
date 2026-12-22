@@ -28,6 +28,7 @@ import type { KernelReport, ShellMessage } from '@picreation/kernel'
 import kernelPackage from '@picreation/kernel/package.json' with { type: 'json' }
 import type { Work } from '@picreation/kernel/shared/admin'
 import type { Calls, Install } from '@picreation/kernel/shared/api'
+import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
 import { cleanName } from '@picreation/kernel/shared/delivery'
 import { GATEWAY_CALLS } from '@picreation/kernel/shared/gateway'
@@ -39,7 +40,7 @@ import { LocalKernel } from './localKernel'
 import { readLocalPort, saveLocalPort } from './localPort'
 import { pasteOnGesture, takeGesture, watchGestures } from './pasteGate'
 import { trackSessions } from './proxy'
-import { busyDialog, exportDialog, mayQuit, QUIT_CHOICES, quitDialog, QuitQuestion } from './quitGuard'
+import { asksToMove, mayMove, mayQuit, QUIT_CHOICES, QuitQuestion } from './quitGuard'
 import { agentTokenRequest, confirmAgentToken, ownAppImage, security, type AdminCalls } from './remote'
 import { AppWindow } from './appWindow'
 import { installAgent, type AgentInstallPlan } from './agentInstall'
@@ -325,6 +326,9 @@ const listMachines = () =>
     },
   )
 
+/** What the kernel knows of the GPUs of Google Colab its tasks hold or left held, waited for as the machines are. */
+const colabStatus = () => callKernel<ColabStatus>('rpc/colabStatus', `Bearer ${token}`, [false], AbortSignal.timeout(ANSWER_MS))
+
 const localKernel = new LocalKernel({
   start: async () => {
     // Where it listened before: the address anything outside the app was given this launch.
@@ -336,8 +340,14 @@ const localKernel = new LocalKernel({
   onServer: () => theWindow.shown.page === 'server' && !servers.list.current?.ssh,
   // Settled within `listMachines`' timeout, which fails them all: a kernel that does not answer is kept running.
   reliance: async () => {
-    const [tokens, remote, machines, work] = await Promise.all([admin('tokens.list'), admin('remote.get'), listMachines(), admin('work')])
-    return { tokens, remote: remote.enabled, machines, ...work }
+    const [tokens, remote, machines, colab, work] = await Promise.all([
+      admin('tokens.list'),
+      admin('remote.get'),
+      listMachines(),
+      colabStatus(),
+      admin('work'),
+    ])
+    return { tokens, remote: remote.enabled, machines, colab, ...work }
   },
   log: (message) => console.error(`[kernel] ${message}`),
 })
@@ -358,8 +368,9 @@ function shownServer(): ServerEntry {
   return entry
 }
 
-/** Moves the window to server `id`, or to 本机 with null, and opens there at the next start. */
+/** Moves the window to server `id`, or to 本机 with null, and opens there at the next start, unless the person stays. */
 async function choose(id: string | null): Promise<void> {
+  if (id !== null && !(await mayMove(beforeMove))) return
   await servers.choose(id)
   const entry = id === null ? null : servers.list.get(id)!
   const { shown } = theWindow
@@ -620,6 +631,11 @@ async function load(opened: BrowserWindow, to: ServerEntry | null): Promise<void
   opened.on('close', (event) => {
     if (process.platform !== 'darwin' && kernel && !quitQuestion.answered()) event.preventDefault()
   })
+  // A page asks to stay open while an edit in it is not saved. Without its kernel that never comes, and the app would go
+  // on for good, its window hidden or deaf to its close button.
+  opened.webContents.on('will-prevent-unload', (event) => {
+    if (quitting || (!to && !kernel)) event.preventDefault()
+  })
   // The window only ever shows our own page, or the server's: no pop-ups, no navigating away. Loading this machine's
   // page again is allowed, since it reloads itself when another project opens; a server's page goes to another of its
   // projects by navigating.
@@ -674,28 +690,47 @@ app.on('activate', () => {
 
 /** Asks natively, on the window if there is one: on macOS the app goes on with it closed. Answers which button was chosen. */
 async function choice(options: Electron.MessageBoxOptions): Promise<number> {
+  // There a signal closes no question without a window, so one that has a signal gets the window back.
+  if (options.signal && !theWindow.window && started)
+    await openWindow(servers.list.current ?? null).catch((error: unknown) => console.error('[window] could not open the window:', error))
   const parent = theWindow.window
   const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options)
   return response
 }
 
-/** Asks, before the kernel stops, about a film being exported and each remote machine that would go on billing without it. */
+/** What asks about the GPUs of Google Colab, and gives them back. */
+const colabAsks = {
+  colab: colabStatus,
+  ask: async (question: Electron.MessageBoxOptions) => QUIT_CHOICES[await choice(question)]?.answer ?? 'cancel',
+  confirm: async (question: Electron.MessageBoxOptions) => (await choice(question)) === 1,
+  release: async (id: string) => void (await rpc('colabRelease', id)),
+}
+
+/** The same before the window goes to a server, as the pages there show no GPU held from here. */
+const beforeMove = {
+  ...colabAsks,
+  failed: (message: string) => dialog.showErrorBox('没有切换到服务器', message),
+  log: (message: string) => console.error(`[window] ${message}`),
+}
+
+/**
+ * Asks, before the kernel stops, about a film being exported, then about each remote machine and Colab GPU that would go
+ * on billing without it.
+ */
 const askQuit = () =>
   mayQuit({
+    ...colabAsks,
     exporting: async () => {
       const { film } = await callKernel<Work>('admin/work', await adminSecret(), [], AbortSignal.timeout(ANSWER_MS))
       return film?.kind === 'export' ? film.cut : null
     },
-    interrupt: async (cut) => (await choice(exportDialog(cut))) === 1,
     machines: listMachines,
-    ask: async (message) => QUIT_CHOICES[await choice(quitDialog(message))]?.answer ?? 'cancel',
     serverLoad: async (m) => {
       const entry = m.transport.kind === 'ssh' ? servers.list.onMachine(m.id, m.transport.server?.address) : undefined
       if (!entry) throw new Error('这台电脑没有以所有者身份登录这台服务器')
       const [jobs, online] = await Promise.all([rpc('machineJobs', m.id), servers.online(entry)])
       return { ...jobs, online }
     },
-    confirm: async (message) => (await choice(busyDialog(message))) === 1,
     shutdown: async (id) => void (await rpc('machineShutdown', id)),
     failed: (message) => dialog.showErrorBox('PiCreation 没有退出', message),
     log: (message) => console.error(`[quit] ${message}`),
@@ -774,7 +809,13 @@ if (proxying) {
       })
       await servers.list.load()
       started = true
-      await openWindow(servers.list.current ?? null)
+      const { current } = servers.list
+      if (current && (await asksToMove(beforeMove))) {
+        // As before any move there: asked over 本机, where 取消 stays and the page shows the GPU.
+        await servers.choose(null)
+        await openWindow(null)
+        await choose(current.id)
+      } else await openWindow(current ?? null)
     })
     .catch((error: unknown) => {
       // Without a kernel there is nothing to show, and a window whose page did not load stays black: say why instead

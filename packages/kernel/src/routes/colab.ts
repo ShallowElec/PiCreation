@@ -1,9 +1,13 @@
 /** Personal, one-shot GPU jobs. Neither a normal Generate call nor an automatic retry can allocate a runtime. */
 import { join } from 'node:path'
-import { ColabCli } from '../colab/cli'
+import { originOf } from '../auth'
+import { ColabCli, ColabCommandError } from '../colab/cli'
 import { colabInput, colabPicture, colabResult, confirmedJob } from '../colab/picture'
 import type { KernelParts } from '../parts'
-import type { ColabPreview, ColabStatus, colabCalls } from '../shared/calls/colab'
+import { within } from '../processes'
+import { RunFailure, type Run } from '../runs'
+import type { Session } from '../session'
+import { COLAB_LANE, COLAB_URL, type ColabPending, type ColabPreview, type ColabStatus, type colabCalls } from '../shared/calls/colab'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
 
 interface PendingPreview {
@@ -13,16 +17,21 @@ interface PendingPreview {
   expires: number
 }
 
-const lane = { id: 'machine:colab', slots: 1 }
+/**
+ * How long a closing kernel waits for the GPUs being given back: time for `colab stop` to start, as it writes a line
+ * before it asks Colab and ends there once the kernel is gone. One that takes longer goes on by itself, and its GPU is
+ * told of at the next start.
+ */
+const CLOSE_MS = 10_000
 
-export function colabRoutes(
-  { current, prefs, dataDir, machinePreferences, version }: KernelParts,
-  desktop: boolean,
-): Handlers<typeof colabCalls> {
-  const cli = new ColabCli({ dataDir: join(dataDir, 'colab') })
+export function colabRoutes({ current, emit, prefs, dataDir, logs, machinePreferences, spend, version }: KernelParts, desktop: boolean) {
+  const changed = () => emit('colab', null)
+  const cli = new ColabCli({ dataDir: join(dataDir, 'colab'), log: (message) => logs.add('kernel', 'warn', message), changed })
   const previews = new Map<string, PendingPreview>()
-  let active: string | undefined
+  let active: { id: string; node: string; session: Session } | undefined
   let changing = false
+  /** A task runs or a GPU is being given back, which the next task waits for. */
+  const busy = () => active !== undefined || cli.held().length > 0
 
   function local(ctx: CallContext) {
     return desktop && !ctx.remote && (!ctx.principal || ctx.principal.kind === 'owner')
@@ -33,40 +42,51 @@ export function colabRoutes(
   function enabled(ctx: CallContext) {
     requireLocal(ctx)
     if (!machinePreferences().remoteMachines || !prefs.value.colab) throw new KernelError('unavailable', '请先添加 Google Colab')
-    if (changing || active) throw new KernelError('conflict', '请等待 Colab 任务结束')
+    if (changing || busy()) throw new KernelError('conflict', '请等待 Colab 任务结束')
+  }
+  /** Whether an earlier task may still hold its GPU, which the next one waits for; a damaged record cannot tell. */
+  async function blocked(pending: ColabPending[]) {
+    const records = await Promise.all(pending.map(({ id }) => cli.status(id).catch(() => null)))
+    return records.some((record) => record !== null)
   }
   async function status(ctx: CallContext, probe = true): Promise<ColabStatus> {
-    const unconfigured: ColabStatus = { available: false, added: false, name: 'Google Colab', cli: 'unknown', pending: [], busy: false }
-    if (!local(ctx)) return unconfigured
-    const name = prefs.value.colab?.name
-    const available = machinePreferences().remoteMachines
-    if (!probe && !name) return { ...unconfigured, available }
-    const [check, ids] = await Promise.all([probe ? cli.add() : undefined, cli.pending()])
+    const name = 'Google Colab'
+    if (!local(ctx)) return { available: false, added: false, name, cli: 'unknown', pending: [], held: [], busy: false }
+    const check = probe ? await cli.add() : undefined
+    const [left] = await Promise.allSettled([cli.pending()])
+    // Right after `pending`, as a GPU that could not be given back goes from one to the other.
+    const held = cli.held()
+    const pending = left.status === 'fulfilled' ? left.value : []
     return {
-      available,
-      added: name !== undefined,
-      name: name ?? unconfigured.name,
+      available: machinePreferences().remoteMachines,
+      added: !!prefs.value.colab,
+      name: prefs.value.colab?.name ?? name,
       cli: !check ? 'unknown' : check.available ? check.authorization : check.version ? 'unsupported' : 'missing',
       ...(check?.version ? { version: check.version } : {}),
       ...(check?.reason ? { message: check.reason } : {}),
-      pending: ids.filter((id) => id !== active),
-      busy: active !== undefined,
+      pending,
+      ...(left.status === 'rejected' ? { unread: (left.reason as Error).message, blocked: true } : {}),
+      ...((await blocked(pending)) ? { blocked: true } : {}),
+      held,
+      busy: busy(),
     }
   }
 
-  return {
+  const handlers: Handlers<typeof colabCalls> = {
     colabStatus: (probe, ctx) => status(ctx, probe),
     async colabConfigure(name, ctx) {
       requireLocal(ctx)
-      if (active || changing) throw new KernelError('conflict', '请等待 Colab 任务结束')
+      if (changing || busy()) throw new KernelError('conflict', '请等待 Colab 任务结束')
       changing = true
       try {
         const checked = await status(ctx)
-        if (!name && checked.pending.length) throw new KernelError('conflict', '请先确认 GPU 已释放')
+        if (!name && (checked.pending.length || checked.unread || checked.held.length))
+          throw new KernelError('conflict', '请先确认 GPU 已释放')
         if (name && (!checked.available || checked.cli === 'missing' || checked.cli === 'unsupported'))
           throw new KernelError('unavailable', checked.message ?? '请检查 Google Colab CLI')
         previews.clear()
         await prefs.update({ colab: name ? { name } : null })
+        changed()
         return { ...checked, added: !!name, name: name ?? 'Google Colab' }
       } finally {
         changing = false
@@ -86,7 +106,7 @@ export function colabRoutes(
       })
       return preview
     },
-    colabGenerate(id, ctx) {
+    async colabGenerate(id, ctx) {
       enabled(ctx)
       const entry = previews.get(id)
       if (!entry || entry.client !== ctx.client) throw new KernelError('conflict', '请重新确认发送内容')
@@ -94,45 +114,64 @@ export function colabRoutes(
       const session = current()
       if (entry.expires <= Date.now() || entry.documentId !== session.documentId) throw new KernelError('conflict', '请重新确认发送内容')
       const job = confirmedJob(session, entry.preview)
-      if (session.runs.states().some((r) => r.node === job.node && r.state !== 'failed'))
-        throw new KernelError('conflict', '这张图片正在生成')
       const { asset, prompt, seed } = entry.preview
-      session.runs.add(
-        job.node,
-        async (signal, progress) => {
-          active = id
-          const started = performance.now()
-          try {
-            if ((await cli.pending()).length) throw new KernelError('conflict', '请先确认上次任务的 GPU 已释放')
-            progress({ fraction: 0.02, phase: '准备底图' })
-            const input = await colabInput(session, asset)
-            signal.throwIfAborted()
-            if (!machinePreferences().remoteMachines || !prefs.value.colab || current() !== session)
-              throw new KernelError('conflict', '项目或运行位置已更改')
-            confirmedJob(session, entry.preview)
-            const result = await cli.execute(id, input, { prompt, seed }, signal, progress)
-            progress({ fraction: 0.95, phase: '保存图片' })
-            const made = await colabResult(session, job, result.image, version, started)
-            session.finishGeneration({ job, results: [made] }, signal)
-          } finally {
-            active = undefined
-          }
+      const run: Run = async (signal, progress) => {
+        active = { id, node: job.node, session }
+        const started = performance.now()
+        try {
+          if (await blocked(await cli.pending())) throw new KernelError('conflict', '请先确认上次任务的 GPU 已释放')
+          progress({ fraction: 0.02, phase: '准备底图' })
+          const input = await colabInput(session, asset)
+          signal.throwIfAborted()
+          if (!machinePreferences().remoteMachines || !prefs.value.colab || current() !== session)
+            throw new KernelError('conflict', '项目或运行位置已更改')
+          confirmedJob(session, entry.preview)
+          const image = await cli.execute(id, input, { prompt, seed }, signal, progress).catch((error: unknown) => {
+            // What the person does on Colab's own page: end another session of theirs, or accept its terms.
+            if (!(error instanceof ColabCommandError && (error.failure === 'busy' || error.failure === 'terms'))) throw error
+            throw new RunFailure(error.message, [{ label: '打开 Colab', action: { kind: 'link', url: COLAB_URL } }])
+          })
+          progress({ fraction: 0.95, phase: '保存图片' })
+          const made = await colabResult(session, job, image, version, started)
+          session.finishGeneration({ job, results: [made] }, signal)
+        } finally {
+          active = undefined
+          changed()
+        }
+      }
+      const origin = originOf(ctx.principal)
+      await spend.run({
+        ...origin,
+        kind: 'spend',
+        title: '用 Google Colab 生成',
+        targets: [job.node],
+        client: ctx.client,
+        // As for a run on a machine without a rate: there is no price to weigh, ask about or put down.
+        estimate: async () => [],
+        spend: async () => {
+          // A request the gate took before this one may have started a task or this picture since.
+          enabled(ctx)
+          if (session.runs.states().some((r) => r.node === job.node && r.state !== 'failed'))
+            throw new KernelError('conflict', '这张图片正在生成')
+          session.runs.add(job.node, run, COLAB_LANE, origin)
+          return []
         },
-        lane,
-      )
+      })
     },
     async colabRelease(id, ctx) {
       requireLocal(ctx)
-      if (active || changing) throw new KernelError('conflict', '请等待 Colab 任务结束')
-      changing = true
-      try {
-        if (!(await cli.pending()).includes(id)) throw new KernelError('not-found', '找不到待释放的任务')
-        const released = await cli.release(id)
-        if (released.phase !== 'released') throw new KernelError('unavailable', released.releaseError ?? 'GPU 释放未确认')
-        return await status(ctx, false)
-      } finally {
-        changing = false
-      }
+      // The task under way is cancelled as from its card, and gives its GPU back as it ends.
+      if (active?.id === id) active.session.runs.cancel(active.node)
+      const released = await cli.release(id)
+      if (released.phase !== 'released') throw new KernelError('unavailable', released.releaseError)
+      return status(ctx, false)
+    },
+    async colabEnded(id, ctx) {
+      requireLocal(ctx)
+      if (cli.held().some((gpu) => gpu.id === id)) throw new KernelError('conflict', '请等待 Colab 任务结束')
+      await cli.ended(id)
+      return status(ctx, false)
     },
   }
+  return { handlers, close: () => within(cli.settled(), CLOSE_MS) }
 }

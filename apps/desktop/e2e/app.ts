@@ -85,10 +85,14 @@ async function record(app: ElectronApplication, home: string) {
   context.once('close', () => {
     contextClosed = true
   })
+  // The kernel's output joins the app's; one that takes long to stop says there what it waits for.
+  let output = ''
+  for (const stream of [app.process().stdout, app.process().stderr])
+    stream?.on('data', (chunk: Buffer) => (output = (output + chunk.toString()).slice(-2000)))
   track(
     app.process(),
     () =>
-      `Electron #${count}, ${phase}, context closed: ${contextClosed}, windows: ${app.windows().length}, kernel published: ${existsSync(published)}`,
+      `Electron #${count}, ${phase}, context closed: ${contextClosed}, windows: ${app.windows().length}, kernel published: ${existsSync(published)}, its last output:\n${output}`,
   )
   await context.tracing.start({ screenshots: true, snapshots: true, sources: true, title: testInfo.title })
   phase = 'running'

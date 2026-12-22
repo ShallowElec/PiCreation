@@ -77,6 +77,7 @@ export function runtimesRoutes({
       if (action.kind === 'machineDownload')
         return void (await machineModels.download(action.machine, action.model, namedAccount(ctx.principal)))
       if (action.kind === 'machineCard') throw new KernelError('refused', '在「引擎与平台」的这台机器上修复')
+      if (action.kind === 'link') throw new KernelError('refused', `请在浏览器中打开 ${action.url}`)
       if (action.kind === 'free') await gpuArbiter.free(action.plugin)
       else if (action.kind === 'setting') await plugins.saveSetting(action.plugin, action.setting, action.value)
       else {

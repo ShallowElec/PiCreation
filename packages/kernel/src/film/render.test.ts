@@ -109,6 +109,18 @@ describe('film render', () => {
     expect(silent.errors).not.toContainEqual(expect.objectContaining({ message: '本机没有可用的音频编码器' }))
   })
 
+  it.each([
+    ['refuses captions to be burned in', 'burn', 1, ['当前 FFmpeg 不支持烧录字幕，请改用「内嵌字幕」或「单独 SRT」']],
+    ['takes captions to be embedded', 'embedded', 1, []],
+    ['takes a film without captions', 'burn', 0, []],
+  ] as const)('%s when FFmpeg cannot draw them', async (_, captions, count, said) => {
+    const value = cut(video(media('mp4', 'c')), video(media('mp4', 'c')), sound(media('wav', 'd')))
+    value.captions.length = count
+    const { runtime } = fakeFfmpeg(value, ['libx264', 'aac'], undefined, { 'filter=subtitles': 'an unknown filter' })
+    const { errors } = await preflightCut(value, async () => '/approved/media', { runtime, captions })
+    expect(errors.map(({ message }) => message)).toEqual(said)
+  })
+
   const h264 = ['libsvtav1', 'libx264', 'h264_videotoolbox', 'h264_mf', 'h264_amf', 'h264_vaapi', 'h264_qsv', 'h264_nvenc']
   it.each([
     { listed: h264, broken: [], encoder: 'h264_nvenc', codec: 'H.264' },
@@ -480,6 +492,35 @@ describe('real FFmpeg export', () => {
     const silent = inspection.warnings.filter(({ code }) => code === 'silence')
     expect(silent).toEqual([expect.objectContaining({ start: 0, end: expect.closeTo(2, 1) as number })])
     expect(inspection.soundEnd).toBeCloseTo(2.5, 1)
+  })
+
+  it.each(['clip', 'sound track'])('has a sound begin as long after its picture as in its file, on a %s', async (place) => {
+    const path = join(directory, 'microphone.mp4')
+    const inputs = ['-i', paths.get(a.asset)!, '-itsoffset', '1.5', '-i', paths.get(voice.asset)!]
+    await make(['-loglevel', 'error', '-y', ...inputs, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'aac', path])
+    const recording = { ...video(media('mp4', '2')), duration: 3.5 }
+    const timeline = cut(recording, b, recording)
+    const [clip, next] = timeline.clips
+    // Two seconds from a quarter of one on; the clip after them is silent, so that nothing of them may be heard there.
+    const taken = { inFrame: 6, frames: 48 }
+    timeline.clips = [
+      { ...clip!, ...taken, volume: place === 'clip' ? 1 : 0 },
+      { ...next!, frames: 36, speed: 0.5, volume: 0, transition: 'cut', transitionFrames: 0 },
+    ]
+    timeline.sounds = place === 'clip' ? [] : [{ ...timeline.sounds[0]!, ...taken, start: 0 }]
+    const { inspection } = await renderCut({
+      cut: timeline,
+      runtime: runtime(),
+      resolve: (asset) => (asset === recording.asset ? path : paths.get(asset)),
+      dir: join(directory, `late-${place}`),
+      format: 'mp4',
+      captions: 'none',
+    })
+    const silent = inspection.warnings.filter(({ code }) => code === 'silence')
+    expect(silent).toEqual([
+      expect.objectContaining({ start: 0, end: expect.closeTo(1.25, 1) as number }),
+      expect.objectContaining({ start: expect.closeTo(2, 1) as number, end: expect.closeTo(3.5, 1) as number }),
+    ])
   })
 
   it('keeps a single burned-in caption in the lower safe area at HD resolution', async () => {

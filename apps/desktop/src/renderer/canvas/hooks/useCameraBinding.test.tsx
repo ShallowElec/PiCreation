@@ -2,7 +2,6 @@ import { act, useRef } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mount } from '../../fakeDom'
 import type { Rect } from '../camera'
-import { FOCUS_SWING } from '../flight'
 import { View } from '../view'
 import { useCameraBinding } from './useCameraBinding'
 
@@ -54,17 +53,21 @@ function classes() {
   }
 }
 
-/** The canvas bound to a view, with picture `p` on it; what the binding set on the canvas and the world layer. */
+/**
+ * The canvas of a project bound to a view, with picture `p` on it; what the binding set on the canvas and the world layer.
+ * `open` shows project `dir` in it, first giving the canvas's place to another page when it is `left`.
+ */
 function canvas() {
   const view = new View()
   const root = { classList: classes(), clientWidth: 800, clientHeight: 600 }
   const props: Record<string, string> = {}
   const world = { classList: classes(), style: { transform: '', setProperty: (name: string, value: string) => void (props[name] = value) } }
   const items = new Map<string, { rect: Rect }>([['p', { rect: { x: 0, y: 0, w: 200, h: 200 } }]])
-  function Probe() {
+  function Probe({ dir = '/projects/sea' }) {
     const projectsRef = useRef({ projectCamera: () => view.camera })
     useCameraBinding({
       view,
+      project: dir,
       rootRef: useRef(root as unknown as HTMLDivElement),
       worldRef: useRef(world as unknown as HTMLDivElement),
       itemsRef: useRef(items),
@@ -73,14 +76,34 @@ function canvas() {
     })
     return null
   }
-  mount(<Probe />)
-  return { view, root: root.classList.on, inv: () => props['--inv'] }
+  const page = mount(<Probe />)
+  const open = (left: boolean, dir?: string) => {
+    if (left) page.show(null)
+    page.show(<Probe dir={dir} />)
+  }
+  return { view, root: root.classList.on, inv: () => props['--inv'], open }
 }
 
-it('makes the canvas a 3D scene from the frame before the camera turns into a picture until it has turned back out', () => {
+it('opens where it was left once another page has had its place', () => {
+  const { view, open } = canvas()
+  const left = { x: 10, y: 0, z: 2 }
+  act(() => view.setCamera(left))
+  open(true)
+  expect(view.camera).toEqual(left)
+})
+
+it('frames the pictures of another project that opens in its place, as once a lost connection is back', () => {
+  const { view, open } = canvas()
+  const framed = view.camera
+  act(() => view.setCamera({ x: 10, y: 0, z: 2 }))
+  open(false, '/projects/harbour')
+  expect(view.camera).toEqual(framed)
+})
+
+it('makes the canvas a 3D scene from the frame before the camera flies into a picture until it has flown back out', () => {
   const { view, root } = canvas()
   expect(root.has('in-depth')).toBe(false)
-  act(() => view.openFocus('p', FOCUS_SWING))
+  act(() => view.openFocus('p'))
   expect(root.has('in-depth')).toBe(true)
   frames(20)
   expect(view.open?.depth).toBe(1)
@@ -91,8 +114,12 @@ it('makes the canvas a 3D scene from the frame before the camera turns into a pi
   expect(root.has('in-depth')).toBe(false)
 })
 
-it('counts the canvas as moving from a move of the camera until it has been still a moment, but not for its first framing', () => {
-  const { view, root } = canvas()
+it.each([
+  ['framed', false],
+  ['as it was left', true],
+])('counts the canvas, opened %s, as moving from a move of the camera until it has been still a moment, but not before', (_, left) => {
+  const { view, root, open } = canvas()
+  if (left) open(true)
   expect(root.has('moving')).toBe(false)
   act(() => view.setCamera({ x: 10, y: 0, z: 1 }))
   expect(root.has('moving')).toBe(true)

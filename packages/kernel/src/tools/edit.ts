@@ -17,6 +17,7 @@ import {
   currentResult,
   fitChange,
   IMAGE,
+  inputEdges,
   mediaKinds,
   nameFromPrompt,
   nodeRect,
@@ -26,9 +27,11 @@ import {
   readImage,
   replacedLine,
   roles,
+  sameShot,
   sockets,
   storedTextMode,
   textModeOf,
+  videoOf,
   type ImageParams,
   type Offering,
   type Recipe,
@@ -42,18 +45,20 @@ import {
   NEW_TEXT_MODE,
   nextTextName,
   readText,
+  repeats,
   replacesOwn,
   TEXT,
   TEXT_MODES,
   TEXT_ROOM,
   textBox,
   TEXT_OUT,
+  type TextMode,
   type TextParams,
 } from '../shared/text'
 import { frameAroundCards, tidyMoves } from '../shared/tidy'
 import type { Views } from '../views'
 import { handle } from './handles'
-import { JOINED, nodeHandle } from './read'
+import { JOINED, nodeHandle, shotNames } from './read'
 import type { Confirm, ToolContext, ToolDef, ToolResult } from './registry'
 
 export interface EditToolsOptions {
@@ -152,6 +157,12 @@ function fitted(recipe: Recipe, patch: Partial<Recipe>, catalog: Offering): Reci
   return fit
 }
 
+/** `recipe` with `patch`, fitted only when what it is fitted to changes, as the recipe bar does: new words keep every LoRA. */
+const changedRecipe = (recipe: Recipe, patch: Partial<Recipe>, catalog: Offering): Recipe =>
+  [patch.model, patch.output, patch.width, patch.height].some((v) => v !== undefined)
+    ? fitted(recipe, patch, catalog)
+    : { ...recipe, ...patch }
+
 /** The fields of `fields` that were given; a seed of null is one, for a new seed every run. */
 const given = <T extends object>(fields: T): Partial<T> =>
   Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)) as Partial<T>
@@ -193,14 +204,24 @@ const createInput = z.object({
     .array(
       z.object({
         prompt: z.string().min(1).describe('What the picture shows.'),
-        name: z.string().optional().describe('Left out, named after the prompt.'),
+        name: z
+          .string()
+          .optional()
+          .describe(
+            'Left out, a variant is named after its original and a video after the picture it starts on, all else after the prompt.',
+          ),
+        variantOf: picture
+          .optional()
+          .describe(
+            'Makes it another version of this picture, for the same storyboard shot. Recipe fields and inputs left out are then those of this picture. A text that adds words to its prompt adds them to this one too: leave them out of prompt.',
+          ),
         ...recipeFields,
         runsOn: runsOnField,
         inputs: z
           .array(z.object({ from: picture, role: lineRoles }))
           .optional()
           .describe(
-            'Pictures that feed it, by line role. Of two in a role that takes one line (init, control, first, last), the later is kept.',
+            'Pictures that feed it, by line role. Of two in a role that takes one line (init, control, first, last), the later is kept. [] for none in a variant.',
           ),
       }),
     )
@@ -458,8 +479,12 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     async run({ pictures: wanted, beside }, ctx) {
       const offering = catalog(personOf(ctx))
       const placed = new Map<string, string>()
-      const recipes = wanted.map(({ prompt, inputs: _inputs, name: _name, runsOn, ...fields }) => {
-        const recipe = fitted(newRecipe(prompt, personOf(ctx)), given(fields), offering)
+      const recipes = wanted.map(({ prompt, inputs: _inputs, name: _name, runsOn, variantOf, ...fields }) => {
+        // As 变体 has it, a new seed every run; a picture brought in has no recipe to start from.
+        const original = variantOf === undefined ? null : pictureOf(ctx, variantOf).recipe
+        const recipe = original
+          ? changedRecipe({ ...original, prompt, seed: null }, given(fields), offering)
+          : fitted(newRecipe(prompt, personOf(ctx)), given(fields), offering)
         if (runsOn) {
           offers(offering, recipe.model, runsOn)
           placed.set(recipe.model, runsOn)
@@ -470,18 +495,24 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       const kept = new Map(await Promise.all(models.map(async (m) => [m, await options.keptSource(m, personOf(ctx))] as const)))
       // Read once the files are in, so the lines are checked on the canvas the pictures are added to.
       const doc = ctx.session.bus.document
-      const made = wanted.map(({ prompt, name, inputs }, i) => {
+      const made = wanted.map(({ prompt, name, variantOf, inputs: chosen }, i) => {
         const recipe = carrying(recipes[i]!, kept.get(recipes[i]!.model))
+        const inputs =
+          chosen ?? (variantOf === undefined ? [] : inputEdges(doc, variantOf).map(({ edge, role }) => ({ from: edge.from.node, role })))
         const params: ImageParams = {
-          name: name ?? nameFromPrompt(prompt),
+          name: nameFromPrompt(prompt),
           recipe,
           results: [],
           current: 0,
           size: NODE_SIZE,
           steps: [],
           outputs: {},
+          ...videoOf(doc, recipe.output, inputs),
+          ...(variantOf !== undefined && { ...sameShot(pictureOf(ctx, variantOf)), from: variantOf }),
+          ...(name !== undefined && { name }),
         }
-        return { params, size: { w: NODE_SIZE, h: (NODE_SIZE * recipe.height) / recipe.width }, inputs: inputs ?? [] }
+        const words = variantOf === undefined ? null : promptSource(doc, variantOf)
+        return { params, size: { w: NODE_SIZE, h: (NODE_SIZE * recipe.height) / recipe.width }, inputs, words }
       })
       const positions = place(
         ctx,
@@ -492,8 +523,10 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       let ahead: ProjectDocument = doc
       // A picture given two inputs in a role that takes one takes the later, as a second drop on its socket would.
       const replaced: { picture: number; from: string; line: EdgeRecord }[] = []
-      const lines = new Map<string, { from: string; to: string; port: string; fromPort: string }>()
-      made.forEach(({ params, inputs }, i) => {
+      const lines = new Map<string, { from: string; to: string; port: string; fromPort: string; mode?: TextMode | undefined }>()
+      /** The texts that feed the originals of variants, and why a variant goes without the words of one; null when it takes them. */
+      const texts: { picture: number; from: string; name: string; why: string | null }[] = []
+      made.forEach(({ params, inputs, words }, i) => {
         const key = `new-${i}`
         ahead = { ...ahead, nodes: { ...ahead.nodes, [key]: { id: key, type: IMAGE, position: positions[i]!, params } } }
         for (const { from, role } of inputs) {
@@ -509,19 +542,41 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           ahead = { ...ahead, edges: { ...without(ahead.edges, taken?.id), [edge.id]: edge } }
           lines.set(edge.id, { from, to: key, port: role, fromPort: OUT })
         }
+        if (!words) return
+        const { text, name } = words.text
+        const from = words.edge.from.node
+        const why = replacesOwn(text, words.mode)
+          ? 'they would replace its prompt'
+          : repeats(params.recipe!.prompt, text)
+            ? 'its prompt has them already'
+            : connectBlocker(ahead, from, key, PROMPT, offering)
+        texts.push({ picture: i, from, name, why })
+        if (why === null) lines.set(`${key}-text`, { from, to: key, port: PROMPT, fromPort: TEXT_OUT, mode: words.mode })
       })
       const nodes = made.map(({ params }, i) => ({ key: `new-${i}`, type: IMAGE, position: positions[i]!, params }))
       const edges = [...lines.values()]
-      // The pictures that feed the new ones are read too: the lines were chosen on what they showed.
-      const sources = [...new Set(edges.map((e) => e.from))]
+      // The pictures that feed the new ones are read too, as the lines were chosen on what they showed, and so are the
+      // originals of variants.
+      const sources = [...new Set([...edges.map((e) => e.from), ...wanted.flatMap((p) => p.variantOf ?? [])])]
       const { ids } = write(ctx, 'canvas.paste', { nodes, edges }, sources) as { ids: string[] }
       ctx.handles.saw(ids, ctx.session.bus.rev)
-      const added = ids.map((id, i) => `${handleOf(ctx, id)} "${made[i]!.params.name}" (${describe(made[i]!.params.recipe!)})`)
+      const shots = shotNames(doc)
+      const added = ids.map((id, i) => {
+        const { name, shotId, recipe } = made[i]!.params
+        const shot = shots.get(shotId ?? '')
+        return `${handleOf(ctx, id)} "${name}"${shot ? ` for ${shot}` : ''} (${describe(recipe!)})`
+      })
       const instead = replaced.map(
         ({ picture, from, line }) =>
           ` ${handleOf(ctx, ids[picture]!)} takes one ${line.to.port} line: ${handleOf(ctx, from)} replaced ${handleOf(ctx, line.from.node)} there.`,
       )
-      return { text: `Added ${added.join('; ')}.${instead.join('')} Nothing is made yet.${await runOn(placed, personOf(ctx))}` }
+      const worded = texts.map(({ picture, from, name, why }) => {
+        const words = `the words of text ${handleOf(ctx, from)} 「${name}」`
+        const own = handleOf(ctx, ids[picture]!)
+        return why === null ? ` ${own} takes ${words} too.` : ` ${own} goes without ${words}: ${why}.`
+      })
+      const said = [...instead, ...worded].join('')
+      return { text: `Added ${added.join('; ')}.${said} Nothing is made yet.${await runOn(placed, personOf(ctx))}` }
     },
   }
 
@@ -565,10 +620,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       const result = each(items, (id) => {
         const p = pictureOf(ctx, id)
         if (!p.recipe) throw new KernelError('invalid', `${handleOf(ctx, id)} was brought in, not made, so it has no recipe.`)
-        const patch = { ...given(fields), prompt: patched(ctx, id, p.recipe.prompt, prompt) }
-        // Fitted only when what it is fitted to changes, as the recipe bar does: a new description keeps every LoRA.
-        const refit = [fields.model, fields.output, fields.width, fields.height].some((v) => v !== undefined)
-        const fit = refit ? fitted(p.recipe, patch, offering) : { ...p.recipe, ...patch }
+        const fit = changedRecipe(p.recipe, { ...given(fields), prompt: patched(ctx, id, p.recipe.prompt, prompt) }, offering)
         const fielded = own ? withFields(fit, own, offering) : fit
         const next = carrying(fielded, kept)
         if (runsOn) {

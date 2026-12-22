@@ -17,6 +17,7 @@ export interface FilmIssue {
     | 'muted-sound'
     | 'transition-clamped'
     | 'caption-review'
+    | 'caption-burn'
     | 'encoder'
   message: string
   item?: string

@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ViewCommand } from '@picreation/kernel/shared/view'
-import { FOCUS_SWING } from './flight'
 import { SETTLE_MS } from './navigation'
 import { onViewCommand, REPORT_GAP_MS, reportOf, reporter, type CommandTargets, type Reporter } from './viewReport'
 
@@ -66,7 +65,7 @@ describe('reporter', () => {
 })
 
 describe('reportOf', () => {
-  const view = { camera: { x: -200, y: -100, z: 2 }, viewport: { w: 1000, h: 800 }, open: { node: 'a', depth: 1, swing: FOCUS_SWING } }
+  const view = { camera: { x: -200, y: -100, z: 2 }, viewport: { w: 1000, h: 800 }, open: { node: 'a', depth: 1 } }
   const focus = { depth: false, library: false, selection: true, edit: false, mask: false, review: false, comparing: false }
   const opened = { episode: 'episode-2', cuts: { 'episode-2': 'trailer' } }
 

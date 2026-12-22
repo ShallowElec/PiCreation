@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { equal } from '@picreation/core'
 import { namedAccount, requireScope } from '../auth'
 import { untilStopped, type FilmJobs, type FilmWork } from '../film/jobs'
-import { atempo, clipNamed, diskFull, preflightCut, probe, renderCut, type FilmRuntime } from '../film/render'
+import { atempo, clipNamed, diskFull, preflightCut, probe, renderCut, soundFrom, type FilmRuntime } from '../film/render'
 import { transcribe } from '../film/transcribe'
 import type { KernelParts } from '../parts'
 import { runSpecSchema, type ProcessSupervisor } from '../processes'
@@ -176,8 +176,7 @@ export function filmRoutes(
               '-vn',
               '-af',
               [
-                `atrim=start=${seconds(clip.inFrame, cut.fps)}:duration=${seconds(clip.frames * clip.speed, cut.fps)}`,
-                'asetpts=PTS-STARTPTS',
+                ...soundFrom(seconds(clip.inFrame, cut.fps), seconds(clip.frames * clip.speed, cut.fps)),
                 ...atempo(clip.speed),
                 'aresample=48000',
                 'apad',

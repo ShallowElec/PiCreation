@@ -1,9 +1,10 @@
 import type { EnvInfo, PluginInfo, RunState, Session } from '@picreation/kernel/shared/api'
 import type { Scope } from '@picreation/kernel/shared/auth'
+import { COLAB_LANE } from '@picreation/kernel/shared/calls/colab'
 import { defaultRecipe, IMAGE, type Freshness, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
 import { callOf } from '@picreation/kernel/shared/steps'
 import { NOTE, TEXT, textBox, TEXT_WORDS, type TextMode } from '@picreation/kernel/shared/text'
-import type { ComponentProps } from 'react'
+import { createRef, type ComponentProps } from 'react'
 import { expect, it, vi } from 'vitest'
 import { stopRun } from '../actions'
 import { api } from '../bridge'
@@ -941,6 +942,16 @@ it.each<[string, Partial<ComponentProps<typeof PictureCard>>, Partial<ImageParam
   expect(page.said().filter((b) => b === '重试').length).toBe(retries)
 })
 
+it.each<[string, Partial<ComponentProps<typeof PictureCard>>]>([
+  ['selected', { selected: true, solo: true }],
+  ['not selected', {}],
+])('a card whose task on Google Colab failed offers no 重试, which would run its own recipe: %s', async (_, props) => {
+  const failed: RunState[] = [{ node: 'n1', state: 'failed', kind: 'generate', message: '网络已断开，请重试', lane: COLAB_LANE }]
+  const page = mount(card(storeWith(picture(), failed), props))
+  await page.settle()
+  expect(page.said()).not.toContain('重试')
+})
+
 it('a card whose run the app was closed on says 已中断 rather than 失败, and offers 重新生成 rather than 重试', async () => {
   const run: RunState = { node: 'n1', state: 'failed', kind: 'generate', message: '已中断：应用关闭时还在生成', interrupted: true }
   const page = mount(card(storeWith(picture(), [run]), { selected: true, solo: true }))
@@ -1045,6 +1056,19 @@ it.each<[string, Partial<Store['state']>, boolean]>([
   const page = mount(soloCard(store))
   await page.settle()
   expect(page.said().includes('详情')).toBe(details)
+})
+
+it('a card shows its control row and heart while the pointer is on it, also where what the pointer was on is gone', async () => {
+  const around = createRef<HTMLDivElement>()
+  const page = mount(<div ref={around}>{card(storeWith())}</div>)
+  await page.settle()
+  const shown = () => page.said().filter((b) => b.startsWith('参数面板') || b.startsWith('喜欢')).length
+  // From a dot zoomed in to the card: with it gone, the browser says the pointer came from what held them both.
+  await page.fire('pointerover', 'card2d-stack', { relatedTarget: around.current })
+  const under = shown()
+  // The pointer comes onto something else. What it was on is gone, so no `pointerout`, by which React tells of a leave.
+  await page.tell('pointerover', {})
+  expect({ under, left: shown() }).toEqual({ under: 2, left: 0 })
 })
 
 it('⚙ on a card under the pointer selects it and unfolds the inspector, and on the one selected folds it again', async () => {
