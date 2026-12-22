@@ -1944,6 +1944,16 @@ describe('Session', () => {
       expect(await session.estimate(id, 'steps', undefined)).toEqual([yuan(1)])
     })
 
+    it('checks what a tool would add to a picture as the step it would be, on, after the steps up to where it works', async () => {
+      const { session, id } = await edited([step('a', FREE), step('b', PAID)])
+      const tool = { ...step('t', BLOCKED), on: false }
+      const checks = await session.checkSteps(id, undefined, { after: 'a', step: tool })
+      session.execute({ command: 'image.putStep', args: { id, by: 'owner', after: 'a', step: { ...tool, on: true } } }, undefined)
+      expect(checks).toEqual((await session.checkSteps(id, undefined)).slice(0, 2))
+      expect(checks.map((c) => c.id)).toEqual(['a', 't'])
+      expect(await session.checkSteps(id, undefined, { after: 'gone', step: tool })).toEqual([])
+    })
+
     it('leaves the steps whose outputs are current out of the estimate', async () => {
       const { session, id, run } = await edited([step('a', PAID), step('b', PAID)], { model: 'cloud' })
       await run()

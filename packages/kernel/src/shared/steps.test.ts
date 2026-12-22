@@ -10,6 +10,7 @@ import {
   runsOf,
   shown,
   sizeBlocker,
+  stepsOf,
   stepsToRun,
   withoutFiles,
   withResults,
@@ -41,6 +42,7 @@ describe('a picture with steps a and b', () => {
   // changed since what it shows is marked *.
   const outputs = { a: ran([0, 1], [0, 3, 5]), b: ran([1, 2], [3, 4]) }
   const n = step('n')
+  const draft: Step = { ...step('d', false, 9), draft: 'owner' }
   it.each<[string, number, Step[], number, string]>([
     ['as they last ran', 0, [step('a', true, 5), step('b')], 4, ''],
     ['once a’s settings change, the result it had', 0, [step('a', true, 9), step('b')], 4, 'a* b'],
@@ -50,9 +52,10 @@ describe('a picture with steps a and b', () => {
     ['with a step between them that never ran, passing it over', 0, [step('a', true, 5), n, step('b')], 4, 'n b'],
     ['with a off, that of b only where b ran on the picture itself', 0, [step('a', false, 5), step('b')], 0, 'b'],
     ['with b off, that of a', 0, [step('a', true, 5), step('b', false)], 3, ''],
+    ['with a draft between them, as without it', 0, [step('a', true, 5), draft, step('b')], 4, ''],
     ['the other way round, the last that ran on what is before it', 0, [step('b'), step('a')], 1, 'b a'],
   ])('shows, %s', (_, base, steps, shows, runs) => {
-    const links = chain(asset(base), steps, outputs)
+    const links = chain(asset(base), stepsOf({ steps }), outputs)
     expect(shown({ asset: asset(base), width: 64, height: 48 }, links)?.asset).toBe(asset(shows))
     expect(stepsToRun(links).map((l) => l.step.id + (isChanged(l) ? '*' : ''))).toEqual(runs.split(' ').filter(Boolean))
   })

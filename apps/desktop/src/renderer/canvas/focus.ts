@@ -16,6 +16,7 @@ import {
   stepChain,
   type Role,
 } from '@picreation/kernel/shared/image'
+import { stepsOf } from '@picreation/kernel/shared/steps'
 import { textBox } from '@picreation/kernel/shared/text'
 import { depthPoint, MAX_ZOOM, MIN_ZOOM, PERSPECTIVE, type Camera, type Point, type Rect, type Viewport } from './camera'
 import { inspectorRest } from './geometry'
@@ -85,7 +86,7 @@ export function focusGroups(doc: ProjectDocument, id: string, depthCards: readon
   return [
     { name: '输入', cards: inputs, count: inputs.length },
     { name: '历史', cards: older.slice(0, HISTORY_SHOWN), count: older.length },
-    { name: '编辑', cards: steps, count: p.steps.length },
+    { name: '编辑', cards: steps, count: stepsOf(p).length },
     ...depthCards
       .slice(0, PLUGIN_GROUPS)
       .map((entry) => ({ name: entry.data.title, cards: [{ kind: 'plugin' as const, entry, aspect: 0.75 }], count: 0 })),

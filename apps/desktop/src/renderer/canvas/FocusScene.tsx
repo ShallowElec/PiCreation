@@ -22,7 +22,7 @@ import {
   stillOf,
 } from '@picreation/kernel/shared/image'
 import { roleHue } from '@picreation/kernel/shared/roles'
-import { failedStep } from '@picreation/kernel/shared/steps'
+import { failedStep, stepsOf } from '@picreation/kernel/shared/steps'
 import { readText } from '@picreation/kernel/shared/text'
 import { steppedWidth } from '@picreation/kernel/shared/thumbs'
 import * as act from '../actions'
@@ -353,7 +353,7 @@ export const FocusScene = memo(function FocusScene({
   }, [open, focus])
   const p = readImage(doc.nodes[id])
   // The step cards' dots say why a step cannot run, so the steps are checked while the view is built.
-  const { checks } = useStepChecks(store, id, p?.steps.length ? p : null, kinds)
+  const { checks } = useStepChecks(store, id, p && stepsOf(p).length ? p : null, kinds)
   // 原图 or a step chosen in the row shows large in the picture's place, in its own shape; a step with nothing made yet
   // leaves the picture there.
   const chosen = choice && groups[choice.group]?.cards[choice.card]

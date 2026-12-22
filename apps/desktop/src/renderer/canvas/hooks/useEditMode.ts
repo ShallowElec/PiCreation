@@ -1,6 +1,5 @@
 import {
   canMake,
-  currentResult,
   fitChange,
   inputEdges,
   isVideo,
@@ -12,8 +11,9 @@ import {
   readImage,
   runnableModels,
   shownResult,
+  stepChain,
 } from '@picreation/kernel/shared/image'
-import { chain, failedStep } from '@picreation/kernel/shared/steps'
+import { failedStep, stepsOf } from '@picreation/kernel/shared/steps'
 import {
   useCallback,
   useEffect,
@@ -241,7 +241,7 @@ export function useEditMode(m: EditMode) {
       if (!item || !editable(item.p, steps)) return false
       // Asked for no step, as by E or 编辑, it opens on the step the picture's last run failed on, as that failure's
       // own 编辑 does: that step is what there is to fix.
-      const links = chain(currentResult(item.p)?.asset ?? null, item.p.steps, item.p.outputs)
+      const links = stepChain(item.p)
       const step = asked ?? failedStep(links, store.state.runs.get(id))?.step ?? null
       // The picture as the editor shows it at `step`, whose shape its steps may have changed. With no tool in hand it
       // shows no tool's input, which is all the step checks decide, so none are read.
@@ -294,7 +294,7 @@ export function useEditMode(m: EditMode) {
       const e = editingRef.current
       const p = e && readImage(store.state.doc.nodes[e.node])
       if (!p) return
-      const cards = [null, ...p.steps.map((s) => s.id)]
+      const cards = [null, ...stepsOf(p).map((s) => s.id)]
       const next = cards[cards.indexOf(e.step) + by]
       if (next !== undefined) chooseStep(next)
     },

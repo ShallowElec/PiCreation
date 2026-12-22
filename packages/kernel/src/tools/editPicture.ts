@@ -9,7 +9,7 @@ import { z } from 'zod'
 import type { Contribution } from '../shared/api'
 import { stepChain } from '../shared/image'
 import { KernelError } from '../shared/rpc'
-import { staleSteps, type Link, type Step, type StepCheck } from '../shared/steps'
+import { staleSteps, stepsOf, type Link, type Step, type StepCheck } from '../shared/steps'
 import { changedStep, handleOf, kindOf, pictureOf, write } from './edit'
 import { handle } from './handles'
 import { costText } from './read'
@@ -84,7 +84,7 @@ function toolOf(offered: Contribution<'editSteps'>[], newId: () => string): Tool
     source: 'builtin',
     targets: ({ picture }) => [picture],
     async run({ picture: item, add = [], remove = [], run }, ctx) {
-      const steps = pictureOf(ctx, item).steps
+      const steps = stepsOf(pictureOf(ctx, item))
       if (add.length || remove.length) {
         const missing = remove.filter((id) => !steps.some((s) => s.id === id))
         if (missing.length)

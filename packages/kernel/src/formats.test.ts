@@ -106,6 +106,14 @@ it('keeps, down to format 5, the results of the run a step shows, and says how m
   expect({ kept, lost }).toEqual({ kept: { s: { ...result(4, 5, 4), variants: run } }, lost: ['1 个编辑步骤的旧结果'] })
 })
 
+it('leaves out of format 5 what a tool was set to and did not run, and says so', () => {
+  const { nodes, edges } = plain['document'] as ProjectDocument
+  const step = { id: 's', on: true, ...adjust }
+  const a = { ...nodes['a']!, params: { ...nodes['a']!.params, steps: [step, { ...step, id: 'd', on: false, draft: 'owner' }] } }
+  const { file, lost } = downgrade({ ...plain, document: { nodes: { ...nodes, a }, edges } }, 5)
+  expect([(file['document'] as ProjectDocument).nodes['a']?.params['steps'], lost]).toEqual([[step], ['1 个还没运行的编辑']])
+})
+
 describe('downgrade', () => {
   it.each(below)('has a down step for every format below the current one (%i)', (to) => {
     expect(downgrade(plain, to).file.version).toBe(to)

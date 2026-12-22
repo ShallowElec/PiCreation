@@ -18,12 +18,12 @@ import {
   readImage,
   remakesSame,
   shownResult,
+  stepChain,
   stillOf,
   sumCosts,
   type ImageParams,
 } from '@picreation/kernel/shared/image'
 import {
-  chain,
   choicesOf,
   failedStep,
   resultsOf,
@@ -230,7 +230,7 @@ export function railBlocker(p: ImageParams, tool: RailTool, kinds: StepKinds, ba
 /** The picture's steps with the frame each reads, in order. */
 function frames(p: ImageParams): { base: Frame | undefined; links: (Link & { in: Frame | undefined })[] } {
   const base = currentResult(p)
-  const links = chain(base?.asset ?? null, p.steps, p.outputs)
+  const links = stepChain(p)
   const known = new Map<string, Frame>()
   if (base) known.set(base.asset, base)
   for (const o of Object.values(p.outputs)) for (const r of resultsOf(o)) known.set(r.asset, r)

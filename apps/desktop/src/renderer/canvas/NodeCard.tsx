@@ -30,7 +30,7 @@ import {
 import { CARD_CHROME } from '@picreation/kernel/shared/layout'
 import { pluginOf } from '@picreation/kernel/shared/nodeTypes'
 import { roleHue } from '@picreation/kernel/shared/roles'
-import { staleSteps, type Link } from '@picreation/kernel/shared/steps'
+import { staleSteps, stepsOf, type Link } from '@picreation/kernel/shared/steps'
 import { composePrompt, NOTE, readText, readWords, textBox, TEXT_WORDS } from '@picreation/kernel/shared/text'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import { recipeTriggers } from '@picreation/kernel/shared/triggers'
@@ -916,7 +916,7 @@ function Badges({
  * making them again, a warning that what the picture shows is behind them, as 已改动 says of its recipe.
  */
 function StepsTag({ store, id, p, busy, compact }: { store: Store; id: string; p: ImageParams; busy: boolean; compact: boolean }) {
-  const count = p.steps.length
+  const count = stepsOf(p).length
   const stale = staleSteps(stepChain(p))
   if (stale.length && !busy) return <StaleSteps store={store} id={id} p={p} stale={stale} compact={compact} />
   return count ? (

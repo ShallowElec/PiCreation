@@ -1,6 +1,6 @@
 import { builtinCommands, CommandBus, type ProjectDocument } from '@picreation/core'
 import { describe, expect, it } from 'vitest'
-import { appCommands } from './commands'
+import { appCommands, type StepKindOf } from './commands'
 import { activeEpisode, emptyFilm, filmSchema } from './shared/film'
 import { defaultRecipe, IMAGE, projectCost, readImage, shownResult, stepChain, type ImageParams } from './shared/image'
 import { stepsToRun, withResults, type Step, type StepResult } from './shared/steps'
@@ -32,7 +32,7 @@ function edited(): CommandBus {
     outputs: { s: output },
   }
   const document: ProjectDocument = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
-  return new CommandBus([...builtinCommands, ...appCommands(() => undefined)], {
+  return new CommandBus([...builtinCommands, ...appCommands(() => null)], {
     newId: () => 'x',
     document,
     onListenerError: (error) => {
@@ -95,7 +95,7 @@ describe('image.setRecipes', () => {
 
   it('sets the fields of every picture listed, keeping their others, and one undo puts all of them back', () => {
     const document = { nodes: { a: picture('a', 1), b: picture('b', 3) }, edges: {} } as unknown as ProjectDocument
-    const bus = new CommandBus([...builtinCommands, ...appCommands(() => undefined)], {
+    const bus = new CommandBus([...builtinCommands, ...appCommands(() => null)], {
       newId: () => 'x',
       document,
       onListenerError: (error) => {
@@ -124,7 +124,7 @@ describe('image.setRecipe', () => {
     const recipe = { ...defaultRecipe({ model: 'flow', tier: 'high', width: 512, height: 512, count: 1 }, none, '灯塔'), source }
     const params: ImageParams = { name: '图', recipe, results: [], current: 0, size: 256, steps: [], outputs: {} }
     const document: ProjectDocument = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
-    return new CommandBus([...builtinCommands, ...appCommands(() => undefined)], {
+    return new CommandBus([...builtinCommands, ...appCommands(() => null)], {
       newId: () => 'x',
       document,
       onListenerError: (error) => {
@@ -167,7 +167,7 @@ describe('image.setCurrent', () => {
     const results = [0, 1].map((n) => ({ asset: asset(n), width: 64, height: 64 }))
     const params: ImageParams = { name: '图', recipe: null, results, current: 0, size: 256, steps: [], outputs: {} }
     const document: ProjectDocument = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
-    const bus = new CommandBus([...builtinCommands, ...appCommands(() => undefined)], {
+    const bus = new CommandBus([...builtinCommands, ...appCommands(() => null)], {
       newId: () => 'x',
       document,
       onListenerError: (error) => {
@@ -190,7 +190,7 @@ describe('image.removeResults', () => {
     const recipe = imported ? null : defaultRecipe({ model: 'm', tier: '', width: 64, height: 64, count: 1 }, none, '灯塔')
     const params: ImageParams = { name: '图', recipe, results, current, size: 256, steps: [], outputs: {} }
     const document: ProjectDocument = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
-    return new CommandBus([...builtinCommands, ...appCommands(() => undefined)], {
+    return new CommandBus([...builtinCommands, ...appCommands(() => null)], {
       newId: () => 'x',
       document,
       onListenerError: (error) => {
@@ -256,31 +256,89 @@ describe('image.removeResults', () => {
   })
 })
 
-describe('image.setSteps', () => {
+describe('a picture’s edit steps', () => {
   const mask: Step = { id: 'm', on: true, kind: 'acme.steps:inpaint', version: 1, settings: { mask: null, strength: 1 } }
   const other: Step = { id: 'o', on: true, kind: 'acme.steps:adjust', version: 1, settings: {} }
-  const fieldType = (kind: string, key: string) => (kind === 'acme.steps:inpaint' && key === 'mask' ? 'mask' : 'number')
-
-  it.each<[string, Step[], Step[]]>([
-    ['添加步骤', [mask], [mask, other]],
-    ['删除步骤', [mask, other], [other]],
-    ['移动步骤', [mask, other], [other, mask]],
-    ['停用步骤', [mask], [{ ...mask, on: false }]],
-    ['修改遮罩', [mask], [{ ...mask, settings: { ...mask.settings, mask: asset(1) } }]],
-    ['修改步骤设置', [mask], [{ ...mask, settings: { ...mask.settings, strength: 0.5 } }]],
-  ])('names the undo step %s for what replacing the steps did', (label, before, after) => {
+  const kindOf: StepKindOf = (kind) =>
+    kind === mask.kind
+      ? { name: '局部重绘', settings: { mask: { type: 'mask', title: '重绘区域' }, strength: { type: 'number', title: '重绘幅度' } } }
+      : null
+  const withSteps = (steps: Step[]) => {
     const results = [{ asset: asset(0), width: 64, height: 64 }]
-    const params: ImageParams = { name: '图', recipe: null, results, current: 0, size: 256, steps: before, outputs: {} }
+    const params: ImageParams = { name: '图', recipe: null, results, current: 0, size: 256, steps, outputs: {} }
     const document: ProjectDocument = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
-    const bus = new CommandBus([...builtinCommands, ...appCommands(fieldType)], {
+    const bus = new CommandBus([...builtinCommands, ...appCommands(kindOf)], {
       newId: () => 'x',
       document,
       onListenerError: (error) => {
         throw error
       },
     })
-    expect(bus.execute({ command: 'image.setSteps', args: { id: 'p', steps: after }, actor: 'user' })).toMatchObject({ ok: true })
+    const run = (command: string, args: object) => bus.execute({ command: `image.${command}`, args: { id: 'p', ...args }, actor: 'user' })
+    /** Each step by its id, a draft with whose it is: `m`, `d:ann`. */
+    const order = () => readImage(bus.document.nodes['p'])!.steps.map((s) => (s.draft === undefined ? s.id : `${s.id}:${s.draft}`))
+    return { bus, run, order }
+  }
+
+  it.each<[string, Step[], Step[]]>([
+    ['添加步骤', [mask], [mask, other]],
+    ['删除步骤', [mask, other], [other]],
+    ['移动步骤', [mask, other], [other, mask]],
+    ['停用步骤', [mask], [{ ...mask, on: false }]],
+    ['修改重绘区域', [mask], [{ ...mask, settings: { ...mask.settings, mask: asset(1) } }]],
+    ['修改步骤设置', [mask], [{ ...mask, settings: { mask: asset(1), strength: 0.5 } }]],
+  ])('name the undo step %s for what replacing them did', (label, before, after) => {
+    const { bus, run } = withSteps(before)
+    expect(run('setSteps', { steps: after })).toMatchObject({ ok: true })
     expect(bus.undoLabel).toBe(label)
+  })
+
+  it('hold one draft for each person, which their next tool’s takes the place of, while another person’s stays', () => {
+    const { run, order } = withSteps([mask, other])
+    run('putStep', { by: 'ann', after: 'm', step: { ...mask, id: 'd', on: false } })
+    run('putStep', { by: 'bo', after: 'm', step: { ...mask, id: 'e', on: false } })
+    run('putStep', { by: 'ann', after: 'o', step: { ...other, id: 'f', on: false } })
+    expect(order()).toEqual(['m', 'e:bo', 'o', 'f:ann'])
+  })
+
+  it('take a draft in as a step, others’ drafts staying where they are, and one undo makes it the draft it was', () => {
+    const { bus, run, order } = withSteps([mask, other])
+    run('putStep', { by: 'ann', after: 'm', step: { ...mask, id: 'd', on: false }, set: 'mask' })
+    run('putStep', { by: 'bo', after: 'm', step: { ...mask, id: 'e', on: false }, set: 'strength' })
+    const labels = [bus.undoLabel]
+    run('putStep', { by: 'ann', after: 'm', step: { ...mask, id: 'd' } })
+    labels.push(bus.undoLabel)
+    expect({ order: order(), labels }).toEqual({ order: ['m', 'e:bo', 'd', 'o'], labels: ['修改重绘幅度', '局部重绘'] })
+    bus.undo({ actor: 'user' })
+    expect(order()).toEqual(['m', 'd:ann', 'e:bo', 'o'])
+  })
+
+  it.each([
+    ['removed, on the one before it', [other], ['d:ann', 'o']],
+    ['moved, on it', [other, mask], ['o', 'm', 'd:ann']],
+  ])('keep a draft, once the step it stands on is %s', (_, steps, left) => {
+    const { run, order } = withSteps([mask, { ...mask, id: 'd', on: false, draft: 'ann' }, other])
+    run('setSteps', { steps })
+    expect(order()).toEqual(left)
+  })
+
+  it('take a change of one setting without losing one made meanwhile, and all of them at another version', () => {
+    const { bus, run } = withSteps([mask, other])
+    const settings = () => readImage(bus.document.nodes['p'])!.steps[0]
+    run('setStep', { step: 'm', version: 1, settings: { mask: asset(1) } })
+    run('setStep', { step: 'm', version: 1, settings: { strength: 0.5 } })
+    expect([settings(), bus.undoLabel]).toEqual([{ ...mask, settings: { mask: asset(1), strength: 0.5 } }, '修改重绘幅度'])
+    run('setStep', { step: 'm', version: 2, settings: { area: asset(2) } })
+    expect(settings()).toEqual({ ...mask, version: 2, settings: { area: asset(2) } })
+  })
+
+  it.each([
+    ['put after', 'putStep', { by: 'ann', after: 'gone', step: { ...mask, id: 'd' } }],
+    ['changed', 'setStep', { step: 'gone', version: 1, settings: {} }],
+  ])('refuse a step %s one that is gone', (_, command, args) => {
+    const { run, order } = withSteps([mask])
+    expect(run(command, args)).toMatchObject({ ok: false })
+    expect(order()).toEqual(['m'])
   })
 })
 
@@ -293,7 +351,7 @@ describe('canvas.arrange', () => {
       },
       edges: {},
     }
-    const bus = new CommandBus([...builtinCommands, ...appCommands(() => undefined)], {
+    const bus = new CommandBus([...builtinCommands, ...appCommands(() => null)], {
       newId: () => 'x',
       document,
       onListenerError: (error) => {

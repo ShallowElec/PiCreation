@@ -10,6 +10,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import { choicesNamed, pathFreeChanges, type StepFields } from '@picreation/kernel/shared/exported'
 import { ASSET_ID, PROMPT, promptSource, readImage, runRecipe, storedTextMode, type Offering } from '@picreation/kernel/shared/image'
+import { stepsOf } from '@picreation/kernel/shared/steps'
 import { composePrompt, readText, readWords } from '@picreation/kernel/shared/text'
 import type { Point, Rect } from './camera'
 import { bounds, cardRect, clearSpot, nodeRect } from './geometry'
@@ -20,7 +21,10 @@ export interface Copied {
   edges: { from: string; to: string; port: string; fromPort: string }[]
 }
 
-/** The cards of `ids` as copied, `fields` giving each edit step kind's settings. */
+/**
+ * The cards of `ids` as copied, `fields` giving each edit step kind's settings. What a person's tool is set to and did not
+ * run (`Step.draft`) stays with the card it is on.
+ */
 export function copy(doc: ProjectDocument, ids: Iterable<string>, fields: StepFields): Copied | null {
   const chosen = new Set([...ids].filter((id) => doc.nodes[id]))
   if (chosen.size === 0) return null
@@ -29,11 +33,17 @@ export function copy(doc: ProjectDocument, ids: Iterable<string>, fields: StepFi
     nodes: [...chosen].flatMap((id) => {
       const node = doc.nodes[id]
       if (!node) return []
-      const p = readImage(node)
-      if (!p) return [{ key: id, type: node.type, position: node.position, params: node.params }]
+      const read = readImage(node)
+      if (!read) return [{ key: id, type: node.type, position: node.position, params: node.params }]
+      const p = { ...read, steps: stepsOf(read) }
       const source = promptSource(doc, id)
       const drawn = p.recipe && source && !chosen.has(source.edge.from.node) ? { ...p, recipe: runRecipe(doc, id, p.recipe) } : p
-      const params = { ...node.params, ...(drawn === p ? {} : { recipe: drawn.recipe }), ...pathFreeChanges(drawn, fields) }
+      const params = {
+        ...node.params,
+        ...(drawn === p ? {} : { recipe: drawn.recipe }),
+        ...(p.steps.length === read.steps.length ? {} : { steps: p.steps }),
+        ...pathFreeChanges(drawn, fields),
+      }
       return [{ key: id, type: node.type, position: node.position, params }]
     }),
     edges: Object.values(doc.edges)

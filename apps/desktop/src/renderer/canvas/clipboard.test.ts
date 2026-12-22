@@ -14,6 +14,20 @@ const copied = (params: Record<string, unknown>): Copied => ({
   edges: [],
 })
 
+it('copies a card with its edit steps and without what a tool on it was set to and did not run', () => {
+  const step = { id: 's', on: true, kind: 'acme.steps:tone', version: 1, settings: {} }
+  const params = {
+    name: '图',
+    recipe: null,
+    results: [],
+    current: 0,
+    size: 256,
+    steps: [step, { ...step, id: 'd', on: false, draft: 'owner' }],
+  }
+  const doc: ProjectDocument = { nodes: { a: { id: 'a', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
+  expect(copy(doc, ['a'], () => ({ settings: {} }))?.nodes[0]?.params['steps']).toEqual([step])
+})
+
 describe('the files a copied picture brings along', () => {
   it.each([
     ['a video result and its poster', { results: [{ asset: file('1', 'mp4'), poster: file('2') }] }, [file('1', 'mp4'), file('2')]],

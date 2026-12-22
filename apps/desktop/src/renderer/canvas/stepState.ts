@@ -4,7 +4,7 @@
  */
 import type { BackendInfo, Contribution, RunKind, RunState } from '@picreation/kernel/shared/api'
 import { currentResult, type ImageParams } from '@picreation/kernel/shared/image'
-import { isChanged, staleSteps, type Link, type StepCause, type StepCheck } from '@picreation/kernel/shared/steps'
+import { isChanged, staleSteps, stepsOf, type Link, type StepCause, type StepCheck } from '@picreation/kernel/shared/steps'
 import { BLOCKED, stateTip } from '../ui/labels'
 
 /** The badge of a step that a run is on (`running`) or comes to later (`queued`), which the focus view draws as a dot. */
@@ -149,7 +149,7 @@ export function runStepOf(
 export function stepChecksKey(p: ImageParams, backend: BackendInfo): string {
   const backends = backend.backends.map((b) => [b.id, b.ready, b.missing ?? null])
   return JSON.stringify([
-    p.steps,
+    stepsOf(p),
     currentResult(p)?.asset ?? null,
     p.recipe ?? null,
     backends,

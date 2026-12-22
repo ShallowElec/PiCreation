@@ -52,6 +52,7 @@ import {
   callOf,
   mapCalls,
   shown,
+  stepsOf,
   stepsToRun,
   withResults,
   type Link,
@@ -60,6 +61,7 @@ import {
   type StepCheck,
   type StepResult,
   type StepsRun,
+  type Tool,
 } from './shared/steps'
 import type { CheckResult, Cost, ExportMeta, Made, ModelEntry, StepMade } from '@picreation/plugin-api'
 import type { Job, Runner, TaskCall } from './backend'
@@ -90,7 +92,7 @@ const SOUND_STRIP = { width: 1024, height: 256 }
 const INTERRUPTED = '已中断：应用关闭时还在生成'
 
 /** What each command does to the project, by id; the field types only name undo steps, so none are needed here. */
-const EFFECTS = new Map<string, Effect>([...builtinCommands, ...appCommands(() => undefined)].map((c) => [c.id, c.effect]))
+const EFFECTS = new Map<string, Effect>([...builtinCommands, ...appCommands(() => null)].map((c) => [c.id, c.effect]))
 
 /** What a run's results have cost so far; one run's requests all go to one backend, which charges in one currency. */
 function spentOn(results: Result[]): Cost | undefined {
@@ -270,8 +272,7 @@ export class Session {
         if (!this.#closed) fn(...args)
       }
     const { nodes, edges } = project.document
-    const fieldType = (kind: string, key: string) => backends.steps.contribution(kind)?.settings[key]?.type
-    this.bus = new CommandBus([...builtinCommands, ...appCommands(fieldType)], {
+    this.bus = new CommandBus([...builtinCommands, ...appCommands((kind) => backends.steps.contribution(kind))], {
       newId,
       document: { nodes: Object.fromEntries(Object.entries(nodes).map(([id, node]) => [id, nodeTypes.migrate(node)])), edges },
       onListenerError: events.error,
@@ -657,13 +658,21 @@ export class Session {
 
   /**
    * What each of picture `node`'s edit steps would do as they are now for `account`, in order, each from the output the
-   * one before it would make: why it cannot run, the size it makes, what its engine calls cost and who runs them.
+   * one before it would make: why it cannot run, the size it makes, what its engine calls cost and who runs them. With
+   * `tool`, the steps up to where it works and then the step it would add, on, whether or not the document has it as a
+   * draft; none when the step it works after is gone.
    */
-  async checkSteps(node: string, account: string | undefined): Promise<StepCheck[]> {
+  async checkSteps(node: string, account: string | undefined, tool?: Tool): Promise<StepCheck[]> {
     const p = readImage(this.bus.document.nodes[node])
     if (!p) return []
     const base = currentResult(p)
-    const job = this.#stepJob(node, p, base ? stepInput(base) : null, p.steps)
+    let steps = stepsOf(p)
+    if (tool) {
+      const before = tool.after === null ? 0 : steps.findIndex((s) => s.id === tool.after) + 1
+      if (before === 0 && tool.after !== null) return []
+      steps = [...steps.slice(0, before), { ...tool.step, on: true }]
+    }
+    const job = this.#stepJob(node, p, base ? stepInput(base) : null, steps)
     return this.#backends.steps.check(account === undefined ? job : { ...job, account })
   }
 

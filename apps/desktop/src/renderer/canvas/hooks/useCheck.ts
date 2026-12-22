@@ -1,7 +1,7 @@
 import type { CheckResult, Cost } from '@picreation/plugin-api'
 import type { BackendInfo, RunState } from '@picreation/kernel/shared/api'
-import { currentResult, fitChange, inputEdges, placeOf, readImage, remakesSame, stepChain, sumCosts } from '@picreation/kernel/shared/image'
-import { chain, failedStep } from '@picreation/kernel/shared/steps'
+import { fitChange, inputEdges, placeOf, readImage, remakesSame, stepChain, sumCosts } from '@picreation/kernel/shared/image'
+import { failedStep } from '@picreation/kernel/shared/steps'
 import { useEffect, useMemo, useState } from 'react'
 import type * as act from '../../actions'
 import { api } from '../../bridge'
@@ -256,7 +256,7 @@ export function useFailure(store: Store, id: string, run: RunState | undefined):
   const kinds = useEditSteps(store)
   const node = useStore(store, (s) => s.doc.nodes[id])
   const p = useMemo(() => readImage(node), [node])
-  const failed = p ? failedStep(chain(currentResult(p)?.asset ?? null, p.steps, p.outputs), run) : undefined
+  const failed = p ? failedStep(stepChain(p), run) : undefined
   const { checks, checked } = useStepChecks(store, id, failed ? p : null, kinds)
   if (run?.state !== 'failed') return undefined
   if (!failed) return { line: run.message, stuck: false, checking: false }

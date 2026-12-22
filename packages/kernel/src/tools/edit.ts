@@ -40,7 +40,7 @@ import {
 import { aligned, besides, bounds, distributed, NODE_SIZE, placeAround, type Alignment } from '../shared/layout'
 import { fieldPatch, fieldsProblemInEnglish, type FieldValue } from '../shared/modelFields'
 import { KernelError } from '../shared/rpc'
-import type { Step } from '../shared/steps'
+import { stepsOf, type Step } from '../shared/steps'
 import {
   NEW_TEXT_MODE,
   nextTextName,
@@ -934,7 +934,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     source: 'builtin',
     targets: ({ item }) => [item],
     async run({ item, ops }, ctx) {
-      const steps = [...pictureOf(ctx, item).steps]
+      const steps = stepsOf(pictureOf(ctx, item))
       const at = (position: number) => {
         if (position > steps.length) throw new KernelError('invalid', `${handleOf(ctx, item)} has ${steps.length} steps, not ${position}.`)
         return position - 1

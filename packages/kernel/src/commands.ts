@@ -1,12 +1,13 @@
 /** Commands the app adds to the core's: edits to pictures, and edits of several records that undo as one step. */
 import { CommandError, defineCommand, equal, removeAt, type Transaction } from '@picreation/core'
+import { stepTitles, type EditStepContribution } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { readFrame } from './shared/frame'
 import { STORY, storySchema } from './shared/story'
 import { emptyFilm, filmSchema, openEpisode } from './shared/film'
 import { FILM } from './shared/nodeTypes'
 import { PROMPT, readImage, stepChain, storedTextMode } from './shared/image'
-import { choicesOf } from './shared/steps'
+import { choicesOf, stepsOf, toolSchema, type Step } from './shared/steps'
 import { TEXT_MODES, TEXT_OUT, type TextMode } from './shared/text'
 
 /**
@@ -52,14 +53,18 @@ const setRecipes = defineCommand({
   },
 })
 
-/** The type of field `key` of a step of kind `kind` (`StepField['type']`), as its plugin declares it; undefined when unknown. */
-export type StepFieldType = (kind: string, key: string) => string | undefined
+/** What the plugin of step kind `kind` declares it as, which names changes to such steps in the undo history; none when unknown. */
+export type StepKindOf = (kind: string) => Pick<EditStepContribution, 'name' | 'settings'> | null
 
-/** What changing the one field of a step whose type is this changes, as the undo history names it. */
-const FIELD_LABEL: Record<string, string> = { mask: '修改遮罩', crop: '修改裁剪', pad: '修改扩展范围', trim: '修改修剪范围' }
+/** A change of the settings `keys` of a step of `kind`, as the undo history names it: by the title of the one it changed. */
+function settingsLabel(kindOf: StepKindOf, kind: unknown, keys: readonly string[]): string {
+  const declared = typeof kind === 'string' && keys.length === 1 ? kindOf(kind) : null
+  const title = declared && stepTitles(declared)[keys[0]!]
+  return title ? `修改${typeof title === 'string' ? title : title.title}` : '修改步骤设置'
+}
 
 /** A step as sent: any JSON, which the session checks once the command has run. */
-type Sent = { id?: unknown; on?: unknown; kind?: unknown; settings?: Record<string, unknown> }
+type Sent = { id?: unknown; on?: unknown; draft?: unknown; kind?: unknown; settings?: Record<string, unknown> }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
@@ -68,9 +73,9 @@ const sent = (s: unknown): Sent => (s !== null && typeof s === 'object' && !Arra
 
 /**
  * What replacing a picture's steps `before` with `after` did, as one undo step's name: a step added, removed or moved,
- * turned on or off, or one field changed, named for the tool it is when it has one (`fieldType`).
+ * turned on or off, or its settings changed (`settingsLabel`).
  */
-function stepsLabel(before: readonly Sent[], after: readonly Sent[], fieldType: StepFieldType): string {
+function stepsLabel(before: readonly Sent[], after: readonly Sent[], kindOf: StepKindOf): string {
   const was = new Map(before.map((s) => [s.id, s]))
   const now = new Set(after.map((s) => s.id))
   if (after.some((s) => !was.has(s.id))) return '添加步骤'
@@ -88,25 +93,96 @@ function stepsLabel(before: readonly Sent[], after: readonly Sent[], fieldType: 
   if (changed.length > 1 || !step || !old) return '修改编辑步骤'
   if (step.on !== old.on) return step.on ? '启用步骤' : '停用步骤'
   const keys = Object.keys({ ...old.settings, ...step.settings }).filter((k) => !same(old.settings?.[k], step.settings?.[k]))
-  const type = keys.length === 1 && typeof step.kind === 'string' ? fieldType(step.kind, keys[0]!) : undefined
-  return (type && FIELD_LABEL[type]) ?? '修改步骤设置'
+  return settingsLabel(kindOf, step.kind, keys)
+}
+
+/** Where in `steps` one goes that comes after step `after`, or first: past the drafts that stand there; -1 when `after` is none of them. */
+function placeAfter(steps: readonly Sent[], after: string | null): number {
+  let at = after === null ? 0 : steps.findIndex((s) => s.id === after) + 1
+  if (at === 0 && after !== null) return -1
+  while (steps[at]?.draft !== undefined) at++
+  return at
 }
 
 /**
  * Replaces a picture's edit steps; adding, changing, moving, turning off and removing one are all this, so each is one
- * undo step, named for which it was (`stepsLabel`, with the step fields' types from `fieldType`). Outputs stay: a step
- * put back by undo finds its output current again. Main checks the steps themselves.
+ * undo step, named for which it was (`stepsLabel`). People's drafts (`Step.draft`) are none of these: each stays after
+ * the step it stands after, or the nearest before that one still there. Outputs stay: a step put back by undo finds its
+ * output current again. Main checks the steps themselves.
  */
-const setSteps = (fieldType: StepFieldType) =>
+const setSteps = (kindOf: StepKindOf) =>
   defineCommand({
     id: 'image.setSteps',
     title: '修改编辑步骤',
-    label: ({ id, steps }, document) => stepsLabel(readImage(document.nodes[id])?.steps ?? [], steps.map(sent), fieldType),
+    label: ({ id, steps }, document) => stepsLabel(stepsOf(readImage(document.nodes[id]) ?? { steps: [] }), steps.map(sent), kindOf),
     effect: 'edit',
     args: z.strictObject({ id: z.string(), steps: z.array(z.json()) }),
     run(tx, { id, steps }) {
       const node = tx.node(id)
-      if (!readImage(node)) throw new CommandError('this node is not a picture')
+      const p = readImage(node)
+      if (!p) throw new CommandError('this node is not a picture')
+      const next = steps.map(sent).filter((s) => s.draft === undefined)
+      const kept = new Set(next.map((s) => s.id))
+      let after: string | null = null
+      for (const s of p.steps) {
+        if (s.draft !== undefined) next.splice(placeAfter(next, after), 0, s)
+        else if (kept.has(s.id)) after = s.id
+      }
+      tx.put('nodes', { ...node, params: { ...node.params, steps: next } })
+    },
+  })
+
+/**
+ * Puts in what the tool in the hand of `by`, a person's account, is set to, after step `after` or before the first: off,
+ * it is kept as their draft (`Step.draft`); on, it is the step the draft becomes as it runs. Either takes the place of
+ * the draft they had, and nobody else's. The undo step is named for the setting `set` a draft got, or for the tool that
+ * runs.
+ */
+const putStep = (kindOf: StepKindOf) =>
+  defineCommand({
+    id: 'image.putStep',
+    title: '添加步骤',
+    label: ({ step, set }) =>
+      step.on ? (kindOf(step.kind)?.name ?? '添加步骤') : settingsLabel(kindOf, step.kind, set === undefined ? [] : [set]),
+    effect: 'edit',
+    args: z.strictObject({ id: z.string(), by: z.string().min(1), ...toolSchema.shape, set: z.string().optional() }),
+    run(tx, { id, by, after, step: { draft: _draft, ...step } }) {
+      const node = tx.node(id)
+      const p = readImage(node)
+      if (!p) throw new CommandError('this node is not a picture')
+      const steps = p.steps.filter((s) => s.draft !== by)
+      const at = placeAfter(steps, after)
+      if (at < 0) throw new CommandError(`this picture has no step ${after}`)
+      const put: Step = step.on ? step : { ...step, draft: by }
+      tx.put('nodes', { ...node, params: { ...node.params, steps: steps.toSpliced(at, 0, put) } })
+    },
+  })
+
+/**
+ * Changes some settings of one edit step and keeps the rest, and every other step, as the kernel's document has them, as
+ * `image.setRecipe` does a recipe's. `version` is the one `settings` are of: for a step saved at an older one, which its
+ * plugin brings up to date, they are all it has.
+ */
+const setStep = (kindOf: StepKindOf) =>
+  defineCommand({
+    id: 'image.setStep',
+    title: '修改步骤设置',
+    label: ({ id, step, settings }, document) =>
+      settingsLabel(kindOf, readImage(document.nodes[id])?.steps.find((s) => s.id === step)?.kind, Object.keys(settings)),
+    effect: 'edit',
+    args: z.strictObject({
+      id: z.string(),
+      step: z.string(),
+      version: z.int().min(1),
+      settings: z.record(z.string(), z.json()),
+    }),
+    run(tx, { id, step, version, settings }) {
+      const node = tx.node(id)
+      const p = readImage(node)
+      if (!p?.steps.some((s) => s.id === step)) throw new CommandError(`this picture has no step ${step}`)
+      const steps = p.steps.map((s) =>
+        s.id === step ? { ...s, version, settings: s.version === version ? { ...s.settings, ...settings } : settings } : s,
+      )
       tx.put('nodes', { ...node, params: { ...node.params, steps } })
     },
   })
@@ -377,14 +453,16 @@ const switchEpisode = defineCommand({
   },
 })
 
-/** The app's commands, each step field's type read through `fieldType` to name step changes in the undo history. */
-export const appCommands = (fieldType: StepFieldType) => [
+/** The app's commands, which name changes of steps in the undo history by what `kindOf` says of their kinds. */
+export const appCommands = (kindOf: StepKindOf) => [
   saveStory,
   saveFilm,
   switchEpisode,
   setRecipe,
   setRecipes,
-  setSteps(fieldType),
+  setSteps(kindOf),
+  putStep(kindOf),
+  setStep(kindOf),
   chooseVariant,
   setCurrent,
   removeResults,

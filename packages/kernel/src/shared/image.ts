@@ -13,7 +13,7 @@ import type { BackendInfo, BackendSummary, Offers } from './api'
 import { readFrame } from './frame'
 import { cardRoom } from './layout'
 import { onCanvas } from './nodeTypes'
-import { chain, costSchema, outputSchema, runsOf, shown, stepSchema, type Link, type StepResult } from './steps'
+import { chain, costSchema, outputSchema, runsOf, shown, stepSchema, stepsOf, type Link, type StepResult } from './steps'
 import { composePrompt, readText, replacesOwn, TEXT_MODES, type TextMode, type TextParams } from './text'
 
 export const IMAGE = 'image'
@@ -428,7 +428,7 @@ export const stillOf = (r: Result | StepResult): string | undefined =>
   kindOf(r) === 'image' ? r.asset : 'poster' in r ? r.poster : undefined
 
 /** The picture's edit steps in order, each with the picture it reads, its result in use and whether that is current. */
-export const stepChain = (p: ImageParams): Link[] => chain(currentResult(p)?.asset ?? null, p.steps, p.outputs)
+export const stepChain = (p: ImageParams): Link[] => chain(currentResult(p)?.asset ?? null, stepsOf(p), p.outputs)
 
 /** What the picture shows, and what lines leaving it carry: the current result, or what its edit steps made of it. */
 export const shownResult = (p: ImageParams): Result | StepResult | undefined => shown(currentResult(p), stepChain(p))

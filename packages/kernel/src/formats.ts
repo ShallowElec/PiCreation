@@ -241,7 +241,10 @@ function to5(newer: Json): { file: Json; lost: string[] } {
   }
 }
 
-/** A picture's edit steps as format 5 holds them: of all the results a step has, those of the run the chosen one is of. */
+/**
+ * A picture's edit steps as format 5 holds them: of all the results a step has, those of the run the chosen one is of,
+ * and nothing of what a tool was set to and did not run (`Step.draft`).
+ */
 function stepsTo5(params: Json, lose: (what: string) => void): Json {
   const oneRun = (output: unknown): unknown => {
     if (!isObject(output) || !isObject(output['made']) || !Array.isArray(output['variants'])) return output
@@ -257,8 +260,17 @@ function stepsTo5(params: Json, lose: (what: string) => void): Json {
     })
     return run.length > 1 ? { ...chosen, variants: run } : chosen
   }
-  const { outputs } = params
-  return isObject(outputs) ? { ...params, outputs: Object.fromEntries(Object.entries(outputs).map(([id, o]) => [id, oneRun(o)])) } : params
+  const ran = (step: unknown): unknown[] => {
+    if (!isObject(step) || step['draft'] === undefined) return [step]
+    lose('个还没运行的编辑')
+    return []
+  }
+  const { outputs, steps } = params
+  return {
+    ...params,
+    ...(isObject(outputs) ? { outputs: Object.fromEntries(Object.entries(outputs).map(([id, o]) => [id, oneRun(o)])) } : {}),
+    ...(Array.isArray(steps) ? { steps: steps.flatMap(ran) } : {}),
+  }
 }
 
 /** `down[n]` turns format n + 1 into n and says what format n cannot hold. A format without one cannot be gone back from. */

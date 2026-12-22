@@ -4,7 +4,7 @@ import type { CheckResult } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { PipelineInfo, Session } from '../api'
 import { recipeSchema } from '../image'
-import type { StepCheck } from '../steps'
+import { toolSchema, type StepCheck } from '../steps'
 import { call, nodeId, nodeIds, type CallTable } from '../rpc'
 
 /**
@@ -95,9 +95,9 @@ export const documentCalls = {
   engineEdit: call('run', nodeId).returns<{ url: string }>(),
   /**
    * What each of a picture's edit steps would do as it is now: why it cannot run, the size it makes, what its engine
-   * calls would cost and who runs them.
+   * calls would cost and who runs them. With a tool, the steps up to where it works, and last the one it would add.
    */
-  checkSteps: call('view', nodeId).returns<StepCheck[]>(),
+  checkSteps: call('view', nodeId, toolSchema.optional()).returns<StepCheck[]>(),
   /**
    * Selects the object at `points` of the project's picture `asset` by the engine task `segment`, for a mask step's
    * object tool: the id of a new asset, a gray mask of the object (white) at the picture's size.

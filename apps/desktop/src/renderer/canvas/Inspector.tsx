@@ -39,6 +39,7 @@ import {
   type Socket,
   type Taken,
 } from '@picreation/kernel/shared/image'
+import { stepsOf } from '@picreation/kernel/shared/steps'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import { readText } from '@picreation/kernel/shared/text'
 import { currentValues, fieldPatch, fieldsProblem, listedModel, type FieldValue } from '@picreation/kernel/shared/modelFields'
@@ -421,7 +422,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
           locked={!mayEdit}
         />
       )}
-      {(p.results.length > 0 || p.steps.length > 0) && (
+      {(p.results.length > 0 || stepsOf(p).length > 0) && (
         <Section store={store} name="编辑步骤" locked={!mayEdit}>
           <StepList store={store} id={id} open={editStep} />
         </Section>

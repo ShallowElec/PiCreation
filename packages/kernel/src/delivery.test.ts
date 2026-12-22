@@ -403,7 +403,7 @@ describe('recipe files', () => {
   /** A step's settings, of which its mask names a file. */
   const maskOnly = () => ({ settings: { mask: { type: 'mask' as const, title: '遮罩' } } })
 
-  it('make the same pictures again, with their recipes, edit settings and the lines among them', async () => {
+  it('make the same pictures again, with their recipes, the settings of edits that ran or wait to, and the lines among them', async () => {
     const outside = await picture('外面', recipe('外面', 1))
     const a = await picture('甲', recipe('甲的描述', 2))
     const b = await picture('乙', recipe('乙的描述', 3), 64, 48, { x: 400, y: 0 })
@@ -418,6 +418,7 @@ describe('recipe files', () => {
       settings: { factor: 2, strength: 0.3, seed: null },
     }
     await kernel.execute({ command: 'image.setSteps', args: { id: b, steps: [painted, upscale] } })
+    await kernel.execute({ command: 'image.putStep', args: { id: b, by: 'owner', after: 's1', step: { ...upscale, id: 'd' } } })
     const before = (await kernel.session()).document
     const file = recipeFile(before, [a, b], [{ id: 'moss-image', name: 'MOSS Image' }], maskOnly)
     const plan = importRecipes(JSON.stringify(file), { x: 5000, y: 5000 })
@@ -429,7 +430,7 @@ describe('recipe files', () => {
     const made = (id: string | undefined) => readImage(after.nodes[id ?? ''])
     expect(made(a2)).toMatchObject({ name: '甲', recipe: readImage(before.nodes[a])?.recipe, results: [] })
     expect(made(b2)?.recipe).toEqual(readImage(before.nodes[b])?.recipe)
-    expect(made(b2)?.steps).toEqual(readImage(before.nodes[b])?.steps)
+    expect(made(b2)?.steps).toEqual([painted, upscale])
     expect(inputEdges(after, b2 ?? '').map((e) => [e.edge.from.node, e.role])).toEqual([[a2, 'init']])
     // The picture outside the file is named, not connected.
     expect(inputEdges(after, a2 ?? '')).toEqual([])

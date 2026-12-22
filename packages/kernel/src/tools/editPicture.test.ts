@@ -223,6 +223,21 @@ describe('edit_picture', () => {
     expect(picture()?.steps).toEqual([])
   })
 
+  it('names no edit a person has set and not run, and leaves it on the step they work on', async () => {
+    const { call, callTool, picture } = await setup()
+    const draft = { id: 'd', on: false, kind: 'acme.steps:inpaint', version: 1, settings: { mask: null, prompt: '海鸥' } }
+    await call({ picture: 'p1', add: [{ step: 'acme.steps:upscale' }] })
+    session.execute({ command: 'image.putStep', args: { id: 'id1', by: 'owner', after: 'step-1', step: draft } }, undefined)
+    await callTool('look', {})
+    const listed = await call({ picture: 'p1', add: [{ step: 'acme.steps:cutout' }] })
+    const changed = await callTool('edit_steps', { item: 'p1', ops: [{ remove: 2 }] })
+    expect([listed.text.match(/acme\.steps:\w+/g), changed.text]).toEqual([
+      ['acme.steps:upscale', 'acme.steps:cutout'],
+      'p1 steps: 1 acme.steps:upscale.',
+    ])
+    expect(picture()?.steps.map((s) => s.id)).toEqual(['step-1', 'd'])
+  })
+
   it('refuses a setting outside its field’s range with the reason, changing nothing', async () => {
     const { call, picture } = await setup()
     const result = await call({ picture: 'p1', add: [{ step: 'acme.steps:upscale', settings: { strength: 0.9 } }] })

@@ -24,8 +24,25 @@ const callSchema = z.object({
 })
 export type StepCallRecord = z.infer<typeof callSchema>
 
-export const stepSchema = z.object({ id: z.string().min(1), on: z.boolean(), ...callSchema.shape })
+export const stepSchema = z.object({
+  id: z.string().min(1),
+  on: z.boolean(),
+  /**
+   * Set on what a person's tool is set to before it runs, which is no step yet: their account, `owner` on one's own
+   * computer. Each person has one in a picture at most, which is off and stands after the step the tool works on; only
+   * their own pages show it, and all that lists, counts, copies or exports a picture's steps leaves it out (`stepsOf`).
+   */
+  draft: z.string().min(1).optional(),
+  ...callSchema.shape,
+})
 export type Step = z.infer<typeof stepSchema>
+
+/** The edit steps of a picture, in order, without the drafts of its people (`Step.draft`). */
+export const stepsOf = ({ steps }: { steps: Step[] }): Step[] => steps.filter((s) => s.draft === undefined)
+
+/** A step a tool would add to a picture after its step `after`, or before the first, for `checkSteps` to answer for. */
+export const toolSchema = z.strictObject({ after: z.string().nullable(), step: stepSchema })
+export type Tool = z.infer<typeof toolSchema>
 
 /** Why a step's settings cannot be kept, in the words the page shows as they are: the first issue. */
 export const invalidSettings = (why: string): string => `步骤设置无效：${why}`

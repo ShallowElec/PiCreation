@@ -38,6 +38,7 @@ import {
 import { currentValues, fieldsProblem, listedModel } from '@picreation/kernel/shared/modelFields'
 import { readiness } from '@picreation/kernel/shared/readiness'
 import { roleHue } from '@picreation/kernel/shared/roles'
+import { stepsOf } from '@picreation/kernel/shared/steps'
 import { composePrompt, readText, replacesOwn, type TextMode } from '@picreation/kernel/shared/text'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import * as act from '../actions'
@@ -1652,7 +1653,7 @@ function SetRun({ store, ids, going }: { store: Store; ids: readonly string[]; g
   const { blocked } = runnableOf(store, ids)
   const counted = ids.filter((id) => {
     const p = readImage(doc.nodes[id])
-    return p && (runs.has(id) || ((p.recipe || p.steps.length > 0) && !blocked.includes(id)))
+    return p && (runs.has(id) || ((p.recipe || stepsOf(p).length > 0) && !blocked.includes(id)))
   })
   // Done once it has a result and no run of it waits, goes or has failed.
   const done = counted.filter((id) => {
