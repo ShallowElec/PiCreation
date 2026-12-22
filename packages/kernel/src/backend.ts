@@ -1289,7 +1289,7 @@ export class Backends {
    * key, so they leave a refusal of the same key standing on those pages; the caller still hears what this check found,
    * naming the platform not reached, so a person who asked again learns it was not. The key is masked out of the reason, as a
    * platform's answer can echo it and the reason is shown. Asked again about the same key while a check of it is under
-   * way, as a page that saved it, the kernel's own first ask and the first-run map do at once, it answers with that check.
+   * way, as a page that saved it and the kernel's own first ask do at once, it answers with that check.
    */
   async checkKey(backend: string, account: string): Promise<KeyCheck> {
     const declared = this.#declared.find((d) => d.id === backend)
@@ -1322,7 +1322,7 @@ export class Backends {
       check = refusedKey(message)
         ? { state: 'invalid', reason }
         : unreachable(message)
-          ? // Which platform was not reached, as the first-run map and 引擎与平台 list several.
+          ? // Which platform was not reached, as the ways to start and 引擎与平台 list several.
             { state: 'unknown', reason: name ? reason.replace('平台', `「${name}」`) : reason, offline: true }
           : { state: 'unknown', reason }
     }

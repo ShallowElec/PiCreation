@@ -192,6 +192,12 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   const [requestLoading, setRequestLoading] = useState(false)
   const [requestError, setRequestError] = useState('')
   const [submittedRequest, setSubmittedRequest] = useState<string | null>(null)
+  // Begun with from an empty canvas, a board with no shots starts with an empty one, whose words take the keys.
+  const [firstShot] = useState(() => (store.state.firstShot && plan.shots.length === 0 ? newShot() : null))
+  useEffect(() => {
+    store.set({ firstShot: false })
+    if (firstShot) change((prev) => (prev.shots.length > 0 ? prev : { ...prev, shots: [firstShot] }))
+  }, [store, firstShot, change])
 
   const choices = useMemo(() => referenceChoices(doc), [doc])
   const validChoiceIds = useMemo(() => new Set(choices.map((choice) => choice.id)), [choices])
@@ -800,6 +806,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             hideNotes={hideNotes}
             filter={boardFilter}
             detailShotId={detailShotId}
+            firstShotId={firstShot?.id}
             rulerOpen={rulerOpen}
             importOpen={importOpen}
             importedText={importedText}

@@ -9,7 +9,6 @@ import { Problem } from './chrome/settings/Machines'
 import { ModelLine, ModelTile } from './chrome/settings/Models'
 import { ProjectCluster } from './chrome/TopClusters'
 import { mount } from './fakeDom'
-import { Folders } from './firstRun/paths'
 import { Store } from './store'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
@@ -97,11 +96,6 @@ it.each([
     'a plugin an imported project lacks',
     () => mount(<ImportNotice store={store()} view={new View()} report={report} close={() => undefined} />),
     'import-need-name',
-  ],
-  [
-    'the folder projects go in',
-    () => mount(<Folders store={store()} lookup={undefined} movedModels={() => undefined} movedProjects={() => undefined} />),
-    'first-run-folder-path',
   ],
 ])('%s has its tip as its description, so it is read once', async (_, shown, name) => {
   const page = await shown()

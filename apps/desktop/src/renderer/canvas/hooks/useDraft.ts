@@ -100,8 +100,9 @@ interface Drafting {
   /** Flashes node `id` to say "here", as a text the draft waits on for words. */
   pulse(id: string): void
   /**
-   * The first-run map is up: the picture made from a draft is selected with the inspector left folded, so the first
-   * picture is seen on the canvas rather than behind a panel that opened by itself.
+   * The canvas is empty and opened with nothing that could make a picture: the one made from a draft is selected with the
+   * inspector left folded, so a person's first picture is seen on the canvas rather than behind a panel that opened by
+   * itself.
    */
   firstPicture?: boolean
 }
@@ -120,6 +121,8 @@ export interface DraftState {
   setSelection(ids: ReadonlySet<string>): void
   /** Where the draft is drawn in the world; null without one. */
   ghost: Rect | null
+  /** A draft is being made into a picture, which the page's copy of the project does not have yet. */
+  making: boolean
   changeDraft(update: (d: act.Draft) => act.Draft): void
   /**
    * Feeds the draft from picture or text `from` in `role`, as a line into a picture's port does, or says why it cannot.
@@ -196,6 +199,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
    */
   const kept = useRef('')
   const draftRun = useRef<(() => void) | null>(null)
+  const [making, setMaking] = useState(false)
   const setDraft = useCallback((next: act.Draft | null) => {
     draftRef.current = next
     setDraftState(next)
@@ -374,7 +378,9 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       else if (start) dropStart()
       const several = start && others.length > 0
       const mark = moves.current
+      setMaking(true)
       const id = await act.createPicture(store, hidden ? { ...d, recipe: { ...d.recipe, prompt: '' } } : d, start && !several)
+      void store.caughtUp().then(() => setMaking(false))
       const now = store.state.awaitingStart
       if (carried && now?.ask === carried.ask) store.set({ awaitingStart: id ? { ...now, picture: id } : null })
       if (firstPicture && id) store.set({ inspectorFolded: true })
@@ -458,6 +464,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     draftRun,
     setSelection: select,
     ghost: draft ? draftRect(draft) : null,
+    making,
     changeDraft,
     feedDraft,
     cancelDraft: () => {

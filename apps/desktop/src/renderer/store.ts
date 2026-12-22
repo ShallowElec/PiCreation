@@ -128,7 +128,7 @@ export interface State {
    * the hint of how to move round it stays gone while the page is open, whatever preferences the page takes again.
    */
   navNoticedHere: boolean
-  /** The first run's star map is on the canvas. */
+  /** The empty canvas shows the ways to start, as nothing can make a picture yet (canvas/Starters.tsx). */
   firstRun: boolean
   /**
    * What the search in the ✦ row looks for (canvas/search.ts); the pictures it does not find step back. Empty while the
@@ -144,6 +144,8 @@ export interface State {
   focusShot?: string | null
   /** Canvas world point requested when opening the script workspace from the canvas, cleared once applied. */
   storyAt: { x: number; y: number } | null
+  /** The board was opened to begin with, which starts it with an empty shot to write, cleared once applied. */
+  firstShot: boolean
   /** The user asked for the library, the sky of every project above the open one; the canvas flies there and back. */
   library: boolean
   /** Where the window is: the canvas, or a place beside it at one of its sections (places/places.ts). */
@@ -227,10 +229,10 @@ export interface State {
    */
   needsAsked: string | null
   /**
-   * A way to start asked for while nothing could run (StartMenu, or the first-run map's download), which the new picture
-   * being written waits on, or the picture it became as a press away kept it: its card shows the start coming along, and
-   * it runs once, as the person asked, once something can run. Cleared once it has, as 关闭 closes the new picture, or as
-   * the new picture goes without becoming one.
+   * A way to start asked for while nothing could run (`StartWays`), which the new picture being written waits on, or the
+   * picture it became as a press away kept it: its card shows the start coming along, and it runs once, as the person
+   * asked, once something can run. Cleared once it has, as 关闭 closes the new picture, or as the new picture goes without
+   * becoming one.
    */
   awaitingStart: AwaitedStart | null
   /**
@@ -401,6 +403,7 @@ export class Store {
       home: false,
       workspace: 'canvas',
       storyAt: null,
+      firstShot: false,
       library: false,
       place: CANVAS,
       lastSection: {},

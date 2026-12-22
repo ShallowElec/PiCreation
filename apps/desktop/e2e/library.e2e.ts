@@ -1,7 +1,7 @@
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { expect, type Locator, type Page } from '@playwright/test'
-import { launch, launchAtStart, makePicture, media, newHome, node, openCurrentProject, test } from './app'
+import { canvasKeys, launch, launchAtStart, makePicture, media, newHome, node, openCurrentProject, test } from './app'
 
 test('a returning owner chooses a project before seeing the canvas and can return to the list', async () => {
   const app = await launchAtStart()
@@ -167,15 +167,16 @@ async function still(target: Locator) {
 }
 
 /**
- * Double-clicks the sky, which makes a project and opens it, and waits for the page of that project. Opening a project
- * loads the page anew, and what is pressed before the new page is up is lost with the old one.
+ * Double-clicks the sky, which makes a project and opens it, and waits for the page of that project, whose canvas has
+ * the keys then. Opening a project loads the page anew, and what is pressed before the new page is up is lost with the
+ * old one.
  */
 async function doubleClickSky(window: Page) {
   const at = await skyPoint(window)
   const loaded = window.waitForEvent('load')
   await window.mouse.dblclick(at.x, at.y)
   await loaded
-  await window.locator('.canvas').waitFor()
+  await canvasKeys(window)
 }
 
 /** Pinches out over the middle of the canvas: in one burst, or `sustained`, one step a frame until the library shows. */

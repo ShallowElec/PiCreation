@@ -1,13 +1,13 @@
 import { expect } from '@playwright/test'
-import { launch, openCurrentProject, test } from './app'
+import { launch, openCurrentProject, startOf, test } from './app'
 
 test('a scene script becomes editable text shots, then unrun canvas cards that one undo removes together', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900))
-    const starters = window.getByRole('region', { name: '从这里开始' })
-    await starters.getByRole('button', { name: '写剧本', exact: true }).click()
+    const start = startOf(window)
+    await start.getByRole('button', { name: '写剧本', exact: true }).click()
 
     const editor = window.getByRole('main', { name: '剧本' })
     await editor.getByLabel('场景名称').fill('潮声')
@@ -43,11 +43,26 @@ test('a scene script becomes editable text shots, then unrun canvas cards that o
     await window.keyboard.press('Control+z')
     await expect(window.locator('.frame')).toHaveCount(0)
     await expect(window.locator('.node')).toHaveCount(0)
-    await expect(starters).toBeVisible()
+    await expect(start).toBeVisible()
     await window.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '分镜', exact: true }).click()
     await expect(shots).toHaveCount(2)
     await expect(shots.first().getByLabel('画面')).toHaveValue('阿遥沿海堤跑向灯塔。')
     await expect(board.getByRole('button', { name: '添加到画布', exact: true })).toBeEnabled()
+  } finally {
+    await app.close()
+  }
+})
+
+test('做分镜 on an empty canvas opens 分镜 with one empty shot, whose 画面 takes what is typed next', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await startOf(window).getByRole('button', { name: '做分镜', exact: true }).click()
+    const shots = window.getByRole('main', { name: '分镜' }).getByLabel('分镜列表').getByRole('article')
+    await expect(shots).toHaveCount(1)
+    await expect(shots.getByLabel('画面')).toBeFocused()
+    await window.keyboard.type('阿遥提着录音机跑向灯塔')
+    await expect(shots.getByLabel('画面')).toHaveValue('阿遥提着录音机跑向灯塔')
   } finally {
     await app.close()
   }
@@ -67,7 +82,7 @@ test('a selection stays in the project after reopening without placing anything 
     await script.getByRole('button', { name: '添加到分镜', exact: true }).click()
     await expect(body).toHaveValue(passage)
     await views.getByRole('button', { name: '画布', exact: true }).click()
-    await expect(page.getByRole('region', { name: '从这里开始' })).toBeVisible()
+    await expect(startOf(page)).toBeVisible()
     await expect(page.locator('.node')).toHaveCount(0)
     await page.reload()
     await openCurrentProject(page)

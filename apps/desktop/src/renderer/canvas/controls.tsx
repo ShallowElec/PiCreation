@@ -39,10 +39,11 @@ function useCommitOnLeave<T>(draft: T, value: T, onCommit: (v: T) => void): void
 /**
  * Text that grows with what is written and sends it when the user leaves it. With `onSubmit`, Enter submits (after
  * sending) and Shift+Enter starts a new line. It takes the keys as it mounts with `autoFocus`, and each time `focus`
- * turns true once mounted. `onDraft` hears each change as it is written, before any is sent.
+ * turns true, or into another word, once mounted. `onDraft` hears each change as it is written, before any is sent.
  */
 export function Text({
   value,
+  name,
   placeholder,
   autoFocus,
   focus,
@@ -53,9 +54,11 @@ export function Text({
   onEscape,
 }: {
   value: string
+  /** What it is read out as, where the example it shows while empty does not name it. */
+  name?: string
   placeholder?: string
   autoFocus?: boolean
-  focus?: boolean
+  focus?: boolean | string
   className?: string
   onCommit: (v: string) => void
   onDraft?: (v: string) => void
@@ -81,6 +84,7 @@ export function Text({
       className={className}
       rows={1}
       value={draft}
+      aria-label={name}
       placeholder={placeholder}
       autoFocus={autoFocus}
       // Descriptions mix Chinese, English and names a spelling dictionary does not know, so it would mark most words.

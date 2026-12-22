@@ -346,10 +346,10 @@ export function ProjectCard({
             {/* Another person's is theirs to find again or to take off the list. */}
             {p.missing && !p.owner && (
               <>
-                <button type="button" className="home-btn small" onClick={locate}>
+                <button type="button" className="btn small" onClick={locate}>
                   重新定位
                 </button>
-                <button type="button" className="home-btn small" onClick={card.forget}>
+                <button type="button" className="btn small" onClick={card.forget}>
                   从列表移除
                 </button>
               </>

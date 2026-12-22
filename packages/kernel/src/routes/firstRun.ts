@@ -27,16 +27,12 @@ export function firstRunRoutes(
     network,
     queue,
     logs,
-    persons,
-    workspace,
     projects,
     current,
     gateway,
     clients,
     sampleBoard,
   }: Pick<KernelParts, 'library' | 'contributions' | 'logs' | 'current' | 'gateway'> & {
-    persons: Pick<KernelParts['persons'], 'get'>
-    workspace: Pick<KernelParts['workspace'], 'projectsOf'>
     projects: Pick<KernelParts['projects'], 'isOpen' | 'removeEmpty'>
     gpuMonitor: Pick<KernelParts['gpuMonitor'], 'devices'>
     envs: Pick<KernelParts['envs'], 'info' | 'install'>
@@ -96,24 +92,21 @@ export function firstRunRoutes(
   }
 
   return {
-    async firstRun(ctx) {
+    async firstRun() {
       const gpu = cudaDevice(gpuMonitor.devices())
       const fitting = gpu
         ? contributions.list('starterPlans', { enabled: true }).filter((p) => fits(p.data, gpu.totalBytes, ramBytes()))
         : []
-      const account = accountOf(ctx.principal)
-      const [plans, found, disk, projectsDisk] = await Promise.all([
+      const [plans, found, disk] = await Promise.all([
         Promise.all(fitting.map(shown)),
         Promise.all(library.state().found.map(async (f) => ({ ...f, count: await countModels(f.path) }))),
         diskOf(library.dir),
-        diskOf(workspace.projectsOf(persons.get(account), ctx.principal?.root)),
       ])
       return {
         ...(gpu ? { gpu: { name: gpu.name, vramBytes: gpu.totalBytes } } : {}),
         plans,
         found,
         disk: { path: library.dir, ...disk },
-        projectsDisk,
         sampleBoard: sampleBoard !== undefined,
       }
     },
@@ -131,7 +124,7 @@ export function firstRunRoutes(
       if (!engine) throw new KernelError('unavailable', `「${plan.data.name}」的运行环境没有声明`)
       // Read before anything starts, so a site that cannot be read leaves nothing half begun.
       const { offer, group } = await queued(plan, ctx)
-      // The build takes minutes and says how it went in the environments' state, which the map shows.
+      // The build takes minutes and says how it went in the environments' state, which the new picture's card shows.
       if (engine.state !== 'ready')
         void envs
           .install(plugin, env)

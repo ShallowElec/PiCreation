@@ -384,7 +384,21 @@ it('a draft waiting on a start, left by a click elsewhere, leaves it to the pict
   }).toEqual({ waiting: 'a', ran: [['a']], model: 'sketch', after: null })
 })
 
-it('the picture that ends the first run is selected with the inspector left folded', async () => {
+it('a draft says it is being made until the page shows its picture, so an empty canvas does not come back in between', async () => {
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+  const store = storeOf({})
+  let arrive: () => void = () => undefined
+  vi.spyOn(store, 'caughtUp').mockReturnValue(new Promise((resolve) => (arrive = resolve)))
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], act.newRecipe(store, '甲')))
+  await react(() => seen.drafting.finishDraft(true))
+  const made = seen.drafting.making
+  await page.settle(() => arrive())
+  expect([made, seen.drafting.making]).toEqual([true, false])
+})
+
+it('a person’s first picture is selected with the inspector left folded', async () => {
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
   const store = storeOf({})
   let seen = {} as Seen

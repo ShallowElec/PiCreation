@@ -228,7 +228,7 @@ export function ProjectsHome({ store }: { store: Store }) {
     if (!keysLost.current) return
     keysLost.current = false
     const card = scroll.current?.querySelector<HTMLElement>('.home-card button:not(:disabled)')
-    const create = scroll.current?.querySelector<HTMLElement>('.home-btn.primary, .home-start')
+    const create = scroll.current?.querySelector<HTMLElement>('.btn.primary, .home-start')
     const next = card ?? create
     next?.focus()
   })
@@ -428,7 +428,7 @@ export function ProjectsHome({ store }: { store: Store }) {
                 </>
               )}
               <MenuButton
-                look="home-btn"
+                look="btn"
                 menuClass="menu"
                 role="menu"
                 disabled={busy || opener.opening}
@@ -439,7 +439,7 @@ export function ProjectsHome({ store }: { store: Store }) {
                 <icon.ChevronDown />
               </MenuButton>
               {!none && (
-                <button type="button" className="home-btn primary" disabled={busy || reading} onClick={createProject}>
+                <button type="button" className="btn primary" disabled={busy || reading} onClick={createProject}>
                   <icon.Plus />
                   新建项目
                 </button>

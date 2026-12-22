@@ -149,7 +149,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
             ? `${starName}：${waiting} 个请求等待批准`
             : starName
   const toggle = (p: Panel) => setPanel((current) => (current === p ? null : p))
-  // While the backends are starting none is known to be unable to run; while the first-run map is up, it says so.
+  // While the backends are starting none is known to be unable to run; while the canvas shows the ways to start, they say so.
   const noBackend = useStore(store, (s) => !s.backend.starting && !s.firstRun && !anyCanRun(s.backend))
   const place = useStore(store, (s) => s.place.place)
   const away = place !== 'canvas'

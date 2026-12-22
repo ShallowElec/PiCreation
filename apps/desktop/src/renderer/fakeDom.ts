@@ -278,6 +278,11 @@ export function mount(first: ReactNode) {
       if (!target) throw new Error(`Nothing has the focus to hear ${key}`)
       send({ type: 'keydown', target, key, timeStamp: 0, preventDefault: () => undefined })
     })
+  /** What has the keyboard's focus, by the name it is read out by; undefined while nothing on the page has it. */
+  const focused = () => {
+    const { focused } = keyboard
+    return focused && elements().includes(focused) ? name(focused) : undefined
+  }
   /** Sends `event` of `type` to what listens on the document, as a browser sends where the focus goes. */
   const tell = (type: string, event: object) =>
     act(async () => {
@@ -288,5 +293,5 @@ export function mount(first: ReactNode) {
   /** The attributes of each element brought into view so far, and how often it was. */
   const scrolled = () => elements().flatMap((n) => (n.scrolledIntoView ? [{ attrs: n.attrs, times: n.scrolledIntoView }] : []))
   show(first)
-  return { show, said, links, tagged, headings, styleOf, text, click, fire, type, valueOf, press, key, tell, settle, scrolled }
+  return { show, said, links, tagged, headings, styleOf, text, click, fire, type, valueOf, press, key, focused, tell, settle, scrolled }
 }
