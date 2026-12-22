@@ -50,16 +50,19 @@ const set = (object: Fields, [key = '', ...rest]: readonly string[], value: unkn
   [key]: rest.length > 0 ? set(fields(object[key]) ?? {}, rest, value) : value,
 })
 
+/** What has an agent take a server's token or headers from the environment or a program. */
+const ELSEWHERE = ['bearer_token_env_var', 'env_http_headers', 'headersHelper']
+
 /**
- * Whether MCP server `entry` is PiCreation on this computer, at whatever port it had. Not one whose token Codex takes from
- * the environment, or whose headers a program gives Claude Code: the agent would send that, whatever token the entry holds.
+ * Whether MCP server `entry` is PiCreation on this computer, at whatever port it had. Not one whose token or headers come
+ * from elsewhere: the agent would send those, whatever token the entry holds.
  */
 function isOurs(entry: unknown): boolean {
   const server = fields(entry)
   const url = server?.['url']
   const at = typeof url === 'string' ? URL.parse(url) : null
   const here = at?.protocol === 'http:' && LOOPBACK_HOSTS.includes(at.hostname) && at.pathname === '/mcp'
-  return here && server?.['bearer_token_env_var'] === undefined && server?.['headersHelper'] === undefined
+  return here && !ELSEWHERE.some((key) => server?.[key] !== undefined)
 }
 
 /** How an agent writes its configuration. */
@@ -69,8 +72,8 @@ interface Format {
   /** Its names for its MCP servers, and for the headers one is sent. */
   servers: string
   headers: string
-  /** What else a server reached over HTTP has to say for the agent to use it. */
-  kind: Fields
+  /** What else a server reached over HTTP has to say for the agent to use it, `entry` being what it says already. */
+  also(entry: Fields | undefined): Fields
 }
 
 const readBy = (parsed: (text: string) => unknown) => (text: string) => {
@@ -87,7 +90,7 @@ const CLAUDE: Format = {
   servers: 'mcpServers',
   headers: 'headers',
   // Claude Code skips a server with an address and no type, which is how the configs of other agents have it.
-  kind: { type: 'http' },
+  also: () => ({ type: 'http' }),
 }
 
 const CODEX: Format = {
@@ -95,7 +98,8 @@ const CODEX: Format = {
   read: readBy((text) => structuredClone(parse(text, { integersAsBigInt: true }))),
   servers: 'mcp_servers',
   headers: 'http_headers',
-  kind: {},
+  // Whoever installs wants it to work, so a connection that was switched off is switched on.
+  also: (entry) => (entry?.['enabled'] === false ? { enabled: true } : {}),
 }
 
 /** A change to a configuration: what it holds at `path` from then on. */
@@ -105,7 +109,7 @@ type Change = readonly [path: readonly string[], value: unknown]
  * What configuration `file`, `current`, says, its `entry` of PiCreation's name, and what is to change: that entry whole
  * where there is none, or in one of ours only what it takes to work, the token it held being `replaced`.
  */
-function planFor({ read, servers, headers, kind }: Format, file: string, current: string, { url, token }: Connection) {
+function planFor({ read, servers, headers, also }: Format, file: string, current: string, { url, token }: Connection) {
   const root = read(current)
   const all = fields(root?.[servers] ?? {})
   if (!root || !all) throw new Conflict('unreadable', file)
@@ -113,15 +117,16 @@ function planFor({ read, servers, headers, kind }: Format, file: string, current
   if (entry !== undefined && !isOurs(entry)) throw new Conflict('taken', file)
 
   const at = [servers, NAME]
+  const more = also(fields(entry))
   const bearer = `Bearer ${token}`
   const sent = fields(fields(entry)?.[headers]) ?? {}
   // A header's name is the same in any case, and two of one name would send two tokens.
   const header = Object.keys(sent).find((name) => name.toLowerCase() === 'authorization') ?? 'Authorization'
   const changes: Change[] =
     entry === undefined
-      ? [[at, { ...kind, url, [headers]: { Authorization: bearer } }]]
+      ? [[at, { ...more, url, [headers]: { Authorization: bearer } }]]
       : [
-          ...Object.entries(kind).map(([key, value]): Change => [[...at, key], value]),
+          ...Object.entries(more).map(([key, value]): Change => [[...at, key], value]),
           [[...at, 'url'], url],
           [[...at, headers, header], bearer],
         ]
@@ -130,10 +135,10 @@ function planFor({ read, servers, headers, kind }: Format, file: string, current
 }
 
 /**
- * TOML `text` with the string at `path`, `before`, turned into `after`. Other places may hold the same one, a comment for
- * instance: with a number in each instead, the parser tells which is at `path`.
+ * TOML `text` with the string or boolean at `path`, `before`, turned into `after`. Other places may hold the same, a
+ * comment for instance: with a number in each instead, the parser tells which is at `path`.
  */
-function withString(text: string, path: readonly string[], before: string, after: string): string {
+function withValue(text: string, path: readonly string[], before: string, after: string): string {
   const parts = text.split(before)
   const numbered = parts.reduce((all, part, i) => `${all}${i}${part}`)
   const at = Number(get(CODEX.read(numbered), path))
@@ -155,7 +160,7 @@ export function codexConfig(file: string, current: string, connection: Connectio
   for (const [path, value] of changes) {
     const before = get(wanted, path)
     wanted = set(wanted, path, value)
-    text = typeof before === 'string' && typeof value === 'string' ? withString(text, path, before, value) : withTable(text, path, value)
+    text = before === undefined ? withTable(text, path, value) : withValue(text, path, String(before), String(value))
     // An inline table takes nothing from outside it: the one of all servers, or an entry of ours that has no token.
     if (!isDeepStrictEqual(CODEX.read(text), wanted)) throw new Conflict(entry === undefined ? 'manual' : 'taken', file)
   }

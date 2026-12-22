@@ -158,18 +158,20 @@ it.each<[AgentClient, string, string, string]>([
 })
 
 const OLD = 'http://localhost:47621/mcp'
-it.each<[AgentClient, (url: string, bearer: string, again?: boolean) => string]>([
+it.each<[AgentClient, string, (url: string, bearer: string, again?: boolean) => string]>([
   [
     'claude-code',
+    'says the type it skips it without',
     (url, bearer, again) =>
       `{"mcpServers": {"picreation": {"timeout": 9, "url": "${url}", "headers": {"X-Mine": "1", "authorization": "Bearer ${bearer}"}${again ? ', "type": "http"' : ''}}}, "a": 1}`,
   ],
   [
     'codex',
-    (url, bearer) =>
-      `# was "${OLD}"\n[mcp_servers]\nother = { url = "${OLD}" }\npicreation = { url = '${url}', http_headers = { X-Mine = "1", authorization = "Bearer ${bearer}" } } # mine\n`,
+    'switches it on',
+    (url, bearer, again = false) =>
+      `# was "${OLD}", false\n[mcp_servers]\nother = { url = "${OLD}", enabled = false }\npicreation = { url = '${url}', enabled = ${again}, http_headers = { X-Mine = "1", authorization = "Bearer ${bearer}" } } # mine\n`,
   ],
-])('installing into %s again renews its connection in place, and only then lets go of the token before', async (client, mine) => {
+])('installing into %s again renews its connection in place, %s, and only then lets go of the token before', async (client, _, mine) => {
   const config = join(home, CONFIG[client])
   await put(config, mine(OLD, 'pc_before'))
   const letGo: unknown[] = []
@@ -199,17 +201,14 @@ it.each([
 
 const claude = (config: string) => () => put(join(home, '.claude.json'), config)
 const codex = (config: string) => () => put(join(home, '.codex/config.toml'), config)
+/** PiCreation's connection in Codex, which says `more` too. */
+const ours = (more: string) => codex(`[mcp_servers.picreation]\nurl = "${OLD}"\n${more}\n`)
 it.each<[string, AgentClient, () => Promise<unknown>, string, string]>([
-  ['another server of its name', 'codex', codex('[mcp_servers.picreation]\n'), 'taken', '.codex/config.toml'],
+  ['another server of its name', 'codex', codex('[mcp_servers.picreation]\nenabled = false\n'), 'taken', '.codex/config.toml'],
   ['headers alone under its name', 'codex', codex('[mcp_servers.picreation.http_headers]\nA = "1"\n'), 'taken', '.codex/config.toml'],
   ['its name inline, without a token', 'codex', codex(`mcp_servers.picreation = { url = "${OLD}" }\n`), 'taken', '.codex/config.toml'],
-  [
-    'its token in the environment',
-    'codex',
-    codex(`[mcp_servers.picreation]\nurl = "${OLD}"\nbearer_token_env_var = "MINE"\n`),
-    'taken',
-    '.codex/config.toml',
-  ],
+  ['its token in the environment', 'codex', ours('bearer_token_env_var = "MINE"'), 'taken', '.codex/config.toml'],
+  ['its headers in the environment', 'codex', ours('env_http_headers = { Authorization = "MINE" }'), 'taken', '.codex/config.toml'],
   ['servers in one inline table', 'codex', codex('mcp_servers = { a = { command = "a" } }\n'), 'manual', '.codex/config.toml'],
   ['a configuration that is no TOML', 'codex', codex('[a]\n[a]\n'), 'unreadable', '.codex/config.toml'],
   [
