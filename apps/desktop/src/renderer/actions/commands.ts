@@ -41,11 +41,12 @@ const WORDED = /^[^：]*(参数|设置)无效：/
 /** Why 撤销 on a notice took nothing back: the step it names is no longer the one undo would take back. */
 const STEP_BY_STEP = '之后又改过项目，请用工具栏的「撤销」逐步撤销'
 
-/** A failure in words for the user; the core's own messages are for developers and stay in the log. */
-function explain(outcome: Extract<Outcome, { ok: false }>): string {
+/** A failure in words for the user, of `travel` where it differs; the core's own messages are for developers and stay in the log. */
+function explain(outcome: Extract<Outcome, { ok: false }>, travel: '撤销' | '重做' = '撤销'): string {
   if (outcome.code === 'invalid_args' && WORDED.test(outcome.message)) return outcome.message
   if (outcome.code === 'stale') return '项目刚被改过，请再试一次'
   if (outcome.code === 'other_step') return STEP_BY_STEP
+  if (outcome.code === 'conflict') return `无法${travel}「${outcome.label}」：之后有人改过同一处`
   if (outcome.code === 'denied') return `没有权限：${outcome.message}`
   console.warn('[command]', outcome.code, outcome.message)
   return '操作未生效，请重试'
@@ -561,7 +562,7 @@ async function showChanged(store: Store, { nodes }: Undone, rev: number): Promis
 }
 
 /**
- * Shows what an undo changed, and tells what it left alone: the person's later edits it kept, or why it did not happen.
+ * Shows what an undo changed, and tells what it left alone: the later edits it kept, or why it did not happen.
  * Saying no to the kernel's question first is the person's own choice, so that needs no word. Resolves with whether it
  * undid a step.
  */
@@ -569,7 +570,7 @@ async function undone(store: Store, outcome: UndoOutcome | void): Promise<boolea
   if (!outcome) return false
   if (outcome.ok) {
     const result = outcome.result as Undone
-    if (result.kept > 0) toast(`已撤销「${result.label}」，你之后改过的 ${result.kept} 处保留了`)
+    if (result.kept > 0) toast(`已撤销「${result.label}」，之后改过的 ${result.kept} 处保留`)
     await showChanged(store, result, outcome.rev)
   } else if (outcome.code !== 'nothing_to_undo' && outcome.code !== 'declined') toast(explain(outcome))
   return outcome.ok
@@ -588,5 +589,5 @@ export async function undoTurn(store: Store, turn: string): Promise<boolean> {
 export async function redo(store: Store): Promise<void> {
   const outcome = await noteSending(api.redo().catch(failed))
   if (outcome?.ok) await showChanged(store, outcome.result as Undone, outcome.rev)
-  else if (outcome && outcome.code !== 'nothing_to_redo') toast(explain(outcome))
+  else if (outcome && outcome.code !== 'nothing_to_redo') toast(explain(outcome, '重做'))
 }

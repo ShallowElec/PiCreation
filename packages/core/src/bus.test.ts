@@ -695,7 +695,7 @@ describe('CommandBus', () => {
    * params to it, or deletes it for null, and makes a card of their own, so that there is always something to take back.
    */
   function pair(start: { a: number; b: number }, ...steps: [person: string, params: Record<string, number> | null][]) {
-    const { bus, run, create } = setup({ check: (changes) => (changes.some((c) => c.after && !fits(c.after)) ? 'too far apart' : null) })
+    const { bus, run, create } = setup({ check: apart })
     const id = create({ actor: 'system' })
     run('node.setParams', { id, params: start }, { actor: 'system' })
     for (const [person, params] of steps) {
@@ -709,6 +709,7 @@ describe('CommandBus', () => {
     const { a = 0, b = 0 } = 'params' in record ? (record.params as { a?: number; b?: number }) : {}
     return Math.abs(a - b) <= 1
   }
+  const apart: BusOptions['check'] = (changes) => (changes.some((c) => c.after && !fits(c.after)) ? 'too far apart' : null)
 
   it('leaves whole a record that old values beside later ones would make one its check refuses, and counts it as kept', () => {
     const { undo, params } = pair({ a: 5, b: 5 }, ['A', { a: 1, b: 1 }], ['B', { b: 2 }])
@@ -718,6 +719,33 @@ describe('CommandBus', () => {
     undo('B')
     expect(params()).toEqual({ a: 1, b: 1 })
   })
+
+  it.each(['undo', 'redo'] as const)(
+    'says which step an %s could not take for its check, changes nothing and goes on with the next',
+    (travel) => {
+      const { bus, run, create } = setup({ check: apart })
+      const a = { actor: 'user:a' } as const
+      const press = () => (travel === 'undo' ? bus.undoByActor('user:a', a) : bus.redoByActor('user:a', a))
+      const id = create({ actor: 'system' })
+      run('node.setParams', { id, params: { a: 5, b: 5 } }, { actor: 'system' })
+      if (travel === 'undo') create(a)
+      run('node.setParams', { id, params: { a: 1, b: 1 } }, a)
+      if (travel === 'redo') {
+        create(a)
+        bus.undoByActor('user:a', a)
+        bus.undoByActor('user:a', a)
+      }
+      run('node.setParams', { id, params: { b: travel === 'undo' ? 2 : 4 } }, { actor: 'user:b' })
+      const [document, rev] = [bus.document, bus.rev]
+      const seen: Broadcast[] = []
+      bus.subscribe((broadcast) => seen.push(broadcast))
+      expect(press()).toMatchObject({ ok: false, code: 'conflict', label: '修改', rev: rev + 1 })
+      expect(bus.document).toBe(document)
+      // By this the pages learn that another step is next.
+      expect(seen).toEqual([{ rev: rev + 1, actor: 'user:a', command: travel, changes: [] }])
+      expect(press()).toMatchObject({ ok: true, result: { label: '添加卡片' } })
+    },
+  )
 
   it('checks what taking back an earlier step made of the values a later one goes back to', () => {
     const { undo, params } = pair({ a: 1, b: 1 }, ['A', { a: 2 }], ['C', { b: 3 }], ['B', { a: 4, b: 4 }])

@@ -103,6 +103,7 @@ function refusal(outcome: Extract<Outcome, { ok: false }>): KernelError {
     case 'nothing_to_undo':
     case 'nothing_to_redo':
     case 'other_step':
+    case 'conflict':
       throw new Error(`${outcome.code}: ${outcome.message}`)
   }
 }

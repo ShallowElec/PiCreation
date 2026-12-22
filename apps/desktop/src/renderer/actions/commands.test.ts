@@ -320,6 +320,33 @@ it('pasting a card whose result was made from a workflow file in no project send
   expect(nodes[0]?.params.results[0]?.made?.recipe).not.toHaveProperty('source')
 })
 
+it.each<[string, 'undo' | 'redo', Outcome, string[]]>([
+  [
+    'an undo beside later edits how many it kept',
+    'undo',
+    { ok: true, result: { label: '编辑剪辑', kept: 2, nodes: [] }, rev: 3 },
+    ['已撤销「编辑剪辑」，之后改过的 2 处保留'],
+  ],
+  ['an undo that kept nothing no word', 'undo', { ok: true, result: { label: '编辑剪辑', kept: 0, nodes: [] }, rev: 3 }, []],
+  [
+    'an undo that does not go with later edits which step stays',
+    'undo',
+    { ok: false, code: 'conflict', label: '编辑剪辑', message: '', rev: 3 },
+    ['无法撤销「编辑剪辑」：之后有人改过同一处'],
+  ],
+  [
+    'a redo that does not go with later edits which step stays away',
+    'redo',
+    { ok: false, code: 'conflict', label: '编辑剪辑', message: '', rev: 3 },
+    ['无法重做「编辑剪辑」：之后有人改过同一处'],
+  ],
+])('tells of %s', async (_, travel, outcome, told) => {
+  const { store } = stepsPage()
+  vi.spyOn(api, travel).mockResolvedValue(outcome)
+  await { undo, redo }[travel](store)
+  expect(vi.mocked(toast).mock.calls.map(([text]) => text)).toEqual(told)
+})
+
 /** What the page of a person who may edit the project holds, as 撤销 on a notice asks. */
 const EDITS = { scopes: ['view', 'edit', 'run'] }
 

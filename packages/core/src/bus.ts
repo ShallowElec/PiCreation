@@ -72,9 +72,23 @@ export type Outcome =
   | { ok: true; result: unknown; rev: number }
   | {
       ok: false
-      code: 'unknown_command' | 'invalid_args' | 'denied' | 'stale' | 'failed' | 'nothing_to_undo' | 'nothing_to_redo' | 'other_step'
+      code:
+        | 'unknown_command'
+        | 'invalid_args'
+        | 'denied'
+        | 'stale'
+        | 'failed'
+        | 'nothing_to_undo'
+        | 'nothing_to_redo'
+        | 'other_step'
+        | 'conflict'
       message: string
       rev: number
+      /**
+       * For an undo or redo that ended in `conflict`: the name of the step, whose old values do not go with what others
+       * have written since. It has left history, so that the next one takes the step before it.
+       */
+      label?: string
       /**
        * For a write refused as `stale`: who else wrote the newest of the records it changes since its base revision.
        * Absent when only the sender and runs storing their results (`system`) did, which the sender knows of or which
@@ -83,7 +97,10 @@ export type Outcome =
       by?: Actor
     }
 
-/** Sent to every subscriber after each change to the document, in revision order. */
+/**
+ * Sent to every subscriber after each change to the document, in revision order. One without changes follows an undo or
+ * redo that ended in `conflict`: only the step to undo or redo next is another then.
+ */
 export interface Broadcast {
   rev: number
   actor: Actor
@@ -322,7 +339,12 @@ export class CommandBus {
       // A step whose every field was overwritten since has nothing left to take back; it is dropped, not reported as done.
       from.splice(i, 1)
       this.#open.delete(entry)
-      const { doc, applied, conflicts, reverted } = revert(this.#doc, entry.changes, this.#editedSince(entry), this.#check)
+      const { doc, applied, conflicts, reverted, refused } = revert(this.#doc, entry.changes, this.#editedSince(entry), this.#check)
+      if (applied.length === 0 && refused) {
+        // Its values stand, under the later ones they do not go with, so the steps left keep them (no `rebase`).
+        this.#commit(this.#doc, actor, command, [])
+        return { ...this.#fail('conflict', `${command} of ${entry.label} does not go with later writes`), label: entry.label }
+      }
       // A turn's step sits above steps that overwrote its older writes, and a selective undo skips newer steps: either
       // way, undoing those steps later must put back what was there before this one, not this one's values.
       if (command === 'undo') rebase(from, reverted)
@@ -342,8 +364,8 @@ export class CommandBus {
   }
 
   /**
-   * The entry of `from` a travel of `target` would take, found without changing history: the newest of its entries that
-   * still has an effect once the newer ones with nothing left to take back are dropped, as `#travel` drops them.
+   * The entry of `from` a travel of `target` would take, or say it cannot, found without changing history: the newest of
+   * its entries that is not left with nothing to take back, once such newer ones are dropped, as `#travel` drops them.
    */
   #next(from: readonly HistoryEntry[], command: 'undo' | 'redo', target: UndoTarget | undefined): HistoryEntry | undefined {
     // Dropping a step rewrites the older ones (`rebase`), which can leave one with nothing left too. That must not reach
@@ -353,8 +375,8 @@ export class CommandBus {
       const entry = (rest ?? from)[i]!
       if (!matches(entry, target)) continue
       // Only whether the step changes anything counts here, not which later writes it meets.
-      const { applied, reverted } = revert(this.#doc, entry.changes, () => false, this.#check)
-      if (applied.length > 0) return from[i]
+      const { applied, reverted, refused } = revert(this.#doc, entry.changes, () => false, this.#check)
+      if (applied.length > 0 || refused) return from[i]
       rest ??= from.map((other) => ({ ...other }))
       rest.splice(i, 1)
       if (command === 'undo') rebase(rest, reverted)

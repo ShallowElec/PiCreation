@@ -112,8 +112,9 @@ const keyOf = ({ table, id }: Pick<Change, 'table' | 'id'>): string => `${table}
 /**
  * Reverts `changes` against the current document. A record another actor deleted meanwhile stays deleted, an edge
  * whose node is gone is not brought back, and removing a node removes the edges others connected to it since.
- * Returns the document, the changes actually made, the conflicts with later writes, each one per record, and those of
- * `changes` that no longer stand, for `rebase`.
+ * Returns the document, the changes actually made, the conflicts with later writes, each one per record, those of
+ * `changes` that no longer stand, for `rebase`, and whether a record stayed whole that the undo had something to put
+ * back in.
  * `editedSince` tells whether another step wrote a record after a revision: a record the undo deletes counts as
  * `removes-edited` only then, since writes outside history (a run storing its results) are nobody's work to lose.
  * `check` is `BusOptions.check`: what goes back exactly to what it was is kept without asking it, but values of the step
@@ -124,7 +125,7 @@ export function revert(
   changes: Write[],
   editedSince: (table: Table, id: string, rev: number) => boolean,
   check: (changes: readonly Change[], document: ProjectDocument) => string | null,
-): { doc: ProjectDocument; applied: Change[]; conflicts: Conflict[]; reverted: Write[] } {
+): { doc: ProjectDocument; applied: Change[]; conflicts: Conflict[]; reverted: Write[]; refused: boolean } {
   const applied: Change[] = []
   const conflicts = new Map<string, Conflict>()
   const joined = (record: AnyRecord) => !('from' in record) || !!(doc.nodes[record.from.node] && doc.nodes[record.to.node])
@@ -184,7 +185,7 @@ export function revert(
     refused.add(keyOf(change))
   }
   const reverted = changes.filter((write) => !refused.has(keyOf(write)))
-  return { doc, applied: compact(applied), conflicts: [...conflicts.values()], reverted }
+  return { doc, applied: compact(applied), conflicts: [...conflicts.values()], reverted, refused: refused.size > 0 }
 }
 
 /**
