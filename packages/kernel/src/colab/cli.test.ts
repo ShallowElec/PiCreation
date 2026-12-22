@@ -249,16 +249,30 @@ it.each(['new', 'upload', 'exec', 'download', 'stop'] as const)(
   },
 )
 
-it('keeps the release record with a safe release-stage message', async () => {
+it.each([
+  ['the CLI asks for a sign-in', SAID.signIn, '请在终端运行 colab sessions 登录'],
+  ['Colab refuses the sign-in', SAID.unauthorized, '请在终端运行 colab sessions 登录'],
+  ['Colab does not serve the account', SAID.forbidden, '请在终端运行 colab sessions 登录'],
+  ['there is no connection', SAID.offline, '无法连接 Google Colab，请检查网络'],
+  ['the connection breaks', SAID.reset, '无法连接 Google Colab，请检查网络'],
+  ['Colab is down', SAID.unavailable, '释放 Google Colab GPU 失败，请稍后检查'],
+  ['the CLI fails in words of no known kind', 'internal token=do-not-show', '释放 Google Colab GPU 失败，请稍后检查'],
+])('keeps with the record why the GPU was not given back when %s', async (_, stderr, releaseError) => {
   const commands = new Commands()
-  commands.on.stop = () => failed('internal token=do-not-show')
-  const colab = new ColabCli({ dataDir: dir, runner: commands, id: () => 'worker-release' })
+  commands.on.stop = commands.on.sessions = () => failed(stderr)
+  const colab = new ColabCli({ dataDir: dir, runner: commands })
 
-  await run(colab, 'node_release')
-  await expect(colab.status('node_release')).resolves.toMatchObject({
-    phase: 'release-unconfirmed',
-    releaseError: '释放 Google Colab GPU 失败，请稍后检查',
-  })
+  await run(colab, 'node_25')
+
+  await expect(colab.status('node_25')).resolves.toMatchObject({ phase: 'release-unconfirmed', releaseError })
+})
+
+it('tells a download the notebook could not make from a lost connection to Colab', async () => {
+  const commands = new Commands()
+  commands.on.exec = () => failed("ConnectionError: HTTPSConnectionPool(host='huggingface.co', port=443): Max retries exceeded\n")
+  const colab = new ColabCli({ dataDir: dir, runner: commands })
+
+  await expect(colab.execute('node_26', png(), { prompt: '海', seed: 0 })).rejects.toThrow('Google Colab 运行失败，请重试')
 })
 
 it('says that the CLI is gone when it keeps a GPU from being released', async () => {
@@ -488,6 +502,13 @@ it.each([
   if (cancel) cancelled.abort()
 
   await expect(ended).resolves.toMatchObject({ code: 128 })
+})
+
+it('keeps only the end of a long output, where the error is', async () => {
+  const script = 'process.stderr.write("x".repeat(100_000) + "the error")'
+  const { stderr } = await processCommand.run(process.execPath, ['-e', script], { timeoutMs: 60_000 })
+
+  expect(stderr).toMatch(/^x{1,90000}the error$/)
 })
 
 it('rejects an invalid input before allocating a session', async () => {

@@ -11,7 +11,7 @@ const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const RUN_TIMEOUT_MS = colabSd15Recipe.deadlineMs
 /** Time for the CLI to ask again after a request for a GPU timed out: cut off, it can leave one it has no name for. */
 const ALLOCATE_TIMEOUT_MS = 5 * 60_000
-const OUTPUT_LIMIT = 16 * 1024
+const OUTPUT_LIMIT = 64 * 1024
 
 /** How far a job got; one whose GPU was given back has no record. */
 export type ColabPhase = 'allocating' | 'allocated' | 'uploading' | 'running' | 'downloading' | 'release-unconfirmed'
@@ -54,11 +54,8 @@ export interface ColabTask {
   seed: number
 }
 
-/**
- * What a failed command's output says; `signed-out`, that the CLI asked for a sign-in, which it does before it asks Colab
- * for anything, and `missing`, that it has no session of the name given.
- */
-export type ColabFailure = 'signed-out' | 'login' | 'quota' | 'missing' | 'unavailable' | 'failed'
+/** What a failed command's output says; `missing`, that the CLI has no session of the name given. */
+export type ColabFailure = 'login' | 'offline' | 'quota' | 'missing' | 'failed'
 export type ColabFailureStage = 'check' | 'create' | 'upload' | 'run' | 'download' | 'release'
 
 /** A command that failed. What it wrote can carry traces of the sign-in, so it is not in here: an error may be logged whole. */
@@ -76,11 +73,10 @@ export class ColabCommandError extends Error {
       release: '释放 Google Colab GPU 失败，请稍后检查',
     }[stage]
     const message = {
-      'signed-out': '请在终端运行 colab sessions 登录',
       login: '请在终端运行 colab sessions 登录',
+      offline: '无法连接 Google Colab，请检查网络',
       quota: 'Google Colab 当前额度不足',
       missing: failed,
-      unavailable: '无法检查 Google Colab CLI',
       failed,
     }[failure]
     super(message)
@@ -89,6 +85,16 @@ export class ColabCommandError extends Error {
     this.stage = stage
   }
 }
+
+/**
+ * How 0.8.1 words the failures the person can do something about. A few words of these would not do: its tracebacks show
+ * the code that asked, which is full of `auth` whatever went wrong.
+ */
+const WORDS: [ColabFailure, RegExp][] = [
+  ['login', /To authorize colab-cli, visit this URL|^ColabRequestError: [\s\S]*:\s+(?:Unauthorized|Forbidden)\b/m],
+  ['offline', /HTTPSConnectionPool\(|'Connection aborted\.'/],
+  ['quota', /^\[colab\] Backend rejected accelerator /m],
+]
 
 export interface ColabCliOptions {
   /** Private local storage. It holds the CLI's per-job session token while release is still pending. */
@@ -352,8 +358,8 @@ export class ColabCli {
   async #release(id: string, record: ColabRecord | undefined, allocated?: Promise<unknown>): Promise<ColabRelease> {
     this.#hold({ id, ...this.#held.get(id)?.gpu, releasing: true })
     const [asked] = await Promise.allSettled([allocated])
-    // Signed out, `new` took no GPU, and `stop` would fail just as it did, as if one were left.
-    const none = asked.status === 'rejected' && asked.reason instanceof ColabCommandError && asked.reason.failure === 'signed-out'
+    // Without a sign-in `new` took no GPU, and `stop` would fail just as it did, as if one were left.
+    const none = asked.status === 'rejected' && asked.reason instanceof ColabCommandError && asked.reason.failure === 'login'
     const releaseError = none ? await this.#forget(id) : await this.#stop(id, record?.session ?? (await this.#listed(id)))
     if (releaseError !== null && record)
       await this.#files(id, () => this.#save(Object.assign(record, { phase: 'release-unconfirmed', releaseError })))
@@ -473,7 +479,6 @@ export class ColabCli {
   }
 
   #failure(command: readonly string[], output: string): ColabCommandError {
-    const detail = output.toLowerCase()
     const [action] = command
     const stage: ColabFailureStage =
       action === 'new'
@@ -487,18 +492,11 @@ export class ColabCli {
               : action === 'stop'
                 ? 'release'
                 : 'check'
-    if (output.includes('To authorize colab-cli, visit this URL')) return new ColabCommandError('signed-out', stage)
-    const failure: ColabFailure =
-      action === 'version'
-        ? 'unavailable'
-        : output.trim() === `[colab] Session '${command[command.indexOf('--session') + 1]}' not found.`
-          ? 'missing'
-          : /quota|compute units|insufficient|额度/.test(detail)
-            ? 'quota'
-            : /auth|credential|authorize|login|登录/.test(detail)
-              ? 'login'
-              : 'failed'
-    return new ColabCommandError(failure, stage)
+    if (output.trim() === `[colab] Session '${command[command.indexOf('--session') + 1]}' not found.`)
+      return new ColabCommandError('missing', stage)
+    // What `exec` writes is mostly the notebook's, which can fail to reach other places in the same words.
+    const known = action === 'exec' ? undefined : WORDS.find(([, words]) => words.test(output))
+    return new ColabCommandError(known?.[0] ?? 'failed', stage)
   }
 
   async #prepare(): Promise<void> {
@@ -561,14 +559,15 @@ function isRecord(value: unknown): value is ColabRecord {
   )
 }
 
-/** Spawn without a shell and cap diagnostic output so a failed CLI cannot exhaust the kernel's memory. */
+/**
+ * Spawn without a shell and cap diagnostic output so a failed CLI cannot exhaust the kernel's memory. What came last is
+ * kept, as an error stands there, under pages of calls.
+ */
 export const processCommand: ColabCommand = {
   run: (command, args, { signal, timeoutMs }) =>
     new Promise((resolve, reject) => {
       const child = spawn(command, args, { shell: false, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
-      const stdout: Buffer[] = []
-      const stderr: Buffer[] = []
-      let bytes = 0
+      const output = { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }
       let settled = false
       let forceKill: ReturnType<typeof setTimeout> | undefined
       const done = (callback: () => void) => {
@@ -579,11 +578,8 @@ export const processCommand: ColabCommand = {
         signal?.removeEventListener('abort', abort)
         callback()
       }
-      const collect = (chunks: Buffer[], chunk: Buffer) => {
-        if (bytes >= OUTPUT_LIMIT) return
-        const kept = chunk.subarray(0, OUTPUT_LIMIT - bytes)
-        bytes += kept.length
-        chunks.push(kept)
+      const collect = (stream: 'stdout' | 'stderr', chunk: Buffer) => {
+        output[stream] = Buffer.concat([output[stream], chunk]).subarray(-OUTPUT_LIMIT)
       }
       const abort = () => {
         if (forceKill) return
@@ -592,15 +588,15 @@ export const processCommand: ColabCommand = {
       }
       const timeout = setTimeout(abort, timeoutMs)
       signal?.addEventListener('abort', abort, { once: true })
-      child.stdout.on('data', (chunk: Buffer) => collect(stdout, chunk))
-      child.stderr.on('data', (chunk: Buffer) => collect(stderr, chunk))
+      child.stdout.on('data', (chunk: Buffer) => collect('stdout', chunk))
+      child.stderr.on('data', (chunk: Buffer) => collect('stderr', chunk))
       child.once('error', (error) => done(() => reject(error)))
       child.once('close', (code, killed) =>
         done(() =>
           resolve({
             code: code ?? (killed ? 128 : 1),
-            stdout: Buffer.concat(stdout).toString('utf8'),
-            stderr: Buffer.concat(stderr).toString('utf8'),
+            stdout: output.stdout.toString('utf8'),
+            stderr: output.stderr.toString('utf8'),
           }),
         ),
       )
