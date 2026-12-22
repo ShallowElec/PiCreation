@@ -467,6 +467,19 @@ it('closes a project without waiting for the FFmpeg its export is having downloa
   expect(await end).toMatchObject({ state: 'cancelled' })
 })
 
+it('cancels an export at once while the encoder being tried for it never answers', async () => {
+  const trying = Promise.withResolvers<void>()
+  vi.spyOn(Components.prototype, 'found').mockResolvedValue({ path: 'ffmpeg', encoders })
+  vi.spyOn(ProcessSupervisor.prototype, 'run').mockImplementation(() => {
+    trying.resolve()
+    return new Promise(() => undefined)
+  })
+  const { id } = (await kernel.dispatch('exportFilm', [await output()], { principal: owner })) as FilmJob
+  await trying.promise
+  await kernel.dispatch('cancelFilm', [id], { principal: owner })
+  expect((await kernel.session()).filmJob).toMatchObject({ id, state: 'cancelled' })
+})
+
 it('says why an export failed, and leaves what FFmpeg said to the log', async () => {
   const { fail } = await exporting()
   fail(new Error('Conversion failed!'))
