@@ -465,6 +465,17 @@ it.each<[string, string[], string[], string | undefined]>([
   })
 })
 
+it.each<[string, { x: number; y: number } | null, string | undefined]>([
+  ['begun from the canvas, as by 写剧本, has the keys', { x: 0, y: 0 }, '剧本'],
+  ['opened from the tabs leaves the keys where they are', null, undefined],
+])('a script %s', async (_, storyAt, focused) => {
+  const store = storyStore()
+  store.set({ workspace: 'script', storyAt })
+  const shown = mount(<StoryEditor store={store} mode="script" />)
+  await shown.settle()
+  expect(shown.focused()).toBe(focused)
+})
+
 it('accepts custom framing and camera notes without requiring a preset or a value', async () => {
   draftHarness.initial = { title: '', script: '', shots: [makeShot({ action: '渡轮靠岸' })] }
   const store = storyStore()

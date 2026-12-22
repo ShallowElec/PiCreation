@@ -71,9 +71,10 @@ export function Text({
   useEffect(() => {
     const el = ref.current
     if (!focus || !el || el === document.activeElement) return
-    el.focus()
-    // The person goes on after the words it is drawn with, which its caret would stand before.
+    // The person goes on after the words it is drawn with, which its caret would stand before. Set first, as taking the
+    // keys brings the caret into sight.
     el.setSelectionRange(el.textLength, el.textLength)
+    el.focus()
   }, [focus])
   useCommitOnLeave(draft, value, onCommit)
   useEffect(() => {

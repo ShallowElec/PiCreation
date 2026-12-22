@@ -70,6 +70,28 @@ test('做分镜 on an empty canvas opens 分镜 with one empty shot, whose 画�
   }
 })
 
+test('写剧本 on an empty canvas opens 剧本, which takes what is typed next after the words already there', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    const write = startOf(window).getByRole('button', { name: '写剧本', exact: true })
+    const script = window.getByRole('main', { name: '剧本' }).getByRole('textbox', { name: '剧本', exact: true })
+    await write.click()
+    await expect(script).toBeFocused()
+    await window.keyboard.type('海边灯塔')
+    // A script puts nothing on the canvas by itself, which still begins with 写剧本.
+    await window.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '画布', exact: true }).click()
+    await write.click()
+    await expect(script).toBeFocused()
+    await window.keyboard.type('，夜')
+    await expect(script).toHaveValue('海边灯塔，夜')
+    // Until then the page holds its window open.
+    await expect(window.locator('.story-topbar').getByText('已保存', { exact: true })).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
 test('a selection stays in the project after reopening without placing anything on the canvas', async () => {
   const app = await launch()
   try {

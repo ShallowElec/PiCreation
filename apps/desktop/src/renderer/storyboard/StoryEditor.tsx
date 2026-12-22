@@ -199,6 +199,10 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     if (firstShot) change((prev) => (prev.shots.length > 0 ? prev : { ...prev, shots: [firstShot] }))
   }, [store, firstShot, change])
 
+  // Begun with from the canvas, which says where its cards go (`storyAt`), the script takes the keys as it opens.
+  const [writing, setWriting] = useState(() => mode === 'script' && store.state.storyAt !== null)
+  useEffect(() => setWriting(false), [])
+
   const choices = useMemo(() => referenceChoices(doc), [doc])
   const validChoiceIds = useMemo(() => new Set(choices.map((choice) => choice.id)), [choices])
   const film = useMemo(() => {
@@ -758,6 +762,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             mayEdit={mayEdit}
             locked={busy}
             focus={scriptFocus}
+            writing={writing}
             showAnchors={showAnchors}
             litShotId={litShotId}
             locateShotId={locateShotId}
