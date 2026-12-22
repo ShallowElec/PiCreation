@@ -63,10 +63,9 @@ export const ONLY_IN_FOLDER = '只能删除项目文件夹里的项目；其他�
 /** The projects `recent` names, opened last first, after `dir` was opened. */
 export const openedLast = (recent: string[], dir: string): string[] => [dir, ...recent.filter((d) => d !== dir)].slice(0, RECENT_LIMIT)
 
-/** What a project's files say, kept until its project.json changes. */
-type Contents = Pick<
+/** What a project's files say, kept until its project.json changes; its name only where that gives one. */
+type Contents = { name?: string } & Pick<
   ProjectSummary,
-  | 'name'
   | 'format'
   | 'app'
   | 'problem'
@@ -436,7 +435,7 @@ export class Projects {
   }
 
   /** Keeps what the person's recent projects are called, by folder: as `read` now, else as they were before. */
-  async named(read: Record<string, string>, account: string): Promise<void> {
+  async named(read: Record<string, string | undefined>, account: string): Promise<void> {
     const { projectNames = {} } = this.#o.persons.get(account)
     const names: Record<string, string> = {}
     for (const dir of this.#recent(account)) {
@@ -560,7 +559,8 @@ export class Projects {
           read.set(dir, { mtime, contents })
           // The folder's, as saving writes project.json anew each time.
           const { birthtimeMs: created } = await stat(dir)
-          return { ...about, ...contents, modified: mtime, created, ...(opened >= 0 ? { opened } : {}) }
+          const name = contents.name ?? blank.name
+          return { ...about, ...contents, name, modified: mtime, created, ...(opened >= 0 ? { opened } : {}) }
         } catch (error) {
           // Not kept, so the next listing tries again. A folder in the projects folder that cannot be looked into may
           // be no project at all, and could not be trashed either, so only one opened before is shown.
@@ -790,14 +790,14 @@ export class Projects {
       const nodes = isObject(document) && isObject(document['nodes']) ? document['nodes'] : {}
       shown = { ...miniatureOf(Object.values(nodes)), ...filmSummary(nodes) }
     } catch (error) {
-      return { ...this.#about(dir, file), pictures: 0, videos: 0, bytes: 0, bounds: NOWHERE, layout: [], problem: messageOf(error) }
+      return { ...this.#about(file), pictures: 0, videos: 0, bytes: 0, bounds: NOWHERE, layout: [], problem: messageOf(error) }
     }
-    return { ...this.#about(dir, file), ...shown, bytes: await assetBytes(dir) }
+    return { ...this.#about(file), ...shown, bytes: await assetBytes(dir) }
   }
 
-  #about(dir: string, file: RawProject | undefined): Pick<Contents, 'name' | 'format' | 'app'> {
+  #about(file: RawProject | undefined): Pick<Contents, 'name' | 'format' | 'app'> {
     return {
-      name: typeof file?.['name'] === 'string' ? file['name'] : basename(dir),
+      ...(typeof file?.['name'] === 'string' ? { name: file['name'] } : {}),
       format: typeof file?.version === 'number' ? file.version : 0,
       ...(typeof file?.app === 'string' ? { app: file.app } : {}),
     }
