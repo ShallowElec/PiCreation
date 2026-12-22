@@ -9,8 +9,8 @@
  * `--worker` runs it as a worker instead (see `worker.ts`): on 127.0.0.1 only, without projects, page, admin channel or
  * MCP, and it writes `<data>/worker.json` once it listens; with `--no-halt` it never shuts its machine down.
  * `--disk-floor <bytes>` has a worker take no new job, nor a download a kernel client starts, and any other kernel
- * export no film, while its disk has less free. `picreation-kernel worker-client …` makes, lists and revokes the tokens of a worker's other clients, and sets the
- * accounts a kernel client may name (see `workerClients.ts`).
+ * export no film, while its disk has less free. `picreation-kernel worker-client …` makes, lists and revokes the tokens
+ * of a worker's other clients, and sets the accounts a kernel client may name (see `workerClients.ts`).
  *
  * `--host` and `--port` are where the kernel always listens, or with `--next-free-port` the next free port above a taken
  * one; turning on remote access through the admin channel adds a second listener for the network, and share links on

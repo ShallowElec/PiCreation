@@ -63,13 +63,14 @@ export async function watched<T>(
   const room = async () => {
     if (await full()) throw new KernelError('refused', DISK_FULL)
   }
+  // Before the other looks: until the work is under way, no one hears them give up.
+  await room()
   const look = setInterval(() => {
     still += LOOK_MS
     if (still >= stillFor(filmMs)) giveUp(new KernelError('unavailable', '长时间没有进展，已停止，请重试'))
     room().catch(giveUp)
   }, LOOK_MS)
   try {
-    await room()
     return await Promise.race([work({ signal: AbortSignal.any([signal, stop.signal]), progress }, heard), given.promise])
   } finally {
     clearInterval(look)

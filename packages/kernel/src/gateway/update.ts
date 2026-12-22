@@ -9,10 +9,10 @@
  *
  * A running gateway, the holder of `<root>/.lock`, is asked first: `update` writes `<root>/update.json` and sends it
  * SIGUSR2. The gateway pauses the worker's queue, waits up to 10 minutes for the jobs running and the films being made
- * (not at all with `--now`), stops its kernels and the worker, puts the release in place itself and answers in the same file, then
- * exits with `UPDATE_EXIT`, on which `run.sh`, the systemd unit and the Docker image start it again. As the gateway
- * swaps before it exits, whatever starts it again starts the new version, never half of one. With no gateway running,
- * `update` holds the root's lock while it swaps, so none starts meanwhile.
+ * (not at all with `--now`), stops its kernels and the worker, puts the release in place itself and answers in the same
+ * file, then exits with `UPDATE_EXIT`, on which `run.sh`, the systemd unit and the Docker image start it again. As the
+ * gateway swaps before it exits, whatever starts it again starts the new version, never half of one. With no gateway
+ * running, `update` holds the root's lock while it swaps, so none starts meanwhile.
  */
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'

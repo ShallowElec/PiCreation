@@ -253,7 +253,7 @@ export function filmRoutes(
     },
     async exportFilm(output, ctx) {
       requireScope(ctx.principal, 'edit')
-      if (await full()) throw new KernelError('refused', DISK_FULL)
+      if (await explained(CHECK_MEDIA, full)) throw new KernelError('refused', DISK_FULL)
       const s = current()
       savedCut(s, output)
       const { episodeId, cut, format, captions } = output

@@ -18,11 +18,11 @@ import { emptyCut, type Cut } from '../shared/timeline'
 import { WorkerClients } from '../workerClients'
 import { fakeFfmpeg } from './fakeFfmpeg'
 
-/** The free bytes of the server's disk, whose floor is one. */
-let free = 1
+/** Tells the free bytes of the server's disk, whose floor is one. */
+let free: () => number | Promise<number> = () => 1
 vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await importOriginal<typeof FsPromises>()
-  return { ...fs, statfs: (async (path: string) => ({ ...(await fs.statfs(path)), bavail: free, bsize: 1 })) as typeof fs.statfs }
+  return { ...fs, statfs: (async (path: string) => ({ ...(await fs.statfs(path)), bavail: await free(), bsize: 1 })) as typeof fs.statfs }
 })
 
 const ENCODERS = ['libvpx-vp9', 'libopus']
@@ -145,7 +145,7 @@ beforeEach(async () => {
   await worker.dispatch('filmTools', [], {})
   turn = Promise.resolve()
   told = []
-  free = 1
+  free = () => 1
   commands = []
   const { runtime } = fakeFfmpeg(cut, ENCODERS)
   vi.spyOn(ProcessSupervisor.prototype, 'run').mockImplementation(async (_owner, _handle, { name, command, args, cwd }, onLine) => {
@@ -169,7 +169,7 @@ it('exports with the FFmpeg of the server’s worker', async () => {
 })
 
 it('names a disk below its floor among the check’s problems, and exports nothing', async () => {
-  free = 0
+  free = () => 0
   const args = [await output()]
   const errors = [{ code: 'room', message: '服务器磁盘空间不足' }]
   expect(await kernel.dispatch('checkFilm', args, { principal: ALICE })).toMatchObject({ errors })
@@ -237,11 +237,22 @@ describe('an export on a server, where another project may be exporting', () => 
 
     it('is stopped once the disk falls below its floor', async () => {
       takesTime(async () => {
-        free = 0
+        free = () => 0
         await vi.advanceTimersByTimeAsync(5_000)
         await new Promise(() => undefined)
       })
       expect(await exported()).toMatchObject({ state: 'failed', error: '服务器磁盘空间不足' })
+    })
+
+    it('is refused by a full disk that is slow to say so', async () => {
+      const slow = Promise.withResolvers<number>()
+      const looks = [1, slow.promise]
+      free = () => looks.shift() ?? slow.promise
+      const { ended } = await exporting()
+      await vi.waitFor(() => expect(looks).toEqual([]))
+      await vi.advanceTimersByTimeAsync(5_000)
+      slow.resolve(0)
+      expect(await ended).toMatchObject({ state: 'failed', error: '服务器磁盘空间不足' })
     })
 
     it('is heard of no more once it was given up on', async () => {
@@ -286,6 +297,13 @@ it('has the worker say after a minute that it still downloads, before the reques
   } finally {
     vi.useRealTimers()
   }
+})
+
+it.each(['checkFilm', 'exportFilm'])('names no folder when %s cannot read the server’s disk', async (call) => {
+  free = () => {
+    throw new Error(`ENOENT: no such file or directory, statfs '${dir}'`)
+  }
+  await expect(kernel.dispatch(call, [await output()], { principal: ALICE })).rejects.toThrow('请检查媒体文件和 FFmpeg')
 })
 
 it('says in the page’s words why a film cannot be checked, and logs no folder of the server’s', async () => {
