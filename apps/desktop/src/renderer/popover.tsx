@@ -175,6 +175,9 @@ export function Popover({
   const keys = (e: KeyEvent<HTMLDivElement>) => {
     e.stopPropagation()
     if (moveInMenu(e.currentTarget, e.key)) e.preventDefault()
+    // Enter on which a field let go of the focus ends here. As the menu closes its button gets the focus, and the rest
+    // of the key would press that and open the menu again.
+    if (e.key === 'Enter' && document.activeElement !== e.target) e.preventDefault()
     if (e.key !== 'Tab') return
     const all = [...e.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE)]
     if (document.activeElement === (e.shiftKey ? all[0] : all.at(-1))) latest.current.close()

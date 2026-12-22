@@ -144,7 +144,7 @@ it.each([
   expect([moveInMenu(element, key), focused.row]).toEqual([true, to])
 })
 
-/** A menu open at a button, the focus in its field, typed in; `told` hears what happens to each. */
+/** A menu open at a button, the focus in its field 名称, typed in, which Enter leaves; `told` hears what happens to each. */
 async function typing() {
   const told: string[] = []
   const field = createRef<HTMLInputElement>()
@@ -160,7 +160,7 @@ async function typing() {
       className="menu"
       close={() => told.push('closed')}
     >
-      <input ref={field} />
+      <input ref={field} aria-label="名称" onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
     </Popover>,
   )
   const blur = () => {
@@ -168,10 +168,10 @@ async function typing() {
     Object.assign(document, { activeElement: document.body })
   }
   Object.assign(field.current!, { blur })
-  Object.assign(field.current!.parentNode!, { contains: (node: unknown) => node === field.current })
+  Object.assign(field.current!.parentNode!, { contains: (node: unknown) => node === field.current, querySelectorAll: () => [] })
   Object.assign(document, { activeElement: field.current })
   await page.settle(() => onWindow.keydown?.forEach((listener) => listener({ key: 'a' })))
-  return { page, told, field: field.current! }
+  return { page, told }
 }
 
 it('a press outside a menu has its field left first, which keeps what was typed, and leaves the focus to the page', async () => {
@@ -181,11 +181,11 @@ it('a press outside a menu has its field left first, which keeps what was typed,
   expect(told).toEqual(['field left', 'closed'])
 })
 
-it('a menu that closes as its field lets go of the focus on Enter gives that back to its button', async () => {
-  const { page, told, field } = await typing()
-  field.blur()
+it('a menu that closes as its field lets go of the focus on Enter gives that back to its button, which the key does not press', async () => {
+  const { page, told } = await typing()
+  await page.fire('keydown', '名称', { key: 'Enter', preventDefault: () => told.push('key ended') })
   page.show(null)
-  expect(told).toEqual(['field left', 'button focused'])
+  expect(told).toEqual(['field left', 'key ended', 'button focused'])
 })
 
 // The canvas still waits under an open menu to compare the pictures made with several models (canvas/awaiting.ts),
