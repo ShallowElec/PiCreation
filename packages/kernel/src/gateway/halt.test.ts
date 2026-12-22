@@ -1,9 +1,11 @@
-// The worker here is a fake that records the calls it is asked to make: nothing in these tests can shut anything down.
+// The worker here is a fake that records the calls it is asked to make, or its idle shutdown with a `halt` that only
+// notes when it is called: nothing in these tests can shut anything down.
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { IdleState } from '../shared/calls/worker'
+import { IdleShutdown } from '../idleShutdown'
+import type { IdleSettings, IdleState } from '../shared/calls/worker'
 import { HaltRule, readGatewayFile, type GatewayFile } from './halt'
 
 const MINUTE = 60_000
@@ -12,23 +14,32 @@ const HOUR = 60 * MINUTE
 let calls: { name: string; args: unknown[]; at: number }[]
 let closing: number[]
 let rule: HaltRule | undefined
+let dir: string
 
-beforeEach(() => {
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'picreation-halt-'))
   vi.useFakeTimers({ now: 1_000 * HOUR })
   calls = []
   closing = []
 })
-afterEach(() => {
+afterEach(async () => {
   rule?.close()
   vi.useRealTimers()
+  await rm(dir, { recursive: true, force: true })
 })
 
-/** A rule for a machine that booted `upMs` ago, with `settings`; its worker answers every call at once. */
-async function started(settings: GatewayFile, upMs = 0): Promise<HaltRule> {
+/**
+ * A rule for a machine that booted `upMs` ago, with `settings`; its worker answers every call at once, and does as told
+ * with its idle shutdown `idle` when it has one.
+ */
+async function started(settings: GatewayFile, upMs = 0, idle?: IdleShutdown): Promise<HaltRule> {
   rule = new HaltRule({
     settings,
     call: async <T>(name: string, args: unknown[]) => {
       calls.push({ name, args, at: Date.now() })
+      if (name === 'idleSettings') await idle?.set(args[0] as IdleSettings)
+      if (name === 'idleKeep') idle?.keep(args[0] as number)
+      if (name === 'idleShutdown') idle?.soon()
       return (name === 'workerHello' ? { bootedAt: Date.now() - upMs, now: Date.now() } : null) as T
     },
     now: Date.now,
@@ -81,13 +92,35 @@ it('puts off the idle shutdown while pages make calls, telling the worker at mos
   expect(named('idleKeep').map((call) => call.args)).toEqual([[1], [1]])
 })
 
-it('refuses a gateway.json whose cap is in another currency than the rate', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'picreation-halt-'))
-  try {
-    const settings = { haltAllowed: true, rate: { amount: 2, currency: 'CNY' }, cap: { amount: 3, currency: 'USD' } }
-    await writeFile(join(dir, 'gateway.json'), JSON.stringify(settings))
-    await expect(readGatewayFile(dir)).rejects.toThrow('different currencies')
-  } finally {
-    await rm(dir, { recursive: true, force: true })
+it.each([
+  ['whose idle shutdown is on', true, 0],
+  ['whose idle shutdown is off', false, 0],
+  ['whose last job ends after the cap', true, 70 * MINUTE],
+])('keeps a machine %s on past its cost cap while a film is made, and lets it go soon after', async (_, idleShutdown, jobMs) => {
+  const start = Date.now()
+  const halted: number[] = []
+  const idle = new IdleShutdown({
+    file: join(dir, 'idle.json'),
+    busy: () => Date.now() < start + jobMs,
+    now: Date.now,
+    halt: async () => void halted.push(Date.now()),
+    changed: (state) => rule?.heard(state),
+    log: () => undefined,
+  })
+  const film = await started({ haltAllowed: true, cap: { hours: 1 }, idleShutdown }, 0, idle)
+  for (let minute = 0; minute < 80; minute++) {
+    film.filming()
+    await vi.advanceTimersByTimeAsync(MINUTE)
+    idle.activity()
   }
+  expect(halted).toEqual([])
+  await vi.advanceTimersByTimeAsync(3 * MINUTE)
+  idle.close()
+  expect(halted).toHaveLength(1)
+})
+
+it('refuses a gateway.json whose cap is in another currency than the rate', async () => {
+  const settings = { haltAllowed: true, rate: { amount: 2, currency: 'CNY' }, cap: { amount: 3, currency: 'USD' } }
+  await writeFile(join(dir, 'gateway.json'), JSON.stringify(settings))
+  await expect(readGatewayFile(dir)).rejects.toThrow('different currencies')
 })

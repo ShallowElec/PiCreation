@@ -243,9 +243,14 @@ export class Kernels {
     return done
   }
 
-  /** Whether a kernel exports or transcribes a film, which works this machine without the worker knowing. */
-  filming(): boolean {
-    return [...this.#kernels.values()].some((kernel) => kernel.busy.films > 0)
+  /** How many film jobs the kernels have under way, which work this machine without the worker knowing. */
+  films(): number {
+    return [...this.#kernels.values()].reduce((sum, { busy }) => sum + busy.films, 0)
+  }
+
+  /** Has no other film exported, as the server stops soon: an export that waits, or is asked for later, ends with `why`. */
+  closeFilms(why: string): void {
+    this.#filmTurns.close(why)
   }
 
   /** Stops the kernels idle for `idleMs`; the gateway calls it every minute. */

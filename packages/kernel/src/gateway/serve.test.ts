@@ -500,10 +500,8 @@ describe('the turn to export a film', () => {
   const post = (url: string, path: string, cookie: string) =>
     fetch(new URL(path, url), { method: 'POST', headers: { cookie, 'x-picreation-client': 'tab-1' }, body: '' })
 
-  it.each([
-    ['has no film job under way', (url: string, id: string, cookie: string) => reportBusy(url, id, cookie, { runs: 1 })],
-    ['crashed', (url: string, id: string, cookie: string) => post(url, `/p/${id}/crash`, cookie)],
-  ])('is the next project’s once the kernel before it %s', async (_, ends) => {
+  /** Two projects that have a film to export: `a`, whose turn it is, and `b`, which waits for `next`. */
+  async function exporting() {
     const { url, cookie, ids } = await serverWith(2)
     const [a, b] = ids as [string, string]
     for (const id of [a, b]) {
@@ -511,12 +509,40 @@ describe('the turn to export a film', () => {
       await reportBusy(url, id, cookie, { films: 1 })
     }
     expect(await ask(url, a, cookie, { op: 'filmTurn' })).toEqual({ value: null })
-    let given = false
-    const next = ask(url, b, cookie, { op: 'filmTurn' }).finally(() => (given = true))
+    const next = ask(url, b, cookie, { op: 'filmTurn' })
+    // A kernel's asks reach the gateway in order.
     await ask(url, b, cookie, { op: 'person', account: await ownerId() })
+    return { url, cookie, a, b, next }
+  }
+
+  it.each([
+    ['has no film job under way', (url: string, id: string, cookie: string) => reportBusy(url, id, cookie, { runs: 1 })],
+    ['crashed', (url: string, id: string, cookie: string) => post(url, `/p/${id}/crash`, cookie)],
+  ])('is the next project’s once the kernel before it %s', async (_, ends) => {
+    const { url, cookie, a, next } = await exporting()
+    let given = false
+    void next.then(() => (given = true))
+    await ask(url, a, cookie, { op: 'person', account: await ownerId() })
     expect(given).toBe(false)
     await ends(url, a, cookie)
     expect(await next).toEqual({ value: null })
+  })
+
+  it('is given to nobody once the server stops for an update, which waits for the film under way', async () => {
+    const { url, cookie, a, b, next } = await exporting()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let finished = false
+    void running[0]!.finishJobs(true).then(() => (finished = true))
+    expect((await next).error?.message).toBe('服务器正在更新，请稍后重试')
+    await reportBusy(url, b, cookie, {})
+    await vi.waitFor(async () => expect(await workerCalls()).toContainEqual({ name: 'jobsList', args: [] }))
+    await ask(url, b, cookie, { op: 'person', account: await ownerId() })
+    expect(finished).toBe(false)
+    await reportBusy(url, a, cookie, {})
+    await vi.waitFor(() => {
+      vi.advanceTimersByTime(MINUTE)
+      expect(finished).toBe(true)
+    })
   })
 })
 
@@ -1443,6 +1469,7 @@ describe("the server's worker", () => {
         expect(await heard(id)).toContainEqual({ type: 'server-closing', at: expect.any(Number), reason: 'cap' }),
       )
       expect((await workerCalls()).map((call) => call.name)).toEqual(expect.arrayContaining(['idleSettings', 'queueClose', 'idleShutdown']))
+      expect((await ask(url, id, cookie, { op: 'filmTurn' })).error?.message).toBe('服务器即将关闭，不再接受新任务')
     } finally {
       delete process.env['FAKE_WORKER_UP_MS']
     }

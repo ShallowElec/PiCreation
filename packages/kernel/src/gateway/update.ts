@@ -8,8 +8,8 @@
  * keeping the one before as `app.previous/`, which `update --rollback` exchanges back.
  *
  * A running gateway, the holder of `<root>/.lock`, is asked first: `update` writes `<root>/update.json` and sends it
- * SIGUSR2. The gateway pauses the worker's queue, waits up to 10 minutes for the jobs running (not at all with
- * `--now`), stops its kernels and the worker, puts the release in place itself and answers in the same file, then
+ * SIGUSR2. The gateway pauses the worker's queue, waits up to 10 minutes for the jobs running and the films being made
+ * (not at all with `--now`), stops its kernels and the worker, puts the release in place itself and answers in the same file, then
  * exits with `UPDATE_EXIT`, on which `run.sh`, the systemd unit and the Docker image start it again. As the gateway
  * swaps before it exits, whatever starts it again starts the new version, never half of one. With no gateway running,
  * `update` holds the root's lock while it swaps, so none starts meanwhile.
@@ -143,27 +143,36 @@ async function swap(install: string, rollback: boolean): Promise<void> {
 }
 
 /**
- * Pauses the worker's queue and, with `wait`, waits until none of its jobs runs, for 10 minutes at most: the gateway's
- * part before it stops for an update. The jobs waiting stay queued for the worker of the new version.
+ * Pauses the worker's queue and, with `wait`, waits until none of its jobs runs and none of the kernels' `films` is being
+ * made, for 10 minutes at most: the gateway's part before it stops for an update. The jobs waiting stay queued for the
+ * worker of the new version.
  */
 export async function finishJobs(
   call: <T>(name: string, args: unknown[]) => Promise<T>,
+  films: () => number,
   wait: boolean,
   log: (line: string) => void,
 ): Promise<void> {
-  try {
-    await call('queuePause', [])
-    const until = Date.now() + JOBS_MS
-    while (wait) {
-      const { queue = [] } = await call<JobList>('jobsList', [])
-      const running = queue.filter((job) => job.state === 'running').length
-      if (!running) return
-      if (Date.now() >= until) return log(`stopping for an update with ${running} jobs still running after ${JOBS_MS / 60_000} minutes`)
-      await new Promise((resolve) => setTimeout(resolve, JOBS_POLL_MS))
+  let answers = true
+  /** What the worker answers `name`; null from the first time it does not answer, as it then runs no job to wait for. */
+  const ask = async <T>(name: string): Promise<T | null> => {
+    if (!answers) return null
+    try {
+      return await call<T>(name, [])
+    } catch (error) {
+      answers = false
+      log(`stopping for an update without waiting for the worker's jobs: ${message(error)}`)
+      return null
     }
-  } catch (error) {
-    // A worker that does not answer runs no job to wait for: the update goes on.
-    log(`stopping for an update without waiting for the worker's jobs: ${message(error)}`)
+  }
+  await ask('queuePause')
+  const until = Date.now() + JOBS_MS
+  while (wait) {
+    const jobs = (await ask<JobList>('jobsList'))?.queue ?? []
+    const running = jobs.filter((job) => job.state === 'running').length + films()
+    if (!running) return
+    if (Date.now() >= until) return log(`stopping for an update with ${running} jobs still running after ${JOBS_MS / 60_000} minutes`)
+    await new Promise((resolve) => setTimeout(resolve, JOBS_POLL_MS))
   }
 }
 
