@@ -607,6 +607,143 @@ describe('CommandBus', () => {
     expect([bus.writtenAt('nodes', a), bus.writtenAt('nodes', b), bus.writtenAt('nodes', 'none')]).toEqual([4, 2, 0])
   })
 
+  /** A makes `mine` of the list `start`, then B makes `theirs` of that: the list A's undo leaves, and the records it says it kept. */
+  const lists: [string, { start: unknown[]; mine: unknown[]; theirs: unknown[]; left: unknown[]; kept: number }][] = [
+    [
+      'the key the step changed in an item, beside a later write to another key of it',
+      { start: [item('a', 1)], mine: [item('a', 2)], theirs: [item('a', 2, 5)], left: [item('a', 1, 5)], kept: 0 },
+    ],
+    [
+      'an item the step added, beside a later write to another',
+      { start: [item('a')], mine: [item('a'), item('b')], theirs: [item('a', 2), item('b')], left: [item('a', 2)], kept: 0 },
+    ],
+    [
+      'nothing of an item the step added that someone changed since, which stays whole',
+      { start: [item('a')], mine: [item('a'), item('b')], theirs: [item('a'), item('b', 2)], left: [item('a'), item('b', 2)], kept: 1 },
+    ],
+    [
+      'an item the step removed, after the one it followed',
+      {
+        start: [item('a'), item('b'), item('c')],
+        mine: [item('a'), item('c')],
+        theirs: [item('a'), item('x'), item('c')],
+        left: [item('a'), item('b'), item('x'), item('c')],
+        kept: 0,
+      },
+    ],
+    [
+      'nothing of an item someone removed since, which stays gone',
+      { start: [item('a', 1), item('b', 1)], mine: [item('a', 2), item('b', 2)], theirs: [item('a', 2)], left: [item('a', 1)], kept: 1 },
+    ],
+    [
+      'the order, with an item added since after the one it follows',
+      {
+        start: [item('a'), item('b'), item('c')],
+        mine: [item('c'), item('a'), item('b')],
+        theirs: [item('c'), item('x'), item('a'), item('b')],
+        left: [item('a'), item('b'), item('c'), item('x')],
+        kept: 0,
+      },
+    ],
+    [
+      'its change to an item but not the order, once someone has moved the items since',
+      {
+        start: [item('a', 1), item('b'), item('c')],
+        mine: [item('c'), item('a', 2), item('b')],
+        theirs: [item('b'), item('c'), item('a', 2)],
+        left: [item('b'), item('c'), item('a', 1)],
+        kept: 1,
+      },
+    ],
+    ['nothing of a list of plain values someone changed since', { start: ['a'], mine: ['a', 'b'], theirs: ['b'], left: ['b'], kept: 1 }],
+    [
+      'nothing of a list whose ids repeat, which tell no item from another',
+      { start: [item('a')], mine: [item('a'), item('a', 2)], theirs: [item('a', 3)], left: [item('a', 3)], kept: 1 },
+    ],
+  ]
+
+  it.each(lists)('undoing a step on a list that someone changed since takes back %s', (_, { start, mine, theirs, left, kept }) => {
+    const { bus, run, create } = setup()
+    const id = create({ actor: 'system' })
+    run('node.setParams', { id, params: { name: 'start', list: start } }, { actor: 'system' })
+    run('node.setParams', { id, params: { name: 'A', list: mine } }, { actor: 'user:a' })
+    run('node.setParams', { id, params: { list: theirs } }, { actor: 'user:b' })
+    expect(bus.undoByActor('user:a', { actor: 'user:a' })).toMatchObject({ ok: true, result: { kept } })
+    expect(bus.document.nodes[id]?.params).toEqual({ name: 'start', list: left })
+  })
+
+  it.each(['abc', 'acb', 'bac', 'bca', 'cab', 'cba'])(
+    'leads back to the start once the steps that added and changed an item are undone, first in the order %s',
+    (order) => {
+      const { bus, run, create } = setup()
+      const id = create({ actor: 'system' })
+      run('node.setParams', { id, params: { list: [item('y')] } }, { actor: 'system' })
+      const steps = {
+        a: { name: 'A', list: [item('x'), item('y')] },
+        b: { list: [item('x', 2), item('y')] },
+        c: { list: [item('y'), item('x', 2, 5)] },
+      }
+      for (const [person, params] of Object.entries(steps)) run('node.setParams', { id, params }, { actor: `user:${person}` })
+      // Someone whose whole step others changed since has nothing to take back until the others have undone theirs.
+      for (const person of order.repeat(2)) bus.undoByActor(`user:${person}`, { actor: `user:${person}` })
+      expect(bus.document.nodes[id]?.params).toEqual({ list: [item('y')] })
+    },
+  )
+
+  /**
+   * A node whose `a` and `b` lie at most 1 apart, or its check refuses it, and these people's steps in turn: each writes
+   * params to it, or deletes it for null, and makes a card of their own, so that there is always something to take back.
+   */
+  function pair(start: { a: number; b: number }, ...steps: [person: string, params: Record<string, number> | null][]) {
+    const { bus, run, create } = setup({ check: (changes) => (changes.some((c) => c.after && !fits(c.after)) ? 'too far apart' : null) })
+    const id = create({ actor: 'system' })
+    run('node.setParams', { id, params: start }, { actor: 'system' })
+    for (const [person, params] of steps) {
+      const by = { actor: `user:${person}`, turn: person } as const
+      create(by)
+      expect(params ? run('node.setParams', { id, params }, by) : run('node.delete', { ids: [id] }, by)).toMatchObject({ ok: true })
+    }
+    return { undo: (person: string) => bus.undoTurn(person, { actor: 'user' }), params: () => bus.document.nodes[id]?.params }
+  }
+  const fits = (record: object) => {
+    const { a = 0, b = 0 } = 'params' in record ? (record.params as { a?: number; b?: number }) : {}
+    return Math.abs(a - b) <= 1
+  }
+
+  it('leaves whole a record that old values beside later ones would make one its check refuses, and counts it as kept', () => {
+    const { undo, params } = pair({ a: 5, b: 5 }, ['A', { a: 1, b: 1 }], ['B', { b: 2 }])
+    expect(undo('A')).toMatchObject({ ok: true, result: { kept: 1 } })
+    expect(params()).toEqual({ a: 1, b: 2 })
+    // The first step's values still stand, so taking back the later one leads to them, not to those before both.
+    undo('B')
+    expect(params()).toEqual({ a: 1, b: 1 })
+  })
+
+  it('checks what taking back an earlier step made of the values a later one goes back to', () => {
+    const { undo, params } = pair({ a: 1, b: 1 }, ['A', { a: 2 }], ['C', { b: 3 }], ['B', { a: 4, b: 4 }])
+    undo('A')
+    undo('B')
+    expect(params()).toEqual({ a: 4, b: 4 })
+  })
+
+  it('brings a deleted record back as it was deleted when its check refuses it without an earlier step taken back since', () => {
+    const { undo, params } = pair({ a: 1, b: 1 }, ['A', { a: 2 }], ['C', { b: 3 }], ['B', null])
+    undo('A')
+    undo('B')
+    expect(params()).toEqual({ a: 2, b: 3 })
+  })
+
+  it('holds one copy of the parts of a record a write leaves as they were, wherever they stand in a list', () => {
+    const { bus, run, create } = setup()
+    const id = create()
+    const write = (list: unknown[]) => run('node.setParams', { id, params: { list, view: { zoom: 1 } } })
+    write([item('a'), item('b')])
+    const before = bus.document.nodes[id]!.params as { list: unknown[]; view: unknown }
+    write([item('x'), item('a', 2), item('b')])
+    const after = bus.document.nodes[id]!.params as typeof before
+    expect([after.list[2] === before.list[1], after.view === before.view]).toEqual([true, true])
+  })
+
   it('does not let an agent turn continue across an undo and redo', () => {
     const { bus, create } = setup()
     const agent = { actor: 'agent:s1', turn: 't1' } as const
@@ -741,6 +878,9 @@ describe('CommandBus', () => {
   it('returns to exactly the same documents after undoing everything and redoing everything', () => {
     for (let seed = 1; seed <= 25; seed++) {
       const { bus, run, create } = setup()
+      const board = create({ actor: 'system' })
+      run('node.setParams', { id: board, params: { list: [item('a'), item('b'), item('c')] } }, { actor: 'system' })
+      const start = bus.document
       const random = mulberry32(seed)
       const pick = <T>(items: T[]) => items[Math.floor(random() * items.length)]
       for (let i = 0; i < 40; i++) {
@@ -749,21 +889,30 @@ describe('CommandBus', () => {
         const roll = random()
         // Agent turns interleave with a person's steps, so a turn's step moves above edits made after its first command.
         const by: Partial<Invocation> = random() < 0.5 ? {} : { actor: 'agent:s1', turn: pick(['t1', 't2', 't3']) }
-        if (roll < 0.3 || ids.length < 2) create(by)
-        else if (roll < 0.45) run('node.move', { moves: [{ id: pick(ids), position: { x: i, y: -i } }] }, by)
-        else if (roll < 0.6) run('node.setParams', { id: pick(ids), params: { [`k${i % 3}`]: i } }, by)
-        else if (roll < 0.75) run('edge.connect', { from: { node: pick(ids), port: 'out' }, to: { node: pick(ids), port: 'in' } }, by)
-        else if (roll < 0.85 && edges.length > 0) run('edge.disconnect', { id: pick(edges) }, by)
+        if (roll < 0.25 || ids.length < 2) create(by)
+        else if (roll < 0.35) run('node.move', { moves: [{ id: pick(ids), position: { x: i, y: -i } }] }, by)
+        else if (roll < 0.45) run('node.setParams', { id: pick(ids), params: { [`k${i % 3}`]: i } }, by)
+        else if (roll < 0.7 && bus.document.nodes[board]) {
+          // One item of the list goes, stands elsewhere, is changed or makes way for a new one.
+          const list = bus.document.nodes[board].params['list'] as ReturnType<typeof item>[]
+          const [from, to] = [Math.floor(random() * list.length), Math.floor(random() * list.length)]
+          const put = pick([[], list.slice(from, from + 1), [{ ...item('b'), ...list[from], frames: i }], [item(`n${i}`)]]) ?? []
+          run('node.setParams', { id: board, params: { list: list.toSpliced(from, 1).toSpliced(to, 0, ...put) } }, by)
+        } else if (roll < 0.8) run('edge.connect', { from: { node: pick(ids), port: 'out' }, to: { node: pick(ids), port: 'in' } }, by)
+        else if (roll < 0.88 && edges.length > 0) run('edge.disconnect', { id: pick(edges) }, by)
         else run('node.delete', { ids: [pick(ids)] }, by)
       }
       const end = bus.document
       undoAll(bus)
-      expect(bus.document).toEqual(emptyDocument())
+      expect(bus.document).toEqual(start)
       while (bus.redo({ actor: 'user' }).ok);
       expect(bus.document).toEqual(end)
     }
   })
 })
+
+/** An item of a list, as a cut's clips are: told apart by its id, whatever place it takes. */
+const item = (id: string, frames = 1, volume = 1) => ({ id, frames, volume })
 
 function undoAll(bus: CommandBus) {
   while (bus.undo({ actor: 'user' }).ok);

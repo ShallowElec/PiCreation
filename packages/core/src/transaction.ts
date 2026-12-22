@@ -2,6 +2,7 @@ import {
   compact,
   deepFreeze,
   orderAbove,
+  share,
   withRecord,
   type AnyRecord,
   type Change,
@@ -71,7 +72,7 @@ export class Transaction {
 
   #set(table: Table, id: string, record: AnyRecord | undefined): void {
     const before = this.#doc[table][id]
-    const after = record ? deepFreeze(record) : undefined
+    const after = record ? (deepFreeze(share(before, record)) as AnyRecord) : undefined
     this.#doc = withRecord(this.#doc, table, id, after)
     this.#changes.push({ table, id, ...(before ? { before } : {}), ...(after ? { after } : {}) })
   }

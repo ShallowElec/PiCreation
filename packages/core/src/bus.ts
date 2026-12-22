@@ -107,7 +107,8 @@ export interface BusOptions {
   /**
    * Checks what a command leaves, before it is kept: null keeps it, a reason refuses it as `invalid_args`. The core takes
    * any JSON as params; the host knows what each type of node may hold, and every command, whoever runs it, passes here.
-   * Undo and redo are not checked: they put back what was kept before.
+   * Undo and redo put back what was kept before, which is not checked again. A record they would leave with old values
+   * beside someone else's later ones was never kept as such: it passes here too, and stays as it is when refused.
    */
   check?: (changes: readonly Change[], document: ProjectDocument) => string | null
 }
@@ -141,6 +142,7 @@ export class CommandBus {
    * them they hold the newest write by anyone but any one sender, which a stale write names (`Outcome.by`).
    */
   readonly #writers = new Map<string, [Writer] | [Writer, Writer]>()
+  readonly #check: NonNullable<BusOptions['check']>
 
   constructor(commands: CommandDef[], options: BusOptions) {
     for (const command of commands) {
@@ -148,6 +150,7 @@ export class CommandBus {
       this.#commands.set(command.id, command)
     }
     this.#options = options
+    this.#check = options.check ?? (() => null)
     this.#doc = deepFreeze(options.document ?? emptyDocument())
   }
 
@@ -224,7 +227,7 @@ export class CommandBus {
       if (command.effect === 'read') throw new Error(`read command ${command.id} changed the document`)
       if (baseRev !== undefined && changes.some((c) => (this.#written.get(`${c.table}:${c.id}`) ?? 0) > baseRev))
         return this.#staleOutcome(baseRev, this.#writerSince(changes, baseRev, invocation.actor))
-      const problem = this.#options.check?.(changes, tx.document) ?? null
+      const problem = this.#check(changes, tx.document)
       if (problem !== null) return this.#fail('invalid_args', problem)
       if (invocation.actor !== 'system')
         this.#record({
@@ -282,7 +285,7 @@ export class CommandBus {
   undoPreview(target?: UndoTarget): UndoPreview | null {
     const entry = this.#next(this.#undo, 'undo', target)
     if (!entry) return null
-    const { conflicts } = revert(this.#doc, entry.changes, this.#editedSince(entry))
+    const { conflicts } = revert(this.#doc, entry.changes, this.#editedSince(entry), this.#check)
     return { label: entry.label, conflicts, ...turnOf(entry) }
   }
 
@@ -315,10 +318,10 @@ export class CommandBus {
       // A step whose every field was overwritten since has nothing left to take back; it is dropped, not reported as done.
       from.splice(i, 1)
       this.#open.delete(entry)
-      const { doc, applied, conflicts } = revert(this.#doc, entry.changes, this.#editedSince(entry))
+      const { doc, applied, conflicts, reverted } = revert(this.#doc, entry.changes, this.#editedSince(entry), this.#check)
       // A turn's step sits above steps that overwrote its older writes, and a selective undo skips newer steps: either
       // way, undoing those steps later must put back what was there before this one, not this one's values.
-      if (command === 'undo') rebase(from, entry.changes)
+      if (command === 'undo') rebase(from, reverted)
       if (applied.length === 0) continue
       // The step keeps its turn, so the turn can still be undone by name after a redo.
       to.push({ ...entry, changes: written(applied, this.#rev + 1) })
@@ -342,10 +345,11 @@ export class CommandBus {
       const entry = (rest ?? from)[i]!
       if (!matches(entry, target)) continue
       // Only whether the step changes anything counts here, not which later writes it meets.
-      if (revert(this.#doc, entry.changes, () => false).applied.length > 0) return from[i]
+      const { applied, reverted } = revert(this.#doc, entry.changes, () => false, this.#check)
+      if (applied.length > 0) return from[i]
       rest ??= from.map((other) => ({ ...other }))
       rest.splice(i, 1)
-      if (command === 'undo') rebase(rest, entry.changes)
+      if (command === 'undo') rebase(rest, reverted)
     }
     return undefined
   }
