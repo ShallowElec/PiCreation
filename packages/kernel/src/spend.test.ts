@@ -243,6 +243,27 @@ describe('SpendGate', () => {
   })
 
   it.each([
+    ['generation', 'generate', ['a']],
+    ['run of edit steps', 'steps', ['steps:a']],
+  ] as const)(
+    'starts no %s of a picture left out of the weighing, whose run ended while the person was asked',
+    async (_, kind, started) => {
+      const { session, queued } = project(['b'])
+      const spend = new SpendGate({
+        session: () => session,
+        budget: () => yuan(0.1),
+        warn: (message) => expect.fail(message),
+        ask: async () => {
+          queued.splice(0)
+          return { action: 'accept', values: {} }
+        },
+      })
+      await spend.run(user(['a', 'b'], { kind }))
+      expect(queued).toEqual(started)
+    },
+  )
+
+  it.each([
     ['costs nothing', agent(['s']), undefined, 0.1],
     ['fits what it was allowed and the budget', agent(['a']), allowance(2, 1), 5],
   ])('starts an agent’s run that %s without asking', async (_, request, allowed, budget) => {
