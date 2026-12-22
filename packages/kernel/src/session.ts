@@ -148,9 +148,9 @@ export interface SessionBackends {
   /** Checks and runs edit steps in their plugins' processes; see editSteps.ts. */
   steps: Pick<EditSteps, 'check' | 'run' | 'contribution' | 'settingsProblem'>
   /** Runs an engine task on the model `Backends.task` chooses, into `dir`, an empty folder the session removes after. */
-  task(call: TaskCall, dir: string): Promise<Made>
-  /** Whether `task` would run `call`, and what it would cost. */
-  checkTask(call: TaskCall): Promise<CheckResult>
+  task(call: TaskCall, dir: string, signal?: AbortSignal): Promise<Made>
+  /** Whether `task` would run `call`, what it would cost, and the model's id when an engine of this machine would. */
+  checkTask(call: TaskCall): Promise<CheckResult & { here?: string }>
   newRecipe(): Recipe
   provenance(job: Job): Provenance | undefined
   /** A request of `job` made results the session kept, so the models it ran with were used now. */
@@ -185,6 +185,8 @@ export class Session {
   readonly ledger: Ledger
   /** What the project does with FFmpeg for its film. */
   readonly films = new FilmJobs()
+  /** The look at a picture under way (`#lookAt`). */
+  #looking: AbortController | undefined
   #closed = false
   /** Closed with its runs kept for the next start, so what they still do is kept too. */
   #keeping = false
@@ -652,14 +654,15 @@ export class Session {
    * white on black, gray, at the picture's size. Nothing is kept between calls: each click of a selection sends all its
    * points again, and a backend whose model encodes the picture once keeps that itself. The model may be a cloud one
    * that charges for each click, so the task is handed to `pay`, which puts it through the budget gate. It runs for
-   * `account` (`Call.account`), the one who clicked, with their keys.
+   * `account` (`Call.account`), the one who clicked, with their keys. With no points the engine only looks at the
+   * picture (`#lookAt`), and there is no mask.
    */
   async selectObject(
     asset: string,
     points: readonly ObjectPoint[],
     pay: (spend: Spend) => Promise<unknown>,
     account: Account | undefined,
-  ): Promise<string> {
+  ): Promise<string | null> {
     const path = this.project.assetPath(asset)
     if (!path) throw new KernelError('not-found', `no asset ${asset}`)
     const { width, height } = await pictureSize(path)
@@ -676,6 +679,10 @@ export class Session {
     }
     const dir = await mkdtemp(join(tmpdir(), 'picreation-segment-'))
     try {
+      if (!points.length) {
+        await this.#lookAt(call, dir)
+        return null
+      }
       let made: Made | undefined
       let priced = false
       await pay({
@@ -699,6 +706,20 @@ export class Session {
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
+  }
+
+  /**
+   * Has the engine `call` selects with look at its picture before the first click, which then waits for the mask alone.
+   * Nobody clicked, so only an engine of this machine that charges nothing is asked. A new look ends the one before it:
+   * the picture looked at last is the one about to be clicked.
+   */
+  async #lookAt(call: TaskCall, dir: string): Promise<void> {
+    this.#looking?.abort()
+    const { signal } = (this.#looking = new AbortController())
+    const { ok, cost, here } = await this.#backends.checkTask(call)
+    if (!ok || cost || here === undefined || signal.aborted) return
+    // An engine may refuse to look, and whatever else is wrong with it the click will say.
+    await this.#backends.task({ ...call, model: here }, dir, signal).catch(() => undefined)
   }
 
   /**

@@ -90,8 +90,8 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
       offering: (account) => backends.info(account),
       laneOf: (model, account) => laneAt(placed(model, account)?.backend),
       steps: parts.steps,
-      // A selection answers the page's call; nothing cancels it, and it reports no progress.
-      task: (call, dir) => backends.task(call, dir, new AbortController().signal, () => undefined),
+      // A selection answers the page's call; only a look at a picture is ever cancelled, and neither reports progress.
+      task: (call, dir, signal = new AbortController().signal) => backends.task(call, dir, signal, () => undefined),
       checkTask: (call) => backends.checkTask(call),
       // The bus's commands name no person, so a picture made without a recipe takes the owner's defaults.
       newRecipe: () => newPictureRecipe(parts.settings(OWNER), backends.info(OWNER)),

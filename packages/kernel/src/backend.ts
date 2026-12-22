@@ -1478,10 +1478,11 @@ export class Backends {
   }
 
   /**
-   * Whether a task would run, what it would cost, and who would run it (`runs`); a task no backend
-   * can do now is refused with the reason, `uninstalled` where an engine here would once it is set up.
+   * Whether a task would run, what it would cost, and who would run it (`runs`), with the model's id when that is an
+   * engine of this machine (`here`); a task no backend can do now is refused with the reason, `uninstalled` where an
+   * engine here would once it is set up.
    */
-  async checkTask(call: TaskCall): Promise<CheckResult & { runs?: ModelOnBackend; uninstalled?: true }> {
+  async checkTask(call: TaskCall): Promise<CheckResult & { runs?: ModelOnBackend; here?: string; uninstalled?: true }> {
     const chosen = this.#choose(call)
     if (typeof chosen === 'string') {
       const uninstalled = !call.model && !this.starting() && this.#installable(call.task)
@@ -1489,7 +1490,12 @@ export class Backends {
     }
     const { ready, model } = chosen
     const request = taskRequest(this.#currentCall(call), ready.catalog, model, join(this.#requests.root, 'check'))
-    return { ...(await ready.calls.check(ready.backend, request, ready.credentials)), runs: this.#runs(ready.backend, model.name) }
+    const here = !ready.catalog.cloud && this.#declared.some((d) => d.id === ready.backend && ownMachine(d))
+    return {
+      ...(await ready.calls.check(ready.backend, request, ready.credentials)),
+      runs: this.#runs(ready.backend, model.name),
+      ...(here ? { here: model.id } : {}),
+    }
   }
 
   /**

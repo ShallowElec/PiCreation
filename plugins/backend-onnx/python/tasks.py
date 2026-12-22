@@ -139,8 +139,13 @@ def look(run, path):
 
 
 def segment(run, p):
-    """A mask, white on the object that `points` (`{x, y, include}` in the picture's pixels) pick out, by SAM 2.1."""
+    """
+    A mask, white on the object that `points` (`{x, y, include}` in the picture's pixels) pick out, by SAM 2.1. With none
+    it is black: that only looks at the picture, for the clicks to come.
+    """
     (width, height), reading = look(run, p["media"][0])
+    if not p["points"]:
+        return write(numpy.zeros((height, width), numpy.uint8), p["output"])
     # SAM was trained with one more point that is none (-1) wherever it is given no box.
     places = [[q["x"] * SAM_SIDE / width, q["y"] * SAM_SIDE / height] for q in p["points"]] + [[0, 0]]
     labels = [1 if q["include"] else 0 for q in p["points"]] + [-1]

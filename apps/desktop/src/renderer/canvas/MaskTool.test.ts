@@ -214,6 +214,16 @@ function brush(onMask: (mask: string) => void = none) {
   return { page, show, strokes, restored, pointer, erase }
 }
 
+it('the picture is looked at before the first click, once 选择对象 is in hand and what it needs is there', async () => {
+  const select = vi.spyOn(api, 'selectObject').mockResolvedValue(null)
+  const { page, show } = brush()
+  show(true)
+  await page.click('选择对象')
+  const early = select.mock.calls.length
+  show(false)
+  expect({ early, asked: select.mock.calls }).toEqual({ early: 0, asked: [['a', []]] })
+})
+
 it('an object clicked while what finds it is still being fetched is looked for once that is there', async () => {
   const select = vi.spyOn(api, 'selectObject').mockReturnValue(new Promise(() => undefined))
   const { page, show, pointer } = brush()

@@ -1449,7 +1449,10 @@ async function objectMode(window: Page) {
   await window.getByRole('menuitemradio', { name: '局部重绘' }).click()
   const status = window.locator('.step-panel .bar-status')
   await expect(status).toHaveText('尚未涂抹需要重绘的区域')
+  // Taken in hand, the tool has the engine look at the picture; past its answer, every ask is of a click.
+  const looked = window.waitForResponse('**/rpc/selectObject')
   await window.locator('.step-panel').getByRole('button', { name: '选择对象' }).click()
+  await looked
   const tool = window.locator('.mask-tool')
   const box = await tool.boundingBox()
   if (!box) throw new Error('the mask tool is not on screen')

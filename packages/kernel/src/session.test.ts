@@ -2198,7 +2198,7 @@ describe('Session', () => {
         { x: 30, y: 15, include: false },
       ],
     })
-    const file = session.project.assetPath(mask)!
+    const file = session.project.assetPath(mask!)!
     expect(await sharp(file).metadata()).toMatchObject({ width: 40, height: 30, channels: 1 })
     const data = await sharp(file).toColourspace('b-w').raw().toBuffer()
     expect([data[15 * 40 + 5], data[15 * 40 + 35]]).toEqual([255, 0])
@@ -2234,6 +2234,36 @@ describe('Session', () => {
     ).toBe(selects ? 'mask' : 'refused')
     expect([ask.mock.calls.length, segment.mock.calls.length]).toEqual([1, selects])
     expect(spend.spent(OWNER)).toEqual(spent)
+  })
+
+  it.each([
+    ['an engine of this machine that charges nothing is asked, on the model that will answer', { ok: true, here: 'sam' }, ['sam']],
+    ['a platform or a remote machine is not', { ok: true }, []],
+    ['nor is a model with a price', { ok: true, cost: yuan(0.5), here: 'sam' }, []],
+  ])('of a look at a picture before the first click, %s', async (_, checked, models) => {
+    const task = vi.fn<SessionBackends['task']>(async () => ({ outputs: [] }))
+    const { session } = await open(APP_NODE_TYPES, { ...backends, task, checkTask: async () => checked })
+    const mask = await session.selectObject(await photo(session), [], () => expect.fail('nothing was to be paid'), undefined)
+    expect({ mask, asked: task.mock.calls.map(([call]) => [call.model, call.params]) }).toEqual({
+      mask: null,
+      asked: models.map((model) => [model, { points: [] }]),
+    })
+  })
+
+  it('a look at a picture ends the one before it, whose answer nobody waits for', async () => {
+    const looks: AbortSignal[] = []
+    const task: SessionBackends['task'] = (_call, _dir, signal) => {
+      looks.push(signal!)
+      if (looks.length > 1) return Promise.resolve({ outputs: [] })
+      return new Promise((_, reject) => signal!.addEventListener('abort', () => reject(new Error('cancelled'))))
+    }
+    const { session } = await open(APP_NODE_TYPES, { ...backends, task, checkTask: async () => ({ ok: true, here: 'sam' }) })
+    const asset = await photo(session)
+    const look = () => session.selectObject(asset, [], () => expect.fail('nothing was to be paid'), undefined)
+    const first = look()
+    await vi.waitFor(() => expect(looks).toHaveLength(1))
+    expect(await Promise.all([first, look()])).toEqual([null, null])
+    expect(looks.map((signal) => signal.aborted)).toEqual([true, false])
   })
 
   it('saves every change to the project folder', async () => {

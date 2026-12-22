@@ -91,7 +91,9 @@ export const documentCalls = {
   checkSteps: call('view', nodeId).returns<StepCheck[]>(),
   /**
    * Selects the object at `points` of the project's picture `asset` by the engine task `segment`, for a mask step's
-   * object tool: the id of a new asset, a gray mask of the object (white) at the picture's size.
+   * object tool: the id of a new asset, a gray mask of the object (white) at the picture's size. With no points it has
+   * the engine look at the picture before the first click, where one of this machine would answer for nothing, and there
+   * is no mask.
    */
-  selectObject: call('edit', z.string(), z.array(objectPoint).min(1).max(64)).returns<string>(),
+  selectObject: call('edit', z.string(), z.array(objectPoint).max(64)).returns<string | null>(),
 } satisfies CallTable

@@ -1705,19 +1705,33 @@ describe('Backends', () => {
         { active: [r, cut('a')], local: [], cloud: [cut('c')] },
         { model: 'cloud:cloud:c' },
         { model: 'C', backend: '云端' },
+        {},
       ],
       [
         'the recipe’s model',
         { active: [cut('a')], local: [cut('l')], cloud: [] },
         { recipe: { ...recipe, model: 'l' } },
         { model: 'L', backend: '本机' },
+        { here: 'l' },
       ],
-      ['the first local backend that can', { active: [r, cut('a')], local: [cut('l')], cloud: [] }, {}, { model: 'A', backend: '当前' }],
-      ['a local backend before a cloud one', { active: [r], local: [cut('l')], cloud: [cut('c')] }, {}, { model: 'L', backend: '本机' }],
-      ['a cloud backend when no other can', { active: [r], local: [], cloud: [cut('c')] }, {}, { model: 'C', backend: '云端' }],
-    ])('a task goes to %s', async (_, models, overrides, runs) => {
+      [
+        'the first local backend that can',
+        { active: [r, cut('a')], local: [cut('l')], cloud: [] },
+        {},
+        { model: 'A', backend: '当前' },
+        { here: 'a' },
+      ],
+      [
+        'a local backend before a cloud one',
+        { active: [r], local: [cut('l')], cloud: [cut('c')] },
+        {},
+        { model: 'L', backend: '本机' },
+        { here: 'l' },
+      ],
+      ['a cloud backend when no other can', { active: [r], local: [], cloud: [cut('c')] }, {}, { model: 'C', backend: '云端' }, {}],
+    ])('a task goes to %s, and its check names the model when that is on this machine', async (_, models, overrides, runs, here) => {
       const check = vi.fn(async (_backend: string, _request: GenerateRequest) => ({ ok: true }))
-      expect(await tasks(models, { check }).checkTask(call(overrides))).toEqual({ ok: true, runs })
+      expect(await tasks(models, { check }).checkTask(call(overrides))).toEqual({ ok: true, runs, ...here })
       expect(check.mock.calls[0]?.[1]).toMatchObject({ task: 'remove-background', model: runs.model.toLowerCase() })
     })
 
@@ -1746,7 +1760,9 @@ describe('Backends', () => {
       const backends = tasks({ active: [], local: [at('remove-background', 'here', 'turbo')], cloud: [] }, calls)
       const far = { ...backends.reported('local')!, models: [at('remove-background', 'there', 'high')] }
       backends.declare({ id: 'far', name: '机房', plugin: 'l', version: '1.0.0', machine: 'm-a' }, calls as BackendCalls, far)
-      expect(await backends.checkTask(call())).toMatchObject({ runs: { model: 'HERE', backend: '本机' } })
+      expect(await backends.checkTask(call())).toMatchObject({ runs: { model: 'HERE', backend: '本机' }, here: 'here' })
+      const there = backends.info(undefined).models.find((m) => m.name === 'THERE')!.id
+      expect(await backends.checkTask(call({ model: there }))).toEqual({ ok: true, runs: { model: 'THERE', backend: '机房' } })
     })
 
     it.each([

@@ -27,7 +27,7 @@ interface SegmentPoint {
 /** `segment`'s points, in the picture's pixels. */
 function pointsOf(r: GenerateRequest): SegmentPoint[] {
   const points = r.params?.['points']
-  if (!Array.isArray(points) || points.length === 0) throw new Error('选择物体需要在图上点一个点')
+  if (!Array.isArray(points)) throw new Error('选择物体需要在图上点一个点')
   return points.map((p) => {
     if (!p || typeof p !== 'object' || Array.isArray(p) || typeof p['x'] !== 'number' || typeof p['y'] !== 'number')
       throw new Error('选择物体的点需要有坐标')

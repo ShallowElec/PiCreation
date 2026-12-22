@@ -337,8 +337,9 @@ export function MaskTool({
     const n = ++asked.current
     update({ status: { text: '正在分析图片…', bad: false } })
     try {
-      const found = await pixelsOf(await api.selectObject(source, now.points), width, height)
-      if (n !== asked.current) return
+      const selected = await api.selectObject(source, now.points)
+      const found = selected && (await pixelsOf(selected, width, height))
+      if (n !== asked.current || !found) return
       ctx.putImageData(new ImageData(mergeObject(now.before.data, found, now.erase), width, height), 0, 0)
       update({ status: null })
       await save()
@@ -354,9 +355,14 @@ export function MaskTool({
   finding.current = find
   const waited = useRef(waits)
   useEffect(() => {
-    if (waited.current && !waits) void finding.current()
+    const kept = waited.current && object.current
     waited.current = waits
-  }, [waits])
+    if (mode !== 'object' || waits) return
+    if (kept) void finding.current()
+    // Looking at a picture takes an engine seconds and the mask of a click a tenth of one, so it looks before the first
+    // click. If it cannot, that click says why.
+    else api.selectObject(source, []).catch(() => undefined)
+  }, [mode, waits, source])
 
   /**
    * Ends the stroke or the lasso being drawn. What the brush painted shows already, so it is stored either way; a lasso
