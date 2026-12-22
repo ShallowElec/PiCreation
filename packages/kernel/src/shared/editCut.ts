@@ -1,5 +1,16 @@
 import { equal } from '@picreation/core'
-import { audioTracks, fitsSource, framesLeft, inPointAfter, laidOut, pictureLength, placeAfter, playedCut, settled } from './timeline'
+import {
+  audioTracks,
+  fitsSource,
+  framesLeft,
+  inPointAfter,
+  laidOut,
+  pictureLength,
+  placeAfter,
+  playedCut,
+  settled,
+  sourceEnd,
+} from './timeline'
 import type {
   Caption,
   Cut,
@@ -19,10 +30,15 @@ import type {
 export type EditAction =
   | { type: 'split'; clip: string; at: number; nextId: string }
   | { type: 'rippleDelete'; clip: string }
+  /** Makes the clip `frames` long at its beginning, and `rippleTrim` at its end. What comes after it closes up. */
+  | { type: 'trimStart'; clip: string; frames: number }
   | { type: 'rippleTrim'; clip: string; frames: number }
   | { type: 'roll'; left: string; frames: number }
+  /** Shows the part of its file that begins so many frames of the file later. */
   | { type: 'slip'; clip: string; frames: number }
   | { type: 'slide'; clip: string; frames: number }
+  /** The clip keeps its part of the file, and takes less or more time over it. */
+  | { type: 'setSpeed'; clip: string; speed: number }
   | { type: 'moveClip'; clip: string; to: number }
   | { type: 'exclude'; clip: string; excluded?: boolean }
   | { type: 'replaceTake'; clip: string; source: FilmSource; ripple?: boolean }
@@ -55,6 +71,9 @@ const fail = (message: string): never => {
 const integer = (value: number, message = '时间必须按帧设置') => (Number.isInteger(value) ? value : fail(message))
 const positive = (value: number, message = '长度至少为一帧') => (integer(value, message) > 0 ? value : fail(message))
 const nonnegative = (value: number, message = '位置不能小于零') => (integer(value, message) >= 0 ? value : fail(message))
+const withinSpeed = (value: number) => (value >= 0.1 && value <= 8 ? value : fail('速度范围为 0.1 到 8'))
+/** Rounded alike forwards and back, so that an edit and its opposite leave nothing behind. */
+const nearest = (frames: number) => Math.sign(frames) * Math.round(Math.abs(frames)) || 0
 const item = <T extends { id: string }>(items: readonly T[], id: string, label: string): [T, number] => {
   const index = items.findIndex((value) => value.id === id)
   return index === -1 ? fail(`找不到${label}`) : [items[index]!, index]
@@ -86,11 +105,15 @@ function moved(cut: Cut, id: string, to: (n: number) => CutPlace): Cut {
   return { ...cut, sounds: cut.sounds.map(move), captions: cut.captions.map(move) }
 }
 
-/** `cut` with `next` for the clip at `index`. What begins after its end keeps its distance from that. */
-function resized(cut: Cut, index: number, next: FilmClip): Cut {
-  const { frames } = cut.clips[index]!
-  const { sounds, captions } = moved(cut, next.id, (n) => [next.id, n >= frames ? n + next.frames - frames : n])
-  return { ...cut, clips: replaceAt(cut.clips, index, next), sounds, captions }
+/**
+ * `item` from `by` frames later in its file, or sooner, and `frames` long. A still looks the same at any time, and a clip's
+ * own sound goes by its place. Going back undoes going forward, and takes one frame of the file more where that ends too soon.
+ */
+function later<T extends Partial<SourceWindow> & { frames: number }>(cut: Cut, item: T, by: number, frames: number): T {
+  const next = { ...item, frames }
+  if (!item.source || item.source.kind === 'image') return next
+  const inFrame = (item.inFrame ?? 0) + Math.sign(by) * inPointAfter({ inFrame: 0, speed: item.speed }, Math.abs(by))
+  return { ...next, inFrame: by < 0 && !fitsSource({ ...next, inFrame }, cut.fps) ? inFrame - 1 : inFrame }
 }
 
 /** A sound, the frame its place asks for, and it as the timeline shows it, which is what a person moves or trims. */
@@ -102,28 +125,83 @@ function soundAt(cut: Cut, id: string) {
 
 /** `sound` as it is shown, with a file, an in-point and a speed of its own, which a clip's own sound has not. */
 const written = (sound: SoundClip, { source, inFrame, speed, frames }: DrawnSound): SoundClip =>
-  source ? { ...sound, source, inFrame, frames, ...(sound.source ? {} : { speed }) } : fail('声音缺少素材')
-
-/** `sound` from `frames` later in what it plays. The in-point of a clip's own sound follows from its place. */
-const later = (sound: SoundClip, frames: number): SoundClip =>
-  sound.source ? { ...sound, inFrame: inPointAfter({ inFrame: 0, ...sound }, frames) } : sound
+  source ? { ...sound, source, inFrame, speed, frames } : fail('声音缺少素材')
 
 /**
- * `cut` with `next` for a sound, which now begins `skip` frames later in what it played. Its captions stay with their
- * words: one whose words are cut off goes, one cut in two is shortened.
+ * `cut` with `next` for a sound, which now begins `skip` frames later in what it played and takes `slower` times as long over
+ * it. Its captions stay with their words: one whose words are cut off goes, one cut in two is shortened.
  */
-function withSound(cut: Cut, next: SoundClip, skip: number, changed: boolean): Cut {
+function withSound(cut: Cut, next: SoundClip, skip: number, changed: boolean, slower = 1): Cut {
   const [{ frames }, index] = item(cut.sounds, next.id, '声音片段')
   const review = changed ? { review: true } : {}
+  const last = skip + next.frames / slower
   const captions = cut.captions.flatMap((caption): Caption | Caption[] => {
     const n = after(caption, next.id)
     if (n === undefined) return caption.soundId === next.id ? { ...caption, ...review } : caption
     const end = n + caption.frames
-    const from = end > 0 ? Math.max(n, skip) : n
-    const to = n < frames && skip + next.frames < frames ? Math.min(end, skip + next.frames) : end
-    return to > from ? { ...caption, ...review, start: [next.id, from - skip], frames: to - from } : []
+    const from = nearest(((end > 0 ? Math.max(n, skip) : n) - skip) * slower)
+    const to = nearest(((n < frames && last < frames ? Math.min(end, last) : end) - skip) * slower)
+    return to > from ? { ...caption, ...review, start: [next.id, from], frames: to - from } : []
   })
   return { ...cut, sounds: replaceAt(cut.sounds, index, next), captions }
+}
+
+/** `cut` without a sound and what is said in it. */
+const withoutSound = (cut: Cut, id: string): Cut => ({
+  ...cut,
+  sounds: cut.sounds.filter((sound) => sound.id !== id),
+  captions: cut.captions.filter((caption) => caption.soundId !== id && after(caption, id) === undefined),
+})
+
+/**
+ * `cut` with `next` for the clip at `index`, which begins `by` frames later in its file than it did, and its linked sounds cut
+ * with it. The clip's own sound begins and ends as far from the clip's beginning and end as before, so that two clips' sounds
+ * still meet where they did. So does one with a file of its own, but inside the clip it stays with its picture. A sound with
+ * nothing left goes. What else stood `n` frames after the clip's start is at `others(n)`, or with its picture.
+ */
+function withClip(cut: Cut, index: number, next: FilmClip, by: number, others?: (n: number) => number): Cut {
+  sourceWindow(cut, next)
+  const clip = cut.clips[index]!
+  const slower = clip.speed / next.speed
+  const beyond = (n: number) => next.frames + nearest((n - clip.frames) * slower)
+  const place = others ?? ((n: number) => (n >= clip.frames ? beyond(n) : nearest(n * slower)))
+  const changed = moved({ ...cut, clips: replaceAt(cut.clips, index, next) }, clip.id, (n) => [clip.id, place(n)])
+  // The picture moves by whole frames of its file, which is not always all of `by`.
+  const shift = clip.source?.kind === 'video' ? (next.inFrame - clip.inFrame) / clip.speed : by
+  return cut.sounds.reduce((result, sound) => {
+    const n = after(sound, clip.id)
+    if (!sound.linked || n === undefined) return result
+    const { source, inFrame = 0, speed = 1 } = sound
+    const end = n + sound.frames
+    let [from, to] = [nearest(n * slower), beyond(end)]
+    if (source) {
+      if (n >= clip.frames) from = beyond(n)
+      else if (n > 0) from = Math.max(0, nearest((n - by) * slower))
+      if (end <= 0) to = nearest(end * slower)
+      else if (end < clip.frames) to = Math.min(next.frames, nearest((end - by) * slower))
+    }
+    // At another speed all of it is still there, however short.
+    const frames = slower === 1 ? to - from : Math.max(1, to - from)
+    // One with a file of its own that is only heard before or after the picture goes on playing the same.
+    const skip = source && (n >= clip.frames || end <= 0) ? 0 : shift + from / slower - n
+    const window = source && {
+      source,
+      inFrame: inFrame + nearest(skip * speed),
+      speed: slower === 1 ? speed : withinSpeed((speed * next.speed) / clip.speed),
+    }
+    if (frames < 1 || (window && (framesLeft(window, cut.fps) < 1 || sourceEnd({ ...window, frames }) <= 0)))
+      return withoutSound(result, sound.id)
+    const same = skip === 0 && frames === sound.frames && slower === 1
+    return withSound(result, { ...sound, ...window, start: [clip.id, from], frames }, skip, !same, slower)
+  }, changed)
+}
+
+/** `cut` with the clip at `left` ending `by` frames later, and the one at `right` beginning as much later. Nothing else moves. */
+function rolled(cut: Cut, left: number, right: number, by: number): Cut {
+  const [ending, beginning] = [cut.clips[left]!, cut.clips[right]!]
+  if (ending.frames + by < 1 || beginning.frames - by < 1) fail('相邻镜头至少保留一帧')
+  const longer = withClip(cut, left, { ...ending, frames: ending.frames + by }, 0, (n) => n)
+  return withClip(longer, right, later(cut, beginning, by, beginning.frames - by), by, (n) => n - by)
 }
 
 /** Problems stay visible. Export decides which of these block a given preset. */
@@ -166,10 +244,8 @@ function applied(cut: Cut, action: EditAction): Cut {
     const left = { ...clip, frames: at }
     // A transition belongs to the incoming edge. The right piece begins within the same source, not a new shot.
     const right = {
-      ...clip,
+      ...later(cut, clip, at, clip.frames - at),
       id: unused(cut, action.nextId),
-      inFrame: inPointAfter(clip, at),
-      frames: clip.frames - at,
       transition: 'cut' as const,
       transitionFrames: 0,
     }
@@ -179,7 +255,7 @@ function applied(cut: Cut, action: EditAction): Cut {
       const n = after(sound, clip.id)
       if (!sound.linked || n === undefined || n >= at || n + sound.frames <= at) return sound
       const id = nextTimelineId({ ...cut, sounds: [...cut.sounds, ...halves.values()] }, right.id)
-      const half: SoundClip = { ...later(sound, at - n), id, start: [clip.id, at], frames: n + sound.frames - at, fadeIn: 0 }
+      const half: SoundClip = { ...later(cut, sound, at - n, n + sound.frames - at), id, start: [clip.id, at], fadeIn: 0 }
       halves.set(sound.id, half)
       return [{ ...sound, frames: at - n, fadeOut: 0 }, half]
     })
@@ -209,49 +285,38 @@ function applied(cut: Cut, action: EditAction): Cut {
     })
     return { ...cut, clips: cut.clips.filter((_, i) => i !== index), sounds, captions }
   }
+  if (action.type === 'trimStart') {
+    const [clip, index] = item(cut.clips, action.clip, '画面片段')
+    const by = clip.frames - positive(action.frames)
+    return withClip(cut, index, later(cut, clip, by, action.frames), by, (n) => Math.max(Math.min(n, 0), n - by))
+  }
   if (action.type === 'rippleTrim') {
     const [clip, index] = item(cut.clips, action.clip, '画面片段')
-    const next = { ...clip, frames: positive(action.frames) }
-    if (clip.excluded || next.frames >= clip.frames) fail('镜头不能缩成空白')
-    sourceWindow(cut, next)
-    return resized(cut, index, next)
+    return withClip(cut, index, { ...clip, frames: positive(action.frames) }, 0)
   }
   if (action.type === 'roll') {
     const [left, index] = item(cut.clips, action.left, '左侧画面')
     const right = cut.clips[index + 1]
     if (!right || left.excluded || right.excluded) fail('只能调整相邻的可用镜头')
-    const adjacent = right!
-    const delta = integer(action.frames)
-    if (left.frames + delta < 1 || adjacent.frames - delta < 1) fail('相邻镜头至少保留一帧')
-    const longer = { ...left, frames: left.frames + delta }
-    const shorter = { ...adjacent, inFrame: inPointAfter(adjacent, delta), frames: adjacent.frames - delta }
-    sourceWindow(cut, longer)
-    sourceWindow(cut, shorter)
-    const clips = [...cut.clips.slice(0, index), longer, shorter, ...cut.clips.slice(index + 2)]
-    return moved({ ...cut, clips }, shorter.id, (n) => [shorter.id, n - delta])
+    return rolled(cut, index, index + 1, integer(action.frames))
   }
   if (action.type === 'slip') {
     const [clip, index] = item(cut.clips, action.clip, '画面片段')
-    if (clip.excluded) fail('不能调整已排除的镜头')
-    const next = { ...clip, inFrame: clip.inFrame + Math.ceil(integer(action.frames) * clip.speed) }
-    sourceWindow(cut, next)
-    return { ...cut, clips: replaceAt(cut.clips, index, next) }
+    const by = integer(action.frames)
+    if (clip.source?.kind !== 'video') return cut
+    return withClip(cut, index, { ...clip, inFrame: clip.inFrame + by }, nearest(by / clip.speed), (n) => n)
   }
   if (action.type === 'slide') {
+    const [, index] = item(cut.clips, action.clip, '画面片段')
+    const three = cut.clips.slice(Math.max(0, index - 1), index + 2)
+    if (three.length < 3 || three.some((clip) => clip.excluded)) fail('只能滑动中间的可用镜头')
+    return rolled(cut, index - 1, index + 1, integer(action.frames))
+  }
+  if (action.type === 'setSpeed') {
     const [clip, index] = item(cut.clips, action.clip, '画面片段')
-    const left = cut.clips[index - 1],
-      right = cut.clips[index + 1]
-    const delta = integer(action.frames)
-    if (!left || !right || clip.excluded || left.excluded || right.excluded) fail('只能滑动中间的可用镜头')
-    const previous = left!
-    const following = right!
-    if (previous.frames + delta < 1 || following.frames - delta < 1) fail('相邻镜头至少保留一帧')
-    const longer = { ...previous, frames: previous.frames + delta }
-    const shorter = { ...following, inFrame: inPointAfter(following, delta), frames: following.frames - delta }
-    sourceWindow(cut, longer)
-    sourceWindow(cut, shorter)
-    const clips = [...cut.clips.slice(0, index - 1), longer, clip, shorter, ...cut.clips.slice(index + 2)]
-    return moved({ ...cut, clips }, shorter.id, (n) => [shorter.id, n - delta])
+    const next = { ...clip, speed: withinSpeed(action.speed) }
+    const frames = Math.min(nearest((clip.frames * clip.speed) / next.speed), framesLeft(next, cut.fps))
+    return withClip(cut, index, { ...next, frames: Math.max(1, frames) }, 0)
   }
   if (action.type === 'moveClip') {
     const [clip, index] = item(cut.clips, action.clip, '画面片段')
@@ -272,8 +337,7 @@ function applied(cut: Cut, action: EditAction): Cut {
     const left = action.ripple ? framesLeft(next, cut.fps) : Infinity
     if (left < 1) fail('源素材余量不足')
     if (left < Infinity) next.frames = left
-    sourceWindow(cut, next)
-    return resized(cut, index, next)
+    return withClip(cut, index, next, 0)
   }
   if (action.type === 'detachAudio') {
     const [clip, index] = item(cut.clips, action.clip, '画面片段')
@@ -328,17 +392,17 @@ function applied(cut: Cut, action: EditAction): Cut {
     // A clip's own sound heard at another time is no longer in step with it, and gets what says so.
     const own = shown.source ? written(sound, { ...shown, inFrame }) : sound
     const next = { ...own, start: sound.linked ? placeAfter(sound.start, action.start - start) : action.start }
-    const slipped = Math.round((inFrame - shown.inFrame) / shown.speed)
+    const slipped = nearest((inFrame - shown.inFrame) / shown.speed)
     return withSound(cut, next, shown.start - start + slipped, inFrame !== shown.inFrame)
   }
   if (action.type === 'trimSound') {
     const { sound, start, shown } = soundAt(cut, action.sound)
     const from = nonnegative(action.start ?? shown.start)
     const frames = positive(action.frames ?? endOf(shown) - from)
-    sourceWindow(cut, { ...shown, inFrame: inPointAfter(shown, from - shown.start), frames })
+    sourceWindow(cut, later(cut, shown, from - shown.start, frames))
     // A beginning that is not trimmed stays, with what of it lies before the cut.
     const skip = from === shown.start ? 0 : from - start
-    const next = { ...later(sound, skip), start: placeAfter(sound.start, skip), frames: from + frames - start - skip }
+    const next = { ...later(cut, sound, skip, from + frames - start - skip), start: placeAfter(sound.start, skip) }
     return withSound(cut, next, skip, from !== shown.start || frames !== shown.frames)
   }
   if (action.type === 'linkSound') {
@@ -388,7 +452,12 @@ function applied(cut: Cut, action: EditAction): Cut {
   if (missing <= 0) return cut
   const last = cut.clips.findLastIndex((clip) => !clip.excluded)
   if (last === -1) fail('没有可延长的画面')
-  const ending = { ...cut.clips[last]!, frames: cut.clips[last]!.frames + missing }
+  const { id, frames } = cut.clips[last]!
+  const ending = { ...cut.clips[last]!, frames: frames + missing }
   sourceWindow(cut, ending)
-  return { ...cut, clips: replaceAt(cut.clips, last, ending) }
+  // A linked sound that ends with the picture goes on with it. One that goes on past it is what the picture is made longer for.
+  const sounds = cut.sounds.map((sound) =>
+    sound.linked && after(sound, id) === frames - sound.frames ? { ...sound, frames: sound.frames + missing } : sound,
+  )
+  return { ...cut, clips: replaceAt(cut.clips, last, ending), sounds }
 }

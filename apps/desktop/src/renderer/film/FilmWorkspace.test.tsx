@@ -23,9 +23,11 @@ const press = vi.hoisted(() => {
   })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('navigator', { platform: 'Linux' })
+  vi.stubGlobal('Element', class {})
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   return (key: string) => {
-    for (const [listener] of [...heard].sort(([, a], [, b]) => Number(b) - Number(a))) listener({ key })
+    const event = { key, preventDefault: () => undefined, stopPropagation: () => undefined }
+    for (const [listener] of [...heard].sort(([, a], [, b]) => Number(b) - Number(a))) listener(event)
   }
 })
 vi.mock('../chrome/Flyout', () => ({ Flyout: ({ children }: { children: ReactNode }) => <div>{children}</div> }))
@@ -124,6 +126,16 @@ it.each<[string, (shown: Shown) => Promise<void>]>([
   await shown.click('正在导出 43%')
   await shown.click('取消')
   expect(cancelFilm).toHaveBeenCalledWith('render')
+})
+
+it('cuts off a clip’s beginning up to the playhead with [ and goes back to where the clip begins', async () => {
+  const store = page()
+  vi.spyOn(api, 'execute').mockReturnValue(new Promise(() => undefined))
+  const shown = mount(<FilmWorkspace store={store} />)
+  for (const key of ['ArrowRight', 'ArrowRight', '[', 'ArrowRight']) await shown.settle(() => press(key))
+  expect(shown.tagged('button').map((button) => button['aria-label'])).toContain('灯塔，46 帧')
+  await shown.settle(() => press('['))
+  expect(shown.tagged('button').map((button) => button['aria-label'])).toContain('灯塔，45 帧')
 })
 
 it('detaches the sound of a clip as soon as its video is known to have one', async () => {

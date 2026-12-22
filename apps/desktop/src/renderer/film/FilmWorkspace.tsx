@@ -389,17 +389,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       else if (key === 'v') setPanel(undefined)
       else if ((key === '[' || key === ']') && !readOnly && range && frame > range.start) {
         if (key === ']') edit({ type: 'rippleTrim', clip: range.clip.id, frames: frame - range.start })
-        else {
-          const nextId = randomId()
-          try {
-            const halves = editCut(cut, { type: 'split', clip: range.clip.id, at: frame - range.start, nextId })
-            update(editCut(halves, { type: 'rippleDelete', clip: range.clip.id }))
-            setSelected(nextId)
-            seek(range.start)
-          } catch (error) {
-            message(error)
-          }
-        }
+        else if (edit({ type: 'trimStart', clip: range.clip.id, frames: range.end - frame })) seek(range.start)
       } else return
       e.preventDefault()
       e.stopPropagation()

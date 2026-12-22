@@ -286,8 +286,9 @@ export function settled(cut: Cut): Cut {
   return {
     ...cut,
     sounds: [...sounds.values()].map((laid) => {
-      if (laid.item.linked && typeof laid.item.start !== 'number') return laid.item
-      const { linked: _saysNothing, ...item } = laid.item
+      const { linked, speed = 1, ...rest } = laid.item
+      const item = speed === 1 ? rest : { ...rest, speed }
+      if (linked && typeof item.start !== 'number') return { ...item, linked }
       return keeps(laid) ? item : { ...item, start: over(laid.start, item.track) }
     }),
     captions: [...captions.values()].map((laid) => {

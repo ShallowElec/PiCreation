@@ -2,9 +2,8 @@ import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode 
 import { nextTimelineId, type EditAction } from '@picreation/kernel/shared/editCut'
 import type { Take } from '@picreation/kernel/shared/film'
 import {
-  fitsSource,
+  inPointAfter,
   playedCut,
-  sourceEnd,
   type Caption,
   type Cut,
   type DrawnSound,
@@ -44,6 +43,8 @@ const soundTracks = (sound: DrawnSound): Track[] => [sound.track]
 const soundTrackName: Record<SoundClip['track'], string> = { dialogue: '对白', ambience: '环境', effects: '音效', music: '配乐' }
 const seconds = (frame: number, fps: number) => `${(frame / fps).toFixed(2)} 秒`
 const range = (start: number, frames: number, fps: number) => `${seconds(start, fps)}–${seconds(start + frames, fps)}`
+/** How many frames of the cut `frames` of a file last: at least one, so that no arrow of a field is without effect. */
+const lasting = (frames: number, speed: number) => Math.sign(frames) * Math.ceil(Math.abs(frames) / speed - 1e-6)
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
@@ -237,21 +238,15 @@ export function Inspector({
   }
   const renderClip = (clip: FilmClip) => {
     const unavailable = locked(...clipTracks)
+    const rangeless = unavailable || clip.source?.kind !== 'video'
+    const sourceOut = inPointAfter(clip, clip.frames)
     const setSourceIn = (value: number) => {
       if (!Number.isInteger(value) || value < 0) return fail('源入点必须是非负帧')
-      if (!fitsSource({ ...clip, inFrame: value }, cut.fps)) return fail('源素材余量不足')
-      updateClip(clip, { inFrame: value })
+      applyEdit({ type: 'trimStart', clip: clip.id, frames: clip.frames - lasting(value - clip.inFrame, clip.speed) }, clipTracks)
     }
     const setSourceEnd = (value: number) => {
       if (!Number.isInteger(value) || value <= clip.inFrame) return fail('源出点必须晚于源入点')
-      const frames = Math.floor((value - clip.inFrame) / clip.speed)
-      if (frames < 1) return fail('镜头至少保留一帧')
-      applyEdit({ type: 'rippleTrim', clip: clip.id, frames }, clipTracks)
-    }
-    const setSpeed = (value: number) => {
-      if (!Number.isFinite(value) || value < 0.1 || value > 8) return fail('速度范围为 0.1 到 8')
-      if (!fitsSource({ ...clip, speed: value }, cut.fps)) return fail('源素材余量不足')
-      updateClip(clip, { speed: value })
+      applyEdit({ type: 'rippleTrim', clip: clip.id, frames: clip.frames + lasting(value - sourceOut, clip.speed) }, clipTracks)
     }
     return (
       <>
@@ -265,15 +260,8 @@ export function Inspector({
           {clip.excluded && <p className="film-inspector-note">已从成片排除</p>}
         </Section>
         <Section title={`素材 · 帧 · ${cut.fps} fps`}>
-          <NumberField label="源入" unit="帧" value={clip.inFrame} min={0} disabled={unavailable} onValue={setSourceIn} />
-          <NumberField
-            label="源出"
-            unit="帧"
-            value={Math.ceil(sourceEnd(clip))}
-            min={clip.inFrame + 1}
-            disabled={unavailable}
-            onValue={setSourceEnd}
-          />
+          <NumberField label="源入" unit="帧" value={clip.inFrame} min={0} disabled={rangeless} onValue={setSourceIn} />
+          <NumberField label="源出" unit="帧" value={sourceOut} min={clip.inFrame + 1} disabled={rangeless} onValue={setSourceEnd} />
           <NumberField
             label="时长"
             unit="帧"
@@ -282,7 +270,15 @@ export function Inspector({
             disabled={unavailable || Boolean(clip.excluded)}
             onValue={(frames) => applyEdit({ type: 'rippleTrim', clip: clip.id, frames }, clipTracks)}
           />
-          <NumberField label="速度" value={clip.speed} min={0.1} max={8} step={0.1} disabled={unavailable} onValue={setSpeed} />
+          <NumberField
+            label="速度"
+            value={clip.speed}
+            min={0.1}
+            max={8}
+            step={0.1}
+            disabled={rangeless}
+            onValue={(speed) => applyEdit({ type: 'setSpeed', clip: clip.id, speed }, clipTracks)}
+          />
         </Section>
         <Section title="画面调整">
           <Field label="适配">
@@ -609,12 +605,13 @@ export function Inspector({
           <NumberField
             label="源出"
             unit="帧"
-            value={Math.ceil(sourceEnd(sound))}
+            value={inPointAfter(sound, sound.frames)}
             min={sound.inFrame + 1}
             disabled={unavailable}
-            onValue={(end) =>
-              applyEdit({ type: 'trimSound', sound: sound.id, frames: Math.floor((end - sound.inFrame) / sound.speed) }, soundTracks(sound))
-            }
+            onValue={(end) => {
+              const frames = sound.frames + lasting(end - inPointAfter(sound, sound.frames), sound.speed)
+              applyEdit({ type: 'trimSound', sound: sound.id, frames }, soundTracks(sound))
+            }}
           />
           <NumberField
             label="时长"

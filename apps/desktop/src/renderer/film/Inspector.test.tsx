@@ -93,6 +93,28 @@ it('uses a frame-accurate edit action for a clip trim', async () => {
   expect(props.onEdit).toHaveBeenCalledWith({ type: 'rippleTrim', clip: 'picture', frames: 24 })
 })
 
+it('trims a video and changes its speed by the edits that take along what is linked to it, one arrow at a time at any speed', async () => {
+  const source = { asset: `${'c'.repeat(64)}.mp4`, kind: 'video' as const, duration: 9, name: '渡轮' }
+  const at = (speed: number) => render({ cut: { ...cut, clips: [{ ...cut.clips[0]!, source, inFrame: 24, speed }] } })
+  const fast = at(3)
+  expect(fast.page.valueOf('源出')).toBe('168')
+  await fast.page.type('源出', '169')
+  expect(fast.props.onEdit).toHaveBeenLastCalledWith({ type: 'rippleTrim', clip: 'picture', frames: 49 })
+  await fast.page.type('源入', '23')
+  expect(fast.props.onEdit).toHaveBeenLastCalledWith({ type: 'trimStart', clip: 'picture', frames: 49 })
+  await fast.page.type('速度', '2')
+  expect(fast.props.onEdit).toHaveBeenLastCalledWith({ type: 'setSpeed', clip: 'picture', speed: 2 })
+  const slow = at(0.5)
+  await slow.page.type('源入', '30')
+  expect(slow.props.onEdit).toHaveBeenLastCalledWith({ type: 'trimStart', clip: 'picture', frames: 36 })
+})
+
+it('offers no part of its file and no speed for a still', () => {
+  const inputs = render().page.tagged('input')
+  const disabled = (label: string) => inputs.find((input) => input['aria-label'] === label)?.disabled
+  expect(['源入', '源出', '速度', '时长'].map(disabled)).toEqual(['', '', '', undefined])
+})
+
 it('changes crop magnification only on the selected clip', async () => {
   const { props, page } = render()
   await page.type('缩放', '104')
