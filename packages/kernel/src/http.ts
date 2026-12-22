@@ -767,10 +767,10 @@ export async function serve(
     }
   }
 
-  /** A thumbnail, or 404 when there is none yet; its address names its picture by hash, so it is kept for good. */
-  function thumb(res: ServerResponse, bytes: Uint8Array | null) {
+  /** A thumbnail, or 404 when there is none yet; its address names its picture by hash, so it is kept for good if it is `lasting`. */
+  function thumb(res: ServerResponse, bytes: Uint8Array | null | undefined, lasting = true) {
     if (!bytes) return fail(res.setHeader('cache-control', 'no-store'), 404, 'no such picture')
-    res.writeHead(200, { 'content-type': TYPES['.webp'], 'cache-control': IMMUTABLE }).end(bytes)
+    res.writeHead(200, { 'content-type': TYPES['.webp'], 'cache-control': lasting ? IMMUTABLE : 'no-store' }).end(bytes)
   }
 
   async function picture(req: IncomingMessage, res: ServerResponse, kind: string, id: string) {
@@ -788,9 +788,10 @@ export async function serve(
     const [, hash = '', w] = rest.match(/^([0-9a-f]{64})\/(?:file|thumbs\/(\d+))$/) ?? []
     if (w !== undefined) {
       const width = Number(w)
-      return thumb(res, isThumbWidth(width) ? await kernel.materialThumbnail(hash, width) : null)
+      const shown = isThumbWidth(width) ? await kernel.materialThumbnail(hash, width) : null
+      return thumb(res, shown?.bytes, shown?.lasting)
     }
-    const file = kernel.materialFile(hash)
+    const file = await kernel.materialFile(hash)
     // Files come from any web page, and an SVG opened by itself would run its scripts with this page's token.
     res.setHeader('content-security-policy', "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox")
     res.setHeader('x-content-type-options', 'nosniff')

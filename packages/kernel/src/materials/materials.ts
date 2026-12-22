@@ -1,10 +1,10 @@
 /**
- * 素材库 of one person: the files they keep, in `blobs/` under the SHA-256 of their bytes; what they and the files say of
- * them, in the index; and the small pictures made of them, in `derived/`. It never asks who is calling: a kernel on a
- * computer opens the one of the person at it.
+ * 素材库 of one person: the files they keep, in `blobs/` under the SHA-256 of their bytes, and those of the folders they
+ * linked; what they and the files say of them, in the index; and the small pictures made of them, in `derived/`. It never
+ * asks who is calling: a kernel on a computer opens the one of the person at it.
  */
 import { randomUUID } from 'node:crypto'
-import { constants, copyFile, mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises'
+import { constants, copyFile, mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import type { MediaKind } from '@picreation/plugin-api'
 import { receiveUpload, uploadPath } from '../bundle'
@@ -28,12 +28,16 @@ import { KernelError } from '../shared/rpc'
 import { THUMB_WIDTHS, type ThumbWidth } from '../shared/thumbs'
 import { thumbnails } from '../thumbs'
 import type { Oklab } from './colour'
+import { describe, dropUnused, enterFile, nameAfter, relate, type FileBytes } from './entries'
+import { LinkedFolders } from './folders'
 import { MaterialsIndex } from './indexFile'
-import { ALIKE, details, problems, search, stateOf, textOf } from './queries'
-import { formatOf, HEAD_BYTES } from './sniff'
+import { details, problems, READABLE, search, stateOf } from './queries'
+import { formatAt } from './sniff'
 
 /** How long what was deleted stays in the 回收站. */
 const DELETED_KEPT_MS = 30 * 24 * 60 * 60 * 1000
+/** How many are deleted for good before the kernel sees to anything else. */
+const DELETED_AT_ONCE = 500
 /** How long after the last copy of the index the next is made, when something was done by hand since. */
 const COPY_EVERY_MS = 60 * 60 * 1000
 /** How long one who asks to see a file that is not read yet waits for it. */
@@ -81,8 +85,12 @@ export interface MaterialsIndexer {
 interface MaterialsOptions {
   /** The library's own folder. */
   dir: string
+  /** The app's folder, whose files are nobody's to find in a folder they link. */
+  own: string
   /** Who reads the files; between them, they know every format. */
   indexers: readonly MaterialsIndexer[]
+  /** Works out, outside this process, the SHA-256 of a file in a linked folder (`IndexerProcess.hash`). */
+  hash(path: string, bytes: number): Promise<string>
   /** What the picture at `path`, of media type `type`, was made with, as its file says; null when it does not. */
   made?(path: string, type: string): Promise<MaterialDetail['made'] | null>
   /** Hears that the library changed, which `state` then tells. */
@@ -92,12 +100,6 @@ interface MaterialsOptions {
 
 /** What was said of a file when it was brought in; one with no `how` was brought in by no one. */
 type Said = Partial<Omit<MaterialEntry, 'upload' | 'path'>>
-
-interface BlobFile {
-  hash: string
-  format: string
-  bytes: number
-}
 
 /** The files one indexer reads. */
 interface Queue {
@@ -112,18 +114,8 @@ interface Queue {
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
-async function headOf(path: string): Promise<Uint8Array> {
-  const handle = await open(path)
-  try {
-    const head = new Uint8Array(HEAD_BYTES)
-    const { bytesRead } = await handle.read(head, 0, head.length, 0)
-    return head.subarray(0, bytesRead)
-  } finally {
-    await handle.close()
-  }
-}
-
 export class Materials {
+  readonly folders: LinkedFolders
   readonly #o: MaterialsOptions
   readonly #blobs: string
   readonly #derived: string
@@ -152,6 +144,21 @@ export class Materials {
     this.#incoming = join(options.dir, 'incoming')
     this.#thumbnail = thumbnails(this.#derived)
     this.#queues = options.indexers.map((indexer) => ({ indexer, reading: new Set(), wanted: [], held: null }))
+    this.folders = new LinkedFolders({
+      index: () => this.#index,
+      own: options.own,
+      hash: options.hash,
+      reasonOf: (error, path) => this.#refusal(error, path),
+      changed: (byHand) => {
+        this.#changed(byHand)
+        this.read(false)
+      },
+      dropped: (hashes) =>
+        void this.#serially(() => this.#dropSmall(hashes)).catch((error: unknown) =>
+          options.warn(`could not delete small pictures of the library: ${messageOf(error)}`),
+        ),
+      warn: options.warn,
+    })
   }
 
   /** Opens the library, or makes it. One that does not open keeps nothing else from working: its calls say why. */
@@ -172,6 +179,7 @@ export class Materials {
       opened.index.run("UPDATE file SET reason = NULL WHERE state = 'waiting'")
       this.#planCopy()
       this.read()
+      await this.folders.open()
     } catch (error) {
       this.#o.warn(`could not open the library in ${this.#o.dir}: ${messageOf(error)}`)
       this.#why = error instanceof KernelError ? error : new KernelError('unavailable', `素材库打不开：${messageOf(error)}`)
@@ -186,6 +194,7 @@ export class Materials {
 
   #shut(): void {
     clearTimeout(this.#copyTimer)
+    this.folders.close()
     const index = this.#opened
     this.#opened = null
     this.#answer()
@@ -233,12 +242,17 @@ export class Materials {
   }
 
   state(): MaterialsState {
-    return { revision: this.#revision, ...(this.#restored && { restored: this.#restored }), ...stateOf(this.#index) }
+    return {
+      revision: this.#revision,
+      ...(this.#restored && { restored: this.#restored }),
+      ...stateOf(this.#index, (folder) => this.folders.isLooking(folder)),
+    }
   }
 
   /** Catches up with what changed without anyone telling the library, then answers how it stands. */
   async refresh(): Promise<MaterialsState> {
     await this.#expire()
+    this.folders.look()
     this.read()
     return this.state()
   }
@@ -255,36 +269,54 @@ export class Materials {
     return problems(this.#index)
   }
 
-  /** The file of `hash` and the media type it is served as; null when no material has it. */
-  file(hash: string): { path: string; type: string } | null {
-    const file = this.#index.get<{ format: string }>(
-      'SELECT format FROM file JOIN item ON item.file = file.key WHERE hash = ? AND kept = 1',
-      hash,
-    )
-    return file ? { path: this.#blob(hash, file.format), type: MATERIAL_FORMATS[file.format]!.type } : null
+  /** The file of `hash` and the media type it is served as; null when no material has it, or its folder is away. */
+  async file(hash: string): Promise<{ path: string; type: string } | null> {
+    const file = this.#index.get<{ format: string }>('SELECT format FROM file WHERE hash = ?', hash)
+    const path = file ? await this.#where(hash, file.format) : null
+    return path === null ? null : { path, type: MATERIAL_FORMATS[file!.format]!.type }
+  }
+
+  /** Whether the library keeps the file `hash` itself. */
+  #keeps(hash: string): boolean {
+    return this.#index.get('SELECT 1 FROM item JOIN file ON file.key = item.file WHERE hash = ? AND kept = 1', hash) !== undefined
+  }
+
+  /** Where the bytes of the file `hash` are: in `blobs/`, or in a linked folder as long as they are there. */
+  async #where(hash: string, format: string): Promise<string | null> {
+    return this.#keeps(hash) ? this.#blob(hash, format) : this.folders.where(hash)
   }
 
   /**
    * A WebP of what can be seen of the file `hash`, `width` pixels wide at most. One that is not read yet is read next, and
-   * waited for a while; null when that was not enough, for a sound, and for a file that cannot be read.
+   * waited for a while; null when that was not enough, for a sound, and for a file that cannot be read. `lasting` is false
+   * for one smaller than it could be, which has to do while the folder of its file is away.
    */
-  async thumbnail(hash: string, width: ThumbWidth): Promise<Uint8Array | null> {
+  async thumbnail(hash: string, width: ThumbWidth): Promise<{ bytes: Uint8Array; lasting: boolean } | null> {
     const file = this.#index.get<{ kind: MediaKind; format: string; state: FileState }>(
       'SELECT kind, format, state FROM file WHERE hash = ?',
       hash,
     )
     if (!file || file.kind === 'audio' || file.state === 'failed') return null
     const queue = this.#queueOf(file.format)
-    const made = queue.indexer.width
-    const small = () => this.#thumbnail(hash, width > made ? this.#blob(hash, file.format) : this.#small(hash, made), width)
+    const small = this.#small(hash, queue.indexer.width)
+    const shown = async () => {
+      if (width > queue.indexer.width) {
+        // One made before is there even when the file is not.
+        const wide = await this.#thumbnail(hash, (await this.#where(hash, file.format)) ?? this.#blob(hash, file.format), width)
+        if (wide) return { bytes: wide, lasting: true }
+      }
+      const bytes = await this.#thumbnail(hash, small, Math.min(width, queue.indexer.width) as ThumbWidth)
+      return bytes && { bytes, lasting: width <= queue.indexer.width }
+    }
     if (file.state === 'ready') {
-      const there = await small()
+      const there = await shown()
       if (there) return there
       // Someone cleared `derived/` away.
       this.#index.run("UPDATE file SET state = 'waiting' WHERE hash = ?", hash)
     }
+    if ((await this.#where(hash, file.format)) === null) return null
     await this.#readNext(queue, hash)
-    return this.#opened?.get("SELECT 1 FROM file WHERE hash = ? AND state = 'ready'", hash) ? small() : null
+    return this.#opened?.get("SELECT 1 FROM file WHERE hash = ? AND state = 'ready'", hash) ? shown() : null
   }
 
   /** Has `hash` read before all others of its queue, and waits until it was: not for long, nor when others came after it. */
@@ -313,7 +345,7 @@ export class Materials {
   async look(upload: string): Promise<string> {
     const file = uploadPath(this.#incoming, upload)
     try {
-      const format = formatOf(await headOf(file)) ?? ''
+      const format = (await formatAt(file)) ?? ''
       if (MATERIAL_FORMATS[format]?.kind !== 'image') throw new KernelError('refused', '只能用图片找相似')
       const { look } = await this.#queueOf(format).indexer.read(file)
       if (look === undefined) throw new KernelError('refused', '这张图片只有一种颜色，找不了相似')
@@ -372,7 +404,7 @@ export class Materials {
     try {
       const given = 'path' in entry ? entry.path : file
       if ((await stat(given)).isDirectory()) throw new KernelError('refused', '不能添加文件夹')
-      const format = formatOf(await headOf(given))
+      const format = await formatAt(given)
       if (format === null) throw new KernelError('refused', '不支持这种文件：素材库只收图片、视频和声音')
       // A copy of its own, so that what is hashed is what is kept, whatever becomes of the person's file meanwhile. Where
       // the disk can, it shares the original's space.
@@ -388,7 +420,7 @@ export class Materials {
         try {
           return index.transaction(() => this.#enter({ hash, format, bytes }, said, into, Date.now()))
         } catch (error) {
-          if (!this.file(hash)) await rm(blob, { force: true })
+          if (!this.#keeps(hash)) await rm(blob, { force: true })
           throw error
         }
       })
@@ -398,31 +430,25 @@ export class Materials {
   }
 
   /** Enters a file the library holds. One that is there already keeps what was said of it, and gains only what was not. */
-  #enter({ hash, format, bytes }: BlobFile, said: Said, into: number[], now: number): AddedMaterial {
+  #enter(blob: FileBytes, said: Said, into: number[], now: number): AddedMaterial {
     const index = this.#index
-    index.run(
-      'INSERT INTO file (hash, kind, format, bytes, reason) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING',
-      hash,
-      MATERIAL_FORMATS[format]!.kind,
-      format,
-      bytes,
-      this.#queueOf(format).held,
-    )
-    const file = index.get<{ key: number; kind: MediaKind }>('SELECT key, kind FROM file WHERE hash = ?', hash)!
-    const there = index.get<{ key: number; id: string; deleted: number | null }>(
-      'SELECT key, id, deleted FROM item WHERE file = ?',
+    const file = enterFile(index, blob, now)
+    const there = index.get<{ key: number; id: string; deleted: number | null; gone: number | null }>(
+      'SELECT key, id, deleted, gone FROM item WHERE file = ?',
       file.key,
     )
     const id = there?.id ?? randomUUID()
     const { how, name = null, page = null, title = null, author = null, licence = null, from = null } = said
-    // Without its extension, as its format is shown beside it.
-    const called = (name && basename(name).replace(/\.[a-z][a-z0-9]{1,4}$/i, '')) || title || UNNAMED[file.kind]
+    const called = (name && nameAfter(name)) || title || UNNAMED[file.kind]
     const item =
       there?.key ??
       index.run('INSERT INTO item (id, kind, file, kept, name, added) VALUES (?, ?, ?, 1, ?, ?)', id, file.kind, file.key, called, now)
     index.run(
-      `UPDATE item SET kept = 1, deleted = NULL, note = CASE note WHEN '' THEN ? ELSE note END, author = coalesce(author, ?),
-        licence = coalesce(licence, ?), recipe = coalesce(recipe, ?) WHERE key = ?`,
+      `UPDATE item SET kept = 1, deleted = NULL, gone = NULL, added = iif(gone IS NULL, added, ?), name = iif(name = '', ?, name),
+        note = iif(note = '', ?, note), author = coalesce(author, ?), licence = coalesce(licence, ?), recipe = coalesce(recipe, ?)
+        WHERE key = ?`,
+      now,
+      called,
       said.note ?? '',
       author,
       licence,
@@ -445,37 +471,16 @@ export class Materials {
         )
     }
     this.#put([item], into)
-    this.#describe([item])
+    describe(index, [item])
     // Its file may have been read before, for something else that points to it.
-    if (!there) this.#relate(file.key)
-    return { id, was: !there ? 'new' : there.deleted === null ? 'there' : 'bin' }
+    if (!there) relate(index, file.key)
+    return { id, was: !there || there.gone !== null ? 'new' : there.deleted === null ? 'there' : 'bin' }
   }
 
   #put(items: number[], into: number[]): void {
     for (const item of items)
       for (const collection of into)
         this.#index.run('INSERT INTO member VALUES (?, ?, ?) ON CONFLICT DO NOTHING', collection, item, Date.now())
-  }
-
-  /** Finds anew the files of materials that look like `file`, of which there are none while it is no material's. */
-  #relate(file: number): void {
-    const index = this.#index
-    index.run('DELETE FROM near WHERE file = $file OR other = $file', { file })
-    const mine = index.get<{ look: string | null }>('SELECT look FROM file JOIN item ON item.file = file.key WHERE file.key = ?', file)
-    if (!mine?.look) return
-    const alike = index.all<{ other: number; distance: number }>(
-      `SELECT file.key AS other, hamming(file.look, $look) AS distance FROM file JOIN item ON item.file = file.key
-        WHERE file.key <> $file AND file.look IS NOT NULL AND hamming(file.look, $look) <= ${ALIKE}`,
-      { file, look: mine.look },
-    )
-    for (const { other, distance } of alike)
-      index.run('INSERT INTO near VALUES ($file, $other, $distance), ($other, $file, $distance)', { file, other, distance })
-  }
-
-  /** Has searches find `items` by what is said of them now. */
-  #describe(items: number[]): void {
-    const index = this.#index
-    for (const item of items) index.run('INSERT OR REPLACE INTO item_text (rowid, text) VALUES (?, ?)', item, textOf(index, item))
   }
 
   /** The keys of the materials `ids`; refuses when one is gone, as what is asked would then be done by half. */
@@ -524,7 +529,7 @@ export class Materials {
         const marks = [...new Set([...kept, ...(aspects?.add ?? [])])].filter((aspect) => !aspects?.remove?.includes(aspect))
         index.run('UPDATE item SET aspects = ? WHERE key = ?', JSON.stringify(marks), item)
       }
-      this.#describe(items)
+      describe(index, items)
       this.#put(items, this.#holders(collections?.add ?? []))
       for (const collection of this.#holders(collections?.remove ?? []))
         index.run('DELETE FROM member WHERE collection = ? AND item IN (SELECT value FROM json_each(?))', collection, list)
@@ -562,12 +567,15 @@ export class Materials {
     this.#changed(true)
   }
 
-  /** Deletes for good what has been in the 回收站 its time, and the 合集 deleted as long ago. */
+  /**
+   * Deletes for good what has been in the 回收站 its time, with the 合集 deleted as long ago, and what no linked folder has
+   * had for as long.
+   */
   #expire(): Promise<void> {
     return this.#serially(async () => {
       const before = Date.now() - DELETED_KEPT_MS
       this.#index.run('DELETE FROM collection WHERE deleted < ?', before)
-      const items = this.#index.all<{ key: number }>('SELECT key FROM item WHERE deleted < ?', before)
+      const items = this.#index.all<{ key: number }>('SELECT key FROM item WHERE deleted < $before OR gone < $before', { before })
       if (items.length === 0) return
       await this.#forget(items)
       this.#changed(false)
@@ -575,30 +583,34 @@ export class Materials {
   }
 
   /**
-   * Deletes `items` for good, with the files the library holds of them. The files go first: cut off in between, it leaves
-   * a material in the 回收站 that can be deleted again, and no file that nothing lists.
+   * Deletes `items` for good, with the files the library keeps of them; those of linked folders stay, and stay out. The
+   * files go first: cut off in between, it leaves a material in the 回收站 that can be deleted again, and no file that
+   * nothing lists.
    */
   async #forget(items: { key: number }[]): Promise<void> {
-    if (items.length === 0) return
     const index = this.#index
-    const keys = JSON.stringify(items.map((item) => item.key))
-    const files = index.all<{ key: number; hash: string; format: string; kept: number }>(
-      'SELECT file.key, hash, format, kept FROM item JOIN file ON file.key = item.file WHERE item.key IN (SELECT value FROM json_each(?))',
-      keys,
-    )
-    for (const { hash, format, kept } of files) if (kept) await rm(this.#blob(hash, format), { force: true })
-    const unused = index.transaction(() => {
-      index.run('DELETE FROM item_text WHERE rowid IN (SELECT value FROM json_each(?))', keys)
-      index.run('DELETE FROM item WHERE key IN (SELECT value FROM json_each(?))', keys)
-      for (const { key } of files) this.#relate(key)
-      return index.all<{ hash: string }>(
-        `DELETE FROM file WHERE NOT EXISTS (SELECT 1 FROM item WHERE item.file = file.key)
-          AND NOT EXISTS (SELECT 1 FROM place WHERE place.file = file.key)
-          AND NOT EXISTS (SELECT 1 FROM result WHERE result.file = file.key) RETURNING hash`,
+    for (let from = 0; from < items.length; from += DELETED_AT_ONCE) {
+      const keys = JSON.stringify(items.slice(from, from + DELETED_AT_ONCE).map((item) => item.key))
+      const files = index.all<{ key: number; hash: string; format: string; kept: number }>(
+        'SELECT file.key, hash, format, kept FROM item JOIN file ON file.key = item.file WHERE item.key IN (SELECT value FROM json_each(?))',
+        keys,
       )
-    })
-    for (const { hash } of unused)
-      for (const width of THUMB_WIDTHS) await rm(join(this.#derived, String(width), `${hash}.webp`), { force: true })
+      for (const { hash, format, kept } of files) if (kept) await rm(this.#blob(hash, format), { force: true })
+      const unused = index.transaction(() => {
+        const all = files.map((file) => file.key)
+        this.folders.forget(all)
+        index.run('DELETE FROM item_text WHERE rowid IN (SELECT value FROM json_each(?))', keys)
+        index.run('DELETE FROM item WHERE key IN (SELECT value FROM json_each(?))', keys)
+        for (const file of all) relate(index, file)
+        return dropUnused(index, all)
+      })
+      await this.#dropSmall(unused)
+    }
+  }
+
+  /** Deletes the small pictures of files that nothing points to any more. */
+  async #dropSmall(hashes: string[]): Promise<void> {
+    for (const hash of hashes) for (const width of THUMB_WIDTHS) await rm(this.#small(hash, width), { force: true })
   }
 
   /**
@@ -690,12 +702,16 @@ export class Materials {
 
   /** Has the files that failed read again, or those of the materials `ids` alone. */
   retry(ids?: string[]): void {
-    this.#index.run(
-      `UPDATE file SET state = 'waiting', reason = NULL
-        WHERE state = 'failed' ${ids === undefined ? '' : 'AND key IN (SELECT file FROM item WHERE id IN (SELECT value FROM json_each(?)))'}`,
-      ...(ids === undefined ? [] : [JSON.stringify(ids)]),
-    )
+    const again = (table: string, file: string) =>
+      this.#index.run(
+        `UPDATE ${table} SET state = 'waiting', reason = NULL WHERE state = 'failed'
+          ${ids === undefined ? '' : `AND ${file} IN (SELECT file FROM item WHERE id IN (SELECT value FROM json_each(?)))`}`,
+        ...(ids === undefined ? [] : [JSON.stringify(ids)]),
+      )
+    again('file', 'key')
+    again('place', 'file')
     this.#changed(false)
+    this.folders.look()
     this.read()
   }
 
@@ -709,28 +725,36 @@ export class Materials {
    */
   read(held = true): void {
     for (const queue of this.#queues)
-      if (held || queue.held === null)
+      // Those that came meanwhile wait for the same.
+      if (!held && queue.held !== null) this.#hold(queue, queue.held)
+      else
         for (let n = queue.reading.size; n < queue.indexer.atOnce; n++)
           this.#readAll(queue).catch((error: unknown) => this.#o.warn(`stopped reading the files of the library: ${messageOf(error)}`))
   }
 
+  /** Notes what the files of `queue` wait for, or that they only wait for their turn. */
+  #hold(queue: Queue, reason: string | null): void {
+    queue.held = reason
+    this.#opened?.run(
+      `UPDATE file SET reason = $reason
+        WHERE state = 'waiting' AND format IN (SELECT value FROM json_each($formats)) AND reason IS NOT $reason`,
+      { reason, formats: JSON.stringify(queue.indexer.formats) },
+    )
+  }
+
   /** Reads the files of `queue` one after the other until none waits. */
   async #readAll(queue: Queue): Promise<void> {
-    const waiting = `state = 'waiting' AND format IN (${queue.indexer.formats.map((format) => `'${format}'`).join()})`
-    for (let file; (file = this.#nextOf(queue, waiting));) {
+    for (let file; (file = this.#nextOf(queue));) {
       queue.reading.add(file.hash)
       try {
         await this.#readOne(queue.indexer, file.hash, file.format)
-        if (queue.held === null) continue
-        queue.held = null
-        this.#opened?.run(`UPDATE file SET reason = NULL WHERE ${waiting}`)
+        if (queue.held !== null) this.#hold(queue, null)
       } catch (error) {
         const reason = this.#refusal(error, file.hash)
         // Closing it ends what is being read, which is read again when it is next opened.
         if (!this.#opened || reason === queue.held) return
         // Nothing is wrong with the files: they wait, and tell for what.
-        queue.held = reason
-        this.#opened.run(`UPDATE file SET reason = ? WHERE ${waiting}`, reason)
+        this.#hold(queue, reason)
         this.#answer()
         this.#changed(false)
         throw error
@@ -740,26 +764,38 @@ export class Materials {
     }
   }
 
-  /** Which of the files of `queue` that are `waiting` is read next. */
-  #nextOf({ reading, wanted }: Queue, waiting: string): { hash: string; format: string } | undefined {
-    const next = `SELECT hash, format FROM file WHERE ${waiting} AND hash NOT IN (SELECT value FROM json_each($reading))`
+  /** Which file of `queue` is read next, of those that are there to be read. */
+  #nextOf({ indexer, reading, wanted }: Queue): { hash: string; format: string } | undefined {
+    const next = `FROM file WHERE state = 'waiting' AND hash NOT IN (SELECT value FROM json_each($reading)) AND ${READABLE}`
     const params = { reading: JSON.stringify([...reading]) }
     // What someone looks at now comes first, then what they looked at before.
     while (wanted.length > 0) {
-      const file = this.#opened?.get<{ hash: string; format: string }>(`${next} AND hash = $hash`, { ...params, hash: wanted.pop()! })
+      const file = this.#opened?.get<{ hash: string; format: string }>(`SELECT hash, format ${next} AND hash = $hash`, {
+        ...params,
+        hash: wanted.pop()!,
+      })
       if (file) return file
     }
-    // What was just brought in comes before what has waited long.
-    return this.#opened?.get(`${next} ORDER BY key DESC LIMIT 1`, params)
+    // Then the newest. Each format is asked for its own, as only within one does the index have them in this order.
+    return this.#opened?.get(
+      `SELECT file.hash, file.format FROM json_each($formats) AS asked
+        JOIN file ON file.key = (SELECT key ${next} AND format = asked.value ORDER BY added DESC, key DESC LIMIT 1)
+        ORDER BY file.added DESC, file.key DESC LIMIT 1`,
+      { ...params, formats: JSON.stringify(indexer.formats) },
+    )
   }
 
   async #readOne(indexer: MaterialsIndexer, hash: string, format: string): Promise<void> {
-    const path = this.#blob(hash, format)
+    const path = await this.#where(hash, format)
+    // Its folder has heard that it is not what it was, and finds out what it is now.
+    if (path === null) return
     // Moved into place once whole, and cleared away with all that is still being brought in if the kernel ends before.
     const small = join(this.#incoming, `${randomUUID()}.webp`)
     try {
       const facts = await indexer.read(path, small)
       const made = (await this.#o.made?.(path, MATERIAL_FORMATS[format]!.type)) ?? null
+      // Written over while it was read, it may have said something else.
+      if ((await this.#where(hash, format)) !== path) return
       await this.#serially(async () => {
         // Closed or deleted for good meanwhile; a library that was closed has the file read again.
         if (!this.#opened?.get('SELECT 1 FROM file WHERE hash = ?', hash)) return
@@ -773,7 +809,8 @@ export class Materials {
     } catch (error) {
       // Whatever is wrong with this one, or if it was deleted meanwhile, those behind it are read all the same.
       if (error instanceof KernelError && error.code === 'unavailable') throw error
-      this.#opened?.run("UPDATE file SET state = 'failed', reason = ? WHERE hash = ?", this.#refusal(error, path), hash)
+      if ((await this.#where(hash, format)) === path)
+        this.#opened?.run("UPDATE file SET state = 'failed', reason = ? WHERE hash = ?", this.#refusal(error, path), hash)
     } finally {
       await rm(small, { force: true })
     }
@@ -810,13 +847,16 @@ export class Materials {
       index.run('DELETE FROM colour WHERE file = ?', file.key)
       for (const [rank, { l, a, b, share }] of colours.entries())
         index.run('INSERT INTO colour (file, rank, l, a, b, share) VALUES (?, ?, ?, ?, ?, ?)', file.key, rank, l, a, b, share)
-      this.#relate(file.key)
+      relate(index, file.key)
       const items = index.all<{ key: number }>(
         'UPDATE item SET kind = coalesce(?, kind) WHERE file = ? RETURNING key',
         kind ?? null,
         file.key,
       )
-      this.#describe(items.map((item) => item.key))
+      describe(
+        index,
+        items.map((item) => item.key),
+      )
     })
   }
 }

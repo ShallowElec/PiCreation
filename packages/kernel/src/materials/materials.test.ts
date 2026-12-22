@@ -1,77 +1,24 @@
-import { readFileSync } from 'node:fs'
 import { cp, mkdir, mkdtemp, open, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { extname, join } from 'node:path'
+import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import { defaultRecipe } from '../shared/image'
-import {
-  collectionSchema,
-  MATERIAL_FORMATS,
-  materialEntrySchema,
-  materialQuerySchema,
-  type AddedMaterial,
-  type MaterialDetail,
-} from '../shared/materials'
+import { collectionSchema, materialEntrySchema, materialQuerySchema, type AddedMaterial } from '../shared/materials'
 import { KernelError } from '../shared/rpc'
 import { oklabOf } from './colour'
-import { Materials, type FileFacts, type MaterialsIndexer } from './materials'
+import type { FileFacts, Materials } from './materials'
+import { bytesOf, facts, made, openLibrary, reads } from './testing'
 
 let dir = ''
 let materials: Materials
-/** What reading each file finds, by its name, or why it cannot be read. */
-const facts = new Map<string, FileFacts | Error | Promise<FileFacts>>()
-/** What each file says it was made with, by its name. */
-const made = new Map<string, MaterialDetail['made']>()
-/** The files read so far, by name, in turn. */
-const reads: string[] = []
 
-/** How a file of each kind begins. Its name follows, so that no two are alike and the reader below knows them apart. */
-const HEAD: Record<string, string> = {
-  '.png': '\x89PNG',
-  '.mp4': '\0\0\0\x14ftypisom\0\0\0\0isom',
-  '.wav': 'RIFF\0\0\0\0WAVE',
-  '.txt': 'text ',
-}
-const headOf = (name: string) => Buffer.from(HEAD[extname(name)] ?? '', 'latin1')
-
-/** The name the file at `path` was made with, which follows its head. */
-const nameOf = (path: string) => {
-  const bytes = readFileSync(path)
-  const head = Object.values(HEAD).find((known) => bytes.subarray(0, known.length).equals(Buffer.from(known, 'latin1'))) ?? ''
-  return bytes.subarray(head.length).toString()
-}
-/** Reads the files of `kinds`, `atOnce` at a time. */
-const reader = (atOnce: number, ...kinds: string[]): MaterialsIndexer => ({
-  formats: Object.keys(MATERIAL_FORMATS).filter((format) => kinds.includes(MATERIAL_FORMATS[format]!.kind)),
-  atOnce,
-  width: 512,
-  async read(path, small) {
-    const name = nameOf(path)
-    reads.push(name)
-    const found = (await facts.get(name)) ?? {}
-    if (found instanceof Error) throw found
-    if (small) await writeFile(small, `small ${name}`)
-    return found
-  },
-})
-
-async function opened(folder = join(dir, 'library')): Promise<Materials> {
-  const library = new Materials({
-    dir: folder,
-    indexers: [reader(1, 'image'), reader(2, 'video', 'audio')],
-    made: (path) => Promise.resolve(made.get(nameOf(path)) ?? null),
-    changed: () => {},
-    warn: () => {},
-  })
-  await library.open()
-  return library
-}
+const opened = (folder = join(dir, 'library')) => openLibrary(folder)
 
 async function file(name: string): Promise<string> {
   const path = join(dir, name)
-  await writeFile(path, Buffer.concat([headOf(name), Buffer.from(name)]))
+  await writeFile(path, bytesOf(name))
   return path
 }
 
@@ -92,6 +39,8 @@ const save = (change: z.input<typeof collectionSchema>) => materials.saveCollect
 const collections = () => materials.state().collections.map(({ name, parent, count }) => ({ name, parent, count }))
 const blobs = () => readdir(join(dir, 'library', 'blobs'))
 const allRead = () => vi.waitFor(() => expect(materials.state().left).toBe(0))
+/** What stands in for the small picture that `thumbnail` answered. */
+const textOf = (small: { bytes: Uint8Array } | null) => small?.bytes && String(Buffer.from(small.bytes))
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
@@ -443,7 +392,7 @@ describe('reading files', () => {
     const { tiles } = search({ order: 'oldest' })
     const shown = [2, 4].map((n) => materials.thumbnail(tiles[n - 1]!.hash, 512))
     first.resolve({ width: 8, height: 8 })
-    expect((await Promise.all(shown)).map((bytes) => String(Buffer.from(bytes!)))).toEqual(['small 2.png', 'small 4.png'])
+    expect((await Promise.all(shown)).map(textOf)).toEqual(['small 2.png', 'small 4.png'])
     await allRead()
     expect(reads.map((name) => parseInt(name))).toEqual([1, 4, 2, 10, 9, 8, 7, 6, 5, 3])
   })
@@ -453,7 +402,7 @@ describe('reading files', () => {
     await keep('图.png')
     const { hash } = search().tiles[0]!
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
-    const answers: [asked: number, bytes: Uint8Array | null][] = []
+    const answers: unknown[] = []
     const asked = [1, 2, 3, 4].map(async (n) => answers.push([n, await materials.thumbnail(hash, 512)]))
     await asked[0]
     await vi.advanceTimersByTimeAsync(9_999)
@@ -494,7 +443,7 @@ describe('reading files', () => {
     for (const name of ['片.mp4', '歌.wav']) await keep(name)
     await allRead()
     const shown = await Promise.all(search({ order: 'oldest' }).tiles.map((tile) => materials.thumbnail(tile.hash, 512)))
-    expect(shown.map((bytes) => bytes && String(Buffer.from(bytes)))).toEqual(['small 片.mp4', null])
+    expect(shown.map(textOf)).toEqual(['small 片.mp4', undefined])
   })
 
   it('makes small pictures that someone cleared away again', async () => {
@@ -502,7 +451,7 @@ describe('reading files', () => {
     await keep('图.png')
     await allRead()
     await rm(join(dir, 'library', 'derived'), { recursive: true })
-    expect(String(Buffer.from((await materials.thumbnail(search().tiles[0]!.hash, 512))!))).toBe('small 图.png')
+    expect(textOf(await materials.thumbnail(search().tiles[0]!.hash, 512))).toBe('small 图.png')
   })
 
   it('does not take what a file deleted for good while it was read says for what the next one does', async () => {

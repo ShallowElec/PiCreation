@@ -1,4 +1,5 @@
 /** Everything read from the index of a 素材库: what a search finds, what a page shows of materials, and how it stands. */
+import { posix } from 'node:path'
 import type { SQLInputValue } from 'node:sqlite'
 import type { MediaKind } from '@picreation/plugin-api'
 import type { Recipe } from '../shared/image'
@@ -7,9 +8,11 @@ import {
   MATERIAL_FACETS,
   type Aspect,
   type FileState,
+  type LinkedFolder,
   type MaterialCollection,
   type MaterialDetail,
   type MaterialFacet,
+  type MaterialPlace,
   type MaterialProblem,
   type MaterialRights,
   type MaterialSearch,
@@ -30,7 +33,12 @@ const NEAR_COLOUR = 0.1
 /** How many of those that look like a material its page is given. */
 const ALIKE_SHOWN = 24
 
-const live = 'item.deleted IS NULL'
+const live = 'item.deleted IS NULL AND item.gone IS NULL'
+
+/** Whether `file` can be read now: the library keeps it, or it is in a linked folder that is there. */
+export const READABLE = `(EXISTS (SELECT 1 FROM item WHERE item.file = file.key AND item.kept = 1) OR EXISTS (
+  SELECT 1 FROM place JOIN folder ON folder.key = place.folder WHERE place.file = file.key AND place.state = 'ready' AND NOT folder.missing
+))`
 
 /** What is in each live 合集 `inside.top`, in it itself or in one inside it. A deleted one took those in it along. */
 const HELD = `WITH RECURSIVE inside (top, key) AS (
@@ -92,7 +100,7 @@ function inText(index: MaterialsIndex, text: string, params: Asked['params']): s
 
 function asked(index: MaterialsIndex, query: SavedSearch): Asked {
   const params: Asked['params'] = {}
-  const where = [query.in === 'bin' ? 'item.deleted IS NOT NULL' : live]
+  const where = [query.in === 'bin' ? 'item.deleted IS NOT NULL AND item.gone IS NULL' : live]
   const closeness: string[] = []
   let from = FROM
   if (query.in === 'unsorted') where.push(UNSORTED)
@@ -205,6 +213,7 @@ interface TileRow {
   kind: MediaKind
   name: string
   kept: number
+  away: number
   hash: string
   state: FileState
   reason: string | null
@@ -218,15 +227,19 @@ interface TileRow {
 /** The tiles of the materials of `keys`, in that order. */
 function tiles(index: MaterialsIndex, keys: number[]): MaterialTile[] {
   const rows = index.all<TileRow>(
-    `SELECT item.id, item.kind, item.name, item.kept, file.hash, file.state, file.reason, file.width, file.height, file.duration, file.wave,
-      (SELECT count(*) FROM near JOIN item AS other ON other.file = near.other AND other.deleted IS NULL WHERE near.file = file.key) AS similar
-      FROM json_each(?) AS asked JOIN item ON item.key = asked.value JOIN file ON file.key = item.file ORDER BY asked.key`,
+    `SELECT tile.id, tile.kind, tile.name, tile.kept, file.hash, file.state, file.reason, file.width, file.height, file.duration, file.wave,
+      (SELECT count(*) FROM near JOIN item ON item.file = near.other AND ${live} WHERE near.file = file.key) AS similar,
+      tile.kept = 0 AND NOT EXISTS (
+        SELECT 1 FROM place JOIN folder ON folder.key = place.folder WHERE place.file = file.key AND NOT folder.missing
+      ) AS away
+      FROM json_each(?) AS asked JOIN item AS tile ON tile.key = asked.value JOIN file ON file.key = tile.file ORDER BY asked.key`,
     JSON.stringify(keys),
   )
-  return rows.map(({ kept, reason, width, height, duration, wave, ...row }) => ({
+  return rows.map(({ kept, away, reason, width, height, duration, wave, ...row }) => ({
     ...row,
     ...known({ reason, width, height, duration, wave: wave && [...wave] }),
     ...(kept ? {} : { linked: true as const }),
+    ...(away ? { away: true as const } : {}),
   }))
 }
 
@@ -288,6 +301,10 @@ export function details(index: MaterialsIndex, ids: string[]): MaterialDetail[] 
           key,
         )
         .map(({ how, at, ...said }) => ({ how, at, ...known(said) })),
+      places: index.all<MaterialPlace>(
+        'SELECT folder.id AS folder, place.path FROM place JOIN folder ON folder.key = place.folder WHERE place.file = ? ORDER BY place.key',
+        file,
+      ),
       collections: index
         .all<{ id: string }>(
           'SELECT id FROM collection JOIN member ON member.collection = collection.key WHERE member.item = ? AND deleted IS NULL ORDER BY key',
@@ -375,20 +392,52 @@ function collections(index: MaterialsIndex): MaterialCollection[] {
   })
 }
 
-const FAILED = `FROM ${FROM} WHERE file.state = 'failed' AND ${live}`
+/** The linked folders in the order they were linked. `isLooking` tells, by key, whether one is being looked through. */
+const folders = (index: MaterialsIndex, isLooking: (key: number) => boolean): LinkedFolder[] =>
+  index
+    .all<Pick<LinkedFolder, 'id' | 'path' | 'count'> & { key: number; missing: number; reason: string | null }>(
+      // The few in the 回收站 taken off, as asking each file whether it is there takes long in a large folder.
+      `SELECT key, id, path, missing, reason, (SELECT count(DISTINCT file) FROM place WHERE place.folder = folder.key) - (
+        SELECT count(*) FROM item WHERE deleted IS NOT NULL AND EXISTS (
+          SELECT 1 FROM place WHERE place.folder = folder.key AND place.file = item.file
+        )
+      ) AS count FROM folder ORDER BY key`,
+    )
+    .map(({ key, missing, reason, ...folder }) => ({
+      ...folder,
+      ...(isLooking(key) ? { looking: true } : {}),
+      ...(missing ? { missing: true } : {}),
+      ...known({ reason }),
+    }))
+
+/** Why each file waits that is there: to be read, or in a linked folder to be told apart from the others first. */
+const WAITING = `(SELECT reason FROM file WHERE state = 'waiting' AND ${READABLE} UNION ALL
+  SELECT place.reason FROM place JOIN folder ON folder.key = place.folder WHERE place.state = 'waiting' AND NOT folder.missing)`
+
+/** From the few files that failed on: SQLite would begin with every item. */
+const FAILED = `FROM file CROSS JOIN item ON item.file = file.key AND ${live} WHERE file.state = 'failed'`
 
 /** How the library stands, but for what the index does not know. */
-export const stateOf = (index: MaterialsIndex): Omit<MaterialsState, 'revision' | 'restored'> => ({
+export const stateOf = (index: MaterialsIndex, isLooking: (folder: number) => boolean): Omit<MaterialsState, 'revision' | 'restored'> => ({
   counts: index.get<MaterialsState['counts']>(
     `SELECT count(*) FILTER (WHERE ${live}) AS "all", count(*) FILTER (WHERE ${live} AND ${UNSORTED}) AS unsorted,
-      count(*) FILTER (WHERE item.deleted IS NOT NULL) AS bin FROM item`,
+      count(*) FILTER (WHERE item.deleted IS NOT NULL AND item.gone IS NULL) AS bin FROM item`,
   )!,
   collections: collections(index),
-  left: index.get<{ count: number }>("SELECT count(*) AS count FROM file WHERE state = 'waiting'")!.count,
-  held: index.all("SELECT reason, count(*) AS count FROM file WHERE state = 'waiting' AND reason IS NOT NULL GROUP BY reason"),
-  failed: index.get<{ count: number }>(`SELECT count(*) AS count ${FAILED}`)!.count,
+  folders: folders(index, isLooking),
+  left: index.get<{ count: number }>(`SELECT count(*) AS count FROM ${WAITING}`)!.count,
+  held: index.all(`SELECT reason, count(*) AS count FROM ${WAITING} WHERE reason IS NOT NULL GROUP BY reason`),
+  failed: index.get<{ count: number }>(`SELECT (SELECT count(*) ${FAILED}) + (SELECT count(*) FROM place WHERE state = 'failed') AS count`)!
+    .count,
 })
 
-/** The files that could not be read, by the materials they are of. */
-export const problems = (index: MaterialsIndex): MaterialProblem[] =>
-  index.all(`SELECT item.id, item.name, file.reason ${FAILED} ORDER BY item.key DESC`)
+/** The files that could not be read, the newest first: those of materials, then those that linked folders have beside them. */
+export const problems = (index: MaterialsIndex): MaterialProblem[] => [
+  ...index.all<MaterialProblem>(`SELECT item.id, item.name, file.reason ${FAILED} ORDER BY item.key DESC`),
+  ...index
+    .all<MaterialPlace & { reason: string }>(
+      `SELECT folder.id AS folder, place.path, place.reason FROM place JOIN folder ON folder.key = place.folder
+        WHERE place.state = 'failed' ORDER BY place.key DESC`,
+    )
+    .map(({ reason, ...place }) => ({ name: posix.basename(place.path), reason, place })),
+]

@@ -54,4 +54,26 @@ describe('thumbnail', () => {
     const { data } = await sharp(webp).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
     expect([data[3], data[7]]).toEqual([0, 255])
   })
+
+  it('shows a file as it is now when it was written over since the last one', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'picreation-codec-'))
+    const path = join(dir, 'p.webp')
+    const shades = []
+    for (const background of ['#202020', '#e0e0e0']) {
+      await writeFile(
+        path,
+        await sharp({ create: { width: 90, height: 60, channels: 3, background } })
+          .webp()
+          .toBuffer(),
+      )
+      shades.push(
+        (
+          await sharp(await thumbnail(path, 64))
+            .raw()
+            .toBuffer()
+        )[0],
+      )
+    }
+    expect(shades).toEqual([expect.closeTo(0x20, -1), expect.closeTo(0xe0, -1)])
+  })
 })

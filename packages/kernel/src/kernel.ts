@@ -374,10 +374,10 @@ export interface Kernel extends Api {
   libraryThumbnail(key: string, asset: string, width: ThumbWidth): Promise<Uint8Array | null>
   /** Keeps a file, the body of `POST /materials`, for `addMaterials`; returns its upload id. */
   uploadMaterial(body: AsyncIterable<Uint8Array>): Promise<string>
-  /** The file `hash` of 素材库 and the media type it is served as; null when no material has it. */
-  materialFile(hash: string): { path: string; type: string } | null
-  /** A WebP of a picture of 素材库, as `thumbnail` makes; null when there is none to show. */
-  materialThumbnail(hash: string, width: ThumbWidth): Promise<Uint8Array | null>
+  /** The file `hash` of 素材库 and the media type it is served as (`Materials.file`). */
+  materialFile(hash: string): ReturnType<Materials['file']>
+  /** A WebP of a file of 素材库 (`Materials.thumbnail`). */
+  materialThumbnail(hash: string, width: ThumbWidth): ReturnType<Materials['thumbnail']>
   /** Who holds `token`, the launch token or one made since; null for an unknown, revoked or expired one. */
   authenticate(token: string): Principal | null
   /** Redeems a pairing code for a device's token; null for a code that is wrong, used, void or expired. */
@@ -779,7 +779,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   }
   const materials = new Materials({
     dir: join(dataDir, 'materials'),
+    own: dataDir,
     indexers: [indexer, ...ffmpegIndexers(ffmpeg)],
+    hash: (path, bytes) => indexer.hash(path, bytes),
     made: async (file, type) => {
       // The plugins that read it may still be starting.
       await launched.promise

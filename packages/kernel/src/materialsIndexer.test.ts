@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import sharp from 'sharp'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { sha256Of } from './download'
 import { oklabOf } from './materials/colour'
 import { Materials } from './materials/materials'
 import { IndexerProcess } from './materialsIndexer'
@@ -30,7 +31,9 @@ const evening = (width?: number) => drawn([160, 130], [460, 270], width)
 
 /** A library in `dir` that `indexer` reads the pictures of. */
 async function library(indexer: IndexerProcess, warn: (message: string) => void = () => {}): Promise<Materials> {
-  const materials = new Materials({ dir: join(dir, 'library'), indexers: [indexer], changed: () => {}, warn })
+  const folder = join(dir, 'library')
+  const hash = (path: string, bytes: number) => indexer.hash(path, bytes)
+  const materials = new Materials({ dir: folder, own: folder, indexers: [indexer], hash, changed: () => {}, warn })
   await materials.open()
   return materials
 }
@@ -108,6 +111,13 @@ describe('reading a picture', { timeout: 20_000 }, () => {
   ])('says why one cannot be read: %s', async (reason, bytes) => {
     const path = await file('坏的', Buffer.from(bytes, 'latin1'))
     await expect(indexer.read(path)).rejects.toMatchObject({ code: 'refused', message: reason })
+  })
+
+  it('hashes a file of any kind beside it, and tells by the code of the system why one cannot be', async () => {
+    const [picture, film] = [await file('傍晚.png', await evening().png().toBuffer()), await file('片.mp4', 'a whole film')]
+    const [{ width }, hash] = await Promise.all([indexer.read(picture), indexer.hash(film, 12)])
+    expect([width, hash]).toEqual([640, await sha256Of(film)])
+    await expect(indexer.hash(join(dir, 'gone.mp4'), 12)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })
 
@@ -198,17 +208,19 @@ describe('the rights in a picture', { timeout: 20_000 }, () => {
 describe('the process that reads', { timeout: 20_000 }, () => {
   /**
    * What runs in its place, and does what a file says: ends in the middle of writing the small picture, or stands still,
-   * as at a file on a drive that does not answer; for a minute at most, should nothing end it.
+   * as at a file on a drive that does not answer; for a minute at most, should nothing end it. A file to hash is so long
+   * that it gets to the end of it only the second time.
    */
-  const ODD = `import { readFileSync, writeFileSync } from 'node:fs'
-process.on('message', ({ path, small }) => {
-  const says = readFileSync(path, 'latin1')
-  if (small) writeFileSync(small, 'half of a pic')
+  const ODD = `import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+process.on('message', ({ id, read, hash }) => {
+  if (hash) return existsSync(hash + '.begun') ? process.send({ id, answer: { hash: 'whole' } }) : writeFileSync(hash + '.begun', '')
+  const says = readFileSync(read.path, 'latin1')
+  if (read.small) writeFileSync(read.small, 'half of a pic')
   if (says.includes('ends')) process.exit(1)
   if (says.includes('stands still')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60_000)
-  process.send({ facts: { width: 1, height: 1 } })
+  process.send({ id, answer: { facts: { width: 1, height: 1 } } })
 })
-process.send({ ready: true })`
+process.send('ready')`
   let indexer: IndexerProcess
   const warned: string[] = []
   const picture = (says: string) => file(`${says}.png`, Buffer.from(`\x89PNG that ${says}`, 'latin1'))
@@ -237,6 +249,12 @@ process.send({ ready: true })`
       [],
     ])
     await materials.close()
+  })
+
+  it('begins anew with the file it was hashing when it ends at a picture', async () => {
+    const hashing = indexer.hash(await file('片.mp4', 'a whole film'), 12)
+    await expect(indexer.read(await picture('ends it'))).rejects.toThrow('读取时出错')
+    expect(await hashing).toBe('whole')
   })
 
   it('leaves the library answering while it stands still, and ends with it', async () => {

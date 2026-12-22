@@ -14,7 +14,7 @@ import {
   type MaterialsPage,
   type MaterialsState,
 } from '../materials'
-import { call, type CallTable } from '../rpc'
+import { absolutePath, call, type CallTable } from '../rpc'
 
 const id = z.uuid()
 const ids = z.array(id).min(1).max(1000)
@@ -34,8 +34,17 @@ export const materialsCalls = {
   /** Puts materials into the 回收站, which deletes them for good after 30 days. */
   deleteMaterials: call('own', ids).returns(),
   restoreMaterials: call('own', ids).returns(),
-  /** Deletes for good what is in the 回收站, or those of it named, with their files where the library keeps them. */
+  /** Deletes for good what is in the 回收站, or those of it named, with their files but for those of linked folders. */
   emptyMaterials: call('own', ids.optional()).returns(),
+  /**
+   * Links a folder on the kernel's machine and answers its id, the one it has if it is linked: its pictures, videos and
+   * sounds are listed where they lie, and followed.
+   */
+  linkMaterials: call('own', absolutePath('素材文件夹')).returns<string>(),
+  /** Points a linked folder at where it is now. */
+  relocateMaterials: call('own', id, absolutePath('素材文件夹')).returns(),
+  /** Unlinks a folder: what only it has leaves the library, and its files stay as they are. */
+  unlinkMaterials: call('own', id).returns(),
   /** Makes or changes a 合集 or a kept search; answers its id. */
   saveCollection: call('own', collectionSchema).returns<string>(),
   /** Deletes a 合集 with those inside it; what was in them stays in the library. */
@@ -44,6 +53,6 @@ export const materialsCalls = {
   restoreCollection: call('own', id).returns(),
   /** The files that could not be read, and why. */
   materialProblems: call('own').returns<MaterialProblem[]>(),
-  /** Reads files that failed again: all of them, or those of the materials named. */
+  /** Reads files that failed again: all of them, linked folders looked through too, or those of the materials named. */
   retryMaterials: call('own', ids.optional()).returns(),
 } satisfies CallTable

@@ -116,6 +116,8 @@ export interface MaterialTile {
   reason?: string
   /** Its file is in linked folders alone: deleting it leaves the file there. */
   linked?: true
+  /** None of those folders is there now, so its small picture is all there is to show or use of it. */
+  away?: true
 }
 
 /** One time a material was brought in: how, and what was said of it then. */
@@ -130,6 +132,12 @@ export interface MaterialSource {
   licence?: string
   /** The material a frame of it was taken from. */
   from?: string
+}
+
+/** Where a file lies in a linked folder: the folder's id, and the path from there, with `/`. */
+export interface MaterialPlace {
+  folder: string
+  path: string
 }
 
 /** What the file of a material says of its rights, beside its author and licence. */
@@ -165,8 +173,9 @@ export interface MaterialDetail extends MaterialTile {
   author?: string
   licence?: string
   rights?: MaterialRights
-  /** The newest first. */
+  /** The newest first; none for one that is only in linked folders. */
   sources: MaterialSource[]
+  places: MaterialPlace[]
   /** The 合集 it is in, by id. */
   collections: string[]
   /** Those that look like it, the closest first. */
@@ -195,6 +204,21 @@ export interface MaterialCollection {
   query?: SavedSearch
 }
 
+/** A folder a person linked, whose files are listed where they lie, never copied, moved or changed. */
+export interface LinkedFolder {
+  id: string
+  /** On the kernel's machine. */
+  path: string
+  /** How many of its files the library lists. */
+  count: number
+  /** It is being looked through. */
+  looking?: true
+  /** It cannot be opened, as when its drive is not connected. What is in it stays listed. */
+  missing?: true
+  /** Why it is missing, or what is wrong with it. */
+  reason?: string
+}
+
 /** How the library stands, as the `materials` channel tells it. */
 export interface MaterialsState {
   /** Raised by every change, so that a page knows when to search again. */
@@ -203,6 +227,8 @@ export interface MaterialsState {
   counts: Record<'all' | 'unsorted' | 'bin', number>
   /** In the order they were made. */
   collections: MaterialCollection[]
+  /** In the order they were linked. */
+  folders: LinkedFolder[]
   /** Files not read yet, and files that could not be. */
   left: number
   failed: number
@@ -215,10 +241,11 @@ export interface MaterialsState {
   restored?: { from: number | null; found: number }
 }
 
-/** Something 素材库 could not read. */
+/** A file 素材库 could not read. */
 export interface MaterialProblem {
-  /** The material whose file it is. */
-  id: string
+  /** The material whose file it is, or for one that got no further than being found in a linked folder, where that is. */
+  id?: string
+  place?: MaterialPlace
   name: string
   reason: string
 }

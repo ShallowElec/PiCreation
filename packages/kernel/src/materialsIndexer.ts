@@ -1,7 +1,8 @@
 /**
- * Has files of 素材库 read in a process of its own at the lowest priority (`materials-indexer/`), one at a time, so that
- * reading a large or a broken one holds up neither the kernel nor what the person is doing. The process runs while there
- * is something to read, and never outlives the kernel.
+ * Has files of 素材库 read in a process of its own at the lowest priority (`materials-indexer/`), so that a large or a
+ * broken one holds up neither the kernel nor what the person is doing: pictures one at a time, and beside them the files
+ * of linked folders, to work out their SHA-256. The process runs while there is something to read, and never outlives the
+ * kernel.
  */
 import { fork, type ChildProcess } from 'node:child_process'
 import { extname } from 'node:path'
@@ -21,16 +22,37 @@ export interface IndexerRequest {
   /** Whether FFmpeg made it another shape than it has in that file. */
   squashed?: boolean | undefined
 }
+type Work = { read: IndexerRequest } | { hash: string }
+/** What the process is asked, under a number that its answer bears: a picture to read, or the path of a file to hash. */
+export type IndexerWork = { id: number } & Work
 /**
- * `ready` once the process can read; then, for each request, what the file says, or why it cannot be read, in words for
- * the person and in those of what read it.
+ * What a picture says, the hash of a file, or why it could not be read: in words for the person and in those of what read
+ * it, or by the code the system gave.
  */
-export type IndexerAnswer = { ready: true } | { facts: FileFacts } | { reason: string; detail: string }
+export type IndexerAnswer = { facts: FileFacts } | { hash: string } | { reason: string; detail: string } | { code: string; detail: string }
+/** `ready` once the process can work, then its answers. */
+export type IndexerNews = 'ready' | { id: number; answer: IndexerAnswer }
+
+/** What the process did instead of answering. */
+type Failure = 'ended' | 'took too long'
+
+/** The process at work. */
+interface Running {
+  child: ChildProcess
+  /** Whether it got so far that it can work. */
+  ready: Promise<boolean>
+  /** What hears each answer, by the number of what was asked. */
+  asked: Map<number, (answer: IndexerAnswer | Failure) => void>
+}
 
 /** The process's entry beside this module, as `pluginHost.ts` has its own. */
 const ENTRY = fileURLToPath(new URL(`./materials-indexer/index${extname(fileURLToPath(import.meta.url))}`, import.meta.url))
 /** How long one file may take: on a busy computer little time is left for this process. */
 const LIMIT_MINUTES = 5
+/** What is hashed in a minute at least: a megabyte a second, which a drive far away still gives. */
+const BYTES_A_MINUTE = 60e6
+/** How often a file is hashed anew because the process ended at a picture it was reading meanwhile. */
+const TRIES = 3
 /** How long the process stays with nothing to read, as starting it takes longer than reading a picture. */
 const IDLE_MS = 30_000
 
@@ -41,11 +63,12 @@ export class IndexerProcess implements MaterialsIndexer {
   readonly width = 512
   readonly #warn: (message: string) => void
   readonly #entry: string
-  #child: ChildProcess | null = null
+  #running: Running | null = null
   /** Settles when the last process started is gone. */
   #gone: Promise<void> = Promise.resolve()
   #idle: NodeJS.Timeout | undefined
-  /** Settles when what was asked last is answered. */
+  #lastId = 0
+  /** Settles when the picture asked for last is read. */
   #busy: Promise<unknown> = Promise.resolve()
   #closed = false
 
@@ -60,9 +83,25 @@ export class IndexerProcess implements MaterialsIndexer {
 
   /** Reads one picture as `request` says, once those asked before are read. */
   ask(request: IndexerRequest): Promise<FileFacts> {
-    const reading = this.#busy.then(() => this.#read(request))
+    const reading = this.#busy.then(async () => {
+      const answer = await this.#answer({ read: request }, LIMIT_MINUTES)
+      if (typeof answer === 'object' && 'facts' in answer) return answer.facts
+      // Nothing else ends the reading of a picture.
+      if (answer === 'took too long') this.#stop()
+      throw this.#error(answer, LIMIT_MINUTES)
+    })
     this.#busy = Promise.allSettled([reading])
     return reading
+  }
+
+  /** The SHA-256 of the file at `path`, of `bytes` bytes. */
+  async hash(path: string, bytes: number): Promise<string> {
+    const minutes = LIMIT_MINUTES + Math.ceil(bytes / BYTES_A_MINUTE)
+    for (let tries = 1; ; tries++) {
+      const answer = await this.#answer({ hash: path }, minutes)
+      if (typeof answer === 'object' && 'hash' in answer) return answer.hash
+      if (answer !== 'ended' || this.#closed || tries === TRIES) throw this.#error(answer, minutes)
+    }
   }
 
   /** Ends the process, whatever it is reading. */
@@ -72,30 +111,53 @@ export class IndexerProcess implements MaterialsIndexer {
     return this.#gone
   }
 
-  async #read(request: IndexerRequest): Promise<FileFacts> {
-    clearTimeout(this.#idle)
-    const child = this.#child ?? (await this.#start())
-    const answer = await this.#answer(child, request)
-    if (this.#child) this.#idle = setTimeout(() => this.#stop(), IDLE_MS).unref()
-    if (typeof answer === 'object' && 'facts' in answer) return answer.facts
+  /** What the process says to `work`, or what it did instead within so many minutes. */
+  async #answer(work: Work, minutes: number): Promise<IndexerAnswer | Failure> {
     if (this.#closed) throw new KernelError('unavailable', '素材库已关闭')
-    const said = typeof answer === 'object' && 'reason' in answer ? answer : null
-    throw new KernelError(
-      'refused',
-      said?.reason ?? (answer === 'took too long' ? `读取超过 ${LIMIT_MINUTES} 分钟，已跳过` : '读取时出错'),
-      {
-        cause: said?.detail ?? `the process reading it ${String(answer)}`,
-      },
-    )
+    clearTimeout(this.#idle)
+    const running = (this.#running ??= this.#start())
+    const id = ++this.#lastId
+    const { promise, resolve } = Promise.withResolvers<IndexerAnswer | Failure>()
+    running.asked.set(id, resolve)
+    const late = setTimeout(() => resolve('took too long'), minutes * 60_000)
+    try {
+      if ((await Promise.race([running.ready, promise])) !== true) {
+        // One that ends before it can read anything says nothing of the file it was started for.
+        this.#stop()
+        throw new KernelError('unavailable', '无法启动读取文件的进程')
+      }
+      running.child.send({ id, ...work } satisfies IndexerWork)
+      return await promise
+    } finally {
+      clearTimeout(late)
+      running.asked.delete(id)
+      if (this.#running === running && running.asked.size === 0) this.#idle = setTimeout(() => this.#stop(), IDLE_MS).unref()
+    }
   }
 
-  async #start(): Promise<ChildProcess> {
-    if (this.#closed) throw new KernelError('unavailable', '素材库已关闭')
+  /** What to tell of a file that was not read, by what the process answered. */
+  #error(answer: IndexerAnswer | Failure, minutes: number): Error {
+    if (this.#closed) return new KernelError('unavailable', '素材库已关闭')
+    if (typeof answer === 'object' && 'code' in answer) return Object.assign(new Error(answer.detail), { code: answer.code })
+    if (typeof answer === 'object' && 'reason' in answer) return new KernelError('refused', answer.reason, { cause: answer.detail })
+    const reason = answer === 'took too long' ? `读取超过 ${minutes} 分钟，已跳过` : '读取时出错'
+    return new KernelError('refused', reason, { cause: `the process reading it ${String(answer)}` })
+  }
+
+  #start(): Running {
     const child = fork(this.#entry, [], { serialization: 'advanced', env: pluginEnvironment() })
-    this.#child = child
+    const { promise: ready, resolve: begin } = Promise.withResolvers<boolean>()
+    const running: Running = { child, ready, asked: new Map() }
+    child.on('message', (news) => {
+      const said = news as IndexerNews
+      if (said === 'ready') begin(true)
+      else running.asked.get(said.id)?.(said.answer)
+    })
     this.#gone = new Promise((resolve) => {
       const gone = () => {
-        if (this.#child === child) this.#child = null
+        if (this.#running === running) this.#running = null
+        begin(false)
+        for (const hear of running.asked.values()) hear('ended')
         resolve()
       }
       child.once('exit', gone)
@@ -106,34 +168,13 @@ export class IndexerProcess implements MaterialsIndexer {
       })
     })
     putBehind(child, (message) => this.#warn(`the process that reads files ${message}`))
-    // One that ends before it can read anything says nothing of the file it was started for.
-    if (typeof (await this.#answer(child)) !== 'object') throw new KernelError('unavailable', '无法启动读取文件的进程')
-    return child
-  }
-
-  /** What `child` says next, once `request` is sent to it, if given; or what it did instead. */
-  async #answer(child: ChildProcess, request?: IndexerRequest): Promise<IndexerAnswer | 'ended' | 'took too long'> {
-    const { promise, resolve } = Promise.withResolvers<IndexerAnswer | 'ended' | 'took too long'>()
-    const heard = (answer: unknown) => resolve(answer as IndexerAnswer)
-    const late = setTimeout(() => {
-      resolve('took too long')
-      this.#stop()
-    }, LIMIT_MINUTES * 60_000)
-    child.once('message', heard)
-    void this.#gone.then(() => resolve('ended'))
-    if (request) child.send(request)
-    try {
-      return await promise
-    } finally {
-      clearTimeout(late)
-      child.off('message', heard)
-    }
+    return running
   }
 
   #stop(): void {
     clearTimeout(this.#idle)
-    const child = this.#child
-    this.#child = null
-    child?.kill('SIGKILL')
+    const running = this.#running
+    this.#running = null
+    running?.child.kill('SIGKILL')
   }
 }

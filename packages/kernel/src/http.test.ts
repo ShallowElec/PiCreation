@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { get as getPlain, request } from 'node:http'
 import { get } from 'node:https'
 import { tmpdir } from 'node:os'
@@ -501,6 +501,34 @@ describe('the HTTP layer', () => {
     // One that is not there now may be soon.
     const later = await at(materialThumbUrl('0'.repeat(64), 256))
     expect([later.status, later.headers.get('cache-control')]).toEqual([404, 'no-store'])
+  })
+
+  it('serves the files of a folder linked to 素材库 from there, and what small picture it has while the folder is away', async () => {
+    const [folder, elsewhere] = [join(dir, 'linked'), join(dir, 'elsewhere')]
+    await mkdir(folder)
+    const grass = await sharp({ create: { width: 2000, height: 10, channels: 3, background: '#206040' } })
+      .png()
+      .toBuffer()
+    await writeFile(join(folder, '草地.png'), grass)
+    // A file written just now would be left alone for a moment.
+    await utimes(join(folder, '草地.png'), 1, 1)
+    const hash = createHash('sha256').update(grass).digest('hex')
+    const id = (await call('linkMaterials', folder)).body
+    const stands = (state: object) =>
+      vi.waitFor(async () => expect((await call('openMaterials')).body).toMatchObject({ left: 0, folders: [state] }), { timeout: 4_000 })
+    const at = (path: string) => fetch(`${base}/${path}`, { headers: auth })
+    await stands({ id, path: folder, count: 1 })
+    expect(Buffer.from(await (await at(materialUrl(hash))).arrayBuffer())).toEqual(grass)
+    await rename(folder, elsewhere)
+    await stands({ missing: true, count: 1 })
+    expect((await at(materialUrl(hash))).status).toBe(404)
+    const small = await at(materialThumbUrl(hash, 1024))
+    expect([small.headers.get('cache-control'), (await sharp(await small.arrayBuffer()).metadata()).width]).toEqual(['no-store', 512])
+    await call('relocateMaterials', id, elsewhere)
+    await stands({ path: elsewhere, count: 1 })
+    expect((await at(materialThumbUrl(hash, 1024))).headers.get('cache-control')).toContain('immutable')
+    await call('unlinkMaterials', id)
+    expect((await call('openMaterials')).body).toMatchObject({ folders: [] })
   })
 
   it('serves an SVG of 素材库 so that no script in it runs when it is opened by itself', async () => {
@@ -1195,9 +1223,11 @@ describe('a gateway naming the person a request is for', () => {
     ['importModels', 'importModels', [[outside]]],
     ['importProject', 'importProject', [{ path: join(outside, 'x.picreation') }]],
     ['installPlugin', 'installPlugin', [outside]],
+    ['linkMaterials', 'linkMaterials', [outside]],
     ['listFolder', 'listFolder', [outside]],
     ['moveModels', 'moveModels', [['m'], outside]],
     ['moveProjects', 'moveProjects', [outside]],
+    ['relocateMaterials', 'relocateMaterials', ['00000000-0000-4000-8000-000000000000', outside]],
     ['relocateProjects', 'relocateProjects', [[outside], outside]],
     ['projectsIn', 'projectsIn', [outside]],
     ['openProject', 'openProject', [outside]],

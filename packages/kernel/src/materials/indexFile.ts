@@ -26,6 +26,8 @@ const VERSIONS = [
     kind TEXT NOT NULL,
     format TEXT NOT NULL,
     bytes INTEGER NOT NULL,
+    -- When what brought it in counts as added, as the newest are read first.
+    added INTEGER NOT NULL,
     state TEXT NOT NULL DEFAULT 'waiting',
     reason TEXT,
     width INTEGER,
@@ -41,6 +43,7 @@ const VERSIONS = [
     recipe TEXT
   ) STRICT;
   CREATE INDEX file_state ON file (state);
+  CREATE INDEX file_waiting ON file (format, added) WHERE state = 'waiting';
 
   -- Up to five colours of a file, in Oklab, with the share of the picture each has.
   CREATE TABLE colour (
@@ -70,6 +73,9 @@ const VERSIONS = [
     file INTEGER UNIQUE REFERENCES file (key),
     -- Whether blobs/ holds its file; one of a linked folder alone stays where it is.
     kept INTEGER NOT NULL,
+    -- When the last linked folder that had its file lost it. The item is hidden from then on, and still there with all
+    -- that was said of it when the file turns up again, whose name it then takes if its own is empty.
+    gone INTEGER,
     name TEXT NOT NULL,
     note TEXT NOT NULL DEFAULT '',
     aspects TEXT NOT NULL DEFAULT '[]',
@@ -80,6 +86,7 @@ const VERSIONS = [
     deleted INTEGER
   ) STRICT;
   CREATE INDEX item_added ON item (added);
+  CREATE INDEX item_deleted ON item (deleted) WHERE deleted IS NOT NULL;
 
   -- One row for each way an item was brought in.
   CREATE TABLE source (
@@ -120,32 +127,46 @@ const VERSIONS = [
   ) STRICT, WITHOUT ROWID;
   CREATE INDEX member_item ON member (item);
 
-  -- Linked folders, the only absolute paths here, and the files in them; one has no file until it was hashed.
+  -- Linked folders, the only absolute paths here.
   CREATE TABLE folder (
     key INTEGER PRIMARY KEY,
     id TEXT NOT NULL UNIQUE,
     path TEXT NOT NULL UNIQUE,
     added INTEGER NOT NULL,
+    -- The drive it is on, by the system's number.
+    device TEXT,
+    -- When it was last looked through.
+    looked INTEGER,
     missing INTEGER NOT NULL DEFAULT 0,
     reason TEXT
   ) STRICT;
+  -- The files in them, by their path there, with /. A file is 'waiting' to be hashed, 'ready' once its file here is known,
+  -- 'failed', still 'changing', or 'out', as the person took it out of the library.
   CREATE TABLE place (
     key INTEGER PRIMARY KEY,
     folder INTEGER NOT NULL REFERENCES folder (key) ON DELETE CASCADE,
     path TEXT NOT NULL,
+    -- As the disk told: its number there, which it keeps when it is moved, its size, and when it was written.
+    inode TEXT NOT NULL,
     bytes INTEGER NOT NULL,
     modified REAL NOT NULL,
-    file INTEGER REFERENCES file (key),
+    -- When it counts as added.
+    added INTEGER NOT NULL,
+    state TEXT NOT NULL,
     reason TEXT,
+    file INTEGER REFERENCES file (key),
     UNIQUE (folder, path)
   ) STRICT;
   CREATE INDEX place_file ON place (file);
-  -- Files a person took out of the library, which looking through their folder again must not bring back.
+  CREATE INDEX place_folder ON place (folder, file);
+  CREATE INDEX place_inode ON place (inode);
+  CREATE INDEX place_state ON place (state);
+  CREATE INDEX place_waiting ON place (bytes >= 67108864, added) WHERE state = 'waiting';
+  -- The bytes a person took out of the library, which their folder must not bring back, wherever in it they turn up.
   CREATE TABLE removed (
     folder INTEGER NOT NULL REFERENCES folder (key) ON DELETE CASCADE,
-    path TEXT NOT NULL,
     hash TEXT NOT NULL,
-    PRIMARY KEY (folder, path)
+    PRIMARY KEY (folder, hash)
   ) STRICT, WITHOUT ROWID;
 
   -- What the person's projects made, read again from a project whenever its file was written since.

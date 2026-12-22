@@ -1,19 +1,21 @@
-// Reads files of 素材库 for the kernel, one after the other, in a process of its own (`materialsIndexer.ts`), which a
-// large or a broken one may take as long as it likes, or end, without the kernel noticing more than a late answer.
+// Reads files of 素材库 for the kernel in a process of its own (`materialsIndexer.ts`), which a large or a broken one may
+// take as long as it likes, or end, without the kernel noticing more than a late answer.
+import { createHash } from 'node:crypto'
+import { createReadStream } from 'node:fs'
+import { pipeline } from 'node:stream/promises'
 import { loadSharp } from '../loadSharp.ts'
-import type { IndexerAnswer, IndexerRequest } from '../materialsIndexer.ts'
+import type { IndexerAnswer, IndexerNews, IndexerRequest, IndexerWork } from '../materialsIndexer.ts'
 import { saidIn } from './container.ts'
 import { readPicture } from './picture.ts'
 import { rightsOf } from './rights.ts'
 
 const sharp = await loadSharp()
-// One core at most, of what others leave. A cache would answer for a file that was written over with what it was before.
+// One core at most, of what others leave.
 sharp.concurrency(1)
-sharp.cache(false)
 
-const send = (answer: IndexerAnswer) => process.send?.(answer)
+const send = (news: IndexerNews) => process.send?.(news)
 
-/** Why a file could not be read, in words for the person. */
+/** Why a picture could not be read, in words for the person. */
 function reasonOf(message: string): string {
   if (/unsupported image format/i.test(message)) return '不支持这种图片'
   if (/pixel limit/i.test(message)) return '图片过大，最多支持 2.6 亿像素'
@@ -33,7 +35,20 @@ async function read({ path, small, width, of, squashed }: IndexerRequest): Promi
   }
 }
 
-process.on('message', (request: IndexerRequest) => void read(request).then(send))
+async function hash(path: string): Promise<IndexerAnswer> {
+  const sha256 = createHash('sha256')
+  try {
+    await pipeline(createReadStream(path, { highWaterMark: 1024 * 1024 }), sha256)
+    return { hash: sha256.digest('hex') }
+  } catch (error) {
+    const { code = 'UNKNOWN', message } = error as NodeJS.ErrnoException
+    return { code, detail: message }
+  }
+}
+
+process.on('message', ({ id, ...work }: IndexerWork) => {
+  void ('hash' in work ? hash(work.hash) : read(work.read)).then((answer) => send({ id, answer }))
+})
 // The kernel is gone. Leaving in order would wait for the picture being decoded.
 process.on('disconnect', () => process.kill(process.pid, 'SIGKILL'))
-send({ ready: true })
+send('ready')

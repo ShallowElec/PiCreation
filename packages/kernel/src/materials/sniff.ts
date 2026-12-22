@@ -1,7 +1,8 @@
 /** Which of the formats 素材库 takes (`MATERIAL_FORMATS`) a file is, by its first bytes, as a name may say anything. */
+import { open } from 'node:fs/promises'
 
 /** How much of a file's start tells its format: an SVG may begin with comments and a list of entities. */
-export const HEAD_BYTES = 4096
+const HEAD_BYTES = 4096
 
 const HEIC = ['heic', 'heix', 'heim', 'heis', 'hevc', 'hevx', 'mif1', 'msf1']
 
@@ -16,8 +17,20 @@ function byBrand(text: string, length: number): string {
   return first.startsWith('M4A') || first.startsWith('M4B') ? 'm4a' : 'mp4'
 }
 
-/** The format of the file that begins with `head`; null when 素材库 takes none such. */
-export function formatOf(head: Uint8Array): string | null {
+/** The format of the file at `path`; null when 素材库 takes none such. */
+export async function formatAt(path: string): Promise<string | null> {
+  const handle = await open(path)
+  try {
+    const head = new Uint8Array(HEAD_BYTES)
+    const { bytesRead } = await handle.read(head, 0, head.length, 0)
+    return formatOf(head.subarray(0, bytesRead))
+  } finally {
+    await handle.close()
+  }
+}
+
+/** The format of the file that begins with `head`. */
+function formatOf(head: Uint8Array): string | null {
   // A character a byte, so that marks inside and outside ASCII are compared the same way.
   const text = Buffer.from(head).toString('latin1')
   const is = (mark: string, at = 0) => text.startsWith(mark, at)
