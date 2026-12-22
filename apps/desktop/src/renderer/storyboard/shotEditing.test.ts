@@ -108,6 +108,16 @@ it.each([
   })
 })
 
+it('keeps once what both shots say, and every line of a sound that differs', () => {
+  const first = shot({ action: '海面', sound: '海浪', references: '船，缺参考图\n灯塔，可用' })
+  expect(mergeShots(first, shot({ action: '海面 ', sound: '海浪', references: '灯塔，可用\n信，缺' }))).toMatchObject({
+    action: '海面',
+    sound: '海浪',
+    references: '船，缺参考图\n灯塔，可用\n信，缺',
+  })
+  expect(mergeShots(first, shot({ sound: '海浪\n林晚：走吧。' })).sound).toBe('海浪\n海浪\n林晚：走吧。')
+})
+
 it('moves a shot to a requested position without mutating the original list', () => {
   const source = [shot(), shot({ id: 'two' }), shot({ id: 'three' })]
   expect(reorderShots(source, 0, 2).map((value) => value.id)).toEqual(['two', 'three', 'one'])

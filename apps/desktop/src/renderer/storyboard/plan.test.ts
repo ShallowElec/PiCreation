@@ -91,6 +91,8 @@ describe('readShots', () => {
       { number: '1A', size: 'CU', camera: 'Push', action: 'A kettle', people: 'Maya', scene: 'Kitchen', sound: 'Hiss', duration: '2.5' },
       ['Scene', 'Camera'],
     ],
+    ['镜号\t画面\t时间', '5\t灯塔亮了\t0:03-0:06', { number: '5', action: '灯塔亮了', duration: '0:03-0:06' }, []],
+    ['镜号\t画面\t时间', '6\t灯塔亮了\t第二天 夜', { number: '6', action: '灯塔亮了' }, ['时间']],
   ])('reads the columns %s and names what it leaves out', (header, row, shot, leftOut) => {
     expect(readShots(`${header}\n${row}`)).toEqual({ shots: [{ ...emptyShot(''), ...shot }], leftOut })
   })

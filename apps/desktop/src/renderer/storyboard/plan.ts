@@ -117,7 +117,15 @@ interface ShotTable {
   leftOut: string[]
 }
 
-const columnOf = (heading: string, cells: string[]): Column => ({ heading, name: nameOf(heading), cells })
+/** 5, 5 秒, 0:05, 1 分 30 秒 and 3-6秒, but not 夜 or 第二天. */
+const isLength = (cell: string): boolean => /^(?:[\d\s.:：~～–—至到ms'"′″-]|约|左右|分钟?|秒钟?|min|sec)+$/iu.test(cell) && /\d/.test(cell)
+
+/** 时间 heads the length of each shot in one table and the time of day in another. */
+function columnOf(heading: string, cells: string[]): Column {
+  const name = nameOf(heading)
+  const other = (name === '时间' || name === 'time') && !cells.filter(says).every(isLength)
+  return { heading, name: other ? undefined : name, cells }
+}
 const columnsFor = (columns: readonly Column[], field: keyof typeof names): Column[] =>
   names[field].flatMap((name) => columns.filter((column) => column.name === name))
 
