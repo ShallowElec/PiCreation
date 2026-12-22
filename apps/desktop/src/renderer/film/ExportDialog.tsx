@@ -324,8 +324,12 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
   const records = shown && !history.includes(shown) ? [shown, ...history] : history
   const output = running?.output ?? chosen
 
-  // Another cut brings records of its own; an export under way, whichever cut it is of, is looked at until it ends.
-  useEffect(() => setAt(null), [episode.id, cut.id])
+  // Another cut brings records of its own. The project's last export is looked at first when it failed and was of this cut,
+  // for why; one under way, whichever cut it is of, is looked at until it ends.
+  useEffect(() => {
+    const last = store.state.filmJob
+    setAt(last?.state === 'failed' && last.output?.cutId === cut.id ? last.id : null)
+  }, [store, episode.id, cut.id])
   useEffect(() => {
     if (exporting) setAt(exporting)
   }, [exporting, episode.id, cut.id])

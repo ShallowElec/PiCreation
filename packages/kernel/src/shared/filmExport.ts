@@ -39,7 +39,8 @@ export interface FilmJob {
   cut: string
   /** Who started it, and alone may stop it. */
   by: Account
-  state: 'running' | 'done' | 'failed' | 'cancelled'
+  /** `interrupted` once its project closed; the project opened then goes on telling of it. */
+  state: 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted'
   /** In whole percent. */
   progress: number
   /** Why it failed. */

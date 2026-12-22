@@ -247,6 +247,18 @@ it('says why an export failed, and offers it again', async () => {
 })
 
 it.each([
+  ['why the last export failed when that was of its cut', 'cut', true],
+  ['nothing of a failure when that was of another cut', 'cut-2', false],
+])('says as it opens %s', async (_, cutId, says) => {
+  vi.spyOn(api, 'checkFilm').mockResolvedValue({ durationFrames: 48, errors: [], warnings: [] })
+  const output = { ...job().output!, cutId }
+  store.set({ filmJob: job({ state: 'failed', error: '镜头「灯塔」无法读取', output }) })
+  const page = mount(<ExportDialog store={store} episode={episode()} onClose={vi.fn()} onSelect={vi.fn()} />)
+  await page.settle()
+  expect(page.text().includes('导出失败：镜头「灯塔」无法读取')).toBe(says)
+})
+
+it.each([
   ['the person who started it', 'owner', true],
   ['nobody else', 'ann', false],
 ])('lets an export under way be stopped by %s', async (_, by, stops) => {

@@ -1238,6 +1238,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       // While the new session starts, no project is open, rather than one that no longer saves what is done to it.
       if (session === closing) session = null
       opened = await start()
+      if (closing) opened.films.follow(closing.films.job)
     } catch (error) {
       await unlock?.()
       throw error

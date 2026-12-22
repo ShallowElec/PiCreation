@@ -722,7 +722,7 @@ export interface Session {
   llmSpent: Cost[]
   /** What the project has spent, as on `spent`. */
   spent: Cost[]
-  /** As on `filmJob`; null when there was none since the project opened. */
+  /** As on `filmJob`; null when there was none since the project opened, nor one that its opening interrupted. */
   filmJob: FilmJob | null
   settings: Settings
   preferences: Preferences
