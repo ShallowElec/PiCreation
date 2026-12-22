@@ -54,7 +54,10 @@ it('a plugin’s event reaches only the listeners of that plugin and topic', asy
 /** A store for a page whose holder has `account`, as a server's person does, and a write to it by `actor`. */
 function page(account?: string) {
   const principal = { name: '小林', kind: 'person', scopes: ['view', 'edit'], ...(account === undefined ? {} : { account }) }
-  const store = new Store({ document: { nodes: {}, edges: {} }, rev: 0, runs: [], principal } as unknown as Session, { state: 'idle' })
+  const store = new Store(
+    { document: { nodes: {}, edges: {} }, rev: 0, runs: [], project: { dir: '/a' }, principal } as unknown as Session,
+    { state: 'idle' },
+  )
   const write = (rev: number, actor: Actor, id: string) =>
     store.update({
       broadcast: {
@@ -159,7 +162,7 @@ it('a page someone else signs in to has nothing of how the first person started 
   const { store } = page('ann')
   store.set({ start: written('海边的灯塔'), awaitingStart: awaited, keptDraft: unmade })
   const principal = { account: 'bob', scopes: ['view', 'edit'] }
-  const session = { document: { nodes: {}, edges: {} }, rev: 0, runs: [], principal } as unknown as Session
+  const session = { document: { nodes: {}, edges: {} }, rev: 0, runs: [], project: { dir: '/a' }, principal } as unknown as Session
   vi.spyOn(api, 'session').mockResolvedValueOnce(session)
   vi.spyOn(console, 'warn').mockImplementationOnce(() => undefined)
   await store.reload()
@@ -222,7 +225,7 @@ function tab() {
     lastSource()?.fire('open')
     return pending
   }
-  return { sessionStorageMap, reload, lastSource, openOnce }
+  return { session, sessionStorageMap, reload, lastSource, openOnce }
 }
 
 it('lands on home on fresh launch and enters canvas after project switch, toasting only for another tab', async () => {
@@ -250,6 +253,18 @@ it('lands on home on fresh launch and enters canvas after project switch, toasti
   expect(otherSwitched.state.home).toBe(false)
   expect(sessionStorageMap.has('picreation.switchedBy')).toBe(false)
   expect(toast).toHaveBeenCalledWith('小林 打开了另一个项目')
+})
+
+it('loads anew where the connection comes back with another project open, which shows nothing written in the one before', async () => {
+  const { session, reload, openOnce } = tab()
+  const before = await openOnce()
+  before.set({ start: written('海边的灯塔') })
+  session.project = { name: '夜航', dir: '/projects/b' }
+  await before.reload()
+  expect([reload.mock.calls.length, before.state.project.dir]).toEqual([1, '/projects/a'])
+
+  const next = await openOnce()
+  expect([next.state.home, next.state.start]).toEqual([false, {}])
 })
 
 it('lands on home after a switch made to delete the project before, which that page is to do and no later one', async () => {

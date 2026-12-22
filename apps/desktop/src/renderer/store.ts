@@ -581,7 +581,10 @@ export class Store {
     })
   }
 
-  /** Takes the whole session again, after the page may have missed changes; changes made meanwhile still count. */
+  /**
+   * Takes the whole session again, after the page may have missed changes; changes made meanwhile still count. With
+   * another project open by now, the page loads anew with that one instead.
+   */
   async reload(): Promise<void> {
     this.#held = []
     // The kernel may have restarted, its revisions counting from 0 again; the session taken now has whatever the page's
@@ -590,6 +593,7 @@ export class Store {
     try {
       // The machines too may have changed while the connection was lost: a page that shows them asks again.
       const session = await api.session()
+      if (session.project.dir !== this.#state.project.dir) return loadNext('')
       const changedPerson = backgroundKey(session.principal) !== backgroundKey(this.#state.principal)
       this.set({
         ...fromSession(session),
@@ -733,10 +737,18 @@ export function reloadAfter(call: Promise<unknown>): void {
 let reloading = false
 export const isReloading = () => reloading
 
+/** Loads the page anew with the project the kernel has open now, which then says that `by` opened it, if anyone. */
+function loadNext(by: string): void {
+  // An empty mark still tells the next load it switched projects.
+  sessionStorage.setItem(SWITCHED_BY, by)
+  reloading = true
+  location.reload()
+}
+
 /**
  * Connects to the kernel: listens first and asks for the session second, so no change made in between is lost; changes
  * the session already contains are skipped by revision. When the connection comes back after a loss, the session is
- * taken again; when another project opens, the page loads anew.
+ * taken again; when another project opens, or was opened meanwhile, the page loads anew.
  */
 export async function connect(options: { imported?: boolean } = {}): Promise<Store> {
   const early: Update[] = []
@@ -756,16 +768,8 @@ export async function connect(options: { imported?: boolean } = {}): Promise<Sto
       },
     }),
   )
-  api.on(
-    'project',
-    ({ by, client: from }) =>
-      void opening.then(() => {
-        // Someone else's switch is told after the reload; an empty mark still tells the next load it switched projects.
-        sessionStorage.setItem(SWITCHED_BY, from !== client ? by : '')
-        reloading = true
-        location.reload()
-      }),
-  )
+  // Someone else's switch is told once the page has loaded.
+  api.on('project', ({ by, client: from }) => void opening.then(() => loadNext(from !== client ? by : '')))
   let earlyUpdates: UpdateState | null = null
   shell?.onUpdates((updates) => (store ? store.set({ updates }) : (earlyUpdates = updates)))
   onConnection((connection, why) => {
