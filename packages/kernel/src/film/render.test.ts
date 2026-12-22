@@ -1,11 +1,11 @@
-import { access, mkdtemp, rm, stat } from 'node:fs/promises'
+import { access, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { localProcesses } from '../testing'
 import { loadSharp } from '../loadSharp'
-import type { Cut, FilmSource } from '../shared/timeline'
-import { preflightCut, renderCut, renderedFrames, srtOf } from './render'
+import { pictureLength, type Cut, type FilmSource } from '../shared/timeline'
+import { preflightCut, renderCut, renderedFrames, srtOf, type FilmRuntime } from './render'
 
 const media = (ext: 'mp4' | 'wav', letter: string) => letter.repeat(64) + '.' + ext
 const video = (asset: string): FilmSource => ({ asset, kind: 'video', duration: 1, name: '画面' })
@@ -42,6 +42,52 @@ function cut(a: FilmSource, b: FilmSource, voice: FilmSource): Cut {
   }
 }
 
+/**
+ * FFmpeg and ffprobe without either. It lists `encoders`; `refuses` says which of them fail here, at what width; and what
+ * it is asked to export comes out as `film` says.
+ */
+function fakeFfmpeg(film: Cut, encoders: string[], refuses: (encoder: string, width: number) => boolean = () => false) {
+  const runs: string[][] = []
+  const value = (args: string[], option: string) => args[args.indexOf(option) + 1]!
+  const streams = [
+    {
+      codec_type: 'video',
+      width: film.width,
+      height: film.height,
+      avg_frame_rate: `${film.fps}/1`,
+      nb_read_frames: `${pictureLength(film)}`,
+    },
+    { codec_type: 'audio' },
+  ]
+  const process: FilmRuntime['process'] = {
+    async run({ command, args, onLine }) {
+      runs.push(args)
+      if (command === 'ffprobe') {
+        const duration = basename(args.at(-1)!).startsWith('film.') ? pictureLength(film) / film.fps : 10
+        onLine?.('stdout', JSON.stringify({ format: { duration: `${duration}` }, streams }))
+        return { code: 0, tail: [] }
+      }
+      const width = Number(/color=s=(\d+)x/.exec(args.join(' '))?.[1] ?? film.width)
+      if (args.includes('-c:v') && refuses(value(args, '-c:v'), width)) return { code: 1, tail: ['Error while opening encoder'] }
+      const still = args.find((arg) => arg.endsWith('frame-%d.png'))
+      if (still) await Promise.all([0, 1, 2].map((n) => writeFile(still.replace('%d', `${n}`), '')))
+      return { code: 0, tail: [] }
+    },
+  }
+  return {
+    runtime: { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', encoders, process },
+    /** The encoders tried, in order, and the runs that made the film. */
+    tried: () => runs.filter((args) => args.at(-1) === '-' && args.includes('-c:v')).map((args) => value(args, '-c:v')),
+    encoded: () => runs.filter((args) => args.at(-1) !== '-' && args.includes('-c:v')),
+  }
+}
+
+let folder: string
+beforeAll(async () => {
+  folder = await mkdtemp(join(tmpdir(), 'picreation-render-'))
+})
+afterAll(() => rm(folder, { recursive: true, force: true }))
+
 describe('film render', () => {
   it('locates blank cues and accepts audio rounded to the nearest sample', async () => {
     const frame = video(media('mp4', 'd'))
@@ -68,7 +114,7 @@ describe('film render', () => {
     const value = cut(source, source, voice)
     value.clips[0]!.inFrame = 24
     value.sounds[0]!.start = 30
-    const check = await preflightCut(value, async () => undefined, { encoders: [], format: 'mp4' })
+    const check = await preflightCut(value, async () => undefined, { runtime: fakeFfmpeg(value, []).runtime, format: 'mp4' })
     expect(check.errors.map((error) => error.code)).toEqual(
       expect.arrayContaining(['missing-media', 'source-range', 'audio-overflow', 'encoder']),
     )
@@ -93,18 +139,82 @@ describe('film render', () => {
   it('preflights the required audio encoder only for audible sounds', async () => {
     const source = video(media('mp4', 'c'))
     const value = cut(source, source, sound(media('wav', 'd')))
-    const withAudio = await preflightCut(value, async () => '/approved/media', { encoders: ['mpeg4'], format: 'mp4' })
+    const { runtime } = fakeFfmpeg(value, ['libx264'])
+    const withAudio = await preflightCut(value, async () => '/approved/media', { runtime, format: 'mp4' })
     expect(withAudio.errors).toContainEqual(expect.objectContaining({ code: 'encoder', message: '本机没有可用的音频编码器' }))
 
     value.muted = ['dialogue']
-    const silent = await preflightCut(value, async () => '/approved/media', { encoders: ['mpeg4'], format: 'mp4' })
+    const silent = await preflightCut(value, async () => '/approved/media', { runtime, format: 'mp4' })
     expect(silent.errors).not.toContainEqual(expect.objectContaining({ message: '本机没有可用的音频编码器' }))
+  })
+
+  const h264 = ['libsvtav1', 'libx264', 'h264_videotoolbox', 'h264_mf', 'h264_amf', 'h264_vaapi', 'h264_qsv', 'h264_nvenc']
+  it.each([
+    { listed: h264, broken: [], encoder: 'h264_nvenc', codec: 'H.264' },
+    { listed: h264, broken: ['h264_nvenc'], encoder: 'h264_qsv', codec: 'H.264' },
+    { listed: h264, broken: h264.slice(6), encoder: 'h264_vaapi', codec: 'H.264' },
+    { listed: h264, broken: h264.slice(5), encoder: 'h264_amf', codec: 'H.264' },
+    { listed: h264, broken: h264.slice(4), encoder: 'h264_mf', codec: 'H.264' },
+    { listed: h264, broken: h264.slice(3), encoder: 'h264_videotoolbox', codec: 'H.264' },
+    { listed: h264, broken: h264.slice(2), encoder: 'libx264', codec: 'H.264' },
+    { listed: ['mpeg4', 'libsvtav1', 'h264_nvenc'], broken: ['h264_nvenc'], encoder: 'libsvtav1', codec: 'AV1' },
+  ])('makes an MP4 with $encoder when $broken do not work here', async ({ listed, broken, encoder, codec }) => {
+    const source = video(media('mp4', 'c'))
+    const value = { ...cut(source, source, sound(media('wav', 'd'))), sounds: [] }
+    const { runtime, encoded } = fakeFfmpeg(value, [...listed, 'aac'], (name) => broken.includes(name))
+    const check = await preflightCut(value, async () => '/approved/media', { runtime, format: 'mp4' })
+    expect(check).toMatchObject({ codec, errors: [] })
+    expect(check.warnings.map((warning) => warning.message)).toEqual(
+      codec === 'AV1' ? ['本机没有 H.264 编码器，将使用 AV1，旧设备可能无法播放'] : [],
+    )
+    await renderCut({ cut: value, runtime, resolve: () => '/approved/media', dir: join(folder, encoder), format: 'mp4', captions: 'none' })
+    expect(encoded().map((args) => args[args.indexOf('-c:v') + 1])).toEqual([encoder])
+  })
+
+  it('says there is no encoder when neither H.264 nor AV1 works, whatever else FFmpeg lists', async () => {
+    const source = video(media('mp4', 'c'))
+    const value = cut(source, source, sound(media('wav', 'd')))
+    const { runtime } = fakeFfmpeg(value, ['mpeg4', 'h264_nvenc', 'aac'], (name) => name === 'h264_nvenc')
+    const check = await preflightCut(value, async () => '/approved/media', { runtime, format: 'mp4' })
+    expect(check.errors).toEqual([{ code: 'encoder', message: '本机没有可用的视频编码器' }])
+    expect(check.codec).toBeUndefined()
+  })
+
+  it('tries the encoders once for each size, and again when the FFmpeg in use changes', async () => {
+    const source = video(media('mp4', 'c'))
+    const hd = { ...cut(source, source, sound(media('wav', 'd'))), width: 1920, height: 1080 }
+    const listed = ['h264_nvenc', 'libx264', 'aac']
+    const { runtime, tried } = fakeFfmpeg(hd, listed, (name, width) => name === 'h264_nvenc' && width > 4096)
+    const check = (value: Cut, tools: FilmRuntime = runtime) => preflightCut(value, async () => '/approved/media', { runtime: tools })
+    await check(hd)
+    await check(hd)
+    expect(tried()).toEqual(['h264_nvenc'])
+    await check({ ...hd, width: 7680, height: 4320 })
+    expect(tried()).toEqual(['h264_nvenc', 'h264_nvenc', 'libx264'])
+    await check(hd, { ...runtime, encoders: [...listed] })
+    expect(tried()).toHaveLength(4)
+  })
+
+  it('exports with the next encoder after one that passed its trial failed on the film', async () => {
+    const source = video(media('mp4', 'c'))
+    const value = cut(source, source, sound(media('wav', 'd')))
+    let full = false
+    const { runtime, encoded } = fakeFfmpeg(value, ['h264_nvenc', 'libx264', 'aac'], (name) => name === 'h264_nvenc' && full)
+    const save = () =>
+      renderCut({ cut: value, runtime, resolve: () => '/approved/media', dir: join(folder, 'full'), format: 'mp4', captions: 'none' })
+    await preflightCut(value, async () => '/approved/media', { runtime })
+    full = true
+    await expect(save()).rejects.toThrow('FFmpeg 导出失败')
+    await save()
+    expect(encoded().map((args) => args[args.indexOf('-c:v') + 1])).toEqual(['h264_nvenc', 'libx264'])
   })
 })
 
 describe('real FFmpeg export', () => {
   let directory = ''
   let processes: ReturnType<typeof localProcesses> | undefined
+  const encoders = ['libsvtav1', 'libvpx-vp9', 'aac', 'libopus']
+  const runtime = (): FilmRuntime => ({ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', encoders, process: processes! })
   afterAll(async () => {
     await processes?.close()
     if (directory) await rm(directory, { recursive: true, force: true })
@@ -177,7 +287,7 @@ describe('real FFmpeg export', () => {
   ] as const)('decodes the exported %s with the %s subtitle option', async (format, captions) => {
     const exported = await renderCut({
       cut: cut(a, b, voice),
-      runtime: { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', encoders: ['mpeg4', 'libvpx-vp9', 'aac', 'libopus'], process: processes! },
+      runtime: runtime(),
       resolve: (asset) => paths.get(asset),
       dir: join(directory, captions),
       format,
@@ -198,10 +308,10 @@ describe('real FFmpeg export', () => {
     timeline.captions[0]!.text = 'Ferry'
     const exported = await renderCut({
       cut: timeline,
-      runtime: { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', encoders: ['mpeg4', 'aac'], process: processes! },
+      runtime: runtime(),
       resolve: (asset) => paths.get(asset),
       dir: join(directory, 'hd-caption'),
-      format: 'mp4',
+      format: 'webm',
       captions: 'burn',
     })
     const { data, info } = await (
@@ -224,10 +334,10 @@ describe('real FFmpeg export', () => {
     timeline.clips.push({ ...timeline.clips[0]!, id: 'c', transition: 'fade', transitionFrames: 6 })
     const exported = await renderCut({
       cut: timeline,
-      runtime: { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', encoders: ['mpeg4', 'aac'], process: processes! },
+      runtime: runtime(),
       resolve: (asset) => paths.get(asset),
       dir: join(directory, 'dissolve-and-fade'),
-      format: 'mp4',
+      format: 'webm',
       captions: 'none',
     })
     expect(exported.inspection.frames).toBe(72)
@@ -239,10 +349,10 @@ describe('real FFmpeg export', () => {
     timeline.clips.push({ ...timeline.clips[0]!, id: 'c', transition: 'dissolve', transitionFrames: 8 })
     const result = await renderCut({
       cut: timeline,
-      runtime: { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', encoders: ['mpeg4', 'aac'], process: processes! },
+      runtime: runtime(),
       resolve: (asset) => paths.get(asset),
       dir: join(directory, 'cut-then-dissolve'),
-      format: 'mp4',
+      format: 'webm',
       captions: 'none',
     })
     expect(result.inspection).toMatchObject({ frames: 72, fps: 24, audio: true })
@@ -263,10 +373,10 @@ describe('real FFmpeg export', () => {
     timeline.clips[0] = { ...timeline.clips[0]!, source: { asset, kind: 'image', name: '边缘' }, zoom: 2, panY: -1 }
     const result = await renderCut({
       cut: timeline,
-      runtime: { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', encoders: ['mpeg4', 'aac'], process: processes! },
+      runtime: runtime(),
       resolve: (id) => (id === asset ? file : paths.get(id)),
       dir: join(directory, 'enlarged'),
-      format: 'mp4',
+      format: 'webm',
       captions: 'none',
     })
     const pixels = await sharp(result.inspection.framesAt.first).removeAlpha().raw().toBuffer()
@@ -281,10 +391,10 @@ describe('real FFmpeg export', () => {
     timeline.clips[1] = { ...timeline.clips[1]!, transition: 'cut', transitionFrames: 0 }
     const exported = await renderCut({
       cut: timeline,
-      runtime: { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', encoders: ['mpeg4', 'aac'], process: processes! },
+      runtime: runtime(),
       resolve: (asset) => paths.get(asset),
       dir: join(directory, 'first-fade'),
-      format: 'mp4',
+      format: 'webm',
       captions: 'none',
     })
     expect(exported.inspection).toMatchObject({ width: 64, height: 36, fps: 24, frames: 48 })

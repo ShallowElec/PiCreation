@@ -127,8 +127,7 @@ export function filmRoutes({ current, components, emit, library }: KernelParts, 
       const resolve = resolveAsset(session)
       const media = await preflightCut(output.cut, resolve, { captions: output.captions })
       if (media.errors.length) return media
-      const { encoders } = await runtime()
-      return preflightCut(output.cut, resolve, { format: output.format, captions: output.captions, encoders })
+      return preflightCut(output.cut, resolve, { format: output.format, captions: output.captions, runtime: await runtime() })
     },
     async filmAudioSource(documentId, episodeId, cutId, clipId, ctx) {
       requireScope(ctx.principal, 'edit')

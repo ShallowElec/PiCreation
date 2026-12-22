@@ -98,6 +98,21 @@ it('fills the preflight side with current cut media and output details before a 
   expect(page.tagged('img').map((image) => image.src)).toEqual([`assets/${asset('a', 'png')}`])
 })
 
+it('names the codec beside the format, and warns when old devices may not play it', async () => {
+  const warning = '本机没有 H.264 编码器，将使用 AV1，旧设备可能无法播放'
+  vi.spyOn(api, 'checkFilm').mockResolvedValue({
+    durationFrames: 48,
+    codec: 'AV1',
+    errors: [],
+    warnings: [{ code: 'encoder', message: warning }],
+  })
+  const page = mount(<ExportDialog store={store} episode={episode()} onClose={vi.fn()} onSelect={vi.fn()} />)
+  await page.settle()
+
+  expect(page.text()).toContain('MP4AV1')
+  expect(page.text()).toContain(warning)
+})
+
 it('shows only a completed kernel export with its real video, inspection frames and downloads', async () => {
   vi.spyOn(api, 'checkFilm').mockResolvedValue({ durationFrames: 48, errors: [], warnings: [] })
   vi.spyOn(api, 'exportFilm').mockResolvedValue(exportRecord())

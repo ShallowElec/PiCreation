@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import * as act from '../actions'
 import { api, randomId } from '../bridge'
 import { holds, type Store } from '../store'
+import { Chip } from '../ui/labels'
 import './exportDialog.css'
 
 export interface ExportDialogProps {
@@ -123,7 +124,10 @@ function Preflight({
           <strong>待导出预检</strong>
           <small>{cut.name}</small>
         </div>
-        <span>{formats.find((format) => format.value === output.format)?.label}</span>
+        <span>
+          {formats.find((format) => format.value === output.format)?.label}
+          {!checking && preflight?.codec && <Chip>{preflight.codec}</Chip>}
+        </span>
       </div>
       <PreviewStrip cut={cut} />
       <p className="film-export-preflight-meta">

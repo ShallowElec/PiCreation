@@ -3,7 +3,7 @@ import { access, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { CancelSignal, ProcessService } from '@picreation/plugin-api'
 import { cutSchema, audible, fadeFrames, pictureLength, type Cut, type FilmClip, type FilmSource, type SoundClip } from '../shared/timeline'
-import type { CaptionExport, ExportFormat, FilmIssue, FilmPreflight } from '../shared/filmExport'
+import type { CaptionExport, ExportFormat, FilmCodec, FilmIssue, FilmPreflight } from '../shared/filmExport'
 export type { ExportFormat, FilmPreflight } from '../shared/filmExport'
 export type ResolveFilmAsset = (asset: string) => string | undefined | Promise<string | undefined>
 
@@ -85,9 +85,84 @@ export function renderedFrames(cut: Cut): number {
   return pictureLength(cut)
 }
 
-function encoderFor(format: ExportFormat, encoders: readonly string[]): string | undefined {
-  const preferred = format === 'mp4' ? ['libx264', 'libsvtav1', 'mpeg4'] : ['libvpx-vp9', 'libaom-av1', 'libvpx']
-  return preferred.find((encoder) => encoders.includes(encoder))
+/** A video encoder at a visually clean constant quality; left to its defaults, most aim at a low bitrate instead. */
+interface VideoEncoder {
+  name: string
+  codec: FilmCodec
+  args: string[]
+  /** For one that only takes frames in the graphics card's memory: what opens the card, and the filter that puts them there. */
+  upload?: { device: string[]; filter: string }
+}
+
+/** In the order they are tried. The computer's own H.264 comes first: an FFmpeg under the LGPL, as the app's is, has no libx264. */
+const VIDEO_ENCODERS: Record<ExportFormat, VideoEncoder[]> = {
+  mp4: [
+    {
+      name: 'h264_nvenc',
+      codec: 'H.264',
+      args: ['-preset', 'p5', '-tune', 'hq', '-rc', 'vbr', '-cq', '19', '-b:v', '0', '-pix_fmt', 'yuv420p'],
+    },
+    { name: 'h264_qsv', codec: 'H.264', args: ['-global_quality', '20', '-pix_fmt', 'nv12'] },
+    {
+      name: 'h264_vaapi',
+      codec: 'H.264',
+      args: ['-rc_mode', 'CQP', '-qp', '20'],
+      upload: { device: ['-init_hw_device', 'vaapi=card', '-filter_hw_device', 'card'], filter: 'format=nv12,hwupload' },
+    },
+    {
+      name: 'h264_amf',
+      codec: 'H.264',
+      args: ['-quality', 'quality', '-rc', 'cqp', '-qp_i', '19', '-qp_p', '19', '-qp_b', '21', '-pix_fmt', 'yuv420p'],
+    },
+    { name: 'h264_mf', codec: 'H.264', args: ['-rate_control', 'quality', '-quality', '80', '-pix_fmt', 'nv12'] },
+    // Intel Macs have no constant quality, which FFmpeg refuses there.
+    { name: 'h264_videotoolbox', codec: 'H.264', args: ['-q:v', '65', '-pix_fmt', 'yuv420p'] },
+    { name: 'libx264', codec: 'H.264', args: ['-crf', '18', '-pix_fmt', 'yuv420p'] },
+    { name: 'libsvtav1', codec: 'AV1', args: ['-preset', '8', '-crf', '20', '-pix_fmt', 'yuv420p'] },
+  ],
+  webm: [{ name: 'libvpx-vp9', codec: 'VP9', args: ['-crf', '32', '-b:v', '0', '-pix_fmt', 'yuv420p'] }],
+}
+
+/** Long enough for a card that is waking up; a driver that hangs answers never. */
+const TRIAL_MS = 20_000
+
+/** Whether `encoder` works on this computer for a film like `cut`: that FFmpeg lists it says nothing of the card, its driver or its sizes. */
+async function works(runtime: FilmRuntime, encoder: VideoEncoder, { width, height, fps }: Cut): Promise<boolean> {
+  const picture = `color=s=${width}x${height}:r=${fps},${encoder.upload?.filter ?? 'format=yuv420p'}`
+  const ended = await runtime.process.run({
+    name: 'FFmpeg',
+    command: runtime.ffmpeg,
+    args: [
+      // A computer without the card is no error to log.
+      ...['-hide_banner', '-loglevel', 'quiet', ...(encoder.upload?.device ?? []), '-filter_complex', picture],
+      // As MP4 asks for it; an encoder that cannot give its header apart only fails there.
+      ...['-frames:v', '4', '-c:v', encoder.name, ...encoder.args, '-flags', '+global_header', '-f', 'null', '-'],
+    ],
+    timeoutMs: TRIAL_MS,
+  })
+  return ended.code === 0
+}
+
+/** What each kind of film came down to, by the list of encoders tried: that list is made anew when the FFmpeg in use changes. */
+const chosen = new WeakMap<readonly string[], Map<string, Promise<VideoEncoder | undefined>>>()
+const kindOf = (format: ExportFormat, cut: Cut) => [format, cut.width, cut.height, cut.fps].join(' ')
+
+/** The encoder to use for a film like `cut`: the first of `format`'s that works here. */
+function videoEncoder(runtime: FilmRuntime, format: ExportFormat, cut: Cut): Promise<VideoEncoder | undefined> {
+  const answers = chosen.get(runtime.encoders) ?? new Map<string, Promise<VideoEncoder | undefined>>()
+  chosen.set(runtime.encoders, answers)
+  const kind = kindOf(format, cut)
+  let answer = answers.get(kind)
+  if (!answer) {
+    answer = (async () => {
+      for (const encoder of VIDEO_ENCODERS[format])
+        if (runtime.encoders.includes(encoder.name) && (await works(runtime, encoder, cut))) return encoder
+    })()
+    answers.set(kind, answer)
+    // An FFmpeg that could not be started says nothing about its encoders.
+    answer.catch(() => answers.delete(kind))
+  }
+  return answer
 }
 
 function audioEncoderFor(format: ExportFormat, encoders: readonly string[]): string | undefined {
@@ -99,7 +174,7 @@ function audioEncoderFor(format: ExportFormat, encoders: readonly string[]): str
 export async function preflightCut(
   cutInput: Cut,
   resolve: ResolveFilmAsset,
-  options?: { format?: ExportFormat; captions?: CaptionExport; encoders?: readonly string[] },
+  options?: { format?: ExportFormat; captions?: CaptionExport; runtime?: FilmRuntime },
 ): Promise<FilmPreflight> {
   const cut = cutSchema.parse(cutInput)
   const errors: FilmIssue[] = []
@@ -108,10 +183,12 @@ export async function preflightCut(
   const sounds = cut.sounds.filter((sound) => audible(cut, sound.track))
   const durationFrames = renderedFrames(cut)
   if (!clips.length || !durationFrames) errors.push({ code: 'empty-picture', message: '没有可导出的画面' })
-  if (options?.encoders && !encoderFor(options.format ?? 'mp4', options.encoders)) {
-    errors.push({ code: 'encoder', message: '本机没有可用的视频编码器' })
-  }
-  if (options?.encoders && sounds.length && !audioEncoderFor(options.format ?? 'mp4', options.encoders)) {
+  const format = options?.format ?? 'mp4'
+  const encoder = options?.runtime && (await videoEncoder(options.runtime, format, cut))
+  if (options?.runtime && !encoder) errors.push({ code: 'encoder', message: '本机没有可用的视频编码器' })
+  if (format === 'mp4' && encoder?.codec === 'AV1')
+    warnings.push({ code: 'encoder', message: '本机没有 H.264 编码器，将使用 AV1，旧设备可能无法播放' })
+  if (options?.runtime && sounds.length && !audioEncoderFor(format, options.runtime.encoders)) {
     errors.push({ code: 'encoder', message: '本机没有可用的音频编码器' })
   }
   for (const [index, clip] of clips.entries()) {
@@ -158,7 +235,7 @@ export async function preflightCut(
   if (cut.sounds.length && !sounds.length) {
     warnings.push({ code: 'muted-sound', message: '全部声音轨已静音' })
   }
-  return { durationFrames, errors, warnings }
+  return { durationFrames, ...(encoder ? { codec: encoder.codec } : {}), errors, warnings }
 }
 
 /** Escapes SRT syntax by making each cue a single block; FFmpeg reads this sidecar, never caption text in a filter. */
@@ -328,6 +405,7 @@ function filterGraph(
   cut: Cut,
   captions: CaptionExport,
   duration: number,
+  encoder: VideoEncoder,
 ): { graph: string; video: string; audio?: string } {
   const visual = inputs.filter((input) => input.clip)
   const graph = visual.map((input) => clipVideo(input, cut))
@@ -366,6 +444,10 @@ function filterGraph(
   if (captions === 'burn') {
     graph.push(`[${label}]subtitles=filename=captions.srt:force_style='${captionStyle(cut)}'[burned]`)
     label = 'burned'
+  }
+  if (encoder.upload) {
+    graph.push(`[${label}]${encoder.upload.filter}[uploaded]`)
+    label = 'uploaded'
   }
   const audio: string[] = []
   let audioOffset = 0
@@ -470,10 +552,10 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   const check = await preflightCut(cut, options.resolve, {
     format: options.format,
     captions: options.captions,
-    encoders: options.runtime.encoders,
+    runtime: options.runtime,
   })
   if (check.errors.length) throw new Error(check.errors.map((issue) => issue.message).join('；'))
-  const encoder = encoderFor(options.format, options.runtime.encoders)
+  const encoder = await videoEncoder(options.runtime, options.format, cut)
   if (!encoder) throw new Error('本机没有可用的视频编码器')
   await mkdir(options.dir, { recursive: true })
   const inputs: SourceInput[] = []
@@ -509,14 +591,14 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   const srt = srtOf(cut)
   const captions = join(options.dir, 'captions.srt')
   if (options.captions !== 'none' && srt) await writeFile(captions, srt, 'utf8')
-  const args = ['-hide_banner', '-loglevel', 'error', '-y']
+  const args = ['-hide_banner', '-loglevel', 'error', '-y', ...(encoder.upload?.device ?? [])]
   for (const input of inputs) {
     if (input.source.kind === 'image')
       args.push('-loop', '1', '-framerate', String(cut.fps), '-t', number(seconds(input.clip!.frames, cut.fps)))
     args.push('-i', input.path)
   }
   if (options.captions === 'embedded' && srt) args.push('-i', captions)
-  const graph = filterGraph(inputs, cut, options.captions === 'burn' && srt ? 'burn' : 'none', duration)
+  const graph = filterGraph(inputs, cut, options.captions === 'burn' && srt ? 'burn' : 'none', duration, encoder)
   args.push('-filter_complex', graph.graph, '-map', `[${graph.video}]`)
   if (graph.audio) args.push('-map', `[${graph.audio}]`)
   else args.push('-an')
@@ -526,9 +608,8 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   if (graph.audio && !audioEncoder) throw new Error('本机没有可用的音频编码器')
   args.push(
     '-c:v',
-    encoder,
-    '-pix_fmt',
-    'yuv420p',
+    encoder.name,
+    ...encoder.args,
     ...(graph.audio ? ['-c:a', audioEncoder!] : []),
     ...(options.format === 'mp4' ? ['-movflags', '+faststart'] : []),
     '-t',
@@ -544,6 +625,10 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
       if (match) options.progress?.(Math.min(0.99, Number(match[1]) / 1_000_000 / duration))
       if (line === 'progress=end') options.progress?.(1)
     },
+  }).catch((error: unknown) => {
+    // A card may have stopped working since it was tried, as when a model fills its memory: the next export tries again.
+    if (!options.signal?.aborted) chosen.get(options.runtime.encoders)?.delete(kindOf(options.format, cut))
+    throw error
   })
   const output = join(options.dir, `film.${options.format}`)
   const inspection = await inspect(options.runtime, output, options.dir, options.signal)

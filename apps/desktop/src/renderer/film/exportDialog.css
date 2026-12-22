@@ -159,12 +159,10 @@
   gap: 12px;
 }
 .film-export-preflight-head strong,
-.film-export-preflight-head small,
-.film-export-preflight-head span {
+.film-export-preflight-head small {
   display: block;
 }
 .film-export-preflight-head small,
-.film-export-preflight-head span,
 .film-export-preflight-meta {
   color: var(--sr-t3);
   font-size: 12px;
@@ -172,9 +170,12 @@
 .film-export-preflight-head small {
   margin-top: 3px;
 }
-.film-export-preflight-head span {
+.film-export-preflight-head > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   color: var(--sr-t2);
-  text-align: right;
+  font-size: 12px;
 }
 .film-export-preview-strip {
   display: grid;

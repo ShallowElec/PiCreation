@@ -1,7 +1,8 @@
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { Components } from '../components'
 import { activeEpisode, emptyFilm, type Film } from '../shared/film'
 import type { Principal } from '../shared/auth'
 import type { Cut, FilmSource } from '../shared/timeline'
@@ -28,9 +29,12 @@ const output = async () => ({
   documentId: (await kernel.session()).documentId,
   episodeId: film.activeEpisode,
   cut: activeEpisode(film).cuts.find((item) => item.id === activeEpisode(film).activeCut)!,
-  format: 'mp4' as const,
+  format: 'webm' as const,
   captions: 'none' as const,
 })
+
+/** The installed FFmpeg without the encoders that need a graphics card, which a test leaves alone. */
+const encoders = ['libsvtav1', 'libvpx-vp9', 'aac', 'libopus']
 
 const wav = (seconds = 1, rate = 8_000) => {
   const samples = Math.floor(seconds * rate)
@@ -69,6 +73,10 @@ async function save(value = film) {
 }
 
 beforeEach(async () => {
+  const { found } = Components.prototype
+  vi.spyOn(Components.prototype, 'found').mockImplementation(async function (this: Components, ...args) {
+    return { ...(await found.apply(this, args)), encoders }
+  })
   root = await mkdtemp(join(tmpdir(), 'picreation-film-route-'))
   kernel = await createKernel({ dataDir: join(root, 'data'), projectsDir: join(root, 'projects'), version: '1.0', fakeBackend: true })
   const sharp = await loadSharp()
@@ -115,6 +123,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await kernel.close()
+  vi.restoreAllMocks()
   await rm(root, { recursive: true, force: true })
 })
 
