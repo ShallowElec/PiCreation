@@ -493,19 +493,24 @@ function clipPictures(input: ClipInput, cut: Cut): string[] {
   return filters
 }
 
+/**
+ * The filters that take `length` seconds of a file's sound from `start` on, silent for as long as it has none there: a
+ * recording's microphone may start after its picture.
+ */
+export const soundFrom = (start: number, length: number): string[] => [
+  `atrim=start=${number(start)}:duration=${number(length)}`,
+  `asetpts=PTS-${number(start)}/TB`,
+  'aresample=async=1:first_pts=0',
+]
+
 const clipSound = (clip: FilmClip, cut: Cut): string[] => [
-  `atrim=start=${number(seconds(clip.inFrame, cut.fps))}:duration=${number(seconds(clip.frames * clip.speed, cut.fps))}`,
-  'asetpts=PTS-STARTPTS',
+  ...soundFrom(seconds(clip.inFrame, cut.fps), seconds(clip.frames * clip.speed, cut.fps)),
   ...atempo(clip.speed),
   `volume=${number(clip.volume)}`,
 ]
 
 function trackSound(sound: SoundClip, cut: Cut): string[] {
-  const filters = [
-    `atrim=start=${number(seconds(sound.inFrame, cut.fps))}:duration=${number(seconds(sound.frames, cut.fps))}`,
-    'asetpts=PTS-STARTPTS',
-    `volume=${number(sound.volume)}`,
-  ]
+  const filters = [...soundFrom(seconds(sound.inFrame, cut.fps), seconds(sound.frames, cut.fps)), `volume=${number(sound.volume)}`]
   if (sound.fadeIn) filters.push(`afade=t=in:st=0:d=${number(seconds(Math.min(sound.fadeIn, sound.frames), cut.fps))}`)
   if (sound.fadeOut)
     filters.push(
