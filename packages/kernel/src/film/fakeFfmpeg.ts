@@ -14,14 +14,14 @@ const HEADS: Record<string, number[]> = {
 const write = (file: string) => writeFile(file, new Uint8Array(HEADS[extname(file)] ?? []))
 
 /**
- * It lists `encoders`; `refuses` says which of them fail here, at what width, in their trial or on the film; `state` is
- * what there is to a file, by its path, or to a filter it is asked about; and what it is asked to export comes out as
- * `film` says.
+ * It lists `encoders`; `refuses` says which of them fail here, at what width, in their trial or on the film, or hang in
+ * their driver, where not even a kill ends them; `state` is what there is to a file, by its path, or to a filter it is
+ * asked about; and what it is asked to export comes out as `film` says.
  */
 export function fakeFfmpeg(
   film: Cut,
   encoders: string[],
-  refuses: (encoder: string, width: number, trial: boolean) => boolean = () => false,
+  refuses: (encoder: string, width: number, trial: boolean) => boolean | 'hangs' = () => false,
   state: Record<
     string,
     | 'warned about'
@@ -70,8 +70,9 @@ export function fakeFfmpeg(
         return { code: 0, tail: [] }
       }
       const width = Number(/color=s=(\d+)x/.exec(args.join(' '))?.[1] ?? film.width)
-      if (args.includes('-c:v') && refuses(value(args, '-c:v'), width, args.at(-1) === '-'))
-        return { code: 1, tail: ['Error while opening encoder'] }
+      const refused = args.includes('-c:v') && refuses(value(args, '-c:v'), width, args.at(-1) === '-')
+      if (refused === 'hangs') return new Promise(() => undefined)
+      if (refused) return { code: 1, tail: ['Error while opening encoder'] }
       if (states.includes('without a picture that decodes')) return { code: 1, tail: ['Error while decoding'] }
       if (states.includes('too large for the disk')) {
         onLine?.('stderr', '[out#0/mp4 @ 0x55] Error writing trailer: No space left on device')

@@ -167,8 +167,15 @@ const VIDEO_ENCODERS: Record<ExportFormat, VideoEncoder[]> = {
 /** Long enough for a card that is waking up; a driver that hangs answers never. */
 const TRIAL_MS = 20_000
 
+/**
+ * The encoders whose trial hung in the driver, by the list they are in, which is made anew when the FFmpeg in use changes.
+ * None is tried again: each trial would leave one more FFmpeg there, which not even a kill ends.
+ */
+const hung = new WeakMap<readonly string[], Set<VideoEncoder>>()
+
 /** Whether `encoder` works on this computer for a film like `cut`: that FFmpeg lists it says nothing of the card, its driver or its sizes. */
 async function works(runtime: FilmRuntime, encoder: VideoEncoder, { width, height, fps }: Cut): Promise<boolean> {
+  if (hung.get(runtime.encoders)?.has(encoder)) return false
   const picture = `color=s=${width}x${height}:r=${fps},${encoder.upload?.filter ?? 'format=yuv420p'}`
   const trial = runtime.process.run({
     name: 'FFmpeg',
@@ -181,8 +188,9 @@ async function works(runtime: FilmRuntime, encoder: VideoEncoder, { width, heigh
     ],
     timeoutMs: TRIAL_MS,
   })
-  // One that hangs in its driver does not end even once killed.
-  return (await within(trial, TRIAL_MS + ENDS_MS)) && (await trial).code === 0
+  if (await within(trial, TRIAL_MS + ENDS_MS)) return (await trial).code === 0
+  hung.set(runtime.encoders, (hung.get(runtime.encoders) ?? new Set<VideoEncoder>()).add(encoder))
+  return false
 }
 
 /** For how long an encoder that failed is passed over: a card that a model had filled is free again once the model goes. */

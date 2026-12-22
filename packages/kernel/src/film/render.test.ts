@@ -203,13 +203,23 @@ describe('film render', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     onTestFinished(() => void vi.useRealTimers())
     const value = cut(video(media('mp4', 'c')), video(media('mp4', 'c')), sound(media('wav', 'd')))
-    const { runtime } = fakeFfmpeg(value, ['h264_nvenc', 'libsvtav1', 'aac'])
-    const process: FilmRuntime['process'] = {
-      run: (spec) => (spec.args.includes('h264_nvenc') ? new Promise(() => undefined) : runtime.process.run(spec)),
-    }
-    const check = preflightCut(value, async () => '/approved/media', { runtime: { ...runtime, process } })
+    const { runtime } = fakeFfmpeg(value, ['h264_nvenc', 'libsvtav1', 'aac'], (name) => name === 'h264_nvenc' && 'hangs')
+    const check = preflightCut(value, async () => '/approved/media', { runtime })
     await vi.advanceTimersByTimeAsync(35_000)
     expect((await check).codec).toBe('AV1')
+  })
+
+  it('tries an encoder that hung no more, whatever the size, as each trial leaves an FFmpeg in the driver', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    onTestFinished(() => void vi.useRealTimers())
+    const value = cut(video(media('mp4', 'c')), video(media('mp4', 'c')), sound(media('wav', 'd')))
+    const { runtime, tried } = fakeFfmpeg(value, ['h264_nvenc', 'libsvtav1', 'aac'], (name) => name === 'h264_nvenc' && 'hangs')
+    for (const width of [64, 64, 128]) {
+      const check = preflightCut({ ...value, width }, async () => '/approved/media', { runtime })
+      await vi.advanceTimersByTimeAsync(86_400_000)
+      await check
+    }
+    expect(tried()).toEqual(['h264_nvenc', 'libsvtav1', 'libsvtav1', 'libsvtav1'])
   })
 
   it('starts the film over with the next encoder when one that passed its trial gives up in the middle, and tells of AV1', async () => {
