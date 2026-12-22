@@ -290,6 +290,7 @@ export function ProjectCard({
   }, [store, loseKeys])
   const key = homeProjectKey(p)
   const favorite = organization.favorites.includes(key)
+  const wholeName = p.elsewhere ? `${p.name}（外部）` : p.name
   const rename = (name: string, keyed: boolean) => {
     setRenaming(false)
     if (keyed) opener.current?.focus()
@@ -329,7 +330,7 @@ export function ProjectCard({
           {renaming ? (
             <RenameField name={p.name} label="项目名称" done={rename} />
           ) : (
-            <h2 className="home-card-name" data-tip={p.elsewhere ? `${p.name}（外部）` : p.name}>
+            <h2 className="home-card-name" data-tip={wholeName} aria-description={wholeName}>
               {p.name}
             </h2>
           )}
