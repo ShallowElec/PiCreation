@@ -251,7 +251,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   const goHome = () => {
     setPendingConfirm(null)
     setLocalError('')
-    void leave(() => store.set({ home: true, library: false, workspace: 'canvas', storyAt: null }))
+    void leave(() => store.set({ home: true, library: false, workspace: 'canvas', storyAt: null, focusShot: shotId }))
   }
 
   const locateOnCanvas = (nodeId: string) => {

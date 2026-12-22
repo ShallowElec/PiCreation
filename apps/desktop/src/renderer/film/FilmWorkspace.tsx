@@ -379,6 +379,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     event.currentTarget.setPointerCapture(event.pointerId)
   }
   const chosen = cut.clips.find((c) => c.id === selected)
+  const shot = shotToShow(opened, frame, chosen, range?.clip)
   const placeholders = cut.clips.filter((c) => !c.excluded && !c.source)
   const loose = story.shots.filter((s) => !cut.clips.some((c) => c.shotId === s.id)).length
   const reviewCount = episode.reviews.filter((r) => r.cutId === cut.id && r.status === 'open').length
@@ -387,7 +388,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       <header className="story-topbar">
         <div className="story-topbar-left">
           {own && (
-            <button type="button" className="project-home" onClick={() => void go('canvas', undefined, true)}>
+            <button type="button" className="project-home" onClick={() => void go('canvas', shot, true)}>
               <icon.Back />
               项目
             </button>
@@ -401,7 +402,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
         <WorkspaceTabs
           active="edit"
           onSelect={(next) => {
-            if (next !== 'edit') void go(next, shotToShow(opened, frame, chosen, range?.clip))
+            if (next !== 'edit') void go(next, shot)
           }}
         />
         <div className="story-topbar-right">

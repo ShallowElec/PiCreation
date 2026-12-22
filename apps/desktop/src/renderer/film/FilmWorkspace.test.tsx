@@ -22,7 +22,7 @@ function cutPage(focusShot: string) {
   const clips = ['s1', 's3', 's8'].map((shotId) => ({ ...makePicture(24), shotId }))
   const film = replaceEpisode(emptyFilm(), { ...episode!, cuts: [{ ...episode!.cuts[0]!, clips }] })
   const project = { name: '潮汐来信', dir: '/projects/tide' }
-  const session = { project, document: docOf(film), rev: 0, runs: [], principal: { scopes: ['view', 'edit'] } }
+  const session = { project, document: docOf(film), rev: 0, runs: [], principal: { scopes: ['view', 'edit', 'own'] } }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   store.set({ workspace: 'edit', focusShot })
   const page = mount(<FilmWorkspace store={store} />)
@@ -39,8 +39,8 @@ it('opens at the shot asked for once, and an episode opened again where its play
   expect([asked, playhead()]).toEqual([72, 144])
 })
 
-it('hands the shot it was opened at on to the canvas while nobody moved the playhead', async () => {
+it.each(['画布', '项目'])('hands the shot it was opened at on to %s while nobody moved the playhead', async (way) => {
   const { store, page } = cutPage('s9')
-  await page.click('画布')
+  await page.click(way)
   expect(store.state).toMatchObject({ workspace: 'canvas', focusShot: 's9' })
 })
