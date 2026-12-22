@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { equal } from '@picreation/core'
 import { namedAccount, requireScope } from '../auth'
 import type { FilmJobs, FilmWork } from '../film/jobs'
-import { clipNamed, preflightCut, probe, renderCut, type FilmRuntime } from '../film/render'
+import { atempo, clipNamed, preflightCut, probe, renderCut, type FilmRuntime } from '../film/render'
 import { transcribe } from '../film/transcribe'
 import type { KernelParts } from '../parts'
 import { runSpecSchema, type ProcessSupervisor } from '../processes'
@@ -88,21 +88,6 @@ function rendering(processes: ProcessSupervisor): FilmRuntime['process'] {
 }
 
 const seconds = (frames: number, fps: number) => frames / fps
-
-function tempo(speed: number) {
-  const filters: string[] = []
-  let rest = speed
-  while (rest > 2) {
-    filters.push('atempo=2')
-    rest /= 2
-  }
-  while (rest < 0.5) {
-    filters.push('atempo=0.5')
-    rest *= 2
-  }
-  filters.push(`atempo=${rest}`)
-  return filters
-}
 
 export function filmRoutes(
   { current, components, library, logs, temp }: KernelParts,
@@ -198,7 +183,7 @@ export function filmRoutes(
               [
                 `atrim=start=${seconds(clip.inFrame, cut.fps)}:duration=${seconds(clip.frames * clip.speed, cut.fps)}`,
                 'asetpts=PTS-STARTPTS',
-                ...tempo(clip.speed),
+                ...atempo(clip.speed),
                 'aresample=48000',
                 'apad',
               ].join(','),

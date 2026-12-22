@@ -357,7 +357,8 @@ export async function probe(runtime: FilmRuntime, path: string, signal?: CancelS
   }
 }
 
-function atempo(speed: number): string[] {
+/** The filters that play a sound at `speed`. */
+export function atempo(speed: number): string[] {
   const filters: string[] = []
   let remaining = speed
   while (remaining > 2) {
