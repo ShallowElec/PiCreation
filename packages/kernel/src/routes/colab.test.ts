@@ -38,6 +38,8 @@ let asset: string
 /** What a task comes to, unless `onCli` has it run on `cli.commands`. */
 const execute = vi.fn<ColabCli['execute']>()
 let onCli: () => void
+/** Adds a picture with a result, which can be a task's base image, or one with a recipe and none. */
+let make: (source: boolean) => Promise<string>
 
 beforeEach(async () => {
   folder = await mkdtemp(join(tmpdir(), 'picreation-colab-'))
@@ -54,7 +56,7 @@ beforeEach(async () => {
     .toBuffer()
   asset = await kernel.importImage(file)
   const recipe = newPictureRecipe(defaultSettings([]), (await kernel.session()).backend, '海上的灯')
-  const make = async (source: boolean) => {
+  make = async (source) => {
     const result = await kernel.execute({
       command: 'node.create',
       args: {
@@ -377,12 +379,12 @@ it('lets no other task in while one runs or its GPU is being given back', async 
   stop.resolve()
 })
 
-it('starts one of two tasks confirmed at the same time', async () => {
+it('starts one of two tasks confirmed at the same time for two pictures', async () => {
   onCli()
   await kernel.colabConfigure('GPU')
   const [mine, theirs] = await Promise.all([
     kernel.colabPreview(node, asset),
-    kernel.dispatch('colabPreview', [node, asset], { client: 'another-tab' }) as Promise<ColabPreview>,
+    kernel.dispatch('colabPreview', [await make(false), asset], { client: 'another-tab' }) as Promise<ColabPreview>,
   ])
 
   const done = ended()
