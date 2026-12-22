@@ -628,17 +628,19 @@ it.each<[string, Outcome, Partial<Recipe>, string | undefined]>([
   ['stays when the kernel refuses the picture', { ok: false, code: 'failed', message: '画布已满', rev: 1 }, {}, '雾中灯塔'],
   ['stays when a picture is made of other words', made, { prompt: '另一句' }, '雾中灯塔'],
   ['stays when a picture is made without it, its model taking no words', made, { model: 'w' }, '雾中灯塔'],
-])('what was written on the empty canvas %s', async (_, outcome, drafted, left) => {
+])('what was written on the empty canvas %s', async (_, outcome, changed, left) => {
   vi.spyOn(console, 'warn').mockImplementationOnce(() => undefined)
-  vi.spyOn(api, 'execute').mockResolvedValue(outcome)
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue(outcome)
+  vi.spyOn(api, 'run').mockResolvedValue({})
   const store = storeOf({})
   const recipe = { ...act.newRecipe(store, '雾中灯塔'), model: 'm' }
   store.set({ backend: wordsAndNone(), start: { recipe } })
   let seen = {} as Seen
   const page = mountDrafting(store, (s) => (seen = s))
-  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], { ...recipe, ...drafted }))
-  await react(() => seen.drafting.finishDraft(false))
-  expect(store.state.start.recipe?.prompt).toBe(left)
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], recipe))
+  await page.settle(() => seen.drafting.changeDraft((d) => ({ ...d, recipe: { ...d.recipe, ...changed } })))
+  await react(() => seen.drafting.finishDraft(true))
+  expect([execute.mock.calls[0]?.[0].command, store.state.start.recipe?.prompt]).toEqual(['node.create', left])
 })
 
 it('a new picture being written is kept in this project, not run, before another opens from the canvas', async () => {
