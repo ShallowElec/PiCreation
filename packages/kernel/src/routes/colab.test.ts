@@ -4,12 +4,12 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type * as Colab from '../colab/cli'
 import { ColabCli, type ColabCliOptions } from '../colab/cli'
-import { Commands } from '../colab/testing'
+import { Commands, failed, SAID } from '../colab/testing'
 import { createKernel, type Kernel } from '../kernel'
 import { loadSharp } from '../loadSharp'
 import type { KernelParts } from '../parts'
 import { freshness, IMAGE, readImage, remakesSame } from '../shared/image'
-import type { ColabStatus } from '../shared/calls/colab'
+import type { ColabPreview, ColabStatus } from '../shared/calls/colab'
 import { shownSettings } from '../shared/recipe'
 import { defaultSettings } from '../shared/prefs'
 import { KernelError } from '../shared/rpc'
@@ -25,7 +25,7 @@ vi.mock('../colab/cli', async (importOriginal) => {
     ...actual,
     ColabCli: class extends actual.ColabCli {
       constructor(options: ColabCliOptions) {
-        super({ ...options, runner: { run: (command, args) => cli.commands.run(command, args) } })
+        super({ ...options, runner: { run: (...args) => cli.commands.run(...args) } })
       }
     },
   }
@@ -121,7 +121,10 @@ async function uploading() {
   await kernel.colabConfigure('GPU')
   const { id } = await kernel.colabPreview(node, asset)
   const begun = new Promise<void>((resolve) => {
-    cli.commands.after = (action) => action === 'upload' && resolve()
+    cli.commands.on.upload = (go) => {
+      resolve()
+      return go()
+    }
   })
   await kernel.colabGenerate(id)
   await begun
@@ -218,6 +221,17 @@ it('does not let another tab or an off-device request use a personal confirmatio
   expect(execute).not.toHaveBeenCalled()
 })
 
+it.each([
+  ['colabConfigure', 'GPU'],
+  ['colabRelease', 'left'],
+])('lets neither another device nor an agent call %s', async (call, arg) => {
+  await recorded('left', '')
+  const agent = { id: 'a', name: 'a', kind: 'agent' as const, scopes: ['admin' as const], createdAt: 1, expiresAt: null }
+  await expect(kernel.dispatch(call, [arg], { remote: true })).rejects.toMatchObject({ code: 'forbidden' })
+  await expect(kernel.dispatch(call, [arg], { principal: agent })).rejects.toMatchObject({ code: 'forbidden' })
+  expect(cli.commands.calls).toEqual([])
+})
+
 it('refuses an asset that is not visible in the current project', async () => {
   await kernel.colabConfigure('GPU')
   await expect(kernel.colabPreview(node, '0'.repeat(64) + '.png')).rejects.toMatchObject({ code: 'invalid' })
@@ -254,7 +268,7 @@ it('lists a damaged record and generates all the same', async () => {
 
 it('keeps the picture of a task whose GPU was not given back, and tells of the GPU until it is', async () => {
   onCli()
-  cli.commands.stop = false
+  cli.commands.on.stop = () => failed(SAID.unavailable)
   await kernel.colabConfigure('GPU')
   const preview = await kernel.colabPreview(node, asset)
   const left = colabOnce(({ pending }) => pending.length > 0)
@@ -265,7 +279,7 @@ it('keeps the picture of a task whose GPU was not given back, and tells of the G
   const { document, runs } = await kernel.session()
   expect([readImage(document.nodes[node])?.results.length, runs]).toEqual([1, []])
 
-  cli.commands.stop = true
+  delete cli.commands.on.stop
   expect(await kernel.colabRelease(preview.id)).toMatchObject({ pending: [], held: [] })
 })
 
@@ -274,7 +288,7 @@ it('ends the task under way when its GPU is to be released, and answers once it 
 
   expect(await kernel.colabRelease(id)).toMatchObject({ pending: [], held: [], busy: false })
 
-  expect([...cli.commands.held]).toEqual([])
+  expect(cli.commands.running).toEqual([])
   const { document, runs } = await kernel.session()
   expect([readImage(document.nodes[node])?.results, runs]).toEqual([[], []])
 })
@@ -290,6 +304,47 @@ it('takes no GPU when the spend gate refuses the task', async () => {
   expect([cli.commands.calls, (await kernel.session()).runs]).toEqual([[], []])
 })
 
+it('lets no other task in while one runs or its GPU is being given back', async () => {
+  const stop = Promise.withResolvers<void>()
+  cli.commands.on.stop = async (go) => {
+    await stop.promise
+    return go()
+  }
+  const id = await uploading()
+  const done = ended()
+  await expect(kernel.colabPreview(node, asset)).rejects.toMatchObject({ code: 'conflict' })
+
+  await done
+  expect(await kernel.colabStatus(false)).toMatchObject({ held: [{ id, releasing: true }] })
+  await expect(kernel.colabPreview(node, asset)).rejects.toMatchObject({ code: 'conflict' })
+  stop.resolve()
+})
+
+it('starts one of two tasks confirmed at the same time', async () => {
+  onCli()
+  await kernel.colabConfigure('GPU')
+  const [mine, theirs] = await Promise.all([
+    kernel.colabPreview(node, asset),
+    kernel.dispatch('colabPreview', [node, asset], { client: 'another-tab' }) as Promise<ColabPreview>,
+  ])
+
+  const done = ended()
+  const started = await Promise.allSettled([
+    kernel.colabGenerate(mine.id),
+    kernel.dispatch('colabGenerate', [theirs.id], { client: 'another-tab' }),
+  ])
+  await done
+
+  expect(started.map(({ status }) => status)).toEqual(['fulfilled', 'rejected'])
+  expect(cli.commands.actions.filter((action) => action === 'new')).toHaveLength(1)
+})
+
+it('runs beside this computer’s own GPU, not after it', async () => {
+  await uploading()
+
+  expect((await kernel.session()).runs).toMatchObject([{ node, lane: { id: 'machine:colab' } }])
+})
+
 it('asks nothing besides its own confirmation and puts no cost down, also with a budget set', async () => {
   await kernel.savePreferences({ ...(await kernel.session()).preferences, budget: { amount: 0.01, currency: 'USD' } })
   const asked = vi.fn()
@@ -303,7 +358,10 @@ it('asks nothing besides its own confirmation and puts no cost down, also with a
 
 it('opens another project while the GPU of the last one’s task is still being given back', async () => {
   const stop = Promise.withResolvers<void>()
-  cli.commands.before = (action) => (action === 'stop' ? stop.promise : undefined)
+  cli.commands.on.stop = async (go) => {
+    await stop.promise
+    return go()
+  }
   const id = await uploading()
 
   await kernel.newProject()
@@ -311,21 +369,20 @@ it('opens another project while the GPU of the last one’s task is still being 
   expect(await kernel.colabStatus(false)).toMatchObject({ held: [{ id, releasing: true }], busy: true })
   stop.resolve()
   expect(await colabOnce(({ held }) => held.length === 0)).toMatchObject({ pending: [], busy: false })
-  expect([...cli.commands.held]).toEqual([])
+  expect(cli.commands.running).toEqual([])
 })
 
 it('gives a GPU being given back ten seconds as the kernel closes, and no more', async () => {
   await recorded('left', '')
-  const stopping = Promise.withResolvers<void>()
-  cli.commands.before = (action) => {
-    if (action !== 'stop') return undefined
-    stopping.resolve()
+  const releasing = Promise.withResolvers<void>()
+  cli.commands.on.sessions = () => {
+    releasing.resolve()
     return new Promise(() => undefined)
   }
   const parts = { dataDir: join(folder, 'data'), emit: () => undefined } as unknown as KernelParts
   const { handlers, close } = colabRoutes(parts, true)
   void handlers.colabRelease('left', {})
-  await stopping.promise
+  await releasing.promise
 
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   let closed = false

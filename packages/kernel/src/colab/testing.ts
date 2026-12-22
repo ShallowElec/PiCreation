@@ -1,4 +1,7 @@
-/** For the tests of Google Colab's tasks: a stand-in for the official CLI, which reaches nothing, and an image to send. */
+/**
+ * For the tests of Google Colab's tasks: a stand-in for the official CLI, which reaches nothing and answers in the words
+ * of 0.8.1, taken from its sources, and an image to send.
+ */
 import { readFile, writeFile } from 'node:fs/promises'
 import type { ColabCommand, ColabCommandResult } from './cli'
 import { colabSd15Recipe } from './recipe'
@@ -12,65 +15,160 @@ export const png = (width = 512, height = 512) => {
   return image
 }
 
-/** The CLI, doing as a test tells it. */
+/** How the CLI ends when nothing in it caught `error`: its calls in a box, whose code is full of `auth`, and then the error. */
+const traceback = (error: string) => `╭───────────────────── Traceback (most recent call last) ──────────────────────╮
+│ /usr/lib/python3.13/site-packages/google/auth/transport/requests.py:543 in   │
+│ request                                                                      │
+│                                                                              │
+│   542 │   │   with TimeoutGuard(remaining_time) as guard:                    │
+│ ❱ 543 │   │   │   self.credentials.before_request(auth_request, method, url, │
+╰──────────────────────────────────────────────────────────────────────────────╯
+${error}
+`
+/** How it ends when Colab answers a request with the HTTP error `reason`. */
+const answered = (reason: string) =>
+  traceback(`ColabRequestError: Failed to issue request GET \nhttps://colab.research.google.com/tun/m/assignments: ${reason}`)
+
+/** What the CLI writes to stderr as it fails, and the notice and the warning that can stand beside anything it writes. */
+export const SAID = {
+  signIn: `
+To authorize colab-cli, visit this URL in any browser:
+
+  https://accounts.google.com/o/oauth2/auth?response_type=code&token_usage=remote
+
+After approving, Google will display an authorization code.
+${traceback('EOFError: EOF when reading a line')}`,
+  unauthorized: answered("\nUnauthorized (Run 'colab test-public-api' or 'colab whoami' to check auth access)"),
+  forbidden: answered('Forbidden \n(Tunnel API access denied; pass --public-api to use the Public API)'),
+  unavailable: answered('Service \nUnavailable'),
+  offline: traceback(
+    "ConnectionError: HTTPSConnectionPool(host='colab.research.google.com', \nport=443): Max retries exceeded with url: /tun/m/assignments?authuser=0",
+  ),
+  reset: traceback("ConnectionError: ('Connection aborted.', ConnectionResetError(104, 'Connection \nreset by peer'))"),
+  tooMany:
+    '[colab] Allocation refused (precondition failed). This can mean too many active sessions, or a temporary usage or capacity limit for the requested runtime. Run `colab stop` to free up a session, wait and retry, or try a different accelerator.\n',
+  noQuota:
+    "[colab] Backend rejected accelerator 'T4'. You may not have quota or entitlement for this accelerator on your account. Try a different one (e.g. --gpu T4) or omit --gpu/--tpu for a CPU runtime.\n",
+  timedOut:
+    '[colab] Allocation request for T4 timed out. Run `colab sessions` to check if an assignment succeeded on the server, or set COLAB_CLI_REQUEST_TIMEOUT to allow a longer wait.\n',
+  diskFull: traceback('OSError: [Errno 28] No space left on device'),
+  newer: '\n[colab] A new version of Colab CLI is available: 0.8.2 (current: 0.8.1)\n\n',
+  locked: "Warning: Keyring 'login' is locked; waiting on unlock prompt for 30s (use --auth=adc if keyring can't be unlocked).\n",
+}
+
+export const ok = (stdout = ''): ColabCommandResult => ({ code: 0, stdout, stderr: '' })
+export const failed = (stderr: string): ColabCommandResult => ({ code: 1, stdout: '', stderr })
+/** As the CLI ends once it is killed. */
+const KILLED: ColabCommandResult = { code: 128, stdout: '', stderr: '' }
+
+const ACTIONS = ['version', 'whoami', 'new', 'upload', 'exec', 'download', 'stop', 'sessions'] as const
+type Action = (typeof ACTIONS)[number]
+
+/** A runtime Colab runs for `account`. */
+interface Runtime {
+  endpoint: string
+  account: string
+  variant: 'GPU' | 'DEFAULT'
+}
+
+/** The CLI and the Colab behind it, doing as a test tells them. */
 export class Commands implements ColabCommand {
   readonly calls: string[][] = []
   readonly scripts: string[] = []
   readonly configs: string[] = []
-  failNew = false
-  failAction: string | undefined
-  failureText = 'allocation denied'
-  stop = true
-  stopText = 'session unavailable'
-  sessions: ColabCommandResult = { code: 1, stdout: '', stderr: 'unable to list sessions' }
-  /** The sessions holding a GPU: taken by `new`, even one that fails, and not yet given back by `stop`. */
-  readonly held = new Set<string>()
-  /** What an action waits for before it does anything. */
-  before: (action: string) => Promise<void> | undefined = () => undefined
-  /** Called as an action ends. */
-  after: (action: string) => void = () => undefined
+  /** Who is signed in. */
+  account = 'someone@example.com'
+  /** What Colab runs and bills, whoever asked for it. */
+  readonly running: Runtime[] = []
+  /** Stands in for an action, which `go` has done. */
+  readonly on: Partial<Record<Action, (go: () => Promise<ColabCommandResult>) => ColabCommandResult | Promise<ColabCommandResult>>> = {}
+  /** What an action writes beside its own words: notices to stdout, and warnings to stderr. */
+  readonly besides = { stdout: '', stderr: '' }
+  /** How many minutes an action takes: past its limit it is killed. */
+  readonly takes: Partial<Record<Action, number>> = {}
+  /** The names the CLI gave its sessions, by the `--config` it keeps them in, each with its runtime's endpoint. */
+  readonly #stores = new Map<string, Map<string, string>>()
   /** The base image of the last task, which comes back as its picture. */
-  private image: Uint8Array = png()
+  #image: Uint8Array = png()
 
-  async run(_: string, args: readonly string[]): Promise<ColabCommandResult> {
-    this.calls.push([...args])
-    const action = args.find((arg) => ['version', 'new', 'upload', 'exec', 'download', 'stop', 'sessions'].includes(arg))!
-    const session = args[args.indexOf('--session') + 1]!
-    await this.before(action)
-    if (action === 'new') this.held.add(session)
-    const result = await this.answer(action, args)
-    if (action === 'stop' && result.code === 0) this.held.delete(session)
-    this.after(action)
-    return result
+  /** The actions run, in order. */
+  get actions(): Action[] {
+    return this.calls.map(actionOf)
   }
 
-  private async answer(action: string, args: readonly string[]): Promise<ColabCommandResult> {
-    if (action === 'version') return { code: 0, stdout: 'Version: 0.8.1\n', stderr: '' }
-    if (args.includes('--logtostderr')) {
-      const debug = '2026-12-21 14:14:20,716 - colab_cli.auth - DEBUG - Loading keyring\n'
-      if (action === 'stop' && !this.stop) return { code: 1, stdout: '', stderr: debug + this.stopText }
-      if (action === 'sessions') return { ...this.sessions, stderr: debug + this.sessions.stderr }
+  async run(
+    _: string,
+    args: readonly string[],
+    { signal, timeoutMs }: { signal?: AbortSignal; timeoutMs: number },
+  ): Promise<ColabCommandResult> {
+    this.calls.push([...args])
+    const action = actionOf(args)
+    if (signal?.aborted || (this.takes[action] ?? 0) * 60_000 > timeoutMs) return KILLED
+    const killed = Promise.withResolvers<ColabCommandResult>()
+    signal?.addEventListener('abort', () => killed.resolve(KILLED), { once: true })
+    const go = () => this.#answer(action, args)
+    const { code, stdout, stderr } = await Promise.race([killed.promise, this.on[action]?.(go) ?? go()])
+    // `version` reads no sign-in, and neither it nor `whoami` tells of a newer CLI.
+    return {
+      code,
+      stdout: (action === 'version' || action === 'whoami' ? '' : this.besides.stdout) + stdout,
+      stderr: (action === 'version' ? '' : this.besides.stderr) + stderr,
     }
-    if (action === this.failAction) return { code: 1, stdout: '', stderr: this.failureText }
-    if (action === 'new') {
-      const config = args[args.indexOf('--config') + 1]!
-      this.configs.push(config)
-      await writeFile(config, 'session token')
-      if (this.failNew) return { code: 1, stdout: '', stderr: this.failureText }
+  }
+
+  async #answer(action: Action, args: readonly string[]): Promise<ColabCommandResult> {
+    const option = (name: string) => args[args.indexOf(name) + 1]!
+    const session = option('--session')
+    const config = option('--config')
+    const names = this.#stores.get(config) ?? new Map<string, string>()
+    this.#stores.set(config, names)
+    switch (action) {
+      case 'version':
+        return ok('Version: 0.8.1\n')
+      case 'whoami':
+        return ok(`Auth provider: oauth2\nEmail:         ${this.account}\nAudience:      someone.apps.googleusercontent.com\n`)
+      case 'new': {
+        const endpoint = `gpu-t4-s-${this.running.length + 1}`
+        this.running.push({ endpoint, account: this.account, variant: 'GPU' })
+        this.configs.push(config)
+        const kept = await writeFile(config, 'session token').then(
+          () => true,
+          () => false,
+        )
+        if (!kept) return failed(SAID.diskFull)
+        names.set(session, endpoint)
+        return ok(`[colab] Creating session '${session}'...\n[colab] Session READY.\n`)
+      }
+      case 'stop': {
+        const endpoint = names.get(session)
+        if (endpoint === undefined) return failed(`[colab] Session '${session}' not found.\n`)
+        const at = this.running.findIndex((runtime) => runtime.account === this.account && runtime.endpoint === endpoint)
+        if (at < 0) return failed(answered('Not Found'))
+        this.running.splice(at, 1)
+        names.delete(session)
+        return ok(`[colab] Stopping session '${session}'...\n[colab] Session terminated.\n`)
+      }
+      case 'sessions': {
+        const own = this.running.filter(({ account }) => account === this.account)
+        // As the CLI does whoever is signed in: a session whose runtime the account does not have goes from its store.
+        for (const [name, endpoint] of names) if (!own.some((runtime) => runtime.endpoint === endpoint)) names.delete(name)
+        const lines = own.map(({ endpoint, variant }) => {
+          const name = [...names].find(([, taken]) => taken === endpoint)?.[0] ?? '?'
+          return `[${name}] ${endpoint} | Hardware: ${variant === 'GPU' ? 'T4' : 'CPU'} | Shape: Standard | Variant: ${variant}\n`
+        })
+        return ok(lines.join('') || '[colab] No active sessions found on server.\n')
+      }
+      case 'upload':
+        if (args.at(-1)!.endsWith(`/${colabSd15Recipe.input}`)) this.#image = await readFile(args.at(-2)!)
+        return ok()
+      case 'exec':
+        this.scripts.push(await readFile(option('--file'), 'utf8'))
+        return ok()
+      case 'download':
+        await writeFile(args.at(-1)!, this.#image)
+        return ok()
     }
-    if (action === 'upload' && args.at(-1)!.endsWith(`/${colabSd15Recipe.input}`)) this.image = await readFile(args.at(-2)!)
-    if (action === 'exec') {
-      const file = args[args.indexOf('--file') + 1]!
-      this.scripts.push(await readFile(file, 'utf8'))
-    }
-    if (action === 'download') {
-      await writeFile(args.at(-1)!, this.image)
-      return { code: 0, stdout: '', stderr: '' }
-    }
-    if (action === 'sessions') return this.sessions
-    if (action === 'stop' && !this.stop) return { code: 1, stdout: '', stderr: this.stopText }
-    const session = args[args.indexOf('--session') + 1]!
-    if (action === 'stop' && !this.held.has(session)) return { code: 1, stdout: '', stderr: `[colab] Session '${session}' not found.\n` }
-    return { code: 0, stdout: '', stderr: '' }
   }
 }
+
+const actionOf = (args: readonly string[]): Action => ACTIONS.find((action) => args.includes(action))!

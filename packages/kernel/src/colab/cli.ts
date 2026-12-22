@@ -562,7 +562,7 @@ function isRecord(value: unknown): value is ColabRecord {
 }
 
 /** Spawn without a shell and cap diagnostic output so a failed CLI cannot exhaust the kernel's memory. */
-const processCommand: ColabCommand = {
+export const processCommand: ColabCommand = {
   run: (command, args, { signal, timeoutMs }) =>
     new Promise((resolve, reject) => {
       const child = spawn(command, args, { shell: false, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
