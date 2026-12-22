@@ -1376,6 +1376,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   }))
     tools.register(tool)
   const collaboration = collaborationRoutes(parts, clients, !gateway && !options.worker ? options.keychain : undefined)
+  const colab = colabRoutes(parts, !gateway && !options.worker)
   const handlers = {
     ...agentRoutes(agent),
     ...documentRoutes(parts, takeNotice),
@@ -1383,7 +1384,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...projectRoutes(parts),
     ...runtimesRoutes(parts),
     ...bundleRoutes(parts, prepared),
-    ...colabRoutes(parts, !gateway && !options.worker),
+    ...colab.handlers,
     ...filmRoutes(parts, processes),
     ...backendsRoutes(parts),
     ...pluginsRoutes(parts),
@@ -1625,6 +1626,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       await library.close()
       await closing
       await locked?.unlock()
+      // The project's runs ended with it, so a Colab task under way is giving its GPU back by now.
+      await colab.close()
       await envs.close()
       await requests.close()
       await logs.close()

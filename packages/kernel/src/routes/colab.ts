@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { ColabCli } from '../colab/cli'
 import { colabInput, colabPicture, colabResult, confirmedJob } from '../colab/picture'
 import type { KernelParts } from '../parts'
+import { within } from '../processes'
 import type { Session } from '../session'
 import type { ColabPreview, ColabStatus, colabCalls } from '../shared/calls/colab'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
@@ -16,10 +17,14 @@ interface PendingPreview {
 
 const lane = { id: 'machine:colab', slots: 1 }
 
-export function colabRoutes(
-  { current, emit, prefs, dataDir, logs, machinePreferences, version }: KernelParts,
-  desktop: boolean,
-): Handlers<typeof colabCalls> {
+/**
+ * How long a closing kernel waits for the GPUs being given back: time for `colab stop` to start, as it writes a line
+ * before it asks Colab and ends there once the kernel is gone. One that takes longer goes on by itself, and its GPU is
+ * told of at the next start.
+ */
+const CLOSE_MS = 10_000
+
+export function colabRoutes({ current, emit, prefs, dataDir, logs, machinePreferences, version }: KernelParts, desktop: boolean) {
   const changed = () => emit('colab', null)
   const cli = new ColabCli({ dataDir: join(dataDir, 'colab'), log: (message) => logs.add('kernel', 'warn', message), changed })
   const previews = new Map<string, PendingPreview>()
@@ -47,7 +52,10 @@ export function colabRoutes(
   async function status(ctx: CallContext, probe = true): Promise<ColabStatus> {
     const name = 'Google Colab'
     if (!local(ctx)) return { available: false, added: false, name, cli: 'unknown', pending: [], held: [], busy: false }
-    const [check, pending] = await Promise.all([probe ? cli.add() : undefined, cli.pending()])
+    const check = probe ? await cli.add() : undefined
+    const pending = await cli.pending()
+    // Right after `pending`, as a GPU that could not be given back goes from one to the other.
+    const held = cli.held()
     return {
       available: machinePreferences().remoteMachines,
       added: !!prefs.value.colab,
@@ -57,12 +65,12 @@ export function colabRoutes(
       ...(check?.reason ? { message: check.reason } : {}),
       pending,
       ...((await blocked(pending)) ? { blocked: true } : {}),
-      held: cli.held(),
+      held,
       busy: busy(),
     }
   }
 
-  return {
+  const handlers: Handlers<typeof colabCalls> = {
     colabStatus: (probe, ctx) => status(ctx, probe),
     async colabConfigure(name, ctx) {
       requireLocal(ctx)
@@ -119,9 +127,9 @@ export function colabRoutes(
             if (!machinePreferences().remoteMachines || !prefs.value.colab || current() !== session)
               throw new KernelError('conflict', '项目或运行位置已更改')
             confirmedJob(session, entry.preview)
-            const result = await cli.execute(id, input, { prompt, seed }, signal, progress)
+            const image = await cli.execute(id, input, { prompt, seed }, signal, progress)
             progress({ fraction: 0.95, phase: '保存图片' })
-            const made = await colabResult(session, job, result.image, version, started)
+            const made = await colabResult(session, job, image, version, started)
             session.finishGeneration({ job, results: [made] }, signal)
           } finally {
             active = undefined
@@ -140,4 +148,5 @@ export function colabRoutes(
       return status(ctx, false)
     },
   }
+  return { handlers, close: () => within(cli.settled(), CLOSE_MS) }
 }

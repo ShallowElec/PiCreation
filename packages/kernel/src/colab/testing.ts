@@ -25,6 +25,8 @@ export class Commands implements ColabCommand {
   sessions: ColabCommandResult = { code: 1, stdout: '', stderr: 'unable to list sessions' }
   /** The sessions holding a GPU: taken by `new`, even one that fails, and not yet given back by `stop`. */
   readonly held = new Set<string>()
+  /** What an action waits for before it does anything. */
+  before: (action: string) => Promise<void> | undefined = () => undefined
   /** Called as an action ends. */
   after: (action: string) => void = () => undefined
   /** The base image of the last task, which comes back as its picture. */
@@ -34,6 +36,7 @@ export class Commands implements ColabCommand {
     this.calls.push([...args])
     const action = args.find((arg) => ['version', 'new', 'upload', 'exec', 'download', 'stop', 'sessions'].includes(arg))!
     const session = args[args.indexOf('--session') + 1]!
+    await this.before(action)
     if (action === 'new') this.held.add(session)
     const result = await this.answer(action, args)
     if (action === 'stop' && result.code === 0) this.held.delete(session)

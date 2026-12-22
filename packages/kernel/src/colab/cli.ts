@@ -9,6 +9,8 @@ import { colabSd15Recipe, colabSd15Task } from './recipe'
 const VERSION = '0.8.1'
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const RUN_TIMEOUT_MS = colabSd15Recipe.deadlineMs
+/** Time for the CLI to ask again after a request for a GPU timed out: cut off, it can leave one it has no name for. */
+const ALLOCATE_TIMEOUT_MS = 5 * 60_000
 const OUTPUT_LIMIT = 16 * 1024
 
 /** How far a job got; one whose GPU was given back has no record. */
@@ -46,11 +48,6 @@ export interface ColabAvailability {
 
 /** What came of giving a job's GPU back, and if that is not known, why. */
 export type ColabRelease = { phase: 'released' } | { phase: 'release-unconfirmed'; releaseError: string }
-
-export interface ColabJobResult {
-  image: Uint8Array
-  release: ColabRelease['phase']
-}
 
 export interface ColabTask {
   prompt: string
@@ -110,6 +107,12 @@ const text = (value: string) =>
     .join('')
     .trim()
     .slice(0, 500)
+/** What `work` comes to, or why `signal` aborted once it does; `work` goes on all the same. */
+const orAborted = <T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> =>
+  new Promise((resolve, reject) => {
+    signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
+    work.then(resolve, reject)
+  })
 const validId = (id: string) => /^[A-Za-z0-9_-]{1,64}$/.test(id)
 /** What the name of job `id`'s session starts with; the rest is random. */
 const sessionPrefix = (id: string) => `picreation-${id.slice(0, 32)}-`
@@ -190,6 +193,11 @@ export class ColabCli {
     return [...this.#held.values()].map(({ gpu }) => gpu)
   }
 
+  /** Settles once it is known of each GPU held now what came of giving it back. */
+  async settled(): Promise<void> {
+    await Promise.all([...this.#held.values()].map(({ released }) => released.promise))
+  }
+
   /**
    * The jobs that ended without their GPU being seen to be given back, those of an earlier process among them. The name
    * of a record's file says enough, so a damaged one is listed like the others.
@@ -222,8 +230,9 @@ export class ColabCli {
   }
 
   /**
-   * Runs one confirmed T4 image task. The input and recipe live in a private per-task directory. Any failure attempts
-   * to release the exact session, retaining the record and CLI config whenever that release cannot be confirmed.
+   * Runs one confirmed T4 image task and answers its picture. The input and recipe live in a private per-task directory.
+   * However the task ends, its exact session is then released in the background, as `stop` can take minutes; the record
+   * and CLI config are retained whenever that release cannot be confirmed.
    */
   async execute(
     id: string,
@@ -231,7 +240,7 @@ export class ColabCli {
     task: ColabTask,
     signal?: AbortSignal,
     progress?: (value: RunProgress) => void,
-  ): Promise<ColabJobResult> {
+  ): Promise<Uint8Array> {
     this.#assertId(id)
     if (!isRecipePng(input, colabSd15Recipe.inputLimit)) throw new Error('底图必须是小于 10 MiB 的 512×512 PNG')
     const checkedTask = colabSd15Task(task)
@@ -267,15 +276,18 @@ export class ColabCli {
       // Before the record, which alone would tell of a GPU an earlier process left.
       this.#hold({ id, since: now.getTime() })
       await this.#save(record)
+      signal?.throwIfAborted()
     } catch (error) {
+      await this.#forget(id)
       this.#letGo(id, { phase: 'released' })
-      await rm(job, { recursive: true, force: true })
       throw error
     }
 
+    // Not with the signal: cut off halfway, it can leave a GPU whose name it never stored, which `stop` cannot find.
+    const allocated = this.#call(record, ['new', '--session', record.session, '--gpu', 'T4'], undefined, ALLOCATE_TIMEOUT_MS)
     try {
       progress?.({ phase: '申请 T4', fraction: 0.1 })
-      await this.#call(record, ['new', '--session', record.session, '--gpu', 'T4'], signal)
+      await orAborted(allocated, signal)
       await this.#update(record, 'allocated')
       await this.#update(record, 'uploading')
       progress?.({ phase: '上传底图与参数', fraction: 0.2 })
@@ -313,13 +325,9 @@ export class ColabCli {
       if (output.size > colabSd15Recipe.outputLimit) throw new Error('Google Colab 返回的图片无效')
       const image = new Uint8Array(await readFile(localOutput))
       if (!isRecipePng(image, colabSd15Recipe.outputLimit)) throw new Error('Google Colab 返回的图片无效')
-      progress?.({ phase: '释放 GPU', fraction: 0.9 })
-      const { phase: release } = await this.#release(id, record)
-      return { image, release }
-    } catch (error) {
-      const released = await this.#release(id, record)
-      if (released.phase === 'release-unconfirmed') throw new Error(`任务失败，GPU 释放未确认：${released.releaseError}`, { cause: error })
-      throw error
+      return image
+    } finally {
+      void this.#release(id, record, allocated)
     }
   }
 
@@ -338,9 +346,13 @@ export class ColabCli {
     this.#changed()
   }
 
-  /** Gives the GPU of job `id` back; `record` is undefined when it is damaged, and is then left as it is. */
-  async #release(id: string, record: ColabRecord | undefined): Promise<ColabRelease> {
+  /**
+   * Gives the GPU of job `id` back once `allocated`, its `new`, ended; `record` is undefined when it is damaged, and is
+   * then left as it is.
+   */
+  async #release(id: string, record: ColabRecord | undefined, allocated?: Promise<unknown>): Promise<ColabRelease> {
     this.#hold({ id, ...this.#held.get(id)?.gpu, releasing: true })
+    await Promise.allSettled([allocated])
     const releaseError = await this.#stop(id, record?.session ?? (await this.#listed(id)))
     if (releaseError !== null && record)
       await this.#files(id, () => this.#save(Object.assign(record, { phase: 'release-unconfirmed', releaseError })))
@@ -362,9 +374,14 @@ export class ColabCli {
         return text(error instanceof Error ? error.message : String(error))
       }
     }
+    await this.#forget(id)
+    return null
+  }
+
+  /** Job `id` holds no GPU: its files go, and it counts as released even while they cannot. */
+  async #forget(id: string): Promise<void> {
     this.#released.add(id)
     await this.#files(id, () => this.#remove(id))
-    return null
   }
 
   /** Does `work` on the files of job `id`. A failure is only logged, as it says nothing about the GPU. */

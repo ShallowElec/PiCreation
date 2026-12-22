@@ -7,11 +7,13 @@ import { ColabCli, type ColabCliOptions } from '../colab/cli'
 import { Commands } from '../colab/testing'
 import { createKernel, type Kernel } from '../kernel'
 import { loadSharp } from '../loadSharp'
+import type { KernelParts } from '../parts'
 import { freshness, IMAGE, readImage, remakesSame } from '../shared/image'
 import type { ColabStatus } from '../shared/calls/colab'
 import { shownSettings } from '../shared/recipe'
 import { defaultSettings } from '../shared/prefs'
 import { newPictureRecipe } from '../shared/standing'
+import { colabRoutes } from './colab'
 
 // The kernel's tasks run on the stand-in of the CLI, whatever is installed.
 const cli = vi.hoisted(() => ({}) as { commands: Commands })
@@ -74,6 +76,7 @@ beforeEach(async () => {
   node = await make(false)
 })
 afterEach(async () => {
+  vi.useRealTimers()
   await kernel.close()
   vi.restoreAllMocks()
   await rm(folder, { recursive: true, force: true })
@@ -110,12 +113,25 @@ const colabOnce = (is: (status: ColabStatus) => boolean) =>
     void ask()
   })
 
+/** Starts a task on the stand-in of the CLI, and answers its id once it holds its GPU and uploads. */
+async function uploading() {
+  onCli()
+  await kernel.colabConfigure('GPU')
+  const { id } = await kernel.colabPreview(node, asset)
+  const begun = new Promise<void>((resolve) => {
+    cli.commands.after = (action) => action === 'upload' && resolve()
+  })
+  await kernel.colabGenerate(id)
+  await begun
+  return id
+}
+
 it('sends only the confirmed text, seed and normalized base image, and writes the result to the original card once', async () => {
   await kernel.colabConfigure('个人 GPU')
   const preview = await kernel.colabPreview(node, asset)
   expect(preview).toMatchObject({ prompt: '海上的灯', asset, seed: 42 })
   expect(execute).not.toHaveBeenCalled()
-  execute.mockImplementation(async (_id, input) => ({ image: input, release: 'released' }))
+  execute.mockImplementation(async (_id, input) => input)
   const done = ended()
   await kernel.colabGenerate(preview.id)
   await done
@@ -141,7 +157,7 @@ it('sends only the confirmed text, seed and normalized base image, and writes th
 it('compares a Colab result to its confirmed source and text independently of the local model controls', async () => {
   await kernel.colabConfigure('个人 GPU')
   const preview = await kernel.colabPreview(node, asset)
-  execute.mockImplementation(async (_id, input) => ({ image: input, release: 'released' }))
+  execute.mockImplementation(async (_id, input) => input)
   const done = ended()
   await kernel.colabGenerate(preview.id)
   await done
@@ -226,7 +242,7 @@ it('lists a damaged record and generates all the same', async () => {
   await recorded('broken', '')
   const status = await kernel.colabStatus(false)
   expect([status.pending, status.blocked]).toEqual([['broken'], undefined])
-  execute.mockImplementation(async (_id, input) => ({ image: input, release: 'released' }))
+  execute.mockImplementation(async (_id, input) => input)
   const preview = await kernel.colabPreview(node, asset)
   const done = ended()
   await kernel.colabGenerate(preview.id)
@@ -252,20 +268,48 @@ it('keeps the picture of a task whose GPU was not given back, and tells of the G
 })
 
 it('ends the task under way when its GPU is to be released, and answers once it was given back', async () => {
-  onCli()
-  await kernel.colabConfigure('GPU')
-  const preview = await kernel.colabPreview(node, asset)
-  const uploading = new Promise<void>((resolve) => {
-    cli.commands.after = (action) => action === 'upload' && resolve()
-  })
-  await kernel.colabGenerate(preview.id)
-  await uploading
+  const id = await uploading()
 
-  expect(await kernel.colabRelease(preview.id)).toMatchObject({ pending: [], held: [], busy: false })
+  expect(await kernel.colabRelease(id)).toMatchObject({ pending: [], held: [], busy: false })
 
   expect([...cli.commands.held]).toEqual([])
   const { document, runs } = await kernel.session()
   expect([readImage(document.nodes[node])?.results, runs]).toEqual([[], []])
+})
+
+it('opens another project while the GPU of the last one’s task is still being given back', async () => {
+  const stop = Promise.withResolvers<void>()
+  cli.commands.before = (action) => (action === 'stop' ? stop.promise : undefined)
+  const id = await uploading()
+
+  await kernel.newProject()
+
+  expect(await kernel.colabStatus(false)).toMatchObject({ held: [{ id, releasing: true }], busy: true })
+  stop.resolve()
+  expect(await colabOnce(({ held }) => held.length === 0)).toMatchObject({ pending: [], busy: false })
+  expect([...cli.commands.held]).toEqual([])
+})
+
+it('gives a GPU being given back ten seconds as the kernel closes, and no more', async () => {
+  await recorded('left', '')
+  const stopping = Promise.withResolvers<void>()
+  cli.commands.before = (action) => {
+    if (action !== 'stop') return undefined
+    stopping.resolve()
+    return new Promise(() => undefined)
+  }
+  const parts = { dataDir: join(folder, 'data'), emit: () => undefined } as unknown as KernelParts
+  const { handlers, close } = colabRoutes(parts, true)
+  void handlers.colabRelease('left', {})
+  await stopping.promise
+
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  let closed = false
+  void close().then(() => (closed = true))
+  await vi.advanceTimersByTimeAsync(9_999)
+  expect(closed).toBe(false)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(closed).toBe(true)
 })
 
 it('tells of a GPU left held also with Colab not added and remote machines off, but no page on another device', async () => {
