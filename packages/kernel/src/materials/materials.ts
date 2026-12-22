@@ -1,7 +1,8 @@
 /**
- * 素材库 of one person: the files they keep, in `blobs/` under the SHA-256 of their bytes, and those of the folders they
- * linked; what they and the files say of them, in the index; and the small pictures made of them, in `derived/`. It never
- * asks who is calling: a kernel on a computer opens the one of the person at it.
+ * 素材库 of one person: the files they keep, in `blobs/` under the SHA-256 of their bytes; those of the folders they linked
+ * and what their projects made, each where it lies; what they and the files say of them, in the index; and the small
+ * pictures made of them, in `derived/`. It never asks who is calling: a kernel on a computer opens the one of the person
+ * at it.
  */
 import { randomUUID } from 'node:crypto'
 import { constants, copyFile, mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
@@ -32,6 +33,7 @@ import { describe, dropUnused, enterFile, nameAfter, relate, type FileBytes } fr
 import { LinkedFolders } from './folders'
 import { MaterialsIndex } from './indexFile'
 import { details, problems, READABLE, search, stateOf } from './queries'
+import { ProjectResults, type ListedProject } from './results'
 import { formatAt } from './sniff'
 
 /** How long what was deleted stays in the 回收站. */
@@ -91,6 +93,8 @@ interface MaterialsOptions {
   indexers: readonly MaterialsIndexer[]
   /** Works out, outside this process, the SHA-256 of a file in a linked folder (`IndexerProcess.hash`). */
   hash(path: string, bytes: number): Promise<string>
+  /** The projects the person sees (`Projects.list`), of which their own are looked through for what they made. */
+  projects(): Promise<ListedProject[]>
   /** What the picture at `path`, of media type `type`, was made with, as its file says; null when it does not. */
   made?(path: string, type: string): Promise<MaterialDetail['made'] | null>
   /** Hears that the library changed, which `state` then tells. */
@@ -99,7 +103,7 @@ interface MaterialsOptions {
 }
 
 /** What was said of a file when it was brought in; one with no `how` was brought in by no one. */
-type Said = Partial<Omit<MaterialEntry, 'upload' | 'path'>>
+type Said = Partial<Omit<Extract<MaterialEntry, { upload: string }>, 'upload'>>
 
 /** The files one indexer reads. */
 interface Queue {
@@ -116,6 +120,7 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 
 export class Materials {
   readonly folders: LinkedFolders
+  readonly results: ProjectResults
   readonly #o: MaterialsOptions
   readonly #blobs: string
   readonly #derived: string
@@ -144,21 +149,25 @@ export class Materials {
     this.#incoming = join(options.dir, 'incoming')
     this.#thumbnail = thumbnails(this.#derived)
     this.#queues = options.indexers.map((indexer) => ({ indexer, reading: new Set(), wanted: [], held: null }))
-    this.folders = new LinkedFolders({
+    const heard = {
       index: () => this.#index,
-      own: options.own,
-      hash: options.hash,
-      reasonOf: (error, path) => this.#refusal(error, path),
-      changed: (byHand) => {
+      changed: (byHand = false) => {
         this.#changed(byHand)
         this.read(false)
       },
-      dropped: (hashes) =>
+      dropped: (hashes: string[]) =>
         void this.#serially(() => this.#dropSmall(hashes)).catch((error: unknown) =>
           options.warn(`could not delete small pictures of the library: ${messageOf(error)}`),
         ),
       warn: options.warn,
+    }
+    this.folders = new LinkedFolders({
+      ...heard,
+      own: options.own,
+      hash: options.hash,
+      reasonOf: (error, path) => this.#refusal(error, path),
     })
+    this.results = new ProjectResults({ ...heard, projects: options.projects })
   }
 
   /** Opens the library, or makes it. One that does not open keeps nothing else from working: its calls say why. */
@@ -178,6 +187,7 @@ export class Materials {
       // What files waited for may be there now.
       opened.index.run("UPDATE file SET reason = NULL WHERE state = 'waiting'")
       this.#planCopy()
+      this.results.open()
       this.read()
       await this.folders.open()
     } catch (error) {
@@ -195,6 +205,7 @@ export class Materials {
   #shut(): void {
     clearTimeout(this.#copyTimer)
     this.folders.close()
+    this.results.close()
     const index = this.#opened
     this.#opened = null
     this.#answer()
@@ -245,6 +256,7 @@ export class Materials {
     return {
       revision: this.#revision,
       ...(this.#restored && { restored: this.#restored }),
+      ...(this.results.isLooking && { looking: true as const }),
       ...stateOf(this.#index, (folder) => this.folders.isLooking(folder)),
     }
   }
@@ -253,6 +265,7 @@ export class Materials {
   async refresh(): Promise<MaterialsState> {
     await this.#expire()
     this.folders.look()
+    void this.results.look()
     this.read()
     return this.state()
   }
@@ -281,9 +294,10 @@ export class Materials {
     return this.#index.get('SELECT 1 FROM item JOIN file ON file.key = item.file WHERE hash = ? AND kept = 1', hash) !== undefined
   }
 
-  /** Where the bytes of the file `hash` are: in `blobs/`, or in a linked folder as long as they are there. */
+  /** Where the bytes of the file `hash` are: in `blobs/`, or in a linked folder or a project as long as they are there. */
   async #where(hash: string, format: string): Promise<string | null> {
-    return this.#keeps(hash) ? this.#blob(hash, format) : this.folders.where(hash)
+    if (this.#keeps(hash)) return this.#blob(hash, format)
+    return (await this.folders.where(hash)) ?? this.results.where(hash)
   }
 
   /**
@@ -382,7 +396,8 @@ export class Materials {
       try {
         added.push(await this.#take(entry, into))
       } catch (error) {
-        added.push({ reason: this.#refusal(error, 'path' in entry ? entry.path : (entry.name ?? entry.upload)) })
+        const file = 'upload' in entry ? (entry.name ?? entry.upload) : 'path' in entry ? entry.path : entry.result
+        added.push({ reason: this.#refusal(error, file) })
         continue
       }
       this.#changed(true)
@@ -402,15 +417,14 @@ export class Materials {
   async #take(entry: MaterialEntry, into: number[]): Promise<AddedMaterial> {
     const file = uploadPath(this.#incoming, 'upload' in entry ? entry.upload : randomUUID())
     try {
-      const given = 'path' in entry ? entry.path : file
-      if ((await stat(given)).isDirectory()) throw new KernelError('refused', '不能添加文件夹')
-      const format = await formatAt(given)
+      const { path = file, said } = await this.#given(entry)
+      if ((await stat(path)).isDirectory()) throw new KernelError('refused', '不能添加文件夹')
+      const format = await formatAt(path)
       if (format === null) throw new KernelError('refused', '不支持这种文件：素材库只收图片、视频和声音')
       // A copy of its own, so that what is hashed is what is kept, whatever becomes of the person's file meanwhile. Where
       // the disk can, it shares the original's space.
-      if (given !== file) await copyFile(given, file, constants.COPYFILE_FICLONE)
+      if (path !== file) await copyFile(path, file, constants.COPYFILE_FICLONE)
       const hash = await sha256Of(file)
-      const said = 'path' in entry ? { name: basename(entry.path), ...entry } : entry
       return await this.#serially(async () => {
         const index = this.#index
         const { size: bytes } = await stat(file)
@@ -429,6 +443,16 @@ export class Materials {
     }
   }
 
+  /** What is said of the file `entry` names, and where it is, but for one that was sent here. */
+  async #given(entry: MaterialEntry): Promise<{ path?: string; said: Said }> {
+    if ('upload' in entry) return { said: entry }
+    if ('path' in entry) return { path: entry.path, said: { name: basename(entry.path), ...entry } }
+    const found = await this.results.find(entry.result)
+    if (!found) throw new KernelError('not-found', '这个结果已经不在项目里了')
+    const { path, ...said } = found
+    return { path, said: { how: 'result', ...said } }
+  }
+
   /** Enters a file the library holds. One that is there already keeps what was said of it, and gains only what was not. */
   #enter(blob: FileBytes, said: Said, into: number[], now: number): AddedMaterial {
     const index = this.#index
@@ -438,7 +462,7 @@ export class Materials {
       file.key,
     )
     const id = there?.id ?? randomUUID()
-    const { how, name = null, page = null, title = null, author = null, licence = null, from = null } = said
+    const { how, name = null, page = null, title = null, author = null, licence = null, from = null, project } = said
     const called = (name && nameAfter(name)) || title || UNNAMED[file.kind]
     const item =
       there?.key ??
@@ -456,17 +480,21 @@ export class Materials {
       item,
     )
     if (how !== undefined) {
-      const source = { item, how: from === null ? how : 'frame', at: now, name, page, title, author, licence, origin: from }
+      const source = {
+        ...{ item, how: from === null ? how : 'frame', at: now, name, page, title, author, licence, origin: from },
+        ...{ project: project?.key ?? null, project_name: project?.name ?? null, node: project?.node ?? null },
+      }
       // The same way again says nothing new but when.
       const again = index.get(
         `UPDATE source SET at = $at WHERE item = $item AND how = $how AND name IS $name AND page IS $page AND title IS $title
-          AND author IS $author AND licence IS $licence AND origin IS $origin RETURNING key`,
+          AND author IS $author AND licence IS $licence AND origin IS $origin AND project IS $project
+          AND project_name IS $project_name AND node IS $node RETURNING key`,
         source,
       )
       if (!again)
         index.run(
-          `INSERT INTO source (item, how, at, name, page, title, author, licence, origin)
-            VALUES ($item, $how, $at, $name, $page, $title, $author, $licence, $origin)`,
+          `INSERT INTO source (item, how, at, name, page, title, author, licence, origin, project, project_name, node)
+            VALUES ($item, $how, $at, $name, $page, $title, $author, $licence, $origin, $project, $project_name, $node)`,
           source,
         )
     }
@@ -700,13 +728,15 @@ export class Materials {
     this.#changed(true)
   }
 
-  /** Has the files that failed read again, or those of the materials `ids` alone. */
+  /** Has the files that failed read again, or those of the materials and results `ids` alone. */
   retry(ids?: string[]): void {
     const again = (table: string, file: string) =>
       this.#index.run(
-        `UPDATE ${table} SET state = 'waiting', reason = NULL WHERE state = 'failed'
-          ${ids === undefined ? '' : `AND ${file} IN (SELECT file FROM item WHERE id IN (SELECT value FROM json_each(?)))`}`,
-        ...(ids === undefined ? [] : [JSON.stringify(ids)]),
+        `UPDATE ${table} SET state = 'waiting', reason = NULL WHERE state = 'failed' AND ($ids IS NULL OR ${file} IN (
+          SELECT file FROM item WHERE id IN (SELECT value FROM json_each($ids))
+          UNION ALL SELECT file FROM result WHERE id IN (SELECT value FROM json_each($ids))
+        ))`,
+        { ids: ids === undefined ? null : JSON.stringify(ids) },
       )
     again('file', 'key')
     again('place', 'file')

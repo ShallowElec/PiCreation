@@ -1,10 +1,11 @@
 /**
  * 素材库 as pages see it: the pictures, videos and sounds a person keeps for all their projects. A material is what they
- * keep of one file, and the file is known by the SHA-256 of its bytes: the same bytes are never kept twice.
+ * keep of one file, and the file is known by the SHA-256 of its bytes: the same bytes are never kept twice. What their
+ * projects made is found here too, each result where it lies, and is a material only once they keep it.
  */
 import type { MediaKind } from '@picreation/plugin-api'
 import { z } from 'zod'
-import { recipeSchema, type Recipe } from './image'
+import { MEDIA_ID, recipeSchema, type Recipe } from './image'
 import { absolutePath } from './rpc'
 
 /** The files 素材库 takes, by the extension it keeps them under, with what each is and the media type it is served as. */
@@ -49,22 +50,29 @@ const aspects = z.array(z.enum(Object.keys(ASPECTS) as [Aspect, ...Aspect[]]))
 /**
  * What 素材库 filters by. `shape`: `wide` from 2:1 on, `square` within a tenth, else `landscape` or `portrait`. `size`, by
  * the longer side in pixels: `small` under 1000, `medium` under 2000, `large` under 4000, else `huge`. `length`, of videos
- * and sounds: up to 5, 15 or 60 seconds, else `longer`. The others count under what they are.
+ * and sounds: up to 5, 15 or 60 seconds, else `longer`. `liked`, of results: `liked`, when a card has it marked 喜欢. The
+ * others count under what they are.
  */
-export const MATERIAL_FACETS = ['kind', 'shape', 'size', 'format', 'licence', 'length'] as const
+export const MATERIAL_FACETS = ['kind', 'shape', 'size', 'format', 'licence', 'length', 'liked'] as const
 export type MaterialFacet = (typeof MATERIAL_FACETS)[number]
+
+/** Names a result: the key of its project in the project list, its card and its asset, with `/` between them. */
+const resultId = z.string().refine((id) => MEDIA_ID.test(id.slice(id.lastIndexOf('/') + 1)), '不是结果的编号')
+export const materialId = z.union([z.uuid(), resultId])
 
 /**
  * A search of 素材库. A material passes a facet when it has any of the values asked for it, and every facet asked. `text`
- * matches when each word is somewhere in its name, note, marks, prompt, source, author, file name or 合集.
+ * matches when each word is somewhere in its name, note, marks, prompt, source, author, file name or 合集; of a result, in
+ * its card's name, its prompt, the names of the models it was made with, its seed or its project's name.
  */
 const search = {
   /**
-   * The list searched: everything kept, what is in no 合集 yet, the 回收站, one 合集 with those inside it, or one linked
-   * folder. What only a linked folder holds is not waiting to be sorted, so 未分类 leaves it out.
+   * The list searched: everything kept, what is in no 合集 yet, the 回收站, one 合集 with those inside it, one linked folder,
+   * or what the person's projects made, which counts as kept in none of the others. What only a linked folder holds is not
+   * waiting to be sorted, so 未分类 leaves it out.
    */
   in: z
-    .union([z.enum(['all', 'unsorted', 'bin']), z.strictObject({ collection: z.uuid() }), z.strictObject({ folder: z.uuid() })])
+    .union([z.enum(['all', 'unsorted', 'bin', 'results']), z.strictObject({ collection: z.uuid() }), z.strictObject({ folder: z.uuid() })])
     .default('all'),
   text: z.string().max(1000).default(''),
   facets: z.partialRecord(z.enum(MATERIAL_FACETS), z.array(z.string())).default({}),
@@ -73,9 +81,9 @@ const search = {
     .string()
     .regex(/^#[0-9a-f]{6}$/i)
     .optional(),
-  /** What to look like: another material, or any picture by its look (`materialLook`). */
-  like: z.union([z.strictObject({ id: z.uuid() }), z.strictObject({ look: z.string().regex(/^[0-9a-f]{16}$/) })]).optional(),
-  /** Added from this moment on, and before this one, in ms since the epoch. */
+  /** What to look like: another material or result, or any picture by its look (`materialLook`). */
+  like: z.union([z.strictObject({ id: materialId }), z.strictObject({ look: z.string().regex(/^[0-9a-f]{16}$/) })]).optional(),
+  /** Added, or made, from this moment on, and before this one, in ms since the epoch. */
   since: z.number().optional(),
   until: z.number().optional(),
   /** `closest` when a colour or a likeness is asked, else `newest`; `bytes` has the largest file first. */
@@ -97,7 +105,7 @@ export type SavedSearch = z.output<typeof savedSearchSchema>
  */
 export type FileState = 'waiting' | 'ready' | 'failed'
 
-/** What a grid shows of a material. */
+/** What a grid shows of a material or a result. */
 export interface MaterialTile {
   id: string
   kind: MediaKind
@@ -118,11 +126,17 @@ export interface MaterialTile {
   linked?: true
   /** None of those folders is there now, so its small picture is all there is to show or use of it. */
   away?: true
+  /** Of a result: a card has it marked 喜欢. */
+  liked?: true
 }
+
+/** A card of a project: the key the project list gives the project, the project's name, and the card's node. */
+const projectCard = z.strictObject({ key: z.string(), name: z.string(), node: z.string() })
+export type ProjectCard = z.output<typeof projectCard>
 
 /** One time a material was brought in: how, and what was said of it then. */
 export interface MaterialSource {
-  how: 'dropped' | 'pasted' | 'chosen' | 'web' | 'frame'
+  how: 'dropped' | 'pasted' | 'chosen' | 'web' | 'frame' | 'result'
   at: number
   /** The file's name. */
   name?: string
@@ -132,6 +146,8 @@ export interface MaterialSource {
   licence?: string
   /** The material a frame of it was taken from. */
   from?: string
+  /** The card whose result it was, `title` being that card's name. */
+  project?: ProjectCard
 }
 
 /** Where a file lies in a linked folder: the folder's id, and the path from there, with `/`. */
@@ -151,10 +167,11 @@ export interface MaterialRights {
   ai?: 'made' | 'partly' | 'maybe'
 }
 
-/** Everything a page shows of one material. */
+/** Everything a page shows of one material, or of one result, which nothing is noted of. */
 export interface MaterialDetail extends MaterialTile {
   format: string
   bytes: number
+  /** When it was added, or made. */
   added: number
   /** When it went into the 回收站. */
   deleted?: number
@@ -180,6 +197,8 @@ export interface MaterialDetail extends MaterialTile {
   collections: string[]
   /** Those that look like it, the closest first. */
   alike: MaterialTile[]
+  /** Of a result alone: where it is, the model it was made with, and the material that has the same file. */
+  result?: { project: ProjectCard; asset: string; model?: string; seed?: number; material?: string }
 }
 
 export interface MaterialsPage {
@@ -224,7 +243,9 @@ export interface MaterialsState {
   /** Raised by every change, so that a page knows when to search again. */
   revision: number
   /** How many each list holds. */
-  counts: Record<'all' | 'unsorted' | 'bin', number>
+  counts: Record<'all' | 'unsorted' | 'bin' | 'results', number>
+  /** The person's projects are being looked through for what they made. */
+  looking?: true
   /** In the order they were made. */
   collections: MaterialCollection[]
   /** In the order they were linked. */
@@ -243,7 +264,7 @@ export interface MaterialsState {
 
 /** A file 素材库 could not read. */
 export interface MaterialProblem {
-  /** The material whose file it is, or for one that got no further than being found in a linked folder, where that is. */
+  /** The material or result whose file it is, or for one that got no further than being found in a linked folder, where. */
   id?: string
   place?: MaterialPlace
   name: string
@@ -257,7 +278,7 @@ const note = z.string().max(10_000)
 const said = {
   /** The file's name. */
   name: line(300).optional(),
-  how: z.enum(['dropped', 'pasted', 'chosen', 'web']).default('dropped'),
+  how: z.enum(['dropped', 'pasted', 'chosen', 'web', 'result']).default('dropped'),
   page: z
     .url({ protocol: /^https?$/ })
     .max(4000)
@@ -270,11 +291,17 @@ const said = {
   recipe: recipeSchema.optional(),
   /** The video it is a frame of. */
   from: z.uuid().optional(),
+  /** The card whose result it is. */
+  project: projectCard.optional(),
 }
-/** A file to keep: one sent to `POST /materials`, by the id that answered, or one on the kernel's machine. */
+/**
+ * A file to keep: one sent to `POST /materials`, by the id that answered, one on the kernel's machine, or a result, which
+ * brings its card's name, its recipe and where it was made along.
+ */
 export const materialEntrySchema = z.union([
   z.strictObject({ upload: z.uuid(), ...said }),
   z.strictObject({ path: absolutePath('素材文件'), ...said }),
+  z.strictObject({ result: resultId }),
 ])
 export type MaterialEntry = z.output<typeof materialEntrySchema>
 

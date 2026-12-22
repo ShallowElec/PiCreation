@@ -57,6 +57,7 @@ export async function openLibrary(folder: string, options: Partial<ConstructorPa
       hashed.push(basename(path))
       return sha256Of(path)
     },
+    projects: () => Promise.resolve([]),
     made: (path) => Promise.resolve(made.get(nameOf(path)) ?? null),
     changed: () => {},
     warn: () => {},

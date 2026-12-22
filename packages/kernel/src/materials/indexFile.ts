@@ -174,22 +174,28 @@ const VERSIONS = [
     key INTEGER PRIMARY KEY,
     id TEXT NOT NULL UNIQUE,
     name TEXT NOT NULL,
-    modified REAL NOT NULL
+    modified REAL NOT NULL,
+    -- Whether it was found since the library was opened, as where it is is not kept here.
+    there INTEGER NOT NULL
   ) STRICT;
   CREATE TABLE result (
     key INTEGER PRIMARY KEY,
+    -- The project's id, the card's and the asset's, with / between them.
+    id TEXT NOT NULL UNIQUE,
     project INTEGER NOT NULL REFERENCES project (key) ON DELETE CASCADE,
     node TEXT NOT NULL,
     asset TEXT NOT NULL,
+    kind TEXT NOT NULL,
     file INTEGER NOT NULL REFERENCES file (key),
+    -- The card's name.
     name TEXT NOT NULL,
-    recipe TEXT,
+    recipe TEXT NOT NULL,
     model TEXT,
     seed INTEGER,
-    made INTEGER NOT NULL,
     liked INTEGER NOT NULL,
-    UNIQUE (project, node, asset)
+    added INTEGER NOT NULL
   ) STRICT;
+  CREATE INDEX result_project ON result (project);
   CREATE INDEX result_file ON result (file);
 
   -- What a search looks in, folded as its words are (\`folded\`), by the key of the item or result.

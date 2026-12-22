@@ -34,7 +34,7 @@ import {
   type Update,
 } from './shared/api'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
-import type { MaterialsState } from './shared/materials'
+import type { MaterialsPage, MaterialsState } from './shared/materials'
 import { DEFAULT_NET } from './shared/prefs'
 import { call as defineCall, CLIENT_HEADER, KernelError, PATH_KEYWORD } from './shared/rpc'
 import { Unreachable } from './machines/client'
@@ -608,6 +608,27 @@ describe('the HTTP layer', () => {
       () => call('run', [id]),
     )
     expect(made(update)).toMatchObject({ width: 256, height: 256 })
+  })
+
+  it('finds in 素材库 what a run made in the open project, and keeps it when asked', { timeout: 20_000 }, async () => {
+    const params = picture('雾中的灯塔', await backendReady)
+    const created = await call('execute', { command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    const node = (created.body as { result: { id: string } }).result.id
+    await call('run', [node])
+    const result = await vi.waitFor(
+      async () => {
+        await call('openMaterials')
+        const { tiles } = (await call('queryMaterials', { in: 'results', text: '雾中的灯塔' })).body as MaterialsPage
+        expect(tiles).toMatchObject([{ name: '雾中的灯塔', state: 'ready', width: 256 }])
+        return tiles[0]!
+      },
+      { timeout: 15_000, interval: 100 },
+    )
+    expect((await fetch(`${base}/${materialUrl(result.hash)}`, { headers: auth })).status).toBe(200)
+    const [kept] = (await call('addMaterials', [{ result: result.id }])).body as { id: string }[]
+    expect((await call('readMaterials', [kept!.id])).body).toMatchObject([
+      { name: '雾中的灯塔', recipe: { prompt: '雾中的灯塔' }, sources: [{ how: 'result', project: { node } }] },
+    ])
   })
 
   it('gives pages what a plugin logs, with its level, on the event stream and when asked', { timeout: 20_000 }, async () => {

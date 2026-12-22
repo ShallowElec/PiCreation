@@ -6,7 +6,8 @@ import sharp from 'sharp'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { sha256Of } from './download'
 import { oklabOf } from './materials/colour'
-import { Materials } from './materials/materials'
+import type { Materials } from './materials/materials'
+import { openLibrary } from './materials/testing'
 import { IndexerProcess } from './materialsIndexer'
 import { materialEntrySchema, materialQuerySchema } from './shared/materials'
 
@@ -30,13 +31,8 @@ const drawn = (sun: [number, number], house: [number, number], width = 640) =>
 const evening = (width?: number) => drawn([160, 130], [460, 270], width)
 
 /** A library in `dir` that `indexer` reads the pictures of. */
-async function library(indexer: IndexerProcess, warn: (message: string) => void = () => {}): Promise<Materials> {
-  const folder = join(dir, 'library')
-  const hash = (path: string, bytes: number) => indexer.hash(path, bytes)
-  const materials = new Materials({ dir: folder, own: folder, indexers: [indexer], hash, changed: () => {}, warn })
-  await materials.open()
-  return materials
-}
+const library = (indexer: IndexerProcess, warn: (message: string) => void = () => {}) =>
+  openLibrary(join(dir, 'library'), { indexers: [indexer], hash: (path, bytes) => indexer.hash(path, bytes), warn })
 const keep = async (materials: Materials, ...paths: string[]) => materials.add(paths.map((path) => materialEntrySchema.parse({ path })))
 const allRead = (materials: Materials) => vi.waitFor(() => expect(materials.state().left).toBe(0), { timeout: 10_000 })
 

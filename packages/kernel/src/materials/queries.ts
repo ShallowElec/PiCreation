@@ -1,4 +1,4 @@
-/** Everything read from the index of a 素材库: what a search finds, what a page shows of materials, and how it stands. */
+/** Everything read from the index of a 素材库: what a search finds, what a page shows of what is in it, and how it stands. */
 import { posix } from 'node:path'
 import type { SQLInputValue } from 'node:sqlite'
 import type { MediaKind } from '@picreation/plugin-api'
@@ -35,10 +35,13 @@ const ALIKE_SHOWN = 24
 
 const live = 'item.deleted IS NULL AND item.gone IS NULL'
 
-/** Whether `file` can be read now: the library keeps it, or it is in a linked folder that is there. */
+/** Whether `file` was liked on any of the cards that have it. */
+const LIKED = 'EXISTS (SELECT 1 FROM result WHERE result.file = file.key AND result.liked)'
+
+/** Whether `file` can be read now: the library keeps it, or it is in a linked folder or a project that is there. */
 export const READABLE = `(EXISTS (SELECT 1 FROM item WHERE item.file = file.key AND item.kept = 1) OR EXISTS (
   SELECT 1 FROM place JOIN folder ON folder.key = place.folder WHERE place.file = file.key AND place.state = 'ready' AND NOT folder.missing
-))`
+) OR EXISTS (SELECT 1 FROM result JOIN project ON project.key = result.project WHERE result.file = file.key AND project.there))`
 
 /** What is in each live 合集 `inside.top`, in it itself or in one inside it. A deleted one took those in it along. */
 const HELD = `WITH RECURSIVE inside (top, key) AS (
@@ -51,7 +54,7 @@ const UNSORTED = `item.kept = 1 AND NOT EXISTS (
   SELECT 1 FROM member JOIN collection ON collection.key = member.collection AND collection.deleted IS NULL WHERE member.item = item.key
 )`
 
-const FACETS: Record<MaterialFacet, string> = {
+const FACETS: Record<Exclude<MaterialFacet, 'liked'>, string> = {
   kind: 'item.kind',
   shape: `CASE WHEN file.width >= 2 * file.height THEN 'wide' WHEN file.width > 1.1 * file.height THEN 'landscape'
     WHEN file.height > 1.1 * file.width THEN 'portrait' WHEN file.width IS NOT NULL THEN 'square' END`,
@@ -64,8 +67,6 @@ const FACETS: Record<MaterialFacet, string> = {
     WHEN file.duration IS NOT NULL THEN 'longer' END`,
 }
 
-const FROM = 'item JOIN file ON file.key = item.file'
-
 /** Text as searches compare it: full-width letters as the plain ones, and all in lower case. */
 export const folded = (text: string): string => text.normalize('NFKC').toLowerCase()
 
@@ -75,34 +76,62 @@ interface Asked {
   where: string[]
   params: Record<string, SQLInputValue>
   closeness: string[]
+  /** What to count and to filter by. */
+  facets: Record<MaterialFacet, string>
 }
 
 /**
- * A condition for each word of `text`: it is in what `item_text` has of the item, or in the name of a 合集 the item is in.
- * Those names are looked through here, so that renaming a 合集 rewrites nothing of what is in it.
+ * What a search goes through as `item`, and where it looks for its words, as queries that answer the keys, `by`, of what
+ * has one: in what was written down of each, given a condition on that, or in the names of what holds it, given their
+ * keys. Those names are looked through here, so that renaming one rewrites nothing of what is in it.
  */
-function inText(index: MaterialsIndex, text: string, params: Asked['params']): string[] {
+const MATERIALS = {
+  from: 'item JOIN file ON file.key = item.file',
+  liked: 'NULL',
+  by: 'item.key',
+  said: (matches: string) => `SELECT rowid AS key FROM item_text WHERE ${matches}`,
+  names: 'SELECT key, name FROM collection WHERE deleted IS NULL',
+  held: (keys: string) => `SELECT item AS key FROM (${HELD}) WHERE top IN ${keys}`,
+}
+/** Each file once, for the first card that has it: a card that was copied with what it made shows nothing new. */
+const RESULTS: typeof MATERIALS = {
+  from: `(SELECT key, id, kind, file, name, NULL AS licence, added FROM result
+    WHERE NOT EXISTS (SELECT 1 FROM result AS copy WHERE copy.file = result.file AND copy.key < result.key)
+  ) AS item JOIN file ON file.key = item.file`,
+  liked: `iif(${LIKED}, 'liked', NULL)`,
+  by: 'file.key',
+  said: (matches) => `SELECT file AS key FROM result WHERE key IN (SELECT rowid FROM result_text WHERE ${matches})`,
+  names: 'SELECT key, name FROM project',
+  held: (keys) => `SELECT file AS key FROM result WHERE project IN ${keys}`,
+}
+
+/** The keys, as JSON, of what has every word of `text` in what is said of it or in the names of what holds it; null for no words. */
+function inText(index: MaterialsIndex, text: string, { said, names, held }: typeof MATERIALS): string | null {
   const words = new Set(folded(text).split(/[\s\p{Cc}]+/u))
   words.delete('')
-  if (words.size === 0) return []
-  const collections = index.all<{ key: number; name: string }>('SELECT key, name FROM collection WHERE deleted IS NULL')
-  return [...words].map((word, n) => {
+  if (words.size === 0) return null
+  const holders = index.all<{ key: number; name: string }>(names)
+  const params: Asked['params'] = {}
+  const having = [...words].map((word, n) => {
     // Trigrams find three characters and more; fewer are looked for in all of the text.
     const long = [...word].length >= 3
     params[`word${n}`] = long ? `"${word.replaceAll('"', '""')}"` : `%${word.replace(/[\\%_]/g, '\\$&')}%`
-    const said = `item.key IN (SELECT rowid FROM item_text WHERE ${long ? `item_text MATCH $word${n}` : `text LIKE $word${n} ESCAPE '\\'`})`
-    const named = collections.filter((collection) => folded(collection.name).includes(word)).map((collection) => collection.key)
-    if (named.length === 0) return said
+    const matching = said(long ? `text MATCH $word${n}` : `text LIKE $word${n} ESCAPE '\\'`)
+    const named = holders.filter((holder) => folded(holder.name).includes(word)).map((holder) => holder.key)
+    if (named.length === 0) return `SELECT key FROM (${matching})`
     params[`named${n}`] = JSON.stringify(named)
-    return `(${said} OR item.key IN (SELECT item FROM (${HELD}) WHERE top IN (SELECT value FROM json_each($named${n}))))`
+    return `SELECT key FROM (${matching} UNION ${held(`(SELECT value FROM json_each($named${n}))`)})`
   })
+  // By itself, as a page of what is found and the counts of each facet both ask for it.
+  return index.get<{ keys: string }>(`SELECT json_group_array(key) AS keys FROM (${having.join(' INTERSECT ')})`, params)!.keys
 }
 
 function asked(index: MaterialsIndex, query: SavedSearch): Asked {
   const params: Asked['params'] = {}
-  const where = [query.in === 'bin' ? 'item.deleted IS NOT NULL AND item.gone IS NULL' : live]
+  const list = query.in === 'results' ? RESULTS : MATERIALS
+  const where = [list === RESULTS ? 'TRUE' : query.in === 'bin' ? 'item.deleted IS NOT NULL AND item.gone IS NULL' : live]
   const closeness: string[] = []
-  let from = FROM
+  let { from } = list
   if (query.in === 'unsorted') where.push(UNSORTED)
   if (typeof query.in === 'object' && 'collection' in query.in) {
     where.push(`item.key IN (SELECT item FROM (${HELD}) WHERE top = (SELECT key FROM collection WHERE id = $collection))`)
@@ -112,11 +141,20 @@ function asked(index: MaterialsIndex, query: SavedSearch): Asked {
     where.push('EXISTS (SELECT 1 FROM place JOIN folder ON folder.key = place.folder WHERE place.file = file.key AND folder.id = $folder)')
     params['folder'] = query.in.folder
   }
-  where.push(...inText(index, query.text, params))
+  const having = inText(index, query.text, list)
+  if (having !== null) {
+    where.push(`${list.by} IN (SELECT value FROM json_each($having))`)
+    params['having'] = having
+  }
   if (query.like) {
     const { like } = query
     const look =
-      'look' in like ? like.look : index.get<{ look: string | null }>(`SELECT file.look FROM ${FROM} WHERE item.id = ?`, like.id)?.look
+      'look' in like
+        ? like.look
+        : index.get<{ look: string | null }>(
+            `SELECT look FROM file WHERE key IN (SELECT file FROM item WHERE id = $id UNION ALL SELECT file FROM result WHERE id = $id)`,
+            { id: like.id },
+          )?.look
     // One that is gone, or not read yet, is like nothing.
     where.push('file.look IS NOT NULL', `hamming(file.look, $look) <= ${look ? FOUND_ALIKE : -1}`)
     params['look'] = look ?? '0'.repeat(16)
@@ -142,7 +180,7 @@ function asked(index: MaterialsIndex, query: SavedSearch): Asked {
     where.push('item.added < $until')
     params['until'] = query.until
   }
-  return { from, where, params, closeness }
+  return { from, where, params, closeness, facets: { ...FACETS, liked: list.liked } }
 }
 
 const facetsAsked = (query: SavedSearch) => MATERIAL_FACETS.filter((facet) => query.facets[facet]?.length)
@@ -152,7 +190,7 @@ function narrowed(of: Asked, query: SavedSearch): Asked {
   const facets = facetsAsked(query)
   return {
     ...of,
-    where: [...of.where, ...facets.map((facet) => `${FACETS[facet]} IN (SELECT value FROM json_each($${facet}))`)],
+    where: [...of.where, ...facets.map((facet) => `${of.facets[facet]} IN (SELECT value FROM json_each($${facet}))`)],
     params: { ...of.params, ...Object.fromEntries(facets.map((facet) => [facet, JSON.stringify(query.facets[facet])])) },
   }
 }
@@ -186,7 +224,7 @@ function found(index: MaterialsIndex, of: Asked, query: MaterialSearch): number[
 export function search(index: MaterialsIndex, query: MaterialSearch): MaterialsPage {
   const of = asked(index, query)
   const groups = index.all<Record<MaterialFacet, string | null> & { count: number }>(
-    `SELECT ${MATERIAL_FACETS.map((facet) => `${FACETS[facet]} AS "${facet}"`).join(', ')}, count(*) AS count
+    `SELECT ${MATERIAL_FACETS.map((facet) => `${of.facets[facet]} AS "${facet}"`).join(', ')}, count(*) AS count
       FROM ${of.from} WHERE ${of.where.join(' AND ')} GROUP BY ${MATERIAL_FACETS.map((_, n) => n + 1).join(', ')}`,
     of.params,
   )
@@ -201,7 +239,7 @@ export function search(index: MaterialsIndex, query: MaterialSearch): MaterialsP
       if (value !== null && failed.every((f) => f === facet)) facets[facet][value] = (facets[facet][value] ?? 0) + group.count
     }
   }
-  return { tiles: total === 0 ? [] : tiles(index, found(index, of, query)), total, facets }
+  return { tiles: total === 0 ? [] : tiles(index, query.in === 'results' ? 'result' : 'item', found(index, of, query)), total, facets }
 }
 
 /** `values` without those the index has none of. */
@@ -212,8 +250,9 @@ interface TileRow {
   id: string
   kind: MediaKind
   name: string
-  kept: number
+  linked: number
   away: number
+  liked: number
   hash: string
   state: FileState
   reason: string | null
@@ -224,22 +263,27 @@ interface TileRow {
   similar: number
 }
 
-/** The tiles of the materials of `keys`, in that order. */
-function tiles(index: MaterialsIndex, keys: number[]): MaterialTile[] {
+/** What the tile of a material shows of it, and that of a result, whose file is in its project. */
+const SHOWN = {
+  item: `tile.kept = 0 AS linked, tile.kept = 0 AND NOT EXISTS (
+      SELECT 1 FROM place JOIN folder ON folder.key = place.folder WHERE place.file = file.key AND NOT folder.missing
+    ) AS away, 0 AS liked, (SELECT count(*) FROM near JOIN item ON item.file = near.other AND ${live} WHERE near.file = file.key) AS similar`,
+  result: `0 AS linked, 0 AS away, ${LIKED} AS liked, 0 AS similar`,
+}
+
+/** The tiles of the materials or results of `keys`, in that order. */
+function tiles(index: MaterialsIndex, of: keyof typeof SHOWN, keys: number[]): MaterialTile[] {
   const rows = index.all<TileRow>(
-    `SELECT tile.id, tile.kind, tile.name, tile.kept, file.hash, file.state, file.reason, file.width, file.height, file.duration, file.wave,
-      (SELECT count(*) FROM near JOIN item ON item.file = near.other AND ${live} WHERE near.file = file.key) AS similar,
-      tile.kept = 0 AND NOT EXISTS (
-        SELECT 1 FROM place JOIN folder ON folder.key = place.folder WHERE place.file = file.key AND NOT folder.missing
-      ) AS away
-      FROM json_each(?) AS asked JOIN item AS tile ON tile.key = asked.value JOIN file ON file.key = tile.file ORDER BY asked.key`,
+    `SELECT tile.id, tile.kind, tile.name, ${SHOWN[of]}, file.hash, file.state, file.reason, file.width, file.height, file.duration, file.wave
+      FROM json_each(?) AS asked JOIN ${of} AS tile ON tile.key = asked.value JOIN file ON file.key = tile.file ORDER BY asked.key`,
     JSON.stringify(keys),
   )
-  return rows.map(({ kept, away, reason, width, height, duration, wave, ...row }) => ({
+  return rows.map(({ linked, away, liked, reason, width, height, duration, wave, ...row }) => ({
     ...row,
     ...known({ reason, width, height, duration, wave: wave && [...wave] }),
-    ...(kept ? {} : { linked: true as const }),
+    ...(linked ? { linked: true as const } : {}),
     ...(away ? { away: true as const } : {}),
+    ...(liked ? { liked: true as const } : {}),
   }))
 }
 
@@ -251,78 +295,132 @@ const madeOf = (recipe: string | null, embedded: string | null): MaterialDetail[
       ? (JSON.parse(embedded) as Required<MaterialDetail>['made'])
       : undefined
 
-interface DetailRow {
+/** What a page shows of a material and of a result alike, beside its tile. */
+interface Said {
   key: number
   file: number
   format: string
   bytes: number
-  note: string
-  aspects: string
   author: string | null
   licence: string | null
   rights: string | null
   recipe: string | null
   embedded: string | null
   added: number
-  deleted: number | null
+}
+const FILE_SAID = 'file.key AS file, file.format, file.bytes, file.rights, file.recipe AS embedded'
+
+function saidOf(index: MaterialsIndex, { file, format, bytes, author, licence, rights, recipe, embedded, added }: Said) {
+  const made = madeOf(recipe, embedded)
+  return {
+    format,
+    bytes,
+    added,
+    ...known({ author, licence }),
+    ...(rights === null ? {} : { rights: JSON.parse(rights) as MaterialRights }),
+    ...(made ? { made } : {}),
+    ...(recipe === null ? {} : { recipe: JSON.parse(recipe) as Recipe }),
+    colours: index
+      .all<Oklab & { share: number }>('SELECT l, a, b, share FROM colour WHERE file = ? ORDER BY rank', file)
+      .map(({ share, ...colour }) => ({ hex: hexOf(colour), share })),
+  }
 }
 
-/** Everything of the materials `ids`, of those that are there. */
-export function details(index: MaterialsIndex, ids: string[]): MaterialDetail[] {
-  const rows = index.all<DetailRow>(
-    `SELECT item.key, item.file, file.format, file.bytes, item.note, item.aspects, coalesce(item.author, file.author) AS author,
-      coalesce(item.licence, file.licence) AS licence, file.rights, item.recipe, file.recipe AS embedded, item.added, item.deleted
+type SourceRow = Omit<MaterialSource, 'project'> & Record<'from' | 'project' | 'project_name' | 'node', string | null>
+
+function materialDetails(index: MaterialsIndex, ids: string[]): MaterialDetail[] {
+  const rows = index.all<Said & { note: string; aspects: string; deleted: number | null }>(
+    `SELECT item.key, ${FILE_SAID}, coalesce(item.author, file.author) AS author, coalesce(item.licence, file.licence) AS licence,
+      item.recipe, item.added, item.note, item.aspects, item.deleted
       FROM json_each(?) AS asked JOIN item ON item.id = asked.value JOIN file ON file.key = item.file ORDER BY asked.key`,
     JSON.stringify(ids),
   )
   const shown = tiles(
     index,
+    'item',
     rows.map((row) => row.key),
   )
-  return rows.map(({ key, file, format, bytes, note, aspects, author, licence, rights, recipe, embedded, added, deleted }, n) => {
-    const made = madeOf(recipe, embedded)
-    return {
-      ...shown[n]!,
-      format,
-      bytes,
-      added,
-      note,
-      aspects: JSON.parse(aspects) as Aspect[],
-      ...known({ deleted, author, licence }),
-      ...(rights === null ? {} : { rights: JSON.parse(rights) as MaterialRights }),
-      ...(made ? { made } : {}),
-      ...(recipe === null ? {} : { recipe: JSON.parse(recipe) as Recipe }),
-      colours: index
-        .all<Oklab & { share: number }>('SELECT l, a, b, share FROM colour WHERE file = ? ORDER BY rank', file)
-        .map(({ share, ...colour }) => ({ hex: hexOf(colour), share })),
-      sources: index
-        .all<MaterialSource & { from: string | null }>(
-          'SELECT how, at, name, page, title, author, licence, origin AS "from" FROM source WHERE item = ? ORDER BY at DESC, key DESC',
-          key,
+  return rows.map((row, n) => ({
+    ...shown[n]!,
+    ...saidOf(index, row),
+    ...known({ deleted: row.deleted }),
+    note: row.note,
+    aspects: JSON.parse(row.aspects) as Aspect[],
+    sources: index
+      .all<SourceRow>(
+        `SELECT how, at, name, page, title, author, licence, origin AS "from", project, project_name, node FROM source WHERE item = ?
+          ORDER BY at DESC, key DESC`,
+        row.key,
+      )
+      .map(({ how, at, project, project_name, node, ...said }) => ({
+        how,
+        at,
+        ...known(said),
+        ...(project === null ? {} : { project: { key: project, name: project_name!, node: node! } }),
+      })),
+    places: index.all<MaterialPlace>(
+      'SELECT folder.id AS folder, place.path FROM place JOIN folder ON folder.key = place.folder WHERE place.file = ? ORDER BY place.key',
+      row.file,
+    ),
+    collections: index
+      .all<{ id: string }>(
+        'SELECT id FROM collection JOIN member ON member.collection = collection.key WHERE member.item = ? AND deleted IS NULL ORDER BY key',
+        row.key,
+      )
+      .map((collection) => collection.id),
+    alike: tiles(
+      index,
+      'item',
+      index
+        .all<{ key: number }>(
+          `SELECT item.key FROM near JOIN item ON item.file = near.other AND ${live} WHERE near.file = ? ORDER BY distance, item.key LIMIT ?`,
+          row.file,
+          ALIKE_SHOWN,
         )
-        .map(({ how, at, ...said }) => ({ how, at, ...known(said) })),
-      places: index.all<MaterialPlace>(
-        'SELECT folder.id AS folder, place.path FROM place JOIN folder ON folder.key = place.folder WHERE place.file = ? ORDER BY place.key',
-        file,
-      ),
-      collections: index
-        .all<{ id: string }>(
-          'SELECT id FROM collection JOIN member ON member.collection = collection.key WHERE member.item = ? AND deleted IS NULL ORDER BY key',
-          key,
-        )
-        .map((row) => row.id),
-      alike: tiles(
-        index,
-        index
-          .all<{ key: number }>(
-            `SELECT item.key FROM near JOIN item ON item.file = near.other AND ${live} WHERE near.file = ? ORDER BY distance, item.key LIMIT ?`,
-            file,
-            ALIKE_SHOWN,
-          )
-          .map((row) => row.key),
-      ),
-    }
-  })
+        .map((other) => other.key),
+    ),
+  }))
+}
+
+interface ResultRow extends Said {
+  node: string
+  asset: string
+  model: string | null
+  seed: number | null
+  project: string
+  project_name: string
+  material: string | null
+}
+
+function resultDetails(index: MaterialsIndex, ids: string[]): MaterialDetail[] {
+  const rows = index.all<ResultRow>(
+    `SELECT result.key, ${FILE_SAID}, file.author, file.licence, result.recipe, result.added, result.node, result.asset, result.model,
+      result.seed, project.id AS project, project.name AS project_name, item.id AS material
+      FROM json_each(?) AS asked JOIN result ON result.id = asked.value JOIN file ON file.key = result.file
+      JOIN project ON project.key = result.project LEFT JOIN item ON item.file = file.key AND ${live} ORDER BY asked.key`,
+    JSON.stringify(ids),
+  )
+  const shown = tiles(
+    index,
+    'result',
+    rows.map((row) => row.key),
+  )
+  return rows.map((row, n) => ({
+    ...shown[n]!,
+    ...saidOf(index, row),
+    ...{ note: '', aspects: [], sources: [], places: [], collections: [], alike: [] },
+    result: {
+      project: { key: row.project, name: row.project_name, node: row.node },
+      asset: row.asset,
+      ...known({ model: row.model, seed: row.seed, material: row.material }),
+    },
+  }))
+}
+
+/** Everything of the materials and results `ids`, of those that are there. */
+export function details(index: MaterialsIndex, ids: string[]): MaterialDetail[] {
+  const found = new Map([...materialDetails(index, ids), ...resultDetails(index, ids)].map((detail) => [detail.id, detail]))
+  return ids.flatMap((id) => found.get(id) ?? [])
 }
 
 /** What a search of the material `key` looks in, but for the names of its 合集. */
@@ -337,12 +435,12 @@ export function textOf(index: MaterialsIndex, key: number): string {
     embedded: string | null
   }>(
     `SELECT item.name, item.note, item.aspects, item.author, file.author AS said, item.recipe, file.recipe AS embedded
-      FROM ${FROM} WHERE item.key = ?`,
+      FROM item JOIN file ON file.key = item.file WHERE item.key = ?`,
     key,
   )
   if (!item) return ''
-  const sources = index.all<Record<'name' | 'page' | 'title' | 'author', string | null>>(
-    'SELECT DISTINCT name, page, title, author FROM source WHERE item = ?',
+  const sources = index.all<Record<'name' | 'page' | 'title' | 'author' | 'project_name', string | null>>(
+    'SELECT DISTINCT name, page, title, author, project_name FROM source WHERE item = ?',
     key,
   )
   const places = index.all<{ path: string }>('SELECT place.path FROM place JOIN item ON item.file = place.file WHERE item.key = ?', key)
@@ -353,7 +451,7 @@ export function textOf(index: MaterialsIndex, key: number): string {
       ...(JSON.parse(item.aspects) as Aspect[]).map((aspect) => ASPECTS[aspect]),
       item.author ?? item.said,
       madeOf(item.recipe, item.embedded)?.prompt,
-      ...sources.flatMap((source) => [source.name, source.page, source.title, source.author]),
+      ...sources.flatMap((source) => [source.name, source.page, source.title, source.author, source.project_name]),
       ...places.map((place) => place.path),
     ]
       .filter(Boolean)
@@ -414,26 +512,38 @@ const folders = (index: MaterialsIndex, isLooking: (key: number) => boolean): Li
 const WAITING = `(SELECT reason FROM file WHERE state = 'waiting' AND ${READABLE} UNION ALL
   SELECT place.reason FROM place JOIN folder ON folder.key = place.folder WHERE place.state = 'waiting' AND NOT folder.missing)`
 
-/** From the few files that failed on: SQLite would begin with every item. */
-const FAILED = `FROM file CROSS JOIN item ON item.file = file.key AND ${live} WHERE file.state = 'failed'`
+/**
+ * The materials whose files failed, and the results of whom none is a material. From the few such files on: SQLite would
+ * begin with every item.
+ */
+const FAILED = `(SELECT item.id, item.name, file.reason, file.added FROM file CROSS JOIN item ON item.file = file.key AND ${live}
+  WHERE file.state = 'failed' UNION ALL
+  SELECT result.id, result.name, file.reason, file.added FROM file
+    CROSS JOIN result ON result.key = (SELECT min(key) FROM result WHERE result.file = file.key)
+    WHERE file.state = 'failed' AND NOT EXISTS (SELECT 1 FROM item WHERE item.file = file.key AND ${live}))`
 
 /** How the library stands, but for what the index does not know. */
-export const stateOf = (index: MaterialsIndex, isLooking: (folder: number) => boolean): Omit<MaterialsState, 'revision' | 'restored'> => ({
+export const stateOf = (
+  index: MaterialsIndex,
+  isLooking: (folder: number) => boolean,
+): Omit<MaterialsState, 'revision' | 'restored' | 'looking'> => ({
   counts: index.get<MaterialsState['counts']>(
     `SELECT count(*) FILTER (WHERE ${live}) AS "all", count(*) FILTER (WHERE ${live} AND ${UNSORTED}) AS unsorted,
-      count(*) FILTER (WHERE item.deleted IS NOT NULL AND item.gone IS NULL) AS bin FROM item`,
+      count(*) FILTER (WHERE item.deleted IS NOT NULL AND item.gone IS NULL) AS bin,
+      (SELECT count(DISTINCT file) FROM result) AS results FROM item`,
   )!,
   collections: collections(index),
   folders: folders(index, isLooking),
   left: index.get<{ count: number }>(`SELECT count(*) AS count FROM ${WAITING}`)!.count,
   held: index.all(`SELECT reason, count(*) AS count FROM ${WAITING} WHERE reason IS NOT NULL GROUP BY reason`),
-  failed: index.get<{ count: number }>(`SELECT (SELECT count(*) ${FAILED}) + (SELECT count(*) FROM place WHERE state = 'failed') AS count`)!
-    .count,
+  failed: index.get<{ count: number }>(
+    `SELECT (SELECT count(*) FROM ${FAILED}) + (SELECT count(*) FROM place WHERE state = 'failed') AS count`,
+  )!.count,
 })
 
-/** The files that could not be read, the newest first: those of materials, then those that linked folders have beside them. */
+/** The files that could not be read, the newest first: those of materials and results, then those only linked folders have. */
 export const problems = (index: MaterialsIndex): MaterialProblem[] => [
-  ...index.all<MaterialProblem>(`SELECT item.id, item.name, file.reason ${FAILED} ORDER BY item.key DESC`),
+  ...index.all<MaterialProblem>(`SELECT id, name, reason FROM ${FAILED} ORDER BY added DESC`),
   ...index
     .all<MaterialPlace & { reason: string }>(
       `SELECT folder.id AS folder, place.path, place.reason FROM place JOIN folder ON folder.key = place.folder

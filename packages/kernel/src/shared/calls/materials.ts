@@ -7,6 +7,7 @@ import {
   collectionSchema,
   materialChangeSchema,
   materialEntrySchema,
+  materialId,
   materialQuerySchema,
   type AddedMaterial,
   type MaterialDetail,
@@ -18,16 +19,21 @@ import { absolutePath, call, type CallTable } from '../rpc'
 
 const id = z.uuid()
 const ids = z.array(id).min(1).max(1000)
+/** Those of results too. */
+const anyIds = z.array(materialId).min(1).max(1000)
 
 export const materialsCalls = {
-  /** For a page that shows the library: catches up with what changed while none did, and answers how it stands. */
+  /**
+   * For a page that shows the library, when it opens and when a run ended since: catches up with what changed in linked
+   * folders and in the person's projects, which the `materials` channel then tells, and answers how it stands.
+   */
   openMaterials: call('own').returns<MaterialsState>(),
   /** Searches one list whole: the page of tiles asked for, with the count of every facet value. */
   queryMaterials: call('own', materialQuerySchema).returns<MaterialsPage>(),
   /** The look of the picture `upload`, a file sent to `POST /materials`, to search for its like, once or again and again. */
   materialLook: call('own', id).returns<string>(),
   /** Those of `ids` that are there, in that order. */
-  readMaterials: call('own', ids).returns<MaterialDetail[]>(),
+  readMaterials: call('own', anyIds).returns<MaterialDetail[]>(),
   /** Keeps files, each put into the 合集 if one is named; answers what became of each, in order. */
   addMaterials: call('own', z.array(materialEntrySchema).min(1).max(1000), id.optional()).returns<AddedMaterial[]>(),
   changeMaterials: call('own', ids, materialChangeSchema).returns(),
@@ -53,6 +59,6 @@ export const materialsCalls = {
   restoreCollection: call('own', id).returns(),
   /** The files that could not be read, and why. */
   materialProblems: call('own').returns<MaterialProblem[]>(),
-  /** Reads files that failed again: all of them, linked folders looked through too, or those of the materials named. */
-  retryMaterials: call('own', ids.optional()).returns(),
+  /** Reads files that failed again: all of them, linked folders looked through too, or those of the materials and results named. */
+  retryMaterials: call('own', anyIds.optional()).returns(),
 } satisfies CallTable

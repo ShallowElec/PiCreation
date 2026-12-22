@@ -9,20 +9,31 @@ export interface FileBytes {
   hash: string
   format: string
   bytes: number
+  /** What is known of it before it is read, so that pages have its place ready. */
+  kind?: MediaKind
+  width?: number
+  height?: number
+  /** Seconds. */
+  duration?: number
 }
 
 /** What a material is called after its file: without the extension, as its format is shown beside it. */
 export const nameAfter = (file: string): string => basename(file).replace(/\.(3gp|[a-z][a-z0-9]{1,4})$/i, '')
 
 /** Enters a file, to be read; one that is known stays as it is. */
-export function enterFile(index: MaterialsIndex, { hash, format, bytes }: FileBytes, added: number): { key: number; kind: MediaKind } {
+export function enterFile(index: MaterialsIndex, file: FileBytes, added: number): { key: number; kind: MediaKind } {
+  const { hash, format, bytes, kind = MATERIAL_FORMATS[format]!.kind, width = null, height = null, duration = null } = file
   index.run(
-    'INSERT INTO file (hash, kind, format, bytes, added) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING',
+    `INSERT INTO file (hash, kind, format, bytes, added, width, height, duration) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT DO NOTHING`,
     hash,
-    MATERIAL_FORMATS[format]!.kind,
+    kind,
     format,
     bytes,
     added,
+    width,
+    height,
+    duration,
   )
   return index.get<{ key: number; kind: MediaKind }>('SELECT key, kind FROM file WHERE hash = ?', hash)!
 }

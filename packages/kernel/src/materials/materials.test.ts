@@ -81,7 +81,7 @@ describe('bringing files in', () => {
     const id = await keep('海.png')
     materials.delete([id])
     expect(await materials.add([await entry('海.png')])).toEqual([{ id, was: 'bin' }])
-    expect(materials.state().counts).toEqual({ all: 1, unsorted: 1, bin: 0 })
+    expect(materials.state().counts).toEqual({ all: 1, unsorted: 1, bin: 0, results: 0 })
   })
 
   it('says why it does not take a file, takes the ones beside it, and leaves nothing of either behind', async () => {
