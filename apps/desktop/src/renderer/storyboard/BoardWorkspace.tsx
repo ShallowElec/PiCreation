@@ -5,6 +5,7 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { OpenFilm } from '@picreation/kernel/shared/film'
+import { shotLength } from '@picreation/kernel/shared/shotLength'
 import { shotVersions, type Version } from '@picreation/kernel/shared/shots'
 import { useCallback, useId, useState, type DragEvent } from 'react'
 import { Flyout } from '../chrome/Flyout'
@@ -12,7 +13,7 @@ import { Item } from '../chrome/ViewMenu'
 import * as icon from '../icons'
 import { Card, Chip, Status } from '../ui/labels'
 import type { StoryDraft, StoryShot } from './draft'
-import { resolveShotMedia, shotDisplayNumber, shotRefStatus, ShotThumbImage, stillUrl } from './StoryEditor'
+import { lengthText, resolveShotMedia, shotDisplayNumber, shotRefStatus, ShotThumbImage, stillUrl } from './StoryEditor'
 import { canMergeShots } from './shotEditing'
 
 export type BoardLayout = 'read' | 'grid' | 'strip'
@@ -21,23 +22,6 @@ export type BoardFilter = 'all' | 'missing' | 'linked'
 const LAYOUT_LABEL: Record<BoardLayout, string> = { read: '列表', grid: '网格', strip: '横排' }
 const SHOT_SIZES = ['大远景', '远景', '全景', '中远景', '中景', '中近景', '近景', '特写', '大特写']
 const CAM_MOVES = ['固定', '缓慢推镜', '拉镜', '缓慢摇镜', '跟拍', '手持']
-
-const parseSeconds = (value: string): number | null => {
-  const num = parseFloat(value.replace(/[^\d.]/g, ''))
-  return Number.isFinite(num) && num > 0 ? num : null
-}
-
-const formatDuration = (value: string): string => {
-  const trimmed = value.trim()
-  if (!trimmed) return ''
-  return /^\d+(?:\.\d+)?$/.test(trimmed) ? `${trimmed}s` : trimmed
-}
-
-const nudgeDuration = (current: string, delta: number): string => {
-  const base = parseSeconds(current) ?? 3
-  const next = Math.max(0.5, Number((base + delta).toFixed(1)))
-  return `${next}s`
-}
 
 export function BoardWorkspace({
   doc,
@@ -68,6 +52,7 @@ export function BoardWorkspace({
   onImportTable,
   onAddShot,
   onUpdateShot,
+  onSetLength,
   onMoveShot,
   onReorderShot,
   onSplitShot,
@@ -108,6 +93,8 @@ export function BoardWorkspace({
   onImportTable(): void
   onAddShot(afterIndex?: number): void
   onUpdateShot(id: string, patch: Partial<StoryShot>): void
+  /** `text` as typed; none has the shot be as long as its words again. */
+  onSetLength(id: string, text: string): void
   onMoveShot(index: number, direction: -1 | 1): void
   onReorderShot(from: number, to: number): void
   onSplitShot(id: string, at: number): void
@@ -136,8 +123,7 @@ export function BoardWorkspace({
   const linkedCount = plan.shots.filter((shot) => Boolean(linked(shot.id))).length
   const unlinkedCount = plan.shots.length - linkedCount
   const missingCount = plan.shots.filter((shot) => shotRefStatus(shot, validChoiceIds, film).needsAttention).length
-  const knownSeconds = plan.shots.reduce((sum, shot) => sum + (parseSeconds(shot.duration) ?? 0), 0)
-  const unknownSeconds = plan.shots.filter((shot) => parseSeconds(shot.duration) === null).length
+  const total = lengthText(plan.shots.reduce((sum, shot) => sum + shotLength(shot).seconds, 0))
 
   const filtered = plan.shots.filter((shot) => {
     if (filter === 'missing') return shotRefStatus(shot, validChoiceIds, film).needsAttention
@@ -460,7 +446,7 @@ export function BoardWorkspace({
             {renderShotNotes(shot)}
           </div>
           <div className="board-row-end">
-            {shot.duration.trim() && <span className="sec-quiet mono">{formatDuration(shot.duration)}</span>}
+            <span className="sec-quiet mono">{lengthText(shotLength(shot).seconds)}</span>
             <button
               type="button"
               className={selected ? 'story-btn xs quiet active' : 'story-btn xs quiet'}
@@ -488,7 +474,7 @@ export function BoardWorkspace({
         <header>
           <span className="board-num mono">{num}</span>
           <div className="story-inline-row">
-            {shot.duration.trim() && <span className="sec-quiet mono">{formatDuration(shot.duration)}</span>}
+            <span className="sec-quiet mono">{lengthText(shotLength(shot).seconds)}</span>
             <button
               type="button"
               className={selected ? 'story-btn xs quiet active' : 'story-btn xs quiet'}
@@ -537,7 +523,7 @@ export function BoardWorkspace({
         <header>
           <span className="board-num mono">{num}</span>
           <div className="story-inline-row">
-            {shot.duration.trim() && <span className="sec-quiet mono">{formatDuration(shot.duration)}</span>}
+            <span className="sec-quiet mono">{lengthText(shotLength(shot).seconds)}</span>
             <button
               type="button"
               className={selected ? 'story-btn xs quiet active' : 'story-btn xs quiet'}
@@ -647,10 +633,10 @@ export function BoardWorkspace({
               <span>时长</span>
               <input
                 aria-label="时长"
-                placeholder="选填"
+                placeholder={lengthText(shotLength(detailShot).seconds)}
                 readOnly={!mayEdit}
-                value={detailShot.duration}
-                onChange={(event) => onUpdateShot(detailShot.id, { duration: event.target.value })}
+                value={detailShot.held ? detailShot.duration : ''}
+                onChange={(event) => onSetLength(detailShot.id, event.target.value)}
               />
             </label>
             <label className="detail-field">
@@ -867,11 +853,7 @@ export function BoardWorkspace({
               <h1>{plan.title.trim() ? `${plan.title.trim()} · 分镜` : '分镜'}</h1>
               <div className="board-summary">
                 <Chip>{plan.shots.length} 镜</Chip>
-                {knownSeconds > 0 && (
-                  <Chip>
-                    {knownSeconds.toFixed(knownSeconds % 1 ? 1 : 0)}s{unknownSeconds > 0 ? '+' : ''}
-                  </Chip>
-                )}
+                {plan.shots.length > 0 && <Chip>{total}</Chip>}
                 {missingCount > 0 && (
                   <button
                     type="button"
@@ -1097,9 +1079,7 @@ export function BoardWorkspace({
                   <div className="story-inline-row">
                     <icon.Clock />
                     <strong>镜头时长</strong>
-                    <span className="mono">
-                      {knownSeconds > 0 ? `${knownSeconds.toFixed(knownSeconds % 1 ? 1 : 0)}s${unknownSeconds > 0 ? '+' : ''}` : '时长待定'}
-                    </span>
+                    <span className="mono">{total}</span>
                   </div>
                   <button type="button" className="story-btn xs quiet" aria-expanded={rulerOpen} onClick={onToggleRuler}>
                     {rulerOpen ? '收起' : '展开'}
@@ -1109,16 +1089,17 @@ export function BoardWorkspace({
                   <div className="ruler-dock-body">
                     <div className="ruler-bar-track">
                       {plan.shots.map((shot, index) => {
-                        const sec = parseSeconds(shot.duration) ?? 3
+                        const { seconds } = shotLength(shot)
+                        const nudge = (by: number) => onSetLength(shot.id, lengthText(Math.max(0.5, seconds + by)))
                         return (
                           <div
                             key={shot.id}
                             className={`ruler-seg${shotRefStatus(shot, validChoiceIds, film).needsAttention ? ' missing' : ''}`}
-                            style={{ flex: sec }}
+                            style={{ flex: seconds }}
                           >
                             <div className="ruler-seg-top">
                               <span className="mono story-num">{shotDisplayNumber(shot, index)}</span>
-                              <span className="mono">{shot.duration.trim() ? formatDuration(shot.duration) : '~3s'}</span>
+                              <span className="mono">{lengthText(seconds)}</span>
                             </div>
                             {mayEdit && (
                               <div className="ruler-seg-ctrl">
@@ -1126,7 +1107,7 @@ export function BoardWorkspace({
                                   type="button"
                                   className="story-btn xs"
                                   aria-label={`减少镜头 ${shotDisplayNumber(shot, index)} 时长`}
-                                  onClick={() => onUpdateShot(shot.id, { duration: nudgeDuration(shot.duration, -0.5) })}
+                                  onClick={() => nudge(-0.5)}
                                 >
                                   −0.5
                                 </button>
@@ -1134,7 +1115,7 @@ export function BoardWorkspace({
                                   type="button"
                                   className="story-btn xs"
                                   aria-label={`增加镜头 ${shotDisplayNumber(shot, index)} 时长`}
-                                  onClick={() => onUpdateShot(shot.id, { duration: nudgeDuration(shot.duration, 0.5) })}
+                                  onClick={() => nudge(0.5)}
                                 >
                                   +0.5
                                 </button>

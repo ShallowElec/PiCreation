@@ -250,6 +250,18 @@ describe('story MCP tools', () => {
     expect((await call('read_story', { ...selected, rev: first.rev, offset: first.nextOffset })).isError).toBe(true)
   })
 
+  it('tells how long each shot of the range is, its lines included', async () => {
+    saveStory({ ...live, shots: [{ ...live.shots[0]!, sound: 'Mina：灯灭了，谁在那边？快把门关上。' }] })
+    const { text } = await call('read_story', { episodeId: 'episode-1', scene: live.title, anchor: range }, 'read')
+    expect(JSON.parse(text).shots).toEqual([expect.objectContaining({ length_s: 4.5 })])
+  })
+
+  it('refuses a proposal that would have a shot stay as long as the agent says', async () => {
+    const [shot] = proposal().shots
+    expect((await call('suggest_storyboard', { ...proposal(), shots: [{ ...shot, duration: '4s', held: true }] })).isError).toBe(true)
+    expect((await call('suggest_storyboard', { ...proposal(), shots: [{ ...shot, duration: '4s' }] })).isError).toBeUndefined()
+  })
+
   it('offers the story tools only through MCP, with an explicit episode, scene and source range for source text', () => {
     expect(registry.list('builtin').map((tool) => tool.name)).not.toContain('read_story')
     const tools = registry.list('mcp')

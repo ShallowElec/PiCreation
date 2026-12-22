@@ -7,6 +7,7 @@ import type { ProjectDocument } from '@picreation/core'
 import { activeEpisode, filmId, openFilm, readFilm, type FilmEdit, type OpenFilm } from '@picreation/kernel/shared/film'
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import { kindOf, readImage, shownResult, stillOf } from '@picreation/kernel/shared/image'
+import { withLength } from '@picreation/kernel/shared/shotLength'
 import { shotShows, type Version } from '@picreation/kernel/shared/shots'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
@@ -62,6 +63,9 @@ interface ShotRefStatus {
 
 /** Display number for a shot: explicit number when given, otherwise its 1-based position in the list. */
 export const shotDisplayNumber = (shot: Pick<StoryShot, 'number'>, index: number): string => shot.number.trim() || String(index + 1)
+
+/** A length as it is shown: 5s or 3.5s. */
+export const lengthText = (seconds: number): string => `${Number(seconds.toFixed(2))}s`
 
 /** Evaluates a shot's reference picture state, catching both missing references and removed/invalid canvas image ids. */
 export function shotRefStatus(shot: StoryShot, validIds: ReadonlySet<string>, film?: OpenFilm): ShotRefStatus {
@@ -521,12 +525,9 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     setLocalError('')
   }
 
-  const updateShot = (id: string, patch: Partial<StoryShot>) => {
+  const editShot = (id: string, edit: (shot: StoryShot) => StoryShot) => {
     if (!mayEdit || busy) return
-    change((prev) => ({
-      ...prev,
-      shots: prev.shots.map((shot) => (shot.id === id ? { ...shot, ...patch } : shot)),
-    }))
+    change((prev) => ({ ...prev, shots: prev.shots.map((shot) => (shot.id === id ? edit(shot) : shot)) }))
   }
 
   const moveShot = (index: number, direction: -1 | 1) => {
@@ -809,7 +810,8 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             onChangeImported={setImportedText}
             onImportTable={() => replaceShotsFromText(importedText, 'import')}
             onAddShot={addBlankShot}
-            onUpdateShot={updateShot}
+            onUpdateShot={(id, patch) => editShot(id, (shot) => ({ ...shot, ...patch }))}
+            onSetLength={(id, text) => editShot(id, (shot) => withLength(shot, text))}
             onMoveShot={moveShot}
             onReorderShot={reorderShot}
             onSplitShot={splitBoardShot}

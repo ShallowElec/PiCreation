@@ -5,10 +5,19 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { OpenFilm } from '@picreation/kernel/shared/film'
+import { shotLength } from '@picreation/kernel/shared/shotLength'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import * as icon from '../icons'
 import type { StoryDraft, StoryShot } from './draft'
-import { findSourceRange, isSourceChanged, resolveShotMedia, shotDisplayNumber, shotRefStatus, ShotThumbImage } from './StoryEditor'
+import {
+  findSourceRange,
+  isSourceChanged,
+  lengthText,
+  resolveShotMedia,
+  shotDisplayNumber,
+  shotRefStatus,
+  ShotThumbImage,
+} from './StoryEditor'
 
 export interface SelectionSpan {
   start: number
@@ -483,9 +492,9 @@ export function ScriptWorkspace({
                           <span className="story-shot-state">画布待生成</span>
                         ) : refStatus.needsAttention ? (
                           <span className="story-shot-state warn">{refStatus.label}</span>
-                        ) : shot.duration.trim() ? (
-                          <span className="story-shot-state">{shot.duration.trim()}</span>
-                        ) : null}
+                        ) : (
+                          <span className="story-shot-state">{lengthText(shotLength(shot).seconds)}</span>
+                        )}
                       </div>
                       <p>{shot.action.trim() || shot.sound.trim() || '空白镜头'}</p>
                     </div>

@@ -175,6 +175,7 @@ it('keeps unselected proposal shots reviewable while appending selected shots wi
     id: expect.not.stringMatching(/^first$/),
     action: '录音机亮起，海浪压低。',
     duration: '3s',
+    held: true,
     sound: '父亲旁白',
     imageIds: ['ref-1'],
     source: '父亲',

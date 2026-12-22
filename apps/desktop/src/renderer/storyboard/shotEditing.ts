@@ -12,18 +12,10 @@ export function splitShot(shot: StoryShot, at: number, id: string): SplitShot | 
   const before = shot.action.slice(0, at)
   const after = shot.action.slice(at)
   if (!before.trim() || !after.trim()) return null
+  const { anchor: _anchor, held: _held, ...seen } = shot
   return {
     before: { ...shot, action: before },
-    after: {
-      ...shot,
-      id,
-      number: '',
-      action: after,
-      source: '',
-      anchor: undefined,
-      sound: '',
-      duration: '',
-    },
+    after: { ...seen, id, number: '', action: after, source: '', sound: '', duration: '' },
   }
 }
 
@@ -51,19 +43,23 @@ const choose = (first: string | undefined, next: string | undefined): string => 
 
 /** The first shot remains stable. No canvas linkage or reference id is discarded. */
 export function mergeShots(first: StoryShot, next: StoryShot): StoryShot {
+  const { held: _held, ...kept } = first
+  const anchor = first.anchor ?? next.anchor
+  const { held } = first.duration ? first : next
   return {
-    ...first,
+    ...kept,
     action: join(first.action, next.action),
     people: join(first.people, next.people),
     scene: join(first.scene, next.scene),
     sound: join(first.sound, next.sound),
     duration: choose(first.duration, next.duration),
     source: choose(first.source, next.source),
-    anchor: first.anchor ?? next.anchor,
     references: join(first.references, next.references),
     size: choose(first.size, next.size),
     camera: choose(first.camera, next.camera),
     imageIds: [...new Set([...first.imageIds, ...next.imageIds])],
+    ...(anchor && { anchor }),
+    ...(held && { held }),
   }
 }
 

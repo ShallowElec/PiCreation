@@ -1,13 +1,13 @@
 import type { ProjectDocument } from '@picreation/core'
 import { activeCut, type Episode } from '@picreation/kernel/shared/film'
+import { shotLength } from '@picreation/kernel/shared/shotLength'
 import { shotShows } from '@picreation/kernel/shared/shots'
 import type { StoryDraft, StoryShot } from '@picreation/kernel/shared/story'
 import { cutSchema, type Cut, type FilmSource, type FilmClip } from '@picreation/kernel/shared/timeline'
 import { randomId } from '../bridge'
 
 export function makePicture(fps: number, source?: FilmSource, shot?: StoryShot): FilmClip {
-  const match = shot?.duration.trim().match(/^(\d+(?:\.\d+)?)\s*(?:秒|s)?$/i)
-  const seconds = (match ? Number(match[1]) : 0) || source?.duration || 3
+  const seconds = shot ? shotLength(shot).seconds : (source?.duration ?? 3)
   const available = source?.duration ? Math.floor(source.duration * fps) : Infinity
   const frames = Math.max(1, Math.min(Math.round(seconds * fps), available))
   return {

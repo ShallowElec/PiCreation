@@ -462,6 +462,22 @@ it('accepts custom framing and camera notes without requiring a preset or a valu
   expect(draftHarness.latest?.shots[0]).toMatchObject({ size: '', camera: '' })
 })
 
+it('has a shot be as long as its lines until somebody types a length, and again once that is cleared', async () => {
+  draftHarness.initial = { title: '', script: '', shots: [makeShot({ action: '渡轮靠岸' })] }
+  const store = storyStore()
+  store.set({ workspace: 'board' })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  await shown.click('详情')
+  await shown.type('声音', '林晚：船要开了，我们得走了，快一点。')
+  expect(shown.text()).toContain('4.5s')
+  await shown.type('时长', '0:06')
+  expect(shown.text()).toContain('6s')
+  expect(draftHarness.latest?.shots[0]).toMatchObject({ duration: '0:06', held: true })
+  await shown.type('时长', '')
+  expect(shown.text()).toContain('4.5s')
+  expect(draftHarness.latest?.shots[0]).not.toHaveProperty('held')
+})
+
 it('splits a shot at the text caret while preserving the existing canvas linkage', async () => {
   draftHarness.initial = {
     title: '潮声',

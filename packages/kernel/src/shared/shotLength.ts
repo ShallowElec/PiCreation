@@ -1,0 +1,85 @@
+/** How long a shot of a film is: as long as what is said in it, until somebody sets its length. */
+import type { StoryShot } from './story'
+
+const CLOCK = /^(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)$/
+const UNITS = /^(?:(\d+(?:\.\d+)?)(?:分钟?|min(?:ute)?s?|m|'|′))?(?:(\d+(?:\.\d+)?)(?:秒钟?|s(?:ec(?:ond)?s?)?|"|''|′′)?)?$/
+
+/** 0:05, 5, 5s, 5 秒, 1:30, 1 分 30 秒 or 1'30" in seconds; NaN for what is none of them. */
+function timeOf(text: string): number {
+  const [, hours = 0, minutes, seconds] = CLOCK.exec(text) ?? []
+  if (minutes) return Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds)
+  const [said, whole = 0, rest = 0] = UNITS.exec(text) ?? []
+  return said ? Number(whole) * 60 + Number(rest) : NaN
+}
+
+/**
+ * The seconds that `text` says, as a person types them or a shot table has them; undefined when it says none. 3-6秒 and
+ * 0:03-0:06 are from one time to another, so both are 3 s.
+ */
+function readSeconds(text: string): number | undefined {
+  const plain = text
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/\s|左右/gu, '')
+    .replace(/^(?:大?约|~)/u, '')
+  const [first = '', last, ...more] = plain.split(/[-–—~〜至到]/u)
+  // 3-6秒 says once what both count in.
+  const from = last !== undefined && /^[\d.]+$/.test(first) ? first + last.replace(/^[\d.:]+/, '') : first
+  const seconds = last === undefined ? timeOf(first) : timeOf(last) - timeOf(from)
+  return seconds > 0 && !more.length ? Math.round(seconds * 1000) / 1000 : undefined
+}
+
+/** What a line of sound that is heard and not said may begin with, as one that is said begins with who says it. */
+const HEARD = /^(?:(?:环境|背景)?(?:音效|音乐|声音|音响|音|声)|环境|配乐|bgm|sfx|sound|music|ambience)$/i
+
+/** What is said in a shot, one for each line of its sound such as 林晚：船要开了。 */
+function linesOf(sound: string): { speaker: string; words: string }[] {
+  return sound.split('\n').flatMap((line) => {
+    const [, name = '', said = ''] = /^([^：:]{1,24})[：:](.+)$/u.exec(line) ?? []
+    const [speaker, words] = [name.trim(), said.trim()]
+    return words && /\p{L}/u.test(speaker) && !HEARD.test(speaker) ? [{ speaker, words }] : []
+  })
+}
+
+/**
+ * How long `words` take to say while they have no voice: a second for four characters, three letters of an alphabet
+ * being as quick as one. What stands in brackets is how they are said.
+ */
+function secondsToSay(words: string): number {
+  const said = words.replace(/[（(][^）)]*[）)]|\s/gu, '')
+  const letters = said.match(/\p{Script=Latin}/gu)?.length ?? 0
+  return (said.length - letters + letters / 3) / 4
+}
+
+/** Seconds of a shot in which nothing is said and that nobody gave a length. */
+const PLAIN = 3
+/** Seconds between two lines, and from the last one to the end of the shot. */
+const BETWEEN = 0.3
+const AFTER = 0.5
+
+export interface ShotLength {
+  seconds: number
+  /** Somebody set it, so it stays as it is when the words change. */
+  held: boolean
+  /** The second at which the last line ends; 0 when nothing is said. Past `seconds` it runs into the next shot. */
+  said: number
+}
+
+/**
+ * How long `shot` is. `voices` holds the seconds of the voice of each of its lines that has one, by the line's place
+ * among them. A length that an agent or a shot table proposes is what the shot lasts at least: only one that somebody set
+ * keeps a line from making it longer.
+ */
+export function shotLength(shot: Pick<StoryShot, 'duration' | 'held' | 'sound'>, voices: readonly (number | undefined)[] = []): ShotLength {
+  const given = readSeconds(shot.duration)
+  const spoken = linesOf(shot.sound).map(({ words }, i) => (i ? BETWEEN : 0) + (voices[i] ?? secondsToSay(words)))
+  const said = Math.round(spoken.reduce((end, seconds) => end + seconds, 0) * 1000) / 1000
+  if (shot.held && given !== undefined) return { seconds: given, held: true, said }
+  const needed = said && Math.ceil(Math.round((said + AFTER) * 1000) / 500) / 2
+  return { seconds: Math.max(given ?? PLAIN, needed), held: false, said }
+}
+
+/** `shot` with the length somebody typed for it; with none, it is as long as its words again. */
+export function withLength({ held: _held, ...shot }: StoryShot, text: string): StoryShot {
+  return { ...shot, duration: text, ...(text.trim() && { held: true as const }) }
+}

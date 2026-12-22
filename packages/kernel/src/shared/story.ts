@@ -10,6 +10,8 @@ const shotSchema = z.strictObject({
   scene: z.string(),
   sound: z.string(),
   duration: z.string(),
+  /** Somebody set `duration`, so the shot stays that long whatever is said in it (`shotLength.ts`). */
+  held: z.literal(true).optional(),
   references: z.string(),
   imageIds: z.array(z.string().min(1)),
   size: z.string().optional(),
@@ -20,11 +22,24 @@ const shotSchema = z.strictObject({
     .optional(),
 })
 
+const distinct = (shots: readonly { id: string }[]) => new Set(shots.map((s) => s.id)).size === shots.length
+
 export const storySchema = z.strictObject({
   title: z.string(),
   script: z.string(),
-  shots: z.array(shotSchema).refine((shots) => new Set(shots.map((s) => s.id)).size === shots.length, '镜头 ID 重复'),
+  shots: z.array(shotSchema).refine(distinct, '镜头 ID 重复'),
 })
+
+/** Shots as an agent proposes them. Its lengths are guesses, which nobody holds a shot to. */
+export const proposedShots = z
+  .array(
+    shotSchema.omit({ held: true }).extend({
+      duration: z
+        .string()
+        .describe('What the shot lasts at least, such as 4s: its lines may make it longer. Empty when they alone decide.'),
+    }),
+  )
+  .refine(distinct, '镜头 ID 重复')
 
 export type StoryShot = z.infer<typeof shotSchema>
 export type StoryDraft = z.infer<typeof storySchema>

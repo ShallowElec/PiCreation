@@ -5,7 +5,8 @@ import { z } from 'zod'
 import { OWNER } from '../auth'
 import { activeEpisode, filmEdit, openFilm, readFilm, replaceEpisode, type Episode, type Film, type FilmEdit } from '../shared/film'
 import { kindOf, readImage, shownResult } from '../shared/image'
-import { storySchema, type StoryDraft } from '../shared/story'
+import { shotLength } from '../shared/shotLength'
+import { proposedShots, type StoryDraft } from '../shared/story'
 import { suggestionSchema, type StorySuggestion } from '../shared/storySuggestions'
 import { KernelError } from '../shared/rpc'
 import type { Views } from '../views'
@@ -241,7 +242,11 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
             title: story.title,
             anchor: range,
             source,
-            shots: shots.map((shot) => ({ ...shot, imageIds: shot.imageIds.filter((id) => allowed.has(id)) })),
+            shots: shots.map((shot) => ({
+              ...shot,
+              length_s: shotLength(shot).seconds,
+              imageIds: shot.imageIds.filter((id) => allowed.has(id)),
+            })),
             references: references.map((reference) => reference.id),
             referenceAssets: Object.fromEntries(references.map((reference) => [reference.id, reference.asset])),
             settings,
@@ -274,7 +279,7 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
       title: z.string(),
       source: z.string(),
       anchor,
-      shots: storySchema.shape.shots,
+      shots: proposedShots,
       notes: z.string(),
     }),
     source: 'builtin',
