@@ -250,7 +250,7 @@ export function ProjectsHome({ store }: { store: Store }) {
   const openCard = (p: ProjectSummary) => {
     if (p.missing || busy) return
     if (p.open) {
-      store.set({ home: false, library: false })
+      store.set({ home: false })
       return
     }
     setBusy(true)
@@ -263,7 +263,7 @@ export function ProjectsHome({ store }: { store: Store }) {
   const createProject = () => {
     if (busy) return
     if (blank !== undefined) {
-      store.set({ home: false, library: false })
+      store.set({ home: false })
       return
     }
     setBusy(true)

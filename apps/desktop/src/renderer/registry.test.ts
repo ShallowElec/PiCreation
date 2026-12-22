@@ -25,12 +25,12 @@ it('orders entries by order and hides those whose when is false', () => {
   const entries = [
     entry('last', {}),
     entry('second', { order: 20 }),
-    entry('hidden', { order: 1, when: 'library' }),
-    entry('first', { order: 10, when: '!library' }),
+    entry('hidden', { order: 1, when: 'depth' }),
+    entry('first', { order: 10, when: '!depth' }),
     entry('off', { order: 5 }, false),
     entry('afterLast', {}),
   ]
-  expect(visible(entries, { library: false }).map((e) => e.id)).toEqual(['first', 'second', 'last', 'afterLast'])
+  expect(visible(entries, { depth: false }).map((e) => e.id)).toEqual(['first', 'second', 'last', 'afterLast'])
 })
 
 const NOTES: Contribution[] = [
@@ -58,7 +58,7 @@ const NOTES: Contribution[] = [
     data: { menu: 'star.row', command },
   })),
 ]
-const NOWHERE = { depth: false, library: false, selection: false, edit: false, mask: false, review: false }
+const NOWHERE = { depth: false, selection: false, edit: false, mask: false, review: false }
 const OWNER: PageContext = { downloads: false, scopes: ROLES.owner, others: false }
 /** The app's commands and its star row, as the kernel's index lists them. */
 const APP_ENTRIES: Contribution[] = [
@@ -87,7 +87,6 @@ it.each([
   ['with a selection', { ...NOWHERE, selection: true }, ['add', 'pin']],
   ['while editing a picture', { ...NOWHERE, selection: true, edit: true }, ['add', 'pin']],
   ['in depth', { ...NOWHERE, depth: true, selection: true }, []],
-  ['in the library', { ...NOWHERE, library: true }, []],
 ])('shows a menu entry only while its command’s when holds, in the context the canvas keys use: %s', (_, focus, shown) => {
   expect(menuOf(NOTES, 'star.row', whenContext(focus, OWNER)).map((c) => c.id)).toEqual(shown)
 })

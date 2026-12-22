@@ -23,7 +23,6 @@ import { cancelGesture } from './gesture'
 import { incoming } from './incoming'
 import { openSweep } from './Inspector'
 import { resizeBrush } from './MaskTool'
-import type { LibraryState } from './library/Library'
 import { HISTORY, INPUTS } from './focus'
 import { mapShown } from './minimapModel'
 import type { Navigation } from './navigation'
@@ -38,8 +37,6 @@ export interface CanvasKeys {
   editing: boolean
   /** The open picture's depth view stands in for the canvas, so only its own keys and undo work there. */
   depth: boolean
-  /** The library stands in for the canvas: only its own keys work there, so none reaches the project unseen. */
-  library: boolean
   /** A stack is reviewed over the canvas, which steps back: only review's keys work. */
   reviewing: boolean
   /** What a binding's `when` is tested against (registry.ts `whenContext`). */
@@ -56,7 +53,6 @@ export interface CanvasKeys {
   exitEdit(): void
   closeReview(): void
   closeDepth(): void
-  leaveLibrary(): void
   /** Folds the agent's prompt line, the last thing opened over the canvas; false when it was not open. */
   closeLine(): boolean
   deselect(): void
@@ -93,7 +89,6 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
         else if (k.editing) {
           if (!k.dropTool()) k.exitEdit()
         } else if (k.depth) k.closeDepth()
-        else if (k.library) k.leaveLibrary()
         else if (!k.closeLine()) k.deselect()
         return
       }
@@ -169,7 +164,6 @@ interface KeyTargets {
   view: View
   doc: ProjectDocument
   scene: Scene
-  projects: LibraryState
   edgeSelected: string | null
   setEdgeSelected(id: string | null): void
   setSelection(ids: ReadonlySet<string>): void
@@ -208,11 +202,11 @@ interface KeyTargets {
   bring: Pick<BringIn, 'bringIn' | 'busyElsewhere'>
 }
 
-type KeyHandler = 'handlers' | 'runCommand' | 'dropTool' | 'closeDepth' | 'leaveLibrary' | 'closeLine' | 'deselect' | 'copy' | 'paste'
+type KeyHandler = 'handlers' | 'runCommand' | 'dropTool' | 'closeDepth' | 'closeLine' | 'deselect' | 'copy' | 'paste'
 
 /** What each key command does on the canvas, and what copy, cut and paste do there. */
 export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
-  const { store, view, doc, scene, projects, edgeSelected, setEdgeSelected, setSelection, focus, navigation, center } = t
+  const { store, view, doc, scene, edgeSelected, setEdgeSelected, setSelection, focus, navigation, center } = t
   const { selected, solo, byId, frameById, membersOfFrame, items, cards } = scene
   /** Shows the selected card's result `by` places on from the one it shows, stopping at either end. */
   const stepResult = (by: number) => {
@@ -345,18 +339,13 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       zoomReset: () => view.glide(zoomAt(view.heading, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1 / view.heading.z)),
       zoomIn: () => view.glide(zoomAt(view.heading, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1.5), 200),
       zoomOut: () => view.glide(zoomAt(view.heading, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1 / 1.5), 200),
-      library: () => store.set({ library: !store.state.library }),
-      openIsland: () => {
-        const island = projects.islands.find((i) => i.project.dir === projects.selected)
-        if (island) projects.open(island)
-      },
+      library: () => store.set({ home: true }),
       settings: () => openPlace(store, 'settings'),
     },
     runCommand: act.runPluginCommand,
     // A tool merely in hand is part of the step chosen in the editor, not a level of its own: Escape leaves the editor.
     dropTool: cancelGesture,
     closeDepth: () => view.closeDepth(),
-    leaveLibrary: () => store.set({ library: false }),
     closeLine: () => {
       if (!store.state.agentLine) return false
       store.set({ agentLine: false })
@@ -368,7 +357,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
     },
     // The cards go to the system clipboard (`transfer`), so a copy can be pasted into another project.
     copy: (e, cut) => {
-      if (view.open || projects.shown) return
+      if (view.open) return
       const copied = copy(doc, selected, stepFieldsOf(store.state.contributions.entries))
       if (!copied || !e.clipboardData) return
       e.preventDefault()

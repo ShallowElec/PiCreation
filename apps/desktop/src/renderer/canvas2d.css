@@ -2626,16 +2626,6 @@ body,
   box-shadow: none;
 }
 
-/* Where the library is, beside the way back, in the project's words. */
-.library-title {
-  margin: 0;
-  padding: 0 6px;
-  color: var(--sr-t1);
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
 .presence {
   position: relative;
   display: flex;

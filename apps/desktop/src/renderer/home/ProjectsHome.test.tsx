@@ -62,8 +62,6 @@ const item = (over: Partial<ProjectSummary> = {}): ProjectSummary => ({
   bytes: 4096,
   format: 1,
   open: false,
-  bounds: { x: 0, y: 0, w: 0, h: 0 },
-  layout: [],
   cover: 'a.png',
   ...over,
 })
@@ -371,6 +369,17 @@ it('leaves another person’s project whose folder is gone to them', async () =>
   expect(page.text()).toContain('找不到文件夹')
   expect(page.said()).not.toContain('重新定位')
   expect(page.said()).not.toContain('从列表移除')
+})
+
+it.each([
+  ['edit', '可编辑'],
+  ['view', '仅查看'],
+] as const)('marks a project shared to %s with its owner and the person’s role, so two of one name tell apart', async (role, said) => {
+  vi.spyOn(api, 'listProjects').mockResolvedValue([item({ key: 'k3', dir: '/srv/shared', name: '合作片', owner: '阿明', role })])
+  const page = mount(<ProjectsHome store={homeStore({ server: { name: '机房', role: 'member' } })} />)
+  await page.settle()
+
+  expect([page.text().includes('阿明'), page.text().includes(said)]).toEqual([true, true])
 })
 
 it('blocks owner-only actions on a project shared with the person', async () => {

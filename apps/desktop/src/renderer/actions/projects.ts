@@ -1,6 +1,6 @@
 /**
- * What the library's project bar does to a project, and bringing a project file in. A step that can be taken back says
- * so in a toast with 撤销; a failure is the caller's to show.
+ * What a project's menu does to it, and bringing a project file in. A step that can be taken back says so in a toast with
+ * 撤销; a failure is the caller's to show.
  *
  * Opening a project loads the page anew with it when the kernel hears `project`; on a server, where each project has a
  * page of its own, the kernel answers that page's address instead (`Navigation`), and this page goes there.

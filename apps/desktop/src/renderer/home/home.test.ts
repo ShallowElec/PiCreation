@@ -68,8 +68,6 @@ const summary = (over: Partial<ProjectSummary> = {}): ProjectSummary => ({
   bytes: 1024,
   format: 1,
   open: false,
-  bounds: { x: 0, y: 0, w: 0, h: 0 },
-  layout: [],
   ...over,
 })
 

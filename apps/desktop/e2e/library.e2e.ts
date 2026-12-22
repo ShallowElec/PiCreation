@@ -1,7 +1,7 @@
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { expect, type Locator, type Page } from '@playwright/test'
-import { canvasKeys, launch, launchAtStart, makePicture, media, newHome, node, openCurrentProject, test } from './app'
+import { expect, type Page } from '@playwright/test'
+import { cameraOf, launch, launchAtStart, makePicture, newHome, node, openCurrentProject, stillCamera, test, TWO_RUNS } from './app'
 
 test('a returning owner chooses a project before seeing the canvas and can return to the list', async () => {
   const app = await launchAtStart()
@@ -108,281 +108,80 @@ test('a long project name is cut short on its card and does not widen the projec
   }
 })
 
-/** The island of the project named `name`, exactly. */
-const island = (window: Page, name: string) =>
-  window.locator('.island', { has: window.locator('.island-name').getByText(name, { exact: true }) })
+test('Shift+P goes to the project page, and the open project comes back where it was left', async () => {
+  const app = await launch()
+  try {
+    const page = await app.firstWindow()
+    const home = page.getByRole('main', { name: '项目', exact: true })
+    await makePicture(page, [0.4, 0.3], '雾中灯塔')
+    await page.keyboard.press('Escape')
+    const made = await stillCamera(page)
+    await page.mouse.move(700, 450)
+    await page.mouse.wheel(0, 200)
+    await expect.poll(() => cameraOf(page)).not.toEqual(made)
+    const left = await stillCamera(page)
+    await page.keyboard.press('Shift+P')
+    await home.getByRole('button', { name: '打开「未命名项目」', exact: true }).click()
+    await expect(node(page, '雾中灯塔')).toBeVisible()
+    expect(await stillCamera(page)).toEqual(left)
+  } finally {
+    await app.close()
+  }
+})
 
-/** The button named `name`, exactly, on the bar under the selected island. */
-const onBar = (window: Page, name: string | RegExp) =>
-  window.locator('.project-bar').getByRole('button', { name, exact: typeof name === 'string' })
+test('新建项目 in the project’s menu opens a new empty project', async () => {
+  const app = await launch()
+  try {
+    const page = await app.firstWindow()
+    await makePicture(page, [0.4, 0.3], '雾中灯塔')
+    await page.getByRole('button', { name: '项目菜单' }).click()
+    await page.getByRole('button', { name: '新建项目', exact: true }).click()
+    await expect(page.locator('.project-name')).toHaveText('未命名项目 2')
+    await expect(page.locator('[data-node]')).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
 
-/** Clicks the island of `name` once it stands still, which selects it and slides its bar out. */
-async function selectIsland(window: Page, name: string) {
-  const box = await still(island(window, name))
-  await window.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
-  await expect(window.locator('.project-bar')).toBeVisible()
-}
-
-/** A point of the sky between islands: half a step right and down of the open project's, in the gap the grid keeps. */
-async function skyPoint(window: Page) {
-  const box = await still(window.locator('.island.open'))
-  const step = box.width * 1.5
-  return { x: box.x + box.width / 2 + step * 1.5, y: box.y + box.height / 2 + step * 0.5 }
-}
-
-/** Drops the file at `path` on the canvas at screen point `at`, as the file manager would. */
-async function dropFile(window: Page, path: string, at: { x: number; y: number }) {
+/** Drops the file at `path` on the project page, as the file manager would. */
+async function dropFile(page: Page, path: string) {
   const file = { name: basename(path), bytes: readFileSync(path).toString('base64') }
-  await window.locator('.canvas').evaluate(
-    (canvas, { file, at }) => {
-      const data = new DataTransfer()
-      data.items.add(new File([Uint8Array.from(atob(file.bytes), (c) => c.charCodeAt(0))], file.name))
-      for (const type of ['dragenter', 'dragover', 'drop'])
-        canvas.dispatchEvent(new DragEvent(type, { dataTransfer: data, clientX: at.x, clientY: at.y, bubbles: true, cancelable: true }))
-    },
-    { file, at },
-  )
+  await page.getByRole('main', { name: '项目', exact: true }).evaluate((home, file) => {
+    const data = new DataTransfer()
+    data.items.add(new File([Uint8Array.from(atob(file.bytes), (c) => c.charCodeAt(0))], file.name))
+    for (const type of ['dragenter', 'dragover', 'drop'])
+      home.dispatchEvent(new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true }))
+  }, file)
 }
-
-/** The box of `target` once the camera has stopped moving it: the same for three frames in a row. */
-async function still(target: Locator) {
-  await target.evaluate(
-    (el) =>
-      new Promise<void>((resolve) => {
-        let at = ''
-        let same = 0
-        const frame = () => {
-          const { x, y, width } = el.getBoundingClientRect()
-          same = `${x},${y},${width}` === at ? same + 1 : 0
-          at = `${x},${y},${width}`
-          if (same >= 3) resolve()
-          else requestAnimationFrame(frame)
-        }
-        frame()
-      }),
-  )
-  const box = await target.boundingBox()
-  if (!box) throw new Error('nothing to measure')
-  return box
-}
-
-/**
- * Double-clicks the sky, which makes a project and opens it, and waits for the page of that project, whose canvas has
- * the keys then. Opening a project loads the page anew, and what is pressed before the new page is up is lost with the
- * old one.
- */
-async function doubleClickSky(window: Page) {
-  const at = await skyPoint(window)
-  const loaded = window.waitForEvent('load')
-  await window.mouse.dblclick(at.x, at.y)
-  await loaded
-  await canvasKeys(window)
-}
-
-/** Pinches out over the middle of the canvas: in one burst, or `sustained`, one step a frame until the library shows. */
-function pinchOut(window: Page, sustained: boolean) {
-  return window.locator('.canvas').evaluate(
-    (canvas, sustained) =>
-      new Promise<void>((resolve) => {
-        const step = () =>
-          canvas.dispatchEvent(
-            new WheelEvent('wheel', {
-              deltaY: 40,
-              ctrlKey: true,
-              clientX: innerWidth / 2,
-              clientY: innerHeight / 2,
-              bubbles: true,
-              cancelable: true,
-            }),
-          )
-        if (!sustained) {
-          for (let i = 0; i < 20; i++) step()
-          resolve()
-          return
-        }
-        const started = performance.now()
-        const frame = () => {
-          step()
-          if (document.querySelector('.island') || performance.now() - started > 3000) resolve()
-          else requestAnimationFrame(frame)
-        }
-        frame()
-      }),
-    sustained,
-  )
-}
-
-test('zooming out to the library and opening another project shows that project’s pictures', async () => {
-  const app = await launch()
-  try {
-    const window = await app.firstWindow()
-    await makePicture(window, [0.5, 0.5], '雾中灯塔')
-    await expect(node(window, '雾中灯塔')).toBeVisible()
-
-    // Past the smallest zoom in one burst, as a scroll that overshoots: still the project.
-    await pinchOut(window, false)
-    await expect(window.locator('.island')).toHaveCount(0)
-    await expect(window.locator('.node')).toHaveCount(1)
-    // Going on zooming out there takes the canvas up to the library.
-    await pinchOut(window, true)
-    await expect(island(window, '未命名项目')).toHaveClass(/\bopen\b/)
-
-    await doubleClickSky(window)
-    await expect(window.locator('.island')).toHaveCount(0)
-    await expect(window.locator('.node')).toHaveCount(0)
-    await makePicture(window, [0.5, 0.5], '海边的小屋')
-    await expect(node(window, '海边的小屋')).toBeVisible()
-
-    await window.keyboard.press('Escape')
-    await window.keyboard.press('Shift+P')
-    await still(island(window, '未命名项目'))
-    await island(window, '未命名项目').dblclick()
-    await expect(node(window, '雾中灯塔')).toBeVisible()
-    await expect(node(window, '海边的小屋')).toHaveCount(0)
-    // The page starts framed on all the project's pictures: its one picture in the middle.
-    const box = await still(media(window, '雾中灯塔'))
-    const [w, h] = await window.evaluate(() => [innerWidth, innerHeight])
-    expect(Math.abs(box.x + box.width / 2 - (w ?? 0) / 2)).toBeLessThan(2)
-    expect(Math.abs(box.y + box.height / 2 - (h ?? 0) / 2)).toBeLessThan(2)
-  } finally {
-    await app.close()
-  }
-})
-
-test('double-clicking the sky makes a new project', async () => {
-  const app = await launch()
-  try {
-    const window = await app.firstWindow()
-    await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '所有项目 Shift+P' }).click()
-    await doubleClickSky(window)
-    await expect(window.locator('.island')).toHaveCount(0)
-
-    await window.keyboard.press('Shift+P')
-    await expect(island(window, '未命名项目 2')).toHaveClass(/\bopen\b/)
-    await expect(island(window, '未命名项目')).not.toHaveClass(/\bopen\b/)
-  } finally {
-    await app.close()
-  }
-})
-
-for (const [where, make] of [
-  [
-    'the library’s tile',
-    async (window: Page) => {
-      await window.getByRole('button', { name: '所有项目 Shift+P' }).click()
-      await window.getByRole('button', { name: '新建项目', exact: true }).click()
-    },
-  ],
-  [
-    'the project menu',
-    async (window: Page) => {
-      await window.getByRole('button', { name: '项目菜单' }).click()
-      await window.getByRole('button', { name: '新建项目', exact: true }).click()
-    },
-  ],
-] as const) {
-  test(`新建项目 from ${where} opens a new empty project`, async () => {
-    const app = await launch()
-    try {
-      const window = await app.firstWindow()
-      await makePicture(window, [0.4, 0.3], '雾中灯塔')
-      await make(window)
-      await expect(window.locator('.project-name')).toHaveText('未命名项目 2')
-      await expect(window.locator('[data-node]')).toHaveCount(0)
-    } finally {
-      await app.close()
-    }
-  })
-}
-
-test('the library moves with the camera, and Escape flies back to where the project was', async () => {
-  const app = await launch()
-  try {
-    const window = await app.firstWindow()
-    await makePicture(window, [0.4, 0.3], '雾中灯塔')
-    await window.keyboard.press('Escape')
-    const before = await still(node(window, '雾中灯塔'))
-
-    await window.keyboard.press('Shift+P')
-    const at = await still(island(window, '未命名项目'))
-    await window.mouse.move(at.x - 40, at.y - 40)
-    await window.mouse.down({ button: 'right' })
-    await window.mouse.move(at.x + 60, at.y - 10, { steps: 4 })
-    await window.mouse.up({ button: 'right' })
-    const moved = await still(island(window, '未命名项目'))
-    expect(moved.x).toBeGreaterThan(at.x + 50)
-
-    await window.keyboard.press('Escape')
-    await expect(window.locator('.island')).toHaveCount(0)
-    const after = await still(node(window, '雾中灯塔'))
-    expect(Math.abs(after.x - before.x)).toBeLessThan(1)
-    expect(Math.abs(after.y - before.y)).toBeLessThan(1)
-  } finally {
-    await app.close()
-  }
-})
-
-test('an island whose label has no room for its long name cuts the name and keeps its count whole', async () => {
-  const app = await launch()
-  try {
-    const window = await app.firstWindow()
-    await makePicture(window, [0.5, 0.4], '雾中灯塔')
-    await window.keyboard.press('Escape')
-    const name = '海边灯塔与雾中小屋的一组晨间习作，留给下周的展览挑选'
-    await window.getByRole('button', { name: '重命名「未命名项目」' }).click()
-    await window.getByRole('textbox', { name: '项目名称' }).fill(name)
-    await window.keyboard.press('Enter')
-    await expect(window.locator('.project-cluster .project-name')).toHaveText(name)
-    await window.keyboard.press('Shift+P')
-    const at = await still(island(window, name))
-    const label = island(window, name).locator('.island-label')
-    const cut = (el: Element) => el.scrollWidth > el.clientWidth
-    // Zoomed out further where the window is wide enough for the whole name at the library's own zoom.
-    await window.mouse.move(at.x + at.width / 2, at.y + at.height / 2)
-    for (let i = 0; i < 10 && !(await label.locator('.island-name').evaluate(cut)); i++) {
-      await window.mouse.wheel(0, 100)
-      await still(island(window, name))
-    }
-    expect(await label.locator('.island-name').evaluate(cut)).toBe(true)
-    const chip = label.locator('.ui-chip')
-    await expect(chip).toHaveText('1 张')
-    expect(await chip.evaluate(cut)).toBe(false)
-    const [box, room] = [await chip.boundingBox(), await label.boundingBox()]
-    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual((room?.x ?? 0) + (room?.width ?? 0) + 0.5)
-  } finally {
-    await app.close()
-  }
-})
 
 test('exporting a project and dropping the file back makes a second project with the same pictures', async () => {
-  const home = newHome()
-  const folder = mkdtempSync(join(home, 'export-'))
-  const app = await launch(home)
+  const data = newHome()
+  const folder = mkdtempSync(join(data, 'export-'))
+  const app = await launch(data)
   try {
     // The folder dialog is the system's own, which a test cannot click; main is told the answer instead.
     await app.evaluate(({ dialog }, path) => {
       dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [path] })
     }, folder)
-    const window = await app.firstWindow()
-    await makePicture(window, [0.5, 0.5], '雾中灯塔')
-    await expect(node(window, '雾中灯塔')).toBeVisible()
-    await window.keyboard.press('Escape')
+    const page = await app.firstWindow()
+    const home = page.getByRole('main', { name: '项目', exact: true })
+    await makePicture(page, [0.5, 0.5], '雾中灯塔')
+    await expect(node(page, '雾中灯塔')).toBeVisible()
 
-    await window.keyboard.press('Shift+P')
-    await selectIsland(window, '未命名项目')
-    await onBar(window, '导出项目').click()
-    await expect(window.locator('.toasts')).toContainText('已导出「未命名项目」')
+    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await home.getByRole('button', { name: '更多操作：未命名项目', exact: true }).click()
+    await page.getByRole('button', { name: '导出项目', exact: true }).click()
+    await expect(page.locator('.toasts')).toContainText('已导出「未命名项目」')
     const [bundle] = readdirSync(folder)
     expect(bundle).toMatch(/\.picreation$/)
 
-    await dropFile(window, join(folder, bundle ?? ''), await skyPoint(window))
-    await expect(window.locator('.import-notice')).toContainText('1 张图')
-    await expect(node(window, '雾中灯塔')).toBeVisible()
+    await dropFile(page, join(folder, bundle ?? ''))
+    await expect(page.locator('.import-notice')).toContainText('1 张图')
+    await expect(node(page, '雾中灯塔')).toBeVisible()
     // A copy in a folder of its own, named as that folder, as the project's name was taken.
-    await window.keyboard.press('Shift+P')
-    await expect(island(window, '未命名项目')).toHaveCount(1)
-    await expect(island(window, '未命名项目 2')).toHaveCount(1)
+    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await expect(home.getByRole('button', { name: '打开「未命名项目」', exact: true })).toHaveCount(1)
+    await expect(home.getByRole('button', { name: '打开「未命名项目 2」', exact: true })).toHaveCount(1)
   } finally {
     await app.close()
   }
@@ -391,18 +190,19 @@ test('exporting a project and dropping the file back makes a second project with
 test('deleting a project and undoing from the toast keeps it', async () => {
   const app = await launch()
   try {
-    const window = await app.firstWindow()
-    await window.locator('.canvas').waitFor()
-    await window.keyboard.press('Shift+P')
-    await doubleClickSky(window)
-    await expect(window.locator('.island')).toHaveCount(0)
-
-    await window.keyboard.press('Shift+P')
-    await selectIsland(window, '未命名项目')
-    await onBar(window, '删除').click()
-    await expect(island(window, '未命名项目')).toHaveCount(0)
-    await window.locator('.toasts').getByRole('button', { name: '撤销' }).click()
-    await expect(island(window, '未命名项目')).toHaveCount(1)
+    const page = await app.firstWindow()
+    const home = page.getByRole('main', { name: '项目', exact: true })
+    await makePicture(page, [0.4, 0.3], '雾中灯塔')
+    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await home.getByRole('button', { name: '新建项目', exact: true }).click()
+    await expect(page.locator('.project-name')).toHaveText('未命名项目 2')
+    await page.getByRole('button', { name: '项目', exact: true }).click()
+    const card = home.getByRole('button', { name: '打开「未命名项目」', exact: true })
+    await home.getByRole('button', { name: '更多操作：未命名项目', exact: true }).click()
+    await page.getByRole('button', { name: '删除', exact: true }).click()
+    await expect(card).toHaveCount(0)
+    await page.locator('.toasts').getByRole('button', { name: '撤销' }).click()
+    await expect(card).toHaveCount(1)
   } finally {
     await app.close()
   }
@@ -411,72 +211,54 @@ test('deleting a project and undoing from the toast keeps it', async () => {
 test('cleaning unused files and undoing restores them', async () => {
   const app = await launch()
   try {
-    const window = await app.firstWindow()
-    await makePicture(window, [0.5, 0.5], '雾中灯塔')
-    await expect(node(window, '雾中灯塔')).toBeVisible()
-    await window.keyboard.press('Escape')
-    await node(window, '雾中灯塔').click()
-    await window.keyboard.press('Delete')
-    await expect(node(window, '雾中灯塔')).toHaveCount(0)
+    const page = await app.firstWindow()
+    const home = page.getByRole('main', { name: '项目', exact: true })
+    // Two, one of which stays: a project with no picture left would, once cleaned, be no longer listed.
+    await makePicture(page, [0.3, 0.3], '雾中灯塔')
+    await makePicture(page, [0.7, 0.3], '海边的小屋')
+    await expect(node(page, '海边的小屋')).toBeVisible(TWO_RUNS)
+    await page.keyboard.press('Escape')
+    await node(page, '雾中灯塔').click()
+    await page.keyboard.press('Delete')
+    await expect(node(page, '雾中灯塔')).toHaveCount(0)
 
-    await window.keyboard.press('Shift+P')
-    await selectIsland(window, '未命名项目')
+    await page.getByRole('button', { name: '项目', exact: true }).click()
+    const menu = home.getByRole('button', { name: '更多操作：未命名项目', exact: true })
+    const clean = page.getByRole('button', { name: /^清理未使用的文件/ })
+    await menu.click()
     // The open project is the one whose files can be cleaned, and the one that cannot be deleted.
-    await expect(onBar(window, '删除：先打开其他项目')).toBeDisabled()
-    const clean = onBar(window, /^清理未使用的文件/)
-    await expect(clean).toHaveAttribute('aria-label', /：\d+ 个（/)
-    const before = await clean.getAttribute('aria-label')
+    await expect(page.getByRole('button', { name: /^删除/ })).toBeDisabled()
+    await expect(clean).toContainText(/（\d+ 个，/)
+    const before = await clean.innerText()
     await clean.click()
-    await expect(window.locator('.toasts')).toContainText(/已移走 \d+ 个未使用的文件/)
-    await expect(clean).toHaveAttribute('aria-label', '清理未使用的文件')
+    const cleaned = page.locator('.toasts p', { hasText: '已移走' })
+    await expect(cleaned).toContainText(/已移走 \d+ 个未使用的文件/)
+    await menu.click()
+    await expect(clean).toBeDisabled()
+    await page.keyboard.press('Escape')
     // The cleaning's own 撤销: the picture's deletion says so with one too, while it shows.
-    await window.locator('.toasts p', { hasText: '已移走' }).getByRole('button', { name: '撤销' }).click()
-    await expect(clean).toHaveAttribute('aria-label', before ?? '')
+    const restored = page.waitForResponse('**/rpc/restoreUnused')
+    await cleaned.getByRole('button', { name: '撤销' }).click()
+    await restored
+    await menu.click()
+    await expect(clean).toHaveText(before)
   } finally {
     await app.close()
   }
 })
 
-test('asking for the library again on the way back keeps it, and Escape still returns to where the project was', async () => {
-  const app = await launch()
-  try {
-    const window = await app.firstWindow()
-    await makePicture(window, [0.4, 0.3], '雾中灯塔')
-    await window.keyboard.press('Escape')
-    const before = await still(node(window, '雾中灯塔'))
-
-    await window.keyboard.press('Shift+P')
-    await still(island(window, '未命名项目'))
-    // Pressed one after the other, the second ⇧P comes well inside the flight back.
-    await window.keyboard.press('Escape')
-    await window.keyboard.press('Shift+P')
-    await still(island(window, '未命名项目'))
-
-    await window.keyboard.press('Escape')
-    await expect(window.locator('.island')).toHaveCount(0)
-    const after = await still(node(window, '雾中灯塔'))
-    expect(Math.abs(after.x - before.x)).toBeLessThan(1)
-    expect(Math.abs(after.y - before.y)).toBeLessThan(1)
-  } finally {
-    await app.close()
-  }
-})
-
-test('opening the library folds the agent’s line, and the rail offers to bring a project in instead of the tools', async () => {
+test('going to the project page folds the agent’s line', async () => {
   const app = await launch(undefined, { PICREATION_FAKE_AGENT: '1' })
   try {
-    const window = await app.firstWindow()
-    await window.locator('.canvas').waitFor()
-    await window.keyboard.press('/')
-    const line = window.getByRole('textbox', { name: '让 Agent 做' })
+    const page = await app.firstWindow()
+    await page.locator('.canvas').waitFor()
+    await page.keyboard.press('/')
+    const line = page.getByRole('textbox', { name: '让 Agent 做' })
     await expect(line).toBeFocused()
     await line.blur()
-    await window.keyboard.press('Shift+P')
-    await expect(window.locator('.island.open')).toBeVisible()
+    await page.keyboard.press('Shift+P')
+    await expect(page.getByRole('main', { name: '项目', exact: true })).toBeVisible()
     await expect(line).toHaveCount(0)
-    const rail = window.getByRole('navigation', { name: '工具' })
-    await expect(rail.getByRole('button', { name: '导入项目…' })).toBeVisible()
-    await expect(rail.getByRole('button', { name: /^(选择|平移)/ })).toHaveCount(0)
   } finally {
     await app.close()
   }

@@ -1,6 +1,6 @@
 /**
  * The project library: every project in the projects folder and every one opened from elsewhere, each summed up for
- * its miniature, and the trash a project in the projects folder goes to before it is gone for good.
+ * its card, and the trash a project in the projects folder goes to before it is gone for good.
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { cp, lstat, mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
@@ -18,7 +18,7 @@ import type { MovedProject, ProjectModels, ProjectSummary } from './shared/api'
 import type { ChoiceKind, CurrentIds } from './shared/models'
 import { NEW_PROJECT, TRASH_BATCH } from './shared/calls/project'
 import { ASSET_ID, isPictureAsset } from './shared/image'
-import { filmSummary, miniatureOf } from './shared/miniature'
+import { filmSummary, picturesIn } from './shared/miniature'
 import { KernelError } from './shared/rpc'
 import { emptyTrash, newBatch } from './trash'
 import type { Workspace } from './workspace'
@@ -66,22 +66,8 @@ export const openedLast = (recent: string[], dir: string): string[] => [dir, ...
 /** What a project's files say, kept until its project.json changes; its name only where that gives one. */
 type Contents = { name?: string } & Pick<
   ProjectSummary,
-  | 'format'
-  | 'app'
-  | 'problem'
-  | 'pictures'
-  | 'videos'
-  | 'bytes'
-  | 'bounds'
-  | 'layout'
-  | 'cover'
-  | 'words'
-  | 'shots'
-  | 'duration'
-  | 'episodes'
+  'format' | 'app' | 'problem' | 'pictures' | 'videos' | 'bytes' | 'cover' | 'words' | 'shots' | 'duration' | 'episodes'
 >
-
-const NOWHERE = { x: 0, y: 0, w: 0, h: 0 }
 
 const gone = (error: unknown) => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -542,8 +528,6 @@ export class Projects {
           pictures: 0,
           videos: 0,
           bytes: 0,
-          bounds: NOWHERE,
-          layout: [],
         }
         try {
           const mtime = await stat(join(dir, FILE)).then(
@@ -790,9 +774,9 @@ export class Projects {
       file = JSON.parse(text) as RawProject
       const { document } = migrate(file)
       const nodes = isObject(document) && isObject(document['nodes']) ? document['nodes'] : {}
-      shown = { ...miniatureOf(Object.values(nodes)), ...filmSummary(nodes) }
+      shown = { ...picturesIn(Object.values(nodes)), ...filmSummary(nodes) }
     } catch (error) {
-      return { ...this.#about(file), pictures: 0, videos: 0, bytes: 0, bounds: NOWHERE, layout: [], problem: messageOf(error) }
+      return { ...this.#about(file), pictures: 0, videos: 0, bytes: 0, problem: messageOf(error) }
     }
     return { ...this.#about(file), ...shown, bytes: await assetBytes(dir) }
   }

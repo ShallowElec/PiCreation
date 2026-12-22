@@ -110,10 +110,6 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const home = useStore(store, (s) => s.home)
   const workspace = useStore(store, (s) => s.workspace)
   const inStory = workspace !== 'canvas'
-  const library = useStore(store, (s) => s.library)
-  // On the way back from the projects the camera is still theirs, and a canvas left before it has landed would keep it.
-  const inLibrary = useStore(store, (s) => s.library || s.focus.library)
-  const mayOwn = useStore(store, (s) => holds(s, 'own'))
   const history = useStore(store, (s) => s.history)
   const open = useView(view, (v) => v.open !== null)
   const doc = useStore(store, (s) => s.doc)
@@ -160,13 +156,13 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const go = (section: string) => store.set({ place: placeAt(section) })
   const again = (to: Away) => openPlace(store, to)
   const close = () => setPanel(null)
-  // A panel or the agent's line is about the canvas, which a place slides out of view and the library flies away from:
-  // the line there would go on changing a project no longer in sight.
+  // A panel or the agent's line is about the canvas, which a place slides out of view: the line there would go on
+  // changing a project no longer in sight.
   useEffect(() => {
-    if (!away && !library && !home && !inStory) return
+    if (!away && !home && !inStory) return
     setPanel(null)
     setAgentOpen(false)
-  }, [away, library, home, inStory, setAgentOpen])
+  }, [away, home, inStory, setAgentOpen])
   // The row is a way out of the canvas, taken once a place or the project page is left or a picture is edited or looked
   // into; left unfolded, it would wait over the canvas for a choice already made.
   const editing = edited !== null
@@ -224,25 +220,6 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const present = useStore(store, (s) => s.clients)
   // How each of the app's commands in the row shows.
   const app: Partial<Record<AppCommand, Omit<RowItem, 'key'>>> = {
-    library: {
-      label: `${library ? '回到当前项目' : '所有项目'} ${keyOf('library')}`,
-      icon: <icon.Folder />,
-      onClick: () => {
-        setPanel(null)
-        store.set({ library: !library })
-      },
-      on: library,
-    },
-    openElsewhere: {
-      label: '打开其他位置的项目…',
-      icon: <icon.FolderOpen />,
-      onClick: () => void act.openProject().catch(act.failed),
-    },
-    importProject: {
-      label: '导入项目…',
-      icon: <icon.Import />,
-      onClick: () => void act.projects.importPicked().catch(act.failed),
-    },
     undo: {
       label: history.undo ? `撤销「${history.undo}」 ${keyOf('undo')}` : '撤销',
       icon: <icon.Undo />,
@@ -363,12 +340,6 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     const item = app[id as AppCommand]
     return item ? [{ key: id, ...item }] : []
   })
-  // A panel whose item left the row, such as the project's queue once the library shows, would frame its pictures in
-  // a camera that is no longer the project's.
-  const offered = panel === 'more' || row.some((item) => item.key === panel)
-  useEffect(() => {
-    if (!offered) setPanel(null)
-  }, [offered])
   // A downloaded update waits at the front of the row, and the star carries a mark until it is installed.
   if (updates.state === 'ready' && shell) {
     row.unshift({
@@ -384,18 +355,9 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const homes = (home: Home) => row.filter((item) => homeOf(item.key) === home)
   const more = homes('more')
   // Tidying moves the canvas's cards, which a picture edited on its own or in focus hides.
-  const tidies = mayEdit && !library && !edited && !open
+  const tidies = mayEdit && !edited && !open
   // With nothing in it, as while a picture is edited, the rail has no ⋯.
   const hasMore = more.length > 0 || tidies
-  const lib = homes('project')[0]
-  const back = lib?.onClick ? { label: lib.label, onClick: lib.onClick } : null
-  const goHome =
-    mayOwn && !inLibrary
-      ? () => {
-          setPanel(null)
-          store.set({ home: true, library: false, workspace: 'canvas', storyAt: null })
-        }
-      : null
 
   const rowButton = (item: RowItem, i: number, shown = unfolded) => (
     <button
@@ -461,34 +423,31 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       open={agentOpen}
       close={closeAgent}
       field={agentField}
-      covered={carded || panel !== null || away || library || home || inStory}
+      covered={carded || panel !== null || away || home || inStory}
     />
   )
   // The rail's groups, each with the line that ends it while it has something; a page that may not edit has fewer.
   const railGroups = [
-    // Above the projects nothing is selected or added, and a drag always moves the sky: the tools give way to the ways to
-    // bring a project in. A picture looked into or edited on its own takes no new node either.
-    library
-      ? homes('tools').map((item, i) => rowButton(item, i, true))
-      : [
-          mayEdit && !open && !edited && (
-            <icon.IconButton key="add" label={`添加 ${keyOf('add')}`} onClick={() => store.set({ openAdd: true })}>
-              <icon.Plus />
-            </icon.IconButton>
-          ),
-          ...TOOLS.map(({ tool: t, label, command, Icon }) => (
-            <button
-              key={t}
-              className={`icon-button${tool === t ? ' on' : ''}`}
-              aria-label={`${label} ${keyOf(command)}`}
-              data-tip={`${label} ${keyOf(command)}`}
-              aria-pressed={tool === t}
-              onClick={() => store.set({ tool: t })}
-            >
-              <Icon />
-            </button>
-          )),
-        ],
+    // A picture looked into or edited on its own takes no new node.
+    [
+      mayEdit && !open && !edited && (
+        <icon.IconButton key="add" label={`添加 ${keyOf('add')}`} onClick={() => store.set({ openAdd: true })}>
+          <icon.Plus />
+        </icon.IconButton>
+      ),
+      ...TOOLS.map(({ tool: t, label, command, Icon }) => (
+        <button
+          key={t}
+          className={`icon-button${tool === t ? ' on' : ''}`}
+          aria-label={`${label} ${keyOf(command)}`}
+          data-tip={`${label} ${keyOf(command)}`}
+          aria-pressed={tool === t}
+          onClick={() => store.set({ tool: t })}
+        >
+          <Icon />
+        </button>
+      )),
+    ],
     // While a picture is edited the rail's middle holds the edit tools, as an image editor's tool bar does.
     edited
       ? [<EditTools key="edit" store={store} edited={edited} />]
@@ -529,7 +488,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
           It stays through clicks elsewhere, unlike a panel: what the project lacks is read while it is set right. It is
           about the canvas, so a picture looked into, edited, compared or reviewed hides it until the canvas is back.
         */}
-        {!carded && !panel && !away && !library && !home && !inStory && !open && !edited && !covered && !quiet && imported && (
+        {!carded && !panel && !away && !home && !inStory && !open && !edited && !covered && !quiet && imported && (
           <ImportNotice store={store} view={view} report={imported} close={closeImported} />
         )}
       </div>
@@ -553,12 +512,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
             </nav>
           )}
           {/* While a picture is edited, its edit view holds the way back here (EditLayer.tsx). */}
-          {covered ? null : open ? (
-            <FocusBack onClick={() => view.closeDepth()} />
-          ) : (
-            !edited && <ProjectCluster store={store} back={back} onHome={goHome} />
-          )}
-          {!covered && !open && !edited && !inLibrary && (
+          {covered ? null : open ? <FocusBack onClick={() => view.closeDepth()} /> : !edited && <ProjectCluster store={store} />}
+          {!covered && !open && !edited && (
             <WorkspaceTabs store={store} floating active="canvas" onSelect={(next) => store.set({ workspace: next, storyAt: null })} />
           )}
           <PeopleCluster store={store} people={homes('people')[0]?.label ?? null} />

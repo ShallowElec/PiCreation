@@ -51,7 +51,7 @@ export function ScreenLayer({
   /** A new picture is being written, or made. */
   drafting: boolean
   navigation: Navigation
-  /** The corner may hold the minimap, open or folded: not while the library shows, nor on a phone's small screen. */
+  /** The corner may hold the minimap, open or folded: not on a phone's small screen. */
   showMinimap: boolean
   mapPictures: MapPicture[]
   mapFrames: MapFrame[]

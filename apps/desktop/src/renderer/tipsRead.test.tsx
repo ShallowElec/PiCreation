@@ -91,7 +91,7 @@ it.each([
     () => mount(<PromptWith store={store()} from="t" mode="after" prompt="海边的灯塔" own={null} />),
     'prompt-snippet-name',
   ],
-  ['whether the project is saved', () => mount(<ProjectCluster store={store()} back={null} />), 'save-dot'],
+  ['whether the project is saved', () => mount(<ProjectCluster store={store()} />), 'save-dot'],
   [
     'a plugin an imported project lacks',
     () => mount(<ImportNotice store={store()} view={new View()} report={report} close={() => undefined} />),

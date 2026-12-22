@@ -2,11 +2,10 @@ import type { SaveState, Session } from '@picreation/kernel/shared/api'
 import type { ReactNode } from 'react'
 import { expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
-import { VIEW_ONLY } from '../canvas/library/ProjectBar'
 import { Store } from '../store'
 import { gateway } from '../gateway'
 import { DeliveryHost } from './ExportCard'
-import { PeopleCluster, presenceLabel, ProjectCluster, WorkspaceTabs } from './TopClusters'
+import { PeopleCluster, presenceLabel, ProjectCluster, VIEW_ONLY, WorkspaceTabs } from './TopClusters'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -60,20 +59,21 @@ it('shows no spend while nothing is spent and there is no budget', () => {
 })
 
 it.each([
-  ['its owner renames it and opens its menu', ['view', 'edit', 'own'], true],
+  ['its owner renames it, opens its menu and goes to their other projects', ['view', 'edit', 'own'], true],
   ['a page that may not own it only reads its name', ['view', 'edit'], false],
 ])('the project’s name: %s', (_, scopes, owns) => {
-  const shown = mount(<ProjectCluster store={page({ scopes })} back={null} />)
+  const shown = mount(<ProjectCluster store={page({ scopes })} />)
   expect(shown.text()).toContain('海边灯塔')
   expect(shown.said().includes('项目菜单')).toBe(owns)
   expect(shown.said().includes('重命名「海边灯塔」')).toBe(owns)
+  expect(shown.said().includes('项目')).toBe(owns)
 })
 
 it.each([
   ['a page that may only look says so beside the name', ['view'], true],
   ['a page that may edit does not', ['view', 'edit', 'run'], false],
 ])('the project bar: %s', (_, scopes, viewOnly) => {
-  const shown = mount(<ProjectCluster store={page({ scopes })} back={null} />)
+  const shown = mount(<ProjectCluster store={page({ scopes })} />)
   expect(shown.text().includes('仅查看')).toBe(viewOnly)
 })
 
@@ -81,7 +81,7 @@ it.each([
   ['saved', { state: 'saved' }, 'ui-dot ui-ok', '已保存'],
   ['failed before the page opened, and why', { state: 'failed', reason: '磁盘已满' }, 'ui-dot ui-danger', '保存失败：磁盘已满'],
 ] as const)('the dot beside the project’s name shows its file %s, as the page opens', (_, saved, dot, label) => {
-  const shown = mount(<ProjectCluster store={page({ saved })} back={null} />)
+  const shown = mount(<ProjectCluster store={page({ saved })} />)
   expect(shown.tagged('span').filter((a) => a.class?.startsWith('ui-dot'))).toEqual([
     expect.objectContaining({ class: dot, 'aria-label': label }),
   ])
@@ -95,7 +95,7 @@ it.each([
     ['仅所有者：由 阿明 共享', `仅查看：${VIEW_ONLY}`],
   ],
 ])('the menu of a project another person shared %s', async (_, scopes, unavailable) => {
-  const shown = mount(<ProjectCluster store={page({ scopes, owner: '阿明' })} back={null} />)
+  const shown = mount(<ProjectCluster store={page({ scopes, owner: '阿明' })} />)
   expect(shown.said()).not.toContain('重命名「海边灯塔」')
   await shown.click('项目菜单')
   await shown.click('重命名')
@@ -125,7 +125,7 @@ it('shares the owner’s project on a server in place, under its name, adding pe
   store.set({ server: { name: '机房', role: 'member' } })
   const shown = mount(
     <>
-      <ProjectCluster store={store} back={null} />
+      <ProjectCluster store={store} />
       <DeliveryHost store={store} />
     </>,
   )
@@ -138,7 +138,7 @@ it('shares the owner’s project on a server in place, under its name, adding pe
 it('names the server and the person’s part on it beside the project, in a window on a server', () => {
   const store = page()
   store.set({ server: { name: '机房', role: 'member' } })
-  const shown = mount(<ProjectCluster store={store} back={null} />)
+  const shown = mount(<ProjectCluster store={store} />)
   const chip = shown.tagged('span').find((a) => a.class === 'server-chip')
   expect([chip?.['data-tip'], shown.text().includes('机房成员')]).toEqual(['这个窗口连着「机房」', true])
 })
@@ -146,14 +146,14 @@ it('names the server and the person’s part on it beside the project, in a wind
 it('opens 设置 from the project’s menu, where it was left last', async () => {
   const store = page()
   store.set({ lastSection: { settings: 'keys' } })
-  const shown = mount(<ProjectCluster store={store} back={null} />)
+  const shown = mount(<ProjectCluster store={store} />)
   await shown.click('项目菜单')
   await shown.click('设置')
   expect(store.state.place).toEqual({ place: 'settings', section: 'keys' })
 })
 
 it('renames the project in place from its name', async () => {
-  const shown = mount(<ProjectCluster store={page()} back={null} />)
+  const shown = mount(<ProjectCluster store={page()} />)
   await shown.click('重命名「海边灯塔」')
   expect(shown.tagged('input').map((a) => a['aria-label'])).toEqual(['项目名称'])
 })
@@ -173,14 +173,6 @@ it('names each person there once, with the devices their pages are on and how ma
     { principalId: 'b', name: '小红', kind: 'person' as const, account: 'b', devices: [], selected: [], since: 2 },
   ]
   expect(presenceLabel(people)).toBe('在线 2 人：阿明（笔记本、手机，选中了 2 张图）、小红')
-})
-
-it('shows a visible 项目 return button on the canvas when onHome is provided', async () => {
-  const onHome = vi.fn()
-  const shown = mount(<ProjectCluster store={page()} back={null} onHome={onHome} />)
-  expect(shown.said()).toContain('项目')
-  await shown.click('项目')
-  expect(onHome).toHaveBeenCalledOnce()
 })
 
 it('switches between the four project workspaces', async () => {

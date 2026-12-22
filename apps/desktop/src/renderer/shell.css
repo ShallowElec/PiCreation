@@ -525,13 +525,6 @@ a.link {
 
 /* ---- the recipe bar ---- */
 
-.bar-anchor {
-  position: absolute;
-  left: 0;
-  top: 0;
-  transform-origin: 0 0;
-}
-
 /* As wide as its picture on screen and a margin either side, within what its rows need and what still reads as a bar. */
 .bar {
   box-sizing: border-box;
@@ -5443,178 +5436,6 @@ input.number {
   box-shadow: 0 0 8px var(--sr-star);
 }
 
-/* ---- the library: each project an island in the sky above the open one (canvas/library/) ---- */
-
-.canvas.in-library {
-  cursor: default;
-}
-
-.island {
-  position: absolute;
-  left: 0;
-  top: 0;
-  cursor: pointer;
-}
-
-/* The card the miniature lies on: a little larger than its pictures, by the same few pixels at any zoom. */
-.island::before {
-  content: '';
-  position: absolute;
-  inset: calc(-12px * var(--inv));
-  border-radius: calc(14px * var(--inv));
-  background: oklch(0.975 0.014 85 / 0.05);
-  transition:
-    background var(--sr-medium),
-    box-shadow var(--sr-medium);
-}
-
-.island:hover::before,
-.island.open::before {
-  background: oklch(0.975 0.014 85 / 0.08);
-}
-
-.island.selected::before {
-  background: oklch(0.975 0.014 85 / 0.12);
-  box-shadow: 0 0 calc(40px * var(--inv)) oklch(0.975 0.014 85 / 0.22);
-}
-
-/* A recent project whose folder is gone: hollow, a soft light inside where its pictures were. */
-.island.missing {
-  cursor: default;
-}
-
-.island.missing::before {
-  background: none;
-  box-shadow: inset 0 0 calc(40px * var(--inv)) oklch(0.975 0.014 85 / 0.1);
-}
-
-/* The project being made, until its page loads. */
-.island.ghost {
-  pointer-events: none;
-}
-
-/* The tile that makes a new project where the next island goes: an empty card with a plus at one size on screen. */
-.new-island::before {
-  background: oklch(0.975 0.014 85 / 0.025);
-}
-
-.new-island-mark {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  color: var(--sr-t3);
-}
-
-.new-island-mark svg {
-  width: 28px;
-  height: 28px;
-  transform: scale(var(--inv));
-}
-
-.new-island:hover .new-island-mark {
-  color: var(--sr-t1);
-}
-
-/* Under the project being made it is not seen, but still takes the second click of a double-click (Library.tsx). */
-.new-island:disabled {
-  opacity: 0;
-  cursor: default;
-}
-
-.island-picture {
-  position: absolute;
-  display: block;
-  border-radius: calc(3px * var(--inv));
-  object-fit: cover;
-  background: var(--sr-s2);
-}
-
-/* Name and date at one size on screen, however far the camera is. */
-.island-label {
-  position: absolute;
-  left: calc(-12px * var(--inv));
-  top: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  padding: 20px 0 0 2px;
-  transform: scale(var(--inv));
-  transform-origin: 0 0;
-  font-size: 13px;
-  white-space: nowrap;
-  /* Drawn at one size on screen, the label is no wider than its card is there: zoomed out, its name ellipsizes rather
-     than running into the next island's. */
-  max-width: calc((100% + 24px * var(--inv)) / var(--inv));
-  overflow: hidden;
-}
-
-.island-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  max-width: 100%;
-}
-
-.island-line > * {
-  flex: none;
-}
-
-/* Too narrow for all of it, the caption gives way first, then the name: a label reading only 「当前项目」 no longer says
-   which project it is, but one reading 「6」 for 「6 张」 says a wrong count. Shrinking goes by these weights, so the name
-   starts only once the caption is nearly gone, and keeps its first character; the count keeps its size. */
-.island-line > .island-name {
-  flex: 0 1 auto;
-  min-width: 1.5em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.island-line > .quiet,
-.island-line > .bad {
-  flex: 0 1000 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* Whose a shared project is and what one may do in it, whole on a line under the name: they tell two projects of one
-   name apart, so they are never cut; in a card too narrow for both side by side, they go one under the other. */
-.island-shared {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-}
-
-.island-name {
-  font-weight: 500;
-  color: var(--sr-t1);
-}
-
-input.island-name {
-  font-size: 13px;
-}
-
-/* The selected island's bar, below its name and lined up with its card (ProjectBar.tsx), slides out of it as a drawer would. */
-.project-bar {
-  animation: project-bar-out var(--sr-medium) var(--sr-drift) both;
-}
-
-@keyframes project-bar-out {
-  from {
-    transform: translateY(-12px);
-    clip-path: inset(0 0 100% 0 round 16px);
-  }
-  to {
-    clip-path: inset(0 0 0 0 round 16px);
-  }
-}
-
-:root[data-motion='off'] .project-bar {
-  animation: none;
-}
-
 /* What an imported project lacks, above the ✦ until it is closed. */
 .import-notice h3 {
   display: flex;
@@ -5975,7 +5796,6 @@ input.frame-name {
 .canvas.editing .node:not(.selected),
 .canvas.editing .edge-chip,
 .canvas.editing .frame,
-.canvas.editing .bar-anchor,
 .canvas.editing .minimap,
 .canvas.editing .zoom-cluster {
   opacity: 0;
@@ -7226,13 +7046,11 @@ p.offline button {
 .canvas.comparing .node,
 .canvas.comparing .edge-chip,
 .canvas.comparing .frame,
-.canvas.comparing .bar-anchor,
 .canvas.comparing .minimap,
 .canvas.comparing .zoom-cluster,
 .canvas.reviewing .node,
 .canvas.reviewing .edge-chip,
 .canvas.reviewing .frame,
-.canvas.reviewing .bar-anchor,
 .canvas.reviewing .minimap,
 .canvas.reviewing .zoom-cluster,
 .canvas.reviewing .focus-scene {

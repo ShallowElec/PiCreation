@@ -1,17 +1,14 @@
 /**
- * The clusters along the canvas's top edge. At the left, the project: the way out to every project, its name, which a
- * click renames in place, 仅查看 on a page that may not edit it, and its menu; while the library shows, 所有项目 beside the
- * way back, the menu still the open project's; while a picture is open in its focus view, the way back to the canvas in
- * its place. At the right, the people and the money: who has the project open while someone else does and what the
- * project has spent against the budget, both left out above the projects, and the remote machines being paid for by
- * the time, which are never hidden.
+ * The clusters along the canvas's top edge. At the left, the project: the way out to the project page, its name, which a
+ * click renames in place, 仅查看 on a page that may not edit it, and its menu; while a picture is open in its focus view,
+ * the way back to the canvas in its place. At the right, the people and the money: who has the project open while
+ * someone else does, what the project has spent against the budget, and the remote machines being paid for by the time.
  */
 import type { Cost } from '@picreation/plugin-api'
-import { useCallback, useState, type CSSProperties, type MouseEvent } from 'react'
+import { useCallback, useState, type CSSProperties } from 'react'
 import { money } from '@picreation/kernel/shared/image'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import * as act from '../actions'
-import { VIEW_ONLY } from '../canvas/library/ProjectBar'
 import { CollaborationButton } from '../collaboration/Collaboration'
 import { ProjectTools } from '../film/ProjectTools'
 import * as icon from '../icons'
@@ -83,22 +80,16 @@ export function FocusBack({ to = '画布', onClick }: { to?: string; onClick(): 
   )
 }
 
-export function ProjectCluster({
-  store,
-  back,
-  onHome,
-}: {
-  store: Store
-  back: { label: string; onClick(e: MouseEvent<HTMLButtonElement>): void } | null
-  onHome?: (() => void) | null
-}) {
+/** Why a page that may only look at the open project cannot clean its files up. */
+export const VIEW_ONLY = '不能清理这个项目的文件'
+
+export function ProjectCluster({ store }: { store: Store }) {
   const project = useStore(store, (s) => s.project)
-  // Renaming, exporting and cleaning a project are its owner's, as in the library; on a server, renaming one another
-  // person shared is theirs alone, and cleaning it up is for whoever may change it.
+  // Renaming, exporting and cleaning a project are its owner's, as on the project page; on a server, renaming one
+  // another person shared is theirs alone, and cleaning it up is for whoever may change it.
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const theirs = project.owner && `由 ${project.owner} 共享`
-  const library = useStore(store, (s) => s.library)
   const server = useStore(store, (s) => s.server)
   const onServer = server !== undefined
   const [renaming, setRenaming] = useState(false)
@@ -112,9 +103,15 @@ export function ProjectCluster({
   }
   return (
     <div className="project-cluster cluster">
-      {!library && onHome ? (
+      {mayOwn && (
         <>
-          <button type="button" className="project-home" onClick={onHome}>
+          <button
+            type="button"
+            className="project-home"
+            aria-label="项目"
+            data-tip={`项目 ${keyOf('library')}`}
+            onClick={() => store.set({ home: true })}
+          >
             <icon.Back />
             项目
           </button>
@@ -122,14 +119,7 @@ export function ProjectCluster({
             /
           </span>
         </>
-      ) : (
-        back && (
-          <icon.IconButton small label={back.label} onClick={back.onClick}>
-            <icon.Back />
-          </icon.IconButton>
-        )
       )}
-      {library && <h2 className="library-title">所有项目</h2>}
       {renaming ? (
         <RenameField name={project.name} label="项目名称" done={rename} />
       ) : mayOwn && !theirs ? (
@@ -160,11 +150,6 @@ export function ProjectCluster({
         <button className="icon-button small" aria-label="项目菜单" data-tip="项目菜单" aria-expanded={menu} onClick={() => setMenu(!menu)}>
           <icon.ChevronDown />
         </button>
-      )}
-      {!library && onHome && back && (
-        <icon.IconButton small label={back.label} onClick={back.onClick}>
-          <icon.Grid />
-        </icon.IconButton>
       )}
       {menu && (
         <Flyout close={close}>
@@ -207,7 +192,7 @@ export function ProjectCluster({
               </Item>
             ))}
           <Item onClick={() => void act.projects.export(listed).catch(act.failed)}>导出项目</Item>
-          {/* The count of what it moves away is the library's; its toast says what went and offers 撤销. */}
+          {/* The count of what it moves away is the project page's; its toast says what went and offers 撤销. */}
           {mayEdit ? (
             <Item onClick={() => void act.projects.clean(() => undefined).catch(act.failed)}>清理未使用的文件</Item>
           ) : (
@@ -254,13 +239,12 @@ function SaveDot({ store }: { store: Store }) {
 export function PeopleCluster({ store, people }: { store: Store; people: string | null }) {
   const clients = useStore(store, (s) => s.clients)
   const budget = useStore(store, (s) => s.preferences.budget)
-  const library = useStore(store, (s) => s.library)
   const spent = useProjectSpent(store)
-  const spend = library ? null : spendLook(spent, budget)
+  const spend = spendLook(spent, budget)
   // Empty, the cluster draws nothing (`.cluster:empty`).
   return (
     <div className="people-cluster cluster">
-      {people && !library && <PresenceDots people={clients} label={people} />}
+      {people && <PresenceDots people={clients} label={people} />}
       {spend && (
         <span className="spend" data-tip={spend.tip}>
           <Stat label="本项目" mono>

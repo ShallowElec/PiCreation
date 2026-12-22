@@ -171,8 +171,6 @@ export interface State {
   storyAt: { x: number; y: number } | null
   /** The board was opened to begin with, which starts it with an empty shot to write, cleared once applied. */
   firstShot: boolean
-  /** The user asked for the library, the sky of every project above the open one; the canvas flies there and back. */
-  library: boolean
   /** Where the window is: the canvas, or a place beside it at one of its sections (places/places.ts). */
   place: Where
   /** The section each place showed last, which its icon opens it at again. */
@@ -314,8 +312,6 @@ export interface SentPrompt {
 export interface Focus {
   /** A picture's depth view is open. */
   depth: boolean
-  /** The library shows instead of the project, from the moment it is asked for until the flight back lands. */
-  library: boolean
   selection: boolean
   /** A picture is being edited on its own. */
   edit: boolean
@@ -327,7 +323,7 @@ export interface Focus {
   comparing: boolean
 }
 
-const NO_FOCUS: Focus = { depth: false, library: false, selection: false, edit: false, mask: false, review: false, comparing: false }
+const NO_FOCUS: Focus = { depth: false, selection: false, edit: false, mask: false, review: false, comparing: false }
 const NONE: ReadonlySet<string> = new Set()
 
 const runMap = (runs: RunState[]): ReadonlyMap<string, RunState> => new Map(runs.map((r) => [r.node, r]))
@@ -434,7 +430,6 @@ export class Store {
       exportDialog: null,
       storyAt: null,
       firstShot: false,
-      library: false,
       place: CANVAS,
       lastSection: {},
       settingsQuery: '',

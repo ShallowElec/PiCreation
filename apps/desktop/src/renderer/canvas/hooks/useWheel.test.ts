@@ -32,7 +32,7 @@ it('a pinch out of a focus view that goes on after it has closed leaves the canv
   view.setCamera({ x: 40, y: 30, z: 0.7 })
   let wheel: (e: object) => void = () => undefined
   const root = { addEventListener: (_: string, heard: typeof wheel) => (wheel = heard), removeEventListener: () => undefined }
-  const canvas = { view, rootRef: { current: root }, projectsRef: { current: { shown: false } }, local: () => ({ x: 0, y: 0 }) }
+  const canvas = { view, rootRef: { current: root }, local: () => ({ x: 0, y: 0 }) }
   mount(
     createElement(() => {
       useWheel(canvas as unknown as Parameters<typeof useWheel>[0])

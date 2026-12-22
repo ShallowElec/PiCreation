@@ -211,18 +211,6 @@ it('remembers the 50 projects opened last', async () => {
   expect(listed[0]?.dir).toBe(join(root, 'gone 54'))
 })
 
-it('caps an island layout at 48 pictures', async () => {
-  const nodes = Array.from({ length: 60 }, (_, i) => picture(i + 1, i + 1))
-  await project(join(folder, 'Big'), 'Big', nodes)
-  const [summary] = await library.list(OWNER)
-  expect(summary?.pictures).toBe(60)
-  expect(summary?.layout).toHaveLength(48)
-  // The largest pictures are the ones kept.
-  expect(Math.min(...(summary?.layout ?? []).map((item) => item.w))).toBe(13)
-  const assets = new Set(nodes.map((_, i) => asset(i + 1)))
-  expect(summary?.layout.every((item) => item.thumb !== null && assets.has(item.thumb))).toBe(true)
-})
-
 it('summarizes every episode and uses the first take chosen as the project cover', async () => {
   const { film } = readFilm({})
   const blank = { number: '', action: '', source: '', people: '', scene: '', sound: '', duration: '', references: '', imageIds: [] }

@@ -8,7 +8,6 @@ import { toast } from '../../toast'
 import { ASK_TO_EDIT } from '../../ui/labels'
 import { pinch, toWorld, type Point, type Rect } from '../camera'
 import { bounds, sameGuides, snap, spanned, type Guide } from '../geometry'
-import type { LibraryState } from '../library/Library'
 import { isDoubleTap, press, TOUCH_SLOP, type Stamp } from '../touch'
 import type { View } from '../view'
 import type { BringIn } from './useBringIn'
@@ -103,7 +102,6 @@ interface Gestures {
   doc: ProjectDocument
   rootRef: RefObject<HTMLDivElement | null>
   local(e: { clientX: number; clientY: number }): Point
-  projects: LibraryState
   placed: PositionGlide
   /** Space is held: a drag pans. */
   space: RefObject<boolean>
@@ -151,7 +149,7 @@ const CLICK_SLOP = 4
  * line, or selects with a box; a double-click edits a picture or starts a new one. The handlers go on the canvas.
  */
 export function usePointerGestures(input: Gestures) {
-  const { state, store, view, doc, rootRef, local, projects, placed, space, editingRef, draftRef } = input
+  const { state, store, view, doc, rootRef, local, placed, space, editingRef, draftRef } = input
   const { finishDraft, pickingForDraft, startDraft, enterEdit, focus, scene, setSelection, setEdgeSelected, landing, wireAt, dragOut } =
     input
   const { items, cards, frames, byId, cardById, frameById, membersOfFrame, hidden, index, selected } = scene
@@ -178,7 +176,7 @@ export function usePointerGestures(input: Gestures) {
     // the canvas.
     if (target.closest('.starters') === target && e.nativeEvent.offsetX >= target.clientWidth) return
     const touch = e.pointerType === 'touch'
-    contextPress.current = !projects.shown && (e.button === 2 || (touch && e.isPrimary)) ? { at: local(e), t: e.timeStamp, touch } : null
+    contextPress.current = e.button === 2 || (touch && e.isPrimary) ? { at: local(e), t: e.timeStamp, touch } : null
     if (e.pointerType === 'touch') {
       // The first finger down while no other is: any finger still listed lifted where the canvas did not hear it.
       if (e.isPrimary) fingers.clear()
@@ -200,16 +198,6 @@ export function usePointerGestures(input: Gestures) {
       }
     }
     dragOut.releaseDragSource()
-    if (projects.shown) {
-      // Above the projects, a press selects the island under it, and any drag moves the sky.
-      projects.select(target.closest('[data-island]')?.getAttribute('data-island') ?? null)
-      if (e.button > 2) return
-      if (e.button !== 0) e.preventDefault()
-      rootRef.current?.setPointerCapture(e.pointerId)
-      const at = local(e)
-      track({ kind: 'pan', last: at, trail: [{ t: e.timeStamp, at }] })
-      return
-    }
     if (dragOut.armDragOut(e)) return
     const port = target.closest('[data-port]')?.getAttribute('data-port')
     // A press on a port starts a line, which may end on the picture being written: that picture stays to take it.
@@ -499,15 +487,6 @@ export function usePointerGestures(input: Gestures) {
     // The pointer was captured by the canvas on press, which retargets the click there; ask what is really under it.
     const target = document.elementFromPoint(e.clientX, e.clientY) ?? (e.target as Element)
     if (target.closest(UI) || view.open || editingRef.current) return
-    // Above the projects, what the page may do to the open one does not count: any island opens, and a new project is
-    // the person's own to make.
-    if (projects.shown) {
-      const dir = target.closest('[data-island]')?.getAttribute('data-island')
-      const island = projects.islands.find((i) => i.project.dir === dir)
-      if (island) projects.open(island)
-      else if (!dir && projects.creates) projects.create(toWorld(view.camera, local(e)))
-      return
-    }
     // A frame's name renames it, as a card's does; a press on it, as on the frame, selected the frame.
     const frame = target.closest('.frame-name') && target.closest('[data-frame]')?.getAttribute('data-frame')
     const id = target.closest('[data-node]')?.getAttribute('data-node')
