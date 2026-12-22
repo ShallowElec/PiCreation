@@ -1,31 +1,9 @@
 import type { ProjectDocument } from '@picreation/core'
 import { activeCut, type Episode } from '@picreation/kernel/shared/film'
-import { kindOf, readImage, shownResult } from '@picreation/kernel/shared/image'
+import { shotShows } from '@picreation/kernel/shared/shots'
 import type { StoryDraft, StoryShot } from '@picreation/kernel/shared/story'
 import { cutSchema, type Cut, type FilmSource, type FilmClip } from '@picreation/kernel/shared/timeline'
 import { randomId } from '../bridge'
-
-/** References are guidance for a shot, never its approved image. Only a take or an actual canvas result can supply picture. */
-function sourceFor(shot: StoryShot, episode: Episode, doc: ProjectDocument): FilmSource | undefined {
-  const picked = episode.shots.find((s) => s.id === shot.id)?.selected
-  if (picked) return episode.takes.find((t) => t.id === picked && t.shotId === shot.id)?.source
-  for (const node of Object.values(doc.nodes)) {
-    if (node.params['shotId'] !== shot.id) continue
-    const params = readImage(node)
-    const result = params && shownResult(params)
-    if (!params || !result || kindOf(result) === 'audio') continue
-    return {
-      asset: result.asset,
-      name: params.name,
-      nodeId: node.id,
-      kind: kindOf(result),
-      ...('duration' in result && result.duration ? { duration: result.duration } : {}),
-      ...('poster' in result && result.poster ? { poster: result.poster } : {}),
-      width: result.width,
-      height: result.height,
-    }
-  }
-}
 
 export function makePicture(fps: number, source?: FilmSource, shot?: StoryShot): FilmClip {
   const match = shot?.duration.trim().match(/^(\d+(?:\.\d+)?)\s*(?:秒|s)?$/i)
@@ -52,7 +30,7 @@ export function fromBoard(episode: Episode, story: StoryDraft, doc: ProjectDocum
   const cut = activeCut(episode)
   if (cut.locked.includes('picture')) throw new Error('画面轨已锁定')
   const used = new Set(cut.clips.map((c) => c.shotId))
-  const more = story.shots.filter((s) => !used.has(s.id)).map((s) => makePicture(cut.fps, sourceFor(s, episode, doc), s))
+  const more = story.shots.filter((s) => !used.has(s.id)).map((s) => makePicture(cut.fps, shotShows(doc, s.id)?.source, s))
   if (!more.length) throw new Error(story.shots.length ? '镜头已在时间线中' : '请先添加分镜')
   return { ...cut, clips: [...cut.clips, ...more] }
 }

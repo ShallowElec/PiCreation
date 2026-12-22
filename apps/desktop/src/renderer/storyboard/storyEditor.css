@@ -552,7 +552,7 @@
 
 .script-shot-thumb img,
 .still-box img,
-.detail-linked-card img {
+.detail-versions img {
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -1348,6 +1348,33 @@
   background: var(--sr-s1);
   display: grid;
   place-items: center;
+}
+
+.detail-versions {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.detail-versions button {
+  aspect-ratio: 16 / 9;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--sr-s1);
+  color: var(--sr-t3);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+.detail-versions button:disabled {
+  cursor: default;
+}
+
+.detail-versions button[aria-pressed='true'] {
+  box-shadow: 0 0 0 2px var(--sr-star);
 }
 
 .detail-source-text {

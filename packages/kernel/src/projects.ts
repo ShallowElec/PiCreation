@@ -20,6 +20,7 @@ import { activeCut, filmId, readFilm } from './shared/film'
 import { ASSET_ID, isPictureAsset } from './shared/image'
 import { miniatureOf } from './shared/miniature'
 import { KernelError } from './shared/rpc'
+import { shotShows } from './shared/shots'
 import { pictureLength, type FilmSource } from './shared/timeline'
 import { emptyTrash, newBatch } from './trash'
 import type { Workspace } from './workspace'
@@ -236,29 +237,34 @@ const still = (source: FilmSource): string | undefined => {
   return asset && isPictureAsset(asset) ? asset : undefined
 }
 
+/** The cards and lines of a project file but for what is no record at all; what each holds is for its reader to check. */
+function recordsOf(document: Record<string, unknown>): ProjectDocument {
+  const records = (table: unknown) =>
+    Object.fromEntries(Object.entries(isObject(table) ? table : {}).filter(([, record]) => isObject(record)))
+  return { nodes: records(document['nodes']), edges: records(document['edges']) } as ProjectDocument
+}
+
 /**
- * The deliberate take selection is the cover; timeline, render and canvas stills are progressively weaker fallbacks. Of
- * each episode's cuts the first counts, as which one is open is each person's own.
+ * What the first shot with a picture shows is the cover; timeline, render and canvas stills are progressively weaker
+ * fallbacks. Of each episode's cuts the first counts, as which one is open is each person's own.
  */
 function filmSummary(
   file: RawProject,
   layout: ProjectSummary['layout'],
 ): Pick<ProjectSummary, 'cover' | 'shots' | 'duration' | 'episodes'> {
   const document = file['document']
-  if (!isObject(document) || !isObject(document['nodes'])) return {}
-  const nodes = document['nodes']
-  const { episodes } = readFilm(nodes).film
-  const written = episodes.filter((episode) => nodes[filmId('story', episode.id)])
-  const chosen = episodes.flatMap((episode) =>
-    episode.shots.flatMap((shot) => episode.takes.find((take) => take.id === shot.selected)?.source ?? []),
-  )
+  if (!isObject(document)) return {}
+  const doc = recordsOf(document)
+  const { episodes } = readFilm(doc.nodes).film
+  const written = episodes.filter((episode) => doc.nodes[filmId('story', episode.id)])
+  const shown = episodes.flatMap((episode) => episode.story.shots.flatMap(({ id }) => shotShows(doc, id)?.source ?? []))
   const cuts = episodes.map(activeCut)
   const fromCuts = cuts.flatMap((cut) => cut.clips.flatMap((clip) => (!clip.excluded && clip.source ? [clip.source] : [])))
   const fromExports = episodes.flatMap((episode) =>
     episode.exports.filter((item) => item.cutId === episode.activeCut).flatMap((item) => item.stills.slice(0, 1)),
   )
   const canvasCover = layout.find((item) => item.thumb !== null)?.thumb
-  const cover = [...chosen, ...fromCuts, ...fromExports].map(still).find((asset) => asset !== undefined) ?? canvasCover
+  const cover = [...shown, ...fromCuts, ...fromExports].map(still).find((asset) => asset !== undefined) ?? canvasCover
   const playable = cuts.filter((cut) => cut.clips.some((clip) => !clip.excluded && clip.source !== undefined))
   const duration = playable.reduce((seconds, cut) => seconds + pictureLength(cut) / cut.fps, 0)
   return {
@@ -758,14 +764,16 @@ export class Projects {
   async #contents(dir: string): Promise<Contents> {
     const text = await readProjectFile(dir)
     let file: RawProject | undefined
-    let pictures: Pick<Contents, 'pictures' | 'videos' | 'bounds' | 'layout'>
+    let pictures: ReturnType<typeof miniature>
+    let film: ReturnType<typeof filmSummary>
     try {
       file = JSON.parse(text) as RawProject
       pictures = miniature(migrate(file))
+      film = filmSummary(file, pictures.layout)
     } catch (error) {
       return { ...this.#about(dir, file), pictures: 0, videos: 0, bytes: 0, bounds: NOWHERE, layout: [], problem: messageOf(error) }
     }
-    return { ...this.#about(dir, file), ...pictures, ...filmSummary(file, pictures.layout), bytes: await assetBytes(dir) }
+    return { ...this.#about(dir, file), ...pictures, ...film, bytes: await assetBytes(dir) }
   }
 
   #about(dir: string, file: RawProject | undefined): Pick<Contents, 'name' | 'format' | 'app'> {

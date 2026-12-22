@@ -87,11 +87,11 @@ afterEach(() => {
 })
 
 const asset = (ch: string) => `${ch.repeat(64)}.png`
-const pictureNode = (id: string, name: string, file: string) => ({
+const pictureNode = (id: string, name: string, file: string, shotId?: string) => ({
   id,
   type: 'image',
   position: { x: 0, y: 0 },
-  params: { name, recipe: null, results: [{ asset: file, width: 512, height: 512 }], current: 0, size: 512 },
+  params: { name, recipe: null, results: [{ asset: file, width: 512, height: 512 }], current: 0, size: 512, ...(shotId && { shotId }) },
 })
 
 function storyStore(over: object = {}) {
@@ -501,7 +501,7 @@ it('shows real linked canvas thumbnails with error fallback and turns primary CT
     ],
   }
   draftHarness.linked = vi.fn((id: string) => (id === 's1' ? 'node-1' : undefined))
-  const store = storyStore({ document: { nodes: { 'node-1': pictureNode('node-1', '镜头 1', linkedFile) }, edges: {} } })
+  const store = storyStore({ document: { nodes: { 'node-1': pictureNode('node-1', '镜头 1', linkedFile, 's1') }, edges: {} } })
   store.set({ workspace: 'board' })
   const shown = mount(<StoryEditor store={store} mode="board" />)
 
@@ -766,7 +766,8 @@ it('prefers generated canvas output over reference preview, keeps reference prev
     params: { name: '镜头 1', recipe: null, results: [], current: 0, size: 512 },
   }
   const refNode = pictureNode('ref-1', '人物参考', refFile)
-  const generatedNode = pictureNode('gen-1', '镜头 1 成片', genFile)
+  const generated = pictureNode('gen-1', '镜头 1 成片', genFile)
+  const generatedNode = { ...generated, params: { ...generated.params, shotId: 's1' } }
   const shotWithRef: StoryShot = { ...makeShot({ action: '码头近景' }), id: 's1', imageIds: ['ref-1'] }
   const shotWithoutRef: StoryShot = { ...makeShot({ action: '灯塔远景' }), id: 's2', imageIds: [] }
 
@@ -788,7 +789,7 @@ it('prefers generated canvas output over reference preview, keeps reference prev
   })
   expect(resolveShotMedia({ nodes: {}, edges: {} }, shotWithoutRef, undefined)).toEqual({ kind: 'none', url: null })
 
-  // Board shows reference preview tagged 「参考图」 while detail 「画布图卡」 still shows 「画布待生成」 (never the reference image).
+  // Board shows reference preview tagged 「参考图」 while the shot's versions still say 「画布待生成」 (never the reference image).
   draftHarness.initial = { title: '潮声', script: '码头近景', shots: [shotWithRef] }
   draftHarness.linked = vi.fn(() => 'pending-1')
   const store = storyStore({ document: { nodes: { 'pending-1': pendingNode, 'ref-1': refNode }, edges: {} } })
@@ -799,9 +800,9 @@ it('prefers generated canvas output over reference preview, keeps reference prev
   expect(shown.text()).toContain('参考图')
   expect(shown.text()).toContain('画布待生成')
   await shown.click('详情')
-  // Only the row's reference preview renders an <img>; the detail 「画布图卡」 box stays 「画布待生成」.
+  // Only the row's reference preview renders an <img>; the shot has no version to show.
   expect(shown.tagged('img').map((img) => img.src)).toEqual([`thumbs/512/${refFile}`])
-  expect(shown.text()).toContain('画布图卡')
+  expect(shown.tagged('section').map((section) => section['aria-label'])).toContain('版本')
 
   // Script shot column also marks the preview as 「参考图」 (not finished 「已上画布」).
   shown.show(<StoryEditor store={store} mode="script" />)
@@ -815,6 +816,28 @@ it('prefers generated canvas output over reference preview, keeps reference prev
   store.set(leftAt)
   await shown.click('定位镜头 1 到画布')
   expect(store.state).toMatchObject({ workspace: 'canvas', showNode: 'pending-1', focusShot: null })
+})
+
+it('lists the versions of a shot, and uses the one clicked once what the page changed is saved', async () => {
+  const picture = (id: string, file: string) => pictureNode(id, '镜头 1', file, 's1')
+  draftHarness.initial = { title: '潮声', script: '', shots: [{ ...makeShot({ action: '码头近景' }), id: 's1' }] }
+  draftHarness.linked = vi.fn(() => 'one')
+  const store = storyStore({ document: { nodes: { one: picture('one', asset('a')), two: picture('two', asset('b')) }, edges: {} } })
+  store.set({ workspace: 'board' })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  await shown.click('详情')
+  const versions = shown.tagged('button').filter((button) => String(button['aria-label']).startsWith('版本'))
+  expect(versions.map((button) => [button['aria-label'], button['aria-pressed']])).toEqual([
+    ['版本 1', true],
+    ['版本 2', false],
+  ])
+  draftHarness.flush = vi.fn(async () => false)
+  await shown.click('版本 2')
+  expect(execute).not.toHaveBeenCalled()
+  draftHarness.flush = vi.fn(async () => true)
+  await shown.click('版本 2')
+  expect(execute).toHaveBeenCalledWith({ command: 'shot.use', args: { shot: 's1', card: 'two', asset: asset('b') } })
 })
 
 it.each(['剪辑', '画布', '项目'])('hands the shot pressed in the script on to %s, not the one the page was opened at', async (tab) => {

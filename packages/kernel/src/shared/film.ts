@@ -46,19 +46,10 @@ export const filmRecords = {
     .refine((request) => request.anchor.end - request.anchor.start === request.source.length, '选区长度不符'),
   shot: z.strictObject({
     references: z.array(reference),
-    selected: id.optional(),
     /** The card chosen to show the shot (`shots.ts` `shotShows`). */
     card: id.optional(),
   }),
   cut: cutRecordSchema,
-  take: z.strictObject({
-    shotId: id,
-    source: sourceSchema,
-    created,
-    references: z.array(reference),
-    notes: z.string(),
-    by: z.string(),
-  }),
   review: z.strictObject({
     cutId: id,
     created,
@@ -112,7 +103,6 @@ export const filmTypeNames: Record<FilmType, string> = {
   'story-request': '分镜请求',
   shot: '镜头',
   cut: '剪辑',
-  take: '镜头版本',
   review: '批注',
   export: '导出记录',
   entity: '设定',
@@ -122,7 +112,6 @@ export const filmTypeNames: Record<FilmType, string> = {
 type Item<T extends FilmType> = { id: string } & z.infer<(typeof filmRecords)[T]>
 export type Material = Item<'material'>
 export type Entity = Omit<Item<'entity'>, 'created'>
-export type Take = Item<'take'>
 export type Review = Item<'review'>
 export type FilmExport = Item<'export'>
 
@@ -136,7 +125,6 @@ export interface Episode {
   cuts: Cut[]
   /** The cut open: the first, unless whoever reads the film has another open (`openFilm`). */
   activeCut: string
-  takes: Take[]
   shots: Item<'shot'>[]
   reviews: Review[]
   exports: FilmExport[]
@@ -184,7 +172,6 @@ export function emptyEpisode(id: string, name: string): Episode {
     history: [],
     cuts: [emptyCut(FIRST_CUT)],
     activeCut: FIRST_CUT,
-    takes: [],
     shots: [],
     reviews: [],
     exports: [],
@@ -346,8 +333,6 @@ function assemble(records: readonly Read[]): FilmRead {
   const entities = list<Entity>('entity')
   const revisions = new Map(entities.map((entity) => [entity.id, new Set(entity.revisions.map((r) => r.id))]))
   const there = (ref: Reference) => revisions.get(ref.entityId)?.has(ref.revisionId) ?? false
-  const withReferences = <T extends { references: Reference[] }>(item: T): T =>
-    item.references.every(there) ? item : { ...item, references: item.references.filter(there) }
 
   const ids = new Set(records.flatMap(({ place }) => place.episode ?? []))
   // Adding an episode gives each one a record of its own, so until one has such a record the film has its first episode.
@@ -360,7 +345,6 @@ function assemble(records: readonly Read[]): FilmRead {
   const episodes = places.map(({ id }, i): Episode => {
     const name = (own(id)?.value as { name: string } | undefined)?.name ?? `第 ${i + 1} 集`
     const empty = emptyEpisode(id, name)
-    const takes = list<Take>('take', id).map(withReferences)
     const stored = list<Cut>('cut', id)
     const cuts = stored.length ? stored : empty.cuts
     const suggestions = list<StorySuggestion>('suggestion', id)
@@ -374,11 +358,9 @@ function assemble(records: readonly Read[]): FilmRead {
       ...(storyRequest ? { storyRequest } : {}),
       cuts,
       activeCut: cuts[0]!.id,
-      takes,
-      shots: list<Item<'shot'>>('shot', id).map((shot) => {
-        const { selected, ...unchosen } = withReferences(shot)
-        return takes.some((take) => take.id === selected && take.shotId === shot.id) ? { ...unchosen, selected } : unchosen
-      }),
+      shots: list<Item<'shot'>>('shot', id).map((shot) =>
+        shot.references.every(there) ? shot : { ...shot, references: shot.references.filter(there) },
+      ),
       reviews: list('review', id),
       exports: list<FilmExport>('export', id).reverse(),
     }
@@ -438,7 +420,6 @@ function recordsOf(film: Film): Map<string, Params> {
     add('suggestion', [episode.id], episode.suggestions ?? [])
     add('shot', [episode.id], episode.shots)
     add('cut', [episode.id], episode.cuts.map(cutRecord))
-    add('take', [episode.id], episode.takes)
     add('review', [episode.id], episode.reviews)
     add('export', [episode.id], episode.exports)
   }

@@ -12,7 +12,6 @@ import { holds, useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { Library } from './Library'
 import { AgentAccess } from './AgentAccess'
-import { ShotPanel } from './ShotPanel'
 import { StoryHistory } from './StoryHistory'
 import { useFilm, type FilmEditor } from './project'
 import './project.css'
@@ -193,23 +192,15 @@ export function ProjectTools({
   const readonly = useStore(store, (s) => !holds(s, 'edit'))
   const mode = useStore(store, (s) => s.workspace)
   const away = useStore(store, (s) => s.place.place !== 'canvas')
-  const runs = useStore(store, (s) => s.runs)
-  const doc = useStore(store, (s) => s.doc)
-  const [panel, setPanel] = useState<'library' | 'history' | 'shots' | 'references'>()
+  const [panel, setPanel] = useState<'library' | 'history'>()
   const [focus, setFocus] = useState<string>()
   const count = activeEpisode(editor.film).suggestions?.length ?? 0
-  const failed = [...runs.values()].filter((run) => run.state === 'failed' && doc.nodes[run.node]?.params['shotId']).length
   const close = () => setPanel(undefined)
   const open = async (next: typeof panel) => {
     if (before && !(await before())) return
     if (!(await editor.flush())) return
     setFocus(shotId)
     setPanel(next === panel ? undefined : next)
-  }
-  const showCard = async (id: string) => {
-    if (before && !(await before())) return
-    close()
-    store.set({ workspace: 'canvas', storyAt: null, focusShot: null, showNode: id })
   }
   return (
     <>
@@ -218,12 +209,6 @@ export function ProjectTools({
         <button type="button" className="film-tool" onClick={() => void open('history')}>
           <icon.Clock />
           版本与建议{count > 0 && <b>{count}</b>}
-        </button>
-      )}
-      {story && mode === 'board' && (
-        <button type="button" className="film-tool" onClick={() => void open('shots')}>
-          <icon.Film />
-          选片{failed > 0 && <b>{failed} 失败</b>}
         </button>
       )}
       <button type="button" className="film-tool" aria-label="设定与素材" data-tip="设定与素材" onClick={() => void open('library')}>
@@ -260,27 +245,10 @@ export function ProjectTools({
                 />
               </div>
             )}
-            {panel === 'shots' && story && (
-              <ShotPanel
-                store={store}
-                story={story}
-                film={editor.film}
-                {...(focus ? { shotId: focus } : {})}
-                readOnly={readonly}
-                onChange={editor.change}
-                onClose={close}
-                onCanvas={(id) => void showCard(id)}
-                onReferences={(id) => {
-                  setFocus(id)
-                  setPanel('references')
-                }}
-              />
-            )}
-            {(panel === 'library' || panel === 'references') && (
+            {panel === 'library' && (
               <Library
                 store={store}
                 film={editor.film}
-                showSettings={panel === 'references'}
                 readOnly={readonly}
                 {...(focus ? { shotId: focus } : {})}
                 onChange={editor.change}

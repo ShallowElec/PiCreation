@@ -4,8 +4,9 @@
  * kernel and the agent tell the same, and a result that arrives is in the film by itself.
  */
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
-import { IMAGE, inputEdges, kindOf, readImage, shownResult, type ImageParams, type Result } from './image'
+import { inputEdges, kindOf, readImage, shownResult, type ImageParams, type Result } from './image'
 import { shotAt } from './shotPlaces'
+import type { Output } from './steps'
 import type { FilmSource } from './timeline'
 
 type Nodes = ProjectDocument['nodes']
@@ -20,6 +21,8 @@ interface ShotCard {
 export interface Version {
   card: string
   result: Result
+  /** What a film plays of it: the result, or what its card's edit steps made of it where the card shows that. */
+  source: FilmSource
   /** Its card shows this result: what the card is compared by, exported as and set in motion from. */
   current: boolean
   /** The shot shows it, wherever the film follows the shot. */
@@ -32,25 +35,28 @@ export interface Shown {
   source: FilmSource
 }
 
+/** `made`, a result of a card named `name` or what the card's edit steps made of one, as a film plays it. */
+export function mediaOf(name: string, made: Result | Output): FilmSource {
+  const { asset, width, height, duration } = made
+  const poster = 'poster' in made ? made.poster : undefined
+  return {
+    asset,
+    kind: kindOf(made),
+    name,
+    width,
+    height,
+    ...(duration !== undefined && { duration }),
+    ...(poster !== undefined && { poster }),
+  }
+}
+
 function shotCard(node: NodeRecord): ShotCard | null {
-  const p = node.type === IMAGE && typeof node.params['shotId'] === 'string' ? readImage(node) : null
-  if (!p) return null
+  const p = readImage(node)
+  if (p?.shotId === undefined) return null
   const shown = shownResult(p)
   // A voice or a sound made for the shot is heard with it, and is no picture of it.
   if ((shown ? kindOf(shown) : p.recipe?.output) === 'audio') return null
-  if (!shown) return { id: node.id, p }
-  const { asset, width, height } = shown
-  const source: FilmSource = {
-    asset,
-    kind: kindOf(shown),
-    name: p.name,
-    nodeId: node.id,
-    width,
-    height,
-    ...('duration' in shown && shown.duration !== undefined && { duration: shown.duration }),
-    ...('poster' in shown && shown.poster !== undefined && { poster: shown.poster }),
-  }
-  return { id: node.id, p, source }
+  return { id: node.id, p, ...(shown && { source: { ...mediaOf(p.name, shown), nodeId: node.id } }) }
 }
 
 /** Records never change once stored, so each card is read once, and each document's cards are sorted by shot once. */
@@ -94,7 +100,11 @@ export function shotShows(doc: ProjectDocument, shot: string): Shown | undefined
 /** Every version of shot `shot`: the results of its cards, in the order the document has them. */
 export function shotVersions(doc: ProjectDocument, shot: string): Version[] {
   const shown = shotShows(doc, shot)?.card
-  return cardsOf(doc.nodes, shot).flatMap(({ id, p }) =>
-    p.results.map((result, i) => ({ card: id, result, current: i === p.current, inUse: i === p.current && id === shown })),
+  return cardsOf(doc.nodes, shot).flatMap(({ id, p, source }) =>
+    p.results.map((result, i) => {
+      const current = i === p.current
+      const plays = current && source ? source : { ...mediaOf(p.name, result), nodeId: id }
+      return { card: id, result, source: plays, current, inUse: current && id === shown }
+    }),
   )
 }

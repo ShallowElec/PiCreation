@@ -62,17 +62,6 @@ const render = (over: Partial<ComponentProps<typeof Inspector>> = {}) => {
     readOnly: false,
     onShot: vi.fn(),
     onClose: vi.fn(),
-    takes: [
-      {
-        id: 'take-2',
-        shotId: 'shot-1',
-        source: { asset: `${'b'.repeat(64)}.png`, kind: 'image' as const, name: '防波堤·版本 2' },
-        created: 1,
-        references: [],
-        notes: '',
-        by: '我',
-      },
-    ],
     ...over,
   }
   return { props, page: mount(<Inspector {...props} />) }
@@ -81,10 +70,16 @@ const render = (over: Partial<ComponentProps<typeof Inspector>> = {}) => {
 it('shows only picture controls for a selected clip and links back to its storyboard shot', async () => {
   const { props, page } = render()
   expect(page.text()).toContain('画面')
-  expect(page.text()).toContain('镜头版本')
   expect(page.text()).not.toContain('转写与字幕')
   await page.click('回到分镜')
   expect(props.onShot).toHaveBeenCalledWith('shot-1')
+})
+
+it('puts another version of its shot in the selected clip', async () => {
+  const other = { asset: `${'b'.repeat(64)}.png`, kind: 'image' as const, name: '防波堤', nodeId: 'card' }
+  const { props, page } = render({ versions: [cut.clips[0]!.source!, other] })
+  await page.fire('change', '版本', {}, { value: '1' })
+  expect(props.onEdit).toHaveBeenCalledWith({ type: 'replaceTake', clip: 'picture', source: other })
 })
 
 it('uses a frame-accurate edit action for a clip trim', async () => {

@@ -1,11 +1,13 @@
 import type { NodeRecord } from '@picreation/core'
 import { describe, expect, it } from 'vitest'
 import { editCut } from './editCut'
-import { emptyEpisode, filmEdit, filmName, filmPlace, openFilm, readFilm, replaceEpisode, type Film, type Take } from './film'
+import { emptyEpisode, filmEdit, filmName, filmPlace, openFilm, readFilm, replaceEpisode, type Film, type Review } from './film'
 import { emptyCut, type Cut, type FilmClip } from './timeline'
 
 const source = { asset: `${'a'.repeat(64)}.png`, kind: 'image' as const, name: '海面' }
-const take = (id: string, created = 1): Take => ({ id, shotId: 's1', source, created, references: [], notes: '', by: '' })
+const review = (id: string, created = 1): Review => {
+  return { id, cutId: 'cut-1', created, time: 0, text: '太暗', author: '', assignee: '', status: 'open' }
+}
 const shot = (id: string, number = '') => {
   return { id, number, action: '', source: '', people: '', scene: '', sound: '', duration: '', references: '', imageIds: [] }
 }
@@ -34,7 +36,7 @@ describe('reading a film', () => {
   it.each([
     ['its script', record('story/two', { title: '', script: '起雾了', shots: [] })],
     ['a cut', record('cut/two/cut-1', { ...held(emptyCut('cut-1')), created: 1 })],
-    ['a take', record('take/two/k1', held(take('k1')))],
+    ['a comment', record('review/two/n1', held(review('n1')))],
   ])('shows an episode under a default name while %s is all that is left of it', (_, left) => {
     const { episodes } = readFilm({ ...record('episode/episode-1', { name: '启航', created: 0 }), ...left }).film
     expect(episodes.map((episode) => [episode.id, episode.name])).toEqual([
@@ -44,7 +46,7 @@ describe('reading a film', () => {
   })
 
   it('leaves out only the records it cannot read, and says which', () => {
-    const nodes = stored({ ...film, episodes: [{ ...first!, story: { title: '', script: '起雾了', shots: [] }, takes: [take('k1')] }] })
+    const nodes = stored({ ...film, episodes: [{ ...first!, story: { title: '', script: '起雾了', shots: [] }, reviews: [review('n1')] }] })
     const damaged = { ...nodes, ...record('cut/episode-1/cut-2', { name: '粗剪' }), ...record('entity/lin', { name: '林晚' }) }
     expect(readFilm(damaged)).toEqual({ film: readFilm(nodes).film, unreadable: ['cut/episode-1/cut-2', 'entity/lin'] })
   })
@@ -61,13 +63,13 @@ describe('reading a film', () => {
       black: [],
     }
     const nodes = {
-      ...record('take/episode-1/a', held(take('a', 3))),
-      ...record('take/episode-1/b', held(take('b', 2))),
+      ...record('review/episode-1/a', held(review('a', 3))),
+      ...record('review/episode-1/b', held(review('b', 2))),
       ...record('export/episode-1/a', { ...made, created: 2 }),
       ...record('export/episode-1/b', { ...made, created: 3 }),
     }
     const [episode] = readFilm(nodes).film.episodes
-    expect([episode!.takes, episode!.exports].map((items) => items.map((item) => item.id))).toEqual([
+    expect([episode!.reviews, episode!.exports].map((items) => items.map((item) => item.id))).toEqual([
       ['b', 'a'],
       ['b', 'a'],
     ])
@@ -86,20 +88,15 @@ describe('reading a film', () => {
 })
 
 describe('taking an edit of a film apart', () => {
-  const two = { ...emptyEpisode('two', '夜航'), story: { title: '', script: '起雾了', shots: [shot('s1')] }, takes: [take('k1')] }
+  const two = { ...emptyEpisode('two', '夜航'), story: { title: '', script: '起雾了', shots: [shot('s1')] }, reviews: [review('n1')] }
   const nodes = stored({ ...film, episodes: [first!, two] })
   const from = readFilm(nodes).film
   const inTwo = (change: Partial<typeof two>) => replaceEpisode(from, { ...from.episodes[1]!, ...change })
 
   it.each<[string, Film, string[], string[]]>([
     ['a shot described', inTwo({ story: { ...two.story, shots: [{ ...shot('s1'), action: '挥手' }] } }), ['story/two'], []],
-    [
-      'a take added and chosen',
-      inTwo({ takes: [take('k1'), take('k2')], shots: [{ id: 's1', references: [], selected: 'k2' }] }),
-      ['shot/two/s1', 'take/two/k2'],
-      [],
-    ],
-    ['a take deleted', inTwo({ takes: [] }), [], ['take/two/k1']],
+    ['a card chosen for a shot', inTwo({ shots: [{ id: 's1', references: [], card: 'c1' }] }), ['shot/two/s1'], []],
+    ['a comment deleted', inTwo({ reviews: [] }), [], ['review/two/n1']],
     ['nothing', inTwo({}), [], []],
     ['a field set to nothing', inTwo({ cuts: [{ ...from.episodes[1]!.cuts[0]!, language: undefined } as never] }), [], []],
   ])('gives the records of %s and no other', (_, to, put, remove) => {
@@ -176,7 +173,7 @@ it.each([
   ['shot/two/s1', '「夜航」的镜头 1A'],
   ['shot/two/s2', '「夜航」的镜头 2'],
   ['cut/two/cut-1', '剪辑「预告片」'],
-  ['take/two/k1', '镜头版本「海面」'],
+  ['material/pier', '素材「海面」'],
   ['review/two/n1', '批注「太暗」'],
   ['entity/lin', '设定「林晚」'],
   ['story-request/two', '「夜航」的分镜请求'],
@@ -186,7 +183,7 @@ it.each([
     ...record('episode/two', { name: '夜航', created: 1 }),
     ...record('story/two', { title: '', script: '', shots: [shot('s1', '1A'), shot('s2')] }),
     ...record('cut/two/cut-1', { name: '预告片' }),
-    ...record('take/two/k1', held(take('k1'))),
+    ...record('material/pier', { source }),
     ...record('review/two/n1', { text: '太暗' }),
     ...record('entity/lin', { name: '林晚' }),
   }

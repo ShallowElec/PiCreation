@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import type { EditAction } from '@picreation/kernel/shared/editCut'
-import type { Take } from '@picreation/kernel/shared/film'
 import type { Caption, Cut, FilmClip, FilmSource, SoundClip, Track } from '@picreation/kernel/shared/timeline'
 import { markCaptionsForReview, nextTimelineId, selectedTimelineItem, sourceEnd, splitCaption, tracksLocked } from './clipProperties'
 import {
@@ -19,7 +18,8 @@ export interface InspectorProps {
   readOnly: boolean
   onShot?(id: string): void
   onClose(): void
-  takes: Take[]
+  /** What the selected clip's shot has made, in the order 分镜 numbers its versions. */
+  versions?: readonly FilmSource[]
   /** Project-owned audio choices. The current source remains selectable if it was later removed from the library. */
   soundSources?: readonly FilmSource[]
   onDetachAudio?(clip: FilmClip): Promise<void>
@@ -103,7 +103,7 @@ export function Inspector({
   readOnly,
   onShot,
   onClose,
-  takes,
+  versions = [],
   soundSources = [],
   onDetachAudio,
   onTranscribe,
@@ -229,6 +229,7 @@ export function Inspector({
     const unavailable = locked(...clipTracks)
     const available = sourceFrames(cut, clip.source)
     const end = sourceEnd(clip.inFrame, clip.frames, clip.speed)
+    const version = versions.findIndex(({ asset }) => asset === clip.source?.asset)
     const setSourceIn = (value: number) => {
       if (!Number.isInteger(value) || value < 0) return fail('源入点必须是非负帧')
       if (available !== undefined && sourceEnd(value, clip.frames, clip.speed) > available) return fail('源素材余量不足')
@@ -352,26 +353,24 @@ export function Inspector({
             </select>
           </Field>
         </Section>
-        {clip.shotId && takes.some((take) => take.shotId === clip.shotId) && (
-          <Section title="镜头版本">
-            <Field label="选片">
+        {versions.length > 0 && (
+          <Section title="版本">
+            <Field label="使用中">
               <select
-                aria-label="选片"
-                value={takes.find((take) => take.shotId === clip.shotId && take.source.asset === clip.source?.asset)?.id ?? ''}
+                aria-label="版本"
+                value={version}
                 disabled={unavailable}
                 onChange={(event) => {
-                  const take = takes.find((item) => item.id === event.currentTarget.value)
-                  if (take) applyEdit({ type: 'replaceTake', clip: clip.id, source: take.source }, clipTracks)
+                  const source = versions[Number(event.currentTarget.value)]
+                  if (source) applyEdit({ type: 'replaceTake', clip: clip.id, source }, clipTracks)
                 }}
               >
-                <option value="">当前：{clip.source?.name ?? '无素材'}</option>
-                {takes
-                  .filter((take) => take.shotId === clip.shotId)
-                  .map((take) => (
-                    <option value={take.id} key={take.id}>
-                      {take.source.name}
-                    </option>
-                  ))}
+                {version < 0 && <option value={-1}>当前：{clip.source?.name ?? '无素材'}</option>}
+                {versions.map((source, i) => (
+                  <option value={i} key={source.nodeId + source.asset}>
+                    版本 {i + 1}
+                  </option>
+                ))}
               </select>
             </Field>
           </Section>

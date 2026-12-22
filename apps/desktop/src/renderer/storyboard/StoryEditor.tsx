@@ -7,7 +7,9 @@ import type { ProjectDocument } from '@picreation/core'
 import { activeEpisode, filmId, openFilm, readFilm, type FilmEdit, type OpenFilm } from '@picreation/kernel/shared/film'
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import { kindOf, readImage, shownResult, stillOf } from '@picreation/kernel/shared/image'
+import { shotShows, type Version } from '@picreation/kernel/shared/shots'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
+import type { FilmSource } from '@picreation/kernel/shared/timeline'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import * as act from '../actions'
 import { send } from '../actions/commands'
@@ -19,7 +21,7 @@ import { ServerStatus } from '../chrome/ServerStatus'
 import { WorkspaceTabs } from '../chrome/TopClusters'
 import { ProjectTools } from '../film/ProjectTools'
 import { agentAccessLabel, listAgentTokens } from '../chrome/settings/ExternalAgents'
-import { shotSettings } from '../film/shotMedia'
+import { shotSettings } from '../film/shotSettings'
 import * as icon from '../icons'
 import { holds, useStore, type Store, type Workspace } from '../store'
 import { toast } from '../toast'
@@ -80,17 +82,20 @@ export function shotRefStatus(shot: StoryShot, validIds: ReadonlySet<string>, fi
   return { validCount, staleIds, checkedNames, missingNames, olderNames, needsAttention: labels.length > 0, label: labels.join(' · ') }
 }
 
+/** What stands for `source` when small; null for a video without a poster. */
+export function stillUrl({ kind, asset, poster }: FilmSource): string | null {
+  const still = kind === 'image' ? asset : poster
+  return still === undefined ? null : thumbUrl(still, THUMB_WIDTH)
+}
+
 /**
  * Resolves the real thumbnail and canvas link state for a shot without inventing placeholder media.
- * Priority: generated linked canvas card > valid reference picture preview > ungenerated linked card > empty.
+ * Priority: what the shot shows > valid reference picture preview > ungenerated linked card > empty.
  */
 export function resolveShotMedia(doc: ProjectDocument, shot: StoryShot, linkedNodeId: string | undefined): ShotMedia {
-  const linkedPicture = linkedNodeId ? readImage(doc.nodes[linkedNodeId]) : null
-  if (linkedNodeId && linkedPicture) {
-    const shown = shownResult(linkedPicture)
-    const still = shown && stillOf(shown)
-    if (still) return { kind: 'linked', url: thumbUrl(still, THUMB_WIDTH), nodeId: linkedNodeId, name: linkedPicture.name }
-  }
+  const shows = shotShows(doc, shot.id)
+  const url = shows && stillUrl(shows.source)
+  if (url) return { kind: 'linked', url, nodeId: shows.card, name: shows.source.name }
   for (const id of shot.imageIds) {
     const picture = readImage(doc.nodes[id])
     const shown = picture && shownResult(picture)
@@ -99,6 +104,7 @@ export function resolveShotMedia(doc: ProjectDocument, shot: StoryShot, linkedNo
       return { kind: 'ref', url: thumbUrl(still, THUMB_WIDTH), nodeId: linkedNodeId ?? id, name: picture.name }
     }
   }
+  const linkedPicture = linkedNodeId ? readImage(doc.nodes[linkedNodeId]) : null
   if (linkedNodeId && linkedPicture) {
     return { kind: 'linked-pending', url: null, nodeId: linkedNodeId, name: linkedPicture.name }
   }
@@ -602,6 +608,11 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     doRemove()
   }
 
+  /** Has the shot show one of its versions, once the page's own words are saved, so undo takes them back in order. */
+  const chooseVersion = async (shot: string, { card, result }: Version) => {
+    if (mayEdit && !busy && (await flush())) await send('shot.use', { shot, card, asset: result.asset })
+  }
+
   const locateShotInScript = (id: string) => {
     setShotAt(id)
     setLocateShotId(id)
@@ -804,6 +815,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             onSplitShot={splitBoardShot}
             onMergeShot={mergeBoardShot}
             onRemoveShot={removeShot}
+            onUse={(shot, version) => void chooseVersion(shot, version)}
             onApply={() => void applyToCanvas()}
             onLocateCanvas={locateOnCanvas}
             onLocateAllCanvas={locateAllOnCanvas}

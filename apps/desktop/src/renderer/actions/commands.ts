@@ -44,6 +44,8 @@ const STEP_BY_STEP = '之后又改过项目，请用工具栏的「撤销」逐�
 /** A failure in words for the user, of `travel` where it differs; the core's own messages are for developers and stay in the log. */
 function explain(outcome: Extract<Outcome, { ok: false }>, travel: '撤销' | '重做' = '撤销'): string {
   if (outcome.code === 'invalid_args' && WORDED.test(outcome.message)) return outcome.message
+  // A command of the app that refuses says why in the user's words, such as of a version that is gone by now.
+  if (outcome.code === 'failed' && /\p{Script=Han}/u.test(outcome.message)) return outcome.message
   if (outcome.code === 'stale') return '项目刚被改过，请再试一次'
   if (outcome.code === 'other_step') return STEP_BY_STEP
   if (outcome.code === 'conflict') return `无法${travel}「${outcome.label}」：之后有人改过同一处`

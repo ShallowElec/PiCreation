@@ -5,13 +5,14 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { OpenFilm } from '@picreation/kernel/shared/film'
+import { shotVersions, type Version } from '@picreation/kernel/shared/shots'
 import { useCallback, useId, useState, type DragEvent } from 'react'
 import { Flyout } from '../chrome/Flyout'
 import { Item } from '../chrome/ViewMenu'
 import * as icon from '../icons'
 import { Card, Chip, Status } from '../ui/labels'
 import type { StoryDraft, StoryShot } from './draft'
-import { resolveShotMedia, shotDisplayNumber, shotRefStatus, ShotThumbImage } from './StoryEditor'
+import { resolveShotMedia, shotDisplayNumber, shotRefStatus, ShotThumbImage, stillUrl } from './StoryEditor'
 import { canMergeShots } from './shotEditing'
 
 export type BoardLayout = 'read' | 'grid' | 'strip'
@@ -72,6 +73,7 @@ export function BoardWorkspace({
   onSplitShot,
   onMergeShot,
   onRemoveShot,
+  onUse,
   onApply,
   onLocateCanvas,
   onLocateAllCanvas,
@@ -111,6 +113,7 @@ export function BoardWorkspace({
   onSplitShot(id: string, at: number): void
   onMergeShot(id: string): void
   onRemoveShot(shot: StoryShot, index: number): void
+  onUse(shotId: string, version: Version): void
   onApply(): void
   onLocateCanvas(nodeId: string): void
   onLocateAllCanvas(): void
@@ -159,7 +162,7 @@ export function BoardWorkspace({
           type="button"
           className={`still-box${media.kind === 'ref' ? ' ref' : ''}${media.url ? '' : refStatus.needsAttention ? ' missing' : ''}`}
           aria-label={linkedId ? `定位镜头 ${num} 到画布` : `查看镜头 ${num} 详情`}
-          onClick={() => (linkedId ? onLocateCanvas(linkedId) : onSelectDetail(shot.id))}
+          onClick={() => (linkedId ? onLocateCanvas(media.nodeId ?? linkedId) : onSelectDetail(shot.id))}
         >
           {media.url ? (
             <ShotThumbImage key={media.url} src={media.url} alt={`镜头 ${num}`} fallback="暂无画面" />
@@ -605,7 +608,7 @@ export function BoardWorkspace({
     if (!detailShot) return null
     const num = shotDisplayNumber(detailShot, detailIndex)
     const linkedId = linked(detailShot.id)
-    const linkedMedia = linkedId ? resolveShotMedia(doc, detailShot, linkedId) : null
+    const versions = shotVersions(doc, detailShot.id)
     const selectedRefs = new Set(detailShot.imageIds)
     const refStatus = shotRefStatus(detailShot, validChoiceIds, film)
 
@@ -792,21 +795,41 @@ export function BoardWorkspace({
             )}
           </section>
 
-          {linkedId && linkedMedia && (
-            <section className="detail-section" aria-label="画布关联">
+          {linkedId && (
+            <section className="detail-section" aria-label="版本">
               <div className="detail-sec-head">
-                <span>画布图卡</span>
-                <button type="button" className="story-btn xs quiet" onClick={() => onLocateCanvas(linkedId)}>
+                <span>版本</span>
+                <button
+                  type="button"
+                  className="story-btn xs quiet"
+                  onClick={() => onLocateCanvas(versions.find((version) => version.inUse)?.card ?? linkedId)}
+                >
                   定位到画布
                 </button>
               </div>
-              <div className="detail-linked-card">
-                {linkedMedia.kind === 'linked' && linkedMedia.url ? (
-                  <ShotThumbImage key={linkedMedia.url} src={linkedMedia.url} alt={linkedMedia.name ?? `镜头 ${num}`} fallback="暂无画面" />
-                ) : (
+              {versions.length > 0 ? (
+                <div className="detail-versions">
+                  {versions.map((version, i) => {
+                    const still = stillUrl(version.source)
+                    return (
+                      <button
+                        key={version.card + version.result.asset}
+                        type="button"
+                        aria-label={`版本 ${i + 1}`}
+                        aria-pressed={version.inUse}
+                        disabled={!editable}
+                        onClick={() => onUse(detailShot.id, version)}
+                      >
+                        {still ? <ShotThumbImage src={still} alt="" fallback="暂无画面" /> : <icon.Film />}
+                      </button>
+                    )
+                  })}
+                </div>
+              ) : (
+                <div className="detail-linked-card">
                   <span className="story-thumb-empty">画布待生成</span>
-                )}
-              </div>
+                </div>
+              )}
             </section>
           )}
 
