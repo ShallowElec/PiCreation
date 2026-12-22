@@ -57,7 +57,7 @@ import { useGesture, usePointerGestures } from './hooks/usePointerGestures'
 import { sourcesFor, usePortPick, type Port } from './hooks/usePortPick'
 import { usePositionGlide } from './hooks/usePositionGlide'
 import { useReview } from './hooks/useReview'
-import { useShowNode } from './hooks/useShowNode'
+import { useSelection, useShowNode } from './hooks/useShowNode'
 import { comparableOf, NOTHING, useScene } from './hooks/useScene'
 import { useWheel } from './hooks/useWheel'
 import { useKeepGrowingInView, type Navigation } from './navigation'
@@ -98,7 +98,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   useQueuedStepChecks(store)
   // Set only through the `setSelection` that useDraft hands back, which counts each selection, so that a picture the
   // kernel makes late does not undo it.
-  const [selection, setSelectionState] = useState<ReadonlySet<string>>(NOTHING)
+  const [selection, setSelectionState] = useSelection(store)
   const [edgeSelected, setEdgeSelected] = useState<string | null>(null)
   const gestureState = useGesture()
   const { gesture, gestureRef } = gestureState

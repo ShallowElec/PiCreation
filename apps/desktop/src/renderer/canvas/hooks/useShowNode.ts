@@ -1,7 +1,15 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useStore, type Store } from '../../store'
 import type { Rect } from '../camera'
 import type { Navigation } from '../navigation'
+import { NOTHING } from './useScene'
+
+/**
+ * The canvas's selection. Other pages take the canvas's place, so it starts as what was selected when the canvas was
+ * left, of which `useScene` leaves out what is gone since; as nothing when such a page asks for a node, which is selected
+ * once the camera is there: a card selected before would turn the camera back to itself on the way.
+ */
+export const useSelection = (store: Store) => useState<ReadonlySet<string>>(() => (store.state.showNode ? NOTHING : store.state.selected))
 
 /**
  * A row of the queue or a search hit asks for its picture or text: the camera flies there, a stop Back returns from,

@@ -73,7 +73,7 @@ const picture = {
   params: { name: '灯塔', recipe: null, results: [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3 }], current: 0, size: 320 },
 }
 
-/** Picture `p` (or with `text`, a card that is no picture, as a text), with edit steps `edits`, on the canvas, with the canvas's camera somewhere of its own; what its edit mode does. */
+/** Picture `p` (or with `text`, a card that is no picture, as a text), with edit steps `edits`, on the canvas, and picture `q` out of sight right of it, with the canvas's camera somewhere of its own; what its edit mode does. */
 function canvas(
   steps: StepKinds = new Map(),
   selected: { root: HTMLDivElement } | null = null,
@@ -87,7 +87,10 @@ function canvas(
   const p = readImage(node)
   if (!p) throw new Error('not a picture')
   const item: Picture = { node, p, rect: nodeRect(node, p), frame: undefined }
-  let items = new Map([['p', item]])
+  let items = new Map([
+    ['p', item],
+    ['q', { ...item, rect: { ...item.rect, x: 4000 } }],
+  ])
   const store = new Store(
     {
       runs: [],
@@ -295,6 +298,18 @@ it.each([
   const before = view.camera.x
   frames(21)
   expect(view.camera.x - before).toBe(dx)
+})
+
+it('cards asked for as the canvas opens, as 添加到画布 does, stay in sight, though one selected before is not', () => {
+  vi.stubGlobal('CSS', { escape: (s: string) => s })
+  /** Where the camera ends, asked to show `q` before it has come to `p`, selected and drawn at `title` on screen. */
+  const ends = (title: readonly [number, number]) => {
+    const { view, store } = canvas(new Map(), { root: rootWith({ title }) })
+    act(() => store.set({ bringIntoSight: { ids: ['q'], clear: null } }))
+    frames(21)
+    return view.camera
+  }
+  expect(ends([1700, 2020])).toEqual(ends([100, 420]))
 })
 
 it('a selected card made taller, as a 9:16 picked for it makes it, brings the camera along until its foot shows again', () => {

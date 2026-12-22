@@ -490,10 +490,10 @@ export function useEditMode(m: EditMode) {
   const seenShape = useRef('')
   if (!editing && !view.open) seenShape.current = shaped ? `${shaped.w}×${shaped.h}` : ''
   const shape = seenShape.current
+  const cardKey = drafting ? `draft ${shape}` : one ? `${one} ${shape} ${unfolded}` : soloFrame && `frame ${soloFrame} ${unfolded}`
   useLayoutEffect(() => {
-    const key = drafting ? `draft ${shape}` : one ? `${one} ${shape} ${unfolded}` : soloFrame && `frame ${soloFrame} ${unfolded}`
-    if (key === null) cardChecked.current = null
-    if (cardChecked.current === key) return
+    if (cardKey === null) cardChecked.current = null
+    if (cardChecked.current === cardKey) return
     // The camera waits for the press that selected the card to end, so a card being dragged is not moved.
     if (!still) return
     // Measured a frame later, once the inspector the selection opens has laid out, and once a glide of the camera, as
@@ -501,6 +501,7 @@ export function useEditMode(m: EditMode) {
     // not drawn yet, as a picture just made, is looked for again as the pictures change.
     let frame = 0
     const measure = () => {
+      if (cardChecked.current === cardKey) return
       if (view.heading !== view.camera) {
         frame = requestAnimationFrame(measure)
         return
@@ -513,7 +514,7 @@ export function useEditMode(m: EditMode) {
       const drawn = framed && el ? [el, ...el.querySelectorAll('.frame-name')] : [...(el?.querySelectorAll(CARD_PARTS) ?? [])]
       const parts = drawn.map((e) => e.getBoundingClientRect())
       if (!root || !parts.length) return
-      cardChecked.current = key
+      cardChecked.current = cardKey
       const at = root.getBoundingClientRect()
       const left = Math.min(...parts.map((r) => r.left))
       const top = Math.min(...parts.map((r) => r.top))
@@ -540,7 +541,7 @@ export function useEditMode(m: EditMode) {
     }
     frame = requestAnimationFrame(measure)
     return () => cancelAnimationFrame(frame)
-  }, [one, soloFrame, drafting, shape, unfolded, byId, still, view, rootRef, store])
+  }, [cardKey, one, soloFrame, drafting, byId, still, view, rootRef, store])
   /** Where Escape on the draft takes the camera back to; null when the draft did not move it, or the person zoomed since. */
   const beforeDraft = (): Camera | null => {
     const moved = draftMove.current
@@ -564,6 +565,10 @@ export function useEditMode(m: EditMode) {
       }),
     )
     if (!root || !box) return
+    // They win over a card the camera has yet to come to, as one still selected when another page opens the canvas on
+    // them (添加到画布), which would turn it back.
+    const waiting = drafting ? null : (one ?? soloFrame)
+    if (waiting !== null && !sightAsked.ids.includes(waiting)) cardChecked.current = cardKey
     const { room, cover, sheet } = restingRoom(root, view)
     const beside = cover && !sheet ? { ...room, w: Math.min(room.w, cover.x - INSPECTOR_GAP - room.x) } : room
     const at = root.getBoundingClientRect()
@@ -578,7 +583,7 @@ export function useEditMode(m: EditMode) {
     const free = line && freeOf(beside, [{ x: line.x - g, y: line.y - g, w: line.w + 2 * g, h: line.h + 2 * g }])
     const next = free && free.w > 0 && free.h > 0 ? writable(shown, cam, free, null, g, 0) : writable(shown, cam, beside, line, g, 0)
     if (next.x !== cam.x || next.y !== cam.y || next.z !== cam.z) view.glide(next, 360)
-  }, [sightAsked, store, rootRef, byId, restOf, view])
+  }, [sightAsked, store, rootRef, byId, restOf, view, drafting, one, soloFrame, cardKey])
 
   return {
     actions,
