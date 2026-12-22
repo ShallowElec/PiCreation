@@ -165,6 +165,7 @@ const FAMILIES: Record<string, string> = {
   sdxl: 'SDXL',
   sd3: 'SD 3',
   flux: 'Flux',
+  flux2: 'Flux.2',
   'moss-image': 'MOSS-Image',
   wan: 'Wan',
   'hunyuan-video': 'HunyuanVideo',

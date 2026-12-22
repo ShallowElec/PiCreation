@@ -1,9 +1,9 @@
 /**
  * The models sd-server can run, among the app's model library, and the options that start it with each one's files.
- * A whole checkpoint of SD 1.5, SDXL or SD 3 is one file. A Flux or Wan file holds the diffusion model alone and runs
- * with its text encoders and VAE beside it, which the library has as files of their own: they are told apart by their
- * headers, and by family or file name where a header does not say (Flux.1's VAE from SD 3's, which has its shapes).
- * The library does not open GGUF files, so their family is what their header names, else what their file name says;
+ * A whole checkpoint of SD 1.5, SDXL or SD 3 is one file. A Flux.1, FLUX.2 klein or Wan file holds the diffusion model
+ * alone and runs with its text encoders and VAE beside it, which the library has as files of their own: they are told
+ * apart by their headers, and by family or file name where a header does not say (Flux.1's VAE from SD 3's, which has
+ * its shapes). The library does not open GGUF files, so their family is what their header says, else their file name;
  * one of neither runs as a whole checkpoint, as sd.cpp's own conversions are, named as the user named it. A model whose
  * parts are not all there is still listed, saying which are missing, so the user sees what to fetch; so is a variant
  * of a family this backend does not run yet, such as Wan's image-to-video models, saying what it is. Both are refused.
@@ -19,17 +19,19 @@ interface Part {
   name: string
   option: string
   kind: ModelKind
-  /** Whether a file with these tensors is one; undefined when they do not say, as a part of another family has them too. */
-  told(tensors: NonNullable<Tensors>): boolean | undefined
-  /** Whether it is one by its family in the library or its name, for a file whose tensors do not say. */
+  /** Whether a file with this header is one; undefined when it does not say, as a part of another family has it too. */
+  told(header: Header): boolean | undefined
+  /** Whether it is one by its family in the library or its name, for a file whose header does not say. */
   named(m: ModelEntry): boolean
 }
 
 const named = (m: ModelEntry, pattern: RegExp) => pattern.test(basename(m.path)) || pattern.test(m.card.name)
 
+const has = (tensors: Tensors, part: string) => !!tensors && [...tensors.keys()].some((n) => n.includes(part))
+
 /** The shape of the first tensor whose name `pattern` matches. */
-function shapeOf(tensors: NonNullable<Tensors>, pattern: RegExp): number[] | undefined {
-  for (const [name, shape] of tensors) if (pattern.test(name)) return shape
+function shapeOf(tensors: Tensors, pattern: RegExp): number[] | undefined {
+  for (const [name, shape] of tensors ?? []) if (pattern.test(name)) return shape
   return undefined
 }
 
@@ -37,8 +39,8 @@ function shapeOf(tensors: NonNullable<Tensors>, pattern: RegExp): number[] | und
  * Whether a text encoder knows `words` words and gives each `width` numbers, the shape of its token embedding, which
  * CLIP, T5, language models and GGUF files each name in their own way.
  */
-const knows = (words: number, width: number) => (tensors: NonNullable<Tensors>) => {
-  const shape = shapeOf(tensors, /(^|\.)(token_embedding|shared|embed_tokens|token_embd)\.weight$/)
+const knows = (words: number, width: number) => (header: Header) => {
+  const shape = shapeOf(header.tensors, /(^|\.)(token_embedding|shared|embed_tokens|token_embd)\.weight$/)
   return shape && shape[0] === words && shape[1] === width
 }
 
@@ -46,8 +48,8 @@ const knows = (words: number, width: number) => (tensors: NonNullable<Tensors>) 
  * Whether a VAE's latents have `channels` channels, between its encoder and its decoder, in `rank` dimensions, one more
  * for a video's. Undefined when they do, as families share such latents and not the VAE.
  */
-const latents = (channels: number, rank: 4 | 5) => (tensors: NonNullable<Tensors>) => {
-  const shape = shapeOf(tensors, /(^|\.)decoder\.conv(_in|1)\.weight$/)
+const latents = (channels: number, rank: 4 | 5) => (header: Header) => {
+  const shape = shapeOf(header.tensors, /(^|\.)decoder\.conv(_in|1)\.weight$/)
   return shape && (shape.length !== rank || shape[1] !== channels) ? false : undefined
 }
 
@@ -80,6 +82,32 @@ const FLUX_VAE: Part = {
   told: latents(16, 4),
   named: (m) => m.architecture === 'flux' || named(m, /flux|^ae\./i),
 }
+/**
+ * What FLUX.2 klein 4B reads its words with. Qwen3-VL 4B's language half has the same shape, and sd.cpp does not read the
+ * weights ComfyUI packs to 4 and 8 bits its own way (`.comfy_quant`).
+ */
+const QWEN3_4B: Part = {
+  name: 'Qwen3 4B',
+  option: '--llm',
+  kind: 'text-encoder',
+  told: (header) =>
+    knows(151936, 2560)(header) &&
+    (header.architecture ?? 'qwen3') === 'qwen3' &&
+    !has(header.tensors, 'visual.') &&
+    !has(header.tensors, '.comfy_quant'),
+  named: (m) => named(m, /qwen[-_ ]?3[-_ ]?4b/i),
+}
+/**
+ * The only VAE that keeps the mean of its latents, whichever size its decoder is. One published without the encoder
+ * cannot take the pictures klein edits.
+ */
+const FLUX2_VAE: Part = {
+  name: 'Flux.2 VAE',
+  option: '--vae',
+  kind: 'vae',
+  told: ({ tensors }) => tensors && has(tensors, 'bn.running_mean') && has(tensors, 'encoder.'),
+  named: (m) => named(m, /flux[-_. ]?2/i),
+}
 /** Every Wan model but Wan 2.2 TI2V 5B decodes with the Wan 2.1 VAE; that one's own has 48 channels. */
 const WAN_VAE: Part = {
   name: 'Wan 2.1 VAE',
@@ -95,14 +123,12 @@ const WAN_VAE: Part = {
  */
 function partOf(part: Part, entries: ModelEntry[], headers: ReadonlyMap<string, Header>): ModelEntry | undefined {
   const told = (m: ModelEntry) => {
-    const tensors = headers.get(m.path)?.tensors
-    return tensors && part.told(tensors)
+    const header = headers.get(m.path)
+    return header && part.told(header)
   }
   const files = entries.filter((m) => m.format !== 'folder')
   return files.find((m) => m.kind === part.kind && (told(m) ?? part.named(m))) ?? files.find((m) => m.kind === 'other' && told(m))
 }
-
-const has = (tensors: Tensors, part: string) => !!tensors && [...tensors.keys()].some((n) => n.includes(part))
 
 /** The input channels of the weight `name`, its second dimension, when the header was read. */
 function inputs(tensors: Tensors, name: string): number | undefined {
@@ -112,19 +138,33 @@ function inputs(tensors: Tensors, name: string): number | undefined {
 
 /**
  * The models other than Flux.1's text-to-image ones that share their names: Chroma and Flux.2 take no CLIP-L, so have
- * no `vector_in` beside their `double_blocks` (diffusers names both otherwise); Fill and Depth or Canny take the
- * picture's latents in beside the noise, 384 and 128 channels where Flux.1 takes 64 (Flux.2 takes 128 too, of its own
- * VAE); Kontext is told from Flux.1 dev only by name.
+ * no `vector_in` beside their `double_blocks` (diffusers names both otherwise), and Flux.3 has blocks of its own; Fill
+ * and Depth or Canny take the picture's latents in beside the noise, 384 and 128 channels where Flux.1 takes 64 (Flux.2
+ * takes 128 too, of its own VAE); Kontext is told from Flux.1 dev only by name.
  */
 function fluxVariant(m: ModelEntry, tensors: Tensors): string | undefined {
   const channels = inputs(tensors, 'img_in.weight') ?? inputs(tensors, 'x_embedder.weight')
   const clip = !has(tensors, 'double_blocks') || has(tensors, 'vector_in.')
   if (named(m, /kontext/i)) return 'Flux Kontext'
   if (named(m, /chroma/i) || has(tensors, 'distilled_guidance_layer')) return 'Chroma'
+  if (named(m, /flux[._ -]?3/i) || has(tensors, 'emb_in.image')) return 'Flux.3'
   if (named(m, /flux[._ -]?2/i) || !clip) return 'Flux.2 等不用 CLIP-L 的 Flux 模型'
   if (named(m, /fill/i) || channels === 384) return 'Flux Fill'
   if (named(m, /depth|canny/i) || (channels ?? 64) !== 64) return 'Flux Depth 和 Canny'
   return undefined
+}
+
+/**
+ * Flux.2's models other than klein 4B, by how wide the text they take is, which is their text encoder's: 7680 numbers a
+ * word in klein 4B, 12288 in klein 9B, 15360 in dev. The one klein 4B was distilled from has its shapes, and needs many
+ * more steps than the four it is run with here: only its name tells it.
+ */
+function flux2Variant(m: ModelEntry, tensors: Tensors): string | undefined {
+  const width = inputs(tensors, 'txt_in.weight')
+  if (width === 12288) return 'FLUX.2 klein 9B'
+  if (width === 15360) return 'FLUX.2 dev'
+  if (width !== 7680) return '这个 Flux.2 模型'
+  return named(m, /base/i) ? 'FLUX.2 klein Base' : undefined
 }
 
 /**
@@ -151,7 +191,12 @@ interface Family {
   grid: number
   /** It is guidance-distilled, as Flux dev is: the recipe's CFG is its distilled guidance, and real CFG stays 1. */
   distilled?: boolean
+  /** The steps it was distilled to: it samples with these and its own schedule, and no setting of the recipe's has a say. */
+  steps?: number
+  /** What it does, when not the catalog's; the first is what a variant this backend does not run is listed as. */
   capabilities?: Capability[]
+  imageInputs?: ModelChoice['imageInputs']
+  takes?: ModelChoice['takes']
   limits?: Limits
   /**
    * For a whole checkpoint: what its text encoder's tensors are named with, as the diffusion model alone has the same
@@ -174,6 +219,9 @@ const WAN: Limits = {
   durations: [1, 2, 3, 4, 5],
 }
 
+/** The most FLUX.2 klein 4B is asked to draw at once, which is what it draws best at too. */
+const MEGAPIXEL = 1024 * 1024
+
 /** The library's families of the models this backend runs, by the ids ComfyUI-GGUF's headers use too. */
 const FAMILIES: Record<string, Family> = {
   sd1: { name: 'SD 1.5', kind: 'image', option: '--model', parts: [], grid: 8, encoder: 'cond_stage_model.' },
@@ -187,6 +235,19 @@ const FAMILIES: Record<string, Family> = {
     grid: 16,
     distilled: true,
     variant: fluxVariant,
+  },
+  flux2: {
+    name: 'Flux.2',
+    kind: 'image',
+    option: '--diffusion-model',
+    parts: [QWEN3_4B, FLUX2_VAE],
+    grid: 16,
+    steps: 4,
+    capabilities: ['text-to-image', 'references', 'instruct-edit'],
+    imageInputs: { mode: 'references', maxImages: 4 },
+    takes: ['prompt', 'seed', 'size'],
+    limits: { pixels: { native: MEGAPIXEL, max: MEGAPIXEL } },
+    variant: flux2Variant,
   },
   wan: {
     name: 'Wan',
@@ -218,6 +279,10 @@ export interface Model {
   bytes: number
   grid: number
   distilled: boolean
+  /** The steps it samples with whatever the recipe says, for one distilled to them. */
+  steps?: number
+  /** The most pixels it draws at once, when it has such a limit. */
+  pixels?: number
   /** The parts the library lacks, by name. */
   missing: string[]
   /** What it is, said after 暂不支持, when it is a variant this backend does not run. */
@@ -246,8 +311,10 @@ function familyOf(m: ModelEntry, header: Header | undefined): { id?: string; fam
     const family = m.architecture ? FAMILIES[m.architecture] : undefined
     return family && m.kind === (family.kind === 'video' ? 'video' : 'model') ? { id: m.architecture!, family } : null
   }
-  // The folder a GGUF file is in says it is a model, not whether it makes pictures or videos.
-  const id = m.architecture ?? header?.architecture ?? GGUF_NAMES.find(([pattern]) => named(m, pattern))?.[1]
+  // The folder a GGUF file is in says it is a model, not whether it makes pictures or videos. A Flux.2 file's header
+  // names it `flux`, or nothing, so its tensors are asked first.
+  const flux2 = has(header?.tensors, 'double_stream_modulation_img.') ? 'flux2' : undefined
+  const id = flux2 ?? m.architecture ?? header?.architecture ?? GGUF_NAMES.find(([pattern]) => named(m, pattern))?.[1]
   if (id) return FAMILIES[id] ? { id, family: FAMILIES[id] } : null
   return m.kind === 'other' ? null : { family: UNKNOWN_GGUF }
 }
@@ -275,7 +342,7 @@ export function choicesFrom(entries: ModelEntry[], headers: ReadonlyMap<string, 
       }
     }
     const said = unsupported ? [`暂不支持 ${unsupported}`] : missing.length ? [`缺少 ${missing.join('、')}`] : []
-    const { capabilities, limits } = family
+    const { capabilities, imageInputs, takes, limits, steps } = family
     found.models.push({
       id: m.path,
       name: m.card.name,
@@ -283,11 +350,15 @@ export function choicesFrom(entries: ModelEntry[], headers: ReadonlyMap<string, 
       note: [family.name, gib(m.size), ...said].join(' · '),
       file: m.path,
       ...(id ? { family: id } : {}),
-      ...(capabilities ? { capabilities } : {}),
+      // One it does not run is listed for what it is, and no edit is to pick it as a model that can.
+      ...(capabilities ? { capabilities: unsupported ? capabilities.slice(0, 1) : capabilities } : {}),
+      ...(imageInputs ? { imageInputs } : {}),
+      ...(takes ? { takes } : {}),
       ...(limits ? { limits } : {}),
     })
     const run: Model = { name: m.card.name, kind: family.kind, args, bytes, grid: family.grid, distilled: !!family.distilled, missing }
-    found.runs.set(m.path, unsupported ? { ...run, unsupported } : run)
+    const own = { ...(steps ? { steps } : {}), ...(limits?.pixels ? { pixels: limits.pixels.max } : {}) }
+    found.runs.set(m.path, { ...run, ...own, ...(unsupported ? { unsupported } : {}) })
   }
   return found
 }

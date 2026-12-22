@@ -56,6 +56,12 @@ const FILES: [string, string[], string, string | undefined][] = [
   ['an SDXL checkpoint', ['model.diffusion_model.input_blocks.0.0.weight', 'model.diffusion_model.label_emb.0.0.weight'], 'model', 'sdxl'],
   ['an SD3 model', ['model.diffusion_model.joint_blocks.0.context_block.attn.qkv.weight'], 'model', 'sd3'],
   ['a Flux model', ['double_blocks.0.img_attn.qkv.weight', 'single_blocks.0.linear1.weight'], 'model', 'flux'],
+  [
+    'a Flux.2 model, which shares the names of Flux blocks',
+    ['double_blocks.0.img_attn.qkv.weight', 'double_stream_modulation_img.lin.weight', 'single_blocks.0.linear1.weight'],
+    'model',
+    'flux2',
+  ],
   ['a Wan video model', ['patch_embedding.weight', 'text_embedding.0.weight', 'blocks.0.cross_attn.k.weight'], 'video', 'wan'],
   [
     'a HunyuanVideo model',

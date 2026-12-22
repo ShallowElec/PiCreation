@@ -56,10 +56,21 @@ describe('the models sd-server runs', () => {
     expect(run!.bytes).toBe(model.size * (args.length / 2))
   })
 
-  // The tensors that tell the real files apart, as Comfy-Org, comfyanonymous and city96 publish them; a GGUF file outside
-  // a tool's folders is of no kind.
+  // The tensors that tell the real files apart, as Comfy-Org, Black Forest Labs, comfyanonymous, city96, leejet and unsloth
+  // publish them; a GGUF file outside a tool's folders is of no kind.
   const ofNoKind = { kind: 'other', format: 'gguf' } as const
+  const flux2 = (width: number): Header =>
+    tensors({ 'double_blocks.0.x': [1], 'double_stream_modulation_img.lin.weight': [6 * width], 'txt_in.weight': [3072, width] })
+  const KLEIN = entry('/m/klein.gguf', ofNoKind)
   const LIBRARY: [ModelEntry, Header][] = [
+    [KLEIN, flux2(7680)],
+    [entry('/m/qwen3-vl.gguf', ofNoKind), { architecture: 'qwen3vl', ...tensors({ 'token_embd.weight': [151936, 2560] }) }],
+    [entry('/m/qwen3-8b.gguf', ofNoKind), { architecture: 'qwen3', ...tensors({ 'token_embd.weight': [151936, 4096] }) }],
+    [
+      entry('/m/qwen_3_4b_fp4.safetensors', { kind: 'text-encoder' }),
+      tensors({ 'model.embed_tokens.weight': [151936, 2560], 'model.layers.0.mlp.down_proj.comfy_quant': [27] }),
+    ],
+    [entry('/m/qwen_3_4b.safetensors', { kind: 'text-encoder' }), tensors({ 'model.embed_tokens.weight': [151936, 2560] })],
     [
       entry('/m/1.safetensors', { kind: 'text-encoder', architecture: 'clip' }),
       tensors({ 'text_model.embeddings.token_embedding.weight': [49408, 1280] }),
@@ -70,18 +81,36 @@ describe('the models sd-server runs', () => {
     ],
     [entry('/m/umt5.gguf', ofNoKind), { architecture: 't5encoder', ...tensors({ 'token_embd.weight': [256384, 4096] }) }],
     [entry('/m/t5.gguf', ofNoKind), { architecture: 't5encoder', ...tensors({ 'token_embd.weight': [32128, 4096] }) }],
-    [entry('/m/flux2-vae.safetensors', { kind: 'vae' }), tensors({ 'decoder.conv_in.weight': [512, 32, 3, 3] })],
+    [entry('/m/small_decoder.safetensors', { kind: 'vae' }), tensors({ 'conv_in.weight': [384, 32, 3, 3] })],
+    [
+      entry('/m/flux2-vae.safetensors', { kind: 'vae' }),
+      tensors({ 'bn.running_mean': [128], 'encoder.conv_in.weight': [128, 3, 3, 3], 'decoder.conv_in.weight': [512, 32, 3, 3] }),
+    ],
     [entry('/m/flux-vae.safetensors', { kind: 'vae' }), tensors({ 'decoder.conv_in.weight': [512, 16, 3, 3] })],
     [entry('/m/wan-ti2v-vae.safetensors', { kind: 'vae' }), tensors({ 'decoder.conv1.weight': [1024, 48, 3, 3, 3] })],
     [entry('/m/wan-vae.safetensors', { kind: 'vae' }), tensors({ 'decoder.conv1.weight': [384, 16, 3, 3, 3] })],
   ]
   it.each<[string, ModelEntry, string[]]>([
     ['Flux', FLUX, ['/m/clip_l.safetensors', '/m/t5.gguf', '/m/flux-vae.safetensors']],
+    ['FLUX.2 klein 4B', KLEIN, ['/m/qwen_3_4b.safetensors', '/m/flux2-vae.safetensors']],
     ['Wan', WAN, ['/m/umt5.gguf', '/m/wan-vae.safetensors']],
   ])('tells the parts of %s by their headers from those of another family with names like theirs', (_, model, parts) => {
     const headers = new Map([...HEADERS, ...LIBRARY.map(([m, header]): [string, Header] => [m.path, header])])
     const run = choicesFrom([model, ...LIBRARY.map(([m]) => m)], headers).runs.get(model.path)
     expect(run!.args.filter((arg) => !arg.startsWith('--'))).toEqual([model.path, ...parts])
+  })
+
+  it('offers FLUX.2 klein 4B to draw from words and pictures and to edit, with no setting it was not made for', () => {
+    expect(choicesFrom([KLEIN], new Map(LIBRARY.map(([m, header]) => [m.path, header]))).models).toEqual([
+      expect.objectContaining({
+        family: 'flux2',
+        capabilities: ['text-to-image', 'references', 'instruct-edit'],
+        imageInputs: { mode: 'references', maxImages: 4 },
+        takes: ['prompt', 'seed', 'size'],
+        limits: { pixels: { native: 2 ** 20, max: 2 ** 20 } },
+        note: 'Flux.2 · 1.0 GB · 缺少 Qwen3 4B、Flux.2 VAE',
+      }),
+    ])
   })
 
   it('makes videos with a Wan GGUF, which the library takes for a picture model by its folder', () => {
@@ -156,6 +185,20 @@ describe('the models sd-server runs', () => {
       tensors({ 'double_blocks.0.x': [1], 'img_in.weight': [6144, 128] }),
       'Flux.2 等不用 CLIP-L 的 Flux 模型',
     ],
+    ['FLUX.2 klein 9B, by its wider text input', entry('/m/x.gguf', ofNoKind), flux2(12288), 'FLUX.2 klein 9B'],
+    ['FLUX.2 dev, which its header names flux', entry('/m/x.gguf', ofNoKind), { architecture: 'flux', ...flux2(15360) }, 'FLUX.2 dev'],
+    [
+      'the model klein 4B was distilled from, by its name',
+      entry('/m/flux-2-klein-base-4b.safetensors', { architecture: 'flux2' }),
+      flux2(7680),
+      'FLUX.2 klein Base',
+    ],
+    [
+      'Flux.3, by its picture input',
+      entry('/m/flux3-image-klein.gguf', ofNoKind),
+      tensors({ 'emb_in.image.weight': [3072, 128] }),
+      'Flux.3',
+    ],
     ['Flux Fill, by its 384 input channels', flux, tensors({ 'img_in.weight': [3072, 384] }), 'Flux Fill'],
     [
       'Flux Depth, by its 128 input channels',
@@ -166,6 +209,7 @@ describe('the models sd-server runs', () => {
   ])('lists %s as not run yet, and does not run it', (_, model, header, what) => {
     const found = choicesFrom([model, ...PARTS], new Map(header ? [[model.path, header]] : []))
     expect(found.models[0]!.note).toContain(`暂不支持 ${what}`)
+    expect(found.models[0]!.capabilities ?? []).not.toContain('instruct-edit')
     expect(found.runs.get(model.path)).toMatchObject({ unsupported: what, args: [expect.any(String), model.path] })
   })
 })

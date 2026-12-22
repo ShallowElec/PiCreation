@@ -42,6 +42,7 @@ export interface Extras {
   seed: number
   init?: string
   mask?: string
+  references?: string[]
   /** Whether to ask for a preview of the latents at each step, by sd.cpp's projection, which needs no VAE. */
   preview: boolean
   /** For a video: the container sd-server encodes it in. */
@@ -57,31 +58,38 @@ export interface Submission {
 
 const snap = (n: number, grid: number) => Math.max(grid, Math.round(n / grid) * grid)
 
+/** How `r` samples on `model`: as the recipe says, or, for a model distilled to a few steps, with those and no CFG. */
+function sampling(r: GenerateRequest, model: Model): object {
+  if (model.steps !== undefined) return { sample_method: 'euler', sample_steps: model.steps, guidance: { txt_cfg: 1 } }
+  const sampler = SAMPLERS[r.sampler]
+  if (!sampler) throw new Error(`stable-diffusion.cpp 没有采样器「${r.sampler}」`)
+  if (!SCHEDULER_NAMES.includes(r.scheduler)) throw new Error(`stable-diffusion.cpp 没有调度器「${r.scheduler}」`)
+  return {
+    sample_method: sampler,
+    ...(r.scheduler === 'automatic' ? {} : { scheduler: r.scheduler }),
+    sample_steps: r.steps,
+    // 0 leaves the model's own shift, as Wan's 3 at 480p.
+    ...(r.shift > 0 ? { flow_shift: r.shift } : {}),
+    guidance: model.distilled ? { txt_cfg: 1, distilled_guidance: r.cfg } : { txt_cfg: r.cfg },
+  }
+}
+
 /**
  * The job for `r` on `model`. The seed is always sent, so the one used is known; sd-server's default RNG is `cuda`
  * (A1111's Philox, which sd.cpp computes on the CPU), so a seed gives the same noise on every build and as A1111 does,
  * not as ComfyUI does. Throws for a sampler or scheduler sd.cpp does not have.
  */
 export function submission(r: GenerateRequest, model: Model, extras: Extras): Submission {
-  const sampler = SAMPLERS[r.sampler]
-  if (!sampler) throw new Error(`stable-diffusion.cpp 没有采样器「${r.sampler}」`)
-  if (!SCHEDULER_NAMES.includes(r.scheduler)) throw new Error(`stable-diffusion.cpp 没有调度器「${r.scheduler}」`)
   const width = snap(r.width, model.grid)
   const height = snap(r.height, model.grid)
   const body: Record<string, unknown> = {
     prompt: r.prompt,
-    negative_prompt: r.negative,
+    // Without CFG it is never read, and a recipe keeps the one it had for another model.
+    negative_prompt: model.steps === undefined ? r.negative : '',
     width,
     height,
     seed: extras.seed,
-    sample_params: {
-      sample_method: sampler,
-      ...(r.scheduler === 'automatic' ? {} : { scheduler: r.scheduler }),
-      sample_steps: r.steps,
-      // 0 leaves the model's own shift, as Wan's 3 at 480p.
-      ...(r.shift > 0 ? { flow_shift: r.shift } : {}),
-      guidance: model.distilled ? { txt_cfg: 1, distilled_guidance: r.cfg } : { txt_cfg: r.cfg },
-    },
+    sample_params: sampling(r, model),
     preview: extras.preview ? 'proj' : 'none',
   }
   if (model.kind === 'video') {
@@ -100,6 +108,7 @@ export function submission(r: GenerateRequest, model: Model, extras: Extras): Su
       batch_count: 1,
       ...(r.init && extras.init ? { init_image: extras.init, strength: r.init.strength } : {}),
       ...(extras.init && extras.mask ? { mask_image: extras.mask } : {}),
+      ...(extras.references?.length ? { ref_images: extras.references } : {}),
       output_format: 'png',
       // The app writes its own recipe into what it keeps; sd.cpp's text would be a second, differently worded one.
       embed_image_metadata: false,

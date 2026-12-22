@@ -27,10 +27,10 @@ import { Engines, supervise, type Server } from './engine.ts'
 import { readHeader, type Header } from './header.ts'
 import { choicesFrom, wantsHeader, type Found, type Model } from './models.ts'
 import { Offers, withOffers } from './offers.ts'
-import { progressOf, SAMPLER_NAMES, SCHEDULER_NAMES, submission, type Submission } from './request.ts'
+import { progressOf, SAMPLER_NAMES, SCHEDULER_NAMES, submission, type Extras, type Submission } from './request.ts'
 
 const NO_ENGINE = '未安装引擎：在「引擎与平台」中安装推荐版本'
-const NO_MODELS = '未找到可用的模型：在「模型库」中导入 SD 1.5、SDXL、SD 3、Flux 或 Wan 2.1 模型'
+const NO_MODELS = '未找到可用的模型：在「模型库」中导入 SD 1.5、SDXL、SD 3、Flux、FLUX.2 klein 4B 或 Wan 2.1 模型'
 
 /**
  * What a run needs on the GPU besides the weights: sd.cpp's compute buffers for sampling and the VAE's decode, at about
@@ -259,6 +259,7 @@ class SdcppBackend implements Backend {
     if (model.unsupported) return `stable-diffusion.cpp 暂不支持 ${model.unsupported}`
     if (model.missing.length) return `缺少 ${model.missing.join('、')}：在「模型库」中下载或导入`
     if (r.kind !== model.kind) return `${model.name} 只能生成${model.kind === 'video' ? '视频' : '图片'}`
+    if (r.width * r.height > (model.pixels ?? Infinity)) return '尺寸过大：该模型最多画约 100 万像素，如 1024×1024'
     return undefined
   }
 
@@ -319,10 +320,11 @@ class SdcppBackend implements Backend {
     return model.kind === 'video' ? this.#video(r.dir, result as Video, ffmpeg!, seed, job) : this.#picture(r.dir, result as Picture, seed)
   }
 
-  async #inputs(r: GenerateRequest): Promise<{ init?: string; mask?: string }> {
+  async #inputs(r: GenerateRequest): Promise<Pick<Extras, 'init' | 'mask' | 'references'>> {
     const read = (path: string) => readFile(path).then((bytes) => bytes.toString('base64'))
-    if (!r.init) return {}
-    return { init: await read(r.init.path), ...(r.mask ? { mask: await read(r.mask) } : {}) }
+    const references = await Promise.all((r.references ?? []).map(read))
+    if (!r.init) return { references }
+    return { references, init: await read(r.init.path), ...(r.mask ? { mask: await read(r.mask) } : {}) }
   }
 
   async #picture(dir: string, result: Picture, seed: number): Promise<Made> {

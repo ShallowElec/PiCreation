@@ -15,7 +15,7 @@ import type {
   ProcessSpec,
   Supervised,
 } from '@picreation/plugin-api'
-import { gguf } from './fixtures.ts'
+import { gguf, safetensors } from './fixtures.ts'
 import { activate } from './index.ts'
 
 const FAKE_SERVER = fileURLToPath(new URL('../test/fake-server.mjs', import.meta.url))
@@ -67,6 +67,22 @@ const FLUX = entry(join(MODELS, 'diffusion_models', 'model-Q8_0.gguf'), { format
 const CLIP_L = entry('/clip_l.safetensors', { kind: 'text-encoder', architecture: 'clip' })
 const T5XXL = entry('/t5xxl_fp16.safetensors', { kind: 'text-encoder', architecture: 't5' })
 const AE = entry('/ae.safetensors', { kind: 'vae' })
+const file = (name: string, bytes: Buffer) => {
+  writeFileSync(join(MODELS, name), bytes)
+  return join(MODELS, name)
+}
+/** FLUX.2 klein 4B and its parts with the headers of the files the app offers. */
+const KLEIN = entry(
+  file('klein.gguf', gguf({}, { 'double_stream_modulation_img.lin.weight': [18432, 3072], 'txt_in.weight': [3072, 7680] })),
+  { format: 'gguf' },
+)
+const QWEN3 = entry(file('qwen3.gguf', gguf({ 'general.architecture': 'qwen3' }, { 'token_embd.weight': [151936, 2560] })), {
+  kind: 'text-encoder',
+  format: 'gguf',
+})
+const FLUX2_VAE = entry(file('flux2.safetensors', safetensors({ 'bn.running_mean': [128], 'encoder.conv_in.weight': [128, 3, 3, 3] })), {
+  kind: 'vae',
+})
 const WAN = entry('/wan2.1_t2v_1.3B.safetensors', { kind: 'video', architecture: 'wan' })
 const UMT5 = entry('/umt5-xxl.safetensors', { kind: 'text-encoder', architecture: 't5' })
 const WAN_VAE = entry('/wan_2.1_vae.safetensors', { kind: 'vae' })
@@ -194,6 +210,11 @@ describe('runs', () => {
       [FLUX, CLIP_L, T5XXL, AE],
       ['--diffusion-model', FLUX.path, '--clip_l', CLIP_L.path, '--t5xxl', T5XXL.path, '--vae', AE.path],
     ],
+    [
+      'FLUX.2 klein 4B, with its parts',
+      [KLEIN, QWEN3, FLUX2_VAE],
+      ['--diffusion-model', KLEIN.path, '--llm', QWEN3.path, '--vae', FLUX2_VAE.path],
+    ],
   ])('makes a picture with %s, starting sd-server with its files', async (_, library, args) => {
     const { backend, work } = await setUp('cpu', library)
     const made = await backend.generate(request({ model: library[0]!.path }), job())
@@ -201,6 +222,46 @@ describe('runs', () => {
     expect(made).toMatchObject({ seed: 5, outputs: [{ kind: 'image', mime: 'image/png', width: 64, height: 48 }] })
     await access(made.outputs[0]!.file)
     expect(JSON.parse(await readFile(join(work, 'args.json'), 'utf8')).slice(-args.length)).toEqual(args)
+  })
+
+  // A recipe keeps the settings it had for another model, none of which FLUX.2 klein takes.
+  const LEFT = { negative: 'text', sampler: 'dpmpp_2m', scheduler: 'karras', steps: 30, cfg: 7, shift: 5 }
+  it.each<[string, Partial<GenerateRequest>, string[]]>([
+    ['words', {}, []],
+    ['three pictures to follow', { references: ['a', 'b', 'c'] }, ['a', 'b', 'c']],
+    ['a picture to change as the words say', { task: 'instruct-edit', references: ['a'] }, ['a']],
+  ])('asks FLUX.2 klein 4B for a picture from %s in its own four steps, without the settings it takes none of', async (_, asked, sent) => {
+    const { backend, work } = await setUp('cpu', [KLEIN, QWEN3, FLUX2_VAE])
+    const references = await Promise.all(
+      (asked.references ?? []).map(async (name) => {
+        await writeFile(join(root, name), name)
+        return join(root, name)
+      }),
+    )
+    await backend.generate(request({ ...LEFT, ...asked, references, model: KLEIN.path, width: 1360, height: 768 }), job())
+
+    const made = ((await lines(join(work, 'requests.jsonl'))) as { url: string; body: unknown }[]).find((r) => r.url.endsWith('img_gen'))
+    expect(made!.body).toEqual({
+      prompt: 'a cat',
+      negative_prompt: '',
+      width: 1360,
+      height: 768,
+      seed: 5,
+      batch_count: 1,
+      ...(sent.length ? { ref_images: sent.map((name) => Buffer.from(name).toString('base64')) } : {}),
+      sample_params: { sample_method: 'euler', sample_steps: 4, guidance: { txt_cfg: 1 } },
+      preview: 'none',
+      output_format: 'png',
+      embed_image_metadata: false,
+    })
+  })
+
+  it('refuses a picture larger than FLUX.2 klein 4B draws, saying how large it may be', async () => {
+    const { backend } = await setUp('cpu', [KLEIN, QWEN3, FLUX2_VAE])
+    await expect(backend.check!(request({ model: KLEIN.path, width: 1536, height: 1536 }), {})).resolves.toEqual({
+      ok: false,
+      reason: '尺寸过大：该模型最多画约 100 万像素，如 1024×1024',
+    })
   })
 
   it.each([
