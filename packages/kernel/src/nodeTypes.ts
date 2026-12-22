@@ -24,6 +24,8 @@ export interface NodeTypeDef {
   sockets?: { in: readonly string[]; out: readonly string[] }
   /** The param that says what the numbers in the others are counted in (`BusOptions.basis`), as a cut's `fps` does. */
   basis?: string
+  /** What `nodes` show in the place of `node` whenever they do not hold it, as its params would say it (`BusOptions.shown`). */
+  shown?(node: NodeRecord, nodes: ProjectDocument['nodes']): Record<string, unknown> | undefined
 }
 
 /** A type only declared in a manifest: the plugin says nothing yet about its params or lines. */
@@ -81,6 +83,12 @@ export class NodeTypes {
   basis(node: NodeRecord): unknown {
     const param = this.#types.get(node.type)?.def.basis
     return param && node.params[param]
+  }
+
+  /** What `doc` shows in the place of `node` whenever it does not hold it; see `BusOptions.shown`. */
+  shown(node: NodeRecord, doc: ProjectDocument): NodeRecord | undefined {
+    const params = this.#types.get(node.type)?.def.shown?.(node, doc.nodes)
+    return params && { ...node, params }
   }
 
   /** Why the records a command leaves in `doc` cannot be kept, or null when they can; see `BusOptions.check`. */

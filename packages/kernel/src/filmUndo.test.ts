@@ -27,6 +27,7 @@ function setup() {
     },
     check: (changes, document) => types.check(changes, document),
     basis: (node) => types.basis(node),
+    shown: (node, document) => types.shown(node, document),
   })
   const asked: AskRequest[] = []
   /** The film `nodes` hold, each record of which its type must accept. */
@@ -72,6 +73,7 @@ const inCut = (change: (cut: Cut) => Partial<Cut>, at?: number) =>
 const inEntity =
   (change: (entity: Entity) => Partial<Entity>): Edit =>
   (film) => ({ ...film, entities: film.entities.map((entity) => ({ ...entity, ...change(entity) })) })
+const newCut = (id: string, name: string) => inEpisode(({ cuts }) => ({ cuts: [...cuts, emptyCut(id, name)] }))
 const added =
   (episode: Episode): Edit =>
   (film) => ({ ...film, episodes: [...film.episodes, episode] })
@@ -126,8 +128,7 @@ describe('taking back an edit of a film others work in', () => {
   })
 
   it.each<[string, Edit, Edit]>([
-    ['「第 1 集」的剧本', inStory(() => ({ script: '第一行' })), inStory(({ script }) => ({ script: `${script}\n后面都是 B 写的` }))],
-    ['剪辑「预告片」', inCut(() => ({ name: '预告片' })), inCut(() => ({ clips: [clip('c1')] }))],
+    ['剪辑「预告片」', newCut('cut-2', '预告片'), inEpisode(({ cuts }) => ({ cuts: changed(cuts, 'cut-2', { clips: [clip('c1')] }) }))],
     ['设定「林晚」', (film) => ({ ...film, entities: [entity('lin', '林晚')] }), inEntity(() => ({ current: 'v2' }))],
   ])('asks before it takes away %s with what someone else put in it, and keeps it when told to', async (name, made, filled) => {
     const { asked, edit, film, undo, reopened } = setup()
@@ -137,6 +138,75 @@ describe('taking back an edit of a film others work in', () => {
     expect(await undo('a', { agree: false })).toMatchObject({ ok: false, code: 'declined' })
     expect(asked).toMatchObject([{ title: '撤销这一步会删掉别人之后改过的 1 处', details: [{ text: name }] }])
     expect(await reopened()).toEqual(before)
+  })
+
+  it.each<[string, Edit, Edit, object, unknown]>([
+    [
+      'leaves the script someone has gone on writing from one’s first line, and says so',
+      inStory(() => ({ script: '第一行' })),
+      inStory(({ script }) => ({ script: `${script}\n后面都是 B 写的` })),
+      { ok: false, code: 'conflict', label: '编辑剧本' },
+      [['第 1 集', '第一行\n后面都是 B 写的', '剪辑 1：']],
+    ],
+    [
+      'gives the first cut its name back and leaves the clip someone has put in it',
+      inCut(() => ({ name: '预告片' })),
+      inCut(() => ({ clips: [clip('c1')] })),
+      { ok: true, result: { kept: 0 } },
+      [['第 1 集', '', '剪辑 1：c1']],
+    ],
+    [
+      'takes away the second cut and leaves the clip someone has put in the first',
+      newCut('cut-2', '剪辑 2'),
+      inCut(() => ({ clips: [clip('c1')] })),
+      { ok: true, result: { kept: 0 } },
+      [['第 1 集', '', '剪辑 1：c1']],
+    ],
+    [
+      'takes away the second cut and leaves the first beside the third someone has added',
+      newCut('cut-2', '剪辑 2'),
+      newCut('cut-3', '剪辑 3'),
+      { ok: true, result: { kept: 0 } },
+      [['第 1 集', '', '剪辑 1：', '剪辑 3：']],
+    ],
+    [
+      'takes away the second episode and leaves the name someone has given the first',
+      added(emptyEpisode('two', '夜航')),
+      inEpisode(() => ({ name: '潮声' })),
+      { ok: true, result: { kept: 0 } },
+      [['潮声', '', '剪辑 1：']],
+    ],
+  ])('%s, without a question', async (_, a, b, outcome, left) => {
+    const { asked, bus, edit, film, undo } = setup()
+    edit('a', a)
+    edit('b', b)
+    expect(await undo('a')).toMatchObject(outcome)
+    const shown = film().episodes.map(({ name, story, cuts }) => [
+      name,
+      story.script,
+      ...cuts.map((cut) => `${cut.name}：${ids(cut.clips).join()}`),
+    ])
+    expect(shown).toEqual(left)
+    expect(asked).toEqual([])
+    // Everything was there before anyone stored it, so nothing is stored once B's step is taken back too.
+    await undo('b')
+    expect(bus.document.nodes).toEqual({})
+  })
+
+  it('brings one’s first line back beside the title someone has given the script since it was undone', async () => {
+    const { bus, edit, film, undo, redo } = setup()
+    edit(
+      'a',
+      inStory(() => ({ script: '第一行' })),
+    )
+    await undo('a')
+    expect(bus.document.nodes).toEqual({})
+    edit(
+      'b',
+      inStory(() => ({ title: '海边' })),
+    )
+    expect(redo('a')).toMatchObject({ ok: true })
+    expect(film().episodes[0]!.story).toMatchObject({ title: '海边', script: '第一行' })
   })
 
   it('takes back only one’s last edit of a cut in which someone else has changed another clip since', async () => {
@@ -344,16 +414,20 @@ describe('taking back an edit of a film others work in', () => {
       ({ episodes }) => episodes.map((episode) => episode.name),
       ['第 1 集', '夜航'],
     ],
-  ])('takes back %s, and leaves records their types accept', async (_, a, b, read, left) => {
+  ])('takes back %s; redone, and with the later edit undone, it stands alone', async (_, a, b, read, left) => {
     const { edit, film, undo, redo } = setup()
     edit('c', start)
     edit('a', a)
     edit('b', b)
+    const both = film()
     await undo('a')
     expect(read(film(), film().episodes[0]!)).toEqual(left)
     redo('a')
+    expect(film()).toEqual(both)
     await undo('b')
-    // Reading it checks every record.
-    film()
+    const alone = setup()
+    alone.edit('c', start)
+    alone.edit('a', a)
+    expect(film()).toEqual(alone.film())
   })
 })

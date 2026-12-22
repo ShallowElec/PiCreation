@@ -10,7 +10,7 @@ const rethrow = (error: unknown) => {
   throw error
 }
 
-function setup(options: Pick<BusOptions, 'authorize' | 'check' | 'basis'> = {}) {
+function setup(options: Pick<BusOptions, 'authorize' | 'check' | 'basis' | 'shown'> = {}) {
   let n = 0
   const bus = new CommandBus(builtinCommands, { newId: () => `id${++n}`, onListenerError: rethrow, ...options })
   const run = (command: string, args: unknown, extra: Partial<Invocation> = {}) => bus.execute({ command, args, actor: 'user', ...extra })
@@ -806,6 +806,40 @@ describe('CommandBus', () => {
     const { undo, params } = rated(['a', { at: 12 }], ['b', { rate: 48, at: 24, end: 40 }], ['b', { rate: 24, at: 12, end: 20 }])
     expect([undo('a'), undo('b')]).toMatchObject([{ ok: true }, { ok: false, code: 'nothing_to_undo' }])
     expect(params()).toEqual({ rate: 24, at: 10, end: 20 })
+  })
+
+  it.each<[string, Record<string, string>, Record<string, string> | undefined, object, object | undefined]>([
+    [
+      'is only shown again once the one person who wrote to it takes that back',
+      { title: 'A', text: 'A' },
+      undefined,
+      { ok: true, result: { kept: 0 } },
+      undefined,
+    ],
+    [
+      'goes back to what was shown where nobody has written since',
+      { title: 'A', text: 'A' },
+      { text: 'B' },
+      { ok: true, result: { kept: 1 } },
+      { title: '', text: 'B' },
+    ],
+    [
+      'stays as it is, and whoever stored it is told, once someone has written over all they wrote',
+      { title: '', text: 'A' },
+      { text: 'B' },
+      { ok: false, code: 'conflict' },
+      { title: '', text: 'B' },
+    ],
+  ])('a record that was shown before anyone stored it %s', (_, first, then, outcome, left) => {
+    const { bus, run } = setup({ shown: (node) => ({ ...node, params: { title: '', text: '' } }) })
+    const [a, b] = [{ actor: 'user:a' }, { actor: 'user:b' }] as const
+    run('node.create', { type: 'page', position: { x: 0, y: 0 }, params: first }, a)
+    if (then) run('node.setParams', { id: 'id1', params: then }, b)
+    expect(bus.undoPreview(a)?.conflicts.map(({ kind }) => kind)).toEqual(then ? ['kept'] : [])
+    expect(bus.undoByActor('user:a', a)).toMatchObject(outcome)
+    expect(bus.document.nodes['id1']?.params).toEqual(left)
+    bus.undoByActor('user:b', b)
+    expect(bus.document.nodes).toEqual({})
   })
 
   it('holds one copy of the parts of a record a write leaves as they were, wherever they stand in a list', () => {

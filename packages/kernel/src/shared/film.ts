@@ -370,6 +370,22 @@ function recordsOf(film: Film): Map<string, Params> {
   return records
 }
 
+/**
+ * What the film `nodes` hold shows by itself in the place of a record whenever they do not hold it, as that record would
+ * hold it: an episode has a script and, until a cut of it is stored, a first cut, and a film without a stored episode has
+ * a first one.
+ */
+export function shownRecord({ id, params }: { id: string; params: Params }, nodes: Nodes): Params | undefined {
+  const place = filmPlace(id)
+  const first = id === filmId('episode', FIRST_EPISODE)
+  if (!place || !(first || place.type === 'story' || place.type === 'cut')) return undefined
+  const { [id]: _, ...others } = nodes
+  if (first && Object.values(others).some((node) => (node as { type?: unknown }).type === 'episode')) return undefined
+  const episode = readFilm(others).film.episodes.find((e) => e.id === place.episode) ?? emptyEpisode(place.episode!, '')
+  const shown = recordsOf({ episodes: [episode], entities: [], materials: [] }).get(id)
+  return shown && 'created' in params ? { ...shown, created: params['created'] } : shown
+}
+
 /** The records to write to `nodes` for an edit that made `to` of `from`: what it changed and nothing else. */
 export function filmEdit(from: Film, to: Film, nodes: Nodes, now: number): FilmEdit {
   // A new episode is compared with what reading shows of one that has nothing yet, so its empty script and first cut are

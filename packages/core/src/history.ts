@@ -10,7 +10,6 @@ import {
   type AnyRecord,
   type Change,
   type Item,
-  type NodeRecord,
   type ProjectDocument,
   type Table,
 } from './document'
@@ -27,16 +26,31 @@ export interface HistoryEntry {
 }
 
 /** A change as history keeps it, with the revision it was made at: a turn's entry holds writes older than steps below it. */
-export interface Write extends Change {
+interface Write extends Change {
   rev: number
+  /**
+   * What the document shows in the record's place while it holds none (`BusOptions.shown`): before a step that stores it
+   * first, and for a redo in a record that is stored no longer.
+   */
+  shown?: AnyRecord
   /** What the write replaced, kept once `rebase` has put in `before` a value the record as a whole may never have had. */
   replaced?: AnyRecord
 }
 
+/** `changes` made at `rev` as history keeps them, `shown` giving each its `Write.shown`, if it has one. */
+export const written = (changes: Change[], rev: number, shown: (change: Change) => AnyRecord | undefined): Write[] =>
+  deepFreeze(
+    changes.map((change) => {
+      const was = shown(change)
+      return { ...change, rev, ...(was ? { shown: was } : {}) }
+    }),
+  )
+
 /** What the host knows of its records, which decides what of a step can go back beside later writes; see `BusOptions`. */
 export interface Rules {
   check: (changes: readonly Change[], document: ProjectDocument) => string | null
-  basis: (node: NodeRecord) => unknown
+  basis: (record: AnyRecord) => unknown
+  shown: (record: AnyRecord, document: ProjectDocument) => AnyRecord | undefined
 }
 
 /**
@@ -116,12 +130,25 @@ function weave(items: Item[], from: Item[]): Item[] {
 
 const keyOf = ({ table, id }: Pick<Change, 'table' | 'id'>): string => `${table}:${id}`
 
+/** An undo or redo of a step, as it would leave the document. */
+interface Reverted {
+  /**
+   * What comes of it. `nothing`: all the step wrote is gone or written over. `conflict`: nothing goes back either, and
+   * whoever asked is told, as a record stays whole, or others changed the same in one the step was the first to store.
+   */
+  outcome: 'done' | 'nothing' | 'conflict'
+  doc: ProjectDocument
+  applied: Change[]
+  /** The later writes it meets, one per record. */
+  conflicts: Conflict[]
+  /** The writes of the step that no longer stand, for `rebase` and `release`. */
+  reverted: Write[]
+}
+
 /**
  * Reverts `changes` against the current document. A record another actor deleted meanwhile stays deleted, an edge
- * whose node is gone is not brought back, and removing a node removes the edges others connected to it since.
- * Returns the document, the changes actually made, the conflicts with later writes, each one per record, those of
- * `changes` that no longer stand, for `rebase`, and whether a record stayed whole that the undo had something to put
- * back in.
+ * whose node is gone is not brought back, and removing a node removes the edges others connected to it since. A record
+ * the document showed before the step stored it was changed by the step and not made: it goes back to what was shown.
  * `editedSince` tells whether another step wrote a record after a revision: a record the undo deletes counts as
  * `removes-edited` only then, since writes outside history (a run storing its results) are nobody's work to lose.
  * What goes back exactly to what it was needs none of the `rules`, but values of the step beside someone else's later
@@ -132,7 +159,7 @@ export function revert(
   changes: Write[],
   editedSince: (table: Table, id: string, rev: number) => boolean,
   { check, basis }: Rules,
-): { doc: ProjectDocument; applied: Change[]; conflicts: Conflict[]; reverted: Write[]; refused: boolean } {
+): Reverted {
   const applied: Change[] = []
   const conflicts = new Map<string, Conflict>()
   /** The records that stay whole, by `keyOf`. */
@@ -144,21 +171,21 @@ export function revert(
     if (kind === 'removes-edited' || !conflicts.has(key)) conflicts.set(key, { table, id, kind })
   }
   for (const write of [...changes].reverse()) {
-    const { table, id, before, after, rev } = write
-    const current = doc[table][id]
+    const { table, id, rev } = write
+    const [before, after] = ends(write)
+    const stored = doc[table][id]
+    const current = stored ?? (write.before && write.after ? write.shown : undefined)
     let next: AnyRecord | undefined
-    if (!after) next = current ?? before
-    else if (!before) {
-      next = undefined
+    if (!before || (!write.before && !stored)) {
       // The record ends up gone, whoever deleted it, so nothing of it stays.
       conflicts.delete(keyOf(write))
       refused.delete(keyOf(write))
       // Changes go back newest first, so `current` no longer holds the step's own later edits to this record.
       if (current && !equal(current, after) && editedSince(table, id, rev)) conflict(table, id, 'removes-edited')
-    } else if (!current) {
-      next = undefined
-      conflict(table, id, 'kept')
-    } else if (!equal(current, after) && !comparable([before, after, current], basis)) {
+    } else if (!current || !after) {
+      next = current ?? (write.after ? undefined : before)
+      if (!next) conflict(table, id, 'kept')
+    } else if (refused.has(keyOf(write)) || !(equal(current, after) || comparable([before, after, current], basis))) {
       next = current
       conflict(table, id, 'kept')
       refused.add(keyOf(write))
@@ -171,7 +198,7 @@ export function revert(
       continue
     }
     if (equal(current, next)) continue
-    if (table === 'nodes' && current && !next) {
+    if (table === 'nodes' && !next) {
       for (const edge of Object.values(doc.edges)) {
         if (edge.from.node !== id && edge.to.node !== id) continue
         doc = withRecord(doc, 'edges', edge.id, undefined)
@@ -180,7 +207,7 @@ export function revert(
       }
     }
     doc = withRecord(doc, table, id, next ? deepFreeze(next) : undefined)
-    applied.push({ table, id, ...(current ? { before: current } : {}), ...(next ? { after: next } : {}) })
+    applied.push({ table, id, ...(stored ? { before: stored } : {}), ...(next ? { after: next } : {}) })
   }
   const writes = Map.groupBy(changes, keyOf)
   for (const change of compact(applied)) {
@@ -191,44 +218,118 @@ export function revert(
     const exact = !first.replaced && equal(next, first.before)
     if (!refused.has(keyOf(change)) && (exact || check([change], doc) === null)) continue
     // One the step deleted comes back as it was deleted: left as it is now, it would stay gone for good.
-    const whole = current ?? last.replaced ?? last.before
+    const whole = current ?? (last.after ? undefined : (last.replaced ?? last.before))
     const stays = whole && joined(whole)
     doc = withRecord(doc, table, id, stays ? whole : undefined)
     applied.push({ table, id, before: next, ...(stays ? { after: whole } : {}) })
     conflict(table, id, 'kept')
     refused.add(keyOf(change))
   }
-  const reverted = changes.filter((write) => !refused.has(keyOf(write)))
-  return { doc, applied: compact(applied), conflicts: [...conflicts.values()], reverted, refused: refused.size > 0 }
+  const made = compact(applied)
+  const told = refused.size > 0 || changes.some((write) => write.shown && conflicts.has(keyOf(write)))
+  return {
+    outcome: made.length > 0 ? 'done' : told ? 'conflict' : 'nothing',
+    doc,
+    applied: made,
+    conflicts: [...conflicts.values()],
+    reverted: changes.filter((write) => !refused.has(keyOf(write))),
+  }
 }
+
+/** What a write replaced and what it left. A record the document showed without holding it was there all the same. */
+const ends = ({ before, after, shown }: Write) => [before ?? shown, after ?? shown] as const
 
 /** Whether the values of these versions of one record are counted in the same, so that some of each can go side by side. */
 const comparable = (versions: (AnyRecord | undefined)[], basis: Rules['basis']): boolean => {
-  const [first, ...others] = versions.flatMap((record) => (record && 'params' in record ? [basis(record)] : []))
+  const [first, ...others] = versions.flatMap((record) => (record ? [basis(record)] : []))
   return others.every((other) => equal(other, first))
 }
 
 /**
  * Rewrites `history` in place as if the `reverted` writes had never been made, so that undoing the steps left does not
  * bring a reverted value back: each later write to one of their records has what it replaced and what it left go back
- * as the record itself does. The later writes to a record whose creation was reverted are dropped, since the record is
- * gone, and so are those at another `basis`, which cannot be rewritten: a record goes back beside them only once they
- * have cancelled out.
+ * as the record itself does, and is dropped when that leaves the two the same. The later writes to a record whose
+ * creation was reverted are dropped too, since the record is gone, and so are those at another `basis`, which cannot be
+ * rewritten: a record goes back beside them only once they have cancelled out. When the write that first stored a record
+ * is reverted, the next one becomes the first.
  */
 export function rebase(history: HistoryEntry[], reverted: readonly Write[], basis: Rules['basis']): void {
   // Newest first, as `revert` takes them back.
-  for (const { table, id, rev, before, after } of reverted.toSorted((a, b) => b.rev - a.rev)) {
-    const isLater = (write: Write) => write.table === table && write.id === id && write.rev > rev
-    const without = (record: AnyRecord | undefined) => share(record, revertValue(record, before, after)) as typeof record
-    for (const entry of history) {
-      if (!entry.changes.some(isLater)) continue
-      entry.changes = entry.changes.flatMap((write) => {
-        if (!isLater(write)) return [write]
-        if (!before || !comparable([before, after, write.before, write.after], basis)) return []
-        const was = without(write.before)
-        const replaced = was === write.before ? write.replaced : (write.replaced ?? write.before)
-        return [deepFreeze({ ...write, before: was, after: share(was, without(write.after)) as typeof was, replaced })]
-      })
+  const writes = Map.groupBy(
+    reverted.toSorted((a, b) => b.rev - a.rev),
+    keyOf,
+  )
+  const others = history.flatMap((entry) => entry.changes.filter((other) => writes.has(keyOf(other)))).sort((a, b) => a.rev - b.rev)
+  /** What becomes of each of `others`; undefined for one that is dropped. */
+  const rewritten = new Map<Write, Write | undefined>(others.map((other) => [other, other]))
+  for (const [key, same] of Map.groupBy(others, keyOf)) {
+    for (const write of writes.get(key)!) {
+      const [before, after] = ends(write)
+      const without = (record: AnyRecord | undefined) => share(record, revertValue(record, before, after)) as typeof record
+      let stores = !write.before
+      for (const kept of same) {
+        const other = rewritten.get(kept)
+        if (!other || other.rev <= write.rev) continue
+        rewritten.set(kept, undefined)
+        if (!before || !comparable([before, after, other.before, other.after], basis)) continue
+        const was = without(other.before)
+        const put = { ...other, after: share(was, without(other.after)) as typeof was }
+        if (was && equal(was, put.after)) continue
+        const replaced = was === other.before ? other.replaced : (other.replaced ?? other.before)
+        if (!was && other.shown) rewritten.set(kept, { ...put, shown: without(other.shown) })
+        else if (stores && other.after) rewritten.set(kept, { ...put, before: undefined, shown: was })
+        else rewritten.set(kept, { ...put, before: was, replaced })
+        stores = false
+      }
     }
   }
+  for (const entry of history) {
+    if (!entry.changes.some((write) => rewritten.has(write))) continue
+    entry.changes = deepFreeze(entry.changes.flatMap((write) => (rewritten.has(write) ? (rewritten.get(write) ?? []) : [write])))
+  }
+}
+
+/**
+ * Takes out of `doc` the records it stores for nobody any more: a step no longer has the writes in `reverted`, no step in
+ * `undo` has one to the same record, and it holds just what the document shows there without it. Returns the document and
+ * the records taken out. One the document would not show, because of others stored beside it since, stays.
+ *
+ * History learns of it in both cases. The steps in `redo` that wrote such a record find what is shown there
+ * (`Write.shown`). And a step that added or removed another beside which this one is not shown by itself, as a second cut
+ * beside the first, would have stored or removed this one too without the step taken back, so now it does.
+ */
+export function release(
+  doc: ProjectDocument,
+  reverted: readonly Write[],
+  undo: HistoryEntry[],
+  redo: HistoryEntry[],
+  shown: Rules['shown'],
+): { doc: ProjectDocument; released: Change[] } {
+  const released: Change[] = []
+  for (const { table, id, shown: first } of reverted) {
+    const record = doc[table][id]
+    const instead = record && shown(record, doc)
+    if (!record || !(equal(record, first) || equal(record, instead))) continue
+    const same = (write: Write) => write.table === table && write.id === id
+    if (undo.some((entry) => entry.changes.some(same))) continue
+    if (instead) {
+      doc = withRecord(doc, table, id, undefined)
+      released.push({ table, id, before: record })
+    }
+    const hides = ({ before, after }: Write) => {
+      const other = before && after ? undefined : (before ?? after)
+      return !!other && 'type' in other && !shown(record, { nodes: { [other.id]: other }, edges: {} })
+    }
+    for (const entry of [...undo, ...redo]) {
+      const held = new Set(entry.changes.filter(same).map(({ rev }) => rev))
+      const changes = entry.changes.flatMap((write): Write[] => {
+        if (same(write)) return [{ ...write, shown: write.shown ?? record }]
+        if (held.has(write.rev) || !hides(write)) return [write]
+        held.add(write.rev)
+        return [write, { table, id, rev: write.rev, ...(write.before ? { before: record } : { after: record }), shown: record }]
+      })
+      entry.changes = deepFreeze(changes)
+    }
+  }
+  return { doc, released }
 }
