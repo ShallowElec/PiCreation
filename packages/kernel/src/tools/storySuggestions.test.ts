@@ -106,7 +106,7 @@ beforeEach(async () => {
     await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), unused),
   )
   saveStory(live)
-  views = new Views({ present: () => true, emit: unused })
+  views = new Views({ present: (client, account = client) => client === account, emit: unused })
   open({ cuts: {} })
   registry = new ToolRegistry()
   registerStoryTools(registry, { newId: (() => 'suggestion-1') as never, now: () => 10, views })
@@ -127,14 +127,17 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-async function call(name: string, args: unknown, tier: 'read' | 'edit' = 'edit', agent = 'agent-1') {
+async function call(name: string, args: unknown, tier: 'read' | 'edit' = 'edit', agent = 'agent-1', account = 'owner') {
   return dispatcher.call(
     name,
     args,
-    { actor: `external:${agent}` as Actor, turn: 'turn-1', signal: new AbortController().signal, progress: () => undefined },
+    { actor: `external:${agent}` as Actor, account, turn: 'turn-1', signal: new AbortController().signal, progress: () => undefined },
     { audience: 'mcp', tier },
   )
 }
+/** The episodes `read_story` lists to an agent of the person `account`. */
+const listed = async (agent?: string, account?: string) =>
+  JSON.parse((await call('read_story', {}, 'read', agent, account)).text).episodes as { episodeId: string; open?: true; request?: object }[]
 
 async function reference(name: string) {
   const file = join(dir, `${name}.png`)
@@ -161,9 +164,9 @@ async function reference(name: string) {
   return { id: (pasted.result as { ids: string[] }).ids[0]!, asset }
 }
 
-/** Has a page show the film with `film` open in it. */
-const open = (film: ClientView['film']) =>
-  views.report('page', { viewport: { x: 0, y: 0, width: 1, height: 1, zoom: 1 }, selection: [], focused: true, film })
+/** Has the page of the person `account` show the film with `film` open in it. */
+const open = (film: ClientView['film'], account = 'owner') =>
+  views.report(account, { viewport: { x: 0, y: 0, width: 1, height: 1, zoom: 1 }, selection: [], focused: true, film })
 
 const read = () => readFilm(session.bus.document.nodes).film
 const first = () => read().episodes[0]!
@@ -205,12 +208,12 @@ const assign = () => saveFirst({ storyRequest: { id: 'req', agentId: 'agent-1', 
 describe('story MCP tools', () => {
   it('shows only the assigned agent the pending range until the original passage changes', async () => {
     assign()
-    const index = await call('read_story', {})
-    expect(JSON.parse(index.text).request).toEqual({ id: 'req', anchor: range })
-    expect(index.text).not.toContain(source)
-    expect(JSON.parse((await call('read_story', {}, 'edit', 'other')).text)).not.toHaveProperty('request')
+    const [episode] = await listed()
+    expect(episode?.request).toEqual({ id: 'req', anchor: range })
+    expect(JSON.stringify(episode)).not.toContain(source)
+    expect((await listed('other'))[0]).not.toHaveProperty('request')
     saveStory({ ...live, script: 'Edited ' + live.script })
-    expect(JSON.parse((await call('read_story', {})).text)).not.toHaveProperty('request')
+    expect((await listed())[0]).not.toHaveProperty('request')
     expect((await call('suggest_storyboard', { ...proposal(), requestId: 'req' })).isError).toBe(true)
   })
 
@@ -261,15 +264,38 @@ describe('story MCP tools', () => {
       ...film,
       episodes: [...film.episodes, { ...emptyEpisode('two', 'Pier'), story: { title: '', script: source, shots: [] } }],
     }))
-    const list = async () => JSON.parse((await call('read_story', {}, 'read')).text)
-    expect(await list()).toEqual(harbor)
+    expect(await listed()).toEqual([{ ...harbor, open: true }])
     open({ episode: 'two', cuts: {} })
-    expect(await list()).toEqual(pier)
-    views.forget('page')
-    expect(await list()).toEqual({ episodes: [harbor, pier] })
+    expect(await listed()).toEqual([{ ...pier, open: true }])
+    views.forget('owner')
+    expect(await listed()).toEqual([harbor, pier])
     const anchor = { start: 0, end: source.length }
     expect((await call('suggest_storyboard', { ...proposal(), episodeId: 'two', scene: 'Pier', anchor })).isError).toBeUndefined()
     expect(read().episodes.map((episode) => episode.suggestions?.length)).toEqual([undefined, 1])
+  })
+
+  it('lists what its own person has open, whoever used a page last, and always the episodes with a request for it', async () => {
+    const anchor = { start: 0, end: source.length }
+    const pier = {
+      ...emptyEpisode('three', 'Pier'),
+      story: { title: '', script: source, shots: [] },
+      storyRequest: { id: 'req', agentId: 'agent-1', anchor, source, scene: 'Pier' },
+    }
+    save((film) => ({ ...film, episodes: [...film.episodes, emptyEpisode('two', 'Beach'), pier] }))
+    open({ episode: 'two', cuts: {} }, 'bob')
+    open({ cuts: {} })
+    const shown = async (agent: string, account: string) =>
+      (await listed(agent, account)).map(({ episodeId, open, request }) => [episodeId, open, request])
+    const request = { id: 'req', anchor }
+    expect(await shown('agent-1', 'bob')).toEqual([
+      ['two', true, undefined],
+      ['three', undefined, request],
+    ])
+    expect(await shown('agent-1', 'owner')).toEqual([
+      ['episode-1', true, undefined],
+      ['three', undefined, request],
+    ])
+    expect(await shown('other', 'bob')).toEqual([['two', true, undefined]])
   })
 
   it('reads only the selected source and fully-contained current shots with their scoped references', async () => {

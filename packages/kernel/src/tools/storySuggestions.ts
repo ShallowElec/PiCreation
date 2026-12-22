@@ -2,6 +2,7 @@
 import type { Outcome } from '@picreation/core'
 import { lstat } from 'node:fs/promises'
 import { z } from 'zod'
+import { OWNER } from '../auth'
 import { activeEpisode, filmEdit, openFilm, readFilm, replaceEpisode, type Episode, type Film, type FilmEdit } from '../shared/film'
 import { kindOf, readImage, shownResult } from '../shared/image'
 import { storySchema, type StoryDraft } from '../shared/story'
@@ -22,7 +23,7 @@ export interface StoryToolsOptions {
   /** App-side IDs keep suggestions stable across clients and never ask a model to choose one. */
   newId(): string
   now(): number
-  /** Which episode is open is the person's view, so the page they are at tells it. */
+  /** Which episode is open is a person's own view, so the page they are at tells it. */
   views: Pick<Views, 'active'>
 }
 
@@ -193,7 +194,7 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
       name: 'read_story',
       title: '查看剧本片段',
       description:
-        'Call without arguments for the episode open in the app, its scene, script length and any storyboard request assigned to you; with no page of the project open, for all its episodes. Pass episodeId, scene and anchor to read just that range with its shots and references. For a chunk response, repeat with rev and offset=nextOffset until exhausted and join the chunks as JSON. Read only, never starts generation.',
+        'Call without arguments for a list of episodes, each with its scene, script length and any storyboard request assigned to you: the one open in the app, marked open, and those with such a request; with no page of the project open, all of them. Pass episodeId, scene and anchor to read just that range with its shots and references. For a chunk response, repeat with rev and offset=nextOffset until exhausted and join the chunks as JSON. Read only, never starts generation.',
       effect: 'read',
       input: z.strictObject({
         episodeId: id.optional(),
@@ -208,11 +209,12 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
         const initial = ctx.session.bus.rev
         if (episodeId === undefined && identity === undefined && range === undefined && offset === undefined && rev === undefined) {
           const { film } = readFilm(ctx.session.bus.document.nodes)
-          const opened = options.views.active()?.view.film
-          const index = opened
-            ? indexOf(ctx, activeEpisode(openFilm(film, opened)))
-            : { episodes: film.episodes.map((episode) => indexOf(ctx, episode)) }
-          return { text: JSON.stringify(index) }
+          const opened = options.views.active(ctx.account ?? OWNER)?.view.film
+          const open = opened && activeEpisode(openFilm(film, opened)).id
+          const episodes = film.episodes
+            .map((episode) => ({ ...indexOf(ctx, episode), ...(episode.id === open && { open: true }) }))
+            .filter((episode) => !open || episode.open || episode.request)
+          return { text: JSON.stringify({ episodes }) }
         }
         if (episodeId === undefined || identity === undefined || range === undefined)
           throw new KernelError(

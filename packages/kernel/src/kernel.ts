@@ -1055,7 +1055,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     accountNeeded: options.principalHeader ?? false,
   })
   const views = new Views({
-    present: (client) => clients.present(client),
+    present: (client, account) => clients.present(client, undefined, account),
     emit: (command) => emit('view', command),
     selected: (client, selection) => clients.select(client, selection),
   })
@@ -1151,7 +1151,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     version,
     registry: tools,
     dispatcher,
-    client: () => views.active()?.client,
+    client: (account) => views.active(account)?.client,
     spent: (actor) => current().ledger.spent(actor),
     assetPath: (id) => session?.project.assetPath(id) ?? null,
     skills,

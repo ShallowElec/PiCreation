@@ -1,3 +1,4 @@
+import { accountOf } from '../auth'
 import type { Clients } from '../clients'
 import { CollaborationClient, verifyCode } from '../collaboration/client'
 import { Room } from '../collaboration/room'
@@ -230,7 +231,7 @@ export function collaborationRoutes({ current, dataDir, proxy, views }: KernelPa
               service: serviceId,
               caller: ctx.client,
               self,
-              owner: { project, current: guard, opened: () => views.active()?.view.film ?? { cuts: {} } },
+              owner: { project, current: guard, opened: () => views.active(accountOf(ctx.principal))?.view.film ?? { cuts: {} } },
               api,
               vault,
             }),
