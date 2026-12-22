@@ -1,0 +1,47 @@
+/**
+ * How the process of a kernel or worker ends once it was told to stop. Whoever told it waits for its exit, the desktop
+ * app with its window hidden by then, so nothing that never ends may hold it.
+ */
+
+/** How often a stop that goes on says in the log what it waits for. */
+const SAY_EVERY_S = 10
+/** When the process ends without it: before a server's gateway, after a minute, kills it with nothing said. */
+const MOST_S = 40
+
+/**
+ * Ends the process with `code`. Node's own exit waits for its threads: for a name looked up on a network that does not
+ * answer, 10 s or 20 s; for a file on a drive that is gone, for good; and before 26.15.1 at times for good for a compile
+ * that waits for the main thread itself (nodejs/node#64274). A parent wants the exit, not its code, so there the process
+ * kills itself, after the listeners that kill the programs still running.
+ */
+function exitNow(code: number): void {
+  if (process.send) process.once('exit', () => process.kill(process.pid, 'SIGKILL'))
+  process.exit(code)
+}
+
+/**
+ * Runs `stop`, which tells `next` each part before it waits for it, then ends the process: with 0, or with 1 when it
+ * failed or took `MOST_S`, `log` having said which part it was.
+ */
+export async function stopAndExit(
+  stop: (next: (part: string) => void) => Promise<void>,
+  log: (message: string) => void,
+  exit: (code: number) => void = exitNow,
+): Promise<void> {
+  let part = ''
+  let seconds = 0
+  const saying = setInterval(() => {
+    seconds += SAY_EVERY_S
+    log(`still stopping after ${seconds} s, waiting for ${part}`)
+    if (seconds >= MOST_S) exit(1)
+  }, SAY_EVERY_S * 1000)
+  let code = 0
+  try {
+    await stop((name) => (part = name))
+  } catch (error) {
+    log(`could not stop ${part}: ${String(error)}`)
+    code = 1
+  }
+  clearInterval(saying)
+  exit(code)
+}

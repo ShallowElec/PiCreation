@@ -391,8 +391,8 @@ export interface Kernel extends Api {
    * `serve` takes it only from this machine with the admin secret.
    */
   admin(name: string, args: unknown): Promise<unknown>
-  /** Stops the plugins and waits for the last save. */
-  close(): Promise<void>
+  /** Stops the plugins and waits for the last save, telling `next` each part before it waits for it. */
+  close(next?: (part: string) => void): Promise<void>
 }
 
 /** How often, in ms, the kernel asks whether the runtimes it downloaded have newer versions. */
@@ -1604,40 +1604,44 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     skillFile: (path) => skills.file(path),
     log: (level, message) => logs.add('kernel', level, message),
     admin: (name, args) => admin.dispatch(name, args, {}),
-    async close() {
+    async close(next = () => undefined) {
+      const part = <T>(name: string, work: T): T => {
+        next(name)
+        return work
+      }
       // Before the plugins stop, so the jobs they were running are found interrupted at the next start, not failed.
       jobs?.close()
       idle?.close()
       serverNews?.stop()
       serverAdmin?.stop()
       clearInterval(sweeping)
-      await collaboration.close().catch((error) => logs.add('kernel', 'warn', String(error)))
-      await remote.close()
-      await lanShare.close()
+      await part('the collaboration', collaboration.close()).catch((error) => logs.add('kernel', 'warn', String(error)))
+      await part('remote access', remote.close())
+      await part('the share links', lanShare.close())
       clearInterval(checking)
       catalog.close()
       gpuMonitor.close()
       // Nobody is left to answer, and a waiting timer would hold the process open for minutes.
       asks.cancel(() => true)
-      await mcp.close()
+      await part('the agents', mcp.close())
       // The plugins and the machines stop first, so no backend hears its runs cancelled: they are kept and picked up at
       // the next start. The session closes in the same tick, before its runs hear their requests fail, so it keeps them
       // rather than forgetting them as failed.
       const disconnected = Promise.all([machines.close(), tunnels.closeAll()]).then(() => ssh.home.close())
       const stopped = plugins.stop()
       const closing = session?.close(true)
-      await stopped
-      await disconnected
-      await queue.close()
-      await updates.close()
-      await library.close()
-      await closing
-      await locked?.unlock()
+      await part('the plugins and their programs', stopped)
+      await part('the machines', disconnected)
+      await part('the downloads', queue.close())
+      await part('the check for updates', updates.close())
+      await part('the model library', library.close())
+      await part('the project', closing)
+      await part('the project’s lock', locked?.unlock())
       // The project's runs ended with it, so a Colab task under way is giving its GPU back by now.
-      await colab.close()
-      await envs.close()
-      await requests.close()
-      await logs.close()
+      await part('Google Colab', colab.close())
+      await part('the Python environments', envs.close())
+      await part('the plugins’ calls', requests.close())
+      await part('the log', logs.close())
     },
   }
 
