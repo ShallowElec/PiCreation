@@ -101,10 +101,13 @@ const wav = (length: number | undefined, ...chunks: Buffer[]) => {
   return Buffer.concat([Buffer.from('RIFF'), le32(length ?? body.length), body])
 }
 const wavPlays = (b: Buffer) => {
-  if (b.readUInt32LE(4) !== 0xffffffff) expect(b.readUInt32LE(4)).toBe(b.length - 8)
   for (let at = 12; at < b.length;) {
     const length = b.readUInt32LE(at + 4)
-    if (b.toString('latin1', at, at + 4) === 'data') return b.toString('utf8', at + 8, at + 8 + SAMPLES.length)
+    if (b.toString('latin1', at, at + 4) === 'data') {
+      // Before a sound of a length not known, that of the whole is not known either, or ends with the header.
+      expect(length === 0 || length === 0xffffffff ? [0, 0xffffffff, at] : [b.length - 8]).toContain(b.readUInt32LE(4))
+      return b.toString('utf8', at + 8, at + 8 + SAMPLES.length)
+    }
     at += 8 + length + (length % 2)
   }
   return undefined
@@ -137,6 +140,8 @@ describe('labelFile', () => {
     ['a WebM recorded live', webm({ live: true }), webmPlays],
     ['a WAV', wav(undefined, riff('data', SAMPLES)), wavPlays],
     ['a WAV recorded live', wav(0xffffffff, riff('data', SAMPLES, 0xffffffff)), wavPlays],
+    ['a WAV whose lengths were left at 0', wav(0, riff('data', SAMPLES, 0)), wavPlays],
+    ['a WAV that begins with the header of an empty one', wav(36, riff('data', SAMPLES, 0)), wavPlays],
     ['a WAV without its last pad byte', wav(undefined, riff('data', `${SAMPLES}.`)), wavPlays],
     ['an MP3 without a tag', SOUND, mp3Plays],
     ['an MP3 with a title', mp3(4, frame('TIT2', '灯塔'), 10), mp3Plays, '灯塔'],
