@@ -15,7 +15,8 @@
  * Each kernel gets the gateway's IPC channel and stops when it goes, as the gateway's own children; a gateway started
  * again waits for the lock on a kernel's folder (`dataFolderHeld`) before it starts the folder's kernel anew. Over the
  * channel a kernel asks the gateway what is not its own to answer (`GatewayLink`, `KernelsOptions.asked`): a person's
- * state, the other projects, and the calls an owner's page makes on the server's worker as its admin (`workerAdmin.ts`).
+ * state, the other projects, and the calls an owner's page makes on the server's worker as its admin (`workerAdmin.ts`);
+ * and it asks for the server's turn to export a film (`FilmTurns`).
  */
 import { fork, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -23,10 +24,11 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { KernelReport, ShellMessage } from '../cli'
-import type { GatewayAnswer, GatewayAsk } from '../gatewayLink'
+import type { GatewayAnswer, GatewayAsk, TurnAsk } from '../gatewayLink'
 import type { Busy } from '../kernel'
 import { dataFolderHeld } from '../lock'
 import { KernelError } from '../shared/rpc'
+import { FilmTurns } from './filmTurns'
 import type { ProjectEntry } from './projects'
 
 export type KernelState =
@@ -59,8 +61,8 @@ export interface KernelsOptions {
   log(line: string): void
   /** The time in ms, for when calls were made; `Date.now` unless a test moves it. */
   now?: () => number
-  /** Answers what the kernel of `project` asks; a `KernelError` it throws is the kernel's to pass on. */
-  asked(project: ProjectEntry, ask: GatewayAsk): Promise<GatewayAnswer>
+  /** Answers what the kernel of `project` asks besides turns; a `KernelError` it throws is the kernel's to pass on. */
+  asked(project: ProjectEntry, ask: Exclude<GatewayAsk, TurnAsk>): Promise<GatewayAnswer>
   /** Hears the ids of the share links of `project`, as its kernel reports them at start and after each change. */
   shared(project: ProjectEntry, ids: string[]): void
   /**
@@ -101,6 +103,7 @@ export class Kernels {
   readonly #o: KernelsOptions
   readonly #now: () => number
   readonly #kernels = new Map<string, Kernel>()
+  readonly #filmTurns = new FilmTurns()
   /** The kernels being stopped, by project, until they exited: one of a project starts only after. */
   readonly #stopping = new Map<string, Promise<void>>()
   /** What every kernel is told once it is ready (`announce`). */
@@ -383,9 +386,11 @@ export class Kernels {
         this.#o.shared(kernel.project, report.ids)
       } else if (report.type === 'busy') {
         kernel.busy = report
+        if (!report.films) this.#filmTurns.end(kernel)
       } else if (report.type === 'ask') {
-        const { id: asked } = report
-        this.#o.asked(kernel.project, report.ask).then(
+        const { id: asked, ask } = report
+        const answer: Promise<GatewayAnswer> = ask.op === 'filmTurn' ? this.#filmTurns.wait(kernel) : this.#o.asked(kernel.project, ask)
+        answer.then(
           (value) => this.#send(kernel, { type: 'answer', id: asked, value }),
           (error: unknown) => {
             if (!(error instanceof KernelError)) this.#o.log(`could not answer the kernel of project ${id}: ${String(error)}`)
@@ -404,6 +409,8 @@ export class Kernels {
       }
     })
     child.on('error', (error) => this.#o.log(`the kernel of project ${id}: ${error.message}`))
+    // Its last messages, an ask for a turn among them, may come after its exit, but not after this.
+    child.once('disconnect', () => this.#filmTurns.end(kernel))
     child.once('exit', (code, signal) => {
       clearTimeout(late)
       for (const waiting of kernel.waiting.values()) waiting.reject(new KernelError('unavailable', '项目已停止运行：重新打开'))

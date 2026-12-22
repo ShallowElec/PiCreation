@@ -496,6 +496,30 @@ const heard = async (id: string) =>
 
 const ownerId = async () => ((await accounts()) as { id: string }[])[0]!.id
 
+describe('the turn to export a film', () => {
+  const post = (url: string, path: string, cookie: string) =>
+    fetch(new URL(path, url), { method: 'POST', headers: { cookie, 'x-picreation-client': 'tab-1' }, body: '' })
+
+  it.each([
+    ['has no film job under way', (url: string, id: string, cookie: string) => reportBusy(url, id, cookie, { runs: 1 })],
+    ['crashed', (url: string, id: string, cookie: string) => post(url, `/p/${id}/crash`, cookie)],
+  ])('is the next project’s once the kernel before it %s', async (_, ends) => {
+    const { url, cookie, ids } = await serverWith(2)
+    const [a, b] = ids as [string, string]
+    for (const id of [a, b]) {
+      await opened(url, id, cookie)
+      await reportBusy(url, id, cookie, { films: 1 })
+    }
+    expect(await ask(url, a, cookie, { op: 'filmTurn' })).toEqual({ value: null })
+    let given = false
+    const next = ask(url, b, cookie, { op: 'filmTurn' }).finally(() => (given = true))
+    await ask(url, b, cookie, { op: 'person', account: await ownerId() })
+    expect(given).toBe(false)
+    await ends(url, a, cookie)
+    expect(await next).toEqual({ value: null })
+  })
+})
+
 describe("a server's people and their projects", () => {
   it('keeps both fields two kernels patch of one person at once, and tells every kernel', async () => {
     const { url, cookie, ids } = await serverWith(2)

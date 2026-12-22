@@ -129,6 +129,7 @@ import {
   type Session as SessionInfo,
   type Settings,
 } from './shared/api'
+import { filmUnderWay } from './shared/filmExport'
 import { isPictureAsset, runnableModels } from './shared/image'
 import { statusProblem } from './shared/http'
 import type { DownloadsState, NetSettings } from './shared/models'
@@ -1689,7 +1690,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     const going = (r: { state: string; paused?: true }) => r.state === 'running' || (r.state === 'queued' && !r.paused)
     kernel.on('runs', (runs) => tell({ runs: runs.filter(going).length }))
     kernel.on('agent', (agent) => tell({ turns: agent.running.length }))
-    kernel.on('filmJob', (job) => tell({ films: job.state === 'running' ? 1 : 0 }))
+    kernel.on('filmJob', (job) => tell({ films: filmUnderWay(job) ? 1 : 0 }))
   }
 
   await mkdir(dataDir, { recursive: true })

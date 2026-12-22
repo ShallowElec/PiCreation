@@ -5,12 +5,14 @@ import { dirname, join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Components } from '../components'
 import { serve, type Server } from '../http'
+import type { ShellMessage } from '../cli'
+import { GatewayLink, type GatewayAnswer } from '../gatewayLink'
 import { createKernel, type Kernel } from '../kernel'
 import { loadSharp } from '../loadSharp'
 import { ProcessSupervisor } from '../processes'
 import { ROLES, type Principal } from '../shared/auth'
 import { emptyEpisode, filmEdit, readFilm } from '../shared/film'
-import type { FilmJob } from '../shared/filmExport'
+import { filmUnderWay, type FilmJob } from '../shared/filmExport'
 import { emptyCut, type Cut } from '../shared/timeline'
 import { WorkerClients } from '../workerClients'
 import { fakeFfmpeg } from './fakeFfmpeg'
@@ -36,6 +38,23 @@ let cut: Cut
 let commands: string[]
 /** Each test's FFmpeg is another version, so that none knows the encoder that worked for the one before. */
 let version = 0
+/** What the gateway waits for before it gives the kernel its turn to export. */
+let turn: Promise<unknown> = Promise.resolve()
+/** What the gateway hears of the kernel's film, in order. */
+let told: string[] = []
+
+const listeners: ((message: ShellMessage) => void)[] = []
+const gateway = new GatewayLink(
+  (report) => {
+    if (report.type !== 'ask') return
+    const { id, ask } = report
+    const say = (value: GatewayAnswer) => listeners.forEach((listener) => listener({ type: 'answer', id, value }))
+    if (ask.op !== 'filmTurn') return queueMicrotask(() => say(ask.op === 'person' ? {} : null))
+    told.push('its turn?')
+    void turn.then(() => say(null))
+  },
+  (listener) => listeners.push(listener),
+)
 
 const output = async () => ({
   documentId: (await kernel.session()).documentId,
@@ -45,18 +64,21 @@ const output = async () => ({
   captions: 'none' as const,
 })
 
-/** Exports the film, and answers how that ended. */
-async function exported(): Promise<FilmJob> {
+/** Starts to export the film; answers its job, and how that ends. */
+async function exporting(): Promise<{ job: FilmJob; ended: Promise<FilmJob> }> {
   const ended = new Promise<FilmJob>((resolve) => {
     const off = kernel.on('filmJob', (job) => {
-      if (job.state === 'running') return
+      if (filmUnderWay(job)) return
       off()
       resolve(job)
     })
   })
-  await kernel.dispatch('exportFilm', [await output()], { principal: ALICE })
-  return ended
+  const job = (await kernel.dispatch('exportFilm', [await output()], { principal: ALICE })) as FilmJob
+  return { job, ended }
 }
+
+/** Exports the film, and answers how that ended. */
+const exported = async () => (await exporting()).ended
 
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-server-film-'))
@@ -71,6 +93,8 @@ beforeAll(async () => {
     version: '1.0',
     principalHeader: true,
     clientOf: { url: `http://127.0.0.1:${server.port}`, token },
+    gateway,
+    busyChanged: ({ films }) => told.push(films ? 'a film job' : 'none'),
   })
   const sharp = await loadSharp()
   const picture = sharp({ create: { width: 64, height: 36, channels: 3, background: '#396d9b' } })
@@ -110,6 +134,8 @@ beforeEach(async () => {
     return asked.size === 1 ? { path: join(BIN, 'ffmpeg'), version: `9.0.${version}`, encoders: ENCODERS } : found.apply(this, args)
   })
   await worker.dispatch('filmTools', [], {})
+  turn = Promise.resolve()
+  told = []
   commands = []
   const { runtime } = fakeFfmpeg(cut, ENCODERS)
   vi.spyOn(ProcessSupervisor.prototype, 'run').mockImplementation(async (_owner, _handle, { name, command, args, cwd }, onLine) => {
@@ -130,6 +156,29 @@ afterAll(async () => {
 it('exports with the FFmpeg of the server’s worker', async () => {
   expect(await exported()).toMatchObject({ state: 'done' })
   expect([...new Set(commands.map((command) => dirname(command)))]).toEqual([BIN])
+})
+
+describe('an export on a server, where another project may be exporting', () => {
+  it('waits for its turn before it runs anything', async () => {
+    const { promise, resolve } = Promise.withResolvers<void>()
+    turn = promise.then(() => commands.push('its turn'))
+    const { job, ended } = await exporting()
+    expect(job.state).toBe('queued')
+    resolve()
+    expect(await ended).toMatchObject({ state: 'done' })
+    expect(commands[0]).toBe('its turn')
+  })
+
+  it.each([
+    ['done', () => Promise.resolve()],
+    ['cancelled', () => new Promise(() => undefined)],
+  ])('tells the gateway of its job before it asks for its turn, and once it is %s', async (state, comes) => {
+    turn = comes()
+    const { job, ended } = await exporting()
+    if (state === 'cancelled') await kernel.dispatch('cancelFilm', [job.id], { principal: ALICE })
+    expect(await ended).toMatchObject({ state })
+    expect(told).toEqual(['a film job', 'its turn?', 'none'])
+  })
 })
 
 it('goes on asking a worker that still downloads its FFmpeg', async () => {

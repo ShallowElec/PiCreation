@@ -92,7 +92,7 @@ const seconds = (frames: number, fps: number) => frames / fps
 const CHECK_MEDIA = '请检查媒体文件和 FFmpeg'
 
 export function filmRoutes(
-  { current, ffmpeg, library, logs, dataDir, temp, accountNeeded }: KernelParts,
+  { current, ffmpeg, library, logs, dataDir, temp, accountNeeded, gateway }: KernelParts,
   processes: ProcessSupervisor,
 ): Handlers<typeof filmCalls> {
   // On a server a film gives way to everyone's pictures and pages, and names no one's folders in the log its owner reads.
@@ -130,9 +130,14 @@ export function filmRoutes(
       throw (error as NodeJS.ErrnoException).code === 'ENOSPC' ? diskFull() : new KernelError('unavailable', said)
     }
   }
-  /** Starts `work` as `s`'s film job. */
-  const start = <T>(s: Session, about: Parameters<FilmJobs['start']>[0], said: string, work: (at: FilmWork) => Promise<T>) =>
-    s.films.start(about, (at) => explained(said, () => work(at), at.signal))
+  /** Starts `work` as `s`'s film job, once `turn` has come if it waits for one. */
+  const start = <T>(
+    s: Session,
+    about: Parameters<FilmJobs['start']>[0],
+    said: string,
+    work: (at: FilmWork) => Promise<T>,
+    turn?: () => Promise<unknown>,
+  ) => s.films.start(about, (at) => explained(said, () => work(at), at.signal), turn)
   return {
     async checkFilm(output) {
       const session = current()
@@ -244,7 +249,9 @@ export function filmRoutes(
       const id = randomUUID()
       const of = { episodeId, cutId: cut.id, format, captions }
       const about = { id, kind: 'export' as const, cut: cut.name, by: namedAccount(ctx.principal), output: of }
-      return start(s, about, CHECK_MEDIA, async ({ signal, progress }) => {
+      // On a server the films of its projects are exported one at a time.
+      const turn = gateway && (() => gateway.ask('filmTurn', {}))
+      const make = async ({ signal, progress }: FilmWork) => {
         const tools = await runtime(signal)
         await inFolder('film-', async (dir) => {
           const rendered = await renderCut({ cut, dir, runtime: tools, resolve: resolveAsset(s), format, captions, signal, progress })
@@ -285,7 +292,8 @@ export function filmRoutes(
           signal.throwIfAborted()
           await keepRecord(s, episodeId, record)
         })
-      }).job
+      }
+      return start(s, about, CHECK_MEDIA, make, turn).job
     },
   }
 }

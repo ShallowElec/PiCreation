@@ -6,7 +6,7 @@
 import type { CancelSignal } from '@picreation/plugin-api'
 import { accountOf } from '../auth'
 import type { Principal } from '../shared/auth'
-import type { FilmJob } from '../shared/filmExport'
+import { filmUnderWay, type FilmJob } from '../shared/filmExport'
 import { KernelError } from '../shared/rpc'
 
 const NAMES: Record<FilmJob['kind'], string> = { export: '导出', transcribe: '转写', detach: '原声分离' }
@@ -44,15 +44,19 @@ export class FilmJobs {
     this.#listeners.push(listener)
   }
 
-  /** Starts `work` as the project's job. `done` settles as the work does, which the job's state tells everyone else. */
+  /**
+   * Starts `work` as the project's job, or has it wait for its `turn` first. `done` settles as the work does, which the
+   * job's state tells everyone else.
+   */
   start<T>(
     about: Pick<FilmJob, 'id' | 'kind' | 'cut' | 'by' | 'output'>,
     work: (at: FilmWork) => Promise<T>,
+    turn?: () => Promise<unknown>,
   ): { job: FilmJob; done: Promise<T> } {
     if (this.#closed) throw new KernelError('unavailable', '没有打开的项目')
-    if (this.#job?.state === 'running') throw new KernelError('conflict', `请等待${NAMES[this.#job.kind]}完成`)
+    if (filmUnderWay(this.#job)) throw new KernelError('conflict', `请等待${NAMES[this.#job.kind]}完成`)
     const { signal } = (this.#controller = new AbortController())
-    let job: FilmJob = { ...about, state: 'running', progress: 0 }
+    let job: FilmJob = { ...about, state: turn ? 'queued' : 'running', progress: 0 }
     const tell = (change: Partial<FilmJob>) => {
       this.#job = job = { ...job, ...change }
       for (const listener of this.#listeners) listener(job)
@@ -62,7 +66,14 @@ export class FilmJobs {
       const percent = Math.floor(fraction * 100)
       if (percent !== job.progress) tell({ progress: percent })
     }
-    const done = work({ signal, progress }).then(
+    const begin = async () => {
+      if (turn) {
+        await untilStopped(turn, signal)
+        tell({ state: 'running' })
+      }
+      return work({ signal, progress })
+    }
+    const done = begin().then(
       (made) => {
         tell({ state: 'done', progress: 100 })
         return made
@@ -79,7 +90,7 @@ export class FilmJobs {
 
   /** Stops job `id` for the person who started it; resolves once it has ended, so another can start. */
   async cancel(id: string, principal: Principal | undefined): Promise<void> {
-    if (this.#job?.state !== 'running' || this.#job.id !== id || this.#job.by.id !== accountOf(principal))
+    if (!filmUnderWay(this.#job) || this.#job.id !== id || this.#job.by.id !== accountOf(principal))
       throw new KernelError('not-found', '未找到任务')
     await this.#stop()
   }
