@@ -22,4 +22,5 @@ export {
   type ProjectDocument,
 } from './document'
 export type { Conflict, Restate } from './history'
+export { merge, stretch, type Clash } from './merge'
 export { CommandError, type Transaction } from './transaction'

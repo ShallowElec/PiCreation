@@ -10,7 +10,7 @@ const rethrow = (error: unknown) => {
   throw error
 }
 
-function setup(options: Pick<BusOptions, 'authorize' | 'check' | 'basis' | 'shown'> = {}) {
+function setup(options: Pick<BusOptions, 'authorize' | 'check' | 'basis' | 'prose' | 'shown'> = {}) {
   let n = 0
   const bus = new CommandBus(builtinCommands, { newId: () => `id${++n}`, onListenerError: rethrow, ...options })
   const run = (command: string, args: unknown, extra: Partial<Invocation> = {}) => bus.execute({ command, args, actor: 'user', ...extra })
@@ -913,6 +913,67 @@ describe('CommandBus', () => {
     expect(bus.document.nodes['id1']?.params).toEqual(then && { title: '', text: 'A' })
     bus.undoByActor('user:a', a)
     expect(bus.document.nodes).toEqual({})
+  })
+
+  /** A text people write in: each types something in place of something else, in a step of their own (`a1`) that can go on. */
+  function writers(start: string) {
+    const { bus, run, create } = setup({ prose: () => ['text'] })
+    const id = create({ actor: 'system' })
+    run('node.setParams', { id, params: { text: start } }, { actor: 'system' })
+    const text = () => bus.document.nodes[id]!.params['text'] as string
+    const type = (turn: string, found: string, typed: string) =>
+      run('node.setParams', { id, params: { text: text().replace(found, typed) } }, { actor: `user:${turn[0]!}`, turn })
+    const travel = (command: 'undoByActor' | 'redoByActor') => (person: string) => {
+      const outcome = bus[command](`user:${person}`, { actor: `user:${person}` })
+      return outcome.ok ? text() : outcome.code
+    }
+    return { text, type, undo: travel('undoByActor'), redo: travel('redoByActor') }
+  }
+
+  it('takes back only one’s own words of a text and brings them back in their places, wherever others write in it', () => {
+    const { type, undo, redo } = writers('海。')
+    type('a1', '海', '海上有雾')
+    type('b1', '海', '大海')
+    type('a1', '。', '。很静。')
+    type('b2', '。很', '。灯亮了。很')
+    expect(undo('a')).toBe('大海。灯亮了。')
+    type('b3', '灯', '塔灯')
+    expect(redo('a')).toBe('大海上有雾。塔灯亮了。很静。')
+    expect([undo('b'), undo('b'), undo('a'), undo('b')]).toEqual(['大海上有雾。灯亮了。很静。', '大海上有雾。很静。', '大海。', '海。'])
+    expect([redo('a'), redo('b')]).toEqual(['海上有雾。很静。', '大海上有雾。很静。'])
+  })
+
+  it('says once that someone has written into one’s words, which go back after theirs', () => {
+    const { text, type, undo } = writers('海。')
+    type('a1', '海', '海上有雾')
+    type('b1', '有雾', '没有雾')
+    expect([undo('a'), undo('a'), text()]).toEqual(['conflict', 'nothing_to_undo', '海上没有雾。'])
+    expect([undo('b'), undo('a')]).toEqual(['海上有雾。', '海。'])
+  })
+
+  it('takes back one’s step before when someone has deleted the words of the newest', () => {
+    const { type, undo } = writers('海。')
+    type('a1', '海', '大海')
+    type('a2', '。', '上有雾。')
+    type('b1', '上有雾', '')
+    expect([undo('a'), undo('b'), undo('a')]).toEqual(['海。', '海上有雾。', '海。'])
+  })
+
+  it('never shows words again that a step both wrote and deleted, though the rest of it stays', () => {
+    const { text, type, undo, redo } = writers('海。')
+    type('a1', '海', '海上有大雾')
+    type('a1', '大', '')
+    type('b1', '雾', '云雾')
+    expect([undo('a'), text()]).toEqual(['conflict', '海上有云雾。'])
+    expect([undo('b'), undo('a'), redo('a')]).toEqual(['海上有雾。', '海。', '海上有雾。'])
+  })
+
+  it('takes back words one has deleted and typed again since', () => {
+    const { type, undo } = writers('海。')
+    type('a1', '海', '海雾')
+    type('a2', '雾', '')
+    type('a2', '海', '海雾')
+    expect(undo('a')).toBe('海。')
   })
 
   it('holds one copy of the parts of a record a write leaves as they were, wherever they stand in a list', () => {

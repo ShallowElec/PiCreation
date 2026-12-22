@@ -263,6 +263,7 @@ export class Session {
       check: (changes, doc) => nodeTypes.check(changes, doc) ?? stepsProblem(changes, (step) => backends.steps.settingsProblem(step)),
       basis: (node) => nodeTypes.basis(node),
       restate: (node) => nodeTypes.restate(node),
+      prose: (node) => nodeTypes.prose(node),
       shown: (node, doc) => nodeTypes.shown(node, doc),
     })
     this.#runner = backends.runner((asset) => project.assetPath(asset))

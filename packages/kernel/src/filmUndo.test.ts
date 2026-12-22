@@ -29,6 +29,7 @@ function setup() {
     check: (changes, document) => types.check(changes, document),
     basis: (node) => types.basis(node),
     restate: (node) => types.restate(node),
+    prose: (node) => types.prose(node),
     shown: (node, document) => types.shown(node, document),
   })
   const asked: AskRequest[] = []
@@ -150,11 +151,18 @@ describe('taking back an edit of a film others work in', () => {
 
   it.each<[string, Edit, Edit, object, unknown]>([
     [
-      'leaves the script someone has gone on writing from one’s first line, and says so',
+      'takes one’s first line out of the script someone has gone on writing',
       inStory(() => ({ script: '第一行' })),
       inStory(({ script }) => ({ script: `${script}\n后面都是 B 写的` })),
+      { ok: true, result: { kept: 0 } },
+      [['第 1 集', '\n后面都是 B 写的', '剪辑 1：']],
+    ],
+    [
+      'leaves one’s first line where someone has written into it, and says so',
+      inStory(() => ({ script: '第一行' })),
+      inStory(() => ({ script: '第二行' })),
       { ok: false, code: 'conflict', label: '编辑剧本' },
-      [['第 1 集', '第一行\n后面都是 B 写的', '剪辑 1：']],
+      [['第 1 集', '第二行', '剪辑 1：']],
     ],
     [
       'gives the first cut its name back and leaves the clip someone has put in it',
@@ -212,6 +220,7 @@ describe('taking back an edit of a film others work in', () => {
   /** Whose undo it is, what comes of it, and the first episode's name, script and clips after it. */
   type Undo = [person: string, outcome: object, left: [name: string, script: string, clips: Record<string, number>]]
   const typed = (words: string) => inStory(({ script }) => ({ script: script + words }))
+  const rewritten = (words: string, now: string) => inStory(({ script }) => ({ script: script.replace(words, now) }))
   const [done, refused] = [
     { ok: true, result: { kept: 0 } },
     { ok: false, code: 'conflict' },
@@ -219,14 +228,14 @@ describe('taking back an edit of a film others work in', () => {
 
   it.each<[string, [person: string, edit: Edit][], Undo[]]>([
     [
-      'the script someone has typed on in',
+      'words of the script someone has written into',
       [
         ['a', typed('起雾')],
         ['a', typed('了，')],
-        ['b', typed('灯灭了。')],
+        ['b', rewritten('了，', '了吗，')],
       ],
       [
-        ['a', refused, ['第 1 集', '起雾了，灯灭了。', {}]],
+        ['a', refused, ['第 1 集', '起雾了吗，', {}]],
         ['b', done, ['第 1 集', '起雾了，', {}]],
         ['a', done, ['第 1 集', '起雾', {}]],
       ],
@@ -238,10 +247,10 @@ describe('taking back an edit of a film others work in', () => {
         ['a', inEpisode(() => ({ name: '潮声' }))],
         ['a', typed('起雾')],
         ['a', typed('了，')],
-        ['b', typed('灯灭了。')],
+        ['b', rewritten('起雾了，', '灯灭了。')],
       ],
       [
-        ['a', done, ['第 1 集', '海边起雾了，灯灭了。', {}]],
+        ['a', done, ['第 1 集', '海边灯灭了。', {}]],
         ['b', done, ['第 1 集', '海边起雾了，', {}]],
         ['a', done, ['第 1 集', '海边起雾', {}]],
       ],
@@ -273,13 +282,35 @@ describe('taking back an edit of a film others work in', () => {
     const agent = { actor: 'external:claude', turn: 't1' } as const
     edit('a', typed('起雾了，'), agent)
     edit('a', (all) => ({ ...all, entities: [entity('lin', '林晚')] }), agent)
-    edit('a', typed('灯灭了。'))
+    edit('a', rewritten('了，', '了吗，'))
     expect(await undo('a', { turn: 't1' })).toMatchObject({ ok: true, result: { kept: 1 } })
-    expect(film()).toMatchObject({ episodes: [{ story: { script: '起雾了，灯灭了。' } }], entities: [] })
+    expect(film()).toMatchObject({ episodes: [{ story: { script: '起雾了吗，' } }], entities: [] })
     await undo('a')
     expect(film().episodes[0]!.story.script).toBe('起雾了，')
     await undo('a')
     expect(bus.document.nodes).toEqual({})
+  })
+
+  it('takes back a turn of 300 captions after 100 later edits of the clips under them without holding up the kernel', async () => {
+    const { bus, film, undo } = setup()
+    const write = (person: string, params: object, turn?: string) =>
+      bus.execute({
+        command: 'node.setParams',
+        args: { id: 'cut/episode-1/cut-1', params },
+        actor: `user:${person}`,
+        account: person,
+        ...(turn ? { turn } : {}),
+      })
+    const clips = Array.from({ length: 200 }, (_, i) => clip(`c${i}`))
+    const captions = Array.from({ length: 300 }, (_, i) => ({ ...caption, id: `t${i}`, start: [`c${i % 200}`, 0] }))
+    bus.execute({ command: 'film.save', args: filmEdit(film(), inCut(() => ({ clips }))(film()), {}, 1), actor: 'system' })
+    for (const i of captions.keys()) write('a', { captions: captions.slice(0, i + 1) }, 't1')
+    for (let i = 0; i < 100; i++) write('b', { clips: changed(clips, `c${i}`, { frames: 30 }) })
+    const start = performance.now()
+    expect(await undo('a')).toMatchObject({ ok: true, result: { kept: 0 } })
+    // Usually 0.3 s, and 53 s while each caption was compared with every later edit.
+    expect(performance.now() - start).toBeLessThan(2_000)
+    expect(film().episodes[0]!.cuts[0]).toMatchObject({ captions: [], clips: changed(clips, 'c99', { frames: 30 }) })
   })
 
   it('still asks about a clip in a cut whose own undo was refused', async () => {

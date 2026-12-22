@@ -98,6 +98,15 @@ export const filmRecords = {
   material: z.strictObject({ source: sourceSchema, tags: z.array(z.string()), collection: z.string(), origin: z.string(), created }),
 } satisfies Record<FilmType, z.ZodType>
 
+/** The fields of the records that hold prose, in which several people can write at once; see `NodeTypeDef.prose`. */
+export const filmProse: Partial<Record<FilmType, readonly string[]>> = {
+  story: ['script', 'shots.action', 'shots.source', 'shots.sound', 'shots.references'],
+  cut: ['captions.text', 'sounds.transcript'],
+  take: ['notes'],
+  review: ['text'],
+  entity: ['revisions.notes', 'revisions.avoid'],
+}
+
 /** What people call a record of each type. */
 export const filmTypeNames: Record<FilmType, string> = {
   episode: '剧集',

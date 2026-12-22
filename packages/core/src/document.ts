@@ -88,14 +88,18 @@ export function share(before: unknown, next: unknown): unknown {
   return same ? before : Object.fromEntries(parts)
 }
 
+/** What `deepFreeze` has been through: nothing in it can change any more, so it need not go there again. */
+const frozen = new WeakSet<object>()
+
 /**
  * Freezes a value and everything in it, so nobody can change the document behind the bus's back. It walks into objects
- * that are already frozen too, because a frozen object can still hold unfrozen ones.
+ * others have frozen too, because a frozen object can still hold unfrozen ones.
  */
 export function deepFreeze<T>(value: T): T {
-  if (typeof value === 'object' && value !== null) {
+  if (typeof value === 'object' && value !== null && !frozen.has(value)) {
     Object.freeze(value)
     for (const child of Object.values(value)) deepFreeze(child)
+    frozen.add(value)
   }
   return value
 }
