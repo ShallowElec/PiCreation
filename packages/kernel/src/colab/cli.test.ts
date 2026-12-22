@@ -98,6 +98,7 @@ it('retains a task for recovery until its exact session stop succeeds', async ()
 
 it.each<[string, (commands: Commands) => void, string[]]>([
   ['no session, after a notice of a newer CLI', (commands) => (commands.besides.stdout = SAID.newer), []],
+  ['no session, with a warning of a locked keyring', (commands) => (commands.besides.stderr = SAID.locked), []],
   ['only a notebook of the person without a GPU', (commands) => commands.running.push(notebook('DEFAULT')), []],
   ['a GPU it has no name for', (commands) => commands.running.push(notebook('GPU')), ['node_10']],
   ['nothing this app can read', (commands) => (commands.on.sessions = () => ok('[colab] Sessions:\n')), ['node_10']],

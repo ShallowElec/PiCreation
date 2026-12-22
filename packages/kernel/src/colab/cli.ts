@@ -429,8 +429,8 @@ export class ColabCli {
 
   /**
    * The sessions the server runs, as the CLI lists them for job `id`: its store of its own names that job's alone, and
-   * the person's others are `?`. A notice of a newer CLI may stand before the list. Throws without a clear answer, as
-   * when the CLI finds nobody signed in, prints that, and lists none.
+   * the person's others are `?`. A notice of a newer CLI may stand before the list, and a warning, as of a locked keyring,
+   * on stderr. Throws without a clear answer, as when the CLI finds nobody signed in, prints that, and lists none.
    */
   async #sessions(id: string): Promise<{ name: string; gpu: boolean }[]> {
     const { stdout, stderr } = await this.#call({ id }, ['sessions'])
@@ -440,7 +440,8 @@ export class ColabCli {
       return name === undefined ? [] : [{ name, gpu: variant === 'GPU' }]
     })
     const listed = sessions.length > 0 || lines.includes('[colab] No active sessions found on server.')
-    if (!listed || stderr.trim()) throw new ColabCommandError('failed', 'check')
+    const doubt = stderr.split(/\r?\n/).some((line) => line.trim() && !line.startsWith('Warning: '))
+    if (!listed || doubt) throw new ColabCommandError('failed', 'check')
     return sessions
   }
 
