@@ -242,8 +242,10 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const looking = focus !== null && !!held?.open
   // Review opened from the view's 还有 N 张 stands in for it until it has flown back, its bar and inspector too.
   const inFocus = looking && !editing && !review
+  const projectDir = useStore(store, (s) => s.project.dir)
   const { local, center } = useCameraBinding({
     view,
+    project: projectDir,
     rootRef,
     worldRef,
     itemsRef,
@@ -337,7 +339,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
 
   const panTool = useStore(store, (s) => s.tool === 'pan')
 
-  const projectDir = useStore(store, (s) => s.project.dir)
   useLayoutEffect(() => navigation.setScope(projects.shown ? null : projectDir), [navigation, projects.shown, projectDir])
   useLayoutEffect(() => {
     // A selected card is fitted as it is drawn close up: with its title, its prompt and a picture's control row, which

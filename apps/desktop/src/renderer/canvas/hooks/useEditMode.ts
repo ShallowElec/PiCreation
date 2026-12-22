@@ -475,7 +475,9 @@ export function useEditMode(m: EditMode) {
   // Only once per selection, and again once the card takes another shape, as a 9:16 picked for it makes it taller: later
   // pans are the user's, but a card that grew past the window's edge did so at their pick; and again once the inspector
   // is unfolded over it, which is the person's pick too. With motion reduced the camera cuts there (`glide`).
-  const cardChecked = useRef<string | null>(null)
+  // A card already brought is not brought again as the canvas opens anew (`View.brought`), which it does where the person
+  // left it; one selected as it opens, for the shot another page was at, is in sight from the first frame, not flown to.
+  const opening = useRef(true)
   // The draft's rect is a new object on every render: keyed on it, each render would cancel the frame the card is
   // measured in, and a canvas rendering every frame would never bring the card into sight. Its size is what is kept,
   // as last seen on the canvas: the editor and a focus view frame the picture themselves, whatever shape it takes there.
@@ -498,8 +500,11 @@ export function useEditMode(m: EditMode) {
   const shape = seenShape.current
   useLayoutEffect(() => {
     const key = drafting ? `draft ${shape}` : one ? `${one} ${shape} ${unfolded}` : soloFrame && `frame ${soloFrame} ${unfolded}`
-    if (key === null) cardChecked.current = null
-    if (cardChecked.current === key) return
+    if (key === null) view.brought = null
+    if (view.brought === key) {
+      opening.current = false
+      return
+    }
     // The camera waits for the press that selected the card to end, so a card being dragged is not moved.
     if (!still) return
     // Measured a frame later, once the inspector the selection opens has laid out, and once a glide of the camera, as
@@ -519,7 +524,9 @@ export function useEditMode(m: EditMode) {
       const drawn = framed && el ? [el, ...el.querySelectorAll('.frame-name')] : [...(el?.querySelectorAll(CARD_PARTS) ?? [])]
       const parts = drawn.map((e) => e.getBoundingClientRect())
       if (!root || !parts.length) return
-      cardChecked.current = key
+      view.brought = key
+      const opens = opening.current
+      opening.current = false
       const at = root.getBoundingClientRect()
       const left = Math.min(...parts.map((r) => r.left))
       const top = Math.min(...parts.map((r) => r.top))
@@ -547,7 +554,8 @@ export function useEditMode(m: EditMode) {
         const came = draftMove.current
         draftMove.current = { back: came && standsAt(cam, came.to) ? came.back : cam, to: next }
       }
-      view.glide(next, 240)
+      if (opens) view.setCamera(next)
+      else view.glide(next, 240)
     }
     frame = requestAnimationFrame(measure)
     return () => cancelAnimationFrame(frame)

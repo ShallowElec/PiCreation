@@ -91,6 +91,7 @@ function canvas(
   if (!p) throw new Error('not a picture')
   const item: Picture = { node, p, rect: nodeRect(node, p), frame: undefined }
   let items = new Map([['p', item]])
+  let solo = selected && !ghost && !frame && !text ? 'p' : null
   const store = new Store(
     {
       runs: [],
@@ -124,7 +125,7 @@ function canvas(
       items: [item],
       byId: items,
       restOf: (id) => items.get(id)?.rect ?? null,
-      solo: selected && !ghost && !frame && !text ? 'p' : null,
+      solo,
       frame,
       card: selected && text ? 'p' : null,
       ghost,
@@ -154,7 +155,13 @@ function canvas(
     items = new Map([['p', { ...item, rect: { ...item.rect, h }, frame }]])
     page.show(<Probe />)
   }
-  return { store, view, modes, held, reshape, write, item, editing: () => state.current?.editing ?? null }
+  /** Picture `id` selected on its own, or none, once another page has had the canvas's place when it is `left`. */
+  const select = (id: string | null, left = false) => {
+    if (left) page.show(null)
+    solo = id
+    page.show(<Probe />)
+  }
+  return { store, view, modes, held, reshape, write, select, item, editing: () => state.current?.editing ?? null }
 }
 
 it.each([
@@ -310,6 +317,22 @@ it.each([
   const before = view.camera.x
   frames(21)
   expect(view.camera.x - before).toBe(dx)
+})
+
+it.each<[string, [id: string | null, left?: boolean][], [number, number]]>([
+  ['selected after the one it opened with is flown to', [['q']], [0, 17]],
+  ['selected after it opened with none is flown to', [[null, true], ['q']], [0, 17]],
+  ['selected as it opens again, for the shot another page was at, is in sight from the first frame', [['q', true]], [17, 17]],
+  ['selected already as it opens again is left where the person has panned it', [['p', true]], [0, 0]],
+])('on the canvas, a card partly out of sight %s', (_, picks, [stands, heads]) => {
+  vi.stubGlobal('CSS', { escape: (s: string) => s })
+  // Its ports are 17 px under the tool rail.
+  const { view, select } = canvas(new Map(), { root: rootWith({ title: [80, 400], port: [55, 79] }) })
+  frames(21)
+  view.setCamera(START)
+  for (const pick of picks) select(...pick)
+  frames(1)
+  expect([view.camera.x - START.x, view.heading.x - START.x]).toEqual([stands, heads])
 })
 
 it('a selected card made taller, as a 9:16 picked for it makes it, brings the camera along until its foot shows again', () => {
