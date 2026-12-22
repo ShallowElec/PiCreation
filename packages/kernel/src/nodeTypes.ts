@@ -4,7 +4,7 @@
  * it here, never by a branch in the session. A node of a type nobody registered is kept as it is: its plugin may be
  * missing or off, and the page shows it as a card that says so.
  */
-import type { Change, EdgeRecord, NodeRecord, ProjectDocument } from '@picreation/core'
+import type { Change, EdgeRecord, NodeRecord, ProjectDocument, Restate } from '@picreation/core'
 import { explainIssues } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import type { Contribution } from './shared/api'
@@ -24,6 +24,8 @@ export interface NodeTypeDef {
   sockets?: { in: readonly string[]; out: readonly string[] }
   /** The param that says what the numbers in the others are counted in (`BusOptions.basis`), as a cut's `fps` does. */
   basis?: string
+  /** Says what a write replaced and left the way another version of the node says it (`BusOptions.restate`). */
+  restate?: Restate<NodeRecord>
   /** What `nodes` show in the place of `node` whenever they do not hold it, as its params would say it (`BusOptions.shown`). */
   shown?(node: NodeRecord, nodes: ProjectDocument['nodes']): Record<string, unknown> | undefined
 }
@@ -83,6 +85,11 @@ export class NodeTypes {
   basis(node: NodeRecord): unknown {
     const param = this.#types.get(node.type)?.def.basis
     return param && node.params[param]
+  }
+
+  /** How a version of `node` says what another says; see `BusOptions.restate`. */
+  restate(node: NodeRecord): Restate<NodeRecord> | undefined {
+    return this.#types.get(node.type)?.def.restate
   }
 
   /** What `doc` shows in the place of `node` whenever it does not hold it; see `BusOptions.shown`. */

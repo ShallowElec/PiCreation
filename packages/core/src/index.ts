@@ -21,5 +21,5 @@ export {
   type Position,
   type ProjectDocument,
 } from './document'
-export type { Conflict } from './history'
+export type { Conflict, Restate } from './history'
 export { CommandError, type Transaction } from './transaction'
