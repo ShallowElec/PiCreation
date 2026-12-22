@@ -10,44 +10,43 @@ import { transcribe } from '../film/transcribe'
 import type { KernelParts } from '../parts'
 import { runSpecSchema, type ProcessSupervisor } from '../processes'
 import type { Session } from '../session'
-import type { Principal } from '../shared/auth'
 import type { filmCalls } from '../shared/calls/film'
-import { activeCut, activeEpisode, filmSchema, replaceEpisode, type FilmExport } from '../shared/film'
-import { FILM } from '../shared/nodeTypes'
+import { filmId, readFilm, type FilmExport } from '../shared/film'
 import { KernelError, type ArgsOut, type Handlers } from '../shared/rpc'
 import type { FilmSource } from '../shared/timeline'
 
 type Output = ArgsOut<typeof filmCalls.exportFilm>[0]
 
-function savedCut(s: Session, output: Pick<Output, 'documentId' | 'episodeId' | 'cut'>) {
-  const film = filmSchema.safeParse(s.bus.document.nodes[FILM]?.params)
-  if (
-    s.documentId !== output.documentId ||
-    !film.success ||
-    film.data.activeEpisode !== output.episodeId ||
-    !equal(activeCut(activeEpisode(film.data)), output.cut)
-  )
-    throw new KernelError('conflict', '剪辑已更改，请重新检查')
+/** The cut of this id as it is stored, whether or not anyone has it open. */
+const cutOf = (s: Session, episodeId: string, cutId: string) =>
+  readFilm(s.bus.document.nodes)
+    .film.episodes.find((episode) => episode.id === episodeId)
+    ?.cuts.find((cut) => cut.id === cutId)
+
+function savedCut(s: Session, { documentId, episodeId, cut }: Pick<Output, 'documentId' | 'episodeId' | 'cut'>) {
+  if (s.documentId !== documentId || !equal(cutOf(s, episodeId, cut.id), cut)) throw new KernelError('conflict', '剪辑已更改，请重新检查')
 }
 
-/** Adds the record of a finished export to its episode, as the film is now: what was edited meanwhile stays. */
-async function keepRecord(s: Session, episodeId: string, record: FilmExport, principal: Principal | undefined): Promise<void> {
-  const film = filmSchema.safeParse(s.bus.document.nodes[FILM]?.params)
-  const episode = film.data?.episodes.find((item) => item.id === episodeId)
-  if (!film.success || !episode) throw new KernelError('conflict', '剧集已删除')
-  const updated = replaceEpisode(film.data, { ...episode, exports: [record, ...episode.exports] })
-  const result = s.execute({ command: 'film.save', documentId: s.documentId, baseRev: s.bus.rev, args: { film: updated } }, principal)
+/**
+ * Adds the record of a finished export to its episode. It is stored as what a run made is: undo takes back edits, never a
+ * finished export.
+ */
+async function keepRecord(s: Session, episodeId: string, { id, ...params }: FilmExport): Promise<void> {
+  if (!readFilm(s.bus.document.nodes).film.episodes.some((episode) => episode.id === episodeId))
+    throw new KernelError('conflict', '剧集已删除')
+  const result = s.bus.execute({
+    command: 'film.save',
+    args: { put: [{ id: filmId('export', episodeId, id), params }], remove: [] },
+    actor: 'system',
+  })
   if (!result.ok) throw new KernelError('conflict', '导出记录未保存')
   await s.project.saved()
   if (s.saved.state === 'failed') throw new KernelError('unavailable', '导出记录保存失败')
 }
 
 function savedVideoClip(s: Session, documentId: string, episodeId: string, cutId: string, clipId: string) {
-  const film = filmSchema.safeParse(s.bus.document.nodes[FILM]?.params)
-  const episode = film.success ? activeEpisode(film.data) : undefined
-  const cut = episode && activeCut(episode)
-  if (s.documentId !== documentId || !film.success || episode?.id !== episodeId || cut?.id !== cutId)
-    throw new KernelError('conflict', '剪辑已更改，请重新打开')
+  const cut = cutOf(s, episodeId, cutId)
+  if (s.documentId !== documentId || !cut) throw new KernelError('conflict', '剪辑已更改，请重新打开')
   const clip = cut.clips.find((item) => item.id === clipId)
   if (!clip || clip.excluded || !clip.source || clip.source.kind !== 'video') throw new KernelError('invalid', '请选择视频片段')
   return { cut, clip }
@@ -273,7 +272,7 @@ export function filmRoutes(
             ...(rendered.captions ? { subtitles: await readFile(rendered.captions, 'utf8') } : {}),
           }
           signal.throwIfAborted()
-          await keepRecord(s, episodeId, record, ctx.principal)
+          await keepRecord(s, episodeId, record)
         })
       }).job
     },

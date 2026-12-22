@@ -11,10 +11,9 @@ import { PrefsPersons } from './person'
 import { PrefsStore } from './prefs'
 import { lockProject } from './lock'
 import { MOVING_NOW, Projects } from './projects'
-import { activeEpisode, emptyFilm } from './shared/film'
+import { emptyEpisode, filmEdit, filmPlace, readFilm } from './shared/film'
 import { defaultRecipe, IMAGE } from './shared/image'
-import { FILM } from './shared/nodeTypes'
-import { STORY } from './shared/story'
+import { emptyCut } from './shared/timeline'
 import { Workspace } from './workspace'
 
 // Lets a test put a folder on another disk, which rename cannot move a folder onto or off, have copying there end
@@ -224,76 +223,42 @@ it('caps an island layout at 48 pictures', async () => {
   expect(summary?.layout.every((item) => item.thumb !== null && assets.has(item.thumb))).toBe(true)
 })
 
-it('summarizes the active episode and uses its selected take as the project cover', async () => {
-  const film = emptyFilm()
-  const episode = activeEpisode(film)
-  const chosen = asset(71)
-  episode.takes.push({
-    id: 'take-1',
-    shotId: 'shot-1',
-    source: { asset: chosen, kind: 'image', name: '选定画面' },
-    created: 1,
-    references: [],
-    notes: '',
-    by: '',
-  })
-  episode.shots.push({ id: 'shot-1', references: [], selected: 'take-1' })
-  episode.cuts[0]!.clips.push({
+it('summarizes every episode and uses the first take chosen as the project cover', async () => {
+  const { film } = readFilm({})
+  const blank = { number: '', action: '', source: '', people: '', scene: '', sound: '', duration: '', references: '', imageIds: [] }
+  const source = (n: number) => ({ asset: asset(n), kind: 'image' as const, name: '画面' })
+  const clip = {
     id: 'clip-1',
     name: '镜头 1',
-    source: { asset: asset(72), kind: 'image', name: '时间线画面' },
+    source: source(72),
     inFrame: 0,
     frames: 48,
     speed: 1,
-    fit: 'cover',
-    transition: 'cut',
+    fit: 'cover' as const,
+    transition: 'cut' as const,
     transitionFrames: 0,
     volume: 1,
-  })
-  film.episodes.push({ ...episode, id: 'episode-2', name: '第 2 集', story: { title: '', script: '', shots: [] } })
-  const nodes: NodeRecord[] = [
+  }
+  const cuts = [{ ...emptyCut('cut-1'), clips: [clip] }]
+  const story = (...ids: string[]) => ({ title: '潮汐来信', script: '', shots: ids.map((id) => ({ id, ...blank })) })
+  const take = { id: 'take-1', shotId: 'shot-3', source: source(71), created: 1, references: [], notes: '', by: '' }
+  const episodes = [
+    { ...film.episodes[0]!, cuts, story: story('shot-1', 'shot-2') },
     {
-      id: STORY,
-      type: STORY,
-      position: { x: 0, y: 0 },
-      params: {
-        title: '潮汐来信',
-        script: '',
-        shots: [
-          {
-            id: 'shot-1',
-            number: '1',
-            action: '',
-            source: '',
-            people: '',
-            scene: '',
-            sound: '',
-            duration: '',
-            references: '',
-            imageIds: [],
-          },
-          {
-            id: 'shot-2',
-            number: '2',
-            action: '',
-            source: '',
-            people: '',
-            scene: '',
-            sound: '',
-            duration: '',
-            references: '',
-            imageIds: [],
-          },
-        ],
-      },
+      ...emptyEpisode('episode-2', '第 2 集'),
+      cuts,
+      story: story('shot-3'),
+      takes: [take],
+      shots: [{ id: 'shot-3', references: [], selected: 'take-1' }],
     },
-    { id: FILM, type: FILM, position: { x: 0, y: 0 }, params: film },
-    picture(73, 1),
   ]
-  await project(join(folder, 'Series'), '潮汐来信', nodes)
+  const records = filmEdit(film, { ...film, episodes }, {}, 1).put.map(({ id, params }): NodeRecord => {
+    return { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params }
+  })
+  await project(join(folder, 'Series'), '潮汐来信', [...records, picture(73, 1)])
 
   const [summary] = await library.list(OWNER)
-  expect(summary).toMatchObject({ cover: chosen, shots: 2, duration: 2, episodes: 2 })
+  expect(summary).toMatchObject({ cover: asset(71), shots: 3, duration: 4, episodes: 2, pictures: 1 })
 })
 
 it('tells when each project was made, which saving it leaves as it was', async () => {

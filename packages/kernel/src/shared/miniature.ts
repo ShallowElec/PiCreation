@@ -5,10 +5,8 @@
  */
 import type { NodeRecord } from '@picreation/core'
 import { LAYOUT_LIMIT, type ProjectSummary } from './api'
-import { activeCut, activeEpisode, filmSchema } from './film'
+import { activeCut, filmId, readFilm, type Episode } from './film'
 import { IMAGE, isPictureAsset, isVideo, nodeRect, readImage, shownResult, stillOf } from './image'
-import { FILM } from './nodeTypes'
-import { STORY, storySchema, type StoryShot } from './story'
 import { pictureLength, type FilmSource } from './timeline'
 
 const NOWHERE = { x: 0, y: 0, w: 0, h: 0 }
@@ -68,42 +66,43 @@ function first<T>(items: readonly T[], look: (item: T) => string | undefined): s
 }
 
 /**
- * What a project's card says of its film. The cover is the picture the film opens with: that of the open episode's
- * first shot to have one, the version in use or else its card's, as 剪辑 places it; without any, that of its cut or of the
- * cut's last export. Any other project's is the newest picture on its canvas, and without a picture there are the first
- * words of its script.
+ * What a project's card says of its film, all its episodes together, in their order. The cover is the picture the film
+ * opens with: that of the first shot to have one, the version in use or else its card's, as 剪辑 places it; without any,
+ * that of a cut or of a cut's last export. Any other project's is the newest picture on its canvas, and without a picture
+ * there are the first words of its script. Of each episode's cuts the first counts, as which one is open is each
+ * person's own.
  */
 export function filmSummary(
   nodes: Readonly<Record<string, unknown>>,
 ): Pick<ProjectSummary, 'cover' | 'words' | 'shots' | 'duration' | 'episodes'> {
-  const params = (id: string) => (isObject(nodes[id]) ? nodes[id]['params'] : undefined)
-  const story = storySchema.safeParse(params(STORY)).data
-  const film = filmSchema.safeParse(params(FILM)).data
-  const episode = film && activeEpisode(film)
-  const cut = episode && activeCut(episode)
+  const { episodes } = readFilm(nodes).film
+  const written = episodes.filter((episode) => nodes[filmId('story', episode.id)])
   const cards = Object.values(nodes).filter(isPicture)
-  const ofShot = ({ id }: StoryShot) => {
-    const selected = episode?.shots.find((shot) => shot.id === id)?.selected
-    const take = episode?.takes.find((t) => t.id === selected)
-    if (take) return stillIn(take.source)
-    return first(
-      cards.filter((card) => isObject(card.params) && card.params['shotId'] === id),
-      stillOn,
-    )
-  }
-  const clips = cut?.clips.filter((clip) => !clip.excluded) ?? []
-  const exports = episode?.exports.filter((e) => e.cutId === cut?.id).toReversed() ?? []
+  const ofShots = ({ story, shots, takes }: Episode) =>
+    first(story.shots, ({ id }) => {
+      const selected = shots.find((shot) => shot.id === id)?.selected
+      const take = takes.find((t) => t.id === selected)
+      if (take) return stillIn(take.source)
+      return first(
+        cards.filter((card) => isObject(card.params) && card.params['shotId'] === id),
+        stillOn,
+      )
+    })
+  const cuts = episodes.map(activeCut)
+  const clips = cuts.flatMap((cut) => cut.clips.filter((clip) => !clip.excluded))
+  const exports = episodes.flatMap((episode) => episode.exports.filter((e) => e.cutId === episode.activeCut))
   const cover =
-    first(story?.shots ?? [], ofShot) ??
+    first(episodes, ofShots) ??
     first(clips, ({ source }) => source && stillIn(source)) ??
     first(exports, ({ stills: [still] }) => still && stillIn(still)) ??
     // Nodes keep the order they were added in, so the last is the newest.
     first(cards.toReversed(), stillOn)
+  const playable = cuts.filter((cut) => cut.clips.some((clip) => !clip.excluded && clip.source))
   return {
     cover,
-    words: cover ? undefined : story?.script.trim().slice(0, WORDS) || undefined,
-    shots: story?.shots.length,
-    duration: cut && clips.some(({ source }) => source) ? pictureLength(cut) / cut.fps : undefined,
-    episodes: film && film.episodes.length > 1 ? film.episodes.length : undefined,
+    words: cover ? undefined : first(episodes, ({ story }) => story.script.trim().slice(0, WORDS) || undefined),
+    shots: written.length ? written.reduce((shots, { story }) => shots + story.shots.length, 0) : undefined,
+    duration: playable.reduce((seconds, cut) => seconds + pictureLength(cut) / cut.fps, 0) || undefined,
+    episodes: episodes.length > 1 ? episodes.length : undefined,
   }
 }

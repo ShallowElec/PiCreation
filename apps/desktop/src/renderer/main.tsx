@@ -5,7 +5,7 @@ import './collaboration/collaboration.css'
 import './ui/ui.css'
 import './home/home.css'
 import { chineseIssues } from '@picreation/plugin-api/issues'
-import { StrictMode, useState } from 'react'
+import { StrictMode, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { logFrom } from './actions/commands'
 import { importedReport } from './actions/projects'
@@ -13,6 +13,7 @@ import { Canvas } from './canvas/Canvas'
 import { AwaitedPicture } from './canvas/hooks/useAwaitedStart'
 import { Navigation } from './canvas/navigation'
 import { View } from './canvas/view'
+import { useViewReport } from './canvas/viewReport'
 import { ExportRecord } from './film/ExportDialog'
 import { followExports } from './film/exports'
 import { FilmWorkspace } from './film/FilmWorkspace'
@@ -30,6 +31,13 @@ import { shell } from './shell'
 import { connect, useStore, type Store } from './store'
 import { StoryEditor } from './storyboard/StoryEditor'
 import { OnServer } from './ui/labels'
+
+/** A workspace beside the canvas, which reports what is open in it as the canvas reports its own view. */
+function Beside({ store, view, children }: { store: Store; view: View; children: ReactNode }) {
+  const selected = useStore(store, (s) => s.selected)
+  useViewReport({ store, view, selected, free: () => null })
+  return children
+}
 
 function App({ store }: { store: Store }) {
   const [view] = useState(() => new View())
@@ -52,10 +60,10 @@ function App({ store }: { store: Store }) {
             <ProjectsHome store={store} />
           ) : workspace === 'canvas' ? (
             <Canvas store={store} view={view} navigation={navigation} />
-          ) : workspace === 'edit' ? (
-            <FilmWorkspace store={store} />
           ) : (
-            <StoryEditor store={store} mode={workspace} view={view} />
+            <Beside store={store} view={view}>
+              {workspace === 'edit' ? <FilmWorkspace store={store} /> : <StoryEditor store={store} mode={workspace} view={view} />}
+            </Beside>
           )}
         </Stage>
         <Corners store={store} view={view} navigation={navigation} />

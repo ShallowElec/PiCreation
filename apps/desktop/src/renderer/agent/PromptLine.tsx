@@ -111,7 +111,7 @@ export function PromptLine({
           store={store}
           receipt={receipt}
           undone={undone.has(receipt.turn)}
-          onUndo={() => void act.undoTurn(receipt.turn).then((done) => done && setUndone((u) => new Set(u).add(receipt.turn)))}
+          onUndo={() => void act.undoTurn(store, receipt.turn).then((done) => done && setUndone((u) => new Set(u).add(receipt.turn)))}
           onRetry={retry ? () => send(retry, false) : undefined}
           onDismiss={() => {
             setAt(-1)

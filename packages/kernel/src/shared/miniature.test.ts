@@ -1,10 +1,8 @@
 import type { NodeRecord } from '@picreation/core'
 import { expect, it } from 'vitest'
-import { activeCut, activeEpisode, emptyFilm, type Episode } from './film'
+import { activeCut, filmEdit, filmId, filmPlace, readFilm, type Episode } from './film'
 import { IMAGE } from './image'
 import { filmSummary } from './miniature'
-import { FILM } from './nodeTypes'
-import { STORY } from './story'
 import type { FilmClip, FilmSource } from './timeline'
 
 const asset = (name: string) => `${name.repeat(64)}.png`
@@ -19,17 +17,18 @@ const card = (name: string, shotId?: string): NodeRecord => ({
 
 const SHOT = { number: '', action: '', source: '', people: '', scene: '', sound: '', duration: '', references: '', imageIds: [] }
 const story = (script: string, shots: string[] = []): NodeRecord => ({
-  id: STORY,
-  type: STORY,
+  id: filmId('story', 'episode-1'),
+  type: 'story',
   position: { x: 0, y: 0 },
   params: { title: '', script, shots: shots.map((id) => ({ ...SHOT, id })) },
 })
 
-/** The film's node, its open episode as `change` leaves it. */
-function film(change: (episode: Episode) => void): NodeRecord {
-  const params = emptyFilm()
-  change(activeEpisode(params))
-  return { id: FILM, type: FILM, position: { x: 0, y: 0 }, params }
+/** The records of a film whose episode is as `change` leaves it. */
+function film(change: (episode: Episode) => void): NodeRecord[] {
+  const { film } = readFilm({})
+  const changed = structuredClone(film)
+  change(changed.episodes[0]!)
+  return filmEdit(film, changed, {}, 1).put.map(({ id, params }) => ({ id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params }))
 }
 
 function use(episode: Episode, shotId: string, source: FilmSource): void {
@@ -44,7 +43,15 @@ const place = (episode: Episode, clip: Partial<FilmClip> & { id: string }) =>
 
 function exported(episode: Episode, id: string, first: FilmSource): void {
   const stills = [first, still('0'), still('0')]
-  const of = { cutId: episode.activeCut, created: 1, video: still('0'), frames: 48, fps: 24, audio: true, black: [] }
+  const of = {
+    cutId: episode.activeCut,
+    created: episode.exports.length + 1,
+    video: still('0'),
+    frames: 48,
+    fps: 24,
+    audio: true,
+    black: [],
+  }
   episode.exports.push({ id, name: id, stills, ...of })
 }
 
@@ -56,7 +63,7 @@ it.each<[string, NodeRecord[]]>([
     [
       story('', ['one', 'two']),
       card('b', 'one'),
-      film((episode) => {
+      ...film((episode) => {
         use(episode, 'two', still('c'))
         use(episode, 'one', still('a'))
         place(episode, { id: 'clip', source: still('d') })
@@ -70,7 +77,7 @@ it.each<[string, NodeRecord[]]>([
     [
       story('', ['one']),
       card('b'),
-      film((episode) => {
+      ...film((episode) => {
         place(episode, { id: 'left out', source: still('c'), excluded: true })
         place(episode, { id: 'empty' })
         place(episode, { id: 'clip', source: still('a') })
@@ -81,7 +88,7 @@ it.each<[string, NodeRecord[]]>([
     'the first still of the cut’s last export when the cut has no picture',
     [
       card('b'),
-      film((episode) => {
+      ...film((episode) => {
         exported(episode, 'first', still('c'))
         exported(episode, 'last', still('a'))
       }),
