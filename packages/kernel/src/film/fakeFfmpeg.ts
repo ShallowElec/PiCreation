@@ -15,7 +15,8 @@ const write = (file: string) => writeFile(file, new Uint8Array(HEADS[extname(fil
 
 /**
  * It lists `encoders`; `refuses` says which of them fail here, at what width, in their trial or on the film; `state` is
- * what there is to a file, by its path; and what it is asked to export comes out as `film` says.
+ * what there is to a file, by its path, or to a filter it is asked about; and what it is asked to export comes out as
+ * `film` says.
  */
 export function fakeFfmpeg(
   film: Cut,
@@ -31,6 +32,7 @@ export function fakeFfmpeg(
     | 'in mono'
     | 'short of sound'
     | 'too large for the disk'
+    | 'an unknown filter'
   > = {},
 ) {
   const runs: string[][] = []
@@ -59,6 +61,10 @@ export function fakeFfmpeg(
           },
         ]
         onLine?.('stdout', JSON.stringify({ format: { duration: `${duration}` }, streams }))
+        return { code: 0, tail: [] }
+      }
+      if (states.includes('an unknown filter')) {
+        onLine?.('stdout', "Unknown filter 'subtitles'.")
         return { code: 0, tail: [] }
       }
       const width = Number(/color=s=(\d+)x/.exec(args.join(' '))?.[1] ?? film.width)

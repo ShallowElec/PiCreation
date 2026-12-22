@@ -226,6 +226,13 @@ function audioEncoderFor(format: ExportFormat, encoders: readonly string[]): str
   return preferred.find((encoder) => encoders.includes(encoder))
 }
 
+/** Whether FFmpeg can draw captions, which one built without libass cannot, as Homebrew's is. Asked, it says so and exits with 0. */
+async function drawsCaptions(runtime: FilmRuntime): Promise<boolean> {
+  const said: string[] = []
+  await run(runtime, ['-h', 'filter=subtitles'], { onLine: (_stream, line) => said.push(line) })
+  return !said.some((line) => line.startsWith('Unknown filter'))
+}
+
 /** Checks timeline geometry and only resolves opaque asset ids; paths never enter the timeline. */
 export async function preflightCut(
   cutInput: Cut,
@@ -247,6 +254,8 @@ export async function preflightCut(
   if (options?.runtime && sounds.length && !audioEncoderFor(format, options.runtime.encoders)) {
     errors.push({ code: 'encoder', message: '本机没有可用的音频编码器' })
   }
+  if (options?.runtime && options.captions === 'burn' && srtOf(cut) && !(await drawsCaptions(options.runtime)))
+    errors.push({ code: 'caption-burn', message: '当前 FFmpeg 不支持烧录字幕，请改用「内嵌字幕」或「单独 SRT」' })
   for (const [index, clip] of clips.entries()) {
     if (!clip.source) {
       errors.push({ code: 'empty-clip', message: '镜头没有媒体', item: clip.id })

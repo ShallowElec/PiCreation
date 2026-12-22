@@ -109,6 +109,18 @@ describe('film render', () => {
     expect(silent.errors).not.toContainEqual(expect.objectContaining({ message: '本机没有可用的音频编码器' }))
   })
 
+  it.each([
+    ['refuses captions to be burned in', 'burn', 1, ['当前 FFmpeg 不支持烧录字幕，请改用「内嵌字幕」或「单独 SRT」']],
+    ['takes captions to be embedded', 'embedded', 1, []],
+    ['takes a film without captions', 'burn', 0, []],
+  ] as const)('%s when FFmpeg cannot draw them', async (_, captions, count, said) => {
+    const value = cut(video(media('mp4', 'c')), video(media('mp4', 'c')), sound(media('wav', 'd')))
+    value.captions.length = count
+    const { runtime } = fakeFfmpeg(value, ['libx264', 'aac'], undefined, { 'filter=subtitles': 'an unknown filter' })
+    const { errors } = await preflightCut(value, async () => '/approved/media', { runtime, captions })
+    expect(errors.map(({ message }) => message)).toEqual(said)
+  })
+
   const h264 = ['libsvtav1', 'libx264', 'h264_videotoolbox', 'h264_mf', 'h264_amf', 'h264_vaapi', 'h264_qsv', 'h264_nvenc']
   it.each([
     { listed: h264, broken: [], encoder: 'h264_nvenc', codec: 'H.264' },
