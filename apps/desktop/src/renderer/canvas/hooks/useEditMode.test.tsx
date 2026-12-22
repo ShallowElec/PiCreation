@@ -335,6 +335,18 @@ it.each<[string, [id: string | null, left?: boolean][], [number, number]]>([
   expect([view.camera.x - START.x, view.heading.x - START.x]).toEqual([stands, heads])
 })
 
+it('a selected card is brought into sight again as the canvas opens in a window made smaller meanwhile', () => {
+  vi.stubGlobal('CSS', { escape: (s: string) => s })
+  const root = Object.assign(rootWith({ title: [800, 1120], out: [1122, 1150] }), { clientWidth: 1600, clientHeight: 1000 })
+  const { view, select } = canvas(new Map(), { root })
+  frames(21)
+  Object.assign(root, { clientWidth: 1100 })
+  select('p', true)
+  view.setViewport({ w: 1100, h: 1000 })
+  frames(1)
+  expect(view.camera).toEqual({ ...START, x: START.x - 74 })
+})
+
 it('a selected card made taller, as a 9:16 picked for it makes it, brings the camera along until its foot shows again', () => {
   vi.stubGlobal('CSS', { escape: (s: string) => s })
   let bottom = 300

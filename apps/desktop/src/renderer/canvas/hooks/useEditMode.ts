@@ -476,7 +476,8 @@ export function useEditMode(m: EditMode) {
   // pans are the user's, but a card that grew past the window's edge did so at their pick; and again once the inspector
   // is unfolded over it, which is the person's pick too. With motion reduced the camera cuts there (`glide`).
   // A card already brought is not brought again as the canvas opens anew (`View.brought`), which it does where the person
-  // left it; one selected as it opens, for the shot another page was at, is in sight from the first frame, not flown to.
+  // left it, unless the window was made smaller meanwhile, where the inspector may stand over it. That card, or one
+  // selected for the shot another page was at, is in sight from the first frame, not flown to.
   const opening = useRef(true)
   // The draft's rect is a new object on every render: keyed on it, each render would cancel the frame the card is
   // measured in, and a canvas rendering every frame would never bring the card into sight. Its size is what is kept,
@@ -500,7 +501,10 @@ export function useEditMode(m: EditMode) {
   const shape = seenShape.current
   useLayoutEffect(() => {
     const key = drafting ? `draft ${shape}` : one ? `${one} ${shape} ${unfolded}` : soloFrame && `frame ${soloFrame} ${unfolded}`
-    if (key === null) view.brought = null
+    const canvas = rootRef.current
+    // Until the canvas has been drawn, the view still has the size it was left at (`useCameraBinding`).
+    const smaller = canvas !== null && (canvas.clientWidth < view.viewport.w || canvas.clientHeight < view.viewport.h)
+    if (key === null || (opening.current && smaller)) view.brought = null
     if (view.brought === key) {
       opening.current = false
       return
