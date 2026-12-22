@@ -240,6 +240,8 @@ export function filmRoutes(
         await inFolder('film-', async (dir) => {
           const rendered = await renderCut({ cut, dir, runtime: tools, resolve: resolveAsset(s), format, captions, signal, progress })
           const { width, height, frames, duration, audio, black, framesAt } = rendered.inspection
+          // Before each copy: the project keeps one that a cancelled export made until its unused files are cleaned.
+          signal.throwIfAborted()
           const stills = await Promise.all(
             [framesAt.first, framesAt.middle, framesAt.last].map(async (path, i): Promise<FilmSource> => ({
               kind: 'image',
@@ -247,6 +249,7 @@ export function filmRoutes(
               name: ['首帧', '中间帧', '尾帧'][i]!,
             })),
           )
+          signal.throwIfAborted()
           const video: FilmSource = {
             kind: 'video',
             asset: await s.project.putFile(rendered.output),
