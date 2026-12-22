@@ -1867,9 +1867,12 @@ it('tells the pages of a kernel on the server when its gateway says the machine 
     () => undefined,
     (listener) => listeners.push(listener),
   )
+  const project = join(other, 'projects', '海边')
+  await mkdir(project, { recursive: true })
   const kernel = await createKernel({
     dataDir: join(other, 'data'),
     projectsDir: join(other, 'projects'),
+    project,
     version: '1.2.3',
     principalHeader: true,
     gateway,
