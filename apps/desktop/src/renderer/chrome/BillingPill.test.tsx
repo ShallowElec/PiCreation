@@ -4,6 +4,7 @@ import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
+import { FilmWorkspace } from '../film/FilmWorkspace'
 import { CANVAS } from '../places/places'
 import { Store } from '../store'
 import { BillingPills } from './BillingPill'
@@ -92,6 +93,12 @@ it('shows a billed machine in a session with its cost and idle countdown, and ta
   expect(shown.text()).not.toContain('自己的')
   await shown.click(shown.said().find((name) => name.includes('机房'))!)
   expect(store.state.place).toEqual({ place: 'engines', section: 'engine', setting: MACHINE.id, from: CANVAS })
+})
+
+it('shows in the bar of 剪辑 as well', () => {
+  const { store } = pills([MACHINE])
+  store.set({ documentId: 'document', doc: { nodes: {}, edges: {} }, rev: 0, project: { name: '潮汐来信', dir: '/projects/tide' } })
+  expect(mount(<FilmWorkspace store={store} />).text()).toContain('机房')
 })
 
 it('says 生成中 while a job holds the idle countdown', () => {
