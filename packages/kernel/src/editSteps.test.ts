@@ -151,7 +151,7 @@ function editSteps(
     invoke: invoker({ 'cut.plan': plan, ...handlers }),
     backends: { checkTask: async () => ({ ok: true }), ...backends } as EditStepsDeps['backends'],
     codec,
-    assetPath: (asset) => join(ROOT, asset),
+    assetPath: async (asset) => join(ROOT, asset),
     requests,
     spend,
   })

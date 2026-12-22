@@ -7,6 +7,7 @@ import { API_VERSION, type ModelEntry } from '@picreation/plugin-api'
 import sharp, { type Sharp } from 'sharp'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { extract } from './extract'
+import { lies, photo, UPRIGHT } from './fakePhoto'
 import { createKernel, type Kernel } from './kernel'
 import type { BackendInfo, RunState } from './shared/api'
 import { NAMING, type ExportOptions } from './shared/delivery'
@@ -94,12 +95,13 @@ const recipe = (prompt: string, seed: number): Recipe => ({
   seed,
 })
 
-/** Adds a picture of `width`×`height` that was made from a recipe (or imported, without one); returns its id. */
-async function picture(name: string, made: Recipe | null, width = 64, height = 48, at = { x: 0, y: 0 }): Promise<string> {
-  const png = await sharp({ create: { width, height, channels: 3, background: '#c0603a' } })
-    .png()
-    .toBuffer()
-  const asset = await kernel.importImage(new Uint8Array(png))
+/**
+ * Adds a picture that shows `width`×`height`, in one colour unless `file` is given, that was made from a recipe (or
+ * imported, without one); returns its id.
+ */
+async function picture(name: string, made: Recipe | null, width = 64, height = 48, at = { x: 0, y: 0 }, file?: Sharp): Promise<string> {
+  const png = (file ?? sharp({ create: { width, height, channels: 3, background: '#c0603a' } })).png()
+  const asset = await kernel.importImage(new Uint8Array(await png.toBuffer()))
   const params: ImageParams = {
     name,
     recipe: made,
@@ -281,15 +283,16 @@ describe('a picture made by a backend that describes what it ran', () => {
 })
 
 describe('made pictures', () => {
-  it('carry their recipe and seed in the file, which importing it reads back', async () => {
-    const made = fitRecipe(
-      { ...defaultRecipe({ model: '', tier: '', width: 128, height: 96, count: 1 }, backend, '雾中灯塔'), seed: 42 },
-      backend,
-    )
+  /** Runs a new card with `changes` to its recipe, over `init` when given; gives its recipe and the file of its result. */
+  async function run(changes: Partial<Recipe>, init?: string): Promise<{ made: Recipe; asset: string }> {
+    const plain = defaultRecipe({ model: '', tier: '', width: 128, height: 96, count: 1 }, backend, '雾中灯塔')
+    const made = fitRecipe({ ...plain, ...changes }, backend)
     const params: ImageParams = { name: '塔', recipe: made, results: [], current: 0, size: 260, steps: [], outputs: {} }
     const created = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 2000 }, params } })
     if (!created.ok) throw new Error(created.message)
     const id = (created.result as { id: string }).id
+    if (init)
+      await kernel.execute({ command: 'edge.connect', args: { from: { node: init, port: 'image' }, to: { node: id, port: 'init' } } })
     let seen = false
     const done = new Promise<RunState[]>((resolve) =>
       kernel.on('runs', (runs) => {
@@ -299,9 +302,18 @@ describe('made pictures', () => {
     )
     await kernel.run([id])
     await done
-    const result = readImage((await kernel.session()).document.nodes[id])?.results[0]
-    const info = await kernel.pictureInfo(result?.asset ?? '')
-    expect(info).toMatchObject({ importer: 'PiCreation 生成参数', recipe: { ...made, seed: 42 } })
+    return { made, asset: readImage((await kernel.session()).document.nodes[id])?.results[0]?.asset ?? '' }
+  }
+
+  it('carry their recipe and seed in the file, which importing it reads back', async () => {
+    const { made, asset } = await run({ seed: 42 })
+    expect(await kernel.pictureInfo(asset)).toMatchObject({ importer: 'PiCreation 生成参数', recipe: { ...made, seed: 42 } })
+  })
+
+  it('are drawn over a photo as it shows, not as the camera stored it', async () => {
+    const taken = await picture('照片', null, 40, 20, { x: 0, y: 0 }, photo(6))
+    const { asset } = await run({ width: 128, height: 64, strength: 0 }, taken)
+    expect(await lies(kernel.assetPath(asset) ?? '')).toEqual({ ...UPRIGHT, size: '128×64' })
   })
 })
 

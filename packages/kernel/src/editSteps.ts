@@ -120,8 +120,8 @@ export interface EditStepsDeps {
   backends: Pick<Backends, 'checkTask' | 'checkRedraw' | 'checkInstruct' | 'task' | 'redraw' | 'instruct'>
   /** The kernel's picture codec, with writing in the format a path's extension names. */
   codec: Codec & { write(bitmap: Bitmap, path: string): Promise<void> }
-  /** The file of a project asset; null when the project has none of that id. */
-  assetPath(asset: string): string | null
+  /** The file to hand on for a project asset, a picture's upright; null when the project has none of that id. */
+  assetPath(asset: string): Promise<string | null>
   /** Where a run's folder is made, in its plugin's folder of calls. */
   requests: Pick<RequestFolders, 'folder'>
   /** The budget gate, which each engine call a step makes goes through. */
@@ -255,7 +255,7 @@ export class EditSteps implements StepRuns {
    */
   async check(job: StepJob): Promise<StepCheck[]> {
     let input: StepMedia | string = job.input
-      ? { ...this.#media(job.input), path: this.#d.assetPath(job.input.asset) ?? '' }
+      ? { ...this.#media(job.input), path: (await this.#d.assetPath(job.input.asset)) ?? '' }
       : '图片还没有结果'
     const checks: StepCheck[] = []
     for (const step of job.steps) {
@@ -275,7 +275,7 @@ export class EditSteps implements StepRuns {
     let input = job.input
     const room = { left: hooks.weighed ?? [] }
     for (const [i, step] of steps.entries()) {
-      const path = this.#d.assetPath(input.asset)
+      const path = await this.#d.assetPath(input.asset)
       if (!path) throw new Error('要编辑的图在项目里找不到了')
       const media = { ...this.#media(input), path }
       const prepared = await this.#prepare(step, media, job)
@@ -600,7 +600,7 @@ export class EditSteps implements StepRuns {
     for (const key of assetFields(c)) {
       const asset = valid.data[key]
       if (typeof asset !== 'string') continue
-      const file = this.#d.assetPath(asset)
+      const file = await this.#d.assetPath(asset)
       if (!file) return { blocker: '这一步用到的文件在项目里找不到了' }
       assets[key] = file
     }

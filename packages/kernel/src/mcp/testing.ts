@@ -25,7 +25,7 @@ export const testServer = (options: Partial<McpOptions>): Mcp =>
     dispatcher: { call: () => Promise.reject(new Error('no tool is called')), taskTurn: () => 'turn' },
     client: () => undefined,
     spent: () => [],
-    assetPath: () => null,
+    assetPath: async () => null,
     skills: NO_SKILLS,
     warn: () => undefined,
     ...options,

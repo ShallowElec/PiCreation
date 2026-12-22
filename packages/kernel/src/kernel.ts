@@ -146,6 +146,7 @@ import { DEFAULT_NET, defaultPreferences, defaultSettings, renamedSettings } fro
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import type { ThumbWidth } from './shared/thumbs'
 import { thumbnails } from './thumbs'
+import { uprightCopies } from './upright'
 import { Dispatcher, Plans, startTask } from './tools/dispatcher'
 import { editTools } from './tools/edit'
 import { editPicture } from './tools/editPicture'
@@ -617,6 +618,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   // Backends, the library and the queue tell the plugins of changes, and the plugins are built from them, so these
   // closures reach `plugins`, which is built before any of them is called.
   const health = new ProviderHealth(() => emit('plugins', plugins.info()))
+  const upright = uprightCopies(join(dataDir, 'upright'))
   const backends = new Backends(
     (plugin, account) => plugins.credentialsOf(plugin, account),
     (info) => {
@@ -640,6 +642,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     options.principalHeader ? undefined : OWNER,
     (plugin, message) => logs.add(plugin, 'warn', message),
     naming,
+    // A worker may run where sharp does not load, and its clients hand it pictures that are upright.
+    options.worker ? undefined : upright,
   )
   const settings = (account: string): Settings => persons.get(account).settings ?? defaultSettings(runnableModels(backends.info(account)))
   /**
@@ -809,13 +813,18 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     (error) =>
       logs.add('kernel', 'warn', `could not tell how the library stands: ${error instanceof Error ? error.message : String(error)}`),
   )
+  /** The file of the open project's asset `id` for a plugin or an agent, to which a picture goes upright. */
+  const handed = async (id: string) => {
+    const path = session?.project.assetPath(id)
+    return path ? upright(path) : null
+  }
   // Checks and runs edit steps in their plugins' processes, and answers the redraws and engine calls those runs make.
   const steps = new EditSteps({
     contributions,
     invoke: (plugin, step, method, args, options) => plugins.invoke(plugin, `editStep:${step}`, method, args, options),
     backends,
     codec,
-    assetPath: (asset) => session?.project.assetPath(asset) ?? null,
+    assetPath: handed,
     requests,
     spend: { run: (request, allowance) => spend.run(request, allowance) },
   })
@@ -1214,7 +1223,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     dispatcher,
     client: (account) => views.active(account)?.client,
     spent: (actor) => current().ledger.spent(actor),
-    assetPath: (id) => session?.project.assetPath(id) ?? null,
+    assetPath: handed,
     skills,
     warn: (message) => logs.add('kernel', 'warn', message),
   })

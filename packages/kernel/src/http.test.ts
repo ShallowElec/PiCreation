@@ -10,6 +10,7 @@ import type { NodeRecord } from '@picreation/core'
 import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
+import { lies, photo, UPRIGHT } from './fakePhoto'
 import { basePath, platform, RPC_BODY_LIMIT, serve, type Server } from './http'
 import { FORMAT } from './formats'
 import type { KernelReport, ShellMessage } from './cli'
@@ -1909,6 +1910,14 @@ describe('the MCP endpoint', () => {
     ],
   ])('answers %s with %i', async (_, status, headers) => {
     expect((await post(await headers(), 'tools/list')).status).toBe(status)
+  })
+
+  it('gives an agent the file of a photo as it shows, not as the camera stored it', async () => {
+    const asset = await kernel.importImage(new Uint8Array(await photo(6).jpeg().toBuffer()))
+    const headers = { authorization: `Bearer ${(await agentToken(['view'])).token}` }
+    const { messages } = await post(headers, 'resources/read', { uri: `picreation://asset/${asset}` })
+    const { contents } = messages[0]?.result as { contents: { blob: string }[] }
+    expect(await lies(Buffer.from(contents[0]?.blob ?? '', 'base64'))).toEqual(UPRIGHT)
   })
 
   it.each<[string, (token: string) => [string, RequestInit]]>([

@@ -589,13 +589,13 @@ export class Backends {
   /** How to reach each backend of a remote machine: its machine's proxy. */
   readonly #proxies = new Map<string, BackendCalls>()
   /**
-   * Every request leaves for the backend it goes to, its plugin's host or its machine's proxy, in that backend's ids,
-   * whichever of the kernel's paths made it.
+   * Every request leaves for the backend it goes to, its plugin's host or its machine's proxy, as `#handed` gives it,
+   * whichever of the kernel's paths made it. `describe` only names the pictures, which go by their own names.
    */
   readonly #calls: BackendCalls = {
-    check: (backend, request, credentials) => this.#to(backend).check(backend, this.#inOwnIds(backend, request), credentials),
+    check: async (backend, request, credentials) => this.#to(backend).check(backend, await this.#handed(backend, request), credentials),
     describe: (backend, request) => this.#to(backend).describe(backend, this.#inOwnIds(backend, request)),
-    generate: (backend, request, call) => this.#to(backend).generate(backend, this.#inOwnIds(backend, request), call),
+    generate: async (backend, request, call) => this.#to(backend).generate(backend, await this.#handed(backend, request), call),
     balance: (backend, credentials) => this.#to(backend).balance(backend, credentials),
     checkKey: async (backend, credentials) => (await this.#to(backend).checkKey?.(backend, credentials)) ?? false,
     libraryCall: (backend, method, args) => this.#to(backend).libraryCall(backend, method, args),
@@ -608,6 +608,7 @@ export class Backends {
   readonly #refusals = new Map<string, string>()
   /** The id a worker's clients know a choice of no file by whose own id holds a path (constructor). */
   readonly #naming: ((backend: string, id: string) => string) | undefined
+  readonly #upright: (file: string) => Promise<string>
 
   /**
    * `credentials` are what a plugin's backends sign in with for an account. A call that names no account, as a worker's
@@ -615,7 +616,8 @@ export class Backends {
    * is theirs; undefined on a server's, where it then has no one's keys and no one's choices. `logWarning` puts a
    * line about a plugin in the app's log, under that plugin. A worker gives `naming`, the id its clients know a choice
    * of no file by when its own id holds a path, such as a workflow's `workflow:/home/…/a.json`: their recipes and the
-   * lists they show would carry the machine's paths otherwise.
+   * lists they show would carry the machine's paths otherwise. `upright` answers which file to hand on for one of a
+   * project's pictures (`upright.ts`).
    */
   constructor(
     credentials: (plugin: string, account: string | undefined) => PluginCredentials,
@@ -626,7 +628,9 @@ export class Backends {
     unnamed: string | undefined = OWNER,
     logWarning: (plugin: string, message: string) => void = () => undefined,
     naming?: (backend: string, id: string) => string,
+    upright: (file: string) => Promise<string> = async (file) => file,
   ) {
+    this.#upright = upright
     this.#naming = naming
     this.#logWarning = logWarning
     this.#unnamed = unnamed
@@ -890,6 +894,16 @@ export class Backends {
       loras: request.loras.map((l) => ({ ...l, id: own('lora', l.id) })),
       ...(control ? { control: { ...control, adapter: own('control', control.adapter) } } : {}),
     }
+  }
+
+  /** `request` as `backend` gets it: with its own ids, and every picture upright. */
+  async #handed(backend: string, request: GenerateRequest): Promise<GenerateRequest> {
+    const files = new Map<string, string>()
+    for (const file of inputsOf(request)) files.set(file, await this.#upright(file))
+    return this.#inOwnIds(
+      backend,
+      mapInputs(request, (file) => files.get(file) ?? file),
+    )
   }
 
   /**
@@ -1580,7 +1594,8 @@ export class Backends {
       const copies = (files: string[] | undefined, kind: string) =>
         files &&
         Promise.all(
-          files.map(async (file, i) => {
+          files.map(async (named, i) => {
+            const file = await this.#upright(named)
             const copy = join(own, `${kind}-${i}-${basename(file)}`)
             await copyFile(file, copy, constants.COPYFILE_FICLONE)
             return copy
@@ -1704,7 +1719,7 @@ export class Backends {
     const to = this.#to(owner)
     if (!to.edit) throw new KernelError('invalid', NO_EDITOR)
     const { catalog } = this.#reach(owner, job.account)
-    return to.edit(owner, this.#inOwnIds(owner, requestFor(job, 0, catalog, assetPath, join(this.#requests.root, 'run'))))
+    return to.edit(owner, await this.#handed(owner, requestFor(job, 0, catalog, assetPath, join(this.#requests.root, 'run'))))
   }
 
   /** The plugin that declares `backend`; none until the plugins are found. */

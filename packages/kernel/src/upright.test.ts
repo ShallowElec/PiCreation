@@ -1,0 +1,69 @@
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import sharp from 'sharp'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { lies, photo, UPRIGHT } from './fakePhoto'
+import { uprightCopies } from './upright'
+
+let dir = ''
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'picreation-upright-'))
+  await mkdir(join(dir, 'assets'))
+})
+afterEach(() => rm(dir, { recursive: true, force: true }))
+
+/** Keeps `bytes` as a project keeps an asset; gives its path. */
+async function asset(bytes: Uint8Array, type: string): Promise<string> {
+  const path = join(dir, 'assets', `${createHash('sha256').update(bytes).digest('hex')}.${type}`)
+  await writeFile(path, bytes)
+  return path
+}
+const upright = (path: string) => uprightCopies(join(dir, 'upright'))(path)
+
+describe('uprightCopies', () => {
+  it.each([1, 2, 3, 4, 5, 6, 7, 8])('hands on a photo tagged %i as it shows, with no tag left', async (orientation) => {
+    expect(await lies(await upright(await asset(await photo(orientation).jpeg().toBuffer(), 'jpg')))).toEqual(UPRIGHT)
+  })
+
+  it.each(['jpg', 'png', 'webp'] as const)('keeps the format of a turned %s, its profile and what else it says', async (type) => {
+    const xmp = '<x:xmpmeta xmlns:x="adobe:ns:meta/"><a tiff:Orientation="6" dc:title="灯塔"/></x:xmpmeta>'
+    const stored = await photo(6)
+      .withExifMerge({ IFD0: { Copyright: 'zoe' } })
+      .withIccProfile('p3')
+      .withXmp(xmp)
+      .toFormat(type === 'jpg' ? 'jpeg' : type)
+      .toBuffer()
+    const copy = await upright(await asset(stored, type))
+    const [before, after] = [await sharp(stored).metadata(), await sharp(copy).metadata()]
+    expect(await lies(copy)).toEqual(UPRIGHT)
+    expect([before.orientation, after.format, after.icc]).toEqual([6, before.format, before.icc])
+    expect(after.exif?.toString('latin1')).toContain('zoe')
+    expect(after.xmpAsString).toBe(xmp.replace('"6"', '"1"'))
+  })
+
+  it('keeps the 16 bits of a turned PNG', async () => {
+    const stored = await photo(8).toColourspace('rgb16').png().toBuffer()
+    expect(await sharp(await upright(await asset(stored, 'png'))).metadata()).toMatchObject({ depth: 'ushort', space: 'rgb16' })
+  })
+
+  it('makes one copy for all who ask, and finds it again after a restart', async () => {
+    const path = await asset(await photo(6).jpeg().toBuffer(), 'jpg')
+    const ask = uprightCopies(join(dir, 'upright'))
+    const [copy, same] = await Promise.all([ask(path), ask(path)])
+    expect([same, await readdir(join(dir, 'upright'))]).toEqual([copy, [copy.slice(join(dir, 'upright', '/').length)]])
+    await writeFile(copy, 'kept')
+    expect(await readFile(await upright(path), 'utf8')).toBe('kept')
+    // A copy handed on once more, as by a step that has an engine work on the picture it got, is not copied again.
+    expect(await upright(copy)).toBe(copy)
+  })
+
+  it('hands on a file itself that is upright, or no picture of a project', async () => {
+    const turned = join(dir, 'turned.png')
+    await photo(6).png().toFile(turned)
+    const files = [await asset(await photo(1).png().toBuffer(), 'png'), await asset(Buffer.from('video'), 'mp4'), turned]
+    expect(await Promise.all(files.map(upright))).toEqual(files)
+    expect(await readdir(dir)).toEqual(['assets', 'turned.png'])
+  })
+})
