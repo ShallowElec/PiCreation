@@ -39,7 +39,7 @@ import { LocalKernel } from './localKernel'
 import { readLocalPort, saveLocalPort } from './localPort'
 import { pasteOnGesture, takeGesture, watchGestures } from './pasteGate'
 import { trackSessions } from './proxy'
-import { mayQuit, QUIT_CHOICES, QuitQuestion } from './quitGuard'
+import { mayMove, mayQuit, QUIT_CHOICES, QuitQuestion } from './quitGuard'
 import { agentTokenRequest, confirmAgentToken, ownAppImage, security, type AdminCalls } from './remote'
 import { AppWindow } from './appWindow'
 import { installAgent, type AgentInstallPlan } from './agentInstall'
@@ -366,8 +366,9 @@ function shownServer(): ServerEntry {
   return entry
 }
 
-/** Moves the window to server `id`, or to 本机 with null, and opens there at the next start. */
+/** Moves the window to server `id`, or to 本机 with null, and opens there at the next start, unless the person stays. */
 async function choose(id: string | null): Promise<void> {
+  if (id !== null && !(await askMove())) return
   await servers.choose(id)
   const entry = id === null ? null : servers.list.get(id)!
   const { shown } = theWindow
@@ -690,21 +691,34 @@ async function askWith(options: Electron.MessageBoxOptions): Promise<number> {
   return (await (parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options))).response
 }
 
+/** What asks about the GPUs of Google Colab, and gives them back. */
+const colabAsks = {
+  colab: colabStatus,
+  ask: async (question: Electron.MessageBoxOptions) => QUIT_CHOICES[await askWith(question)]?.answer ?? 'cancel',
+  confirm: async (question: Electron.MessageBoxOptions) => (await askWith(question)) === 1,
+  release: async (id: string) => void (await rpc('colabRelease', id)),
+}
+
+/** Asks, before the window goes to a server, about a GPU of Google Colab, as the pages there show none held from here. */
+const askMove = () =>
+  mayMove({
+    ...colabAsks,
+    failed: (message) => dialog.showErrorBox('没有切换到服务器', message),
+    log: (message) => console.error(`[window] ${message}`),
+  })
+
 /** Asks, before the kernel stops, about each remote machine and Colab GPU that would go on billing once the app is gone. */
 const askQuit = () =>
   mayQuit({
+    ...colabAsks,
     machines: listMachines,
-    colab: colabStatus,
-    ask: async (question) => QUIT_CHOICES[await askWith(question)]?.answer ?? 'cancel',
     serverLoad: async (m) => {
       const entry = m.transport.kind === 'ssh' ? servers.list.onMachine(m.id, m.transport.server?.address) : undefined
       if (!entry) throw new Error('这台电脑没有以所有者身份登录这台服务器')
       const [jobs, online] = await Promise.all([rpc('machineJobs', m.id), servers.online(entry)])
       return { ...jobs, online }
     },
-    confirm: async (question) => (await askWith(question)) === 1,
     shutdown: async (id) => void (await rpc('machineShutdown', id)),
-    release: async (id) => void (await rpc('colabRelease', id)),
     failed: (message) => dialog.showErrorBox('PiCreation 没有退出', message),
     log: (message) => console.error(`[quit] ${message}`),
   })

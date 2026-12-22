@@ -2,11 +2,12 @@ import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { expect, it, vi } from 'vitest'
 import {
   busyDialog,
-  COLAB_DIALOG,
+  colabDialog,
+  mayMove,
   mayQuit,
   quitDialog,
   QuitQuestion,
-  RELEASING_DIALOG,
+  releasingDialog,
   unreadDialog,
   type QuitAnswer,
   type ServerLoad,
@@ -34,7 +35,7 @@ const SERVER: MachineInfo = {
  * Quitting with `machines`, the person answering `answer`, and `confirmed` when asked again about the servers in use
  * (`load`); what was asked, shut down and said. With `gpu`, the answer about them, one task of Google Colab holds a GPU
  * and another left one held; `release` gives one back, which the person waits for unless `confirmed` is given, and
- * `unread` is why none can be told of.
+ * `unread` is why none can be told of. `may` asks: `mayMove` before the window goes to a server instead.
  */
 async function quit(
   machines: MachineInfo[] | Error,
@@ -46,14 +47,22 @@ async function quit(
     gpu,
     release = async () => {},
     unread,
-  }: { load?: ServerLoad | Error; confirmed?: boolean; gpu?: QuitAnswer; release?: () => Promise<void>; unread?: string } = {},
+    may = mayQuit,
+  }: {
+    load?: ServerLoad | Error
+    confirmed?: boolean
+    gpu?: QuitAnswer
+    release?: () => Promise<void>
+    unread?: string
+    may?: typeof mayQuit
+  } = {},
 ) {
   const asked: string[] = []
   const confirms: string[] = []
   const shut: string[] = []
   const freed: string[] = []
   const failed: string[] = []
-  const quits = await mayQuit({
+  const quits = await may({
     machines: async () => {
       if (machines instanceof Error) throw machines
       return machines
@@ -64,7 +73,7 @@ async function quit(
     },
     ask: async ({ message, detail = message }) => {
       asked.push(detail)
-      return message === COLAB_DIALOG.message ? gpu! : answer
+      return message === 'Google Colab 的 GPU 仍在占用' ? gpu! : answer
     },
     serverLoad: async () => {
       if (load instanceof Error) throw load
@@ -161,8 +170,24 @@ it.each([
   expect({ quits, confirms }).toEqual({ quits: confirmed, confirms: ['无法读取任务记录'] })
 })
 
-it('asks about a GPU of Google Colab with 释放并退出 first, which Enter picks, and 取消 last, which Escape does', () => {
-  expect(COLAB_DIALOG).toMatchObject({ buttons: ['释放并退出', '仍然退出', '取消'], defaultId: 0, cancelId: 2 })
+it.each<[QuitAnswer, boolean, string[], string[]]>([
+  ['shutdown', true, ['job-1', 'job-2'], ['正在释放 GPU，完成后继续']],
+  ['quit', true, [], []],
+  ['cancel', false, [], []],
+])('asks the same before the window goes to a server, and on 「%s」 goes %s, giving back %j', async (gpu, quits, freed, confirms) => {
+  const asked = ['Google Colab 的 GPU 仍在占用']
+  expect(await quit([], 'cancel', undefined, { gpu, may: mayMove })).toMatchObject({ quits, asked, freed, confirms })
+})
+
+it('lets the window go to a server without asking while no task of Google Colab holds a GPU', async () => {
+  expect(await quit([], 'cancel', undefined, { may: mayMove })).toMatchObject({ quits: true, asked: [], confirms: [] })
+})
+
+it.each([
+  [['释放并退出', '仍然退出', '取消'], colabDialog('退出')],
+  [['释放并继续', '仍然继续', '取消'], colabDialog('继续')],
+])('asks about a GPU of Google Colab with %j, of which Enter picks the first and Escape the last', (buttons, dialog) => {
+  expect(dialog).toMatchObject({ buttons, defaultId: 0, cancelId: 2 })
 })
 
 it.each<[string, ServerLoad | Error, string]>([
@@ -189,8 +214,8 @@ it('shuts a server down when the person confirms, and one nobody uses without as
 
 it.each([
   ['a server in use', busyDialog('小林 在线'), '关闭机器并退出'],
-  ['GPUs there is no telling of', unreadDialog('无法读取任务记录'), '仍然退出'],
-  ['GPUs being given back', RELEASING_DIALOG, '仍然退出'],
+  ['GPUs there is no telling of', unreadDialog('无法读取任务记录', '继续'), '仍然继续'],
+  ['GPUs being given back', releasingDialog('退出'), '仍然退出'],
 ])('asks about %s with 取消 first, which Escape and Enter pick', (_, dialog, other) => {
   expect(dialog).toMatchObject({ buttons: ['取消', other], defaultId: 0, cancelId: 0 })
 })
