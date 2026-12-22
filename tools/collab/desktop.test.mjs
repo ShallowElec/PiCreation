@@ -15,38 +15,41 @@ const sent = []
 
 // Exercise the actual service handler and its long-lived event streams without TLS, sockets, or any external account.
 vi.mock('../../packages/kernel/src/collaboration/transport', () => ({
-  serviceTransport: () => ({
-    pin: () => 'test-pin',
-    fetch: async (url, init = {}) => {
-      const request = Object.assign(Readable.from(init.body ? [init.body] : []), {
-        url: url.pathname,
-        method: init.method ?? 'GET',
-        headers: Object.fromEntries(new Headers(init.headers)),
-      })
-      const stream = new PassThrough()
-      sent.push({ url: url.pathname, body: init.body })
-      const result = Promise.withResolvers()
-      stream.writeHead = (status, headers) => {
-        stream.headersSent = true
-        if (dropApproval && request.url.endsWith('/approve') && status === 200) {
-          dropApproval = false
-          result.reject(new Error('lost approval reply'))
-          return
+  serviceTransport: () => {
+    const connection = Symbol()
+    return {
+      pin: () => 'test-pin',
+      fetch: async (url, init = {}) => {
+        const request = Object.assign(Readable.from(init.body ? [init.body] : []), {
+          url: url.pathname,
+          method: init.method ?? 'GET',
+          headers: Object.fromEntries(new Headers(init.headers)),
+        })
+        const stream = new PassThrough()
+        sent.push({ url: url.pathname, body: init.body, connection })
+        const result = Promise.withResolvers()
+        stream.writeHead = (status, headers) => {
+          stream.headersSent = true
+          if (dropApproval && request.url.endsWith('/approve') && status === 200) {
+            dropApproval = false
+            result.reject(new Error('lost approval reply'))
+            return
+          }
+          result.resolve(new Response(Readable.toWeb(stream), { status, headers }))
         }
-        result.resolve(new Response(Readable.toWeb(stream), { status, headers }))
-      }
-      init.signal?.addEventListener(
-        'abort',
-        () => {
-          request.destroy()
-          stream.end()
-        },
-        { once: true },
-      )
-      void service.open(request, stream).catch(result.reject)
-      return result.promise
-    },
-  }),
+        init.signal?.addEventListener(
+          'abort',
+          () => {
+            request.destroy()
+            stream.end()
+          },
+          { once: true },
+        )
+        void service.open(request, stream).catch(result.reject)
+        return result.promise
+      },
+    }
+  },
 }))
 
 function desktop(name) {
@@ -132,6 +135,49 @@ async function script(value) {
   const result = await owner.execute({ command: 'story.save', args: { title: '港口', script: value, shots: [] } })
   expect(result.ok).toBe(true)
 }
+
+it('keeps the identity probes separate from room creation and the guest join', async () => {
+  const { invite } = await owner.peerHost('view')
+  await accept(member, 'invite', invite)
+  const probes = sent.filter((r) => r.url === '/hello')
+  const create = sent.find((r) => r.url === '/rooms')
+  const join = sent.find((r) => r.url.endsWith('/join'))
+  expect(probes).toHaveLength(3)
+  expect(create.connection).not.toBe(probes[0].connection)
+  expect(create.connection).toBe(probes[1].connection)
+  expect(join.connection).not.toBe(probes[2].connection)
+  expect(join.connection).not.toBe(create.connection)
+})
+
+it('drops a late identity response when a different review replaces the one in flight', async () => {
+  const choice = await owner.peerInspect('service', JSON.stringify(creator))
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const open = service.open.bind(service)
+  vi.spyOn(service, 'open').mockImplementationOnce(async (...args) => {
+    started.resolve()
+    await release.promise
+    return open(...args)
+  })
+  const first = owner.peerCheck(choice.id)
+  await started.promise
+  await expect(owner.peerCheck(choice.id)).rejects.toThrow('正在连接')
+  await expect(owner.peerAccept(choice.id)).rejects.toThrow('正在连接')
+  const next = await owner.peerInspect('service', JSON.stringify(creator))
+  release.resolve()
+  await expect(first).rejects.toThrow('重新核对')
+  await expect(owner.peerAccept(next.id)).rejects.toThrow('核对')
+})
+
+it('requires a new confirmation after a repeated identity check fails', async () => {
+  const choice = await owner.peerInspect('service', JSON.stringify(creator))
+  await owner.peerCheck(choice.id)
+  vi.spyOn(service, 'open').mockRejectedValueOnce(new Error('connection closed'))
+  await expect(owner.peerCheck(choice.id)).rejects.toThrow('connection closed')
+  await expect(owner.peerAccept(choice.id)).rejects.toThrow('核对')
+  await owner.peerCheck(choice.id)
+  await expect(owner.peerAccept(choice.id)).resolves.toBeNull()
+})
 
 it('keeps service credentials and invitations local until both trust confirmations, and rejects remote controllers', async () => {
   const before = sent.length

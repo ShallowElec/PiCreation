@@ -35,6 +35,7 @@ export interface Review {
   value: ServicePackage | TrustedInvite
   client?: string
   expires: number
+  checking?: boolean
 }
 
 export function inspect(kind: 'service' | 'invite', text: string, client?: string): Review {

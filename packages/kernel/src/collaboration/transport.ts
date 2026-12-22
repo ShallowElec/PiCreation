@@ -17,7 +17,7 @@ const SECOND_HANDSHAKE = 5_500
 const connectionSignal = Symbol('connectionSignal')
 type ConnectionOptions = RequestOptions & { [connectionSignal]?: AbortSignal }
 
-/** A pinned, direct connection can try one more handshake before handing the single request to Node. */
+/** Direct probes and pinned requests can try a second handshake before writing the request once. */
 class DirectAgent extends Agent {
   override createConnection(options: ConnectionOptions, ready?: (err: Error | null, socket: Duplex) => void) {
     const signal = options[connectionSignal]
@@ -176,7 +176,8 @@ export function serviceTransport(origin: string, expectedPin?: string, proxy = '
     try {
       const spki = new X509Certificate(certificate.raw).publicKey.export({ type: 'spki', format: 'der' })
       const pin = `sha256/${createHash('sha256').update(spki).digest('base64')}`
-      if (expectedPin && expectedPin !== pin) return failed('服务证书与已确认指纹不符')
+      const required = expectedPin ?? seen
+      if (required && required !== pin) return failed('服务证书与已确认指纹不符')
       seen = pin
       return undefined
     } catch {
@@ -185,16 +186,14 @@ export function serviceTransport(origin: string, expectedPin?: string, proxy = '
   }
   // Node retires sockets with per-request identity checks. Each pool owns exactly one origin, pin and proxy.
   const Pool = proxy ? Agent : DirectAgent
-  const agent =
-    expectedPin || proxy
-      ? new Pool({
-          ...(proxy ? { proxyEnv: { HTTPS_PROXY: proxy, NO_PROXY } } : {}),
-          checkServerIdentity: checkIdentity,
-          maxCachedSessions: 0,
-          keepAlive: !!expectedPin,
-          maxFreeSockets: 1,
-        })
-      : false
+  const agent = new Pool({
+    ...(proxy ? { proxyEnv: { HTTPS_PROXY: proxy, NO_PROXY } } : {}),
+    checkServerIdentity: checkIdentity,
+    maxCachedSessions: 0,
+    // A probe must never lend an idle connection to the first authenticated request.
+    keepAlive: !!expectedPin,
+    maxFreeSockets: 1,
+  })
   const guarded: typeof fetch = async (input, init) => {
     const url = requestUrl(input)
     sameOrigin(url, service)
@@ -236,7 +235,6 @@ export function serviceTransport(origin: string, expectedPin?: string, proxy = '
         rejectUnauthorized: true,
         // Let Node race the approved addresses before TLS, without replaying an invitation or approval.
         lookup: (_host, options, callback) => (options.all ? callback(null, addresses) : callback(null, selected.address, selected.family)),
-        ...(!agent ? { checkServerIdentity: checkIdentity } : {}),
       }
       const requestStarted = request(url, options, (response) => {
         void (async () => {

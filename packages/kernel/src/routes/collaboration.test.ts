@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { beforeEach, expect, it, vi } from 'vitest'
+import { stun } from '../collaboration/trust'
 import type { PeerRoom, PeerUpdate } from '../shared/calls/collaboration'
 import { collaborationRoutes } from './collaboration'
 
@@ -117,6 +118,19 @@ it('ends every room that belongs to a disconnected desktop', async () => {
   await routes.disconnected('desktop')
 
   expect(fake.rooms.every((room) => room.leave.mock.calls.length === 1)).toBe(true)
+})
+
+it('closes a new invitation if the owner switches projects during address resolution', async () => {
+  let project = { project: { dir: '/projects/one' } }
+  const routes = serve(() => project)
+  vi.mocked(stun).mockImplementationOnce(async () => {
+    project = { project: { dir: '/projects/two' } }
+    return {}
+  })
+  fake.api.close.mockClear()
+  await expect(routes.handlers.peerHost('view', caller)).rejects.toThrow('项目已切换')
+  expect(fake.api.close).toHaveBeenCalledOnce()
+  expect(fake.rooms).toHaveLength(0)
 })
 
 it('does not let another desktop address an owner room', async () => {

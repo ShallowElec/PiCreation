@@ -124,6 +124,7 @@ export function collaborationRoutes({ current, dataDir, proxy }: KernelParts, cl
     },
     async peerInspect(kind, text, ctx) {
       await enabled(ctx)
+      if (changing) throw new KernelError('conflict', '正在连接')
       review = undefined
       review = inspect(kind, text, ctx.client)
       return { ...review.public }
@@ -131,8 +132,16 @@ export function collaborationRoutes({ current, dataDir, proxy }: KernelParts, cl
     async peerCheck(id, ctx) {
       await enabled(ctx)
       const selected = checked(ctx, id)
-      selected.public = await checkService(selected, proxy())
-      return { ...checked(ctx, id).public }
+      if (selected.checking) throw new KernelError('conflict', '正在连接')
+      delete selected.public.tls
+      selected.checking = true
+      try {
+        const result = await checkService(selected, proxy())
+        checked(ctx, id).public = result
+        return { ...result }
+      } finally {
+        selected.checking = false
+      }
     },
     async peerAccept(id, ctx) {
       const vault = await enabled(ctx)
@@ -142,6 +151,7 @@ export function collaborationRoutes({ current, dataDir, proxy }: KernelParts, cl
           value,
           public: { tls },
         } = choice
+        if (choice.checking) throw new KernelError('conflict', '正在连接')
         if (!tls) throw new KernelError('refused', '请先核对服务身份')
         review = undefined
         const api = pinned(vault, value.origin, tls, proxy())
@@ -212,8 +222,8 @@ export function collaborationRoutes({ current, dataDir, proxy }: KernelParts, cl
             if (closed || current() !== target) throw new KernelError('conflict', '项目已切换')
             return target
           }
-          guard()
           const state: PeerRoom = { room, invite, owner: true, permission, phase: 'waiting', ...(await stun(service.turnUri)) }
+          guard()
           active.set(room, {
             room: new Room({ state, service: serviceId, caller: ctx.client, self, owner: { current: guard, project }, api, vault }),
             owner: target,

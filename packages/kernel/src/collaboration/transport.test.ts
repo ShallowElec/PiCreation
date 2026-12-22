@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { EventEmitter, once } from 'node:events'
 import type * as Https from 'node:https'
 import { Duplex, Readable } from 'node:stream'
+import type { DetailedPeerCertificate } from 'node:tls'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -89,7 +90,7 @@ async function connections(immediate = false) {
   const https = await vi.importActual<typeof Https>('node:https')
   const sockets: Duplex[] = []
   const writes: Duplex[] = []
-  vi.spyOn(https.Agent.prototype, 'createConnection').mockImplementation(() => {
+  vi.spyOn(https.Agent.prototype, 'createConnection').mockImplementation((options) => {
     const socket = Object.assign(
       new Duplex({
         read() {},
@@ -101,7 +102,18 @@ async function connections(immediate = false) {
       { setKeepAlive: vi.fn(), setTimeout: vi.fn(), ref: vi.fn(), unref: vi.fn() },
     )
     sockets.push(socket)
-    if (immediate) queueMicrotask(() => socket.emit('secureConnect'))
+    if (immediate)
+      queueMicrotask(() => {
+        const certificate: DetailedPeerCertificate = {
+          ...new X509Certificate(raw).toLegacyObject(),
+          get issuerCertificate() {
+            return certificate
+          },
+        }
+        const error = options.checkServerIdentity?.('collab.example.com', certificate)
+        if (error) socket.destroy(error)
+        else socket.emit('secureConnect')
+      })
     return socket
   })
   mocked.request.mockImplementation((url: URL, options: Https.RequestOptions, callback: () => void) => {
@@ -114,6 +126,36 @@ async function connections(immediate = false) {
 }
 
 describe('serviceTransport', () => {
+  it('sends only one anonymous challenge when the initial handshake stalls and retires the probe socket', async () => {
+    vi.useFakeTimers()
+    const { sockets, writes } = await connections()
+    const probe = serviceTransport(origin)
+    const result = probe.fetch(new URL('/hello', origin), { method: 'POST', body: '{}' })
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(sockets).toHaveLength(2)
+    expect(writes).toHaveLength(0)
+    sockets[1]!.emit('secureConnect')
+    await expect(result).resolves.toMatchObject({ status: 200 })
+    expect(mocked.request).toHaveBeenCalledOnce()
+    expect(writes.length).toBeGreaterThan(0)
+    expect(writes.every((socket) => socket === sockets[1])).toBe(true)
+    expect(sockets[0]?.destroyed).toBe(true)
+    expect(sockets[1]?.writable).toBe(false)
+    await expect(probe.fetch(new URL('/rooms', origin), { method: 'POST' })).rejects.toThrow('确认服务证书')
+  })
+
+  it('sends no invitation on the probe socket and rejects a different certificate after confirmation', async () => {
+    const { sockets, writes } = await connections(true)
+    const probe = serviceTransport(origin)
+    await probe.fetch(new URL('/hello', origin), { method: 'POST' })
+    const accepted = serviceTransport(origin, probe.pin())
+    raw = new X509Certificate(await readFile(new URL('../fixtures/tls/renewed-cert.pem', import.meta.url))).raw
+    await expect(accepted.fetch(new URL('/rooms/id/join', origin), { method: 'POST' })).rejects.toThrow('指纹不符')
+    expect(sockets).toHaveLength(2)
+    expect(sockets[0]?.writable).toBe(false)
+    expect(writes.every((socket) => socket === sockets[0])).toBe(true)
+  })
+
   it('uses a single connection for the signed handshake, room creation and invitation', async () => {
     const { sockets } = await connections(true)
     const service = serviceTransport(origin, pin())
@@ -225,7 +267,7 @@ describe('serviceTransport', () => {
     expect(transport.pin()).toBe(pin())
     expect(mocked.identity).toHaveBeenCalledWith('collab.example.com', expect.any(Object))
     expect(last!.options.lookup).toEqual(expect.any(Function))
-    expect(last!.options).toMatchObject({ agent: false, family: 4 })
+    expect(last!.options).toMatchObject({ agent: { keepAlive: false, maxCachedSessions: 0 }, family: 4 })
     expect(
       await new Promise((resolve) =>
         (
