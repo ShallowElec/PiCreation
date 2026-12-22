@@ -1,6 +1,6 @@
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { expect, it } from 'vitest'
-import { busyDialog, mayQuit, quitDialog, QuitQuestion, type QuitAnswer, type ServerLoad } from './quitGuard'
+import { busyDialog, exportDialog, mayQuit, quitDialog, QuitQuestion, type QuitAnswer, type ServerLoad } from './quitGuard'
 
 const BILLING: MachineInfo = {
   id: 'm-aaaaaaaaaa',
@@ -22,19 +22,31 @@ const SERVER: MachineInfo = {
 
 /**
  * Quitting with `machines`, the person answering `answer`, and `confirmed` when asked again about the servers in use
- * (`load`); what was asked, shut down and said.
+ * (`load`), or first about the cut `exporting`; what was asked, shut down and said.
  */
 async function quit(
   machines: MachineInfo[] | Error,
   answer: QuitAnswer = 'cancel',
   shutdown?: Error,
-  { load = { online: [], running: 0, queued: 0 }, confirmed = false }: { load?: ServerLoad | Error; confirmed?: boolean } = {},
+  {
+    load = { online: [], running: 0, queued: 0 },
+    confirmed = false,
+    exporting = null,
+  }: { load?: ServerLoad | Error; confirmed?: boolean; exporting?: string | null | Error } = {},
 ) {
   const asked: string[] = []
   const confirms: string[] = []
   const shut: string[] = []
   const failed: string[] = []
   const quits = await mayQuit({
+    exporting: async () => {
+      if (exporting instanceof Error) throw exporting
+      return exporting
+    },
+    interrupt: async (cut) => {
+      confirms.push(cut)
+      return confirmed
+    },
     machines: async () => {
       if (machines instanceof Error) throw machines
       return machines
@@ -69,6 +81,15 @@ it.each<[string, MachineInfo[] | Error]>([
   ['a kernel that could not list the machines', new Error('fetch failed')],
 ])('quits without asking with %s', async (_, machines) => {
   expect(await quit(machines)).toMatchObject({ quits: true, asked: [] })
+})
+
+it.each<[string, string | Error, boolean, { quits: boolean; confirms: string[]; asked: number }]>([
+  ['stays for an export, asking of nothing else', '终剪', false, { quits: false, confirms: ['终剪'], asked: 0 }],
+  ['quits during an export when the person says so', '终剪', true, { quits: true, confirms: ['终剪'], asked: 1 }],
+  ['quits when the kernel cannot say whether it exports', new Error('fetch failed'), false, { quits: true, confirms: [], asked: 1 }],
+])('%s', async (_, exporting, confirmed, done) => {
+  const { quits, confirms, asked } = await quit([BILLING], 'quit', undefined, { exporting, confirmed })
+  expect({ quits, confirms, asked: asked.length }).toEqual(done)
 })
 
 it('asks once about every machine that would go on billing, naming them', async () => {
@@ -115,6 +136,15 @@ it('shuts a server down when the person confirms, and one nobody uses without as
 
 it('asks about a server in use with 取消 first, which Escape and Enter pick', () => {
   expect(busyDialog('小林 在线')).toMatchObject({ buttons: ['取消', '关闭机器并退出'], defaultId: 0, cancelId: 0 })
+})
+
+it('asks about an export with 继续导出 first, which Escape and Enter pick', () => {
+  expect(exportDialog('终剪')).toMatchObject({
+    message: '正在导出「终剪」，退出后会中断',
+    buttons: ['继续导出', '退出'],
+    defaultId: 0,
+    cancelId: 0,
+  })
 })
 
 it('asks in a dialog titled 仍有机器在计费, with the question under the title and its three answers', () => {

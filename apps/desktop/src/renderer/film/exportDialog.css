@@ -19,6 +19,14 @@
   color: var(--sr-t1, #f4efe7);
   box-shadow: 0 20px 64px #0008;
 }
+/* One record alone, as wide as it is beside the options. */
+.film-export-dialog:has(> .film-export-result) {
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(560px, calc(100vw - 32px));
+}
+.film-export-dialog > .film-export-result {
+  overflow: auto;
+}
 .film-export-dialog > header,
 .film-export-dialog > footer {
   display: flex;
@@ -134,10 +142,6 @@
 .film-export-warnings button:disabled {
   cursor: default;
 }
-.film-export-options progress {
-  width: 100%;
-  accent-color: var(--sr-star);
-}
 .film-export-result {
   display: grid;
   align-content: start;
@@ -159,12 +163,10 @@
   gap: 12px;
 }
 .film-export-preflight-head strong,
-.film-export-preflight-head small,
-.film-export-preflight-head span {
+.film-export-preflight-head small {
   display: block;
 }
 .film-export-preflight-head small,
-.film-export-preflight-head span,
 .film-export-preflight-meta {
   color: var(--sr-t3);
   font-size: 12px;
@@ -172,9 +174,12 @@
 .film-export-preflight-head small {
   margin-top: 3px;
 }
-.film-export-preflight-head span {
+.film-export-preflight-head > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   color: var(--sr-t2);
-  text-align: right;
+  font-size: 12px;
 }
 .film-export-preview-strip {
   display: grid;

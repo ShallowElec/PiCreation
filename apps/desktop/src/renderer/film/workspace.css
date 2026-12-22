@@ -148,6 +148,22 @@
   width: 15px;
   height: 15px;
 }
+/* As wide as 导出, whatever the percentage reads. */
+.film-export-button:has(.ui-ring) {
+  justify-content: center;
+  min-width: 76px;
+  font-variant-numeric: tabular-nums;
+}
+.film-export-button .ui-ring {
+  width: 18px;
+  height: 18px;
+}
+.film-export-button .ui-ring-track {
+  stroke: color-mix(in srgb, currentColor 25%, transparent);
+}
+.film-export-button .ui-ring-fill {
+  stroke: currentColor;
+}
 .film-start {
   display: flex;
   flex-direction: column;

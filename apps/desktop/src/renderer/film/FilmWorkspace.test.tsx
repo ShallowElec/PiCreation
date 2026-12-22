@@ -1,0 +1,210 @@
+import type { Session } from '@picreation/kernel/shared/api'
+import { emptyEpisode, emptyFilm, type Film, type FilmExport } from '@picreation/kernel/shared/film'
+import type { FilmJob } from '@picreation/kernel/shared/filmExport'
+import { FILM } from '@picreation/kernel/shared/nodeTypes'
+import { emptyCut } from '@picreation/kernel/shared/timeline'
+import type { ReactNode } from 'react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { api } from '../bridge'
+import { mount } from '../fakeDom'
+import { Store } from '../store'
+import { toast } from '../toast'
+import { ExportRecord } from './ExportDialog'
+import { followExports } from './exports'
+import { FilmWorkspace } from './FilmWorkspace'
+
+/** Presses a key as the window's listeners hear it: those that capture it first. */
+const press = vi.hoisted(() => {
+  const heard = new Map<(event: object) => void, boolean>()
+  vi.stubGlobal('window', {
+    HTMLIFrameElement: class {},
+    addEventListener: (type: string, listener: (event: object) => void, capture = false) =>
+      type === 'keydown' && heard.set(listener, capture),
+    removeEventListener: (_: string, listener: (event: object) => void) => heard.delete(listener),
+  })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('navigator', { platform: 'Linux' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  return (key: string) => {
+    for (const [listener] of [...heard].sort(([, a], [, b]) => Number(b) - Number(a))) listener({ key })
+  }
+})
+vi.mock('../chrome/Flyout', () => ({ Flyout: ({ children }: { children: ReactNode }) => <div>{children}</div> }))
+vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn(() => 1) }))
+afterEach(() => vi.restoreAllMocks())
+
+const asset = (digit: string, extension: string) => `${digit.repeat(64)}.${extension}`
+const picture = { asset: asset('a', 'png'), kind: 'image' as const, name: '灯塔' }
+const record: FilmExport = {
+  id: 'render',
+  created: 1,
+  cutId: 'cut',
+  name: '初剪',
+  frames: 48,
+  fps: 24,
+  audio: false,
+  black: [],
+  video: { asset: asset('b', 'mp4'), kind: 'video', name: '初剪', width: 1920, height: 1080, duration: 2 },
+  stills: [picture, picture, picture],
+}
+const film = (exports: FilmExport[] = []): Film => {
+  const clip = {
+    id: 'shot',
+    name: '灯塔',
+    source: picture,
+    inFrame: 0,
+    frames: 48,
+    speed: 1,
+    fit: 'cover' as const,
+    transition: 'cut' as const,
+    transitionFrames: 0,
+    volume: 1,
+  }
+  const cuts = [{ ...emptyCut('cut'), name: '初剪', clips: [clip] }]
+  return {
+    ...emptyFilm(),
+    activeEpisode: 'episode',
+    episodes: [{ ...emptyEpisode('episode', '第 1 集'), cuts, activeCut: 'cut', exports }],
+  }
+}
+const documentOf = (params: Film) => ({ nodes: { [FILM]: { id: FILM, type: FILM, position: { x: 0, y: 0 }, params } }, edges: {} })
+const job = (over: Partial<FilmJob> = {}): FilmJob => ({
+  id: 'render',
+  kind: 'export',
+  cut: '初剪',
+  by: { id: 'owner', name: '所有者' },
+  state: 'running',
+  progress: 42,
+  output: { episodeId: 'episode', cutId: 'cut', format: 'webm', captions: 'srt' },
+  ...over,
+})
+
+/** Why an export failed, as the kernel tells it. */
+const failed = job({ state: 'failed', error: '镜头「灯塔」无法读取' })
+
+/** What a device keeps for its pages. */
+const device = () => {
+  const kept = new Map<string, string>()
+  return { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) }
+}
+
+/** A page of the owner's, loaded while the project's film job is `filmJob`: under way, unless it ended before. */
+function page(filmJob = job()) {
+  vi.spyOn(api, 'checkFilm').mockResolvedValue({ durationFrames: 48, errors: [], warnings: [] })
+  vi.mocked(toast).mockClear()
+  const session = {
+    documentId: 'document',
+    document: documentOf(film()),
+    rev: 0,
+    project: { name: '潮汐来信', dir: '/projects/tide' },
+    runs: [],
+    asks: [],
+    plugins: { plugins: [] },
+    contributions: { entries: [] },
+    backend: { models: [], backends: [], runsOn: {} },
+    preferences: { keys: {}, remoteMachines: false, budget: null },
+    llmSpent: [],
+    spent: [],
+    filmJob,
+    saved: { state: 'saved' },
+    principal: { name: '小林', kind: 'person', scopes: ['view', 'edit', 'run', 'own'] },
+  }
+  return new Store(session as unknown as Session, { state: 'idle' })
+}
+
+type Shown = ReturnType<typeof mount>
+it.each<[string, (shown: Shown) => Promise<void>]>([
+  ['×', (shown) => shown.click('关闭')],
+  ['Escape', (shown) => shown.settle(() => press('Escape'))],
+  ['a press outside it', (shown) => shown.fire('pointerdown', 'film-export-backdrop')],
+])('closes the dialog over an export under way with %s, and the export button shows it and opens on it again', async (_, close) => {
+  const store = page()
+  const cancelFilm = vi.spyOn(api, 'cancelFilm').mockResolvedValue(undefined)
+  const shown = mount(<FilmWorkspace store={store} />)
+  const dialogs = () => shown.tagged('section').filter((section) => section.role === 'dialog')
+  await shown.click('正在导出 42%')
+  expect(dialogs()).toHaveLength(1)
+  await close(shown)
+  expect(dialogs()).toEqual([])
+  await shown.settle(() => store.set({ filmJob: job({ progress: 43 }) }))
+  await shown.click('正在导出 43%')
+  await shown.click('取消')
+  expect(cancelFilm).toHaveBeenCalledWith('render')
+})
+
+it('says an export is done while its dialog is closed, and shows its record over what the window is at', async () => {
+  const store = page()
+  followExports(store, device())
+  const shown = mount(<ExportRecord store={store} />)
+  await shown.settle(() => store.set({ doc: documentOf(film([record])), filmJob: job({ state: 'done', progress: 100 }) }))
+  const [text, , action] = vi.mocked(toast).mock.lastCall ?? []
+  expect([text, action?.label]).toEqual(['已导出「初剪」', '查看'])
+  await shown.settle(() => action?.run())
+  expect(shown.tagged('video').map((video) => video.src)).toEqual([`assets/${asset('b', 'mp4')}`])
+  expect(store.state.workspace).toBe('canvas')
+})
+
+it.each<[string, FilmJob | null, string]>([
+  ['failed', failed, '导出「初剪」失败：镜头「灯塔」无法读取'],
+  ['was cut off as the kernel stopped', null, '导出「初剪」已中断'],
+])('says that an export %s, and starts it again of the cut as it is by then', async (_, ended, said) => {
+  const store = page()
+  const exportFilm = vi.spyOn(api, 'exportFilm').mockResolvedValue(job())
+  followExports(store, device())
+  store.set({ filmJob: ended })
+  const [text, , action] = vi.mocked(toast).mock.lastCall ?? []
+  expect([text, action?.label]).toEqual([said, '重试'])
+  const edited = film()
+  edited.episodes[0]!.cuts[0]!.clips[0]!.frames = 24
+  store.set({ doc: documentOf(edited) })
+  action?.run()
+  const cut = edited.episodes[0]!.cuts[0]
+  expect(exportFilm).toHaveBeenCalledWith({ documentId: 'document', episodeId: 'episode', cut, format: 'webm', captions: 'srt' })
+})
+
+it.each([
+  ['it is done and the open dialog shows it', job({ state: 'done' }), 'owner', true],
+  ['it was cancelled', job({ state: 'cancelled' }), 'owner', false],
+  ['another person started it', failed, 'ann', false],
+])('says nothing of an export when %s, nor does the next page that loads', (_, ended, id, open) => {
+  const by = { id, name: id }
+  const [store, storage] = [page(job({ by })), device()]
+  store.set({ exportDialog: open ? {} : null })
+  followExports(store, storage)
+  store.set({ filmJob: { ...ended, by } })
+  expect(toast).not.toHaveBeenCalled()
+  followExports(page({ ...ended, by }), storage)
+  expect(toast).not.toHaveBeenCalled()
+})
+
+it('tells of an export that failed while no page was open as the next one loads, once on the device', () => {
+  const storage = device()
+  followExports(page(failed), storage)
+  const [text, , action] = vi.mocked(toast).mock.lastCall ?? []
+  expect([text, action?.label]).toEqual(['导出「初剪」失败：镜头「灯塔」无法读取', '重试'])
+  followExports(page(failed), storage)
+  expect(toast).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['a toast', null],
+  ['the open dialog', {}],
+])('does not tell again as a page loads of a failure that %s told', (_, exportDialog) => {
+  const [store, storage] = [page(), device()]
+  store.set({ exportDialog })
+  followExports(store, storage)
+  store.set({ filmJob: failed })
+  followExports(page(failed), storage)
+  expect(toast).not.toHaveBeenCalled()
+})
+
+it('tells of an export that the opening of another project ended once the page has loaded on that project', () => {
+  const ended = job({ state: 'interrupted' })
+  const [store, storage] = [page(), device()]
+  followExports(store, storage)
+  store.set({ filmJob: ended })
+  expect(toast).not.toHaveBeenCalled()
+  followExports(page(ended), storage)
+  const [text, , action] = vi.mocked(toast).mock.lastCall ?? []
+  expect([text, action]).toEqual(['导出「初剪」已中断', undefined])
+})

@@ -26,6 +26,7 @@ import {
 } from 'electron'
 import type { KernelReport, ShellMessage } from '@picreation/kernel'
 import kernelPackage from '@picreation/kernel/package.json' with { type: 'json' }
+import type { Work } from '@picreation/kernel/shared/admin'
 import type { Calls, Install } from '@picreation/kernel/shared/api'
 import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
 import { cleanName } from '@picreation/kernel/shared/delivery'
@@ -38,7 +39,7 @@ import { LocalKernel } from './localKernel'
 import { readLocalPort, saveLocalPort } from './localPort'
 import { pasteOnGesture, takeGesture, watchGestures } from './pasteGate'
 import { trackSessions } from './proxy'
-import { busyDialog, mayQuit, QUIT_CHOICES, quitDialog, QuitQuestion } from './quitGuard'
+import { busyDialog, exportDialog, mayQuit, QUIT_CHOICES, quitDialog, QuitQuestion } from './quitGuard'
 import { agentTokenRequest, confirmAgentToken, ownAppImage, security, type AdminCalls } from './remote'
 import { AppWindow } from './appWindow'
 import { installAgent, type AgentInstallPlan } from './agentInstall'
@@ -107,11 +108,12 @@ const sites = siteBrowser({
   reproduceExample: (...args) => rpc('reproduceExample', ...args),
 })
 
-/** Calls the admin channel; the launch token does not open it, but the secret the kernel wrote at this start does. */
+/** What opens the admin channel, which the launch token does not: the secret the kernel wrote at this start. */
+const adminSecret = async () => `Admin ${await readFile(join(app.getPath('userData'), 'admin.secret'), 'utf8')}`
+
+/** Calls the admin channel. */
 function admin<N extends keyof AdminCalls>(name: N, ...args: Parameters<AdminCalls[N]>): ReturnType<AdminCalls[N]> {
-  return readFile(join(app.getPath('userData'), 'admin.secret'), 'utf8').then((secret) =>
-    callKernel(`admin/${name}`, `Admin ${secret}`, args),
-  ) as ReturnType<AdminCalls[N]>
+  return adminSecret().then((secret) => callKernel(`admin/${name}`, secret, args)) as ReturnType<AdminCalls[N]>
 }
 
 const rollbackKernel: RollbackKernel = {
@@ -307,15 +309,15 @@ function stopKernel(): Promise<void> {
   return exited
 }
 
-/** How long quitting, or a window moved to a server, waits for the kernel to list the machines. */
-const MACHINES_MS = 5000
+/** How long quitting, or a window moved to a server, waits for the kernel to say what goes on. */
+const ANSWER_MS = 5000
 
 /**
  * The kernel's remote machines. A kernel that does not answer soon fails, so it cannot keep the app from quitting;
  * one with remote machines off refuses, and has none.
  */
 const listMachines = () =>
-  callKernel<MachinesState>('rpc/machinesList', `Bearer ${token}`, [], AbortSignal.timeout(MACHINES_MS)).then(
+  callKernel<MachinesState>('rpc/machinesList', `Bearer ${token}`, [], AbortSignal.timeout(ANSWER_MS)).then(
     (state) => state.machines,
     (error: unknown) => {
       if ((error as { code?: string }).code === 'refused') return []
@@ -670,29 +672,30 @@ app.on('activate', () => {
   if (BrowserWindow.getAllWindows().length === 0 && started && !quitting) void openWindow(servers.list.current ?? null)
 })
 
-/** Asks, before the kernel stops, about each remote machine that would go on billing once the app is gone. */
+/** Asks natively, on the window if there is one: on macOS the app goes on with it closed. Answers which button was chosen. */
+async function choice(options: Electron.MessageBoxOptions): Promise<number> {
+  const parent = theWindow.window
+  const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options)
+  return response
+}
+
+/** Asks, before the kernel stops, about a film being exported and each remote machine that would go on billing without it. */
 const askQuit = () =>
   mayQuit({
-    machines: listMachines,
-    ask: async (message) => {
-      const options = quitDialog(message)
-      // On macOS the app goes on with its window closed, so the question may have no window to sit on.
-      const parent = theWindow.window
-      const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options)
-      return QUIT_CHOICES[response]?.answer ?? 'cancel'
+    exporting: async () => {
+      const { film } = await callKernel<Work>('admin/work', await adminSecret(), [], AbortSignal.timeout(ANSWER_MS))
+      return film?.kind === 'export' ? film.cut : null
     },
+    interrupt: async (cut) => (await choice(exportDialog(cut))) === 1,
+    machines: listMachines,
+    ask: async (message) => QUIT_CHOICES[await choice(quitDialog(message))]?.answer ?? 'cancel',
     serverLoad: async (m) => {
       const entry = m.transport.kind === 'ssh' ? servers.list.onMachine(m.id, m.transport.server?.address) : undefined
       if (!entry) throw new Error('这台电脑没有以所有者身份登录这台服务器')
       const [jobs, online] = await Promise.all([rpc('machineJobs', m.id), servers.online(entry)])
       return { ...jobs, online }
     },
-    confirm: async (message) => {
-      const parent = theWindow.window
-      const options = busyDialog(message)
-      const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options)
-      return response === 1
-    },
+    confirm: async (message) => (await choice(busyDialog(message))) === 1,
     shutdown: async (id) => void (await rpc('machineShutdown', id)),
     failed: (message) => dialog.showErrorBox('PiCreation 没有退出', message),
     log: (message) => console.error(`[quit] ${message}`),
@@ -708,7 +711,7 @@ const quitQuestion = new QuitQuestion({
   log: (message) => console.error(`[quit] ${message}`),
 })
 
-// Quitting waits for the kernel, which stops after its last save, and first asks about machines left billing.
+// Quitting waits for the kernel, which stops after its last save, and first asks about what that would end or leave billing.
 app.on('before-quit', (event) => {
   if (!kernel) return
   event.preventDefault()
