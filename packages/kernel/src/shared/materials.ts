@@ -73,8 +73,8 @@ const search = {
     .string()
     .regex(/^#[0-9a-f]{6}$/i)
     .optional(),
-  /** What to look like: another material. */
-  like: z.strictObject({ id: z.uuid() }).optional(),
+  /** What to look like: another material, or any picture by its look (`materialLook`). */
+  like: z.union([z.strictObject({ id: z.uuid() }), z.strictObject({ look: z.string().regex(/^[0-9a-f]{16}$/) })]).optional(),
   /** Added from this moment on, and before this one, in ms since the epoch. */
   since: z.number().optional(),
   until: z.number().optional(),
@@ -129,6 +129,17 @@ export interface MaterialSource {
   from?: string
 }
 
+/** What the file of a material says of its rights, beside its author and licence. */
+export interface MaterialRights {
+  copyright?: string
+  /** What it may be used for, in its owner's words. */
+  terms?: string
+  /** Where its licence can be read, or got. */
+  url?: string
+  /** Whether AI made it, as it is marked: all of it, a part, or perhaps. */
+  ai?: 'made' | 'partly' | 'maybe'
+}
+
 /** Everything a page shows of one material. */
 export interface MaterialDetail extends MaterialTile {
   format: string
@@ -140,13 +151,17 @@ export interface MaterialDetail extends MaterialTile {
   aspects: Aspect[]
   /** Up to five, as `#rrggbb`, with the share of the picture each has, the largest first. */
   colours: { hex: string; share: number }[]
-  /** What it was made with, as its file or its card said, and the importer that read it in the file, by name. */
-  prompt?: { text: string; from?: string }
+  /**
+   * The prompt it was made with, empty for none, as its card or its file said, and the importer that read it in the file,
+   * by name. Without it, nothing is known to make the material anew from.
+   */
+  made?: { prompt: string; from?: string }
   /** The whole recipe it was kept with. */
   recipe?: Recipe
   /** As a person or the page it came from said, else as its file does. */
   author?: string
   licence?: string
+  rights?: MaterialRights
   /** The newest first. */
   sources: MaterialSource[]
   /** The 合集 it is in, by id. */

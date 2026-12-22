@@ -24,6 +24,8 @@ export const materialsCalls = {
   openMaterials: call('own').returns<MaterialsState>(),
   /** Searches one list whole: the page of tiles asked for, with the count of every facet value. */
   queryMaterials: call('own', materialQuerySchema).returns<MaterialsPage>(),
+  /** The look of the picture `upload`, a file sent to `POST /materials`, to search for its like, once or again and again. */
+  materialLook: call('own', id).returns<string>(),
   /** Those of `ids` that are there, in that order. */
   readMaterials: call('own', ids).returns<MaterialDetail[]>(),
   /** Keeps files, each put into the 合集 if one is named; answers what became of each, in order. */

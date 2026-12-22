@@ -311,6 +311,21 @@ describe('importing a picture ComfyUI made', () => {
     await rm(dir, { recursive: true, force: true })
   })
 
+  // Before the tests below, which import the same workflow with a picture, after which ComfyUI's plugin lists it.
+  it('kept in 素材库 instead, it tells what it was made with, and no engine gets its workflow', async () => {
+    const [prompt, workflow] = [ascii(await fixture('image_z_image_turbo.api')), ascii(await fixture('image_z_image_turbo'))]
+    const path = join(dir, '海边.png')
+    await writeFile(path, await pngWith({ prompt, workflow }))
+    const [added] = await kernel.addMaterials([{ path }])
+    const id = added && 'id' in added ? added.id : ''
+    await vi.waitFor(async () => expect((await kernel.openMaterials()).left).toBe(0), { timeout: 15_000 })
+    expect(await kernel.readMaterials([id])).toMatchObject([
+      { state: 'ready', made: { prompt: expect.stringMatching(/^Latina female with thick wavy hair/), from: 'ComfyUI 工作流' } },
+    ])
+    const { backend, models } = await kernel.session()
+    expect(JSON.stringify([backend, models])).not.toContain('workflow:')
+  }, 20_000)
+
   it.each([
     ['the workflow and the graph it saves', {}],
     ['A1111 parameters beside them, as some ComfyUI nodes write', { parameters: 'a boat\nSteps: 9, Seed: 5' }],

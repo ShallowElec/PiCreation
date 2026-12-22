@@ -20,7 +20,7 @@ const channel = (light: number) => {
 }
 
 /** An sRGB colour, each channel 0 to 255. The figures here and in `hexOf` are Oklab's own (Björn Ottosson, 2020). */
-function oklab(red: number, green: number, blue: number): Oklab {
+export function oklab(red: number, green: number, blue: number): Oklab {
   const [r, g, b] = [linear(red), linear(green), linear(blue)]
   const long = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
   const medium = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)

@@ -11,6 +11,7 @@ import {
   type MaterialDetail,
   type MaterialFacet,
   type MaterialProblem,
+  type MaterialRights,
   type MaterialSearch,
   type MaterialSource,
   type MaterialsPage,
@@ -105,11 +106,16 @@ function asked(index: MaterialsIndex, query: SavedSearch): Asked {
   }
   where.push(...inText(index, query.text, params))
   if (query.like) {
-    const like = index.get<{ look: string | null }>(`SELECT file.look FROM ${FROM} WHERE item.id = ?`, query.like.id)
+    const { like } = query
+    const look =
+      'look' in like ? like.look : index.get<{ look: string | null }>(`SELECT file.look FROM ${FROM} WHERE item.id = ?`, like.id)?.look
     // One that is gone, or not read yet, is like nothing.
-    where.push('item.id <> $like', 'file.look IS NOT NULL', `hamming(file.look, $look) <= ${like?.look ? FOUND_ALIKE : -1}`)
-    params['like'] = query.like.id
-    params['look'] = like?.look ?? '0'.repeat(16)
+    where.push('file.look IS NOT NULL', `hamming(file.look, $look) <= ${look ? FOUND_ALIKE : -1}`)
+    params['look'] = look ?? '0'.repeat(16)
+    if ('id' in like) {
+      where.push('item.id <> $like')
+      params['like'] = like.id
+    }
     closeness.push('hamming(file.look, $look)')
   }
   if (query.colour) {
@@ -224,13 +230,13 @@ function tiles(index: MaterialsIndex, keys: number[]): MaterialTile[] {
   }))
 }
 
-/** What the material `key` was made with, and who read it: what it was kept with wins over what its file says. */
-function promptOf(recipe: string | null, embedded: string | null): MaterialDetail['prompt'] {
-  const own = recipe === null ? null : (JSON.parse(recipe) as Recipe)
-  if (own?.prompt) return { text: own.prompt }
-  const read = embedded === null ? null : (JSON.parse(embedded) as { from: string; prompt?: string })
-  return read?.prompt ? { text: read.prompt, from: read.from } : undefined
-}
+/** What a material was made with: what it was kept with wins over what its file says. */
+const madeOf = (recipe: string | null, embedded: string | null): MaterialDetail['made'] =>
+  recipe !== null
+    ? { prompt: (JSON.parse(recipe) as Recipe).prompt }
+    : embedded !== null
+      ? (JSON.parse(embedded) as Required<MaterialDetail>['made'])
+      : undefined
 
 interface DetailRow {
   key: number
@@ -241,6 +247,7 @@ interface DetailRow {
   aspects: string
   author: string | null
   licence: string | null
+  rights: string | null
   recipe: string | null
   embedded: string | null
   added: number
@@ -251,7 +258,7 @@ interface DetailRow {
 export function details(index: MaterialsIndex, ids: string[]): MaterialDetail[] {
   const rows = index.all<DetailRow>(
     `SELECT item.key, item.file, file.format, file.bytes, item.note, item.aspects, coalesce(item.author, file.author) AS author,
-      coalesce(item.licence, file.licence) AS licence, item.recipe, file.recipe AS embedded, item.added, item.deleted
+      coalesce(item.licence, file.licence) AS licence, file.rights, item.recipe, file.recipe AS embedded, item.added, item.deleted
       FROM json_each(?) AS asked JOIN item ON item.id = asked.value JOIN file ON file.key = item.file ORDER BY asked.key`,
     JSON.stringify(ids),
   )
@@ -259,8 +266,8 @@ export function details(index: MaterialsIndex, ids: string[]): MaterialDetail[] 
     index,
     rows.map((row) => row.key),
   )
-  return rows.map(({ key, file, format, bytes, note, aspects, author, licence, recipe, embedded, added, deleted }, n) => {
-    const prompt = promptOf(recipe, embedded)
+  return rows.map(({ key, file, format, bytes, note, aspects, author, licence, rights, recipe, embedded, added, deleted }, n) => {
+    const made = madeOf(recipe, embedded)
     return {
       ...shown[n]!,
       format,
@@ -269,7 +276,8 @@ export function details(index: MaterialsIndex, ids: string[]): MaterialDetail[] 
       note,
       aspects: JSON.parse(aspects) as Aspect[],
       ...known({ deleted, author, licence }),
-      ...(prompt ? { prompt } : {}),
+      ...(rights === null ? {} : { rights: JSON.parse(rights) as MaterialRights }),
+      ...(made ? { made } : {}),
       ...(recipe === null ? {} : { recipe: JSON.parse(recipe) as Recipe }),
       colours: index
         .all<Oklab & { share: number }>('SELECT l, a, b, share FROM colour WHERE file = ? ORDER BY rank', file)
@@ -327,7 +335,7 @@ export function textOf(index: MaterialsIndex, key: number): string {
       item.note,
       ...(JSON.parse(item.aspects) as Aspect[]).map((aspect) => ASPECTS[aspect]),
       item.author ?? item.said,
-      promptOf(item.recipe, item.embedded)?.text,
+      madeOf(item.recipe, item.embedded)?.prompt,
       ...sources.flatMap((source) => [source.name, source.page, source.title, source.author]),
       ...places.map((place) => place.path),
     ]

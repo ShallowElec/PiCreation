@@ -1,4 +1,4 @@
-// Builds the kernel to plain JavaScript for Node: the CLI and the plugin host process, everything bundled but sharp,
+// Builds the kernel to plain JavaScript for Node: the CLI and the processes it forks, everything bundled but sharp,
 // whose native code is installed beside the bundle.
 import { cp } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -12,9 +12,13 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
     rollupOptions: {
-      input: { cli: 'src/cli.ts', 'plugin-host/index': 'src/plugin-host/index.ts' },
+      input: {
+        cli: 'src/cli.ts',
+        'plugin-host/index': 'src/plugin-host/index.ts',
+        'materials-indexer/index': 'src/materials-indexer/index.ts',
+      },
       external: ['sharp'],
-      // Chunks stay beside the CLI, so the plugin host's path relative to the code that forks it holds in the bundle.
+      // Chunks stay beside the CLI, so the path of a process's entry relative to the code that forks it holds in the bundle.
       output: { entryFileNames: '[name].js', chunkFileNames: '[name]-[hash].js' },
     },
   },

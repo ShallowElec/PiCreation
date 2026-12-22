@@ -6,14 +6,17 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import { defaultRecipe } from '../shared/image'
-import { collectionSchema, materialEntrySchema, materialQuerySchema, type AddedMaterial } from '../shared/materials'
+import { collectionSchema, materialEntrySchema, materialQuerySchema, type AddedMaterial, type MaterialDetail } from '../shared/materials'
+import { KernelError } from '../shared/rpc'
 import { oklabOf } from './colour'
-import { Materials, type FileFacts } from './materials'
+import { Materials, type FileFacts, type MaterialsIndexer } from './materials'
 
 let dir = ''
 let materials: Materials
-/** What reading each file finds, by its name; an Error is why it cannot be read. */
-const facts = new Map<string, FileFacts | Error | Promise<FileFacts>>()
+/** What reading each file finds, by its name, or why it cannot be read. */
+const facts = new Map<string, FileFacts | KernelError | Promise<FileFacts>>()
+/** What each file says it was made with, by its name. */
+const made = new Map<string, MaterialDetail['made']>()
 
 /** How a file of each kind begins. Its name follows, so that no two are alike and the reader below knows them apart. */
 const HEAD: Record<string, string> = {
@@ -24,23 +27,31 @@ const HEAD: Record<string, string> = {
 }
 const headOf = (name: string) => Buffer.from(HEAD[extname(name)] ?? '', 'latin1')
 
+/** What `known` has of the file at `path`, by the name it was made with. */
+const said = <T>(known: Map<string, T>, path: string): T | undefined => {
+  const bytes = readFileSync(path)
+  return [...known].find(([name]) => bytes.equals(Buffer.concat([headOf(name), Buffer.from(name)])))?.[1]
+}
+const indexer: MaterialsIndexer = {
+  async read(path, small) {
+    const found = (await said(facts, path)) ?? {}
+    if (found instanceof KernelError) throw found
+    if (small) await writeFile(small, 'small')
+    return found
+  },
+}
+
 async function opened(folder = join(dir, 'library')): Promise<Materials> {
-  const made = new Materials({
+  const library = new Materials({
     dir: folder,
+    indexer,
+    media: indexer,
+    made: (path) => Promise.resolve(said(made, path) ?? null),
     changed: () => {},
     warn: () => {},
-    indexer: {
-      async read(path) {
-        const bytes = readFileSync(path)
-        const name = [...facts.keys()].find((known) => bytes.equals(Buffer.concat([headOf(known), Buffer.from(known)])))
-        const found = (await facts.get(name ?? '')) ?? {}
-        if (found instanceof Error) throw found
-        return found
-      },
-    },
   })
-  await made.open()
-  return made
+  await library.open()
+  return library
 }
 
 async function file(name: string): Promise<string> {
@@ -71,6 +82,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   dir = await mkdtemp(join(tmpdir(), 'picreation-materials-'))
   facts.clear()
+  made.clear()
   materials = await opened()
 })
 
@@ -275,7 +287,10 @@ describe('filters, colours and likeness', () => {
     await allRead()
     const alike = () => materials.details([first])[0]!
     expect([alike().similar, alike().alike.map((tile) => tile.name)]).toEqual([1, ['乙']])
-    expect(found({ like: { id: first } })).toEqual(['乙', '丙'])
+    expect([found({ like: { id: first } }), found({ like: { look: 'ff00ff00ff00ff00' } })]).toEqual([
+      ['乙', '丙'],
+      ['甲', '乙', '丙'],
+    ])
     materials.delete([second])
     expect([alike().similar, alike().alike]).toEqual([0, []])
   })
@@ -372,7 +387,7 @@ describe('deleting', () => {
 
 describe('reading files', () => {
   it('says why one could not be read, goes on with the rest, and reads it again when asked', async () => {
-    facts.set('坏.png', new Error('图片已损坏'))
+    facts.set('坏.png', new KernelError('refused', '图片已损坏'))
     facts.set('好.png', { width: 800, height: 600 })
     const bad = await keep('坏.png')
     await keep('好.png')
@@ -386,6 +401,15 @@ describe('reading files', () => {
     materials.retry()
     await allRead()
     expect([materials.state().failed, materials.details([bad])[0]?.width]).toEqual([0, 10])
+  })
+
+  it('goes on with pictures while a video is read', async () => {
+    facts.set('片.mp4', new Promise(() => {}))
+    facts.set('图.png', { width: 800, height: 600 })
+    await keep('片.mp4')
+    const picture = await keep('图.png')
+    await vi.waitFor(() => expect(materials.details([picture])[0]).toMatchObject({ state: 'ready', width: 800 }))
+    expect(materials.state().left).toBe(1)
   })
 
   it('does not take what a file deleted for good while it was read says for what the next one does', async () => {
@@ -404,6 +428,22 @@ describe('reading files', () => {
     const id = await keep('海.png', { author: '阿青' })
     await allRead()
     expect(materials.details([id])).toMatchObject([{ author: '阿青', licence: 'CC BY 4.0' }])
+  })
+})
+
+describe('what a material was made with', () => {
+  it('is what its file says, and is searched, until it is kept with a recipe of a card', async () => {
+    made.set('海.png', { prompt: '灯塔与海', from: 'A1111 / Forge 参数' })
+    const id = await keep('海.png')
+    await allRead()
+    expect([found({ text: '灯塔' }), materials.details([id])[0]?.made]).toEqual([
+      ['海'],
+      { prompt: '灯塔与海', from: 'A1111 / Forge 参数' },
+    ])
+    const offers = { models: [], capabilities: [], samplers: [], schedulers: [], controls: [] }
+    const recipe = defaultRecipe({ model: 'm', tier: 'standard', width: 64, height: 64, count: 1 }, offers, '晨雾')
+    await keep('海.png', { recipe })
+    expect(materials.details([id])[0]).toMatchObject({ made: { prompt: '晨雾' }, recipe })
   })
 })
 

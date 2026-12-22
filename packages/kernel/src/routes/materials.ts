@@ -8,6 +8,7 @@ export function materialsRoutes({ materials }: KernelParts): Handlers<typeof mat
   return {
     openMaterials: () => materials.refresh(),
     queryMaterials: (query) => materials.search(query),
+    materialLook: (upload) => materials.look(upload),
     readMaterials: (ids) => materials.details(ids),
     async addMaterials(entries, collection, ctx) {
       // Every path before any file, so that a call with one it may not read keeps none of the others.

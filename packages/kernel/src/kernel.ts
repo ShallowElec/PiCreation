@@ -26,6 +26,7 @@ import { envProxy } from './download'
 import { Downloads } from './downloads'
 import { FileStore } from './fileStore'
 import { EditSteps } from './editSteps'
+import { embeddedPrompt } from './embedded'
 import { FORMAT } from './formats'
 import { GpuArbiter } from './gpu/arbiter'
 import { GpuMonitor } from './gpu/monitor'
@@ -45,6 +46,7 @@ import { freePort } from './machines/sshTransport'
 import { MachineServing } from './machines/serving'
 import { ServerTunnels } from './machines/tunnels'
 import { Materials } from './materials/materials'
+import { IndexerProcess } from './materialsIndexer'
 import { mcpHandler } from './mcp/server'
 import { skillsIn } from './mcp/skills'
 import { ModelLibrary } from './modelLibrary'
@@ -763,8 +765,17 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     },
     network,
   )
+  const indexer = new IndexerProcess((message) => logs.add('kernel', 'warn', message))
   const materials = new Materials({
     dir: join(dataDir, 'materials'),
+    indexer,
+    made: async (file, type) => {
+      // The plugins that read it may still be starting.
+      await launched.promise
+      const readers = contributions.list('importers', { enabled: true }).filter((importer) => importer.data.keeps === false)
+      await Promise.all(readers.map((importer) => plugins.settled(importer.plugin)))
+      return embeddedPrompt(formats, file, type)
+    },
     changed: () => materialsNews.changed(),
     warn: (message) => logs.add('kernel', 'warn', message),
   })
@@ -871,6 +882,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   let bundled: Promise<Bundle> | null = null
   /** The plugins were looked for, which the bundle waits for: machines connect before, and one made then would lack them. */
   const discovered = Promise.withResolvers<void>()
+  /** Settles once the plugins' processes were started. */
+  const launched = Promise.withResolvers<void>()
   const plugins: PluginManager = new PluginManager({
     dataDir,
     base,
@@ -1641,6 +1654,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       // Nobody is left to answer, and a waiting timer would hold the process open for minutes.
       asks.cancel(() => true)
       await mcp.close()
+      // Before the plugins, whose importers read the recipe of the file being read: without them it would go without one.
+      materialsNews.stop()
+      await materials.close()
+      await indexer.close()
       // The plugins and the machines stop first, so no backend hears its runs cancelled: they are kept and picked up at
       // the next start. The session closes in the same tick, before its runs hear their requests fail, so it keeps them
       // rather than forgetting them as failed.
@@ -1652,8 +1669,6 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       await queue.close()
       await updates.close()
       await library.close()
-      materialsNews.stop()
-      await materials.close()
       await closing
       await locked?.unlock()
       await envs.close()
@@ -1810,6 +1825,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     .catch((error: unknown) =>
       logs.add('kernel', 'error', `could not load the plugins: ${error instanceof Error ? error.message : String(error)}`),
     )
+    .finally(() => launched.resolve())
   await idle?.load()
   await usage?.load()
   await gpuRate?.load()
