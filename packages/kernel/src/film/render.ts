@@ -35,7 +35,7 @@ interface BlackInterval {
   end: number
 }
 interface ExportWarning {
-  code: 'black' | 'silence' | 'duration-drift' | 'encoder'
+  code: 'black' | 'silence' | 'duration-drift' | 'encoder' | 'incomplete-media'
   message: string
   start?: number
   end?: number
@@ -778,10 +778,12 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   const layers = layersOf(clips, sounds, cut)
   const audioEncoder = audioEncoderFor(options.format, options.runtime.encoders)
   if (layers.length && !audioEncoder) throw new KernelError('unavailable', '本机没有可用的音频编码器')
-  /** Runs FFmpeg in the export's folder, and answers how many frames it wrote. */
-  const ffmpeg = async (args: string[], progress?: (frames: number) => void): Promise<number> => {
+  /** The clips and sounds whose file breaks off, as a WebM does whose recorder crashed: FFmpeg takes that for its end, and only says so. */
+  const incomplete = new Set<string>()
+  /** Runs FFmpeg in the export's folder on what `inputs` names in turn, and answers how many frames it wrote. */
+  const ffmpeg = async (args: string[], inputs: string[] = [], progress?: (frames: number) => void): Promise<number> => {
     let frames = 0
-    await run(options.runtime, ['-loglevel', 'error', '-progress', 'pipe:1', ...args], {
+    const report = await run(options.runtime, ['-loglevel', 'error', '-progress', 'pipe:1', ...args], {
       cwd: options.dir,
       signal: options.signal,
       onLine(stream, line) {
@@ -791,6 +793,10 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
         progress?.(frames)
       },
     })
+    for (const line of report) {
+      const what = inputs[Number(/^\[in#(\d+)\/.*\] File ended prematurely/.exec(line)?.[1])]
+      if (what) incomplete.add(what)
+    }
     return frames
   }
   /** After a run of several files failed: each is read by itself, and the first that cannot be is named. */
@@ -812,6 +818,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
           ...read.flatMap((input) => inputOf(input, cut)),
           ...['-filter_complex', graph, '-map', '[picture]', '-c:v', by.name, ...by.args, `part-${n}.mp4`],
         ],
+        read.map(({ clip }) => clipNamed(clip)),
         (done) => options.progress?.(PICTURE * Math.min(1, (part.start + done) / check.durationFrames)),
       ).catch((error: unknown) => {
         if (options.signal?.aborted || error instanceof KernelError) throw error
@@ -837,8 +844,9 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     join(options.dir, 'parts.txt'),
     parts.map(({ frames }, n) => `file part-${n}.mp4\nduration ${number(seconds(frames, cut.fps))}\n`).join(''),
   )
-  const mix = (group: Layer[], args: string[]) =>
-    ffmpeg(args).catch(async (error: unknown) => {
+  /** Runs `args`, whose inputs from `first` on are the files of `group`. */
+  const mix = (group: Layer[], first: number, args: string[]) =>
+    ffmpeg(args, [...Array<string>(first).fill(''), ...group.map(({ what }) => what)]).catch(async (error: unknown) => {
       if (error instanceof KernelError) throw error
       throw (await unreadable(group.map(({ what, path }) => ({ what, args: ['-i', path, '-map', '0:a:0'] })))) ?? error
     })
@@ -849,11 +857,11 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     const start = Math.min(...group.map((layer) => layer.start))
     const path = `sound-${n}.wav`
     // In floats, which keep what is louder than a file can hold until the last of the mix.
-    await mix(group, [...files(group), '-filter_complex', mixOf(group, cut, 0, start), '-map', '[mix]', '-c:a', 'pcm_f32le', path])
+    await mix(group, 0, [...files(group), '-filter_complex', mixOf(group, cut, 0, start), '-map', '[mix]', '-c:a', 'pcm_f32le', path])
     layers.push({ what: '声音', path, filters: [], start, end: Math.max(...group.map((layer) => layer.end)) })
   }
   const embedded = options.captions === 'embedded' && srt !== ''
-  await mix(layers, [
+  await mix(layers, 1, [
     ...['-f', 'concat', '-i', 'parts.txt', ...files(layers)],
     ...(embedded ? ['-i', captions] : []),
     ...['-map', '0:v', '-c:v', 'copy'],
@@ -875,6 +883,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   if (Math.abs(inspection.duration - duration) > 1 / cut.fps + 0.001) {
     inspection.warnings.push({ code: 'duration-drift', message: '导出时长与时间线不一致，请检查后再发布' })
   }
+  for (const what of incomplete) inspection.warnings.push({ code: 'incomplete-media', message: `${what}的文件不完整，请检查后再发布` })
   // The check before the export may have promised H.264.
   if (options.format === 'mp4' && encoder.codec === 'AV1')
     inspection.warnings.push({ code: 'encoder', message: '视频使用 AV1 编码，旧设备可能无法播放' })

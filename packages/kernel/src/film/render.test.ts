@@ -297,14 +297,21 @@ describe('film render', () => {
     expect(voice).toContain('pan=stereo|c0=c0|c1=c0')
   })
 
-  const damaged = (state: NonNullable<Parameters<typeof fakeFfmpeg>[3]>[string]) => {
+  const damaged = (state: NonNullable<Parameters<typeof fakeFfmpeg>[3]>[string], file = media('mp4', 'd')) => {
     const value = cut(video(media('mp4', 'c')), video(media('mp4', 'd')), sound(media('wav', 'e')))
-    const { runtime } = fakeFfmpeg(value, ['libx264', 'aac'], undefined, { [media('mp4', 'd')]: state })
+    const { runtime } = fakeFfmpeg(value, ['libx264', 'aac'], undefined, { [file]: state })
     const dir = join(folder, 'damaged')
     return renderCut({ cut: value, runtime, resolve: (asset) => asset, dir, format: 'mp4', captions: 'none' })
   }
   it('exports a video that ffprobe warns about', async () => {
     expect((await damaged('warned about')).inspection.frames).toBe(48)
+  })
+  it.each([
+    ['镜头「B」', media('mp4', 'd')],
+    ['声音「录音」', media('wav', 'e')],
+  ])('warns once that the file of %s breaks off', async (what, file) => {
+    const { inspection } = await damaged('broken off', file)
+    expect(inspection.warnings).toEqual([{ code: 'incomplete-media', message: `${what}的文件不完整，请检查后再发布` }])
   })
   it.each(['of no known kind', 'without a picture that decodes', 'cut off'] as const)('names the clip whose file is %s', async (state) => {
     await expect(damaged(state)).rejects.toThrow('镜头「B」无法读取')

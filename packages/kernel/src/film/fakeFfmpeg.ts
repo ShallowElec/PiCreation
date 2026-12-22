@@ -28,6 +28,7 @@ export function fakeFfmpeg(
     | 'of no known kind'
     | 'without a picture that decodes'
     | 'cut off'
+    | 'broken off'
     | 'tagged'
     | 'in mono'
     | 'short of sound'
@@ -75,6 +76,9 @@ export function fakeFfmpeg(
         onLine?.('stderr', '[out#0/mp4 @ 0x55] Error writing trailer: No space left on device')
         return { code: 228, tail: ['Conversion failed!'] }
       }
+      const inputs = args.filter((_, i) => args[i - 1] === '-i')
+      for (const [n, input] of inputs.entries())
+        if (state[input] === 'broken off') onLine?.('stderr', `[in#${n}/matroska,webm @ 0x55] File ended prematurely`)
       // Every picture is trimmed to its frames, so they add up to what the run writes.
       const trims = [...args.join(' ').matchAll(/(start|end)_frame=(\d+)/g)]
       const frames = trims.reduce((sum, [, edge, at]) => sum + (edge === 'end' ? Number(at) : -Number(at)), 0)
