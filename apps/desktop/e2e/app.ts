@@ -1,5 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -71,14 +71,25 @@ export const test = playwrightTest.extend<{ closeLeftoverApps: void }, { stopLef
  * records its own trace and saves it into the test's results as it closes. `preserveOutput` in the config keeps the
  * file only when the test fails. The context is gone once the app has closed, so tracing stops just before.
  */
-async function record(app: ElectronApplication) {
+async function record(app: ElectronApplication, home: string) {
   const testInfo = test.info()
   const count = (launches.get(testInfo) ?? 0) + 1
   launches.set(testInfo, count)
   const path = testInfo.outputPath(`electron-trace-${count}.zip`)
   const context = app.context()
   let phase = 'starting trace'
-  track(app.process(), () => `Electron #${count}, ${phase}, context closed: ${context.isClosed()}`)
+  const published = join(home, 'user-data', 'kernel.json')
+  // isClosed() is true as soon as Playwright starts closing. The event and the kernel's removal of
+  // kernel.json are separate milestones, both observable after the trace ends.
+  let contextClosed = false
+  context.once('close', () => {
+    contextClosed = true
+  })
+  track(
+    app.process(),
+    () =>
+      `Electron #${count}, ${phase}, context closed: ${contextClosed}, windows: ${app.windows().length}, kernel published: ${existsSync(published)}`,
+  )
   await context.tracing.start({ screenshots: true, snapshots: true, sources: true, title: testInfo.title })
   phase = 'running'
   open.add(app)
@@ -165,7 +176,7 @@ export async function start(home = newHome(), env: Record<string, string> = {}) 
 /** `start`, recording a trace that the test keeps if it fails. */
 export async function launchAtStart(home = newHome(), env: Record<string, string> = {}) {
   const app = await start(home, env)
-  await record(app)
+  await record(app, home)
   return app
 }
 
