@@ -258,13 +258,35 @@ it('lands on home on fresh launch and enters canvas after project switch, toasti
 it('loads anew where the connection comes back with another project open, which shows nothing written in the one before', async () => {
   const { session, reload, openOnce } = tab()
   const before = await openOnce()
-  before.set({ start: written('海边的灯塔') })
+  before.set({ home: false, start: written('海边的灯塔') })
   session.project = { name: '夜航', dir: '/projects/b' }
   await before.reload()
   expect([reload.mock.calls.length, before.state.project.dir]).toEqual([1, '/projects/a'])
 
   const next = await openOnce()
   expect([next.state.home, next.state.start]).toEqual([false, {}])
+})
+
+it.each<[string, (window: ReturnType<typeof tab>, page: Store) => unknown]>([
+  ['another window opens a project', ({ lastSource }) => lastSource()?.fire('project', { by: '小林', client: 'other-tab' })],
+  [
+    'the connection comes back with another project open',
+    ({ session }, page) => {
+      session.project = { name: '夜航', dir: '/projects/b' }
+      return page.reload()
+    },
+  ],
+])('lands on home again where %s while it shows, and on the canvas of a project then opened from it', async (_, switched) => {
+  const window = tab()
+  const { reload, lastSource, openOnce } = window
+  await switched(window, await openOnce())
+  await vi.waitFor(() => expect(reload).toHaveBeenCalled())
+  const again = await openOnce()
+
+  reload.mockClear()
+  lastSource()?.fire('project', { by: '本机', client })
+  await vi.waitFor(() => expect(reload).toHaveBeenCalled())
+  expect([again.state.home, (await openOnce()).state.home]).toEqual([true, false])
 })
 
 it('lands on home after a switch made to delete the project before, which that page is to do and no later one', async () => {

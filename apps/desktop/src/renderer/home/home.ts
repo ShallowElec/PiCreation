@@ -27,8 +27,9 @@ interface StartOptions {
  * Whether a freshly connected page lands on the independent Projects Home page.
  *
  * Goes straight to the canvas for: restricted/view-only tokens (`!own` or `!edit`), server pages or explicit `/p/<id>/`
- * routes, freshly imported bundles or sample boards, and reloads triggered by switching, opening or creating a project,
- * unless that was to delete the one before (`State.toRemove`), which the home page does.
+ * routes, freshly imported bundles or sample boards, and reloads triggered by switching, opening or creating a project.
+ * Not where that was to delete the one before (`State.toRemove`), which the home page does, nor where another window did
+ * it while this one showed the home page.
  * First-run setup is left to the canvas once an empty project is opened or created.
  */
 export function shouldStartOnHome(

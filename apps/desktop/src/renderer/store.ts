@@ -597,7 +597,7 @@ export class Store {
     try {
       // The machines too may have changed while the connection was lost: a page that shows them asks again.
       const session = await api.session()
-      if (session.project.dir !== this.#state.project.dir) return loadNext('')
+      if (session.project.dir !== this.#state.project.dir) return loadNext('', this.#state.home)
       const changedPerson = backgroundKey(session.principal) !== backgroundKey(this.#state.principal)
       this.set({
         ...fromSession(session),
@@ -737,6 +737,8 @@ export const holds = (state: Pick<State, 'principal'>, scope: Scope): boolean =>
 
 /** Where a page keeps, over the reload, who opened the project it reloads into; per tab, as the reload is. */
 const SWITCHED_BY = 'picreation.switchedBy'
+/** Where it keeps with that whether the page it reloads into starts on the project page. */
+const ON_HOME = 'picreation.onHome'
 /** Where a page keeps, over the reload, what the next one is to remove (`State.toRemove`). */
 const TO_REMOVE = 'picreation.toRemove'
 
@@ -758,10 +760,14 @@ export function reloadAfter(call: Promise<unknown>): void {
 let reloading = false
 export const isReloading = () => reloading
 
-/** Loads the page anew with the project the kernel has open now, which then says that `by` opened it, if anyone. */
-function loadNext(by: string): void {
+/**
+ * Loads the page anew with the project the kernel has open now, which then says that `by` opened it, if anyone, and shows
+ * its canvas, or the project page if `home`.
+ */
+function loadNext(by: string, home: boolean): void {
   // An empty mark still tells the next load it switched projects.
   sessionStorage.setItem(SWITCHED_BY, by)
+  sessionStorage.setItem(ON_HOME, String(home))
   reloading = true
   location.reload()
 }
@@ -789,8 +795,12 @@ export async function connect(options: { imported?: boolean } = {}): Promise<Sto
       },
     }),
   )
-  // Someone else's switch is told once the page has loaded.
-  api.on('project', ({ by, client: from }) => void opening.then(() => loadNext(from !== client ? by : '')))
+  // Someone else's switch is told once the page has loaded, and leaves the project page showing: only a project opened
+  // from there goes to its canvas.
+  api.on(
+    'project',
+    ({ by, client: from }) => void opening.then(() => (from === client ? loadNext('', false) : loadNext(by, store?.state.home === true))),
+  )
   let earlyUpdates: UpdateState | null = null
   shell?.onUpdates((updates) => (store ? store.set({ updates }) : (earlyUpdates = updates)))
   onConnection((connection, why) => {
@@ -820,7 +830,7 @@ export async function connect(options: { imported?: boolean } = {}): Promise<Sto
     shouldStartOnHome(ready.state, {
       pathname: location.pathname ?? '',
       imported: options.imported === true,
-      switched: switchedBy !== null,
+      switched: switchedBy !== null && sessionStorage.getItem(ON_HOME) !== 'true',
     })
   )
     ready.set({ home: true })
