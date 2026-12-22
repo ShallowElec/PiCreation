@@ -31,9 +31,9 @@
  * A shell that starts it with an IPC channel (`child_process.fork`, with JSON serialization: a shell's V8 may not read
  * the kernel's structured clones) hears `{ type: 'ready', port }` once it listens, or
  * `{ type: 'failed', message }`, and `{ type: 'proxy', proxy }` with the user's proxy at start and whenever it changes;
- * with `--project`, also `{ type: 'busy', runs, turns }` whenever the runs or agent turns under way change in number,
- * and `{ type: 'shares', ids }` with the project's share links once it is open and whenever they change. It
- * shuts down after the last save when told `{ type: 'shutdown' }` or when the shell goes away. Started with
+ * with `--project`, also `{ type: 'busy', runs, turns, films }` whenever the runs, agent turns or film jobs under way
+ * change in number, and `{ type: 'shares', ids }` with the project's share links once it is open and whenever they
+ * change. It shuts down after the last save when told `{ type: 'shutdown' }` or when the shell goes away. Started with
  * `--keychain`, the kernel keeps its secrets with the shell's OS keychain, asking it `{ type: 'keychain', id, op, data }`
  * to encrypt or decrypt and hearing `{ type: 'keychain', id, data }` or `{ type: 'keychain', id, error }` back.
  */
@@ -51,7 +51,7 @@ import { GatewayLink, type GatewayAnswer, type GatewayAsk, type Refused } from '
 import { serveCommand } from './gateway/serve'
 import { updateCommand } from './gateway/update'
 import { basePath, serve, type Server } from './http'
-import { createKernel, type Kernel } from './kernel'
+import { createKernel, type Busy, type Kernel } from './kernel'
 import type { Keychain } from './secrets'
 import { lockDataFolder } from './lock'
 import { mcpCommand, publishMcp } from './mcp/stdio'
@@ -69,8 +69,8 @@ export type KernelReport =
   | { type: 'proxy'; proxy: string }
   /** Asks the keychain to encrypt text (`data`), answered in base64, or to decrypt base64 (`data`), answered as text. */
   | { type: 'keychain'; id: number; op: 'encrypt' | 'decrypt'; data: string }
-  /** How many runs, queued or running, and agent turns are under way, which a server keeps the kernel up for. */
-  | { type: 'busy'; runs: number; turns: number }
+  /** What is under way, which a server keeps the kernel up for. */
+  | ({ type: 'busy' } & Busy)
   /** The ids of the project's share links, which a server's gateway routes `/s/<id>` by. */
   | { type: 'shares'; ids: string[] }
   /** Asks a server's gateway (`GatewayLink`), which answers with the same `id`. */
@@ -352,7 +352,7 @@ try {
       ? {}
       : {
           project: resolve(values.project),
-          busyChanged: (busy: { runs: number; turns: number }) => void report({ type: 'busy', ...busy }),
+          busyChanged: (busy: Busy) => void report({ type: 'busy', ...busy }),
           sharesChanged: (ids: string[]) => void report({ type: 'shares', ids }),
         }),
     ...(values['server-name'] === undefined ? {} : { serverName: values['server-name'] }),

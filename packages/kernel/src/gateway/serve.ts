@@ -1061,6 +1061,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     await worker.start()
     const sweep = setInterval(() => {
       void kernels.stopIdle()
+      if (kernels.filming()) rule?.activity()
       pairing.sweep()
       uploads.sweep().catch((error: unknown) => log(`could not remove old uploads: ${String(error)}`))
       // Its pages hear once the disk falls below the floor, or rises above it again.

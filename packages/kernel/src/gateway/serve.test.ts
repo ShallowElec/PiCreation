@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { FORMAT } from '../formats'
+import type { Busy } from '../kernel'
 import { takeLock } from '../lock'
 import { Shares } from '../shares'
 import type { Person } from '../workspace'
@@ -258,6 +259,16 @@ const opened = (url: string, id: string, cookie: string) => echoed(url, `/p/${id
 
 const shutDown = (id: string) => existsSync(join(root, 'kernels', id, 'shut-down'))
 
+/** Has project `id`'s kernel report what it has under way. */
+async function reportBusy(url: string, id: string, cookie: string, busy: Partial<Busy>): Promise<void> {
+  const told = await fetch(new URL(`/p/${id}/busy`, url), {
+    method: 'POST',
+    headers: { cookie, 'x-picreation-client': 'tab-1' },
+    body: JSON.stringify({ runs: 0, turns: 0, films: 0, ...busy }),
+  })
+  expect(told.status).toBe(204)
+}
+
 describe("the gateway's projects", () => {
   it("makes the owner's first project on their first visit, and sends them to it each time", async () => {
     const { url } = await start()
@@ -350,16 +361,14 @@ describe("the gateway's projects", () => {
     expect(await refused.text()).toContain('服务器正忙：稍后再试')
   })
 
-  it('keeps a kernel up while it has a run under way', async () => {
+  it.each([
+    ['a run', { runs: 1 }],
+    ['a film export', { films: 1 }],
+  ])('keeps a kernel up while it has %s under way', async (_, busy) => {
     const { url, cookie, ids } = await serverWith(2, 1)
     const [a, b] = ids as [string, string]
     await opened(url, a, cookie)
-    const busy = await fetch(new URL(`/p/${a}/busy`, url), {
-      method: 'POST',
-      headers: { cookie, 'x-picreation-client': 'tab-1' },
-      body: JSON.stringify({ runs: 1, turns: 0 }),
-    })
-    expect(busy.status).toBe(204)
+    await reportBusy(url, a, cookie, busy)
     ahead += 20 * MINUTE
     expect(await (await get(url, `/p/${b}/`, cookie, PAGE)).text()).toContain('服务器正忙：稍后再试')
     expect(shutDown(a)).toBe(false)
@@ -1392,6 +1401,17 @@ const workerCalls = async () =>
     .filter(Boolean)
     .map((line) => JSON.parse(line) as { name: string; args: unknown[] })
 
+/** Has the worker say `data` on its event stream, as of `type`. */
+async function workerSays(type: string, data: unknown): Promise<void> {
+  const { port, token } = JSON.parse(await readFile(join(root, 'worker', 'worker.json'), 'utf8')) as { port: number; token: string }
+  const told = await fetch(`http://127.0.0.1:${port}/emit`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}` },
+    body: JSON.stringify({ type, data }),
+  })
+  expect(told.status).toBe(204)
+}
+
 describe("the server's worker", () => {
   it('runs its worker never to shut the machine down without gateway.json, and to keep the disk above its floor', async () => {
     await start()
@@ -1477,17 +1497,29 @@ describe("the server's worker", () => {
     const [id] = ids as [string]
     await opened(url, id, cookie)
     ahead += 11 * MINUTE
-    const { port, token } = JSON.parse(await readFile(join(root, 'worker', 'worker.json'), 'utf8')) as { port: number; token: string }
-    const told = await fetch(`http://127.0.0.1:${port}/emit`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${token}` },
-      body: JSON.stringify({ type: 'pluginsChanged', data: null }),
-    })
+    await workerSays('pluginsChanged', null)
 
-    expect(told.status).toBe(204)
     await vi.waitFor(() => expect(shutDown(id)).toBe(true))
     // A call that starts no kernel reaches one: it was started again.
     await echoed(url, `/p/${id}/rpc/session`, cookie)
+  })
+
+  it('keeps the machine on while a project exports a film, which the worker knows nothing of', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    await mkdir(join(root, 'worker'), { recursive: true })
+    await writeFile(join(root, 'worker', 'gateway.json'), JSON.stringify({ haltAllowed: true, idleMinutes: 15 }))
+    const { url, cookie, ids } = await serverWith(1)
+    const [id] = ids as [string]
+    await opened(url, id, cookie)
+    await reportBusy(url, id, cookie, { films: 1 })
+    await workerSays('idle', { since: Date.now(), shutdownAt: Date.now() + 15 * MINUTE })
+    ahead += 10 * MINUTE
+
+    await vi.waitFor(async () => {
+      // The gateway may hear the worker only after a look or two at what goes on.
+      vi.advanceTimersByTime(MINUTE)
+      expect(await workerCalls()).toContainEqual({ name: 'idleKeep', args: [expect.any(Number)] })
+    })
   })
 
   it('closes the queue, tells every kernel the machine shuts down, and asks the worker to, once past the cost cap', async () => {
