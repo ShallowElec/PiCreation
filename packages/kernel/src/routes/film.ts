@@ -10,12 +10,13 @@ import { transcribe } from '../film/transcribe'
 import type { KernelParts } from '../parts'
 import { runSpecSchema, type ProcessSupervisor } from '../processes'
 import type { Session } from '../session'
+import { aiLabel, APP } from '../shared/aiLabel'
 import type { Principal } from '../shared/auth'
 import type { filmCalls } from '../shared/calls/film'
 import { activeCut, activeEpisode, filmSchema, replaceEpisode, type FilmExport } from '../shared/film'
 import { FILM } from '../shared/nodeTypes'
 import { KernelError, type ArgsOut, type Handlers } from '../shared/rpc'
-import type { FilmSource } from '../shared/timeline'
+import { audible, type Cut, type FilmSource } from '../shared/timeline'
 
 type Output = ArgsOut<typeof filmCalls.exportFilm>[0]
 
@@ -64,6 +65,13 @@ function resolveAsset(s: Session) {
     }
     return undefined
   }
+}
+
+/** What makes the AI label of a film of `cut`: the app's own, once a model made anything that is seen or heard in it. */
+async function filmLabel(s: Session, cut: Cut): Promise<((id: string) => string) | undefined> {
+  const used = [...cut.clips.filter((clip) => !clip.excluded), ...cut.sounds.filter((sound) => audible(cut, sound.track))]
+  const made = await s.labelOf(used.flatMap(({ source }) => source?.asset ?? []))
+  return made === undefined ? undefined : (id) => aiLabel(APP, id)
 }
 
 function rendering(processes: ProcessSupervisor): FilmRuntime['process'] {
@@ -196,7 +204,7 @@ export function filmRoutes(
           const checked = await probe(tools, output, signal)
           if (!checked?.audio || Math.abs(checked.duration - duration) > 1 / 48000) throw new Error('原声时长不符')
           guard()
-          const asset = await session.project.putFile(output)
+          const asset = await session.project.putFile(output, await session.labelOf([clip.source!.asset]))
           guard()
           return { asset, kind: 'audio', name: `${clip.name} 原声`, duration: checked.duration }
         })
@@ -239,19 +247,20 @@ export function filmRoutes(
         await inFolder('film-', async (dir) => {
           const rendered = await renderCut({ cut, dir, runtime: tools, resolve: resolveAsset(s), format, captions, signal, progress })
           const { width, height, frames, duration, audio, black, framesAt } = rendered.inspection
+          const label = await filmLabel(s, cut)
           // Before each copy: the project keeps one that a cancelled export made until its unused files are cleaned.
           signal.throwIfAborted()
           const stills = await Promise.all(
             [framesAt.first, framesAt.middle, framesAt.last].map(async (path, i): Promise<FilmSource> => ({
               kind: 'image',
-              asset: await s.project.putFile(path),
+              asset: await s.project.putFile(path, label),
               name: ['首帧', '中间帧', '尾帧'][i]!,
             })),
           )
           signal.throwIfAborted()
           const video: FilmSource = {
             kind: 'video',
-            asset: await s.project.putFile(rendered.output),
+            asset: await s.project.putFile(rendered.output, label),
             poster: stills[0]!.asset,
             width,
             height,

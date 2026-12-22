@@ -1,9 +1,11 @@
-import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Components } from '../components'
 import { fakeFfmpeg } from '../film/fakeFfmpeg'
+import { fileSays, labelFile } from '../label/file'
+import { aiLabel, APP } from '../shared/aiLabel'
 import { activeEpisode, emptyFilm, type Film, type FilmExport } from '../shared/film'
 import type { FilmJob } from '../shared/filmExport'
 import type { Principal } from '../shared/auth'
@@ -326,8 +328,44 @@ it('exports cropped video cuts with cross-cut sound and selected SRT captions fr
   expect(await stat(kernel.assetPath(record.video.asset)!)).toMatchObject({ size: expect.any(Number) })
 })
 
+/** `bytes` in the project, as a platform's file that says a model made it. */
+async function generated(bytes: Uint8Array) {
+  const [file, labelled] = [join(root, 'file'), join(root, 'labelled')]
+  await writeFile(file, bytes)
+  await labelFile(file, labelled, aiLabel('acme.cloud', 'theirs'))
+  return media(await readFile(labelled))
+}
+
+/** The AI label of each file. */
+const labelsOf = (files: FilmSource[]) => Promise.all(files.map(async ({ asset }) => (await fileSays(kernel.assetPath(asset)!)).label))
+
+it.each([
+  { what: 'a picture a model made', format: 'webm', picture: true, labelled: true },
+  { what: 'a voice a model made', format: 'mp4', voice: true, labelled: true },
+  { what: 'a voice a model made, on a muted track', format: 'mp4', voice: true, muted: true, labelled: false },
+  { what: 'only what was brought in', format: 'webm', labelled: false },
+])('a film with $what is labelled, and its stills are: $labelled', async ({ format, picture, voice, muted, labelled }) => {
+  const [clip, ...others] = cut.clips
+  const made = picture && (await generated(await readFile(kernel.assetPath(clip!.source!.asset)!)))
+  const asset = voice ? await generated(wav()) : await media(wav())
+  const sound = { id: 'voice', start: 0, frames: 24, track: 'dialogue' as const, inFrame: 0, volume: 1, fadeIn: 0, fadeOut: 0 }
+  cut = {
+    ...cut,
+    clips: [made ? { ...clip!, source: { ...clip!.source!, asset: made } } : clip!, ...others],
+    sounds: [{ ...sound, source: { asset, kind: 'audio', duration: 1, name: '对白' } }],
+    muted: muted ? ['dialogue'] : [],
+  }
+  film = { ...film, episodes: [{ ...activeEpisode(film), cuts: [cut] }] }
+  await save()
+  const { video, stills } = await exported({ ...(await output()), format })
+  const makers = (await labelsOf([video, ...stills])).map(
+    (label) => label && (JSON.parse(label) as { ContentProducer: string }).ContentProducer,
+  )
+  expect(makers).toEqual(Array(4).fill(labelled ? APP : undefined))
+})
+
 it('extracts a saved current video clip’s actual original audio as a duration-matched WAV', async () => {
-  const voice = await media(wav(2))
+  const voice = await generated(wav(2))
   cut = {
     ...cut,
     sounds: [
@@ -375,6 +413,8 @@ it('extracts a saved current video clip’s actual original audio as a duration-
   expect(result.duration).toBeCloseTo(0.5, 2)
   const header = await readFile(kernel.assetPath(result.asset)!)
   expect([header.subarray(0, 4).toString('ascii'), header.subarray(8, 12).toString('ascii')]).toEqual(['RIFF', 'WAVE'])
+  const [ofSound, ofVideo] = await labelsOf([result, rendered.video])
+  expect([ofSound, ofVideo?.includes(APP)]).toEqual([ofVideo, true])
   await expect(
     kernel.dispatch('filmAudioSource', [documentId, film.activeEpisode, 'old-cut', 'video-audio'], { principal: owner }),
   ).rejects.toMatchObject({
