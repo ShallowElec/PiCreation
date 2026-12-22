@@ -34,7 +34,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # On macOS an FFmpeg that is not in the cache is compiled first.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 60 || 30 }}
     env:
       # A run started by hand gets the secrets whatever its ref, so the ref decides whether they reach the build.
       SIGNING_REF: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
@@ -59,6 +60,17 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
         run: npm pkg set "version=$VERSION"
+      # What apps/desktop/scripts/ffmpeg-mac.mjs compiles for the Mac app, which it keeps under its own hash.
+      - name: Restore the FFmpeg for macOS
+        id: ffmpeg
+        if: runner.os == 'macOS'
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/picreation/ffmpeg
+          key: ffmpeg-macos-${{ hashFiles('apps/desktop/scripts/ffmpeg-mac.mjs') }}
+      - name: Install what compiles the FFmpeg for macOS
+        if: runner.os == 'macOS' && steps.ffmpeg.outputs.cache-hit != 'true'
+        run: brew install autoconf automake libtool meson
       # Signs on main and release tags when the signing secrets are set, and otherwise builds unsigned with a warning.
       # Each secret reaches only the OS that uses it, since electron-builder on Windows would also sign with CSC_LINK,
       # which holds the macOS Developer ID.
@@ -109,6 +121,13 @@ jobs:
             fi
           fi
           pnpm --filter @picreation/desktop dist "${args[@]}"
+      # Before the smoke test, whose failure must not cost the next run another compilation.
+      - name: Keep the FFmpeg for macOS
+        if: runner.os == 'macOS' && steps.ffmpeg.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/picreation/ffmpeg
+          key: ${{ steps.ffmpeg.outputs.cache-primary-key }}
       - name: Smoke-test the packaged app
         run: pnpm --filter @picreation/desktop smoke
       - uses: actions/upload-artifact@v7
@@ -121,6 +140,7 @@ jobs:
             apps/desktop/dist/*.zip
             apps/desktop/dist/*.blockmap
             apps/desktop/dist/*.yml
+            apps/desktop/dist/*-source.tar
             !apps/desktop/dist/builder-debug.yml
           if-no-files-found: error
           # A set is some 700 MB against a private repository's storage quota, and once that is full every upload fails.

@@ -272,7 +272,8 @@ export const MIN_FFMPEG = 6
  * FFmpeg-Builds/FFmpeg-Builds) of the 9.0 release branch. A month's last autobuild is kept for two years, where the
  * daily ones go after two weeks, so the pin stays downloadable. LGPL keeps GPL code such as libx264 out of what the
  * app hands the user; such a build encodes AV1 with SVT-AV1 and VP9 with libvpx. Nobody publishes a maintained
- * static LGPL build for macOS, so there the machine's own FFmpeg is the one used.
+ * static LGPL build for macOS, so there the app comes with one of the same version, which its packaging compiles
+ * (apps/desktop/scripts/ffmpeg-mac.mjs).
  */
 const FFMPEG = {
   version: '9.0.2',
