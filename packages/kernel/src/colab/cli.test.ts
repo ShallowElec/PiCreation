@@ -279,6 +279,8 @@ it('tells a download the notebook could not make from a lost connection to Colab
   const colab = new ColabCli({ dataDir: dir, runner: commands })
 
   await expect(colab.execute('node_26', png(), { prompt: '海', seed: 0 })).rejects.toThrow('Google Colab 运行失败，请重试')
+
+  await colab.settled()
 })
 
 it('says that the CLI is gone when it keeps a GPU from being released', async () => {
@@ -295,11 +297,26 @@ it('says that the CLI is gone when it keeps a GPU from being released', async ()
 it('asks for no GPU while the disk is full, as nothing on it could tell of one left held', async () => {
   disk.now = 'full'
   const commands = new Commands()
-  const colab = new ColabCli({ dataDir: dir, runner: commands })
+  const colab = new ColabCli({ dataDir: dir, runner: commands, log: () => undefined })
 
-  await run(colab, 'node_19')
+  await expect(colab.execute('node_19', png(), { prompt: '海', seed: 0 })).rejects.toThrow('无法保存任务文件，请检查磁盘空间')
 
   expect(commands.actions).not.toContain('new')
+})
+
+it('goes on with a task whose progress can no longer be written down', async () => {
+  const commands = new Commands()
+  commands.on.new = async (go) => {
+    const did = await go()
+    await rm(join(dir, 'records'), { recursive: true })
+    await writeFile(join(dir, 'records'), 'a file where the folder was')
+    return did
+  }
+  const colab = new ColabCli({ dataDir: dir, runner: commands, log: () => undefined })
+
+  await expect(colab.execute('node_28', png(), { prompt: '海', seed: 0 })).resolves.toEqual(png())
+
+  await colab.settled()
 })
 
 it.each(['new', 'upload', 'exec', 'download'] as const)('gives the GPU back when the disk fills up during %s', async (action) => {
@@ -309,7 +326,7 @@ it.each(['new', 'upload', 'exec', 'download'] as const)('gives the GPU back when
     disk.now = 'full'
     return did
   }
-  const colab = new ColabCli({ dataDir: dir, runner: commands })
+  const colab = new ColabCli({ dataDir: dir, runner: commands, log: () => undefined })
 
   await run(colab, 'node_7')
 
@@ -502,6 +519,8 @@ it('waits four minutes for a GPU and nineteen for a picture, as either can take'
   const colab = new ColabCli({ dataDir: dir, runner: commands })
 
   await expect(colab.execute('node_23', png(), { prompt: '海', seed: 0 })).resolves.toEqual(png())
+
+  await colab.settled()
 })
 
 it('ends a picture that takes more than twenty minutes, and gives the GPU back', async () => {

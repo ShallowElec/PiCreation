@@ -181,7 +181,6 @@ export class ColabCli {
     const version = /^Version:\s*(\S+)$/m.exec(checked.stdout)?.[1]
     if (!version) return { available: false, authorization: 'unknown', reason: '无法读取 Google Colab CLI 版本' }
     if (version !== VERSION) return { available: false, version, authorization: 'unknown', reason: `需要 Google Colab CLI ${VERSION}` }
-    await this.#prepare()
     return { available: true, version, authorization: 'unknown' }
   }
 
@@ -258,7 +257,6 @@ export class ColabCli {
     if (!availability.available) throw new Error(availability.reason ?? 'Google Colab CLI 不可用')
     if (await this.status(id)) throw new Error('这个任务已有 Google Colab 记录')
 
-    await this.#prepare()
     const now = this.#now()
     const record: ColabRecord = {
       version: 1,
@@ -278,14 +276,17 @@ export class ColabCli {
     const localOutput = join(job, 'result.png')
     try {
       signal?.throwIfAborted()
-      await this.#private(localScript, Buffer.from(checkedTask.script))
-      await this.#private(localInput, input)
-      await this.#private(localTask, Buffer.from(checkedTask.task))
-      await this.#private(localRequirements, Buffer.from(checkedTask.requirements))
-      signal?.throwIfAborted()
       // Before the record, which alone would tell of a GPU an earlier process left.
       this.#hold({ id, since: now.getTime() })
-      await this.#save(record)
+      const saved = await this.#files(id, async () => {
+        await this.#prepare()
+        await this.#private(localScript, Buffer.from(checkedTask.script))
+        await this.#private(localInput, input)
+        await this.#private(localTask, Buffer.from(checkedTask.task))
+        await this.#private(localRequirements, Buffer.from(checkedTask.requirements))
+        await this.#save(record)
+      })
+      if (!saved) throw new Error('无法保存任务文件，请检查磁盘空间')
       signal?.throwIfAborted()
     } catch (error) {
       await this.#forget(id)
@@ -396,11 +397,18 @@ export class ColabCli {
     return null
   }
 
-  /** Does `work` on the files of job `id`. A failure is only logged, as it says nothing about the GPU. */
-  async #files(id: string, work: () => Promise<void>): Promise<void> {
-    await work().catch((error: unknown) =>
-      this.#log(`Google Colab: could not update the files of job ${id}: ${error instanceof Error ? error.message : String(error)}`),
-    )
+  /**
+   * Does `work` on the files of job `id`, and answers whether that worked. A failure is only logged: it says nothing about
+   * the GPU, and the system's words for it, a code and a path, are none to show.
+   */
+  async #files(id: string, work: () => Promise<void>): Promise<boolean> {
+    try {
+      await work()
+      return true
+    } catch (error) {
+      this.#log(`Google Colab: could not update the files of job ${id}: ${error instanceof Error ? error.message : String(error)}`)
+      return false
+    }
   }
 
   /**
@@ -526,9 +534,10 @@ export class ColabCli {
     return join(this.#jobDir(id), 'sessions.json')
   }
 
+  /** Notes how far a job got. One that cannot be written down goes on: its record from before `new` tells of its GPU. */
   async #update(record: ColabRecord, phase: ColabPhase): Promise<void> {
     record.phase = phase
-    await this.#save(record)
+    await this.#files(record.id, () => this.#save(record))
   }
 
   async #save(record: ColabRecord): Promise<void> {

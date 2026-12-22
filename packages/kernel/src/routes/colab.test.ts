@@ -159,6 +159,19 @@ it('sends only the confirmed text, seed and normalized base image, and writes th
   await expect(kernel.colabGenerate(preview.id)).rejects.toMatchObject({ code: 'conflict' })
 })
 
+it.each([
+  ['in the middle', (image: Uint8Array) => image.subarray(0, image.length / 2)],
+  ['in its header', (image: Uint8Array) => image.subarray(0, 24)],
+])('says of a picture cut short %s that it is invalid, not what is wrong with its bytes', async (_, cut) => {
+  await kernel.colabConfigure('个人 GPU')
+  const preview = await kernel.colabPreview(node, asset)
+  execute.mockImplementation(async (_id, input) => cut(input))
+  const done = ended()
+  await kernel.colabGenerate(preview.id)
+  await done
+  expect((await kernel.session()).runs).toMatchObject([{ node, state: 'failed', message: 'Google Colab 返回的图片无效' }])
+})
+
 it('compares a Colab result to its confirmed source and text independently of the local model controls', async () => {
   await kernel.colabConfigure('个人 GPU')
   const preview = await kernel.colabPreview(node, asset)

@@ -61,6 +61,13 @@ export const failed = (stderr: string): ColabCommandResult => ({ code: 1, stdout
 /** As the CLI ends once it is killed. */
 const KILLED: ColabCommandResult = { code: 128, stdout: '', stderr: '' }
 
+/** Writes a file as the CLI does, which fails without room for it. */
+const wrote = (path: string, content: string | Uint8Array) =>
+  writeFile(path, content).then(
+    () => true,
+    () => false,
+  )
+
 const ACTIONS = ['version', 'whoami', 'new', 'upload', 'exec', 'download', 'stop', 'sessions'] as const
 type Action = (typeof ACTIONS)[number]
 
@@ -131,11 +138,7 @@ export class Commands implements ColabCommand {
         const endpoint = `gpu-t4-s-${this.running.length + 1}`
         this.running.push({ endpoint, account: this.account, variant: 'GPU' })
         this.configs.push(config)
-        const kept = await writeFile(config, 'session token').then(
-          () => true,
-          () => false,
-        )
-        if (!kept) return failed(SAID.diskFull)
+        if (!(await wrote(config, 'session token'))) return failed(SAID.diskFull)
         names.set(session, endpoint)
         return ok(`[colab] Creating session '${session}'...\n[colab] Session READY.\n`)
       }
@@ -165,8 +168,7 @@ export class Commands implements ColabCommand {
         this.scripts.push(await readFile(option('--file'), 'utf8'))
         return ok()
       case 'download':
-        await writeFile(args.at(-1)!, this.#image)
-        return ok()
+        return (await wrote(args.at(-1)!, this.#image)) ? ok() : failed(SAID.diskFull)
     }
   }
 }
