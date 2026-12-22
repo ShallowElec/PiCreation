@@ -218,7 +218,8 @@ it('a run that ends under the pointer keeps its row’s place, without actions, 
   const next = runs.slice(1).map((r, i) => (i === 0 ? { ...r, state: 'running', progress: 0 } : r) as RunState)
   await page.settle(() => store?.set({ runs: new Map(next.map((r) => [r.node, r])) }))
   const under = { rows: rows(), ended: page.text().includes('已结束') }
-  await page.fire('pointerout', 'queue-rows', { relatedTarget: null })
+  // The pointer comes onto something else. What it was on is gone, so no `pointerout`, by which React tells of a leave.
+  await page.tell('pointerover', {})
   expect({ under, left: rows() }).toEqual({
     under: { rows: ['甲', '乙', '取消', '丙', '取消'], ended: true },
     left: ['乙', '取消', '丙', '取消'],

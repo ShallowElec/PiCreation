@@ -1,9 +1,12 @@
 /** Local, deterministic FFmpeg export. The route resolves every asset before this boundary. */
-import { access, mkdir, writeFile } from 'node:fs/promises'
+import { access, mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { CancelSignal, ProcessService } from '@picreation/plugin-api'
-import { cutSchema, audible, fadeFrames, pictureLength, type Cut, type FilmClip, type FilmSource, type SoundClip } from '../shared/timeline'
-import type { CaptionExport, ExportFormat, FilmIssue, FilmPreflight } from '../shared/filmExport'
+import { loadSharp } from '../loadSharp'
+import { cutSchema, audible, fadeFrames, pictureLength, type Cut, type FilmClip, type SoundClip } from '../shared/timeline'
+import type { CaptionExport, ExportFormat, FilmCodec, FilmIssue, FilmPreflight } from '../shared/filmExport'
+import { KernelError } from '../shared/rpc'
+import { untilStopped } from './jobs'
 export type { ExportFormat, FilmPreflight } from '../shared/filmExport'
 export type ResolveFilmAsset = (asset: string) => string | undefined | Promise<string | undefined>
 
@@ -23,6 +26,7 @@ export interface RenderFilm {
   format: ExportFormat
   captions: CaptionExport
   signal?: CancelSignal
+  /** Hears how far it is, from 0 to 1. */
   progress?: (value: number) => void
 }
 
@@ -31,7 +35,7 @@ interface BlackInterval {
   end: number
 }
 interface ExportWarning {
-  code: 'black' | 'silence' | 'duration-drift'
+  code: 'black' | 'silence' | 'duration-drift' | 'encoder'
   message: string
   start?: number
   end?: number
@@ -43,6 +47,7 @@ interface ExportInspection {
   height: number
   fps: number
   audio: boolean
+  soundEnd: number
   black: BlackInterval[]
   /** Decoded-output findings for review; authored black and silence never silently fail export. */
   warnings: ExportWarning[]
@@ -58,19 +63,38 @@ export interface RenderedFilm {
 
 interface Probe {
   duration: number
+  /** Where its picture ends, in seconds; its sound may go on. 0 when the file does not say, as WebM never does for certain. */
+  pictureEnd: number
   width: number
   height: number
   frames: number
   fps: number
   audio: boolean
+  /** Whether its sound has one channel. */
+  mono: boolean
+  /** Where its sound ends, in seconds; 0 without one, or when the file does not say. */
+  soundEnd: number
+  /** Whether it says by which matrix its colours are coded. */
+  tagged: boolean
 }
-interface SourceInput {
-  clip?: FilmClip
-  sound?: SoundClip
-  source: FilmSource
+/** A clip of the film with its file. */
+interface ClipInput {
+  clip: FilmClip
   path: string
-  index: number
-  probe: Probe
+  /** Whether the file has a sound, and whether that has one channel. */
+  audio: boolean
+  mono: boolean
+  /** For how many frames the film may show the file's last picture. */
+  hold: number
+  /** A video without a tag that a player takes for BT.709 by its height; FFmpeg takes all of them for BT.601. */
+  hd: boolean
+  /** A picture with an alpha channel: what is cut out of it still has its colours, which FFmpeg would show. */
+  alpha: boolean
+}
+interface SoundInput {
+  sound: SoundClip
+  path: string
+  mono: boolean
 }
 
 const number = (value: number): string => {
@@ -79,15 +103,122 @@ const number = (value: number): string => {
 }
 const seconds = (frames: number, fps: number): number => frames / fps
 const clipSourceFrames = (clip: FilmClip): number => clip.inFrame + Math.ceil(clip.frames * clip.speed)
+export const clipNamed = (clip: FilmClip): string => `镜头「${clip.name}」`
+const soundNamed = (sound: SoundClip): string => `声音「${sound.source.name}」`
+const dissolveFrames = (clip: FilmClip): number => (clip.transition === 'dissolve' ? Math.min(clip.transitionFrames, clip.frames) : 0)
 
 /** The cut's picture timing is authoritative: effects never silently shorten a clip. */
 export function renderedFrames(cut: Cut): number {
   return pictureLength(cut)
 }
 
-function encoderFor(format: ExportFormat, encoders: readonly string[]): string | undefined {
-  const preferred = format === 'mp4' ? ['libx264', 'libsvtav1', 'mpeg4'] : ['libvpx-vp9', 'libaom-av1', 'libvpx']
-  return preferred.find((encoder) => encoders.includes(encoder))
+/** A video encoder at a visually clean constant quality; left to its defaults, most aim at a low bitrate instead. */
+interface VideoEncoder {
+  name: string
+  codec: FilmCodec
+  args: string[]
+  /** For one that only takes frames in the graphics card's memory: what opens the card, and the filter that puts them there. */
+  upload?: { device: string[]; filter: string }
+}
+
+/** In the order they are tried. The computer's own H.264 comes first: an FFmpeg under the LGPL, as the app's is, has no libx264. */
+const VIDEO_ENCODERS: Record<ExportFormat, VideoEncoder[]> = {
+  mp4: [
+    {
+      name: 'h264_nvenc',
+      codec: 'H.264',
+      args: ['-preset', 'p5', '-tune', 'hq', '-rc', 'vbr', '-cq', '19', '-b:v', '0', '-pix_fmt', 'yuv420p'],
+    },
+    { name: 'h264_qsv', codec: 'H.264', args: ['-global_quality', '20', '-pix_fmt', 'nv12'] },
+    {
+      name: 'h264_vaapi',
+      codec: 'H.264',
+      args: ['-rc_mode', 'CQP', '-qp', '20'],
+      upload: { device: ['-init_hw_device', 'vaapi=card', '-filter_hw_device', 'card'], filter: 'format=nv12,hwupload' },
+    },
+    {
+      name: 'h264_amf',
+      codec: 'H.264',
+      args: ['-quality', 'quality', '-rc', 'cqp', '-qp_i', '19', '-qp_p', '19', '-qp_b', '21', '-pix_fmt', 'yuv420p'],
+    },
+    { name: 'h264_mf', codec: 'H.264', args: ['-rate_control', 'quality', '-quality', '80', '-pix_fmt', 'nv12'] },
+    // Intel Macs have no constant quality, which FFmpeg refuses there.
+    { name: 'h264_videotoolbox', codec: 'H.264', args: ['-q:v', '65', '-pix_fmt', 'yuv420p'] },
+    { name: 'libx264', codec: 'H.264', args: ['-crf', '18', '-pix_fmt', 'yuv420p'] },
+    { name: 'libsvtav1', codec: 'AV1', args: ['-preset', '8', '-crf', '20', '-pix_fmt', 'yuv420p'] },
+  ],
+  webm: [
+    {
+      name: 'libvpx-vp9',
+      codec: 'VP9',
+      // Left alone, libvpx codes 1080p at a few frames a second, whatever the processor. Rows and tiles share the work out
+      // among the cores; its realtime mode is four times as fast again, for a larger file, not a worse picture.
+      args: [
+        ...['-crf', '32', '-b:v', '0', '-pix_fmt', 'yuv420p'],
+        ...['-deadline', 'realtime', '-cpu-used', '6', '-row-mt', '1', '-tile-columns', '6'],
+      ],
+    },
+  ],
+}
+
+/** Long enough for a card that is waking up; a driver that hangs answers never. */
+const TRIAL_MS = 20_000
+
+/** Whether `encoder` works on this computer for a film like `cut`: that FFmpeg lists it says nothing of the card, its driver or its sizes. */
+async function works(runtime: FilmRuntime, encoder: VideoEncoder, { width, height, fps }: Cut): Promise<boolean> {
+  const picture = `color=s=${width}x${height}:r=${fps},${encoder.upload?.filter ?? 'format=yuv420p'}`
+  const ended = await runtime.process.run({
+    name: 'FFmpeg',
+    command: runtime.ffmpeg,
+    args: [
+      // A computer without the card is no error to log.
+      ...['-hide_banner', '-loglevel', 'quiet', ...(encoder.upload?.device ?? []), '-filter_complex', picture],
+      // As MP4 asks for it; an encoder that cannot give its header apart only fails there.
+      ...['-frames:v', '4', '-c:v', encoder.name, ...encoder.args, '-flags', '+global_header', '-f', 'null', '-'],
+    ],
+    timeoutMs: TRIAL_MS,
+  })
+  return ended.code === 0
+}
+
+/** For how long an encoder that failed is passed over: a card that a model had filled is free again once the model goes. */
+const RETRY_MS = 60_000
+
+/** What a kind of film came down to, and until when that holds. */
+interface Choice {
+  encoder: Promise<VideoEncoder | undefined>
+  until: number
+}
+
+/** By the list of encoders tried, which is made anew when the FFmpeg in use changes. */
+const choices = new WeakMap<readonly string[], Map<string, Choice>>()
+
+/** The encoder to use for a film like `cut`: the first of `format`'s that works here, after `failed` when that gave up on the film. */
+function videoEncoder(runtime: FilmRuntime, format: ExportFormat, cut: Cut, failed?: VideoEncoder): Promise<VideoEncoder | undefined> {
+  const known = choices.get(runtime.encoders) ?? new Map<string, Choice>()
+  choices.set(runtime.encoders, known)
+  const kind = [format, cut.width, cut.height, cut.fps].join(' ')
+  const before = known.get(kind)
+  if (before && !failed && Date.now() < before.until) return before.encoder
+  const listed = VIDEO_ENCODERS[format].filter(({ name }) => runtime.encoders.includes(name))
+  const choice: Choice = {
+    encoder: (async () => {
+      for (const encoder of listed.slice(failed ? listed.indexOf(failed) + 1 : 0)) if (await works(runtime, encoder, cut)) return encoder
+    })(),
+    until: Infinity,
+  }
+  known.set(kind, choice)
+  choice.encoder.then(
+    (encoder) => {
+      // When none gets through the film, the next export starts over with the first.
+      if (encoder !== listed[0]) choice.until = encoder || !failed ? Date.now() + RETRY_MS : 0
+    },
+    // An FFmpeg that could not be started says nothing about its encoders.
+    () => {
+      choice.until = 0
+    },
+  )
+  return choice.encoder
 }
 
 function audioEncoderFor(format: ExportFormat, encoders: readonly string[]): string | undefined {
@@ -95,11 +226,18 @@ function audioEncoderFor(format: ExportFormat, encoders: readonly string[]): str
   return preferred.find((encoder) => encoders.includes(encoder))
 }
 
+/** Whether FFmpeg can draw captions, which one built without libass cannot, as Homebrew's is. Asked, it says so and exits with 0. */
+async function drawsCaptions(runtime: FilmRuntime): Promise<boolean> {
+  const said: string[] = []
+  await run(runtime, ['-h', 'filter=subtitles'], { onLine: (_stream, line) => said.push(line) })
+  return !said.some((line) => line.startsWith('Unknown filter'))
+}
+
 /** Checks timeline geometry and only resolves opaque asset ids; paths never enter the timeline. */
 export async function preflightCut(
   cutInput: Cut,
   resolve: ResolveFilmAsset,
-  options?: { format?: ExportFormat; captions?: CaptionExport; encoders?: readonly string[] },
+  options?: { format?: ExportFormat; captions?: CaptionExport; runtime?: FilmRuntime },
 ): Promise<FilmPreflight> {
   const cut = cutSchema.parse(cutInput)
   const errors: FilmIssue[] = []
@@ -108,12 +246,16 @@ export async function preflightCut(
   const sounds = cut.sounds.filter((sound) => audible(cut, sound.track))
   const durationFrames = renderedFrames(cut)
   if (!clips.length || !durationFrames) errors.push({ code: 'empty-picture', message: '没有可导出的画面' })
-  if (options?.encoders && !encoderFor(options.format ?? 'mp4', options.encoders)) {
-    errors.push({ code: 'encoder', message: '本机没有可用的视频编码器' })
-  }
-  if (options?.encoders && sounds.length && !audioEncoderFor(options.format ?? 'mp4', options.encoders)) {
+  const format = options?.format ?? 'mp4'
+  const encoder = options?.runtime && (await videoEncoder(options.runtime, format, cut))
+  if (options?.runtime && !encoder) errors.push({ code: 'encoder', message: '本机没有可用的视频编码器' })
+  if (format === 'mp4' && encoder?.codec === 'AV1')
+    warnings.push({ code: 'encoder', message: '本机没有可用的 H.264 编码器，将使用 AV1，旧设备可能无法播放' })
+  if (options?.runtime && sounds.length && !audioEncoderFor(format, options.runtime.encoders)) {
     errors.push({ code: 'encoder', message: '本机没有可用的音频编码器' })
   }
+  if (options?.runtime && options.captions === 'burn' && srtOf(cut) && !(await drawsCaptions(options.runtime)))
+    errors.push({ code: 'caption-burn', message: '当前 FFmpeg 不支持烧录字幕，请改用「内嵌字幕」或「单独 SRT」' })
   for (const [index, clip] of clips.entries()) {
     if (!clip.source) {
       errors.push({ code: 'empty-clip', message: '镜头没有媒体', item: clip.id })
@@ -158,7 +300,7 @@ export async function preflightCut(
   if (cut.sounds.length && !sounds.length) {
     warnings.push({ code: 'muted-sound', message: '全部声音轨已静音' })
   }
-  return { durationFrames, errors, warnings }
+  return { durationFrames, ...(encoder ? { codec: encoder.codec } : {}), errors, warnings }
 }
 
 /** Escapes SRT syntax by making each cue a single block; FFmpeg reads this sidecar, never caption text in a filter. */
@@ -183,36 +325,61 @@ function srtTime(value: number): string {
   return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')},${String(ms % 1_000).padStart(3, '0')}`
 }
 
+/**
+ * `srt` for FFmpeg to draw or to embed. FFmpeg reads it as markup, and leaves out what it takes for a tag, which `<` opens, or
+ * for a code, as `\` and `{` do; a character of no width after each of them keeps it text.
+ */
+function withoutMarkup(srt: string, captions: CaptionExport, format: ExportFormat): string {
+  const marks: Record<string, string> = { '\\': '\\\u2060', '{': '{\u2060', '<': '<\u2060' }
+  // What draws them takes every brace for one, unless it is escaped.
+  if (captions === 'burn') marks['{'] = '\\{\u2060'
+  // WebVTT has escapes of its own, which FFmpeg passes on as they are.
+  else if (format === 'webm') Object.assign(marks, { '<': '&lt;', '&': '&amp;' })
+  return srt.replace(/[\\{<&]/g, (mark) => marks[mark] ?? mark)
+}
+
+export const diskFull = () => new KernelError('unavailable', '磁盘空间不足，腾出空间后重试')
+
+/** Runs FFmpeg, and answers what it wrote to stderr, where its filters report. */
 async function run(
   runtime: FilmRuntime,
-  command: string,
   args: string[],
   options: { cwd?: string; signal?: CancelSignal; onLine?: (stream: 'stdout' | 'stderr', line: string) => void } = {},
 ): Promise<string[]> {
-  const lines: string[] = []
+  const report: string[] = []
   const ended = await runtime.process.run({
-    name: command === runtime.ffprobe ? 'ffprobe' : 'FFmpeg',
-    command,
-    args,
+    name: 'FFmpeg',
+    command: runtime.ffmpeg,
+    args: ['-hide_banner', '-y', ...args],
     ...(options.cwd ? { cwd: options.cwd } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
     onLine(stream, line) {
-      lines.push(line)
+      if (stream === 'stderr') report.push(line)
       options.onLine?.(stream, line)
     },
   })
-  if (ended.code !== 0)
-    throw new Error(`FFmpeg 导出失败：${ended.tail.at(-1) ?? (ended.code === null ? '已取消' : `退出代码 ${ended.code}`)}`)
-  return lines
+  if (ended.code === 0) return report
+  if (report.some((line) => line.includes('No space left on device'))) throw diskFull()
+  throw new Error(`FFmpeg: ${ended.tail.at(-1) ?? `exit code ${ended.code}`}`)
 }
 
-async function probe(runtime: FilmRuntime, path: string, signal?: CancelSignal): Promise<Probe> {
-  const lines = await run(
-    runtime,
-    runtime.ffprobe,
-    ['-v', 'error', '-count_frames', '-show_format', '-show_streams', '-of', 'json', path],
-    { signal },
-  )
+/** `5.04`, or `00:00:05.04` as WebM says it. */
+const secondsOf = (time: string): number => time.split(':').reduce((total, part) => total * 60 + Number(part), 0)
+
+/** What ffprobe says of a file, with its frames counted if `count`; undefined when it cannot read the file. */
+export async function probe(runtime: FilmRuntime, path: string, signal?: CancelSignal, count = false): Promise<Probe | undefined> {
+  const lines: string[] = []
+  const ended = await runtime.process.run({
+    name: 'ffprobe',
+    command: runtime.ffprobe,
+    args: ['-v', 'error', ...(count ? ['-count_frames'] : []), '-show_format', '-show_streams', '-of', 'json', path],
+    ...(signal ? { signal } : {}),
+    // What it warns of goes to stderr, about many a file that plays all the same.
+    onLine(stream, line) {
+      if (stream === 'stdout') lines.push(line)
+    },
+  })
+  if (ended.code !== 0) return
   const value = JSON.parse(lines.join('\n')) as {
     format?: { duration?: string }
     streams?: {
@@ -220,27 +387,35 @@ async function probe(runtime: FilmRuntime, path: string, signal?: CancelSignal):
       width?: number
       height?: number
       nb_read_frames?: string
-      nb_frames?: string
       duration?: string
       avg_frame_rate?: string
+      channels?: number
+      color_space?: string
+      tags?: { DURATION?: string }
     }[]
   }
   const video = value.streams?.find((stream) => stream.codec_type === 'video')
+  const audio = value.streams?.find((stream) => stream.codec_type === 'audio')
   const duration = Number(value.format?.duration ?? video?.duration)
-  if (!(duration > 0)) throw new Error('读不出导出文件的时长')
-  const frames = Number(video?.nb_read_frames ?? video?.nb_frames)
+  if (!(duration > 0)) return
+  const frames = Number(video?.nb_read_frames)
   const [rateNumerator, rateDenominator] = (video?.avg_frame_rate ?? '').split('/').map(Number)
   return {
     duration,
+    pictureEnd: Number(video?.duration ?? 0),
     width: video?.width ?? 0,
     height: video?.height ?? 0,
     frames: Number.isFinite(frames) ? frames : 0,
     fps: rateNumerator && rateDenominator ? rateNumerator / rateDenominator : 0,
-    audio: value.streams?.some((stream) => stream.codec_type === 'audio') ?? false,
+    audio: audio !== undefined,
+    mono: audio?.channels === 1,
+    soundEnd: secondsOf(audio?.duration ?? audio?.tags?.DURATION ?? '0'),
+    tagged: (video?.color_space ?? 'unknown') !== 'unknown',
   }
 }
 
-function atempo(speed: number): string[] {
+/** The filters that play a sound at `speed`. */
+export function atempo(speed: number): string[] {
   const filters: string[] = []
   let remaining = speed
   while (remaining > 2) {
@@ -251,23 +426,51 @@ function atempo(speed: number): string[] {
     filters.push('atempo=0.5')
     remaining /= 0.5
   }
-  filters.push(`atempo=${number(remaining)}`)
+  // Even at a speed of 1 it drops some samples, which is heard where a sound goes on over a cut.
+  if (remaining !== 1) filters.push(`atempo=${number(remaining)}`)
   return filters
 }
 
-function clipVideo(input: SourceInput, cut: Cut): string {
-  const clip = input.clip!
-  const duration = seconds(clip.frames, cut.fps)
-  const filters =
-    input.source.kind === 'image'
-      ? [`trim=duration=${number(duration)}`, 'setpts=PTS-STARTPTS']
-      : [
-          `trim=start=${number(seconds(clip.inFrame, cut.fps))}:duration=${number(seconds(clip.frames * clip.speed, cut.fps))}`,
-          `setpts=(PTS-STARTPTS)/${number(clip.speed)}`,
-        ]
+/** The whole second of its file that a clip is read from. */
+const seekOf = (clip: FilmClip, cut: Cut): number => Math.floor(seconds(clip.inFrame, cut.fps))
+
+/** What FFmpeg reads for a clip's pictures: of a video no more than from the last key picture before the clip on. */
+const inputOf = ({ clip, path }: ClipInput, cut: Cut): string[] =>
+  clip.source!.kind === 'image'
+    ? ['-framerate', String(cut.fps), '-i', path]
+    : ['-threads', '1', '-noaccurate_seek', '-ss', String(seekOf(clip, cut)), '-i', path]
+
+/**
+ * A video's pictures at the film's frames, each the last whose time has come, as a player shows them. A recording may give
+ * none for as long as nothing moves, so what stands at the in-point is often from before it.
+ */
+function videoFrames({ clip, hold }: ClipInput, cut: Cut): string[] {
+  // A millisecond early: WebM rounds its times to one, and a picture just too late for its frame would be left out for good.
+  const start = seconds(clip.inFrame, cut.fps) - seekOf(clip, cut) + 0.001
+  return [
+    'settb=AVTB',
+    `tpad=stop_mode=clone:stop_duration=${number(seconds(hold * clip.speed, cut.fps))}`,
+    `setpts=(PTS-${number(start)}/TB)/${number(clip.speed)}`,
+    `fps=${cut.fps}:start_time=0:round=up`,
+    `trim=end_frame=${clip.frames}`,
+  ]
+}
+
+/** A clip's pictures as the film shows them, `clip.frames` of them exactly. */
+function clipPictures(input: ClipInput, cut: Cut): string[] {
+  const { clip, hd, alpha } = input
+  const image = clip.source!.kind === 'image'
+  const filters = image ? [] : videoFrames(input, cut)
+  // Laid over black, as the monitor shows it. Not every picture: FFmpeg keeps two more of its full size for each until it ends.
+  if (alpha) filters.push('format=gbrap', 'premultiply=inplace=1')
+  const size = `scale=${cut.width}:${cut.height}`
+  // To BT.709, limited range, from whatever the source is in. The scaler's fast arithmetic makes a JPEG or a WebP darker.
+  const exact = 'flags=bicubic+accurate_rnd+full_chroma_int'
+  const colours = `${hd ? 'in_color_matrix=bt709:' : ''}out_color_matrix=bt709:out_range=tv:${exact}`
   if (clip.fit === 'contain')
     filters.push(
-      `scale=${cut.width}:${cut.height}:force_original_aspect_ratio=decrease`,
+      `${size}:force_original_aspect_ratio=decrease:${colours}`,
+      'format=yuv420p',
       `pad=${cut.width}:${cut.height}:(ow-iw)/2:(oh-ih)/2`,
     )
   else {
@@ -279,40 +482,41 @@ function clipVideo(input: SourceInput, cut: Cut): string {
       filters.push(`crop=iw/${zoom}:ih/${zoom}:(iw-ow)*${x}:(ih-oh)*${y}:exact=1`)
     }
     filters.push(
-      `scale=${cut.width}:${cut.height}:force_original_aspect_ratio=increase`,
+      `${size}:force_original_aspect_ratio=increase:${colours}`,
+      'format=yuv420p',
       `crop=${cut.width}:${cut.height}:(iw-ow)*${x}:(ih-oh)*${y}`,
     )
   }
-  filters.push(`fps=${cut.fps}`, 'setsar=1', 'format=yuv420p')
-  return `[${input.index}:v]${filters.join(',')}[v${input.index}]`
+  filters.push('setsar=1', 'setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709')
+  // Scaled once, however long it stands.
+  if (image) filters.push(`fps=${cut.fps}`, `tpad=stop_mode=clone:stop=${input.hold}`, `trim=end_frame=${clip.frames}`)
+  return filters
 }
 
-function soundFilter(input: SourceInput, sound: SoundClip, cut: Cut): string {
-  const filters = [
-    `atrim=start=${number(seconds(sound.inFrame, cut.fps))}:duration=${number(seconds(sound.frames, cut.fps))}`,
-    'asetpts=PTS-STARTPTS',
-    `volume=${number(sound.volume)}`,
-  ]
+/**
+ * The filters that take `length` seconds of a file's sound from `start` on, silent for as long as it has none there: a
+ * recording's microphone may start after its picture.
+ */
+export const soundFrom = (start: number, length: number): string[] => [
+  `atrim=start=${number(start)}:duration=${number(length)}`,
+  `asetpts=PTS-${number(start)}/TB`,
+  'aresample=async=1:first_pts=0',
+]
+
+const clipSound = (clip: FilmClip, cut: Cut): string[] => [
+  ...soundFrom(seconds(clip.inFrame, cut.fps), seconds(clip.frames * clip.speed, cut.fps)),
+  ...atempo(clip.speed),
+  `volume=${number(clip.volume)}`,
+]
+
+function trackSound(sound: SoundClip, cut: Cut): string[] {
+  const filters = [...soundFrom(seconds(sound.inFrame, cut.fps), seconds(sound.frames, cut.fps)), `volume=${number(sound.volume)}`]
   if (sound.fadeIn) filters.push(`afade=t=in:st=0:d=${number(seconds(Math.min(sound.fadeIn, sound.frames), cut.fps))}`)
   if (sound.fadeOut)
     filters.push(
       `afade=t=out:st=${number(seconds(Math.max(0, sound.frames - sound.fadeOut), cut.fps))}:d=${number(seconds(Math.min(sound.fadeOut, sound.frames), cut.fps))}`,
     )
-  filters.push(`adelay=${Math.round(seconds(sound.start, cut.fps) * 1_000)}:all=1`)
-  return `[${input.index}:a]${filters.join(',')}[a${input.index}]`
-}
-
-function sourceAudio(input: SourceInput, cut: Cut, offset: number): string | undefined {
-  const clip = input.clip
-  if (!clip || !input.probe.audio || !audible(cut, 'dialogue')) return
-  const filters = [
-    `atrim=start=${number(seconds(clip.inFrame, cut.fps))}:duration=${number(seconds(clip.frames * clip.speed, cut.fps))}`,
-    'asetpts=PTS-STARTPTS',
-    ...atempo(clip.speed),
-    `volume=${number(clip.volume)}`,
-    `adelay=${Math.round(offset * 1_000)}:all=1`,
-  ]
-  return `[${input.index}:a]${filters.join(',')}[ca${input.index}]`
+  return filters
 }
 
 function captionStyle(cut: Cut): string {
@@ -323,70 +527,122 @@ function captionStyle(cut: Cut): string {
   return `Fontsize=${size},MarginV=${margin},Alignment=2,Bold=1,Outline=1,Shadow=0.5`
 }
 
-function filterGraph(
-  inputs: SourceInput[],
-  cut: Cut,
-  captions: CaptionExport,
-  duration: number,
-): { graph: string; video: string; audio?: string } {
-  const visual = inputs.filter((input) => input.clip)
-  const graph = visual.map((input) => clipVideo(input, cut))
-  const labels = visual.map((input, index) => {
-    const clip = input.clip!
-    const fadeIn = fadeFrames(clip, visual[index - 1]?.clip)
-    const fadeOut = fadeFrames(visual[index + 1]?.clip, clip)
-    if (!fadeIn && !fadeOut) return `v${input.index}`
-    const duration = seconds(clip.frames, cut.fps)
-    const filters = [
-      ...(fadeIn ? [`fade=t=in:st=0:d=${number(seconds(fadeIn, cut.fps))}`] : []),
-      ...(fadeOut ? [`fade=t=out:st=${number(duration - seconds(fadeOut, cut.fps))}:d=${number(seconds(fadeOut, cut.fps))}`] : []),
-    ]
-    const label = `fade${input.index}`
-    graph.push(`[v${input.index}]${filters.join(',')}[${label}]`)
-    return label
+/**
+ * How many clips one FFmpeg reads. Each video it opens keeps some 18 MB of 1080p pictures until its turn comes, whatever
+ * its length, and a film has a hundred of them; so the picture is encoded in parts, which are then joined as they are.
+ */
+const OPEN_CLIPS = 8
+
+/** How many sounds one FFmpeg mixes: each takes some 270 characters of its command, and Windows allows 32,767 in all. */
+const OPEN_SOUNDS = 32
+
+/** Clips `from` up to `to` of the film, which start at its frame `start` and last `frames`. */
+interface Part {
+  from: number
+  to: number
+  start: number
+  frames: number
+}
+
+/** The film's clips in parts of about the same number each, so that none is left with a frame or two. */
+function partsOf(clips: ClipInput[]): Part[] {
+  const count = Math.ceil(clips.length / OPEN_CLIPS)
+  const length = (from: number, to: number) => clips.slice(from, to).reduce((frames, { clip }) => frames + clip.frames, 0)
+  return Array.from({ length: count }, (_, n) => {
+    const from = Math.round((n * clips.length) / count)
+    const to = Math.round(((n + 1) * clips.length) / count)
+    return { from, to, start: length(0, from), frames: length(from, to) }
   })
-  let label = labels[0]!
-  let elapsed = seconds(visual[0]!.clip!.frames, cut.fps)
-  for (let index = 1; index < visual.length; index++) {
-    const input = visual[index]!
-    const clip = input.clip!
-    const dissolve = clip.transition === 'dissolve' ? Math.min(clip.transitionFrames, clip.frames) : 0
-    const next = `join${index}`
-    if (dissolve) {
-      const fade = seconds(dissolve, cut.fps)
-      // concat switches to microseconds. Restore the cut's time base before xfade, which requires identical inputs.
-      graph.push(`[${label}]settb=1/${cut.fps},tpad=stop_mode=clone:stop=${dissolve}[hold${index}]`)
-      graph.push(`[hold${index}][${labels[index]!}]xfade=transition=fade:duration=${number(fade)}:offset=${number(elapsed)}[${next}]`)
-    } else {
-      graph.push(`[${label}][${labels[index]!}]concat=n=2:v=1:a=0[${next}]`)
+}
+
+/** The clips `part` reads, and the filters that make its picture, `[picture]`, of them. */
+function pictureOf(clips: ClipInput[], part: Part, cut: Cut, burn: boolean, encoder: VideoEncoder): { read: ClipInput[]; graph: string } {
+  // A part that opens on a dissolve starts from the last frame of the clip before it, which it reads for that alone.
+  const lead = part.from > 0 && dissolveFrames(clips[part.from]!.clip) > 0
+  const first = lead ? part.from - 1 : part.from
+  const read = clips.slice(first, part.to)
+  const graph = read.map((input, i) => {
+    const { clip } = input
+    const filters = clipPictures(input, cut)
+    if (lead && i === 0) filters.push(`trim=start_frame=${clip.frames - 1}`, 'setpts=PTS-STARTPTS')
+    else {
+      const fadeIn = fadeFrames(clip, clips[first + i - 1]?.clip)
+      const fadeOut = fadeFrames(clips[first + i + 1]?.clip, clip)
+      if (fadeIn) filters.push(`fade=t=in:st=0:d=${number(seconds(fadeIn, cut.fps))}`)
+      if (fadeOut) filters.push(`fade=t=out:st=${number(seconds(clip.frames - fadeOut, cut.fps))}:d=${number(seconds(fadeOut, cut.fps))}`)
     }
-    elapsed += seconds(clip.frames, cut.fps)
+    return `[${i}:v]${filters.join(',')}[v${i}]`
+  })
+  let label = 'v0'
+  let frames = lead ? 1 : read[0]!.clip.frames
+  for (const [i, { clip }] of read.entries()) {
+    if (i === 0) continue
+    const next = `join${i}`
+    const dissolve = dissolveFrames(clip)
+    if (dissolve) {
+      graph.push(`[${label}]tpad=stop_mode=clone:stop=${dissolve}[hold${i}]`)
+      graph.push(
+        `[hold${i}][v${i}]xfade=transition=fade:duration=${number(seconds(dissolve, cut.fps))}:offset=${number(seconds(frames, cut.fps))}[${next}]`,
+      )
+      // concat counts in microseconds, which xfade does not take, and starts what follows a single frame at that frame's own time.
+    } else graph.push(`[${label}][v${i}]concat=n=2:v=1:a=0,settb=1/${cut.fps},setpts=N[${next}]`)
+    frames += clip.frames
     label = next
   }
-  if (captions === 'burn') {
-    graph.push(`[${label}]subtitles=filename=captions.srt:force_style='${captionStyle(cut)}'[burned]`)
-    label = 'burned'
+  const finish = [
+    ...(lead ? ['trim=start_frame=1', 'setpts=PTS-STARTPTS'] : []),
+    // The captions are timed by the film.
+    ...(burn
+      ? [
+          `setpts=PTS+${part.start}/(${cut.fps}*TB)`,
+          `subtitles=filename=captions.srt:force_style='${captionStyle(cut)}'`,
+          'setpts=PTS-STARTPTS',
+        ]
+      : []),
+    encoder.upload?.filter ?? 'null',
+  ]
+  graph.push(`[${label}]${finish.join(',')}[picture]`)
+  return { read, graph: graph.join(';') }
+}
+
+/** Something the film sounds of: what the person calls it, its file, what is done to that, and its frames `start` up to `end`. */
+interface Layer {
+  what: string
+  path: string
+  filters: string[]
+  start: number
+  end: number
+}
+
+/** All the film sounds of, in the order it starts. */
+function layersOf(clips: ClipInput[], sounds: SoundInput[], cut: Cut): Layer[] {
+  const layers: Layer[] = []
+  const add = (what: string, path: string, mono: boolean, start: number, frames: number, filters: string[]) => {
+    // A film is in stereo, whichever sound starts it. FFmpeg would share one channel out between two, a player plays it in both.
+    const stereo = mono ? 'pan=stereo|c0=c0|c1=c0' : 'aformat=channel_layouts=stereo'
+    // Silent where its file ends early, so that a film whose sound ends before it should has lost some.
+    const whole = `apad=whole_dur=${number(seconds(frames, cut.fps))}`
+    layers.push({ what, path, filters: [...filters, stereo, whole], start, end: start + frames })
   }
-  const audio: string[] = []
-  let audioOffset = 0
-  for (const input of visual) {
-    const source = sourceAudio(input, cut, audioOffset)
-    if (source) {
-      graph.push(source)
-      audio.push(`[ca${input.index}]`)
-    }
-    audioOffset += seconds(input.clip!.frames, cut.fps)
+  let start = 0
+  for (const { clip, path, audio, mono } of clips) {
+    if (audio && audible(cut, 'dialogue')) add(clipNamed(clip), path, mono, start, clip.frames, clipSound(clip, cut))
+    start += clip.frames
   }
-  for (const input of inputs) {
-    if (!input.sound || !audible(cut, input.sound.track)) continue
-    graph.push(soundFilter(input, input.sound, cut))
-    audio.push(`[a${input.index}]`)
-  }
-  if (audio.length) {
-    const labels = audio.join('')
-    graph.push(`${labels}amix=inputs=${audio.length}:duration=longest:normalize=0,atrim=duration=${number(duration)}[mix]`)
-  }
-  return { graph: graph.join(';'), video: label, ...(audio.length ? { audio: 'mix' } : {}) }
+  for (const { sound, path, mono } of sounds) add(soundNamed(sound), path, mono, sound.start, sound.frames, trackSound(sound, cut))
+  return layers.sort((a, b) => a.start - b.start)
+}
+
+/** The filters that mix `layers`, which FFmpeg reads from its input `first` on, into `[mix]`, the film's sound from frame `start`. */
+function mixOf(layers: Layer[], cut: Cut, first = 0, start = 0): string {
+  const graph = layers.map((layer, i) => {
+    const delay = `aresample=48000,adelay=${Math.round(seconds(layer.start - start, cut.fps) * 48_000)}S:all=1`
+    return `[${first + i}:a]${[...layer.filters, delay].join(',')}[a${i}]`
+  })
+  const inputs = layers.map((_, i) => `[a${i}]`).join('')
+  // Timed by its samples: `adelay` may send its silence without a time, and `amix` passes on the times of its first input.
+  graph.push(`${inputs}amix=inputs=${layers.length}:duration=longest:normalize=0,asetpts=N/SR/TB[mix]`)
+  return graph.join(';')
 }
 
 function blackOf(lines: string[]): BlackInterval[] {
@@ -409,20 +665,17 @@ function silenceOf(lines: string[]): BlackInterval[] {
 }
 
 async function inspect(runtime: FilmRuntime, output: string, dir: string, signal?: CancelSignal): Promise<ExportInspection> {
-  const probed = await probe(runtime, output, signal)
-  if (!probed.width || !probed.height || !probed.frames) throw new Error('导出文件无法解码画面')
+  const probed = await probe(runtime, output, signal, true)
+  if (!probed?.width || !probed.height || !probed.frames) throw new KernelError('unavailable', '导出文件无法解码画面')
   // A container can outlast its last picture by an audio frame. Select decoded video frames by index.
   const requested = [0, Math.floor(probed.frames / 2), probed.frames - 1]
   const unique = [...new Set(requested)]
   const select = unique.map((n) => 'eq(n,' + n + ')').join('+')
   const inspection = await run(
     runtime,
-    runtime.ffmpeg,
     [
-      '-hide_banner',
       '-loglevel',
       'info',
-      '-y',
       '-i',
       output,
       '-map',
@@ -452,6 +705,7 @@ async function inspect(runtime: FilmRuntime, output: string, dir: string, signal
     height: probed.height,
     fps: probed.fps,
     audio: probed.audio,
+    soundEnd: probed.soundEnd,
     black,
     warnings: [
       ...black.map((interval) => ({ code: 'black' as const, message: '检测到黑场，请确认是否为创作意图', ...interval })),
@@ -461,97 +715,168 @@ async function inspect(runtime: FilmRuntime, output: string, dir: string, signal
   }
 }
 
+/** The part of an export its picture takes; adding the sound and checking the file share the rest. */
+const PICTURE = 0.9
+
 /**
  * Renders a validated cut below its private temporary directory. The output filename and every filter argument are
  * renderer-controlled; source paths only occupy FFmpeg's argv input positions.
  */
 export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   const cut = cutSchema.parse(options.cut)
-  const check = await preflightCut(cut, options.resolve, {
-    format: options.format,
-    captions: options.captions,
-    encoders: options.runtime.encoders,
-  })
-  if (check.errors.length) throw new Error(check.errors.map((issue) => issue.message).join('；'))
-  const encoder = encoderFor(options.format, options.runtime.encoders)
-  if (!encoder) throw new Error('本机没有可用的视频编码器')
+  // Either may wait for encoders to be tried, each of which takes as long as TRIAL_MS when its driver hangs.
+  const check = await untilStopped(
+    () => preflightCut(cut, options.resolve, { format: options.format, captions: options.captions, runtime: options.runtime }),
+    options.signal,
+  )
+  const choose = (failed?: VideoEncoder) => untilStopped(() => videoEncoder(options.runtime, options.format, cut, failed), options.signal)
+  if (check.errors.length) throw new KernelError('invalid', check.errors.map((issue) => issue.message).join('；'))
+  let encoder = await choose()
+  if (!encoder) throw new KernelError('unavailable', '本机没有可用的视频编码器')
   await mkdir(options.dir, { recursive: true })
-  const inputs: SourceInput[] = []
+  const clips: ClipInput[] = []
   for (const clip of cut.clips.filter((value) => !value.excluded)) {
     if (!clip.source) continue
     const path = await options.resolve(clip.source.asset)
-    if (!path) throw new Error('找不到镜头媒体')
-    const sourceProbe =
-      clip.source.kind === 'image'
-        ? {
-            duration: seconds(clip.frames, cut.fps),
-            width: clip.source.width ?? 0,
-            height: clip.source.height ?? 0,
-            frames: clip.frames,
-            fps: cut.fps,
-            audio: false,
-          }
-        : await probe(options.runtime, path, options.signal)
-    if (clip.source.kind !== 'image' && (!sourceProbe.width || !sourceProbe.height)) throw new Error('镜头媒体没有画面')
-    if (clip.source.kind !== 'image' && seconds(clipSourceFrames(clip), cut.fps) > sourceProbe.duration + 1 / cut.fps)
-      throw new Error('镜头超过源媒体时长')
-    inputs.push({ clip, source: clip.source, path, index: inputs.length, probe: sourceProbe })
+    if (!path) throw new KernelError('not-found', `${clipNamed(clip)}找不到媒体`)
+    if (clip.source.kind === 'image') {
+      const sharp = await loadSharp()
+      const picture = await sharp(path)
+        .metadata()
+        .catch(() => undefined)
+      if (!picture) throw new KernelError('unavailable', `${clipNamed(clip)}无法读取`)
+      clips.push({ clip, path, audio: false, mono: false, hold: clip.frames, hd: false, alpha: picture.hasAlpha })
+      continue
+    }
+    const source = await probe(options.runtime, path, options.signal)
+    if (!source) throw new KernelError('unavailable', `${clipNamed(clip)}无法读取`)
+    if (!source.width || !source.height) throw new KernelError('invalid', `${clipNamed(clip)}没有画面`)
+    if (seconds(clipSourceFrames(clip), cut.fps) > source.duration + 1 / cut.fps)
+      throw new KernelError('invalid', `${clipNamed(clip)}超过源媒体时长`)
+    const own = Math.floor(((source.pictureEnd - seconds(clip.inFrame, cut.fps)) / clip.speed) * cut.fps)
+    // One more, for a rounding. A file that gives less than it says it holds is damaged.
+    const hold = Math.max(0, clip.frames - own) + 1
+    const { audio, mono } = source
+    clips.push({ clip, path, audio, mono, hold, hd: !source.tagged && source.height >= 720, alpha: false })
   }
+  const sounds: SoundInput[] = []
   for (const sound of cut.sounds.filter((sound) => audible(cut, sound.track))) {
     const path = await options.resolve(sound.source.asset)
-    if (!path) throw new Error('找不到声音媒体')
-    const sourceProbe = await probe(options.runtime, path, options.signal)
-    if (!sourceProbe.audio) throw new Error('声音媒体没有音频')
-    if (seconds(sound.inFrame + sound.frames, cut.fps) > sourceProbe.duration + 1 / cut.fps) throw new Error('声音超过源媒体时长')
-    inputs.push({ sound, source: sound.source, path, index: inputs.length, probe: sourceProbe })
+    if (!path) throw new KernelError('not-found', `${soundNamed(sound)}找不到媒体`)
+    const source = await probe(options.runtime, path, options.signal)
+    if (!source) throw new KernelError('unavailable', `${soundNamed(sound)}无法读取`)
+    if (!source.audio) throw new KernelError('invalid', `${soundNamed(sound)}没有音频`)
+    if (seconds(sound.inFrame + sound.frames, cut.fps) > source.duration + 1 / cut.fps)
+      throw new KernelError('invalid', `${soundNamed(sound)}超过源媒体时长`)
+    sounds.push({ sound, path, mono: source.mono })
   }
   const duration = seconds(check.durationFrames, cut.fps)
   const srt = srtOf(cut)
   const captions = join(options.dir, 'captions.srt')
-  if (options.captions !== 'none' && srt) await writeFile(captions, srt, 'utf8')
-  const args = ['-hide_banner', '-loglevel', 'error', '-y']
-  for (const input of inputs) {
-    if (input.source.kind === 'image')
-      args.push('-loop', '1', '-framerate', String(cut.fps), '-t', number(seconds(input.clip!.frames, cut.fps)))
-    args.push('-i', input.path)
+  const text = options.captions === 'srt' ? srt : withoutMarkup(srt, options.captions, options.format)
+  if (options.captions !== 'none' && srt) await writeFile(captions, text, 'utf8')
+  const layers = layersOf(clips, sounds, cut)
+  const audioEncoder = audioEncoderFor(options.format, options.runtime.encoders)
+  if (layers.length && !audioEncoder) throw new KernelError('unavailable', '本机没有可用的音频编码器')
+  /** Runs FFmpeg in the export's folder, and answers how many frames it wrote. */
+  const ffmpeg = async (args: string[], progress?: (frames: number) => void): Promise<number> => {
+    let frames = 0
+    await run(options.runtime, ['-loglevel', 'error', '-progress', 'pipe:1', ...args], {
+      cwd: options.dir,
+      signal: options.signal,
+      onLine(stream, line) {
+        const written = stream === 'stdout' && /^frame=\s*(\d+)$/.exec(line)
+        if (!written) return
+        frames = Number(written[1])
+        progress?.(frames)
+      },
+    })
+    return frames
   }
-  if (options.captions === 'embedded' && srt) args.push('-i', captions)
-  const graph = filterGraph(inputs, cut, options.captions === 'burn' && srt ? 'burn' : 'none', duration)
-  args.push('-filter_complex', graph.graph, '-map', `[${graph.video}]`)
-  if (graph.audio) args.push('-map', `[${graph.audio}]`)
-  else args.push('-an')
-  if (options.captions === 'embedded' && srt)
-    args.push('-map', `${inputs.length}:0`, '-c:s', options.format === 'mp4' ? 'mov_text' : 'webvtt')
-  const audioEncoder = graph.audio ? audioEncoderFor(options.format, options.runtime.encoders) : undefined
-  if (graph.audio && !audioEncoder) throw new Error('本机没有可用的音频编码器')
-  args.push(
-    '-c:v',
-    encoder,
-    '-pix_fmt',
-    'yuv420p',
-    ...(graph.audio ? ['-c:a', audioEncoder!] : []),
-    ...(options.format === 'mp4' ? ['-movflags', '+faststart'] : []),
-    '-t',
-    number(duration),
-    join(options.dir, `film.${options.format}`),
+  /** After a run of several files failed: each is read by itself, and the first that cannot be is named. */
+  const unreadable = async (files: { what: string; args: string[]; frames?: number }[]): Promise<KernelError | undefined> => {
+    for (const { what, args, frames = 0 } of files) {
+      const read = await ffmpeg([...args, '-f', 'null', '-']).catch(() => -1)
+      if (options.signal?.aborted) return
+      if (read < frames) return new KernelError('unavailable', `${what}无法读取`)
+    }
+  }
+  const parts = partsOf(clips)
+  /** Encodes the film's picture with `by`; answers what to say when that failed although every clip can be read. */
+  const encode = async (by: VideoEncoder): Promise<string | undefined> => {
+    for (const [n, part] of parts.entries()) {
+      const { read, graph } = pictureOf(clips, part, cut, options.captions === 'burn' && srt !== '', by)
+      const frames = await ffmpeg(
+        [
+          ...(by.upload?.device ?? []),
+          ...read.flatMap((input) => inputOf(input, cut)),
+          ...['-filter_complex', graph, '-map', '[picture]', '-c:v', by.name, ...by.args, `part-${n}.mp4`],
+        ],
+        (done) => options.progress?.(PICTURE * Math.min(1, (part.start + done) / check.durationFrames)),
+      ).catch((error: unknown) => {
+        if (options.signal?.aborted || error instanceof KernelError) throw error
+      })
+      if (frames === part.frames) continue
+      const broken = await unreadable(
+        read.map((input) => ({
+          what: clipNamed(input.clip),
+          args: [...inputOf(input, cut), '-vf', clipPictures(input, cut).join(',')],
+          frames: input.clip.frames,
+        })),
+      )
+      if (broken) throw broken
+      return frames === undefined ? '视频编码失败，请关闭占用显存或内存的程序后重试' : '导出帧数与时间线不一致'
+    }
+  }
+  for (let failure = await encode(encoder); failure; failure = await encode(encoder)) {
+    // As a card does whose memory a model fills meanwhile. The next starts over, as it cannot go on with another's film.
+    encoder = await choose(encoder)
+    if (!encoder) throw new KernelError('unavailable', failure)
+  }
+  await writeFile(
+    join(options.dir, 'parts.txt'),
+    parts.map(({ frames }, n) => `file part-${n}.mp4\nduration ${number(seconds(frames, cut.fps))}\n`).join(''),
   )
-  await run(options.runtime, options.runtime.ffmpeg, [...args.slice(0, 3), '-progress', 'pipe:1', ...args.slice(3)], {
-    cwd: options.dir,
-    signal: options.signal,
-    onLine(stream, line) {
-      if (stream !== 'stdout') return
-      const match = /^out_time_us=(\d+)$/.exec(line)
-      if (match) options.progress?.(Math.min(0.99, Number(match[1]) / 1_000_000 / duration))
-      if (line === 'progress=end') options.progress?.(1)
-    },
-  })
+  const mix = (group: Layer[], args: string[]) =>
+    ffmpeg(args).catch(async (error: unknown) => {
+      if (error instanceof KernelError) throw error
+      throw (await unreadable(group.map(({ what, path }) => ({ what, args: ['-i', path, '-map', '0:a:0'] })))) ?? error
+    })
+  const files = (group: Layer[]) => group.flatMap(({ path }) => ['-i', path])
+  for (let n = 0; layers.length > OPEN_SOUNDS; n++) {
+    const group = layers.splice(0, OPEN_SOUNDS)
+    // Not the first one's: a mix made before starts where its own earliest does.
+    const start = Math.min(...group.map((layer) => layer.start))
+    const path = `sound-${n}.wav`
+    // In floats, which keep what is louder than a file can hold until the last of the mix.
+    await mix(group, [...files(group), '-filter_complex', mixOf(group, cut, 0, start), '-map', '[mix]', '-c:a', 'pcm_f32le', path])
+    layers.push({ what: '声音', path, filters: [], start, end: Math.max(...group.map((layer) => layer.end)) })
+  }
+  const embedded = options.captions === 'embedded' && srt !== ''
+  await mix(layers, [
+    ...['-f', 'concat', '-i', 'parts.txt', ...files(layers)],
+    ...(embedded ? ['-i', captions] : []),
+    ...['-map', '0:v', '-c:v', 'copy'],
+    ...(layers.length ? ['-filter_complex', mixOf(layers, cut, 1), '-map', '[mix]', '-c:a', audioEncoder!] : ['-an']),
+    ...(embedded ? ['-map', `${1 + layers.length}:0`, '-c:s', options.format === 'mp4' ? 'mov_text' : 'webvtt'] : []),
+    ...(options.format === 'mp4' ? ['-movflags', '+faststart'] : []),
+    ...['-t', number(duration), `film.${options.format}`],
+  ])
+  options.progress?.((1 + PICTURE) / 2)
+  // Together they are as large as the film, which is copied into the project next.
+  await Promise.all(parts.map((_, n) => rm(join(options.dir, `part-${n}.mp4`))))
   const output = join(options.dir, `film.${options.format}`)
   const inspection = await inspect(options.runtime, output, options.dir, options.signal)
-  if (inspection.width !== cut.width || inspection.height !== cut.height) throw new Error('导出分辨率与剪辑设置不一致')
-  if (Math.abs(inspection.fps - cut.fps) > 0.001) throw new Error('导出帧率与剪辑设置不一致')
-  if (Math.abs(inspection.frames - check.durationFrames) > 1) throw new Error('导出帧数与时间线不一致')
+  if (inspection.width !== cut.width || inspection.height !== cut.height) throw new KernelError('unavailable', '导出分辨率与剪辑设置不一致')
+  if (Math.abs(inspection.fps - cut.fps) > 0.001) throw new KernelError('unavailable', '导出帧率与剪辑设置不一致')
+  if (Math.abs(inspection.frames - check.durationFrames) > 1) throw new KernelError('unavailable', '导出帧数与时间线不一致')
+  const soundEnd = seconds(Math.max(0, ...layers.map((layer) => layer.end)), cut.fps)
+  if (inspection.soundEnd < soundEnd - 1 / cut.fps) throw new KernelError('unavailable', '导出声音与时间线不一致')
   if (Math.abs(inspection.duration - duration) > 1 / cut.fps + 0.001) {
     inspection.warnings.push({ code: 'duration-drift', message: '导出时长与时间线不一致，请检查后再发布' })
   }
+  // The check before the export may have promised H.264.
+  if (options.format === 'mp4' && encoder.codec === 'AV1')
+    inspection.warnings.push({ code: 'encoder', message: '视频使用 AV1 编码，旧设备可能无法播放' })
   return { output, ...(options.captions === 'srt' && srt ? { captions } : {}), inspection }
 }

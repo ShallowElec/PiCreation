@@ -76,7 +76,7 @@ const render = z.strictObject({
   warnings: z
     .array(
       z.strictObject({
-        code: z.enum(['black', 'silence', 'duration-drift']),
+        code: z.enum(['black', 'silence', 'duration-drift', 'encoder']),
         message: z.string(),
         start: z.number().optional(),
         end: z.number().optional(),

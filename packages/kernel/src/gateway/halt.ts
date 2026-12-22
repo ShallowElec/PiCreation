@@ -6,8 +6,9 @@
  *
  * The cap counts what the machine cost since it started, `rate` an hour, or its hours. Five minutes before it the
  * worker's queue is closed, starting and taking no job, and every project's pages are told when the machine goes; at
- * the cap the worker shuts it down as soon as no job runs, the jobs waiting kept for when it starts again. Meanwhile the worker shuts it down after `idleMinutes` with nothing under way, which a
- * person working at a page puts off as their job would, unless `idleShutdown` is false: then only the cap shuts it down.
+ * the cap the worker shuts it down as soon as no job runs, the jobs waiting kept for when it starts again. Meanwhile the
+ * worker shuts it down after `idleMinutes` with nothing under way, which a person working at a page, or a film being
+ * exported, puts off as their job would, unless `idleShutdown` is false: then only the cap shuts it down.
  */
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -120,8 +121,8 @@ export class HaltRule {
   }
 
   /**
-   * A page made a call that changes something: the machine stays on for the idle minutes from now, as it would after a
-   * job, but never past the warning before the cap. The worker is told at most once a minute.
+   * A page made a call that changes something, or a film job runs: the machine stays on for the idle minutes from now, as
+   * it would after a job, but never past the warning before the cap. The worker is told at most once a minute.
    */
   activity(): void {
     const now = this.#d.now()
