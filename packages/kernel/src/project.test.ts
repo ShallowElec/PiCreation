@@ -140,10 +140,11 @@ describe('Project', () => {
     })
 
     const chunk = (type: string) => Buffer.from(`${type}\x04\0\0\0data`, 'latin1')
+    const CUT_OFF = Buffer.from('\0\0\0\x0cftypisom\0\0\0\x20mdatwhat was', 'latin1')
     it.each<[string, Uint8Array, string[]]>([
       ['a file its platform labelled', await labelledPicture(photo, aiLabel('platform', '7')), []],
       ['a sound with content credentials', Buffer.concat([Buffer.from('RIFF\x1c\0\0\0WAVE'), chunk('data'), chunk('C2PA')]), []],
-      ['a file that takes no label, which the log says', png(10), ['kept a file without its AI label: a damaged PNG']],
+      ['a video cut off in the middle, which the log says', CUT_OFF, ['kept a file without its AI label: a damaged MP4']],
     ])('keeps %s byte for byte', async (_, bytes, said) => {
       const { path, warned } = await stored(bytes)
       expect(Buffer.compare(await readFile(path), bytes)).toBe(0)

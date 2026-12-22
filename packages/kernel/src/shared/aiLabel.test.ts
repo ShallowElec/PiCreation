@@ -58,6 +58,7 @@ describe('labelledPicture', () => {
   it.each<[string, () => Promise<Buffer>]>([
     ['a JPEG whose XMP is full', async () => withXmp(await picture().flatten().jpeg().toBuffer(), packet('x'.repeat(65_100)))],
     ['a PNG cut short', async () => (await picture().png().toBuffer()).subarray(0, 20)],
+    ['a WebP cut short', async () => (await picture().webp().toBuffer()).subarray(0, -5)],
   ])('refuses %s, rather than write one that does not open', async (_, bytes) => {
     const file = await bytes()
     await expect(labelledPicture(file, LABEL)).rejects.toThrow()

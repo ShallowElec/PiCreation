@@ -4,7 +4,7 @@
  */
 import type { FileHandle } from 'node:fs/promises'
 import { labelAt } from '../shared/aiLabel'
-import { read, u32, type Carrier } from './bytes'
+import { endOf, read, startOf, u32, type Carrier } from './bytes'
 
 /** A size of an ID3v2 tag, whose bytes hold seven bits each so that none looks like the start of sound. */
 const syncsafe = (n: number) => Buffer.of((n >> 21) & 0x7f, (n >> 14) & 0x7f, (n >> 7) & 0x7f, n & 0x7f)
@@ -30,18 +30,21 @@ export async function mp3(file: FileHandle, size: number): Promise<Carrier> {
     if (type === 'GEOB' && text.startsWith('application/') && text.split('\0', 1)[0]?.includes('c2pa')) credentials = true
     end = next
   }
+  const sound = tagged ? 10 + length : 0
   return {
     ...(label === undefined ? {} : { label }),
     credentials,
+    // Nothing in an MP3 says how long it is, so one cut off in its sound passes for a whole one.
+    media() {
+      if (sound > size) throw new Error('an MP3 cut off in its tag')
+      return [startOf(sound, size), endOf(sound, size)]
+    },
     write(value) {
       if (!known || end > frames.length) throw new Error('an MP3 with a tag of another kind')
       const text = Buffer.from(`\0AIGC\0${value}`)
       const frame = Buffer.concat([Buffer.from('TXXX'), version === 4 ? syncsafe(text.length) : u32(text.length), Buffer.alloc(2), text])
       const start = tagged ? head.subarray(0, 6) : Buffer.from('ID3\x04\0\0', 'latin1')
-      return [
-        Buffer.concat([start, syncsafe(length + frame.length), frames.subarray(0, end), frame, frames.subarray(end)]),
-        [tagged ? 10 + length : 0, size],
-      ]
+      return [Buffer.concat([start, syncsafe(length + frame.length), frames.subarray(0, end), frame, frames.subarray(end)]), [sound, size]]
     },
   }
 }

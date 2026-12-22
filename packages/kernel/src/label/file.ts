@@ -26,30 +26,39 @@ async function carrierOf(file: FileHandle): Promise<Carrier> {
         : at(0, 'ID3') || (head[0] === 0xff && head[1] !== 0xd8)
           ? mp3
           : picture
-  // A structure not understood tells nothing, which stops no one who asks; whoever labels the file hears why it cannot be.
-  return kind(file, size).catch((error: unknown) => ({
-    write: () => {
+  return kind(file, size).catch((error: unknown) => {
+    // A structure not understood tells nothing, which stops no one who asks; whoever labels the file hears why it cannot be.
+    const refuse = () => {
       throw error
-    },
-  }))
+    }
+    return { media: refuse, write: refuse }
+  })
 }
 
 async function picture(file: FileHandle, size: number): Promise<Carrier> {
   const bytes = await read(file, 0, size)
   const label = await pictureLabel(bytes)
-  return { ...(label === undefined ? {} : { label }), write: async (value) => [await labelledPicture(bytes, value)] }
+  return {
+    ...(label === undefined ? {} : { label }),
+    // A picture names no place in its file, so nothing in it can lead astray.
+    media: () => [],
+    write: async (value) => [await labelledPicture(bytes, value)],
+  }
 }
 
-/** What the file at `path` says of how it was made. */
-export async function fileSays(path: string): Promise<Pick<Carrier, 'label' | 'credentials'>> {
+/** What `work` makes of the file at `path` and of what that tells. */
+async function reading<T>(path: string, work: (carrier: Carrier, file: FileHandle) => T | Promise<T>): Promise<T> {
   const file = await open(path)
   try {
-    const { label, credentials } = await carrierOf(file)
-    return { ...(label === undefined ? {} : { label }), ...(credentials ? { credentials } : {}) }
+    return await work(await carrierOf(file), file)
   } finally {
     await file.close()
   }
 }
+
+/** What the file at `path` says of how it was made. */
+export const fileSays = (path: string): Promise<Pick<Carrier, 'label' | 'credentials'>> =>
+  reading(path, ({ label, credentials }) => ({ ...(label === undefined ? {} : { label }), ...(credentials ? { credentials } : {}) }))
 
 async function* joined(path: string, pieces: Piece[]): AsyncGenerator<Uint8Array> {
   for (const piece of pieces) {
@@ -58,20 +67,28 @@ async function* joined(path: string, pieces: Piece[]): AsyncGenerator<Uint8Array
   }
 }
 
+/** The bytes where `file` says its media is. */
+const mediaIn = async (file: FileHandle, { media }: Carrier) =>
+  Buffer.concat(await Promise.all(media().map(([from, to]) => read(file, from, to - from))))
+
 /**
  * Writes a copy of the file at `from` to `to` with `label` in it and everything else as it is. Throws why, and leaves no
- * copy, when the file cannot take a label or the copy does not give it back.
+ * copy, when the file is not understood to its last byte or cannot take a label. A place off by one would ruin a video
+ * that somebody paid for, so the copy only counts once it is read afresh: it says the label, and what its own tables lead
+ * to is what the file's led to.
  */
 export async function labelFile(from: string, to: string, label: string): Promise<void> {
-  const file = await open(from)
   try {
-    const { write } = await carrierOf(file)
-    await pipeline(joined(from, await write(label)), createWriteStream(to))
-    if ((await fileSays(to)).label !== label) throw new Error('the label does not read back')
+    await reading(from, async (made, file) => {
+      const media = await mediaIn(file, made)
+      await pipeline(joined(from, await made.write(label)), createWriteStream(to))
+      await reading(to, async (copy, written) => {
+        if (!media.equals(await mediaIn(written, copy))) throw new Error('its media would be lost')
+        if (copy.label !== label) throw new Error('the label does not read back')
+      })
+    })
   } catch (error) {
     await rm(to, { force: true })
     throw error
-  } finally {
-    await file.close()
   }
 }

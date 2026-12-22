@@ -1,8 +1,11 @@
 /** What the readers of each kind of video and sound have in common; see file.ts. */
 import type { FileHandle } from 'node:fs/promises'
 
+/** The bytes of a file from one place up to another. */
+export type Span = [from: number, to: number]
+
 /** Part of a file to be written: bytes of its own, or a range of the file it is made from. */
-export type Piece = Uint8Array | [from: number, to: number]
+export type Piece = Uint8Array | Span
 
 /** What a file tells of itself, and how a label goes into it. */
 export interface Carrier {
@@ -10,6 +13,12 @@ export interface Carrier {
   label?: string
   /** It carries content credentials (C2PA), which say how it was made and are signed over the file's bytes. */
   credentials?: boolean
+  /**
+   * Where its media is, as its own tables say: the start of the first and of the last chunk of each track. Throws why when
+   * the file is not understood to its last byte: its parts do not fill it, a chunk lies outside its media, or it holds
+   * something not known here, which may name places in the file.
+   */
+  media(): Span[]
   /** The file with `label` in it and everything else as it is; throws why when it cannot take one. */
   write(label: string): Piece[] | Promise<Piece[]>
 }
@@ -29,3 +38,8 @@ export function u32(n: number): Buffer {
   bytes.writeUInt32BE(n)
   return bytes
 }
+
+/** How much of a chunk tells it from the bytes around it. */
+const TELLING = 4096
+export const startOf = (from: number, to: number): Span => [from, Math.min(from + TELLING, to)]
+export const endOf = (from: number, to: number): Span => [Math.max(from, to - TELLING), to]

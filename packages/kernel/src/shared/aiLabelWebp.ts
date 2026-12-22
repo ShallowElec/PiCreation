@@ -26,9 +26,12 @@ function extendedHeader(type: string, data: Uint8Array): Uint8Array {
 export function webp(bytes: Uint8Array, label: string): Uint8Array {
   const view = viewOf(bytes)
   const chunks: { type: string; data: Uint8Array }[] = []
-  for (let at = 12; at + 8 <= bytes.length;) {
+  for (let at = 12; at < bytes.length;) {
     const size = view.getUint32(at + 4, true)
-    chunks.push({ type: latin1.decode(bytes.subarray(at, at + 4)), data: bytes.subarray(at + 8, at + 8 + size) })
+    const data = bytes.subarray(at + 8, at + 8 + size)
+    // Written anew at the length it has, a chunk that was cut off would pass for a whole one.
+    if (data.length < size) throw new Error('a damaged WebP')
+    chunks.push({ type: latin1.decode(bytes.subarray(at, at + 4)), data })
     at += 8 + size + (size % 2)
   }
   const [first] = chunks

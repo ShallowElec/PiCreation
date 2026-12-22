@@ -30,15 +30,19 @@ const item = (type: string, value: string) => box(type, box('data', u32(1), u32(
 const FIRST_KEY = '\0\0\0\x01'
 const keys = (...names: string[]) => box('keys', u32(0), u32(names.length), ...names.map((name) => box('mdta', name)))
 
-/** An MP4 whose table, `stco` or `co64`, says where its samples are, with its tables first or last and `inside` among them. */
-function mp4({ last = false, table = 'stco', inside = [] as Buffer[], after = [] as Buffer[] } = {}): Buffer {
+/**
+ * An MP4 whose table, `stco` or `co64`, says where its samples are, or `off` by so much, with its tables first or last and
+ * `inside` among them; the size of its `mdat` in 64 bits when `wide`.
+ */
+function mp4({ last = false, table = 'stco', wide = false, off = 0, inside = [] as Buffer[], after = [] as Buffer[] } = {}): Buffer {
   const moov = (place: number) => {
-    const places = box(table, u32(0), u32(1), ...(table === 'co64' ? [u32(0)] : []), u32(place))
+    const places = box(table, u32(0), u32(1), ...(table === 'co64' ? [u32(0)] : []), u32(place + off))
     return box('moov', box('mvhd', Buffer.alloc(100)), box('trak', box('mdia', box('minf', box('stbl', places)))), ...inside)
   }
   const type = box('ftyp', 'isom\0\0\x02\0isommp41')
-  const at = type.length + (last ? 0 : moov(0).length) + 8
-  return Buffer.concat([type, ...(last ? [] : [moov(at)]), box('mdat', SAMPLES), ...(last ? [moov(at)] : []), ...after])
+  const head = wide ? Buffer.concat([u32(1), Buffer.from('mdat'), u32(0), u32(16 + SAMPLES.length)]) : box('mdat', SAMPLES).subarray(0, 8)
+  const at = type.length + (last ? 0 : moov(0).length) + head.length
+  return Buffer.concat([type, ...(last ? [] : [moov(at)]), head, Buffer.from(SAMPLES), ...(last ? [moov(at)] : []), ...after])
 }
 const mp4Plays = (b: Buffer) => {
   const wide = b.indexOf('co64') >= 0
@@ -51,11 +55,16 @@ const element = (id: string, ...parts: (Buffer | string)[]) => {
   return Buffer.concat([Buffer.from(id, 'hex'), Buffer.from('01000000', 'hex'), u32(data.length), data])
 }
 const CLUSTER = '1f43b675'
-/** A WebM with `room` bytes to spare after its index, which says where its samples are; `live`, of a length not known. */
-function webm({ room = 80, live = false } = {}): Buffer {
+/**
+ * A WebM with `room` bytes to spare after its index, which says where its samples are, or `off` by so much; `live`, of a
+ * length not known.
+ */
+function webm({ room = 80, live = false, off = 0, after = [] as Buffer[] } = {}): Buffer {
   const index = (place: number) =>
-    element('114d9b74', element('4dbb', element('53ab', Buffer.from(CLUSTER, 'hex')), element('53ac', u32(place))))
-  const segment = element('18538067', index(index(0).length + 12 - 3 + room), element('ec', Buffer.alloc(room)), element(CLUSTER, SAMPLES))
+    element('114d9b74', element('4dbb', element('53ab', Buffer.from(CLUSTER, 'hex')), element('53ac', u32(place + off))))
+  const spare = room ? [element('ec', Buffer.alloc(room))] : []
+  const at = Buffer.concat([index(0), ...spare]).length
+  const segment = element('18538067', index(at), ...spare, element(CLUSTER, SAMPLES), ...after)
   if (live) segment.fill(0xff, 5, 12)
   return Buffer.concat([element('1a45dfa3', 'webm'), segment])
 }
@@ -86,7 +95,7 @@ const webmPlays = (b: Buffer) => {
 }
 
 const le32 = (n: number) => u32(n).reverse()
-const riff = (type: string, data: string) => Buffer.concat([Buffer.from(type), le32(data.length), Buffer.from(data)])
+const riff = (type: string, data: string, length = data.length) => Buffer.concat([Buffer.from(type), le32(length), Buffer.from(data)])
 const wav = (length: number | undefined, ...chunks: Buffer[]) => {
   const body = Buffer.concat([Buffer.from('WAVE'), riff('fmt ', 'x'.repeat(16)), ...chunks])
   return Buffer.concat([Buffer.from('RIFF'), le32(length ?? body.length), body])
@@ -95,7 +104,7 @@ const wavPlays = (b: Buffer) => {
   if (b.readUInt32LE(4) !== 0xffffffff) expect(b.readUInt32LE(4)).toBe(b.length - 8)
   for (let at = 12; at < b.length;) {
     const length = b.readUInt32LE(at + 4)
-    if (b.toString('latin1', at, at + 4) === 'data') return b.toString('utf8', at + 8, at + 8 + length)
+    if (b.toString('latin1', at, at + 4) === 'data') return b.toString('utf8', at + 8, at + 8 + SAMPLES.length)
     at += 8 + length + (length % 2)
   }
   return undefined
@@ -121,12 +130,14 @@ describe('labelFile', () => {
     ['an MP4 with its samples last', mp4(), mp4Plays],
     ['an MP4 with its samples first', mp4({ last: true }), mp4Plays],
     ['a long MP4', mp4({ table: 'co64' }), mp4Plays],
+    ['an MP4 with an mdat of 64 bits', mp4({ wide: true }), mp4Plays],
     ['an MP4 with keys of its own', mp4({ inside: [own] }), mp4Plays, '灯塔'],
     ['an MP4 with a title', mp4({ inside: [tags] }), mp4Plays, '灯塔'],
     ['a WebM', webm(), webmPlays],
     ['a WebM recorded live', webm({ live: true }), webmPlays],
     ['a WAV', wav(undefined, riff('data', SAMPLES)), wavPlays],
-    ['a WAV recorded live', wav(0xffffffff, riff('data', SAMPLES)), wavPlays],
+    ['a WAV recorded live', wav(0xffffffff, riff('data', SAMPLES, 0xffffffff)), wavPlays],
+    ['a WAV without its last pad byte', wav(undefined, riff('data', `${SAMPLES}.`)), wavPlays],
     ['an MP3 without a tag', SOUND, mp3Plays],
     ['an MP3 with a title', mp3(4, frame('TIT2', '灯塔'), 10), mp3Plays, '灯塔'],
     ['an MP3 with an older tag', mp3(3, frame('TIT2', '灯塔')), mp3Plays, '灯塔'],
@@ -143,9 +154,18 @@ describe('labelFile', () => {
   })
 
   it.each([
+    ['an MP4 cut off in the middle', mp4().subarray(0, -5)],
+    ['an MP4 whose table leads outside its media', mp4({ off: SAMPLES.length })],
     ['an MP4 in fragments, which name places of their own', mp4({ after: [box('moof', '')] })],
+    ['an MP4 whose tags name places of their own', mp4({ inside: [box('udta', box('meta', u32(0), box('iloc', '')))] })],
+    ['an MP4 with two tables of contents', mp4({ after: [box('moov', '')] })],
     ['an MP4 without tables', box('ftyp', 'isom')],
+    ['a WebM cut off in the middle', webm({ live: true }).subarray(0, -5)],
+    ['a WebM whose index leads elsewhere', webm({ off: 1 })],
     ['a WebM with no room in its index', webm({ room: 0 })],
+    ['a WebM with room after its second index only', webm({ room: 0, after: [element('114d9b74'), element('ec', Buffer.alloc(80))] })],
+    ['a WAV cut off in the middle', wav(undefined, riff('data', SAMPLES)).subarray(0, -5)],
+    ['an MP3 cut off in its tag', mp3(4, frame('TIT2', '灯塔'), 99).subarray(0, 50)],
     ['an MP3 with a tag of another version', mp3(2, frame('TIT2', '灯塔'))],
   ])('refuses %s, and leaves no copy', async (_, bytes) => {
     const copy = join(dir, 'copy')

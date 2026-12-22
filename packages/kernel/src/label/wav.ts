@@ -4,35 +4,47 @@
  */
 import type { FileHandle } from 'node:fs/promises'
 import { labelAt } from '../shared/aiLabel'
-import { read, type Carrier } from './bytes'
+import { endOf, read, startOf, type Carrier } from './bytes'
+
+/** The length of a sound that was written as it was made, not known as it started: it goes on to the end of the file. */
+const UNKNOWN = 0xffffffff
 
 export async function wav(file: FileHandle, size: number): Promise<Carrier> {
   let label: string | undefined
   let credentials = false
-  let sound: number | undefined
-  for (let at = 12; at + 8 <= size;) {
+  let sound: { at: number; end: number } | undefined
+  let at = 12
+  // Where the last chunk ends, before the byte that pads one of an odd length.
+  let end = at
+  while (at + 8 <= size) {
     const head = await read(file, at, 8)
     const type = head.toString('latin1', 0, 4)
     const length = head.readUInt32LE(4)
+    end = type === 'data' && length === UNKNOWN ? size : at + 8 + length
     if (type === 'AIGC') label ??= labelAt((await read(file, at + 8, length)).toString())
     if (type === 'C2PA') credentials = true
-    if (type === 'data') sound ??= at
-    at += 8 + length + (length % 2)
+    if (type === 'data') sound ??= { at, end }
+    at = end + ((end - at) % 2)
   }
   const riff = await read(file, 0, 12)
+  const whole = riff.readUInt32LE(4)
   return {
     ...(label === undefined ? {} : { label }),
     credentials,
+    media() {
+      // Some leave out the byte that pads the last chunk, or do not count it.
+      const fits = end <= size && size <= at && (whole === UNKNOWN || (end <= whole + 8 && whole + 8 <= at))
+      if (!fits) throw new Error('a WAV that does not end where its parts do')
+      return sound ? [startOf(sound.at + 8, sound.end), endOf(sound.at + 8, sound.end)] : []
+    },
     write(value) {
-      if (sound === undefined) throw new Error('a WAV without sound')
+      if (!sound) throw new Error('a WAV without sound')
       const text = Buffer.from(value)
       const chunk = Buffer.concat([Buffer.from('AIGC'), Buffer.alloc(4), text, Buffer.alloc(text.length % 2)])
       chunk.writeUInt32LE(text.length, 4)
       const head = Buffer.from(riff)
-      const length = head.readUInt32LE(4)
-      // A sound written as it was made stands as the longest there is, its length not known as it started.
-      if (length !== 0xffffffff) head.writeUInt32LE(length + chunk.length, 4)
-      return [head, [12, sound], chunk, [sound, size]]
+      if (whole !== UNKNOWN) head.writeUInt32LE(whole + chunk.length, 4)
+      return [head, [12, sound.at], chunk, [sound.at, size]]
     },
   }
 }

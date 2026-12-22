@@ -5,7 +5,7 @@
  */
 import type { FileHandle } from 'node:fs/promises'
 import { labelAt } from '../shared/aiLabel'
-import { read, type Carrier } from './bytes'
+import { read, startOf, type Carrier } from './bytes'
 
 const ID = {
   segment: 0x18538067,
@@ -13,6 +13,7 @@ const ID = {
   seek: 0x4dbb,
   seekId: 0x53ab,
   seekPosition: 0x53ac,
+  cluster: 0x1f43b675,
   void: 0xec,
   crc: 0xbf,
   tags: 0x1254c367,
@@ -29,6 +30,9 @@ function uint(n: number, width = Math.max(1, Math.ceil(Math.log2(n + 1) / 8))): 
   for (let i = width - 1; i >= 0; i--, n = Math.floor(n / 256)) bytes[i] = n % 256
   return bytes
 }
+
+/** The number that `bytes` hold. */
+const numberIn = (bytes: Uint8Array) => bytes.reduce((n, byte) => n * 256 + byte, 0)
 
 /** An element's size, in the eight bytes that hold any. */
 const sized = (size: number) => Buffer.concat([Buffer.from([1]), uint(size, 7)])
@@ -53,13 +57,13 @@ interface Element {
 /** The element at `at` in `b`, whose first byte stands at `from` in the file. */
 function elementAt(b: Buffer, at: number, from: number): Element {
   // How many bytes a number takes shows in the zeros its first one starts with.
-  const width = (i: number) => {
+  const width = (i: number, most: number) => {
     const bytes = Math.clz32(b[i] ?? 0) - 23
-    if (bytes > 8 || i + bytes > b.length) throw new Error('a damaged WebM')
+    if (bytes > most || i + bytes > b.length) throw new Error('a damaged WebM')
     return bytes
   }
-  const id = width(at)
-  const size = width(at + id)
+  const id = width(at, 4)
+  const size = width(at + id, 8)
   const digits = b.subarray(at + id, at + id + size)
   let length = 0
   digits.forEach((byte, i) => (length = length * 256 + (i ? byte : byte & (0xff >> size))))
@@ -80,9 +84,11 @@ function elements(b: Buffer): { id: number; whole: Buffer; held: Buffer }[] {
   return found
 }
 
+/** The elements of the kind `id` in `b`. */
+const of = (b: Buffer, id: number) => elements(b).filter((x) => x.id === id)
+
 /** The label among the tags in `b`, what a `Tags` element holds. */
 function labelIn(b: Buffer): string | undefined {
-  const of = (held: Buffer, id: number) => elements(held).filter((x) => x.id === id)
   for (const { held } of of(b, ID.tag).flatMap((tag) => of(tag.held, ID.simpleTag))) {
     if (of(held, ID.tagName)[0]?.held.toString() === 'AIGC') return labelAt(of(held, ID.tagString)[0]?.held.toString() ?? '')
   }
@@ -94,30 +100,44 @@ export async function webm(file: FileHandle, size: number): Promise<Carrier> {
   let segment = await next(0)
   while (segment.id !== ID.segment) segment = await next(segment.end)
   let label: string | undefined
-  let index: Element | undefined
-  let spare: Element | undefined
-  let last: Element | undefined
-  for (let at = segment.data; at < Math.min(segment.end, size);) {
+  const parts: Element[] = []
+  let at = segment.data
+  while (at < Math.min(segment.end, size)) {
     const here = await next(at)
-    if (here.id === ID.seekHead) index ??= here
-    if (here.id === ID.void && last?.id === ID.seekHead) spare ??= here
     if (here.id === ID.tags) label ??= labelIn(await read(file, here.data, here.end - here.data))
-    last = here
+    parts.push(here)
     at = here.end
   }
-  const seeks = index ? elements(await read(file, index.data, index.end - index.data)) : []
+  const index = parts.find((x) => x.id === ID.seekHead)
+  const after = index && parts[parts.indexOf(index) + 1]
+  const seeks = index ? await read(file, index.data, index.end - index.data) : Buffer.alloc(0)
   return {
     ...(label === undefined ? {} : { label }),
+    media() {
+      // A part whose length is not known, as a recorder leaves its clusters, ends past the file too.
+      if (at !== size || (segment.end !== size && segment.end !== Infinity)) throw new Error('a WebM that does not end where its parts do')
+      // Every place in the file counts from where the segment's data starts, so all of them hold when these do.
+      const part = (seek: Buffer, id: number) => numberIn(of(seek, id)[0]?.held ?? Buffer.alloc(0))
+      for (const { held } of of(seeks, ID.seek)) {
+        const named = parts.find((x) => x.at === segment.data + part(held, ID.seekPosition))
+        if (named?.id !== part(held, ID.seekId)) throw new Error('a WebM whose index leads elsewhere')
+      }
+      // The first and the last cluster: each holds chunks of every track.
+      return parts
+        .filter((x) => x.id === ID.cluster)
+        .filter((_, i, all) => i === 0 || i === all.length - 1)
+        .map((x) => startOf(x.data, x.end))
+    },
     write(value) {
       const named = element(ID.simpleTag, element(ID.tagName, Buffer.from('AIGC')), element(ID.tagString, Buffer.from(value)))
       const tags = element(ID.tags, element(ID.tag, element(ID.targets), named))
       const seek = element(ID.seek, element(ID.seekId, uint(ID.tags)), element(ID.seekPosition, uint(size - segment.data)))
       // Its checksum would no longer hold, and is not asked for.
-      const longer = element(ID.seekHead, ...seeks.filter((x) => x.id !== ID.crc).map((x) => x.whole), seek)
+      const kept = elements(seeks).filter((x) => x.id !== ID.crc)
+      const longer = element(ID.seekHead, ...kept.map((x) => x.whole), seek)
       // What is left of the room is marked as such, which takes nine bytes.
-      const room = index && spare ? spare.end - index.at - longer.length - 9 : -1
-      if (!index || !spare || room < 0) throw new Error('a WebM whose index has no room left')
-      if (segment.end !== size && segment.end !== Infinity) throw new Error('a WebM with something after its end')
+      const room = index && after?.id === ID.void ? after.end - index.at - longer.length - 9 : -1
+      if (!index || !after || room < 0) throw new Error('a WebM whose index has no room left')
       return [
         // Places in the file are counted from where the segment's data starts, so its size may take more room than it did.
         [0, segment.size],
@@ -125,7 +145,7 @@ export async function webm(file: FileHandle, size: number): Promise<Carrier> {
         [segment.data, index.at],
         longer,
         Buffer.concat([uint(ID.void), sized(room), Buffer.alloc(room)]),
-        [spare.end, size],
+        [after.end, size],
         tags,
       ]
     },
