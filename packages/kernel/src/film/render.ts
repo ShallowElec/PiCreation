@@ -6,6 +6,7 @@ import { loadSharp } from '../loadSharp'
 import { cutSchema, audible, fadeFrames, pictureLength, type Cut, type FilmClip, type SoundClip } from '../shared/timeline'
 import type { CaptionExport, ExportFormat, FilmCodec, FilmIssue, FilmPreflight } from '../shared/filmExport'
 import { KernelError } from '../shared/rpc'
+import { untilStopped } from './jobs'
 export type { ExportFormat, FilmPreflight } from '../shared/filmExport'
 export type ResolveFilmAsset = (asset: string) => string | undefined | Promise<string | undefined>
 
@@ -693,13 +694,14 @@ const PICTURE = 0.9
  */
 export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   const cut = cutSchema.parse(options.cut)
-  const check = await preflightCut(cut, options.resolve, {
-    format: options.format,
-    captions: options.captions,
-    runtime: options.runtime,
-  })
+  // Either may wait for encoders to be tried, each of which takes as long as TRIAL_MS when its driver hangs.
+  const check = await untilStopped(
+    () => preflightCut(cut, options.resolve, { format: options.format, captions: options.captions, runtime: options.runtime }),
+    options.signal,
+  )
+  const choose = (failed?: VideoEncoder) => untilStopped(() => videoEncoder(options.runtime, options.format, cut, failed), options.signal)
   if (check.errors.length) throw new KernelError('invalid', check.errors.map((issue) => issue.message).join('；'))
-  let encoder = await videoEncoder(options.runtime, options.format, cut)
+  let encoder = await choose()
   if (!encoder) throw new KernelError('unavailable', '本机没有可用的视频编码器')
   await mkdir(options.dir, { recursive: true })
   const clips: ClipInput[] = []
@@ -800,7 +802,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   }
   for (let failure = await encode(encoder); failure; failure = await encode(encoder)) {
     // As a card does whose memory a model fills meanwhile. The next starts over, as it cannot go on with another's film.
-    encoder = await videoEncoder(options.runtime, options.format, cut, encoder)
+    encoder = await choose(encoder)
     if (!encoder) throw new KernelError('unavailable', failure)
   }
   await writeFile(

@@ -4,7 +4,7 @@ import { lstat, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { equal } from '@picreation/core'
 import { namedAccount, requireScope } from '../auth'
-import type { FilmJobs, FilmWork } from '../film/jobs'
+import { untilStopped, type FilmJobs, type FilmWork } from '../film/jobs'
 import { atempo, clipNamed, preflightCut, probe, renderCut, type FilmRuntime } from '../film/render'
 import { transcribe } from '../film/transcribe'
 import type { KernelParts } from '../parts'
@@ -95,11 +95,7 @@ export function filmRoutes(
 ): Handlers<typeof filmCalls> {
   /** The FFmpeg in use. It may have to be downloaded first, which a job that is stopped does not wait for. */
   const runtime = async (signal?: AbortSignal): Promise<FilmRuntime> => {
-    signal?.throwIfAborted()
-    const stopped = new Promise<never>((_, reject) => {
-      signal?.addEventListener('abort', () => reject(new KernelError('refused', '已取消')), { once: true })
-    })
-    const found = await Promise.race([components.found('ffmpeg'), stopped])
+    const found = await untilStopped(() => components.found('ffmpeg'), signal)
     return {
       ffmpeg: found.path,
       ffprobe: join(dirname(found.path), process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe'),
