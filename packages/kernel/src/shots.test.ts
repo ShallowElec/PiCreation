@@ -156,6 +156,19 @@ describe('the words a card of a shot runs with', () => {
   })
 })
 
+it('a card of a shot set to just what the shot says, or added so, goes on following it', () => {
+  const film = setup([card('c')], { shots: [shot('s1', { action: '林晚推开门' })] })
+  const own = (id: string) => readImage(film.bus.document.nodes[id])!.recipe!.prompt
+  const setTo = (prompt: string) => film.run('image.setRecipe', { id: 'c', recipe: { prompt } })
+  setTo('林晚关上门')
+  expect(own('c')).toBe('林晚关上门')
+  setTo('林晚推开门')
+  const { type, position, params } = card('d')
+  const node = { key: 'd', type, position, params: { ...params, recipe: { ...recipe, prompt: '林晚推开门' } } }
+  film.run('canvas.paste', { nodes: [node], edges: [] })
+  expect([own('c'), own('unused')]).toEqual(['', ''])
+})
+
 describe('using a version of a shot', () => {
   const cards = [card('one', [file('1'), file('2')]), card('two', [file('3'), file('4')]), card('other', [file('5')], 's2')]
   const inUse = ({ bus }: ReturnType<typeof setup>) =>

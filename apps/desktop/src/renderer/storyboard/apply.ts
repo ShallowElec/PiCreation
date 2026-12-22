@@ -37,12 +37,10 @@ const detail = (shot: Shot): string =>
     .filter(Boolean)
     .join('\n')
 
-const promptPart = (text: string): string => text.trim().replace(/[。！？.!?]+$/u, '')
-const promptFor = (shot: Shot): string => [shot.action, shot.people, shot.scene].map(promptPart).filter(Boolean).join('，')
-
 /**
  * Adds one horizontal row of ordinary image cards, its notes and its enclosing frame in one undoable canvas edit.
- * Cards are deliberately left unrun. Their normal prompts and reference wires remain fully editable afterwards.
+ * Cards are deliberately left unrun, each saying what its shot does (kernel shared/image.ts `promptOf`) until it is given
+ * a prompt of its own.
  */
 export async function applyShots(store: Store, plan: StoryPlan, at: Point): Promise<string[]> {
   if (!plan.shots.length) throw new Error('请先添加镜头')
@@ -52,7 +50,7 @@ export async function applyShots(store: Store, plan: StoryPlan, at: Point): Prom
 
   const gap = 80
   const shots = plan.shots.map((shot) => {
-    const recipe = image.newRecipe(store, promptFor(shot))
+    const recipe = image.newRecipe(store)
     return { shot, recipe, height: (NODE_SIZE * recipe.height) / recipe.width, words: detail(shot) }
   })
   const width = shots.length * NODE_SIZE + Math.max(0, shots.length - 1) * gap

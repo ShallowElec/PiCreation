@@ -66,7 +66,7 @@ it('lists only generated still images as reference choices', () => {
   ])
 })
 
-it('adds unrun shot cards, notes, a frame and deduplicated reference wires in one command', async () => {
+it('adds unrun shot cards with no prompt of their own, notes, a frame and deduplicated reference wires in one command', async () => {
   const store = page({
     ready: {
       id: 'ready',
@@ -85,7 +85,7 @@ it('adds unrun shot cards, notes, a frame and deduplicated reference wires in on
     args: {
       nodes: [
         { type: 'frame', params: { name: '夜航' } },
-        { type: IMAGE, params: { name: '镜头 12', shotId: 'station', recipe: { prompt: '船靠岸，阿澈，雨夜码头' }, results: [] } },
+        { type: IMAGE, params: { name: '镜头 12', shotId: 'station', recipe: { prompt: '' }, results: [] } },
         { type: 'note', params: { text: expect.stringContaining('声音：海浪') } },
         { type: 'note', params: { name: '夜航·剧本', text: '船靠岸。' } },
       ],
@@ -98,13 +98,4 @@ it('rejects a reference that is no longer a generated still before sending a com
   const execute = vi.spyOn(api, 'execute')
   await expect(applyShots(page(), plan(['gone']), { x: 0, y: 0 })).rejects.toThrow('镜头 12 的参考图已失效，请重新选择')
   expect(execute).not.toHaveBeenCalled()
-})
-
-it('keeps sentence punctuation out of the joins in an editable prompt', async () => {
-  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['frame', 'shot', 'note', 'script'] } })
-  const shots = [{ ...plan().shots[0]!, action: '阿澈走了。', people: '阿澈', scene: '码头' }]
-  await applyShots(page(), { ...plan(), shots }, { x: 0, y: 0 })
-  const request = execute.mock.calls[0]?.[0]
-  const nodes = request?.args as { nodes: { type: string; params: { recipe?: { prompt: string } } }[] }
-  expect(nodes.nodes.find((node) => node.type === IMAGE)?.params.recipe?.prompt).toBe('阿澈走了，阿澈，码头')
 })

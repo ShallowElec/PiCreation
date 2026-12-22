@@ -518,13 +518,34 @@ export function promptOf(
   node: string,
   recipe: Recipe | null | undefined = readImage(doc.nodes[node])?.recipe,
 ): { text: string; follows: boolean } {
-  const p = readImage(doc.nodes[node])
-  if (!recipe || recipe.prompt.trim() || recipe.output === 'audio' || p?.shotId === undefined)
+  // Read without checking the rest, as cards ask on every change of the page.
+  const shot = doc.nodes[node]?.params['shotId']
+  if (!recipe || recipe.prompt.trim() || recipe.output === 'audio' || typeof shot !== 'string')
     return { text: recipe?.prompt ?? '', follows: false }
-  const place = shotAt(doc.nodes, p.shotId)
-  const text = place ? shotWords(place.shot, place.settings, recipe.output) : currentResult(p)?.made?.followed
-  return { text: text ?? '', follows: true }
+  const says = shotPrompt(doc, shot, recipe.output)
+  if (says !== undefined) return { text: says, follows: true }
+  const p = readImage(doc.nodes[node])
+  return { text: (p && currentResult(p)?.made?.followed) ?? '', follows: true }
 }
+
+/** The words of shot `id` as the prompt of an `output` for it; undefined for a sound and for a shot no storyboard has. */
+export function shotPrompt(doc: ProjectDocument, id: string | undefined, output: MediaKind): string | undefined {
+  const place = id === undefined || output === 'audio' ? undefined : shotAt(doc.nodes, id)
+  return place && shotWords(place.shot, place.settings, output)
+}
+
+/** `recipe` of picture `node` with what it says before a text's words join it as its prompt (`promptOf`). */
+export const wordedRecipe = (doc: ProjectDocument, node: string, recipe: Recipe): Recipe => ({
+  ...recipe,
+  prompt: promptOf(doc, node, recipe).text,
+})
+
+/**
+ * `recipe` as picture `node` keeps it: with no prompt of its own when that says just what its shot does, so it goes on
+ * following the shot (`promptOf`).
+ */
+export const keptRecipe = (doc: ProjectDocument, node: string, recipe: Recipe): Recipe =>
+  recipe.prompt && promptOf(doc, node, { ...recipe, prompt: '' }).text === recipe.prompt ? { ...recipe, prompt: '' } : recipe
 
 /**
  * The recipe picture `node` runs with: `recipe`, its own, with the prompt it has or follows (`promptOf`), joined with the
@@ -552,8 +573,7 @@ export function ownRecipe(doc: ProjectDocument, node: string, made: NonNullable<
   const own = readImage(doc.nodes[node])?.recipe?.prompt
   if (source && replacesOwn(source.text.text, source.mode)) return { ...made.recipe, prompt: own ?? made.recipe.prompt }
   const prompt = (source && (made.followed ?? made.ownPrompt ?? own)) ?? made.recipe.prompt
-  const follows = made.followed !== undefined && promptOf(doc, node, { ...made.recipe, prompt: '' }).text === prompt
-  return { ...made.recipe, prompt: follows ? '' : prompt }
+  return keptRecipe(doc, node, { ...made.recipe, prompt })
 }
 
 /**

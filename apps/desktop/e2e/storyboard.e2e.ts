@@ -35,7 +35,7 @@ test('a scene script becomes editable text shots, then unrun canvas cards that o
     await expect(pictures).toHaveCount(2)
     await expect(window.locator('.node.card2d.text')).toHaveCount(3)
     await pictures.first().click()
-    await expect(pictures.first().locator('.prompt-field .card2d-field')).toHaveValue('阿遥沿海堤跑向灯塔，阿遥，海岛码头，黄昏')
+    await expect(pictures.first().locator('.prompt-field .card2d-field')).toHaveValue('阿遥沿海堤跑向灯塔，海岛码头，黄昏')
     // Reviewing and applying a shot list only creates unrun picture cards.
     await expect(window.locator('.node.card2d.busy')).toHaveCount(0)
     await expect(window.locator('.node.card2d img')).toHaveCount(0)

@@ -15,6 +15,7 @@ import {
   kindOf,
   pictureTargets,
   placeOf,
+  promptOf,
   readImage,
   runnableModels,
   stillOf,
@@ -491,6 +492,7 @@ function pictureRows(s: AddSources): AddRow[] {
         if (!p) return []
         const shown = currentResult(p)
         const still = shown && stillOf(shown)
+        const { text } = promptOf(doc, id, p.recipe)
         return [
           {
             key: `picture:${id}`,
@@ -500,7 +502,7 @@ function pictureRows(s: AddSources): AddRow[] {
             category: mediaOf(p) === 'video' ? 'video' : 'image',
             ...(why ? { disabled: why } : {}),
             action: own ? { do: 'connect', node: id } : { do: 'go', node: id },
-            about: { ...(p.recipe?.prompt ? { text: p.recipe.prompt } : {}), ...(still ? { preview: thumbUrl(still) } : {}) },
+            about: { ...(text ? { text } : {}), ...(still ? { preview: thumbUrl(still) } : {}) },
           },
         ]
       })

@@ -45,6 +45,7 @@ export {
   createPicture,
   createSweep,
   createVariant,
+  draftPrompt,
   draftTextMode,
   fallbackModel,
   modelRecipe,

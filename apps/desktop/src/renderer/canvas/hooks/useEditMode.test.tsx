@@ -19,6 +19,7 @@ import { createSweep } from '../../actions/image'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
+import { storyOf } from '../../storyboard/fakeStory'
 import type { AddRow } from '../addRows'
 import { toScreen, type Camera, type Rect } from '../camera'
 import type { Picture } from '../layers/NodesLayer'
@@ -981,12 +982,31 @@ it.each<[string, (m: Making) => unknown, { name: string; shotId?: string }]>([
   ['做同款 is of no shot', drafted((m) => m.edit.sameAs('p')), { name: '雨夜' }],
   ['a wire let go on empty canvas is of no shot', drafted(picked('first')), { name: '未命名' }],
 ])('what is made from a shot’s card by %s', async (_, make, expected) => {
+  expect((await madeBy(make, '雨夜')).map(({ name, shotId }) => ({ name, shotId }))).toEqual([expected])
+})
+
+const cell = (prompt: string) => (m: Making) =>
+  createSweep(m.store, 'p', [{ row: 0, col: 0, name: prompt, recipe: { ...shotRecipe, prompt } }], '网格', () => false)
+it.each<[string, (m: Making) => unknown, string]>([
+  ['图生视频 follows it too', drafted((m) => m.edit.imageToVideo('p')), ''],
+  ['变体 follows it too', (m) => m.edit.variant('p'), ''],
+  ['a cell of 参数网格 that says the same follows it too', cell('船靠岸'), ''],
+  ['a cell of 参数网格 for other words has them as its own', cell('船离岸'), '船离岸'],
+  ['做同款, of no shot, has what the shot says as its own', drafted((m) => m.edit.sameAs('p')), '船靠岸'],
+])('of a card that follows its shot, %s', async (_, make, prompt) => {
+  expect((await madeBy(make, '')).map((p) => p.recipe?.prompt)).toEqual([prompt])
+})
+
+/** The cards that `make` makes on a canvas with card `p` of 镜头 3, which says 船靠岸, whose own prompt is `prompt`. */
+async function madeBy(make: (m: Making) => unknown, prompt: string): Promise<ImageParams[]> {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'c', ids: ['c', 'd'] } })
   vi.spyOn(api, 'run').mockResolvedValue({})
   vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined as never)
-  const results = [{ ...picture.params.results[0], made: { recipe: shotRecipe, inputs: [], seed: 1 } }]
+  const made = prompt ? { recipe: shotRecipe, inputs: [], seed: 1 } : undefined
+  const results = [{ ...picture.params.results[0], ...(made && { made }) }]
   const nodes = {
-    p: { ...picture, params: { ...picture.params, ...same, recipe: shotRecipe, results } },
+    p: { ...picture, params: { ...picture.params, ...same, recipe: { ...shotRecipe, prompt }, results } },
+    ...storyOf('s3', '船靠岸'),
     q: { ...picture, id: 'q', position: { x: 0, y: 900 }, params: { ...picture.params, ...same } },
     r: { ...picture, id: 'r', position: { x: 900, y: 900 }, params: { ...picture.params, name: '镜头 5', shotId: 's5' } },
   }
@@ -999,10 +1019,9 @@ it.each<[string, (m: Making) => unknown, { name: string; shotId?: string }]>([
   }
   const page = making({ nodes, edges: {} }, backend, { model: 'm', tier: 'high', width: 512, height: 384, count: 1 })
   await act(async () => make(page))
-  const made = execute.mock.calls.flatMap(([{ command, args }]) => {
+  return execute.mock.calls.flatMap(([{ command, args }]) => {
     const { params, nodes } = args as { params: object; nodes: NodeRecord[] }
     if (command === 'node.create') return [params]
     return command === 'canvas.paste' ? nodes.filter((n) => n.type === IMAGE).map((n) => n.params) : []
   }) as ImageParams[]
-  expect(made.map(({ name, shotId }) => ({ name, shotId }))).toEqual([expected])
-})
+}

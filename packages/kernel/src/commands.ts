@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { filmPlace, filmTypeNames, type FilmEdit } from './shared/film'
 import { readFrame } from './shared/frame'
 import { FILM_TYPES } from './shared/nodeTypes'
-import { PROMPT, readImage, storedTextMode } from './shared/image'
+import { keptRecipe, PROMPT, readImage, storedTextMode, type Recipe } from './shared/image'
 import { TEXT_MODES, TEXT_OUT, type TextMode } from './shared/text'
 import { shotCommands, storeFilm } from './shotCommands'
 
@@ -13,13 +13,14 @@ import { shotCommands, storeFilm } from './shotCommands'
  * The file the recipe's model was brought in by (`Recipe.source`) goes once the recipe names another model, in the same
  * step, so one undo brings back both: kept, it would still offer the old model to everyone in the project. An empty set
  * of plugins' values is left out, as a recipe that never held any leaves it: 用这张的参数 of a result made with none sends
- * one, and the recipe is then the result's again, which is up to date only when the two are alike to the field.
+ * one, and the recipe is then the result's again, which is up to date only when the two are alike to the field. A card of
+ * a shot set to just what its shot says goes on following it (`keptRecipe`).
  */
 function mergeRecipe(tx: Transaction, id: string, recipe: Record<string, unknown>, name?: string): void {
   const node = tx.node(id)
   const p = readImage(node)
   if (!p?.recipe) throw new CommandError('this picture has no recipe')
-  const merged: Record<string, unknown> = { ...p.recipe, ...recipe }
+  const merged: Record<string, unknown> = { ...keptRecipe(tx.document, id, { ...p.recipe, ...recipe } as Recipe) }
   for (const key of ['plugins', 'modelFields']) if (equal(merged[key], {})) delete merged[key]
   const { source, ...rest } = merged
   const left = typeof source === 'object' && source !== null && (source as { model?: unknown }).model !== merged['model']
@@ -261,6 +262,8 @@ const paste = defineCommand({
       const id = tx.newId()
       ids.set(key, id)
       tx.add('nodes', { id, type, position, params })
+      // One of a shot whose prompt is just what the shot says follows it, as after an edit.
+      if (params['shotId'] !== undefined && readImage(tx.node(id))?.recipe) mergeRecipe(tx, id, {})
     }
     for (const edge of edges) {
       const from = ids.get(edge.from) ?? tx.node(edge.from).id

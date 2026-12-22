@@ -20,7 +20,9 @@ import {
   readImage,
   replacedLine,
   runnableModels,
+  runRecipe,
   sameShot,
+  shotPrompt,
   videoOf,
   type ImageParams,
   type Recipe,
@@ -33,7 +35,7 @@ import { frameAroundCards } from '@picreation/kernel/shared/tidy'
 import { newPictureRecipe } from '@picreation/kernel/shared/standing'
 import { applyRefs } from '@picreation/kernel/shared/refs'
 import type { Cell } from '@picreation/kernel/shared/sweep'
-import { composePrompt, NEW_TEXT_MODE, TEXT_OUT, type TextMode } from '@picreation/kernel/shared/text'
+import { NEW_TEXT_MODE, TEXT_OUT, type TextMode } from '@picreation/kernel/shared/text'
 import type { RunState } from '@picreation/kernel/shared/api'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
@@ -117,6 +119,16 @@ export interface Draft {
   textMode?: TextMode | null
 }
 
+/**
+ * What the picture draft `d` becomes takes of the one 图生视频 was asked of, its name and its shot (`videoOf`). A first
+ * frame alone does not tell: a wire let go on empty canvas may start another shot on it.
+ */
+const draftShows = (doc: ProjectDocument, d: Draft) => (d.moves === undefined ? {} : videoOf(doc, d.recipe.output, d.inputs, d.moves))
+
+/** What draft `d` says before a text's words join it: its own prompt, or without one the words of the shot it is for. */
+export const draftPrompt = (doc: ProjectDocument, d: Draft): string =>
+  d.recipe.prompt.trim() ? d.recipe.prompt : (shotPrompt(doc, draftShows(doc, d).shotId, d.recipe.output) ?? d.recipe.prompt)
+
 /** How the text feeding draft `d` joins its own prompt (`Draft.textMode`); none for a line drawn before lines chose. */
 export const draftTextMode = (d: Draft): TextMode | undefined => (d.textMode === undefined ? NEW_TEXT_MODE : (d.textMode ?? undefined))
 
@@ -151,7 +163,7 @@ async function addPicture(position: { x: number; y: number }, params: ImageParam
 
 /** Adds the drafted picture with its lines, less those it cannot have, which a toast says why, and starts making it when `start`. */
 export async function createPicture(store: Store, draft: Draft, start: boolean): Promise<string | null> {
-  const { recipe, at, inputs, moves, feeds } = draft
+  const { recipe, at, inputs, feeds } = draft
   const { doc, backend } = store.state
   const h = (NODE_SIZE * recipe.height) / recipe.width
   const position = { x: at.x - NODE_SIZE / 2, y: at.y - h / 2 }
@@ -163,8 +175,7 @@ export async function createPicture(store: Store, draft: Draft, start: boolean):
     size: NODE_SIZE,
     steps: [],
     outputs: {},
-    // A first frame alone does not tell: a wire let go on empty canvas may start another shot on it.
-    ...(moves !== undefined && videoOf(doc, recipe.output, inputs, moves)),
+    ...draftShows(doc, draft),
   }
   // Each line is checked as one drawn by hand is (`connect`), on the canvas with the picture and the lines before it.
   let ahead: ProjectDocument = { ...doc, nodes: { ...doc.nodes, [NEW]: { id: NEW, type: IMAGE, position, params } } }
@@ -392,11 +403,13 @@ export async function createSweep(
   const node = doc.nodes[id]
   const p = readImage(node)
   if (!node || !p?.recipe || !cells.length) return null
-  // A cell whose prompt the sweep left as the source's words keeps the source's own prompt and the text's line, joined
-  // as the source's are, so writing in the text changes it too; one whose prompt it changed holds the words as its own.
+  // A cell whose prompt the sweep left as the source's words keeps the source's own prompt, or its shot to follow, and
+  // the text's line, joined as the source's are, so writing in the text or the shot changes it too; one whose prompt it
+  // changed holds the words as its own.
   const text = promptSource(doc, id)
   const own = p.recipe.prompt
-  const keeps = (c: Cell) => !!text && c.recipe.prompt === composePrompt(own, text.text.text, text.mode)
+  const words = runRecipe(doc, id, p.recipe).prompt
+  const keeps = (c: Cell) => c.recipe.prompt === words
   // One cell size for the grid, as tall as the tallest picture, so its rows and columns line up whatever the shapes.
   const heightOf = (r: Recipe) => (p.size * r.height) / r.width
   const cellH = Math.max(...cells.map((c) => heightOf(c.recipe)))

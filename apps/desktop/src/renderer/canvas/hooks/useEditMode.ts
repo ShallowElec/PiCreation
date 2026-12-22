@@ -12,6 +12,7 @@ import {
   readImage,
   runnableModels,
   shownResult,
+  wordedRecipe,
 } from '@picreation/kernel/shared/image'
 import { chain, failedStep } from '@picreation/kernel/shared/steps'
 import {
@@ -440,7 +441,8 @@ export function useEditMode(m: EditMode) {
    * joined as it joins the picture's own prompt, which the new one takes as the picture takes it back (`ownRecipe`), so
    * the text's words are not in it twice; unless the line no longer makes that result (`snippetDifference`), as it was
    * made before the line or with other words or another join: the new one then takes the prompt the result was made
-   * with, and no line, so it makes another like it.
+   * with, and no line, so it makes another like it. It is of no shot, so the words of a shot the picture follows are its
+   * own.
    */
   const sameAs = useCallback(
     (id: string, result?: number) => {
@@ -450,7 +452,7 @@ export function useEditMode(m: EditMode) {
       const made = item.p.results[result ?? item.p.current]?.made
       const source = promptSource(doc, id)
       const text = source && !(made && snippetDifference(doc, id, made)) ? source : undefined
-      const recipe = made ? (text ? ownRecipe(doc, id, made) : made.recipe) : item.p.recipe
+      const recipe = made && !text ? made.recipe : wordedRecipe(doc, id, made ? ownRecipe(doc, id, made) : item.p.recipe)
       const pictures = made
         ? made.inputs.flatMap((i) => (doc.nodes[i.node] ? [{ from: i.node, role: i.role }] : []))
         : inputEdges(doc, id).map(({ edge, role }) => ({ from: edge.from.node, role }))
