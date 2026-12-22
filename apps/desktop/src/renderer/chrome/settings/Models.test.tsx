@@ -555,6 +555,17 @@ it.each([
   expect(shown.text().includes('Stable Diffusion 1.5')).toBe(offered)
 })
 
+it.each([
+  ['has none, as ONNX Runtime, which is a Python environment', {}, true],
+  ['could not be asked for them', { problem: '连不上 github.com' }, false],
+  ['has none for this machine', { unsupported: '需要 NVIDIA 显卡' }, false],
+] as [string, Partial<LibraryState>, boolean][])('offers the models of a backend without engine builds when it %s', (_, said, offered) => {
+  const b = backend('onnx', 'SAM 2.1 Small')
+  b.library = { items: b.library.items.slice(1), ...said }
+  const shown = mount(<Offered store={offering([b])} />)
+  expect(shown.text().includes('SAM 2.1 Small')).toBe(offered)
+})
+
 it('tags 推荐 only on the model of the start recommended on this machine, not on what its plugins recommend besides', () => {
   const recommendedBy = (id: string, items: LibraryItem[]) => {
     const b = backend(id, `${id} 模型`)

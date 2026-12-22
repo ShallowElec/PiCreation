@@ -33,6 +33,7 @@ import {
   sourceOf,
 } from '@picreation/kernel/shared/models'
 import {
+  engineBuilds,
   engineState,
   keyAction,
   localStart,
@@ -1171,10 +1172,15 @@ function Disk({ page }: { page: ModelsPage }) {
 
 /**
  * Whether a backend can run on its machine: a build of its engine is installed there, or its plugin recommends one for
- * that machine's GPU, which it does for none that cannot run there (MOSS's CUDA builds without an NVIDIA GPU).
+ * that machine's GPU, which it does for none that cannot run there (MOSS's CUDA builds without an NVIDIA GPU). One that
+ * has no builds, as its engine is a Python environment, can unless its plugin says otherwise; one that could not list
+ * its builds is not one of them.
  */
-const runsThere = (b: BackendInfo['backends'][number]) =>
-  b.library?.items.some((i) => i.kind === 'engine' && (i.recommended || i.state === 'installed' || i.state === 'update')) ?? false
+const runsThere = (b: BackendInfo['backends'][number]) => {
+  const builds = engineBuilds(b)
+  if (!builds.length) return !b.library?.problem && !b.library?.unsupported
+  return builds.some((i) => i.recommended || i.state === 'installed' || i.state === 'update')
+}
 
 /**
  * Whether item `i` of backend `b`'s library is a model its catalog lists with no file, which the library's list

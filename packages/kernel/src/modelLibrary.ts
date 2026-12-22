@@ -197,13 +197,20 @@ const nameOf = (path: string) => {
 
 /** The weights of a model folder, as against its configs and tokenizer files, which its identity leaves out. */
 const WEIGHT = /\.(safetensors|bin|gguf|pt|ckpt)$/i
+/** A model in ONNX, and the weights beside it of one that keeps them in a file of their own. */
+const ONNX = /\.onnx(_data)?$/i
 /**
- * Whether the file at `path`, relative to a model folder with `/`, counts in the folder's identity: a weight in one of
+ * The files among `paths`, those of a model folder relative to it with `/`, that count in its identity: the weights in
  * its subfolders. A diffusers pipeline keeps its weights only in its component folders, while a site's single
  * checkpoint downloads beside them, as Hugging Face's `sd_xl_base_1.0.safetensors` does into the folder of the repo's
- * pipeline; counting the top level would make the identity depend on which of the two was downloaded.
+ * pipeline; counting the top level would make the identity depend on which of the two was downloaded. A model in ONNX
+ * has no such folders, so where there are no weights its files count wherever they are; not in a pipeline, which is no
+ * model without its weights, though its repo may hold a copy of a component in ONNX.
  */
-const counted = (path: string) => path.includes('/') && WEIGHT.test(path)
+function counted(paths: string[]): string[] {
+  const weights = paths.filter((p) => p.includes('/') && WEIGHT.test(p))
+  return weights.length || paths.includes('model_index.json') ? weights : paths.filter((p) => ONNX.test(p))
+}
 
 /**
  * Whether a diffusers folder, by the paths of its files relative to it with `/`, lacks weights it needs: it has none,
@@ -212,19 +219,20 @@ const counted = (path: string) => path.includes('/') && WEIGHT.test(path)
  * weights.
  */
 function lacksWeights(paths: string[]): boolean {
-  const weights = paths.filter(counted)
+  const weights = counted(paths)
   const components = paths.filter((p) => /^[^/]+\/config\.json$/.test(p)).map((p) => p.slice(0, p.indexOf('/') + 1))
   return !weights.length || components.some((c) => !weights.some((w) => w.startsWith(c)))
 }
 
 /**
- * A model folder's identity, the same wherever the folder is: the SHA-256 of one `<sha256>  <path>` line per weight
- * file in its subfolders (`counted`), as sha256sum writes them, each path relative to the folder with `/`, in the
- * order of the paths. It is worked out alike from the files and from a site's listing of them. Undefined when a
- * weight's hash is not known, or the folder has no such weights, which would make every such folder the same.
+ * A model folder's identity, the same wherever the folder is: the SHA-256 of one `<sha256>  <path>` line per file of
+ * its weights (`counted`), as sha256sum writes them, each path relative to the folder with `/`, in the order of the
+ * paths. It is worked out alike from the files and from a site's listing of them. Undefined when a weight's hash is not
+ * known, or the folder has no such weights, which would make every such folder the same.
  */
 export function folderIdentity(files: { path: string; sha256?: string | undefined }[]): string | undefined {
-  const weights = files.filter((f) => counted(f.path))
+  const names = new Set(counted(files.map((f) => f.path)))
+  const weights = files.filter((f) => names.has(f.path))
   if (!weights.length || weights.some((f) => f.sha256 === undefined)) return undefined
   // By code unit, not locale, so every machine orders them alike.
   const lines = weights.sort((a, b) => (a.path < b.path ? -1 : 1)).map((f) => `${f.sha256}  ${f.path}\n`)
@@ -865,7 +873,7 @@ export class ModelLibrary {
       const diffusers = entries.some((e) => e.name === 'model_index.json')
       // One the app downloaded parts into is still a bundle with its index gone, which #bundleShort then finds short.
       const fetched = Object.keys(this.#saved.sources).some((file) => file.startsWith(dir + sep))
-      const bundle = (diffusers || fetched) && !paths.some(counted)
+      const bundle = (diffusers || fetched) && !counted(paths).length
       const short = bundle ? await this.#bundleShort(dir, paths) : diffusers && lacksWeights(paths)
       seen.push({
         path: dir,
@@ -953,12 +961,11 @@ export class ModelLibrary {
     // Hidden folders hold what tools leave behind, such as the Hugging Face CLI's download records.
     const paths = listed
       .filter(fileOrLink)
-      .map((e) => join(e.parentPath, e.name))
-      .filter((path) => {
-        const parts = relative(dir, path).split(sep)
-        return counted(parts.join('/')) && !parts.some((p) => p.startsWith('.'))
-      })
-    for (const path of paths) {
+      .map((e) => relative(dir, join(e.parentPath, e.name)).split(sep))
+      .filter((parts) => !parts.some((p) => p.startsWith('.')))
+      .map((parts) => parts.join('/'))
+    for (const name of counted(paths)) {
+      const path = join(dir, ...name.split('/'))
       const info = await linkedStat(path)
       if (!info?.isFile()) return null
       const was = kept[path]
@@ -970,7 +977,7 @@ export class ModelLibrary {
         sha256 = hashed
         kept[path] = { size: info.size, modified: info.mtimeMs, sha256 }
       }
-      files.push({ path: relative(dir, path).split(sep).join('/'), sha256 })
+      files.push({ path: name, sha256 })
     }
     return folderIdentity(files) ?? null
   }

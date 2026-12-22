@@ -508,6 +508,41 @@ describe('ModelLibrary', () => {
     expect(library.list()).toMatchObject([{ id: `sha256:${group}`, path: folder }])
   })
 
+  describe('a model in ONNX, a folder of its graph and weights', () => {
+    const RULE = { kind: 'other', architecture: 'sam-onnx', folder: ['sam.onnx', 'encoder.onnx_data'] } as const
+    /** The model's files in the folder `sam` of `into`. */
+    async function onnx(into: string): Promise<string[]> {
+      const folder = join(dir, into, 'sam')
+      await mkdir(folder, { recursive: true })
+      return Promise.all(RULE.folder.map(async (name) => (await writeFile(join(folder, name), name), join(folder, name))))
+    }
+
+    it('is known by the bytes of both, wherever it is, and a graph on its own is not listed', async () => {
+      await onnx('mine')
+      await onnx('theirs')
+      await writeFile(join(dir, 'mine/loose.onnx'), 'graph')
+      const library = await open()
+      library.classify({ ...RULE, folder: [...RULE.folder] })
+      await library.import([join(dir, 'mine'), join(dir, 'theirs')])
+      await library.idle()
+      expect(library.list()).toMatchObject([
+        { id: expect.stringMatching(/^sha256:/), path: join(dir, 'mine/sam'), copies: [join(dir, 'theirs/sam')], architecture: 'sam-onnx' },
+      ])
+    })
+
+    it('is whole once the app has downloaded it, not a pipeline without its weights', async () => {
+      const library = await open()
+      library.classify({ ...RULE, folder: [...RULE.folder] })
+      for (const file of await onnx('data/models')) await library.downloaded(file, { site: 'Hub' })
+      await library.idle()
+      expect(library.about(library.list()[0]!.id).incomplete).toBeUndefined()
+    })
+
+    it('is not what a pipeline with a component in ONNX and no weights is', () => {
+      expect(folderIdentity([{ path: 'model_index.json' }, { path: 'unet/model.onnx', sha256: 'a'.repeat(64) }])).toBeUndefined()
+    })
+  })
+
   it('says an imported folder is being identified until its weights are hashed', async () => {
     await pipeline(join(dir, 'mine/pipe'))
     const library = await open()
