@@ -61,9 +61,9 @@ function Cover({ project: p }: { project: ProjectSummary }) {
   )
 }
 
-/** A number by its icon, which its tip and what is read out put in words. */
-const Fact = ({ mark, tip, children }: { mark: ReactNode; tip: string; children: ReactNode }) => (
-  <span className="home-fact" role="img" aria-label={tip} data-tip={tip}>
+/** A number by its icon, which its tip and what is read out put in words. `kind` has the list keep each in its column. */
+const Fact = ({ kind, mark, tip, children }: { kind: string; mark: ReactNode; tip: string; children: ReactNode }) => (
+  <span className={`home-fact ${kind}`} role="img" aria-label={tip} data-tip={tip}>
     {mark}
     {children}
   </span>
@@ -75,23 +75,27 @@ function Facts({ project: p }: { project: ProjectSummary }) {
   return (
     <>
       {p.episodes !== undefined && (
-        <Fact mark={<icon.Layers />} tip={`${p.episodes} 集`}>
+        <Fact kind="episodes" mark={<icon.Layers />} tip={`${p.episodes} 集`}>
           {p.episodes} 集
         </Fact>
       )}
       {p.shots ? (
-        <Fact mark={<icon.Shots />} tip={`${p.shots} 个镜头${p.duration === undefined ? '' : `，时长 ${timeLeft(p.duration)}`}`}>
+        <Fact
+          kind="shots"
+          mark={<icon.Shots />}
+          tip={`${p.shots} 个镜头${p.duration === undefined ? '' : `，时长 ${timeLeft(p.duration)}`}`}
+        >
           {p.shots}
         </Fact>
       ) : (
         <>
           {pictures > 0 && (
-            <Fact mark={<icon.Picture />} tip={`${pictures} 张图片`}>
+            <Fact kind="pictures" mark={<icon.Picture />} tip={`${pictures} 张图片`}>
               {pictures}
             </Fact>
           )}
           {p.videos > 0 && (
-            <Fact mark={<icon.Film />} tip={`${p.videos} 段视频`}>
+            <Fact kind="videos" mark={<icon.Film />} tip={`${p.videos} 段视频`}>
               {p.videos}
             </Fact>
           )}
@@ -328,7 +332,7 @@ export function ProjectCard({
         </div>
       )}
       <div className="home-card-foot">
-        <div className="home-card-row">
+        <div className="home-card-title">
           {renaming ? (
             <RenameField name={p.name} label="项目名称" done={rename} />
           ) : (
@@ -336,29 +340,29 @@ export function ProjectCard({
               {p.name}
             </h2>
           )}
-          {!p.missing && !p.problem && <Facts project={p} />}
-          {!p.missing && p.modified > 0 && (
-            <time className="home-fact" dateTime={new Date(p.modified).toISOString()} data-tip={`修改于 ${dateTime(p.modified)}`}>
-              {changedText(p.modified)}
-            </time>
+          {(p.missing || p.problem || p.owner) && (
+            <div className="home-card-notes">
+              {(p.missing || p.problem) && <Status tone="danger">{p.missing ? '找不到文件夹' : p.problem}</Status>}
+              {/* Another person's is theirs to find again or to take off the list. */}
+              {p.missing && !p.owner && (
+                <>
+                  <button type="button" className="btn small" onClick={locate}>
+                    重新定位
+                  </button>
+                  <button type="button" className="btn small" onClick={card.forget}>
+                    从列表移除
+                  </button>
+                </>
+              )}
+              <Shared project={p} />
+            </div>
           )}
         </div>
-        {(p.missing || p.problem || p.owner) && (
-          <div className="home-card-row notes">
-            {(p.missing || p.problem) && <Status tone="danger">{p.missing ? '找不到文件夹' : p.problem}</Status>}
-            {/* Another person's is theirs to find again or to take off the list. */}
-            {p.missing && !p.owner && (
-              <>
-                <button type="button" className="btn small" onClick={locate}>
-                  重新定位
-                </button>
-                <button type="button" className="btn small" onClick={card.forget}>
-                  从列表移除
-                </button>
-              </>
-            )}
-            <Shared project={p} />
-          </div>
+        {!p.missing && !p.problem && <Facts project={p} />}
+        {!p.missing && p.modified > 0 && (
+          <time className="home-fact" dateTime={new Date(p.modified).toISOString()} data-tip={`修改于 ${dateTime(p.modified)}`}>
+            {changedText(p.modified)}
+          </time>
         )}
       </div>
     </article>

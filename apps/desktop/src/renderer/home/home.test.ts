@@ -131,6 +131,21 @@ it('sorts by name as it is read, by when each was made, or leaves them as last o
 })
 
 it.each([
+  ['opened', ['雾港', '八月列车', '旧稿 2', '旧稿 1', '旧稿 3']],
+  ['name', ['八月列车', '雾港', '旧稿 1', '旧稿 2', '旧稿 3']],
+  ['created', ['雾港', '八月列车', '旧稿 3', '旧稿 1', '旧稿 2']],
+] as const)('puts the projects whose folder is gone after the others, in the order chosen: %s', (sort, names) => {
+  const projects = [
+    summary({ name: '旧稿 2', created: 4, missing: true }),
+    summary({ name: '雾港', created: 3 }),
+    summary({ name: '旧稿 1', created: 5, missing: true }),
+    summary({ name: '八月列车', created: 1 }),
+    summary({ name: '旧稿 3', created: 6, missing: true }),
+  ]
+  expect(sortProjects(projects, sort).map((p) => p.name)).toEqual(names)
+})
+
+it.each([
   ['今天 00:05', new Date(2026, 11, 22, 0, 5)],
   ['今天 21:40', new Date(2026, 11, 22, 21, 40)],
   ['昨天', new Date(2026, 11, 21, 23, 59)],

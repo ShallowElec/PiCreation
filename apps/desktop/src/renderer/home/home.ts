@@ -258,11 +258,17 @@ export const HOME_SORTS = [
 ] as const
 export type HomeSort = (typeof HOME_SORTS)[number]['sort']
 
-/** `projects`, which come in the order they were last opened, in the order of `sort`: by name, or the newest first. */
+/**
+ * `projects`, which come in the order they were last opened, in the order of `sort`: by name, or the newest first. In
+ * each, those whose folder is gone come after the ones that can be opened.
+ */
 export function sortProjects(projects: readonly ProjectSummary[], sort: HomeSort): ProjectSummary[] {
-  if (sort === 'name') return projects.toSorted((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }))
-  if (sort === 'created') return projects.toSorted((a, b) => (b.created ?? 0) - (a.created ?? 0))
-  return [...projects]
+  return projects.toSorted((a, b) => {
+    const gone = Number(!!a.missing) - Number(!!b.missing)
+    if (gone) return gone
+    if (sort === 'name') return a.name.localeCompare(b.name, 'zh-CN', { numeric: true })
+    return sort === 'created' ? (b.created ?? 0) - (a.created ?? 0) : 0
+  })
 }
 
 /** Filters projects by scope and trimmed case-insensitive query against the project name or owner name. */

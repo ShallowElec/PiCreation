@@ -221,7 +221,7 @@ it.each<[string, Partial<ProjectSummary>, string[]]>([
   const page = mount(<ProjectsHome store={homeStore()} />)
   await page.settle()
 
-  const facts = page.tagged('span').filter((span) => span.class === 'home-fact')
+  const facts = page.tagged('span').filter((span) => span.class?.startsWith('home-fact'))
   expect(facts.map((fact) => fact['aria-label'])).toEqual(told)
 })
 

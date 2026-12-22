@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { expect, type Locator, type Page } from '@playwright/test'
 import { canvasKeys, launch, launchAtStart, makePicture, media, newHome, node, openCurrentProject, test } from './app'
@@ -121,6 +121,62 @@ test('a long project name is cut short on its card and does not widen the projec
     await page.keyboard.press('Enter')
     await expect(home.getByRole('heading', { name: long })).toBeVisible()
     expect(await home.locator('.home-scroll').evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0)
+  } finally {
+    await app.close()
+  }
+})
+
+/** Makes a home whose projects folder has more projects than a window has room for, each with one picture more than the last. */
+function fullHome(): string {
+  const home = newHome()
+  for (let i = 0; i < 14; i++) {
+    const dir = join(home, 'projects', `第 ${i} 个`)
+    mkdirSync(dir, { recursive: true })
+    const nodes = Object.fromEntries(
+      Array.from({ length: i }, (_, n) => [`p${n}`, { id: `p${n}`, type: 'image', position: { x: 0, y: 0 }, params: {} }]),
+    )
+    const file = join(dir, 'project.json')
+    writeFileSync(file, JSON.stringify({ version: 6, name: `第 ${i} 个`, document: { nodes, edges: {} } }))
+    // Each a day older than the last, so that their cards say so in words of different widths.
+    const saved = new Date(Date.now() - i * 86_400_000)
+    utimesSync(file, saved, saved)
+  }
+  return home
+}
+
+/** Where `parts` have one of their edges, or how high they are: each different number once. */
+const measured = (parts: Locator, what: 'left' | 'right' | 'height') =>
+  parts.evaluateAll((all, what) => [...new Set(all.map((e) => Math.round(e.getBoundingClientRect()[what])))], what)
+
+test('the list of projects has rows of one height as wide as the head, with what they hold in columns', async () => {
+  const app = await launchAtStart(fullHome())
+  try {
+    const page = await app.firstWindow()
+    const home = page.getByRole('main', { name: '项目', exact: true })
+    await home.getByRole('button', { name: '排序', exact: true }).click()
+    await page.getByRole('menuitemradio', { name: '列表', exact: true }).click()
+    await expect(home.getByRole('article')).toHaveCount(14)
+    expect(await measured(home.getByRole('article'), 'height')).toEqual([68])
+    expect(await measured(home.locator('.home-card-open'), 'left')).toEqual(await measured(home.locator('h1'), 'left'))
+    expect(await measured(home.locator('.home-card-tools'), 'right')).toEqual(await measured(home.locator('.btn.primary'), 'right'))
+    for (const column of ['.pictures', 'time']) expect(await measured(home.locator(column), 'left')).toHaveLength(1)
+  } finally {
+    await app.close()
+  }
+})
+
+test('the head of the project page stays where it is as a search leaves nothing to scroll', async () => {
+  const app = await launchAtStart(fullHome())
+  try {
+    const page = await app.firstWindow()
+    const home = page.getByRole('main', { name: '项目', exact: true })
+    await expect(home.getByRole('article')).toHaveCount(14)
+    expect(await home.locator('.home-scroll').evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true)
+    const create = home.getByRole('button', { name: '新建项目', exact: true })
+    const before = await create.boundingBox()
+    await home.getByLabel('搜索项目').fill('zzz')
+    await expect(home.getByText('没有匹配的项目')).toBeVisible()
+    expect(await create.boundingBox()).toEqual(before)
   } finally {
     await app.close()
   }

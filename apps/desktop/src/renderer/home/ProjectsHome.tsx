@@ -23,7 +23,7 @@ import { pickPath } from '../shell'
 import { holds, startWritten, useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { SearchField } from '../ui/inputs'
-import { Card, Chip, Empty, StatusDot } from '../ui/labels'
+import { Chip, Empty, StatusDot } from '../ui/labels'
 import {
   filterOrganizedProjects,
   HOME_SORTS,
@@ -477,14 +477,12 @@ export function ProjectsHome({ store }: { store: Store }) {
               )}
             </div>
           ) : visible.length === 0 ? (
-            <Card className="ui-empty">
-              <h3>没有匹配的项目</h3>
-              <div className="ui-empty-ways">
-                <button type="button" className="pill" onClick={() => updateView({ query: '', scrollTop: 0 })}>
-                  清除搜索
-                </button>
-              </div>
-            </Card>
+            <div className="home-no-match">
+              <p>没有匹配的项目</p>
+              <button type="button" className="btn" onClick={() => updateView({ query: '', scrollTop: 0 })}>
+                清除搜索
+              </button>
+            </div>
           ) : (
             <div className={layout === 'list' ? 'home-grid list' : 'home-grid'}>
               {visible.map((p) => (
