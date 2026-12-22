@@ -414,6 +414,8 @@ function envTip(e: EnvInfo): string {
 /** How a shared runtime on an engine's card stands, in its chip's tip: ready with what it takes on disk, or what it needs. */
 function componentTip(c: ComponentInfo): string {
   switch (c.state) {
+    case 'bundled':
+      return '已就绪：内置'
     case 'system':
       return '已就绪：系统已安装'
     case 'installed':

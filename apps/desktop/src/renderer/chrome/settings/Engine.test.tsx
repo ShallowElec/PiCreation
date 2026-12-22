@@ -584,6 +584,12 @@ it('a runtime this machine cannot run says 不支持, with why on hover, and the
   expect([shown.text().includes('CUDA 12'), shown.text().includes('没有 NVIDIA 显卡')]).toEqual([true, false])
 })
 
+it('a runtime that came with the app says 内置 and its version, and can be neither downloaded, updated nor removed', () => {
+  const shown = runtimesPlace({ 甲: [], 乙: [] }, [{ id: 'ffmpeg', name: 'FFmpeg', state: 'bundled', version: '9.0.2' }])
+  expect([shown.text().includes('内置'), shown.text().includes('v9.0.2')]).toEqual([true, true])
+  expect(shown.said().filter((label) => ['下载', '更新', '删除'].includes(label))).toEqual([])
+})
+
 it('a runtime with a newer version says 可更新 as a state pill, whose tip names the version', () => {
   const shown = runtimesPlace({ 甲: [], 乙: [] }, [{ id: 'spare-lib', name: '备用库', state: 'update', latest: '2.0' }])
   const pill = shown.tagged('span').find((a) => a['data-tip'] === '可更新至 2.0')

@@ -185,6 +185,8 @@ interface CommonOptions {
    * its own; without it none is offered.
    */
   sampleBoard?: string
+  /** The folder of the `ffmpeg` and `ffprobe` that came with the app, used before any other on the machine. */
+  ffmpeg?: string
   /** Lets `installPlugin` install from a folder or an archive. */
   allowUnlistedPlugins?: boolean
   /**
@@ -674,6 +676,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     thisMachine,
     gpu,
     clientOf ? RUNTIMES_OWNED : undefined,
+    options.ffmpeg,
   )
   // The uv cache sits by the environments on one disk, so uv links each package into every environment that has it.
   const envs = new PythonEnvs({

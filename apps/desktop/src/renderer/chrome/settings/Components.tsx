@@ -22,6 +22,8 @@ type Engine = Pick<BackendSummary, 'id' | 'plugin' | 'name' | 'ownName' | 'machi
  */
 function lookOf(c: ComponentInfo): { tone: Tone; word: string; tip?: string } | undefined {
   switch (c.state) {
+    case 'bundled':
+      return { tone: 'ok', word: '内置' }
     case 'system':
       return { tone: 'ok', word: '系统已安装' }
     case 'installed':
@@ -73,8 +75,9 @@ export function uses(entries: readonly Contribution[], b: Engine, c: ComponentIn
 }
 
 /**
- * One shared runtime: whether this machine has it, the one the app downloaded, or neither, and what to do. Removing one
- * that `others`, the names of other engines, use too asks first and names them, as they lose it as well.
+ * One shared runtime: whether it came with the app, is on this machine, was downloaded by the app or none of these, and
+ * what to do. Removing one that `others`, the names of other engines, use too asks first and names them, as they lose it
+ * as well.
  */
 function ComponentRow({ c, others = [] }: { c: ComponentInfo; others?: string[] }) {
   const [removing, setRemoving] = useState(false)
@@ -83,7 +86,7 @@ function ComponentRow({ c, others = [] }: { c: ComponentInfo; others?: string[] 
   const fraction = progress?.fraction ?? 0
   // A speed of 0 is a stall, not a speed: it is left out, as before any is measured.
   const speed = (downloading && progress?.bytesPerSecond) || undefined
-  const onDisk = c.state === 'system' || c.state === 'installed' || c.state === 'update'
+  const onDisk = c.state === 'bundled' || c.state === 'system' || c.state === 'installed' || c.state === 'update'
   const look = lookOf(c)
   // What went wrong is a sentence of its own under the row, not a tip: an error stays in sight.
   const problem = c.state === 'failed' || c.state === 'missing' ? c.problem : undefined
