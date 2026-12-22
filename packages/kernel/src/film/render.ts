@@ -351,7 +351,7 @@ async function run(
   options: { cwd?: string; signal?: CancelSignal; onLine?: (stream: 'stdout' | 'stderr', line: string) => void } = {},
 ): Promise<string[]> {
   const report: string[] = []
-  const ended = await runtime.process.run({
+  const running = runtime.process.run({
     name: 'FFmpeg',
     command: runtime.ffmpeg,
     args: ['-hide_banner', '-y', ...args],
@@ -361,6 +361,11 @@ async function run(
       if (stream === 'stderr') report.push(line)
       options.onLine?.(stream, line)
     },
+  })
+  const ended = await running.catch((error: unknown) => {
+    if (error instanceof KernelError) throw error
+    // It ran when its encoders were tried, so it has gone since, as when it is updated: no file is at fault.
+    throw Object.assign(new KernelError('unavailable', 'FFmpeg 无法启动，请重试'), { cause: error })
   })
   if (ended.code === 0) return report
   if (report.some((line) => line.includes('No space left on device'))) throw diskFull()
@@ -807,7 +812,10 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   /** After a run of several files failed: each is read by itself, and the first that cannot be is named. */
   const unreadable = async (files: { what: string; args: string[]; frames?: number }[]): Promise<KernelError | undefined> => {
     for (const { what, args, frames = 0 } of files) {
-      const read = await ffmpeg([...args, '-f', 'null', '-'], [what]).catch(() => -1)
+      const read = await ffmpeg([...args, '-f', 'null', '-'], [what]).catch((error: unknown) => {
+        if (error instanceof KernelError) throw error
+        return -1
+      })
       if (options.signal?.aborted) return
       if (read < frames) return new KernelError('unavailable', `${what}无法读取`)
     }

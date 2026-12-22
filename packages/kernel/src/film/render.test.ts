@@ -229,6 +229,16 @@ describe('film render', () => {
     expect(encoded().map((args) => args[args.indexOf('-c:v') + 1])).toEqual(['h264_nvenc', 'libsvtav1', 'h264_nvenc'])
   })
 
+  it('blames no clip when FFmpeg is gone as it looks for the one that broke the encoding', async () => {
+    const value = cut(video(media('mp4', 'c')), video(media('mp4', 'c')), sound(media('wav', 'd')))
+    const { runtime, encoded } = fakeFfmpeg(value, ['libx264', 'aac'], (_name, _width, trial) => !trial)
+    const process: FilmRuntime['process'] = {
+      run: (spec) => (encoded().length ? Promise.reject(new Error('spawn ffmpeg ENOENT')) : runtime.process.run(spec)),
+    }
+    const film = { cut: value, resolve: () => '/approved/media', dir: join(folder, 'gone'), format: 'mp4', captions: 'none' } as const
+    await expect(renderCut({ ...film, runtime: { ...runtime, process } })).rejects.toThrow('FFmpeg 无法启动，请重试')
+  })
+
   it.each(['part-0.mp4', 'film.mp4'])('says that the disk is full when %s does not fit, and tries no other encoder', async (file) => {
     const value = cut(video(media('mp4', 'c')), video(media('mp4', 'c')), sound(media('wav', 'd')))
     const { runtime, encoded } = fakeFfmpeg(value, ['h264_nvenc', 'libsvtav1', 'aac'], undefined, { [file]: 'too large for the disk' })

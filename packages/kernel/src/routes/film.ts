@@ -132,8 +132,10 @@ export function filmRoutes(
     try {
       return await work()
     } catch (error) {
-      if (error instanceof KernelError || signal?.aborted) throw error
-      warn(`a film's work failed: ${error instanceof Error ? error.message : String(error)}`)
+      if (signal?.aborted) throw error
+      const why = error instanceof KernelError ? error.cause : error
+      if (why) warn(`a film's work failed: ${why instanceof Error ? why.message : String(why)}`)
+      if (error instanceof KernelError) throw error
       throw (error as NodeJS.ErrnoException).code === 'ENOSPC' ? diskFull() : new KernelError('unavailable', said)
     }
   }
