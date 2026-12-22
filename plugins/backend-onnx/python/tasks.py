@@ -171,27 +171,41 @@ def blur(plane, radius):
     return plane
 
 
+# BiRefNet sees a picture at this size, whatever its shape.
+MATTE_SIDE = 1024
+
+
 def own_colours(picture, alpha):
     """
     The subject's own colours where the matte is partly transparent, as in hair: the picture there mixes them with the
     background's, which would show as a fringe on a new background. Approximate fast foreground colour estimation (Forte
-    and Pitié, 2021), as BiRefNet's authors use it: a wide pass, then a narrow one from its estimates.
+    and Pitié, 2021), as BiRefNet's authors use it: a wide pass, then a narrow one from its estimates. Both colours are
+    estimated at the size of the matte at most, which has no more detail: over a whole photo that takes many times as long.
     """
-    shares = [(radius, blur(alpha, radius)) for radius in (90, 6)]
+
+    def parted(plane, alpha, near, back):
+        return numpy.clip(near + alpha * (plane - alpha * near - (1 - alpha) * back), 0, 1)
+
+    def scaled(plane, size):
+        return numpy.asarray(Image.fromarray(plane).resize(size, BILINEAR))
+
+    size = tuple(max(1, round(side * min(1, MATTE_SIDE / max(picture.size)))) for side in picture.size)
+    small = scaled(alpha, size)
+    shares = [(radius, blur(small, radius)) for radius in (90, 6)]
     for band in picture.split():
         plane = numpy.asarray(band, numpy.float32) / 255
-        front = back = plane
+        little = front = back = scaled(plane, size)
         for radius, share in shares:
-            near = blur(front * alpha, radius) / (share + 1e-5)
-            back = blur(back * (1 - alpha), radius) / (1 - share + 1e-5)
-            front = numpy.clip(near + alpha * (plane - alpha * near - (1 - alpha) * back), 0, 1)
-        yield front
+            near = blur(front * small, radius) / (share + 1e-5)
+            back = blur(back * (1 - small), radius) / (1 - share + 1e-5)
+            front = parted(little, small, near, back)
+        yield parted(plane, alpha, scaled(near, picture.size), scaled(back, picture.size))
 
 
 def remove_background(run, p):
     """The picture's subject on transparency, by BiRefNet."""
     picture = read(p["media"][0])
-    (scores,) = run("model", {"input_image": seen(picture, (1024, 1024))})
+    (scores,) = run("model", {"input_image": seen(picture, (MATTE_SIDE, MATTE_SIDE))})
     # A sigmoid that no score overflows.
     matte = Image.fromarray((1 + numpy.tanh(scores[0, 0] / 2)) / 2).resize(picture.size, BILINEAR)
     alpha = numpy.clip(numpy.asarray(matte), 0, 1)
