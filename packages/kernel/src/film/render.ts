@@ -667,7 +667,10 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   const duration = seconds(check.durationFrames, cut.fps)
   const srt = srtOf(cut)
   const captions = join(options.dir, 'captions.srt')
-  if (options.captions !== 'none' && srt) await writeFile(captions, srt, 'utf8')
+  // Drawn into the picture they go through ASS, where a brace opens a style code. Escaped it is a brace, unless what follows
+  // looks like a code to FFmpeg; a character of no width in between sees to that.
+  const text = options.captions === 'burn' ? srt.replaceAll('{', '\\{\u2060') : srt
+  if (options.captions !== 'none' && srt) await writeFile(captions, text, 'utf8')
   const layers = layersOf(clips, sounds, cut)
   const audioEncoder = audioEncoderFor(options.format, options.runtime.encoders)
   if (layers.length && !audioEncoder) throw new Error('本机没有可用的音频编码器')

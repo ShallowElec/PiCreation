@@ -1,4 +1,4 @@
-import { access, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { access, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -283,6 +283,20 @@ describe('film render', () => {
     const assumed = (chain: string) => chain.includes(':in_color_matrix=bt709')
     expect((await chains(576)).map(assumed)).toEqual([false, false, false])
     expect((await chains(720)).map(assumed)).toEqual([true, false, false])
+  })
+
+  it('keeps the braces of a caption it draws into the picture, and leaves them alone in a file of captions', async () => {
+    const value = cut(video(media('mp4', 'c')), video(media('mp4', 'd')), sound(media('wav', 'e')))
+    value.captions[0]!.text = '{旁白}潮汐'
+    const { runtime } = fakeFfmpeg(value, ['libx264', 'aac'])
+    const written = async (captions: 'burn' | 'srt') => {
+      const dir = join(folder, captions)
+      await renderCut({ cut: value, runtime, resolve: (asset) => asset, dir, format: 'mp4', captions })
+      return readFile(join(dir, 'captions.srt'), 'utf8')
+    }
+    // Between the brace and the text stands a word joiner, which shows as nothing.
+    expect(await written('burn')).toContain('\n\\{\u2060旁白}潮汐\n')
+    expect(await written('srt')).toContain('\n{旁白}潮汐\n')
   })
 })
 
