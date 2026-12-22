@@ -199,6 +199,12 @@ describe('film render', () => {
     expect(Math.max(...runs.map((args) => args.join(' ').length))).toBeLessThan(32_767)
     // Mixed in groups, no sound starts before the group it is mixed in.
     expect(runs.join(' ')).not.toContain('adelay=-')
+    // Every sound of the film goes into one mix, every mix but the last into one more, and none is timed by its first sound.
+    const mixes = runs.filter((args) => /^(sound-\d+\.wav|film\.mp4)$/.test(args.at(-1)!))
+    const groups = mixes.slice(0, -1).map((args) => args.at(-1)!)
+    const mixed = mixes.flatMap((args) => args.slice(0, -1).filter((arg) => arg === path || arg.startsWith('sound-')))
+    expect(mixed.sort()).toEqual([...Array.from({ length: 120 + 100 }, () => path), ...groups].sort())
+    for (const args of mixes) expect(args.join(' ')).toMatch(/amix=[^;]*,asetpts=N\/SR\/TB\[mix\]/)
   })
 
   it('places and times every sound by its samples, and stretches only what plays at another speed', async () => {
@@ -214,6 +220,15 @@ describe('film render', () => {
     expect(voice).toContain('adelay=12000S')
     expect(second).toMatch(/atempo=0.5,.*adelay=40000S/)
     expect(mix).toMatch(/amix=.*,asetpts=N\/SR\/TB\[mix\]$/)
+  })
+
+  it('refuses a film whose sound ends before the last one of the cut does', async () => {
+    const value = cut(video(media('mp4', 'c')), video(media('mp4', 'c')), sound(media('wav', 'd')))
+    const dir = join(folder, 'short')
+    const { runtime } = fakeFfmpeg(value, ['libx264', 'aac'], undefined, { [join(dir, 'film.mp4')]: 'short of sound' })
+    await expect(renderCut({ cut: value, runtime, resolve: (asset) => asset, dir, format: 'mp4', captions: 'none' })).rejects.toThrow(
+      '导出声音与时间线不一致',
+    )
   })
 
   it('makes the film stereo whatever starts it, and plays a sound of one channel in both as loud as it is', async () => {
@@ -385,6 +400,28 @@ describe('real FFmpeg export', () => {
     expect(exported.inspection.frames).toBeLessThanOrEqual(49)
     expect(Math.abs(exported.inspection.duration - 2)).toBeLessThanOrEqual(1 / 24 + 0.001)
     await Promise.all(Object.values(exported.inspection.framesAt).map((path) => access(path)))
+  })
+
+  it('gives an MP4 that opens on a picture the sound of the clip after it, up to the end', async () => {
+    const still: FilmSource = { asset: `${'a'.repeat(64)}.png`, kind: 'image', name: '图片' }
+    const path = join(directory, 'still.png')
+    const white = { width: 64, height: 36, channels: 3 as const, background: 'white' }
+    await (await loadSharp())({ create: white }).png().toFile(path)
+    const timeline = cut(still, a, voice)
+    timeline.clips[0]!.frames = 48
+    // From inside its file: FFmpeg makes the silence before a sound without waiting for the first of it.
+    Object.assign(timeline.clips[1]!, { inFrame: 6, frames: 12 })
+    timeline.sounds = []
+    const { inspection } = await renderCut({
+      cut: timeline,
+      runtime: runtime(),
+      resolve: (asset) => (asset === still.asset ? path : paths.get(asset)),
+      dir: join(directory, 'picture-first'),
+      format: 'mp4',
+      captions: 'none',
+    })
+    expect(inspection.warnings).toEqual([expect.objectContaining({ code: 'silence', start: 0, end: expect.closeTo(2, 1) as number })])
+    expect(inspection.soundEnd).toBeCloseTo(2.5, 1)
   })
 
   it('keeps a single burned-in caption in the lower safe area at HD resolution', async () => {

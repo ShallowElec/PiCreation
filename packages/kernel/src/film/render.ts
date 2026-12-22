@@ -45,6 +45,7 @@ interface ExportInspection {
   height: number
   fps: number
   audio: boolean
+  soundEnd: number
   black: BlackInterval[]
   /** Decoded-output findings for review; authored black and silence never silently fail export. */
   warnings: ExportWarning[]
@@ -69,6 +70,8 @@ interface Probe {
   audio: boolean
   /** Whether its sound has one channel. */
   mono: boolean
+  /** Where its sound ends, in seconds; 0 without one, or when the file does not say. */
+  soundEnd: number
   /** Whether it says by which matrix its colours are coded. */
   tagged: boolean
 }
@@ -360,6 +363,7 @@ export async function probe(runtime: FilmRuntime, path: string, signal?: CancelS
     fps: rateNumerator && rateDenominator ? rateNumerator / rateDenominator : 0,
     audio: audio !== undefined,
     mono: audio?.channels === 1,
+    soundEnd: secondsOf(audio?.duration ?? audio?.tags?.DURATION ?? '0'),
     tagged: (video?.color_space ?? 'unknown') !== 'unknown',
   }
 }
@@ -530,28 +534,31 @@ function pictureOf(clips: ClipInput[], part: Part, cut: Cut, burn: boolean, enco
   return { read, graph: graph.join(';') }
 }
 
-/** Something the film sounds of: what the person calls it, its file, what is done to that, and the frame it starts at. */
+/** Something the film sounds of: what the person calls it, its file, what is done to that, and its frames `start` up to `end`. */
 interface Layer {
   what: string
   path: string
   filters: string[]
   start: number
+  end: number
 }
 
 /** All the film sounds of, in the order it starts. */
 function layersOf(clips: ClipInput[], sounds: SoundInput[], cut: Cut): Layer[] {
   const layers: Layer[] = []
-  const add = (what: string, path: string, mono: boolean, start: number, filters: string[]) => {
+  const add = (what: string, path: string, mono: boolean, start: number, frames: number, filters: string[]) => {
     // A film is in stereo, whichever sound starts it. FFmpeg would share one channel out between two, a player plays it in both.
     const stereo = mono ? 'pan=stereo|c0=c0|c1=c0' : 'aformat=channel_layouts=stereo'
-    layers.push({ what, path, filters: [...filters, stereo], start })
+    // Silent where its file ends early, so that a film whose sound ends before it should has lost some.
+    const whole = `apad=whole_dur=${number(seconds(frames, cut.fps))}`
+    layers.push({ what, path, filters: [...filters, stereo, whole], start, end: start + frames })
   }
   let start = 0
   for (const { clip, path, audio, mono } of clips) {
-    if (audio && audible(cut, 'dialogue')) add(clipNamed(clip), path, mono, start, clipSound(clip, cut))
+    if (audio && audible(cut, 'dialogue')) add(clipNamed(clip), path, mono, start, clip.frames, clipSound(clip, cut))
     start += clip.frames
   }
-  for (const { sound, path, mono } of sounds) add(soundNamed(sound), path, mono, sound.start, trackSound(sound, cut))
+  for (const { sound, path, mono } of sounds) add(soundNamed(sound), path, mono, sound.start, sound.frames, trackSound(sound, cut))
   return layers.sort((a, b) => a.start - b.start)
 }
 
@@ -627,6 +634,7 @@ async function inspect(runtime: FilmRuntime, output: string, dir: string, signal
     height: probed.height,
     fps: probed.fps,
     audio: probed.audio,
+    soundEnd: probed.soundEnd,
     black,
     warnings: [
       ...black.map((interval) => ({ code: 'black' as const, message: '检测到黑场，请确认是否为创作意图', ...interval })),
@@ -764,7 +772,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     const path = `sound-${n}.wav`
     // In floats, which keep what is louder than a file can hold until the last of the mix.
     await mix(group, [...files(group), '-filter_complex', mixOf(group, cut, 0, start), '-map', '[mix]', '-c:a', 'pcm_f32le', path])
-    layers.push({ what: '声音', path, filters: [], start })
+    layers.push({ what: '声音', path, filters: [], start, end: Math.max(...group.map((layer) => layer.end)) })
   }
   const embedded = options.captions === 'embedded' && srt !== ''
   await mix(layers, [
@@ -784,6 +792,8 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   if (inspection.width !== cut.width || inspection.height !== cut.height) throw new KernelError('unavailable', '导出分辨率与剪辑设置不一致')
   if (Math.abs(inspection.fps - cut.fps) > 0.001) throw new KernelError('unavailable', '导出帧率与剪辑设置不一致')
   if (Math.abs(inspection.frames - check.durationFrames) > 1) throw new KernelError('unavailable', '导出帧数与时间线不一致')
+  const soundEnd = seconds(Math.max(0, ...layers.map((layer) => layer.end)), cut.fps)
+  if (inspection.soundEnd < soundEnd - 1 / cut.fps) throw new KernelError('unavailable', '导出声音与时间线不一致')
   if (Math.abs(inspection.duration - duration) > 1 / cut.fps + 0.001) {
     inspection.warnings.push({ code: 'duration-drift', message: '导出时长与时间线不一致，请检查后再发布' })
   }

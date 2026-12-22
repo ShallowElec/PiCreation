@@ -21,7 +21,10 @@ export function fakeFfmpeg(
   film: Cut,
   encoders: string[],
   refuses: (encoder: string, width: number) => boolean = () => false,
-  state: Record<string, 'warned about' | 'of no known kind' | 'without a picture that decodes' | 'cut off' | 'tagged' | 'in mono'> = {},
+  state: Record<
+    string,
+    'warned about' | 'of no known kind' | 'without a picture that decodes' | 'cut off' | 'tagged' | 'in mono' | 'short of sound'
+  > = {},
 ) {
   const runs: string[][] = []
   const value = (args: string[], option: string) => args[args.indexOf(option) + 1]!
@@ -42,7 +45,11 @@ export function fakeFfmpeg(
         const duration = basename(args.at(-1)!).startsWith('film.') ? pictureLength(film) / film.fps : 10
         const streams = [
           { ...picture, ...(states.includes('tagged') ? { color_space: 'smpte170m' } : {}) },
-          { codec_type: 'audio', channels: states.includes('in mono') ? 1 : 6 },
+          {
+            codec_type: 'audio',
+            channels: states.includes('in mono') ? 1 : 6,
+            duration: states.includes('short of sound') ? '0.035' : `${duration}`,
+          },
         ]
         onLine?.('stdout', JSON.stringify({ format: { duration: `${duration}` }, streams }))
         return { code: 0, tail: [] }
