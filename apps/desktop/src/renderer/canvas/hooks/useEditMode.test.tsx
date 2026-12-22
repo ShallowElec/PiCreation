@@ -817,7 +817,7 @@ it.each<[string, TextMode | undefined, { prompt: string; ownPrompt?: string }, C
     { prompt: '猫，水彩' },
   ],
 ])('做同款 of a picture a snippet feeds %s', async (_, mode, then, copied) => {
-  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'c' } })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'c', ids: ['c'] } })
   const offers = { models: [], samplers: [], schedulers: [], capabilities: [], controls: [] }
   const recipe = (prompt: string) => defaultRecipe({ model: 'm', tier: '', width: 512, height: 384, count: 1 }, offers, prompt)
   const made = { recipe: recipe(then.prompt), ...(then.ownPrompt === undefined ? {} : { ownPrompt: then.ownPrompt }), inputs: [], seed: 1 }
@@ -835,11 +835,16 @@ it.each<[string, TextMode | undefined, { prompt: string; ownPrompt?: string }, C
   const edges: Record<string, EdgeRecord> = {}
   for (const [{ command, args }] of execute.mock.calls) {
     if (command === 'node.create') copy = { id: 'c', type: IMAGE, position: { x: 0, y: 0 }, ...(args as { params: ImageParams }) }
-    if (command === 'edge.connect') edges[command] = { id: command, ...(args as Omit<EdgeRecord, 'id'>) }
-    if (command === 'edge.connectText' && copy) {
-      const { from, mode } = args as { from: string; mode: string }
-      edges[command] = { id: command, from: { node: from, port: TEXT_OUT }, to: { node: 'c', port: PROMPT } }
-      copy = { ...copy, params: { ...copy.params, textMode: mode } }
+    if (command === 'canvas.paste') {
+      const { nodes, edges: lines } = args as {
+        nodes: NodeRecord[]
+        edges: { from: string; port: string; fromPort: string; mode?: string }[]
+      }
+      copy = { ...nodes[0]!, id: 'c' }
+      for (const { from, port, fromPort, mode } of lines) {
+        edges[port] = { id: port, from: { node: from, port: fromPort }, to: { node: 'c', port } }
+        if (mode) copy = { ...copy, params: { ...copy.params, textMode: mode } }
+      }
     }
   }
   const own = readImage(copy)?.recipe

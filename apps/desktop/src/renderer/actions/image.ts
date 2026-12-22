@@ -6,6 +6,7 @@ import type { ProjectDocument } from '@picreation/core'
 import {
   canMake,
   cardRects,
+  connectBlocker,
   connectedSockets,
   fitChange,
   fitRecipe,
@@ -13,9 +14,11 @@ import {
   inputEdges,
   inputIssue,
   nameFromPrompt,
+  OUT,
   PROMPT,
   promptSource,
   readImage,
+  replacedLine,
   runnableModels,
   sameShot,
   videoOf,
@@ -38,7 +41,7 @@ import type { DraggedModel } from '../canvas/incoming'
 import { besides, nodeRect } from '../canvas/geometry'
 import type { State, Store } from '../store'
 import { toast } from '../toast'
-import { connect, createdId, failed, send, setRecipe, setRecipes } from './commands'
+import { createdId, failed, send, setRecipe, setRecipes } from './commands'
 
 export { NODE_SIZE }
 
@@ -117,10 +120,41 @@ export interface Draft {
 /** How the text feeding draft `d` joins its own prompt (`Draft.textMode`); none for a line drawn before lines chose. */
 export const draftTextMode = (d: Draft): TextMode | undefined => (d.textMode === undefined ? NEW_TEXT_MODE : (d.textMode ?? undefined))
 
-/** Adds the drafted picture with its inputs and, when `start`, starts making it. */
+/** What a paste of one card calls it, for the lines that come with it. */
+const NEW = 'new'
+
+/** A line of a paste, between cards on the canvas and those it adds, as `canvas.paste` takes it. */
+interface PastedLine {
+  from: string
+  to: string
+  port: string
+  fromPort: string
+  replace?: string
+  mode?: TextMode
+}
+
+/** The lines into picture `id`, drawn into card `key` of a paste as well, so it is made from the same inputs. */
+const sameInputs = (doc: ProjectDocument, id: string, key: string): PastedLine[] =>
+  Object.values(doc.edges)
+    .filter((e) => e.to.node === id)
+    .map((e) => ({ from: e.from.node, to: key, port: e.to.port, fromPort: e.from.port }))
+
+/**
+ * Adds a picture with `lines`, which call it `NEW`, as one step, so undo never leaves it on the canvas without them; its
+ * id, or null when it was refused. One with no line is no paste, and the undo button does not call it one.
+ */
+async function addPicture(position: { x: number; y: number }, params: ImageParams, lines: PastedLine[]): Promise<string | null> {
+  if (!lines.length) return createdId(await send('node.create', { type: IMAGE, position, params }))
+  const outcome = await send('canvas.paste', { nodes: [{ key: NEW, type: IMAGE, position, params }], edges: lines })
+  return outcome.ok ? ((outcome.result as { ids: string[] }).ids[0] ?? null) : null
+}
+
+/** Adds the drafted picture with its lines, less those it cannot have, which a toast says why, and starts making it when `start`. */
 export async function createPicture(store: Store, draft: Draft, start: boolean): Promise<string | null> {
-  const { recipe, at, inputs, moves } = draft
+  const { recipe, at, inputs, moves, feeds } = draft
+  const { doc, backend } = store.state
   const h = (NODE_SIZE * recipe.height) / recipe.width
+  const position = { x: at.x - NODE_SIZE / 2, y: at.y - h / 2 }
   const params: ImageParams = {
     name: nameFromPrompt(recipe.prompt),
     recipe,
@@ -129,20 +163,27 @@ export async function createPicture(store: Store, draft: Draft, start: boolean):
     size: NODE_SIZE,
     steps: [],
     outputs: {},
-    ...(draft.textMode && { textMode: draft.textMode }),
     // A first frame alone does not tell: a wire let go on empty canvas may start another shot on it.
-    ...(moves !== undefined && videoOf(store.state.doc, recipe.output, inputs, moves)),
+    ...(moves !== undefined && videoOf(doc, recipe.output, inputs, moves)),
   }
-  const id = createdId(await send('node.create', { type: IMAGE, position: { x: at.x - NODE_SIZE / 2, y: at.y - h / 2 }, params }))
-  if (!id) return null
-  for (const input of inputs) {
-    // A kept join is the picture's from the start, which a line drawn now would put its own in place of.
-    if (input.role === PROMPT && draft.textMode !== undefined)
-      await send('edge.connect', { from: { node: input.from, port: TEXT_OUT }, to: { node: id, port: PROMPT } })
-    else await connect(store, input.from, id, input.role)
+  // Each line is checked as one drawn by hand is (`connect`), on the canvas with the picture and the lines before it.
+  let ahead: ProjectDocument = { ...doc, nodes: { ...doc.nodes, [NEW]: { id: NEW, type: IMAGE, position, params } } }
+  const lines: PastedLine[] = []
+  const draw = (from: string, to: string, role: Socket) => {
+    const blocker = connectBlocker(ahead, from, to, role, backend)
+    if (blocker) return toast(blocker)
+    const id = `${NEW}-${lines.length}`
+    const fromPort = role === PROMPT ? TEXT_OUT : OUT
+    ahead = { ...ahead, edges: { ...ahead.edges, [id]: { id, from: { node: from, port: fromPort }, to: { node: to, port: role } } } }
+    // Only a line on the canvas can be in the way: a draft holds one for a socket that takes one.
+    const replace = replacedLine(doc, to, role)?.id
+    const mode = role === PROMPT ? draftTextMode(draft) : undefined
+    lines.push({ from, to, port: role, fromPort, ...(replace && { replace }), ...(mode && { mode }) })
   }
-  if (draft.feeds) await connect(store, id, draft.feeds.node, draft.feeds.role)
-  if (start) await started([id])
+  for (const { from, role } of inputs) draw(from, NEW, role)
+  if (feeds) draw(NEW, feeds.node, feeds.role)
+  const id = await addPicture(position, params, lines)
+  if (id && start) await started([id])
   return id
 }
 
@@ -171,14 +212,8 @@ export async function createVariant(store: Store, id: string): Promise<string | 
     outputs: {},
     ...(p.textMode && { textMode: p.textMode }),
   }
-  const created = createdId(await send('node.create', { type: IMAGE, position: at, params }))
-  if (created) {
-    // A variant takes the same inputs as its original.
-    for (const edge of Object.values(store.state.doc.edges)) {
-      if (edge.to.node === id) await send('edge.connect', { from: edge.from, to: { node: created, port: edge.to.port } })
-    }
-    await started([created])
-  }
+  const created = await addPicture(at, params, sameInputs(store.state.doc, id, NEW))
+  if (created) await started([created])
   return created
 }
 
@@ -326,8 +361,7 @@ export async function runWithModels(store: Store, id: string, others: ModelPick[
   })
   const first = await started([id], { planned })
   if (!first) return []
-  const inputs = Object.values(store.state.doc.edges).filter((e) => e.to.node === id)
-  const edges = nodes.flatMap(({ key }) => inputs.map((e) => ({ from: e.from.node, to: key, port: e.to.port, fromPort: e.from.port })))
+  const edges = nodes.flatMap(({ key }) => sameInputs(store.state.doc, id, key))
   const outcome = await send('canvas.paste', { nodes, edges })
   if (!outcome.ok) return [id]
   const ids = (outcome.result as { ids: string[] }).ids
@@ -411,12 +445,7 @@ export async function createSweep(
     position: { x: position.x + shift.x, y: position.y + shift.y },
     params,
   }))
-  const inputs = Object.values(doc.edges).filter((e) => e.to.node === id)
-  const edges = placed.flatMap(({ id: key, cell }) =>
-    inputs
-      .filter((e) => e.to.port !== PROMPT || keeps(cell))
-      .map((e) => ({ from: e.from.node, to: key, port: e.to.port, fromPort: e.from.port })),
-  )
+  const edges = placed.flatMap(({ id: key, cell }) => sameInputs(doc, id, key).filter((e) => e.port !== PROMPT || keeps(cell)))
   const outcome = await send('canvas.paste', {
     nodes: [{ key: 'frame', type: FRAME, position: at, params: around.params }, ...pictures],
     edges,

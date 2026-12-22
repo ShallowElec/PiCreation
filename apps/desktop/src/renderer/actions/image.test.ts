@@ -6,7 +6,7 @@ import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { recipeStop } from '../canvas/CardControls'
 import { Store } from '../store'
-import { createPicture, createSweep, createVariant, pictureEdit, runWithModels } from './image'
+import { createPicture, createSweep, createVariant, pictureEdit, runWithModels, type Draft } from './image'
 
 // The store reads the page's window and location at import, which unit tests do not have.
 vi.hoisted(() => {
@@ -68,25 +68,52 @@ it('compared with several models, each picture’s recipe refers only to its own
   ])
 })
 
-it('a picture drafted from an empty input port feeds that port once it is made', async () => {
-  const redraws = { ...model('a'), capabilities: ['text-to-image', 'image-to-image'] }
-  const recipe = defaultRecipe({ model: 'a', tier: 'high', width: 64, height: 64, count: 1 }, backend, '灯塔')
-  const params: ImageParams = { name: '灯塔', recipe, results: [], current: 0, size: 256, steps: [], outputs: {} }
+const lighthouse = defaultRecipe({ model: 'a', tier: 'high', width: 64, height: 64, count: 1 }, backend, '灯塔')
+const drafting = (draft: Partial<Draft>) => (store: Store) =>
+  createPicture(store, { at: { x: 0, y: 0 }, recipe: lighthouse, inputs: [], ...draft }, false)
+const line = (from: string, to: string, port: string) => ({ from, to, port, fromPort: 'image' })
+it.each<[string, (store: Store) => Promise<unknown>, object[]]>([
+  [
+    'a picture drafted with inputs has a line from each, less those it cannot have,',
+    drafting({
+      inputs: [
+        { from: 'p', role: 'reference' },
+        { from: 'gone', role: 'reference' },
+      ],
+    }),
+    [line('p', 'new', 'reference')],
+  ],
+  [
+    'a picture drafted from an empty input port feeds that port',
+    drafting({ feeds: { node: 'q', role: 'init' } }),
+    [line('new', 'q', 'init')],
+  ],
+  [
+    'a picture drafted from a port taken meanwhile feeds it in place of the line there',
+    drafting({ feeds: { node: 'p', role: 'init' } }),
+    [{ ...line('new', 'p', 'init'), replace: 'e' }],
+  ],
+  ['a variant has its original’s lines', (store) => createVariant(store, 'p'), [line('q', 'new', 'init')]],
+])('%s as it is made, in one step to undo', async (_, make, lines) => {
+  const params: ImageParams = { name: '灯塔', recipe: lighthouse, results: [], current: 0, size: 256, steps: [], outputs: {} }
   const node = (id: string) => ({ id, type: IMAGE, position: { x: 0, y: 0 }, params })
-  // The page's copy already holds the new picture `q`, as the kernel's broadcast of it brings it.
   const session = {
-    document: { nodes: { p: node('p'), q: node('q') }, edges: {} },
+    document: {
+      nodes: { p: node('p'), q: node('q') },
+      edges: { e: { id: 'e', from: { node: 'q', port: 'image' }, to: { node: 'p', port: 'init' } } },
+    },
     rev: 0,
     runs: [],
-    backend: { ...backend, models: [redraws] },
+    backend: { ...backend, models: [{ ...model('a'), capabilities: ['text-to-image', 'image-to-image', 'references'] }] },
   }
-  const store = new Store(session as unknown as Session, { state: 'idle' })
-  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { id: 'q' }, rev: 1 })
-
-  await createPicture(store, { at: { x: 0, y: 0 }, recipe, inputs: [], feeds: { node: 'p', role: 'init' } }, false)
-  expect(execute.mock.calls.map(([request]) => [request.command, request.args])).toEqual([
-    ['node.create', expect.anything()],
-    ['edge.connect', { from: { node: 'q', port: 'image' }, to: { node: 'p', port: 'init' } }],
+  vi.spyOn(api, 'run').mockResolvedValue({})
+  const execute = vi
+    .spyOn(api, 'execute')
+    .mockClear()
+    .mockResolvedValue({ ok: true, result: { ids: ['n'] }, rev: 1 })
+  await make(new Store(session as unknown as Session, { state: 'idle' }))
+  expect(execute.mock.calls.map(([{ command, args }]) => [command, (args as { edges?: object[] }).edges])).toEqual([
+    ['canvas.paste', lines],
   ])
 })
 
@@ -157,14 +184,11 @@ it.each([
   ['each picture compared with other models', (store: Store) => runWithModels(store, 'p', [{ model: 'b', tier: 'high' }])],
 ])('%s of a picture a text adds to joins the text’s words to its prompt as the original does', async (_, make) => {
   vi.spyOn(api, 'run').mockResolvedValue({})
-  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { id: 'v', ids: ['v'] }, rev: 1 })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { ids: ['v'] }, rev: 1 })
   execute.mockClear()
   await make(addedTo())
-  const made = execute.mock.calls.flatMap(([r]) => {
-    const args = r.args as { params?: ImageParams; nodes?: { params: ImageParams }[] }
-    return r.command === 'node.create' ? [args.params] : r.command === 'canvas.paste' ? (args.nodes ?? []).map((n) => n.params) : []
-  })
-  expect(made.map((params) => params?.textMode)).toEqual(['after'])
+  const made = execute.mock.calls.flatMap(([r]) => (r.args as { nodes: { params: ImageParams }[] }).nodes)
+  expect(made.map(({ params }) => params.textMode)).toEqual(['after'])
 })
 
 it('a sweep of a picture a text adds to keeps its own prompt and the text on the cells whose prompt it did not change', async () => {
