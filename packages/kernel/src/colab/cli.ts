@@ -54,8 +54,11 @@ export interface ColabTask {
   seed: number
 }
 
-/** What a failed command's output says; `missing`, that the CLI has no session of the name given. */
-export type ColabFailure = 'login' | 'quota' | 'missing' | 'unavailable' | 'failed'
+/**
+ * What a failed command's output says; `signed-out`, that the CLI asked for a sign-in, which it does before it asks Colab
+ * for anything, and `missing`, that it has no session of the name given.
+ */
+export type ColabFailure = 'signed-out' | 'login' | 'quota' | 'missing' | 'unavailable' | 'failed'
 export type ColabFailureStage = 'check' | 'create' | 'upload' | 'run' | 'download' | 'release'
 
 /** A command that failed. What it wrote can carry traces of the sign-in, so it is not in here: an error may be logged whole. */
@@ -73,6 +76,7 @@ export class ColabCommandError extends Error {
       release: '释放 Google Colab GPU 失败，请稍后检查',
     }[stage]
     const message = {
+      'signed-out': '请在终端运行 colab sessions 登录',
       login: '请在终端运行 colab sessions 登录',
       quota: 'Google Colab 当前额度不足',
       missing: failed,
@@ -352,8 +356,10 @@ export class ColabCli {
    */
   async #release(id: string, record: ColabRecord | undefined, allocated?: Promise<unknown>): Promise<ColabRelease> {
     this.#hold({ id, ...this.#held.get(id)?.gpu, releasing: true })
-    await Promise.allSettled([allocated])
-    const releaseError = await this.#stop(id, record?.session ?? (await this.#listed(id)))
+    const [asked] = await Promise.allSettled([allocated])
+    // Signed out, `new` took no GPU, and `stop` would fail just as it did, as if one were left.
+    const none = asked.status === 'rejected' && asked.reason instanceof ColabCommandError && asked.reason.failure === 'signed-out'
+    const releaseError = none ? await this.#forget(id) : await this.#stop(id, record?.session ?? (await this.#listed(id)))
     if (releaseError !== null && record)
       await this.#files(id, () => this.#save(Object.assign(record, { phase: 'release-unconfirmed', releaseError })))
     const how: ColabRelease = releaseError === null ? { phase: 'released' } : { phase: 'release-unconfirmed', releaseError }
@@ -374,14 +380,14 @@ export class ColabCli {
         return text(error instanceof Error ? error.message : String(error))
       }
     }
-    await this.#forget(id)
-    return null
+    return this.#forget(id)
   }
 
-  /** Job `id` holds no GPU: its files go, and it counts as released even while they cannot. */
-  async #forget(id: string): Promise<void> {
+  /** Job `id` holds no GPU, which `#stop` answers null for: its files go, and it counts as released even while they cannot. */
+  async #forget(id: string): Promise<null> {
     this.#released.add(id)
     await this.#files(id, () => this.#remove(id))
+    return null
   }
 
   /** Does `work` on the files of job `id`. A failure is only logged, as it says nothing about the GPU. */
@@ -483,6 +489,7 @@ export class ColabCli {
               : action === 'stop'
                 ? 'release'
                 : 'check'
+    if (output.includes('To authorize colab-cli, visit this URL')) return new ColabCommandError('signed-out', stage)
     const failure: ColabFailure =
       action === 'version'
         ? 'unavailable'

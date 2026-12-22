@@ -200,6 +200,19 @@ it('stops the recorded session when allocation fails', async () => {
   await expect(colab.pending()).resolves.toEqual([])
 })
 
+it('tells of no GPU left behind when the CLI asked for a sign-in, as it took none', async () => {
+  const commands = new Commands()
+  commands.failNew = true
+  commands.failureText = '\nTo authorize colab-cli, visit this URL in any browser:\n\n  https://accounts.example/auth\n'
+  commands.stop = false
+  const colab = new ColabCli({ dataDir: dir, runner: commands })
+
+  await expect(colab.execute('node_17', png(), { prompt: '海', seed: 0 })).rejects.toThrow('请在终端运行 colab sessions 登录')
+  await colab.settled()
+
+  await expect(colab.pending()).resolves.toEqual([])
+})
+
 it.each([
   ['new', '创建 Google Colab 任务失败，请重试'],
   ['upload', '上传任务文件失败，请重试'],
