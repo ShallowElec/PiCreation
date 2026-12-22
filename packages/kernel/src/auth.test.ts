@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -94,17 +94,31 @@ it('revokes the token an agent configuration held before once a new one is in it
   expect(store.list().map((p) => p.id)).toEqual(all.filter((id) => id !== old.principal.id))
 })
 
-it('revokes the token a new one replaced though its configuration has moved since, but none the person made', async () => {
+it('leaves the token a new one replaced when the person made it', async () => {
   const store = await principals()
-  const moved = await store.create(request(null), CODEX)
   const own = await store.create(request(null))
-  const made = await store.create(request(null), '/home/a/dotfiles/config.toml')
-  for (const { token } of [own, moved]) await store.installed(made.principal.id, token)
-  const left = [own, made].map(({ principal }) => principal.id)
-  expect(new Set(store.list().map((p) => p.id))).toEqual(new Set(left))
+  const made = await store.create(request(null), CODEX)
+  await store.installed(made.principal.id, own.token)
+  expect(store.list().length).toBe(2)
 })
 
-it('lists no token it could not save, and still lists one whose end it could not save, to be revoked again', async () => {
+it.each<[string, string, (from: string, to: string) => Promise<unknown>]>([
+  ['revokes', 'moved', rename],
+  ['revokes', 'moved and linked to from where it was', (from, to) => rename(from, to).then(() => symlink(to, from))],
+  ['leaves', 'copied, as the one it was made for still uses it', copyFile],
+])('%s the token a new one replaced in an agent configuration that was %s', async (does, _, change) => {
+  const store = await principals()
+  const [from, to] = [join(dir, 'config.toml'), join(dir, 'dotfiles.toml')]
+  const old = await store.create(request(null), from)
+  await writeFile(from, `"Bearer ${old.token}"`)
+  await change(from, to)
+  const made = await store.create(request(null), to)
+  await writeFile(to, `"Bearer ${made.token}"`)
+  await store.installed(made.principal.id, old.token)
+  expect(store.list().some((p) => p.id === old.principal.id)).toBe(does === 'leaves')
+})
+
+it('lists no token it could not save, and refuses one whose end it could not save, listed as expired to be revoked again', async () => {
   const store = await principals()
   const old = await store.create(request(null), CODEX)
   const made = await store.create(request(null), CODEX)
@@ -113,7 +127,9 @@ it('lists no token it could not save, and still lists one whose end it could not
   await mkdir(file)
   await expect(store.create(request(null))).rejects.toThrow()
   await expect(store.installed(made.principal.id)).rejects.toThrow()
-  expect(new Set(store.list().map((p) => p.id))).toEqual(new Set([old.principal.id, made.principal.id]))
+  expect(store.verify(old.token)).toBeNull()
+  const listed = store.list()
+  expect([listed.length, listed.filter((p) => p.expiresAt !== null).map((p) => p.id)]).toEqual([2, [old.principal.id]])
   await rm(file, { recursive: true })
   await store.installed(made.principal.id)
   expect(store.list().map((p) => p.id)).toEqual([made.principal.id])

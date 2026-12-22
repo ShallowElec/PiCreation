@@ -76,8 +76,8 @@ export type AgentConflict = 'taken' | 'manual' | 'occupied' | 'unreadable' | 'li
 
 /**
  * How an install ended, of a skill alone too: in place, `kept` naming the skills that are not as the app put them, which
- * stay as they are, and `unrevoked` when the token it had before still works; or with nothing changed, `path` being what
- * stopped it, from the home folder's `~` on when it is in there.
+ * stay as they are, and `unrevoked` when the token it had before could not be revoked; or with nothing changed, `path`
+ * being what stopped it, from the home folder's `~` on when it is in there.
  */
 export type AgentInstallResult =
   | { state: 'installed'; kept: string[]; unrevoked?: true }

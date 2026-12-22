@@ -145,7 +145,7 @@ export function ExternalAgents({ store }: { store: Store }) {
           {tokens.length === 0 ? (
             <Row label="尚无访问令牌" note="创建的访问令牌列在这里，可以随时撤销。" />
           ) : (
-            <TokenList tokens={tokens} revoke={(id) => void kept.revoke(id).then(refresh, act.failed)} />
+            <TokenList tokens={tokens} revoke={(id) => void kept.revoke(id).catch(act.failed).then(refresh)} />
           )}
         </Group>
       </div>

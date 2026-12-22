@@ -1,5 +1,5 @@
 import type { Session } from '@picreation/kernel/shared/api'
-import { ROLES } from '@picreation/kernel/shared/auth'
+import { ROLES, type Principal } from '@picreation/kernel/shared/auth'
 import type { AgentTokenInfo } from '@picreation/kernel/shared/gateway'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -164,7 +164,7 @@ it.each<[string, AgentInstallResult, string]>([
     'Skill「picreation」「mine」与应用版本不同，已保留。删除后重新安装可更新',
   ],
   [
-    'that the token before still works',
+    'that the token before could not be revoked',
     { state: 'installed', kept: [], unrevoked: true },
     '旧访问令牌撤销失败，请在「已发出的令牌」中撤销',
   ],
@@ -178,6 +178,19 @@ it.each<[string, AgentInstallResult, string]>([
   const shown = await section()
   await shown.click('安装到 Claude Code')
   expect(shown.text()).toContain(words)
+})
+
+it('lists a token that could not be revoked as it is from then on, and says why it was not', async () => {
+  const token: Principal = { id: 't1', name: 'Codex', kind: 'agent', scopes: ['view'], createdAt: 1, expiresAt: null }
+  vi.spyOn(api, 'devices')
+    .mockResolvedValueOnce([token])
+    .mockResolvedValueOnce([{ ...token, expiresAt: 0 }])
+  vi.spyOn(console, 'error').mockReturnValue()
+  vi.spyOn(api, 'revokeDevice').mockRejectedValue(new Error('磁盘已满'))
+  const shown = await section()
+  await shown.click('撤销')
+  await shown.click('确认撤销')
+  expect([toasted.mock.lastCall, shown.text()]).toEqual([['磁盘已满'], expect.stringContaining('已过期')])
 })
 
 it.each<[string, LocalPort | null, string]>([
