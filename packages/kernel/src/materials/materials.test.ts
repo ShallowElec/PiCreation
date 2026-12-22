@@ -14,7 +14,7 @@ import { Materials, type FileFacts, type MaterialsIndexer } from './materials'
 let dir = ''
 let materials: Materials
 /** What reading each file finds, by its name, or why it cannot be read. */
-const facts = new Map<string, FileFacts | KernelError | Promise<FileFacts>>()
+const facts = new Map<string, FileFacts | Error | Promise<FileFacts>>()
 /** What each file says it was made with, by its name. */
 const made = new Map<string, MaterialDetail['made']>()
 
@@ -35,7 +35,7 @@ const said = <T>(known: Map<string, T>, path: string): T | undefined => {
 const indexer: MaterialsIndexer = {
   async read(path, small) {
     const found = (await said(facts, path)) ?? {}
-    if (found instanceof KernelError) throw found
+    if (found instanceof Error) throw found
     if (small) await writeFile(small, 'small')
     return found
   },
@@ -386,15 +386,19 @@ describe('deleting', () => {
 })
 
 describe('reading files', () => {
-  it('says why one could not be read, goes on with the rest, and reads it again when asked', async () => {
-    facts.set('坏.png', new KernelError('refused', '图片已损坏'))
+  it.each([
+    ['图片已损坏', new KernelError('refused', '图片已损坏')],
+    ['没有读取这个文件的权限', Object.assign(new Error('EACCES: permission denied, open'), { code: 'EACCES' })],
+    ['读取时出错', new Error('SQLITE_IOERR: disk I/O error')],
+  ])('says why one could not be read, goes on with the rest, and reads it again when asked: %s', async (reason, error) => {
+    facts.set('坏.png', error)
     facts.set('好.png', { width: 800, height: 600 })
     const bad = await keep('坏.png')
     await keep('好.png')
     await allRead()
-    expect(materials.problems()).toEqual([{ id: bad, name: '坏', reason: '图片已损坏' }])
+    expect(materials.problems()).toEqual([{ id: bad, name: '坏', reason }])
     expect(search({ order: 'oldest' }).tiles).toMatchObject([
-      { state: 'failed', reason: '图片已损坏' },
+      { state: 'failed', reason },
       { state: 'ready', width: 800, height: 600 },
     ])
     facts.set('坏.png', { width: 10, height: 10 })

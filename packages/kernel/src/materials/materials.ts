@@ -101,15 +101,6 @@ interface BlobFile {
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
-/** Why a file was not taken, in words for the person. */
-function refusalOf(error: unknown): string {
-  const { code } = error as NodeJS.ErrnoException
-  if (code === 'ENOENT') return '文件已经不在了，请重新添加'
-  if (code === 'EACCES' || code === 'EPERM') return '没有读取这个文件的权限'
-  if (code === 'ENOSPC') return '磁盘空间不足，腾出空间后重试'
-  return messageOf(error)
-}
-
 async function headOf(path: string): Promise<Uint8Array> {
   const handle = await open(path)
   try {
@@ -281,10 +272,21 @@ export class Materials {
       if (look === undefined) throw new KernelError('refused', '这张图片只有一种颜色，找不了相似')
       return look
     } catch (error) {
-      throw error instanceof KernelError ? error : new KernelError('refused', refusalOf(error))
+      throw error instanceof KernelError ? error : new KernelError('refused', this.#refusal(error))
     } finally {
       await rm(file, { force: true })
     }
+  }
+
+  /** Why a file could not be taken or read, in words for the person. What there are none for, the log tells. */
+  #refusal(error: unknown): string {
+    if (error instanceof KernelError) return error.message
+    const { code } = error as NodeJS.ErrnoException
+    if (code === 'ENOENT') return '文件已经不在了，请重新添加'
+    if (code === 'EACCES' || code === 'EPERM') return '没有读取这个文件的权限'
+    if (code === 'ENOSPC') return '磁盘空间不足，腾出空间后重试'
+    this.#o.warn(`could not read a file for the library: ${messageOf(error)}`)
+    return '读取时出错'
   }
 
   /** Takes the bytes of a file that `add` is to keep; answers the id it names them by. */
@@ -301,7 +303,7 @@ export class Materials {
       try {
         added.push(await this.#take(entry, into))
       } catch (error) {
-        added.push({ reason: refusalOf(error) })
+        added.push({ reason: this.#refusal(error) })
         continue
       }
       this.#changed(true)
@@ -690,8 +692,9 @@ export class Materials {
         this.#learn(hash, facts, made)
       })
     } catch (error) {
-      if (!(error instanceof KernelError) || error.code === 'unavailable') throw error
-      this.#opened?.run("UPDATE file SET state = 'failed', reason = ? WHERE hash = ?", error.message, hash)
+      // Whatever is wrong with this one, or if it was deleted meanwhile, those behind it are read all the same.
+      if (error instanceof KernelError && error.code === 'unavailable') throw error
+      this.#opened?.run("UPDATE file SET state = 'failed', reason = ? WHERE hash = ?", this.#refusal(error), hash)
     } finally {
       await rm(small, { force: true })
     }
