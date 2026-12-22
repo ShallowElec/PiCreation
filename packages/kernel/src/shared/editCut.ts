@@ -10,6 +10,7 @@ import {
   playedCut,
   settled,
   sourceEnd,
+  waits,
 } from './timeline'
 import type {
   Caption,
@@ -43,7 +44,7 @@ export type EditAction =
   | { type: 'exclude'; clip: string; excluded?: boolean }
   | { type: 'replaceTake'; clip: string; source: FilmSource; ripple?: boolean }
   | { type: 'detachAudio'; clip: string; nextId: string }
-  | { type: 'addSound'; sound: Omit<PlayedSound, 'speed' | 'linked'> & { speed?: number } }
+  | { type: 'addSound'; sound: Omit<PlayedSound, 'speed' | 'linked' | 'looseStart' | 'looseEnd'> & { speed?: number } }
   | { type: 'replaceSound'; sound: string; source: FilmSource }
   | { type: 'moveSound'; sound: string; start: number; inFrame?: number }
   | { type: 'linkSound'; sound: string; clip: string }
@@ -96,7 +97,7 @@ function sourceWindow(cut: Cut, item: SourceWindow) {
 /** How many frames after the clip or the sound `id` something begins, when it stands on that. */
 const after = ({ start }: { start: CutPlace }, id: string) => (typeof start !== 'number' && start[0] === id ? start[1] : undefined)
 
-/** `cut` with everything that stands on the clip `id` at `to(n)` instead of `n` frames after it. */
+/** `cut` with everything that stands on the clip or the sound `id` at `to(n)` instead of `n` frames after it. */
 function moved(cut: Cut, id: string, to: (n: number) => CutPlace): Cut {
   const move = <T extends { start: CutPlace }>(value: T): T => {
     const n = after(value, id)
@@ -123,27 +124,36 @@ function soundAt(cut: Cut, id: string) {
   return { sound, start, shown: played ?? drawn }
 }
 
+/** `sound` with both ends where a person has put it, and no longer where an edit of its clip has left them. */
+const placed = ({ looseStart: _start, looseEnd: _end, ...sound }: SoundClip): SoundClip => sound
+
 /** `sound` as it is shown, with a file, an in-point and a speed of its own, which a clip's own sound has not. */
 const written = (sound: SoundClip, { source, inFrame, speed, frames }: DrawnSound): SoundClip =>
-  source ? { ...sound, source, inFrame, speed, frames } : fail('声音缺少素材')
+  source ? { ...placed(sound), source, inFrame, speed, frames } : fail('声音缺少素材')
 
 /**
- * `cut` with `next` for a sound, which now begins `skip` frames later in what it played and takes `slower` times as long over
- * it. Its captions stay with their words: one whose words are cut off goes, one cut in two is shortened.
+ * `cut` with `next` for `sound`, which now begins `skip` frames later in what it played and takes `slower` times as long over
+ * it. Its captions stay with their words: one whose words are cut off goes, one cut in two is shortened. Where nothing is cut
+ * off, one that a person has begin before the sound or end after it still does.
  */
-function withSound(cut: Cut, next: SoundClip, skip: number, changed: boolean, slower = 1): Cut {
-  const [{ frames }, index] = item(cut.sounds, next.id, '声音片段')
-  const review = changed ? { review: true } : {}
+function withSound(cut: Cut, sound: SoundClip, next: SoundClip, skip: number, changed: boolean, slower = 1): Cut {
+  // The frames of the sound at which it was first heard, at which it is now, and at which it ends.
+  const begun = waits(sound)
+  const first = skip + waits(next) / slower
   const last = skip + next.frames / slower
+  // Less than a frame is only rounded at another speed.
+  const cuts = (frames: number) => frames * slower >= 1
   const captions = cut.captions.flatMap((caption): Caption | Caption[] => {
     const n = after(caption, next.id)
-    if (n === undefined) return caption.soundId === next.id ? { ...caption, ...review } : caption
+    if (n === undefined) return changed && caption.soundId === next.id ? { ...caption, review: true } : caption
     const end = n + caption.frames
-    const from = nearest(((end > 0 ? Math.max(n, skip) : n) - skip) * slower)
-    const to = nearest(((n < frames && last < frames ? Math.min(end, last) : end) - skip) * slower)
-    return to > from ? { ...caption, ...review, start: [next.id, from], frames: to - from } : []
+    const from = nearest(((cuts(first - begun) && end > begun ? Math.max(n, first) : n) - skip) * slower)
+    const to = nearest(((cuts(sound.frames - last) && n < sound.frames ? Math.min(end, last) : end) - skip) * slower)
+    if (to <= from) return []
+    const review = (changed || to - from < caption.frames) && { review: true }
+    return { ...caption, ...review, start: [next.id, from], frames: to - from }
   })
-  return { ...cut, sounds: replaceAt(cut.sounds, index, next), captions }
+  return { ...cut, sounds: cut.sounds.map((other) => (other.id === next.id ? next : other)), captions }
 }
 
 /** `cut` without a sound and what is said in it. */
@@ -154,45 +164,77 @@ const withoutSound = (cut: Cut, id: string): Cut => ({
 })
 
 /**
- * `cut` with `next` for the clip at `index`, which begins `by` frames later in its file than it did, and its linked sounds cut
- * with it. The clip's own sound begins and ends as far from the clip's beginning and end as before, so that two clips' sounds
- * still meet where they did. So does one with a file of its own, but inside the clip it stays with its picture. A sound with
- * nothing left goes. What else stood `n` frames after the clip's start is at `others(n)`, or with its picture.
+ * `cut` with `next` for the clip at `index`, which begins `by` frames later than it did, and with what is linked to it.
+ *
+ * The start and the end of a linked sound belong either to the cut or to the picture. One that lies at the clip's own or outside
+ * the clip, or where a sound of the clip beside it goes on, as in a J- or L-cut, keeps its distance from the cut. Any other stays
+ * with its picture. Where this puts it in such a place it is marked as loose, or it would be taken for a person's cut and never
+ * come back. A loose start waits for the clip, a loose end rings out. A sound whose picture is gone goes.
+ *
+ * What plays the clip's own file changes speed with it. Another file keeps its speed, and is heard to its end unless it ends with
+ * the clip. What else stood `n` frames after the clip's start is at `others(n)`, or with its picture.
  */
 function withClip(cut: Cut, index: number, next: FilmClip, by: number, others?: (n: number) => number): Cut {
   sourceWindow(cut, next)
   const clip = cut.clips[index]!
   const slower = clip.speed / next.speed
-  const beyond = (n: number) => next.frames + nearest((n - clip.frames) * slower)
-  const place = others ?? ((n: number) => (n >= clip.frames ? beyond(n) : nearest(n * slower)))
+  const apart = (n: number, slower: number) => (n < clip.frames ? nearest(n * slower) : next.frames + nearest((n - clip.frames) * slower))
+  const place = others ?? ((n: number) => apart(n, slower))
   const changed = moved({ ...cut, clips: replaceAt(cut.clips, index, next) }, clip.id, (n) => [clip.id, place(n)])
-  // The picture moves by whole frames of its file, which is not always all of `by`.
-  const shift = clip.source?.kind === 'video' ? (next.inFrame - clip.inFrame) / clip.speed : by
-  return cut.sounds.reduce((result, sound) => {
+  // By how much sooner the picture comes. Counted from the beginning of the file, so that many small slips are as good as one.
+  const sooner = clip.source?.kind === 'video' ? nearest(next.inFrame / clip.speed) - nearest(clip.inFrame / clip.speed) : by
+  const withPicture = (n: number) => nearest((n - sooner) * slower)
+  const before = cut.clips.slice(0, index).findLast((other) => !other.excluded)
+  const behind = cut.clips.slice(index + 1).find((other) => !other.excluded)
+  const linked = cut.sounds.filter((sound) => sound.linked)
+  /** Whether a sound of the clip before ends `n` frames after the cut, and one of the clip behind begins there. */
+  const joinsStart = (n: number) =>
+    linked.some((other) => before && !other.looseEnd && after(other, before.id) === n + before.frames - other.frames)
+  const joinsEnd = (n: number) => linked.some((other) => behind && !other.looseStart && after(other, behind.id) === n)
+  return linked.reduce((result, sound) => {
     const n = after(sound, clip.id)
-    if (!sound.linked || n === undefined) return result
+    if (n === undefined) return result
+    const { looseStart, looseEnd, ...rest } = sound
     const { source, inFrame = 0, speed = 1 } = sound
+    const own = !source || (source.asset === clip.source?.asset && speed === clip.speed)
+    const stretch = own ? slower : 1
     const end = n + sound.frames
-    let [from, to] = [nearest(n * slower), beyond(end)]
-    if (source) {
-      if (n >= clip.frames) from = beyond(n)
-      else if (n > 0) from = Math.max(0, nearest((n - by) * slower))
-      if (end <= 0) to = nearest(end * slower)
-      else if (end < clip.frames) to = Math.min(next.frames, nearest((end - by) * slower))
-    }
-    // At another speed all of it is still there, however short.
-    const frames = slower === 1 ? to - from : Math.max(1, to - from)
-    // One with a file of its own that is only heard before or after the picture goes on playing the same.
-    const skip = source && (n >= clip.frames || end <= 0) ? 0 : shift + from / slower - n
+    // Whether its start `n` frames after the clip's, and its end `n` frames after the clip's end, belong to the cut there.
+    const cutStart = (n: number) => n <= 0 || joinsStart(n)
+    const cutEnd = (n: number) => (own ? n >= 0 : n === 0) || joinsEnd(n)
+    // Only heard before or after the picture, it keeps its distance from that.
+    const outside = n >= clip.frames || end <= 0
+    const freeStart = !outside && (looseStart ?? !cutStart(n))
+    const freeEnd = !outside && (looseEnd ?? !cutEnd(end - clip.frames))
+
+    let from = freeStart ? withPicture(n) : !outside && joinsStart(n) ? n : apart(n, stretch)
+    // What begins over the picture still does, however it is rounded.
+    if (freeStart && (by || slower !== 1)) from = Math.min(from, next.frames - 1)
+    let to = !outside && joinsEnd(end - clip.frames) ? next.frames + end - clip.frames : apart(end, stretch)
+    if (freeEnd) to = stretch === slower ? withPicture(end) : from + sound.frames
+    const heard = outside ? from : Math.max(0, from)
+    // At another speed all of its own sound is still there, however short.
+    if (stretch !== 1) to = Math.max(to, heard + 1)
+    const gone = to <= heard || (!outside && from >= next.frames)
+
+    // What has a file of its own goes on playing the same outside the picture, and when only that changes its speed.
+    const skip = source && (outside || stretch !== slower) ? 0 : sooner + from / slower - n
+    // It keeps to the picture by frames of the file, unless it plays the same as before and only moves with it.
+    const follows = own && !outside && (slower !== 1 || !freeStart)
     const window = source && {
       source,
-      inFrame: inFrame + nearest(skip * speed),
-      speed: slower === 1 ? speed : withinSpeed((speed * next.speed) / clip.speed),
+      inFrame: inFrame + (follows ? inPointAfter(next, from) - inPointAfter(clip, n) : nearest(skip * speed)),
+      speed: own ? next.speed : speed,
     }
-    if (frames < 1 || (window && (framesLeft(window, cut.fps) < 1 || sourceEnd({ ...window, frames }) <= 0)))
+    const frames = to - from
+    if (gone || (window && (framesLeft(window, cut.fps) < 1 || sourceEnd({ ...window, frames }) <= 0)))
       return withoutSound(result, sound.id)
-    const same = skip === 0 && frames === sound.frames && slower === 1
-    return withSound(result, { ...sound, ...window, start: [clip.id, from], frames }, skip, !same, slower)
+    const loose = {
+      ...(freeStart && cutStart(from) && { looseStart: true as const }),
+      ...(freeEnd && cutEnd(to - next.frames) && { looseEnd: true as const }),
+    }
+    const same = skip === 0 && frames === sound.frames && stretch === 1
+    return withSound(result, sound, { ...rest, ...window, ...loose, start: [clip.id, from], frames }, skip, !same, stretch)
   }, changed)
 }
 
@@ -255,9 +297,11 @@ function applied(cut: Cut, action: EditAction): Cut {
       const n = after(sound, clip.id)
       if (!sound.linked || n === undefined || n >= at || n + sound.frames <= at) return sound
       const id = nextTimelineId({ ...cut, sounds: [...cut.sounds, ...halves.values()] }, right.id)
-      const half: SoundClip = { ...later(cut, sound, at - n, n + sound.frames - at), id, start: [clip.id, at], fadeIn: 0 }
+      const { looseStart: _start, ...ending } = later(cut, sound, at - n, n + sound.frames - at)
+      const half: SoundClip = { ...ending, id, start: [clip.id, at], fadeIn: 0 }
       halves.set(sound.id, half)
-      return [{ ...sound, frames: at - n, fadeOut: 0 }, half]
+      const { looseEnd: _end, ...beginning } = sound
+      return [{ ...beginning, frames: at - n, fadeOut: 0 }, half]
     })
     const laid = laidOut(cut)
     const captions = cut.captions.map((caption) => {
@@ -304,7 +348,7 @@ function applied(cut: Cut, action: EditAction): Cut {
     const [clip, index] = item(cut.clips, action.clip, '画面片段')
     const by = integer(action.frames)
     if (clip.source?.kind !== 'video') return cut
-    return withClip(cut, index, { ...clip, inFrame: clip.inFrame + by }, nearest(by / clip.speed), (n) => n)
+    return withClip(cut, index, { ...clip, inFrame: clip.inFrame + by }, 0, (n) => n)
   }
   if (action.type === 'slide') {
     const [, index] = item(cut.clips, action.clip, '画面片段')
@@ -378,10 +422,14 @@ function applied(cut: Cut, action: EditAction): Cut {
     if (action.source.asset === sound.source?.asset) return cut
     const frames = framesLeft({ source: action.source, inFrame: 0 }, cut.fps)
     if (frames < 1 || frames === Infinity) fail('素材没有可用时长')
+    // The new file is heard from its beginning, also where the one before waited for its clip.
+    const wait = waits(sound)
+    const start = placeAfter(sound.start, wait)
+    const { captions } = moved(cut, sound.id, (n) => [sound.id, n - wait])
     return {
       ...cut,
-      sounds: replaceAt(cut.sounds, index, { ...sound, source: action.source, inFrame: 0, frames, speed: 1 }),
-      captions: cut.captions.map((caption) => (caption.soundId === sound.id ? { ...caption, review: true } : caption)),
+      sounds: replaceAt(cut.sounds, index, { ...placed(sound), start, source: action.source, inFrame: 0, frames, speed: 1 }),
+      captions: captions.map((caption) => (caption.soundId === sound.id ? { ...caption, review: true } : caption)),
     }
   }
   if (action.type === 'moveSound') {
@@ -390,10 +438,10 @@ function applied(cut: Cut, action: EditAction): Cut {
     if (nonnegative(action.start) === shown.start && inFrame === shown.inFrame) return cut
     sourceWindow(cut, { ...shown, inFrame })
     // A clip's own sound heard at another time is no longer in step with it, and gets what says so.
-    const own = shown.source ? written(sound, { ...shown, inFrame }) : sound
+    const own = shown.source ? written(sound, { ...shown, inFrame }) : placed(sound)
     const next = { ...own, start: sound.linked ? placeAfter(sound.start, action.start - start) : action.start }
     const slipped = nearest((inFrame - shown.inFrame) / shown.speed)
-    return withSound(cut, next, shown.start - start + slipped, inFrame !== shown.inFrame)
+    return withSound(cut, sound, next, shown.start - start + slipped, inFrame !== shown.inFrame)
   }
   if (action.type === 'trimSound') {
     const { sound, start, shown } = soundAt(cut, action.sound)
@@ -402,21 +450,28 @@ function applied(cut: Cut, action: EditAction): Cut {
     sourceWindow(cut, later(cut, shown, from - shown.start, frames))
     // A beginning that is not trimmed stays, with what of it lies before the cut.
     const skip = from === shown.start ? 0 : from - start
-    const next = { ...later(cut, sound, skip, from + frames - start - skip), start: placeAfter(sound.start, skip) }
-    return withSound(cut, next, skip, from !== shown.start || frames !== shown.frames)
+    const { looseStart, looseEnd, ...trimmed } = later(cut, sound, skip, from + frames - start - skip)
+    // An end that a person has put somewhere belongs there.
+    const next = {
+      ...trimmed,
+      ...(looseStart && from === shown.start && { looseStart }),
+      ...(looseEnd && from + frames === endOf(shown) && { looseEnd }),
+      start: placeAfter(sound.start, skip),
+    }
+    return withSound(cut, sound, next, skip, from !== shown.start || frames !== shown.frames)
   }
   if (action.type === 'linkSound') {
     const { sound, start, shown } = soundAt(cut, action.sound)
     const [clip] = item(cut.clips, action.clip, '画面片段')
     if (sound.linked && after(sound, clip.id) !== undefined) return cut
     const place: CutPlace = [clip.id, shown.start - laidOut(cut).clips.get(clip.id)!.start]
-    return withSound(cut, { ...written(sound, shown), start: place, linked: true }, shown.start - start, false)
+    return withSound(cut, sound, { ...written(sound, shown), start: place, linked: true }, shown.start - start, false)
   }
   if (action.type === 'unlinkSound') {
     const { sound, start, shown } = soundAt(cut, action.sound)
     const { linked, ...free } = written(sound, shown)
     if (!linked) return cut
-    return withSound(cut, { ...free, start: shown.start }, shown.start - start, false)
+    return withSound(cut, sound, { ...free, start: shown.start }, shown.start - start, false)
   }
   if (action.type === 'deleteSound') {
     const [sound, index] = item(cut.sounds, action.sound, '声音片段')
@@ -457,7 +512,7 @@ function applied(cut: Cut, action: EditAction): Cut {
   sourceWindow(cut, ending)
   // A linked sound that ends with the picture goes on with it. One that goes on past it is what the picture is made longer for.
   const sounds = cut.sounds.map((sound) =>
-    sound.linked && after(sound, id) === frames - sound.frames ? { ...sound, frames: sound.frames + missing } : sound,
+    sound.linked && !sound.looseEnd && after(sound, id) === frames - sound.frames ? { ...sound, frames: sound.frames + missing } : sound,
   )
   return { ...cut, clips: replaceAt(cut.clips, last, ending), sounds }
 }

@@ -178,6 +178,13 @@ describe('editCut', () => {
       ['voice', 58],
       ['c-own', 58],
     ])
+    // One that the picture has only been trimmed down to does not.
+    const short: EditAction[] = [
+      { type: 'trimSound', sound: 'c-own', frames: 40 },
+      { type: 'rippleTrim', clip: 'c', frames: 40 },
+      { type: 'fixOverflow', sound: 'voice', fix: 'extendPicture' },
+    ]
+    expect(short.reduce(editCut, detached).sounds.map(({ frames }) => frames)).toEqual([58, 40])
   })
 
   it('refuses any edit on a locked track', () => {
@@ -245,14 +252,16 @@ describe('editCut', () => {
       ...cut(),
       captions: [
         { ...cut().captions[0]!, start: 60 },
+        { ...cut().captions[0]!, id: 'sooner', start: 52 },
         { id: 'other', start: 60, frames: 10, text: '不关联声音' },
       ],
     }
     const next = editCut(initial, { type: 'moveSound', sound: 'voice', start: 30 })
-    expect(starts(next)).toEqual({ voice: 30, caption: 35, other: 60 })
+    expect(starts(next)).toEqual({ voice: 30, caption: 35, sooner: 27, other: 60 })
+    expect(next.captions.map(({ frames }) => frames)).toEqual(initial.captions.map(({ frames }) => frames))
 
     const unsynchronised = editCut({ ...initial, sync: ['dialogue' as const] }, { type: 'moveSound', sound: 'voice', start: 30 })
-    expect(starts(unsynchronised)).toEqual({ voice: 30, caption: 60, other: 60 })
+    expect(starts(unsynchronised)).toEqual({ voice: 30, caption: 60, sooner: 52, other: 60 })
   })
 
   it('marks linked captions only when a sound edit changes its content or trim', () => {
@@ -409,8 +418,8 @@ describe('an edit of a clip', () => {
   }
   const sound = { track: 'effects', volume: 1, fadeIn: 0, fadeOut: 0 } as const
   /**
-   * The second clip plays its file at one and a half times the speed. Its own sound begins and ends six frames before it, and a
-   * part of that, written out, is linked to it as well.
+   * The second clip plays its file at one and a half times the speed. Its own sound begins and ends six frames before it, the one
+   * as in a J-cut, the other at the end of the words, and a part of that, written out, is linked to it as well.
    */
   const scene = (): Cut => ({
     ...emptyCut('cut'),
@@ -481,28 +490,24 @@ describe('an edit of a clip', () => {
       { b: [40, 50, 15], c: [90, 40, 20], own: [34, 50, 6], slam: [70, 10, 60], waves: [80, 20, 0], words: [54, 12], typed: [100, 15] },
     ],
     [
-      'shorter at its end',
+      'shorter at its end, after which its sounds ring out',
       { type: 'rippleTrim', clip: 'b', frames: 25 },
-      { b: [40, 25, 30], c: [65, 40, 20], own: [34, 25, 21], slam: [60, 5, 60], typed: [75, 15] },
+      { b: [40, 25, 30], c: [65, 40, 20], typed: [75, 15] },
     ],
     [
-      'so much shorter that nothing of a sound is left',
+      'so much shorter that the picture is gone where a sound began',
       { type: 'rippleTrim', clip: 'b', frames: 15 },
-      { b: [40, 15, 30], c: [55, 40, 20], own: [34, 15, 21], slam: undefined, words: [44, 5], typed: [65, 15] },
+      { b: [40, 15, 30], c: [55, 40, 20], slam: undefined, typed: [65, 15] },
     ],
-    [
-      'longer at its end',
-      { type: 'rippleTrim', clip: 'b', frames: 50 },
-      { b: [40, 50, 30], c: [90, 40, 20], own: [34, 50, 21], typed: [100, 15] },
-    ],
+    ['longer at its end', { type: 'rippleTrim', clip: 'b', frames: 50 }, { b: [40, 50, 30], c: [90, 40, 20], typed: [100, 15] }],
     ['rolled later', { type: 'roll', left: 'a', frames: 5 }, { a: [0, 45, 10], b: [45, 35, 37], own: [39, 35, 28] }],
-    ['rolled sooner', { type: 'roll', left: 'b', frames: -5 }, { b: [40, 35, 30], c: [75, 45, 15], own: [34, 35, 21] }],
+    ['rolled sooner', { type: 'roll', left: 'b', frames: -5 }, { b: [40, 35, 30], c: [75, 45, 15] }],
     [
       'slid later',
       { type: 'slide', clip: 'b', frames: 5 },
       { a: [0, 45, 10], b: [45, 40, 30], c: [85, 35, 25], own: [39, 40, 21], slam: [65, 10, 60], waves: [75, 20, 0], words: [49, 12] },
     ],
-    ['slipped', { type: 'slip', clip: 'b', frames: 9 }, { b: [40, 40, 39], own: [34, 40, 30], slam: [54, 10, 60], words: [38, 12] }],
+    ['slipped', { type: 'slip', clip: 'b', frames: 9 }, { b: [40, 40, 39], own: [34, 34, 30], slam: [54, 10, 60], words: [38, 12] }],
     [
       'at twice its speed',
       { type: 'setSpeed', clip: 'b', speed: 3 },
@@ -516,7 +521,7 @@ describe('an edit of a clip', () => {
     [
       'another version of its shot, with all that has of it',
       { type: 'replaceTake', clip: 'b', source: longerTake, ripple: true },
-      { b: [40, 50, 30], c: [90, 40, 20], own: [34, 50, 21], typed: [100, 15] },
+      { b: [40, 50, 30], c: [90, 40, 20], typed: [100, 15] },
     ],
   ])('leaves everything where it belongs, and its linked sounds in step with it: %s', (_, action, changes) => {
     const next = editCut(scene(), action)
@@ -548,17 +553,104 @@ describe('an edit of a clip', () => {
     expect([out!, action, back!].reduce(editCut, scene())).toEqual(editCut(scene(), action))
   })
 
-  it.each<EditAction>([
-    { type: 'roll', left: 'a', frames: 7 },
-    { type: 'roll', left: 'a', frames: -7 },
-    { type: 'rippleTrim', clip: 'a', frames: 20 },
-    { type: 'trimStart', clip: 'b', frames: 50 },
-  ])('has the sounds of two clips meet where they met before the picture of the second: $type $frames', (action) => {
+  it.each<[string, EditAction, EditAction]>([
+    ['slip later', { type: 'slip', clip: 'b', frames: 36 }, { type: 'slip', clip: 'b', frames: -36 }],
+    ['slip sooner', { type: 'slip', clip: 'b', frames: -27 }, { type: 'slip', clip: 'b', frames: 27 }],
+    ['trim of its beginning', { type: 'trimStart', clip: 'b', frames: 15 }, { type: 'trimStart', clip: 'b', frames: 40 }],
+    ['trim of its end', { type: 'rippleTrim', clip: 'b', frames: 22 }, { type: 'rippleTrim', clip: 'b', frames: 40 }],
+    ['roll', { type: 'roll', left: 'a', frames: 25 }, { type: 'roll', left: 'a', frames: -25 }],
+  ])('brings back what of its sounds it has pushed over its beginning or end: %s', (_, there, back) => {
+    const linked = (value: Cut) => value.sounds.filter((item) => item.linked)
+    expect(linked(editCut(editCut(scene(), there), back))).toEqual(linked(scene()))
+  })
+
+  it('comes to the same frame by frame as at once', () => {
+    const slips = Array.from({ length: 24 }, (): EditAction => ({ type: 'slip', clip: 'b', frames: 1 }))
+    expect(slips.reduce(editCut, scene())).toEqual(editCut(scene(), { type: 'slip', clip: 'b', frames: 24 }))
+    // On the way the call ends where the next clip's sound begins, which makes no L-cut of it.
     const initial = scene()
-    initial.sounds.push({ ...sound, id: 'first', track: 'dialogue', start: ['a', 0], frames: 34, linked: true })
-    const next = editCut(initial, action)
-    const { first, own, b } = played(next)
-    expect([first![0]! + first![1]!, own![0]]).toEqual([b![0]! - 6, b![0]! - 6])
+    initial.sounds.push({ ...sound, id: 'call', start: ['a', 5], frames: 25, linked: true })
+    const trims = Array.from({ length: 10 }, (_, i): EditAction => ({ type: 'rippleTrim', clip: 'a', frames: 39 - i }))
+    expect(trims.reduce(editCut, initial)).toEqual(editCut(initial, { type: 'rippleTrim', clip: 'a', frames: 30 }))
+  })
+
+  const waiting: EditAction = { type: 'trimStart', clip: 'b', frames: 15 }
+  /** With words at the beginning of the slam and at its end. */
+  const spoken = () => {
+    const initial = scene()
+    const words = { text: '砰', soundId: 'slam' }
+    initial.captions.push({ ...words, id: 'bang', start: ['slam', 0], frames: 3 }, { ...words, id: 'echo', start: ['slam', 4], frames: 6 })
+    return initial
+  }
+  it('has a sound that it has put before its beginning wait there, and cuts off what was said in it until then', () => {
+    const next = editCut(spoken(), waiting)
+    expect(played(next)).toMatchObject({ slam: [40, 5, 67], echo: [40, 5] })
+    expect(next.captions.filter(({ soundId }) => soundId === 'slam')).toMatchObject([{ id: 'echo', review: true }])
+    expect(played(editCut(next, { type: 'trimStart', clip: 'b', frames: 13 }))).toMatchObject({ slam: [40, 3, 70], echo: [40, 3] })
+  })
+
+  it('leaves a caption where a person has put it before a sound that waits', () => {
+    const sooner = [waiting, { type: 'moveCaption', caption: 'echo', start: 37 } as const].reduce<Cut>(editCut, spoken())
+    expect(played(sooner).echo).toEqual([37, 5])
+    expect(played(editCut(sooner, { type: 'rippleTrim', clip: 'b', frames: 10 })).echo).toEqual([37, 5])
+  })
+
+  it('keeps the speed of a linked sound of another file, and hears it to its end', () => {
+    const initial = scene()
+    initial.sounds.push({ ...sound, id: 'thunder', start: ['b', 30], frames: 25, source: audio, inFrame: 5, linked: true })
+    const thunder = (action: EditAction) => playedCut(editCut(initial, action)).sounds.find(({ id }) => id === 'thunder')
+    expect(thunder({ type: 'setSpeed', clip: 'b', speed: 3 })).toMatchObject({ start: 55, frames: 25, inFrame: 5, speed: 1 })
+    // Shorter, longer, and at last as long as what is heard in it.
+    for (const frames of [35, 45, 55])
+      expect(thunder({ type: 'rippleTrim', clip: 'b', frames })).toMatchObject({ start: 70, frames: 25, inFrame: 5 })
+    // Slowed down, the clip begins when it has rung out.
+    const late = editCut(initial, { type: 'trimStart', clip: 'b', frames: 2 })
+    expect(played(late).thunder).toEqual([40, 17, 13])
+    expect(played(editCut(late, { type: 'setSpeed', clip: 'b', speed: 0.15 })).thunder).toBeUndefined()
+  })
+
+  it.each<[number, EditAction]>([
+    [-6, { type: 'roll', left: 'a', frames: 7 }],
+    [-6, { type: 'rippleTrim', clip: 'a', frames: 20 }],
+    [-6, { type: 'slip', clip: 'a', frames: 5 }],
+    [-6, { type: 'setSpeed', clip: 'b', speed: 3 }],
+    [6, { type: 'roll', left: 'a', frames: -7 }],
+    [6, { type: 'trimStart', clip: 'b', frames: 50 }],
+    [6, { type: 'slip', clip: 'b', frames: 9 }],
+  ])('has the sounds of two clips meet where they met, %i frames from the cut: %j', (at, action) => {
+    const initial = scene()
+    initial.sounds[0] = { ...initial.sounds[0]!, start: ['b', at], frames: 34 - at }
+    initial.sounds.push({ ...sound, id: 'first', track: 'dialogue', start: ['a', 0], frames: 40 + at, linked: true })
+    const { first, own, b } = played(editCut(initial, action))
+    expect([first![0]! + first![1]!, own![0]]).toEqual([b![0]! + at, b![0]! + at])
+  })
+
+  const ringing: EditAction = { type: 'rippleTrim', clip: 'b', frames: 25 }
+  it.each<[string, EditAction[], string, number[]]>([
+    ['its beginning trimmed', [waiting, { type: 'trimSound', sound: 'slam', start: 38 }], 'slam', [38, 7, 64]],
+    [
+      'its end trimmed',
+      [ringing, { type: 'trimSound', sound: 'own', frames: 36 }, { type: 'rippleTrim', clip: 'b', frames: 20 }],
+      'own',
+      [34, 31, 21],
+    ],
+    ['moved', [waiting, { type: 'moveSound', sound: 'slam', start: 38 }], 'slam', [38, 5, 67]],
+    ['linked to another clip', [waiting, { type: 'linkSound', sound: 'slam', clip: 'c' }], 'slam', [40, 5, 67]],
+    ['given another file', [waiting, { type: 'replaceSound', sound: 'slam', source: audio }], 'slam', [40, 200, 0]],
+    [
+      'split, its first half',
+      [ringing, { type: 'split', clip: 'b', at: 10, nextId: 'b2' }, { type: 'rippleTrim', clip: 'b', frames: 5 }],
+      'own',
+      [34, 11, 21],
+    ],
+    [
+      'split, its second half',
+      [waiting, { type: 'split', clip: 'b', at: 3, nextId: 'b2' }, { type: 'slip', clip: 'b2', frames: -6 }],
+      'b2-2',
+      [43, 6, 66],
+    ],
+  ])('has a sound begin and end where a person has put it since: %s', (_, actions, id, window) => {
+    expect(played(actions.reduce(editCut, scene()))[id]).toEqual(window)
   })
 
   it('never lacks material of a still, which looks the same at any time', () => {
@@ -595,13 +687,11 @@ describe('an edit of a clip', () => {
     ])
   })
 
-  it('gives a clip as many frames at another speed as its file has, and refuses a speed out of range for it or a linked sound', () => {
+  it('gives a clip as many frames at another speed as its file has, and refuses a speed out of range', () => {
     const initial = scene()
     initial.clips[1] = { ...initial.clips[1]!, speed: 1, frames: 25, source: { ...video, duration: 5.5 } }
     expect(played(editCut(initial, { type: 'setSpeed', clip: 'b', speed: 2 }))).toMatchObject({ b: [40, 12, 30] })
     for (const speed of [0, 0.09, 8.1, NaN])
       expect(() => editCut(initial, { type: 'setSpeed', clip: 'b', speed })).toThrow('速度范围为 0.1 到 8')
-    // The slam plays at one and a half times the speed of its clip.
-    expect(() => editCut(initial, { type: 'setSpeed', clip: 'b', speed: 6 })).toThrow('速度范围为 0.1 到 8')
   })
 })

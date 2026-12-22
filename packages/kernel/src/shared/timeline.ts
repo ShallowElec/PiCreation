@@ -75,9 +75,18 @@ const soundSchema = z.strictObject({
   fadeOut: frame,
   /** Whether it belongs to the clip it stands on. */
   linked: z.literal(true).optional(),
+  /**
+   * Whether its start or its end lies at the clip's own, outside the clip, or where a sound of the clip beside it goes on, only
+   * because an edit of the clip has put it there. It stays with its words, unlike a person's J- or L-cut, and as a start it is
+   * not heard before the clip.
+   */
+  looseStart: z.literal(true).optional(),
+  looseEnd: z.literal(true).optional(),
   transcript: z.string().optional(),
 })
 export type SoundClip = z.infer<typeof soundSchema>
+/** How many of its first frames a sound leaves out, waiting for its clip to begin. */
+export const waits = ({ looseStart, start }: SoundClip) => (looseStart && typeof start !== 'number' ? Math.max(0, -start[1]) : 0)
 
 const captionSchema = z.strictObject({
   ...windowFields,
@@ -238,8 +247,8 @@ export function laidOut(cut: Cut) {
   for (const item of cut.sounds) {
     const { start, out } = at(item.start, item.frames, item.linked)
     const { source, after, ...from } = file(item)
-    // Nothing is heard before the cut begins, or before the file does.
-    const first = Math.max(after, after - start, Math.ceil((-from.inFrame - 1e-6) / from.speed))
+    // Nothing is heard before the cut begins, or before the file does. A loose start waits for its clip.
+    const first = after + Math.max(0, -start, waits(item), Math.ceil((-from.inFrame - 1e-6) / from.speed) - after)
     const inFrame = inPointAfter(from, first)
     const frames = Math.min(item.frames - (first - after), framesLeft({ source, ...from, inFrame }, cut.fps))
     const heard = { ...item, source, inFrame, speed: from.speed, start: start + first - after, frames }
