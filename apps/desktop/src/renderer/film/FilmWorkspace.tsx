@@ -6,6 +6,7 @@ import { pictureLength, sourceSchema, type Cut, type FilmSource, type FilmClip, 
 import { useCallback, useEffect, useMemo, useState, type PointerEvent, type DragEvent } from 'react'
 import { redo, undo } from '../actions'
 import { api, randomId } from '../bridge'
+import { BillingPills } from '../chrome/BillingPill'
 import { WorkspaceTabs } from '../chrome/TopClusters'
 import * as icon from '../icons'
 import { holds, useStore, type Store, type Workspace } from '../store'
@@ -434,6 +435,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
           }}
         />
         <div className="story-topbar-right">
+          <BillingPills store={store} />
           <button className="film-tool" type="button" aria-pressed={panel === 'versions'} onClick={() => toggle('versions')}>
             版本与审阅{reviewCount > 0 && <b>{reviewCount}</b>}
           </button>

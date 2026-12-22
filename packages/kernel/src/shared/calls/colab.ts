@@ -1,7 +1,37 @@
 /** A personal Colab runtime is allocated only after confirming one immutable task. */
 import { z } from 'zod'
+import type { RunLane } from '../api'
 import { ASSET_ID } from '../image'
 import { call, nodeId, type CallTable } from '../rpc'
+
+/** Where the person accepts Colab's terms, and sees and ends their sessions. */
+export const COLAB_URL = 'https://colab.research.google.com/'
+
+/** Google Colab's GPU, where a task confirmed for it waits its turn whatever its picture's own recipe runs on. */
+export const COLAB_LANE: RunLane = { id: 'machine:colab', slots: 1 }
+
+/** Whether `run` is such a task. Making its picture again is no retry of it: that runs the recipe, maybe a paid one. */
+export const onColab = (run: { lane?: RunLane }): boolean => run.lane?.id === COLAB_LANE.id
+
+/** A GPU a task holds, from its start on, when it only means to ask for one. */
+export interface ColabHeld {
+  /** The task, as `ColabStatus.pending` names it. */
+  id: string
+  /** When the task began, in epoch milliseconds; not told of one an earlier run of the app left held. */
+  since?: number
+  /** It is being given back. */
+  releasing?: true
+  /** Asking for it went wrong, and Colab may still give it: it asks again until that is over, which takes minutes. */
+  confirming?: true
+}
+
+/** A GPU an ended task was not seen to give back. */
+export interface ColabPending {
+  /** The local task's own id, never a Google credential. */
+  id: string
+  /** Why the last try could not tell whether it was given back: whether it still runs is then for the person to see. */
+  error?: string
+}
 
 export interface ColabStatus {
   available: boolean
@@ -10,8 +40,12 @@ export interface ColabStatus {
   cli: 'ready' | 'missing' | 'unsupported' | 'login' | 'unknown'
   version?: string
   message?: string
-  /** Unconfirmed releases, identified by local task IDs, never Google credentials. */
-  pending: string[]
+  pending: ColabPending[]
+  /** Why `pending` could not be told: an ended task may have left a GPU all the same. */
+  unread?: string
+  /** The next task waits for one of `pending`, or until that can be told; one whose record is damaged holds up none. */
+  blocked?: true
+  held: ColabHeld[]
   busy: boolean
 }
 
@@ -29,4 +63,6 @@ export const colabCalls = {
   colabPreview: call('admin', nodeId, z.string().regex(ASSET_ID)).returns<ColabPreview>(),
   colabGenerate: call('admin', z.uuid()).returns(),
   colabRelease: call('admin', z.string().min(1).max(128)).returns<ColabStatus>(),
+  /** Takes the person's word that they ended the GPU of a `pending` task in Colab, and tells of it no more. */
+  colabEnded: call('admin', z.string().min(1).max(128)).returns<ColabStatus>(),
 } satisfies CallTable
