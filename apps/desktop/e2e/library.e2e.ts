@@ -36,6 +36,30 @@ test('a returning owner chooses a project before seeing the canvas and can retur
   }
 })
 
+test('deleting a project by the keyboard moves the focus to the project beside it', async () => {
+  const app = await launch()
+  try {
+    const page = await app.firstWindow()
+    const home = page.getByRole('main', { name: '项目', exact: true })
+    // Two to list: the open one, empty and never named, is not.
+    for (const [prompt, next] of [
+      ['雾中灯塔', '未命名项目 2'],
+      ['海边的小屋', '未命名项目 3'],
+    ] as const) {
+      await makePicture(page, [0.4, 0.3], prompt)
+      await page.getByRole('button', { name: '项目', exact: true }).click()
+      await home.getByRole('button', { name: '新建项目', exact: true }).click()
+      await expect(page.locator('.project-name')).toHaveText(next)
+    }
+    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await home.getByRole('button', { name: '更多操作：未命名项目 2', exact: true }).press('Enter')
+    await page.getByRole('button', { name: '删除', exact: true }).press('Enter')
+    await expect(home.getByRole('button', { name: '打开「未命名项目」', exact: true })).toBeFocused()
+  } finally {
+    await app.close()
+  }
+})
+
 /** The island of the project named `name`, exactly. */
 const island = (window: Page, name: string) =>
   window.locator('.island', { has: window.locator('.island-name').getByText(name, { exact: true }) })

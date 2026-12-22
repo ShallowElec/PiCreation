@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { place, Popover } from '../popover'
 
 /** A button of the project page that opens a menu under it, their right edges in line. */
@@ -22,7 +23,9 @@ export function MenuButton({
 }) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLSpanElement>(null)
-  const close = useCallback(() => setOpen(false), [])
+  // At once, not together with what a row goes on to do: that may take this button away with its card, and the menu
+  // gives the focus back to the button only while it is there.
+  const close = useCallback(() => flushSync(() => setOpen(false)), [])
   return (
     <span className="home-menu-button" ref={root}>
       <button

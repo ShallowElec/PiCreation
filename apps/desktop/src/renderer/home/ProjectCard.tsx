@@ -270,6 +270,17 @@ function CardMenu({ card, rename, close, button }: { card: CardProps; rename(): 
 export function ProjectCard({ busy, locate, ...card }: CardProps & { busy: boolean; locate(): void }) {
   const { store, project: p, organization, organize } = card
   const [renaming, setRenaming] = useState(false)
+  const root = useRef<HTMLElement>(null)
+  // A card that leaves the list with the keyboard's focus in it, as when its project is deleted, passes it to the card
+  // beside it, or it would be nowhere. Not as the whole page goes, when each card would pass it on to the next.
+  useLayoutEffect(() => {
+    const leaving = root.current
+    return () => {
+      if (!store.state.home || !leaving?.querySelector(':focus-visible')) return
+      const beside = leaving.nextElementSibling ?? leaving.previousElementSibling
+      beside?.querySelector<HTMLElement>('button:not(:disabled)')?.focus()
+    }
+  }, [store])
   const key = homeProjectKey(p)
   const favorite = organization.favorites.includes(key)
   const rename = (name: string) => {
@@ -277,7 +288,7 @@ export function ProjectCard({ busy, locate, ...card }: CardProps & { busy: boole
     if (name && name !== p.name) void act.projects.rename(store, p, name).then(card.refresh, act.failed)
   }
   return (
-    <article className="home-card">
+    <article className="home-card" ref={root}>
       <button
         type="button"
         className="home-card-open"
