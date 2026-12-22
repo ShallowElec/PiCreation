@@ -218,6 +218,13 @@ it('rejects stale cut values, absent picture media and callers without the requi
   await expect(kernel.dispatch('checkFilm', [await output()], { principal: viewer })).rejects.toMatchObject({ code: 'forbidden' })
 })
 
+it('says among the check’s problems that this computer has no FFmpeg', async () => {
+  vi.mocked(Components.prototype.found).mockRejectedValue(new Error('下载失败'))
+  await expect(kernel.dispatch('checkFilm', [await output()], { principal: owner })).resolves.toMatchObject({
+    errors: [{ code: 'uninstalled', message: '没有可用的 FFmpeg' }],
+  })
+})
+
 it('works on the cut it is sent, whichever episode and cut anyone has open', async () => {
   const other = { ...cut, id: 'cut-2', name: '预告片', clips: cut.clips.slice(1) }
   await save({ ...film, episodes: [...film.episodes, { ...emptyEpisode('two', '第 2 集'), cuts: [cut, other], activeCut: 'cut-2' }] })

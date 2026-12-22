@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { equal } from '@picreation/core'
 import { namedAccount, requireScope } from '../auth'
 import { belowFloor, DISK_FULL } from '../diskFloor'
+import { NoFfmpeg } from '../film/ffmpeg'
 import { untilStopped, type FilmJobs, type FilmWork } from '../film/jobs'
 import { atempo, clipNamed, diskFull, preflightCut, probe, renderCut, soundFrom, type FilmRuntime } from '../film/render'
 import { transcribe } from '../film/transcribe'
@@ -151,7 +152,13 @@ export function filmRoutes(
         const media = await preflightCut(output.cut, resolve, { captions: output.captions })
         if (await full()) media.errors.push({ code: 'room', message: DISK_FULL })
         if (media.errors.length) return media
-        return preflightCut(output.cut, resolve, { format: output.format, captions: output.captions, runtime: await runtime() })
+        const tools = await runtime().catch((error: unknown) => {
+          if (!(error instanceof NoFfmpeg)) throw error
+          media.errors.push({ code: error.state, message: error.message })
+          return null
+        })
+        if (!tools) return media
+        return preflightCut(output.cut, resolve, { format: output.format, captions: output.captions, runtime: tools })
       })
     },
     async filmAudioSource(documentId, episodeId, cutId, clipId, ctx) {

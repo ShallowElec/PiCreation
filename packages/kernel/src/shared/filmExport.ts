@@ -21,6 +21,9 @@ export interface FilmIssue {
     | 'encoder'
     /** The server's disk has no room left for a film. */
     | 'room'
+    /** There is no FFmpeg to use: none could be had, or the server that has it is away. */
+    | 'uninstalled'
+    | 'disconnected'
   message: string
   item?: string
 }

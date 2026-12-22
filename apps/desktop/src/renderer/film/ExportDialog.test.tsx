@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '@picreation/kernel/shared/api'
 import { emptyEpisode, type Episode, type FilmExport } from '@picreation/kernel/shared/film'
-import type { FilmJob } from '@picreation/kernel/shared/filmExport'
+import type { FilmIssue, FilmJob } from '@picreation/kernel/shared/filmExport'
 import { Store } from '../store'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
+import { CANVAS } from '../places/places'
 import { ExportDialog } from './ExportDialog'
 
 /** What listens for keys on the window. */
@@ -116,18 +117,53 @@ it('blocks export on kernel preflight errors and closes only to locate the real 
   expect(onSelect).toHaveBeenCalledWith('shot')
 })
 
-it('checks a server’s full disk again as 导出 is pressed, which stays offered', async () => {
-  const checked = { durationFrames: 48, errors: [], warnings: [] }
-  vi.spyOn(api, 'checkFilm')
-    .mockResolvedValue(checked)
-    .mockResolvedValueOnce({ ...checked, errors: [{ code: 'room', message: '服务器磁盘空间不足' }] })
-  const exportFilm = vi.spyOn(api, 'exportFilm').mockResolvedValue(job())
-  const page = mount(<ExportDialog store={store} episode={episode()} onClose={vi.fn()} onSelect={vi.fn()} />)
-  await page.settle()
+describe('a check that fails for the machine, not the cut', () => {
+  const onClose = vi.fn()
+  /** The dialog, whose first check finds `code` and every later one nothing. */
+  async function finds(code: FilmIssue['code'], message: string) {
+    const checked = { durationFrames: 48, errors: [], warnings: [] }
+    vi.spyOn(api, 'checkFilm')
+      .mockResolvedValue(checked)
+      .mockResolvedValueOnce({ ...checked, errors: [{ code, message }] })
+    const page = mount(<ExportDialog store={store} episode={episode()} onClose={onClose} onSelect={vi.fn()} />)
+    await page.settle()
+    return page
+  }
+  /** The tips of what the dialog greys. */
+  const greyed = (page: ReturnType<typeof mount>) =>
+    page.tagged('button').flatMap((button) => (button['aria-disabled'] === 'true' ? [button['data-tip']] : []))
 
-  expect(page.text()).toContain('服务器磁盘空间不足')
-  await page.click('导出')
-  expect(exportFilm).toHaveBeenCalledOnce()
+  it('leaves 导出 on offer for a full disk, which is looked at again as it is pressed', async () => {
+    const exportFilm = vi.spyOn(api, 'exportFilm').mockResolvedValue(job())
+    const page = await finds('room', '服务器磁盘空间不足')
+    expect(page.text()).toContain('服务器磁盘空间不足')
+    await page.click('导出')
+    expect(exportFilm).toHaveBeenCalledOnce()
+  })
+
+  it('greys 导出 while the server is away, and checks again once it is back', async () => {
+    store.set({ serverState: { online: false, view: null } })
+    const page = await finds('disconnected', '连不上服务器')
+    expect(greyed(page)).toEqual(['未连接：连不上服务器'])
+    await page.settle(() => store.set({ serverState: { online: true, view: null } }))
+    expect(greyed(page)).toEqual([])
+    expect(page.text()).toContain('预检通过')
+  })
+
+  it('leads the machine’s owner to FFmpeg’s row when there is none', async () => {
+    store.set({ principal: { ...store.state.principal, scopes: ['view', 'own', 'edit', 'admin'] } })
+    store.set({ backend: { backends: [], models: [] }, components: [], contributions: { entries: [] } })
+    const page = await finds('uninstalled', '没有可用的 FFmpeg')
+    expect(greyed(page)).toEqual(['未安装：没有可用的 FFmpeg'])
+    await page.click('去引擎与平台')
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(store.state.place).toEqual({ place: 'engines', section: 'engine', setting: 'ffmpeg', from: CANVAS })
+  })
+
+  it('has anyone else ask the owner to install FFmpeg', async () => {
+    const page = await finds('uninstalled', '没有可用的 FFmpeg')
+    expect(greyed(page)).toEqual(['仅所有者：请所有者安装 FFmpeg', '未安装：没有可用的 FFmpeg'])
+  })
 })
 
 it('fills the preflight side with current cut media and output details before a file exists', async () => {

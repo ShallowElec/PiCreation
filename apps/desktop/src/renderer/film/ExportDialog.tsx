@@ -4,14 +4,23 @@
  */
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { activeCut, type Episode, type FilmExport } from '@picreation/kernel/shared/film'
-import { filmUnderWay, type CaptionExport, type ExportFormat, type FilmJob, type FilmPreflight } from '@picreation/kernel/shared/filmExport'
+import {
+  filmUnderWay,
+  type CaptionExport,
+  type ExportFormat,
+  type FilmIssue,
+  type FilmJob,
+  type FilmPreflight,
+} from '@picreation/kernel/shared/filmExport'
 import { audible, pictureLength, type Cut } from '@picreation/kernel/shared/timeline'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as act from '../actions'
 import { api } from '../bridge'
+import { runtimeAt } from '../chrome/settings/Components'
 import { useEscapeBack } from '../modal'
+import { jump } from '../places/places'
 import { holds, useStore, type Store } from '../store'
-import { Chip } from '../ui/labels'
+import { Chip, Unavailable } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { exportRecord, exportUnderWay, mayCancel } from './exports'
 import './exportDialog.css'
@@ -269,6 +278,30 @@ function Inspection({ record, label }: { record: FilmExport; label: string }) {
   )
 }
 
+/** Whether the check found no FFmpeg, which pressing 导出 again does not bring, unlike room on the disk. */
+const lacksFfmpeg = (issue: FilmIssue): issue is FilmIssue & { code: 'uninstalled' | 'disconnected' } =>
+  issue.code === 'uninstalled' || issue.code === 'disconnected'
+
+/** The way to install FFmpeg, which only the machine's owner can go. */
+function InstallWay({ store, onClose }: { store: Store; onClose(): void }) {
+  const label = '去引擎与平台'
+  if (!holds(store.state, 'admin'))
+    return (
+      <Unavailable look="link" reason="owner" why="请所有者安装 FFmpeg">
+        {label}
+      </Unavailable>
+    )
+  const go = () => {
+    onClose()
+    jump(store, runtimeAt(store.state, 'ffmpeg'))
+  }
+  return (
+    <button type="button" className="link" onClick={go}>
+      {label}
+    </button>
+  )
+}
+
 /** What an export is set up, followed and looked at in, which holds the keys over whatever is under it. */
 function Frame({ size, onClose, children }: { size?: string; onClose(): void; children: ReactNode }) {
   const close = useRef<HTMLButtonElement>(null)
@@ -319,6 +352,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
   // The export looked at: the one under way, through to its record, or one chosen from 记录.
   const [at, setAt] = useState<string | null>(null)
   const editable = holds(store.state, 'edit')
+  const online = useStore(store, (s) => s.serverState?.online)
   const payload = useMemo(
     () => ({ documentId: store.state.documentId, episodeId: episode.id, cut, ...chosen }),
     [cut, episode.id, chosen, store.state.documentId],
@@ -365,7 +399,8 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
     return () => {
       live = false
     }
-  }, [payload, busy])
+    // `online`: a server that has the FFmpeg is asked anew once it is back.
+  }, [payload, busy, online])
 
   const selectIssue = (id: string | undefined) => {
     if (!id) return
@@ -395,6 +430,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
   // The server's disk may have room again once 导出 is pressed, which checks anew.
   const wrong = preflight?.errors.some(({ code }) => code !== 'room')
   const blocked = checking || busy || !editable || !preflight || wrong
+  const lacking = checking ? undefined : preflight?.errors.find(lacksFfmpeg)
 
   return (
     <Frame size={`${cut.width} × ${cut.height} · ${cut.fps} fps`} onClose={onClose}>
@@ -444,6 +480,13 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
           <button type="button" className="pill" onClick={() => void api.cancelFilm(ongoing.id).catch(act.failed)}>
             取消
           </button>
+        ) : lacking ? (
+          <>
+            {lacking.code === 'uninstalled' && <InstallWay store={store} onClose={onClose} />}
+            <Unavailable look="pill primary" reason={lacking.code} why={lacking.message}>
+              导出
+            </Unavailable>
+          </>
         ) : (
           <button type="button" className="pill primary" disabled={blocked} onClick={() => void start()}>
             导出

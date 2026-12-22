@@ -176,6 +176,18 @@ it('names a disk below its floor among the check’s problems, and exports nothi
   await expect(kernel.dispatch('exportFilm', args, { principal: ALICE })).rejects.toThrow('服务器磁盘空间不足')
 })
 
+it.each([
+  ['cannot be reached', { code: 'disconnected', message: '连不上服务器' }],
+  ['could not fetch its FFmpeg', { code: 'uninstalled', message: '没有可用的 FFmpeg' }],
+])('says among the check’s problems that the server’s worker %s', async (_, problem) => {
+  const { fetch } = globalThis
+  vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) =>
+    problem.code === 'disconnected' ? Promise.reject(new TypeError('fetch failed')) : fetch(input, init),
+  )
+  vi.mocked(Components.prototype.found).mockRejectedValue(new Error('下载失败'))
+  expect(await kernel.dispatch('checkFilm', [await output()], { principal: ALICE })).toMatchObject({ errors: [problem] })
+})
+
 describe('an export on a server, where another project may be exporting', () => {
   it('waits for its turn before it runs anything', async () => {
     const { promise, resolve } = Promise.withResolvers<void>()
