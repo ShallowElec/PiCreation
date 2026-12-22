@@ -47,6 +47,20 @@ it('tells the shell the proxy at start and each time it changes, but not when ot
   }
 })
 
+it('starts without the large temporary files that a killed kernel left, and keeps what else is in their folder', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const temp = join(dir, 'data', 'temp')
+  await mkdir(join(temp, 'picreation-media-left'), { recursive: true })
+  await mkdir(join(temp, 'film-Berlin'))
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
+  try {
+    expect(await readdir(temp)).toEqual(['film-Berlin'])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it.each([
   ['an agent’s token with how its MCP client reaches the kernel', 'agent', true],
   ['a person’s token alone', 'person', false],
@@ -83,7 +97,7 @@ it('leaves the notice of a project that would not open for the page, after the s
   await writeFile(join(dir, 'data', 'prefs.json'), JSON.stringify({ lastProject: last }))
   const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
   try {
-    expect(await kernel.admin('work', [])).toEqual({ runs: [], turns: 0, downloads: [] })
+    expect(await kernel.admin('work', [])).toEqual({ runs: [], turns: 0, film: null, downloads: [] })
     expect((await kernel.session()).notice).toContain('无法打开上次的项目「gone」')
   } finally {
     await kernel.close()
@@ -536,7 +550,7 @@ it('tells a server how many runs are under way each time the number changes', { 
     const ended = new Promise<void>((resolve) => kernel.on('runs', (runs) => runs.length === 0 && resolve()))
     await kernel.cancel(id)
     await ended
-    expect(busyChanged.mock.calls).toEqual([[{ runs: 1, turns: 0 }], [{ runs: 0, turns: 0 }]])
+    expect(busyChanged.mock.calls).toEqual([[{ runs: 1, turns: 0, films: 0 }], [{ runs: 0, turns: 0, films: 0 }]])
   } finally {
     await kernel.close()
     vi.unstubAllEnvs()

@@ -9,8 +9,10 @@ import { WorkspaceTabs } from '../chrome/TopClusters'
 import * as icon from '../icons'
 import { holds, useStore, type Store, type Workspace } from '../store'
 import { toast } from '../toast'
+import { Ring } from '../ui/meters'
 import { changeRate, fromBoard, makePicture, timecode } from './assemble'
 import { ExportDialog } from './ExportDialog'
+import { exportUnderWay } from './exports'
 import { Inspector } from './Inspector'
 import { ImportCaptions } from './ImportCaptions'
 import { Library } from './Library'
@@ -41,6 +43,31 @@ export function FilmWorkspace({ store }: { store: Store }) {
   return <EpisodeWorkspace key={documentId + '-' + activeEpisode(editor.film).id} editor={editor} store={store} />
 }
 
+/** 导出, which while an export is under way shows how far it is and opens on it. Each percent draws this alone again. */
+function ExportButton({ store, readOnly, empty, onOpen }: { store: Store; readOnly: boolean; empty: boolean; onOpen(): void }) {
+  const job = useStore(store, exportUnderWay)
+  if (job)
+    return (
+      <button
+        className="film-export-button"
+        type="button"
+        aria-label={`正在导出 ${job.progress}%`}
+        data-tip={`正在导出「${job.cut}」`}
+        onClick={onOpen}
+      >
+        <Ring value={job.progress} max={100} />
+        {job.progress}%
+      </button>
+    )
+  if (readOnly) return null
+  return (
+    <button className="film-export-button" type="button" disabled={empty} onClick={onOpen}>
+      <icon.Download />
+      导出
+    </button>
+  )
+}
+
 function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor }) {
   const { film } = editor
   const episode = activeEpisode(film)
@@ -58,7 +85,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const [library, setLibrary] = useState(false)
   const [dropTarget, setDropTarget] = useState<string>()
   const [ripple, setRipple] = useState(false)
-  const [exporting, setExporting] = useState(false)
+  const exporting = useStore(store, (s) => s.exportDialog !== null && !s.exportDialog.record)
   const [playing, setPlaying] = useState(false)
   const [reverse, setReverse] = useState(false)
   const [height, setHeight] = useState(32)
@@ -298,7 +325,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   }
   const go = async (next: Workspace, shot?: string, home = false) => {
     pause()
-    if (await editor.flush()) store.set({ workspace: next, storyAt: null, focusShot: shot ?? null, home })
+    if (await editor.flush()) store.set({ workspace: next, storyAt: null, focusShot: shot ?? null, home, exportDialog: null })
   }
   const travel = async (direction: 'undo' | 'redo') => {
     pause()
@@ -310,13 +337,14 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   }
   const showExport = async () => {
     pause()
-    if (await editor.flush()) setExporting(true)
+    // What is under way is of the cut as it was saved then.
+    if (exportUnderWay(store.state) || (await editor.flush())) store.set({ exportDialog: {} })
   }
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (
-        exporting ||
+        store.state.exportDialog ||
         store.state.place.place !== 'canvas' ||
         e.defaultPrevented ||
         e.isComposing ||
@@ -402,12 +430,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
           <button className="film-tool" type="button" aria-pressed={panel === 'versions'} onClick={() => toggle('versions')}>
             版本与审阅{reviewCount > 0 && <b>{reviewCount}</b>}
           </button>
-          {own && !readOnly && (
-            <button className="film-export-button" type="button" disabled={!length} onClick={() => void showExport()}>
-              <icon.Download />
-              导出
-            </button>
-          )}
+          {own && <ExportButton store={store} readOnly={readOnly} empty={!length} onOpen={() => void showExport()} />}
         </div>
       </header>
       <SaveProblem editor={editor} />
@@ -718,17 +741,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
           audioUrl={audioUrl}
         />
       </div>
-      {exporting && (
-        <ExportDialog
-          store={store}
-          episode={episode}
-          onClose={() => setExporting(false)}
-          onSelect={(id) => {
-            setExporting(false)
-            jump(id)
-          }}
-        />
-      )}
+      {exporting && <ExportDialog store={store} episode={episode} onClose={() => store.set({ exportDialog: null })} onSelect={jump} />}
     </main>
   )
 }

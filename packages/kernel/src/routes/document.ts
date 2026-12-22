@@ -63,6 +63,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         runs: s.runs.states(),
         llmSpent: personal('llmSpent', parts.spend.outsideRuns(OWNER, s), hearer),
         spent: personal('spent', parts.spend.spent(OWNER, s), hearer),
+        filmJob: s.films.job,
         settings: parts.settings(account),
         preferences: parts.preferences(account),
         plugins: hears('plugins') ? personal('plugins', plugins.info(), hearer) : { plugins: [], problems: [], allowsUnlisted: false },

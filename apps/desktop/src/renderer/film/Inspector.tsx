@@ -388,13 +388,7 @@ export function Inspector({
                     () => setDetaching(false),
                     (error: unknown) => {
                       setDetaching(false)
-                      fail(
-                        error instanceof Error &&
-                          /^[\u4e00-\u9fff， 、A-Za-z0-9]{2,40}$/.test(error.message) &&
-                          /[\u4e00-\u9fff]/.test(error.message)
-                          ? error.message
-                          : '分离音频失败',
-                      )
+                      fail(error instanceof Error && /\p{Script=Han}/u.test(error.message) ? error.message : '分离音频失败')
                     },
                   )
                 }}

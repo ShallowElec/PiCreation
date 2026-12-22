@@ -1,5 +1,4 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
 import type { AssetFile } from '../assetUsage'
 import { accountOf, namedAccount, refusal } from '../auth'
@@ -196,10 +195,10 @@ export function importImage({ current }: KernelParts): (bytes: Uint8Array) => Pr
 }
 
 /** Large uploads belong to the session that accepted their first byte, even if another project opens. */
-export function importMedia({ current }: KernelParts) {
+export function importMedia({ current, temp }: KernelParts) {
   return async (body: AsyncIterable<Uint8Array>): Promise<string> => {
     const session = current()
-    const dir = await mkdtemp(join(tmpdir(), 'picreation-media-'))
+    const dir = await mkdtemp(join(temp, 'picreation-media-'))
     try {
       const file = join(dir, 'upload')
       await writeFile(file, body, { mode: 0o600 })

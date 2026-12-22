@@ -1,13 +1,23 @@
-import { expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { Session } from '@picreation/kernel/shared/api'
 import { emptyEpisode, type Episode, type FilmExport } from '@picreation/kernel/shared/film'
-import type { Store } from '../store'
+import type { FilmJob } from '@picreation/kernel/shared/filmExport'
+import { Store } from '../store'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { ExportDialog } from './ExportDialog'
 
-vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
+/** What listens for keys on the window. */
+const keys = vi.hoisted(() => {
+  const heard = new Set<(event: object) => void>()
+  vi.stubGlobal('window', {
+    HTMLIFrameElement: class {},
+    addEventListener: (type: string, listener: (event: object) => void) => type === 'keydown' && heard.add(listener),
+    removeEventListener: (_: string, listener: (event: object) => void) => heard.delete(listener),
+  })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  return heard
 })
 
 const asset = (letter: string, extension: string) => `${letter.repeat(64)}.${extension}`
@@ -44,7 +54,28 @@ const episode = (): Episode => ({
   ],
   activeCut: 'cut',
 })
-const store = { state: { documentId: 'document', principal: { scopes: ['view', 'own', 'edit'] } } } as Store
+let store: Store
+beforeEach(() => {
+  const session = {
+    documentId: 'document',
+    document: { nodes: {}, edges: {} },
+    runs: [],
+    filmJob: null,
+    principal: { scopes: ['view', 'own', 'edit'] },
+  }
+  store = new Store(session as unknown as Session, { state: 'idle' })
+})
+afterEach(() => vi.restoreAllMocks())
+const job = (over: Partial<FilmJob> = {}): FilmJob => ({
+  id: 'render',
+  kind: 'export',
+  cut: '初剪',
+  by: { id: 'owner', name: '所有者' },
+  state: 'running',
+  progress: 0,
+  output: { episodeId: 'episode', cutId: 'cut', format: 'mp4', captions: 'none' },
+  ...over,
+})
 const exportRecord = (): FilmExport => ({
   id: 'render',
   created: 1,
@@ -98,16 +129,46 @@ it('fills the preflight side with current cut media and output details before a 
   expect(page.tagged('img').map((image) => image.src)).toEqual([`assets/${asset('a', 'png')}`])
 })
 
-it('shows only a completed kernel export with its real video, inspection frames and downloads', async () => {
-  vi.spyOn(api, 'checkFilm').mockResolvedValue({ durationFrames: 48, errors: [], warnings: [] })
-  vi.spyOn(api, 'exportFilm').mockResolvedValue(exportRecord())
-  vi.spyOn(api, 'on').mockReturnValue(vi.fn())
+it('names the codec beside the format, and warns when old devices may not play it', async () => {
+  const warning = '本机没有可用的 H.264 编码器，将使用 AV1，旧设备可能无法播放'
+  vi.spyOn(api, 'checkFilm').mockResolvedValue({
+    durationFrames: 48,
+    codec: 'AV1',
+    errors: [],
+    warnings: [{ code: 'encoder', message: warning }],
+  })
   const page = mount(<ExportDialog store={store} episode={episode()} onClose={vi.fn()} onSelect={vi.fn()} />)
   await page.settle()
-  await page.click('导出')
-  await page.settle()
 
+  expect(page.text()).toContain('MP4AV1')
+  expect(page.text()).toContain(warning)
+})
+
+/** The dialog once the export started in it is under way, and what the kernel tells as it ends with its record in the film. */
+async function exporting() {
+  vi.spyOn(api, 'checkFilm').mockResolvedValue({ durationFrames: 48, errors: [], warnings: [] })
+  vi.spyOn(api, 'exportFilm').mockResolvedValue(job())
+  const dialog = (exports: FilmExport[]) => (
+    <ExportDialog store={store} episode={{ ...episode(), exports }} onClose={vi.fn()} onSelect={vi.fn()} />
+  )
+  const page = mount(dialog([]))
+  await page.settle()
+  await page.click('导出')
+  await page.settle(() => store.set({ filmJob: job({ progress: 42 }) }))
+  const done = async () => {
+    page.show(dialog([exportRecord()]))
+    await page.settle(() => store.set({ filmJob: job({ state: 'done', progress: 100 }) }))
+  }
+  return { page, done }
+}
+
+it('shows only a completed kernel export with its real video, inspection frames and downloads', async () => {
+  const { page, done } = await exporting()
   expect(api.exportFilm).toHaveBeenCalledOnce()
+  expect(page.text()).toContain('42%')
+  expect(page.tagged('video')).toEqual([])
+
+  await done()
   expect(page.tagged('video').map((video) => video.src)).toEqual([`assets/${asset('v', 'mp4')}`])
   expect(page.tagged('img').map((image) => image.src)).toEqual([
     `assets/${asset('0', 'png')}`,
@@ -154,13 +215,8 @@ it('keeps export records with their own cut until the user chooses one to review
 })
 
 it('returns from a completed file to the current preflight when export options change', async () => {
-  vi.spyOn(api, 'checkFilm').mockResolvedValue({ durationFrames: 48, errors: [], warnings: [] })
-  vi.spyOn(api, 'exportFilm').mockResolvedValue(exportRecord())
-  vi.spyOn(api, 'on').mockReturnValue(vi.fn())
-  const page = mount(<ExportDialog store={store} episode={episode()} onClose={vi.fn()} onSelect={vi.fn()} />)
-  await page.settle()
-  await page.click('导出')
-  await page.settle()
+  const { page, done } = await exporting()
+  await done()
   expect(page.tagged('video')).toHaveLength(1)
 
   await page.type('字幕 烧录字幕', '')
@@ -176,7 +232,27 @@ it('closes the export dialog with Escape', async () => {
   const page = mount(<ExportDialog store={store} episode={episode()} onClose={onClose} onSelect={vi.fn()} />)
   await page.settle()
 
-  await page.key('Escape')
+  // The button pressed last may be gone, so the window hears the key, not the dialog.
+  await page.settle(() => keys.forEach((heard) => heard({ key: 'Escape' })))
 
   expect(onClose).toHaveBeenCalledOnce()
+})
+
+it('says why an export failed, and offers it again', async () => {
+  const { page } = await exporting()
+  await page.settle(() => store.set({ filmJob: job({ state: 'failed', error: '镜头「灯塔」无法读取' }) }))
+  expect(page.text()).toContain('导出失败：镜头「灯塔」无法读取')
+  await page.click('导出')
+  expect(api.exportFilm).toHaveBeenCalledTimes(2)
+})
+
+it.each([
+  ['the person who started it', 'owner', true],
+  ['nobody else', 'ann', false],
+])('lets an export under way be stopped by %s', async (_, by, stops) => {
+  store.set({ filmJob: job({ by: { id: by, name: by } }) })
+  const page = mount(<ExportDialog store={store} episode={episode()} onClose={vi.fn()} onSelect={vi.fn()} />)
+  await page.settle()
+  expect(page.text()).toContain('正在导出')
+  expect(page.said().includes('取消')).toBe(stops)
 })

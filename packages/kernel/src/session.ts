@@ -53,6 +53,7 @@ import type { CheckResult, Cost, ExportMeta, Made, ModelEntry, StepMade } from '
 import type { Job, Runner, TaskCall } from './backend'
 import { grayMask, pictureSize } from './codec'
 import { stepsProblem, type EditSteps, type StepInput, type StepJob } from './editSteps'
+import { FilmJobs } from './film/jobs'
 import { authorizer, type Grants } from './permissions'
 import { referencedAssets, unusedFiles, type AssetFile } from './assetUsage'
 import { appCommands } from './commands'
@@ -182,6 +183,8 @@ export class Session {
   readonly project: Project
   /** What was spent here, which the budget weighs: the document's records go when a picture does. */
   readonly ledger: Ledger
+  /** What the project does with FFmpeg for its film. */
+  readonly films = new FilmJobs()
   #closed = false
   /** Closed with its runs kept for the next start, so what they still do is kept too. */
   #keeping = false
@@ -724,8 +727,9 @@ export class Session {
     return unusedFiles(files, used, Date.now())
   }
 
-  /** Cancels the runs, queued or running, that `account` started; a kept one is forgotten with it. */
+  /** Cancels the runs, queued or running, and the film job that `account` started; a kept run is forgotten with it. */
   cancelAccount(account: string): void {
+    this.films.cancelAccount(account)
     for (const { node } of this.runs.states()) if (this.runs.origin(node)?.account === account) this.runs.cancel(node)
   }
 
@@ -787,17 +791,17 @@ export class Session {
   }
 
   /**
-   * Stops the runs and stops telling the pages anything, then waits for the run under way to end and for the last
-   * save: what it stores and spends while it stops, such as an engine call that came back as it was cancelled, is on
-   * disk before the project is opened again or moved. With `keepRuns`, for when the app quits, the runs stay kept for
-   * the next start; the plugins must be stopped first, so no backend hears a cancel.
+   * Stops the runs and the film job and stops telling the pages anything but the job's end, then waits for the run under
+   * way and the job to end and for the last save: what a run stores and spends while it stops, such as an engine call
+   * that came back as it was cancelled, is on disk before the project is opened again or moved. With `keepRuns`, for when
+   * the app quits, the runs stay kept for the next start; the plugins must be stopped first, so no backend hears a cancel.
    */
   async close(keepRuns = false): Promise<void> {
     this.#closed = true
     this.#keeping = keepRuns
     this.#unsubscribe()
     for (const run of this.runs.states()) this.runs.cancel(run.node)
-    await this.runs.settled()
+    await Promise.all([this.runs.settled(), this.films.close()])
     await Promise.all([keepRuns ? undefined : this.#kept.forget(() => false), this.flush()])
   }
 

@@ -1,0 +1,64 @@
+/**
+ * A film export in the page: the project's job in the kernel (`State.filmJob`), which goes on whatever the page shows,
+ * and the record it leaves in the film.
+ */
+import type { ProjectDocument } from '@picreation/core'
+import { OWNER } from '@picreation/kernel/shared/calls/worker'
+import { readFilm, type FilmExport } from '@picreation/kernel/shared/film'
+import type { FilmJob } from '@picreation/kernel/shared/filmExport'
+import * as act from '../actions'
+import { ACTION_MS } from '../actions/projects'
+import { api } from '../bridge'
+import type { State, Store } from '../store'
+import { keep, toast } from '../toast'
+
+/** The export under way, whoever started it. */
+export const exportUnderWay = ({ filmJob }: State): FilmJob | null =>
+  filmJob?.kind === 'export' && filmJob.state === 'running' ? filmJob : null
+
+/** Whether the page's person started `job`, on whichever page: they alone may stop it. */
+export const mayCancel = ({ principal }: State, job: FilmJob): boolean => job.by.id === (principal.account ?? OWNER.id)
+
+/** The record export `id` left, of whichever episode; none while it runs, or once that episode is deleted. */
+export const exportRecord = (doc: ProjectDocument, id: string): FilmExport | undefined =>
+  readFilm(doc.nodes)
+    .film.episodes.flatMap((episode) => episode.exports)
+    .find((record) => record.id === id)
+
+/** Starts an export again as `job` was asked for, of its cut as the project has it by now. */
+async function again(store: Store, { output }: FilmJob): Promise<void> {
+  const { documentId, doc } = store.state
+  const episode = readFilm(doc.nodes).film.episodes.find(({ id }) => id === output?.episodeId)
+  const cut = episode?.cuts.find(({ id }) => id === output?.cutId)
+  if (!output || !cut) toast('剪辑已删除')
+  else {
+    const { episodeId, format, captions } = output
+    await api.exportFilm({ documentId, episodeId, cut, format, captions }).catch(act.failed)
+  }
+}
+
+/**
+ * Tells how each export of the page's person ended unless the export dialog does, and until they close it, as an export
+ * takes long enough to leave the screen for. 查看 shows its record over whatever they are at by then.
+ */
+export function followExports(store: Store): void {
+  let running = exportUnderWay(store.state)
+  store.subscribe(() => {
+    const before = running
+    running = exportUnderWay(store.state)
+    if (!before || running?.id === before.id || !mayCancel(store.state, before)) return
+    const { filmJob: job, exportDialog, place } = store.state
+    const said = (text: string, label: string, run: () => void) => keep(toast(text, ACTION_MS, { label, run }))
+    const retry = () => void again(store, before)
+    // A kernel that started anew knows of no export, nor does the dialog.
+    if (!job) said(`导出「${before.cut}」已中断`, '重试', retry)
+    else if (job.id !== before.id || (exportDialog && !exportDialog.record && place.place === 'canvas')) return
+    else if (job.error !== undefined) said(`导出「${job.cut}」失败：${job.error}`, '重试', retry)
+    else if (job.state === 'done')
+      said(`已导出「${job.cut}」`, '查看', () => {
+        const record = exportRecord(store.state.doc, job.id)
+        if (record) store.set({ exportDialog: { record } })
+        else toast('导出记录已删除')
+      })
+  })
+}
