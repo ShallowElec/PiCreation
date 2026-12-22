@@ -1,6 +1,6 @@
 import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Components } from '../components'
 import { fakeFfmpeg } from '../film/fakeFfmpeg'
@@ -470,7 +470,8 @@ it('closes a project without waiting for the FFmpeg its export is having downloa
 
 it('cancels an export at once while the encoder being tried for it never answers', async () => {
   const trying = Promise.withResolvers<void>()
-  vi.spyOn(Components.prototype, 'found').mockResolvedValue({ path: 'ffmpeg', encoders })
+  // A list of its own: the trial is every export's from the same one, and this one never ends.
+  vi.spyOn(Components.prototype, 'found').mockResolvedValue({ path: 'ffmpeg', encoders: [...encoders] })
   vi.spyOn(ProcessSupervisor.prototype, 'run').mockImplementation(() => {
     trying.resolve()
     return new Promise(() => undefined)
@@ -479,6 +480,19 @@ it('cancels an export at once while the encoder being tried for it never answers
   await trying.promise
   await kernel.dispatch('cancelFilm', [id], { principal: owner })
   expect((await kernel.session()).filmJob).toMatchObject({ id, state: 'cancelled' })
+})
+
+it('puts no film in the project of an export cancelled while its stills are copied', async () => {
+  const { job, finish } = await exporting()
+  const { putFile } = Project.prototype
+  vi.spyOn(Project.prototype, 'putFile').mockImplementation(async function (this: Project, file) {
+    void kernel.dispatch('cancelFilm', [job.id], { principal: owner })
+    return putFile.call(this, file)
+  })
+  finish()
+  expect(await ended()).toMatchObject({ state: 'cancelled' })
+  const assets = await readdir(dirname(kernel.assetPath(sources[0]!.asset)!))
+  expect(assets.filter((name) => name.endsWith('.webm'))).toEqual([])
 })
 
 it('says why an export failed, and leaves what the system said to the log', async () => {
