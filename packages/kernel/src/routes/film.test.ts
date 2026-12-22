@@ -452,7 +452,8 @@ it('does one film job at a time, and counts it as work until it ends', async () 
 
 it('ends an export and removes its files when another project opens', async () => {
   await exporting()
-  expect(await temporary()).toHaveLength(1)
+  // By that name the next kernel would know it as this one's, had this one been killed.
+  expect(await temporary()).toEqual([expect.stringMatching(/^picreation-/)])
   const end = ended()
   await kernel.dispatch('newProject', [], { principal: owner })
   expect(await end).toMatchObject({ state: 'cancelled' })

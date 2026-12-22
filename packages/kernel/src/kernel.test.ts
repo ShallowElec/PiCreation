@@ -47,13 +47,14 @@ it('tells the shell the proxy at start and each time it changes, but not when ot
   }
 })
 
-it('starts with nothing in its folder for large temporary files, whatever a kernel that was killed left there', async () => {
+it('starts without the large temporary files that a killed kernel left, and keeps what else is in their folder', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const temp = join(dir, 'data', 'temp')
-  await mkdir(join(temp, 'media-left'), { recursive: true })
+  await mkdir(join(temp, 'picreation-media-left'), { recursive: true })
+  await mkdir(join(temp, 'film-Berlin'))
   const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
   try {
-    expect(await readdir(temp)).toEqual([])
+    expect(await readdir(temp)).toEqual(['film-Berlin'])
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })

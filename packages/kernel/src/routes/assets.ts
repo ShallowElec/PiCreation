@@ -201,7 +201,7 @@ export function importImage({ current }: KernelParts): (bytes: Uint8Array) => Pr
 export function importMedia({ current, temp }: KernelParts) {
   return async (body: AsyncIterable<Uint8Array>): Promise<string> => {
     const session = current()
-    const dir = await mkdtemp(join(temp, 'media-'))
+    const dir = await mkdtemp(join(temp, 'picreation-media-'))
     try {
       const file = join(dir, 'upload')
       await writeFile(file, body, { mode: 0o600 })
