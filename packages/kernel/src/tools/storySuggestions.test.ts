@@ -163,7 +163,7 @@ async function reference(name: string) {
 
 /** Has a page show the film with `film` open in it. */
 const open = (film: ClientView['film']) =>
-  views.report('page', { viewport: { x: 0, y: 0, width: 1, height: 1 }, zoom: 1, selection: [], focused: true, film })
+  views.report('page', { viewport: { x: 0, y: 0, width: 1, height: 1, zoom: 1 }, selection: [], focused: true, film })
 
 const read = () => readFilm(session.bus.document.nodes).film
 const first = () => read().episodes[0]!
