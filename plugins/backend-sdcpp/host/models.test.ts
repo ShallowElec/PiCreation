@@ -1,6 +1,6 @@
 import { basename } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import type { ModelEntry } from '@picreation/plugin-api'
+import type { GpuDevice, ModelEntry } from '@picreation/plugin-api'
 import type { Header } from './header.ts'
 import { choicesFrom } from './models.ts'
 
@@ -111,6 +111,43 @@ describe('the models sd-server runs', () => {
         note: 'Flux.2 · 1.0 GB · 缺少 Qwen3 4B、Flux.2 VAE',
       }),
     ])
+  })
+
+  const card = (gb: number, rest: Partial<GpuDevice> = {}): GpuDevice => ({
+    index: 0,
+    name: 'GPU',
+    vendor: 'nvidia',
+    totalBytes: gb * 2 ** 30,
+    ...rest,
+  })
+  const MAC = { vendor: 'apple', unified: true } as const
+  it.each<[string, GpuDevice[], number]>([
+    ['on a card of 8 GB, following up to four pictures', [card(8)], 4],
+    ['on a card of 6 GB, following up to three', [card(6)], 3],
+    ['on a Mac with 16 GB', [card(16, MAC)], 4],
+  ])('edits with FLUX.2 klein 4B %s', (_, devices, maxImages) => {
+    const { models, runs } = choicesFrom(
+      LIBRARY.map(([m]) => m),
+      new Map(LIBRARY.map(([m, header]) => [m.path, header])),
+      devices,
+    )
+    const model = models.find((m) => m.id === KLEIN.path)
+    expect(model).toMatchObject({
+      capabilities: expect.arrayContaining(['instruct-edit']),
+      imageInputs: { maxImages },
+      note: 'Flux.2 · 1.0 GB',
+    })
+    expect(runs.get(KLEIN.path)!.needs).toBeUndefined()
+  })
+
+  it.each<[string, GpuDevice[], string]>([
+    ['a card of 4 GB', [card(4)], '需要 6 GB 显存'],
+    ['no card', [], '需要 6 GB 显存'],
+    ['a Mac with 8 GB', [card(8, MAC)], '需要 16 GB 内存'],
+  ])('lists FLUX.2 klein 4B on a machine with %s by what it needs, and offers it for no edit', (_, devices, needs) => {
+    const { models, runs } = choicesFrom([KLEIN], new Map(LIBRARY.map(([m, header]) => [m.path, header])), devices)
+    expect(models).toEqual([expect.objectContaining({ capabilities: ['text-to-image'], note: `Flux.2 · 1.0 GB · ${needs}` })])
+    expect(runs.get(KLEIN.path)!.needs).toBe(needs)
   })
 
   it('makes videos with a Wan GGUF, which the library takes for a picture model by its folder', () => {

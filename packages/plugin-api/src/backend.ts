@@ -392,8 +392,10 @@ export interface PluginFix {
 /**
  * What a run may reject with to say more than its message: `code` names what went wrong, and for `out_of_memory` the
  * app adds fixes of its own (freeing what another of its runtimes holds on the GPU, a smaller size, a shorter video)
- * after the backend's `fixes`. Host code has no runtime import of this package, so a backend assigns the fields to an
- * Error: `Object.assign(new Error('显存不足'), { code: 'out_of_memory', fixes })`.
+ * after the backend's `fixes`, and names the other programs that hold much of the GPU's memory. `memory_taken` is a run
+ * that did not start because too little was free for any size, so the app offers only to free memory. Host code has no
+ * runtime import of this package, so a backend assigns the fields to an Error:
+ * `Object.assign(new Error('显存不足'), { code: 'out_of_memory', fixes })`.
  */
 export interface RunError extends Error {
   code: string

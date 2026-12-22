@@ -1581,7 +1581,10 @@ describe('Session', () => {
     it("takes back a fix a person applied to a picture with that person's undo, and not with another's", async () => {
       const { session, create } = await open(APP_NODE_TYPES, backends, true)
       const id = create(params())
-      vi.spyOn(session.runs, 'fix').mockReturnValue({ label: '改小后重试', action: { kind: 'recipe', recipe: { width: 64 } } })
+      vi.spyOn(session.runs, 'fix').mockReturnValue({
+        kind: 'generate',
+        fix: { label: '改小后重试', action: { kind: 'recipe', recipe: { width: 64 } } },
+      })
       const unused = () => expect.fail('not used by a recipe fix')
       const { dispatch } = bindCalls(
         runtimesCalls,

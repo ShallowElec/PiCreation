@@ -181,7 +181,7 @@ describe('RunQueue', () => {
     runs.add('a', () => Promise.reject(new RunFailure('显存不足', [free])), LOCAL_LANE)
     await settle()
     expect(states()).toEqual([{ node: 'a', state: 'failed', kind: 'generate', message: '显存不足', fixes: [{ label: free.label }] }])
-    expect(runs.fix('a', 0)).toBe(free)
+    expect(runs.fix('a', 0)).toEqual({ kind: 'generate', fix: free })
     runs.start(['a'])
     expect(runs.fix('a', 0)).toBeUndefined()
   })

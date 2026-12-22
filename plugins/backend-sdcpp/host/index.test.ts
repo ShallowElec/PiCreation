@@ -9,6 +9,7 @@ import type {
   Backend,
   BackendCatalog,
   GenerateRequest,
+  GpuDevice,
   JobContext,
   ModelEntry,
   PluginContext,
@@ -17,6 +18,7 @@ import type {
 } from '@picreation/plugin-api'
 import { gguf, safetensors } from './fixtures.ts'
 import { activate } from './index.ts'
+import { GIB } from './memory.ts'
 
 const FAKE_SERVER = fileURLToPath(new URL('../test/fake-server.mjs', import.meta.url))
 
@@ -71,17 +73,28 @@ const file = (name: string, bytes: Buffer) => {
   writeFileSync(join(MODELS, name), bytes)
   return join(MODELS, name)
 }
-/** FLUX.2 klein 4B and its parts with the headers of the files the app offers. */
+/** FLUX.2 klein 4B and its parts with the headers and sizes of the files the app offers. */
 const KLEIN = entry(
   file('klein.gguf', gguf({}, { 'double_stream_modulation_img.lin.weight': [18432, 3072], 'txt_in.weight': [3072, 7680] })),
-  { format: 'gguf' },
+  { format: 'gguf', size: 2_460_378_560 },
 )
 const QWEN3 = entry(file('qwen3.gguf', gguf({ 'general.architecture': 'qwen3' }, { 'token_embd.weight': [151936, 2560] })), {
   kind: 'text-encoder',
   format: 'gguf',
+  size: 2_497_281_312,
 })
 const FLUX2_VAE = entry(file('flux2.safetensors', safetensors({ 'bn.running_mean': [128], 'encoder.conv_in.weight': [128, 3, 3, 3] })), {
   kind: 'vae',
+  size: 249_519_092,
+})
+const KLEIN_PARTS = [KLEIN, QWEN3, FLUX2_VAE]
+/** An NVIDIA card of 8 GB, of which `used` GB are in use; a driver that does not say when left out. */
+const card = (used?: number): GpuDevice => ({
+  index: 0,
+  name: 'RTX 4060',
+  vendor: 'nvidia',
+  totalBytes: 8 * GIB,
+  ...(used === undefined ? {} : { usedBytes: used * GIB }),
 })
 const WAN = entry('/wan2.1_t2v_1.3B.safetensors', { kind: 'video', architecture: 'wan' })
 const UMT5 = entry('/umt5-xxl.safetensors', { kind: 'text-encoder', architecture: 't5' })
@@ -97,8 +110,8 @@ interface Setup {
   told: BackendCatalog[]
 }
 
-/** The backend with the fake sd-server installed as build `build` and in use, and `library` as the model library. */
-async function setUp(build: string, library: ModelEntry[], fake: object = {}): Promise<Setup> {
+/** The backend with the fake sd-server installed as build `build` and in use, `library` as the model library, and `devices`. */
+async function setUp(build: string, library: ModelEntry[], fake: object = {}, devices: GpuDevice[] = []): Promise<Setup> {
   root = await mkdtemp(join(tmpdir(), 'sdcpp-backend-'))
   for (const b of ['cpu', 'vulkan']) {
     const dir = join(root, 'engine', `${TAG}-${b}`)
@@ -114,7 +127,7 @@ async function setUp(build: string, library: ModelEntry[], fake: object = {}): P
   await chmod(join(root, 'ffmpeg'), 0o755)
   const processes = localProcesses(() => {})
   close = () => processes.close()
-  const gpu = localGpu()
+  const gpu = localGpu(devices)
   const programs = new Map<Supervised, string>()
   let registered: Backend | null = null
   activate({
@@ -150,6 +163,9 @@ async function setUp(build: string, library: ModelEntry[], fake: object = {}): P
   })
   return { backend, work, gpu, programs, told }
 }
+
+/** The arguments sd-server was started with last. */
+const argsOf = async (work: string) => JSON.parse(await readFile(join(work, 'args.json'), 'utf8')) as string[]
 
 const request = (rest: Partial<GenerateRequest>): GenerateRequest => ({
   kind: 'image',
@@ -203,7 +219,7 @@ it('leaves one sd-server running, of the build chosen last, when the build is ch
 })
 
 describe('runs', () => {
-  it.each<[string, ModelEntry[], string[]]>([
+  it.each<[string, ModelEntry[], string[], GpuDevice[]?]>([
     ['an SDXL checkpoint', [SDXL], ['--model', SDXL.path]],
     [
       'a Flux GGUF that only its header names, with its parts',
@@ -212,16 +228,17 @@ describe('runs', () => {
     ],
     [
       'FLUX.2 klein 4B, with its parts',
-      [KLEIN, QWEN3, FLUX2_VAE],
+      KLEIN_PARTS,
       ['--diffusion-model', KLEIN.path, '--llm', QWEN3.path, '--vae', FLUX2_VAE.path],
+      [card()],
     ],
-  ])('makes a picture with %s, starting sd-server with its files', async (_, library, args) => {
-    const { backend, work } = await setUp('cpu', library)
+  ])('makes a picture with %s, starting sd-server with its files', async (_, library, args, devices) => {
+    const { backend, work } = await setUp('cpu', library, {}, devices)
     const made = await backend.generate(request({ model: library[0]!.path }), job())
 
     expect(made).toMatchObject({ seed: 5, outputs: [{ kind: 'image', mime: 'image/png', width: 64, height: 48 }] })
     await access(made.outputs[0]!.file)
-    expect(JSON.parse(await readFile(join(work, 'args.json'), 'utf8')).slice(-args.length)).toEqual(args)
+    expect((await argsOf(work)).slice(-args.length)).toEqual(args)
   })
 
   // A recipe keeps the settings it had for another model, none of which FLUX.2 klein takes.
@@ -231,7 +248,7 @@ describe('runs', () => {
     ['three pictures to follow', { references: ['a', 'b', 'c'] }, ['a', 'b', 'c']],
     ['a picture to change as the words say', { task: 'instruct-edit', references: ['a'] }, ['a']],
   ])('asks FLUX.2 klein 4B for a picture from %s in its own four steps, without the settings it takes none of', async (_, asked, sent) => {
-    const { backend, work } = await setUp('cpu', [KLEIN, QWEN3, FLUX2_VAE])
+    const { backend, work } = await setUp('cpu', KLEIN_PARTS, {}, [card()])
     const references = await Promise.all(
       (asked.references ?? []).map(async (name) => {
         await writeFile(join(root, name), name)
@@ -257,11 +274,52 @@ describe('runs', () => {
   })
 
   it('refuses a picture larger than FLUX.2 klein 4B draws, saying how large it may be', async () => {
-    const { backend } = await setUp('cpu', [KLEIN, QWEN3, FLUX2_VAE])
+    const { backend } = await setUp('cpu', KLEIN_PARTS, {}, [card()])
     await expect(backend.check!(request({ model: KLEIN.path, width: 1536, height: 1536 }), {})).resolves.toEqual({
       ok: false,
       reason: '尺寸过大：该模型最多画约 100 万像素，如 1024×1024',
     })
+  })
+
+  const draw = (backend: Backend) => backend.generate(request({ model: KLEIN.path }), job())
+
+  it('keeps FLUX.2 klein 4B within what is free of the card, in the same server until another program takes some of it', async () => {
+    const gpu = card(0.5)
+    const { backend, work, programs } = await setUp('vulkan', KLEIN_PARTS, {}, [gpu])
+    const limits: string[][] = []
+    const servers: unknown[] = []
+    for (const used of [0.5, 0.75, 2.5]) {
+      gpu.usedBytes = used * GIB
+      await draw(backend)
+      limits.push((await argsOf(work)).slice(-2))
+      servers.push([...programs.keys()][0])
+    }
+    expect(limits).toEqual([
+      ['--max-vram', '5'],
+      ['--max-vram', '5'],
+      ['--max-vram', '4'],
+    ])
+    expect([servers[1] === servers[0], servers[2] === servers[0]]).toEqual([true, false])
+  })
+
+  it('does not start FLUX.2 klein 4B with less free than it runs in, saying how much it needs and there is', async () => {
+    const { backend } = await setUp('vulkan', KLEIN_PARTS, {}, [card(4.25)])
+    await expect(draw(backend)).rejects.toMatchObject({ code: 'memory_taken', message: '显存不足：需要 5.0 GB，可用 3.7 GB' })
+  })
+
+  it('says how much must be free when the card was too full for a picture, and measures it anew for the next', async () => {
+    // As sd.cpp words it for a part of the model it cannot get onto the card, with the limit it was given.
+    const error =
+      'flux segment 3/9 (double_blocks.2) failed during weight loading: execution engine cannot make enough memory available on CUDA0: ' +
+      'need 1412.00 MB device / 1500.00 MB budget, available 2100.00 MB device / 900.00 MB budget'
+    const gpu = card(2.5)
+    const { backend, work } = await setUp('vulkan', KLEIN_PARTS, { error }, [gpu])
+    await expect(draw(backend)).rejects.toMatchObject({ code: 'out_of_memory', message: '显存不足：需要 6.5 GB，可用 5.5 GB' })
+
+    await writeFile(join(work, 'fake.json'), '{}')
+    gpu.usedBytes = 1.5 * GIB
+    await draw(backend)
+    expect((await argsOf(work)).slice(-2)).toEqual(['--max-vram', '5'])
   })
 
   it.each([

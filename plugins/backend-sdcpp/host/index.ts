@@ -16,15 +16,17 @@ import type {
   BackendCatalog,
   CheckResult,
   GenerateRequest,
+  GpuDevice,
   JobContext,
   Library,
   Made,
   PluginContext,
   Supervised,
 } from '@picreation/plugin-api'
-import { SdClient, type Job } from './client.ts'
+import { CardFull, SdClient, type Job } from './client.ts'
 import { Engines, supervise, type Server } from './engine.ts'
 import { readHeader, type Header } from './header.ts'
+import { GIB, holds, inUse, neededFor, roomOn, tooLittle, WORKING, type Room } from './memory.ts'
 import { choicesFrom, wantsHeader, type Found, type Model } from './models.ts'
 import { Offers, withOffers } from './offers.ts'
 import { progressOf, SAMPLER_NAMES, SCHEDULER_NAMES, submission, type Extras, type Submission } from './request.ts'
@@ -37,7 +39,7 @@ const NO_MODELS = '未找到可用的模型：在「模型库」中导入 SD 1.5
  * a megapixel for a picture and for every frame of a video. Asking too much only has other runtimes free memory
  * needlessly; asking too little ends the run out of memory.
  */
-const HEADROOM = { image: 3 * 2 ** 30, video: 6 * 2 ** 30 }
+const HEADROOM = { image: 3 * GIB, video: 6 * GIB }
 
 interface Picture {
   images?: { b64_json: string }[]
@@ -53,6 +55,8 @@ interface Video {
 interface Running {
   dir: string
   args: string[]
+  /** For a model kept within what is free of the card. */
+  room?: Room
   program: Supervised
   ready(): Promise<Server>
 }
@@ -81,6 +85,8 @@ class SdcppBackend implements Backend {
   readonly library: Library
   readonly #engines: Engines
   readonly #context: PluginContext
+  /** The machine's GPUs, whose sizes say which models are too large for it; undefined when the driver does not answer. */
+  readonly #devices: Promise<GpuDevice[] | undefined>
   readonly #listeners = new Set<() => void>()
   #found: Found = choicesFrom([])
   /** The latest look through the library, which a check or a run waits for, so a model just imported is known. */
@@ -102,6 +108,10 @@ class SdcppBackend implements Backend {
 
   constructor(context: PluginContext) {
     this.#context = context
+    this.#devices = context.gpu.devices().catch((error: Error) => {
+      context.log(`无法读取显卡信息，模型不按显存大小区分：${error.message}`, 'warn')
+      return undefined
+    })
     this.#engines = new Engines(context.dataDir, {
       downloads: context.downloads,
       archive: context.archive,
@@ -129,9 +139,10 @@ class SdcppBackend implements Backend {
         const header = await this.#header(m.path, m.format, m.size, m.modified)
         if (header) headers.set(m.path, header)
       }
+      const devices = await this.#devices
       for (const path of this.#headers.keys()) if (!entries.some((m) => m.path === path)) this.#headers.delete(path)
       if (seen !== this.#finds) return
-      this.#found = choicesFrom(entries, headers)
+      this.#found = choicesFrom(entries, headers, devices)
       this.#changed()
     })()
     return this.#finding
@@ -215,7 +226,7 @@ class SdcppBackend implements Backend {
       }
       this.#say(undefined, '正在启动引擎')
       try {
-        await this.#launch([])
+        await this.#launch()
         if (stale()) return
         this.#version = this.#engines.engine()?.tag
         this.#say(undefined)
@@ -225,23 +236,63 @@ class SdcppBackend implements Backend {
     })
   }
 
-  /** The server of the engine in use with `args`: the one that runs, or a new one in its place. */
-  async #launch(args: string[]): Promise<Server> {
+  /** The server of the engine in use for `model`, or for none yet: the one that runs, or a new one in its place. */
+  async #launch(model?: Model): Promise<Server> {
     const engine = this.#engines.engine()
     if (!engine) throw new Error(NO_ENGINE)
+    const args = model?.args ?? []
     const running = this.#running
-    if (running?.dir === engine.dir && running.args.join('\0') === args.join('\0')) return running.ready()
+    const same = running?.dir === engine.dir && running.args.join('\0') === args.join('\0')
+    if (same && (await this.#fits(running))) return running.ready()
     this.#running = null
     await running?.program.dispose()
-    const server = supervise(this.#context.process, engine, join(this.#context.dataDir, 'work'), args)
-    this.#running = { dir: engine.dir, args, program: server.program, ready: () => server.ready() }
+    if (running?.room) this.#context.gpu.holding(0)
+    const room = engine.variant === 'cpu' ? undefined : await this.#room(model)
+    const limit = room?.limit === undefined ? [] : ['--max-vram', String(room.limit)]
+    const server = supervise(this.#context.process, engine, join(this.#context.dataDir, 'work'), [...args, ...limit])
+    this.#running = { dir: engine.dir, args, ...(room ? { room } : {}), program: server.program, ready: () => server.ready() }
     return server.ready()
+  }
+
+  /** Whether the server can take another run of its model as it is: one stopped or never run may have more or less of the card now. */
+  async #fits({ room, program }: Running): Promise<boolean> {
+    return !room || (program.state() === 'ready' && holds(room, inUse(await this.#context.gpu.devices())))
+  }
+
+  /** What the card has for `model` now, when it is one kept within what is free; throws when that is too little to start. */
+  async #room(model: Model | undefined): Promise<Room | undefined> {
+    if (!model?.least) return undefined
+    const room = roomOn(await this.#context.gpu.devices(), model.bytes)
+    if (room && room.free < model.least.free)
+      throw Object.assign(new Error(tooLittle(model.least.free, room.free)), { code: 'memory_taken' })
+    return room
   }
 
   #failed(what: string, error: unknown): void {
     const message = `${what}：${error instanceof Error ? error.message : String(error)}`
     this.#context.log(message, 'error')
     this.#say(message)
+  }
+
+  /** Notes what is in use once a run is over, by which the next one tells what others took or gave back since. */
+  async #settle(): Promise<void> {
+    const running = this.#running
+    if (!running?.room) return
+    running.room.used = await this.#context.gpu.devices().then(inUse, (error: Error) => {
+      this.#context.log(`无法读取显存占用，下次生成时重新启动引擎：${error.message}`, 'warn')
+      return undefined
+    })
+  }
+
+  /**
+   * A run's failure for lack of the card's memory, saying how much must be free where that is known. The server stops,
+   * so the next run measures the card anew, and has more of it than one that follows another in the same server.
+   */
+  async #full(error: CardFull): Promise<Error> {
+    const room = this.#running?.room
+    if (!room) return error
+    await this.free()
+    return Object.assign(new Error(tooLittle(neededFor(room, error.short), room.free)), { code: error.code })
   }
 
   /**
@@ -257,6 +308,7 @@ class SdcppBackend implements Backend {
   #unrunnable(r: GenerateRequest, model: Model | undefined): string | undefined {
     if (!model) return '未找到该模型的文件'
     if (model.unsupported) return `stable-diffusion.cpp 暂不支持 ${model.unsupported}`
+    if (model.needs) return `该模型${model.needs}`
     if (model.missing.length) return `缺少 ${model.missing.join('、')}：在「模型库」中下载或导入`
     if (r.kind !== model.kind) return `${model.name} 只能生成${model.kind === 'video' ? '视频' : '图片'}`
     if (r.width * r.height > (model.pixels ?? Infinity)) return '尺寸过大：该模型最多画约 100 万像素，如 1024×1024'
@@ -291,12 +343,13 @@ class SdcppBackend implements Backend {
     const ffmpeg = model.kind === 'video' ? await this.#context.components.need('ffmpeg') : undefined
     const gpu = this.#engines.engine()?.variant !== 'cpu'
     const seed = r.seed ?? randomInt(2 ** 31)
-    const lease = gpu ? await this.#context.gpu.acquire({ bytes: model.bytes + HEADROOM[model.kind], label: model.name, signal }) : null
+    const bytes = model.bytes + (model.least ? WORKING : HEADROOM[model.kind])
+    const lease = gpu ? await this.#context.gpu.acquire({ bytes, label: model.name, signal }) : null
     let job: Submission
     let result: unknown
     try {
       progress({ phase: '启动引擎' })
-      const sd = new SdClient(await after(this.#starts, () => this.#launch(model.args)))
+      const sd = new SdClient(await after(this.#starts, () => this.#launch(model)))
       const capabilities = await sd.capabilities()
       const preview = !!r.preview && (capabilities.preview_modes ?? []).includes('proj')
       const format = (capabilities.output_formats_by_mode?.['vid_gen'] ?? []).includes('webm') ? 'webm' : 'avi'
@@ -313,8 +366,11 @@ class SdcppBackend implements Backend {
         progress({ ...progressOf(p), ...(fresh ? { preview: true } : {}) })
       })
       // Where the driver does not say what each process holds (Windows), this is how the kernel knows.
-      if (gpu) this.#context.gpu.holding(model.bytes)
+      if (gpu) this.#context.gpu.holding(Math.min(model.bytes, (this.#running?.room?.limit ?? Infinity) * GIB))
+    } catch (error) {
+      throw error instanceof CardFull ? await this.#full(error) : error
     } finally {
+      await this.#settle()
       lease?.release()
     }
     return model.kind === 'video' ? this.#video(r.dir, result as Video, ffmpeg!, seed, job) : this.#picture(r.dir, result as Picture, seed)

@@ -6,11 +6,13 @@
  * its shapes). The library does not open GGUF files, so their family is what their header says, else their file name;
  * one of neither runs as a whole checkpoint, as sd.cpp's own conversions are, named as the user named it. A model whose
  * parts are not all there is still listed, saying which are missing, so the user sees what to fetch; so is a variant
- * of a family this backend does not run yet, such as Wan's image-to-video models, saying what it is. Both are refused.
+ * of a family this backend does not run yet, such as Wan's image-to-video models, saying what it is, and one that needs
+ * a larger card than the machine has. All are refused.
  */
 import { basename } from 'node:path'
-import type { Capability, Limits, ModelChoice, ModelEntry, ModelKind } from '@picreation/plugin-api'
+import type { Capability, GpuDevice, Limits, ModelChoice, ModelEntry, ModelKind } from '@picreation/plugin-api'
 import type { Header } from './header.ts'
+import { GIB, gib, picturesOn, tooSmall, type Least } from './memory.ts'
 
 type Tensors = Header['tensors']
 
@@ -193,9 +195,11 @@ interface Family {
   distilled?: boolean
   /** The steps it was distilled to: it samples with these and its own schedule, and no setting of the recipe's has a say. */
   steps?: number
-  /** What it does, when not the catalog's; the first is what a variant this backend does not run is listed as. */
+  /** What it needs of the card's memory at least, for one kept within what is free (memory.ts). */
+  least?: Least
+  /** What it does, when not the catalog's; the first is what one that does not run here is listed as. */
   capabilities?: Capability[]
-  imageInputs?: ModelChoice['imageInputs']
+  imageInputs?: { mode: 'references'; maxImages: number }
   takes?: ModelChoice['takes']
   limits?: Limits
   /**
@@ -243,6 +247,7 @@ const FAMILIES: Record<string, Family> = {
     parts: [QWEN3_4B, FLUX2_VAE],
     grid: 16,
     steps: 4,
+    least: { free: 5 * GIB, shared: 16 * GIB },
     capabilities: ['text-to-image', 'references', 'instruct-edit'],
     imageInputs: { mode: 'references', maxImages: 4 },
     takes: ['prompt', 'seed', 'size'],
@@ -283,6 +288,10 @@ export interface Model {
   steps?: number
   /** The most pixels it draws at once, when it has such a limit. */
   pixels?: number
+  /** What it needs of the card's memory at least, when it is kept within what is free. */
+  least?: Least
+  /** What it needs, in words, when the machine's cards are too small for it. */
+  needs?: string
   /** The parts the library lacks, by name. */
   missing: string[]
   /** What it is, said after 暂不支持, when it is a variant this backend does not run. */
@@ -294,8 +303,6 @@ export interface Found {
   /** By choice id. */
   runs: Map<string, Model>
 }
-
-const gib = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GB`
 
 const READ: ReadonlySet<ModelKind> = new Set(['model', 'video', 'text-encoder', 'vae', 'other'])
 
@@ -319,8 +326,11 @@ function familyOf(m: ModelEntry, header: Header | undefined): { id?: string; fam
   return m.kind === 'other' ? null : { family: UNKNOWN_GGUF }
 }
 
-/** The models among `entries` that sd-server runs, with what `headers`, by path, says of them. */
-export function choicesFrom(entries: ModelEntry[], headers: ReadonlyMap<string, Header> = new Map()): Found {
+/**
+ * The models among `entries` that sd-server runs on the machine's `devices`, with what `headers`, by path, says of them.
+ * Without `devices`, as when a driver does not answer, none is too large.
+ */
+export function choicesFrom(entries: ModelEntry[], headers: ReadonlyMap<string, Header> = new Map(), devices?: GpuDevice[]): Found {
   const found: Found = { models: [], runs: new Map() }
   for (const m of entries) {
     const header = headers.get(m.path)
@@ -341,8 +351,9 @@ export function choicesFrom(entries: ModelEntry[], headers: ReadonlyMap<string, 
         bytes += file.size
       }
     }
-    const said = unsupported ? [`暂不支持 ${unsupported}`] : missing.length ? [`缺少 ${missing.join('、')}`] : []
-    const { capabilities, imageInputs, takes, limits, steps } = family
+    const { capabilities, imageInputs, takes, limits, steps, least } = family
+    const needs = least && !unsupported ? tooSmall(devices, least) : undefined
+    const said = unsupported ? [`暂不支持 ${unsupported}`] : needs ? [needs] : missing.length ? [`缺少 ${missing.join('、')}`] : []
     found.models.push({
       id: m.path,
       name: m.card.name,
@@ -350,15 +361,15 @@ export function choicesFrom(entries: ModelEntry[], headers: ReadonlyMap<string, 
       note: [family.name, gib(m.size), ...said].join(' · '),
       file: m.path,
       ...(id ? { family: id } : {}),
-      // One it does not run is listed for what it is, and no edit is to pick it as a model that can.
-      ...(capabilities ? { capabilities: unsupported ? capabilities.slice(0, 1) : capabilities } : {}),
-      ...(imageInputs ? { imageInputs } : {}),
+      // One that does not run is listed for what it is, and no edit is to pick it as a model that can.
+      ...(capabilities ? { capabilities: unsupported || needs ? capabilities.slice(0, 1) : capabilities } : {}),
+      ...(imageInputs ? { imageInputs: { ...imageInputs, maxImages: picturesOn(devices, imageInputs.maxImages) } } : {}),
       ...(takes ? { takes } : {}),
       ...(limits ? { limits } : {}),
     })
     const run: Model = { name: m.card.name, kind: family.kind, args, bytes, grid: family.grid, distilled: !!family.distilled, missing }
-    const own = { ...(steps ? { steps } : {}), ...(limits?.pixels ? { pixels: limits.pixels.max } : {}) }
-    found.runs.set(m.path, { ...run, ...own, ...(unsupported ? { unsupported } : {}) })
+    const own = { ...(steps ? { steps } : {}), ...(limits?.pixels ? { pixels: limits.pixels.max } : {}), ...(least ? { least } : {}) }
+    found.runs.set(m.path, { ...run, ...own, ...(unsupported ? { unsupported } : {}), ...(needs ? { needs } : {}) })
   }
   return found
 }

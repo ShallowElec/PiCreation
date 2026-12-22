@@ -9,11 +9,13 @@ import { ModelMissing } from './backend'
 import { codec, writePicture } from './codec'
 import { Contributions } from './contributions'
 import { EditSteps, type ContributedStep, type EditStepsDeps, type StepInput, type StepInvoke } from './editSteps'
+import { runFailure } from './gpu/fixes'
 import type { StepRunScope } from './plugin-host/protocol'
-import type { InvokeOptions } from './pluginHost'
+import { PluginError, type InvokeOptions } from './pluginHost'
 import { RequestFolders } from './requestFolders'
 import type { RunOrigin } from './runs'
 import type { LedgerEntry } from './ledger'
+import type { GpuState } from './shared/api'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { defaultRecipe } from './shared/image'
 import { SpendGate, type Spending } from './spend'
@@ -67,6 +69,14 @@ const CLIP: EditStepContribution = {
   needs: [],
   settings: {},
   defaults: {},
+}
+
+/** ComfyUI holds 3 GB of the graphics card's memory. */
+const GPU: GpuState = {
+  devices: [],
+  holders: [{ plugin: 'picreation.backend-comfyui', name: 'ComfyUI', bytes: 3 * 2 ** 30, busy: false }],
+  others: [],
+  pressure: 'high',
 }
 
 type Handler = (args: unknown[], options?: InvokeOptions) => unknown
@@ -154,6 +164,7 @@ function editSteps(
     assetPath: (asset) => join(ROOT, asset),
     requests,
     spend,
+    failure: (error) => runFailure(error, { settings: [], gpu: GPU }),
   })
 }
 
@@ -519,6 +530,34 @@ describe('EditSteps.run', () => {
     )
     await steps.run(job([step('s')]), { signal: new AbortController().signal, progress: () => {}, store: storing(), origin: PERSON })
     expect(engineSignal?.aborted).toBe(true)
+  })
+
+  it.each<[string, (error: Error) => string, object]>([
+    [
+      'the engine call’s own failure and what can be done about it, when its plugin passes the words on',
+      (error) => error.message,
+      { message: '显存不足', fixes: [{ label: '释放「ComfyUI」占用的 3.0 GB 并重试' }] },
+    ],
+    ['the words of its plugin, when it has its own', (error) => `抠图失败（${error.message}）`, { message: '抠图失败（显存不足）' }],
+  ])('fails a run whose engine call ran out of memory with %s', async (_, words, failure) => {
+    const full = new PluginError('显存不足', 'picreation.backend-sdcpp', 'out_of_memory', [])
+    const steps: EditSteps = editSteps(
+      {
+        // A plugin's process hears of a call that failed in words alone.
+        'cut.run': async ([, scope]) => {
+          const call = steps.engine(PLUGIN, (scope as StepRunScope).run, 'remove-background', {})
+          return call.catch((error: Error) => Promise.reject(new Error(words(error))))
+        },
+      },
+      { task: () => Promise.reject(full) },
+    )
+    const running = steps.run(job([step('s')]), {
+      signal: new AbortController().signal,
+      progress: () => {},
+      store: storing(),
+      origin: PERSON,
+    })
+    await expect(running).rejects.toMatchObject(failure)
   })
 
   const usd = (amount: number) => ({ amount, currency: 'USD' })

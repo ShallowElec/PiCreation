@@ -7,6 +7,7 @@
  */
 import type { CancelSignal } from '@picreation/plugin-api'
 import type { Server } from './engine.ts'
+import { GIB, gib } from './memory.ts'
 
 export interface JobProgress {
   stage: string
@@ -42,11 +43,35 @@ function reason(text: string): string {
   }
 }
 
-/** A failed job's error in words for the user; sd.cpp's message stays for the details. */
-function explain(error: Job['error']): string {
+/** What sd.cpp says when a part of a run fits neither the card nor its limit: what it needs of each, and what each has left. */
+const CARD_FULL =
+  /need ([\d.]+) MB device \/ ([\d.]+) MB budget, available (?:([\d.]+) MB|unknown) device \/ (?:([\d.]+) MB|unlimited) budget/
+/** What it says when the computer's own memory does not hold what the card has no room for. */
+const RAM_FULL = /RAM \w+ capacity exceeded|^out of memory$/
+
+/** A run that needed `short` bytes more of the card's memory than it could have. */
+export class CardFull extends Error {
+  /** The app's code for it (`RunError`). */
+  readonly code = 'out_of_memory'
+  readonly short: number
+
+  constructor(short: number) {
+    super(`显存不足：还需 ${gib(short)}`)
+    this.short = short
+  }
+}
+
+/** A failed job's error in words for the user; sd.cpp's message stays for what the app has no words for. */
+function explain(error: Job['error']): Error {
   const message = error?.message ?? '未知错误'
-  if (error?.code === 'out_of_memory') return `显存不足：减小尺寸或时长后重试（${message}）`
-  return `stable-diffusion.cpp 生成失败：${message}`
+  const full = CARD_FULL.exec(message)
+  if (full) {
+    const [needed, allowed, free, left] = full.slice(1).map((mb) => Number(mb ?? Infinity) * 2 ** 20)
+    // Less than a tenth of a GB would read as none.
+    return new CardFull(Math.max(needed! - free!, allowed! - left!, GIB / 10))
+  }
+  if (RAM_FULL.test(message)) return new Error('内存不足：关闭其他程序后重试')
+  return new Error(`stable-diffusion.cpp 生成失败：${message}`)
 }
 
 /** Resolves after `ms`, or at once when `signal` aborts, so a run called off is cancelled without waiting a poll. */
@@ -93,7 +118,7 @@ export class SdClient {
         await this.#call('POST', `${path}/cancel`)
       }
       const job = await this.#call<Job>('GET', path)
-      if (job.status === 'failed') throw new Error(explain(job.error))
+      if (job.status === 'failed') throw explain(job.error)
       if (signal.aborted && (job.status === 'cancelled' || job.status === 'completed')) throw signal.reason
       if (job.status === 'cancelled') throw new Error('stable-diffusion.cpp 取消了这次生成')
       if (job.status === 'completed') return job.result

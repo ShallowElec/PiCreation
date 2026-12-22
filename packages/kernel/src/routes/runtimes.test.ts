@@ -22,7 +22,7 @@ const FIXES: Fix[] = [
 
 /**
  * The calls over a fake PythonEnvs that lists plugin `picreation.a`'s one environment, the plugin turned on or off,
- * and a session whose node `n` failed with FIXES.
+ * and a session whose node `n` failed with FIXES, and node `s` on its edit steps with the same.
  */
 function serve(enabled = true) {
   const contributions = new Contributions(APP_MANIFEST, () => {})
@@ -54,7 +54,13 @@ function serve(enabled = true) {
     }),
   }
   const session = {
-    runs: { fix: (node: string, index: number) => (node === 'n' ? FIXES[index] : undefined) },
+    runs: {
+      fix: (node: string, index: number) => {
+        const kind = node === 'n' ? ('generate' as const) : node === 's' ? ('steps' as const) : undefined
+        const fix = FIXES[index]
+        return kind && fix && { kind, fix }
+      },
+    },
     execute: vi.fn((_request: Request, _principal: Principal | undefined): Outcome => ({ ok: true, result: undefined, rev: 1 })),
   }
   const plugins = { saveSetting: vi.fn(async () => {}) }
@@ -144,6 +150,12 @@ describe('runtimes routes', () => {
     expect(spend.run.mock.calls).toEqual(
       [0, 1, 2].map(() => [{ actor: 'user', account: 'owner', kind: 'generate', nodes: ['n'], client: 'page' }]),
     )
+  })
+
+  it('applyFix starts the edit steps again, not the picture, when it was they that failed', async () => {
+    const { spend, call } = serve()
+    await call('applyFix', 's', 0)
+    expect(spend.run.mock.calls).toEqual([[expect.objectContaining({ kind: 'steps', nodes: ['s'] })]])
   })
 
   it("applyFix lets a person who may edit and run change the recipe, as their own step, but not free another runtime's memory", async () => {

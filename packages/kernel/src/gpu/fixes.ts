@@ -53,7 +53,8 @@ export interface Failure {
 
 /** What the fixes are made from: the recipe the run had, its model's limits, its plugin's settings and the GPU. */
 export interface FixContext {
-  recipe: Recipe
+  /** Left out for an edit step, whose size and length are its input's. */
+  recipe?: Recipe
   limits?: Limits
   settings: PluginSetting[]
   gpu: GpuState
@@ -62,13 +63,15 @@ export interface FixContext {
 /** The message to show for `failure`, and the fixes for it in the order they are offered. */
 export function fixesFor(failure: Failure, context: FixContext): { message: string; fixes: Fix[] } {
   const own = failure.fixes.flatMap((f) => pluginFix(f, failure.plugin, context.settings))
-  if (failure.code !== 'out_of_memory') return { message: failure.message, fixes: own }
-  const { recipe, limits, gpu } = context
+  if (failure.code !== 'out_of_memory' && failure.code !== 'memory_taken') return { message: failure.message, fixes: own }
+  const { limits, gpu } = context
+  // What does not start in the memory that is free does not start for a smaller picture either.
+  const recipe = failure.code === 'memory_taken' ? undefined : context.recipe
   const free = gpu.holders
     .filter((h) => h.plugin !== failure.plugin && h.bytes >= FREEABLE)
     .map((h): Fix => ({ label: `释放「${h.name}」占用的 ${gb(h.bytes)} 并重试`, action: { kind: 'free', plugin: h.plugin } }))
-  const size = smallerSize(recipe, limits)
-  const duration = recipe.output === 'video' ? shorterDuration(recipe.duration, limits) : undefined
+  const size = recipe && smallerSize(recipe, limits)
+  const duration = recipe?.output === 'video' ? shorterDuration(recipe.duration, limits) : undefined
   const fixes = [
     ...free,
     ...own,
@@ -80,6 +83,12 @@ export function fixesFor(failure: Failure, context: FixContext): { message: stri
   const held = others.reduce((sum, o) => sum + (o.bytes ?? 0), 0)
   const names = others.map((o) => o.name).join('、')
   return { message: `${failure.message}；其他程序占用 ${gb(held)}：${names}`, fixes }
+}
+
+/** `error`, with which a plugin said why its run failed, as the run's failure: its message and the fixes for it. */
+export function runFailure(error: PluginError, context: FixContext): RunFailure {
+  const { message, fixes } = fixesFor(error, context)
+  return new RunFailure(message, fixes)
 }
 
 /** A fix the plugin offers, kept only when it sets one of its own `choice` settings to another of its options. */
@@ -151,13 +160,12 @@ export function gpuRunner(runner: Runner, deps: GpuRunDeps): Runner {
       } catch (error) {
         if (!(error instanceof PluginError)) throw error
         const limits = deps.model(job.recipe.model, job.account)?.limits
-        const { message, fixes } = fixesFor(error, {
+        throw runFailure(error, {
           recipe: job.recipe,
           ...(limits ? { limits } : {}),
           settings: deps.settings(error.plugin),
           gpu: deps.gpu(),
         })
-        throw new RunFailure(message, fixes)
       }
     },
   }

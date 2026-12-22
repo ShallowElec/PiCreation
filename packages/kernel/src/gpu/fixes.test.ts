@@ -110,6 +110,15 @@ describe('fixesFor', () => {
     expect(message).toBe('显存不足；其他程序占用 2.0 GB：blender')
   })
 
+  it.each<[string, string, Partial<Recipe> | undefined]>([
+    ['a run that did not start for want of free memory, which no smaller picture would', 'memory_taken', {}],
+    ['an edit step, which has no size of its own', 'out_of_memory', undefined],
+  ])('offers to free memory and names other programs, but no smaller size, for %s', (_, code, over) => {
+    const { message, fixes } = fixesFor({ ...oom(), code }, { ...(over ? { recipe: recipe(over) } : {}), settings: [], gpu: GPU })
+    expect(labels(fixes)).toEqual(['释放「ComfyUI」占用的 3.0 GB 并重试'])
+    expect(message).toBe('显存不足；其他程序占用 2.0 GB：blender')
+  })
+
   it.each<[string, PluginFix, PluginSetting[]]>([
     ['a setting the plugin does not have', { ...LOW, setting: 'cache' }, [vram()]],
     ["another plugin's setting", LOW, [{ ...vram(), plugin: 'picreation.backend-comfyui' }]],

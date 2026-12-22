@@ -28,6 +28,7 @@ import { FileStore } from './fileStore'
 import { EditSteps } from './editSteps'
 import { FORMAT } from './formats'
 import { GpuArbiter } from './gpu/arbiter'
+import { runFailure } from './gpu/fixes'
 import { GpuMonitor } from './gpu/monitor'
 import { Gpu, probeProcesses } from './gpu/probe'
 import { ImageFormats } from './imageFormats'
@@ -765,6 +766,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     assetPath: (asset) => session?.project.assetPath(asset) ?? null,
     requests,
     spend: { run: (request, allowance) => spend.run(request, allowance) },
+    failure: (error) => runFailure(error, { settings: plugins.settingsOf(error.plugin), gpu: gpuMonitor.state() }),
   })
   const formats = new ImageFormats({
     contributions,

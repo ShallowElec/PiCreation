@@ -279,9 +279,11 @@ export class RunQueue {
     if (listed.join('\n') !== this.#listed) this.#changed()
   }
 
-  /** Fix `index` of those `node`'s failed run offers; undefined once it runs again, or for no such fix. */
-  fix(node: string, index: number): Fix | undefined {
-    return this.#failed.get(node)?.fixes[index]
+  /** Fix `index` of those `node`'s failed run offers, and the kind of run to start again; undefined once it runs again, or for no such fix. */
+  fix(node: string, index: number): { kind: RunKind; fix: Fix } | undefined {
+    const failed = this.#failed.get(node)
+    const fix = failed?.fixes[index]
+    return fix && { kind: failed.kind, fix }
   }
 
   /** The newest preview PNG of `node`'s run; null when it is not running or has none yet. */

@@ -3,9 +3,9 @@
 // only with a key from --api-key-file, as Authorization: Bearer or X-Api-Key. In its working folder it writes the
 // address it listens on to listening.json, the arguments it was started with to args.json, and each request to the
 // native API to requests.jsonl; fake.json there, when a test writes one, gives the video formats its capabilities
-// list, and `cancelMs` how long a job cancelled keeps generating, as a real one does until its next step. A job is done
-// at the first look, a picture as a PNG of the size asked, a video as the format asked; a job whose prompt is `wait`
-// samples until it is cancelled.
+// list, `cancelMs` how long a job cancelled keeps generating, as a real one does until its next step, and `error` the
+// message every job fails with. A job is done at the first look, a picture as a PNG of the size asked, a video as the
+// format asked; a job whose prompt is `wait` samples until it is cancelled.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 
@@ -70,9 +70,11 @@ const server = createServer((req, res) => {
             }
       jobs.set(
         id,
-        body.prompt === 'wait'
-          ? { id, status: 'generating', progress: { stage: 'sampling', completed: 1, total: 2 } }
-          : { id, status: 'completed', result },
+        fake.error
+          ? { id, status: 'failed', error: { code: 'generation_failed', message: fake.error } }
+          : body.prompt === 'wait'
+            ? { id, status: 'generating', progress: { stage: 'sampling', completed: 1, total: 2 } }
+            : { id, status: 'completed', result },
       )
       return answer(202, { id, kind: submitted[1], status: 'queued' })
     }
