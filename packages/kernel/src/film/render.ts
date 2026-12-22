@@ -781,7 +781,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   /** The clips and sounds whose file breaks off, as a WebM does whose recorder crashed: FFmpeg takes that for its end, and only says so. */
   const incomplete = new Set<string>()
   /** Runs FFmpeg in the export's folder on what `inputs` names in turn, and answers how many frames it wrote. */
-  const ffmpeg = async (args: string[], inputs: string[] = [], progress?: (frames: number) => void): Promise<number> => {
+  const ffmpeg = async (args: string[], inputs: string[], progress?: (frames: number) => void): Promise<number> => {
     let frames = 0
     const report = await run(options.runtime, ['-loglevel', 'error', '-progress', 'pipe:1', ...args], {
       cwd: options.dir,
@@ -794,15 +794,16 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
       },
     })
     for (const line of report) {
-      const what = inputs[Number(/^\[in#(\d+)\/.*\] File ended prematurely/.exec(line)?.[1])]
-      if (what) incomplete.add(what)
+      // Which input it is of, FFmpeg says from 8.1 on.
+      const said = /^\[(?:in#(\d+)\/)?\S+ @ \w+\] File ended prematurely/.exec(line)
+      if (said) incomplete.add(inputs[Number(said[1])] ?? '部分素材')
     }
     return frames
   }
   /** After a run of several files failed: each is read by itself, and the first that cannot be is named. */
   const unreadable = async (files: { what: string; args: string[]; frames?: number }[]): Promise<KernelError | undefined> => {
     for (const { what, args, frames = 0 } of files) {
-      const read = await ffmpeg([...args, '-f', 'null', '-']).catch(() => -1)
+      const read = await ffmpeg([...args, '-f', 'null', '-'], [what]).catch(() => -1)
       if (options.signal?.aborted) return
       if (read < frames) return new KernelError('unavailable', `${what}无法读取`)
     }

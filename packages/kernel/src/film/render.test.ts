@@ -307,10 +307,11 @@ describe('film render', () => {
     expect((await damaged('warned about')).inspection.frames).toBe(48)
   })
   it.each([
-    ['镜头「B」', media('mp4', 'd')],
-    ['声音「录音」', media('wav', 'e')],
-  ])('warns once that the file of %s breaks off', async (what, file) => {
-    const { inspection } = await damaged('broken off', file)
+    ['镜头「B」', 'broken off', media('mp4', 'd')],
+    ['声音「录音」', 'broken off', media('wav', 'e')],
+    ['部分素材', 'broken off, says FFmpeg 8.0', media('mp4', 'd')],
+  ] as const)('warns once of %s when a file is %s', async (what, state, file) => {
+    const { inspection } = await damaged(state, file)
     expect(inspection.warnings).toEqual([{ code: 'incomplete-media', message: `${what}的文件不完整，请检查后再发布` }])
   })
   it.each(['of no known kind', 'without a picture that decodes', 'cut off'] as const)('names the clip whose file is %s', async (state) => {

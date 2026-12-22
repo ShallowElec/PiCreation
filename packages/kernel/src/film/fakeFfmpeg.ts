@@ -29,6 +29,7 @@ export function fakeFfmpeg(
     | 'without a picture that decodes'
     | 'cut off'
     | 'broken off'
+    | 'broken off, says FFmpeg 8.0'
     | 'tagged'
     | 'in mono'
     | 'short of sound'
@@ -77,8 +78,10 @@ export function fakeFfmpeg(
         return { code: 228, tail: ['Conversion failed!'] }
       }
       const inputs = args.filter((_, i) => args[i - 1] === '-i')
-      for (const [n, input] of inputs.entries())
+      for (const [n, input] of inputs.entries()) {
         if (state[input] === 'broken off') onLine?.('stderr', `[in#${n}/matroska,webm @ 0x55] File ended prematurely`)
+        if (state[input] === 'broken off, says FFmpeg 8.0') onLine?.('stderr', '[matroska,webm @ 0x55] File ended prematurely')
+      }
       // Every picture is trimmed to its frames, so they add up to what the run writes.
       const trims = [...args.join(' ').matchAll(/(start|end)_frame=(\d+)/g)]
       const frames = trims.reduce((sum, [, edge, at]) => sum + (edge === 'end' ? Number(at) : -Number(at)), 0)
