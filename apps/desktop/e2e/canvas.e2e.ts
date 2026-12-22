@@ -373,6 +373,39 @@ test('in the smallest window the other models an empty canvas offers show whole 
   }
 })
 
+test('the heading of an empty canvas keeps its place as the panel grows below it, which a low window takes only for as long', async () => {
+  const { app, window, start } = await smallFirstRun()
+  try {
+    /** The heading's top, once the panel has risen into place. */
+    const heading = () =>
+      start.evaluate(async (panel) => {
+        await Promise.all(panel.getAnimations().map((a) => a.finished))
+        return panel.querySelector('h2')!.getBoundingClientRect().top
+      })
+    const choose = start.getByRole('button', { name: '选择平台', exact: true })
+    const back = start.getByRole('button', { name: '云端平台', exact: true })
+    // The smallest window has no room for the platforms below the heading's place.
+    const low = await heading()
+    await choose.click()
+    await expect(back).toBeFocused()
+    expect(await heading()).toBeLessThan(low)
+    await back.click()
+    await expect(choose).toBeFocused()
+    expect(await heading()).toBe(low)
+
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1600, 1000))
+    await expect.poll(() => window.evaluate(() => [innerWidth, innerHeight])).toEqual([1600, 1000])
+    const high = await heading()
+    await choose.click()
+    const row = start.locator('.start-list > li').first()
+    await row.getByRole('button', { name: /^使用/ }).click()
+    await expect(row.getByRole('textbox')).toBeFocused()
+    expect(await heading()).toBe(high)
+  } finally {
+    await app.close()
+  }
+})
+
 test('下载 on an empty canvas makes a new picture of the words typed so far, which waits for what is downloaded', async () => {
   const { app, window, start } = await smallFirstRun()
   try {

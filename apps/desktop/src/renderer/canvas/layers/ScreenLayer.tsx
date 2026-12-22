@@ -131,7 +131,9 @@ export function ScreenLayer({
         {/* Steps aside for a new picture, and is as it was once that goes without being made. */}
         {empty && (
           <Activity mode={drafting ? 'hidden' : 'visible'}>
-            <Starters store={store} {...starting} />
+            <div className="start-room">
+              <Starters store={store} {...starting} />
+            </div>
           </Activity>
         )}
       </Mount>

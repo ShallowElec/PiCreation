@@ -2721,31 +2721,53 @@ body,
 }
 
 /*
- * What an empty canvas starts with (canvas/Starters.tsx), over the middle of the window and clear of the tool rail on
- * both sides, so it stays centred. It scrolls where the window has no room for all of it (useWheel.ts); a press in its
- * gaps still reaches the canvas it is drawn in, so a double-click there makes a picture. Its padding keeps the edges'
- * focus rings from being cut off.
+ * The room for what an empty canvas starts with: clear of the tool rail on both sides, so that is centred, and of what
+ * stands along the window's top and foot. The space above the panel, not the panel's own height, says where its head is:
+ * about the middle of the window for what it shows at first. So the panel grows downwards with its head in place, and
+ * what would reach below the room takes from that space, which it gives back.
+ */
+.start-room {
+  position: absolute;
+  inset: 58px 72px 72px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}
+
+.start-room::before {
+  content: '';
+  flex: 0 1 calc(46% - 191px);
+}
+
+/* One line that the canvas is empty has nothing below it to leave room for. */
+.start-room:has(.starters-empty)::before {
+  flex-basis: 46%;
+}
+
+/*
+ * What an empty canvas starts with (canvas/Starters.tsx). It scrolls where the window has no room for all of it
+ * (useWheel.ts); a press in its gaps still reaches the canvas it is drawn in, so a double-click there makes a picture.
+ * Its padding keeps the edges' focus rings from being cut off.
  */
 .starters {
-  position: absolute;
-  left: 50%;
-  top: 46%;
-  translate: -50% -50%;
   box-sizing: border-box;
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: 12px;
-  width: min(728px, calc(100% - 144px));
-  max-height: calc(92% - 116px);
+  width: min(728px, 100%);
+  max-height: 100%;
   padding: 4px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  pointer-events: auto;
   animation: starters-in var(--sr-gentle) var(--sr-drift) backwards;
 }
 
 @keyframes starters-in {
   from {
-    translate: -50% calc(-50% + 48px);
+    translate: 0 48px;
   }
 }
 
@@ -3259,8 +3281,8 @@ p.start-words {
 
 /* On a phone or in a narrow window everything goes under each other, and the panel scrolls. */
 @media (width < 640px) {
-  .starters {
-    width: calc(100% - 112px);
+  .start-room {
+    inset-inline: 56px;
   }
 
   .start-row,
