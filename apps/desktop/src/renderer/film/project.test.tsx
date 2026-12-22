@@ -15,6 +15,7 @@ import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
+import { goTo } from '../pages'
 import { keepOpened, Store } from '../store'
 import { useFilm, type FilmEditor } from './project'
 
@@ -171,6 +172,17 @@ it.each<[string, (page: ReturnType<typeof open>) => void, string]>([
     expect(await page.read().flush()).toBe(true)
   })
   expect([nameIn(page.stored()), page.read().status, page.read().error]).toEqual(['粗剪', 'saved', ''])
+})
+
+it.each([
+  ['leaves the page once an edit is saved', true, 'canvas', '粗剪'],
+  ['stays on the page while an edit cannot be saved', false, 'edit', '剪辑 1'],
+])('%s', async (_, online, workspace, stored) => {
+  const page = open()
+  act(() => page.store.set({ workspace: 'edit', online }))
+  await page.edit(named('粗剪'))
+  await act(async () => void (await goTo(page.store, {})))
+  expect([page.store.state.workspace, nameIn(page.stored())]).toEqual([workspace, stored])
 })
 
 it('takes the cut as unchanged while others change the rest of the film, as a transcription that lands asks', () => {

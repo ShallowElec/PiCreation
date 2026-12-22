@@ -8,8 +8,10 @@ import { createPortal } from 'react-dom'
 import { send } from '../actions/commands'
 import { randomId } from '../bridge'
 import * as icon from '../icons'
+import { goTo } from '../pages'
 import { holds, useStore, type Store } from '../store'
 import { toast } from '../toast'
+import { saveAll } from '../unsaved'
 import { Library } from './Library'
 import { AgentAccess } from './AgentAccess'
 import { ShotPanel } from './ShotPanel'
@@ -17,7 +19,7 @@ import { StoryHistory } from './StoryHistory'
 import { useFilm, type FilmEditor } from './project'
 import './project.css'
 
-export function Episodes({ editor, readonly, before }: { editor: FilmEditor; readonly: boolean; before?: () => Promise<boolean> }) {
+export function Episodes({ editor, readonly }: { editor: FilmEditor; readonly: boolean }) {
   const { film } = editor
   const episode = activeEpisode(film)
   const [open, setOpen] = useState(false)
@@ -33,7 +35,7 @@ export function Episodes({ editor, readonly, before }: { editor: FilmEditor; rea
   const choose = async (id: string, title?: string) => {
     setPending(true)
     try {
-      if (before && !(await before())) return
+      if ((await saveAll()).length) return
       if (await editor.open(id, title)) close()
       else setError('无法切换剧集')
     } finally {
@@ -173,19 +175,17 @@ async function addCard(store: Store, source: FilmSource) {
   if (!result.ok) return
   // The canvas looks for the card it is to show among what it draws.
   await store.caughtUp()
-  store.set({ workspace: 'canvas', storyAt: null, showNode: (result.result as { id: string }).id })
+  await goTo(store, { card: (result.result as { id: string }).id })
 }
 
 export function ProjectTools({
   store,
   story,
-  before,
   shotId,
   onLocate,
 }: {
   store: Store
   story?: StoryDraft
-  before?: () => Promise<boolean>
   shotId?: string
   onLocate?: (start: number, end: number) => void
 }) {
@@ -201,19 +201,13 @@ export function ProjectTools({
   const failed = [...runs.values()].filter((run) => run.state === 'failed' && doc.nodes[run.node]?.params['shotId']).length
   const close = () => setPanel(undefined)
   const open = async (next: typeof panel) => {
-    if (before && !(await before())) return
-    if (!(await editor.flush())) return
+    if ((await saveAll()).length) return
     setFocus(shotId)
     setPanel(next === panel ? undefined : next)
   }
-  const showCard = async (id: string) => {
-    if (before && !(await before())) return
-    close()
-    store.set({ workspace: 'canvas', storyAt: null, showNode: id })
-  }
   return (
     <>
-      <Episodes editor={editor} readonly={readonly} {...(before ? { before } : {})} />
+      <Episodes editor={editor} readonly={readonly} />
       {story && mode === 'script' && (
         <button type="button" className="film-tool" onClick={() => void open('history')}>
           <icon.Clock />
@@ -269,7 +263,7 @@ export function ProjectTools({
                 readOnly={readonly}
                 onChange={editor.change}
                 onClose={close}
-                onCanvas={(id) => void showCard(id)}
+                onCanvas={(card) => void goTo(store, { card })}
                 onReferences={(id) => {
                   setFocus(id)
                   setPanel('references')

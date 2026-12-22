@@ -1,10 +1,11 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import { filmEdit, filmPlace, openFilm, readFilm, type Episode, type Film, type FilmEdit } from '@picreation/kernel/shared/film'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
 import { api } from '../bridge'
 import { Store, useStore } from '../store'
+import { register } from '../unsaved'
 import type { Shot } from './plan'
 import type { StoryDraft, StoryShot } from './draft'
 import { findSourceRange, isSourceChanged, resolveShotMedia, shotRefStatus, StoryEditor } from './StoryEditor'
@@ -53,6 +54,7 @@ vi.mock('./draft', () => ({
     const [plan, setPlan] = useState<StoryDraft>(() => draftHarness.initial)
     const doc = useStore(store, (s) => s.doc)
     draftHarness.latest = plan
+    useEffect(() => register({ name: '剧本', save: () => draftHarness.flush() }), [])
     return {
       film: openFilm(readFilm(doc.nodes).film, store.state.opened),
       plan,
@@ -738,7 +740,7 @@ it('checks every matching visual setting without treating another entity referen
   expect(script.text()).toContain('缺林遥参考 · 林遥旧版')
 })
 
-it('locks the workspace content with inert during apply/leaving and unlocks for retry on failure', async () => {
+it('locks the workspace content with inert during apply and unlocks for retry on failure', async () => {
   draftHarness.initial = {
     title: '潮声',
     script: '原文',
@@ -770,21 +772,6 @@ it('locks the workspace content with inert during apply/leaving and unlocks for 
   const unlockedDiv = shown.tagged('div').find((d) => d.class === 'story-content')
   expect(unlockedDiv?.['aria-busy']).toBeUndefined()
   expect('inert' in (unlockedDiv ?? {})).toBe(false)
-
-  // Leaving while flush is pending also locks content until flush settles.
-  let finishFlush!: (ok: boolean) => void
-  draftHarness.flush = vi.fn(
-    () =>
-      new Promise<boolean>((resolve) => {
-        finishFlush = resolve
-      }),
-  )
-  await shown.click('画布')
-  expect('inert' in (shown.tagged('div').find((d) => d.class === 'story-content') ?? {})).toBe(true)
-  await shown.type('画面', '离开期间的误改')
-  expect(draftHarness.latest?.shots[0]?.action).toBe('第一镜')
-  await shown.settle(() => finishFlush(false))
-  expect('inert' in (shown.tagged('div').find((d) => d.class === 'story-content') ?? {})).toBe(false)
 
   draftHarness.apply = vi.fn(async () => ['node-1'])
   store.set(leftAt)

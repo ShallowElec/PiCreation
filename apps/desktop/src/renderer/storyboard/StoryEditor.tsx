@@ -9,7 +9,6 @@ import { thumbUrl } from '@picreation/kernel/shared/api'
 import { kindOf, readImage, shownResult, stillOf } from '@picreation/kernel/shared/image'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import * as act from '../actions'
 import { send } from '../actions/commands'
 import { randomId } from '../bridge'
 import { toWorld } from '../canvas/camera'
@@ -21,6 +20,7 @@ import { ProjectTools } from '../film/ProjectTools'
 import { agentAccessLabel, listAgentTokens } from '../chrome/settings/ExternalAgents'
 import { shotSettings } from '../film/shotMedia'
 import * as icon from '../icons'
+import { goTo } from '../pages'
 import { chooseShot, holds, useStore, type Store, type Workspace } from '../store'
 import { toast } from '../toast'
 import { Chip, Status } from '../ui/labels'
@@ -187,8 +187,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   const [importedText, setImportedText] = useState('')
   const [localError, setLocalError] = useState('')
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null)
-  const [applying, setApplying] = useState(false)
-  const [leaving, setLeaving] = useState(false)
+  const [busy, setBusy] = useState(false)
   const [requestAgents, setRequestAgents] = useState<StoryRequestAgent[] | null>(null)
   const [requestLoading, setRequestLoading] = useState(false)
   const [requestError, setRequestError] = useState('')
@@ -214,7 +213,6 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       (plan.title.trim() || episode.name) !== pendingRequest.scene),
   )
   const mayRequestStoryboard = mayEdit && mayBrowseAgents
-  const busy = applying || leaving
 
   useEffect(() => {
     if (!submittedRequest || pendingRequest) return
@@ -222,75 +220,29 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     setSubmittedRequest(null)
   }, [episode.suggestions, pendingRequest, submittedRequest])
 
-  /** Saves pending changes before leaving the story workspace; blocks leaving if saving fails or conflicts. */
-  const leave = useCallback(
-    async (after: () => void) => {
-      if (leaving || applying) return
-      if (!mayEdit) {
-        after()
-        return
-      }
-      setLeaving(true)
-      setLocalError('')
-      try {
-        const ok = await flush()
-        if (ok) after()
-      } finally {
-        setLeaving(false)
-      }
-    },
-    [applying, flush, leaving, mayEdit],
-  )
-
   const switchMode = (next: Workspace) => {
-    if (next === mode) return
     setPendingConfirm(null)
     setLocalError('')
-    if (next === 'canvas' || next === 'edit') {
-      void leave(() => store.set({ workspace: next, storyAt: null }))
-      return
-    }
-    store.set({ workspace: next })
-  }
-
-  const goHome = () => {
-    setPendingConfirm(null)
-    setLocalError('')
-    void leave(() => store.set({ home: true, workspace: 'canvas', storyAt: null }))
-  }
-
-  const locateOnCanvas = (nodeId: string) => {
-    setPendingConfirm(null)
-    void leave(() => store.set({ workspace: 'canvas', storyAt: null, showNode: nodeId }))
+    void goTo(store, { workspace: next })
   }
 
   const locateAllOnCanvas = () => {
-    const ids = plan.shots.flatMap((shot) => {
-      const id = linked(shot.id)
-      return id ? [id] : []
-    })
-    if (!ids.length) return
-    setPendingConfirm(null)
-    void leave(() => {
-      store.set({ workspace: 'canvas', storyAt: null, focusShot: null, selected: new Set(ids) })
-      void act.bringIntoSight(store, ids).catch(act.failed)
-    })
+    const cards = plan.shots.flatMap((shot) => linked(shot.id) ?? [])
+    if (cards.length) void goTo(store, { cards })
   }
 
   const applyToCanvas = async () => {
-    if (!mayEdit || applying || leaving) return
-    setApplying(true)
+    if (!mayEdit || busy) return
+    setBusy(true)
     setLocalError('')
     setPendingConfirm(null)
     const at = store.state.storyAt ?? (view ? toWorld(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 }) : { x: 0, y: 0 })
     try {
-      const ids = await apply(at)
-      store.set({ workspace: 'canvas', storyAt: null, focusShot: null, selected: new Set(ids) })
-      if (ids.length > 0) void act.bringIntoSight(store, ids).catch(act.failed)
+      await goTo(store, { cards: await apply(at) })
     } catch (reason) {
       setLocalError(reason instanceof Error ? reason.message : '添加到画布失败，请重试')
     } finally {
-      setApplying(false)
+      setBusy(false)
     }
   }
 
@@ -380,7 +332,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       setRequestError('请选择可用的外部助手')
       return false
     }
-    setApplying(true)
+    setBusy(true)
     setLocalError('')
     try {
       if (!(await flush())) {
@@ -422,13 +374,13 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       toast('等待助手处理')
       return true
     } finally {
-      setApplying(false)
+      setBusy(false)
     }
   }
 
   const cancelStoryRequest = async () => {
     if (!mayRequestStoryboard || !pendingRequest || busy) return
-    setApplying(true)
+    setBusy(true)
     setLocalError('')
     try {
       if (!(await flush())) {
@@ -454,7 +406,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       setSubmittedRequest(null)
       toast('已取消请求')
     } finally {
-      setApplying(false)
+      setBusy(false)
     }
   }
 
@@ -613,10 +565,9 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     doRemove()
   }
 
-  const locateShotInScript = (id: string) => {
-    chooseShot(store, id)
-    setLocateShotId(id)
-    store.set({ workspace: 'script' })
+  const locateShotInScript = (shot: string) => {
+    setLocateShotId(shot)
+    void goTo(store, { workspace: 'script', shot })
   }
 
   const askReloadConflict = () => {
@@ -640,7 +591,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
         <div className="story-topbar-left">
           {mayOwn && (
             <>
-              <button type="button" className="project-home" disabled={leaving || applying} onClick={goHome}>
+              <button type="button" className="project-home" disabled={busy} onClick={() => void goTo(store, { home: true })}>
                 <icon.Back />
                 项目
               </button>
@@ -658,12 +609,11 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
           {!mayEdit && <Chip icon={<icon.Eye />}>仅查看</Chip>}
         </div>
 
-        <WorkspaceTabs active={mode} disabled={leaving || applying} onSelect={switchMode} />
+        <WorkspaceTabs active={mode} disabled={busy} onSelect={switchMode} />
 
         <div className="story-topbar-right">
           <ProjectTools
             store={store}
-            before={flush}
             story={plan}
             {...(shotId ? { shotId } : {})}
             onLocate={(start, end) => {
@@ -681,7 +631,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
         <div className="story-banner danger" role="alert">
           <span>{error || '保存失败，草稿已保留'}</span>
           <div className="story-banner-actions">
-            <button type="button" className="story-btn sm" disabled={leaving} onClick={() => void flush()}>
+            <button type="button" className="story-btn sm" onClick={() => void flush()}>
               重试
             </button>
           </div>
@@ -789,8 +739,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             choices={choices}
             validChoiceIds={validChoiceIds}
             mayEdit={mayEdit}
-            applying={applying}
-            leaving={leaving}
+            applying={busy}
             layout={boardLayout}
             hideStills={hideStills}
             hideNotes={hideNotes}
@@ -818,7 +767,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             onMergeShot={mergeBoardShot}
             onRemoveShot={removeShot}
             onApply={() => void applyToCanvas()}
-            onLocateCanvas={locateOnCanvas}
+            onLocateCanvas={(card) => void goTo(store, { card })}
             onLocateAllCanvas={locateAllOnCanvas}
             onLocateScript={locateShotInScript}
             onBackToScript={() => !busy && store.set({ workspace: 'script' })}

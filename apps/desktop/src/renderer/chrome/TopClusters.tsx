@@ -12,6 +12,7 @@ import * as act from '../actions'
 import { CollaborationButton } from '../collaboration/Collaboration'
 import { ProjectTools } from '../film/ProjectTools'
 import * as icon from '../icons'
+import { goTo } from '../pages'
 import { openPlace } from '../places/places'
 import { useKeyOf } from '../registry'
 import { holds, useProjectSpent, useStore, type Store, type Workspace } from '../store'
@@ -110,7 +111,7 @@ export function ProjectCluster({ store }: { store: Store }) {
             className="project-home"
             aria-label="项目"
             data-tip={`项目 ${keyOf('library')}`}
-            onClick={() => store.set({ home: true })}
+            onClick={() => void goTo(store, { home: true })}
           >
             <icon.Back />
             项目

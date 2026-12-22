@@ -46,7 +46,6 @@ export function BoardWorkspace({
   validChoiceIds,
   mayEdit,
   applying,
-  leaving,
   layout,
   hideStills,
   hideNotes,
@@ -86,7 +85,6 @@ export function BoardWorkspace({
   validChoiceIds: ReadonlySet<string>
   mayEdit: boolean
   applying: boolean
-  leaving: boolean
   layout: BoardLayout
   hideStills: boolean
   hideNotes: boolean
@@ -135,7 +133,7 @@ export function BoardWorkspace({
   const closeViewMenu = useCallback(() => setViewMenuOpen(false), [])
   const closeShotMenu = useCallback(() => setMenuShotId(null), [])
 
-  const editable = mayEdit && !applying && !leaving
+  const editable = mayEdit && !applying
   const canReorder = editable && filter === 'all'
   const linkedCount = plan.shots.filter((shot) => Boolean(linked(shot.id))).length
   const unlinkedCount = plan.shots.length - linkedCount
@@ -989,14 +987,14 @@ export function BoardWorkspace({
               )}
 
               {plan.shots.length > 0 && unlinkedCount === 0 ? (
-                <button type="button" className="story-btn sm primary" disabled={leaving} onClick={onLocateAllCanvas}>
+                <button type="button" className="story-btn sm primary" onClick={onLocateAllCanvas}>
                   定位到画布
                 </button>
               ) : (
                 <button
                   type="button"
                   className="story-btn sm primary"
-                  disabled={!mayEdit || applying || leaving || plan.shots.length === 0}
+                  disabled={!mayEdit || applying || plan.shots.length === 0}
                   onClick={onApply}
                 >
                   {applying ? '添加中…' : linkedCount > 0 ? `添加其余 ${unlinkedCount} 镜` : '添加到画布'}

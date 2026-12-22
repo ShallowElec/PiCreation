@@ -34,6 +34,7 @@ import { type Navigation } from '../canvas/navigation'
 import { useView, type View } from '../canvas/view'
 import { useHover } from '../hover'
 import { stayed } from '../modal'
+import { goTo } from '../pages'
 import { CANVAS, jump, openPlace, PLACE_NAMES, placeAt, type Away } from '../places/places'
 import { backToLocal, servers, shell } from '../shell'
 import * as icon from '../icons'
@@ -514,7 +515,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
           {/* While a picture is edited, its edit view holds the way back here (EditLayer.tsx). */}
           {covered ? null : open ? <FocusBack onClick={() => view.closeDepth()} /> : !edited && <ProjectCluster store={store} />}
           {!covered && !open && !edited && (
-            <WorkspaceTabs store={store} floating active="canvas" onSelect={(next) => store.set({ workspace: next, storyAt: null })} />
+            <WorkspaceTabs store={store} floating active="canvas" onSelect={(workspace) => void goTo(store, { workspace })} />
           )}
           <PeopleCluster store={store} people={homes('people')[0]?.label ?? null} />
         </>

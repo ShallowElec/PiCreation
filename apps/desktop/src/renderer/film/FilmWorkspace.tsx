@@ -8,6 +8,7 @@ import { api, randomId } from '../bridge'
 import { BillingPills } from '../chrome/BillingPill'
 import { WorkspaceTabs } from '../chrome/TopClusters'
 import * as icon from '../icons'
+import { goTo } from '../pages'
 import { chooseShot, holds, useStore, type Store, type Workspace } from '../store'
 import { toast } from '../toast'
 import { Ring } from '../ui/meters'
@@ -334,14 +335,14 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     edit({ type: 'split', clip: range.clip.id, at: frame - range.start, nextId })
     select(nextId, range.clip.shotId)
   }
-  const go = async (next: Workspace, home = false) => {
+  const go = (workspace: Workspace, home = false) => {
     pause()
-    if (await editor.flush()) store.set({ workspace: next, storyAt: null, home, exportDialog: null })
+    void goTo(store, { workspace, home })
   }
   /** 分镜 at the shot of clip `id`. */
   const showShot = (id: string) => {
     select(id)
-    void go('board')
+    go('board')
   }
   const travel = async (direction: 'undo' | 'redo') => {
     pause()
@@ -425,7 +426,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       <header className="story-topbar">
         <div className="story-topbar-left">
           {own && (
-            <button type="button" className="project-home" onClick={() => void go('canvas', true)}>
+            <button type="button" className="project-home" onClick={() => go('canvas', true)}>
               <icon.Back />
               项目
             </button>
@@ -439,7 +440,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
         <WorkspaceTabs
           active="edit"
           onSelect={(next) => {
-            if (next !== 'edit') void go(next)
+            if (next !== 'edit') go(next)
           }}
         />
         <div className="story-topbar-right">
@@ -555,7 +556,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
                         导入素材
                       </button>
                     )}
-                    <button type="button" className="film-tool" onClick={() => void go('board')}>
+                    <button type="button" className="film-tool" onClick={() => go('board')}>
                       查看分镜
                     </button>
                   </div>

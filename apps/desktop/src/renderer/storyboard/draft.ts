@@ -7,6 +7,7 @@ import { send } from '../actions/commands'
 import { randomId } from '../bridge'
 import type { Point } from '../canvas/camera'
 import { holds, useStore, type Store } from '../store'
+import { register } from '../unsaved'
 import { applyShots } from './apply'
 import { emptyShot, type Shot } from './plan'
 
@@ -179,6 +180,7 @@ export function useStory(store: Store) {
   if (writer.episode !== open && writer.settled) setWriter(new Writer(store, open))
   const film = useMemo(() => openFilm(stored, { ...opened, episode: writer.episode }), [stored, opened, writer])
   const byShot = useMemo(() => links(doc), [doc])
+  useEffect(() => register({ name: '剧本', save: writer.flush }), [writer])
   useEffect(() => {
     const guard = (event: BeforeUnloadEvent) => {
       if (writer.settled) return

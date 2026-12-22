@@ -16,6 +16,7 @@ import type { FilmType } from '@picreation/kernel/shared/nodeTypes'
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
 import { send } from '../actions/commands'
 import { holds, type State, type Store } from '../store'
+import { register } from '../unsaved'
 
 type Params = Record<string, unknown>
 type Nodes = Readonly<Record<string, unknown>>
@@ -241,6 +242,7 @@ export function useFilm(store: Store) {
   const editor = useMemo(() => new Editor(store), [store])
   const value = useSyncExternalStore(editor.subscribe, editor.snapshot)
   const change = useCallback((next: Parameters<Editor['change']>[0]) => editor.change(next, value), [editor, value])
+  useEffect(() => register({ name: '影片', save: editor.flush }), [editor])
   useEffect(() => {
     const protect = (event: BeforeUnloadEvent) => {
       if (editor.snapshot().status === 'saved') return
