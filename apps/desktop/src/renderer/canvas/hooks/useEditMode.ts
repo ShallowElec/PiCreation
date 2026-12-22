@@ -27,7 +27,7 @@ import {
 } from 'react'
 import * as act from '../../actions'
 import { isNarrow, isSheet } from '../../narrow'
-import { useStore, type Store } from '../../store'
+import { holds, useStore, type Store } from '../../store'
 import { fitInto, toScreen, type Camera, type Rect, type Viewport } from '../camera'
 import { snippetDifference } from '../differences'
 import {
@@ -45,6 +45,7 @@ import {
   taskBlocker,
   type StepKinds,
 } from '../EditLayer'
+import { setupOf } from '../FirstUse'
 import {
   besides,
   bounds,
@@ -58,7 +59,7 @@ import {
   writable,
 } from '../geometry'
 import type { NodeActions } from '../ImageNode'
-import { chooseMaskMode } from '../MaskTool'
+import { chooseMaskMode, OBJECT_TASKS, useMaskTool } from '../MaskTool'
 import type { Picture } from '../layers/NodesLayer'
 import type { View } from '../view'
 import type { DraftState } from './useDraft'
@@ -321,12 +322,14 @@ export function useEditMode(m: EditMode) {
     const e = editingRef.current
     const p = e && readImage(store.state.doc.nodes[e.node])
     if (!e || !p) return
-    const blocked = asked.kind === undefined && railBlocker(p, asked.tool, steps, store.state.backend)
+    const { backend } = store.state
+    const mayInstall = holds(store.state, 'admin')
+    const blocked = asked.kind === undefined && railBlocker(p, asked.tool, steps, backend, mayInstall)
     if (blocked) {
       if (asked.tool === 'object' && masking(p, e.step, steps)) chooseMaskMode('object', blocked)
       return
     }
-    const to = stepForTool(p, e.step, asked.tool, steps, store.state.backend, asked.kind)
+    const to = stepForTool(p, e.step, asked.tool, steps, backend, mayInstall, asked.kind)
     if (!to) return
     if ('offer' in to) {
       store.set({ offerTool: asked.tool })
@@ -338,7 +341,7 @@ export function useEditMode(m: EditMode) {
       chooseStep(created.id)
     } else chooseStep(to.choose)
     if (asked.tool === 'brush' || asked.tool === 'lasso' || asked.tool === 'object') {
-      chooseMaskMode(asked.tool, asked.tool === 'object' ? taskBlocker('segment', store.state.backend) : undefined)
+      chooseMaskMode(asked.tool, asked.tool === 'object' ? taskBlocker('segment', backend, mayInstall) : undefined)
     }
     store.set({ tool: 'edit' })
   }, [asked, store, editingRef, steps, chooseStep])
@@ -364,6 +367,19 @@ export function useEditMode(m: EditMode) {
   useEffect(() => {
     if ((running || !editingNow) && store.state.tool === 'edit') store.set({ tool: 'select' })
   }, [store, running, editingNow])
+
+  // What the chosen step, or 选择对象 in hand, still has to fetch is offered in the step's panel (FirstUse.tsx): one
+  // folded away opens for it, and stays as the person then leaves it.
+  const { mode } = useMaskTool()
+  const lacking = useStore(store, (s) => {
+    const step = editing && readImage(s.doc.nodes[editing.node])?.steps.find((x) => x.id === editing.step)
+    if (!step) return false
+    const selecting = mode === 'object' && s.tool === 'edit' && chosenTool === 'mask'
+    return [steps.get(step.kind)?.data.needs ?? [], selecting ? OBJECT_TASKS : []].some((t) => setupOf(s, t)?.state === 'missing')
+  })
+  useEffect(() => {
+    if (lacking) store.set({ inspectorFolded: false })
+  }, [store, lacking, editing?.step])
 
   // While a step that extends the picture's edges is chosen with its tool in hand, the picture shows its input and the
   // camera keeps the new border around it in sight: it glides back as the border grows, and in again when the step is

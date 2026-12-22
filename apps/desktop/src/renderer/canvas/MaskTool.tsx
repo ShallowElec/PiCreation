@@ -23,10 +23,15 @@ import { reason } from '../actions/commands'
 import { api } from '../bridge'
 import { Eraser, IconButton, Invert, Lasso, ObjectSelect, Pencil, Trash } from '../icons'
 import { chordText } from '../keymap'
+import type { Store } from '../store'
 import { Field, Slider } from './controls'
+import { FirstUse } from './FirstUse'
 import { underWay } from './gesture'
 
 export type MaskMode = 'brush' | 'lasso' | 'object'
+
+/** The engine tasks 选择对象 needs. */
+export const OBJECT_TASKS = ['segment'] as const
 
 interface Point {
   x: number
@@ -182,13 +187,15 @@ async function invert(mask: string | null, width: number, height: number): Promi
 
 /**
  * The mask on the picture, in world units over its box (`style`): `width` × `height` are the picture's pixels, which
- * the mask has too; `source` is the picture the step reads, where an object is looked for.
+ * the mask has too; `source` is the picture the step reads, where an object is looked for. What looks for it may still
+ * have to be fetched (`waits`, see FirstUse.tsx): objects are clicked all the same, and found once it is there.
  */
 export function MaskTool({
   style,
   width,
   height,
   source,
+  waits,
   mask,
   onMask,
 }: {
@@ -196,6 +203,7 @@ export function MaskTool({
   width: number
   height: number
   source: string
+  waits: boolean
   mask: string | null
   onMask(mask: string): void
 }) {
@@ -306,7 +314,7 @@ export function MaskTool({
     return true
   }
   /** A click of the object mode: one more point of the object being selected, or the first of a new one. */
-  const pick = async (e: React.PointerEvent) => {
+  const pick = (e: React.PointerEvent) => {
     const ctx = context()
     if (!ctx) return
     const p = at(e)
@@ -318,6 +326,14 @@ export function MaskTool({
     now.points = [...now.points, point]
     object.current = now
     setPicked({ points: now.points, erase: now.erase })
+    if (!waits) void find()
+  }
+  /** Looks for the object clicked, at all its points, and puts what is found into the mask. */
+  const find = async () => {
+    const ctx = context()
+    const now = object.current
+    const point = now?.points.at(-1)
+    if (!ctx || !now || !point) return
     const n = ++asked.current
     update({ status: { text: '正在分析图片…', bad: false } })
     try {
@@ -334,6 +350,13 @@ export function MaskTool({
       update({ status: { text: reason(error), bad: true } })
     }
   }
+  const finding = useRef(find)
+  finding.current = find
+  const waited = useRef(waits)
+  useEffect(() => {
+    if (waited.current && !waits) void finding.current()
+    waited.current = waits
+  }, [waits])
 
   /**
    * Ends the stroke or the lasso being drawn. What the brush painted shows already, so it is stored either way; a lasso
@@ -373,7 +396,7 @@ export function MaskTool({
         if (e.button !== 0) return
         e.stopPropagation()
         if (mode === 'object') {
-          void pick(e)
+          pick(e)
           return
         }
         endObject(object, asked)
@@ -440,10 +463,12 @@ const MODES: { mode: MaskMode; label: string; tip: string; icon: ReactNode }[] =
 ]
 
 /**
- * The mask field's part of the step's panel: how to select, the brush's size, and clearing or inverting the whole
- * mask. `cannotSelect` is why no backend can select an object now, which keeps that mode off and is its hint.
+ * The mask field's part of the step's panel: how to select, the brush's size or what 选择对象 still has to fetch, and
+ * clearing or inverting the whole mask. `cannotSelect` is why no backend can select an object now, which keeps that
+ * mode off and is its hint.
  */
 export function MaskPanel({
+  store,
   description,
   mask,
   input,
@@ -452,6 +477,7 @@ export function MaskPanel({
   onMode,
   onChange,
 }: {
+  store: Store
   description: string | undefined
   mask: string | null
   /** The size of the picture the step reads, which the mask has; null while the step before has not made it yet. */
@@ -502,6 +528,7 @@ export function MaskPanel({
         </button>
       </div>
       {mode === 'brush' && <BrushSize />}
+      {mode === 'object' && <FirstUse store={store} tasks={OBJECT_TASKS} name="选择对象" onCancel={() => chooseMaskMode('brush')} />}
       {/* Greyed rather than gone, so the panel does not shift as there comes to be something to act on. */}
       <div className="mask-modes" role="group" aria-label="整个选区">
         <IconButton label="清除选区" disabled={mask === null} onClick={() => onChange(null)}>

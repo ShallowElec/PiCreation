@@ -1,8 +1,9 @@
+import type { LibraryItem } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
-import type { BackendInfo, BackendSummary, EnvInfo, KeyCheck } from './api'
+import type { BackendInfo, BackendSummary, ComponentInfo, EnvInfo, KeyCheck } from './api'
 import { SERVER_MACHINE } from './calls/machines'
 import type { LibraryModel } from './models'
-import { localStart, modelStanding, modelUnreached, newPictureRecipe, placeBlocker, unreached } from './standing'
+import { localStart, modelStanding, modelUnreached, newPictureRecipe, placeBlocker, taskSetup, unreached } from './standing'
 
 const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
 
@@ -342,5 +343,100 @@ describe('newPictureRecipe', () => {
     ]
     const offered = { ...all, models: [{ ...model('gemini', 'local'), limits: { sizes } }] }
     expect(newPictureRecipe(settings('gemini'), offered)).toMatchObject({ model: 'gemini', width: 1184, height: 864 })
+  })
+})
+
+describe('taskSetup', () => {
+  const MB = 1e6
+  const item = (task: string, size: number, how: Partial<LibraryItem> = {}) =>
+    ({ id: task, kind: 'model', name: task, size: size * MB, state: 'available', capabilities: [task], ...how }) as LibraryItem
+  const selects = (how?: Partial<LibraryItem>) => item('segment', 184, how)
+  const cuts = (how?: Partial<LibraryItem>) => item('remove-background', 181, how)
+  const python = (state: EnvInfo['state'], how: Partial<EnvInfo> = {}): EnvInfo => ({
+    plugin: 'p',
+    id: 'onnx',
+    name: 'ONNX Runtime',
+    bytes: 51 * MB,
+    state,
+    previous: false,
+    ...how,
+  })
+  const uv = (how: Partial<ComponentInfo> = {}): ComponentInfo => ({
+    id: 'uv',
+    owner: 'app',
+    name: 'uv',
+    purpose: '',
+    state: 'missing',
+    ...how,
+  })
+  const half = { progress: { fraction: 0.5, phase: '正在下载' } }
+  /** An engine not ready that offers to download `items`, standing as `how` says. */
+  const engine = (items: LibraryItem[], how: Partial<BackendSummary> = {}): Omit<BackendInfo, 'runsOn'> => ({
+    models: [],
+    backends: [{ id: 'onnx', name: 'ONNX Runtime', plugin: 'p', ready: false, offers, library: { items }, ...how }],
+  })
+
+  it.each<[string, LibraryItem[], EnvInfo[], ComponentInfo[], object]>([
+    [
+      'the environment and the model, before anything is there',
+      [selects(), cuts()],
+      [python('absent')],
+      [uv({ path: '/usr/bin/uv' })],
+      { state: 'missing', update: false, ask: 235 * MB, whole: 235 * MB, left: 235 * MB },
+    ],
+    ['uv too, once its size is known', [selects()], [python('absent')], [uv({ size: 20 * MB })], { state: 'missing', ask: 255 * MB }],
+    ['uv without a size, until then', [selects()], [python('absent')], [uv()], { state: 'missing', ask: 235 * MB }],
+    ['its own model alone, once another tool is fetching the environment', [selects()], [python('installing')], [uv()], { ask: 184 * MB }],
+    ['its own model alone, once the environment is there', [selects()], [python('ready')], [uv()], { state: 'missing', ask: 184 * MB }],
+    [
+      'nothing more while all of it is on its way, and how much of it is still to come',
+      [selects({ state: 'downloading', ...half })],
+      [python('installing', half)],
+      [],
+      { state: 'coming', ask: 0, whole: 235 * MB, left: 117.5 * MB },
+    ],
+    [
+      'nothing more once all of it is there, until the engine takes it up',
+      [selects({ state: 'installed' })],
+      [python('ready')],
+      [],
+      { state: 'coming', whole: 0, left: 0 },
+    ],
+    [
+      'why part of it stopped, while another part still comes',
+      [selects({ state: 'failed', problem: '连接中断' })],
+      [python('installing', half)],
+      [],
+      { state: 'failed', problem: '连接中断', ask: 184 * MB },
+    ],
+    [
+      'an update, where all it lacks is a newer environment',
+      [selects({ state: 'installed' })],
+      [python('outdated')],
+      [],
+      { state: 'missing', update: true, ask: 51 * MB },
+    ],
+  ])('a tool nothing ready can do names %s', (_, items, envs, components, setup) => {
+    expect(taskSetup(['segment'], engine(items), envs, components)).toMatchObject(setup)
+  })
+
+  const ready = engine([selects({ state: 'installed' })], { ready: true })
+  const offered = { id: 'm', name: 'M', backend: 'onnx', tiers: [], capabilities: ['segment'] } as BackendInfo['models'][number]
+  it.each<[string, readonly string[], Omit<BackendInfo, 'runsOn'>]>([
+    ['the engine does it', ['segment'], { ...ready, models: [offered] }],
+    [
+      'a platform with its key does it',
+      ['segment'],
+      {
+        models: [{ ...offered, backend: 'fal' }],
+        backends: [{ id: 'fal', name: 'fal', plugin: 'f', ready: true, cloud: true, offers }, ...engine([selects()]).backends],
+      },
+    ],
+    ['the backends are still starting', ['segment'], { ...engine([selects()]), starting: true }],
+    ['the engine does not run on this machine', ['segment'], engine([], { library: { items: [selects()], unsupported: '需要 macOS' } })],
+    ['the engine is on a remote machine, which is set up from its own card', ['segment'], engine([selects()], { machine: 'gpu-box' })],
+    ['a second task it needs can be neither done nor set up', ['segment', 'interpolate'], engine([selects()])],
+  ])('a tool offers no setup where %s', (_, tasks, info) => {
+    expect(taskSetup(tasks, info, [python('absent')], [uv()])).toBeUndefined()
   })
 })

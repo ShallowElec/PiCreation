@@ -234,6 +234,7 @@ function StepField({
     case 'mask':
       return (
         <MaskPanel
+          store={store}
           description={f.description}
           mask={typeof value === 'string' ? value : null}
           input={input}

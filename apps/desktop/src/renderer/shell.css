@@ -6373,6 +6373,33 @@ input.frame-name {
   gap: 14px;
 }
 
+/* What a tool still needs on this machine (FirstUse.tsx): how much it downloads, then how far that has got. */
+.first-use {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--sr-s2);
+  color: var(--sr-t2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.first-use strong {
+  color: var(--sr-t1);
+}
+
+.first-use-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.first-use-row .ui-meter {
+  flex: 1;
+}
+
 .step-body .link {
   color: var(--sr-star);
   font-size: 12.5px;

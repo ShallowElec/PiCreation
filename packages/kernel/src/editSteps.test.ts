@@ -224,6 +224,13 @@ describe('EditSteps.check', () => {
       { checkRedraw: async () => ({ ok: false, reason: '显存不足：2304×1792 超过 4 MP' }) },
       'refused',
     ],
+    [
+      'an engine here has still to be set up for its task',
+      step('s'),
+      () => ({ output: { width: 1024, height: 768 }, calls: [{ task: 'remove-background', width: 1024, height: 768 }] }),
+      { checkTask: async () => ({ ok: false, reason: '没有能抠图的模型', uninstalled: true as const }) },
+      'uninstalled',
+    ],
     ['it would make a picture past the size cap', step('s'), () => ({ output: { width: 20000, height: 768 }, calls: [] }), {}, 'refused'],
     ['it edits videos, on a picture', step('s', {}, `${PLUGIN}:clip`), planned, {}, 'refused'],
     ['its plugin is missing', step('s', {}, 'gone.plugin:cut'), planned, {}, 'fault'],
@@ -249,10 +256,13 @@ describe('EditSteps.check', () => {
     ],
     ['its plan says what it lacks', step('s'), () => ({ blocker: '区域太小', output: { width: 1, height: 1 }, calls: [] }), {}, undefined],
     ['a setting is not valid', step('s', { strength: 2 }), planned, {}, undefined],
-  ])('a step is blocked as a refusal, a fault or a missing model only when %s', async (_, s, plan, backends, cause) => {
-    const [check] = await editSteps({ 'cut.plan': plan }, backends).check(job([s]))
-    expect({ blocked: !!check?.blocker, cause: check?.cause }).toEqual({ blocked: true, cause })
-  })
+  ])(
+    'a step is blocked as a refusal, a fault, a missing model or an engine to install only when %s',
+    async (_, s, plan, backends, cause) => {
+      const [check] = await editSteps({ 'cut.plan': plan }, backends).check(job([s]))
+      expect({ blocked: !!check?.blocker, cause: check?.cause }).toEqual({ blocked: true, cause })
+    },
+  )
 
   it.each([
     ['a setting it lacks', step('one', { mask: null }), { 'cut.plan': planned }, '先设置「抠图」'],

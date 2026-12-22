@@ -1,0 +1,134 @@
+import type { LibraryItem } from '@picreation/plugin-api'
+import type { BackendInfo, ComponentInfo, EnvInfo, Session } from '@picreation/kernel/shared/api'
+import type { Scope } from '@picreation/kernel/shared/auth'
+import { afterEach, expect, it, vi } from 'vitest'
+import { api } from '../bridge'
+import { mount } from '../fakeDom'
+import { Store } from '../store'
+import { FirstUse } from './FirstUse'
+
+// The page's modules read the window and location at import. React checks the window for a focused iframe on each
+// commit, and `act` warns unless told it runs in a test.
+vi.hoisted(() => {
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+afterEach(() => vi.restoreAllMocks())
+
+const TASK = ['segment']
+
+/**
+ * The card of 选择对象, for a person who holds `scopes`, on a machine whose ONNX Runtime does that task once its
+ * environment (51 MB) and its model (184 MB) are there; `stand` says how the two stand then, and what the engine offers.
+ */
+function card(scopes: Scope[] = ['admin'], onCancel?: () => void) {
+  const offer = {
+    id: 'sam',
+    kind: 'model' as const,
+    name: 'SAM',
+    size: 184e6,
+    state: 'available' as const,
+    capabilities: ['segment' as const],
+  }
+  const python = { plugin: 'p', id: 'onnx', name: 'ONNX Runtime', bytes: 51e6, state: 'absent' as const, previous: false }
+  const at = (env: Partial<EnvInfo>, model: Partial<LibraryItem>, ready = false) => ({
+    envs: [{ ...python, ...env }],
+    backend: {
+      models: ready ? [{ id: 'sam', name: 'SAM', backend: 'onnx', tiers: [], capabilities: ['segment'] }] : [],
+      backends: [{ id: 'onnx', name: 'ONNX Runtime', plugin: 'p', ready, library: { items: [{ ...offer, ...model }] } }],
+      runsOn: {},
+    } as unknown as BackendInfo,
+  })
+  const session = { runs: [], components: [], principal: { scopes }, ...at({}, {}) }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const install = vi.spyOn(api, 'envInstall').mockResolvedValue(undefined)
+  const library = vi.spyOn(api, 'libraryCall').mockResolvedValue(undefined)
+  const page = mount(<FirstUse store={store} tasks={TASK} name="选择对象" {...(onCancel ? { onCancel } : {})} />)
+  const stand = (...now: Parameters<typeof at>) => page.settle(() => store.set(at(...now)))
+  return { page, store, stand, install, library }
+}
+const half = { progress: { fraction: 0.5, phase: '正在下载' } }
+
+it('one press fetches the environment and the model, and one figure counts up through both until the tool works', async () => {
+  const { page, stand, install, library } = card()
+  const shown = [page.text()]
+  const look = () => shown.push(page.text())
+  await page.click('下载')
+  look()
+  await stand({ state: 'installing', ...half }, {})
+  look()
+  await stand({ state: 'installing', ...half }, { state: 'downloading', ...half })
+  look()
+  await stand({ state: 'ready' }, { state: 'downloading', ...half })
+  look()
+  await stand({ state: 'ready' }, { state: 'installed' })
+  look()
+  await stand({ state: 'ready' }, { state: 'installed' }, true)
+  look()
+  expect({ asked: [install.mock.calls, library.mock.calls], shown }).toEqual({
+    asked: [[['p', 'onnx']], [['download', ['sam'], 'onnx']]],
+    shown: [
+      '选择对象首次使用需下载 235 MB下载',
+      '选择对象下载中0 / 235 MB',
+      '选择对象下载中26 / 235 MB',
+      '选择对象下载中118 / 235 MB',
+      '选择对象下载中143 / 235 MB',
+      '选择对象下载中235 / 235 MB',
+      '',
+    ],
+  })
+})
+
+it('the number is corrected in place once the look for newer versions says how large uv is', async () => {
+  const { page, store } = card()
+  const uv = { id: 'uv', owner: 'picreation.app', name: 'uv', purpose: '', state: 'missing' as const } satisfies ComponentInfo
+  await page.settle(() => store.set({ components: [uv] }))
+  const before = page.text()
+  await page.settle(() => store.set({ components: [{ ...uv, size: 20e6 }] }))
+  expect([before, page.text()]).toEqual(['选择对象首次使用需下载 235 MB下载', '选择对象首次使用需下载 255 MB下载'])
+})
+
+it('× stops what is on its way, and 取消 puts the tool down', async () => {
+  const putDown = vi.fn()
+  const { page, stand, library } = card(['admin'], putDown)
+  const cancel = vi.spyOn(api, 'envCancel').mockResolvedValue(undefined)
+  await stand({ state: 'installing' }, { state: 'downloading' })
+  await page.click('取消')
+  expect([cancel.mock.calls, library.mock.calls]).toEqual([[['p', 'onnx']], [['cancel', ['sam'], 'onnx']]])
+  await stand({}, {})
+  await page.click('取消')
+  expect(putDown).toHaveBeenCalledOnce()
+})
+
+it('a download that stopped says why, and 重试 fetches only what is not there', async () => {
+  const { page, stand, install, library } = card()
+  await stand({ state: 'ready' }, { state: 'failed', problem: '连接中断' })
+  const said = page.text()
+  await page.click('重试')
+  expect({ said, asked: [install.mock.calls, library.mock.calls], then: page.text() }).toEqual({
+    said: '选择对象连接中断重试',
+    asked: [[], [['download', ['sam'], 'onnx']]],
+    then: '选择对象下载中0 / 184 MB',
+  })
+})
+
+it('a press the kernel refuses says why, until a later one is taken', async () => {
+  const { page, stand, install } = card()
+  install.mockRejectedValue(new Error('磁盘空间不足'))
+  await page.click('下载')
+  const refused = page.text()
+  await stand({ state: 'installing' }, { state: 'downloading' })
+  await stand({}, {})
+  expect([refused, page.text()]).toEqual(['选择对象磁盘空间不足重试', '选择对象首次使用需下载 235 MB下载'])
+})
+
+it('an environment made for an older version is an update, not a first use', async () => {
+  const { page, stand } = card()
+  await stand({ state: 'outdated' }, { state: 'installed' })
+  expect(page.text()).toBe('选择对象更新需下载 51 MB更新')
+})
+
+it('shows a server’s member nothing, as only its owner installs there', () => {
+  expect(card(['view', 'edit', 'run']).page.text()).toBe('')
+})

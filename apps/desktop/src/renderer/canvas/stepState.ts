@@ -39,16 +39,16 @@ export function stepBadge(
 
 /**
  * Whether a check's blocker is the step's own fault, which reads in the error colour at once: not a missing model, the
- * picture's to mend, nor a wait on a step before it.
+ * picture's to mend, nor an engine still to install, nor a wait on a step before it.
  */
-export const failingCause = (check: Pick<StepCheck, 'cause'> | undefined): boolean =>
-  check?.cause !== undefined && check.cause !== 'missing' && check.cause !== 'waiting'
+export const failingCause = (check: Pick<StepCheck, 'cause'> | undefined): boolean => check?.cause === 'refused' || check?.cause === 'fault'
 
 /** A step blocker's state word by its cause (`StepCheck.cause`); one it lacks, with no cause, is 待设置. */
 const CAUSE_WORDS: Record<StepCause, string> = {
   refused: BLOCKED.unsupported,
   fault: '异常',
   missing: BLOCKED.uninstalled,
+  uninstalled: BLOCKED.uninstalled,
   waiting: '等待上一步',
 }
 

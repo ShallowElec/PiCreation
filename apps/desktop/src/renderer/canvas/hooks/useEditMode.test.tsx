@@ -92,6 +92,9 @@ function canvas(
       document: { nodes: { p: node }, edges: {} },
       rev: 0,
       backend: { models: [], backends: [] },
+      envs: [],
+      components: [],
+      principal: { scopes: ['view', 'edit', 'run', 'admin'] },
     } as unknown as Session,
     { state: 'idle' },
   )
@@ -238,6 +241,25 @@ it.each([
     step: null,
     tool: 'select',
   })
+})
+
+it('choosing a step whose engine is still to install unfolds the panel, where it is offered, and it may be folded again', () => {
+  const cutout = {
+    plugin: 'test.steps',
+    id: 'cutout',
+    enabled: true,
+    data: { version: 1, media: ['image'], needs: ['remove-background'], defaults: {}, settings: {} },
+  }
+  const item = { id: 'cut', kind: 'model', name: 'BiRefNet', state: 'available', capabilities: ['remove-background'] }
+  const { store, modes } = canvas(new Map([['test.steps:cutout', cutout as unknown as Contribution<'editSteps'>]]), null, [
+    { id: 'c', on: true, kind: 'test.steps:cutout', version: 1, settings: {} },
+  ])
+  const engine = { id: 'onnx', name: 'ONNX Runtime', plugin: 'test.onnx', ready: false, library: { items: [item] } }
+  act(() => store.set({ inspectorFolded: true, backend: { models: [], backends: [engine] } as never }))
+  act(() => void modes().enterEdit('p', 'c'))
+  const chosen = store.state.inspectorFolded
+  act(() => store.set({ inspectorFolded: true }))
+  expect({ chosen, folded: store.state.inspectorFolded }).toEqual({ chosen: false, folded: true })
 })
 
 it.each([

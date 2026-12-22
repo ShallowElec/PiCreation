@@ -97,6 +97,7 @@ function rows(
     doc: o.doc ?? doc,
     backend: o.backend ?? backend,
     envs: [],
+    mayInstall: true,
     entries,
     context: { canvas: true, 'scope.edit': true },
     keymap: keymapOf(entries),

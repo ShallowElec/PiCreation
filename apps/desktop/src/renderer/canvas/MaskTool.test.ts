@@ -8,7 +8,7 @@ import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { EditBar, EditTool } from './EditLayer'
 import { cancelGesture } from './gesture'
-import { MaskPanel, MaskTool, mergeObject, polygonMask, resizeBrush } from './MaskTool'
+import { chooseMaskMode, MaskPanel, MaskTool, mergeObject, polygonMask, resizeBrush } from './MaskTool'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -186,7 +186,10 @@ function brush(onMask: (mask: string) => void = none) {
     Object.assign(make(tag), tag === 'canvas' ? { getContext: () => context } : {}),
   )
   vi.spyOn(api, 'importImage').mockResolvedValue(`${'c'.repeat(64)}.png`)
+  chooseMaskMode('brush')
+  const session = { runs: [], backend: { models: [], backends: [] }, principal: { scopes: [] } }
   const panel = createElement(MaskPanel, {
+    store: new Store(session as unknown as Session, { state: 'idle' }),
     description: undefined,
     mask: null,
     input: null,
@@ -195,8 +198,12 @@ function brush(onMask: (mask: string) => void = none) {
     onMode: none,
     onChange: none,
   })
-  const tool = createElement(MaskTool, { style: {}, width: 4, height: 4, source: 'a', mask: null, onMask })
-  page.show(createElement(Fragment, null, panel, tool))
+  /** Draws both, with what finds objects still being fetched when `waits`. */
+  const show = (waits: boolean) => {
+    const tool = createElement(MaskTool, { style: {}, width: 4, height: 4, source: 'a', waits, mask: null, onMask })
+    page.show(createElement(Fragment, null, panel, tool))
+  }
+  show(false)
   const pointer = (type: string, id: number, at: number, altKey = false) =>
     page.fire(type, 'mask-tool', { button: 0, buttons: 1, pointerId: id, clientX: at, clientY: at, altKey })
   /** Turns the panel's 擦除 to `on`, whatever an earlier test left it at. */
@@ -204,8 +211,19 @@ function brush(onMask: (mask: string) => void = none) {
     const pressed = String(page.tagged('button').find((b) => b['aria-label'] === '擦除')?.['aria-pressed']) === 'true'
     if (pressed !== on) await page.click('擦除')
   }
-  return { page, strokes, restored, pointer, erase }
+  return { page, show, strokes, restored, pointer, erase }
 }
+
+it('an object clicked while what finds it is still being fetched is looked for once that is there', async () => {
+  const select = vi.spyOn(api, 'selectObject').mockReturnValue(new Promise(() => undefined))
+  const { page, show, pointer } = brush()
+  show(true)
+  await page.click('选择对象')
+  await pointer('pointerdown', 1, 2)
+  const early = select.mock.calls.length
+  show(false)
+  expect({ early, asked: select.mock.calls }).toEqual({ early: 0, asked: [['a', [{ x: 0.5, y: 0.5, include: true }]]] })
+})
 
 it('a press without a drag paints a disc as wide as the brush', async () => {
   const { page, pointer, strokes } = brush()
@@ -266,7 +284,7 @@ it('a mask step whose tool is put down still shows its mask, faintly, and offers
   const picture = { asset: `${'a'.repeat(64)}.png`, width: 4, height: 4 }
   const params = { name: 'p', recipe: null, results: [picture], current: 0, size: 260, steps: [step] }
   const document = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
-  const session = { document, rev: 0, runs: [], backend: { models: [], backends: [] } }
+  const session = { document, rev: 0, runs: [], backend: { models: [], backends: [] }, principal: { scopes: [] } }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   const data = { name: 'x', hue: 0, version: 1, media: ['image'], needs: [], defaults: {}, settings: { area: { type: 'mask', title: '' } } }
   const kind = { kind: 'editSteps', plugin: 'test.steps', id: 'x', enabled: true, data }

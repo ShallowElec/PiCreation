@@ -60,7 +60,7 @@ import {
 import { currentValues, droppedWords, fieldsProblem } from './shared/modelFields'
 import { NEED_KIND, readiness } from './shared/readiness'
 import { KernelError } from './shared/rpc'
-import { notApproved, pageElsewhere } from './shared/standing'
+import { modelForTask, notApproved, ownMachine, pageElsewhere } from './shared/standing'
 import type { Box, ModelOnBackend, Size } from './shared/steps'
 import type { Bitmap, Codec } from './edits'
 import { masked } from './masked'
@@ -1479,11 +1479,14 @@ export class Backends {
 
   /**
    * Whether a task would run, what it would cost, and who would run it (`runs`); a task no backend
-   * can do now is refused with the reason.
+   * can do now is refused with the reason, `uninstalled` where an engine here would once it is set up.
    */
-  async checkTask(call: TaskCall): Promise<CheckResult & { runs?: ModelOnBackend }> {
+  async checkTask(call: TaskCall): Promise<CheckResult & { runs?: ModelOnBackend; uninstalled?: true }> {
     const chosen = this.#choose(call)
-    if (typeof chosen === 'string') return { ok: false, reason: chosen }
+    if (typeof chosen === 'string') {
+      const uninstalled = !call.model && !this.starting() && this.#installable(call.task)
+      return { ok: false, reason: chosen, ...(uninstalled ? { uninstalled } : {}) }
+    }
     const { ready, model } = chosen
     const request = taskRequest(this.#currentCall(call), ready.catalog, model, join(this.#requests.root, 'check'))
     return { ...(await ready.calls.check(ready.backend, request, ready.credentials)), runs: this.#runs(ready.backend, model.name) }
@@ -1736,7 +1739,8 @@ export class Backends {
   /**
    * The model a task runs on: the one the user chose; else the recipe's, when it can do the task; else the first that
    * can on a ready local backend, in the order `PREFERS` gives the task, then on a ready cloud one. A string says why
-   * there is none: what a backend able to do it lacks, that backends are still starting, or that none offers it.
+   * there is none: what a backend able to do it lacks, that backends are still starting, or that none offers it, which
+   * it says too of a platform that lacks its key where an engine here could be set up for it (`#installable`).
    */
   #choose(asked: TaskCall): { ready: Ready; model: ModelChoice } | string {
     const call = this.#currentCall(asked)
@@ -1782,11 +1786,18 @@ export class Backends {
       if (backend === undefined || !model) continue
       const ready = this.#usable(backend, call.account)
       if (typeof ready !== 'string') return { ready, model }
+      if (this.#catalogs.get(backend)?.cloud && this.#installable(call.task)) continue
       blocked ??= `「${this.#declared.find((d) => d.id === backend)?.name ?? backend}」能${verb}：${ready}`
     }
     if (blocked) return blocked
     if (this.starting()) return '引擎启动中，稍后重试'
     return `没有能${verb}的模型：在「引擎与平台」中安装引擎或启用平台`
+  }
+
+  /** Whether an engine of this machine offers to download a model for `task`, or has it (`engineForTask`, as the page asks). */
+  #installable(task: Capability): boolean {
+    const engines = this.#declared.filter((d) => ownMachine(d) && !this.#catalogs.get(d.id)?.cloud)
+    return engines.some((d) => modelForTask(this.#libraries.get(d.id), task) !== undefined)
   }
 
   /** Whether `backend` is a machine's that is paid for by the time. */

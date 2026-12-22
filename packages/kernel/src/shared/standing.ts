@@ -5,8 +5,8 @@
  * model a new picture starts from. A blocked state is one of the app's set (the renderer's `BLOCKED` words), with a
  * clause of why.
  */
-import type { LibraryItem, ModelKind } from '@picreation/plugin-api'
-import type { BackendInfo, BackendModel, BackendSummary, EnvInfo } from './api'
+import type { LibraryItem, LibraryState, ModelKind } from '@picreation/plugin-api'
+import type { BackendInfo, BackendModel, BackendSummary, ComponentInfo, EnvInfo } from './api'
 import { SERVER_MACHINE } from './calls/machines'
 import { canMake, defaultRecipe, fitRecipe, placeOf, placesOf, runnableModels, type Recipe } from './image'
 import type { LibraryModel, ModelState } from './models'
@@ -304,6 +304,101 @@ export function localStart(backends: readonly BackendSummary[], envs: Envs, mach
     if (engine) alone ??= { backend, engine }
   }
   return alone
+}
+
+const downloaded = (i: LibraryItem) => i.state === 'installed' || i.state === 'update'
+
+/**
+ * The model engine library `library` offers for engine task `task`: of several, one it has before one on its way,
+ * before one to fetch. Undefined with none, or where the engine does not run on its machine.
+ */
+export function modelForTask(library: LibraryState | undefined, task: string): LibraryItem | undefined {
+  if (!library || library.unsupported) return undefined
+  const able = library.items.filter((i) => i.kind === 'model' && i.capabilities?.some((c) => c === task))
+  return able.find(downloaded) ?? able.find((i) => i.state === 'downloading') ?? able[0]
+}
+
+/** The engine of the page's own machine (`ownMachine`) that can be set up to do task `task`, and its model for it. */
+export function engineForTask(
+  info: Pick<BackendInfo, 'backends'>,
+  task: string,
+): { backend: BackendSummary; model: LibraryItem } | undefined {
+  for (const backend of info.backends) {
+    const model = backend.cloud || !ownMachine(backend) ? undefined : modelForTask(backend.library, task)
+    if (model) return { backend, model }
+  }
+  return undefined
+}
+
+/** What an engine of this machine still has to fetch before it can do a task (`taskSetup`), with sizes in bytes. */
+export interface TaskSetup {
+  /**
+   * `missing`, some of it is neither here nor on its way; `coming`, all of it is on its way, or here and the engine has
+   * yet to take it up; `failed`, some of it stopped, and `problem` says why.
+   */
+  state: 'missing' | 'coming' | 'failed'
+  problem?: string
+  /** All it lacks is a newer version of an environment it has, so this is no first use. */
+  update: boolean
+  /** What is neither here nor on its way: what starting it downloads. */
+  ask: number
+  /** What is not here, on its way or not, and the part of that still to come. */
+  whole: number
+  left: number
+  envs: EnvInfo[]
+  models: { backend: string; item: LibraryItem }[]
+}
+
+/**
+ * What the page's own machine lacks to do engine tasks `tasks`: for each that nothing ready does, the model of the
+ * engine that can be set up for it (`engineForTask`), the Python environment it runs on and, for one still to be
+ * built, uv. Undefined when each can be done, when one can be neither done nor set up here, and until every backend
+ * has reported, as the one that does it may be missing. Sizes are those known by now: uv's comes with the look for
+ * newer versions, and nothing tells Python's, which an environment brings where the machine has no suitable one.
+ */
+export function taskSetup(
+  tasks: readonly string[],
+  info: Pick<BackendInfo, 'starting' | 'models' | 'backends'>,
+  envs: readonly EnvInfo[],
+  components: readonly ComponentInfo[],
+): TaskSetup | undefined {
+  if (info.starting) return undefined
+  const able = new Set(info.backends.filter((b) => b.ready && !b.missing).map((b) => b.id))
+  const undone = tasks.filter((task) => !info.models.some((m) => able.has(m.backend) && m.capabilities.includes(task)))
+  const engines = undone.flatMap((task) => engineForTask(info, task) ?? [])
+  if (!undone.length || engines.length < undone.length) return undefined
+  const models = engines
+    .filter(({ model }, i) => !downloaded(model) && engines.findIndex((e) => e.model === model) === i)
+    .map(({ backend, model }) => ({ backend: backend.id, item: model }))
+  const lacking = envs.filter((e) => e.state !== 'ready' && engines.some(({ backend }) => backend.plugin === e.plugin))
+  const uv = lacking.length ? components.find((c) => c.id === 'uv' && !c.path) : undefined
+  const part = (coming: boolean, size = 0, fraction = 0) => ({ coming, size, left: coming ? size * (1 - fraction) : size })
+  const parts = [
+    ...lacking.map((e) => part(e.state === 'installing', e.bytes, e.progress?.fraction)),
+    ...models.map(({ item }) => part(item.state === 'downloading', item.size, item.progress?.fraction)),
+    // An environment being built fetches it first, and says why where that fails.
+    ...(uv
+      ? [
+          part(
+            lacking.some((e) => e.state === 'installing'),
+            uv.size,
+            uv.progress?.fraction,
+          ),
+        ]
+      : []),
+  ]
+  const sum = (of: (p: (typeof parts)[number]) => number) => parts.reduce((total, p) => total + of(p), 0)
+  const failed = [...lacking, ...models.map((m) => m.item)].find((x) => x.state === 'failed')
+  return {
+    state: failed ? 'failed' : parts.every((p) => p.coming) ? 'coming' : 'missing',
+    ...(failed?.problem === undefined ? {} : { problem: failed.problem }),
+    update: !models.length && lacking.length > 0 && lacking.every((e) => e.state === 'outdated'),
+    ask: sum((p) => (p.coming ? 0 : p.size)),
+    whole: sum((p) => p.size),
+    left: sum((p) => p.left),
+    envs: lacking,
+    models,
+  }
 }
 
 /** A platform's model: blocked only while no platform that offers it has a key that is good or not checked yet. */

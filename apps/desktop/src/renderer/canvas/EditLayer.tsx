@@ -22,6 +22,7 @@ import {
   sumCosts,
   type ImageParams,
 } from '@picreation/kernel/shared/image'
+import { engineForTask } from '@picreation/kernel/shared/standing'
 import {
   chain,
   failedStep,
@@ -49,9 +50,10 @@ import type { Rect } from './camera'
 import { cancelLabel, Stopped, useStopped } from './CardControls'
 import { Chip, MenuItem } from './controls'
 import { CropFrame, type Crop } from './CropTool'
+import { FirstUse, useTaskSetup } from './FirstUse'
 import { underWay } from './gesture'
 import { MissingStep } from './MissingNode'
-import { MaskTint, MaskTool, useMaskTool } from './MaskTool'
+import { MaskTint, MaskTool, OBJECT_TASKS, useMaskTool } from './MaskTool'
 import { phaseOf, SwapModel } from './RecipeBar'
 import { StepSettings, type Sides, type StepInputSize } from './StepForm'
 import {
@@ -73,6 +75,9 @@ export type StepKinds = ReadonlyMap<string, Contribution<'editSteps'>>
 /** What a step's card shows for a kind no plugin found offers. */
 const MISSING = BLOCKED.uninstalled
 
+/** The engine tasks of a kind no plugin found offers. */
+const NONE: readonly string[] = []
+
 /** The plugin a stored step's kind (`<plugin>:<step>`) names. */
 const pluginOf = (kind: string): string => kind.slice(0, kind.indexOf(':'))
 
@@ -80,28 +85,34 @@ type Backends = Pick<BackendInfo, 'starting' | 'models' | 'backends'>
 
 /**
  * Why engine task `task` cannot run yet: no model a ready backend of `backend` lists offers it. A backend that offers
- * it but lacks a credential says which. The words are the kernel's, which a step's blocker shows once it is added.
- * Undefined when one can, or while it is not known: until every backend has reported, the one that can may be missing.
+ * it but lacks a credential says which, a platform only where no engine here could be set up for it. The words are the
+ * kernel's, which a step's blocker shows once it is added. Undefined when one can, when such an engine is there and the
+ * page `mayInstall` it, as the tool then offers that itself (FirstUse.tsx), or while it is not known: until every
+ * backend has reported, the one that can may be missing.
  */
-export function taskBlocker(task: string, backend: Backends): string | undefined {
+export function taskBlocker(task: string, backend: Backends, mayInstall: boolean): string | undefined {
   if (backend.starting) return undefined
   // Of the ready backends that offer the task, one that cannot run lacks a credential.
   const offering = backend.models.flatMap((m) =>
     m.capabilities.includes(task) ? backend.backends.filter((b) => b.id === m.backend && b.ready) : [],
   )
-  if (offering.some((b) => !b.missing)) return undefined
+  const engine = engineForTask(backend, task)
+  if (offering.some((b) => !b.missing) || (engine && mayInstall)) return undefined
   const verb = capabilityVerb(task)
-  const locked = offering[0]
+  const locked = offering.find((b) => !b.cloud || !engine)
   return locked
     ? `「${locked.name}」能${verb}：先在「引擎与平台」中填写「${locked.name}」的${locked.missing}`
     : `没有能${verb}的模型：在「引擎与平台」中安装引擎或启用平台`
 }
 
-/** Why each of `steps` cannot run yet, by kind, for those that cannot: the first engine task it needs that cannot. */
-export function availability(steps: readonly Contribution<'editSteps'>[], backend: Backends): Map<string, string> {
+/**
+ * Why each of `steps` cannot run yet, by kind, for those that cannot: the first engine task it needs that cannot
+ * (`taskBlocker`).
+ */
+export function availability(steps: readonly Contribution<'editSteps'>[], backend: Backends, mayInstall: boolean): Map<string, string> {
   const reasons = new Map<string, string>()
   for (const c of steps) {
-    const reason = c.data.needs.map((task) => taskBlocker(task, backend)).find((r) => r !== undefined)
+    const reason = c.data.needs.map((task) => taskBlocker(task, backend, mayInstall)).find((r) => r !== undefined)
     if (reason) reasons.set(stepKind(c.plugin, c.id), reason)
   }
   return reasons
@@ -189,6 +200,7 @@ export function stepForTool(
   tool: RailTool,
   kinds: StepKinds,
   backend: Backends,
+  mayInstall: boolean,
   kind?: string,
 ): { choose: string } | { add: Contribution<'editSteps'> } | { offer: Contribution<'editSteps'>[] } | null {
   const type = railTool[tool]
@@ -200,7 +212,7 @@ export function stepForTool(
     const asked = offering.find((c) => stepKind(c.plugin, c.id) === kind)
     return asked ? { add: asked } : null
   }
-  const unable = availability(offering, backend)
+  const unable = availability(offering, backend, mayInstall)
   const able = offering.filter((c) => !unable.has(stepKind(c.plugin, c.id)))
   if (able.length > 1) return { offer: offering }
   const first = able[0]
@@ -211,15 +223,15 @@ export function stepForTool(
  * Why the rail's `tool` cannot be used on picture `p`: no step it has or could add works with it, or no backend can run
  * any that could be added. Undefined when it can.
  */
-export function railBlocker(p: ImageParams, tool: RailTool, kinds: StepKinds, backend: Backends): string | undefined {
+export function railBlocker(p: ImageParams, tool: RailTool, kinds: StepKinds, backend: Backends, mayInstall: boolean): string | undefined {
   if (tool === 'object') {
-    const segment = taskBlocker('segment', backend)
+    const segment = taskBlocker('segment', backend, mayInstall)
     if (segment) return segment
   }
   if (p.steps.some((s) => toolOf(kinds, s.kind)?.type === railTool[tool])) return undefined
   const offering = kindsFor(p, tool, kinds)
   if (!offering.length) return '没有已启用的编辑步骤提供这个工具'
-  const unable = availability(offering, backend)
+  const unable = availability(offering, backend, mayInstall)
   return offering.every((c) => unable.has(stepKind(c.plugin, c.id)))
     ? unable.get(stepKind(offering[0]!.plugin, offering[0]!.id))
     : undefined
@@ -546,6 +558,7 @@ export function StepInspector({ store, id, step }: { store: Store; id: string; s
 function StepOf({ store, id, p, step }: { store: Store; id: string; p: ImageParams; step: string }) {
   const kinds = useEditSteps(store)
   const backend = useStore(store, (s) => s.backend)
+  const mayInstall = useStore(store, (s) => holds(s, 'admin'))
   const run = useStore(store, (s) => s.runs.get(id))
   const same = useStore(store, (s) => remakesSame(s.doc, id))
   const behind = useStore(store, (s) => isStale(freshness(s.doc, id)))
@@ -570,7 +583,7 @@ function StepOf({ store, id, p, step }: { store: Store; id: string; p: ImagePara
       check={checks.get(step)}
       problem={problem}
       models={backend}
-      cannotSelect={taskBlocker('segment', backend)}
+      cannotSelect={taskBlocker('segment', backend, mayInstall)}
       failed={failed?.step === step ? failed.message : undefined}
       behind={behind}
       onChange={(patch) =>
@@ -595,9 +608,9 @@ function StepOf({ store, id, p, step }: { store: Store; id: string; p: ImagePara
  * The kinds of step picture `p` can add, for its own kind of media, a picture's as made; and why each that cannot run
  * yet cannot. Those are listed all the same, dimmed: added, such a step says why and what would let it run.
  */
-function addable(p: ImageParams, kinds: StepKinds, backend: Backends) {
+function addable(p: ImageParams, kinds: StepKinds, backend: Backends, mayInstall: boolean) {
   const offered = offeredFor(kinds, mediaOf(p))
-  return { offered, unable: availability(offered, backend) }
+  return { offered, unable: availability(offered, backend, mayInstall) }
 }
 
 /** The menu of ＋ 添加步骤: the kinds of step `offered`, each by its colour and name, dimmed with why when `unable` says. */
@@ -647,6 +660,7 @@ export function StepList({ store, id, open }: { store: Store; id: string; open: 
 
 function StepRows({ store, id, p, open }: { store: Store; id: string; p: ImageParams; open: ((step: string) => void) | undefined }) {
   const backend = useStore(store, (s) => s.backend)
+  const mayInstall = useStore(store, (s) => holds(s, 'admin'))
   const run = useStore(store, (s) => s.runs.get(id))
   const same = useStore(store, (s) => remakesSame(s.doc, id))
   const behind = useStore(store, (s) => isStale(freshness(s.doc, id)))
@@ -656,7 +670,7 @@ function StepRows({ store, id, p, open }: { store: Store; id: string; p: ImagePa
   const running = runningStep(links, run)
   const queued = queuedSteps(links, run, same)
   const failed = failedStep(links, run)
-  const { offered, unable } = addable(p, kinds, backend)
+  const { offered, unable } = addable(p, kinds, backend, mayInstall)
   const change = (steps: Step[] | null) => steps && setSteps(store, id, steps)
   return (
     <>
@@ -933,6 +947,7 @@ function Timeline({
   onExit(): void
 }) {
   const mayRun = useStore(store, (s) => holds(s, 'run'))
+  const mayInstall = useStore(store, (s) => holds(s, 'admin'))
   const kinds = useEditSteps(store)
   const backend = useStore(store, (s) => s.backend)
   const inHand = useStore(store, (s) => s.tool === 'edit')
@@ -954,7 +969,7 @@ function Timeline({
   const media = mediaOf(p)
   // A video's card shows its poster; a thumbnail is of a picture only.
   const still = base && stillOf(base)
-  const { offered, unable } = addable(p, kinds, backend)
+  const { offered, unable } = addable(p, kinds, backend, mayInstall)
 
   // Only by a check of the step as it is set now: as it was set before, it may have cost nothing where it now does.
   const chosenCheck = checked ? chosen && checks.get(chosen.step.id) : undefined
@@ -1088,7 +1103,7 @@ function Timeline({
           check={checks.get(chosen.step.id)}
           problem={problem}
           models={backend}
-          cannotSelect={taskBlocker('segment', backend)}
+          cannotSelect={taskBlocker('segment', backend, mayInstall)}
           failed={failed?.step === chosen.step.id ? failed.message : undefined}
           behind={behind}
           onChange={(patch) => change(chosen.step.id, patch)}
@@ -1362,6 +1377,9 @@ function StepPanel({
   // A setting still to fill in is no error until a run stops on it (`failed`); a refusal or a fault (`cause`) is. A
   // model nothing offers is not the step's: the picture's model is changed for one that runs (SwapModel).
   const missing = check?.cause === 'missing'
+  // What the step still has to fetch stands at the top of the panel (FirstUse), so its foot does not say it again.
+  const needs = kind?.data.needs ?? NONE
+  const offered = useTaskSetup(store, needs) !== undefined && check?.cause === 'uninstalled'
   const bad = tool ? tool.bad : failed !== undefined || failingCause(check) || (!check?.blocker && !!problem)
   // Up to date or turned off, the step asks nothing of the person: its word is no warning.
   const settled = !tool?.text && failed === undefined && blocker === undefined && !queued && ((link.fresh && !behind) || !step.on)
@@ -1393,6 +1411,7 @@ function StepPanel({
     >
       <h3>{kind?.data.name ?? MISSING}</h3>
       <div className="step-body">
+        <FirstUse store={store} tasks={needs} />
         {/* Else the tool works on an earlier picture than the step will read (a mask, which the step scales to it), or
             on none: the steps before it run from here, in place. */}
         {unmade && (
@@ -1488,7 +1507,10 @@ function StepPanel({
         ) : (
           <span className={`bar-status${bad ? ' bad' : settled ? ' settled' : ''}`}>
             {keepEnd(
-              tool?.text ?? failed ?? (missing ? blockerWords(check)?.tip : blocker) ?? (queued ? '排队中' : stepWord(link, behind)),
+              tool?.text ??
+                failed ??
+                (missing ? blockerWords(check)?.tip : offered ? '' : blocker) ??
+                (queued ? '排队中' : stepWord(link, behind)),
             )}
           </span>
         )}
@@ -1609,6 +1631,7 @@ export function EditTool({
 }) {
   const doc = useStore(store, (s) => s.doc)
   const kinds = useEditSteps(store)
+  const waits = useTaskSetup(store, OBJECT_TASKS) !== undefined
   const p = readImage(doc.nodes[id])
   const s = p?.steps.find((x) => x.id === step)
   const tool = s && toolOf(kinds, s.kind)
@@ -1633,6 +1656,7 @@ export function EditTool({
           width={frame.width}
           height={frame.height}
           source={input?.asset ?? frame.asset}
+          waits={waits}
           mask={typeof value === 'string' ? value : null}
           onMask={set}
         />

@@ -1771,6 +1771,19 @@ describe('Backends', () => {
       expect(check).not.toHaveBeenCalled()
     })
 
+    it('a task an engine here can be set up for says so rather than ask for a platform’s key, and never while backends start', async () => {
+      const item = { id: 'c', kind: 'model' as const, name: 'C', state: 'available' as const, capabilities: ['remove-background' as const] }
+      const refusal = async (models: Parameters<typeof tasks>[0]) => {
+        const backends = tasks(models, {}, 'c')
+        backends.library('local', { items: [item] })
+        return backends.checkTask(call())
+      }
+      expect([await refusal({ active: [r], local: [], cloud: [cut('c')] }), await refusal({ active: [r], local: [] })]).toEqual([
+        { ok: false, reason: '没有能抠图的模型：在「引擎与平台」中安装引擎或启用平台', uninstalled: true },
+        { ok: false, reason: '引擎启动中，稍后重试' },
+      ])
+    })
+
     it('a task is refused as offered by none, not as still to come, once a backend that never reported has dropped out', async () => {
       const backends = tasks({ active: [r], cloud: [] }, { check: vi.fn() })
       backends.catalog('local', null)

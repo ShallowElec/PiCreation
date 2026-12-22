@@ -170,7 +170,11 @@ const removal = {
 } as unknown as Contribution<'editSteps'>
 
 /** Backends `fal` and `local`, with model `m` of `fal` able to do `task`; `starting` while one has not reported yet. */
-const offering = (task: string, fal: { missing?: string } = {}, starting = false): Pick<BackendInfo, 'starting' | 'models' | 'backends'> =>
+const offering = (
+  task: string,
+  fal: { missing?: string; cloud?: boolean } = {},
+  starting = false,
+): Pick<BackendInfo, 'starting' | 'models' | 'backends'> =>
   ({
     ...(starting ? { starting } : {}),
     models: [
@@ -191,16 +195,34 @@ it.each([
     '「fal」能抠图：先在「引擎与平台」中填写「fal」的API 密钥',
   ],
 ])('a step whose task no ready backend offers is marked unavailable with the kernel’s reason: %s', (_, backends, reason) => {
-  expect(availability([removal], backends).get('test.bg:remove')).toBe(reason)
+  expect(availability([removal], backends, true).get('test.bg:remove')).toBe(reason)
 })
 
 it('no step is marked unavailable while a backend is still starting', () => {
-  expect(availability([removal], offering('segment', {}, true)).size).toBe(0)
+  expect(availability([removal], offering('segment', {}, true), true).size).toBe(0)
+})
+
+/** An engine of this computer, not installed, that offers to download a model for `task`. */
+const uninstalled = (task: string) => ({
+  id: 'onnx',
+  name: 'ONNX Runtime',
+  plugin: 'test.onnx',
+  ready: false,
+  library: { items: [{ id: 'cut', kind: 'model', name: 'BiRefNet', size: 181e6, state: 'available', capabilities: [task] }] },
+})
+
+it.each([
+  ['is not greyed on a page that may install it', true, undefined],
+  ['is unavailable to a server’s member as one no engine offers', false, '没有能抠图的模型：在「引擎与平台」中安装引擎或启用平台'],
+])('a step whose task an engine here can be set up for %s, whatever platform lacks its key', (_, mayInstall, reason) => {
+  const info = offering('remove-background', { missing: 'API 密钥', cloud: true })
+  const backends = [...info.backends, uninstalled('remove-background')] as BackendInfo['backends']
+  expect(availability([removal], { ...info, backends }, mayInstall).get('test.bg:remove')).toBe(reason)
 })
 
 it('a step whose tasks a ready backend offers, or that needs none, is available', () => {
   const free = { ...removal, id: 'crop', data: { name: '裁剪', needs: [] } } as unknown as Contribution<'editSteps'>
-  expect(availability([removal, free], offering('remove-background')).size).toBe(0)
+  expect(availability([removal, free], offering('remove-background'), true).size).toBe(0)
 })
 
 /** A step already on a video. */
@@ -298,7 +320,7 @@ it.each([
     { add: firstCannotRun.get('test.steps:inpaint') },
   ],
 ])('a rail tool works on %s', (_, p, chosen, offered, kind, to) => {
-  expect(stepForTool(p, chosen, 'brush', offered, offering('text-to-image'), kind)).toEqual(to)
+  expect(stepForTool(p, chosen, 'brush', offered, offering('text-to-image'), true, kind)).toEqual(to)
 })
 
 it.each([
@@ -316,7 +338,7 @@ it.each([
     undefined,
   ],
 ])('a rail tool is shown unavailable, with why, when %s', (_, p, offered, reason) => {
-  expect(railBlocker(p, 'brush', offered, offering('text-to-image'))).toBe(reason)
+  expect(railBlocker(p, 'brush', offered, offering('text-to-image'), true)).toBe(reason)
 })
 
 /** Step `id` of the kind the timeline's tests name 指令编辑. */
@@ -835,6 +857,33 @@ it('a step whose model nothing offers, with nothing that can generate, says 未�
     // Greyed with its 未安装 badge, as nothing could take the model's place, beside the way to set one up.
     ways: ['换成默认模型未安装', '去引擎与平台'],
   })
+})
+
+it.each<[string, Scope[], object]>([
+  [
+    'the panel offers to download it, and its foot does not say why once more',
+    ['view', 'edit', 'run', 'admin'],
+    { offered: true, said: 0 },
+  ],
+  ['a server’s member, who may not, reads why, as no error', ['view', 'edit', 'run'], { offered: false, said: 1 }],
+])('a step whose engine is still to install: %s', async (_, scopes, shown) => {
+  const page = await timeline([{ id: 's', costs: [], blocker: '没有能抠图的模型', cause: 'uninstalled' }], [], 's')
+  const [kind] = page.store.state.contributions.entries as Contribution<'editSteps'>[]
+  await page.settle(() =>
+    page.store.set({
+      principal: { ...page.store.state.principal, scopes },
+      contributions: { entries: [{ ...kind!, data: { ...kind!.data, needs: ['remove-background'] } }] },
+      backend: { models: [], backends: [uninstalled('remove-background')], runsOn: {} } as unknown as BackendInfo,
+      envs: [],
+      components: [],
+    }),
+  )
+  const status = page.tagged('span').find((a) => a.class?.startsWith('bar-status'))
+  expect({
+    offered: page.text().includes('首次使用需下载 181 MB'),
+    said: page.text().split('没有能抠图的模型').length - 1,
+    colour: status?.class,
+  }).toEqual({ ...shown, colour: 'bar-status' })
 })
 
 it('says 已是最新 in a step’s panel in the quiet colour, not the warning one', async () => {

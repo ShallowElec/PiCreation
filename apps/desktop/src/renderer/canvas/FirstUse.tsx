@@ -1,0 +1,110 @@
+/**
+ * What a tool still needs on this machine the first time it is used: the model that does its task and, before any other
+ * such tool has brought it, the Python environment that model runs on. The card names how much that downloads, one press
+ * fetches all of it, and how far that has got shows in the same place; it is gone once the tool works. It stands wherever
+ * the tool is offered and knows nothing of that place.
+ */
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { taskSetup, type TaskSetup } from '@picreation/kernel/shared/standing'
+import * as act from '../actions'
+import { reason } from '../actions/commands'
+import { api } from '../bridge'
+import { amount, bytes } from '../chrome/settings/primitives'
+import { Close, IconButton } from '../icons'
+import { holds, useStore, type State, type Store } from '../store'
+import { Meter } from '../ui/meters'
+
+/** What this machine lacks for `tasks` (`taskSetup`), on a page that may fetch it: a server's member may not. */
+export const setupOf = (s: Pick<State, 'principal' | 'backend' | 'envs' | 'components'>, tasks: readonly string[]) =>
+  holds(s, 'admin') ? taskSetup(tasks, s.backend, s.envs, s.components) : undefined
+
+/** `setupOf` as it changes; `tasks` stays the same array from one render to the next. */
+export function useTaskSetup(store: Store, tasks: readonly string[]): TaskSetup | undefined {
+  const principal = useStore(store, (s) => s.principal)
+  const backend = useStore(store, (s) => s.backend)
+  const envs = useStore(store, (s) => s.envs)
+  const components = useStore(store, (s) => s.components)
+  return useMemo(() => setupOf({ principal, backend, envs, components }, tasks), [principal, backend, envs, components, tasks])
+}
+
+/**
+ * The card for the tool that needs `tasks`; nothing once it needs no setup. `name` is the tool's, where the place does
+ * not say it; `onCancel` puts the tool down, where it can be. Nothing here stops with the card: a download goes on when
+ * the place it stands in closes, and shows as far as it has got when it opens again.
+ */
+export function FirstUse({ store, tasks, name, onCancel }: { store: Store; tasks: readonly string[]; name?: string; onCancel?(): void }) {
+  const setup = useTaskSetup(store, tasks)
+  /**
+   * The last press of 下载, until the kernel says how it goes: what was lacking then, and why the kernel refused, if it
+   * did. One not refused counts as under way, as the kernel takes up one part after another.
+   */
+  const [press, setPress] = useState<{ at: TaskSetup; refused?: string }>()
+  const coming = setup?.state === 'coming' || (!!press && press.refused === undefined && (press.at === setup || setup?.state === 'missing'))
+  useEffect(() => {
+    if (press && press.at !== setup && setup?.state !== 'missing') setPress(undefined)
+  }, [setup, press])
+  // What has come in full is lacking no more, as the environment while the model still comes; it stays in the whole, or
+  // the figures would go back.
+  const whole = useRef(0)
+  whole.current = coming ? Math.max(whole.current, setup?.whole ?? 0) : 0
+  if (!setup) return null
+
+  const start = () => {
+    setPress({ at: setup })
+    const calls = [
+      ...setup.envs.filter((e) => e.state !== 'installing').map((e) => api.envInstall(e.plugin, e.id)),
+      ...setup.models
+        .filter(({ item }) => item.state !== 'downloading')
+        .map(({ backend, item }) => api.libraryCall('download', [item.id], backend)),
+    ]
+    for (const call of calls) call.catch((error: unknown) => setPress({ at: setup, refused: reason(error) }))
+  }
+  const stop = () => {
+    for (const e of setup.envs) if (e.state === 'installing') void act.envs.cancel(e)
+    for (const { backend, item } of setup.models) if (item.state === 'downloading') void act.library.cancel(item.id, backend)
+  }
+  const problem = setup.state === 'failed' ? (setup.problem ?? '下载失败') : press?.refused
+  const [title, verb] = setup.update ? ['更新需下载', '更新'] : ['首次使用需下载', '下载']
+  return (
+    <div className="first-use" role="group" aria-label={name ?? title}>
+      {name && <strong>{name}</strong>}
+      {coming ? (
+        <div className="first-use-row">
+          <Meter
+            progress
+            label="下载中"
+            max={whole.current || 1}
+            value={whole.current ? whole.current - setup.left : 1}
+            valueText={whole.current ? amount(whole.current - setup.left, whole.current) : undefined}
+          />
+          <IconButton small label="取消" disabled={setup.state !== 'coming'} onClick={stop}>
+            <Close size={16} />
+          </IconButton>
+        </div>
+      ) : (
+        <>
+          {problem === undefined ? (
+            <span>
+              {title}
+              {setup.ask > 0 && <span className="ui-mono"> {bytes(setup.ask)}</span>}
+            </span>
+          ) : (
+            <span className="bad" role="alert">
+              {problem}
+            </span>
+          )}
+          <div className="first-use-row">
+            <button className="pill primary" onClick={start}>
+              {problem === undefined ? verb : '重试'}
+            </button>
+            {onCancel && (
+              <button className="link quiet-link" onClick={onCancel}>
+                取消
+              </button>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  )
+}

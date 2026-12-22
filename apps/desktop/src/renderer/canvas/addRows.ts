@@ -120,6 +120,8 @@ export interface AddSources {
   backend: BackendInfo
   /** The Python environments of this machine's plugins, which say whether an engine is installed. */
   envs: readonly EnvInfo[]
+  /** The page may install what an edit step still needs, which the step then offers itself (`taskBlocker`). */
+  mayInstall: boolean
   /** The contributions index. */
   entries: readonly Contribution[]
   context: WhenContext
@@ -410,7 +412,7 @@ function stepRows(s: AddSources, node: string | null): AddRow[] {
   const steps = s.entries.filter(
     (e): e is Contribution<'editSteps'> => e.kind === 'editSteps' && e.enabled && (!media || e.data.media.some((m) => m === media)),
   )
-  const unable = availability(steps, s.backend)
+  const unable = availability(steps, s.backend, s.mayInstall)
   const locked = node && p && !s.canEdit(node) ? '这张图现在不能编辑' : undefined
   return steps.map((e): AddRow => {
     const reason = unable.get(stepKind(e.plugin, e.id))

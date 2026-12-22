@@ -6,7 +6,7 @@ import { availability, kindsFor, mediaOf, railBlocker, railTool, stepTool } from
 import { useMaskTool } from '../canvas/MaskTool'
 import * as icon from '../icons'
 import { useEditSteps, useKeyOf } from '../registry'
-import { useStore, type RailTool, type Store } from '../store'
+import { holds, useStore, type RailTool, type Store } from '../store'
 import { Flyout } from './Flyout'
 import { Item } from './ViewMenu'
 
@@ -30,6 +30,7 @@ const TOOLS: { tool: RailTool; label: string; command?: KeyCommand; Icon: () => 
 export function EditTools({ store, edited }: { store: Store; edited: { node: string; step: string | null } }) {
   const node = useStore(store, (s) => s.doc.nodes[edited.node])
   const backend = useStore(store, (s) => s.backend)
+  const mayInstall = useStore(store, (s) => holds(s, 'admin'))
   const kinds = useEditSteps(store)
   const keyOf = useKeyOf(store)
   const inHand = useStore(store, (s) => s.tool === 'edit')
@@ -40,11 +41,11 @@ export function EditTools({ store, edited }: { store: Store; edited: { node: str
   const current = stepTool(p, edited.step, kinds)
   const video = mediaOf(p) === 'video'
   const offered = offer ? kindsFor(p, offer, kinds) : []
-  const unable = availability(offered, backend)
+  const unable = availability(offered, backend, mayInstall)
   const close = () => store.set({ offerTool: null })
   return [
     ...TOOLS.filter((t) => (t.tool === 'trim') === video).map(({ tool, label, command, Icon }) => {
-      const off = railBlocker(p, tool, kinds, backend)
+      const off = railBlocker(p, tool, kinds, backend, mayInstall)
       const on = !off && inHand && current === railTool[tool] && (current !== 'mask' || mode === tool)
       const name = command ? `${label} ${keyOf(command)}` : label
       return (

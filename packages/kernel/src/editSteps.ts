@@ -507,7 +507,12 @@ export class EditSteps implements StepRuns {
           ...base,
           costs,
           ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
-          ...(refused ? { blocker: refused.reason ?? '当前模型不能运行这一步：换一个模型', cause: 'refused' as const } : {}),
+          ...(refused
+            ? {
+                blocker: refused.reason ?? '当前模型不能运行这一步：换一个模型',
+                cause: refused.uninstalled ? ('uninstalled' as const) : ('refused' as const),
+              }
+            : {}),
           ...(runs.length ? { runs } : {}),
           ...(note ? { note } : {}),
         },
@@ -543,7 +548,7 @@ export class EditSteps implements StepRuns {
     account: string | undefined,
     files: { paths: string[]; dir?: string },
     kind: StepMedia['kind'],
-  ): Promise<CheckResult & { runs?: ModelOnBackend; note?: string }> {
+  ): Promise<CheckResult & { runs?: ModelOnBackend; note?: string; uninstalled?: true }> {
     if (REDRAWS.has(c.task) || c.task === INSTRUCT) {
       // A mask painted before a step ahead of it changed size is drawn through at this size, as a run's would be.
       let mask = c.mask ? await this.#d.codec.read(readable(files, c.mask)) : null
