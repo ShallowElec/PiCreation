@@ -296,7 +296,11 @@ function ColabCard({ store }: { store: Store }) {
       <span className="engine-chips">
         <Chip tone="info">T4</Chip>
         <Chip>按任务</Chip>
-        {status?.busy && <Chip tone="info">{status.held.some((gpu) => gpu.releasing) ? '释放中' : '生成中'}</Chip>}
+        {status?.busy && (
+          <Chip tone="info">
+            {status.held.some((gpu) => gpu.confirming) ? '正在确认释放' : status.held.some((gpu) => gpu.releasing) ? '释放中' : '生成中'}
+          </Chip>
+        )}
         {status?.pending.length ? <Chip tone="warn">GPU 未释放</Chip> : null}
       </span>
       {cli === 'missing' || cli === 'unsupported' ? (

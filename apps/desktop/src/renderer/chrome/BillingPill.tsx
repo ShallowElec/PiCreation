@@ -105,7 +105,7 @@ function Pill({ m, now, store }: { m: MachineInfo; now: number; store: Store }) 
 
 /** Google Colab's pill: for the GPU a task holds, `gpu`, or else for those not seen to be given back, which it gives back. */
 function ColabPill({ colab, gpu, now, store }: { colab: ColabStatus; gpu?: ColabHeld; now: number; store: Store }) {
-  const label = !gpu ? 'GPU 未释放' : gpu.releasing ? '释放中' : '占用中'
+  const label = !gpu ? 'GPU 未释放' : gpu.confirming ? '正在确认释放' : gpu.releasing ? '释放中' : '占用中'
   return (
     <div className="billing-pill" role="group" aria-label={`${colab.name} ${label}`}>
       <button

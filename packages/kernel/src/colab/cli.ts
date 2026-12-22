@@ -11,12 +11,16 @@ const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const RUN_TIMEOUT_MS = colabSd15Recipe.deadlineMs
 /** Time for `new` to give up by itself, as it does two minutes into a request: cut off, it can leave a GPU it has no name for. */
 const ALLOCATE_TIMEOUT_MS = 5 * 60_000
+/** How long after `new` ended Colab can still give the GPU it asked for: the two minutes that the CLI waits for an answer. */
+const ARRIVAL_MS = 2 * 60_000
+/** How often Colab is asked whether such a GPU came. */
+const ASK_AGAIN_MS = 30_000
 const OUTPUT_LIMIT = 64 * 1024
 
 /** How far a job got; one whose GPU was given back has no record. */
-export type ColabPhase = 'allocating' | 'allocated' | 'uploading' | 'running' | 'downloading' | 'release-unconfirmed'
+export type ColabPhase = 'allocating' | 'allocated' | 'uploading' | 'running' | 'downloading'
 
-const PHASES = new Set<ColabPhase>(['allocating', 'allocated', 'uploading', 'running', 'downloading', 'release-unconfirmed'])
+const PHASES = new Set<ColabPhase>(['allocating', 'allocated', 'uploading', 'running', 'downloading'])
 
 export interface ColabRecord {
   version: 1
@@ -27,6 +31,7 @@ export interface ColabRecord {
   phase: ColabPhase
   createdAt: string
   updatedAt: string
+  /** Why the last try to give its GPU back could not tell whether it was. */
   releaseError?: string
 }
 
@@ -118,6 +123,14 @@ export interface ColabCliOptions {
   changed?: () => void
 }
 
+interface Held {
+  gpu: ColabHeld
+  /** What came of giving it back, once that is known. */
+  released: PromiseWithResolvers<ColabRelease>
+  /** Resolved then, or already once it takes minutes to know (`confirming`). */
+  settled: PromiseWithResolvers<void>
+}
+
 /** What `work` comes to, or why `signal` aborted once it does; `work` goes on all the same. */
 const orAborted = <T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> =>
   new Promise((resolve, reject) => {
@@ -143,8 +156,8 @@ export class ColabCli {
   readonly #id: () => string
   readonly #log: (message: string) => void
   readonly #changed: () => void
-  /** The GPUs jobs of this process hold, by job, and what came of giving each back once that is known. */
-  readonly #held = new Map<string, { gpu: ColabHeld; released: PromiseWithResolvers<ColabRelease> }>()
+  /** The GPUs jobs of this process hold, by job. */
+  readonly #held = new Map<string, Held>()
   /** Jobs whose GPU was given back, for a record that could not be removed. */
   readonly #released = new Set<string>()
   /** Why it is not known of these jobs whether their GPU was given back, for a record that cannot say it. */
@@ -201,9 +214,9 @@ export class ColabCli {
     return [...this.#held.values()].map(({ gpu }) => gpu)
   }
 
-  /** Settles once it is known of each GPU held now what came of giving it back. */
+  /** Settles once it is known of each GPU held now what came of giving it back, or that it takes minutes to know. */
   async settled(): Promise<void> {
-    await Promise.all([...this.#held.values()].map(({ released }) => released.promise))
+    await Promise.all([...this.#held.values()].map(({ settled }) => settled.promise))
   }
 
   /**
@@ -306,11 +319,12 @@ export class ColabCli {
     }
 
     // Not with the signal: cut off halfway, it can leave a GPU whose name it never stored, which `stop` cannot find.
-    const allocated = this.#call(record, ['new', '--session', record.session, '--gpu', 'T4'], undefined, ALLOCATE_TIMEOUT_MS)
+    const allocated = this.#call(record, ['new', '--session', record.session, '--gpu', 'T4'], undefined, ALLOCATE_TIMEOUT_MS).then(() =>
+      this.#update(record, 'allocated'),
+    )
     try {
       progress?.({ phase: '申请 T4', fraction: 0.1 })
       await orAborted(allocated, signal)
-      await this.#update(record, 'allocated')
       await this.#update(record, 'uploading')
       progress?.({ phase: '上传底图与参数', fraction: 0.2 })
       await this.#call(
@@ -354,8 +368,9 @@ export class ColabCli {
   }
 
   #hold(gpu: ColabHeld): void {
-    const { released } = this.#held.get(gpu.id) ?? { released: Promise.withResolvers<ColabRelease>() }
-    this.#held.set(gpu.id, { gpu, released })
+    const held = this.#held.get(gpu.id) ?? { released: Promise.withResolvers<ColabRelease>(), settled: Promise.withResolvers<void>() }
+    this.#held.set(gpu.id, { ...held, gpu })
+    if (gpu.confirming) held.settled.resolve()
     this.#changed()
   }
 
@@ -365,6 +380,7 @@ export class ColabCli {
     if (!held) return
     this.#held.delete(id)
     held.released.resolve(how)
+    held.settled.resolve()
     this.#changed()
   }
 
@@ -376,15 +392,15 @@ export class ColabCli {
     this.#hold({ id, ...this.#held.get(id)?.gpu, releasing: true })
     const [asked] = await Promise.allSettled([allocated])
     // Not looked for on Colab: a GPU the person's own notebook has there would pass for one left by this job.
-    const none = asked.status === 'rejected' && asked.reason instanceof ColabCommandError && REFUSED.has(asked.reason.failure)
+    const refused = asked.status === 'rejected' && asked.reason instanceof ColabCommandError && REFUSED.has(asked.reason.failure)
     // Whatever can still be written about it: the record from before `new` already counts the GPU as held, and a full
     // disk must not keep it so.
-    const left = none ? null : await this.#stop(id, record, !allocated).then((gone) => (gone ? null : unclear()), unclear)
+    const left = refused ? null : await this.#giveBack(id, record, !allocated)
     if (left === null) await this.#forget(id)
     else {
       this.#unclear.set(id, left)
       await this.#files(id, () => this.#removeArtifacts(id))
-      if (record) await this.#files(id, () => this.#save(Object.assign(record, { phase: 'release-unconfirmed', releaseError: left })))
+      if (record) await this.#files(id, () => this.#save(Object.assign(record, { releaseError: left })))
     }
     const how: ColabRelease = left === null ? { phase: 'released' } : { phase: 'release-unconfirmed', releaseError: left }
     this.#letGo(id, how)
@@ -392,11 +408,38 @@ export class ColabCli {
   }
 
   /**
-   * Stops the session `record` names, or with a damaged one the only session the CLI lists under job `id`; never `--all`,
-   * nor one the CLI picks. Answers whether the job's GPU is gone, and throws while that cannot be told. `later` than
-   * right after the job, another account may be signed in.
+   * Stops the GPU of job `id`, and answers null once it is gone, or why that is not known. The GPU of a `new` that failed
+   * or was cut off can still come, so until it no longer can, Colab is asked again. `later` says that this is not right
+   * after the job, as after a restart.
    */
-  async #stop(id: string, record: ColabRecord | undefined, later: boolean): Promise<boolean> {
+  async #giveBack(id: string, record: ColabRecord | undefined, later: boolean): Promise<string | null> {
+    for (let coming = this.#coming(record, later); ; coming -= ASK_AGAIN_MS) {
+      const how = await this.#stop(id, record, later).catch((error: unknown) => ({ error }))
+      if (how === 'stopped') return null
+      if (how === 'seen') return unclear()
+      if (coming <= 0) return how === 'none' ? null : unclear(how.error)
+      this.#hold({ id, ...this.#held.get(id)?.gpu, confirming: true })
+      // Not something for a process to stay open for: the record tells the next one.
+      await new Promise((resolve) => setTimeout(resolve, ASK_AGAIN_MS).unref())
+      later = true
+    }
+  }
+
+  /** How long the GPU that `record`'s `new` asked for can still come, in milliseconds. */
+  #coming(record: ColabRecord | undefined, later: boolean): number {
+    if (record?.phase !== 'allocating') return 0
+    if (!later) return ARRIVAL_MS
+    // The `new` of an earlier process may still run. No longer than this even with the clock set back since.
+    const most = ALLOCATE_TIMEOUT_MS + ARRIVAL_MS
+    return Math.min(most, Date.parse(record.createdAt) + most - this.#now().getTime())
+  }
+
+  /**
+   * Stops the session `record` names, or with a damaged one the only session the CLI lists under job `id`; never `--all`,
+   * nor one the CLI picks. Answers whether that worked, and if not, whether Colab still runs a GPU that can be the job's;
+   * throws while that cannot be told.
+   */
+  async #stop(id: string, record: ColabRecord | undefined, later: boolean): Promise<'stopped' | 'seen' | 'none'> {
     const own = (name: string) => name.startsWith(sessionPrefix(id))
     // Another account finds no session, and has the CLI forget the name of this one. Right after the job, which asked who
     // is signed in as it began, `stop` goes first: a kernel that is closing waits only so long.
@@ -407,12 +450,12 @@ export class ColabCli {
         () => true,
         () => false,
       )
-      if (stopped) return true
+      if (stopped) return 'stopped'
     }
     if (record && !later) await this.#sameAccount(record)
     // However `stop` failed, the GPU may be gone: given back by one that lost its answer, or ended by Colab or the person.
     // One listed without a name can be the job's, as a `new` that was cut off leaves it.
-    return !(await this.#sessions(id)).some(({ name, gpu }) => own(name) || (name === '?' && gpu))
+    return (await this.#sessions(id)).some(({ name, gpu }) => own(name) || (name === '?' && gpu)) ? 'seen' : 'none'
   }
 
   async #sameAccount({ id, account }: ColabRecord): Promise<void> {
@@ -586,6 +629,7 @@ function isRecord(value: unknown): value is ColabRecord {
     typeof record.phase === 'string' &&
     PHASES.has(record.phase as ColabPhase) &&
     typeof record.createdAt === 'string' &&
+    !Number.isNaN(Date.parse(record.createdAt)) &&
     typeof record.updatedAt === 'string'
   )
 }

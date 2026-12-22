@@ -136,6 +136,7 @@ it('shows two pills at most, then how many more', () => {
 it.each<[string, Partial<ColabStatus>, string[]]>([
   ['the GPU a task holds, and for how long', { held: [{ id: 'job-1', since: NOW - 5 * MINUTE }] }, ['占用中', '5 分']],
   ['one being given back', { held: [{ id: 'job-1', since: NOW - 5 * MINUTE, releasing: true }] }, ['释放中', '5 分']],
+  ['one that may still come', { held: [{ id: 'job-1', releasing: true, confirming: true }] }, ['正在确认释放']],
   ['one not seen to be given back', { pending: [{ id: 'job-1' }] }, ['GPU 未释放']],
 ])('shows Google Colab before the machines: %s', async (_, colab, said) => {
   const { shown } = pills([MACHINE, { ...MACHINE, id: 'm-bbbbbbbbbb' }], colab)

@@ -176,7 +176,10 @@ it('leaves a Colab GPU nobody can tell of for the person to end there, and takes
   expect(shown.text()).not.toContain(error)
 })
 
-it('says on the Colab card that a GPU is being given back, not that it generates', async () => {
+it.each([
+  ['is being given back', { releasing: true as const }, '释放中'],
+  ['may still come', { releasing: true as const, confirming: true as const }, '正在确认释放'],
+])('says on the Colab card that a GPU %s, not that it generates', async (_, gpu, label) => {
   const { shown } = place()
   vi.spyOn(api, 'colabStatus').mockResolvedValue({
     available: true,
@@ -184,11 +187,11 @@ it('says on the Colab card that a GPU is being given back, not that it generates
     name: 'Google Colab',
     cli: 'unknown',
     pending: [],
-    held: [{ id: 'job-1', releasing: true }],
+    held: [{ id: 'job-1', ...gpu }],
     busy: true,
   })
   await shown.settle()
-  expect(shown.text()).toContain('释放中')
+  expect(shown.text()).toContain(label)
   expect(shown.text()).not.toContain('生成中')
 })
 

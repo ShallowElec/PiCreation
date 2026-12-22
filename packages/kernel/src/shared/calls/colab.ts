@@ -11,6 +11,8 @@ export interface ColabHeld {
   since?: number
   /** It is being given back. */
   releasing?: true
+  /** Asking for it went wrong, and Colab may still give it: it asks again until that is over, which takes minutes. */
+  confirming?: true
 }
 
 /** A GPU an ended task was not seen to give back. */

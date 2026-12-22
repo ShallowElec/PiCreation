@@ -91,7 +91,7 @@ const RECORD = {
   session: 'picreation-unconfirmed-abc',
   account: '',
   phase: 'running',
-  createdAt: '',
+  createdAt: '2026-12-01T00:00:00.000Z',
   updatedAt: '',
 }
 

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { inspect } from 'node:util'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ColabCli, processCommand } from './cli'
 import { colabSd15Recipe } from './recipe'
 import { Commands, failed, ok, png, SAID } from './testing'
@@ -29,6 +29,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   disk.now = 'fine'
+  vi.useRealTimers()
   await rm(dir, { recursive: true, force: true })
 })
 
@@ -84,7 +85,7 @@ it('retains a task for recovery until its exact session stop succeeds', async ()
 
   await run(colab, 'node_2')
   await expect(colab.pending()).resolves.toEqual([{ id: 'node_2', error: UNCLEAR }])
-  await expect(colab.status('node_2')).resolves.toMatchObject({ phase: 'release-unconfirmed', session: 'picreation-node_2-worker2' })
+  await expect(colab.status('node_2')).resolves.toMatchObject({ session: 'picreation-node_2-worker2', releaseError: UNCLEAR })
   await expect(readFile(commands.configs[0]!)).resolves.toEqual(Buffer.from('session token'))
   await expect(readFile(join(dir, 'jobs', 'node_2', 'input.png'))).rejects.toMatchObject({ code: 'ENOENT' })
   await expect(readFile(join(dir, 'jobs', 'node_2', colabSd15Recipe.script))).rejects.toMatchObject({ code: 'ENOENT' })
@@ -147,7 +148,7 @@ const RECORD = {
   session: 'picreation-broken-abc',
   account: '',
   phase: 'running',
-  createdAt: '',
+  createdAt: '2026-12-01T00:00:00.000Z',
   updatedAt: '',
 }
 const DAMAGED: [string, string][] = [
@@ -369,7 +370,7 @@ it.each([
 
   await run(colab, 'node_25')
 
-  await expect(colab.status('node_25')).resolves.toMatchObject({ phase: 'release-unconfirmed', releaseError })
+  await expect(colab.status('node_25')).resolves.toMatchObject({ releaseError })
 })
 
 it('tells a download the notebook could not make from a lost connection to Colab', async () => {
@@ -546,6 +547,70 @@ it('ends a cancelled job at once, and gives back the GPU that `new` still takes 
   await colab.settled()
   expect(commands.running).toEqual([])
   await expect(colab.pending()).resolves.toEqual([])
+})
+
+describe('a `new` that did not end well', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  })
+
+  it.each<[string, (commands: Commands) => void]>([
+    ['was cut off at its limit', (commands) => (commands.takes.new = 6)],
+    ['was given no answer', (commands) => (commands.on.new = () => failed(SAID.timedOut))],
+    ['lost its connection', (commands) => (commands.on.new = () => failed(SAID.reset))],
+  ])('can still get its GPU, which is then told of: it %s', async (_, end) => {
+    const commands = new Commands()
+    end(commands)
+    const colab = new ColabCli({ dataDir: dir, runner: commands })
+    await run(colab, 'node_34')
+    expect(colab.held()).toMatchObject([{ id: 'node_34', releasing: true, confirming: true }])
+
+    commands.running.push(notebook('GPU'))
+    const released = colab.release('node_34')
+    await vi.advanceTimersByTimeAsync(30_000)
+
+    await expect(released).resolves.toEqual({ phase: 'release-unconfirmed', releaseError: UNCLEAR })
+    await expect(left(colab)).resolves.toEqual(['node_34'])
+  })
+
+  it('is taken to have got none once two minutes went by without one', async () => {
+    const commands = new Commands()
+    commands.on.new = () => failed(SAID.timedOut)
+    const colab = new ColabCli({ dataDir: dir, runner: commands })
+    await run(colab, 'node_35')
+
+    await vi.advanceTimersByTimeAsync(90_000)
+    expect(colab.held()).toHaveLength(1)
+    const released = colab.release('node_35')
+    await vi.advanceTimersByTimeAsync(30_000)
+
+    await expect(released).resolves.toEqual({ phase: 'released' })
+  })
+
+  it.each([
+    ['right away', 0, 15],
+    ['five minutes later', 5, 5],
+    ['a day later', 24 * 60, 1],
+    ['with the clock set back a day', -24 * 60, 15],
+  ])('may outlive its kernel, so a release %s looks for its GPU until seven minutes after it began', async (_, minutes, times) => {
+    const commands = new Commands()
+    const asked = Promise.withResolvers<void>()
+    commands.on.new = () => {
+      asked.resolve()
+      return new Promise(() => undefined)
+    }
+    const gone = new ColabCli({ dataDir: dir, runner: commands, now: () => new Date(0) })
+    void gone.execute('node_36', png(), { prompt: '海', seed: 0 })
+    await asked.promise
+
+    const colab = new ColabCli({ dataDir: dir, runner: commands, now: () => new Date(minutes * 60_000) })
+    const released = colab.release('node_36')
+    await vi.waitFor(() => expect(commands.actions).toContain('sessions'))
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+
+    await expect(released).resolves.toEqual({ phase: 'released' })
+    expect(commands.actions.filter((action) => action === 'sessions')).toHaveLength(times)
+  })
 })
 
 it('ends at once when it is cancelled while the CLI is still being checked', async () => {
