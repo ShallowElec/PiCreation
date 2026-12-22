@@ -1,3 +1,4 @@
+/** What the picture of an exported film is encoded with; on its own, so that plain Node can import it, as the packaged app's test does. */
 import type { ExportFormat, FilmCodec } from '../shared/filmExport'
 
 /** A video encoder at a visually clean constant quality; left to its defaults, most aim at a low bitrate instead. */

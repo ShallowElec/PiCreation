@@ -1,25 +1,39 @@
 // Checks the app `pnpm dist` left unpacked in dist/ on this OS, the way it ships: the kernel on the bundled Node loads
 // sharp and looks for the runtimes (CUDA included, which must report no GPU rather than throw), and the packaged
-// executable opens its canvas. Exits non-zero naming the step that failed.
-import { spawn } from 'node:child_process'
+// executable opens its canvas. On macOS the FFmpeg that comes with the app also makes a film with every encoder an export
+// may use. Exits non-zero naming the step that failed.
+import { execFile, spawn } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { _electron as electron } from '@playwright/test'
+import { VIDEO_ENCODERS } from '../../../packages/kernel/src/film/encoders.ts'
 
 /** A first start unpacks nothing but may be slow on a cold runner disk; past this, something is stuck. */
 const START_TIMEOUT = 60_000
 /** An 8×8 orange PNG: small, and a real picture for sharp to decode. */
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mP438CAFTEMLQkAqbNfwTPooMgAAAAASUVORK5CYII=', 'base64')
 
+/** Half a second each and as long as each other: without glyphs for them, both would be nothing or the same row of boxes. */
+const CAPTIONS = `1
+00:00:00,000 --> 00:00:00,500
+春眠不觉晓
+
+2
+00:00:00,500 --> 00:00:01,000
+处处闻啼鸟
+`
+
 const dist = fileURLToPath(new URL('../dist', import.meta.url))
 const windows = process.platform === 'win32'
+const mac = process.platform === 'darwin'
 
 /** The packaged executable and its resources folder, as electron-builder lays them out on this OS. */
 function packaged() {
-  if (process.platform === 'darwin') {
+  if (mac) {
     const out = readdirSync(dist).find((name) => name.startsWith('mac') && existsSync(join(dist, name, 'PiCreation.app')))
     if (!out) throw new Error(`no mac*/PiCreation.app in ${dist}`)
     const contents = join(dist, out, 'PiCreation.app', 'Contents')
@@ -78,6 +92,39 @@ async function call(address, path, init = {}) {
   return body
 }
 
+/**
+ * Makes a second of film with its captions burnt in by each encoder an export may use that the FFmpeg in `folder` has,
+ * reads it back, and returns the encoders' names.
+ */
+async function makeFilms(folder, home) {
+  const run = (program, args, options) => promisify(execFile)(join(folder, program), ['-v', 'error', ...args], { cwd: home, ...options })
+  const { stdout: about } = await run('ffmpeg', ['-version'])
+  if (/--enable-(gpl|nonfree)/.test(about)) throw new Error(`its licence is not one the app may ship:\n${about}`)
+  const { stdout: list } = await run('ffmpeg', ['-encoders'])
+  const encoders = Object.entries(VIDEO_ENCODERS).flatMap(([format, all]) => all.map((encoder) => ({ ...encoder, format })))
+  const has = encoders.filter(({ name }) => list.includes(` ${name} `))
+  await writeFile(join(home, 'captions.srt'), CAPTIONS)
+  const [width, height, fps] = [1280, 720, 24]
+  const plain = ['-f', 'lavfi', '-i', `color=navy:s=${width}x${height}:r=${fps}:d=1`]
+  const captioned = ['-vf', "subtitles=captions.srt:force_style='Fontsize=12.7,Bold=1,Outline=1'"]
+  for (const { name, codec, args, format } of has) {
+    const film = `${name}.${format}`
+    await run('ffmpeg', [...plain, ...captioned, '-c:v', name, ...args, film])
+    const shown = ['-show_entries', 'stream=codec_name,width,height:format=duration', '-of', 'json']
+    const { streams, format: file } = JSON.parse((await run('ffprobe', [...shown, film])).stdout)
+    const read = `${streams[0].codec_name} ${streams[0].width}x${streams[0].height} ${Number(file.duration).toFixed(1)} s`
+    const asked = `${codec.toLowerCase().replace('.', '')} ${width}x${height} 1.0 s`
+    if (read !== asked) throw new Error(`${film} is ${read}, not ${asked}`)
+    const raw = ['-pix_fmt', 'gray', '-f', 'rawvideo', '-']
+    const { stdout: grey } = await run('ffmpeg', ['-i', film, ...raw], { encoding: 'buffer', maxBuffer: Infinity })
+    const frame = (n) => grey.subarray(n * width * height, (n + 1) * width * height)
+    const later = frame(fps * 0.75)
+    const differ = frame(fps * 0.25).filter((value, i) => Math.abs(value - later[i]) > 64).length
+    if (differ < 500) throw new Error(`${film} does not show its captions: only ${differ} pixels differ between the two`)
+  }
+  return has.map(({ name }) => name)
+}
+
 /** An X server of its own on Linux, so the app's window never opens on the desktop of whoever runs this. */
 async function xServer() {
   const server = spawn('Xvfb', ['-displayfd', '1', '-nolisten', 'tcp', '-screen', '0', '1280x800x24'], {
@@ -101,6 +148,11 @@ try {
   const { executable, resources } = await step('find the packaged app', packaged)
   const home = await mkdtemp(join(tmpdir(), 'picreation-smoke-'))
   cleanups.push(() => rm(home, { recursive: true, force: true, maxRetries: 5 }))
+
+  if (mac) {
+    const encoders = await step('make films with the FFmpeg the app comes with', () => makeFilms(join(resources, 'ffmpeg'), home))
+    console.log(`[smoke] encoders: ${encoders.join(', ')}`)
+  }
 
   const { kernel, ready } = startKernel(resources, home)
   // Waited for, so the kernel lets go of the folder before it is removed.
@@ -146,6 +198,15 @@ try {
       const home = window.getByRole('main', { name: '项目', exact: true })
       await home.locator('button[aria-current="true"]').click({ timeout: START_TIMEOUT })
       await window.locator('.canvas').waitFor({ timeout: START_TIMEOUT })
+      if (mac) {
+        const state = await window.evaluate(async () => {
+          const ask = (call) => fetch(`/rpc/${call}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '[]' })
+          await ask('componentCheck')
+          const { components } = await (await ask('session')).json()
+          return components.find(({ id }) => id === 'ffmpeg').state
+        })
+        if (state !== 'bundled') throw new Error(`the FFmpeg the app came with is not the one it uses: ${state}`)
+      }
     } finally {
       await app.close()
     }
