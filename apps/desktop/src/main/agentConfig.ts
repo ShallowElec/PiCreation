@@ -51,9 +51,15 @@ function isHere(entry: unknown): boolean {
 const tomlEntry = (url: string, token: string) =>
   `[mcp_servers.${NAME}]\nurl = ${JSON.stringify(url)}\nhttp_headers = { "Authorization" = ${JSON.stringify(`Bearer ${token}`)} }`
 
-/** Codex's `config.toml`, `current`. A named table cannot safely be merged when it already belongs to the user. */
+/**
+ * Codex's `config.toml`, `current`, with the connection in a table after all it holds. The file is not parsed, so one with
+ * a server of PiCreation's name, however that is written, or servers where a table more would break it, is refused.
+ */
 export function codexConfig(file: string, current: string, { url, token }: Connection): string {
-  if (/^\s*\[mcp_servers\.picreation\]\s*$/m.test(current)) throw new Conflict('taken', file)
+  // Not one that only begins so, as the names of a server's projects do (`projectServer`).
+  if (/^\s*\[\[?\s*["']?mcp_servers["']?\s*\.\s*["']?picreation["']?\s*[\].]/m.test(current)) throw new Conflict('taken', file)
+  // Servers in one inline table or by dotted keys, or this one by a key in the table of them all.
+  if (/^\s*["']?(mcp_servers|picreation)["']?\s*[=.]/m.test(current)) throw new Conflict('manual', file)
   const entry = tomlEntry(url, token)
   return current.trimEnd() ? `${current.trimEnd()}\n\n${entry}\n` : `${entry}\n`
 }
@@ -132,6 +138,8 @@ export function claudeConfig(file: string, current: string, { url, token }: Conn
     entry === undefined
       ? [[at, { type: 'http', url, headers: { Authorization: bearer } }]]
       : [
+          // Claude Code skips a server with an address and no type, which is how the configs of other agents have it.
+          [[...at, 'type'], 'http'],
           [[...at, 'url'], url],
           [[...at, 'headers', header ?? 'Authorization'], bearer],
         ]

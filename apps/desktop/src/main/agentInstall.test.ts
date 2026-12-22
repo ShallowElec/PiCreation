@@ -74,9 +74,11 @@ async function tree(folder: string): Promise<Record<string, string | null>> {
 
 it('installs every skill whole and the connection into Codex, keeping what its configuration held', async () => {
   const config = join(home, '.codex', 'config.toml')
-  await put(config, '# mine\nmodel = "gpt-5"\n')
+  // A project on a PiCreation server, whose name begins as this connection's does.
+  const held = '# mine\nmodel = "gpt-5"\n\n[mcp_servers.picreation-film-1a2b3c]\nurl = "https://a.example/mcp"\n'
+  await put(config, held)
   expect(await install('codex')).toEqual({ state: 'installed', kept: [] })
-  expect(await readFile(config, 'utf8')).toBe(`# mine\nmodel = "gpt-5"\n\n${CODEX}`)
+  expect(await readFile(config, 'utf8')).toBe(`${held}\n${CODEX}`)
   expect(await tree(join(home, '.codex', 'skills'))).toMatchObject(await tree(shipped))
   expect((await lstat(config)).mode & 0o777).toBe(0o600)
 })
@@ -109,25 +111,23 @@ it.each([
   expect(await readFile(join(home, '.claude.json'), 'utf8')).toBe(after)
 })
 
-it('installing again renews the address and token where they are, and lets go of the token before', async () => {
+it('installing again renews the address and token where they are, says the type Claude Code skips it without, and lets go of the token before', async () => {
   const config = join(home, '.claude.json')
-  const mine = (url: string, bearer: string) =>
-    `{"mcpServers": {"picreation": {"timeout": 9, "url": "${url}", "headers": {"X-Mine": "1", "authorization": "Bearer ${bearer}"}}}, "a": 1}`
+  const mine = (url: string, bearer: string, type = '') =>
+    `{"mcpServers": {"picreation": {"timeout": 9, "url": "${url}", "headers": {"X-Mine": "1", "authorization": "Bearer ${bearer}"}${type}}}, "a": 1}`
   await put(config, mine('http://localhost:47621/mcp', 'pc_before'))
   expect(await install('claude-code')).toEqual({ state: 'installed', kept: [] })
-  expect(await readFile(config, 'utf8')).toBe(mine(URL, TOKEN))
+  expect(await readFile(config, 'utf8')).toBe(mine(URL, TOKEN, ', "type": "http"'))
   expect([token.done.mock.calls.length, token.undo.mock.calls.length]).toEqual([1, 0])
 })
 
 const claude = (config: string) => () => put(join(home, '.claude.json'), config)
+const codex = (config: string) => () => put(join(home, '.codex/config.toml'), config)
 it.each<[string, AgentClient, () => Promise<unknown>, string, string]>([
-  [
-    'another server of its name',
-    'codex',
-    () => put(join(home, '.codex/config.toml'), '[mcp_servers.picreation]\n'),
-    'taken',
-    '.codex/config.toml',
-  ],
+  ['another server of its name', 'codex', codex('[mcp_servers.picreation]\n'), 'taken', '.codex/config.toml'],
+  ['its name in quotes', 'codex', codex('[mcp_servers."picreation"] # mine\n'), 'taken', '.codex/config.toml'],
+  ['servers in one inline table', 'codex', codex('mcp_servers = { a = { command = "a" } }\n'), 'manual', '.codex/config.toml'],
+  ['a key of its name', 'codex', codex('[mcp_servers]\npicreation.command = "a"\n'), 'manual', '.codex/config.toml'],
   [
     'a server of its name elsewhere',
     'claude-code',
@@ -276,6 +276,14 @@ it.each<[AgentClient, string, string]>([
   expect(await readFile(join(elsewhere, config), 'utf8')).toContain(TOKEN)
   expect(await tree(join(elsewhere, 'skills'))).toMatchObject(await tree(shipped))
   expect(await tree(home)).toEqual({})
+})
+
+it('installs into the configuration an early Claude Code left in its folder, the only one it then reads', async () => {
+  await claude('{}')()
+  await put(join(home, '.claude', '.config.json'), '{}')
+  expect(await install('claude-code')).toEqual({ state: 'installed', kept: [] })
+  expect(await readFile(join(home, '.claude', '.config.json'), 'utf8')).toContain(TOKEN)
+  expect(await readFile(join(home, '.claude.json'), 'utf8')).toBe('{}')
 })
 
 it('offers every skill the app ships', async () => {

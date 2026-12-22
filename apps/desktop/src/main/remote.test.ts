@@ -179,6 +179,22 @@ it('asking to install into an agent names the files it writes and all the agent 
   expect(said.filter((words) => !shown().includes(words))).toEqual([])
 })
 
+it('asking to install into an agent says that it found no configuration of its, and only then', async () => {
+  ask.mockResolvedValue(CANCEL)
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'picreation-remote-')))
+  const { access } = calls(OFF, undefined, LAN_OFF, home)
+  try {
+    await access.installAgent({ client: 'codex', scopes: ['view'] })
+    await mkdir(join(home, '.codex'))
+    await writeFile(join(home, '.codex', 'config.toml'), '')
+    await access.installAgent({ client: 'codex', scopes: ['view'] })
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+  const said = [shown(0), shown(1)].map((words) => words.includes('没有找到 Codex 的配置，将新建 ~/.codex/config.toml'))
+  expect(said).toEqual([true, false])
+})
+
 /** Installs into Codex in a home folder of its own while the person, asked, leaves `config` in its configuration and agrees. */
 async function installed(config: string) {
   const home = await realpath(await mkdtemp(join(tmpdir(), 'picreation-remote-')))

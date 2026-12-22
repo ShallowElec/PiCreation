@@ -35,6 +35,8 @@ interface Step {
 interface AgentPlan {
   /** The configuration, every link to it followed. */
   config: string
+  /** Whether it is there: when it is not, the agent may not be on this computer, or keep its things elsewhere. */
+  found: boolean
   /** The folder the skills go to. */
   skills: string
   /** How many go there. */
@@ -97,7 +99,10 @@ function placesOf(client: AgentClient, home: string, env: AgentInstallation['env
     }
     case 'claude-code': {
       const named = env['CLAUDE_CONFIG_DIR'] ? resolve(env['CLAUDE_CONFIG_DIR']) : undefined
-      return { config: join(named ?? home, '.claude.json'), skills: join(named ?? join(home, '.claude'), 'skills') }
+      const folder = named ?? join(home, '.claude')
+      // Where an early version kept it: while it is there, Claude Code reads and writes no other.
+      const early = join(folder, '.config.json')
+      return { config: existsSync(early) ? early : join(named ?? home, '.claude.json'), skills: join(folder, 'skills') }
     }
   }
 }
@@ -227,7 +232,8 @@ export async function installAgent(installation: AgentInstallation): Promise<Age
     const skills = await real(places.skills)
     // What stops the install is better said now than after the person agreed to it.
     edit(config, (await permitted(config, () => read(config))).toString(), { url: '', token: '' })
-    if (!(await installation.confirm({ config, skills, count: AGENT_SKILLS.length }))) return { state: 'cancelled' }
+    const plan = { config, found: existsSync(config), skills, count: AGENT_SKILLS.length }
+    if (!(await installation.confirm(plan))) return { state: 'cancelled' }
 
     const kept = await putSkills(skillSource, AGENT_SKILLS, skills, steps)
     const { undo, done, ...connection } = await installation.connect(config)
