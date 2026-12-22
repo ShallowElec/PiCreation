@@ -78,7 +78,7 @@ it.each([
   expect(view.camera.x + (RECT.x + RECT.w / 2) * view.camera.z).toBe(middle)
 })
 
-const NONE: ReadonlyMap<string, never> = new Map()
+const NONE = new Map<string, never>()
 /** Pictures `a` and `b` of no shot, and `c` and `d` of shot s5, on a page, and the canvas as far as its selection goes. */
 function selecting() {
   // The camera cuts to where it flies, on a frame that comes as soon as the page lets go.
