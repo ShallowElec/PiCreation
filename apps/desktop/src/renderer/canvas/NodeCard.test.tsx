@@ -1737,7 +1737,7 @@ it('a text’s card shows its words, and sends what is written in it once the ca
   await page.settle()
   const shown = page.text().includes('雪中灯塔')
   await page.settle(() => page.show(text(true)))
-  await page.type('写一段提示词，连到图片的文本插口', '雨中灯塔')
+  await page.type('写下可复用的提示词', '雨中灯塔')
   await page.settle(() => page.show(text(false)))
   expect({ shown, sent: execute.mock.calls.at(-1)?.[0] }).toEqual({
     shown: true,
@@ -1764,7 +1764,7 @@ it('a picture runs on the words just written in the text it takes them from, bef
   )
   const page = mount(both(true))
   await page.settle()
-  await page.type('写一段提示词，连到图片的文本插口', '雨中灯塔')
+  await page.type('写下可复用的提示词', '雨中灯塔')
   await page.settle(() => page.show(both(false)))
   await page.fire('click', 'card2d-run')
   await page.settle()
@@ -1817,7 +1817,7 @@ it('a text’s card grows with the lines written in it before they are sent, and
   const store = fed()
   const page = mount(<TextCard store={store} id="t1" rect={{ x: -400, y: 0, w: 320, h: 76 }} tier="full" selected feeds dimmed={false} />)
   await page.settle()
-  await page.type('写一段提示词，连到图片的文本插口', '一\n二\n三\n四\n五')
+  await page.type('写下可复用的提示词', '一\n二\n三\n四\n五')
   expect({ growing: store.state.growing, sent: execute.mock.calls }).toEqual({ growing: { id: 't1', h: 36 + 5 * 20 }, sent: [] })
 })
 
@@ -1831,7 +1831,7 @@ it('a text’s card whose words were refused as its field was left is as tall as
   )
   const page = mount(text(true))
   await page.settle()
-  await page.type('写一段提示词，连到图片的文本插口', '一\n二\n三\n四\n五')
+  await page.type('写下可复用的提示词', '一\n二\n三\n四\n五')
   await page.settle(() => page.show(text(false)))
   expect({ growing: store.state.growing, words: store.state.doc.nodes.t1?.params }).toEqual({ growing: null, words: words.params })
 })

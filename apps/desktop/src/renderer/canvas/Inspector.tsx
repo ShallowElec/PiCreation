@@ -33,7 +33,6 @@ import {
   stepChain,
   stillOf,
   takes,
-  wordsTaken,
   type ImageParams,
   type Recipe,
   type Result,
@@ -682,7 +681,7 @@ function RecipeSections({
   // A text that feeds the picture's prompt shows by its own, before or after it, or in its place.
   const source = promptSource(doc, id)
   const roles = inputEdges(doc, id).map((e) => e.role)
-  const actualPrompt = source ? runRecipe(doc, id, recipe).prompt : undefined
+  const actualPrompt = source && taken.prompt ? runRecipe(doc, id, recipe).prompt : undefined
   const video = recipe.output === 'video'
   const unit = video ? '段' : '张'
   const field = (label: string, chip: ReactNode) => <Field label={label}>{chip}</Field>
@@ -692,7 +691,7 @@ function RecipeSections({
   useEffect(() => {
     if (swept) grid.current?.scrollIntoView({ block: 'start' })
   }, [swept])
-  const prompted = wordsTaken(doc, id, recipe, backend)
+  const prompted = taken.prompt || !!source
   const lackedLoras = recipe.refs.some((r) => r.kind === 'lora')
   const advanced = useStore(store, (s) => s.preferences.advanced)
   const own = (
@@ -719,12 +718,13 @@ function RecipeSections({
                 prompt={recipe.prompt}
                 own={own}
                 stacked
+                invalid={taken.prompt ? undefined : '当前工作流不接收提示词'}
                 {...(locked ? {} : { unlink: () => void act.disconnect(store, source.edge.id) })}
               />
             ) : (
               own
             ))}
-          {source && <Stat label="完整提示词">{actualPrompt || '无提示词'}</Stat>}
+          {actualPrompt !== undefined && <Stat label="完整提示词">{actualPrompt || '无提示词'}</Stat>}
           {taken.negative &&
             field(
               '反向提示词',
@@ -1003,8 +1003,9 @@ function madeFree(info: BackendInfo, made: NonNullable<Result['made']>): boolean
   return at ? !at.cloud && !at.billed : runsFree(info, [made.recipe.model])
 }
 
-/** What `takes` says of the recipe field a difference is in, for each it tells; the prompt goes by `wordsTaken`. */
+/** Result differences follow the fields taken by the model that made the result. */
 const TAKEN_AS: Partial<Record<string, keyof Taken>> = {
+  prompt: 'prompt',
   negative: 'negative',
   seed: 'seed',
   size: 'size',
@@ -1058,9 +1059,7 @@ function MadeWith({
   const vaeOf = (r: Recipe) => vaeName(offersFor(backend, r.model), library, recorded, r.vae)
   // Only those its model took, as its recipe's fields show them: a cloud platform's result was made with no sampler.
   const taken = takes(backend, recipe)
-  const prompted = wordsTaken(doc, id, recipe, backend)
   const took = (field: string) => {
-    if (field === 'prompt') return prompted
     const as = TAKEN_AS[field]
     if (as) return taken[as]
     // A value set for another model's own field is that model's (`currentValues`); a plugin's field goes with any model.
@@ -1097,7 +1096,7 @@ function MadeWith({
   return (
     <Section store={store} name={name}>
       <div className="inspector-recipe">
-        {prompted && row('prompt', '提示词', ['prompt'], recipe.prompt || '无', true)}
+        {taken.prompt && row('prompt', '提示词', ['prompt'], recipe.prompt || '无', true)}
         {row('model', '模型', ['model'], modelTitle(backend, library, recipe), true)}
         {row('at', '运行于', [], at ? placeName(backend, at).name : '未记录')}
         {taken.size && row('size', '尺寸', ['size'], `${recipe.width} × ${recipe.height}`)}

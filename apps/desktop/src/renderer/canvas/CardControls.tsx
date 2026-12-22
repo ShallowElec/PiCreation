@@ -654,15 +654,17 @@ export function PromptWith({
           own
         )}
         {mode === 'after' && !wraps && chip}
-        <button
-          type="button"
-          className="prompt-full-toggle"
-          aria-expanded={fullOpen}
-          data-tip={fullOpen ? '收起完整提示词' : '查看完整提示词'}
-          onClick={() => setFullOpen((v) => !v)}
-        >
-          完整提示词
-        </button>
+        {!stacked && (
+          <button
+            type="button"
+            className="prompt-full-toggle"
+            aria-expanded={fullOpen}
+            data-tip={fullOpen ? '收起完整提示词' : '查看完整提示词'}
+            onClick={() => setFullOpen((v) => !v)}
+          >
+            完整提示词
+          </button>
+        )}
       </span>
       {fullOpen && (
         <div className="prompt-full-preview" role="region" aria-label="完整提示词">

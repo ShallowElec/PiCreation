@@ -703,7 +703,20 @@ it('shows the composed prompt when a snippet feeds the picture', async () => {
   const page = mount(inspector(store, { kind: 'picture', id: 'a' }))
   await page.settle()
   expect(page.text()).toContain(runRecipe(store.state.doc, 'a', recipe).prompt)
-  expect(page.text()).toContain('完整提示词')
+  expect(page.text().match(/完整提示词/g)).toHaveLength(1)
+})
+
+it('keeps an unsupported snippet removable without offering to edit or preview a prompt the workflow cannot send', async () => {
+  const text = { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '人物设定', text: '水彩' } }
+  const edge = { id: 'e', from: { node: 't', port: TEXT_OUT }, to: { node: 'a', port: PROMPT } }
+  const info = { ...offered, models: [{ ...offered.models[0], takes: ['size'] }] } as BackendInfo
+  const store = storeWith([picture('a'), text as never], [], info, { e: edge })
+  const page = mount(inspector(store, { kind: 'picture', id: 'a' }))
+  await page.settle()
+  expect(page.text()).toContain('当前工作流不接收提示词')
+  expect(page.said()).toContain('断开')
+  expect(page.text()).not.toContain('完整提示词')
+  expect(page.tagged('textarea')).toHaveLength(0)
 })
 
 it('several pictures of different models say 混合 under 模型, and a model picked is set on all of them in one step', async () => {

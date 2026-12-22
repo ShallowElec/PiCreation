@@ -1524,7 +1524,7 @@ export const TextCard = memo(function TextCard({
   // The whole lines the card holds at the size its words are drawn: its words, written or read, are boxed to them, so a
   // card twice as tall as its lines at `compact` never shows part of one as its field scrolls.
   const lines = Math.max(1, Math.floor((rect.h - TEXT_WORDS.inset) / (TEXT_WORDS.line * scale)))
-  const hint = note ? '写下备注' : '写一段提示词，连到图片的文本插口'
+  const hint = note ? '写下备注' : '写下可复用的提示词'
   return (
     <div
       className={`node card2d text${note ? ' note' : ''}${selected ? ' selected' : ''}${seenBy ? ' seen' : ''}${dimmed ? ' dimmed' : ''}${away ? ' away' : ''}`}
@@ -1584,7 +1584,7 @@ export const TextCard = memo(function TextCard({
             className={`card2d-out text${feeds ? ' fed' : ''}`}
             style={{ top: rect.h / 2 }}
             data-port={id}
-            data-tip="连到图片的文本插口"
+            data-tip="拖到图片或视频卡片"
           >
             <TextGlyph />
           </span>
