@@ -9,6 +9,7 @@ import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
 import { toast } from '../../toast'
+import { Text } from '../controls'
 import { cardRect, intersects } from '../geometry'
 import type { Picture } from '../layers/NodesLayer'
 import { DRAFT, useDraft, withDraft, type DraftState } from './useDraft'
@@ -58,7 +59,8 @@ const storeOf = (nodes: Record<string, NodeRecord>) => {
 
 /**
  * Mounts a canvas drafting into `store`, with the pictures' runs `runs` and the pictures `byId` it shows, handing each
- * render's draft state and selection to `see`, and its flashes to `pulse`.
+ * render's draft state and selection to `see`, and its flashes to `pulse`. The draft's words are written in its field,
+ * 提示词.
  */
 const mountDrafting = (
   store: Store,
@@ -82,7 +84,10 @@ const mountDrafting = (
       firstPicture,
     })
     see({ drafting, selection })
-    return null
+    const { draft, changeDraft } = drafting
+    if (!draft) return null
+    const onCommit = (prompt: string) => changeDraft((d) => ({ ...d, recipe: { ...d.recipe, prompt } }))
+    return createElement(Text, { name: '提示词', value: draft.recipe.prompt, onCommit })
   }
   return mount(createElement(Canvas))
 }
@@ -382,6 +387,21 @@ it('a draft waiting on a start, left by a click elsewhere, leaves it to the pict
     model: readImage(store.state.doc.nodes.a)?.recipe?.model,
     after: store.state.awaitingStart,
   }).toEqual({ waiting: 'a', ran: [['a']], model: 'sketch', after: null })
+})
+
+it('a draft being written as the canvas goes, as to 剧本, stays as a picture not run, with what was typed and its start', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+  const run = vi.spyOn(api, 'run').mockResolvedValue({})
+  const store = storeOf({})
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }))
+  await page.type('提示词', '雾中灯塔')
+  store.set({ awaitingStart: { ask: 1, call: 'taken' } })
+  page.show(null)
+  await page.settle()
+  expect(execute.mock.calls).toMatchObject([[{ command: 'node.create', args: { params: { recipe: { prompt: '雾中灯塔' } } } }]])
+  expect([store.state.awaitingStart?.picture, run.mock.calls]).toEqual(['a', []])
 })
 
 it('a draft says it is being made until the page shows its picture, so an empty canvas does not come back in between', async () => {

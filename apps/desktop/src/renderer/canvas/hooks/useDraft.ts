@@ -158,10 +158,10 @@ export interface DraftState {
     exact?: boolean,
   ): void
   /**
-   * Makes the drafted picture. Leaving a draft with words or lines in it keeps it as a picture not run yet, which then
-   * waits on the start the draft waited on (`awaitingStart`) and runs once something can; one with neither goes, and the
-   * start with it. Words typed for another model before one that takes none was picked stay out of the picture and come
-   * back in the next draft, as a closed draft's do.
+   * Makes the drafted picture. Leaving a draft with words or lines in it, for another view too, keeps it as a picture
+   * not run yet, which then waits on the start the draft waited on (`awaitingStart`) and runs once something can; one
+   * with neither goes, and the start with it. Words typed for another model before one that takes none was picked stay
+   * out of the picture and come back in the next draft, as a closed draft's do.
    */
   finishDraft(start: boolean, others?: act.ModelPick[]): Promise<void>
   /**
@@ -320,10 +320,8 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       }),
     [byId],
   )
-  const finishDraft = useCallback(
+  const makeDraft = useCallback(
     async (start: boolean, others: act.ModelPick[] = []) => {
-      // Sends what is still being typed into the draft.
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
       const d = draftRef.current
       if (!d) return
       // A text it takes words from joins them, as they are now, to its own (`draftTextMode`).
@@ -389,6 +387,19 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     },
     [store, setDraft, dropStart, withModels, selectUnmoved, firstPicture, pulse],
   )
+  const finishDraft = useCallback(
+    (start: boolean, others?: act.ModelPick[]) => {
+      // Sends what is still being typed into the draft.
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+      return makeDraft(start, others)
+    },
+    [makeDraft],
+  )
+  // The canvas goes as another view or the project page takes its place: the draft is left as a press away leaves it.
+  // Its field sends what was typed as it goes too, which is after this hook does; the keys are the next view's by then.
+  const leaving = useRef(makeDraft)
+  leaving.current = makeDraft
+  useEffect(() => () => queueMicrotask(() => void leaving.current(false)), [])
   const startDraft = useCallback(
     (
       at: Point,
