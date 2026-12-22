@@ -5,6 +5,8 @@ import {
   activeCut,
   activeEpisode,
   filmEdit,
+  filmId,
+  filmName,
   filmPlace,
   openFilm,
   readFilm,
@@ -58,9 +60,18 @@ export function peerMedia(session: Session, opened: Opened): FilmSource[] {
 export function snapshot(session: Session, project: string, opened: Opened) {
   const items: PeerItem[] = []
   const { nodes } = session.bus.document
-  const episode = activeEpisode(openFilm(readFilm(nodes).film, opened))
+  const { film, unreadable } = readFilm(nodes)
+  const episode = activeEpisode(openFilm(film, opened))
+  // Shown empty, what cannot be read would look as if it were there to be filled in.
+  const closed = (id: string) => (unreadable.includes(id) ? { name: filmName(nodes, id).slice(0, 256), value: '', closed: true } : {})
   const { story } = episode
-  items.push({ key: 'story:' + episode.id, kind: 'script', name: (story.title || '剧本').slice(0, 256), value: story.script })
+  items.push({
+    key: 'story:' + episode.id,
+    kind: 'script',
+    name: (story.title || '剧本').slice(0, 256),
+    value: story.script,
+    ...closed(filmId('story', episode.id)),
+  })
   for (const [index, shot] of story.shots.entries()) {
     const name = (shot.number || '镜头 ' + (index + 1)).slice(0, 256)
     items.push({ key: 'shot:' + episode.id + '/' + shot.id, kind: 'shot', name, value: shot.action })
@@ -69,7 +80,13 @@ export function snapshot(session: Session, project: string, opened: Opened) {
   const started = Object.keys(nodes).some((id) => (filmPlace(id)?.type ?? 'story') !== 'story')
   const cut = activeCut(episode)
   if (started)
-    items.push({ key: 'cut:' + episode.id + '/' + cut.id, kind: 'cut', name: cut.name.slice(0, 256), value: JSON.stringify(cut) })
+    items.push({
+      key: 'cut:' + episode.id + '/' + cut.id,
+      kind: 'cut',
+      name: cut.name.slice(0, 256),
+      value: JSON.stringify(cut),
+      ...closed(filmId('cut', episode.id, cut.id)),
+    })
   let number = 0
   for (const node of Object.values(nodes)) {
     const words = readWords(node)

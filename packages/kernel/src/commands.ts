@@ -1,7 +1,7 @@
 /** Commands the app adds to the core's: edits to pictures, and edits of several records that undo as one step. */
 import { CommandError, defineCommand, equal, removeAt, type ProjectDocument, type Transaction } from '@picreation/core'
 import { z } from 'zod'
-import { filmPlace, filmTypeNames, type FilmEdit } from './shared/film'
+import { filmName, filmPlace, filmTypeNames, readFilm, type FilmEdit } from './shared/film'
 import { readFrame } from './shared/frame'
 import { FILM_TYPES } from './shared/nodeTypes'
 import { PROMPT, readImage, storedTextMode } from './shared/image'
@@ -347,8 +347,13 @@ const saveFilm = defineCommand({
     remove: z.array(filmRecord),
   }),
   run(tx, { put, remove }) {
-    for (const { id, params } of put)
-      tx.put('nodes', { ...(tx.document.nodes[id] ?? { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 } }), params })
+    const { nodes } = tx.document
+    const { unreadable } = readFilm(nodes)
+    for (const { id, params } of put) {
+      // Whoever sent this was shown none of what is stored there, and would lose it without knowing.
+      if (unreadable.includes(id)) throw new CommandError(`无法读取${filmName(nodes, id)}`)
+      tx.put('nodes', { ...(nodes[id] ?? { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 } }), params })
+    }
     for (const id of remove) tx.remove('nodes', id)
   },
 })

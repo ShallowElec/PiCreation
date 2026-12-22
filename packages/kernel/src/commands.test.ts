@@ -349,6 +349,18 @@ describe('film.save', () => {
     expect(bus.document.nodes[story]?.params).toEqual(draft)
   })
 
+  it('puts nothing in the place of a record it cannot read, which may still be removed', () => {
+    const bus = edited()
+    const id = filmId('cut', 'episode-1', 'cut-1')
+    // No type is asked here, so this gets in as it would with a damaged file.
+    save(bus, put(id, { name: '预告片' }))
+    const { id: _, ...cut } = { ...emptyCut('cut-1'), created: 0 }
+    const both = { put: [...put(story, draft).put, ...put(id, cut).put], remove: [] }
+    expect(save(bus, both)).toMatchObject({ ok: false, message: '无法读取剪辑「预告片」' })
+    expect([bus.document.nodes[story], bus.document.nodes[id]?.params]).toEqual([undefined, { name: '预告片' }])
+    expect(save(bus, { put: [], remove: [id] }).ok).toBe(true)
+  })
+
   it.each<[string, FilmEdit]>([
     ['编辑剧本', put(story, { ...draft, script: '夜里。', shots: [shot] })],
     ['编辑分镜', put(story, { ...draft, shots: [shot] })],

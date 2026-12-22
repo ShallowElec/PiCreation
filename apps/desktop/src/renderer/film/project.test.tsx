@@ -182,12 +182,14 @@ it('takes the cut as unchanged while others change the rest of the film, as a tr
   expect(page.read().isCurrent(film)).toBe(false)
 })
 
-it('names a record it cannot read and shows and saves the rest', async () => {
+it('names a record it cannot read, saves nothing in its place, and saves the rest', async () => {
   const page = open()
-  act(() => void page.write({ put: [{ id: 'cut/two/cut-2', params: { name: '预告片' } }], remove: [] }))
+  const damaged = { id: 'cut/episode-1/cut-1', params: { name: '预告片' } }
+  act(() => void page.write({ put: [damaged], remove: [] }))
   expect(page.read().error).toBe('无法读取剪辑「预告片」')
-  expect(page.read().film.episodes[1]!.cuts.map((cut) => cut.id)).toEqual(['cut-1'])
-  expect(await (await page.edit(named('粗剪')))()).toBe(true)
+  expect(await (await page.edit(named('粗剪')))()).toBe(false)
+  expect(await (await page.edit(inEpisode(0, { name: '启航' })))()).toBe(true)
+  expect([page.store.state.doc.nodes[damaged.id]?.params, page.stored().episodes[0]!.name]).toEqual([damaged.params, '启航'])
 })
 
 it('opens an episode and a cut without touching the project, and again after a restart, in this project', async () => {
