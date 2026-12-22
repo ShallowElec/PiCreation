@@ -44,6 +44,7 @@ import type { IdleState, ServerView } from './calls/worker'
 import { sitesCalls } from './calls/sites'
 import { viewCalls } from './calls/view'
 import type { ExportProgress, ShareInfo } from './delivery'
+import type { FilmJob } from './filmExport'
 import type { ProjectRole } from './gateway'
 import type { Input, Provenance, Recipe } from './image'
 import type { DownloadsState, ModelSearch, ModelsState } from './models'
@@ -721,6 +722,8 @@ export interface Session {
   llmSpent: Cost[]
   /** What the project has spent, as on `spent`. */
   spent: Cost[]
+  /** As on `filmJob`; null when there was none since the project opened. */
+  filmJob: FilmJob | null
   settings: Settings
   preferences: Preferences
   app: AppInfo
@@ -947,6 +950,8 @@ export const EVENTS = {
   clients: project<Presence[]>('view'),
   /** How far an export to a folder is. */
   export: project<ExportProgress>('own'),
+  /** What the project does with FFmpeg for its film, as it starts, by the percent, and as it ends. */
+  filmJob: project<FilmJob>('view'),
   /** The open project's shares, after one was made, revoked, viewed or liked. */
   shares: project<ShareInfo[]>('own'),
   /** New log lines, a few times a second at most. */

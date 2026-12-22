@@ -24,6 +24,7 @@ export interface RenderFilm {
   format: ExportFormat
   captions: CaptionExport
   signal?: CancelSignal
+  /** Hears how far it is, from 0 to 1. */
   progress?: (value: number) => void
 }
 
@@ -304,8 +305,7 @@ async function run(
       options.onLine?.(stream, line)
     },
   })
-  if (ended.code !== 0)
-    throw new Error(`FFmpeg 导出失败：${ended.tail.at(-1) ?? (ended.code === null ? '已取消' : `退出代码 ${ended.code}`)}`)
+  if (ended.code !== 0) throw new Error(`FFmpeg: ${ended.tail.at(-1) ?? `exit code ${ended.code}`}`)
   return report
 }
 
@@ -571,7 +571,7 @@ function silenceOf(lines: string[]): BlackInterval[] {
 
 async function inspect(runtime: FilmRuntime, output: string, dir: string, signal?: CancelSignal): Promise<ExportInspection> {
   const probed = await probe(runtime, output, signal, true)
-  if (!probed?.width || !probed.height || !probed.frames) throw new Error('导出文件无法解码画面')
+  if (!probed?.width || !probed.height || !probed.frames) throw new KernelError('unavailable', '导出文件无法解码画面')
   // A container can outlast its last picture by an audio frame. Select decoded video frames by index.
   const requested = [0, Math.floor(probed.frames / 2), probed.frames - 1]
   const unique = [...new Set(requested)]
@@ -619,6 +619,9 @@ async function inspect(runtime: FilmRuntime, output: string, dir: string, signal
   }
 }
 
+/** The part of an export its picture takes; adding the sound and checking the file share the rest. */
+const PICTURE = 0.9
+
 /**
  * Renders a validated cut below its private temporary directory. The output filename and every filter argument are
  * renderer-controlled; source paths only occupy FFmpeg's argv input positions.
@@ -630,9 +633,9 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     captions: options.captions,
     runtime: options.runtime,
   })
-  if (check.errors.length) throw new Error(check.errors.map((issue) => issue.message).join('；'))
+  if (check.errors.length) throw new KernelError('invalid', check.errors.map((issue) => issue.message).join('；'))
   const encoder = await videoEncoder(options.runtime, options.format, cut)
-  if (!encoder) throw new Error('本机没有可用的视频编码器')
+  if (!encoder) throw new KernelError('unavailable', '本机没有可用的视频编码器')
   await mkdir(options.dir, { recursive: true })
   const clips: ClipInput[] = []
   for (const clip of cut.clips.filter((value) => !value.excluded)) {
@@ -673,7 +676,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   if (options.captions !== 'none' && srt) await writeFile(captions, text, 'utf8')
   const layers = layersOf(clips, sounds, cut)
   const audioEncoder = audioEncoderFor(options.format, options.runtime.encoders)
-  if (layers.length && !audioEncoder) throw new Error('本机没有可用的音频编码器')
+  if (layers.length && !audioEncoder) throw new KernelError('unavailable', '本机没有可用的音频编码器')
   /** Runs FFmpeg in the export's folder, and answers how many frames it wrote. */
   const ffmpeg = async (args: string[], progress?: (frames: number) => void): Promise<number> => {
     let frames = 0
@@ -708,9 +711,9 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
           ...read.flatMap((input) => inputOf(input, cut)),
           ...['-filter_complex', graph, '-map', '[picture]', '-c:v', encoder.name, ...encoder.args, `part-${n}.mp4`],
         ],
-        (done) => options.progress?.(Math.min(1, (part.start + done) / check.durationFrames)),
+        (done) => options.progress?.(PICTURE * Math.min(1, (part.start + done) / check.durationFrames)),
       )
-      if (frames !== part.frames) throw new Error('导出帧数与时间线不一致')
+      if (frames !== part.frames) throw new KernelError('unavailable', '导出帧数与时间线不一致')
     } catch (error) {
       // A card may have stopped working since it was tried, as when a model fills its memory: the next export tries again.
       if (!options.signal?.aborted) chosen.get(options.runtime.encoders)?.delete(kindOf(options.format, cut))
@@ -755,13 +758,14 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     ...(options.format === 'mp4' ? ['-movflags', '+faststart'] : []),
     ...['-t', number(duration), `film.${options.format}`],
   ])
+  options.progress?.((1 + PICTURE) / 2)
   // Together they are as large as the film, which is copied into the project next.
   await Promise.all(parts.map((_, n) => rm(join(options.dir, `part-${n}.mp4`))))
   const output = join(options.dir, `film.${options.format}`)
   const inspection = await inspect(options.runtime, output, options.dir, options.signal)
-  if (inspection.width !== cut.width || inspection.height !== cut.height) throw new Error('导出分辨率与剪辑设置不一致')
-  if (Math.abs(inspection.fps - cut.fps) > 0.001) throw new Error('导出帧率与剪辑设置不一致')
-  if (Math.abs(inspection.frames - check.durationFrames) > 1) throw new Error('导出帧数与时间线不一致')
+  if (inspection.width !== cut.width || inspection.height !== cut.height) throw new KernelError('unavailable', '导出分辨率与剪辑设置不一致')
+  if (Math.abs(inspection.fps - cut.fps) > 0.001) throw new KernelError('unavailable', '导出帧率与剪辑设置不一致')
+  if (Math.abs(inspection.frames - check.durationFrames) > 1) throw new KernelError('unavailable', '导出帧数与时间线不一致')
   if (Math.abs(inspection.duration - duration) > 1 / cut.fps + 0.001) {
     inspection.warnings.push({ code: 'duration-drift', message: '导出时长与时间线不一致，请检查后再发布' })
   }

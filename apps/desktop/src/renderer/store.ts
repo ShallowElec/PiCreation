@@ -28,6 +28,8 @@ import { builtinAgent, type AgentState } from '@picreation/kernel/shared/agent'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
 import type { Presence, PrincipalInfo, Scope } from '@picreation/kernel/shared/auth'
+import type { FilmExport } from '@picreation/kernel/shared/film'
+import type { FilmJob } from '@picreation/kernel/shared/filmExport'
 import type { DiskInfo, JoinInfo, SignedOutWhy } from '@picreation/kernel/shared/gateway'
 import { runnableModels } from '@picreation/kernel/shared/image'
 import type { DownloadsState, ModelsState } from '@picreation/kernel/shared/models'
@@ -72,6 +74,8 @@ export interface State {
   llmSpent: Cost[]
   /** What the project has spent, as the budget weighs it (`Events['spent']`). */
   spent: Cost[]
+  /** What the project does with FFmpeg for its film, or how the last of it ended (`Events['filmJob']`). */
+  filmJob: FilmJob | null
   settings: Settings
   preferences: Preferences
   /** This browser's canvas appearance, stored locally for this person and never sent with a project. */
@@ -142,6 +146,8 @@ export interface State {
   /** The active project workspace. */
   workspace: Workspace
   focusShot?: string | null
+  /** The export dialog: the edit workspace's, or with `record` that one's alone over whatever shows; null while closed. */
+  exportDialog: { record?: FilmExport } | null
   /** Canvas world point requested when opening the script workspace from the canvas, cleared once applied. */
   storyAt: { x: number; y: number } | null
   /** The user asked for the library, the sky of every project above the open one; the canvas flies there and back. */
@@ -308,6 +314,7 @@ const SLICES: { [C in Channel]?: (payload: Events[C]) => Partial<State> } = {
   runs: (runs) => ({ runs: runMap(runs) }),
   llmSpent: (llmSpent) => ({ llmSpent }),
   spent: (spent) => ({ spent }),
+  filmJob: (filmJob) => ({ filmJob }),
   backend: (backend) => ({ backend }),
   plugins: (plugins) => ({ plugins }),
   contributions: (contributions) => ({ contributions }),
@@ -400,6 +407,7 @@ export class Store {
       openSearch: false,
       home: false,
       workspace: 'canvas',
+      exportDialog: null,
       storyAt: null,
       library: false,
       place: CANVAS,

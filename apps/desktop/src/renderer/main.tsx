@@ -12,6 +12,8 @@ import { importedReport } from './actions/projects'
 import { Canvas } from './canvas/Canvas'
 import { Navigation } from './canvas/navigation'
 import { View } from './canvas/view'
+import { ExportRecord } from './film/ExportDialog'
+import { followExports } from './film/exports'
 import { FilmWorkspace } from './film/FilmWorkspace'
 import { reconnect } from './bridge'
 import { ConnectionNotice, ProjectClosed, SignedOut, StartFailed } from './chrome/ConnectionNotice'
@@ -57,6 +59,7 @@ function App({ store }: { store: Store }) {
         </Stage>
         <Corners store={store} view={view} navigation={navigation} />
       </CollaborationProvider>
+      <ExportRecord store={store} />
       <FileBrowser root={root} />
       <ConnectionNotice online={online} paused={paused} reconnect={reconnect} />
       <Tips />
@@ -79,6 +82,7 @@ const store = await connect({ imported: imported !== null }).catch((error: unkno
 store.set({ quietSample: imported?.sample === true })
 // The page's own lines go to the log only from a page that may write it, which its store tells.
 logFrom(store)
+followExports(store)
 let updating = ''
 // Motion preferences reach every animation through one module; CSS reads whether anything moves from the page. The
 // shell hears the update preferences only when they change, since telling it starts a check.

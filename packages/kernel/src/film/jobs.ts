@@ -1,0 +1,91 @@
+/**
+ * What the open project does with FFmpeg for its film: an export, a transcription, or the sound taken out of a clip, one
+ * at a time. The job is the project's, not the page's that asked for it: every page follows it, also one opened later,
+ * and the person who started it may stop it from any page of theirs.
+ */
+import { accountOf } from '../auth'
+import type { Principal } from '../shared/auth'
+import type { FilmJob } from '../shared/filmExport'
+import { KernelError } from '../shared/rpc'
+
+const NAMES: Record<FilmJob['kind'], string> = { export: '导出', transcribe: '转写', detach: '原声分离' }
+
+/** What a job's work is given: when to stop, and how to tell how far it is, from 0 to 1. */
+export interface FilmWork {
+  signal: AbortSignal
+  progress(fraction: number): void
+}
+
+export class FilmJobs {
+  #job: FilmJob | null = null
+  #controller = new AbortController()
+  /** Settles once the last job's work has ended, its files gone. */
+  #ended: Promise<unknown> = Promise.resolve()
+  #closed = false
+  readonly #listeners: ((job: FilmJob) => void)[] = []
+
+  /** The job under way, or how the last one ended. */
+  get job(): FilmJob | null {
+    return this.#job
+  }
+
+  /** Has `listener` hear the job as it starts, by the percent, and as it ends. */
+  listen(listener: (job: FilmJob) => void): void {
+    this.#listeners.push(listener)
+  }
+
+  /** Starts `work` as the project's job. `done` settles as the work does, which the job's state tells everyone else. */
+  start<T>(
+    about: Pick<FilmJob, 'id' | 'kind' | 'cut' | 'by' | 'output'>,
+    work: (at: FilmWork) => Promise<T>,
+  ): { job: FilmJob; done: Promise<T> } {
+    if (this.#closed) throw new KernelError('unavailable', '没有打开的项目')
+    if (this.#job?.state === 'running') throw new KernelError('conflict', `请等待${NAMES[this.#job.kind]}完成`)
+    const { signal } = (this.#controller = new AbortController())
+    let job: FilmJob = { ...about, state: 'running', progress: 0 }
+    const tell = (change: Partial<FilmJob>) => {
+      this.#job = job = { ...job, ...change }
+      for (const listener of this.#listeners) listener(job)
+    }
+    tell({})
+    const progress = (fraction: number) => {
+      const percent = Math.floor(fraction * 100)
+      if (percent !== job.progress) tell({ progress: percent })
+    }
+    const done = work({ signal, progress }).then(
+      (made) => {
+        tell({ state: 'done', progress: 100 })
+        return made
+      },
+      (error: unknown) => {
+        tell(signal.aborted ? { state: 'cancelled' } : { state: 'failed', error: error instanceof Error ? error.message : String(error) })
+        throw signal.aborted ? new KernelError('refused', `已取消${NAMES[job.kind]}`) : error
+      },
+    )
+    this.#ended = done.catch(() => undefined)
+    return { job, done }
+  }
+
+  /** Stops job `id` for the person who started it; resolves once it has ended, so another can start. */
+  async cancel(id: string, principal: Principal | undefined): Promise<void> {
+    if (this.#job?.state !== 'running' || this.#job.id !== id || this.#job.by.id !== accountOf(principal))
+      throw new KernelError('not-found', '未找到任务')
+    await this.#stop()
+  }
+
+  /** Stops the job `account` started. */
+  cancelAccount(account: string): void {
+    if (this.#job?.by.id === account) void this.#stop()
+  }
+
+  /** Stops the job and starts no other, as its project closes; resolves once its files are gone. */
+  close(): Promise<void> {
+    this.#closed = true
+    return this.#stop()
+  }
+
+  async #stop(): Promise<void> {
+    this.#controller.abort()
+    await this.#ended
+  }
+}

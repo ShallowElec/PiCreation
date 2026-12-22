@@ -120,6 +120,10 @@ it('detaches audio only from an editable selected video clip', async () => {
   const failed = render({ cut: video, onDetachAudio: vi.fn().mockRejectedValue(new Error('no audio')) })
   await failed.page.click('分离音频')
   await vi.waitFor(() => expect(failed.page.text()).toContain('分离音频失败'))
+
+  const named = render({ cut: video, onDetachAudio: vi.fn().mockRejectedValue(new Error('镜头「渡轮」无法读取')) })
+  await named.page.click('分离音频')
+  await vi.waitFor(() => expect(named.page.text()).toContain('镜头「渡轮」无法读取'))
 })
 
 it('preserves a revised transcript and marks its linked captions for review', async () => {

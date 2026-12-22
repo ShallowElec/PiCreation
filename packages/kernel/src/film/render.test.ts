@@ -1,10 +1,11 @@
-import { access, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { access, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { localProcesses } from '../testing'
 import { loadSharp } from '../loadSharp'
-import { pictureLength, type Cut, type FilmSource } from '../shared/timeline'
+import type { Cut, FilmSource } from '../shared/timeline'
+import { fakeFfmpeg } from './fakeFfmpeg'
 import { preflightCut, renderCut, renderedFrames, srtOf, type FilmRuntime } from './render'
 
 const media = (ext: 'mp4' | 'wav', letter: string) => letter.repeat(64) + '.' + ext
@@ -39,59 +40,6 @@ function cut(a: FilmSource, b: FilmSource, voice: FilmSource): Cut {
     muted: [],
     solo: [],
     sync: [],
-  }
-}
-
-/**
- * FFmpeg and ffprobe without either. It lists `encoders`; `refuses` says which of them fail here, at what width; `state`
- * is what there is to a file, by its path; and what it is asked to export comes out as `film` says.
- */
-function fakeFfmpeg(
-  film: Cut,
-  encoders: string[],
-  refuses: (encoder: string, width: number) => boolean = () => false,
-  state: Record<string, 'warned about' | 'of no known kind' | 'without a picture that decodes' | 'cut off' | 'tagged'> = {},
-) {
-  const runs: string[][] = []
-  const value = (args: string[], option: string) => args[args.indexOf(option) + 1]!
-  const picture = {
-    codec_type: 'video',
-    width: film.width,
-    height: film.height,
-    avg_frame_rate: `${film.fps}/1`,
-    nb_read_frames: `${pictureLength(film)}`,
-  }
-  const process: FilmRuntime['process'] = {
-    async run({ command, args, cwd, onLine }) {
-      runs.push(args)
-      const states = args.map((arg) => state[arg])
-      if (command === 'ffprobe') {
-        if (states.includes('of no known kind')) return { code: 1, tail: ['Invalid data found when processing input'] }
-        if (states.includes('warned about')) onLine?.('stderr', '[h264] co located POCs unavailable')
-        const duration = basename(args.at(-1)!).startsWith('film.') ? pictureLength(film) / film.fps : 10
-        const streams = [{ ...picture, ...(states.includes('tagged') ? { color_space: 'smpte170m' } : {}) }, { codec_type: 'audio' }]
-        onLine?.('stdout', JSON.stringify({ format: { duration: `${duration}` }, streams }))
-        return { code: 0, tail: [] }
-      }
-      const width = Number(/color=s=(\d+)x/.exec(args.join(' '))?.[1] ?? film.width)
-      if (args.includes('-c:v') && refuses(value(args, '-c:v'), width)) return { code: 1, tail: ['Error while opening encoder'] }
-      if (states.includes('without a picture that decodes')) return { code: 1, tail: ['Error while decoding'] }
-      // Every picture is trimmed to its frames, so they add up to what the run writes.
-      const trims = [...args.join(' ').matchAll(/(start|end)_frame=(\d+)/g)]
-      const frames = trims.reduce((sum, [, edge, at]) => sum + (edge === 'end' ? Number(at) : -Number(at)), 0)
-      onLine?.('stdout', `frame=${states.includes('cut off') ? frames - 9 : frames}`)
-      const still = args.find((arg) => arg.endsWith('frame-%d.png'))
-      if (still) await Promise.all([0, 1, 2].map((n) => writeFile(still.replace('%d', `${n}`), '')))
-      else if (cwd && args.at(-1) !== '-') await writeFile(join(cwd, args.at(-1)!), '')
-      return { code: 0, tail: [] }
-    },
-  }
-  return {
-    runtime: { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', encoders, process },
-    runs,
-    /** The encoders tried, in order, and the runs that made the film's picture. */
-    tried: () => runs.filter((args) => args.at(-1) === '-' && args.includes('-c:v')).map((args) => value(args, '-c:v')),
-    encoded: () => runs.filter((args) => args.at(-1)!.startsWith('part-')),
   }
 }
 
@@ -217,7 +165,7 @@ describe('film render', () => {
       renderCut({ cut: value, runtime, resolve: () => '/approved/media', dir: join(folder, 'full'), format: 'mp4', captions: 'none' })
     await preflightCut(value, async () => '/approved/media', { runtime })
     full = true
-    await expect(save()).rejects.toThrow('FFmpeg 导出失败')
+    await expect(save()).rejects.toThrow('Error while opening encoder')
     await save()
     expect(encoded().map((args) => args[args.indexOf('-c:v') + 1])).toEqual(['h264_nvenc', 'libx264'])
   })
