@@ -152,7 +152,7 @@ describe('a check that fails for the machine, not the cut', () => {
 
   it('leads the machine’s owner to FFmpeg’s row when there is none', async () => {
     store.set({ principal: { ...store.state.principal, scopes: ['view', 'own', 'edit', 'admin'] } })
-    store.set({ backend: { backends: [], models: [] }, components: [], contributions: { entries: [] } })
+    store.set({ backend: { backends: [], models: [], runsOn: {} }, components: [], contributions: { entries: [] } })
     const page = await finds('uninstalled', '没有可用的 FFmpeg')
     expect(greyed(page)).toEqual(['未安装：没有可用的 FFmpeg'])
     await page.click('去引擎与平台')
