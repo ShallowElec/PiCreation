@@ -2010,6 +2010,63 @@ it('connected inputs keep order, count legacy aliases toward the declared slot, 
   expect(execute.mock.calls.at(-1)?.[0]).toMatchObject({ command: 'edge.disconnect', args: { id: 'e2' } })
 })
 
+it.each<[TextMode | undefined, string, string, string]>([
+  ['after', '有雾', '加在后面', '海边的灯塔，有雾'],
+  ['before', '有雾', '加在前面', '有雾，海边的灯塔'],
+  ['replace', '有雾', '替换', '有雾'],
+  ['replace', '远景，{prompt}，有雾', '按 {prompt} 插入', '远景，海边的灯塔，有雾'],
+  [undefined, '远景，{prompt}', '替换', '远景，{prompt}'],
+])('the selected card immediately shows what will be sent for %s with %s', async (mode, text, label, final) => {
+  const page = mount(soloCard(fed(mode, text), { wired: 'prompt:e1' }))
+  await page.settle()
+  expect(page.text()).toContain(label)
+  expect(page.text()).toContain(final)
+  expect(page.tagged('div').filter((d) => d['aria-label'] === '完整提示词')).toHaveLength(1)
+  expect(page.text().includes('海边的灯塔')).toBe(label !== '替换')
+  expect(page.text().includes('原提示词已保留')).toBe(label === '替换')
+})
+
+it('typing updates the full prompt before blur without sending a project edit', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  execute.mockClear()
+  const page = mount(soloCard(fed('after', '阴天'), { wired: 'prompt:e1' }))
+  await page.type('描述你想要的画面，回车生成', '江上的渡轮')
+  expect(page.text()).toContain('江上的渡轮，阴天')
+  expect(page.text()).not.toContain('海边的灯塔，阴天')
+  expect(execute).not.toHaveBeenCalled()
+})
+
+it('a refused edit leaves the next run’s full prompt at the saved wording', async () => {
+  const store = fed('after', '阴天')
+  vi.spyOn(store, 'caughtUp').mockResolvedValue(undefined)
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: false, code: 'declined', rev: 0 } as never)
+  const page = mount(soloCard(store, { wired: 'prompt:e1' }))
+  await page.type('描述你想要的画面，回车生成', '江上的渡轮')
+  expect(page.text()).toContain('江上的渡轮，阴天')
+  await page.fire('focusout', 'card2d-field')
+  expect(page.text()).toContain('海边的灯塔，阴天')
+})
+
+it('copying a long prompt includes the original lines and the entire snippet', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  const words = '水面有薄雾\n'.repeat(20) + '远处有一艘渡轮'
+  const page = mount(soloCard(fed('after', words), { wired: 'prompt:e1' }))
+  await page.click('复制完整提示词')
+  expect(writeText).toHaveBeenCalledWith('海边的灯塔，' + words)
+})
+
+it('the card can change the join without editing its own prompt or the shared snippet', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  execute.mockClear()
+  const page = mount(soloCard(fed('after'), { wired: 'prompt:e1' }))
+  await page.click('加在后面')
+  await page.click('加在前面')
+  expect(execute.mock.calls.map(([call]) => call)).toEqual([
+    { command: 'node.setParams', args: { id: 'n1', params: { textMode: 'before' } } },
+  ])
+})
+
 it('a card offers an on-demand prompt snippet button, expands 完整提示词 only when linked, and flags legacy prompts on promptless workflows', async () => {
   const plain = mount(soloCard(storeWith()))
   await plain.settle()
@@ -2021,6 +2078,9 @@ it('a card offers an on-demand prompt snippet button, expands 完整提示词 on
   const linked = mount(soloCard(fed('after'), { wired: 'prompt:e1' }))
   await linked.settle()
   expect(linked.tagged('button').some((b) => b.class === 'card2d-snippet-add')).toBe(false)
+  expect(linked.text()).toContain('海边的灯塔，雪中灯塔')
+  await linked.click('完整提示词')
+  expect(linked.tagged('div').some((d) => d.class === 'prompt-full-preview')).toBe(false)
   await linked.click('完整提示词')
   expect(linked.tagged('div').some((d) => d.class === 'prompt-full-preview' && d['aria-label'] === '完整提示词')).toBe(true)
   expect(linked.text()).toContain('海边的灯塔')
@@ -2191,6 +2251,7 @@ it('a draft card folds its submission preview inside 更多设置 without repeat
   )
   const linked = mount(linkedDraft('换成雨夜灯光'))
   await linked.settle()
+  expect(linked.text()).toContain('换成雨夜灯光，雪中灯塔')
   await linked.click('更多设置')
   expect(linked.tagged('div').some((d) => d.class === 'draft-submit-body')).toBe(false)
   await linked.click('提交内容')

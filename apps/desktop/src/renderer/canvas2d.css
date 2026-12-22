@@ -1159,7 +1159,7 @@ body,
 .prompt-with-box {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -1170,7 +1170,7 @@ body,
   min-width: 0;
 }
 
-.prompt-with > :not(.prompt-snippet):not(.prompt-full-toggle) {
+.prompt-with > :not(.prompt-snippet) {
   flex: 1;
   min-width: 0;
 }
@@ -1180,7 +1180,7 @@ body,
   align-items: stretch;
 }
 
-.prompt-with.stacked > :not(.prompt-snippet):not(.prompt-full-toggle) {
+.prompt-with.stacked > :not(.prompt-snippet) {
   flex: none;
 }
 
@@ -1198,39 +1198,76 @@ body,
   text-overflow: ellipsis;
 }
 
-.prompt-full-toggle {
+.prompt-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--sr-t3);
+}
+
+.prompt-full-toggle,
+.prompt-copy,
+.prompt-summary .chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   flex: none;
-  height: 22px;
-  padding: 0 7px;
+  height: 24px;
+  padding: 0 5px;
   border: 0;
   border-radius: 6px;
-  background: #ffffff08;
-  color: var(--sr-t3);
+  background: transparent;
+  color: var(--sr-t2);
   font: inherit;
-  font-size: 11px;
-  line-height: 22px;
   white-space: nowrap;
   cursor: pointer;
 }
 
-.prompt-full-toggle:hover,
-.prompt-full-toggle[aria-expanded='true'] {
+.prompt-full-toggle {
+  margin-right: auto;
+  margin-left: -4px;
+}
+
+.prompt-summary .chip,
+.prompt-mode {
+  color: var(--sr-type-text);
+}
+
+.prompt-summary svg {
+  width: 14px;
+  height: 14px;
+}
+
+.prompt-full-toggle[aria-expanded='false'] svg {
+  transform: rotate(-90deg);
+}
+
+.prompt-summary button:hover {
   background: var(--sr-chip);
   color: var(--sr-t1);
 }
 
 .prompt-full-preview {
-  padding: 6px 8px;
-  border-radius: 8px;
-  background: #ffffff05;
-  box-shadow: inset 0 0 0 1px var(--sr-field);
-  color: var(--sr-t2);
-  font-size: 12px;
+  padding: 0 6px 0 9px;
+  border-left: 2px solid var(--sr-type-text-rest);
+  color: var(--sr-t1);
+  font-size: 13px;
   line-height: 18px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  max-height: 96px;
+  max-height: 36px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  user-select: text;
+  cursor: text;
+}
+
+.prompt-with-box.stacked .prompt-full-preview {
+  line-height: 20px;
+  max-height: 200px;
 }
 
 .card2d-snippet-add {

@@ -1,5 +1,6 @@
 import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
+import { TEXT } from '@picreation/kernel/shared/text'
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
@@ -47,6 +48,27 @@ function adding(store: Store, bringIn = vi.fn(), startDraft = vi.fn()) {
   }
   return { got, startDraft, ...mount(<Probe />) }
 }
+
+it('the context menu can disconnect a snippet with a placeholder but cannot silently reorder it', () => {
+  const store = page()
+  const position = { x: 0, y: 0 }
+  store.set({
+    doc: {
+      nodes: {
+        source: { id: 'source', type: TEXT, position, params: { name: '片段', text: '远景，{prompt}' } },
+        target: {
+          id: 'target',
+          type: IMAGE,
+          position,
+          params: { name: '灯塔', recipe: null, results: [], current: 0, size: 320, textMode: 'after' },
+        },
+      },
+      edges: { line: { id: 'line', from: { node: 'source', port: 'text' }, to: { node: 'target', port: 'prompt' } } },
+    },
+  })
+  const { got } = adding(store)
+  expect(got.now?.wireEntries('line').map((entry) => (entry === 'line' ? entry : entry.label))).toEqual(['断开'])
+})
 
 const read = () => Promise.resolve([])
 it.each([

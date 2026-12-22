@@ -38,7 +38,7 @@ import {
 import { currentValues, fieldsProblem, listedModel } from '@picreation/kernel/shared/modelFields'
 import { readiness } from '@picreation/kernel/shared/readiness'
 import { roleHue } from '@picreation/kernel/shared/roles'
-import { composePrompt, OWN_PROMPT, readText, replacesOwn, type TextMode } from '@picreation/kernel/shared/text'
+import { composePrompt, readText, replacesOwn, type TextMode } from '@picreation/kernel/shared/text'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import * as act from '../actions'
 import type { ModelPick, RecipeEdit } from '../actions'
@@ -48,6 +48,7 @@ import {
   Alert,
   ChevronDown,
   Close,
+  Copy,
   Generate,
   Globe,
   Heart,
@@ -74,6 +75,7 @@ import { toast } from '../toast'
 import { BLOCKED, blockedTip, Stat, Unavailable } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { Chip, RunMenu, Text } from './controls'
+import { JoinItems } from './EdgeChip'
 import { useCheck, useEstimate, useFailure, useStepsCost } from './hooks/useCheck'
 import type { NodeActions } from './ImageNode'
 import { engineBlocker, ModelMenu, PlaceChooser, placeName, recipeRows, runBlocker, taskRows, type PlaceBlocker } from './ModelPicker'
@@ -95,7 +97,7 @@ import {
   type Estimated,
 } from './RecipeBar'
 import { RunStatus } from './RunStatus'
-import { portName } from './wires'
+import { joinName, portName, templateJoin } from './wires'
 
 /**
  * What a card does that the canvas knows how: run a picture as its run button does, review its results, select it
@@ -557,6 +559,28 @@ export function PromptField({
   // What was typed last, so the line shows it in the moment between leaving the field and the document having it.
   const [typed, setTyped] = useState(recipe.prompt)
   useEffect(() => setTyped(recipe.prompt), [recipe.prompt])
+  const editing = useRef<State['promptDraft']>(null)
+  useEffect(
+    () => () => {
+      if (editing.current && editing.current === store.state.promptDraft) store.set({ promptDraft: null })
+    },
+    [store, id, recipe.prompt],
+  )
+  const change = (text: string) => {
+    if (line) setTyped(text)
+    if (!promptSource(store.state.doc, id)) return
+    editing.current = text === recipe.prompt ? null : { id, text }
+    store.set({ promptDraft: editing.current })
+  }
+  const commit = async (prompt: string) => {
+    const draft = editing.current
+    await act.setRecipe(store, id, { prompt })
+    if (draft) {
+      await store.caughtUp()
+      // A rejected edit never changes recipe.prompt. Do not present it as the next run's prompt.
+      if (draft === store.state.promptDraft) store.set({ promptDraft: null })
+    }
+  }
   // A textarea scrolls its own padding, so a field that shows a set number of lines takes its padding from this wrapper
   // instead, which leaves no part of the next line showing under the last.
   return (
@@ -566,8 +590,8 @@ export function PromptField({
         value={recipe.prompt}
         focus={asking}
         placeholder="描述你想要的画面，回车生成"
-        onCommit={(prompt) => void act.setRecipe(store, id, { prompt })}
-        onDraft={line ? setTyped : undefined}
+        onCommit={(prompt) => void commit(prompt)}
+        onDraft={change}
         onSubmit={(prompt) => void act.setRecipe(store, id, { prompt }).then(run)}
         onEscape={() => (document.activeElement as HTMLElement | null)?.blur()}
       />
@@ -587,12 +611,13 @@ export function PromptField({
  * they leave its own out (`replacesOwn`), the chip and the words. Words that name `OWN_PROMPT` take its own inside them
  * however the line joins, so their chip comes first, marked {}, with the prompt they make in its tip. With `unlink`, the
  * chip starts with the way to take the line away, which leaves the picture its own prompt alone: never at the end of the
- * line, where a busy card's stop button comes. `stacked` puts each on its own line, as a panel does. When valid, an
- * inline toggle lets the user expand the composed 完整提示词 without leaving the card; with `invalid`, the snippet stays
- * visible as a warning to disconnect rather than silently applying.
+ * line, where a busy card's stop button comes. A selected card, draft and inspector show the same joined words.
+ * An incompatible input stays visible for removal but must never look like part of the outgoing prompt.
  */
 export function PromptWith({
   store,
+  target,
+  onMode,
   from,
   mode,
   prompt,
@@ -602,6 +627,8 @@ export function PromptWith({
   invalid,
 }: {
   store: Store
+  target?: string
+  onMode?: (mode: TextMode) => void
   from: string
   mode: TextMode | undefined
   prompt: string
@@ -612,10 +639,13 @@ export function PromptWith({
 }) {
   const node = useStore(store, (s) => s.doc.nodes[from])
   const text = useMemo(() => readText(node), [node])
-  const [fullOpen, setFullOpen] = useState(false)
+  const [fullOpen, setFullOpen] = useState(true)
+  useEffect(() => setFullOpen(true), [target, from, mode])
+  const typed = useStore(store, (s) => (target && s.promptDraft?.id === target ? s.promptDraft.text : undefined))
   const words = text?.text ?? ''
-  const composed = composePrompt(prompt, words, mode)
-  const wraps = mode !== undefined && words.includes(OWN_PROMPT)
+  const composed = composePrompt(typed ?? prompt, words, mode)
+  const wraps = templateJoin(mode, words)
+  const replaced = replacesOwn(words, mode)
   const tip = wraps ? composed : words
   const chip = (
     <span className={`prompt-snippet${invalid ? ' invalid' : ''}`}>
@@ -629,7 +659,7 @@ export function PromptWith({
       <span className="prompt-snippet-name" data-tip={invalid ?? (tip || undefined)} aria-description={invalid ?? (tip || undefined)}>
         {text?.name}
       </span>
-      {!invalid && wraps && (
+      {!target && !invalid && wraps && (
         <span className="prompt-snippet-wraps" aria-hidden>
           {'{}'}
         </span>
@@ -648,27 +678,59 @@ export function PromptWith({
     <div className={`prompt-with-box${stacked ? ' stacked' : ''}`}>
       <span className={`prompt-with${stacked ? ' stacked' : ''}`}>
         {(mode !== 'after' || wraps) && chip}
-        {replacesOwn(words, mode) ? (
-          <span className={`prompt-words${words.trim() ? '' : ' none'}`}>{words.trim() || '无提示词'}</span>
+        {replaced ? (
+          target && fullOpen ? (
+            prompt.trim() && <span className="prompt-words">原提示词已保留</span>
+          ) : (
+            <span className={`prompt-words${words.trim() ? '' : ' none'}`}>{words.trim() || '无提示词'}</span>
+          )
         ) : (
           own
         )}
         {mode === 'after' && !wraps && chip}
-        {!stacked && (
+      </span>
+      {target && (
+        <div className="prompt-summary">
           <button
             type="button"
             className="prompt-full-toggle"
+            aria-label="完整提示词"
             aria-expanded={fullOpen}
             data-tip={fullOpen ? '收起完整提示词' : '查看完整提示词'}
             onClick={() => setFullOpen((v) => !v)}
           >
             完整提示词
+            <ChevronDown />
           </button>
-        )}
-      </span>
-      {fullOpen && (
-        <div className="prompt-full-preview" role="region" aria-label="完整提示词">
-          {composed.trim() || '无提示词'}
+          {wraps ? (
+            <span className="prompt-mode">{wraps}</span>
+          ) : onMode ? (
+            <Chip
+              label={joinName[mode ?? 'replace']}
+              menuClass="edge-menu"
+              title={replaced ? '原提示词已保留，断开后恢复' : '更改拼接方式'}
+            >
+              {(close) => <JoinItems mode={mode} pick={onMode} close={close} />}
+            </Chip>
+          ) : (
+            <span className="prompt-mode">{joinName[mode ?? 'replace']}</span>
+          )}
+          {!!composed.trim() && (
+            <button
+              type="button"
+              className="prompt-copy"
+              aria-label="复制完整提示词"
+              data-tip="复制完整提示词"
+              onClick={() => void navigator.clipboard.writeText(composed).then(() => toast('已复制完整提示词'), act.failed)}
+            >
+              <Copy />
+            </button>
+          )}
+        </div>
+      )}
+      {target && fullOpen && (
+        <div className="prompt-full-preview" role="region" aria-label="完整提示词" tabIndex={0}>
+          {composed.trim() ? composed : '无提示词'}
         </div>
       )}
     </div>

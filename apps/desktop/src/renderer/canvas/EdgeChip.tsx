@@ -13,19 +13,34 @@ import {
   readImage,
   sockets,
   storedTextMode,
-  textModeOf,
   type Role,
   type Socket,
 } from '@picreation/kernel/shared/image'
-import { TEXT_MODES } from '@picreation/kernel/shared/text'
+import { readText, TEXT_MODES, type TextMode } from '@picreation/kernel/shared/text'
 import * as act from '../actions'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { Chip, Field, MenuItem, Slider } from './controls'
-import { joinName, portName, portNote } from './wires'
+import { joinName, portName, portNote, templateJoin } from './wires'
 
 const fixed2 = (v: number) => v.toFixed(2)
+
+/** An old line shows as 替换 but has no stored mode. Picking 替换 explicitly enables {prompt} on that line. */
+export function JoinItems({ mode, pick, close }: { mode: TextMode | undefined; pick(mode: TextMode): void; close(): void }) {
+  return TEXT_MODES.map((m) => (
+    <MenuItem
+      key={m}
+      picked={m === (mode ?? 'replace')}
+      onPick={() => {
+        if (m !== mode) pick(m)
+        close()
+      }}
+    >
+      {joinName[m]}
+    </MenuItem>
+  ))
+}
 
 /** What the two ends of 重绘幅度 do, under its track: the words people look for, not 0 and 1. */
 export const DenoiseEnds = () => (
@@ -124,7 +139,8 @@ export const EdgeChip = memo(function EdgeChip({ store, id, x, y }: { store: Sto
   const recipe = readImage(doc.nodes[to])?.recipe
   const inputs = recipe ? modelInputs(backend, recipe.model, recipe.output) : null
   const slot = recipe && inputs && role !== PROMPT ? inputSlot(backend, recipe.model, inputs, role) : undefined
-  const mode = textModeOf(doc.nodes[to])
+  const mode = storedTextMode(doc.nodes[to])
+  const template = role === PROMPT && templateJoin(mode, readText(doc.nodes[edge.from.node])?.text)
   const strength =
     !recipe || (role === 'init' && !inputs?.strength)
       ? undefined
@@ -142,7 +158,12 @@ export const EdgeChip = memo(function EdgeChip({ store, id, x, y }: { store: Sto
     </>
   )
   // A text's line says where its words go, which is what it does; a picture's says its role's meaning.
-  const meaning = role === PROMPT ? joinName[mode] : role === 'init' && slot?.name === '原图' ? '按指令编辑这张图' : portNote[role]
+  const meaning =
+    role === PROMPT
+      ? template || joinName[mode ?? 'replace']
+      : role === 'init' && slot?.name === '原图'
+        ? '按指令编辑这张图'
+        : portNote[role]
   const style = { left: x, top: y, ...hueOf(slot?.role ?? role) }
   if (!mayEdit)
     return (
@@ -157,21 +178,10 @@ export const EdgeChip = memo(function EdgeChip({ store, id, x, y }: { store: Sto
       <Chip label={label} title={meaning} menuClass="edge-menu">
         {(close) => (
           <>
-            {role === PROMPT ? (
-              TEXT_MODES.map((m) => (
-                <MenuItem
-                  key={m}
-                  picked={m === mode}
-                  onPick={() => {
-                    // A line drawn before lines chose shows as 替换 but stores none, which keeps `{prompt}` in the words
-                    // as they stand; picking 替换 stores it, as the wire's right-click menu does.
-                    if (m !== storedTextMode(doc.nodes[to])) void act.joinText(to, m)
-                    close()
-                  }}
-                >
-                  {joinName[m]}
-                </MenuItem>
-              ))
+            {template ? (
+              <div className="menu-field">{template}</div>
+            ) : role === PROMPT ? (
+              <JoinItems mode={mode} pick={(m) => void act.joinText(to, m)} close={close} />
             ) : (
               <RoleItems
                 store={store}

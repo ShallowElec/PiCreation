@@ -240,6 +240,8 @@ export interface State {
   quietSample: boolean
   /** The picture whose prompt field in the inspector is to take the keys, as a run with no prompt asks; null once it has. */
   writePrompt: string | null
+  /** Shared by the selected card and inspector. Typing previews the join without writing an edit per keystroke. */
+  promptDraft: { id: string; text: string } | null
   /**
    * The model and tier picked in 对比 that the last run of picture `id` (the new picture's card, as `DRAFT`) was refused
    * for, as it takes words its copy would lack: the picture's 对比 control flashes once for each refusal, counted by `n`,
@@ -431,6 +433,7 @@ export class Store {
       awaitingStart: null,
       quietSample: false,
       writePrompt: null,
+      promptDraft: null,
       refusedPick: null,
       edited: null,
       pickTool: null,

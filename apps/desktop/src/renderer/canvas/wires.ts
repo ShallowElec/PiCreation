@@ -7,7 +7,7 @@ import type { ProjectDocument } from '@picreation/core'
 import { inputSlot, modelInputs, PROMPT, readImage, roleName, sockets, type Offering, type Socket } from '@picreation/kernel/shared/image'
 import type { Draft } from '../actions'
 import { roleHue } from '@picreation/kernel/shared/roles'
-import type { TextMode } from '@picreation/kernel/shared/text'
+import { OWN_PROMPT, type TextMode } from '@picreation/kernel/shared/text'
 import { toScreen, toWorld, type Camera, type Point, type Rect } from './camera'
 import { CARD_CHROME, intersects, slot } from './geometry'
 import type { Tier } from './lod'
@@ -236,6 +236,10 @@ export const portNote: Record<Socket, string> = {
 
 /** Where a text's line puts its words in the picture's prompt, as its menus say it. */
 export const joinName: Record<TextMode, string> = { before: '加在前面', after: '加在后面', replace: '替换' }
+
+/** A placeholder takes precedence over the line's order, except on old lines that use the snippet literally. */
+export const templateJoin = (mode: TextMode | undefined, words: string | undefined) =>
+  mode && words?.includes(OWN_PROMPT) ? `按 ${OWN_PROMPT} 插入` : undefined
 
 /**
  * The centre of a card's input port for `role`, on media `rect`, stacked down its left side: its three roles with the

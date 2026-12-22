@@ -1,6 +1,6 @@
 import { contributionId } from '@picreation/kernel/shared/appContributions'
-import { fitRecipe, modelInputs, nodeRect, PROMPT, readImage, textModeOf, type Role } from '@picreation/kernel/shared/image'
-import { TEXT_MODES } from '@picreation/kernel/shared/text'
+import { fitRecipe, modelInputs, nodeRect, PROMPT, readImage, storedTextMode, type Role } from '@picreation/kernel/shared/image'
+import { readText, TEXT_MODES } from '@picreation/kernel/shared/text'
 import { useCallback, useEffect, useState, type RefObject } from 'react'
 import * as act from '../../actions'
 import { MOD } from '../../labels'
@@ -18,7 +18,7 @@ import { incoming, type Incoming } from '../incoming'
 import type { Navigation } from '../navigation'
 import type { CanvasKeys } from '../useCanvasKeys'
 import type { View } from '../view'
-import { joinName } from '../wires'
+import { joinName, templateJoin } from '../wires'
 import type { BringIn } from './useBringIn'
 import type { DraftState } from './useDraft'
 import type { Scene } from './useScene'
@@ -267,9 +267,10 @@ export function useAdding(a: Adding) {
       run: () => void act.disconnect(store, edge).then(() => a.setEdgeSelected(null)),
     }
     if (e.to.port === PROMPT) {
-      const mode = textModeOf(store.state.doc.nodes[e.to.node])
+      const mode = storedTextMode(store.state.doc.nodes[e.to.node])
+      if (templateJoin(mode, readText(store.state.doc.nodes[e.from.node])?.text)) return [cut]
       return [
-        ...TEXT_MODES.map((m) => ({ label: joinName[m], picked: m === mode, run: () => void act.joinText(e.to.node, m) })),
+        ...TEXT_MODES.map((m) => ({ label: joinName[m], picked: m === (mode ?? 'replace'), run: () => void act.joinText(e.to.node, m) })),
         'line',
         cut,
       ]

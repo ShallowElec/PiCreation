@@ -681,7 +681,6 @@ function RecipeSections({
   // A text that feeds the picture's prompt shows by its own, before or after it, or in its place.
   const source = promptSource(doc, id)
   const roles = inputEdges(doc, id).map((e) => e.role)
-  const actualPrompt = source && taken.prompt ? runRecipe(doc, id, recipe).prompt : undefined
   const video = recipe.output === 'video'
   const unit = video ? '段' : '张'
   const field = (label: string, chip: ReactNode) => <Field label={label}>{chip}</Field>
@@ -713,6 +712,8 @@ function RecipeSections({
             (source ? (
               <PromptWith
                 store={store}
+                target={id}
+                onMode={locked ? undefined : (mode) => void act.joinText(id, mode)}
                 from={source.edge.from.node}
                 mode={source.mode}
                 prompt={recipe.prompt}
@@ -724,7 +725,6 @@ function RecipeSections({
             ) : (
               own
             ))}
-          {actualPrompt !== undefined && <Stat label="完整提示词">{actualPrompt || '无提示词'}</Stat>}
           {taken.negative &&
             field(
               '反向提示词',

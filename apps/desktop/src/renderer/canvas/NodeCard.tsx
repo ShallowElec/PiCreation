@@ -752,6 +752,8 @@ function PictureCardView(props: CardProps) {
                 {from && fromText && recipe ? (
                   <PromptWith
                     store={store}
+                    target={solo ? id : undefined}
+                    onMode={mayEdit ? (mode) => void act.joinText(id, mode) : undefined}
                     from={fromText}
                     mode={storedTextMode(node)}
                     prompt={recipe.prompt}
@@ -1096,6 +1098,7 @@ export function DraftCard({
       placeholder="描述你想要的画面，回车生成"
       autoFocus
       onCommit={setPrompt}
+      onDraft={fromText ? setPrompt : undefined}
       onSubmit={go}
       onEscape={leave}
     />
@@ -1276,6 +1279,8 @@ export function DraftCard({
               {fromText ? (
                 <PromptWith
                   store={store}
+                  target={DRAFT}
+                  onMode={(textMode) => change((d) => ({ ...d, textMode }))}
                   from={fromText}
                   mode={act.draftTextMode(draft)}
                   prompt={recipe.prompt}

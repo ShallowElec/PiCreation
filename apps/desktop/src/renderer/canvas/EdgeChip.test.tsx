@@ -52,14 +52,14 @@ it('断开 in a wire’s menu names the key that deletes as the user bound it', 
 })
 
 /** A page on which snippet `t` feeds picture `b` along line `e`, joined as `textMode` says, or drawn before lines chose. */
-function textLine(textMode?: TextMode): Store {
+function textLine(textMode?: TextMode, text = '水彩'): Store {
   const picture = {
     id: 'b',
     type: IMAGE,
     position: { x: 0, y: 0 },
     params: { name: 'b', recipe: null, results: [], current: 0, size: 320, ...(textMode && { textMode }) },
   }
-  const words = { id: 't', type: TEXT, position: { x: -400, y: 0 }, params: { name: '提示词片段 1', text: '水彩' } }
+  const words = { id: 't', type: TEXT, position: { x: -400, y: 0 }, params: { name: '提示词片段 1', text } }
   return new Store(
     {
       project: { name: '海', dir: '/projects/sea' },
@@ -90,10 +90,18 @@ it('a text’s line offers where its words go in the picture’s prompt, marks t
   })
 })
 
+it('a placeholder fixes where the prompt goes, so the wire offers no ineffective ordering options', async () => {
+  const page = mount(<EdgeChip store={textLine('after', '一幅{prompt}的水彩画')} id="e" x={0} y={0} />)
+  await page.click('文本')
+  expect(page.text()).toContain('按 {prompt} 插入')
+  expect(page.text()).toContain('断开')
+  expect(page.text()).not.toMatch(/加在前面|加在后面|替换/)
+})
+
 it('替换 picked on a text’s line drawn before lines chose is stored, so `{prompt}` in its words fills in from then on', async () => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   execute.mockClear()
-  const page = mount(<EdgeChip store={textLine()} id="e" x={0} y={0} />)
+  const page = mount(<EdgeChip store={textLine(undefined, '{prompt}')} id="e" x={0} y={0} />)
   await page.click('文本')
   await page.click('替换✓')
   expect(execute.mock.calls.map(([call]) => call)).toMatchObject([
