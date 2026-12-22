@@ -221,6 +221,19 @@ describe('reading the recipe in a picture', () => {
     expect(r.asked).toEqual(['b'])
   })
 
+  it('asks only the importers that say they keep nothing, for a file read in the background', async () => {
+    const declaring = (id: string, order: number, keeps?: boolean): Contribution<'importers'> => ({
+      ...importer('p', id, ['image/png']),
+      data: { name: `读取 ${id}`, mime: ['image/png'], order, ...(keeps === undefined ? {} : { keeps }) },
+    })
+    const r = readers([declaring('keeps', 1, true), declaring('silent', 2), declaring('reads', 3, false)], {
+      keeps: 'a',
+      silent: 'b',
+      reads: null,
+    })
+    expect([await r.f.read('/pictures/a.png', 'image/png', use, { keepsNothing: true }), r.asked]).toEqual([null, ['reads']])
+  })
+
   it('passes over an importer that fails, and says so in the log', async () => {
     const r = readers([importer('p', 'a', ['image/png'], 1), importer('p', 'b', ['image/png'], 2)], { a: new Error('crashed'), b: 'b' })
     expect(await r.f.read('/pictures/a.png', 'image/png', use)).toEqual({ value: 'b', by: '读取 b' })
