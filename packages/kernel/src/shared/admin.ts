@@ -91,11 +91,18 @@ export interface Work {
 export const ADMIN_CALLS = {
   /**
    * Makes a token; the token is in this answer only and never stored. An agent's comes with how its MCP client reaches
-   * the kernel, when the kernel knows (the CLI serving it does).
+   * the kernel, when the kernel knows (the CLI serving it does). The path is the agent configuration an install makes
+   * the token for: only the shell knows it, so it is no part of the request, which a page writes.
    */
-  'tokens.create': call('admin', tokenRequestSchema).returns<{ principal: Principal; token: string; mcp?: McpLaunch }>(),
+  'tokens.create': call('admin', tokenRequestSchema, absolutePath('配置文件').optional()).returns<{
+    principal: Principal
+    token: string
+    mcp?: McpLaunch
+  }>(),
   'tokens.list': call('admin').returns<Principal[]>(),
   'tokens.revoke': call('admin', z.strictObject({ id: z.string() })).returns(),
+  /** Token `id` is in the agent configuration it was made for: revokes those made for the same one before. */
+  'tokens.installed': call('admin', z.strictObject({ id: z.string() })).returns(),
   /** Makes a one-time code a device redeems at `/pair` for a token of kind `device`; see `Principals.startPairing`. */
   'pair.start': call('admin', pairRequestSchema).returns<{ code: string; expiresAt: number; urls: string[] }>(),
   'remote.get': call('admin').returns<RemoteState>(),

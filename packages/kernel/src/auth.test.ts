@@ -79,6 +79,30 @@ it('refuses a revoked token and tells who listens', async () => {
   expect((await principals()).verify(token)).toBeNull()
 })
 
+const CODEX = '/home/a/.codex/config.toml'
+
+it('revokes the token an agent configuration held before once a new one is in it, even after a restart, and no other', async () => {
+  const before = await principals()
+  const old = await before.create(request(null), CODEX)
+  await before.create(request(null), '/home/a/.claude.json')
+  await before.create(request(null))
+  const store = await principals()
+  const made = await store.create(request(null), CODEX)
+  const all = store.list().map((p) => p.id)
+  expect(all).toContain(old.principal.id)
+  await store.installed(made.principal.id)
+  expect(store.list().map((p) => p.id)).toEqual(all.filter((id) => id !== old.principal.id))
+})
+
+it('tells nobody which agent configuration a token was made for', async () => {
+  const store = await principals()
+  const made = await store.create(request(null), CODEX)
+  const answers = [made, store.verify(made.token), store.list()]
+  // Its save waits for the one that notes the use, which would otherwise still write while the folder goes.
+  await store.revoke(made.principal.id)
+  expect(JSON.stringify(answers)).not.toContain(CODEX)
+})
+
 /** A six-digit code other than `code`. */
 const wrong = (code: string) => String((Number(code) + 1) % 1_000_000).padStart(6, '0')
 
