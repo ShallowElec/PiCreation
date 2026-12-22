@@ -1,8 +1,8 @@
 /**
  * The models sd-server can run, among the app's model library, and the options that start it with each one's files.
  * A whole checkpoint of SD 1.5, SDXL or SD 3 is one file. A Flux or Wan file holds the diffusion model alone and runs
- * with its text encoders and VAE beside it, which the library has as files of their own: they are picked by kind and
- * by the family the library worked out, or by file name where it cannot tell (CLIP-L from CLIP-G, T5-XXL from UMT5).
+ * with its text encoders and VAE beside it, which the library has as files of their own: they are told apart by their
+ * headers, and by family or file name where a header does not say (Flux.1's VAE from SD 3's, which has its shapes).
  * The library does not open GGUF files, so their family is what their header names, else what their file name says;
  * one of neither runs as a whole checkpoint, as sd.cpp's own conversions are, named as the user named it. A model whose
  * parts are not all there is still listed, saying which are missing, so the user sees what to fetch; so is a variant
@@ -12,40 +12,95 @@ import { basename } from 'node:path'
 import type { Capability, Limits, ModelChoice, ModelEntry, ModelKind } from '@picreation/plugin-api'
 import type { Header } from './header.ts'
 
+type Tensors = Header['tensors']
+
 /** A file a family's diffusion model runs with, and the sd-server option that loads it. */
 interface Part {
   name: string
   option: string
   kind: ModelKind
-  is(m: ModelEntry): boolean
+  /** Whether a file with these tensors is one; undefined when they do not say, as a part of another family has them too. */
+  told(tensors: NonNullable<Tensors>): boolean | undefined
+  /** Whether it is one by its family in the library or its name, for a file whose tensors do not say. */
+  named(m: ModelEntry): boolean
 }
 
 const named = (m: ModelEntry, pattern: RegExp) => pattern.test(basename(m.path)) || pattern.test(m.card.name)
+
+/** The shape of the first tensor whose name `pattern` matches. */
+function shapeOf(tensors: NonNullable<Tensors>, pattern: RegExp): number[] | undefined {
+  for (const [name, shape] of tensors) if (pattern.test(name)) return shape
+  return undefined
+}
+
+/**
+ * Whether a text encoder knows `words` words and gives each `width` numbers, the shape of its token embedding, which
+ * CLIP, T5, language models and GGUF files each name in their own way.
+ */
+const knows = (words: number, width: number) => (tensors: NonNullable<Tensors>) => {
+  const shape = shapeOf(tensors, /(^|\.)(token_embedding|shared|embed_tokens|token_embd)\.weight$/)
+  return shape && shape[0] === words && shape[1] === width
+}
+
+/**
+ * Whether a VAE's latents have `channels` channels, between its encoder and its decoder, in `rank` dimensions, one more
+ * for a video's. Undefined when they do, as families share such latents and not the VAE.
+ */
+const latents = (channels: number, rank: 4 | 5) => (tensors: NonNullable<Tensors>) => {
+  const shape = shapeOf(tensors, /(^|\.)decoder\.conv(_in|1)\.weight$/)
+  return shape && (shape.length !== rank || shape[1] !== channels) ? false : undefined
+}
 
 const CLIP_L: Part = {
   name: 'CLIP-L',
   option: '--clip_l',
   kind: 'text-encoder',
-  is: (m) => (m.architecture === 'clip' || named(m, /clip/i)) && !named(m, /clip[-_ ]?g(?![a-z])|vision/i),
+  told: knows(49408, 768),
+  named: (m) => (m.architecture === 'clip' || named(m, /clip/i)) && !named(m, /clip[-_ ]?g(?![a-z])|vision/i),
 }
 const T5XXL: Part = {
   name: 'T5-XXL',
   option: '--t5xxl',
   kind: 'text-encoder',
-  is: (m) => (m.architecture === 't5' || named(m, /t5/i)) && !named(m, /umt5/i),
+  told: knows(32128, 4096),
+  named: (m) => (m.architecture === 't5' || named(m, /t5/i)) && !named(m, /umt5/i),
 }
 /** Wan's text encoder, which sd-server loads through the T5 option. */
-const UMT5: Part = { name: 'UMT5-XXL', option: '--t5xxl', kind: 'text-encoder', is: (m) => named(m, /umt5/i) }
-const FLUX_VAE: Part = { name: 'Flux VAE', option: '--vae', kind: 'vae', is: (m) => m.architecture === 'flux' || named(m, /flux|^ae\./i) }
-/** Every Wan model but Wan 2.2 TI2V 5B decodes with the Wan 2.1 VAE; that one's own is told apart by its name. */
+const UMT5: Part = {
+  name: 'UMT5-XXL',
+  option: '--t5xxl',
+  kind: 'text-encoder',
+  told: knows(256384, 4096),
+  named: (m) => named(m, /umt5/i),
+}
+const FLUX_VAE: Part = {
+  name: 'Flux VAE',
+  option: '--vae',
+  kind: 'vae',
+  told: latents(16, 4),
+  named: (m) => m.architecture === 'flux' || named(m, /flux|^ae\./i),
+}
+/** Every Wan model but Wan 2.2 TI2V 5B decodes with the Wan 2.1 VAE; that one's own has 48 channels. */
 const WAN_VAE: Part = {
   name: 'Wan 2.1 VAE',
   option: '--vae',
   kind: 'vae',
-  is: (m) => (m.architecture === 'wan' || named(m, /wan/i)) && !named(m, /2[._]?2/),
+  told: latents(16, 5),
+  named: (m) => (m.architecture === 'wan' || named(m, /wan/i)) && !named(m, /2[._]?2/),
 }
 
-type Tensors = Header['tensors']
+/**
+ * The file among `entries` that is `part`, with what `headers` say. One the library has no kind for, as a GGUF file
+ * outside a tool's folders, is one only when its header says so.
+ */
+function partOf(part: Part, entries: ModelEntry[], headers: ReadonlyMap<string, Header>): ModelEntry | undefined {
+  const told = (m: ModelEntry) => {
+    const tensors = headers.get(m.path)?.tensors
+    return tensors && part.told(tensors)
+  }
+  const files = entries.filter((m) => m.format !== 'folder')
+  return files.find((m) => m.kind === part.kind && (told(m) ?? part.named(m))) ?? files.find((m) => m.kind === 'other' && told(m))
+}
 
 const has = (tensors: Tensors, part: string) => !!tensors && [...tensors.keys()].some((n) => n.includes(part))
 
@@ -177,14 +232,16 @@ export interface Found {
 
 const gib = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GB`
 
-/** Whether `m` may be a model this backend runs, whose header `choicesFrom` is then to be given. */
+const READ: ReadonlySet<ModelKind> = new Set(['model', 'video', 'text-encoder', 'vae', 'other'])
+
+/** Whether `m` may be a model this backend runs or a part of one, whose header `choicesFrom` is then to be given. */
 export function wantsHeader(m: ModelEntry): m is ModelEntry & { format: 'gguf' | 'safetensors' } {
-  return (m.format === 'gguf' || m.format === 'safetensors') && (m.kind === 'model' || m.kind === 'video' || m.kind === 'other')
+  return (m.format === 'gguf' || m.format === 'safetensors') && READ.has(m.kind)
 }
 
 /** The family `m` runs as, with its id when it is one of the library's, when it is a model this backend runs. */
 function familyOf(m: ModelEntry, header: Header | undefined): { id?: string; family: Family } | null {
-  if (!wantsHeader(m)) return null
+  if (!wantsHeader(m) || m.kind === 'text-encoder' || m.kind === 'vae') return null
   if (m.format === 'safetensors') {
     const family = m.architecture ? FAMILIES[m.architecture] : undefined
     return family && m.kind === (family.kind === 'video' ? 'video' : 'model') ? { id: m.architecture!, family } : null
@@ -210,7 +267,7 @@ export function choicesFrom(entries: ModelEntry[], headers: ReadonlyMap<string, 
     const missing: string[] = []
     let bytes = m.size
     for (const part of unsupported ? [] : family.parts) {
-      const file = entries.find((e) => e.kind === part.kind && e.format !== 'folder' && part.is(e))
+      const file = partOf(part, entries, headers)
       if (!file) missing.push(part.name)
       else {
         args.push(part.option, file.path)

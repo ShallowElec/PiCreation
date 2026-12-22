@@ -56,6 +56,34 @@ describe('the models sd-server runs', () => {
     expect(run!.bytes).toBe(model.size * (args.length / 2))
   })
 
+  // The tensors that tell the real files apart, as Comfy-Org, comfyanonymous and city96 publish them; a GGUF file outside
+  // a tool's folders is of no kind.
+  const ofNoKind = { kind: 'other', format: 'gguf' } as const
+  const LIBRARY: [ModelEntry, Header][] = [
+    [
+      entry('/m/1.safetensors', { kind: 'text-encoder', architecture: 'clip' }),
+      tensors({ 'text_model.embeddings.token_embedding.weight': [49408, 1280] }),
+    ],
+    [
+      entry('/m/clip_l.safetensors', { kind: 'text-encoder', architecture: 'clip' }),
+      tensors({ 'text_model.embeddings.token_embedding.weight': [49408, 768] }),
+    ],
+    [entry('/m/umt5.gguf', ofNoKind), { architecture: 't5encoder', ...tensors({ 'token_embd.weight': [256384, 4096] }) }],
+    [entry('/m/t5.gguf', ofNoKind), { architecture: 't5encoder', ...tensors({ 'token_embd.weight': [32128, 4096] }) }],
+    [entry('/m/flux2-vae.safetensors', { kind: 'vae' }), tensors({ 'decoder.conv_in.weight': [512, 32, 3, 3] })],
+    [entry('/m/flux-vae.safetensors', { kind: 'vae' }), tensors({ 'decoder.conv_in.weight': [512, 16, 3, 3] })],
+    [entry('/m/wan-ti2v-vae.safetensors', { kind: 'vae' }), tensors({ 'decoder.conv1.weight': [1024, 48, 3, 3, 3] })],
+    [entry('/m/wan-vae.safetensors', { kind: 'vae' }), tensors({ 'decoder.conv1.weight': [384, 16, 3, 3, 3] })],
+  ]
+  it.each<[string, ModelEntry, string[]]>([
+    ['Flux', FLUX, ['/m/clip_l.safetensors', '/m/t5.gguf', '/m/flux-vae.safetensors']],
+    ['Wan', WAN, ['/m/umt5.gguf', '/m/wan-vae.safetensors']],
+  ])('tells the parts of %s by their headers from those of another family with names like theirs', (_, model, parts) => {
+    const headers = new Map([...HEADERS, ...LIBRARY.map(([m, header]): [string, Header] => [m.path, header])])
+    const run = choicesFrom([model, ...LIBRARY.map(([m]) => m)], headers).runs.get(model.path)
+    expect(run!.args.filter((arg) => !arg.startsWith('--'))).toEqual([model.path, ...parts])
+  })
+
   it('makes videos with a Wan GGUF, which the library takes for a picture model by its folder', () => {
     const found = choicesFrom([WAN], HEADERS)
     expect(found.runs.get(WAN.path)!.kind).toBe('video')

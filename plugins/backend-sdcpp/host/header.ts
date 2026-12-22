@@ -2,7 +2,8 @@
  * What a model file's header says of it, read by the plugin since the library opens safetensors files but not GGUF
  * ones. A GGUF file made by ComfyUI-GGUF's converter names its family under `general.architecture` (flux, wan, sd3…),
  * which sd.cpp's own conversions leave out; both keep the tensors' original names. The tensors' shapes tell variants of
- * a family apart that share its names, such as Wan's image-to-video models by their input channels.
+ * a family apart that share its names, such as Wan's image-to-video models by their input channels, and the text
+ * encoders and VAEs of one family from another's.
  */
 import { open } from 'node:fs/promises'
 
@@ -13,7 +14,10 @@ export interface Header {
   tensors?: Map<string, number[]>
 }
 
-/** Far more than a diffusion model's GGUF header, a few thousand tensors; a text encoder's vocabulary can be more. */
+/**
+ * Far more than a diffusion model's GGUF header, a few thousand tensors. A text encoder's holds its vocabulary before
+ * its tensors: 6.1 MB in UMT5-XXL's, the longest of those the models here run with; another's may be longer.
+ */
 const GGUF_READ = 8 * 2 ** 20
 /** A header larger than this is not a real one; the safetensors format caps it at 100 MB. */
 const MAX_SAFETENSORS_HEADER = 100 * 2 ** 20
