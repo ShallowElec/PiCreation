@@ -159,7 +159,7 @@ function Skills() {
   const save = async (skill: AgentSkill) => {
     if (!shell) return download(`skills/${skill}.zip`, `${skill}.zip`)
     const result = await shell.saveSkill(skill)
-    if (result.state === 'conflict') toast(STOPPED[result.kind](result.path, 'Agent'))
+    if (result.state === 'conflict') toast(STOPPED[result.kind](result.path))
     if (result.state === 'installed') toast(result.kept.length > 0 ? keptSkills(result.kept) : '已保存 Skill')
   }
   const [into, action] = shell ? ['放进', '保存'] : ['解压到', '下载']
@@ -404,13 +404,15 @@ function NewToken({
 /** What a token may do, as the form gives it. */
 type Grants = Omit<AgentInstallRequest, 'client'>
 
-/** What stopped an install, with nothing changed, and the one thing that helps. */
-const STOPPED: Record<AgentConflict, (path: string, agent: string) => string> = {
+/** What stopped an install into `agent`, or a skill being saved by hand, with nothing changed, and the one thing that helps. */
+const STOPPED: Record<AgentConflict, (path: string, agent?: string) => string> = {
   taken: (path) => `${path} 里已有名为 picreation 的连接，未改动。删除它后重试`,
   manual: (path) => `无法在 ${path} 里自动添加连接，未改动。新建访问令牌后手动添加`,
+  // By hand it may be anything of the person's, such as the folder of their projects, which is not to be moved.
+  occupied: (path, agent) => `${path} 已存在，但不是 Skill，未改动。${agent ? '移走它后重试' : '换个位置保存'}`,
   unreadable: (path) => `无法解析 ${path}，未改动。修正格式后重试`,
   link: (path) => `${path} 是失效的链接，未改动。修复链接后重试`,
-  busy: (path, agent) => `${path} 一直在变化，未改动。退出 ${agent} 后重试`,
+  busy: (path, agent = 'Agent') => `${path} 一直在变化，未改动。退出 ${agent} 后重试`,
   denied: (path) => `无法写入 ${path}，未改动。检查权限后重试`,
 }
 

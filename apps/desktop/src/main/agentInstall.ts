@@ -8,16 +8,20 @@
 import { isUtf8 } from 'node:buffer'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync } from 'node:fs'
-import { access, constants, cp, lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
+import { access, constants, lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { AGENT_SKILLS, type AgentClient, type AgentInstallResult } from '../shared/shell'
 import { claudeConfig, codexConfig, Conflict, type Connection } from './agentConfig'
 
-/** The file in an installed skill with the hash of the others as the app put them, which tells whether they changed since. */
+/** The file in an installed skill that says what the others were as the app put them, which tells whether they changed since. */
 const MARK = '.picreation'
 
 /** What is in a skill's folder without the person having changed the skill: the mark, and Finder's notes on a folder it showed. */
 const UNCOUNTED: ReadonlySet<string> = new Set([MARK, '.DS_Store'])
+
+/** Where in `folder` the app makes what it then moves to its place, by a name that tells what an install cut off left there. */
+const temporaryIn = (folder: string) => join(folder, `.picreation-${randomUUID()}`)
+const TEMPORARY = /^\.picreation-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 
 /** How often a configuration that keeps changing is read again before the install gives up. */
 const TRIES = 5
@@ -57,14 +61,15 @@ export interface AgentInstallation {
   connect(config: string): Promise<Connection & Required<Step>>
 }
 
+/** Notes what could not be cleaned up, which is no reason to leave the rest, nor to give up what is done. */
+const failed = (error: unknown) => console.error('[agent install] could not clean up:', error)
+
 /**
  * Runs `work`; when it fails, takes back the steps it noted, the last first, and tidies up after them when it does not.
  * A conflict it met is how it ended.
  */
 async function allOrNothing(work: (steps: Step[]) => Promise<AgentInstallResult>): Promise<AgentInstallResult> {
   const steps: Step[] = []
-  // One that fails is no reason to leave the others.
-  const failed = (error: unknown) => console.error('[agent install] could not clean up:', error)
   let result: AgentInstallResult
   try {
     result = await work(steps)
@@ -129,56 +134,98 @@ async function makeFolder(folder: string, steps: Step[]): Promise<void> {
   })
 }
 
+const remove = (path: string) => rm(path, { recursive: true, force: true })
+
+/** Removes what installs that were cut off left in `folder`: skills on their way, or a configuration with its token. */
+async function clearLeftovers(folder: string): Promise<void> {
+  const names = (await readdir(folder).catch(absent)) ?? []
+  for (const name of names) if (TEMPORARY.test(name)) await remove(join(folder, name))
+}
+
 const sha256 = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex')
 
-/** A hash of what skill `folder` holds; undefined when there is no such folder. */
-async function contentsOf(folder: string): Promise<string | undefined> {
-  const entries = await readdir(folder, { recursive: true, withFileTypes: true }).catch(absent)
-  if (!entries) return undefined
-  const files = entries
+/** The files of skill `folder`, by their paths in it. */
+async function filesOf(folder: string): Promise<string[]> {
+  const entries = await readdir(folder, { recursive: true, withFileTypes: true })
+  return entries
     .filter((entry) => !entry.isDirectory() && !UNCOUNTED.has(entry.name))
-    .map(async (entry) => {
-      const path = join(entry.parentPath, entry.name)
-      // No skill the app ships holds a link, so one is the person's, and counts wherever it leads.
-      return [relative(folder, path), entry.isFile() ? sha256(await readFile(path)) : null]
+    .map((entry) => {
+      const path = relative(folder, join(entry.parentPath, entry.name))
+      // No skill the app ships holds a link, so one is the person's: it goes by a name that no file has.
+      return entry.isFile() ? path : `${path}/`
     })
-  return sha256(JSON.stringify((await Promise.all(files)).sort()))
+    .sort()
+}
+
+/** The first half of a skill's mark: a hash of the names of its `files`. */
+const namesOf = (files: readonly string[]) => sha256(JSON.stringify(files))
+
+/** The whole mark of skill `folder`, a hash of what each of its `files` holds after that of their names. */
+async function markOf(folder: string, files: readonly string[]): Promise<string> {
+  const hashes: string[] = []
+  for (const file of files) hashes.push(sha256(await readFile(join(folder, file))))
+  return `${namesOf(files)} ${sha256(JSON.stringify(hashes))}`
 }
 
 /**
- * Puts the app's skill `source` at `folder`, renamed there so that it is never found in part, in place of one that is as
- * the app put it. False for one the person changed, which stays.
+ * Whether skill `folder` is as the app put it, by the mark it carries, or as the app ships it, by `shipped`. Its files are
+ * read only once their names agree: a folder with others in it may hold anything, of any size.
  */
-async function putSkill(source: string, folder: string, steps: Step[]): Promise<boolean> {
-  const beside = join(dirname(folder), `.${basename(folder)}.${randomUUID()}`)
-  const fresh = `${beside}.new`
-  const replaced = `${beside}.old`
-  try {
-    await cp(source, fresh, { recursive: true })
-    const shipped = (await contentsOf(fresh))!
-    await writeFile(join(fresh, MARK), shipped)
-    // Read last, right before it is moved, so that no change the person made until now is missed.
-    const there = await contentsOf(folder)
-    if (there !== undefined) {
-      if (there !== shipped && there !== (await readFile(join(folder, MARK), 'utf8').catch(absent))) return false
-      await rename(folder, replaced)
-      steps.push({ undo: () => rename(replaced, folder), done: () => rm(replaced, { recursive: true, force: true }) })
-    }
-    await rename(fresh, folder)
-    steps.push({ undo: () => rm(folder, { recursive: true, force: true }) })
-    return true
-  } finally {
-    await rm(fresh, { recursive: true, force: true })
-  }
+async function isAsPut(folder: string, shipped: string): Promise<boolean> {
+  const marks = [shipped, await readFile(join(folder, MARK), 'utf8').catch(absent)]
+  const files = await filesOf(folder)
+  return marks.some((mark) => mark?.startsWith(namesOf(files))) && marks.includes(await markOf(folder, files))
 }
 
-/** Puts the app's skills `names`, from `source`, in `folder`; answers those the person changed, which stay. */
-async function putSkills(source: string, names: readonly string[], folder: string, steps: Step[]): Promise<string[]> {
+/**
+ * Puts the app's skill `source` at `folder`, made in `stage` and moved there so that it is never found in part, in place
+ * of one that is as the app put it. False for one the person changed, which stays.
+ */
+async function putSkill(source: string, folder: string, stage: string, steps: Step[]): Promise<boolean> {
+  const beside = temporaryIn(stage)
+  const fresh = join(beside, 'new')
+  const replaced = join(beside, 'old')
+  await permitted(stage, () => mkdir(beside))
+  // Undone after all below, and only once empty: a skill that could not be put back is still in it.
+  steps.push({ undo: () => remove(fresh).then(() => rmdir(beside)), done: () => remove(beside) })
+  const files = await filesOf(source)
+  for (const file of files) {
+    await mkdir(dirname(join(fresh, file)), { recursive: true })
+    // Not copied, which would make it read-only where the app is in a folder that is.
+    await writeFile(join(fresh, file), await readFile(join(source, file)))
+  }
+  const shipped = await markOf(fresh, files)
+  await writeFile(join(fresh, MARK), shipped)
+  if (existsSync(folder)) {
+    // It may be the person's: macOS and Windows take PiCreation, the folder of their projects, for the skill's name.
+    if (!existsSync(join(folder, 'SKILL.md'))) throw new Conflict('occupied', folder)
+    // Looked at last, right before it is moved, so that no change the person made until now is missed.
+    if (!(await isAsPut(folder, shipped))) return false
+    await rename(folder, replaced)
+    steps.push({ undo: () => rename(replaced, folder) })
+  }
+  await rename(fresh, folder)
+  steps.push({ undo: () => remove(folder) })
+  return true
+}
+
+/**
+ * Puts the app's skills `names`, from `source`, in `folder`, made on their way in `stage`; answers those the person
+ * changed, which stay.
+ */
+async function putSkills(source: string, names: readonly string[], folder: string, stage: string, steps: Step[]): Promise<string[]> {
+  await permitted(folder, () => makeFolder(folder, steps))
+  const skills: { name: string; path: string; stage: string }[] = []
+  for (const name of names) {
+    const path = await permitted(folder, () => real(join(folder, name)))
+    // One that is a link is made where it leads: that may be another drive, and nothing is moved from one to another.
+    skills.push({ name, path, stage: dirname(path) === folder ? stage : dirname(path) })
+  }
+  // All of it before the first is made: from then on, what is there is this install's own.
+  for (const at of new Set(skills.map((skill) => skill.stage))) await clearLeftovers(at).catch(failed)
   const kept: string[] = []
-  await permitted(folder, async () => {
-    await makeFolder(folder, steps)
-    for (const name of names) if (!(await putSkill(join(source, name), await real(join(folder, name)), steps))) kept.push(name)
-  })
+  for (const { name, path, stage: at } of skills)
+    if (!(await permitted(path, () => putSkill(join(source, name), path, at, steps)))) kept.push(name)
   return kept
 }
 
@@ -186,7 +233,9 @@ async function putSkills(source: string, names: readonly string[], folder: strin
 export async function saveSkill(source: string, name: string, folder: string): Promise<AgentInstallResult> {
   // The page names it, and another name could lead out of both folders.
   if (!AGENT_SKILLS.some((skill) => skill === name)) throw new Error('expected a skill the app ships')
-  return allOrNothing(async (steps) => ({ state: 'installed', kept: await putSkills(source, [name], folder, steps) }))
+  // Made in the folder itself, though a level deeper than agents look for skills: what that folder is in may be another
+  // drive, or not theirs to write.
+  return allOrNothing(async (steps) => ({ state: 'installed', kept: await putSkills(source, [name], folder, folder, steps) }))
 }
 
 /** Configuration `file` as it is, empty when there is none yet. */
@@ -205,7 +254,7 @@ async function read(file: string): Promise<Buffer> {
  * moment, so it is replaced only while it still holds what was edited, and is read and edited again when it does not.
  */
 async function writeConfig(link: string, file: string, edit: (current: string) => string): Promise<void> {
-  const temporary = join(dirname(file), `.${basename(file)}.${randomUUID()}.tmp`)
+  const temporary = temporaryIn(dirname(file))
   try {
     for (let tries = 0; tries < TRIES; tries++) {
       // The person agreed to this file: a link put in its place since would be lost, and its own file not agreed to.
@@ -235,7 +284,9 @@ export async function installAgent(installation: AgentInstallation): Promise<Age
     const plan = { config, found: existsSync(config), skills, count: AGENT_SKILLS.length }
     if (!(await installation.confirm(plan))) return { state: 'cancelled' }
 
-    const kept = await putSkills(skillSource, AGENT_SKILLS, skills, steps)
+    await clearLeftovers(dirname(config)).catch(failed)
+    // Made beside the folder of skills, not in it, where an agent could take what an install cut off left for a skill.
+    const kept = await putSkills(skillSource, AGENT_SKILLS, skills, dirname(skills), steps)
     const { undo, done, ...connection } = await installation.connect(config)
     steps.push({ undo, done })
     await permitted(config, () => writeConfig(places.config, config, (current) => edit(config, current, connection)))

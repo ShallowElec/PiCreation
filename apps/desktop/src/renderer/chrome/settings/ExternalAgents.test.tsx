@@ -97,6 +97,8 @@ it.each<[string, AgentInstallResult, string[]]>([
   ['is saved', { state: 'installed', kept: [] }, ['已保存 Skill']],
   ['stays as the person changed it', { state: 'installed', kept: ['picreation'] }, ['已保留你改过的 Skill：picreation']],
   ['cannot be written', { state: 'conflict', kind: 'denied', path: '/usr' }, ['无法写入 /usr，未改动。检查权限后重试']],
+  // Never to move it away: it may be the folder of their projects.
+  ['has its name taken', { state: 'conflict', kind: 'occupied', path: '/a' }, ['/a 已存在，但不是 Skill，未改动。换个位置保存']],
   ['goes nowhere, as they cancelled', { state: 'cancelled' }, []],
 ])('in the desktop app, saves a skill where the person picks, and says so when it %s', async (_, result, words) => {
   saveSkill.mockResolvedValue(result)

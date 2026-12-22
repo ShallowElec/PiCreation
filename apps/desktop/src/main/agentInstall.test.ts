@@ -1,19 +1,30 @@
+import { writeFileSync } from 'node:fs'
 import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { AGENT_SKILLS, type AgentClient } from '../shared/shell'
+import { AGENT_SKILLS, type AgentClient, type AgentInstallResult } from '../shared/shell'
 import { installAgent, saveSkill, type AgentInstallation } from './agentInstall'
 
-// Lets a test have something happen just as a file is written: the agent saving its configuration, or the disk refusing.
-const disk = vi.hoisted(() => ({ writing: undefined as ((path: string) => Promise<void> | void) | undefined }))
+// Tells a test of each call to the disk just before it, to have the agent save meanwhile, or the disk refuse.
+const disk = vi.hoisted(() => ({ before: undefined as ((call: string, path: string, to?: string) => void) | undefined }))
 vi.mock(import('node:fs/promises'), async (original) => {
+  const calls: Record<string, unknown> = { ...(await original()) }
+  for (const [name, call] of Object.entries(calls))
+    if (typeof call === 'function')
+      calls[name] = async (...args: unknown[]) => {
+        disk.before?.(name, String(args[0]), String(args[1]))
+        return (await (call as (...args: unknown[]) => unknown)(...args)) as unknown
+      }
+  return calls as Awaited<ReturnType<typeof original>>
+})
+vi.mock(import('node:fs'), async (original) => {
   const actual = await original()
-  const write = async (...args: Parameters<typeof actual.writeFile>) => {
-    await disk.writing?.(String(args[0]))
-    return actual.writeFile(...args)
+  const renameSync: typeof actual.renameSync = (from, to) => {
+    disk.before?.('rename', String(from), String(to))
+    actual.renameSync(from, to)
   }
-  return { ...actual, writeFile: write }
+  return { ...actual, renameSync }
 })
 
 /** The skills as the app ships them. */
@@ -45,7 +56,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  disk.writing = undefined
+  disk.before = undefined
   await rm(root, { recursive: true, force: true })
 })
 
@@ -169,11 +180,14 @@ it('changes nothing and makes no token when the person says no', async () => {
   expect(await tree(home)).toEqual({})
 })
 
+/** What the app calls all it makes on the way to its place. */
+const OWN = /\/\.picreation-[0-9a-f-]{36}$/
+
 /** Has the agent save its configuration, `text` first and one more line each time, just as the install writes its own. */
 function savedMeanwhile(config: string, text: string, times: number): void {
   let saved = 0
-  disk.writing = async (path) => {
-    if (path.endsWith('.tmp') && saved < times) await put(config, `${text}\nn${++saved} = true\n`)
+  disk.before = (call, path) => {
+    if (call === 'writeFile' && OWN.test(path) && saved < times) writeFileSync(config, `${text}\nn${++saved} = true\n`)
   }
 }
 
@@ -202,15 +216,22 @@ it('gives up on a configuration that never holds still, leaving it as the agent 
   expect(token.undo).toHaveBeenCalledOnce()
 })
 
-const refuse = (part: string) => () => {
-  disk.writing = (path) => {
-    if (path.includes(part)) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+/** Whether a call puts what the app made on the way in the place of `name`. */
+const places = (name: string) => (call: string, _: string, to?: string) => call === 'rename' && to?.endsWith(`/${name}`) === true
+
+/** Has the disk refuse the first call that `when` picks. */
+const refuse = (when: (call: string, path: string, to?: string) => boolean) => () => {
+  disk.before = (...call) => {
+    if (!when(...call)) return
+    disk.before = undefined
+    throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
   }
 }
 it.each<[string, () => void, Partial<AgentInstallation>, number]>([
-  ['a skill cannot be written', refuse('picreation-shot-list'), {}, 0],
+  ['a skill cannot be written', refuse((call, path) => call === 'writeFile' && path.includes('/new/references/')), {}, 0],
+  ['a skill cannot be put in its place', refuse(places('picreation-shot-list')), {}, 0],
   ['the token cannot be made', () => undefined, { connect: () => Promise.reject(new Error('no kernel')) }, 0],
-  ['the configuration cannot be written', refuse('.tmp'), {}, 1],
+  ['the configuration cannot be written', refuse((call, path) => call === 'writeFile' && OWN.test(path)), {}, 1],
 ])('takes everything back, the token too, when %s', async (_, arrange, over, revoked) => {
   await put(join(home, '.claude.json'), '{ "theme": "dark" }')
   await install('claude-code')
@@ -251,6 +272,56 @@ it.each<[string, (skill: string) => Promise<unknown>]>([
   expect(await tree(join(skills, 'picreation'))).toEqual(mine)
   expect(await readFile(join(skills, 'picreation-shot-list', 'SKILL.md'), 'utf8')).toBe('# newer\n')
   expect((await readdir(skills)).length).toBe(4)
+})
+
+it.each([
+  ['a skill', places('picreation-shot-list')],
+  ['the configuration', places('.claude.json')],
+])('killed while putting %s in place, it leaves nothing among the skills, and the next install clears the rest', async (_, when) => {
+  const logged = vi.spyOn(console, 'error').mockReturnValue()
+  await install('claude-code')
+  const whole = Object.keys(await tree(home))
+  await put(join(shipped, 'picreation-shot-list', 'SKILL.md'), '# newer\n')
+  let killed = false
+  disk.before = (...call) => {
+    if ((killed ||= when(...call))) throw new Error('killed')
+  }
+  await expect(install('claude-code')).rejects.toThrow('killed')
+  disk.before = undefined
+  logged.mockRestore()
+  expect(Object.keys(await tree(home)).length).toBeGreaterThan(whole.length)
+  const skills = await readdir(join(home, '.claude', 'skills'))
+  expect(skills.filter((name) => !AGENT_SKILLS.some((skill) => skill === name))).toEqual([])
+  expect(await install('claude-code')).toEqual({ state: 'installed', kept: [] })
+  expect(Object.keys(await tree(home)).sort()).toEqual(whole.sort())
+})
+
+/** Lets nobody, or with `mode` 0o700 the person again, write in skill `folder` and the folder in it. */
+const lock = (folder: string, mode = 0o500) => Promise.all([folder, join(folder, 'references')].map((path) => chmod(path, mode)))
+
+it('installs skills it can replace later from an app whose own files are read-only', async () => {
+  const skills = join(home, '.codex', 'skills')
+  await lock(join(shipped, 'picreation'))
+  try {
+    expect(await install('codex')).toEqual({ state: 'installed', kept: [] })
+    expect(await saveSkill(shipped, 'picreation', skills)).toEqual({ state: 'installed', kept: [] })
+  } finally {
+    await lock(join(shipped, 'picreation'), 0o700)
+  }
+  expect((await readdir(skills)).sort()).toEqual([...AGENT_SKILLS].sort())
+})
+
+it('stops at a skill the person made read-only, with nothing changed', async () => {
+  await saveSkill(shipped, 'picreation', home)
+  const skill = join(home, 'picreation')
+  await lock(skill)
+  try {
+    const before = await tree(home)
+    expect(await saveSkill(shipped, 'picreation', home)).toEqual({ state: 'conflict', kind: 'denied', path: skill })
+    expect(await tree(home)).toEqual(before)
+  } finally {
+    await lock(skill, 0o700)
+  }
 })
 
 it.each<[string, AgentClient, string, string, string]>([
@@ -297,6 +368,24 @@ it('saves a skill by hand as its whole folder, with every file its SKILL.md link
   expect(linked).toEqual(['references/domain.md', 'references/tools.md'])
   const read = (path: string) => readFile(join(home, 'picreation', path), 'utf8')
   expect(await Promise.all(linked.map(read))).toEqual([expect.stringMatching(/\S/), expect.stringMatching(/\S/)])
+})
+
+it.each<[string, string, AgentInstallResult]>([
+  ['projects', 'film/clip.mp4', { state: 'conflict', kind: 'occupied', path: 'picreation' }],
+  ['a skill of the person’s', 'SKILL.md', { state: 'installed', kept: ['picreation'] }],
+])('leaves a folder of %s that has the name of the skill saved, reading none of its files', async (_, file, result) => {
+  await put(join(home, 'picreation', file), 'mine')
+  await put(join(home, 'picreation', 'film', 'clip.mp4'), 'mine')
+  const before = await tree(home)
+  const read: string[] = []
+  disk.before = (call, path) => {
+    if (call === 'readFile') read.push(relative(home, path))
+  }
+  const said = await saveSkill(shipped, 'picreation', home)
+  disk.before = undefined
+  expect(said).toEqual(result.state === 'conflict' ? { ...result, path: join(home, result.path) } : result)
+  expect(read.filter((path) => path in before)).toEqual([])
+  expect(await tree(home)).toEqual(before)
 })
 
 it('saves no folder but a skill’s, whatever the page names', async () => {
