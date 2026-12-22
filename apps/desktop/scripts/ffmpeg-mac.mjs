@@ -191,12 +191,11 @@ function run([command, ...args], cwd = work) {
 
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
 
+/** By curl: GitLab refuses an archive to the `Sec-Fetch-Mode: cors` that Node's own fetch always sends. */
 async function download({ url, sha256: expected }, folder) {
-  const res = await fetch(url)
-  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`)
-  const bytes = Buffer.from(await res.arrayBuffer())
-  if (sha256(bytes) !== expected) throw new Error(`${url} does not match its SHA-256`)
-  await writeFile(join(folder, basename(url)), bytes)
+  const file = join(folder, basename(url))
+  run(['curl', '--fail', '--silent', '--show-error', '--location', '--output', file, url])
+  if (sha256(await readFile(file)) !== expected) throw new Error(`${url} does not match its SHA-256`)
 }
 
 /** A user's Mac has only the system's own libraries, and one that MACOS lacks must not keep the program from starting. */
@@ -230,7 +229,7 @@ async function build(kept) {
   const licences = join(out, 'ffmpeg', 'licences')
   await mkdir(sources, { recursive: true })
   await mkdir(licences, { recursive: true })
-  await Promise.all(LIBRARIES.map((library) => download(library, sources)))
+  for (const library of LIBRARIES) await download(library, sources)
   for (const { name, version, url, texts, build } of LIBRARIES) {
     const began = Date.now()
     const folder = join(work, name)
