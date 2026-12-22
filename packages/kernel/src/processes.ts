@@ -90,6 +90,8 @@ const READY_REQUEST_MS = 2_000
 const GRACE_MS = 5_000
 /** After the terminate signal, a program still running is killed. */
 const KILL_AFTER_MS = 10_000
+/** How long the end of one that was killed is waited for: it comes at once, or never when the program hangs in a driver. */
+const GONE_MS = 5_000
 const RESTART = { initialMs: 1_000, maxMs: 60_000, stableMs: 60_000 }
 
 /**
@@ -261,20 +263,19 @@ function terminate(child: ChildProcess, log: (message: string) => void): void {
 
 /**
  * Asks `l` to stop as `stop` says and resolves once it exited: the stop line, then stdin closed, which a server that
- * exits when its parent is gone also takes as the sign; then the terminate signal, then the kill.
+ * exits when its parent is gone also takes as the sign; then the terminate signal, then the kill. One whose end does not
+ * come even then is left behind, or the kernel would never close.
  */
 async function end(l: Launched, stop: ProcessSpec['stop'], log: (message: string) => void): Promise<void> {
-  if (!running(l)) {
-    await l.ended
-    return
+  if (running(l)) {
+    if (stop?.line !== undefined && !l.stdinError) l.child.stdin?.write(`${stop.line}\n`)
+    l.child.stdin?.end()
+    if (stop?.line === undefined || !(await within(l.ended, stop.graceMs ?? GRACE_MS))) {
+      terminate(l.child, log)
+      if (!(await within(l.ended, KILL_AFTER_MS))) l.child.kill('SIGKILL')
+    }
   }
-  if (stop?.line !== undefined && !l.stdinError) l.child.stdin?.write(`${stop.line}\n`)
-  l.child.stdin?.end()
-  if (stop?.line === undefined || !(await within(l.ended, stop.graceMs ?? GRACE_MS))) {
-    terminate(l.child, log)
-    if (!(await within(l.ended, KILL_AFTER_MS))) l.child.kill('SIGKILL')
-  }
-  await l.ended
+  await within(l.ended, GONE_MS)
 }
 
 /** Why `name` ended, for the user. */
@@ -523,8 +524,8 @@ export class SupervisedProcess {
       launched.stopped ? this.#stopped() : this.#failed(launched.ending ?? endedText(this.name, outcome), launched.tail),
     )
     const first = await Promise.race([this.#readiness(launched).then(() => null), gone])
-    // Readiness also ends when the program does; then why it ended is the answer.
-    if (first || !running(launched)) throw first ?? (await gone)
+    // Readiness also ends when the program does, or was to as its time was up; then why it ended is the answer.
+    if (first || launched.ending !== undefined || !running(launched)) throw first ?? (await gone)
     this.#upSince = this.#now()
     this.#set('ready')
     return this.#port === undefined ? {} : { port: this.#port }
@@ -716,7 +717,7 @@ export class ProcessSupervisor {
     await Promise.all(entries.flatMap((e) => (e instanceof SupervisedProcess && e.gpu ? [e.stop()] : [])))
   }
 
-  /** Stops every program of `owner`'s, as its process stopped or crashed; resolves once all have exited. */
+  /** Stops every program of `owner`'s, as its process stopped or crashed; resolves once all have exited or were left behind. */
   stopOwner(owner: string): Promise<void> {
     const entries = this.#owners.get(owner)
     this.#owners.delete(owner)

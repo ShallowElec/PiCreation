@@ -1,3 +1,4 @@
+import { ChildProcess } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -100,6 +101,18 @@ function alive(pid: number): boolean {
 }
 
 const pids = (owner: string) => supervisor!.list(owner).map((p) => p.pid!)
+
+/** Does `work`, and has `ms` pass while every program hangs in a driver, where not even a kill ends it; then ends them. */
+async function whileHung(ms: number, work: () => unknown): Promise<void> {
+  const kill = vi.spyOn(ChildProcess.prototype, 'kill').mockReturnValue(true)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  work()
+  await vi.advanceTimersByTimeAsync(ms)
+  vi.useRealTimers()
+  const hung = new Set(kill.mock.contexts)
+  kill.mockRestore()
+  for (const child of hung) child.kill('SIGKILL')
+}
 
 describe('ProcessSupervisor', () => {
   it('a supervised process becomes ready on its http route', async () => {
@@ -269,6 +282,21 @@ describe('ProcessSupervisor', () => {
     const all = [...pids('test.a'), ...pids('test.b')]
     await processes.close()
     expect(all.map(alive)).toEqual([false, false])
+  })
+
+  it('closing waits 15 seconds at most for a program that hangs in a driver, where not even a kill ends it', async () => {
+    const processes = start()
+    await processes.supervise(A, 'h', lines()).ready()
+    const closed = vi.fn()
+    await whileHung(15_000, () => processes.close().then(closed))
+    expect(closed).toHaveBeenCalled()
+  })
+
+  it('a program that hangs when its time to become ready is up does not count as ready', async () => {
+    const program = start().supervise(A, 'h', lines({ ready: { line: 'never', timeoutMs: 1_000 } }))
+    let ready!: Promise<unknown>
+    await whileHung(20_000, () => (ready = program.ready()))
+    await expect(ready).rejects.toThrow('没有就绪')
   })
 
   it('a child gets the Net service’s variables, its libraries’ folders and the kernel’s environment, but not its token', async () => {
