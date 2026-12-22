@@ -68,6 +68,8 @@ export function CompareView({ store, items, from, viewport, onClose }: Props) {
   const [page, setPage] = useState(0)
   // One zoom for all: the slots have their pictures' shapes, so one look shows the same spot in each.
   const [look, setLook] = useState<Look>(WHOLE)
+  // The picture under the pointer. React tells of no enter or leave as ← and → swap the pictures under it, so they clear
+  // this, and `onPointerOver` tells of the one there now.
   const [hovered, setHovered] = useState<string | null>(null)
   const [leaving, setLeaving] = useState(false)
   // Each slot by its key, with the picture it flies from and back to.
@@ -190,9 +192,11 @@ export function CompareView({ store, items, from, viewport, onClose }: Props) {
       } else if (e.key === 'ArrowRight' && page < pages - 1) {
         setPage(page + 1)
         setLook(WHOLE)
+        setHovered(null)
       } else if (e.key === 'ArrowLeft' && page > 0) {
         setPage(page - 1)
         setLook(WHOLE)
+        setHovered(null)
       } else if (e.key.toLowerCase() === 'l' && hovered && mayEdit) {
         const s = shown.find((x) => x.key === hovered)
         if (s) void act.likeResult(s.node, s.index, !s.liked)
@@ -216,7 +220,7 @@ export function CompareView({ store, items, from, viewport, onClose }: Props) {
         const style = { left: rect.x, top: rect.y, width: rect.w, height: rect.h } as CSSProperties
         const inner = { transform: lookTransform(look, rect.w, rect.h) } as CSSProperties
         return (
-          <div key={s.key} className="compare-item" onPointerEnter={() => setHovered(s.key)} onPointerLeave={() => setHovered(null)}>
+          <div key={s.key} className="compare-item" onPointerOver={() => setHovered(s.key)} onPointerLeave={() => setHovered(null)}>
             <div
               ref={(el) => {
                 if (el) slots.current.set(s.key, { el, node: s.node })

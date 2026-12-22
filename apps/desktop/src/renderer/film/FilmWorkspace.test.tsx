@@ -8,6 +8,7 @@ import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { toast } from '../toast'
+import { makePicture } from './assemble'
 import { ExportRecord } from './ExportDialog'
 import { followExports } from './exports'
 import { FilmWorkspace } from './FilmWorkspace'
@@ -114,6 +115,20 @@ function page(filmJob = job(), dir = '/projects/tide') {
   }
   return new Store(session as unknown as Session, { state: 'idle' })
 }
+
+it('stores a new rate in the cut alone, whose comments stay at their time', async () => {
+  const [store, commented] = [page(job({ state: 'done' })), film()]
+  const comment = { id: 'note', cutId: 'cut', created: 1, time: 0.5, text: '太暗', author: '导演', assignee: '', status: 'open' as const }
+  commented.episodes[0]!.reviews = [comment]
+  store.set({ doc: documentOf(commented) })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null })
+  const shown = mount(<FilmWorkspace store={store} />)
+  await shown.click('剪辑设置')
+  await shown.fire('change', '帧率', {}, { value: '48' })
+  expect(execute).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ args: { put: [expect.objectContaining({ id: 'cut/episode/cut' })], remove: [] } }),
+  )
+})
 
 type Shown = ReturnType<typeof mount>
 it.each<[string, (shown: Shown) => Promise<void>]>([
@@ -242,4 +257,29 @@ it('tells of an export that the opening of another project ended once the page h
   followExports(page(ended), storage)
   const [text, , action] = vi.mocked(toast).mock.lastCall ?? []
   expect([text, action]).toEqual(['导出「初剪」已中断', undefined])
+})
+
+/** 剪辑 opened at shot `focusShot`, with the shots s1, s3 and s8 cut in, three seconds of each, and a second episode. */
+function cutPage(focusShot: string) {
+  const shots = film()
+  shots.episodes[0]!.cuts[0]!.clips = ['s1', 's3', 's8'].map((shotId) => ({ ...makePicture(24), shotId }))
+  shots.episodes.push(emptyEpisode('second', '第 2 集'))
+  const store = page(job({ state: 'done' }))
+  store.set({ doc: documentOf(shots), workspace: 'edit', focusShot })
+  const shown = mount(<FilmWorkspace store={store} />)
+  return { store, shown, playhead: () => shown.tagged('div').find((d) => d.role === 'slider')?.['aria-valuenow'] }
+}
+
+it('opens at the shot asked for once, and an episode opened again where its playhead was left', async () => {
+  const { store, shown, playhead } = cutPage('s3')
+  const asked = playhead()
+  await shown.click('下一个切点')
+  for (const episode of ['second', 'episode']) await shown.settle(() => store.set({ opened: { episode, cuts: {} } }))
+  expect([asked, playhead()]).toEqual([72, 144])
+})
+
+it.each(['画布', '项目'])('hands the shot it was opened at on to %s while nobody moved the playhead', async (way) => {
+  const { store, shown } = cutPage('s9')
+  await shown.click(way)
+  expect(store.state).toMatchObject({ workspace: 'canvas', focusShot: 's9' })
 })

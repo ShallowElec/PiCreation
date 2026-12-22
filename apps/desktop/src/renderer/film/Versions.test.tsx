@@ -72,8 +72,8 @@ const episode: Episode = {
   history: [],
   exports: [],
   reviews: [
-    { id: 'review', cutId: 'cut-a', created: 1, frame: 12, text: '对白晚一点', author: '导演', assignee: '剪辑', status: 'open' },
-    { id: 'other', cutId: 'cut-b', created: 1, frame: 4, text: '另一版', author: '导演', assignee: '', status: 'approved' },
+    { id: 'review', cutId: 'cut-a', created: 1, time: 0.5, text: '对白晚一点', author: '导演', assignee: '剪辑', status: 'open' },
+    { id: 'other', cutId: 'cut-b', created: 1, time: 4 / 24, text: '另一版', author: '导演', assignee: '', status: 'approved' },
   ],
 }
 
@@ -193,7 +193,7 @@ it('adds timecoded reviews to the active version and keeps other versions filter
   expect(props.onChange).toHaveBeenCalledWith(
     expect.objectContaining({
       reviews: expect.arrayContaining([
-        expect.objectContaining({ cutId: 'cut-a', frame: 12, author: '我', assignee: '声音', status: 'open' }),
+        expect.objectContaining({ cutId: 'cut-a', time: 0.5, author: '我', assignee: '声音', status: 'open' }),
       ]),
     }),
   )
@@ -207,6 +207,16 @@ it('shows every review in the version and frame rate that created it, then deleg
   expect(page.text()).toContain('精剪 · 00:00:00:04')
   await page.click('定位审阅 精剪 · 00:00:00:04')
   expect(onReview).toHaveBeenCalledWith(episode.reviews[1], episode.cuts[1])
+})
+
+it.each([
+  [24, '00:00:00:12'],
+  [30, '00:00:00:15'],
+  [48, '00:00:00:24'],
+])('shows and opens a review at the same time in a cut of %i frames a second', async (fps, shown) => {
+  const { props, page } = render({ episode: { ...episode, cuts: [{ ...base, fps }, episode.cuts[1]!] } })
+  await page.click(`定位审阅 初剪 · ${shown}`)
+  expect(props.onSeek).toHaveBeenCalledExactlyOnceWith(fps / 2)
 })
 
 it('switches to another review cut before locating it when the editor does not take over review navigation', async () => {

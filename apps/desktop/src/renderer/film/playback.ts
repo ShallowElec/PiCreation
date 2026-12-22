@@ -34,6 +34,21 @@ export function visualSlices(cut: Cut): VisualSlice[] {
   })
 }
 
+/**
+ * The shot the next page opens at: the chosen clip's, else the one under the playhead. Nobody moved a playhead that is
+ * still where the page opened, so what the page was opened at goes on: a shot, also one not cut in yet, or none (null).
+ * An episode opened on the page itself was not opened at anything (undefined), and its playhead counts from the start.
+ */
+export function shotToShow(
+  opened: { shot?: string | null | undefined; frame: number },
+  frame: number,
+  chosen?: FilmClip,
+  under?: FilmClip,
+): string | null {
+  if (!chosen && opened.shot !== undefined && frame === opened.frame) return opened.shot
+  return chosen?.shotId ?? under?.shotId ?? null
+}
+
 export const previewLength = pictureLength
 
 // The first paint timestamp may predate the key or click that started transport.

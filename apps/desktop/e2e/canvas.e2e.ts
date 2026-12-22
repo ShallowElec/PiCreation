@@ -1685,7 +1685,7 @@ test("an open picture's focus view fits in the window", async () => {
     await window.keyboard.press('Control+Enter')
     const cards = window.locator('.focus-scene.open .focus-card')
     await expect(window.locator('.focus-card.result')).toHaveCount(1, TWO_RUNS)
-    // Measured once the camera has flown in and tilted.
+    // Measured once the camera has flown in.
     await expect(window.locator('.canvas.moving')).toHaveCount(0)
     const [width, height] = await window.evaluate(() => [innerWidth, innerHeight])
     for (const card of await cards.all()) {
@@ -1909,10 +1909,13 @@ test('with the 3D view off, Enter opens the focus view flat, and the settings st
     await node(window, '海边').click()
     await window.keyboard.press('Enter')
     await expect(window.locator('.focus-scene.open')).toHaveCount(1)
-    await expect(window.locator('.canvas.moving')).toHaveCount(0)
-    // Flat: the camera turns no way about the picture.
-    const turn = () => window.locator('.world').evaluate((world: HTMLElement) => world.style.transform)
-    expect(await turn()).not.toMatch(/rotate[XZ]\((?!0deg)/)
+    await window.keyboard.press('Control+Enter')
+    const older = window.locator('.focus-card.result')
+    await expect(older).toHaveCount(1, TWO_RUNS)
+    await stillCamera(window)
+    // Flat: the older result stands whole above the picture, where 3D has it look out from behind it.
+    const [above, picture] = [(await older.boundingBox())!, (await window.locator('.focus-card.main').boundingBox())!]
+    expect(above.y + above.height).toBeLessThan(picture.y)
     // The scheduler is among the settings under 高级, which starts folded.
     await inspectorOf(window).getByRole('button', { name: '高级', exact: true }).click()
     await inspectorOf(window).getByRole('radio', { name: 'karras' }).click()

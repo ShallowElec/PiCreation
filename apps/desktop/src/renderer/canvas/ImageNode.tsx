@@ -160,6 +160,8 @@ export function Clip({
         onPointerMove={(e) => seeking && seek(e)}
         onPointerUp={() => setSeeking(false)}
         onPointerCancel={() => setSeeking(false)}
+        // The click a drag along it ends in only seeks: over a focus view's picture it would choose the picture.
+        onClick={(e) => e.stopPropagation()}
       >
         <span className="scrub-done" style={{ width: `${length ? (time / length) * 100 : 0}%` }} />
       </div>

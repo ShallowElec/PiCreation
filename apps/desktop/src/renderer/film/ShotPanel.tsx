@@ -1,4 +1,5 @@
 import { assetUrl } from '@picreation/kernel/shared/api'
+import { onColab } from '@picreation/kernel/shared/calls/colab'
 import { activeEpisode, replaceEpisode, type OpenFilm, type Take } from '@picreation/kernel/shared/film'
 import {
   connectBlocker,
@@ -249,11 +250,13 @@ export function ShotPanel({ store, film, story, shotId, readOnly, onChange, onCl
       const run = runs.get(node.id)
       const busy = run?.state === 'queued' || run?.state === 'running'
       const failed = !!node.image.recipe?.model && run?.state === 'failed' && run.kind === 'generate'
-      return { shot, node, revised, stale, selectedHere, run, busy, failed, price: quote({ backend, doc }, node) }
+      // Running the card again would be no retry of a task on Google Colab (`onColab`).
+      const retryable = failed && !onColab(run)
+      return { shot, node, revised, stale, selectedHere, run, busy, failed, retryable, price: quote({ backend, doc }, node) }
     })
   })
   const failures = review.filter((item) => item.failed)
-  const retryItems = failures.filter((item) => confirmRetry === 'all' || item.shot.id === confirmRetry)
+  const retryItems = review.filter((item) => item.retryable && (confirmRetry === 'all' || item.shot.id === confirmRetry))
   const retryNodes = retryItems.map((item) => item.node.id)
   const retryPrice = batchPrice(retryItems.map((item) => item.price))
   const eligible = review.filter((item) => !item.busy && item.node.image.recipe?.model)
@@ -331,9 +334,11 @@ export function ShotPanel({ store, film, story, shotId, readOnly, onChange, onCl
       {!shotId && failures.length > 0 && (
         <section className="shot-batch" aria-label="失败生成">
           <span>{failures.length} 个失败</span>
-          <button type="button" disabled={readOnly} onClick={() => setConfirmRetry('all')}>
-            重试失败
-          </button>
+          {failures.some((item) => item.retryable) && (
+            <button type="button" disabled={readOnly} onClick={() => setConfirmRetry('all')}>
+              重试失败
+            </button>
+          )}
         </section>
       )}
       {confirmRetry && retryNodes.length > 0 && (
@@ -525,9 +530,11 @@ export function ShotPanel({ store, film, story, shotId, readOnly, onChange, onCl
               {failed.length > 0 && (
                 <p className="shot-failed">
                   生成失败 · {failed.length} 个{' '}
-                  <button type="button" className="link" disabled={readOnly} onClick={() => setConfirmRetry(shot.id)}>
-                    重试失败
-                  </button>
+                  {failed.some((item) => item.retryable) && (
+                    <button type="button" className="link" disabled={readOnly} onClick={() => setConfirmRetry(shot.id)}>
+                      重试失败
+                    </button>
+                  )}
                 </p>
               )}
               <div className="shot-options" aria-label="候选版本">

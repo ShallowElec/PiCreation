@@ -41,6 +41,7 @@ const failedSchema = z.object({
   kind: z.enum(['generate', 'steps']),
   message: z.string(),
   step: failedStepSchema.optional(),
+  lane: z.object({ id: z.string(), slots: z.int().min(1) }).optional(),
   from: z.json().optional(),
   interrupted: z.literal(true).optional(),
 }) satisfies z.ZodType<FailedRun>

@@ -129,7 +129,10 @@ export interface SshLogin {
 export interface Servers {
   list(): Promise<ServersState>
   status(id: string): Promise<ServerStatus>
-  /** Moves the window to server `id`, or with null to 本机; the next start opens there too. */
+  /**
+   * Moves the window to server `id`, or with null to 本机; the next start opens there too. Asks first while a task of
+   * Google Colab holds a GPU, which a server's pages do not show, and leaves the window where it is when the person stays.
+   */
   choose(id: string | null): Promise<void>
   /**
    * Signs this desktop in with a pasted invite: its link, code and fingerprint, or for pairing a person's own new

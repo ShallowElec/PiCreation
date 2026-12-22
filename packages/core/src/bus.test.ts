@@ -272,7 +272,7 @@ describe('CommandBus', () => {
     expect(bus.undo({ actor: 'user' })).toMatchObject({ ok: true, result: { kept: 0 } })
   })
 
-  it('leaves other steps alone when a turn continues after its step was dropped with nothing to take back', () => {
+  it('leaves other steps alone when a turn continues after its step was passed over with nothing to take back', () => {
     const { bus, run, create } = setup()
     const agent = { actor: 'agent:s1', turn: 't1' } as const
     const a = create()
@@ -536,13 +536,32 @@ describe('CommandBus', () => {
     expect(bus.document.nodes[a]?.params).toEqual({ result: 'run1' })
   })
 
-  it('drops a step that has nothing left to take back instead of reporting it undone', () => {
+  it('passes over a step that has nothing left to take back instead of reporting it undone', () => {
     const { bus, run, create } = setup()
     const a = create()
     run('node.setParams', { id: a, params: { prompt: 'fox' } })
     run('node.setParams', { id: a, params: { prompt: 'cat' } }, { actor: 'system' })
     expect(bus.undo({ actor: 'user' })).toMatchObject({ ok: true, result: { label: '添加卡片' } })
     expect(bus.document).toEqual(emptyDocument())
+  })
+
+  it.each(['undo', 'redo'] as const)('can %s a step it passed over once whoever wrote over it has undone that', (travel) => {
+    const { bus, run, create } = setup()
+    const [a, b] = [{ actor: 'user:a' }, { actor: 'user:b' }] as const
+    const press = () => (travel === 'undo' ? bus.undoByActor('user:a', a) : bus.redoByActor('user:a', a))
+    const id = create({ actor: 'system' })
+    if (travel === 'undo') create(a)
+    run('node.setParams', { id, params: { prompt: 'A' } }, a)
+    if (travel === 'redo') {
+      create(a)
+      bus.undoByActor('user:a', a)
+      bus.undoByActor('user:a', a)
+    }
+    run('node.setParams', { id, params: { prompt: 'B' } }, b)
+    expect(press()).toMatchObject({ ok: true, result: { label: '添加卡片' } })
+    bus.undoByActor('user:b', b)
+    expect(press()).toMatchObject({ ok: true, result: { label: '修改' } })
+    expect(bus.document.nodes[id]?.params).toEqual(travel === 'undo' ? {} : { prompt: 'A' })
   })
 
   /**
@@ -627,18 +646,20 @@ describe('CommandBus', () => {
     expect(bus.document.nodes[a]?.params).toEqual({ results: ['kept', 'new'] })
   })
 
-  it('refuses an undo naming a step that dropping a newer one with nothing left to take back leaves with nothing left too', () => {
+  it('takes back the step an undo names under a turn’s with nothing left to take back, which then has something again', () => {
     const { bus, run, create } = setup()
     const agent = { actor: 'agent:s1', turn: 't1' } as const
     const a = create()
     run('node.setParams', { id: a, params: { prompt: 'a' } }, { actor: 'system' })
     run('node.setParams', { id: a, params: { prompt: 'b' } }, agent)
-    // The person puts back the prompt the turn changed, which the turn's step, once dropped, no longer counts as changed.
+    // The person puts back the prompt the turn changed.
     run('node.setParams', { id: a, params: { prompt: 'a' } })
     run('node.setParams', { id: a, params: { steps: 20 } }, agent)
     run('node.setParams', { id: a, params: { steps: 30 } }, { actor: 'system' })
-    expect(bus.undo({ actor: 'user', baseRev: 6, step: 4 })).toMatchObject({ ok: false, code: 'other_step' })
-    expect(bus.document.nodes[a]).toBeDefined()
+    expect(bus.undo({ actor: 'user', baseRev: 6, step: 4 })).toMatchObject({ ok: true })
+    expect(bus.document.nodes[a]?.params).toEqual({ prompt: 'b', steps: 30 })
+    expect(bus.undoTurn('t1', { actor: 'user' })).toMatchObject({ ok: true })
+    expect(bus.document.nodes[a]?.params).toEqual({ prompt: 'a', steps: 30 })
   })
 
   it('refuses an undo based on an older revision', () => {
@@ -798,16 +819,15 @@ describe('CommandBus', () => {
   )
 
   it('checks what taking back an earlier step made of the values a later one goes back to', () => {
-    const { undo, params } = pair({ a: 1, b: 1 }, ['A', { a: 2 }], ['C', { b: 3 }], ['B', { a: 4, b: 4 }])
+    const { undo, params } = pair({ a: 1, b: 1 }, ['A', { a: 2 }], ['C', { b: 3 }], ['B', { b: 2 }])
     undo('A')
     undo('B')
-    expect(params()).toEqual({ a: 4, b: 4 })
+    expect(params()).toEqual({ a: 1, b: 2 })
   })
 
-  it('brings a deleted record back as it was deleted when its check refuses it without an earlier step taken back since', () => {
-    const { undo, params } = pair({ a: 1, b: 1 }, ['A', { a: 2 }], ['C', { b: 3 }], ['B', null])
+  it('brings a record back as it was deleted when its check refuses it without what the same turn had changed in it', () => {
+    const { undo, params } = pair({ a: 1, b: 1 }, ['A', { a: 2 }], ['C', { b: 3 }], ['A', null])
     undo('A')
-    undo('B')
     expect(params()).toEqual({ a: 2, b: 3 })
   })
 
@@ -852,9 +872,9 @@ describe('CommandBus', () => {
     expect(params()).toEqual(left)
   })
 
-  it('drops the steps that changed a rate and changed it back, which would bring back a value taken back since', () => {
+  it('brings back no value taken back since with the step that changed the rate and changed it back, and says so', () => {
     const { undo, params } = rated(['a', { at: 12 }], ['b', { rate: 48, at: 24, end: 40 }], ['b', { rate: 24, at: 12, end: 20 }])
-    expect([undo('a'), undo('b')]).toMatchObject([{ ok: true }, { ok: false, code: 'nothing_to_undo' }])
+    expect([undo('a'), undo('b')]).toMatchObject([{ ok: true }, { ok: false, code: 'conflict' }])
     expect(params()).toEqual({ rate: 24, at: 10, end: 20 })
   })
 
@@ -888,7 +908,10 @@ describe('CommandBus', () => {
     expect(bus.undoPreview(a)?.conflicts.map(({ kind }) => kind)).toEqual(then ? ['kept'] : [])
     expect(bus.undoByActor('user:a', a)).toMatchObject(outcome)
     expect(bus.document.nodes['id1']?.params).toEqual(left)
+    // What B wrote over stands again, and is A's to take back.
     bus.undoByActor('user:b', b)
+    expect(bus.document.nodes['id1']?.params).toEqual(then && { title: '', text: 'A' })
+    bus.undoByActor('user:a', a)
     expect(bus.document.nodes).toEqual({})
   })
 
