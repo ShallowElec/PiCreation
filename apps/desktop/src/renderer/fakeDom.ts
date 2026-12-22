@@ -32,8 +32,15 @@ function stubFrames(): void {
 
 stubFrames()
 
-/** The element `focus` was last called on. */
+/** The element `focus` was last called on, until it is left with `blur`. */
 const keyboard: { focused: FakeNode | null } = { focused: null }
+
+/** Has React hear, at the root it listens on, that `node` was left. */
+function tellLeft(node: FakeNode): void {
+  let at = node
+  while (at.parentNode) at = at.parentNode
+  for (const listener of at.listeners['focusout'] ?? []) listener({ type: 'focusout', target: node, timeStamp: 0 })
+}
 
 class FakeNode {
   childNodes: FakeNode[] = []
@@ -131,6 +138,12 @@ class FakeNode {
   // itself, and only there: a click moves no focus. A key a test presses (`key`) goes to it.
   focus = () => {
     keyboard.focused = this
+  }
+  // A field left on Enter, which keeps what it holds as it hears it was left.
+  blur = () => {
+    if (keyboard.focused !== this) return
+    keyboard.focused = null
+    tellLeft(this)
   }
   showModal = () => {
     this.setAttribute('open', '')

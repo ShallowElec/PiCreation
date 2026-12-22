@@ -89,6 +89,24 @@ test('a group named in a project’s menu is made by Enter, which puts the focus
   }
 })
 
+test('renaming a project by the keyboard alone ends on its card, which Enter does not go on to open', async () => {
+  const app = await launch()
+  try {
+    const page = await app.firstWindow()
+    const home = page.getByRole('main', { name: '项目', exact: true })
+    await makePicture(page, [0.4, 0.3], '雾中灯塔')
+    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await home.getByRole('button', { name: '更多操作：未命名项目', exact: true }).press('Enter')
+    await page.getByRole('button', { name: '重命名', exact: true }).press('Enter')
+    await expect(home.getByRole('textbox', { name: '项目名称', exact: true })).toBeFocused()
+    await page.keyboard.type('海边灯塔')
+    await page.keyboard.press('Enter')
+    await expect(home.getByRole('button', { name: '打开「海边灯塔」', exact: true })).toBeFocused()
+  } finally {
+    await app.close()
+  }
+})
+
 test('a long project name is cut short on its card and does not widen the project page', async () => {
   const app = await launch()
   try {

@@ -427,6 +427,24 @@ it.each([
   expect(page.headings()).toEqual(headings)
 })
 
+it.each<[string, (page: ReturnType<typeof mount>) => Promise<unknown>, object]>([
+  ['Enter keeps the name and', (page) => page.press('项目名称', 'Enter'), { named: ['海边'], pressed: true, keys: '打开「雾港」' }],
+  ['Esc keeps the old one and', (page) => page.press('项目名称', 'Escape'), { named: [], pressed: false, keys: '打开「雾港」' }],
+  ['a press elsewhere keeps the name but never', (page) => page.fire('focusout', '项目名称'), { named: ['海边'], keys: undefined }],
+])('renaming a project, %s gives the keys back to its card', async (_, end, expected) => {
+  vi.spyOn(api, 'listProjects').mockResolvedValue([item({ dir: '/projects/harbor', name: '雾港' })])
+  const rename = vi.spyOn(api, 'renameProject').mockResolvedValue(undefined)
+  const page = mount(<ProjectsHome store={homeStore()} />)
+  await page.settle()
+
+  await page.click('更多操作：雾港')
+  await page.click('重命名')
+  await page.fire('input', '项目名称', {}, { value: '海边' })
+  // Whether the key goes no further than the field: the rest of Enter would press the card and open its project.
+  const pressed = await end(page)
+  expect({ named: rename.mock.calls.map(([name]) => name), pressed, keys: page.focused() }).toEqual(expected)
+})
+
 it('stars a project on its cover, and shows the starred ones by a filter, over once none is left', async () => {
   vi.spyOn(api, 'listProjects').mockResolvedValue([
     item({ dir: '/projects/lighthouse', name: '海边灯塔', open: true }),

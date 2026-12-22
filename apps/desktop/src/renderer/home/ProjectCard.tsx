@@ -273,6 +273,7 @@ export function ProjectCard({
   const { store, project: p, organization, organize } = card
   const [renaming, setRenaming] = useState(false)
   const root = useRef<HTMLElement>(null)
+  const opener = useRef<HTMLButtonElement>(null)
   // A card that leaves the list with the keyboard's focus in it, as when its project is deleted, passes it to the card
   // beside it, or it would be nowhere. Not as the whole page goes, when each card would pass it on to the next.
   useLayoutEffect(() => {
@@ -287,13 +288,15 @@ export function ProjectCard({
   }, [store, loseKeys])
   const key = homeProjectKey(p)
   const favorite = organization.favorites.includes(key)
-  const rename = (name: string) => {
+  const rename = (name: string, keyed: boolean) => {
     setRenaming(false)
+    if (keyed) opener.current?.focus()
     if (name && name !== p.name) void act.projects.rename(store, p, name).then(card.refresh, act.failed)
   }
   return (
     <article className="home-card" ref={root}>
       <button
+        ref={opener}
         type="button"
         className="home-card-open"
         aria-label={`打开「${p.name}」`}
