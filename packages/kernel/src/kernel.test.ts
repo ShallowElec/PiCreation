@@ -13,6 +13,8 @@ import { GatewayLink } from './gatewayLink'
 import { createKernel, type Kernel } from './kernel'
 import { KeptRuns, type KeptRun } from './keptRuns'
 import { Ledger } from './ledger'
+import { LOCK } from './lock'
+import { Projects } from './projects'
 import { Session } from './session'
 import { Shares } from './shares'
 import type { Channel, Session as SessionInfo } from './shared/api'
@@ -109,7 +111,7 @@ describe('a project whose folder is gone', () => {
 
   /** Starts a kernel whose person opened the projects in `recent` last, newest first. */
   async function startedWith(recent: string[], prefs: Partial<Person> = {}): Promise<Kernel> {
-    await mkdir(join(dir, 'data'))
+    await mkdir(join(dir, 'data'), { recursive: true })
     await writeFile(join(dir, 'data', 'prefs.json'), JSON.stringify({ lastProject: recent[0], recentProjects: recent, ...prefs }))
     return (kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: projects, version: '1.2.3' }))
   }
@@ -119,6 +121,8 @@ describe('a project whose folder is gone', () => {
     await mkdir(at, { recursive: true })
     await writeFile(join(at, 'project.json'), text)
   }
+  const withProject = (at: string, name = basename(at)) =>
+    withFile(at, JSON.stringify({ version: FORMAT, name, document: { nodes: {}, edges: {} } }))
 
   it.each([
     ['its folder is gone', async (_last: string) => undefined, false],
@@ -148,17 +152,72 @@ describe('a project whose folder is gone', () => {
     expect(session.notice).toContain(notice)
   })
 
+  it.each([
+    [
+      'is open on another computer',
+      async (first: string) => {
+        await withProject(first)
+        await writeFile(join(first, LOCK), '1\nanother machine\n0\n书房\n')
+      },
+    ],
+    ['is damaged', (first: string) => withFile(first, '{')],
+  ])('starts in a new project when the last one is gone and the default one %s', async (_, left) => {
+    await left(join(projects, '未命名项目'))
+    await startedWith([join(dir, 'disk', '灯塔')])
+    const { project, notice } = await kernel!.session()
+    expect([project.dir, notice]).toEqual([join(projects, '未命名项目 2'), '找不到上次的项目「灯塔」'])
+  })
+
+  it('says besides that the saved credentials cannot be read', async () => {
+    await mkdir(join(dir, 'data'))
+    await writeFile(join(dir, 'data', 'credentials.bin'), 'damaged')
+    await startedWith([join(dir, 'disk', '灯塔')])
+    expect((await kernel!.session()).notice).toBe('保存的插件凭据无法读取，需要重新填写；找不到上次的项目「灯塔」')
+  })
+
   it('makes no projects folder in the place of the chosen one, and puts new projects in its own until the next start', async () => {
     const chosen = join(dir, 'disk', '作品')
     await startedWith([join(chosen, '灯塔')], { projects: chosen })
-    const { app, project } = await kernel!.session()
+    const { app, project, notice } = await kernel!.session()
     await kernel!.newProject()
-    expect([app.projects, project.dir, (await kernel!.session()).project.dir]).toEqual([
+    expect([app.projects, project.dir, (await kernel!.session()).project.dir, notice]).toEqual([
       projects,
       join(projects, '未命名项目'),
       join(projects, '未命名项目 2'),
+      '找不到项目文件夹「作品」，新项目先放在默认文件夹；找不到上次的项目「灯塔」',
     ])
     expect(existsSync(join(dir, 'disk'))).toBe(false)
+  })
+
+  it('opens though the projects folder chosen meanwhile answers with an error', async () => {
+    const chosen = join(dir, '作品')
+    // A link to itself answers as a mount that dropped does: neither with a folder nor with there being none.
+    await symlink(chosen, chosen)
+    const last = join(dir, '灯塔')
+    await withProject(last)
+    await startedWith([last], { projects: chosen })
+    const { app, project, notice } = await kernel!.session()
+    expect([project.dir, app.projects, notice]).toEqual([last, projects, '找不到项目文件夹「作品」，新项目先放在默认文件夹'])
+  })
+
+  it.each([
+    ['none while the last one lay in it, as its disk is away', (chosen: string) => [join(chosen, '灯塔')], []],
+    ['none while one opened before lay in it', (chosen: string) => [join(dir, '海边'), join(chosen, '灯塔')], []],
+    ['the first when none did', (_chosen: string) => [], ['未命名项目']],
+  ])('leaves new projects in a chosen projects folder that is empty: %s', async (_, recent, made) => {
+    const chosen = join(dir, '作品')
+    await mkdir(chosen)
+    await startedWith(recent(chosen), { projects: chosen })
+    expect(await readdir(chosen)).toEqual(made)
+  })
+
+  it('starts in the default projects folder when the chosen one takes no new project', async () => {
+    const chosen = join(dir, '作品')
+    await mkdir(chosen)
+    vi.spyOn(Projects.prototype, 'make').mockRejectedValueOnce(new Error('EROFS: read-only file system'))
+    await startedWith([], { projects: chosen })
+    const { project, notice } = await kernel!.session()
+    expect([project.dir, notice]).toEqual([join(projects, '未命名项目'), '找不到项目文件夹「作品」，新项目先放在默认文件夹'])
   })
 
   it('keeps its place from a new project while it is listed', async () => {
@@ -208,7 +267,7 @@ describe('a project whose folder is gone', () => {
   it('leaves the list once the folder given for it has opened', async () => {
     const gone = join(dir, '灯塔')
     const found = join(dir, '找到的')
-    await withFile(found, JSON.stringify({ version: FORMAT, name: '灯塔', document: { nodes: {}, edges: {} } }))
+    await withProject(found, '灯塔')
     await startedWith([gone])
     await kernel!.openProject(found, gone)
     expect((await kernel!.session()).project).toEqual({ name: '灯塔', dir: found })
