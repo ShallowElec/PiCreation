@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process'
 import { chmod, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { RunProgress } from '../backend'
+import { pluginEnvironment } from '../processes'
 import type { ColabHeld, ColabPending } from '../shared/calls/colab'
 import { colabSd15Recipe, colabSd15Task } from './recipe'
 
@@ -643,7 +644,7 @@ export const processCommand: ColabCommand = {
   run: (command, args, { signal, timeoutMs }) =>
     new Promise((resolve, reject) => {
       // One request per `new`: asking again after one that timed out, Colab can refuse it for the GPU the first one got.
-      const env = { ...process.env, COLAB_CLI_ASSIGN_RETRIES: '0' }
+      const env = { ...pluginEnvironment(), COLAB_CLI_ASSIGN_RETRIES: '0' }
       const child = spawn(command, args, { env, shell: false, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
       const output = { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }
       let settled = false

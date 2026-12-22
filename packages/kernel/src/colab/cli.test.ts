@@ -30,6 +30,7 @@ beforeEach(async () => {
 afterEach(async () => {
   disk.now = 'fine'
   vi.useRealTimers()
+  vi.unstubAllEnvs()
   await rm(dir, { recursive: true, force: true })
 })
 
@@ -727,6 +728,13 @@ it('has the CLI ask for a GPU only once per `new`', async () => {
   const { stdout } = await processCommand.run(process.execPath, ['-p', 'process.env.COLAB_CLI_ASSIGN_RETRIES'], { timeoutMs: 60_000 })
 
   expect(stdout.trim()).toBe('0')
+})
+
+it.each(['PICREATION_TOKEN', 'PYTHONPATH'])('does not pass %s on to the CLI', async (name) => {
+  vi.stubEnv(name, '/somewhere/else')
+  const { stdout } = await processCommand.run(process.execPath, ['-p', `process.env.${name}`], { timeoutMs: 60_000 })
+
+  expect(stdout.trim()).toBe('undefined')
 })
 
 it('keeps only the end of a long output, where the error is', async () => {
