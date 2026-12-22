@@ -328,9 +328,10 @@ export function ProjectCard({ busy, locate, ...card }: CardProps & { busy: boole
         </div>
         {(p.missing || p.problem || p.owner) && (
           <div className="home-card-row notes">
-            {p.missing ? (
+            {(p.missing || p.problem) && <Status tone="danger">{p.missing ? '找不到文件夹' : p.problem}</Status>}
+            {/* Another person's is theirs to find again or to take off the list. */}
+            {p.missing && !p.owner && (
               <>
-                <Status tone="danger">找不到文件夹</Status>
                 <button type="button" className="home-btn small" onClick={locate}>
                   重新定位
                 </button>
@@ -338,8 +339,6 @@ export function ProjectCard({ busy, locate, ...card }: CardProps & { busy: boole
                   从列表移除
                 </button>
               </>
-            ) : (
-              p.problem && <Status tone="danger">{p.problem}</Status>
             )}
             <Shared project={p} />
           </div>

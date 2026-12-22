@@ -12,7 +12,7 @@ import { useToasts, type Toast } from '../toast'
 import { OnServer } from '../ui/labels'
 import { ProjectsHome } from './ProjectsHome'
 
-const storages = vi.hoisted(() => {
+const { storages, heard } = vi.hoisted(() => {
   const storage = () => {
     const items = new Map<string, string>()
     return {
@@ -23,12 +23,18 @@ const storages = vi.hoisted(() => {
     }
   }
   const [session, local] = [storage(), storage()]
-  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
+  /** What listens on the window, by the type of event. */
+  const heard: Record<string, Set<() => void>> = {}
+  vi.stubGlobal('window', {
+    HTMLIFrameElement: class {},
+    addEventListener: (type: string, listener: () => void) => void (heard[type] ??= new Set()).add(listener),
+    removeEventListener: (type: string, listener: () => void) => void heard[type]?.delete(listener),
+  })
   vi.stubGlobal('location', { hostname: '127.0.0.1', pathname: '/' })
   vi.stubGlobal('sessionStorage', session)
   vi.stubGlobal('localStorage', local)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  return [session, local]
+  return { storages: [session, local], heard }
 })
 
 vi.mock(import('../collaboration/Collaboration'), async (original) => ({ ...(await original()), useHosting: vi.fn(() => false) }))
@@ -317,6 +323,35 @@ it.each([
   expect(anew.headings()).toEqual(['项目', '旧稿'])
 })
 
+const gone = { ...harbor, missing: true as const }
+it.each<[string, ProjectSummary, ProjectSummary, (page: ReturnType<typeof mount>) => Promise<void>]>([
+  ['a project does not open', harbor, gone, (page) => page.click('打开「雾港」')],
+  ['one whose folder is gone does not open from the folder picked', gone, harbor, (page) => page.click('重新定位')],
+  ['the person comes back to the window', harbor, gone, (page) => page.settle(() => heard['focus']?.forEach((listener) => listener()))],
+])('lists the projects again when %s', async (_, before, after, happen) => {
+  const list = vi.spyOn(api, 'listProjects').mockResolvedValue([before])
+  vi.spyOn(shell, 'pickPath').mockResolvedValue('/found/harbor')
+  vi.spyOn(api, 'openProject').mockRejectedValue(new Error('找不到文件夹「harbor」'))
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const page = mount(<ProjectsHome store={homeStore()} />)
+  await page.settle()
+
+  list.mockResolvedValue([after])
+  await happen(page)
+  await page.settle()
+  expect(page.said().includes('重新定位')).toBe(after === gone)
+})
+
+it('leaves another person’s project whose folder is gone to them', async () => {
+  vi.spyOn(api, 'listProjects').mockResolvedValue([{ ...gone, name: '合作片', owner: '阿明', role: 'edit' }])
+  const page = mount(<ProjectsHome store={homeStore({ server: { name: '机房', role: 'member' } })} />)
+  await page.settle()
+
+  expect(page.text()).toContain('找不到文件夹')
+  expect(page.said()).not.toContain('重新定位')
+  expect(page.said()).not.toContain('从列表移除')
+})
+
 it('blocks owner-only actions on a project shared with the person', async () => {
   vi.spyOn(api, 'listProjects').mockResolvedValue([
     item({ dir: '/projects/lighthouse', name: '海边灯塔', open: true }),
@@ -330,11 +365,8 @@ it('blocks owner-only actions on a project shared with the person', async () => 
   await page.settle()
 
   await page.click('更多操作：合作片')
-  const disabled = page
-    .tagged('button')
-    .filter((b) => b['aria-disabled'] === 'true')
-    .map((b) => b['data-tip'])
-  expect(disabled).toEqual(expect.arrayContaining(['仅所有者：由 阿明 共享']))
+  const theirs = page.tagged('button').filter((b) => b['aria-disabled'] === 'true' && b['data-tip'] === '仅所有者：由 阿明 共享')
+  expect(theirs.map((b) => b['aria-label'])).toEqual(['重命名', '删除'])
 })
 
 it.each([

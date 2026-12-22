@@ -199,6 +199,9 @@ export function ProjectsHome({ store }: { store: Store }) {
 
   useEffect(() => {
     refresh()
+    // A disk plugged in or another window may have changed it by the time the person comes back to this one.
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
   }, [refresh])
 
   const merged = useMemo(() => (summaries ? mergeCurrentProject(summaries, project, doc) : []), [summaries, project, doc])
@@ -221,6 +224,12 @@ export function ProjectsHome({ store }: { store: Store }) {
   const none = !reading && !error && !query.trim() && visible.length === 0
   const sample = useSample(mayOwn && none)
 
+  /** Says why a listed project did not open, and lists them again: what its card tells of it is out of date. */
+  const notOpened = (err: unknown) => {
+    act.failed(err)
+    refresh()
+  }
+
   const openCard = (p: ProjectSummary) => {
     if (p.missing || busy) return
     if (p.open) {
@@ -230,7 +239,7 @@ export function ProjectsHome({ store }: { store: Store }) {
     setBusy(true)
     void act.projects.open(p.dir).catch((err: unknown) => {
       setBusy(false)
-      act.failed(err)
+      notOpened(err)
     })
   }
 
@@ -255,7 +264,7 @@ export function ProjectsHome({ store }: { store: Store }) {
       writeHomeOrganization(organizationKey, moveHomeProject(readHomeOrganization(organizationKey), homeProjectKey(p), homeProjectKey(now)))
     void pickPath('folder', `重新定位「${p.name}」`)
       .then((dir) => (dir ? act.projects.locate(p.dir, dir, followed) : undefined))
-      .catch(act.failed)
+      .catch(notOpened)
   }
 
   const onScroll = () => {
