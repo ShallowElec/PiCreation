@@ -33,6 +33,7 @@ it('parses UTF-8 SRT without changing multiline cue text or time', () => {
   expect(parseSubtitles('1\n00:00:01,500 --> 00:00:03,000\n潮水正在\n退去。')).toEqual({
     format: 'srt',
     cues: [{ start: 1.5, end: 3, text: '潮水正在\n退去。' }],
+    skipped: 0,
   })
 })
 
@@ -40,6 +41,7 @@ it('parses common WebVTT identifiers and timing settings', () => {
   expect(parseSubtitles('WEBVTT\n\nchapter-a\n00:00.500 --> 00:01.500 align:start\n潮声')).toEqual({
     format: 'vtt',
     cues: [{ start: 0.5, end: 1.5, text: '潮声' }],
+    skipped: 0,
   })
 })
 
