@@ -153,9 +153,9 @@ export function Versions({
     }
   }
   const switchCut = async (id: string) => {
-    if (id === active.id || !episode.cuts.some((cut) => cut.id === id) || readOnly) return false
+    if (id === active.id || !episode.cuts.some((cut) => cut.id === id)) return false
     const previous = active.id
-    const changed = await save({ ...episode, activeCut: id })
+    const changed = await onChange({ ...episode, activeCut: id })
     if (changed) setCompareId(previous)
     return changed
   }
@@ -223,7 +223,7 @@ export function Versions({
             <select
               aria-label="当前版本"
               value={active.id}
-              disabled={readOnly || saving}
+              disabled={saving}
               onChange={(event) => void switchCut(event.currentTarget.value)}
             >
               {episode.cuts.map((cut) => (
@@ -266,12 +266,7 @@ export function Versions({
           <h3>对比</h3>
           <label>
             A
-            <select
-              aria-label="A 版本"
-              value={active.id}
-              disabled={readOnly || saving}
-              onChange={(event) => void switchCut(event.currentTarget.value)}
-            >
+            <select aria-label="A 版本" value={active.id} disabled={saving} onChange={(event) => void switchCut(event.currentTarget.value)}>
               {episode.cuts.map((cut) => (
                 <option value={cut.id} key={cut.id}>
                   {cut.name}
@@ -295,7 +290,7 @@ export function Versions({
             </select>
           </label>
           <div className="film-versions-switch">
-            <button type="button" disabled={readOnly || saving || compare.id === active.id} onClick={() => void switchCut(compare.id)}>
+            <button type="button" disabled={saving || compare.id === active.id} onClick={() => void switchCut(compare.id)}>
               切到 B
             </button>
             <span>播放头保持 {timecode(frame, active.fps)}</span>
@@ -361,7 +356,6 @@ export function Versions({
                     <button
                       type="button"
                       className="film-versions-review-main"
-                      disabled={readOnly && review.cutId !== active.id}
                       aria-label={`定位审阅 ${label}`}
                       onClick={() => void openReview(review)}
                     >

@@ -67,27 +67,29 @@ const captionSchema = z.strictObject({
 })
 export type Caption = z.infer<typeof captionSchema>
 
-export const cutSchema = z
-  .strictObject({
-    id,
-    name: z.string().trim().min(1).max(128),
-    fps: z.int().min(1).max(120),
-    width: z.int().min(16).max(7680).multipleOf(2),
-    height: z.int().min(16).max(7680).multipleOf(2),
-    clips: z.array(clipSchema),
-    sounds: z.array(soundSchema),
-    captions: z.array(captionSchema),
-    locked: z.array(trackSchema),
-    muted: z.array(trackSchema),
-    solo: z.array(trackSchema),
-    sync: z.array(trackSchema),
-    language: z.string().optional(),
-    captionSize: z.number().min(1).max(15).optional(),
-  })
-  .refine((cut) => {
-    const ids = [...cut.clips, ...cut.sounds, ...cut.captions].map((item) => item.id)
-    return new Set(ids).size === ids.length
-  }, '时间线片段重复')
+const cutFields = {
+  name: z.string().trim().min(1).max(128),
+  fps: z.int().min(1).max(120),
+  width: z.int().min(16).max(7680).multipleOf(2),
+  height: z.int().min(16).max(7680).multipleOf(2),
+  clips: z.array(clipSchema),
+  sounds: z.array(soundSchema),
+  captions: z.array(captionSchema),
+  locked: z.array(trackSchema),
+  muted: z.array(trackSchema),
+  solo: z.array(trackSchema),
+  sync: z.array(trackSchema),
+  language: z.string().optional(),
+  captionSize: z.number().min(1).max(15).optional(),
+}
+const distinct = (cut: Record<'clips' | 'sounds' | 'captions', { id: string }[]>) => {
+  const ids = [...cut.clips, ...cut.sounds, ...cut.captions].map((item) => item.id)
+  return new Set(ids).size === ids.length
+}
+const REPEATED = '时间线片段重复'
+export const cutSchema = z.strictObject({ id, ...cutFields }).refine(distinct, REPEATED)
+/** What a cut's record holds: its id is the record's own, and `created` keeps its place among the episode's cuts. */
+export const cutRecordSchema = z.strictObject({ ...cutFields, created: z.int().nonnegative() }).refine(distinct, REPEATED)
 export type Cut = z.infer<typeof cutSchema>
 
 export function emptyCut(id: string, name = '剪辑 1'): Cut {

@@ -44,10 +44,14 @@ export interface Travel {
   grant?: string
 }
 
-/** The result of a successful undo or redo: the step's name and how many records keep someone else's later value. */
+/**
+ * The result of a successful undo or redo: the step's name, how many records keep someone else's later value, and the
+ * nodes it changed, added or removed, which a page can show.
+ */
 export interface Undone {
   label: string
   kept: number
+  nodes: string[]
 }
 
 /** What undoing a step would do, worked out on the current document without changing it. */
@@ -328,7 +332,11 @@ export class CommandBus {
       // Every turn ends here: a command after an undo or redo is a step of its own.
       this.#open.clear()
       this.#commit(doc, actor, command, applied)
-      const result: Undone = { label: entry.label, kept: conflicts.filter((c) => c.kind === 'kept').length }
+      const result: Undone = {
+        label: entry.label,
+        kept: conflicts.filter((c) => c.kind === 'kept').length,
+        nodes: applied.flatMap((change) => (change.table === 'nodes' ? change.id : [])),
+      }
       return { ok: true, result, rev: this.#rev }
     }
   }

@@ -11,31 +11,25 @@ import type { KernelParts } from '../parts'
 import { runSpecSchema, type ProcessSupervisor } from '../processes'
 import type { Session } from '../session'
 import type { filmCalls } from '../shared/calls/film'
-import { activeCut, activeEpisode, filmSchema, replaceEpisode, type FilmExport } from '../shared/film'
-import { FILM } from '../shared/nodeTypes'
+import { filmId, readFilm, type FilmExport } from '../shared/film'
 import { KernelError, type ArgsOut, type Handlers } from '../shared/rpc'
 import type { FilmSource } from '../shared/timeline'
 
 type Output = ArgsOut<typeof filmCalls.exportFilm>[0]
 
-function savedCut(s: Session, output: Pick<Output, 'documentId' | 'episodeId' | 'cut'>) {
-  const film = filmSchema.safeParse(s.bus.document.nodes[FILM]?.params)
-  if (
-    s.documentId !== output.documentId ||
-    !film.success ||
-    film.data.activeEpisode !== output.episodeId ||
-    !equal(activeCut(activeEpisode(film.data)), output.cut)
-  )
-    throw new KernelError('conflict', '剪辑已更改，请重新检查')
-  return film.data
+/** The cut of this id as it is stored, whether or not anyone has it open. */
+const cutOf = (s: Session, episodeId: string, cutId: string) =>
+  readFilm(s.bus.document.nodes)
+    .film.episodes.find((episode) => episode.id === episodeId)
+    ?.cuts.find((cut) => cut.id === cutId)
+
+function savedCut(s: Session, { documentId, episodeId, cut }: Pick<Output, 'documentId' | 'episodeId' | 'cut'>) {
+  if (s.documentId !== documentId || !equal(cutOf(s, episodeId, cut.id), cut)) throw new KernelError('conflict', '剪辑已更改，请重新检查')
 }
 
 function savedVideoClip(s: Session, documentId: string, episodeId: string, cutId: string, clipId: string) {
-  const film = filmSchema.safeParse(s.bus.document.nodes[FILM]?.params)
-  const episode = film.success ? activeEpisode(film.data) : undefined
-  const cut = episode && activeCut(episode)
-  if (s.documentId !== documentId || !film.success || episode?.id !== episodeId || cut?.id !== cutId)
-    throw new KernelError('conflict', '剪辑已更改，请重新打开')
+  const cut = cutOf(s, episodeId, cutId)
+  if (s.documentId !== documentId || !cut) throw new KernelError('conflict', '剪辑已更改，请重新打开')
   const clip = cut.clips.find((item) => item.id === clipId)
   if (!clip || clip.excluded || !clip.source || clip.source.kind !== 'video') throw new KernelError('invalid', '请选择视频片段')
   return { cut, clip }
@@ -311,14 +305,14 @@ export function filmRoutes({ current, components, emit, library }: KernelParts, 
           warnings: rendered.inspection.warnings,
           ...(rendered.captions ? { subtitles: await readFile(rendered.captions, 'utf8') } : {}),
         }
-        // Merge into the latest revision so reviews received during encoding are retained.
-        const film = guard()
-        const episode = activeEpisode(film)
-        const updated = replaceEpisode(film, { ...episode, exports: [record, ...episode.exports] })
-        const result = s.execute(
-          { command: 'film.save', documentId: s.documentId, baseRev: s.bus.rev, args: { film: updated } },
-          ctx.principal,
-        )
+        guard()
+        // As a run stores what it made: undo takes back edits, never a finished export.
+        const { id, ...params } = record
+        const result = s.bus.execute({
+          command: 'film.save',
+          args: { put: [{ id: filmId('export', output.episodeId, id), params }], remove: [] },
+          actor: 'system',
+        })
         if (!result.ok) throw new KernelError('conflict', '导出记录未保存')
         await s.project.saved()
         if (s.saved.state === 'failed') throw new KernelError('unavailable', '导出记录保存失败')

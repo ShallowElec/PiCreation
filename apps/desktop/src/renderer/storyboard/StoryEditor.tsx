@@ -4,11 +4,9 @@
  * triggers 「添加到画布」, keeping the script and shot list editable afterwards.
  */
 import type { ProjectDocument } from '@picreation/core'
-import { activeEpisode, emptyFilm, filmSchema, replaceEpisode, type Film } from '@picreation/kernel/shared/film'
+import { activeEpisode, filmId, openFilm, readFilm, type FilmEdit, type OpenFilm } from '@picreation/kernel/shared/film'
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import { kindOf, readImage, shownResult, stillOf } from '@picreation/kernel/shared/image'
-import { FILM } from '@picreation/kernel/shared/nodeTypes'
-import { STORY, storySchema } from '@picreation/kernel/shared/story'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import * as act from '../actions'
@@ -64,7 +62,7 @@ interface ShotRefStatus {
 export const shotDisplayNumber = (shot: Pick<StoryShot, 'number'>, index: number): string => shot.number.trim() || String(index + 1)
 
 /** Evaluates a shot's reference picture state, catching both missing references and removed/invalid canvas image ids. */
-export function shotRefStatus(shot: StoryShot, validIds: ReadonlySet<string>, film?: Film): ShotRefStatus {
+export function shotRefStatus(shot: StoryShot, validIds: ReadonlySet<string>, film?: OpenFilm): ShotRefStatus {
   const staleIds = shot.imageIds.filter((id) => !validIds.has(id))
   const validCount = shot.imageIds.length - staleIds.length
   const settings = film ? shotSettings(film, shot) : []
@@ -170,7 +168,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   const onServer = useStore(store, (s) => Boolean(s.server))
   const mayBrowseAgents = useStore(store, (s) => holds(s, onServer ? 'own' : 'admin'))
   const visible = useStore(store, (s) => s.place.place === 'canvas')
-  const { plan, change, status, error, flush, reload, apply, linked } = useStory(store)
+  const { film, plan, change, status, error, flush, reload, apply, linked } = useStory(store)
 
   const [scriptFocus, setScriptFocus] = useState(false)
   const [showAnchors, setShowAnchors] = useState(false)
@@ -195,10 +193,6 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
 
   const choices = useMemo(() => referenceChoices(doc), [doc])
   const validChoiceIds = useMemo(() => new Set(choices.map((choice) => choice.id)), [choices])
-  const film = useMemo(() => {
-    const parsed = filmSchema.safeParse(doc.nodes[FILM]?.params)
-    return parsed.success ? parsed.data : emptyFilm()
-  }, [doc])
   const episode = activeEpisode(film)
   const pendingRequest = episode.storyRequest
   const requestStale = Boolean(
@@ -303,6 +297,9 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     )
   }
 
+  /** The episode open as the project has it by now, which this render may not show yet. */
+  const savedEpisode = () => activeEpisode(openFilm(readFilm(store.state.doc.nodes).film, store.state.opened))
+
   const copySelectionForAgent = async ({ start, end, text }: { start: number; end: number; text: string }) => {
     if (text.length > 6000) {
       setLocalError('选区不能超过 6000 个字符')
@@ -313,13 +310,11 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       setLocalError(error || '保存失败，未复制')
       return
     }
-    const story = storySchema.safeParse(store.state.doc.nodes[STORY]?.params)
-    const film = filmSchema.safeParse(store.state.doc.nodes[FILM]?.params ?? emptyFilm())
-    if (!story.success || !film.success || story.data.script.slice(start, end) !== text) {
+    const { id, name, story } = savedEpisode()
+    if (story.script.slice(start, end) !== text) {
       setLocalError('剧本已更新，请重新选择')
       return
     }
-    const episode = activeEpisode(film.data)
     if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
       setLocalError('无法访问剪贴板，请手动复制')
       return
@@ -327,8 +322,8 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     try {
       await navigator.clipboard.writeText(
         agentSelectionRequest({
-          episodeId: episode.id,
-          scene: story.data.title.trim() || episode.name,
+          episodeId: id,
+          scene: story.title.trim() || name,
           anchor: { start, end },
           source: text,
         }),
@@ -379,13 +374,11 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
         setLocalError('保存失败，未提交')
         return false
       }
-      const savedStory = storySchema.safeParse(store.state.doc.nodes[STORY]?.params)
-      const savedFilm = filmSchema.safeParse(store.state.doc.nodes[FILM]?.params ?? emptyFilm())
-      if (!savedStory.success || !savedFilm.success || savedStory.data.script.slice(selection.start, selection.end) !== selection.text) {
+      const current = savedEpisode()
+      if (current.story.script.slice(selection.start, selection.end) !== selection.text) {
         setLocalError('原文已修改，请重新选择')
         return false
       }
-      const current = activeEpisode(savedFilm.data)
       if (current.id !== episode.id) {
         setLocalError('剧集已切换，请重新选择')
         return false
@@ -397,13 +390,13 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       const request = {
         id: randomId(),
         agentId,
-        scene: savedStory.data.title.trim() || current.name,
+        scene: current.story.title.trim() || current.name,
         source: selection.text,
         anchor: { start: selection.start, end: selection.end },
       }
-      const next = replaceEpisode(savedFilm.data, { ...current, storyRequest: request })
+      const edit: FilmEdit = { put: [{ id: filmId('story-request', current.id), params: request }], remove: [] }
       const { rev, documentId } = store.state
-      const outcome = await send('film.save', { film: next }, undefined, rev, documentId)
+      const outcome = await send('film.save', edit, undefined, rev, documentId)
       if (!outcome.ok) {
         setLocalError(outcome.code === 'stale' ? '项目已更新，请重试' : '保存失败，未提交')
         return false
@@ -429,19 +422,14 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
         setLocalError('保存失败，未取消')
         return
       }
-      const savedFilm = filmSchema.safeParse(store.state.doc.nodes[FILM]?.params ?? emptyFilm())
-      if (!savedFilm.success) {
-        setLocalError('项目已更新，请重试')
-        return
-      }
-      const current = activeEpisode(savedFilm.data)
+      const current = savedEpisode()
       if (current.storyRequest?.id !== pendingRequest.id) {
         setLocalError('请求已更新，请重试')
         return
       }
-      const { storyRequest: _request, ...withoutRequest } = current
+      const edit: FilmEdit = { put: [], remove: [filmId('story-request', current.id)] }
       const { rev, documentId } = store.state
-      const outcome = await send('film.save', { film: replaceEpisode(savedFilm.data, withoutRequest) }, undefined, rev, documentId)
+      const outcome = await send('film.save', edit, undefined, rev, documentId)
       if (!outcome.ok) {
         setLocalError(outcome.code === 'stale' ? '项目已更新，请重试' : '保存失败，未取消')
         return

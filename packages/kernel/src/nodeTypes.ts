@@ -8,8 +8,8 @@ import type { Change, EdgeRecord, NodeRecord, ProjectDocument } from '@picreatio
 import { explainIssues } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import type { Contribution } from './shared/api'
-import { STORY } from './shared/story'
-import { APP, FILM, invalidParams, typeOf } from './shared/nodeTypes'
+import { filmPlace } from './shared/film'
+import { APP, invalidParams, isFilmType, typeOf } from './shared/nodeTypes'
 
 export interface NodeTypeDef {
   type: string
@@ -89,8 +89,8 @@ export class NodeTypes {
   }
 
   #nodeProblem(before: NodeRecord | undefined, after: NodeRecord): string | null {
-    if (after.type === STORY && after.id !== STORY) return '项目只能有一份剧本'
-    if (after.type === FILM && after.id !== FILM) return '项目只能有一份影片记录'
+    // What a film record is stands in its id, so nothing else may take one, and no film record another.
+    if (isFilmType(after.type) ? filmPlace(after.id)?.type !== after.type : filmPlace(after.id)) return `记录标识无效：${after.id}`
     // A move leaves the params as they were, so a node stored before its type checked them can still be moved.
     if (before && before.type === after.type && before.params === after.params && before.version === after.version) return null
     return this.validate(after)

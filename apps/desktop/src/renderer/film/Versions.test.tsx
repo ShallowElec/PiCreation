@@ -54,6 +54,7 @@ const base: Cut = {
 const episode: Episode = {
   id: 'episode',
   name: '第 1 集',
+  story: { title: '', script: '', shots: [] },
   activeCut: 'cut-a',
   cuts: [
     base,
@@ -220,4 +221,10 @@ it('marks all editing controls unavailable to viewers without removing review co
   const { page } = render({ readOnly: true })
   expect(page.text()).toContain('对白晚一点')
   expect(page.tagged('input').find((input) => input['aria-label'] === '版本名称')).toEqual(expect.objectContaining({ disabled: '' }))
+})
+
+it('lets a viewer open another version, as what is open is their own view', async () => {
+  const { props, page } = render({ readOnly: true })
+  await page.click('切到 B')
+  expect(props.onChange).toHaveBeenCalledExactlyOnceWith({ ...episode, activeCut: 'cut-b' })
 })

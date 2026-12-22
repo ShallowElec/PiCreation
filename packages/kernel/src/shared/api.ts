@@ -614,9 +614,9 @@ export interface ProjectSummary {
   layout: IslandItem[]
   /** A still the project selected for its home cover, when it has one. */
   cover?: string
-  /** Shots in the open episode's valid storyboard. */
+  /** Shots in its storyboards, those of all its episodes together. */
   shots?: number
-  /** Duration in seconds of the open episode's active cut, when it has playable pictures. */
+  /** Seconds its episodes run, each by its first cut, when there are pictures to play. */
   duration?: number
   /** How many episodes the project has, omitted for a standalone episode. */
   episodes?: number

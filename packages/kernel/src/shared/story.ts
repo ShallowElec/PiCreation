@@ -1,8 +1,5 @@
-/** A project's script and shot list are one editable document, independent of any cards made from it. */
+/** An episode's script and shot list are one record of its film (`film.ts`), independent of any cards made from them. */
 import { z } from 'zod'
-
-/** A single, stable record lets the command bus detect two pages starting a script at the same time. */
-export const STORY = 'story'
 
 const shotSchema = z.strictObject({
   id: z.string().min(1),

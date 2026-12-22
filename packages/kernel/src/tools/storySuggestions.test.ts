@@ -10,10 +10,11 @@ import { Grants } from '../permissions'
 import { Project } from '../project'
 import { LOCAL_LANE } from '../runs'
 import { Session, type SessionBackends } from '../session'
-import { emptyFilm, filmSchema } from '../shared/film'
+import { emptyEpisode, filmEdit, readFilm, replaceEpisode, type Episode, type Film } from '../shared/film'
 import { IMAGE } from '../shared/image'
-import { FILM } from '../shared/nodeTypes'
-import { STORY, storySchema, type StoryDraft } from '../shared/story'
+import type { StoryDraft } from '../shared/story'
+import type { ClientView } from '../shared/view'
+import { Views } from '../views'
 import { Dispatcher, Plans } from './dispatcher'
 import { ToolRegistry } from './registry'
 import { registerStoryTools } from './storySuggestions'
@@ -43,6 +44,7 @@ const backends: SessionBackends = {
 
 let dir: string
 let session: Session
+let views: Views
 let registry: ToolRegistry
 let dispatcher: Dispatcher
 
@@ -103,10 +105,11 @@ beforeEach(async () => {
     new NodeTypes([]),
     await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), unused),
   )
-  const saved = session.execute({ command: 'film.save', args: { film: emptyFilm(), story: live } }, undefined)
-  if (!saved.ok) throw new Error(saved.message)
+  saveStory(live)
+  views = new Views({ present: () => true, emit: unused })
+  open({ cuts: {} })
   registry = new ToolRegistry()
-  registerStoryTools(registry, { newId: (() => 'suggestion-1') as never, now: () => 10 })
+  registerStoryTools(registry, { newId: (() => 'suggestion-1') as never, now: () => 10, views })
   dispatcher = new Dispatcher({
     registry,
     session: () => session,
@@ -158,11 +161,21 @@ async function reference(name: string) {
   return { id: (pasted.result as { ids: string[] }).ids[0]!, asset }
 }
 
-function saveStory(story: StoryDraft) {
-  const film = filmSchema.parse(session.bus.document.nodes[FILM]?.params)
-  const saved = session.execute({ command: 'film.save', args: { film, story } }, undefined)
+/** Has a page show the film with `film` open in it. */
+const open = (film: ClientView['film']) =>
+  views.report('page', { viewport: { x: 0, y: 0, width: 1, height: 1 }, zoom: 1, selection: [], focused: true, film })
+
+const read = () => readFilm(session.bus.document.nodes).film
+const first = () => read().episodes[0]!
+
+function save(change: (film: Film) => Film) {
+  const film = read()
+  const args = filmEdit(film, change(film), session.bus.document.nodes, 1)
+  const saved = session.execute({ command: 'film.save', args }, undefined)
   if (!saved.ok) throw new Error(saved.message)
 }
+const saveFirst = (change: Partial<Episode>) => save((film) => replaceEpisode(film, { ...film.episodes[0]!, ...change }))
+const saveStory = (story: StoryDraft) => saveFirst({ story })
 
 const proposal = () => ({
   episodeId: 'episode-1',
@@ -187,12 +200,7 @@ const proposal = () => ({
   notes: 'Check the lamp state in the following scene.',
 })
 
-function assign() {
-  const film = emptyFilm()
-  film.episodes[0]!.storyRequest = { id: 'req', agentId: 'agent-1', anchor: range, source, scene: live.title }
-  const saved = session.execute({ command: 'film.save', args: { film } }, undefined)
-  if (!saved.ok) throw new Error(saved.message)
-}
+const assign = () => saveFirst({ storyRequest: { id: 'req', agentId: 'agent-1', anchor: range, source, scene: live.title } })
 
 describe('story MCP tools', () => {
   it('shows only the assigned agent the pending range until the original passage changes', async () => {
@@ -216,11 +224,11 @@ describe('story MCP tools', () => {
     expect((await call('suggest_storyboard', reply)).isError).toBeUndefined()
     expect(session.bus.rev).toBe(before + 1)
     expect((await call('suggest_storyboard', reply)).isError).toBe(true)
-    const episode = filmSchema.parse(session.bus.document.nodes[FILM]?.params).episodes[0]!
+    const episode = first()
     expect(episode.storyRequest).toBeUndefined()
     expect(episode.suggestions).toHaveLength(1)
     expect(episode.suggestions?.[0]?.requestId).toEqual('req')
-    expect(storySchema.parse(session.bus.document.nodes[STORY]?.params)).toEqual(live)
+    expect(episode.story).toEqual(live)
   })
 
   it('returns complete JSON for a large selected shot and refuses to mix revisions across pages', async () => {
@@ -246,10 +254,22 @@ describe('story MCP tools', () => {
     expect(registry.schema(tools[0]!).required).toBeUndefined()
   })
 
-  it('lists the open episode and source length before asking for an explicit scene range', async () => {
-    const result = await call('read_story', {}, 'read')
-    expect(JSON.parse(result.text)).toEqual({ episodeId: 'episode-1', episode: '第 1 集', scene: 'Harbor', scriptLength: script.length })
-    expect(result.text).not.toContain(source)
+  it('lists the episode open at the page in use and its length, or with no page open every episode, and takes a proposal for any', async () => {
+    const harbor = { episodeId: 'episode-1', episode: '第 1 集', scene: 'Harbor', scriptLength: script.length }
+    const pier = { episodeId: 'two', episode: 'Pier', scene: 'Pier', scriptLength: source.length }
+    save((film) => ({
+      ...film,
+      episodes: [...film.episodes, { ...emptyEpisode('two', 'Pier'), story: { title: '', script: source, shots: [] } }],
+    }))
+    const list = async () => JSON.parse((await call('read_story', {}, 'read')).text)
+    expect(await list()).toEqual(harbor)
+    open({ episode: 'two', cuts: {} })
+    expect(await list()).toEqual(pier)
+    views.forget('page')
+    expect(await list()).toEqual({ episodes: [harbor, pier] })
+    const anchor = { start: 0, end: source.length }
+    expect((await call('suggest_storyboard', { ...proposal(), episodeId: 'two', scene: 'Pier', anchor })).isError).toBeUndefined()
+    expect(read().episodes.map((episode) => episode.suggestions?.length)).toEqual([undefined, 1])
   })
 
   it('reads only the selected source and fully-contained current shots with their scoped references', async () => {
@@ -285,7 +305,6 @@ describe('story MCP tools', () => {
 
   it('shares only the pinned picture version of a setting in the selected shots', async () => {
     const lamp = await reference('lamp')
-    const film = emptyFilm()
     const old = {
       id: 'old',
       created: 1,
@@ -294,22 +313,20 @@ describe('story MCP tools', () => {
       variant: '',
       references: [{ asset: lamp.asset, kind: 'image' as const, name: 'Lighthouse' }],
     }
-    film.entities = [
-      {
-        id: 'prop',
-        name: 'Lamp',
-        kind: 'prop',
-        current: 'new',
-        revisions: [old, { ...old, id: 'new', notes: 'Unreleased redesign', references: [] }],
-      },
-      { id: 'place', name: 'Private scene', kind: 'place', current: 'old', revisions: [old] },
-    ]
-    film.episodes[0]!.shots = [
-      { id: 'shot-1', references: [{ entityId: 'prop', revisionId: 'old' }] },
-      { id: 'shot-2', references: [{ entityId: 'place', revisionId: 'old' }] },
-    ]
-    const saved = session.execute({ command: 'film.save', args: { film } }, undefined)
-    expect(saved.ok).toBe(true)
+    const redesign = { ...old, id: 'new', notes: 'Unreleased redesign', references: [] }
+    save((film) => ({
+      ...film,
+      entities: [
+        { id: 'prop', name: 'Lamp', kind: 'prop', current: 'new', revisions: [old, redesign] },
+        { id: 'place', name: 'Private scene', kind: 'place', current: 'old', revisions: [old] },
+      ],
+    }))
+    saveFirst({
+      shots: [
+        { id: 'shot-1', references: [{ entityId: 'prop', revisionId: 'old' }] },
+        { id: 'shot-2', references: [{ entityId: 'place', revisionId: 'old' }] },
+      ],
+    })
     const { text } = await call('read_story', { episodeId: 'episode-1', scene: 'Harbor', anchor: range }, 'read')
     expect(JSON.parse(text)).toMatchObject({
       settings: [{ shotId: 'shot-1', name: 'Lamp', version: 'old', notes: 'Glass', pictures: [lamp.asset] }],
@@ -329,21 +346,21 @@ describe('story MCP tools', () => {
     })
     const result = await call('suggest_storyboard', proposal())
     expect(result.isError).toBe(true)
-    expect(storySchema.parse(session.bus.document.nodes[STORY]?.params).title).toBe('Harbor at dawn')
-    expect(filmSchema.parse(session.bus.document.nodes[FILM]?.params).episodes[0]?.suggestions).toBeUndefined()
+    expect(first().story.title).toBe('Harbor at dawn')
+    expect(first().suggestions).toBeUndefined()
   })
 
   it('does not let a view-only agent submit a proposal', async () => {
     const result = await call('suggest_storyboard', proposal(), 'read')
     expect(result).toMatchObject({ isError: true, text: expect.stringContaining('edits the project') })
-    expect(filmSchema.parse(session.bus.document.nodes[FILM]?.params).episodes[0]?.suggestions).toBeUndefined()
+    expect(first().suggestions).toBeUndefined()
   })
 
   it('refuses stale source text without changing the live story or film', async () => {
     const result = await call('suggest_storyboard', { ...proposal(), source: 'A draft the writer removed.' })
     expect(result).toMatchObject({ isError: true, text: expect.stringContaining('source text changed') })
-    expect(storySchema.parse(session.bus.document.nodes[STORY]?.params)).toEqual(live)
-    expect(filmSchema.parse(session.bus.document.nodes[FILM]?.params).episodes[0]?.suggestions).toBeUndefined()
+    expect(first().story).toEqual(live)
+    expect(first().suggestions).toBeUndefined()
   })
 
   it('refuses a stale scene identity, out-of-range source and unscoped picture references', async () => {
@@ -377,11 +394,10 @@ describe('story MCP tools', () => {
     const execute = vi.spyOn(session.bus, 'execute')
     const result = await call('suggest_storyboard', proposal())
     expect(result).toMatchObject({ text: expect.stringContaining('suggestion-1') })
-    const film = filmSchema.parse(session.bus.document.nodes[FILM]?.params)
-    expect(film.episodes[0]?.suggestions).toEqual([
+    expect(first().suggestions).toEqual([
       expect.objectContaining({ id: 'suggestion-1', created: 10, by: 'external:agent-1', source, shots: proposal().shots }),
     ])
-    expect(storySchema.parse(session.bus.document.nodes[STORY]?.params)).toEqual(live)
+    expect(first().story).toEqual(live)
     expect(execute).toHaveBeenLastCalledWith(expect.objectContaining({ command: 'film.save', baseRev: expect.any(Number) }))
   })
 })

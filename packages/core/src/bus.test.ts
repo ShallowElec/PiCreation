@@ -181,11 +181,11 @@ describe('CommandBus', () => {
   it('undoes one agent turn as one step, and a person editing in between keeps their edit', () => {
     const { bus, run, create } = setup()
     const agent = { actor: 'agent:s1', turn: 't1' } as const
-    create(agent)
+    const first = create(agent)
     const mine = create()
     run('node.setParams', { id: mine, params: { prompt: 'mine' } })
-    create(agent)
-    expect(bus.undo({ actor: 'user' })).toMatchObject({ ok: true, result: { label: '添加卡片', kept: 0 } })
+    const nodes = [first, create(agent)]
+    expect(bus.undo({ actor: 'user' })).toMatchObject({ ok: true, result: { label: '添加卡片', kept: 0, nodes } })
     expect(Object.values(bus.document.nodes)).toMatchObject([{ id: mine, params: { prompt: 'mine' } }])
   })
 

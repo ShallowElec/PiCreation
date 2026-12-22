@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { activeEpisode, emptyFilm, type Film } from '../shared/film'
+import { activeEpisode, emptyEpisode, filmEdit, openFilm, readFilm, replaceEpisode, type OpenFilm } from '../shared/film'
 import type { Principal } from '../shared/auth'
 import type { Cut, FilmSource } from '../shared/timeline'
 import { createKernel, type Kernel } from '../kernel'
@@ -10,7 +10,7 @@ import { loadSharp } from '../loadSharp'
 
 let root: string
 let kernel: Kernel
-let film: Film
+let film: OpenFilm
 let cut: Cut
 let sources: FilmSource[]
 
@@ -64,7 +64,8 @@ async function media(bytes: Uint8Array) {
 }
 
 async function save(value = film) {
-  const result = await kernel.execute({ command: 'film.save', args: { film: value } })
+  const { nodes } = (await kernel.session()).document
+  const result = await kernel.execute({ command: 'film.save', args: filmEdit(readFilm(nodes).film, value, nodes, 1) })
   if (!result.ok) throw new Error(result.message)
 }
 
@@ -107,9 +108,8 @@ beforeEach(async () => {
     solo: [],
     sync: [],
   }
-  film = emptyFilm()
-  activeEpisode(film).cuts = [cut]
-  activeEpisode(film).activeCut = cut.id
+  film = openFilm(readFilm({}).film, { cuts: {} })
+  film = replaceEpisode(film, { ...activeEpisode(film), cuts: [cut] })
   await save()
 })
 
@@ -144,6 +144,16 @@ it('rejects stale cut values, absent picture media and callers without the requi
     errors: [expect.objectContaining({ code: 'missing-media' })],
   })
   await expect(kernel.dispatch('checkFilm', [await output()], { principal: viewer })).rejects.toMatchObject({ code: 'forbidden' })
+})
+
+it('works on the cut it is sent, whichever episode and cut anyone has open', async () => {
+  const other = { ...cut, id: 'cut-2', name: '预告片', clips: cut.clips.slice(1) }
+  await save({ ...film, episodes: [...film.episodes, { ...emptyEpisode('two', '第 2 集'), cuts: [cut, other], activeCut: 'cut-2' }] })
+  const request = { ...(await output()), episodeId: 'two', cut: other }
+  await expect(kernel.dispatch('checkFilm', [request], { principal: owner })).resolves.toMatchObject({ errors: [] })
+  await expect(kernel.dispatch('checkFilm', [{ ...request, episodeId: film.activeEpisode }], { principal: owner })).rejects.toMatchObject({
+    code: 'conflict',
+  })
 })
 
 it('transcribes only saved sounds and requires explicit generation access and a local model', async () => {
@@ -203,6 +213,7 @@ it('exports saved image sources, writes decoded inspection stills and keeps the 
   const request = await output()
   const checked = await kernel.dispatch('checkFilm', [request], { principal: owner })
   expect(checked).toMatchObject({ errors: [] })
+  const { history } = await kernel.session()
   const exporting = kernel.dispatch('exportFilm', [request, 'export-a'], { principal: owner, client: 'page-a' })
   await expect(kernel.dispatch('cancelFilm', ['export-a'], { principal: owner, client: 'page-b' })).rejects.toMatchObject({
     code: 'not-found',
@@ -218,11 +229,13 @@ it('exports saved image sources, writes decoded inspection stills and keeps the 
   await Promise.all(
     record.stills.map((still) => expect(stat(kernel.assetPath(still.asset)!)).resolves.toMatchObject({ size: expect.any(Number) })),
   )
+  // Undo takes back edits, never a finished export.
+  expect((await kernel.session()).history).toEqual(history)
   await kernel.close()
   kernel = await createKernel({ dataDir: join(root, 'data'), projectsDir: join(root, 'projects'), version: '1.0', fakeBackend: true })
-  const reopened = activeEpisode((await kernel.session()).document.nodes['film']!.params as Film)
-  expect(reopened.exports).toHaveLength(1)
-  expect(reopened.exports[0]?.video.asset).toBe(record.video.asset)
+  const [reopened] = readFilm((await kernel.session()).document.nodes).film.episodes
+  expect(reopened?.exports).toHaveLength(1)
+  expect(reopened?.exports[0]?.video.asset).toBe(record.video.asset)
 })
 
 it('exports cropped video cuts with cross-cut sound and selected SRT captions from decoded media', async () => {

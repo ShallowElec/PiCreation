@@ -2,12 +2,12 @@
 import type { Outcome } from '@picreation/core'
 import { lstat } from 'node:fs/promises'
 import { z } from 'zod'
-import { emptyFilm, filmSchema, replaceEpisode } from '../shared/film'
+import { activeEpisode, filmEdit, openFilm, readFilm, replaceEpisode, type Episode, type Film, type FilmEdit } from '../shared/film'
 import { kindOf, readImage, shownResult } from '../shared/image'
-import { FILM } from '../shared/nodeTypes'
-import { STORY, storySchema, type StoryDraft } from '../shared/story'
+import { storySchema, type StoryDraft } from '../shared/story'
 import { suggestionSchema, type StorySuggestion } from '../shared/storySuggestions'
 import { KernelError } from '../shared/rpc'
+import type { Views } from '../views'
 import { MAX_TEXT } from './dispatcher'
 import type { ToolContext, ToolDef, ToolRegistry } from './registry'
 
@@ -22,25 +22,20 @@ export interface StoryToolsOptions {
   /** App-side IDs keep suggestions stable across clients and never ask a model to choose one. */
   newId(): string
   now(): number
+  /** Which episode is open is the person's view, so the page they are at tells it. */
+  views: Pick<Views, 'active'>
 }
 
 interface LocatedStory {
-  film: ReturnType<typeof filmSchema.parse>
-  episode: ReturnType<typeof filmSchema.parse>['episodes'][number]
-  story: StoryDraft
+  film: Film
+  episode: Episode
 }
 
 function locate(ctx: ToolContext, episodeId: string): LocatedStory {
-  const { document } = ctx.session.bus
-  const film = filmSchema.parse(document.nodes[FILM]?.params ?? emptyFilm())
+  const { film } = readFilm(ctx.session.bus.document.nodes)
   const episode = film.episodes.find((candidate) => candidate.id === episodeId)
   if (!episode) throw new KernelError('not-found', `There is no episode ${episodeId}.`)
-  const story =
-    episodeId === film.activeEpisode
-      ? storySchema.parse(document.nodes[STORY]?.params ?? { title: '', script: '', shots: [] })
-      : episode.story
-  if (!story) throw new KernelError('not-found', `Episode ${episodeId} is not available for story review.`)
-  return { film, episode, story }
+  return { film, episode }
 }
 
 function selected(story: StoryDraft, range: { start: number; end: number }, source?: string): string {
@@ -123,16 +118,30 @@ async function scopedReferences(ctx: ToolContext, shots: readonly StorySuggestio
   return references
 }
 
-function checkScene(episode: LocatedStory['episode'], story: StoryDraft, identity: string) {
-  const current = story.title.trim() || episode.name
-  if (identity !== current) throw new KernelError('conflict', 'The scene changed. Read the scene again before suggesting a storyboard.')
+const sceneOf = (episode: Episode) => episode.story.title.trim() || episode.name
+
+function checkScene(episode: Episode, identity: string) {
+  if (identity !== sceneOf(episode))
+    throw new KernelError('conflict', 'The scene changed. Read the scene again before suggesting a storyboard.')
 }
 
-function pendingFor(ctx: ToolContext, episode: LocatedStory['episode'], story: StoryDraft) {
+function pendingFor(ctx: ToolContext, episode: Episode) {
   const pending = episode.storyRequest
-  if (!pending || ctx.actor !== `external:${pending.agentId}` || pending.scene !== (story.title.trim() || episode.name)) return
+  if (!pending || ctx.actor !== `external:${pending.agentId}` || pending.scene !== sceneOf(episode)) return
   const { start, end } = pending.anchor
-  if (story.script.slice(start, end) === pending.source) return pending
+  if (episode.story.script.slice(start, end) === pending.source) return pending
+}
+
+/** What an agent needs to ask for a scene of `episode`: its ids, how long its script is and what was asked of the agent. */
+function indexOf(ctx: ToolContext, episode: Episode) {
+  const request = pendingFor(ctx, episode)
+  return {
+    episodeId: episode.id,
+    episode: episode.name,
+    scene: sceneOf(episode),
+    scriptLength: episode.story.script.length,
+    ...(request && { request: { id: request.id, anchor: request.anchor } }),
+  }
 }
 
 // A single selected shot may contain more reference notes than the dispatcher can return in one result.
@@ -164,10 +173,10 @@ function refused(outcome: Extract<Outcome, { ok: false }>): KernelError {
   return new KernelError('refused', outcome.message)
 }
 
-function save(ctx: ToolContext, film: ReturnType<typeof filmSchema.parse>, baseRev: number): void {
+function save(ctx: ToolContext, edit: FilmEdit, baseRev: number): void {
   const outcome = ctx.session.bus.execute({
     command: 'film.save',
-    args: { film },
+    args: edit,
     actor: ctx.actor,
     ...(ctx.turn === undefined ? {} : { turn: ctx.turn }),
     ...(ctx.turnLabel === undefined ? {} : { turnLabel: ctx.turnLabel }),
@@ -184,7 +193,7 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
       name: 'read_story',
       title: '查看剧本片段',
       description:
-        'Call without arguments for the open episode, scene, script length and any storyboard request assigned to you. Pass episodeId, scene and anchor to read just that range with its shots and references. For a chunk response, repeat with rev and offset=nextOffset until exhausted and join the chunks as JSON. Read only, never starts generation.',
+        'Call without arguments for the episode open in the app, its scene, script length and any storyboard request assigned to you; with no page of the project open, for all its episodes. Pass episodeId, scene and anchor to read just that range with its shots and references. For a chunk response, repeat with rev and offset=nextOffset until exhausted and join the chunks as JSON. Read only, never starts generation.',
       effect: 'read',
       input: z.strictObject({
         episodeId: id.optional(),
@@ -198,20 +207,12 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
       async run({ episodeId, scene: identity, anchor: range, offset, rev }, ctx) {
         const initial = ctx.session.bus.rev
         if (episodeId === undefined && identity === undefined && range === undefined && offset === undefined && rev === undefined) {
-          const { episode, story } = locate(
-            ctx,
-            filmSchema.parse(ctx.session.bus.document.nodes[FILM]?.params ?? emptyFilm()).activeEpisode,
-          )
-          const request = pendingFor(ctx, episode, story)
-          return {
-            text: JSON.stringify({
-              episodeId: episode.id,
-              episode: episode.name,
-              scene: story.title.trim() || episode.name,
-              scriptLength: story.script.length,
-              ...(request && { request: { id: request.id, anchor: request.anchor } }),
-            }),
-          }
+          const { film } = readFilm(ctx.session.bus.document.nodes)
+          const opened = options.views.active()?.view.film
+          const index = opened
+            ? indexOf(ctx, activeEpisode(openFilm(film, opened)))
+            : { episodes: film.episodes.map((episode) => indexOf(ctx, episode)) }
+          return { text: JSON.stringify(index) }
         }
         if (episodeId === undefined || identity === undefined || range === undefined)
           throw new KernelError(
@@ -221,8 +222,9 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
         if ((offset === undefined) !== (rev === undefined) || (rev !== undefined && rev !== initial))
           throw new KernelError('conflict', 'Repeat the scene read from its first page and use its revision and next offset together.')
         const located = locate(ctx, episodeId)
-        const { episode, story } = located
-        checkScene(episode, story, identity)
+        const { episode } = located
+        const { story } = episode
+        checkScene(episode, identity)
         const source = selected(story, range)
         const shots = scopedShots(story, range)
         const references = await scopedReferences(ctx, shots)
@@ -261,7 +263,7 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
     name: 'suggest_storyboard',
     title: '提交分镜建议',
     description:
-      'Saves a proposal for review using the open episode and exact source range and text from read_story. To answer an assigned request include its requestId. Never applies shots or generates media.',
+      'Saves a proposal for review using the episode and the exact source range and text from read_story. To answer an assigned request include its requestId. Never applies shots or generates media.',
     effect: 'edit',
     input: z.strictObject({
       requestId: id.optional(),
@@ -277,13 +279,12 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
     audience: ['mcp'],
     async run({ requestId, episodeId, scene: identity, title, source, anchor: range, shots, notes }, ctx) {
       const { rev } = ctx.session.bus
-      const { film, episode, story } = locate(ctx, episodeId)
-      if (film.activeEpisode !== episodeId)
-        throw new KernelError('conflict', `Episode ${episodeId} is not open. Open it before submitting a storyboard suggestion.`)
-      checkScene(episode, story, identity)
+      const { film, episode } = locate(ctx, episodeId)
+      const { story } = episode
+      checkScene(episode, identity)
       const current = selected(story, range, source)
       if (requestId) {
-        const request = pendingFor(ctx, episode, story)
+        const request = pendingFor(ctx, episode)
         if (request?.id !== requestId || request.anchor.start !== range.start || request.anchor.end !== range.end)
           throw new KernelError('conflict', 'This storyboard request is no longer available for the specified selection.')
         if (!shots.length) throw new KernelError('invalid', 'A storyboard request needs at least one shot.')
@@ -308,7 +309,7 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
       })
       const next = { ...episode, suggestions: [...prior, suggestion] }
       if (requestId) delete next.storyRequest
-      save(ctx, replaceEpisode(film, next), rev)
+      save(ctx, filmEdit(film, replaceEpisode(film, next), ctx.session.bus.document.nodes, options.now()), rev)
       return { text: `Saved storyboard suggestion ${suggestion.id} for ${identity}; the live script and shot list were not changed.` }
     },
   }

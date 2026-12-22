@@ -1184,7 +1184,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     spend,
     thumbnailAt,
   })
-  registerStoryTools(tools, { newId: randomUUID, now: Date.now })
+  registerStoryTools(tools, { newId: randomUUID, now: Date.now, views })
   registerRunTools(tools, {
     spend,
     plans,
