@@ -2,6 +2,7 @@
 import { access, mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { CancelSignal, ProcessService } from '@picreation/plugin-api'
+import { loadSharp } from '../loadSharp'
 import { cutSchema, audible, fadeFrames, pictureLength, type Cut, type FilmClip, type SoundClip } from '../shared/timeline'
 import type { CaptionExport, ExportFormat, FilmCodec, FilmIssue, FilmPreflight } from '../shared/filmExport'
 import { KernelError } from '../shared/rpc'
@@ -86,6 +87,8 @@ interface ClipInput {
   hold: number
   /** A video without a tag that a player takes for BT.709 by its height; FFmpeg takes all of them for BT.601. */
   hd: boolean
+  /** A picture with an alpha channel: what is cut out of it still has its colours, which FFmpeg would show. */
+  alpha: boolean
 }
 interface SoundInput {
   sound: SoundClip
@@ -411,9 +414,11 @@ function videoFrames({ clip, hold }: ClipInput, cut: Cut): string[] {
 
 /** A clip's pictures as the film shows them, `clip.frames` of them exactly. */
 function clipPictures(input: ClipInput, cut: Cut): string[] {
-  const { clip, hd } = input
+  const { clip, hd, alpha } = input
   const image = clip.source!.kind === 'image'
   const filters = image ? [] : videoFrames(input, cut)
+  // Laid over black, as the monitor shows it. Not every picture: FFmpeg keeps two more of its full size for each until it ends.
+  if (alpha) filters.push('format=gbrap', 'premultiply=inplace=1')
   const size = `scale=${cut.width}:${cut.height}`
   // To BT.709, limited range, from whatever the source is in. The scaler's fast arithmetic makes a JPEG or a WebP darker.
   const exact = 'flags=bicubic+accurate_rnd+full_chroma_int'
@@ -685,7 +690,12 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     const path = await options.resolve(clip.source.asset)
     if (!path) throw new KernelError('not-found', `${clipNamed(clip)}找不到媒体`)
     if (clip.source.kind === 'image') {
-      clips.push({ clip, path, audio: false, mono: false, hold: clip.frames, hd: false })
+      const sharp = await loadSharp()
+      const picture = await sharp(path)
+        .metadata()
+        .catch(() => undefined)
+      if (!picture) throw new KernelError('unavailable', `${clipNamed(clip)}无法读取`)
+      clips.push({ clip, path, audio: false, mono: false, hold: clip.frames, hd: false, alpha: picture.hasAlpha })
       continue
     }
     const source = await probe(options.runtime, path, options.signal)
@@ -697,7 +707,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     // One more, for a rounding. A file that gives less than it says it holds is damaged.
     const hold = Math.max(0, clip.frames - own) + 1
     const { audio, mono } = source
-    clips.push({ clip, path, audio, mono, hold, hd: !source.tagged && source.height >= 720 })
+    clips.push({ clip, path, audio, mono, hold, hd: !source.tagged && source.height >= 720, alpha: false })
   }
   const sounds: SoundInput[] = []
   for (const sound of cut.sounds.filter((sound) => audible(cut, sound.track))) {

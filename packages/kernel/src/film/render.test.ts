@@ -257,12 +257,16 @@ describe('film render', () => {
   })
 
   it('turns every source into BT.709, an untagged video from what a player takes it for by its height', async () => {
+    const sharp = await loadSharp()
+    const picture = join(folder, 'picture.png')
+    await sharp({ create: { width: 1, height: 1, channels: 3, background: 'red' } }).toFile(picture)
     const chains = async (height: number) => {
       const value = { ...cut(video(media('mp4', 'c')), video(media('mp4', 'd')), sound(media('wav', 'e'))), height }
       value.clips.push({ ...value.clips[0]!, id: 'c', source: { asset: `${'f'.repeat(64)}.png`, kind: 'image', name: '图片' } })
       const { runtime, encoded } = fakeFfmpeg(value, ['libx264', 'aac'], undefined, { [media('mp4', 'd')]: 'tagged' })
       const dir = join(folder, `colours-${height}`)
-      await renderCut({ cut: value, runtime, resolve: (asset) => asset, dir, format: 'mp4', captions: 'none' })
+      const resolve = (asset: string) => (asset.endsWith('png') ? picture : asset)
+      await renderCut({ cut: value, runtime, resolve, dir, format: 'mp4', captions: 'none' })
       const [args] = encoded()
       return args![args!.indexOf('-filter_complex') + 1]!.split(';').slice(0, 3)
     }
@@ -583,6 +587,20 @@ describe('real FFmpeg export', () => {
     expect(result.inspection.frames).toEqual(48)
     expect(pixels.at(-3)).toBeGreaterThan(190)
     expect(pixels.at(-2)).toBeLessThan(30)
+  })
+
+  it('shows black where a picture is cut out, whatever colour is left underneath', async () => {
+    const sharp = await loadSharp()
+    const path = join(directory, 'cut-out.png')
+    const light = Buffer.from(Array.from({ length: 64 * 36 }, (_, i) => [224, 224, 224, i % 64 < 32 ? 0 : 255]).flat())
+    await sharp(light, { raw: { width: 64, height: 36, channels: 4 } }).toFile(path)
+    const timeline = cut({ asset: `${'9'.repeat(64)}.png`, kind: 'image', name: '抠图' }, b, voice)
+    Object.assign(timeline, { clips: [{ ...timeline.clips[0]!, frames: 4 }], sounds: [], captions: [] })
+    const film = { cut: timeline, dir: join(directory, 'cut-out'), format: 'webm', captions: 'none' } as const
+    const { inspection } = await renderCut({ ...film, runtime: runtime(), resolve: () => path })
+    const { data, info } = await sharp(inspection.framesAt.first).raw().toBuffer({ resolveWithObject: true })
+    expect(data[8 * info.channels]).toBeLessThan(8)
+    expect(data[56 * info.channels]).toBeGreaterThan(215)
   })
 
   it('renders a configured first-shot dip at the requested frame rate and dimensions', async () => {
