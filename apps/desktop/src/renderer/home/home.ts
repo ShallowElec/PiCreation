@@ -217,6 +217,30 @@ export function moveHomeProject(organization: HomeOrganization, from: string, to
   return { ...grouped, favorites: follow(organization.favorites), archived: follow(organization.archived) }
 }
 
+/**
+ * Takes the star, archive and group of `project`, deleted, off what is kept under `key`: a new project may get its
+ * folder, which they go by. What it returns puts them back, for 撤销.
+ */
+export function dropHomeProject(key: string, project: Pick<ProjectSummary, 'key' | 'dir'>): () => void {
+  const id = homeProjectKey(project)
+  const had = readHomeOrganization(key)
+  const group = homeGroups(had).find((name) => includes(had.groups[name] ?? [], id))
+  writeHomeOrganization(key, {
+    ...setHomeGroup(had, id),
+    favorites: without(had.favorites, id),
+    archived: without(had.archived, id),
+  })
+  return () => {
+    const now = readHomeOrganization(key)
+    const back = (before: readonly string[], after: string[]) => (includes(before, id) ? [...after, id] : after)
+    writeHomeOrganization(key, {
+      ...setHomeGroup(now, id, group),
+      favorites: back(had.favorites, now.favorites),
+      archived: back(had.archived, now.archived),
+    })
+  }
+}
+
 /** Filters ordinary project scope first, then this person's local favorite, archive or named-group view. */
 export function filterOrganizedProjects(
   summaries: readonly ProjectSummary[],

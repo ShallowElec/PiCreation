@@ -9,6 +9,7 @@ import type { ImportReport, Navigation, ProjectSummary } from '@picreation/kerne
 import { BUNDLE_EXTENSION } from '@picreation/kernel/shared/calls/bundle'
 import { api, uploadProject } from '../bridge'
 import { bytes } from '../chrome/settings/primitives'
+import { dropHomeProject, homeOrganizationKey } from '../home/home'
 import { pickPath, serverPath, serverShell, shell } from '../shell'
 import { dropStart, reloadAfter, removeNext, type Store, type ToRemove } from '../store'
 import { toast } from '../toast'
@@ -165,13 +166,17 @@ export const projects = {
     go(await leaving)
   },
 
-  /** Moves the project to the trash; `listed` lists the projects again, after the move and after 撤销. */
-  async trash(p: Named, listed: () => void): Promise<void> {
+  /**
+   * Moves the project to the trash, what this browser keeps by its folder going with it, as a new project may get that;
+   * `listed` lists the projects again, after the move and after 撤销.
+   */
+  async trash(store: Store, p: Named & Pick<ProjectSummary, 'key'>, listed: () => void): Promise<void> {
     const { batch } = await api.trashProject(p.dir)
-    const putBack = dropStart(p.dir)
+    const { principal, server } = store.state
+    const dropped = [dropStart(p.dir), dropHomeProject(homeOrganizationKey(principal, server), p)]
     listed()
     const restored = () => {
-      putBack()
+      for (const putBack of dropped) putBack()
       listed()
     }
     toast(`已删除「${p.name}」`, ACTION_MS, { label: '撤销', run: () => void api.restoreProject(batch).then(restored, failed) })

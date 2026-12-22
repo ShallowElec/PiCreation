@@ -13,6 +13,7 @@ import * as shell from '../shell'
 import { Store } from '../store'
 import { useToasts, type Toast } from '../toast'
 import { OnServer } from '../ui/labels'
+import { homeOrganizationKey, type HomeOrganization } from './home'
 import { ProjectsHome } from './ProjectsHome'
 
 const { storages } = vi.hoisted(() => {
@@ -456,7 +457,7 @@ it.each([
     return Promise.resolve()
   })
   const store = homeStore({ project: { name: harbor.name, dir: harbor.dir } })
-  store.set({ toRemove: { dir: old.dir, name: old.name, forget, keyed: false } })
+  store.set({ toRemove: { key: old.key, dir: old.dir, name: old.name, forget, keyed: false } })
   const page = mount(
     <>
       <ProjectsHome store={store} />
@@ -473,6 +474,40 @@ it.each([
   page.show(<ProjectsHome store={store} />)
   await page.settle()
   expect(page.headings()).toEqual(['项目', '雾港', '旧稿'])
+})
+
+it.each<[string, Partial<HomeOrganization>]>([
+  ['收藏', { favorites: ['key:k3'] }],
+  ['归档', { archived: ['key:k3'] }],
+  ['短片', { groups: { 短片: ['key:k3'] } }],
+])('leaves a new project in the folder of one deleted out of its %s, which 撤销 brings back', async (filter, kept) => {
+  // The new one is there by the time the page lists the projects again.
+  let there = harbor
+  vi.spyOn(api, 'listProjects').mockImplementation(() => Promise.resolve([there]))
+  vi.spyOn(api, 'trashProject').mockImplementation(() => {
+    there = { ...harbor, name: '夜航' }
+    return Promise.resolve({ batch: '雾港-1' })
+  })
+  vi.spyOn(api, 'restoreProject').mockImplementation(() => {
+    there = harbor
+    return Promise.resolve()
+  })
+  const store = homeStore()
+  localStorage.setItem(homeOrganizationKey(store.state.principal), JSON.stringify(kept))
+  const page = mount(
+    <>
+      <ProjectsHome store={store} />
+      <Toasts />
+    </>,
+  )
+  await page.settle()
+  await page.click(filter)
+  await page.click('更多操作：雾港')
+  await page.click('删除')
+  await page.settle()
+  const deleted = [page.headings().includes('夜航'), page.said().includes(filter)]
+  await page.settle(() => toasts.findLast((toast) => toast.text === '已删除「雾港」')?.action?.run())
+  expect([deleted, page.said().includes(filter)]).toEqual([[true, false], true])
 })
 
 it('says in Chinese why the projects cannot be read, as with the kernel gone', async () => {

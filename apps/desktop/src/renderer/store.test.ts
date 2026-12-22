@@ -292,7 +292,7 @@ it.each<[string, (window: ReturnType<typeof tab>, page: Store) => unknown]>([
 it('lands on home after a switch made to delete the project before, which that page is to do and no later one', async () => {
   const { reload, lastSource, openOnce } = tab()
   await openOnce()
-  const before = { dir: '/projects/b', name: '旧稿', forget: false, keyed: false }
+  const before = { key: 'b', dir: '/projects/b', name: '旧稿', forget: false, keyed: false }
   removeNext(before)
   lastSource()?.fire('project', { by: '本机', client })
   await vi.waitFor(() => expect(reload).toHaveBeenCalled())

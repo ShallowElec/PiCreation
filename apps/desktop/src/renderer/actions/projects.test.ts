@@ -60,8 +60,9 @@ it('what was written on a deleted project’s empty canvas is not in a new one o
     { capabilities: [], models: [], samplers: [], schedulers: [], controls: [] },
     '海边的灯塔',
   )
-  words().store.set({ start: { recipe } })
-  await projects.trash({ dir: '/projects/a', name: '未命名项目' }, () => undefined)
+  const { store } = words()
+  store.set({ start: { recipe } })
+  await projects.trash(store, { key: 'a', dir: '/projects/a', name: '未命名项目' }, () => undefined)
   const deleted = words().prompt
   vi.mocked(toast).mock.lastCall?.[2]?.run()
   await vi.waitFor(() => expect(words().prompt).toBe('海边的灯塔'))
@@ -110,7 +111,7 @@ it.each([
   vi.mocked(api.openProject).mockClear().mockRejectedValueOnce(new Error('这个项目在另一个窗口里打开着'))
   vi.mocked(api.newProject).mockClear()
   vi.spyOn(console, 'warn').mockImplementationOnce(() => undefined)
-  await projects.removeOpen({ dir: '/projects/灯塔', name: '灯塔', forget: false, keyed: false }, others)
+  await projects.removeOpen({ key: 'k', dir: '/projects/灯塔', name: '灯塔', forget: false, keyed: false }, others)
 
   expect(vi.mocked(api.openProject).mock.calls).toEqual(tried.map((dir) => [dir]))
   expect(api.newProject).toHaveBeenCalledTimes(made)

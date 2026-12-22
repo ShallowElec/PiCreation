@@ -75,6 +75,8 @@ export interface StartDraft {
 
 /** A project deleted while it was the open one, or only taken off the list with `forget` (`State.toRemove`). */
 export interface ToRemove {
+  /** As it was listed, for what the project page keeps of it (`homeProjectKey`). */
+  key: string
   dir: string
   name: string
   forget: boolean

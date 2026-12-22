@@ -34,7 +34,7 @@ const baseState = (): HomeState => ({
   server: undefined,
   toRemove: null,
 })
-const toRemove = { dir: '/projects/b', name: '旧稿', forget: false, keyed: false }
+const toRemove = { key: 'b', dir: '/projects/b', name: '旧稿', forget: false, keyed: false }
 
 const baseOptions: StartOptions = { pathname: '/', imported: false, switched: false }
 

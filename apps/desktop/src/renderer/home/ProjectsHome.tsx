@@ -212,7 +212,14 @@ export function ProjectsHome({ store }: { store: Store }) {
   /** Deletes a project that is not open, or takes it off the list. */
   const remove = useCallback(
     (p: Omit<ToRemove, 'keyed'>) => {
-      if (!p.forget) return void act.projects.trash(p, refresh).catch(notDone)
+      if (!p.forget) {
+        const again = () => {
+          // Its star, archive and group went with it, or came back.
+          setOrganization(readHomeOrganization(organizationKey))
+          refresh()
+        }
+        return void act.projects.trash(store, p, again).catch(notDone)
+      }
       act.projects.forget(
         p,
         (on) =>
@@ -225,7 +232,7 @@ export function ProjectsHome({ store }: { store: Store }) {
         refresh,
       )
     },
-    [refresh, notDone],
+    [store, organizationKey, refresh, notDone],
   )
 
   // The last card left with the keyboard's focus in it: that goes on at what shows now, a card or else 新建项目.
@@ -345,7 +352,7 @@ export function ProjectsHome({ store }: { store: Store }) {
   const held = hosting ? '先结束协作' : atWork ? '先停止进行中的任务' : undefined
 
   const removeCard = (p: ProjectSummary) => {
-    const project = { dir: p.dir, name: p.name, forget: Boolean(p.elsewhere || p.missing) }
+    const project = { key: p.key, dir: p.dir, name: p.name, forget: Boolean(p.elsewhere || p.missing) }
     if (!p.open) return remove(project)
     setBusy(true)
     const others = listed.filter((other) => !other.open && !other.missing && other.problem === undefined && !other.owner)
