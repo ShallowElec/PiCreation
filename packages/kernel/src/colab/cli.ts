@@ -54,35 +54,35 @@ export interface ColabTask {
   seed: number
 }
 
-export type ColabFailure = 'login' | 'quota' | 'unavailable' | 'failed'
+/** What a failed command's output says; `missing`, that the CLI has no session of the name given. */
+export type ColabFailure = 'login' | 'quota' | 'missing' | 'unavailable' | 'failed'
 export type ColabFailureStage = 'check' | 'create' | 'upload' | 'run' | 'download' | 'release'
 
+/** A command that failed. What it wrote can carry traces of the sign-in, so it is not in here: an error may be logged whole. */
 export class ColabCommandError extends Error {
-  readonly command: readonly string[]
   readonly failure: ColabFailure
   readonly stage: ColabFailureStage
-  readonly output: string
 
-  constructor(command: readonly string[], failure: ColabFailure, output: string, stage: ColabFailureStage) {
+  constructor(failure: ColabFailure, stage: ColabFailureStage) {
+    const failed = {
+      check: '无法检查 Google Colab CLI',
+      create: '创建 Google Colab 任务失败，请重试',
+      upload: '上传任务文件失败，请重试',
+      run: 'Google Colab 运行失败，请重试',
+      download: '下载生成结果失败，请重试',
+      release: '释放 Google Colab GPU 失败，请稍后检查',
+    }[stage]
     const message = {
       login: '请在终端运行 colab sessions 登录',
       quota: 'Google Colab 当前额度不足',
+      missing: failed,
       unavailable: '无法检查 Google Colab CLI',
-      failed: {
-        check: '无法检查 Google Colab CLI',
-        create: '创建 Google Colab 任务失败，请重试',
-        upload: '上传任务文件失败，请重试',
-        run: 'Google Colab 运行失败，请重试',
-        download: '下载生成结果失败，请重试',
-        release: '释放 Google Colab GPU 失败，请稍后检查',
-      }[stage],
+      failed,
     }[failure]
     super(message)
     this.name = 'ColabCommandError'
-    this.command = command
     this.failure = failure
     this.stage = stage
-    this.output = output
   }
 }
 
@@ -93,7 +93,7 @@ export interface ColabCliOptions {
   runner?: ColabCommand
   now?: () => Date
   id?: () => string
-  /** Told what failed and ends no job, such as a file left behind. */
+  /** Told of each command that failed, and of what failed without ending a job, such as a file left behind. */
   log?: (message: string) => void
   /** Called after what `held` or `pending` answers changed. */
   changed?: () => void
@@ -369,7 +369,7 @@ export class ColabCli {
     try {
       await this.#call({ id }, ['stop', '--session', session])
     } catch (error) {
-      if (!this.#missingSession(error, session) || !(await this.#gone(id))) {
+      if (!(error instanceof ColabCommandError && error.failure === 'missing') || !(await this.#gone(id))) {
         await this.#files(id, () => this.#removeArtifacts(id))
         return text(error instanceof Error ? error.message : String(error))
       }
@@ -425,14 +425,6 @@ export class ColabCli {
     return sessions.length > 0 || lines.includes('[colab] No active sessions found on server.') ? sessions : null
   }
 
-  #missingSession(error: unknown, session: string): boolean {
-    return (
-      error instanceof ColabCommandError &&
-      error.command.includes('stop') &&
-      error.output.trim() === `[colab] Session '${session}' not found.`
-    )
-  }
-
   async #remove(id: string): Promise<void> {
     // The record first, as the job counts as unreleased while it is there.
     await rm(this.#recordPath(id), { force: true })
@@ -458,20 +450,27 @@ export class ColabCli {
     timeoutMs = 90_000,
   ): Promise<ColabCommandResult> {
     // The CLI's debug log includes auth traces even on success. Keep it separate from the task's diagnostics.
-    return this.#run(['--config', this.#configPath(job.id), ...command], timeoutMs, signal)
+    return this.#run(command, timeoutMs, signal, ['--config', this.#configPath(job.id)])
   }
 
-  async #run(args: readonly string[], timeoutMs: number, signal?: AbortSignal): Promise<ColabCommandResult> {
+  /** Runs `command`, whose first word is what it does, with the CLI's own `options` before it. */
+  async #run(
+    command: readonly string[],
+    timeoutMs: number,
+    signal?: AbortSignal,
+    options: readonly string[] = [],
+  ): Promise<ColabCommandResult> {
     signal?.throwIfAborted()
-    const result = await this.#runner.run(this.#command, args, { signal, timeoutMs })
+    const result = await this.#runner.run(this.#command, [...options, ...command], { signal, timeoutMs })
     signal?.throwIfAborted()
-    if (result.code !== 0) throw this.#failure(args, result.stderr || result.stdout)
-    return result
+    if (result.code === 0) return result
+    this.#log(`Google Colab: colab ${command[0]} exited with code ${result.code}`)
+    throw this.#failure(command, result.stderr || result.stdout)
   }
 
   #failure(command: readonly string[], output: string): ColabCommandError {
     const detail = output.toLowerCase()
-    const action = command.find((arg) => ['version', 'new', 'upload', 'exec', 'download', 'stop'].includes(arg))
+    const [action] = command
     const stage: ColabFailureStage =
       action === 'new'
         ? 'create'
@@ -487,12 +486,14 @@ export class ColabCli {
     const failure: ColabFailure =
       action === 'version'
         ? 'unavailable'
-        : /quota|compute units|insufficient|额度/.test(detail)
-          ? 'quota'
-          : /auth|credential|authorize|login|登录/.test(detail)
-            ? 'login'
-            : 'failed'
-    return new ColabCommandError(command, failure, output, stage)
+        : output.trim() === `[colab] Session '${command[command.indexOf('--session') + 1]}' not found.`
+          ? 'missing'
+          : /quota|compute units|insufficient|额度/.test(detail)
+            ? 'quota'
+            : /auth|credential|authorize|login|登录/.test(detail)
+              ? 'login'
+              : 'failed'
+    return new ColabCommandError(failure, stage)
   }
 
   async #prepare(): Promise<void> {

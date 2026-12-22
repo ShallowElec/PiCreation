@@ -2,6 +2,7 @@ import type * as FsPromises from 'node:fs/promises'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { inspect } from 'node:util'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ColabCli, type ColabCommandResult } from './cli'
 import { colabSd15Recipe } from './recipe'
@@ -214,6 +215,21 @@ it.each([
   await expect(colab.execute(`node_${action}2`, png(), { prompt: '海', seed: 0 })).rejects.not.toThrow(/token|private\/path/)
   await colab.settled()
   expect(commands.calls.some((args) => args.includes('stop'))).toBe(true)
+})
+
+it.each(['new', 'upload', 'exec', 'download', 'stop'])('logs that %s failed with its exit code, never what it wrote', async (action) => {
+  const commands = new Commands()
+  commands.failAction = action
+  commands.failureText = 'Authorization: Bearer do-not-show'
+  const logged: string[] = []
+  const colab = new ColabCli({ dataDir: dir, runner: commands, log: (message) => logged.push(message) })
+
+  const [ended] = await Promise.allSettled([colab.execute('node_16', png(), { prompt: '海', seed: 0 })])
+  await colab.settled()
+
+  expect(logged).toEqual([`Google Colab: colab ${action} exited with code 1`])
+  // As a caller that logs the error itself prints it.
+  expect(inspect(ended)).not.toContain('do-not-show')
 })
 
 it('keeps the release record with a safe release-stage message', async () => {
