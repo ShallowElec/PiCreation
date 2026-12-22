@@ -1,11 +1,10 @@
 /**
- * A server's export under watch. One that gets no further is given up on, as everyone else's films wait for it and a
- * rented machine stays on for it: an FFmpeg that hangs in a driver never ends, not even once it is killed. So is one
- * that leaves the disk too little room, where everyone's projects are saved.
+ * A server's export under watch. One that gets no further is stopped, as everyone else's films wait for it and a rented
+ * machine stays on for it. So is one that leaves the disk too little room, where everyone's projects are saved.
  */
 import { DISK_FULL } from '../diskFloor'
 import { KernelError } from '../shared/rpc'
-import type { FilmWork } from './jobs'
+import { onceEnded, type FilmWork } from './jobs'
 import type { FilmRuntime } from './render'
 
 type Process = FilmRuntime['process']
@@ -33,7 +32,7 @@ export async function watched<T>(
   work: (at: FilmWork, heard: (process: Process) => Process) => Promise<T>,
 ): Promise<T> {
   const stop = new AbortController()
-  const given = Promise.withResolvers<never>()
+  const stopped = AbortSignal.any([signal, stop.signal])
   const reached = new Map<string, string>()
   let still = 0
   const heard = (process: Process): Process => ({
@@ -55,23 +54,19 @@ export async function watched<T>(
       }
     },
   })
-  const giveUp = (why: unknown) => {
-    // Before what it runs is told to stop, which may never answer that.
-    given.reject(why)
-    stop.abort()
-  }
   const room = async () => {
     if (await full()) throw new KernelError('refused', DISK_FULL)
   }
-  // Before the other looks: until the work is under way, no one hears them give up.
-  await room()
   const look = setInterval(() => {
     still += LOOK_MS
-    if (still >= stillFor(filmMs)) giveUp(new KernelError('unavailable', '长时间没有进展，已停止，请重试'))
-    room().catch(giveUp)
+    if (still >= stillFor(filmMs)) stop.abort(new KernelError('unavailable', '长时间没有进展，已停止，请重试'))
+    room().catch((why: unknown) => stop.abort(why))
   }, LOOK_MS)
   try {
-    return await Promise.race([work({ signal: AbortSignal.any([signal, stop.signal]), progress }, heard), given.promise])
+    return await onceEnded(
+      room().then(() => work({ signal: stopped, progress }, heard)),
+      stopped,
+    )
   } finally {
     clearInterval(look)
   }

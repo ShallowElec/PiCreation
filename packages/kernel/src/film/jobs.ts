@@ -26,10 +26,34 @@ export async function untilStopped<T>(work: () => Promise<T>, signal: CancelSign
   return Promise.race([work(), stopped])
 }
 
+/** How long work has to end once it is stopped: the programs it runs are killed after ten seconds (`processes.ts`). */
+const ENDS_MS = 15_000
+
+/**
+ * What `work` comes to. When `signal` stops it, it fails with why, once it has ended and its files are gone, or after
+ * `ENDS_MS`: a program that hangs in a driver never ends, not even killed.
+ */
+export async function onceEnded<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  const late = Promise.withResolvers<never>()
+  let timer: NodeJS.Timeout | undefined
+  const stopped = () => {
+    timer = setTimeout(() => late.reject(signal.reason), ENDS_MS)
+  }
+  signal.addEventListener('abort', stopped)
+  try {
+    return await Promise.race([work, late.promise])
+  } catch (error) {
+    throw signal.aborted ? signal.reason : error
+  } finally {
+    signal.removeEventListener('abort', stopped)
+    clearTimeout(timer)
+  }
+}
+
 export class FilmJobs {
   #job: FilmJob | null = null
   #controller = new AbortController()
-  /** Settles once the last job's work has ended, its files gone. */
+  /** Settles once the last job has ended. */
   #ended: Promise<unknown> = Promise.resolve()
   #closed = false
   readonly #listeners: ((job: FilmJob) => void)[] = []
@@ -74,7 +98,7 @@ export class FilmJobs {
       }
       return work({ signal, progress })
     }
-    const done = begin().then(
+    const done = onceEnded(begin(), signal).then(
       (made) => {
         tell({ state: 'done', progress: 100 })
         return made
@@ -106,7 +130,7 @@ export class FilmJobs {
     if (last?.state === 'interrupted') this.#job = last
   }
 
-  /** Stops the job and starts no other, as its project closes; resolves once its files are gone. */
+  /** Stops the job and starts no other, as its project closes; resolves once it has ended. */
   close(): Promise<void> {
     this.#closed = true
     return this.#stop()

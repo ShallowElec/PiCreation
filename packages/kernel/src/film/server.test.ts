@@ -1,4 +1,5 @@
 /** A project's film on a server, whose kernel works it with the FFmpeg of the server's worker. No FFmpeg runs here. */
+import { existsSync } from 'node:fs'
 import type * as FsPromises from 'node:fs/promises'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { getPriority, tmpdir } from 'node:os'
@@ -41,73 +42,47 @@ const ALICE: Principal = {
 let dir: string
 let worker: Kernel
 let server: Server
+/** What a project's kernel asks the worker as. */
+let clientOf: { url: string; token: string }
 let kernel: Kernel
+/** Another project's kernel, with the same film. */
+let other: Kernel
 let cut: Cut
 let commands: string[]
 /** Each test's FFmpeg is another version, so that none knows the encoder that worked for the one before. */
 let version = 0
-/** What the gateway waits for before it gives the kernel its turn to export. */
+/** What the gateway waits for before it gives a kernel its turn to export. */
 let turn: Promise<unknown> = Promise.resolve()
-/** What the gateway hears of the kernel's film, in order. */
+/** What the gateway hears of the kernels' films, in order. */
 let told: string[] = []
 
-const listeners: ((message: ShellMessage) => void)[] = []
-const gateway = new GatewayLink(
-  (report) => {
-    if (report.type !== 'ask') return
-    const { id, ask } = report
-    const say = (value: GatewayAnswer) => listeners.forEach((listener) => listener({ type: 'answer', id, value }))
-    if (ask.op !== 'filmTurn') return queueMicrotask(() => say(ask.op === 'person' ? {} : null))
-    told.push('its turn?')
-    void turn.then(() => say(null))
-  },
-  (listener) => listeners.push(listener),
-)
-
-const output = async () => ({
-  documentId: (await kernel.session()).documentId,
-  episodeId: 'one',
-  cut,
-  format: 'webm' as const,
-  captions: 'none' as const,
-})
-
-/** Starts to export the film; answers its job, and how that ends. */
-async function exporting(): Promise<{ job: FilmJob; ended: Promise<FilmJob> }> {
-  const ended = new Promise<FilmJob>((resolve) => {
-    const off = kernel.on('filmJob', (job) => {
-      if (filmUnderWay(job)) return
-      off()
-      resolve(job)
-    })
-  })
-  const job = (await kernel.dispatch('exportFilm', [await output()], { principal: ALICE })) as FilmJob
-  return { job, ended }
-}
-
-/** Exports the film, and answers how that ended. */
-const exported = async () => (await exporting()).ended
-
-beforeAll(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'picreation-server-film-'))
-  worker = await createKernel({ dataDir: join(dir, 'worker'), worker: true, noHalt: true, version: '1.0', token: 'worker-token' })
-  server = await serve(worker, { host: '127.0.0.1', port: 0 })
-  const clients = new WorkerClients(join(dir, 'worker'))
-  const { client, token } = await clients.add('kernel', 'project')
-  await clients.setAccounts(client.id, ['alice'])
-  kernel = await createKernel({
-    dataDir: join(dir, 'project'),
-    projectsDir: join(dir, 'projects'),
+/** Opens the project `name`, its film saved, in a kernel of its own. */
+async function open(name: string): Promise<Kernel> {
+  const listeners: ((message: ShellMessage) => void)[] = []
+  const gateway = new GatewayLink(
+    (report) => {
+      if (report.type !== 'ask') return
+      const { id, ask } = report
+      const say = (value: GatewayAnswer) => listeners.forEach((listener) => listener({ type: 'answer', id, value }))
+      if (ask.op !== 'filmTurn') return queueMicrotask(() => say(ask.op === 'person' ? {} : null))
+      told.push('its turn?')
+      void turn.then(() => say(null))
+    },
+    (listener) => listeners.push(listener),
+  )
+  const opened = await createKernel({
+    dataDir: join(dir, name),
+    projectsDir: join(dir, `${name}s`),
     version: '1.0',
     principalHeader: true,
     diskFloor: 1,
-    clientOf: { url: `http://127.0.0.1:${server.port}`, token },
+    clientOf,
     gateway,
     busyChanged: ({ films }) => told.push(films ? 'a film job' : 'none'),
   })
   const sharp = await loadSharp()
   const picture = sharp({ create: { width: 64, height: 36, channels: 3, background: '#396d9b' } })
-  const asset = await kernel.importImage(await picture.png().toBuffer())
+  const asset = await opened.importImage(await picture.png().toBuffer())
   cut = {
     ...emptyCut('cut', '验片'),
     width: 64,
@@ -127,10 +102,49 @@ beforeAll(async () => {
       },
     ],
   }
-  const { nodes } = (await kernel.session()).document
+  const { nodes } = (await opened.session()).document
   const { film } = readFilm(nodes)
   const args = filmEdit(film, { ...film, episodes: [{ ...emptyEpisode('one', '第 1 集'), cuts: [cut], activeCut: cut.id }] }, nodes, 1)
-  expect(await kernel.execute({ command: 'film.save', args })).toMatchObject({ ok: true })
+  expect(await opened.execute({ command: 'film.save', args })).toMatchObject({ ok: true })
+  // Before a test turns the clock on, by which a connection is given up.
+  await vi.waitFor(async () => expect((await opened.session()).serverState).toMatchObject({ online: true }))
+  return opened
+}
+
+const output = async (of = kernel) => ({
+  documentId: (await of.session()).documentId,
+  episodeId: 'one',
+  cut,
+  format: 'webm' as const,
+  captions: 'none' as const,
+})
+
+/** Starts to export the film; answers its job, and how that ends. */
+async function exporting(of = kernel): Promise<{ job: FilmJob; ended: Promise<FilmJob> }> {
+  const ended = new Promise<FilmJob>((resolve) => {
+    const off = of.on('filmJob', (job) => {
+      if (filmUnderWay(job)) return
+      off()
+      resolve(job)
+    })
+  })
+  const job = (await of.dispatch('exportFilm', [await output(of)], { principal: ALICE })) as FilmJob
+  return { job, ended }
+}
+
+/** Exports the film, and answers how that ended. */
+const exported = async () => (await exporting()).ended
+
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'picreation-server-film-'))
+  worker = await createKernel({ dataDir: join(dir, 'worker'), worker: true, noHalt: true, version: '1.0', token: 'worker-token' })
+  server = await serve(worker, { host: '127.0.0.1', port: 0 })
+  const clients = new WorkerClients(join(dir, 'worker'))
+  const { client, token } = await clients.add('kernel', 'project')
+  await clients.setAccounts(client.id, ['alice'])
+  clientOf = { url: `http://127.0.0.1:${server.port}`, token }
+  kernel = await open('project')
+  other = await open('other')
 })
 
 beforeEach(async () => {
@@ -158,6 +172,7 @@ afterEach(() => vi.restoreAllMocks())
 
 afterAll(async () => {
   await kernel.close()
+  await other.close()
   await server.close()
   await worker.close()
   await rm(dir, { recursive: true, force: true })
@@ -211,15 +226,40 @@ describe('an export on a server, where another project may be exporting', () => 
   })
 
   describe('whose FFmpeg takes its time', () => {
-    /** Has FFmpeg do `first` as it is to make the film's picture, before it does so. */
-    function takesTime(first: (onLine: (line: string) => void) => Promise<unknown>) {
+    /** Has FFmpeg do `first` as it is to make the film's picture, before it does so in its folder. */
+    function takesTime(first: (onLine: (line: string) => void, folder: string) => Promise<unknown>) {
       const run = vi.mocked(ProcessSupervisor.prototype.run).getMockImplementation()!
       vi.mocked(ProcessSupervisor.prototype.run).mockImplementation(async (owner, handle, spec, onLine) => {
-        if (spec.args.at(-1)?.startsWith('part-')) await first((line) => onLine('stdout', line))
+        if (spec.args.at(-1)?.startsWith('part-')) await first((line) => onLine('stdout', line), spec.cwd!)
         return run(owner, handle, spec, onLine)
       })
     }
-    beforeEach(() => void vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] }))
+    /** Has FFmpeg stay at the film's picture until it is told to stop, if it `hears` that. Tells its folder once it is there. */
+    function stays(hears = true): { there: Promise<string>; stopped: Promise<void> } {
+      const there = Promise.withResolvers<string>()
+      const stopped = Promise.withResolvers<void>()
+      vi.spyOn(ProcessSupervisor.prototype, 'stop').mockImplementation(async () => stopped.resolve())
+      takesTime(async (_, folder) => {
+        there.resolve(folder)
+        await (hears ? stopped.promise : new Promise(() => undefined))
+        await new Promise(setImmediate)
+      })
+      return { there: there.promise, stopped: stopped.promise }
+    }
+    /** What stops an export, how, and how that ends. */
+    const STOPS: [string, (job: FilmJob) => Promise<unknown>, Partial<FilmJob>][] = [
+      ['gets no further', () => vi.advanceTimersByTimeAsync(605_000), { state: 'failed', error: '长时间没有进展，已停止，请重试' }],
+      [
+        'leaves the disk below its floor',
+        async () => {
+          free = () => 0
+          await vi.advanceTimersByTimeAsync(5_000)
+        },
+        { state: 'failed', error: '服务器磁盘空间不足' },
+      ],
+      ['is cancelled', async ({ id }) => void kernel.dispatch('cancelFilm', [id], { principal: ALICE }), { state: 'cancelled' }],
+    ]
+    beforeEach(() => void vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] }))
     afterEach(() => void vi.useRealTimers())
 
     it.each([
@@ -235,13 +275,37 @@ describe('an export on a server, where another project may be exporting', () => 
       expect(await exported()).toMatchObject(end)
     })
 
-    it('is stopped once the disk falls below its floor', async () => {
-      takesTime(async () => {
-        free = () => 0
-        await vi.advanceTimersByTimeAsync(5_000)
-        await new Promise(() => undefined)
-      })
-      expect(await exported()).toMatchObject({ state: 'failed', error: '服务器磁盘空间不足' })
+    it.each(STOPS)('that %s ends once FFmpeg has stopped and its files are gone', async (_, stop, end) => {
+      const { there } = stays()
+      const { job, ended } = await exporting()
+      const folder = await there
+      await stop(job)
+      expect(await ended).toMatchObject(end)
+      expect(existsSync(folder)).toBe(false)
+    })
+
+    it.each(STOPS)('that %s ends after 15 seconds when FFmpeg does not stop', async (_, stop, end) => {
+      const { there, stopped } = stays(false)
+      const { job, ended } = await exporting()
+      await there
+      await stop(job)
+      await stopped
+      await vi.advanceTimersByTimeAsync(14_999)
+      expect(told).not.toContain('none')
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await ended).toMatchObject(end)
+    })
+
+    it('leaves the disk its room again before the next project’s gets its turn', async () => {
+      const { there } = stays()
+      const first = await exporting()
+      const folder = await there
+      turn = first.ended
+      const next = await exporting(other)
+      free = () => (existsSync(folder) ? 0 : 1)
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(await first.ended).toMatchObject({ state: 'failed', error: '服务器磁盘空间不足' })
+      expect(await next.ended).toMatchObject({ state: 'done' })
     })
 
     it('is refused by a full disk that is slow to say so', async () => {

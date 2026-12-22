@@ -1,7 +1,7 @@
 import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { Components } from '../components'
 import { fakeFfmpeg } from '../film/fakeFfmpeg'
 import { activeEpisode, emptyEpisode, filmEdit, openFilm, readFilm, replaceEpisode, type FilmExport, type OpenFilm } from '../shared/film'
@@ -488,6 +488,17 @@ it('shows an export to every page, and lets only the person who started it cance
   await cancel({ ...owner, id: 'phone' })
   expect((await kernel.session()).filmJob).toMatchObject({ id: job.id, state: 'cancelled' })
   expect((await saved()).exports).toEqual([])
+})
+
+it('ends a cancelled export after 15 seconds when its FFmpeg does not stop', async () => {
+  const { job } = await exporting()
+  vi.mocked(ProcessSupervisor.prototype.stop).mockResolvedValue()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  onTestFinished(() => void vi.useRealTimers())
+  const cancelled = kernel.dispatch('cancelFilm', [job.id], { principal: owner })
+  await vi.advanceTimersByTimeAsync(15_000)
+  await cancelled
+  expect((await kernel.session()).filmJob).toMatchObject({ id: job.id, state: 'cancelled' })
 })
 
 it('does one film job at a time, and counts it as work until it ends', async () => {
