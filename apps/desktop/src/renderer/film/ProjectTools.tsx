@@ -171,7 +171,7 @@ async function addCard(store: Store, source: FilmSource) {
   if (!result.ok) return
   // The canvas looks for the card it is to show among what it draws.
   await store.caughtUp()
-  store.set({ workspace: 'canvas', storyAt: null, showNode: (result.result as { id: string }).id })
+  store.set({ workspace: 'canvas', storyAt: null, focusShot: null, showNode: (result.result as { id: string }).id })
 }
 
 export function ProjectTools({
@@ -207,7 +207,7 @@ export function ProjectTools({
   const showCard = async (id: string) => {
     if (before && !(await before())) return
     close()
-    store.set({ workspace: 'canvas', storyAt: null, showNode: id })
+    store.set({ workspace: 'canvas', storyAt: null, focusShot: null, showNode: id })
   }
   return (
     <>

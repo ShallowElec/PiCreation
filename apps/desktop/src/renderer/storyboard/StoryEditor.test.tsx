@@ -819,9 +819,9 @@ it('prefers generated canvas output over reference preview, keeps reference prev
 
   // Clicking the reference preview in board still locates the linked pending card on canvas.
   shown.show(<StoryEditor store={store} mode="board" />)
+  store.set(leftAt)
   await shown.click('定位镜头 1 到画布')
-  expect(store.state.workspace).toBe('canvas')
-  expect(store.state.showNode).toBe('pending-1')
+  expect(store.state).toMatchObject({ workspace: 'canvas', showNode: 'pending-1', focusShot: null })
 })
 
 it.each(['剪辑', '画布'])('hands the shot pressed in the script on to %s, not the one the page was opened at', async (tab) => {

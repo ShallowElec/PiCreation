@@ -256,7 +256,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
 
   const locateOnCanvas = (nodeId: string) => {
     setPendingConfirm(null)
-    void leave(() => store.set({ workspace: 'canvas', storyAt: null, showNode: nodeId }))
+    void leave(() => store.set({ workspace: 'canvas', storyAt: null, focusShot: null, showNode: nodeId }))
   }
 
   const locateAllOnCanvas = () => {
