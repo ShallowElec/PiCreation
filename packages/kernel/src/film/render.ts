@@ -316,6 +316,19 @@ function srtTime(value: number): string {
   return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')},${String(ms % 1_000).padStart(3, '0')}`
 }
 
+/**
+ * `srt` for FFmpeg to draw or to embed. FFmpeg reads it as markup, and leaves out what it takes for a tag, which `<` opens, or
+ * for a code, as `\` and `{` do; a character of no width after each of them keeps it text.
+ */
+function withoutMarkup(srt: string, captions: CaptionExport, format: ExportFormat): string {
+  const marks: Record<string, string> = { '\\': '\\\u2060', '{': '{\u2060', '<': '<\u2060' }
+  // What draws them takes every brace for one, unless it is escaped.
+  if (captions === 'burn') marks['{'] = '\\{\u2060'
+  // WebVTT has escapes of its own, which FFmpeg passes on as they are.
+  else if (format === 'webm') Object.assign(marks, { '<': '&lt;', '&': '&amp;' })
+  return srt.replace(/[\\{<&]/g, (mark) => marks[mark] ?? mark)
+}
+
 export const diskFull = () => new KernelError('unavailable', '磁盘空间不足，腾出空间后重试')
 
 /** Runs FFmpeg, and answers what it wrote to stderr, where its filters report. */
@@ -746,9 +759,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   const duration = seconds(check.durationFrames, cut.fps)
   const srt = srtOf(cut)
   const captions = join(options.dir, 'captions.srt')
-  // Drawn into the picture they go through ASS, where a brace opens a style code. Escaped it is a brace, unless what follows
-  // looks like a code to FFmpeg; a character of no width in between sees to that.
-  const text = options.captions === 'burn' ? srt.replaceAll('{', '\\{\u2060') : srt
+  const text = options.captions === 'srt' ? srt : withoutMarkup(srt, options.captions, options.format)
   if (options.captions !== 'none' && srt) await writeFile(captions, text, 'utf8')
   const layers = layersOf(clips, sounds, cut)
   const audioEncoder = audioEncoderFor(options.format, options.runtime.encoders)

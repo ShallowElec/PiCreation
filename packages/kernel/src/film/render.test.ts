@@ -321,18 +321,18 @@ describe('film render', () => {
     expect((await chains(720)).map(assumed)).toEqual([true, false, false])
   })
 
-  it('keeps the braces of a caption it draws into the picture, and leaves them alone in a file of captions', async () => {
+  it('gives FFmpeg no markup in a caption to draw into the picture, and leaves the text alone in a file of captions', async () => {
     const value = cut(video(media('mp4', 'c')), video(media('mp4', 'd')), sound(media('wav', 'e')))
-    value.captions[0]!.text = '{旁白}潮汐'
+    value.captions[0]!.text = '{旁白}<轻声>C:\\new'
     const { runtime } = fakeFfmpeg(value, ['libx264', 'aac'])
     const written = async (captions: 'burn' | 'srt') => {
       const dir = join(folder, captions)
       await renderCut({ cut: value, runtime, resolve: (asset) => asset, dir, format: 'mp4', captions })
       return readFile(join(dir, 'captions.srt'), 'utf8')
     }
-    // Between the brace and the text stands a word joiner, which shows as nothing.
-    expect(await written('burn')).toContain('\n\\{\u2060旁白}潮汐\n')
-    expect(await written('srt')).toContain('\n{旁白}潮汐\n')
+    // Between what opens a code or a tag and the text stands a word joiner, which shows as nothing.
+    expect(await written('burn')).toContain('\n\\{\u2060旁白}<\u2060轻声>C:\\\u2060new\n')
+    expect(await written('srt')).toContain('\n{旁白}<轻声>C:\\new\n')
   })
 })
 
@@ -448,6 +448,17 @@ describe('real FFmpeg export', () => {
     await Promise.all(Object.values(exported.inspection.framesAt).map((path) => access(path)))
   })
 
+  it.each(['mp4', 'webm'] as const)('embeds a caption in %s with all of its text, also what looks like markup', async (format) => {
+    const timeline = cut(a, b, voice)
+    timeline.captions[0]!.text = '<music> C:\\new 1<2 & 3'
+    const film = { cut: timeline, dir: join(directory, `markup-${format}`), format, captions: 'embedded' } as const
+    const { output } = await renderCut({ ...film, runtime: runtime(), resolve: (asset) => paths.get(asset) })
+    const read: string[] = []
+    const args = ['-loglevel', 'error', '-i', output, '-map', '0:s', '-f', 'srt', '-']
+    await processes!.run({ name: 'captions', command: 'ffmpeg', args, onLine: (_, line) => read.push(line) })
+    expect(read.join('\n').replaceAll('\u2060', '')).toContain('\n<music> C:\\new 1<2 & 3\n')
+  })
+
   it('gives an MP4 that opens on a picture the sound of the clip after it, up to the end', async () => {
     const still: FilmSource = { asset: `${'a'.repeat(64)}.png`, kind: 'image', name: '图片' }
     const path = join(directory, 'still.png')
@@ -475,7 +486,8 @@ describe('real FFmpeg export', () => {
     const timeline = cut(a, b, voice)
     timeline.width = 1280
     timeline.height = 720
-    timeline.captions[0]!.text = 'Ferry'
+    // Which FFmpeg takes for a tag, and would leave out.
+    timeline.captions[0]!.text = '<Ferry>'
     const exported = await renderCut({
       cut: timeline,
       runtime: runtime(),
