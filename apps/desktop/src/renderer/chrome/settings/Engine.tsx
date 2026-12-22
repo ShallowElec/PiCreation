@@ -550,7 +550,11 @@ function EngineCard({
           )}
           {/* Only a running engine runs anything, whatever it lists. */}
           {state === 'ready' && b.modelCount !== undefined && <Stat label="可运行">{b.modelCount} 个模型</Stat>}
-          {builds.some((i) => i.active) ? <Stat label="来源">PiCreation 安装</Stat> : b.ready && <Stat label="来源">自行安装</Stat>}
+          {(builds.length ? builds.some((i) => i.active) : envs.some((e) => e.state === 'ready')) ? (
+            <Stat label="来源">PiCreation 安装</Stat>
+          ) : (
+            b.ready && <Stat label="来源">自行安装</Stat>
+          )}
         </span>
       )}
       {told && why && (

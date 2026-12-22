@@ -1113,7 +1113,7 @@ it('a model’s recommended settings are named as the app names those parameters
   expect(shown.text()).not.toContain('steps')
 })
 
-it('while no engine here runs, the engine that lists most of the files brought in is installed for all of them in one action', async () => {
+it('while no engine here can generate, the engine that lists most of the files brought in is installed for all of them in one action', async () => {
   const call = vi.spyOn(api, 'libraryCall').mockResolvedValue(undefined as never)
   const absent = (id: string, name: string, size: number) =>
     ({
@@ -1124,8 +1124,16 @@ it('while no engine here runs, the engine that lists most of the files brought i
   const store = new Store(
     {
       backend: {
-        models: [file('a', 'diffusers'), file('b', 'diffusers'), file('c', 'sdcpp')],
-        backends: [absent('diffusers', 'Diffusers', 2.1e9), absent('sdcpp', 'stable-diffusion.cpp', 40e6)],
+        models: [
+          ...[file('a', 'diffusers'), file('b', 'diffusers'), file('c', 'sdcpp')],
+          { ...file('sam', 'onnx'), capabilities: ['segment'] },
+        ],
+        // One that only selects objects runs already, and generates nothing.
+        backends: [
+          absent('diffusers', 'Diffusers', 2.1e9),
+          absent('sdcpp', 'stable-diffusion.cpp', 40e6),
+          engine('onnx', 'ONNX Runtime', 'ready'),
+        ],
         runsOn: {},
       },
       envs: [],

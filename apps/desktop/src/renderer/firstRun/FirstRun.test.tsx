@@ -1,5 +1,5 @@
 import type { DownloadGroup, FoundFolder } from '@picreation/kernel/shared/models'
-import type { BackendSummary, Session } from '@picreation/kernel/shared/api'
+import type { BackendSummary, EnvInfo, Session } from '@picreation/kernel/shared/api'
 import type { FirstRunInfo } from '@picreation/kernel/shared/firstRun'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
@@ -203,11 +203,14 @@ it('the local way names the models that can run, so its card holds what is ready
   expect(['sketch', 'paint'].map((name) => page.text().includes(name))).toEqual([true, true])
 })
 
-it('the found way lists no engine the app installed as a tool found, as a server’s own engine', async () => {
-  const library = { items: [{ id: 'e', kind: 'engine', name: 'E', state: 'installed' }] }
-  const page = mount(
-    <FirstRun store={firstRun({ engines: [{ ready: true, modelCount: 1, library } as never] })} onFirstPicture={none} onDone={none} />,
-  )
+it.each<[string, string, EnvInfo['state']]>([
+  ['a build, as a server’s own engine', 'engine', 'absent'],
+  ['a Python environment', 'model', 'ready'],
+])('the found way lists no engine the app installed as a tool found, where that is %s', async (_, kind, state) => {
+  const library = { items: [{ id: 'e', kind, name: 'E', state: 'installed' }] }
+  const store = firstRun({ engines: [{ ready: true, modelCount: 1, library } as never], envPlugins: ['engine-0'] })
+  store.set({ envs: store.state.envs.map((e) => ({ ...e, state })) })
+  const page = mount(<FirstRun store={store} onFirstPicture={none} onDone={none} />)
   await page.settle()
   expect(page.text()).not.toContain('已连接')
 })

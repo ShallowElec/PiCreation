@@ -49,6 +49,7 @@ import { within } from '../../actions/library'
 import { api } from '../../bridge'
 import { Choice, Chip as MenuChip, IconMenu, MenuAction, MenuItem } from '../../canvas/controls'
 import { MODEL_TYPE, type DraggedModel } from '../../canvas/incoming'
+import { runnableBy } from '../../firstRun/stage'
 import { Again, Check, Close, Download, FolderOpen, Heart, IconButton, Import, More, Plus, Trash, Updates } from '../../icons'
 import { isEnter, isTyping } from '../../keys'
 import { capabilityName, OWN_MACHINE, tierName } from '../../labels'
@@ -1243,14 +1244,14 @@ function EmptyLibrary({ store, onOffered }: { store: Store; onOffered(): void })
 }
 
 /**
- * While no engine here runs anything, the engine not installed that lists the most of the model files brought in: one
+ * While no engine here can generate, the engine not installed that lists the most of the model files brought in: one
  * action installs it for all of them, with what it downloads. Of engines that list as many, the one recommended for
- * this machine comes first. None while an engine here runs, or none lists a file.
+ * this machine comes first. None while an engine here can, or none lists a file.
  */
 export function EngineForImported({ store }: { store: Store }) {
   const info = useStore(store, (s) => s.backend)
   const envs = useStore(store, (s) => s.envs)
-  if (info.backends.some((b) => !b.cloud && b.ready)) return null
+  if (runnableBy(info, 'local').length) return null
   const offers = info.backends.flatMap((b) => {
     const own = envs.filter((e) => e.plugin === b.plugin)
     const fetch = !b.cloud && b.machine === undefined && engineState(b, own) === 'absent' ? engineInstall(b, own) : null

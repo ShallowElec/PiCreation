@@ -16,7 +16,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
-import { anyCanRun, money, readImage } from '@picreation/kernel/shared/image'
+import { money, readImage, runnableModels } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import type { RunState } from '@picreation/kernel/shared/api'
 import { api, client } from '../bridge'
@@ -150,7 +150,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
             : starName
   const toggle = (p: Panel) => setPanel((current) => (current === p ? null : p))
   // While the backends are starting none is known to be unable to run; while the first-run map is up, it says so.
-  const noBackend = useStore(store, (s) => !s.backend.starting && !s.firstRun && !anyCanRun(s.backend))
+  const noBackend = useStore(store, (s) => !s.backend.starting && !s.firstRun && !runnableModels(s.backend).length)
   const place = useStore(store, (s) => s.place.place)
   const away = place !== 'canvas'
   const go = (section: string) => store.set({ place: placeAt(section) })

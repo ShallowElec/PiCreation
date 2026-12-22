@@ -423,6 +423,15 @@ it.each([
   expect(mount(<Engines store={store} />).text()).toContain(bytes(total))
 })
 
+it.each<[string, EnvInfo['state'], string]>([
+  ['the app installed as a Python environment is its own', 'ready', 'PiCreation 安装'],
+  ['the person runs is theirs, though the app could install one', 'absent', '自行安装'],
+])('a ready engine without builds that %s', (_, state, said) => {
+  const store = placeStore({ ready: true, modelCount: 1 }, [])
+  store.set({ envs: [{ plugin: 'acme.engine', id: 'env', name: '运行环境', state, previous: false }] })
+  expect(mount(<Engines store={store} />).text()).toContain(said)
+})
+
 it('the place holds the whole log at its foot, which has no other way to it', async () => {
   vi.spyOn(api, 'logs').mockResolvedValue({ entries: [], unseen: 0 })
   vi.spyOn(api, 'markLogsSeen').mockResolvedValue(undefined)

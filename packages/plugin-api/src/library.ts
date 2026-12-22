@@ -3,6 +3,7 @@
  * each item stands; the app shows it and passes on what the user asks for. The files themselves download through the
  * app's queue, and models land in the app's model library, which also holds what the user imported.
  */
+import type { Capability } from './backend'
 
 /** `node`: a pack of code the engine loads, such as a ComfyUI custom node pack. */
 export type LibraryKind = 'engine' | 'model' | 'text-encoder' | 'vae' | 'lora' | 'control' | 'node'
@@ -32,6 +33,8 @@ export interface LibraryItem {
   recommended?: boolean
   /** For a model: its licence as its page names it, and whether that allows commercial use. */
   licence?: { name: string; commercial: boolean }
+  /** For a model: what it can do once it is there, so the app can offer it where the person needs one that does. */
+  capabilities?: Capability[]
 }
 
 export interface LibraryState {

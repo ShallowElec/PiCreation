@@ -1,0 +1,196 @@
+"""
+What the server does to a picture, a function per task in the table `TASKS` at the end: a new model gets a function here
+and a row in host/models.ts.
+
+A function is given the request's `Run`, which runs the files of the task's model, and its params: `media`, the pictures
+it works on, `output`, the PNG to write, and what else the app asks of the task. It answers with that PNG's width and
+height.
+"""
+
+import hashlib
+import os
+from collections import OrderedDict
+
+import numpy
+import onnxruntime
+from PIL import Image, ImageOps
+
+BILINEAR = Image.Resampling.BILINEAR
+
+# Half of the processor's, so the rest of the computer stays quick; more than eight gain these models little.
+THREADS = max(2, min(8, (os.cpu_count() or 4) // 2))
+
+
+class Failure(Exception):
+    """What went wrong by a code the plugin has words for: `model`, a file that does not load; `memory`, too little."""
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+class Cancelled(Exception):
+    pass
+
+
+class Loaded:
+    """The model in memory: its files by part, as the request names them, and the sessions of those used so far."""
+
+    files = None
+    sessions = {}
+
+
+def options():
+    chosen = onnxruntime.SessionOptions()
+    chosen.intra_op_num_threads = THREADS
+    # Without an arena the memory of a run, gigabytes for a cut-out, goes back to the system when the run ends rather
+    # than when the server does, minutes later.
+    chosen.enable_cpu_mem_arena = False
+    return chosen
+
+
+class Run:
+    """One request's hold on its model, whose files are `files`, by part; `cancel` ends what it runs."""
+
+    def __init__(self, files):
+        self.files = files
+        self.cancelled = False
+        self.options = onnxruntime.RunOptions()
+
+    def cancel(self):
+        self.cancelled = True
+        self.options.terminate = True
+
+    def __call__(self, part, inputs, outputs=None):
+        """What `part` of the model makes of `inputs`, by name: all its outputs in order, or those named."""
+        try:
+            session = self.session(part)
+            if self.cancelled:
+                raise Cancelled()
+            return session.run(outputs, inputs, self.options)
+        except (Cancelled, Failure):
+            raise
+        except Exception as error:
+            if self.cancelled:
+                raise Cancelled() from None
+            # ONNX Runtime passes on what the allocation failed with as text.
+            if isinstance(error, MemoryError) or "bad_alloc" in str(error) or "bad allocation" in str(error):
+                raise Failure("memory", str(error)) from None
+            raise
+
+    def session(self, part):
+        if Loaded.files != self.files:
+            # One model at a time: the last one's memory is let go before the next one's is taken.
+            Loaded.sessions = {}
+            Loaded.files = self.files
+        if part not in Loaded.sessions:
+            path = self.files[part]
+            try:
+                Loaded.sessions[part] = onnxruntime.InferenceSession(path, options(), providers=["CPUExecutionProvider"])
+            except Exception as error:
+                raise Failure("model", f"{os.path.basename(path)}: {error}") from None
+        return Loaded.sessions[part]
+
+
+def read(path):
+    """The picture as the app shows it: turned as its EXIF says, and white where it lets the ground through."""
+    picture = ImageOps.exif_transpose(Image.open(path))
+    if picture.has_transparency_data:
+        ground = Image.new("RGBA", picture.size, "white")
+        ground.alpha_composite(picture.convert("RGBA"))
+        picture = ground
+    return picture.convert("RGB")
+
+
+def write(pixels, path):
+    """Quickly rather than small: the app reads the file once and deletes it."""
+    picture = Image.fromarray(pixels)
+    picture.save(path, "PNG", compress_level=1)
+    return picture.size
+
+
+def seen(picture, size, resample=BILINEAR):
+    """`picture` at `size` as a model trained on ImageNet's pictures sees it: 1 × 3 × height × width, normalised."""
+    pixels = numpy.asarray(picture.resize(size, resample), numpy.float32) / 255
+    mean = numpy.array([0.485, 0.456, 0.406], numpy.float32)
+    deviation = numpy.array([0.229, 0.224, 0.225], numpy.float32)
+    return ((pixels - mean) / deviation).transpose(2, 0, 1)[None]
+
+
+# SAM 2.1 sees a picture at this size, whatever its shape, and takes its points in it.
+SAM_SIDE = 1024
+# What it made of the last pictures it looked at, with their sizes, by model and content: looking takes seconds, and each
+# click on the picture then a tenth of one. 16 MB a picture; the server ends, and forgets them, soon after the last use.
+KEPT = 8
+looked = OrderedDict()
+
+
+def look(run, path):
+    """The picture's size and SAM's reading of it, made now unless it is one of the last."""
+    with open(path, "rb") as file:
+        key = (run.files["encoder"], hashlib.file_digest(file, "sha256").hexdigest())
+    if key not in looked:
+        picture = read(path)
+        looked[key] = picture.size, run("encoder", {"pixel_values": seen(picture, (SAM_SIDE, SAM_SIDE))})
+        if len(looked) > KEPT:
+            looked.popitem(last=False)
+    looked.move_to_end(key)
+    return looked[key]
+
+
+def segment(run, p):
+    """A mask, white on the object that `points` (`{x, y, include}` in the picture's pixels) pick out, by SAM 2.1."""
+    (width, height), reading = look(run, p["media"][0])
+    # SAM was trained with one more point that is none (-1) wherever it is given no box.
+    places = [[q["x"] * SAM_SIDE / width, q["y"] * SAM_SIDE / height] for q in p["points"]] + [[0, 0]]
+    labels = [1 if q["include"] else 0 for q in p["points"]] + [-1]
+    inputs = {
+        "input_points": numpy.array([[places]], numpy.float32),
+        "input_labels": numpy.array([[labels]], numpy.int64),
+        "input_boxes": numpy.zeros((1, 0, 4), numpy.float32),
+        **{f"image_embeddings.{i}": level for i, level in enumerate(reading)},
+    }
+    # One click may mean a part or the whole, so it offers three masks, and its own best guess is taken.
+    guesses, masks = run("decoder", inputs, ["iou_scores", "pred_masks"])
+    best = Image.fromarray(masks[0, 0, guesses[0, 0].argmax()])
+    inside = numpy.asarray(best.resize((width, height), BILINEAR)) > 0
+    return write(inside.astype(numpy.uint8) * 255, p["output"])
+
+
+def blur(plane, radius):
+    """The mean over a square 2 × radius + 1 wide, one way at a time, the edges repeated beyond the picture."""
+    side = 2 * radius + 1
+    for _ in range(2):
+        sums = numpy.pad(plane, ((radius + 1, radius), (0, 0)), "edge").cumsum(0)
+        plane = ((sums[side:] - sums[:-side]) / side).T
+    return plane
+
+
+def own_colours(picture, alpha):
+    """
+    The subject's own colours where the matte is partly transparent, as in hair: the picture there mixes them with the
+    background's, which would show as a fringe on a new background. Approximate fast foreground colour estimation (Forte
+    and Pitié, 2021), as BiRefNet's authors use it: a wide pass, then a narrow one from its estimates.
+    """
+    shares = [(radius, blur(alpha, radius)) for radius in (90, 6)]
+    for band in picture.split():
+        plane = numpy.asarray(band, numpy.float32) / 255
+        front = back = plane
+        for radius, share in shares:
+            near = blur(front * alpha, radius) / (share + 1e-5)
+            back = blur(back * (1 - alpha), radius) / (1 - share + 1e-5)
+            front = numpy.clip(near + alpha * (plane - alpha * near - (1 - alpha) * back), 0, 1)
+        yield front
+
+
+def remove_background(run, p):
+    """The picture's subject on transparency, by BiRefNet."""
+    picture = read(p["media"][0])
+    (scores,) = run("model", {"input_image": seen(picture, (1024, 1024))})
+    # A sigmoid that no score overflows.
+    matte = Image.fromarray((1 + numpy.tanh(scores[0, 0] / 2)) / 2).resize(picture.size, BILINEAR)
+    alpha = numpy.clip(numpy.asarray(matte), 0, 1)
+    return write((numpy.dstack([*own_colours(picture, alpha), alpha]) * 255).round().astype(numpy.uint8), p["output"])
+
+
+TASKS = {"segment": segment, "remove-background": remove_background}

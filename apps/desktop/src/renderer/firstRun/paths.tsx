@@ -3,12 +3,12 @@
  * downloads an engine and a model fitted to this GPU, and what other tools left on this machine, shared in place.
  */
 import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
-import type { BackendInfo, BackendSummary, CredentialInfo, PluginInfo } from '@picreation/kernel/shared/api'
+import type { BackendInfo, BackendSummary, CredentialInfo, EnvInfo, PluginInfo } from '@picreation/kernel/shared/api'
 import type { LibraryItem, Price } from '@picreation/plugin-api'
 import type { FirstRunInfo, StarterPlan } from '@picreation/kernel/shared/firstRun'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { money } from '@picreation/kernel/shared/image'
-import { engineState, type LocalStart } from '@picreation/kernel/shared/standing'
+import { engineBuilds, engineState, type LocalStart } from '@picreation/kernel/shared/standing'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { useOwnStart } from '../chrome/settings/Components'
@@ -698,9 +698,16 @@ const START = 'start'
 /** The most of the models ready that the card names; the rest are in the 模型库. */
 const READY_SHOWN = 3
 
-/** Whether `b`'s engine is one the app installed, which its library lists as installed: no other tool's server found. */
-const installedEngine = (b: BackendSummary) =>
-  b.library?.items.some((i) => i.kind === 'engine' && (i.state === 'installed' || i.state === 'update')) ?? false
+/**
+ * Whether `b`'s engine is one the app installed, and so no other tool's server found: a build its library lists as
+ * installed or, for an engine without builds, its plugin's Python environment, which `envs` lists as built.
+ */
+const installedEngine = (b: BackendSummary, envs: readonly EnvInfo[] = []) => {
+  const builds = engineBuilds(b)
+  return builds.length
+    ? builds.some((i) => i.state === 'installed' || i.state === 'update')
+    : envs.some((e) => e.plugin === b.plugin && e.state === 'ready')
+}
 
 /** Whether a way's model may be used commercially, each way alike so they compare; its licence's name on hover. */
 const Use = ({ licence }: { licence: { name: string; commercial: boolean } }) => (
@@ -1076,6 +1083,7 @@ export function FoundPath({ store, lookup }: { store: Store; lookup: Lookup }) {
   const left = useStore(store, (s) => s.models.found)
   const folders = useStore(store, (s) => s.models.folders)
   const info = useStore(store, (s) => s.backend)
+  const envs = useStore(store, (s) => s.envs)
   const plugins = useStore(store, (s) => s.plugins.plugins)
   const machine = useMachine(store)
   // The folders whose box the person changed: each starts checked only when it holds models, so 使用选中的 adds no
@@ -1086,7 +1094,7 @@ export function FoundPath({ store, lookup }: { store: Store; lookup: Lookup }) {
   const found = lookup && !(lookup instanceof Error) ? lookup.found : []
   // A local tool's server that its backend reaches is in use already; the backend says what it offers. An engine the
   // app installed, as on a server its owner's, is the other card's, not a tool found.
-  const servers = info.backends.filter((b) => !b.cloud && b.ready && !installedEngine(b) && b.id !== connecting)
+  const servers = info.backends.filter((b) => !b.cloud && b.ready && !installedEngine(b, envs) && b.id !== connecting)
   // An engine of the person's own whose plugin takes its address, while it is not reached, or as it is being connected.
   const addressed = info.backends.flatMap((b) => {
     if (b.cloud || b.machine !== undefined || (b.ready && b.id !== connecting)) return []

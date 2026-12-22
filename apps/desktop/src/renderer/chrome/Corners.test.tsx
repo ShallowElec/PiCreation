@@ -423,7 +423,7 @@ it.each([
   [
     'shows at once while a model can run',
     true,
-    { models: [{ id: 'm', backend: 'b' }], backends: [{ id: 'b', ready: true }], runsOn: {} },
+    { models: [{ id: 'm', backend: 'b', capabilities: ['text-to-image'] }], backends: [{ id: 'b', ready: true }], runsOn: {} },
     true,
   ],
 ])('what the sample board lacks %s', (_, quietSample, backend, shown) => {

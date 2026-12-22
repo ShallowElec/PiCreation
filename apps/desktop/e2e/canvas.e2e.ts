@@ -26,6 +26,7 @@ const PROBING = [
   'picreation.a1111',
   'picreation.backend-diffusers',
   'picreation.backend-moss',
+  'picreation.backend-onnx',
   'picreation.backend-sdcpp',
   'picreation.comfyui',
 ]
