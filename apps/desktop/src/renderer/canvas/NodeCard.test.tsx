@@ -1047,6 +1047,17 @@ it.each<[string, Partial<Store['state']>, boolean]>([
   expect(page.said().includes('详情')).toBe(details)
 })
 
+it('a card under the pointer hides its control row and heart as the pointer leaves, even where what it was on is gone', async () => {
+  const page = mount(card(storeWith()))
+  await page.settle()
+  const shown = () => page.said().filter((b) => b.startsWith('参数面板') || b.startsWith('喜欢')).length
+  await page.fire('pointerover', 'card2d-stack')
+  const under = shown()
+  // All a browser sends when what was under the pointer is gone: no `pointerout`, by which React tells of a leave.
+  await page.fire('pointerleave', 'card2d-stack')
+  expect({ under, left: shown() }).toEqual({ under: 2, left: 0 })
+})
+
 it('⚙ on a card under the pointer selects it and unfolds the inspector, and on the one selected folds it again', async () => {
   actions.select.mockClear()
   const store = storeWith()

@@ -232,7 +232,7 @@ it.each([
   expect(close.mock.calls.length > 0).toBe(closed)
 })
 
-it('an import notice closes once read after its last missing model is swapped from under the pointer, which never leaves it', async () => {
+it('an import notice whose last missing model is swapped from under the pointer closes once read after the pointer leaves', async () => {
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   const close = vi.fn()
   const store = sample(['mine'])
@@ -240,14 +240,15 @@ it('an import notice closes once read after its last missing model is swapped fr
   try {
     const page = mount(<ImportNotice view={new View()} store={store} report={report} close={close} />)
     await page.settle()
-    // The page says where the pointer is: off the notice once the line it was on is gone.
-    await page.fire('pointerover', 'import-notice', {}, { matches: () => false })
+    await page.fire('pointerover', 'import-notice')
     await page.click('换成默认模型')
     const swapped = Object.values(store.state.doc.nodes).map((n) => {
       const r = n.params['recipe'] as Recipe
       return [n.id, { ...n, params: { ...n.params, recipe: { ...r, model: 'mine' } } }]
     })
     await page.settle(() => store.set({ doc: { ...store.state.doc, nodes: Object.fromEntries(swapped) } }))
+    // All a browser sends when what was under the pointer is gone: no `pointerout`, by which React tells of a leave.
+    await page.fire('pointerleave', 'import-notice')
     await page.settle(() => vi.advanceTimersByTime(READ_MS))
   } finally {
     vi.useRealTimers()

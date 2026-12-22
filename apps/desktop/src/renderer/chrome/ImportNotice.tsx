@@ -17,6 +17,7 @@ import { useLacking } from '../canvas/CardControls'
 import { ModelWays, RemovePart, SwapModel } from '../canvas/RecipeBar'
 import type { View } from '../canvas/view'
 import * as icon from '../icons'
+import { usePointerLeave } from '../pointerLeave'
 import { useStore, type Store } from '../store'
 import { Chip, Status } from '../ui/labels'
 import { overlapsAny } from './overlap'
@@ -46,14 +47,8 @@ export function ImportNotice({ store, view, report, close }: { store: Store; vie
   // Each model's line offers a way forward; a plugin's offers none.
   const offers = models.length > 0
   const [hovered, setHovered] = useState(false)
+  const leave = usePointerLeave(() => setHovered(false))
   const notice = useRef<HTMLDivElement>(null)
-  // The line whose way forward was the last one goes from under the pointer as it is taken, so no pointer event says the
-  // pointer left: as the last offer goes, the page is asked whether the pointer is still on the notice.
-  const offered = useRef(offers)
-  useEffect(() => {
-    if (offered.current && !offers) setHovered(notice.current?.matches(':hover') ?? false)
-    offered.current = offers
-  }, [offers])
   const folded = useYielding(notice, view)
   useEffect(() => {
     if (offers || hovered || folded) return
@@ -62,11 +57,14 @@ export function ImportNotice({ store, view, report, close }: { store: Store; vie
   }, [offers, hovered, folded, close])
   return (
     <div
-      ref={notice}
+      ref={(el) => {
+        notice.current = el
+        return leave.ref(el)
+      }}
       className={`flyout import-notice${folded ? ' folded' : ''}`}
       role="status"
       onPointerEnter={() => setHovered(true)}
-      onPointerLeave={() => setHovered(false)}
+      onPointerLeave={leave.onPointerLeave}
     >
       <h3>
         已导入「{report.name}」
