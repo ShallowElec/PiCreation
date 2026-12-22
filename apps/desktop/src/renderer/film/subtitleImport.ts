@@ -36,6 +36,11 @@ const timestamp = /^(?:(\d{1,}):)?(\d{2}):(\d{2})[.,](\d{3})$/u
  */
 const gap = /(?<=\S)[^\S\n]*\n\s*\n(?=(?:.*\n)?.*-->)|\n{2,}/u
 
+/** Italics, colours, places and karaoke times of SRT and WebVTT, none of which a caption has. */
+const formatting = /<\/?(?:[bciusv]|font|lang|ruby|rt)(?=[\s.>])[^>]*>|<\d[\d:.]*>|\{\\[^}]*\}/giu
+/** The header of a WebVTT file goes on to an empty line, or to the first cue. */
+const vttHeader = /^WEBVTT(?!\S).*(?:\n(?!.*-->).*\S.*)*/u
+
 function readTimestamp(value: string): number | undefined {
   const match = timestamp.exec(value.trim())
   if (!match) return undefined
@@ -55,15 +60,20 @@ function cueFrom(lines: readonly string[]): SubtitleCue | string {
   const end = readTimestamp(to)
   if (start === undefined || end === undefined) return '时间格式不正确'
   if (start >= end) return '结束时间必须晚于开始时间'
-  const text = lines.slice(timeIndex + 1).join('\n')
+  const text = lines
+    .slice(timeIndex + 1)
+    .join('\n')
+    .replace(formatting, '')
   return text.trim() ? { start, end, text } : '没有字幕文字'
 }
 
-/** Parses the interoperable cue subset shared by UTF-8 SRT and WebVTT without changing cue text. */
+/** Parses the interoperable cue subset shared by UTF-8 SRT and WebVTT. The words of a cue stay as they are, line by line. */
 export function parseSubtitles(value: string): ParsedSubtitles {
   const input = value.trim().replace(/\r\n?/gu, '\n')
-  const vtt = /^WEBVTT(?!\S)/u.test(input)
+  const vtt = vttHeader.test(input)
   const read = input
+    .replace(vttHeader, '')
+    .trimStart()
     .split(gap)
     .filter((block) => block.trim() && !(vtt && /^\s*(?:WEBVTT|NOTE|STYLE|REGION)(?!\S)/u.test(block)))
     .map((block) => cueFrom(block.split('\n')))

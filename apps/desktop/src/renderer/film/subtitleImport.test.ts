@@ -54,6 +54,24 @@ it.each(['', 'WEBVTT\n\n'])('keeps the words that follow a line of spaces within
   expect(parseSubtitles(text)).toMatchObject({ cues: [{ text: ' \n潮水退了' }, { text: '潮水退了\n船靠岸了' }], skipped: 0 })
 })
 
+it.each([
+  ['{\\an8}<i>潮水</i>正在\n<font color="#ffffff">退去</font>', '潮水正在\n退去'],
+  ['<v 林晚>走<00:00:00.480><c.loud> 吧</c>', '走 吧'],
+  ['1 < 2 <3 {笑} <船名>', '1 < 2 <3 {笑} <船名>'],
+])('takes the formatting out of %s and leaves its words', (text, words) => {
+  expect(parseSubtitles(`1\n00:00:00,000 --> 00:00:01,000\n${text}`).cues).toMatchObject([{ text: words }])
+})
+
+it.each(['WEBVTT\n', 'WEBVTT - 潮声\nKind: captions\n', 'WEBVTT\n1\n', 'WEBVTT\n\nNOTE 初稿\n\n'])(
+  'finds the first cue after the header %j',
+  (header) => {
+    expect(parseSubtitles(`${header}00:00.500 --> 00:01.500\n潮声\n\n00:02.000 --> 00:03.000\n风声`)).toMatchObject({
+      cues: [{ start: 0.5, text: '潮声' }, { text: '风声' }],
+      skipped: 0,
+    })
+  },
+)
+
 it('checks caption locks and picture bounds before an import can modify the cut', () => {
   expect(() => prepareCaptionImport({ ...cut, locked: ['captions'] }, '1\n00:00:00,000 --> 00:00:01,000\n潮声')).toThrow('字幕轨已锁定')
   expect(() => prepareCaptionImport(cut, '1\n00:00:05,000 --> 00:00:06,000\n潮声')).toThrow('超出画面时长')
