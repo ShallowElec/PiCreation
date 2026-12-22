@@ -340,7 +340,7 @@ test('in the smallest window a refused key’s row on an empty canvas stays on o
   }
 })
 
-test('in the smallest window the other models an empty canvas offers show whole names and their sizes inside the panel', async () => {
+test('in the smallest window the other models an empty canvas offers show whole names and their sizes, the further ways apart below', async () => {
   const { app, window, start } = await smallFirstRun()
   try {
     // Three of one engine, two of them names alike but at their ends.
@@ -368,6 +368,9 @@ test('in the smallest window the other models an empty canvas offers show whole 
         rowInside: true,
       })
     }
+    const folder = (await start.getByRole('button', { name: '选择模型文件夹…', exact: true }).boundingBox())!
+    const engines = (await start.getByRole('button', { name: '引擎与平台', exact: true }).boundingBox())!
+    expect(engines.x - folder.x - folder.width).toBeCloseTo(20, 1)
   } finally {
     await app.close()
   }

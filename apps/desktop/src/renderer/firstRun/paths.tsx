@@ -815,7 +815,7 @@ function OtherModels({ store, offers, offer, pick }: { store: Store; offers: Off
           ))}
         </ul>
       )}
-      <div className="start-under">
+      <div className="start-under start-else">
         <button className="link" onClick={() => void act.models.importPaths('folder')}>
           选择模型文件夹…
         </button>

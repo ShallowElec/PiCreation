@@ -2958,6 +2958,11 @@ p.start-words {
   margin-left: auto;
 }
 
+/* What else makes pictures here, under the other models: far enough apart that each reads as a way of its own. */
+.start-under.start-else {
+  column-gap: 20px;
+}
+
 /* The platforms, or the other models, in the ways' place, under the way back to them. */
 .start-back {
   align-self: flex-start;
