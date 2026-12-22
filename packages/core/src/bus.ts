@@ -56,7 +56,7 @@ export interface Travel {
 
 /**
  * The result of a successful undo or redo: the step's name, how many records keep someone else's later value, and the
- * nodes it changed, added or removed, which a page can show.
+ * nodes it changed, added or removed, in the order the step wrote them, which a page can show.
  */
 export interface Undone {
   label: string
@@ -391,10 +391,12 @@ export class CommandBus {
       this.#commit(doc, actor, command, compact([...applied, ...released]))
       if (outcome === 'conflict')
         return { ...this.#fail('conflict', `${command} of ${entry.label} does not go with later writes`), label: entry.label }
+      const nodes = applied.flatMap((change) => (change.table === 'nodes' ? change.id : []))
       const result: Undone = {
         label: entry.label,
         kept: conflicts.filter((c) => c.kind === 'kept').length,
-        nodes: applied.flatMap((change) => (change.table === 'nodes' ? change.id : [])),
+        // An undo goes through the step from its end.
+        nodes: command === 'undo' ? nodes.reverse() : nodes,
       }
       return { ok: true, result, rev: this.#rev }
     }

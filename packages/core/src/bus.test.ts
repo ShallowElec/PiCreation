@@ -189,6 +189,13 @@ describe('CommandBus', () => {
     expect(Object.values(bus.document.nodes)).toMatchObject([{ id: mine, params: { prompt: 'mine' } }])
   })
 
+  it('names the nodes a step wrote in its order, when it is undone and when it is redone', () => {
+    const { bus, run, create } = setup()
+    const nodes = [create(), create(), create()].reverse()
+    run('node.move', { moves: nodes.map((id) => ({ id, position: { x: 5, y: 5 } })) })
+    for (const travel of ['undo', 'redo'] as const) expect(bus[travel]({ actor: 'user' })).toMatchObject({ ok: true, result: { nodes } })
+  })
+
   it('keeps a later write by someone else to a field the turn wrote, and counts it as kept', () => {
     const { bus, run, create } = setup()
     const agent = { actor: 'agent:s1', turn: 't1' } as const
