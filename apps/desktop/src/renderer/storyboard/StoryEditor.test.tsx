@@ -116,6 +116,9 @@ function storyStore(over: object = {}) {
   return store
 }
 
+/** Where the canvas was left, at a card and a shot, which what is shown on it next takes the place of. */
+const leftAt = { selected: new Set(['before']), focusShot: 's9' }
+
 function savedStoryDocument(title: string, script: string) {
   const film = emptyFilm()
   const episode = { ...film.episodes[0]!, id: 'episode-1', name: '第一场' }
@@ -518,9 +521,10 @@ it('shows real linked canvas thumbnails with error fallback and turns primary CT
   draftHarness.linked = vi.fn((id: string) => (id === 's1' ? 'node-1' : 'node-2'))
   shown.show(<StoryEditor store={store} mode="board" />)
   expect(shown.said()).toContain('定位到画布')
+  store.set(leftAt)
   await shown.click('定位到画布')
   expect(draftHarness.flush).toHaveBeenCalledOnce()
-  expect(store.state.workspace).toBe('canvas')
+  expect(store.state).toMatchObject({ workspace: 'canvas', selected: new Set(['node-1', 'node-2']), focusShot: null })
 })
 
 it('blocks leaving when flush fails, offers retry, and requires confirmation before reload on conflict', async () => {
@@ -753,9 +757,10 @@ it('locks the workspace content with inert during apply/leaving and unlocks for 
   expect('inert' in (shown.tagged('div').find((d) => d.class === 'story-content') ?? {})).toBe(false)
 
   draftHarness.apply = vi.fn(async () => ['node-1'])
+  store.set(leftAt)
   await shown.click('添加到画布')
   expect(draftHarness.apply).toHaveBeenCalledOnce()
-  expect(store.state.workspace).toBe('canvas')
+  expect(store.state).toMatchObject({ workspace: 'canvas', selected: new Set(['node-1']), focusShot: null })
 })
 
 it('prefers generated canvas output over reference preview, keeps reference preview for ungenerated linked cards, and labels references distinctly in both board and script', async () => {

@@ -141,6 +141,7 @@ export interface State {
   home: boolean
   /** The active project workspace. */
   workspace: Workspace
+  /** The shot the page shown last was at, which the next opens at: the selected card's, the one open in 分镜 or 剪辑's. */
   focusShot?: string | null
   /** Canvas world point requested when opening the script workspace from the canvas, cleared once applied. */
   storyAt: { x: number; y: number } | null

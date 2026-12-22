@@ -57,7 +57,7 @@ import { useGesture, usePointerGestures } from './hooks/usePointerGestures'
 import { sourcesFor, usePortPick, type Port } from './hooks/usePortPick'
 import { usePositionGlide } from './hooks/usePositionGlide'
 import { useReview } from './hooks/useReview'
-import { useSelection, useShowNode } from './hooks/useShowNode'
+import { useKeepSelection, useSelection, useShowNode } from './hooks/useShowNode'
 import { comparableOf, NOTHING, useScene } from './hooks/useScene'
 import { useWheel } from './hooks/useWheel'
 import { useKeepGrowingInView, type Navigation } from './navigation'
@@ -435,7 +435,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       },
     })
   }, [store, inDepth, inLibrary, anySelected, inEdit, inMask, inReview, inCompare])
-  useLayoutEffect(() => store.set({ selected }), [store, selected])
+  useKeepSelection(store, selected, byId)
   // The tool rail holds the edit tools for the picture edited and its step chosen.
   const [editedNode, editedStep] = [editing?.node ?? null, editing?.step ?? null]
   useLayoutEffect(() => {

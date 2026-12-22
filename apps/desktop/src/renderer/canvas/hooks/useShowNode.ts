@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { readImage, type ImageParams } from '@picreation/kernel/shared/image'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useStore, type Store } from '../../store'
 import type { Rect } from '../camera'
 import type { Navigation } from '../navigation'
@@ -6,10 +7,39 @@ import { NOTHING } from './useScene'
 
 /**
  * The canvas's selection. Other pages take the canvas's place, so it starts as what was selected when the canvas was
- * left, of which `useScene` leaves out what is gone since; as nothing when such a page asks for a node, which is selected
- * once the camera is there: a card selected before would turn the camera back to itself on the way.
+ * left, of which `useScene` leaves out what is gone since. What such a page was at wins: a shot has its first card
+ * selected, as 分镜's 定位 finds it, unless one of its cards still is, and a shot with no card leaves nothing selected. So
+ * does a node such a page asks for, which is selected once the camera is there: a card selected before would turn the
+ * camera back to itself on the way.
  */
-export const useSelection = (store: Store) => useState<ReadonlySet<string>>(() => (store.state.showNode ? NOTHING : store.state.selected))
+export const useSelection = (store: Store) =>
+  useState<ReadonlySet<string>>(() => {
+    const { showNode, focusShot, selected, doc } = store.state
+    if (showNode) return NOTHING
+    const ofShot = (id: string) => readImage(doc.nodes[id])?.shotId === focusShot
+    if (!focusShot || [...selected].some(ofShot)) return selected
+    const card = Object.keys(doc.nodes).find(ofShot)
+    return card === undefined ? NOTHING : new Set([card])
+  })
+
+/**
+ * Keeps what is selected for what opens away from the canvas and for the canvas's next opening, and the one shot it is
+ * of, which the other pages open at. The shot such a page was at stays until something is selected here, since it may
+ * have no card yet.
+ */
+export function useKeepSelection(
+  store: Store,
+  selected: ReadonlySet<string>,
+  byId: ReadonlyMap<string, { p: Pick<ImageParams, 'shotId'> }>,
+): void {
+  const asked = useRef(store.state.focusShot)
+  const shots = new Set([...selected].map((id) => byId.get(id)?.p.shotId))
+  const shot = shots.size === 1 ? [...shots][0] : undefined
+  useLayoutEffect(() => {
+    if (selected.size > 0) asked.current = null
+    store.set({ selected, focusShot: shot ?? asked.current ?? null })
+  }, [store, selected, shot])
+}
 
 /**
  * A row of the queue or a search hit asks for its picture or text: the camera flies there, a stop Back returns from,

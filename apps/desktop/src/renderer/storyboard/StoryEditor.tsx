@@ -265,7 +265,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     if (!ids.length) return
     setPendingConfirm(null)
     void leave(() => {
-      store.set({ workspace: 'canvas', storyAt: null })
+      store.set({ workspace: 'canvas', storyAt: null, focusShot: null, selected: new Set(ids) })
       void act.bringIntoSight(store, ids).catch(act.failed)
     })
   }
@@ -278,7 +278,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     const at = store.state.storyAt ?? (view ? toWorld(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 }) : { x: 0, y: 0 })
     try {
       const ids = await apply(at)
-      store.set({ workspace: 'canvas', storyAt: null })
+      store.set({ workspace: 'canvas', storyAt: null, focusShot: null, selected: new Set(ids) })
       if (ids.length > 0) void act.bringIntoSight(store, ids).catch(act.failed)
     } catch (reason) {
       setLocalError(reason instanceof Error ? reason.message : '添加到画布失败，请重试')
