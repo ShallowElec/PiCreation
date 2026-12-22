@@ -88,6 +88,8 @@ test('the app quits although what was typed in the script is not saved yet', asy
   // The save is never answered, so the page asks to stay open when the window closes.
   await app.context().route('**/rpc/execute', () => undefined)
   await page.getByRole('main', { name: '剧本' }).getByLabel('场景名称').fill('潮声')
+  // Playwright forgets the process once the app is closed.
+  const child = app.process()
   await app.close()
-  await expect.poll(() => app.process().exitCode).toBe(0)
+  await expect.poll(() => child.exitCode).toBe(0)
 })
