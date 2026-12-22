@@ -10,11 +10,12 @@ import { cardInputIssue, draftBlocker, engineWay, startsFrom } from '../CardCont
  * A new picture's `recipe` while it is written, on its card (DraftCard) or on the empty canvas (Starters): the model it
  * is given once one can run, what keeps it from being made, and what its 生成 button does, which `runKey` holds while
  * it shows, so Ctrl+Enter does it too with the keys elsewhere. `create` makes the picture; `inputs` are the roles it is
- * fed in.
+ * fed in. `picked` says that the person had picked its model before it showed here.
  */
 export function useNewPicture({
   store,
   recipe,
+  picked,
   inputs,
   change,
   create,
@@ -22,6 +23,7 @@ export function useNewPicture({
 }: {
   store: Store
   recipe: Recipe
+  picked?: boolean | undefined
   inputs: readonly Socket[]
   change(update: (recipe: Recipe) => Recipe): void
   create(): void
@@ -35,7 +37,7 @@ export function useNewPicture({
   // The model the picture was given, not picked. One written before any model could run, as in the first seconds after
   // launch, gets the one a new picture would start on once one can; a model the person picked stays, and so does one a
   // ref names, as a model dragged from the 模型库 that nothing here runs: the card says what it lacks.
-  const given = useRef(recipe.model)
+  const given = useRef(picked ? undefined : recipe.model)
   const named = recipe.refs.some((r) => r.kind === 'model')
   const refill = runnable.length > 0 && recipe.model === given.current && !named && !runnable.some((m) => m.id === recipe.model)
   const latest = useRef(change)

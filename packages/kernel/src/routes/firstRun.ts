@@ -133,12 +133,12 @@ export function firstRunRoutes(
       queue.forStarter(files.queued, id)
     },
 
-    async openSampleBoard(ctx) {
+    async openSampleBoard(keep, ctx) {
       if (sampleBoard === undefined) throw new KernelError('unavailable', '这个版本没有附带示例项目')
       // A project made only to start in, still empty and never named, would stay in the library as one more to tell
       // apart from the sample, and in the trash as one more to bring back by mistake; with nothing in it, it goes.
       const { project, bus } = current()
-      const left = UNTITLED.test(project.name) && Object.keys(bus.document.nodes).length === 0 ? project.dir : null
+      const left = !keep && UNTITLED.test(project.name) && Object.keys(bus.document.nodes).length === 0 ? project.dir : null
       // Unpacked as any project file is, into a folder of its own that never lands on one already there. Not through
       // `importProject`, which keeps a person on a server to their own folder: the app's board is outside every one.
       const report = await calls.unpack(sampleBoard, ctx)

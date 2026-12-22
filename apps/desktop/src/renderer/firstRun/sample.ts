@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react'
 import * as act from '../actions'
 import { api } from '../bridge'
+import { startWritten, type Store } from '../store'
 
 /** Whether the app came with a sample board, which does not change while it runs: asked once, again after a failure. */
 let shipped: Promise<boolean> | undefined
@@ -39,11 +40,11 @@ export function useSample(may: boolean): boolean | undefined {
 }
 
 /** Opening the board; the page loads anew once it is open, and until then a second press would open a second copy. */
-export function useOpenSample(): { opening: boolean; open(): void } {
+export function useOpenSample(store: Store): { opening: boolean; open(): void } {
   const [opening, setOpening] = useState(false)
   const open = () => {
     setOpening(true)
-    act.projects.openSampleBoard().catch((error: unknown) => {
+    act.projects.openSampleBoard(startWritten(store.state)).catch((error: unknown) => {
       setOpening(false)
       act.failed(error)
     })

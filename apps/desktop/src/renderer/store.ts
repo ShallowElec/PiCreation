@@ -29,7 +29,7 @@ import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
 import type { Presence, PrincipalInfo, Scope } from '@picreation/kernel/shared/auth'
 import type { DiskInfo, JoinInfo, SignedOutWhy } from '@picreation/kernel/shared/gateway'
-import { runnableModels } from '@picreation/kernel/shared/image'
+import { recipeSchema, runnableModels, type Recipe } from '@picreation/kernel/shared/image'
 import type { DownloadsState, ModelsState } from '@picreation/kernel/shared/models'
 import type { UpdateState } from '../shared/shell'
 import { backgroundKey, DEFAULT_BACKGROUND, restoreBackground, type CanvasBackground } from './background'
@@ -58,6 +58,16 @@ export interface AwaitedStart {
    * picture, the id of the picture it became, or '' while that is being made, when no card shows the start.
    */
   picture?: string
+}
+
+/** What a person wrote and chose on the empty canvas (canvas/Starters.tsx). */
+export interface StartDraft {
+  /** The first picture's recipe, once they wrote or set something of it. */
+  recipe?: Recipe | undefined
+  /** They picked its model, which then stays though nothing can run it. */
+  picked?: boolean | undefined
+  /** The model they picked for this computer to start with under 其他模型, by the id of what it is offered. */
+  offer?: string | undefined
 }
 
 export interface State {
@@ -130,6 +140,11 @@ export interface State {
   navNoticedHere: boolean
   /** The empty canvas shows the ways to start, as nothing can make a picture yet (canvas/Starters.tsx). */
   firstRun: boolean
+  /**
+   * What was written and chosen on the empty canvas, so another page shown in between loses none of it. Not saved in the
+   * project; this window keeps words for when it is opened again (`keepStart`).
+   */
+  start: StartDraft
   /**
    * What the search in the ✦ row looks for (canvas/search.ts); the pictures it does not find step back. Empty while the
    * search is closed. A view setting, not saved.
@@ -398,6 +413,7 @@ export class Store {
       onlyLiked: false,
       navNoticedHere: false,
       firstRun: false,
+      start: {},
       search: '',
       openSearch: false,
       home: false,
@@ -542,7 +558,7 @@ export class Store {
       const changedPerson = backgroundKey(session.principal) !== backgroundKey(this.#state.principal)
       this.set({
         ...fromSession(session),
-        ...(changedPerson ? { background: { ...DEFAULT_BACKGROUND } } : {}),
+        ...(changedPerson ? { background: { ...DEFAULT_BACKGROUND }, start: {} } : {}),
         machines: null,
       })
       if (changedPerson)
@@ -586,6 +602,50 @@ export function keepFolds(store: Store, storage: Pick<Storage, 'getItem' | 'setI
     storage.setItem(FOLDED, JSON.stringify(last))
   })
 }
+
+/** Where a window keeps what was written on the empty canvas of the project in `dir`. */
+const startKey = (dir: string) => `picreation.start.${dir}`
+
+/**
+ * Takes what `storage` kept of what the person wrote on the open project's empty canvas (`State.start`), then keeps it
+ * there as it changes, while it holds words: the page loads anew with each project it opens, and they are there again
+ * when the person comes back to this one, as from the sample. A project without words is cleared away then, and a new
+ * one may get its folder.
+ */
+export function keepStart(store: Store, storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>): void {
+  const key = startKey(store.state.project.dir)
+  /** Whose it is: on a server someone else may sign in here next. */
+  const person = () => store.state.principal.account ?? store.state.principal.id
+  const { by, recipe, picked, offer } = JSON.parse(storage.getItem(key) ?? '{}') as StartDraft & { by?: string }
+  if (by === person()) {
+    // One an older version of the app wrote may not fit this one.
+    const read = recipeSchema.safeParse(recipe)
+    store.set({ start: { ...(read.success && { recipe: read.data, picked }), offer } })
+  }
+  let last = store.state.start
+  store.subscribe(() => {
+    if (store.state.start === last) return
+    last = store.state.start
+    if (startWritten(store.state)) storage.setItem(key, JSON.stringify({ ...last, by: person() }))
+    else storage.removeItem(key)
+  })
+}
+
+/**
+ * Drops what this window keeps of the empty canvas of the project in `dir`, deleted since: a new one may get its folder.
+ * What it returns puts it back, for 撤销.
+ */
+export function dropStart(dir: string): () => void {
+  const key = startKey(dir)
+  const kept = sessionStorage.getItem(key)
+  sessionStorage.removeItem(key)
+  return () => {
+    if (kept !== null) sessionStorage.setItem(key, kept)
+  }
+}
+
+/** Whether the empty canvas's field holds words, which only this page knows of. */
+export const startWritten = (state: Pick<State, 'start'>): boolean => !!state.start.recipe?.prompt.trim()
 
 /**
  * Whether what the sample board's pictures lack waits to be told: on the page that opened it, until a card of it is
@@ -665,6 +725,7 @@ export async function connect(options: { imported?: boolean } = {}): Promise<Sto
   }
   const ready = new Store(session, updates)
   keepFolds(ready, localStorage)
+  keepStart(ready, sessionStorage)
   void restoreBackground(ready).catch((error: unknown) => console.warn('[background] could not restore device background:', error))
   for (const update of early) ready.update(update)
   ready.set(earlySlices)

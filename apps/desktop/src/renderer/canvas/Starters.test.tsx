@@ -50,7 +50,8 @@ const canvas = { make: vi.fn(), wait: vi.fn(), script: vi.fn(), board: vi.fn(), 
 
 /**
  * The panel over an empty canvas where something can make a picture (`able`) or nothing can, for a person who holds
- * `scopes`; `fresh` while the canvas has held nothing since it opened. `becomes` tells it of an engine that now can.
+ * `scopes`; `fresh` while the canvas has held nothing since it opened. `becomesAble` tells it of an engine that now can,
+ * and `again` shows another page in its place and then the panel again, as going to 剧本 and back does.
  */
 async function start(able: boolean | undefined, { fresh = true, scopes = ['view', 'edit', 'run', 'own'] as Scope[] } = {}) {
   vi.spyOn(api, 'firstRun').mockResolvedValue(MACHINE)
@@ -83,7 +84,12 @@ async function start(able: boolean | undefined, { fresh = true, scopes = ['view'
       store.set({ backend: backend(true) as never })
       page.show(panel(true))
     })
-  return { page, store, becomesAble }
+  const again = async () => {
+    page.show(null)
+    page.show(panel(able))
+    await page.settle()
+  }
+  return { page, store, becomesAble, again }
 }
 
 it('the empty canvas of a page that may only look says it is empty and offers nothing to start', async () => {
@@ -171,6 +177,25 @@ it('once something can make a picture the field has the keys again, with the wor
   const focused = page.focused()
   await page.click('生成')
   expect([focused, canvas.make.mock.calls]).toEqual(['提示词', [[expect.objectContaining({ prompt: '海边的灯塔', model: 'm' })]]])
+})
+
+it('the words and the model picked stay while another page shows, though nothing runs that model then', async () => {
+  const { page, store, again } = await start(true)
+  /** A second engine with a model of its own, beside the one that can make pictures. */
+  const withFlux = (ready: boolean) => {
+    const { models, backends, ...rest } = backend(true)
+    const flux = { ...models[0], id: 'n', name: 'Flux', backend: 'c' }
+    return { ...rest, models: [...models, flux], backends: [...backends, { id: 'c', name: '二号', plugin: 'q', ready, offers }] } as never
+  }
+  await page.settle(() => store.set({ backend: withFlux(true) }))
+  await page.type('提示词', '海边的灯塔')
+  await page.click('SDXL')
+  await page.click('Flux')
+  await page.settle(() => store.set({ backend: withFlux(false) }))
+  await again()
+  await page.settle(() => store.set({ backend: withFlux(true) }))
+  await page.click('生成')
+  expect(canvas.make.mock.calls).toEqual([[expect.objectContaining({ prompt: '海边的灯塔', model: 'n' })]])
 })
 
 it('the 引擎与平台 icon is told to rest its mark while the ways to start show, and only then', async () => {

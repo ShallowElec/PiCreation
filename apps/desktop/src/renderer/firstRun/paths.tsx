@@ -877,7 +877,7 @@ export function StartWays({
   const { lookup, recheck } = useLookup()
   const known = member || lookup instanceof Error ? undefined : lookup
   const offers = useOffers(store, known)
-  const [chosen, setChosen] = useState<string>()
+  const chosen = useStore(store, (s) => s.start.offer)
   const [view, setView] = useState<'ways' | 'cloud' | 'models'>(() =>
     imagePlatforms(store.state.backend).some((b) => platformState(b) !== 'none') ? 'cloud' : 'ways',
   )
@@ -913,7 +913,7 @@ export function StartWays({
             offers={offers}
             offer={offer}
             pick={(id) => {
-              setChosen(id)
+              store.set({ start: { ...store.state.start, offer: id } })
               go('ways')
             }}
           />

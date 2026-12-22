@@ -390,6 +390,45 @@ test('下载 on an empty canvas makes a new picture of the words typed so far, w
   }
 })
 
+test('what was typed and picked on an empty canvas is there after 剧本, the project page and the sample', async () => {
+  const { app, window, start } = await smallFirstRun()
+  try {
+    const other = 'Stable Diffusion 3.5 Medium'
+    await offerPlans(app, window, [plan('sdxl', 'SDXL Base 1.0', 12), plan('sd35', other, 10)])
+    const field = start.getByRole('textbox', { name: '提示词', exact: true })
+    await field.fill('雾中灯塔')
+    await start.getByRole('button', { name: '其他模型', exact: true }).click()
+    await start.getByRole('radio', { name: other }).click()
+    const there = async (words: string) => {
+      await expect(field).toHaveValue(words)
+      await expect(start.getByText(other, { exact: true })).toBeVisible()
+    }
+    const views = window.getByRole('navigation', { name: '视图' })
+    await views.getByRole('button', { name: '剧本', exact: true }).click()
+    await expect(start).toHaveCount(0)
+    await views.getByRole('button', { name: '画布', exact: true }).click()
+    await there('雾中灯塔')
+    // The field has the keys again, and one goes on after its words.
+    await expect(field).toBeFocused()
+    await window.keyboard.type('，雨夜')
+    await there('雾中灯塔，雨夜')
+
+    const home = window.getByRole('main', { name: '项目', exact: true })
+    const itsCard = home.getByRole('button', { name: '打开「未命名项目」', exact: true })
+    await window.getByRole('button', { name: '项目', exact: true }).click()
+    await itsCard.click()
+    await there('雾中灯塔，雨夜')
+    // The sample opens as another project, which loads the page anew.
+    await start.getByRole('button', { name: '打开示例', exact: true }).click()
+    await expect(node(window, '海边灯塔')).toBeVisible()
+    await window.getByRole('button', { name: '项目', exact: true }).click()
+    await itsCard.click()
+    await there('雾中灯塔，雨夜')
+  } finally {
+    await app.close()
+  }
+})
+
 test('while a clear on an empty canvas’s platform waits to be confirmed, 确认清除 and 取消 stand apart as two links', async () => {
   const platforms = fileURLToPath(new URL('./fixtures/platforms', import.meta.url))
   const { app, start } = await smallFirstRun({ PICREATION_PLUGIN_DIRS: platforms })

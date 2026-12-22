@@ -1,5 +1,6 @@
 import type { ProjectSummary, Session } from '@picreation/kernel/shared/api'
 import type { FirstRunInfo } from '@picreation/kernel/shared/firstRun'
+import type { Recipe } from '@picreation/kernel/shared/image'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import * as act from '../actions'
@@ -170,12 +171,16 @@ it('lists the open project once it holds something or has a name, and until then
   expect(create).toHaveBeenCalledOnce()
 })
 
-it('lists the open project though it is empty, and makes another, while people are let into it', async () => {
+it.each<[string, (store: Store) => void]>([
+  ['people are let into it', () => vi.mocked(useHosting).mockReturnValue(true)],
+  ['its empty canvas holds words', (store) => store.set({ start: { recipe: { prompt: '海边的灯塔' } as Recipe } })],
+])('lists the open project though it is empty, and makes another, while %s', async (_, holding) => {
   const empty = { name: '未命名项目', dir: '/projects/empty' }
   vi.spyOn(api, 'listProjects').mockResolvedValue([item({ ...empty, open: true, pictures: 0, bytes: 0, cover: undefined })])
-  vi.mocked(useHosting).mockReturnValue(true)
   const create = vi.spyOn(act.projects, 'create').mockResolvedValue(undefined)
-  const page = mount(<ProjectsHome store={homeStore({ project: empty })} />)
+  const store = homeStore({ project: empty })
+  holding(store)
+  const page = mount(<ProjectsHome store={store} />)
   await page.settle()
 
   expect(page.headings()).toEqual(['项目', '未命名项目'])

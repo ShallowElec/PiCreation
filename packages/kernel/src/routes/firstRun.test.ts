@@ -216,7 +216,7 @@ it.each<[string, Principal, (clients: Clients) => void, boolean]>([
   const leave = clients.connect('tab', principal)
   before(clients)
   const { routes } = serve({ gateway, clients, sampleBoard: '/app/sample.picreation' })
-  await routes.openSampleBoard({ principal, client: 'tab' })
+  await routes.openSampleBoard(undefined, { principal, client: 'tab' })
   // Not while the page that asked is still there, waiting for the answer to go to the sample.
   expect(gateway.ask).not.toHaveBeenCalled()
   leave()

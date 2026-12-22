@@ -137,8 +137,10 @@ class FakeNode {
     this.focus()
   }
   close = () => this.removeAttribute('open')
-  // Nor is any text selected: a field that selects what it holds as it gets the keys, as a slider's value does, does not.
+  // Nor is any text selected, and no caret moves: a field that selects what it holds as it gets the keys, as a slider's
+  // value does, does not.
   select = () => undefined
+  setSelectionRange = () => undefined
   getContext = () => new Proxy({}, { get: () => () => undefined })
   toBlob(done: (blob: Blob) => void) {
     done(new Blob([], { type: 'image/png' }))

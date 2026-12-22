@@ -20,7 +20,7 @@ import { useOpenSample, useSample } from '../firstRun/sample'
 import * as icon from '../icons'
 import { jump, placeAt } from '../places/places'
 import { pickPath } from '../shell'
-import { holds, useStore, type Store } from '../store'
+import { holds, startWritten, useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { SearchField } from '../ui/inputs'
 import { Card, Chip, Empty, StatusDot } from '../ui/labels'
@@ -153,7 +153,7 @@ export function ProjectsHome({ store }: { store: Store }) {
   const [draggingFile, setDraggingFile] = useState(false)
   const scroll = useRef<HTMLDivElement>(null)
   const restoringScroll = useRef<number | null>(view.scrollTop)
-  const opener = useOpenSample()
+  const opener = useOpenSample(store)
 
   useEffect(() => {
     const next = readView(organizationKey)
@@ -205,8 +205,10 @@ export function ProjectsHome({ store }: { store: Store }) {
   }, [refresh])
 
   const merged = useMemo(() => (summaries ? mergeCurrentProject(summaries, project, doc) : []), [summaries, project, doc])
-  // By what the list says of it, and while no one else is in it: another window may have named it since.
-  const blank = hosting ? undefined : summaries?.find((p) => isBlank(p, project, doc))?.dir
+  // By what the list says of it, as another window may have named it since; not while someone else is in it, or its
+  // empty canvas holds words.
+  const written = useStore(store, startWritten)
+  const blank = hosting || written ? undefined : summaries?.find((p) => isBlank(p, project, doc))?.dir
   const listed = useMemo(() => merged.filter((p) => p.dir !== blank && !hidden.has(p.dir)), [merged, blank, hidden])
   const filters = useMemo(() => homeFilters(listed, organization), [listed, organization])
   const scope = filters.some((filter) => filter.scope === view.scope) ? view.scope : 'all'

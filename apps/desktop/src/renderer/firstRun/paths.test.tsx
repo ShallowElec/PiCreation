@@ -245,6 +245,16 @@ it('a model recommended where no plan fits is offered under 其他模型, and on
   expect(white(page)).toEqual(['下载 9.4 GB'])
 })
 
+it('a model picked under 其他模型 is still the one to download after another page was shown', async () => {
+  const { page, store } = await ways({ alternatives: [{ name: 'SD 1.5', vramGb: 6, bytes: 2e9 }] })
+  await page.click('其他模型')
+  await pick(page, 'SD 1.5')
+  page.show(null)
+  page.show(<StartWays store={store} started={() => undefined} />)
+  await page.settle()
+  expect(white(page)).toEqual(['下载 4.0 GB'])
+})
+
 it('leads with the engine recommended for this machine and its model, with its licence, and downloads both', async () => {
   const call = vi.spyOn(api, 'libraryCall').mockResolvedValue(undefined)
   const plan = vi.spyOn(api, 'startStarter').mockResolvedValue(undefined)

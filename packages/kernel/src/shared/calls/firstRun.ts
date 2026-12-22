@@ -22,7 +22,9 @@ export const firstRunCalls = {
   startStarter: call('admin', z.string()).returns(),
   /**
    * Opens the sample board the app came with as a new project of the projects folder, a copy each time, so the board
-   * itself never changes. Fails with `unavailable` when the app came without one.
+   * itself never changes. The project it is opened from is deleted while it is empty and was never named, unless the
+   * caller asks to keep it, as a page does that holds words written for it. Fails with `unavailable` when the app came
+   * without one.
    */
-  openSampleBoard: call('own').returns<ImportReport>(),
+  openSampleBoard: call('own', z.boolean().optional()).returns<ImportReport>(),
 } satisfies CallTable

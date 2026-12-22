@@ -69,7 +69,11 @@ export function Text({
   const ref = useRef<HTMLTextAreaElement>(null)
   useEffect(() => setDraft(value), [value])
   useEffect(() => {
-    if (focus) ref.current?.focus()
+    const el = ref.current
+    if (!focus || !el || el === document.activeElement) return
+    el.focus()
+    // The person goes on after the words it is drawn with, which its caret would stand before.
+    el.setSelectionRange(el.textLength, el.textLength)
   }, [focus])
   useCommitOnLeave(draft, value, onCommit)
   useEffect(() => {

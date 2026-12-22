@@ -56,11 +56,17 @@ function Start({ store, able, fresh, runKey, make, wait, script, board, add, pas
   // The sample board opens as a project of one's own, which an editor of someone else's projects may not make.
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
   const sample = useSample(mayOwn && !able)
-  const opener = useOpenSample()
-  const [recipe, setRecipe] = useState(() => act.newRecipe(store))
+  const opener = useOpenSample(store)
+  const start = useStore(store, (s) => s.start)
+  const [given] = useState(() => act.newRecipe(store))
+  const recipe = start.recipe ?? given
+  const change = (update: (recipe: Recipe) => Recipe, picks = false) => {
+    const { recipe = given, picked, offer } = store.state.start
+    store.set({ start: { recipe: update(recipe), picked: picked || picks, offer } })
+  }
   /** The white one of the ways to start, which Enter in the field leads to. */
   const lead = useRef<HTMLButtonElement>(null)
-  const write = (prompt: string) => setRecipe((r) => ({ ...r, prompt }))
+  const write = (prompt: string) => change((r) => ({ ...r, prompt }))
   const prompted = !able || takes(backend, recipe).prompt
   // The ways to start say what is missing, which the 引擎与平台 icon then does not repeat with its mark.
   useEffect(() => {
@@ -114,7 +120,8 @@ function Start({ store, able, fresh, runKey, make, wait, script, board, add, pas
           <Settings
             store={store}
             recipe={recipe}
-            change={setRecipe}
+            picked={start.picked}
+            change={change}
             wordless={prompted && !recipe.prompt.trim()}
             make={make}
             runKey={runKey}
@@ -171,6 +178,7 @@ function Start({ store, able, fresh, runKey, make, wait, script, board, add, pas
 function Settings({
   store,
   recipe,
+  picked,
   change,
   wordless,
   make,
@@ -178,19 +186,26 @@ function Settings({
 }: {
   store: Store
   recipe: Recipe
-  change(update: (recipe: Recipe) => Recipe): void
+  picked: boolean | undefined
+  /** `picks` says that the change is the person picking its model. */
+  change(update: (recipe: Recipe) => Recipe, picks?: boolean): void
   wordless: boolean
 } & Pick<Starting, 'make' | 'runKey'>) {
   const backend = useStore(store, (s) => s.backend)
   const { blocked, issue, choosing, menu, go } = useNewPicture({
     store,
     recipe,
+    picked,
     inputs: [],
     change,
     create: () => !wordless && make(recipe),
     runKey,
   })
-  const edit: act.RecipeEdit = { set: (patch) => change((r) => ({ ...r, ...patch })), roles: () => [], inputs: () => [] }
+  const edit: act.RecipeEdit = {
+    set: (patch) => change((r) => ({ ...r, ...patch }), patch.model !== undefined && patch.model !== recipe.model),
+    roles: () => [],
+    inputs: () => [],
+  }
   return (
     <div className="card2d-row start-row">
       <RecipeChips store={store} edit={edit} recipe={recipe} choosing={choosing} />

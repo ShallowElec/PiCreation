@@ -10,7 +10,7 @@ import { BUNDLE_EXTENSION } from '@picreation/kernel/shared/calls/bundle'
 import { api, uploadProject } from '../bridge'
 import { bytes } from '../chrome/settings/primitives'
 import { pickPath, serverPath, serverShell, shell } from '../shell'
-import { reloadAfter, type Store } from '../store'
+import { dropStart, reloadAfter, type Store } from '../store'
 import { toast } from '../toast'
 import { failed } from './commands'
 import { chooseFile, download } from './files'
@@ -133,8 +133,13 @@ export const projects = {
   /** Moves the project to the trash; `listed` lists the projects again, after the move and after 撤销. */
   async trash(p: Listed, listed: () => void): Promise<void> {
     const { batch } = await api.trashProject(p.dir)
+    const putBack = dropStart(p.dir)
     listed()
-    toast(`已删除「${p.name}」`, ACTION_MS, { label: '撤销', run: () => void api.restoreProject(batch).then(listed, failed) })
+    const restored = () => {
+      putBack()
+      listed()
+    }
+    toast(`已删除「${p.name}」`, ACTION_MS, { label: '撤销', run: () => void api.restoreProject(batch).then(restored, failed) })
   },
 
   /**
@@ -181,8 +186,8 @@ export const projects = {
 
   importFile: (file: File): Promise<void> => importFrom({ file }),
 
-  /** Opens the sample board the app came with as a new project. */
-  openSampleBoard: (): Promise<void> => opened(() => api.openSampleBoard()),
+  /** Opens the sample board the app came with as a new project; with `keep` the open one stays though nothing is in it. */
+  openSampleBoard: (keep: boolean): Promise<void> => opened(() => api.openSampleBoard(keep)),
 
   /**
    * Asks for a project file on the kernel's machine and imports it; a desktop window on a server asks for one on this
