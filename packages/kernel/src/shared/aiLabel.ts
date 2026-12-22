@@ -255,3 +255,9 @@ function webp(bytes: Uint8Array, label: string): Uint8Array {
  */
 export const labelledPicture = async (bytes: Uint8Array, label: string): Promise<Uint8Array> =>
   (bytes[0] === 0x89 ? png : bytes[0] === 0xff ? jpeg : webp)(bytes, label)
+
+/** `drawn`, the picture of the file `source` as another file, with the label that one carries. */
+export async function relabelled(drawn: Uint8Array, source: Uint8Array): Promise<Uint8Array> {
+  const label = await pictureLabel(source)
+  return label === undefined ? drawn : labelledPicture(drawn, label)
+}

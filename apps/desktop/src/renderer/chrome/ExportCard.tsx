@@ -411,6 +411,11 @@ function Written({ store, result }: { store: Store; result: ExportResult }) {
         已保存 {result.files} 个文件，共 {bytes(result.bytes)}
       </span>
       <small className="path">{shownPath(result.folder, root)}</small>
+      {result.unlabelled && (
+        <div className="deliver-warn">
+          <span>{result.unlabelled} 个文件未写入 AI 标识：不支持的文件结构</span>
+        </div>
+      )}
       <Reveal path={result.folder} link="link" />
     </div>
   )
@@ -562,7 +567,7 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
         <Option
           label="生成参数"
           note={
-            o.metadata ? 'PNG 写入文本块，JPEG 与 WebP 写入 XMP，包含全部生成参数和编辑步骤。' : '不写入任何元数据，也不保留色彩配置文件。'
+            o.metadata ? 'PNG 写入文本块，JPEG 与 WebP 写入 XMP，包含全部生成参数和编辑步骤。' : '不写入生成参数，也不保留色彩配置文件。'
           }
         >
           <Choice

@@ -2,15 +2,29 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { API_VERSION, type ModelEntry } from '@picreation/plugin-api'
 import sharp, { type Sharp } from 'sharp'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { extract } from './extract'
 import { createKernel, type Kernel } from './kernel'
+import { fileSays } from './label/file'
+import { aiLabel, APP, labelledPicture } from './shared/aiLabel'
 import type { BackendInfo, RunState } from './shared/api'
 import { NAMING, type ExportOptions } from './shared/delivery'
-import { defaultRecipe, fitChange, fitRecipe, IMAGE, inputEdges, PROMPT, readImage, type ImageParams, type Recipe } from './shared/image'
+import {
+  defaultRecipe,
+  fitChange,
+  fitRecipe,
+  IMAGE,
+  inputEdges,
+  PROMPT,
+  readImage,
+  type ImageParams,
+  type Recipe,
+  type Result,
+} from './shared/image'
 import { TEXT, TEXT_OUT } from './shared/text'
 import { readiness } from './shared/readiness'
 import { importRecipes, recipeFile } from './shared/recipe'
@@ -96,14 +110,19 @@ const recipe = (prompt: string, seed: number): Recipe => ({
 
 /** Adds a picture of `width`×`height` that was made from a recipe (or imported, without one); returns its id. */
 async function picture(name: string, made: Recipe | null, width = 64, height = 48, at = { x: 0, y: 0 }): Promise<string> {
-  const png = await sharp({ create: { width, height, channels: 3, background: '#c0603a' } })
+  // A project keeps a file once, so one brought in must not be the same as one that was made.
+  const png = await sharp({ create: { width, height, channels: 3, background: made ? '#c0603a' : '#3ac060' } })
     .png()
     .toBuffer()
-  const asset = await kernel.importImage(new Uint8Array(png))
+  return card(name, made, { asset: await kernel.importImage(new Uint8Array(png)), width, height }, at)
+}
+
+/** Adds a card that shows `file`, made from a recipe or, without one, imported; returns its id. */
+async function card(name: string, made: Recipe | null, file: Result, at = { x: 0, y: 0 }): Promise<string> {
   const params: ImageParams = {
     name,
     recipe: made,
-    results: [{ asset, width, height, ...(made ? { made: { recipe: made, inputs: [], seed: made.seed ?? 7 } } : {}) }],
+    results: [{ ...file, ...(made ? { made: { recipe: made, inputs: [], seed: made.seed ?? 7 } } : {}) }],
     current: 0,
     size: 260,
     steps: [],
@@ -156,8 +175,73 @@ describe('exporting pictures', () => {
     for (const format of ['jpeg', 'webp'] as const) expect((await read(format, true)).xmp?.toString()).toContain('雾中灯塔')
     for (const format of ['png', 'jpeg', 'webp'] as const) {
       const bare = await read(format, false)
-      expect([bare.comments, bare.xmp, bare.exif, bare.icc]).toEqual([undefined, undefined, undefined, undefined])
+      expect([bare.comments, bare.exif, bare.icc]).toEqual([undefined, undefined, undefined])
+      expect(bare.xmp?.toString()).not.toContain('雾中灯塔')
     }
+  })
+
+  it.each([
+    ['png', true],
+    ['png', false],
+    ['jpeg', true],
+    ['jpeg', false],
+    ['webp', true],
+    ['webp', false],
+  ] as const)(
+    'says once in a %s file that a model made it, with its recipe or not (%s), and says nothing of a photo',
+    async (format, metadata) => {
+      const png = await sharp({ create: { width: 64, height: 48, channels: 3, background: '#38c' } })
+        .png()
+        .toBuffer()
+      const theirs = aiLabel('acme.cloud', 'theirs')
+      const labelled = await kernel.importImage(await labelledPicture(png, theirs))
+      const ids = [
+        // Its file is from before files were labelled: only the project knows.
+        await picture('a', recipe('雾中灯塔', 11)),
+        await card('b', recipe('雾中灯塔', 11), { asset: labelled, width: 64, height: 48 }),
+        await picture('c', null),
+      ]
+      const own = readImage((await kernel.session()).document.nodes[ids[0]!])!.results[0]!.asset
+      const out = await folder()
+      await kernel.exportPictures(options(ids, { format, metadata }), out, 'job')
+      const files = (await readdir(out)).sort().map((name) => join(out, name))
+      expect((await Promise.all(files.map(fileSays))).map((said) => said.label)).toEqual([
+        aiLabel(APP, own.slice(0, 32)),
+        theirs,
+        undefined,
+      ])
+      const xmp = await Promise.all(files.slice(0, 2).map(async (file) => String((await sharp(file).metadata()).xmp)))
+      expect(xmp.map((text) => text.split('Label').length - 1)).toEqual([1, 1])
+    },
+  )
+
+  it('labels a sound the project holds without a label in the copy, and counts one whose file takes none', async () => {
+    const chunk = (type: string, text = '') => {
+      const data = Buffer.from(text)
+      const size = Buffer.alloc(4)
+      size.writeUInt32LE(data.length)
+      return Buffer.concat([Buffer.from(type), size, data])
+    }
+    const sound = async (name: string, ...chunks: Buffer[]) => {
+      const wav = Buffer.concat([chunk('RIFF', 'WAVE'), ...chunks])
+      wav.writeUInt32LE(wav.length - 8, 4)
+      const asset = await kernel.importMedia(Readable.from(wav))
+      return card(name, recipe('海浪', 3), { asset, kind: 'audio', width: 64, height: 48, duration: 1 })
+    }
+    // Content credentials are signed over the file, so storing it changed nothing.
+    const ids = [
+      await sound('a', chunk('data', '海浪')),
+      await sound('b', chunk('C2PA', '证书'), chunk('data', '海浪')),
+      await sound('c', chunk('fmt ')),
+    ]
+    const out = await folder()
+    expect(await kernel.exportPictures(options(ids), out, 'job')).toMatchObject({ files: 3, unlabelled: 1 })
+    const said = await Promise.all(['a.wav', 'b.wav', 'c.wav'].map((name) => fileSays(join(out, name))))
+    expect(said.map(({ label }) => label && (JSON.parse(label) as { ContentProducer: string }).ContentProducer)).toEqual([
+      APP,
+      APP,
+      undefined,
+    ])
   })
 
   it('names files by the naming rule, and never writes over a file already in the folder', async () => {
@@ -326,6 +410,20 @@ describe('contact sheets', () => {
     expect(tall.width).toBeLessThan(400)
     expect(tall.height).toBeGreaterThan(600)
     expect((await sheet(3, 400)).width).toBeGreaterThan(1200)
+  })
+
+  it.each([
+    ['a label of its own with a picture in it that a model made', recipe('a', 1), APP],
+    ['none when all of its pictures were brought in', null, undefined],
+  ])('have %s', async (_, made, producer) => {
+    const ids = [await picture('照片', null), await picture('图', made)]
+    const out = await folder()
+    await kernel.saveSheet(
+      { pictures: ids.map((node) => ({ node })), title: '', columns: 2, tile: 96, background: 'white', format: 'webp' },
+      out,
+    )
+    const { label } = await fileSays(join(out, (await readdir(out))[0]!))
+    expect(label && (JSON.parse(label) as { ContentProducer: string }).ContentProducer).toBe(producer)
   })
 
   it('names a model missing from the library as the recipe does, never by its hash', async () => {

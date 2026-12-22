@@ -352,6 +352,17 @@ it.each([
   expect([saveDownload.mock.calls, card.page.text().includes('已保存灯塔.png')]).toEqual([[[path, again]], true])
 })
 
+it('says how many of the files it saved went without the AI label, and why', async () => {
+  const card = await shareCard({ shell: desktop(OFF) })
+  const folder = '/home/阿明/交付'
+  card.store.set({ preferences: { ...card.store.state.preferences, exportFolder: folder } })
+  const [{ openDelivery }, { api }] = await Promise.all([import('./ExportCard'), import('../bridge')])
+  vi.spyOn(api, 'exportPictures').mockResolvedValue({ files: 2, bytes: 2000, folder, unlabelled: 1 })
+  await card.page.settle(() => openDelivery(card.store, 'export', { picks: [{ node: 'a' }, { node: 'b' }] }))
+  await card.page.click('保存到上次的文件夹')
+  expect(card.page.text()).toContain('1 个文件未写入 AI 标识：不支持的文件结构')
+})
+
 it('says the sheet preview failed when it could not be made, rather than that it is coming', async () => {
   const card = await shareCard()
   const [{ openDelivery }, { api }] = await Promise.all([import('./ExportCard'), import('../bridge')])

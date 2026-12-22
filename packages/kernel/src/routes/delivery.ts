@@ -11,6 +11,7 @@ import {
   resolvePictures,
   settingsMetas,
   type MadeRecord,
+  type Making,
   type Picture,
 } from '../delivery'
 import { jailed, ownersOnly } from '../jail'
@@ -59,8 +60,12 @@ export class PreparedDownloads {
 }
 
 export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads): Handlers<typeof deliveryCalls> {
-  const { current, backends, library, shares, emit, formats, steps, logs } = parts
-  const embed = formats.embed.bind(formats)
+  const { current, backends, library, shares, emit, formats, steps, logs, temp } = parts
+  const making: Making = {
+    embed: formats.embed.bind(formats),
+    temp,
+    unlabelled: (why) => logs.add('kernel', 'warn', `exported a file without its AI label: ${why}`),
+  }
   // Which models there are is the same for everyone; whose choices order them does not matter here.
   const modelName = (recipe: Recipe) => modelTitle(backends.info(OWNER).models, library.list(), recipe)
   const fields = (kind: string) => steps.contribution(kind)
@@ -91,6 +96,7 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
       assetPath,
       modelName,
       fields,
+      (asset) => s.labelOf([asset]),
       describedFor === undefined ? undefined : describe,
     )
     if (found.length === 0) throw new KernelError('refused', '所选图片都还没有结果')
@@ -102,7 +108,7 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
       const folder = await jailed(ctx.principal, given)
       const pictures = await picturesOf(options.pictures, options.metadata ? accountOf(ctx.principal) : undefined)
       const total = pictures.length
-      return exportToFolder(pictures, options, folder, (done) => emit('export', { job, done, total }), embed)
+      return exportToFolder(pictures, options, folder, (done) => emit('export', { job, done, total }), making)
     },
     async saveSheet(options, given, ctx) {
       const dir = await jailed(ctx.principal, given)
@@ -132,14 +138,14 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
       if (kind === 'file' && 'naming' in options) {
         const [picture, ...others] = await picturesOf(options.pictures, describedFor)
         if (!picture || others.length) throw new KernelError('invalid', 'a file download is of one picture')
-        const file = exportFile(picture, options, embed)
+        const file = exportFile(picture, options, making)
         download = { name: file.name, type: file.type, send: async (write) => write(await file.bytes()) }
       } else if (kind === 'zip' && 'naming' in options) {
         const pictures = await picturesOf(options.pictures, describedFor)
         download = {
           name: `${current().project.name} ${stamp}.zip`,
           type: 'application/zip',
-          send: (write) => exportZip(pictures, options, write, embed),
+          send: (write) => exportZip(pictures, options, write, making),
         }
       } else if (kind === 'sheet' && 'columns' in options) {
         const pictures = await picturesOf(options.pictures)
