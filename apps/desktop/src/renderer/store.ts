@@ -155,8 +155,8 @@ export interface State {
   /** The empty canvas shows the ways to start, as nothing can make a picture yet (canvas/Starters.tsx). */
   firstRun: boolean
   /**
-   * What was written and chosen on the empty canvas, so another page shown in between loses none of it, until a new
-   * picture is made. Not saved in the project; this window keeps words for when it is opened again (`keepStart`).
+   * What was written and chosen on the empty canvas, so another page shown in between loses none of it, until a picture
+   * is made of it. Not saved in the project; this window keeps words for when it is opened again (`keepStart`).
    */
   start: StartDraft
   /**

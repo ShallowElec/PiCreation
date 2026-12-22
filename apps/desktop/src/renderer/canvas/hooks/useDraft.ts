@@ -423,10 +423,10 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       setMaking(true)
       const id = await act.createPicture(store, hidden ? { ...d, recipe: { ...d.recipe, prompt: '' } } : d, start && !several)
       void store.caughtUp().then(() => setMaking(false))
-      // What was written on the empty canvas is used: emptied again, it begins anew.
-      if (id) store.set({ start: {} })
       // Not made, it is written on as it was, on this canvas or, gone by now as with its project, on the next.
-      else store.set({ keptDraft: d })
+      if (!id) store.set({ keptDraft: d })
+      // What was written on the empty canvas is used: emptied again, it begins anew. Made with other words, it is not.
+      else if (!hidden && d.recipe.prompt === store.state.start.recipe?.prompt) store.set({ start: {} })
       const now = store.state.awaitingStart
       if (id && carried && now?.ask === carried.ask) store.set({ awaitingStart: { ...now, picture: id } })
       if (firstPicture && id) store.set({ inspectorFolded: true })
