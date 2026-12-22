@@ -47,9 +47,31 @@ it('rejects malformed subtitle timing instead of creating a shifted cue', () => 
   expect(() => parseSubtitles('1\n00:00:03,000 --> 00:00:01,000\n倒放')).toThrow('结束时间必须晚于开始时间')
 })
 
+it.each(['', 'WEBVTT\n\n'])('keeps the words that follow a line of spaces within a cue', (header) => {
+  const text = `${header}00:00:00.160 --> 00:00:02.869\n \n潮水退了\n\n00:00:02.869 --> 00:00:05.110\n潮水退了\n船靠岸了`
+  expect(parseSubtitles(text)).toMatchObject({ cues: [{ text: ' \n潮水退了' }, { text: '潮水退了\n船靠岸了' }], skipped: 0 })
+})
+
 it('checks caption locks and picture bounds before an import can modify the cut', () => {
   expect(() => prepareCaptionImport({ ...cut, locked: ['captions'] }, '1\n00:00:00,000 --> 00:00:01,000\n潮声')).toThrow('字幕轨已锁定')
-  expect(() => prepareCaptionImport(cut, '1\n00:00:04,500 --> 00:00:05,500\n潮声')).toThrow('超出画面时长')
+  expect(() => prepareCaptionImport(cut, '1\n00:00:05,000 --> 00:00:06,000\n潮声')).toThrow('超出画面时长')
+})
+
+it('shortens a cue to the end of the picture and leaves out only the cues that cannot be used', () => {
+  const cues = [
+    '1\n00:00:00,000 --> 00:00:01,000\n第一句',
+    '2\n00:00:01,000 --> 00:00:02,000',
+    '3\n00:00:03,000 --> 00:00:02,000\n倒放',
+    '4\n00:00:04,500 --> 00:00:05,500\n最后一句',
+    '5\n00:00:05,000 --> 00:00:06,000\n太晚',
+  ]
+  expect(prepareCaptionImport(cut, cues.join('\n \n'))).toMatchObject({
+    captions: [
+      { start: 0, frames: 24, text: '第一句' },
+      { start: 108, frames: 12, text: '最后一句' },
+    ],
+    skipped: 3,
+  })
 })
 
 it('adds review-marked captions with unique ids or explicitly replaces the prior caption list', () => {

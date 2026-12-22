@@ -754,6 +754,7 @@ export function Inspector({
                 {preparedImport.rounded ? ` · 对齐 ${preparedImport.rounded} 条` : ''}
               </p>
               {preparedImport.outside > 0 && <p className="film-inspector-warning">超范围 {preparedImport.outside} 条，未导入</p>}
+              {preparedImport.skipped > 0 && <p className="film-inspector-warning">无效 {preparedImport.skipped} 条，未导入</p>}
               {preparedImport.duplicates > 0 && <p className="film-inspector-note">重复 {preparedImport.duplicates} 条，未导入</p>}
               <div className="film-inspector-cues">
                 {preparedImport.captions.map((cue, index) => (

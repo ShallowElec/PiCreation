@@ -158,12 +158,18 @@ it('imports source-timed subtitles as linked review cues in one change', async (
     '字幕文件',
     {},
     {
-      files: [{ text: async () => '1\n00:00:00,000 --> 00:00:00,500\n潮声\n\n2\n00:00:02,000 --> 00:00:02,500\n太晚' }],
+      files: [
+        {
+          text: async () =>
+            '1\n00:00:00,000 --> 00:00:00,500\n潮声\n\n2\n00:00:02,000 --> 00:00:02,500\n太晚\n\n3\n00:00:00,500 --> 00:00:00,900\n',
+        },
+      ],
     },
   )
   await page.settle()
   expect(page.text()).toContain('SRT · 1 条')
   expect(page.text()).toContain('超范围 1 条，未导入')
+  expect(page.text()).toContain('无效 1 条，未导入')
   expect(props.onChange).not.toHaveBeenCalled()
   await page.click('导入 1 条')
   expect(props.onChange).toHaveBeenCalledTimes(1)

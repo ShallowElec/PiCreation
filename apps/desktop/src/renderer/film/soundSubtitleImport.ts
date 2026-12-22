@@ -1,12 +1,13 @@
 import type { Caption, Cut, SoundClip } from '@picreation/kernel/shared/timeline'
 import { pictureLength } from '@picreation/kernel/shared/timeline'
 import { nextTimelineId } from './clipProperties'
-import { parseSubtitles } from './subtitleImport'
+import { parseSubtitles, placeCues } from './subtitleImport'
 
 export interface PreparedSoundCaptionImport {
   format: 'srt' | 'vtt'
   captions: Caption[]
   rounded: number
+  skipped: number
   outside: number
   duplicates: number
   cutId: string
@@ -45,46 +46,27 @@ function prepareSoundCaptionImportFromCues(
   if (cut.locked.includes('captions')) throw new Error('字幕轨已锁定')
   const pictureFrames = pictureLength(cut)
   if (!pictureFrames) throw new Error('请先添加画面')
-  const captions: Caption[] = []
-  let rounded = 0
-  let outside = 0
-  let duplicates = 0
   /** The frame of the sound at which it plays `seconds` of the cues' clock. */
   const frameAt = (seconds: number) => (sourceStart + seconds * cut.fps - sound.inFrame) / (sound.speed ?? 1)
-  for (const cue of parsed.cues) {
-    const exactStart = frameAt(cue.start)
-    const exactEnd = frameAt(cue.end)
-    const start = Math.round(exactStart)
-    const end = Math.round(exactEnd)
-    if (start !== exactStart || end !== exactEnd) rounded++
-    if (end <= start || start < 0 || end > sound.frames) {
-      outside++
-      continue
-    }
+  const { placed, rounded } = placeCues(parsed.cues, frameAt, Math.min(sound.frames, pictureFrames - sound.start))
+  const captions: Caption[] = []
+  for (const cue of placed) {
     const caption: Caption = {
+      ...cue,
       id: nextTimelineId({ ...cut, captions: [...cut.captions, ...captions] }, `subtitle-${sound.id}`),
-      start: sound.start + start,
-      frames: end - start,
-      text: cue.text,
+      start: sound.start + cue.start,
       soundId: sound.id,
       review: true,
     }
-    if (caption.start < 0 || caption.start + caption.frames > pictureFrames) {
-      outside++
-      continue
-    }
-    if (cut.captions.some((existing) => sameCaption(existing, caption))) {
-      duplicates++
-      continue
-    }
-    captions.push(caption)
+    if (!cut.captions.some((existing) => sameCaption(existing, caption))) captions.push(caption)
   }
   return {
     format: parsed.format,
     captions,
     rounded,
-    outside,
-    duplicates,
+    skipped: parsed.skipped,
+    outside: parsed.cues.length - placed.length,
+    duplicates: placed.length - captions.length,
     cutId: cut.id,
     soundId: sound.id,
     fps: cut.fps,
