@@ -207,6 +207,8 @@ export function AddPanel({
   const ref = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLInputElement>(null)
   const activeRow = useRef<HTMLButtonElement>(null)
+  // What had the keyboard's focus as it opened, as the button that asked for it: its field takes the focus from there.
+  const [before] = useState(() => document.activeElement as HTMLElement | null)
   useDismiss(ref, close)
   // Its greatest height so far: over the control that asked, its foot stands right at it, and a search that shortens its
   // list does not move it.
@@ -240,11 +242,14 @@ export function AddPanel({
       e.preventDefault()
       if (current) setQuery(current.name)
     } else if (e.key === 'Escape') {
-      // One step out at a time: the words typed, then the chip, then the panel.
+      // One step out at a time: the words typed, then the chip, then the panel, which gives the focus back.
       e.stopPropagation()
       if (query) setQuery('')
       else if (category !== 'all') setCategory('all')
-      else close()
+      else {
+        close()
+        before?.focus({ preventScroll: true })
+      }
     }
   }
   const narrow = (next: () => void) => {

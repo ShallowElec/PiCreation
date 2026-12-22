@@ -322,6 +322,36 @@ it('the add panel stands still as a search shortens its list', async () => {
   expect(shown.at()).toEqual(before)
 })
 
+it('Escape that closes the add panel gives the focus back to the button that asked for it', async () => {
+  const heard = vi.fn()
+  let button: HTMLButtonElement | null = null
+  const screen = (panel: boolean) => (
+    <>
+      <button ref={(el) => void (button = el)} onKeyDown={(e) => heard(e.key)} />
+      {panel && (
+        <AddPanel
+          store={page()}
+          from={{ from: 'output', node: 'p', category: 'video' }}
+          at={{ x: 600, y: 300 }}
+          room={{ x: 0, y: 0, w: 1440, h: 900 }}
+          solo={null}
+          canEdit={() => true}
+          close={() => undefined}
+          pick={() => undefined}
+        />
+      )}
+    </>
+  )
+  const shown = mount(screen(false))
+  // The fake DOM does not tell what has the focus.
+  Object.assign(document, { activeElement: button })
+  shown.show(screen(true))
+  await shown.key('Escape')
+  shown.show(screen(false))
+  await shown.key('Enter')
+  expect(heard.mock.calls).toEqual([['Enter']])
+})
+
 it('a right-click menu does what its entry says once, and closes', async () => {
   const done: string[] = []
   let closed = 0
