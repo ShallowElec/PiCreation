@@ -623,7 +623,7 @@ it('a failed call whose English error is longer than 日志 takes reaches it cut
 function filmPage(workspace: State['workspace']): Store {
   const { film } = readFilm({})
   const cuts = [emptyCut('cut-1'), emptyCut('cut-2')]
-  const review = { id: 'n1', cutId: 'cut-2', created: 1, frame: 0, text: '太暗', author: '', assignee: '', status: 'open' as const }
+  const review = { id: 'n1', cutId: 'cut-2', created: 1, time: 0, text: '太暗', author: '', assignee: '', status: 'open' as const }
   const episodes = [
     { ...film.episodes[0]!, cuts, reviews: [review] },
     { ...emptyEpisode('two', '第 2 集'), cuts },

@@ -1,6 +1,6 @@
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { editCut, type EditAction } from '@picreation/kernel/shared/editCut'
-import { activeCut, activeEpisode, filmId, replaceEpisode, type Episode } from '@picreation/kernel/shared/film'
+import { activeCut, activeEpisode, filmId, replaceEpisode, reviewFrame, type Episode } from '@picreation/kernel/shared/film'
 import { pictureLength, sourceSchema, type Cut, type FilmSource, type FilmClip, type SoundClip } from '@picreation/kernel/shared/timeline'
 import { useCallback, useEffect, useMemo, useState, type PointerEvent, type DragEvent } from 'react'
 import { redo, undo } from '../actions'
@@ -151,13 +151,8 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   }
   const update = (next: Cut) => {
     if (readOnly) return
-    const episodeNext = { ...episode, cuts: episode.cuts.map((c) => (c.id === cut.id ? next : c)) }
-    if (next.fps !== cut.fps) {
-      const scale = (f: number) => Math.round((f * next.fps) / cut.fps)
-      episodeNext.reviews = episode.reviews.map((r) => (r.cutId === cut.id ? { ...r, frame: scale(r.frame) } : r))
-      setFrame(scale(frame))
-    }
-    void changeEpisode(episodeNext)
+    if (next.fps !== cut.fps) setFrame(Math.round((frame * next.fps) / cut.fps))
+    void changeEpisode({ ...episode, cuts: episode.cuts.map((c) => (c.id === cut.id ? next : c)) })
   }
   const edit = (action: EditAction) => {
     try {
@@ -609,9 +604,10 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
             onChange={changeEpisode}
             onSeek={seek}
             onReview={(review, target) => {
-              if (target.id === cut.id) return seek(review.frame)
+              const at = reviewFrame(review, target.fps)
+              if (target.id === cut.id) return seek(at)
               void changeEpisode({ ...episode, activeCut: target.id })
-              setFrame(Math.min(review.frame, pictureLength(target)))
+              setFrame(Math.min(at, pictureLength(target)))
             }}
             onClose={() => setPanel(undefined)}
           />
@@ -644,6 +640,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
             <label>
               帧率
               <select
+                aria-label="帧率"
                 value={cut.fps}
                 disabled={readOnly || cut.locked.length > 0}
                 onChange={(e) => {

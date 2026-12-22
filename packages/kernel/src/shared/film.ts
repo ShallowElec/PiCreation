@@ -57,7 +57,8 @@ export const filmRecords = {
   review: z.strictObject({
     cutId: id,
     created,
-    frame: z.int().nonnegative(),
+    /** Seconds from the start of the cut (`reviewFrame`), so that the comment stays at its moment whatever the cut's rate. */
+    time: z.number().nonnegative(),
     text: z.string(),
     author: z.string(),
     assignee: z.string(),
@@ -361,6 +362,9 @@ export function openFilm(film: Film, opened: Opened): OpenFilm {
   })
   return { ...film, episodes, activeEpisode: (episodes.find((e) => e.id === opened.episode) ?? episodes[0]!).id }
 }
+
+/** The frame a comment is on in its cut, which runs at `fps`. */
+export const reviewFrame = ({ time }: Review, fps: number): number => Math.round(time * fps)
 
 export const activeEpisode = (film: OpenFilm) => film.episodes.find((e) => e.id === film.activeEpisode)!
 export const activeCut = (episode: Episode) => episode.cuts.find((c) => c.id === episode.activeCut)!

@@ -498,7 +498,7 @@ describe('taking back an edit of a film others work in', () => {
         ],
         takes: [take('k1'), take('k2')],
         shots: [{ id: 's1', references: [], selected: 'k1' }],
-        reviews: [{ id: 'n1', cutId: 'cut-1', created: 1, frame: 0, text: '太暗', author: 'a', assignee: '', status: 'open' }],
+        reviews: [{ id: 'n1', cutId: 'cut-1', created: 1, time: 0, text: '太暗', author: 'a', assignee: '', status: 'open' }],
       },
     ],
     entities: [entity('lin', '林晚')],

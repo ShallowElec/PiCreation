@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Cut, FilmClip, SoundClip } from '@picreation/kernel/shared/timeline'
-import type { Episode, Review } from '@picreation/kernel/shared/film'
+import { reviewFrame, type Episode, type Review } from '@picreation/kernel/shared/film'
 import { randomId } from '../bridge'
 import { timecode } from './assemble'
 import './versions.css'
@@ -111,7 +111,7 @@ export function Versions({
   readOnly: boolean
   onChange(episode: Episode): Promise<boolean>
   onSeek(frame: number): void
-  /** Lets the editor switch the source version and preserve the review's time in seconds before seeking. */
+  /** Lets the editor open the version the review is of before it seeks to the review's time. */
   onReview?(review: Review, cut: Cut): void
   onClose(): void
 }) {
@@ -190,7 +190,7 @@ export function Versions({
       id: randomId(),
       cutId: active.id,
       created: Date.now(),
-      frame,
+      time: frame / active.fps,
       text,
       author,
       assignee: assignee.trim(),
@@ -205,8 +205,7 @@ export function Versions({
     const cut = episode.cuts.find((item) => item.id === review.cutId)
     if (!cut) return setError('原版本已删除')
     if (onReview) return onReview(review, cut)
-    if (cut.id === active.id) return onSeek(review.frame)
-    if (await switchCut(cut.id)) onSeek(review.frame)
+    if (cut.id === active.id || (await switchCut(cut.id))) onSeek(reviewFrame(review, cut.fps))
   }
   return (
     <aside className="film-versions" aria-label="版本与审阅">
@@ -350,7 +349,8 @@ export function Versions({
             <ol className="film-versions-reviews">
               {reviews.map((review) => {
                 const cut = episode.cuts.find((item) => item.id === review.cutId)
-                const label = cut ? `${cut.name} · ${timecode(review.frame, cut.fps)}` : '原版本已删除'
+                const time = cut && timecode(reviewFrame(review, cut.fps), cut.fps)
+                const label = cut ? `${cut.name} · ${time}` : '原版本已删除'
                 return (
                   <li key={review.id}>
                     <button
@@ -359,7 +359,7 @@ export function Versions({
                       aria-label={`定位审阅 ${label}`}
                       onClick={() => void openReview(review)}
                     >
-                      <time>{cut ? timecode(review.frame, cut.fps) : '—'}</time>
+                      <time>{time ?? '—'}</time>
                       <span>{review.text}</span>
                     </button>
                     <small>

@@ -115,6 +115,20 @@ function page(filmJob = job()) {
   return new Store(session as unknown as Session, { state: 'idle' })
 }
 
+it('stores a new rate in the cut alone, whose comments stay at their time', async () => {
+  const [store, commented] = [page(job({ state: 'done' })), film()]
+  const comment = { id: 'note', cutId: 'cut', created: 1, time: 0.5, text: '太暗', author: '导演', assignee: '', status: 'open' as const }
+  commented.episodes[0]!.reviews = [comment]
+  store.set({ doc: documentOf(commented) })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null })
+  const shown = mount(<FilmWorkspace store={store} />)
+  await shown.click('剪辑设置')
+  await shown.fire('change', '帧率', {}, { value: '48' })
+  expect(execute).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ args: { put: [expect.objectContaining({ id: 'cut/episode/cut' })], remove: [] } }),
+  )
+})
+
 type Shown = ReturnType<typeof mount>
 it.each<[string, (shown: Shown) => Promise<void>]>([
   ['×', (shown) => shown.click('关闭')],
