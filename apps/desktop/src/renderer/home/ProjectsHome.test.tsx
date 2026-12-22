@@ -436,7 +436,18 @@ it.each([
   expect(page.headings()).toEqual(['项目', '雾港', '旧稿'])
 })
 
+it('says in Chinese why the projects cannot be read, as with the kernel gone', async () => {
+  vi.spyOn(console, 'warn').mockImplementationOnce(() => undefined)
+  vi.spyOn(api, 'listProjects').mockRejectedValue(new TypeError('Failed to fetch'))
+  const page = mount(<ProjectsHome store={homeStore()} />)
+  await page.settle()
+
+  expect(page.text()).toContain('无法读取项目列表操作未完成，请重试')
+  expect(page.text()).not.toContain('Failed to fetch')
+})
+
 it('keeps its list when that cannot be read again, and reads it as the connection comes back', async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined)
   const list = vi.spyOn(api, 'listProjects').mockResolvedValue([harbor])
   const store = homeStore()
   const page = mount(<ProjectsHome store={store} />)

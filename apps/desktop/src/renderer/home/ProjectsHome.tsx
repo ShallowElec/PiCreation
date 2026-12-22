@@ -193,7 +193,10 @@ export function ProjectsHome({ store }: { store: Store }) {
     setError(null)
     void api.listProjects().then(
       (list) => setSummaries(list),
-      (err: unknown) => setError(err instanceof Error ? err.message : String(err)),
+      (err: unknown) => {
+        console.warn('[home] could not list the projects:', err)
+        setError(act.reasonInWords(err))
+      },
     )
   }, [])
 

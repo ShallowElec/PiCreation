@@ -18,6 +18,7 @@ export {
   move,
   paste,
   reason,
+  reasonInWords,
   redo,
   removable,
   remove,

@@ -81,6 +81,15 @@ const SYSTEM_ERRORS: Record<string, string> = {
   EAI_AGAIN: '找不到这个地址，请检查网络',
 }
 
+/**
+ * `reason` in words for the user: the kernel's and the plugins' words as they are, and in their place a system error in
+ * words or, for an error with no Chinese in it, such as the browser's 「Failed to fetch」, that it did not go through.
+ */
+export function reasonInWords(error: unknown): string {
+  const text = reason(error)
+  return SYSTEM_ERRORS[/\b(E[A-Z_]{3,})\b/.exec(text)?.[1] ?? ''] ?? (/\p{Script=Han}/u.test(text) ? text : '操作未完成，请重试')
+}
+
 /** The page's store, once there is one (`logFrom`): what its person may do, and where a failure's toast leads. */
 let pageStore: Store | undefined
 
@@ -88,11 +97,10 @@ let pageStore: Store | undefined
 let folderToast: number | undefined
 
 /**
- * Says in a toast why a call to the kernel or the shell failed: the kernel's and the plugins' words as they are, and in
- * their place a system error in words or, for an error with no Chinese in it, such as the browser's 「Failed to fetch」,
- * that it did not go through, the error's own words behind 「详情」 and in 日志, under the page's lines as a warning: the
- * toast has told the person, so the log keeps the words without counting them as a new error. Where the projects folder
- * is gone, the toast leads to the setting that chooses another.
+ * Says in a toast why a call to the kernel or the shell failed (`reasonInWords`), an error's own words it leaves out
+ * behind 「详情」 and in 日志, under the page's lines as a warning: the toast has told the person, so the log keeps the
+ * words without counting them as a new error. Where the projects folder is gone, the toast leads to the setting that
+ * chooses another.
  */
 export function failed(error: unknown): void {
   console.error(error)
@@ -106,12 +114,10 @@ export function failed(error: unknown): void {
     })
     return
   }
-  const plain =
-    SYSTEM_ERRORS[/\b(E[A-Z_]{3,})\b/.exec(text)?.[1] ?? ''] ?? (/\p{Script=Han}/u.test(text) ? undefined : '操作未完成，请重试')
-  if (plain) {
-    toast(plain, 8000, undefined, text)
-    logPage('toast', text, 'warn')
-  } else toast(text)
+  const said = reasonInWords(error)
+  if (said === text) return void toast(text)
+  toast(said, 8000, undefined, text)
+  logPage('toast', text, 'warn')
 }
 
 /** `text` cut to `most` characters, the cut marked with an ellipsis, so a long error still shows how it starts. */
