@@ -202,12 +202,18 @@ it('gives back the GPU of a `new` that failed after it got one', async () => {
   await expect(colab.pending()).resolves.toEqual([])
 })
 
-it('tells of no GPU left behind when the CLI asked for a sign-in, as it took none', async () => {
+it.each([
+  ['nobody is signed in', SAID.signIn, '请在终端运行 colab sessions 登录'],
+  ['Colab refuses the sign-in', SAID.unauthorized, '请在终端运行 colab sessions 登录'],
+  ['the account has too many sessions', SAID.tooMany, '请先关闭 Colab 中的其他会话'],
+  ['the account has no quota for a T4', SAID.noQuota, 'Google Colab 当前额度不足'],
+])('takes no GPU of the person’s own for one left by a task that got none, as %s', async (_, stderr, message) => {
   const commands = new Commands()
-  commands.on.new = commands.on.stop = () => failed(SAID.signIn)
+  commands.running.push(notebook('GPU'))
+  commands.on.new = () => failed(stderr)
   const colab = new ColabCli({ dataDir: dir, runner: commands })
 
-  await expect(colab.execute('node_17', png(), { prompt: '海', seed: 0 })).rejects.toThrow('请在终端运行 colab sessions 登录')
+  await expect(colab.execute('node_17', png(), { prompt: '海', seed: 0 })).rejects.toThrow(message)
   await colab.settled()
 
   await expect(colab.pending()).resolves.toEqual([])
@@ -502,6 +508,12 @@ it.each([
   if (cancel) cancelled.abort()
 
   await expect(ended).resolves.toMatchObject({ code: 128 })
+})
+
+it('has the CLI ask for a GPU only once per `new`', async () => {
+  const { stdout } = await processCommand.run(process.execPath, ['-p', 'process.env.COLAB_CLI_ASSIGN_RETRIES'], { timeoutMs: 60_000 })
+
+  expect(stdout.trim()).toBe('0')
 })
 
 it('keeps only the end of a long output, where the error is', async () => {

@@ -9,7 +9,7 @@ import { colabSd15Recipe, colabSd15Task } from './recipe'
 const VERSION = '0.8.1'
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const RUN_TIMEOUT_MS = colabSd15Recipe.deadlineMs
-/** Time for the CLI to ask again after a request for a GPU timed out: cut off, it can leave one it has no name for. */
+/** Time for `new` to give up by itself, as it does two minutes into a request: cut off, it can leave a GPU it has no name for. */
 const ALLOCATE_TIMEOUT_MS = 5 * 60_000
 const OUTPUT_LIMIT = 64 * 1024
 
@@ -55,7 +55,7 @@ export interface ColabTask {
 }
 
 /** What a failed command's output says; `missing`, that the CLI has no session of the name given. */
-export type ColabFailure = 'login' | 'offline' | 'quota' | 'missing' | 'failed'
+export type ColabFailure = 'login' | 'offline' | 'busy' | 'quota' | 'missing' | 'failed'
 export type ColabFailureStage = 'check' | 'create' | 'upload' | 'run' | 'download' | 'release'
 
 /** A command that failed. What it wrote can carry traces of the sign-in, so it is not in here: an error may be logged whole. */
@@ -75,6 +75,7 @@ export class ColabCommandError extends Error {
     const message = {
       login: '请在终端运行 colab sessions 登录',
       offline: '无法连接 Google Colab，请检查网络',
+      busy: '请先关闭 Colab 中的其他会话',
       quota: 'Google Colab 当前额度不足',
       missing: failed,
       failed,
@@ -93,8 +94,11 @@ export class ColabCommandError extends Error {
 const WORDS: [ColabFailure, RegExp][] = [
   ['login', /To authorize colab-cli, visit this URL|^ColabRequestError: [\s\S]*:\s+(?:Unauthorized|Forbidden)\b/m],
   ['offline', /HTTPSConnectionPool\(|'Connection aborted\.'/],
+  ['busy', /^\[colab\] Allocation refused \(precondition failed\)/m],
   ['quota', /^\[colab\] Backend rejected accelerator /m],
 ]
+/** A `new` that fails so took no GPU: the CLI asked Colab for none yet, or Colab refused to give one. */
+const REFUSED = new Set<ColabFailure>(['login', 'busy', 'quota'])
 
 export interface ColabCliOptions {
   /** Private local storage. It holds the CLI's per-job session token while release is still pending. */
@@ -358,8 +362,8 @@ export class ColabCli {
   async #release(id: string, record: ColabRecord | undefined, allocated?: Promise<unknown>): Promise<ColabRelease> {
     this.#hold({ id, ...this.#held.get(id)?.gpu, releasing: true })
     const [asked] = await Promise.allSettled([allocated])
-    // Without a sign-in `new` took no GPU, and `stop` would fail just as it did, as if one were left.
-    const none = asked.status === 'rejected' && asked.reason instanceof ColabCommandError && asked.reason.failure === 'login'
+    // Not looked for on Colab: a GPU the person's own notebook has there would pass for one left by this job.
+    const none = asked.status === 'rejected' && asked.reason instanceof ColabCommandError && REFUSED.has(asked.reason.failure)
     const releaseError = none ? await this.#forget(id) : await this.#stop(id, record?.session ?? (await this.#listed(id)))
     if (releaseError !== null && record)
       await this.#files(id, () => this.#save(Object.assign(record, { phase: 'release-unconfirmed', releaseError })))
@@ -566,7 +570,9 @@ function isRecord(value: unknown): value is ColabRecord {
 export const processCommand: ColabCommand = {
   run: (command, args, { signal, timeoutMs }) =>
     new Promise((resolve, reject) => {
-      const child = spawn(command, args, { shell: false, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+      // One request per `new`: asking again after one that timed out, Colab can refuse it for the GPU the first one got.
+      const env = { ...process.env, COLAB_CLI_ASSIGN_RETRIES: '0' }
+      const child = spawn(command, args, { env, shell: false, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
       const output = { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }
       let settled = false
       let forceKill: ReturnType<typeof setTimeout> | undefined
