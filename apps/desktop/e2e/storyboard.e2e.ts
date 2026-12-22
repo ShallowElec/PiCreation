@@ -80,3 +80,14 @@ test('a selection stays in the project after reopening without placing anything 
     await app.close()
   }
 })
+
+test('the app quits although what was typed in the script is not saved yet', async () => {
+  const app = await launch()
+  const page = await app.firstWindow()
+  await page.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '剧本', exact: true }).click()
+  // The save is never answered, so the page asks to stay open when the window closes.
+  await app.context().route('**/rpc/execute', () => undefined)
+  await page.getByRole('main', { name: '剧本' }).getByLabel('场景名称').fill('潮声')
+  await app.close()
+  await expect.poll(() => app.process().exitCode).toBe(0)
+})

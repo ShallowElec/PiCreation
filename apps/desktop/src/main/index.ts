@@ -631,6 +631,11 @@ async function load(opened: BrowserWindow, to: ServerEntry | null): Promise<void
   opened.on('close', (event) => {
     if (process.platform !== 'darwin' && kernel && !quitQuestion.answered()) event.preventDefault()
   })
+  // A page asks to stay open while an edit in it is not saved. Without its kernel that never comes, and the app would go
+  // on for good, its window hidden or deaf to its close button.
+  opened.webContents.on('will-prevent-unload', (event) => {
+    if (quitting || (!to && !kernel)) event.preventDefault()
+  })
   // The window only ever shows our own page, or the server's: no pop-ups, no navigating away. Loading this machine's
   // page again is allowed, since it reloads itself when another project opens; a server's page goes to another of its
   // projects by navigating.
