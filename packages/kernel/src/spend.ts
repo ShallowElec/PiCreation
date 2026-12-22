@@ -12,7 +12,7 @@ import type { AskVia } from './ask'
 import { isPerson, OWNER } from './auth'
 import type { Job } from './backend'
 import type { Ledger } from './ledger'
-import type { RunOrigin } from './runs'
+import { COLAB_LANE, type RunOrigin } from './runs'
 import type { RunKind, RunState } from './shared/api'
 import type { AskAnswer, AskOrigin, AskRequest } from './shared/ask'
 import { money, pastBudget, readImage, sumCosts, type Recipe } from './shared/image'
@@ -389,7 +389,10 @@ export class SpendGate {
     // a question answered meanwhile moves its cost from held to under way, and read apart it would be in neither.
     // On a server, another person's runs and holds weigh on their budget, not this one's.
     const theirs = (of: string | undefined) => !this.#options.accountNeeded || of === account
-    const goingRuns = goingStates(session).filter(({ node }) => theirs(session.runs.origin(node)?.account))
+    // A task on Google Colab has no price, while its picture's own recipe, which the estimates below are of, may have one.
+    const goingRuns = goingStates(session).filter(
+      ({ node, lane }) => lane?.id !== COLAB_LANE.id && theirs(session.runs.origin(node)?.account),
+    )
     const goingNow = goingRuns.map((r) => r.node)
     const ours = goingNow.map((node) => session.runs.origin(node)?.actor === request.actor)
     const held = this.#held().filter((h) => theirs(h.account))
@@ -478,5 +481,5 @@ export class SpendGate {
 const whose = (request: Spender): string => request.account ?? OWNER
 
 /** The runs queued or running, each as the kind it is now. */
-const goingStates = (session: Spending): RunState[] => session.runs.states().filter((r) => r.state !== 'failed')
+const goingStates = (session: Spending) => session.runs.states().filter((r) => r.state !== 'failed')
 const goingNodes = (session: Spending): string[] => goingStates(session).map((r) => r.node)

@@ -31,6 +31,9 @@ export type Lane = RunLane
 /** The kernel's machine's GPU. A run of edit steps waits here, as a step may run on an engine of this machine. */
 export const LOCAL_LANE: Lane = { id: 'local', slots: 1 }
 
+/** Google Colab's GPU, which a task confirmed for it runs on whatever its picture's own recipe runs on (`routes/colab.ts`). */
+export const COLAB_LANE: Lane = { id: 'machine:colab', slots: 1 }
+
 /**
  * How many runs at one cloud platform go at once. No plugin says how many its platform allows, so this is few enough
  * to stay under the usual per-key limits.

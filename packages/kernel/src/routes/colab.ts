@@ -1,9 +1,11 @@
 /** Personal, one-shot GPU jobs. Neither a normal Generate call nor an automatic retry can allocate a runtime. */
 import { join } from 'node:path'
+import { originOf } from '../auth'
 import { ColabCli } from '../colab/cli'
 import { colabInput, colabPicture, colabResult, confirmedJob } from '../colab/picture'
 import type { KernelParts } from '../parts'
 import { within } from '../processes'
+import { COLAB_LANE, type Run } from '../runs'
 import type { Session } from '../session'
 import type { ColabPreview, ColabStatus, colabCalls } from '../shared/calls/colab'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
@@ -15,8 +17,6 @@ interface PendingPreview {
   expires: number
 }
 
-const lane = { id: 'machine:colab', slots: 1 }
-
 /**
  * How long a closing kernel waits for the GPUs being given back: time for `colab stop` to start, as it writes a line
  * before it asks Colab and ends there once the kernel is gone. One that takes longer goes on by itself, and its GPU is
@@ -24,7 +24,7 @@ const lane = { id: 'machine:colab', slots: 1 }
  */
 const CLOSE_MS = 10_000
 
-export function colabRoutes({ current, emit, prefs, dataDir, logs, machinePreferences, version }: KernelParts, desktop: boolean) {
+export function colabRoutes({ current, emit, prefs, dataDir, logs, machinePreferences, spend, version }: KernelParts, desktop: boolean) {
   const changed = () => emit('colab', null)
   const cli = new ColabCli({ dataDir: join(dataDir, 'colab'), log: (message) => logs.add('kernel', 'warn', message), changed })
   const previews = new Map<string, PendingPreview>()
@@ -103,7 +103,7 @@ export function colabRoutes({ current, emit, prefs, dataDir, logs, machinePrefer
       })
       return preview
     },
-    colabGenerate(id, ctx) {
+    async colabGenerate(id, ctx) {
       enabled(ctx)
       const entry = previews.get(id)
       if (!entry || entry.client !== ctx.client) throw new KernelError('conflict', '请重新确认发送内容')
@@ -111,33 +111,45 @@ export function colabRoutes({ current, emit, prefs, dataDir, logs, machinePrefer
       const session = current()
       if (entry.expires <= Date.now() || entry.documentId !== session.documentId) throw new KernelError('conflict', '请重新确认发送内容')
       const job = confirmedJob(session, entry.preview)
-      if (session.runs.states().some((r) => r.node === job.node && r.state !== 'failed'))
-        throw new KernelError('conflict', '这张图片正在生成')
       const { asset, prompt, seed } = entry.preview
-      session.runs.add(
-        job.node,
-        async (signal, progress) => {
-          active = { id, node: job.node, session }
-          const started = performance.now()
-          try {
-            if (await blocked(await cli.pending())) throw new KernelError('conflict', '请先确认上次任务的 GPU 已释放')
-            progress({ fraction: 0.02, phase: '准备底图' })
-            const input = await colabInput(session, asset)
-            signal.throwIfAborted()
-            if (!machinePreferences().remoteMachines || !prefs.value.colab || current() !== session)
-              throw new KernelError('conflict', '项目或运行位置已更改')
-            confirmedJob(session, entry.preview)
-            const image = await cli.execute(id, input, { prompt, seed }, signal, progress)
-            progress({ fraction: 0.95, phase: '保存图片' })
-            const made = await colabResult(session, job, image, version, started)
-            session.finishGeneration({ job, results: [made] }, signal)
-          } finally {
-            active = undefined
-            changed()
-          }
+      const run: Run = async (signal, progress) => {
+        active = { id, node: job.node, session }
+        const started = performance.now()
+        try {
+          if (await blocked(await cli.pending())) throw new KernelError('conflict', '请先确认上次任务的 GPU 已释放')
+          progress({ fraction: 0.02, phase: '准备底图' })
+          const input = await colabInput(session, asset)
+          signal.throwIfAborted()
+          if (!machinePreferences().remoteMachines || !prefs.value.colab || current() !== session)
+            throw new KernelError('conflict', '项目或运行位置已更改')
+          confirmedJob(session, entry.preview)
+          const image = await cli.execute(id, input, { prompt, seed }, signal, progress)
+          progress({ fraction: 0.95, phase: '保存图片' })
+          const made = await colabResult(session, job, image, version, started)
+          session.finishGeneration({ job, results: [made] }, signal)
+        } finally {
+          active = undefined
+          changed()
+        }
+      }
+      const origin = originOf(ctx.principal)
+      await spend.run({
+        ...origin,
+        kind: 'spend',
+        title: '用 Google Colab 生成',
+        targets: [job.node],
+        client: ctx.client,
+        // As for a run on a machine without a rate: there is no price to weigh, ask about or put down.
+        estimate: async () => [],
+        spend: async () => {
+          // A request the gate took before this one may have started a task or this picture since.
+          enabled(ctx)
+          if (session.runs.states().some((r) => r.node === job.node && r.state !== 'failed'))
+            throw new KernelError('conflict', '这张图片正在生成')
+          session.runs.add(job.node, run, COLAB_LANE, origin)
+          return []
         },
-        lane,
-      )
+      })
     },
     async colabRelease(id, ctx) {
       requireLocal(ctx)

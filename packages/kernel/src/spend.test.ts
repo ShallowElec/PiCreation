@@ -1,7 +1,7 @@
 import type { Actor, ProjectDocument } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import { describe, expect, it, vi } from 'vitest'
-import type { RunOrigin } from './runs'
+import { COLAB_LANE, type RunOrigin } from './runs'
 import type { RunKind } from './shared/api'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { defaultRecipe, IMAGE, type ImageParams, type Recipe } from './shared/image'
@@ -289,6 +289,14 @@ describe('SpendGate', () => {
     await session.ledger.add({ at: 0, actor: 'user', kind: 'run', title: '生成', cost: [yuan(0.6)], estimated: false })
     await spend.run(user(['b']))
     expect([queued, asked]).toEqual([['a', 'b'], []])
+  })
+
+  it("counts nothing for a task under way on Google Colab, whatever its picture's own recipe costs", async () => {
+    const { session, queued } = project([], 9)
+    vi.spyOn(session.runs, 'states').mockReturnValue([{ node: 'b', state: 'queued', kind: 'generate', lane: COLAB_LANE }])
+    const { spend, asked } = gate(session, 10)
+    await spend.run(user(['a']))
+    expect([queued, asked]).toEqual([['a'], []])
   })
 
   it.each([

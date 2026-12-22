@@ -12,7 +12,9 @@ import { freshness, IMAGE, readImage, remakesSame } from '../shared/image'
 import type { ColabStatus } from '../shared/calls/colab'
 import { shownSettings } from '../shared/recipe'
 import { defaultSettings } from '../shared/prefs'
+import { KernelError } from '../shared/rpc'
 import { newPictureRecipe } from '../shared/standing'
+import { SpendGate } from '../spend'
 import { colabRoutes } from './colab'
 
 // The kernel's tasks run on the stand-in of the CLI, whatever is installed.
@@ -275,6 +277,28 @@ it('ends the task under way when its GPU is to be released, and answers once it 
   expect([...cli.commands.held]).toEqual([])
   const { document, runs } = await kernel.session()
   expect([readImage(document.nodes[node])?.results, runs]).toEqual([[], []])
+})
+
+it('takes no GPU when the spend gate refuses the task', async () => {
+  onCli()
+  await kernel.colabConfigure('GPU')
+  const { id } = await kernel.colabPreview(node, asset)
+  vi.spyOn(SpendGate.prototype, 'run').mockRejectedValue(new KernelError('refused', '已取消花费确认'))
+
+  await expect(kernel.colabGenerate(id)).rejects.toThrow('已取消花费确认')
+
+  expect([cli.commands.calls, (await kernel.session()).runs]).toEqual([[], []])
+})
+
+it('asks nothing besides its own confirmation and puts no cost down, also with a budget set', async () => {
+  await kernel.savePreferences({ ...(await kernel.session()).preferences, budget: { amount: 0.01, currency: 'USD' } })
+  const asked = vi.fn()
+  kernel.on('asks', asked)
+  await uploading()
+  await ended()
+
+  const { document, spent } = await kernel.session()
+  expect([readImage(document.nodes[node])?.results.length, asked.mock.calls, spent]).toEqual([1, [], []])
 })
 
 it('opens another project while the GPU of the last one’s task is still being given back', async () => {
