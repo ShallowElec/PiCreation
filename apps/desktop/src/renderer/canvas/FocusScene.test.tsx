@@ -1,7 +1,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, type ImageParams } from '@picreation/kernel/shared/image'
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
@@ -366,8 +366,42 @@ it('原图 chosen in a focus view shows large only once its file is decoded, the
   expect({ loading, loaded: large(page).file }).toEqual({ loading: before, loaded: asset(0) })
 })
 
+it.each<[string, (page: ReturnType<typeof scene>) => Promise<unknown>]>([
+  ['a click on the picture', (page) => page.fire('click', '当前：灯塔')],
+  ['the view closing', (page) => page.settle(() => page.view.closeDepth(600))],
+])('原图 let go of in a focus view by %s gives way at once to the picture as it is now, decoded all along', async (_, letGo) => {
+  const page = reshaped()
+  const now = large(page)
+  await page.settle(() => page.view.setOpen({ node: 'p', depth: 1 }))
+  await page.fire('click', '原图')
+  vi.spyOn(Image.prototype, 'decode').mockReturnValueOnce(new Promise<void>(() => undefined))
+  await letGo(page)
+  expect(large(page)).toEqual(now)
+})
+
+it('原图 let go of in a focus view before the picture as it is now is decoded stays large until it is', async () => {
+  const page = reshaped()
+  const now = large(page)
+  let decoded: () => void = () => undefined
+  const decoding = new Promise<void>((done) => (decoded = done))
+  const decode = vi.spyOn(Image.prototype, 'decode').mockImplementation(function (this: HTMLImageElement) {
+    return this.src.includes(asset(2)) ? decoding : Promise.resolve()
+  })
+  onTestFinished(() => decode.mockRestore())
+  await page.fire('click', '原图')
+  await page.fire('click', '当前：灯塔')
+  const loading = large(page).file
+  await page.settle(decoded)
+  expect({ loading, loaded: large(page) }).toEqual({ loading: asset(0), loaded: now })
+})
+
 /** The name of the card chosen on `page`, the picture's own while none is. */
 const chosenOn = (page: ReturnType<typeof scene>) => page.tagged('div').find((d) => String(d['aria-pressed']) === 'true')?.['aria-label']
+
+/** Makes everything picture `p` holds a clip. */
+const asClips = (p: ImageParams) => {
+  for (const made of [...p.results, ...Object.values(p.outputs)]) made.kind = 'video'
+}
 
 it.each([
   ['原图', '暂停', 1],
@@ -375,14 +409,29 @@ it.each([
   ['test.edit:crop', '暂停', 1],
   ['test.edit:crop', '播放位置', 0],
 ])('in a focus view, %s chosen on a clip stays chosen at a click on its %s, which pauses it %d times', async (card, control, times) => {
-  const page = reshaped({}, (p) => {
-    for (const clip of [...p.results, ...Object.values(p.outputs)]) clip.kind = 'video'
-  })
+  const page = reshaped({}, asClips)
   await page.fire('click', card)
   const pause = vi.fn()
   await page.fire('loadedmetadata', '灯塔', {}, { pause })
   await page.fire('click', control)
   expect({ chosen: chosenOn(page), paused: pause.mock.calls.length }).toEqual({ chosen: card, paused: times })
+})
+
+it.each([
+  ['ends a drag along its scrubber keeps 原图 chosen', ['scrub'], 1, '原图'],
+  ['ends a press on the picture after such a drag lets go of 原图', ['scrub', 'main'], 1, '当前：灯塔'],
+  ['no press made, as a screen reader’s after such a drag, lets go of 原图', ['scrub'], 0, '当前：灯塔'],
+])('in a focus view, a click on a clip that %s', async (_, presses, detail, chosen) => {
+  const page = reshaped({}, asClips)
+  await page.fire('click', '原图')
+  for (const on of presses) {
+    // The page's elements find no class above them, so a press on the scrubber is one whose `closest` finds it.
+    const own = { closest: (one: string) => (one === `.${on}` ? {} : null), getBoundingClientRect: () => ({ left: 0, width: 100 }) }
+    await page.fire('pointerdown', on, { clientX: 40 }, own)
+    await page.fire('pointerup', on)
+  }
+  await page.fire('click', 'main', { detail })
+  expect(chosenOn(page)).toBe(chosen)
 })
 
 it.each<[string, string, { file: string; chosen: string }, Camera?]>([

@@ -343,6 +343,8 @@ export const FocusScene = memo(function FocusScene({
   const scene = useRef<HTMLDivElement>(null)
   const run = useStore(store, (s) => s.runs.get(id))
   const backend = useStore(store, (s) => s.backend)
+  // Whether the last press on the picture was on its clip's scrubber.
+  const scrubbed = useRef(false)
   // The clip the person paused, by its file: it plays in the view until paused, and another clip shown plays again.
   const [paused, setPaused] = useState<string | null>(null)
   // Hidden, the scene's pictures are fetched but decoded only as they first show, in the opening frames; decoding them
@@ -362,9 +364,27 @@ export const FocusScene = memo(function FocusScene({
   // It takes the place of what is `drawn` once its file is decoded, with its shape and its tab: before that, the file
   // drawn would be cropped to the new shape. To `useDecodedSrc` they are all one picture, `id`.
   const [drawn, setDrawn] = useState({ state: asked, shown: next })
-  const file = next && stillOf(next)
-  const url = file && assetUrl(file)
-  const ready = useDecodedSrc(id, url) === url || !url
+  const addressOf = (made: typeof next) => {
+    const file = made && stillOf(made)
+    return file && assetUrl(file)
+  }
+  const url = addressOf(next)
+  const decoded = useDecodedSrc(id, url) === url || !url
+  // The picture as it is now is kept decoded `under` a state chosen, so that letting go of the state, as closing does,
+  // shows it at once. Only a head start: a file that does not decode shows as it would anyway.
+  const under = asked && p ? addressOf(shownResult(p)) : undefined
+  const [kept, setKept] = useState<{ url: string; image: HTMLImageElement } | null>(null)
+  useEffect(() => {
+    if (!under) return
+    const image = new Image()
+    image.src = under
+    image.decode().then(
+      () => setKept({ url: under, image }),
+      () => undefined,
+    )
+    return () => setKept(null)
+  }, [under])
+  const ready = decoded || url === kept?.url
   if (ready && (drawn.state !== asked || drawn.shown?.asset !== next?.asset)) setDrawn({ state: asked, shown: next })
   if (!p) return null
   const u = rect.w / 420
@@ -553,7 +573,10 @@ export const FocusScene = memo(function FocusScene({
         style={placeStyle({ ...box, z: 0 }, 0)}
         aria-label={`当前：${p.name}`}
         aria-pressed={!choice}
-        onClick={() => choose(null)}
+        onPointerDownCapture={(e) => (scrubbed.current = !!(e.target as Element).closest('.scrub'))}
+        // Firefox and Safari may send the click a drag along the scrubber ends in to the picture it is let go over. A
+        // click no press made, as a screen reader's, has a `detail` of 0.
+        onClick={(e) => (e.detail === 0 || !scrubbed.current) && choose(null)}
       >
         <div className="card2d-media">
           {main}
