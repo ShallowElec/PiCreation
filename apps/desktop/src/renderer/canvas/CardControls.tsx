@@ -377,7 +377,7 @@ type Stop = PlaceBlocker | 'lacking' | 'prompt' | { input: string }
  * whether it has no words (`wordless`), which its run button does not show as a stop, so a click on it asks for them;
  * null when nothing does or it has no recipe.
  */
-function stopOf(store: Store, id: string): Stop | null {
+export function stopOf(store: Store, id: string): Stop | null {
   const p = readImage(store.state.doc.nodes[id])
   if (!p?.recipe) return null
   const recipe = recipeStop(store.state, p.recipe, p.results[p.current]?.made?.provenance)

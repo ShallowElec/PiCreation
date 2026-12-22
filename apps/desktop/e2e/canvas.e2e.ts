@@ -465,6 +465,58 @@ test('what was typed and picked on an empty canvas is there after 剧本, the pr
   }
 })
 
+test('the first picture, waiting for a download, is made once something can make it, though the sample was open and 剧本 shows', async () => {
+  const platform = fileURLToPath(new URL('./fixtures/platform', import.meta.url))
+  const { app, window, start } = await smallFirstRun({ PICREATION_PLUGIN_DIRS: platform })
+  /** Calls the kernel as the page does. */
+  const call = (name: string, ...args: string[]) =>
+    window.evaluate(
+      async ([name, args]) => {
+        const res = await fetch(`/rpc/${name}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(args),
+        })
+        if (!res.ok) throw new Error(await res.text())
+        return (await res.json()) as unknown
+      },
+      [name, args] as const,
+    )
+  const results = async () => {
+    const { document } = (await call('session')) as { document: { nodes: Record<string, { params: { results?: unknown[] } }> } }
+    return Object.values(document.nodes).map((n) => n.params.results?.length)
+  }
+  try {
+    await offerPlans(app, window, [plan('sdxl', 'SDXL Base 1.0', 12)])
+    await app.context().route('**/rpc/startStarter', (route) => route.fulfill({ json: null }))
+    await start.getByRole('textbox', { name: '提示词', exact: true }).fill('雾中灯塔')
+    await start.getByRole('button', { name: /^下载/ }).click()
+    await expect(window.locator('.draft-card .draft-start')).toBeVisible()
+    // The sample opens as another project, which loads the page anew, and so does going back.
+    const home = window.getByRole('main', { name: '项目', exact: true })
+    await window.getByRole('button', { name: '项目', exact: true }).click()
+    await home.getByRole('button', { name: '打开', exact: true }).click()
+    await window.getByRole('menuitem', { name: '打开示例', exact: true }).click()
+    await expect(node(window, '海边灯塔')).toBeVisible()
+    await window.getByRole('button', { name: '项目', exact: true }).click()
+    await home.getByRole('button', { name: '打开「未命名项目」', exact: true }).click()
+    await expect(window.locator('.node .draft-start')).toBeVisible()
+
+    const views = window.getByRole('navigation', { name: '视图' })
+    await views.getByRole('button', { name: '剧本', exact: true }).click()
+    await expect(window.getByRole('main', { name: '剧本' })).toBeVisible()
+    // Nothing is downloaded in a test: a platform given its key can make the picture instead.
+    expect(await results()).toEqual([0])
+    await call('saveCredential', 'test.sketch-cloud', 'apiKey', 'sk-test')
+    await expect.poll(results).toEqual([1])
+    await views.getByRole('button', { name: '画布', exact: true }).click()
+    await expect(node(window, '雾中灯塔')).toBeVisible()
+    expect(await results()).toEqual([1])
+  } finally {
+    await app.close()
+  }
+})
+
 test('while a clear on an empty canvas’s platform waits to be confirmed, 确认清除 and 取消 stand apart as two links', async () => {
   const platforms = fileURLToPath(new URL('./fixtures/platforms', import.meta.url))
   const { app, start } = await smallFirstRun({ PICREATION_PLUGIN_DIRS: platforms })

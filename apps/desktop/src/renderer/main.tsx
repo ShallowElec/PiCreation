@@ -10,6 +10,7 @@ import { createRoot } from 'react-dom/client'
 import { logFrom } from './actions/commands'
 import { importedReport } from './actions/projects'
 import { Canvas } from './canvas/Canvas'
+import { AwaitedPicture } from './canvas/hooks/useAwaitedStart'
 import { Navigation } from './canvas/navigation'
 import { View } from './canvas/view'
 import { ExportRecord } from './film/ExportDialog'
@@ -59,6 +60,7 @@ function App({ store }: { store: Store }) {
         </Stage>
         <Corners store={store} view={view} navigation={navigation} />
       </CollaborationProvider>
+      {(home || workspace !== 'canvas') && <AwaitedPicture store={store} />}
       <ExportRecord store={store} />
       <FileBrowser root={root} />
       <ConnectionNotice online={online} paused={paused} reconnect={reconnect} />

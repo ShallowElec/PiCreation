@@ -10,7 +10,6 @@ import {
   PROMPT,
   promptSource,
   readImage,
-  runnableModels,
   runRecipe,
   takes,
   type Recipe,
@@ -23,7 +22,7 @@ import { api } from '../../bridge'
 import { mayContinue } from '../../chrome/queue'
 import { modelName } from '../../labels'
 import { covered } from '../../modal'
-import { useStore, type Store } from '../../store'
+import type { Store } from '../../store'
 import { toast } from '../../toast'
 import { settle, type Awaiting } from '../awaiting'
 import type { Point, Rect } from '../camera'
@@ -31,6 +30,7 @@ import { clearSpot } from '../geometry'
 import type { Picture } from '../layers/NodesLayer'
 import { askNeeds, choosePlace, runOrFix } from '../CardControls'
 import { NEEDS_WORDS, othersOf } from '../RecipeBar'
+import { useAwaitedStart } from './useAwaitedStart'
 import { NOTHING } from './useScene'
 
 /** The node the new picture's card stands for on the canvas, as its `data-node`, so its ports respond as a card's do. */
@@ -446,30 +446,8 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     } else if (now.wait !== awaiting) setAwaiting(now.wait)
   }, [awaiting, selection, runs, byId, elsewhere, draft, compare])
 
-  // The start a new picture waited on, carried to the picture a press away made of it, runs that picture once something
-  // can run: once, as the person asked, as its run button would (`runPicture`), so what still keeps it from running opens
-  // where that is fixed. Its model, given while nothing could run, becomes the one a new picture starts on, as the new
-  // picture's would have (DraftCard), a step undo takes back; one a ref names stays, for its card to say what it lacks.
-  // A picture gone meanwhile, as with another project open since, or one that has run is left as it is.
-  const waiting = useStore(store, (s) => s.awaitingStart?.picture || null)
-  const ready = useStore(store, (s) => runnableModels(s.backend).length > 0)
-  useEffect(() => {
-    if (!waiting || !ready) return
-    store.set({ awaitingStart: null })
-    void (async () => {
-      // A picture made a moment ago may not have reached the page's copy yet.
-      await store.caughtUp()
-      const p = readImage(store.state.doc.nodes[waiting])
-      if (!p?.recipe || p.results.length > 0 || store.state.runs.has(waiting)) return
-      const { backend } = store.state
-      if (!p.recipe.refs.some((r) => r.kind === 'model') && !runnableModels(backend).some((m) => m.id === p.recipe?.model)) {
-        const { model, tier } = act.newRecipe(store)
-        await act.setRecipes(store, [{ id: waiting, recipe: fitChange(p.recipe, { model, tier }, backend) }])
-        await store.caughtUp()
-      }
-      runPicture(waiting)
-    })()
-  })
+  // As its run button would, so what still keeps the picture from running opens where that is fixed.
+  useAwaitedStart(store, runPicture)
 
   return {
     draft,

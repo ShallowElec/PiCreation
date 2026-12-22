@@ -45,7 +45,7 @@ import { toast } from './toast'
 
 /** A start asked for while nothing could run, which a new picture waits on to run (`State.awaitingStart`). */
 export interface AwaitedStart {
-  /** Which ask it is, so the kernel's answer to an earlier one marks no later one. */
+  /** Which ask it is, so the kernel's answer to an earlier one marks no later one; 0 for one of the page before this. */
   ask: number
   /** The kernel's answer to the ask: none yet, taken, or refused before anything was queued. */
   call: 'asking' | 'taken' | 'failed'
@@ -270,8 +270,9 @@ export interface State {
   /**
    * A way to start asked for while nothing could run (`StartWays`), which the new picture being written waits on, or the
    * picture it became as a press away kept it: its card shows the start coming along, and it runs once, as the person
-   * asked, once something can run. Cleared once it has, as 关闭 closes the new picture, or as the new picture goes without
-   * becoming one.
+   * asked, once something can run, whichever page shows then (`useAwaitedStart`). This window keeps a picture's for when
+   * the project is opened again (`keepStart`). Cleared once it has run, as 关闭 closes the new picture, or as the new
+   * picture goes without becoming one.
    */
   awaitingStart: AwaitedStart | null
   /**
@@ -585,7 +586,7 @@ export class Store {
       const changedPerson = backgroundKey(session.principal) !== backgroundKey(this.#state.principal)
       this.set({
         ...fromSession(session),
-        ...(changedPerson ? { background: { ...DEFAULT_BACKGROUND }, start: {} } : {}),
+        ...(changedPerson ? { background: { ...DEFAULT_BACKGROUND }, start: {}, awaitingStart: null } : {}),
         machines: null,
       })
       if (changedPerson)
@@ -630,36 +631,43 @@ export function keepFolds(store: Store, storage: Pick<Storage, 'getItem' | 'setI
   })
 }
 
-/** Where a window keeps what was written on the empty canvas of the project in `dir`. */
+/** Where a window keeps how the person started the project in `dir` (`keepStart`). */
 const startKey = (dir: string) => `picreation.start.${dir}`
 
 /**
- * Takes what `storage` kept of what the person wrote on the open project's empty canvas (`State.start`), then keeps it
- * there as it changes, while it holds words: the page loads anew with each project it opens, and they are there again
- * when the person comes back to this one, as from the sample. A project without words is cleared away then, and a new
- * one may get its folder.
+ * Takes what `storage` kept of how the person started the open project, then keeps it there as it changes: what they
+ * wrote on its empty canvas (`State.start`), while that holds words, and the start its picture waits on
+ * (`State.awaitingStart`). The page loads anew with each project it opens, and both are there again when the person
+ * comes back to this one, as from the sample. A project without words is cleared away then, and a new one may get its
+ * folder.
  */
 export function keepStart(store: Store, storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>): void {
   const key = startKey(store.state.project.dir)
   /** Whose it is: on a server someone else may sign in here next. */
   const person = () => store.state.principal.account ?? store.state.principal.id
-  const { by, recipe, picked, offer } = JSON.parse(storage.getItem(key) ?? '{}') as StartDraft & { by?: string }
+  const { by, recipe, picked, offer, awaited } = JSON.parse(storage.getItem(key) ?? '{}') as StartDraft & {
+    by?: string
+    awaited?: AwaitedStart
+  }
   if (by === person()) {
     // One an older version of the app wrote may not fit this one.
     const read = recipeSchema.safeParse(recipe)
     store.set({ start: { ...(read.success && { recipe: read.data, picked }), offer } })
+    // The kernel answers an ask to the page that made it, which has gone.
+    if (awaited) store.set({ awaitingStart: { ...awaited, ask: 0, call: awaited.call === 'failed' ? 'failed' : 'taken' } })
   }
-  let last = store.state.start
+  let { start, awaitingStart } = store.state
   store.subscribe(() => {
-    if (store.state.start === last) return
-    last = store.state.start
-    if (startWritten(store.state)) storage.setItem(key, JSON.stringify({ ...last, by: person() }))
+    if (store.state.start === start && store.state.awaitingStart === awaitingStart) return
+    ;({ start, awaitingStart } = store.state)
+    const kept = { ...(startWritten(store.state) && start), ...(awaitingStart?.picture && { awaited: awaitingStart }) }
+    if (Object.keys(kept).length) storage.setItem(key, JSON.stringify({ ...kept, by: person() }))
     else storage.removeItem(key)
   })
 }
 
 /**
- * Drops what this window keeps of the empty canvas of the project in `dir`, deleted since: a new one may get its folder.
+ * Drops what this window keeps of how the project in `dir` was started, deleted since: a new one may get its folder.
  * What it returns puts it back, for 撤销.
  */
 export function dropStart(dir: string): () => void {
