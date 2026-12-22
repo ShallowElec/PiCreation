@@ -185,10 +185,10 @@ it.each([
   expect((await kernel.session()).runs).toMatchObject([{ node, state: 'failed', message: 'Google Colab 返回的图片无效' }])
 })
 
-it('gives the way to Colab with the failure of a task that waits for the person to accept its terms', async () => {
+it.each(['busy', 'terms'] as const)('gives the way to Colab with a failure the person sees to there: %s', async (failure) => {
   await kernel.colabConfigure('个人 GPU')
   const { id } = await kernel.colabPreview(node, asset)
-  const refused = new ColabCommandError('terms', 'create')
+  const refused = new ColabCommandError(failure, 'create')
   execute.mockRejectedValue(refused)
   const done = ended()
   await kernel.colabGenerate(id)

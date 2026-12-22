@@ -127,7 +127,8 @@ export function colabRoutes({ current, emit, prefs, dataDir, logs, machinePrefer
             throw new KernelError('conflict', '项目或运行位置已更改')
           confirmedJob(session, entry.preview)
           const image = await cli.execute(id, input, { prompt, seed }, signal, progress).catch((error: unknown) => {
-            if (!(error instanceof ColabCommandError && error.failure === 'terms')) throw error
+            // What the person does on Colab's own page: end another session of theirs, or accept its terms.
+            if (!(error instanceof ColabCommandError && (error.failure === 'busy' || error.failure === 'terms'))) throw error
             throw new RunFailure(error.message, [{ label: '打开 Colab', action: { kind: 'link', url: COLAB_URL } }])
           })
           progress({ fraction: 0.95, phase: '保存图片' })
