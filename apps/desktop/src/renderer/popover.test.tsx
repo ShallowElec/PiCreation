@@ -1,3 +1,4 @@
+import { createRef } from 'react'
 import { expect, it, vi } from 'vitest'
 import { mount } from './fakeDom'
 import { covered } from './modal'
@@ -141,6 +142,50 @@ it.each([
 ])('a key in an open menu moves the focus: %s', (_, key, at, to) => {
   const { element, focused } = menu(4, at)
   expect([moveInMenu(element, key), focused.row]).toEqual([true, to])
+})
+
+/** A menu open at a button, the focus in its field, typed in; `told` hears what happens to each. */
+async function typing() {
+  const told: string[] = []
+  const field = createRef<HTMLInputElement>()
+  const button = {
+    querySelector: () => ({ focus: () => told.push('button focused') }),
+    contains: () => false,
+    getBoundingClientRect: () => box(0, 0, 0, 0),
+  }
+  const page = mount(
+    <Popover
+      anchor={{ current: button as unknown as HTMLElement }}
+      where={() => ({ x: 0, top: 0, height: 100 })}
+      className="menu"
+      close={() => told.push('closed')}
+    >
+      <input ref={field} />
+    </Popover>,
+  )
+  const blur = () => {
+    told.push('field left')
+    Object.assign(document, { activeElement: document.body })
+  }
+  Object.assign(field.current!, { blur })
+  Object.assign(field.current!.parentNode!, { contains: (node: unknown) => node === field.current })
+  Object.assign(document, { activeElement: field.current })
+  await page.settle(() => onWindow.keydown?.forEach((listener) => listener({ key: 'a' })))
+  return { page, told, field: field.current! }
+}
+
+it('a press outside a menu has its field left first, which keeps what was typed, and leaves the focus to the page', async () => {
+  const { page, told } = await typing()
+  await page.tell('pointerdown', { target: document.body })
+  page.show(null)
+  expect(told).toEqual(['field left', 'closed'])
+})
+
+it('a menu that closes as its field lets go of the focus on Enter gives that back to its button', async () => {
+  const { page, told, field } = await typing()
+  field.blur()
+  page.show(null)
+  expect(told).toEqual(['field left', 'button focused'])
 })
 
 // The canvas still waits under an open menu to compare the pictures made with several models (canvas/awaiting.ts),

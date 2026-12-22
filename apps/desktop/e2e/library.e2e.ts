@@ -36,7 +36,7 @@ test('a returning owner chooses a project before seeing the canvas and can retur
   }
 })
 
-test('deleting a project by the keyboard moves the focus to the project beside it', async () => {
+test('deleting a project by the keyboard moves the focus to the project beside it, or without one to 新建项目', async () => {
   const app = await launch()
   try {
     const page = await app.firstWindow()
@@ -55,6 +55,35 @@ test('deleting a project by the keyboard moves the focus to the project beside i
     await home.getByRole('button', { name: '更多操作：未命名项目 2', exact: true }).press('Enter')
     await page.getByRole('button', { name: '删除', exact: true }).press('Enter')
     await expect(home.getByRole('button', { name: '打开「未命名项目」', exact: true })).toBeFocused()
+    await home.getByRole('button', { name: '更多操作：未命名项目', exact: true }).press('Enter')
+    await page.getByRole('button', { name: '删除', exact: true }).press('Enter')
+    await expect(home.getByRole('button', { name: '新建项目', exact: true })).toBeFocused()
+  } finally {
+    await app.close()
+  }
+})
+
+test('a group named in a project’s menu is made by Enter, which puts the focus back on the menu’s button, or by a click elsewhere', async () => {
+  const app = await launch()
+  try {
+    const page = await app.firstWindow()
+    const home = page.getByRole('main', { name: '项目', exact: true })
+    await makePicture(page, [0.4, 0.3], '雾中灯塔')
+    await page.getByRole('button', { name: '项目', exact: true }).click()
+    const menu = home.getByRole('button', { name: '更多操作：未命名项目', exact: true })
+    const type = async (name: string) => {
+      await menu.press('Enter')
+      await page.getByRole('button', { name: /^移到分组/ }).press('Enter')
+      await page.getByRole('button', { name: '新建分组…', exact: true }).press('Enter')
+      await page.getByRole('textbox', { name: '分组名称', exact: true }).fill(name)
+    }
+    await type('短片')
+    await page.keyboard.press('Enter')
+    await expect(home.getByRole('button', { name: '短片', exact: true })).toBeVisible()
+    await expect(menu).toBeFocused()
+    await type('长片')
+    await home.getByRole('heading', { name: '项目', exact: true }).click()
+    await expect(home.getByRole('button', { name: '长片', exact: true })).toBeVisible()
   } finally {
     await app.close()
   }

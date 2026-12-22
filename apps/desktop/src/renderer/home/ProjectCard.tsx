@@ -20,6 +20,7 @@ import {
   addHomeGroup,
   changedText,
   coverThumbUrl,
+  GROUP_NAME_LENGTH,
   homeGroups,
   homeProjectKey,
   setHomeGroup,
@@ -146,6 +147,7 @@ function GroupRows({ project, organization, organize, removeGroup, back, close }
         <RenameField
           name=""
           label="分组名称"
+          maxLength={GROUP_NAME_LENGTH}
           done={(name) => {
             setNaming(false)
             if (!name) return
@@ -257,7 +259,17 @@ function CardMenu({ card, rename, close, button }: { card: CardProps; rename(): 
   )
 }
 
-export function ProjectCard({ busy, locate, ...card }: CardProps & { busy: boolean; locate(): void }) {
+export function ProjectCard({
+  busy,
+  locate,
+  loseKeys,
+  ...card
+}: CardProps & {
+  busy: boolean
+  locate(): void
+  /** Told as the card leaves with the keyboard's focus and none beside it can take that. */
+  loseKeys(): void
+}) {
   const { store, project: p, organization, organize } = card
   const [renaming, setRenaming] = useState(false)
   const root = useRef<HTMLElement>(null)
@@ -268,9 +280,11 @@ export function ProjectCard({ busy, locate, ...card }: CardProps & { busy: boole
     return () => {
       if (!store.state.home || !leaving?.querySelector(':focus-visible')) return
       const beside = leaving.nextElementSibling ?? leaving.previousElementSibling
-      beside?.querySelector<HTMLElement>('button:not(:disabled)')?.focus()
+      const next = beside?.querySelector<HTMLElement>('button:not(:disabled)')
+      if (next) next.focus()
+      else loseKeys()
     }
-  }, [store])
+  }, [store, loseKeys])
   const key = homeProjectKey(p)
   const favorite = organization.favorites.includes(key)
   const rename = (name: string) => {

@@ -111,6 +111,9 @@ export type HomeScope = ProjectScope | 'favorites' | 'series' | 'archived' | `gr
 
 const EMPTY_ORGANIZATION: HomeOrganization = { favorites: [], archived: [], groups: {} }
 
+/** How long a group's name may be. */
+export const GROUP_NAME_LENGTH = 40
+
 /** A local-only key. It contains an account or device id and a server label, never project text or credentials. */
 export function homeOrganizationKey(principal: Pick<PrincipalInfo, 'account' | 'id'>, server?: { name: string }): string {
   return `picreation.home.organization.${encodeURIComponent(server?.name ?? 'local')}.${encodeURIComponent(principal.account ?? principal.id)}`
@@ -129,7 +132,7 @@ function validOrganization(value: unknown): HomeOrganization {
   const groups: Record<string, string[]> = {}
   if (record.groups && typeof record.groups === 'object')
     for (const [name, members] of Object.entries(record.groups)) {
-      const clean = name.trim().slice(0, 40)
+      const clean = name.trim().slice(0, GROUP_NAME_LENGTH)
       if (clean) groups[clean] = ids(members)
     }
   return { favorites: ids(record.favorites), archived: ids(record.archived), groups }
@@ -180,7 +183,7 @@ export function toggleArchived(organization: HomeOrganization, key: string): Hom
 
 /** Moves a project into the group `name`, made for it unless there is one of that name, in whatever case. */
 export function addHomeGroup(organization: HomeOrganization, name: string, key: string): HomeOrganization {
-  const clean = name.trim().slice(0, 40)
+  const clean = name.trim()
   if (!clean) return organization
   const there = Object.keys(organization.groups).find((group) => group.localeCompare(clean, 'zh-CN', { sensitivity: 'accent' }) === 0)
   if (there !== undefined) return setHomeGroup(organization, key, there)

@@ -99,10 +99,10 @@ export function moveInMenu(menu: Element, key: string): boolean {
  * not also the card, the question or the browser it is part of.
  *
  * Drawn at the end of the page, it is not next in the order Tab moves in, so it takes the keyboard's focus as it opens:
- * its search field, else the choice picked, else its first control. Closed from the keyboard with the focus inside, it
- * gives the focus back to the anchor's button, from where Tab carries on along the page. Closed by the pointer, it leaves
- * the focus to the page, as before it opened: on the anchor's button, Enter would open it again rather than reach the
- * canvas, which flies into the picture selected.
+ * its search field, else the choice picked, else its first control. Closed from the keyboard with the focus inside, or
+ * nowhere since a field inside let go of it on Enter, it gives the focus back to the anchor's button, from where Tab
+ * carries on along the page. Closed by the pointer, it leaves the focus to the page, as before it opened: on the anchor's
+ * button, Enter would open it again rather than reach the canvas, which flies into the picture selected.
  */
 export function Popover({
   anchor,
@@ -133,7 +133,11 @@ export function Popover({
     const away = (e: PointerEvent) => {
       byKey.current = false
       const target = e.target as Node
-      if (!anchor.current?.contains(target) && !ref.current?.contains(target)) latest.current.close()
+      if (anchor.current?.contains(target) || ref.current?.contains(target)) return
+      // A field keeps what was typed as it is left, which it does not hear of when it goes with the menu.
+      const focused = document.activeElement as HTMLElement | null
+      if (focused && ref.current?.contains(focused)) focused.blur()
+      latest.current.close()
     }
     const key = (e: KeyboardEvent) => {
       byKey.current = true
@@ -162,7 +166,7 @@ export function Popover({
     // Run before the menu leaves the page, while the focus is still in it.
     return () => {
       const focused = document.activeElement
-      if (byKey.current && focused && menu?.contains(focused)) back?.focus({ preventScroll: true })
+      if (byKey.current && focused && (focused === document.body || menu?.contains(focused))) back?.focus({ preventScroll: true })
     }
   }, [anchor])
   // The keys pressed in it are its own: going on to the window, they would also work the canvas's shortcuts, Enter on an

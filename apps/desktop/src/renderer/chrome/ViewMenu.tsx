@@ -193,12 +193,23 @@ function SavedViews({
 }
 
 /** A name being edited: Enter or leaving the field keeps it, Esc puts the old one back and keeps the panel open. */
-export function RenameField({ name, label, done }: { name: string; label: string; done: (name: string) => void }) {
+export function RenameField({
+  name,
+  label,
+  maxLength,
+  done,
+}: {
+  name: string
+  label: string
+  maxLength?: number
+  done: (name: string) => void
+}) {
   return (
     <input
       className="rename"
       aria-label={label}
       defaultValue={name}
+      maxLength={maxLength}
       autoFocus
       onFocus={(e) => e.currentTarget.select()}
       onBlur={(e) => done(e.currentTarget.value.trim())}

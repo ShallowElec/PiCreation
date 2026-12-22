@@ -219,6 +219,19 @@ export function ProjectsHome({ store }: { store: Store }) {
   useEffect(() => {
     if (summaries && scope !== view.scope) updateView({ scope })
   }, [summaries, scope, view.scope, updateView])
+  // The last card left with the keyboard's focus in it: that goes on at what shows now, a card or else 新建项目.
+  const keysLost = useRef(false)
+  const loseKeys = useCallback(() => {
+    keysLost.current = true
+  }, [])
+  useLayoutEffect(() => {
+    if (!keysLost.current) return
+    keysLost.current = false
+    const card = scroll.current?.querySelector<HTMLElement>('.home-card button:not(:disabled)')
+    const create = scroll.current?.querySelector<HTMLElement>('.home-btn.primary, .home-start')
+    const next = card ?? create
+    next?.focus()
+  })
   // Until the projects are read, the page cannot tell whether the open one is what 新建项目 would make.
   const reading = summaries === null && !error
   const none = !reading && !error && !query.trim() && visible.length === 0
@@ -482,6 +495,7 @@ export function ProjectsHome({ store }: { store: Store }) {
                   open={() => openCard(p)}
                   locate={() => locateMissing(p)}
                   forget={() => forgetProject(p)}
+                  loseKeys={loseKeys}
                   refresh={refresh}
                 />
               ))}
