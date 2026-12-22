@@ -2,8 +2,8 @@
 import { basename } from 'node:path'
 import type { MediaKind } from '@picreation/plugin-api'
 import { MATERIAL_FORMATS } from '../shared/materials'
-import type { MaterialsIndex } from './indexFile'
-import { ALIKE, textOf } from './queries'
+import type { Look, MaterialsIndex } from './indexFile'
+import { ALIKE, APART, textOf } from './queries'
 
 export interface FileBytes {
   hash: string
@@ -53,12 +53,16 @@ export function dropUnused(index: MaterialsIndex, files: number[]): string[] {
 /** Finds anew the files of materials that look like `file`, of which there are none while it is no material's. */
 export function relate(index: MaterialsIndex, file: number): void {
   index.run('DELETE FROM near WHERE file = $file OR other = $file', { file })
-  const mine = index.get<{ look: string | null }>('SELECT look FROM file JOIN item ON item.file = file.key WHERE file.key = ?', file)
-  if (!mine?.look) return
+  const look = index.get<Look>(
+    `SELECT look_high AS high, look_low AS low FROM file JOIN item ON item.file = file.key
+      WHERE file.key = ? AND look_high IS NOT NULL`,
+    file,
+  )
+  if (!look) return
   const alike = index.all<{ other: number; distance: number }>(
-    `SELECT file.key AS other, hamming(file.look, $look) AS distance FROM file JOIN item ON item.file = file.key
-      WHERE file.key <> $file AND file.look IS NOT NULL AND hamming(file.look, $look) <= ${ALIKE}`,
-    { file, look: mine.look },
+    `SELECT file.key AS other, ${APART} AS distance FROM file JOIN item ON item.file = file.key
+      WHERE file.key <> $file AND file.look_high IS NOT NULL AND ${APART} <= ${ALIKE}`,
+    { file, ...look },
   )
   for (const { other, distance } of alike)
     index.run('INSERT INTO near VALUES ($file, $other, $distance), ($other, $file, $distance)', { file, other, distance })

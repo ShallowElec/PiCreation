@@ -4,7 +4,7 @@
  */
 import { copyFile, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { backup, DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite'
+import { backup, DatabaseSync, type SQLInputValue, type SQLOutputValue, type StatementSync } from 'node:sqlite'
 import { KernelError } from '../shared/rpc'
 
 const INDEX = 'index.sqlite'
@@ -33,8 +33,9 @@ const VERSIONS = [
     width INTEGER,
     height INTEGER,
     duration REAL,
-    -- 64 bits as 16 hex digits, few of which differ between pictures that look alike.
-    look TEXT,
+    -- 64 bits in two halves, few of which differ between pictures that look alike.
+    look_high INTEGER,
+    look_low INTEGER,
     wave BLOB,
     author TEXT,
     licence TEXT,
@@ -44,6 +45,8 @@ const VERSIONS = [
   ) STRICT;
   CREATE INDEX file_state ON file (state);
   CREATE INDEX file_waiting ON file (format, added) WHERE state = 'waiting';
+  -- All that is read of the others when a file that was read is compared with each.
+  CREATE INDEX file_look ON file (look_high, look_low) WHERE look_high IS NOT NULL;
 
   -- Up to five colours of a file, in Oklab, with the share of the picture each has.
   CREATE TABLE colour (
@@ -217,13 +220,20 @@ const statOf = (path: string) =>
 /** SQLITE_CORRUPT and SQLITE_NOTADB: the file is no index, however often it is read. */
 const isBroken = (error: unknown) => [11, 26].includes(((error as { errcode?: number }).errcode ?? 0) & 0xff)
 
-/** How many of 64 bits differ between two looks of 16 hex digits. */
-export function hamming(a: string, b: string): number {
+/** A look as the index holds it. */
+export interface Look {
+  high: number
+  low: number
+}
+
+/** `look`, 16 hex digits, as the index holds it: comparing numbers takes a quarter of the time comparing text does. */
+export const halvesOf = (look: string): Look => ({ high: parseInt(look.slice(0, 8), 16), low: parseInt(look.slice(8), 16) })
+
+/** How many of their 64 bits two looks differ in. */
+function hamming(high: number, low: number, otherHigh: number, otherLow: number): number {
   let distance = 0
-  for (let at = 0; at < 16; at += 8) {
-    let bits = parseInt(a.slice(at, at + 8), 16) ^ parseInt(b.slice(at, at + 8), 16)
-    for (; bits !== 0; bits &= bits - 1) distance++
-  }
+  for (let bits = high ^ otherHigh; bits !== 0; bits &= bits - 1) distance++
+  for (let bits = low ^ otherLow; bits !== 0; bits &= bits - 1) distance++
   return distance
 }
 
@@ -292,7 +302,7 @@ export class MaterialsIndex {
     // A write waits for the disk only when the log is folded in: a power cut may lose the last seconds, never the index.
     db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL')
     for (const [step, sql] of VERSIONS.entries()) if (step >= version) db.exec(`BEGIN; ${sql}; PRAGMA user_version = ${step + 1}; COMMIT`)
-    db.function('hamming', { deterministic: true }, (a, b) => hamming(a as string, b as string))
+    db.function('hamming', { deterministic: true }, hamming as (...halves: SQLOutputValue[]) => number)
     return db
   }
 

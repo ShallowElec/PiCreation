@@ -23,11 +23,13 @@ import {
   type SavedSearch,
 } from '../shared/materials'
 import { hexOf, oklabOf, type Oklab } from './colour'
-import type { MaterialsIndex } from './indexFile'
+import { halvesOf, type Look, type MaterialsIndex } from './indexFile'
 
 /** How many bits two looks may differ in and still be marked 相似, and be found by 找相似, where any two differ in about 32. */
 export const ALIKE = 8
 const FOUND_ALIKE = 16
+/** How many bits the look of `file` differs in from the one of `$high` and `$low`. */
+export const APART = 'hamming(file.look_high, file.look_low, $high, $low)'
 /** How far a colour may be from the one asked, its lightness counted half: a dark red is still red, an orange is not. */
 const NEAR_COLOUR = 0.1
 /** How many of those that look like a material its page is given. */
@@ -150,19 +152,20 @@ function asked(index: MaterialsIndex, query: SavedSearch): Asked {
     const { like } = query
     const look =
       'look' in like
-        ? like.look
-        : index.get<{ look: string | null }>(
-            `SELECT look FROM file WHERE key IN (SELECT file FROM item WHERE id = $id UNION ALL SELECT file FROM result WHERE id = $id)`,
+        ? halvesOf(like.look)
+        : index.get<Look>(
+            `SELECT look_high AS high, look_low AS low FROM file WHERE look_high IS NOT NULL
+              AND key IN (SELECT file FROM item WHERE id = $id UNION ALL SELECT file FROM result WHERE id = $id)`,
             { id: like.id },
-          )?.look
+          )
     // One that is gone, or not read yet, is like nothing.
-    where.push('file.look IS NOT NULL', `hamming(file.look, $look) <= ${look ? FOUND_ALIKE : -1}`)
-    params['look'] = look ?? '0'.repeat(16)
+    where.push('file.look_high IS NOT NULL', `${APART} <= ${look ? FOUND_ALIKE : -1}`)
+    Object.assign(params, look ?? { high: 0, low: 0 })
     if ('id' in like) {
       where.push('item.id <> $like')
       params['like'] = like.id
     }
-    closeness.push('hamming(file.look, $look)')
+    closeness.push(APART)
   }
   if (query.colour) {
     const apart = 'sqrt((l - $l) * (l - $l) / 4 + (a - $a) * (a - $a) + (b - $b) * (b - $b))'

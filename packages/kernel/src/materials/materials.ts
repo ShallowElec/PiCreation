@@ -31,7 +31,7 @@ import { thumbnails } from '../thumbs'
 import type { Oklab } from './colour'
 import { describe, dropUnused, enterFile, nameAfter, relate, type FileBytes } from './entries'
 import { LinkedFolders } from './folders'
-import { MaterialsIndex } from './indexFile'
+import { halvesOf, MaterialsIndex } from './indexFile'
 import { details, problems, READABLE, search, stateOf } from './queries'
 import { ProjectResults, type ListedProject } from './results'
 import { formatAt } from './sniff'
@@ -855,18 +855,20 @@ export class Materials {
     made: MaterialDetail['made'] | null,
   ): void {
     const index = this.#index
+    const halves = look === undefined ? null : halvesOf(look)
     index.transaction(() => {
       const file = index.get<{ key: number }>(
         `UPDATE file SET state = 'ready', reason = NULL, kind = coalesce($kind, kind), width = $width, height = $height,
-          duration = $duration, look = $look, wave = $wave, author = $author, licence = $licence, rights = $rights, recipe = $recipe
-          WHERE hash = $hash RETURNING key`,
+          duration = $duration, look_high = $high, look_low = $low, wave = $wave, author = $author, licence = $licence,
+          rights = $rights, recipe = $recipe WHERE hash = $hash RETURNING key`,
         {
           hash,
           kind: kind ?? null,
           width: width ?? null,
           height: height ?? null,
           duration: duration ?? null,
-          look: look ?? null,
+          high: halves?.high ?? null,
+          low: halves?.low ?? null,
           wave: wave ?? null,
           author: author ?? null,
           licence: licence ?? null,
