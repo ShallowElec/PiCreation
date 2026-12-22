@@ -1,4 +1,4 @@
-import type { ProjectSummary, Session } from '@picreation/kernel/shared/api'
+import { libraryThumbUrl, thumbUrl, type ProjectSummary, type Session } from '@picreation/kernel/shared/api'
 import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as act from '../actions'
@@ -75,7 +75,7 @@ it('renders a <main aria-label="项目"> region with real thumbnails and marks t
   const openBtn = page.tagged('button').find((b) => b['aria-label'] === '打开「海边灯塔」')
   const otherBtn = page.tagged('button').find((b) => b['aria-label'] === '打开「雾港」')
   expect([openBtn?.['aria-current'], otherBtn?.['aria-current']]).toEqual(['true', undefined])
-  expect(page.tagged('img').map((img) => img.src)).toContain('library/k2/thumbs/512/a.png')
+  expect(page.tagged('img').map((img) => img.src)).toContain(libraryThumbUrl('k2', 'a.png', 512))
 
   await page.click('打开「海边灯塔」')
   expect(store.state.home).toBe(false)
@@ -182,18 +182,18 @@ it('falls back to 暂无封面 when a thumbnail fails to load and shows a new im
   const page = mount(<ProjectsHome store={store} />)
   await page.settle()
 
-  expect(page.tagged('img').map((img) => img.src)).toEqual([`thumbs/512/${a}`, `library/k2/thumbs/512/${b}`])
+  expect(page.tagged('img').map((img) => img.src)).toEqual([thumbUrl(a, 512), libraryThumbUrl('k2', b, 512)])
 
   // Trigger error on the first cover image; it falls back to 暂无封面 while the second stays intact.
   await page.fire('error', 'home-cover-img')
-  expect(page.tagged('img').map((img) => img.src)).toEqual([`library/k2/thumbs/512/${b}`])
+  expect(page.tagged('img').map((img) => img.src)).toEqual([libraryThumbUrl('k2', b, 512)])
   expect(page.text()).toContain('暂无封面')
 
   // Updating the open project's cover replaces the broken fallback with the new thumbnail.
   await page.settle(() => {
     store.set({ doc: { nodes: { n2: imageNode('n2', c) }, edges: {} } })
   })
-  expect(page.tagged('img').map((img) => img.src)).toEqual([`thumbs/512/${c}`, `library/k2/thumbs/512/${b}`])
+  expect(page.tagged('img').map((img) => img.src)).toEqual([thumbUrl(c, 512), libraryThumbUrl('k2', b, 512)])
   expect(page.text()).not.toContain('暂无封面')
 
   // Break the current cover again, then switch to another project; both projects get fresh URLs and recover.
@@ -205,7 +205,7 @@ it('falls back to 暂无封面 when a thumbnail fails to load and shows a new im
       doc: { nodes: { n3: imageNode('n3', d) }, edges: {} },
     })
   })
-  expect(page.tagged('img').map((img) => img.src)).toEqual([`thumbs/512/${d}`, `library/k1/thumbs/512/${a}`])
+  expect(page.tagged('img').map((img) => img.src)).toEqual([thumbUrl(d, 512), libraryThumbUrl('k1', a, 512)])
   expect(page.text()).not.toContain('暂无封面')
 })
 

@@ -24,6 +24,7 @@ import {
   materialThumbUrl,
   materialUrl,
   PROTOCOL,
+  thumbUrl,
   type BackendInfo,
   type ContributionsState,
   type LogBatch,
@@ -444,6 +445,16 @@ describe('the HTTP layer', () => {
       .toBuffer()
     await writeFile(kept, marked)
     expect(Buffer.from(await (await thumb()).arrayBuffer())).toEqual(marked)
+  })
+
+  it('serves the thumbnail of a photo upright, though one of it was kept as the camera stored it', async () => {
+    const id = await kernel.importImage(new Uint8Array(await photo(6).jpeg().toBuffer()))
+    await mkdir(join(dir, 'data', 'thumbs', '256'), { recursive: true })
+    await photo(6)
+      .webp()
+      .toFile(join(dir, 'data', 'thumbs', '256', `${id}.webp`))
+    const made = await fetch(`${base}/${thumbUrl(id)}`, { headers: auth })
+    expect(await lies(Buffer.from(await made.arrayBuffer()))).toEqual(UPRIGHT)
   })
 
   it.each(['300/', '2048/', ''])('answers 404 for a thumbnail at /thumbs/%s<id>, a width it is not made in', async (width) => {
