@@ -44,26 +44,23 @@ function cut(a: FilmSource, b: FilmSource, voice: FilmSource): Cut {
 
 /**
  * FFmpeg and ffprobe without either. It lists `encoders`; `refuses` says which of them fail here, at what width; `state`
- * is what is wrong with a file, by its path; and what it is asked to export comes out as `film` says.
+ * is what there is to a file, by its path; and what it is asked to export comes out as `film` says.
  */
 function fakeFfmpeg(
   film: Cut,
   encoders: string[],
   refuses: (encoder: string, width: number) => boolean = () => false,
-  state: Record<string, 'warned about' | 'of no known kind' | 'without a picture that decodes' | 'cut off'> = {},
+  state: Record<string, 'warned about' | 'of no known kind' | 'without a picture that decodes' | 'cut off' | 'tagged'> = {},
 ) {
   const runs: string[][] = []
   const value = (args: string[], option: string) => args[args.indexOf(option) + 1]!
-  const streams = [
-    {
-      codec_type: 'video',
-      width: film.width,
-      height: film.height,
-      avg_frame_rate: `${film.fps}/1`,
-      nb_read_frames: `${pictureLength(film)}`,
-    },
-    { codec_type: 'audio' },
-  ]
+  const picture = {
+    codec_type: 'video',
+    width: film.width,
+    height: film.height,
+    avg_frame_rate: `${film.fps}/1`,
+    nb_read_frames: `${pictureLength(film)}`,
+  }
   const process: FilmRuntime['process'] = {
     async run({ command, args, cwd, onLine }) {
       runs.push(args)
@@ -72,6 +69,7 @@ function fakeFfmpeg(
         if (states.includes('of no known kind')) return { code: 1, tail: ['Invalid data found when processing input'] }
         if (states.includes('warned about')) onLine?.('stderr', '[h264] co located POCs unavailable')
         const duration = basename(args.at(-1)!).startsWith('film.') ? pictureLength(film) / film.fps : 10
+        const streams = [{ ...picture, ...(states.includes('tagged') ? { color_space: 'smpte170m' } : {}) }, { codec_type: 'audio' }]
         onLine?.('stdout', JSON.stringify({ format: { duration: `${duration}` }, streams }))
         return { code: 0, tail: [] }
       }
@@ -266,6 +264,25 @@ describe('film render', () => {
   })
   it.each(['of no known kind', 'without a picture that decodes', 'cut off'] as const)('names the clip whose file is %s', async (state) => {
     await expect(damaged(state)).rejects.toThrow('镜头「B」无法读取')
+  })
+
+  it('turns every source into BT.709, an untagged video from what a player takes it for by its height', async () => {
+    const chains = async (height: number) => {
+      const value = { ...cut(video(media('mp4', 'c')), video(media('mp4', 'd')), sound(media('wav', 'e'))), height }
+      value.clips.push({ ...value.clips[0]!, id: 'c', source: { asset: `${'f'.repeat(64)}.png`, kind: 'image', name: '图片' } })
+      const { runtime, encoded } = fakeFfmpeg(value, ['libx264', 'aac'], undefined, { [media('mp4', 'd')]: 'tagged' })
+      const dir = join(folder, `colours-${height}`)
+      await renderCut({ cut: value, runtime, resolve: (asset) => asset, dir, format: 'mp4', captions: 'none' })
+      const [args] = encoded()
+      return args![args!.indexOf('-filter_complex') + 1]!.split(';').slice(0, 3)
+    }
+    for (const chain of [...(await chains(576)), ...(await chains(720))]) {
+      expect(chain).toContain('out_color_matrix=bt709:out_range=tv')
+      expect(chain).toContain('setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709')
+    }
+    const assumed = (chain: string) => chain.includes(':in_color_matrix=bt709')
+    expect((await chains(576)).map(assumed)).toEqual([false, false, false])
+    expect((await chains(720)).map(assumed)).toEqual([true, false, false])
   })
 })
 

@@ -66,6 +66,8 @@ interface Probe {
   frames: number
   fps: number
   audio: boolean
+  /** Whether it says by which matrix its colours are coded. */
+  tagged: boolean
 }
 /** A clip of the film with its file. */
 interface ClipInput {
@@ -75,6 +77,8 @@ interface ClipInput {
   audio: boolean
   /** For how many frames the film may show the file's last picture. */
   hold: number
+  /** A video without a tag that a player takes for BT.709 by its height; FFmpeg takes all of them for BT.601. */
+  hd: boolean
 }
 interface SoundInput {
   sound: SoundClip
@@ -331,6 +335,7 @@ export async function probe(runtime: FilmRuntime, path: string, signal?: CancelS
       nb_read_frames?: string
       duration?: string
       avg_frame_rate?: string
+      color_space?: string
       tags?: { DURATION?: string }
     }[]
   }
@@ -348,6 +353,7 @@ export async function probe(runtime: FilmRuntime, path: string, signal?: CancelS
     frames: Number.isFinite(frames) ? frames : 0,
     fps: rateNumerator && rateDenominator ? rateNumerator / rateDenominator : 0,
     audio: value.streams?.some((stream) => stream.codec_type === 'audio') ?? false,
+    tagged: (video?.color_space ?? 'unknown') !== 'unknown',
   }
 }
 
@@ -371,7 +377,7 @@ const inputOf = ({ clip, path }: ClipInput, cut: Cut): string[] =>
   clip.source!.kind === 'image' ? ['-framerate', String(cut.fps), '-i', path] : ['-threads', '1', '-i', path]
 
 /** A clip's pictures as the film shows them, `clip.frames` of them exactly. */
-function clipPictures({ clip, hold }: ClipInput, cut: Cut): string[] {
+function clipPictures({ clip, hold, hd }: ClipInput, cut: Cut): string[] {
   const filters =
     clip.source!.kind === 'image'
       ? []
@@ -379,9 +385,13 @@ function clipPictures({ clip, hold }: ClipInput, cut: Cut): string[] {
           `trim=start=${number(seconds(clip.inFrame, cut.fps))}:duration=${number(seconds(clip.frames * clip.speed, cut.fps))}`,
           `setpts=(PTS-STARTPTS)/${number(clip.speed)}`,
         ]
+  const size = `scale=${cut.width}:${cut.height}`
+  // To BT.709, limited range, from whatever the source is in.
+  const colours = `${hd ? 'in_color_matrix=bt709:' : ''}out_color_matrix=bt709:out_range=tv`
   if (clip.fit === 'contain')
     filters.push(
-      `scale=${cut.width}:${cut.height}:force_original_aspect_ratio=decrease`,
+      `${size}:force_original_aspect_ratio=decrease:${colours}`,
+      'format=yuv420p',
       `pad=${cut.width}:${cut.height}:(ow-iw)/2:(oh-ih)/2`,
     )
   else {
@@ -393,11 +403,12 @@ function clipPictures({ clip, hold }: ClipInput, cut: Cut): string[] {
       filters.push(`crop=iw/${zoom}:ih/${zoom}:(iw-ow)*${x}:(ih-oh)*${y}:exact=1`)
     }
     filters.push(
-      `scale=${cut.width}:${cut.height}:force_original_aspect_ratio=increase`,
+      `${size}:force_original_aspect_ratio=increase:${colours}`,
+      'format=yuv420p',
       `crop=${cut.width}:${cut.height}:(iw-ow)*${x}:(ih-oh)*${y}`,
     )
   }
-  filters.push(`fps=${cut.fps}`, 'setsar=1', 'format=yuv420p')
+  filters.push(`fps=${cut.fps}`, 'setsar=1', 'setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709')
   filters.push(`tpad=stop_mode=clone:stop=${hold}`, `trim=end_frame=${clip.frames}`)
   return filters
 }
@@ -629,7 +640,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     const path = await options.resolve(clip.source.asset)
     if (!path) throw new KernelError('not-found', `${clipNamed(clip)}找不到媒体`)
     if (clip.source.kind === 'image') {
-      clips.push({ clip, path, audio: false, hold: clip.frames })
+      clips.push({ clip, path, audio: false, hold: clip.frames, hd: false })
       continue
     }
     const source = await probe(options.runtime, path, options.signal)
@@ -639,7 +650,8 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
       throw new KernelError('invalid', `${clipNamed(clip)}超过源媒体时长`)
     const own = Math.floor(((source.pictureEnd - seconds(clip.inFrame, cut.fps)) / clip.speed) * cut.fps)
     // One more, for a rounding. A file that gives less than it says it holds is damaged.
-    clips.push({ clip, path, audio: source.audio, hold: Math.max(0, clip.frames - own) + 1 })
+    const hold = Math.max(0, clip.frames - own) + 1
+    clips.push({ clip, path, audio: source.audio, hold, hd: !source.tagged && source.height >= 720 })
   }
   const sounds: SoundInput[] = []
   for (const sound of cut.sounds.filter((sound) => audible(cut, sound.track))) {
