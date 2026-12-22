@@ -50,7 +50,10 @@ interface Step {
 interface MadeConnection extends Connection {
   /** Revokes the token, when an install that could not be finished leaves it unused. */
   undo(): Promise<unknown>
-  /** Revokes, once the configuration holds the token, those made for it before and `replaced`, the one it held. */
+  /**
+   * Revokes, once the configuration holds the token, those made for it before and `replaced`, the one it held, unless it
+   * is still in the configuration that one was made for.
+   */
   done(replaced?: string): Promise<unknown>
 }
 
@@ -206,14 +209,16 @@ async function isAsPut(folder: string, shipped: string): Promise<boolean> {
 }
 
 /**
- * Puts the app's skill `source` at `folder`, made in `stage` and moved there so that it is never found in part, in place
- * of one that is as the app put it. False for one the person changed, which stays.
+ * Puts the app's skill `source` at `folder`, made beside it and moved there so that it is never found in part, in place of
+ * one that is as the app put it. False for one the person changed, which stays.
  */
-async function putSkill(source: string, folder: string, stage: string, steps: Step[]): Promise<boolean> {
-  const beside = temporaryIn(stage)
+async function putSkill(source: string, folder: string, steps: Step[]): Promise<boolean> {
+  // Among the skills: what their folder is in may be another drive, or not the person's to write. What an install cut off
+  // leaves there no agent takes for one, as Codex looks in no hidden folder and Claude Code no deeper than the first.
+  const beside = temporaryIn(dirname(folder))
   const fresh = join(beside, 'new')
   const replaced = join(beside, 'old')
-  await permitted(stage, () => mkdir(beside))
+  await permitted(dirname(folder), () => mkdir(beside))
   // Undone after all below, and only once empty: a skill that could not be put back is still in it.
   steps.push({ undo: () => remove(fresh).then(() => rmdir(beside)), done: () => remove(beside) })
   const files = await filesOf(source)
@@ -238,22 +243,17 @@ async function putSkill(source: string, folder: string, stage: string, steps: St
 }
 
 /**
- * Puts the app's skills `names`, from `source`, in `folder`, made on their way in `stage`; answers those the person
+ * Puts the app's skills `names`, from `source`, in `folder`, one that is a link where it leads; answers those the person
  * changed, which stay.
  */
-async function putSkills(source: string, names: readonly string[], folder: string, stage: string, steps: Step[]): Promise<string[]> {
+async function putSkills(source: string, names: readonly string[], folder: string, steps: Step[]): Promise<string[]> {
   await permitted(folder, () => makeFolder(folder, steps))
-  const skills: { name: string; path: string; stage: string }[] = []
-  for (const name of names) {
-    const path = await permitted(folder, () => real(join(folder, name)))
-    // One that is a link is made where it leads: that may be another drive, and nothing is moved from one to another.
-    skills.push({ name, path, stage: dirname(path) === folder ? stage : dirname(path) })
-  }
+  const skills: { name: string; path: string }[] = []
+  for (const name of names) skills.push({ name, path: await permitted(folder, () => real(join(folder, name))) })
   // All of it before the first is made: from then on, what is there is this install's own.
-  for (const at of new Set(skills.map((skill) => skill.stage))) await clearLeftovers(at).catch(failed)
+  for (const at of new Set(skills.map(({ path }) => dirname(path)))) await clearLeftovers(at).catch(failed)
   const kept: string[] = []
-  for (const { name, path, stage: at } of skills)
-    if (!(await permitted(path, () => putSkill(join(source, name), path, at, steps)))) kept.push(name)
+  for (const { name, path } of skills) if (!(await permitted(path, () => putSkill(join(source, name), path, steps)))) kept.push(name)
   return kept
 }
 
@@ -261,9 +261,7 @@ async function putSkills(source: string, names: readonly string[], folder: strin
 export async function saveSkill(source: string, name: string, folder: string): Promise<AgentInstallResult> {
   // The page names it, and another name could lead out of both folders.
   if (!AGENT_SKILLS.some((skill) => skill === name)) throw new Error('expected a skill the app ships')
-  // Made in the folder itself, though a level deeper than agents look for skills: what that folder is in may be another
-  // drive, or not theirs to write.
-  return allOrNothing(async (steps) => ({ state: 'installed', kept: await putSkills(source, [name], folder, folder, steps) }))
+  return allOrNothing(async (steps) => ({ state: 'installed', kept: await putSkills(source, [name], folder, steps) }))
 }
 
 /** Configuration `file` as it is, empty when there is none yet. */
@@ -358,8 +356,7 @@ export async function installAgent(installation: AgentInstallation): Promise<Age
     if (!(await installation.confirm(plan))) return { state: 'cancelled' }
 
     await clearLeftovers(dirname(config)).catch(failed)
-    // Made beside the folder of skills, not in it, where an agent could take what an install cut off left for a skill.
-    const kept = await putSkills(skillSource, AGENT_SKILLS, skills, dirname(skills), steps)
+    const kept = await putSkills(skillSource, AGENT_SKILLS, skills, steps)
     const { undo, done, ...connection } = await installation.connect(config)
     steps.push({ undo })
     const connected = (current: string) => edit(config, current, connection)

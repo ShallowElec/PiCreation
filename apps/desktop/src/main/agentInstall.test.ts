@@ -428,10 +428,14 @@ it.each<[string, (skill: string) => Promise<unknown>]>([
   expect((await readdir(skills)).length).toBe(4)
 })
 
+/** The skills an agent finds in `folder`: Claude Code looks one folder deep, hidden or not, and Codex deeper but in no hidden one. */
+const found = async (folder: string) =>
+  Object.keys(await tree(folder)).flatMap((path) => /^([^/]+|[^.].*)\/SKILL\.md$/.exec(path)?.[1] ?? [])
+
 it.each([
   ['a skill', places('picreation-shot-list')],
   ['the configuration', places('.claude.json')],
-])('killed while putting %s in place, it leaves nothing among the skills, and the next install clears the rest', async (_, when) => {
+])('killed while putting %s in place, it leaves nothing an agent takes for a skill, and the next install clears that', async (_, when) => {
   const logged = vi.spyOn(console, 'error').mockReturnValue()
   await install('claude-code')
   const whole = Object.keys(await tree(home))
@@ -444,8 +448,7 @@ it.each([
   disk.before = undefined
   logged.mockRestore()
   expect(Object.keys(await tree(home)).length).toBeGreaterThan(whole.length)
-  const skills = await readdir(join(home, '.claude', 'skills'))
-  expect(skills.filter((name) => !AGENT_SKILLS.some((skill) => skill === name))).toEqual([])
+  expect(AGENT_SKILLS).toEqual(expect.arrayContaining(await found(join(home, '.claude', 'skills'))))
   expect(await install('claude-code')).toEqual({ state: 'installed', kept: [] })
   // But for the agent's lock, which it takes itself once that is old.
   const left = Object.keys(await tree(home)).filter((path) => path !== '.claude.json.lock')
@@ -492,6 +495,20 @@ it.each<[string, AgentClient, string, string, string]>([
   expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ config: join(dotfiles, config) }))
   expect(await readFile(join(dotfiles, config), 'utf8')).toContain(TOKEN)
   expect(await readlink(join(home, link))).toBe(join(dotfiles, kept))
+})
+
+it('installs the skills into a folder that is linked to, though nothing may be written beside that one', async () => {
+  const team = join(root, 'team')
+  await mkdir(join(team, 'skills'), { recursive: true })
+  await mkdir(join(home, '.codex'))
+  await symlink(join(team, 'skills'), join(home, '.codex', 'skills'))
+  await chmod(team, 0o500)
+  try {
+    expect(await install('codex')).toEqual({ state: 'installed', kept: [] })
+  } finally {
+    await chmod(team, 0o700)
+  }
+  expect((await readdir(join(team, 'skills'))).sort()).toEqual([...AGENT_SKILLS].sort())
 })
 
 it.each<[AgentClient, string, string]>([

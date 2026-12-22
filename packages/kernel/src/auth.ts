@@ -53,6 +53,15 @@ interface Stored extends Principal {
 const sha256 = (text: string) => createHash('sha256').update(text).digest()
 const shown = ({ hash: _, installedIn: _installedIn, ...principal }: Stored): Principal => principal
 
+/** Whether agent configuration `file` holds token `id`; one that is not there any more holds none. */
+async function holds(file: string, id: string): Promise<boolean> {
+  const text = await readFile(file, 'utf8').catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return ''
+    throw error
+  })
+  return text.includes(`pc_${id}_`)
+}
+
 /** What each effect of a command needs on top of `execute`'s own scope. */
 export const EFFECT_SCOPE: Record<Effect, Scope> = { read: 'view', edit: 'edit', destructive: 'edit', run: 'run' }
 
@@ -303,14 +312,17 @@ export class Principals {
   /**
    * Token `id` is in the agent configuration it was made for: revokes those made for that one before, of which an install
    * that was cut off may have left several, and `replaced`, the token it took the place of, which was made for another path
-   * when the configuration has moved since. One the person made for no configuration stays.
+   * when the configuration has moved since. When that one still holds it, this configuration is a copy, and it stays, as
+   * does one the person made for no configuration.
    */
   async installed(id: string, replaced = ''): Promise<void> {
     const file = this.#stored.get(id)?.installedIn
     if (file === undefined) return
     const [, before] = TOKEN.exec(replaced) ?? []
-    const others = [...this.#stored.values()].filter((t) => t.id !== id && t.installedIn !== undefined)
-    for (const token of others) if (token.installedIn === file || token.id === before) await this.revoke(token.id)
+    for (const { id: other, installedIn } of [...this.#stored.values()]) {
+      if (other === id || installedIn === undefined) continue
+      if (installedIn === file || (other === before && !(await holds(installedIn, other)))) await this.revoke(other)
+    }
   }
 
   /** Makes a code a device redeems for a token with `scopes` that works `ttlMs` from then (null: for good). */
@@ -343,8 +355,8 @@ export class Principals {
   }
 
   /**
-   * Revokes a token; whoever listens with `onRevoke` hears it at once, before it is saved. One whose end cannot be saved
-   * stays, listed for the person to revoke again: the next start would bring it back all the same.
+   * Revokes a token; whoever listens with `onRevoke` hears it at once, before it is saved. One whose end cannot be saved is
+   * refused from now on too, but stays listed, expired, for the person to revoke again: the next start would bring it back.
    */
   async revoke(id: string): Promise<void> {
     const token = this.#stored.get(id)
@@ -352,7 +364,7 @@ export class Principals {
     this.#stored.delete(id)
     for (const listener of this.#revoked) listener(id)
     await this.#save().catch((error: unknown) => {
-      this.#stored.set(id, token)
+      this.#stored.set(id, { ...token, expiresAt: Date.now() })
       throw error
     })
   }
