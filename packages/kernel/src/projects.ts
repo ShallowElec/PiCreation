@@ -24,7 +24,7 @@ import { KernelError } from './shared/rpc'
 import { STORY, storySchema } from './shared/story'
 import { pictureLength, type FilmSource } from './shared/timeline'
 import { emptyTrash, newBatch } from './trash'
-import type { Workspace } from './workspace'
+import { NEW_PROJECT, type Workspace } from './workspace'
 
 const FILE = 'project.json'
 /** In the projects folder; the dot keeps it out of the listing. */
@@ -164,12 +164,19 @@ async function assetBytes(dir: string): Promise<number> {
   return sizes.reduce((sum, size) => sum + size, 0)
 }
 
+/** Whether the folder `dir` holds a project; opening one that does not makes one there. */
+export const hasProject = (dir: string): Promise<boolean> =>
+  stat(join(dir, FILE)).then(
+    () => true,
+    (error: unknown) => {
+      if (gone(error)) return false
+      throw error
+    },
+  )
+
 /** Refuses a folder without a project, which opening one would make there. */
-async function holdsProject(dir: string): Promise<void> {
-  await stat(join(dir, FILE)).catch((error: unknown) => {
-    if (gone(error)) throw new KernelError('not-found', '这个文件夹里没有项目')
-    throw error
-  })
+export async function holdsProject(dir: string): Promise<void> {
+  if (!(await hasProject(dir))) throw new KernelError('not-found', '这个文件夹里没有项目')
 }
 
 /** Whether `error` says a project stays where it is when projects move: it is no longer there, or a kernel has it open. */
@@ -476,6 +483,32 @@ export class Projects {
     return this.#o.persons.patch(account, { lastProject: at, recentProjects: openedLast(this.#recent(account), at) })
   }
 
+  /**
+   * A name for a project of the person's in `folder` that nothing there uses yet: `base`, `base 2`, … A name only a
+   * letter's case apart from one in use counts as used: the file systems macOS and Windows use by default, and exFAT
+   * drives, take the two for one name. So does that of a listed project whose folder is gone from there, or the new one
+   * would stand in its place on the list.
+   */
+  async freeName(base: string, folder: string, account: string): Promise<string> {
+    const names = await readdir(folder).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return []
+      throw error
+    })
+    const listed = (await this.folders(account)).filter((dir) => dirname(dir) === resolve(folder)).map((dir) => basename(dir))
+    const taken = new Set([...names, ...listed].map((name) => name.toLowerCase()))
+    for (let n = 1; ; n++) {
+      const name = n === 1 ? base : `${base} ${n}`
+      if (!taken.has(name.toLowerCase())) return name
+    }
+  }
+
+  /** Makes the folder of a new project of the person's in the projects folder, and answers it. */
+  async make(account: string): Promise<string> {
+    const dir = join(this.#projects, await this.freeName(NEW_PROJECT, this.#projects, account))
+    await mkdir(dir, { recursive: true })
+    return dir
+  }
+
   /** Takes a project off the person's list, its folder left as it is: off their recent ones, or on a server off the gateway's index. */
   async forget(dir: string, account: string): Promise<void> {
     const at = resolve(dir)
@@ -635,7 +668,7 @@ export class Projects {
         if (!unlock) continue
         try {
           await mkdir(folder, { recursive: true })
-          to = join(folder, await this.#o.workspace.freeName(basename(from), folder))
+          to = join(folder, await this.freeName(basename(from), folder, account))
           this.#moving.add(to)
           const sameVolume = (await stat(from)).dev === (await stat(folder)).dev
           const record = sameVolume ? await this.#recordMove(from, to, account) : null
@@ -741,17 +774,7 @@ export class Projects {
   /** The folders in `folder` that hold a project, as those of the projects folder are found; none when it is gone. */
   async projectsIn(folder: string): Promise<string[]> {
     const dirs = await this.#inFolder(resolve(folder))
-    const held = await Promise.all(
-      dirs.map((dir) =>
-        holdsProject(dir).then(
-          () => true,
-          (error: unknown) => {
-            if (error instanceof KernelError && error.code === 'not-found') return false
-            throw error
-          },
-        ),
-      ),
-    )
+    const held = await Promise.all(dirs.map(hasProject))
     return dirs.filter((_, i) => held[i])
   }
 
@@ -888,7 +911,7 @@ export class Projects {
         },
       ))
     if (!there) throw new KernelError('not-found', '回收站里没有这个项目')
-    const dir = join(this.#projects, await this.#o.workspace.freeName(name))
+    const dir = join(this.#projects, await this.freeName(name, this.#projects, account))
     await rename(from, dir)
     const at = this.#trashedAt.get(batch)
     this.#trashedAt.delete(batch)

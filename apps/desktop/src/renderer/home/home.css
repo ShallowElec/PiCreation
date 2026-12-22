@@ -271,6 +271,13 @@
   height: 15px;
 }
 
+.home-btn.small {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 12px;
+}
+
 .home-btn:hover:not(:disabled) {
   background: var(--sr-s3);
 }
@@ -610,12 +617,6 @@
   position: fixed;
   z-index: 80;
   box-sizing: border-box;
-}
-
-.home-card-missing-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
 }
 
 .home-card-row2 {

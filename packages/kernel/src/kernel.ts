@@ -63,8 +63,8 @@ import { CATALOG_URL, PluginCatalog } from './pluginCatalog'
 import { personalCredentials, PluginManager } from './pluginManager'
 import { ProcessSupervisor } from './processes'
 import { PrefsStore } from './prefs'
-import { PROJECT_FILE } from './project'
-import { Projects } from './projects'
+import { folderThere, PROJECT_FILE, refuseMissing } from './project'
+import { hasProject, Projects } from './projects'
 import { ProviderHealth } from './providerHealth'
 import { PythonEnvs } from './pythonEnvs'
 import { LAN_SHARE, Remote, type Listener } from './remote'
@@ -1223,6 +1223,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     if (options.project !== undefined && at !== resolve(options.project))
       throw new KernelError('refused', '在服务器上，每个项目在自己的页面里打开')
     projects.refuseMoving(at)
+    await refuseMissing(at)
     // The open project's lock is this kernel's already. Another's is taken before the project is read, so a second
     // kernel never writes it too, and let go when it does not open.
     const unlock = locked?.dir === at ? null : await lockProject(at)
@@ -1694,7 +1695,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     save: (account, runsOn) => persons.patch(account, { runsOn }),
     ...(options.principalHeader ? { pathFree: true } : {}),
   })
-  if (folder) workspace.projects = folder
+  // Gone with the projects in it, its disk not mounted say, it is not made again: until the next start new ones go to
+  // this kernel's own.
+  if (folder && (await folderThere(folder))) workspace.projects = folder
+  else if (folder) logs.add('kernel', 'warn', `could not find the projects folder ${folder}, so new projects go to ${workspace.projects}`)
   // A worker has no project to open, and runs on no machine but its own.
   if (!options.worker) {
     // Before the project opens, so a run it picks up on a machine finds that machine's backends.
@@ -1705,14 +1709,25 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       opened = true
     } else if (last) {
       try {
-        await openProject(last, basename(last), OWNER)
-        opened = true
+        // Opened without its project.json, the folder would become a new, empty project under the name of theirs.
+        opened = await hasProject(last)
+        if (opened) await openProject(last, basename(last), OWNER)
+        else {
+          logs.add('kernel', 'warn', `could not find the last project ${last}`)
+          notice = `找不到上次的项目「${basename(last)}」`
+        }
       } catch (error) {
+        opened = false
         logs.add('kernel', 'warn', `could not reopen ${last}: ${error instanceof Error ? error.message : String(error)}`)
         notice = `无法打开上次的项目「${basename(last)}」，已打开默认项目（${error instanceof Error ? error.message : String(error)}）`
       }
     }
-    if (!opened) await openProject(workspace.dirOf(NEW_PROJECT), NEW_PROJECT, OWNER)
+    if (!opened) {
+      const first = workspace.dirOf(NEW_PROJECT)
+      // Unless it is the very one that did not open, the default project is the first the app made.
+      const dir = first !== last && (await hasProject(first)) ? first : await projects.make(OWNER)
+      await openProject(dir, basename(dir), OWNER)
+    }
   }
   const { sharesChanged } = options
   // Set by `openProject` above, which the narrowing of `session` cannot see.

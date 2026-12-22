@@ -27,17 +27,18 @@ export async function unpackProject(
   {
     workspace,
     persons,
+    projects,
     openProject,
     backends,
     plugins,
     library,
-  }: Pick<KernelParts, 'workspace' | 'persons' | 'openProject' | 'backends' | 'plugins' | 'library'>,
+  }: Pick<KernelParts, 'workspace' | 'persons' | 'projects' | 'openProject' | 'backends' | 'plugins' | 'library'>,
   archive: string,
   by: CallContext,
 ): Promise<ImportReport> {
   const account = accountOf(by.principal)
   const folder = await jailed(by.principal, workspace.projectsOf(persons.get(account), by.principal?.root))
-  const { dir, name, document, manifest } = await unpackBundle(archive, folder, (base) => workspace.freeName(base, folder))
+  const { dir, name, document, manifest } = await unpackBundle(archive, folder, (base) => projects.freeName(base, folder, account))
   const opened = await openProject(dir, name, by)
   const info = backends.info(account)
   const found = plugins.info().plugins

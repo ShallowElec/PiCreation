@@ -2,7 +2,7 @@
  * Where projects live and what the app remembers between launches: the last project and the defaults for new
  * pictures. Everything is under one home folder, which tests point somewhere temporary with PICREATION_HOME.
  */
-import { readdir, readFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { Install } from './shared/api'
@@ -126,29 +126,13 @@ export class Workspace {
   }
 
   /**
-   * The projects folder of the person whose state is `person`: the one they chose, else, for a person on a server, the
-   * one in their own folder `root`, where the gateway makes their new projects, else this kernel's. A server's kernel
-   * has its project owner's as its own, which is no one else's to make projects in.
+   * The projects folder of the person whose state is `person`: for a person on a server the one they chose, else the one
+   * in their own folder `root`, where the gateway makes their new projects; else this kernel's, which is the one its
+   * person chose while that is there. A server's kernel has its project owner's as its own, which is no one else's to
+   * make projects in.
    */
   projectsOf(person: Pick<Person, 'projects'>, root: string | undefined): string {
-    return person.projects ?? (root === undefined ? this.projects : join(root, 'projects'))
-  }
-
-  /**
-   * A folder name in `folder`, the projects folder unless given, that nothing uses yet: `base`, `base 2`, … A name only a
-   * letter's case apart from one in use counts as used: the file systems macOS and Windows use by default, and exFAT
-   * drives, take the two for one name.
-   */
-  async freeName(base: string, folder = this.projects): Promise<string> {
-    const names = await readdir(folder).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return []
-      throw error
-    })
-    const taken = new Set(names.map((name) => name.toLowerCase()))
-    for (let n = 1; ; n++) {
-      const name = n === 1 ? base : `${base} ${n}`
-      if (!taken.has(name.toLowerCase())) return name
-    }
+    return root === undefined ? this.projects : (person.projects ?? join(root, 'projects'))
   }
 
   dirOf(name: string): string {

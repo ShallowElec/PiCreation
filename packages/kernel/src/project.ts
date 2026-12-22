@@ -6,7 +6,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, renameSync } from 'node:fs'
 import { copyFile, mkdir, open, readdir, readFile, rename, rmdir, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { emptyDocument, type ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
 import { referencedAssets, type AssetFile } from './assetUsage'
@@ -128,6 +128,21 @@ const exists = (path: string) =>
   )
 
 const gone = (error: unknown) => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')
+
+/** Whether there is a folder at `dir`. */
+export const folderThere = (dir: string): Promise<boolean> =>
+  stat(dir).then(
+    (found) => found.isDirectory(),
+    (error: unknown) => {
+      if (gone(error)) return false
+      throw error
+    },
+  )
+
+/** Refuses the project folder `dir` when it is gone, before anything makes a new project in its place. */
+export async function refuseMissing(dir: string): Promise<void> {
+  if (!(await folderThere(dir))) throw new KernelError('not-found', `找不到文件夹「${basename(dir)}」`)
+}
 
 /** The names in a folder; none when it is not there. */
 const namesIn = (dir: string) =>

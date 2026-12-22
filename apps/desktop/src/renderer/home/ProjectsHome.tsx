@@ -228,13 +228,12 @@ export function ProjectsHome({ store }: { store: Store }) {
     void act.openProject().catch(act.failed)
   }
 
-  /** Opens a chosen folder without guessing that it is the missing project. The old library record remains until removed. */
+  /** Asks where the project whose folder is gone is now, and opens it there. */
   const locateMissing = (p: ProjectSummary) => {
     if (busy) return
-    closeMenu()
-    void pickPath('folder', `重新定位「${p.name}」`).then((dir) => {
-      if (dir) return act.projects.open(dir).catch(act.failed)
-    }, act.failed)
+    void pickPath('folder', `重新定位「${p.name}」`)
+      .then((dir) => (dir ? act.projects.open(dir, p.dir) : undefined))
+      .catch(act.failed)
   }
 
   const onScroll = () => {
@@ -588,16 +587,7 @@ export function ProjectsHome({ store }: { store: Store }) {
                         )}
                         <div className="home-card-end">
                           {!p.missing && p.modified > 0 && <span className="home-card-date">{dateOf(p.modified)}</span>}
-                          {p.missing ? (
-                            <div className="home-card-missing-actions">
-                              <icon.IconButton small label="从新位置打开" onClick={() => locateMissing(p)}>
-                                <icon.FolderOpen />
-                              </icon.IconButton>
-                              <icon.IconButton small label="从列表移除" onClick={() => forgetProject(p)}>
-                                <icon.Close size={14} />
-                              </icon.IconButton>
-                            </div>
-                          ) : (
+                          {!p.missing && (
                             <div className="home-card-menu-wrap">
                               <button
                                 type="button"
@@ -747,7 +737,15 @@ export function ProjectsHome({ store }: { store: Store }) {
                       {hasMeta && (
                         <div className="home-card-row2">
                           {p.missing ? (
-                            <Status tone="danger">找不到文件夹</Status>
+                            <>
+                              <Status tone="danger">找不到文件夹</Status>
+                              <button type="button" className="home-btn small" onClick={() => locateMissing(p)}>
+                                重新定位
+                              </button>
+                              <button type="button" className="home-btn small" onClick={() => forgetProject(p)}>
+                                从列表移除
+                              </button>
+                            </>
                           ) : p.problem ? (
                             <Status tone="danger">{p.problem}</Status>
                           ) : (

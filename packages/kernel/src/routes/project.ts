@@ -1,10 +1,10 @@
-import { basename } from 'node:path'
+import { basename, resolve } from 'node:path'
 import { accountOf, OWNER, refusal } from '../auth'
 import { jailed, ownersOnly } from '../jail'
 import type { KernelParts } from '../parts'
+import { holdsProject } from '../projects'
 import type { projectCalls } from '../shared/calls/project'
 import type { Handlers } from '../shared/rpc'
-import { NEW_PROJECT } from '../workspace'
 
 export function projectRoutes({
   version,
@@ -22,12 +22,17 @@ export function projectRoutes({
     async newProject(ctx) {
       // On a server the new project gets a page of its own, which the gateway makes.
       if (gateway) return gateway.ask('create', { account: accountOf(ctx.principal) })
-      const name = await workspace.freeName(NEW_PROJECT)
-      return openProject(workspace.dirOf(name), name, ctx)
-    },
-    async openProject(given, ctx) {
-      const dir = await jailed(ctx.principal, given, true)
+      const dir = await projects.make(accountOf(ctx.principal))
       return openProject(dir, basename(dir), ctx)
+    },
+    async openProject(given, missing, ctx) {
+      const dir = resolve(await jailed(ctx.principal, given, true))
+      if (missing !== undefined) await holdsProject(dir)
+      const opened = await openProject(dir, basename(dir), ctx)
+      // It may be back where it was; and on a server the project of this kernel stays open here.
+      if (missing !== undefined && resolve(missing) !== dir && !projects.isOpen(missing))
+        await projects.forget(missing, accountOf(ctx.principal))
+      return opened
     },
     async renameProject(name, given, ctx) {
       // The open project too, which on a server may be one only shared with the person: its owner names it.

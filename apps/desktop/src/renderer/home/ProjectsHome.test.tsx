@@ -209,29 +209,38 @@ it('falls back to 暂无封面 when a thumbnail fails to load and shows a new im
   expect(page.text()).not.toContain('暂无封面')
 })
 
-it('opens a selected new folder without removing the missing record and blocks owner-only actions on shared projects', async () => {
+it('offers a project whose folder is gone the folder it is in now, or to leave the list', async () => {
   vi.spyOn(api, 'listProjects').mockResolvedValue([
     item({ dir: '/projects/lighthouse', name: '海边灯塔', open: true }),
     item({ key: 'k2', dir: '/gone/old', name: '旧稿', missing: true }),
-    item({ key: 'k3', dir: '/srv/shared', name: '合作片', owner: '阿明', role: 'view' }),
   ])
   const forget = vi.spyOn(act.projects, 'forget').mockImplementation(() => undefined)
   const pick = vi.spyOn(shell, 'pickPath').mockResolvedValue('/projects/recovered')
-  const open = vi.spyOn(act.projects, 'open').mockResolvedValue(undefined)
+  const open = vi.spyOn(api, 'openProject').mockResolvedValue(null)
+  const page = mount(<ProjectsHome store={homeStore()} />)
+  await page.settle()
+
+  expect(page.text()).toContain('找不到文件夹')
+  await page.click('重新定位')
+  expect(pick).toHaveBeenCalledWith('folder', '重新定位「旧稿」')
+  // The kernel takes the gone one off the list, and only once the folder opened.
+  expect(open).toHaveBeenCalledWith('/projects/recovered', '/gone/old')
+  expect(forget).not.toHaveBeenCalled()
+  await page.click('从列表移除')
+  expect(forget).toHaveBeenCalledOnce()
+})
+
+it('blocks owner-only actions on a project shared with the person', async () => {
+  vi.spyOn(api, 'listProjects').mockResolvedValue([
+    item({ dir: '/projects/lighthouse', name: '海边灯塔', open: true }),
+    item({ key: 'k3', dir: '/srv/shared', name: '合作片', owner: '阿明', role: 'view' }),
+  ])
   const page = mount(
     <OnServer value>
       <ProjectsHome store={homeStore({ server: { name: '机房', role: 'member' } })} />
     </OnServer>,
   )
   await page.settle()
-
-  expect(page.text()).toContain('找不到文件夹')
-  await page.click('从新位置打开')
-  expect(pick).toHaveBeenCalledWith('folder', '重新定位「旧稿」')
-  expect(open).toHaveBeenCalledWith('/projects/recovered')
-  expect(forget).not.toHaveBeenCalled()
-  await page.click('从列表移除')
-  expect(forget).toHaveBeenCalledOnce()
 
   await page.click('更多操作：合作片')
   const disabled = page

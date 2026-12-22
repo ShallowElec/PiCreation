@@ -14,10 +14,12 @@ export const projectCalls = {
   /** Opens a new project; pages hear `project` and load it, or on a server the page goes to the address answered. */
   newProject: call('own').returns<Navigation | null>(),
   /**
-   * Opens the project in `dir`, making one there when it has none; pages hear `project` and load it, or on a server the
-   * page goes to the address answered.
+   * Opens the project in `dir`, making one there when the folder has none, and refuses a folder that is not there; pages
+   * hear `project` and load it, or on a server the page goes to the address answered. With `missing`, the listed project
+   * whose folder is gone and which the person says is in `dir` now, `dir` has to hold a project, and once that opened
+   * `missing` leaves the list.
    */
-  openProject: call('own', absolutePath('项目文件夹')).returns<Navigation | null>(),
+  openProject: call('own', absolutePath('项目文件夹'), absolutePath('项目文件夹').optional()).returns<Navigation | null>(),
   /** Renames the project in `dir`, the open one without it. */
   renameProject: call('own', z.string().trim().min(1, 'a project needs a name'), absolutePath('项目文件夹').optional()).returns(),
   /** Makes new projects in `dir` from now on; returns it. */

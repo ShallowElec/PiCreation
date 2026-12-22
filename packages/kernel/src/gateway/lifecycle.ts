@@ -13,7 +13,7 @@ import { basename, dirname, join, relative, sep } from 'node:path'
 import type { GatewayAnswer, GatewayAsk, GatewayAsks, WorkerAsk } from '../gatewayLink'
 import { jailedTo } from '../jail'
 import { lockProject } from '../lock'
-import { Project } from '../project'
+import { Project, refuseMissing } from '../project'
 import { Offers } from '../sites/registry'
 import { deleteEmpty, ONLY_IN_FOLDER, openedLast } from '../projects'
 import { TRASH_BATCH } from '../shared/calls/project'
@@ -84,7 +84,7 @@ export class Lifecycle {
       case 'patch':
         return this.#patch(account, ask.patch)
       case 'create':
-        return this.#navigation(await this.#create(account))
+        return this.#navigation(await this.create(account))
       case 'open':
         return this.#navigation(await this.#open(account, ask.dir))
       case 'list':
@@ -128,12 +128,18 @@ export class Lifecycle {
     await this.#patch(account, { lastProject: at, recentProjects: openedLast(recentProjects, at) })
   }
 
-  /** The project `account` opened last, while it is still theirs to open. */
+  /**
+   * The project `account` goes on with: the one they opened last, while it is still theirs to open, else the newest they
+   * own. One whose folder is gone opens for no one, so it is passed over.
+   */
   async last(account: string): Promise<ProjectEntry | undefined> {
-    const { lastProject } = await this.#o.people.get(account)
-    if (lastProject === undefined) return undefined
-    const project = this.#o.projects.at(relative(this.#o.root, lastProject))
-    return project && project.trashed === undefined && mayOpen(project, account) ? project : undefined
+    const { root, people, projects } = this.#o
+    const { lastProject } = await people.get(account)
+    const last = lastProject === undefined ? undefined : projects.at(relative(root, lastProject))
+    const own = projects.ownedBy(account).reverse()
+    for (const project of last && last.trashed === undefined && mayOpen(last, account) ? [last, ...own] : own)
+      if (await exists(join(root, project.folder))) return project
+    return undefined
   }
 
   /** Patches `account`'s state and tells every kernel, each of which may serve them. */
@@ -180,11 +186,13 @@ export class Lifecycle {
   }
 
   /** A new project in `account`'s projects folder, under a name no folder there has. */
-  async #create(account: string): Promise<ProjectEntry> {
+  async create(account: string): Promise<ProjectEntry> {
     const folder = await this.#projectsFolder(account)
     await mkdir(folder, { recursive: true })
     for (let n = 1; ; n++) {
       const name = n === 1 ? NEW_PROJECT : `${NEW_PROJECT} ${n}`
+      // One of theirs whose folder is gone from there keeps its place.
+      if (this.#o.projects.at(await this.#folder(join(folder, name)))) continue
       // Made without `recursive`, which fails on one there: two made at once never get one folder.
       const made = await mkdir(join(folder, name)).then(
         () => true,
@@ -204,7 +212,10 @@ export class Lifecycle {
   async #open(account: string, dir: string): Promise<ProjectEntry> {
     // Theirs to open, though not in their folder: the kernel let only such a folder of another's through (`jailed`).
     const shared = this.#o.projects.at(await this.#folder(dir))
-    if (shared?.trashed === undefined && shared?.members.some((member) => member.account === account)) return shared
+    if (shared?.trashed === undefined && shared?.members.some((member) => member.account === account)) {
+      await refuseMissing(join(this.#o.root, shared.folder))
+      return shared
+    }
     const home = await jailedTo(this.#home(account), this.#home(account))
     const at = await jailedTo(home, dir)
     const [folder, own, projects] = await Promise.all([
@@ -217,13 +228,14 @@ export class Lifecycle {
     if (known?.trashed !== undefined) throw new KernelError('refused', '这个项目在回收站里：先恢复')
     if (known) {
       if (!mayOpen(known, account)) throw new KernelError('not-found', NO_PROJECT)
+      await refuseMissing(at)
       return known
     }
     const under = this.#adding.get(folder)
     if (under) return under
     this.#mayBeProject(folder, own, projects)
     const adding = (async () => {
-      await mkdir(at, { recursive: true })
+      await refuseMissing(at)
       const project = await this.#o.projects.add(basename(at), account, folder)
       this.#o.log(`registered the project ${project.id} of ${account}`)
       return project
@@ -282,6 +294,7 @@ export class Lifecycle {
     if (!(await kernels.rename(project.id, name)))
       await kernels.alone(project.id, async () => {
         const at = join(this.#o.root, project.folder)
+        await refuseMissing(at)
         const unlock = await lockProject(at)
         try {
           const opened = await Project.open(at, basename(at), version, log)

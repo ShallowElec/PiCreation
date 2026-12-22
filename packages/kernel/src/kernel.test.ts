@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -76,15 +77,156 @@ it.each([
 
 it('leaves the notice of a project that would not open for the page, after the shell asked what is under way', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
-  // A file where the project's folder should be.
-  const last = join(dir, 'gone')
-  await writeFile(last, '')
+  const last = join(dir, 'damaged')
+  await mkdir(last)
+  await writeFile(join(last, 'project.json'), '{')
   await mkdir(join(dir, 'data'))
   await writeFile(join(dir, 'data', 'prefs.json'), JSON.stringify({ lastProject: last }))
   const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
   try {
     expect(await kernel.admin('work', [])).toEqual({ runs: [], turns: 0, downloads: [] })
-    expect((await kernel.session()).notice).toContain('无法打开上次的项目「gone」')
+    expect((await kernel.session()).notice).toContain('无法打开上次的项目「damaged」')
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+describe('a project whose folder is gone', () => {
+  let dir: string
+  let projects: string
+  let kernel: Kernel | undefined
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+    projects = join(dir, 'projects')
+  })
+  afterEach(async () => {
+    await kernel?.close()
+    kernel = undefined
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  /** Starts a kernel whose person opened the projects in `recent` last, newest first. */
+  async function startedWith(recent: string[], prefs: Partial<Person> = {}): Promise<Kernel> {
+    await mkdir(join(dir, 'data'))
+    await writeFile(join(dir, 'data', 'prefs.json'), JSON.stringify({ lastProject: recent[0], recentProjects: recent, ...prefs }))
+    return (kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: projects, version: '1.2.3' }))
+  }
+  const listed = async () => (await kernel!.listProjects()).map((p) => [p.dir, p.missing ?? false])
+  /** Leaves a folder at `at` whose project.json reads `text`. */
+  async function withFile(at: string, text: string): Promise<void> {
+    await mkdir(at, { recursive: true })
+    await writeFile(join(at, 'project.json'), text)
+  }
+
+  it.each([
+    ['its folder is gone', async (_last: string) => undefined, false],
+    ['its folder holds no project', async (last: string) => void (await mkdir(join(last, 'assets'), { recursive: true })), true],
+  ])('makes nothing in the place of the last one at a start when %s, and opens the default one, saying so', async (_, left, there) => {
+    const last = join(dir, 'disk', '灯塔')
+    await left(last)
+    await startedWith([last])
+    const { project, notice } = await kernel!.session()
+    expect([project, notice]).toEqual([{ name: '未命名项目', dir: join(projects, '未命名项目') }, '找不到上次的项目「灯塔」'])
+    expect([existsSync(last), existsSync(join(last, 'project.json'))]).toEqual([there, false])
+    expect(await listed()).toEqual([
+      [project.dir, false],
+      [last, true],
+    ])
+  })
+
+  it.each([
+    ['is gone', async (_first: string) => undefined, '找不到上次的项目「未命名项目」'],
+    ['does not open', (first: string) => withFile(first, '{'), '无法打开上次的项目「未命名项目」'],
+  ])('starts in a new project beside the default one when that is the last and %s', async (_, left, notice) => {
+    const first = join(projects, '未命名项目')
+    await left(first)
+    await startedWith([first])
+    const session = await kernel!.session()
+    expect(session.project.dir).toBe(join(projects, '未命名项目 2'))
+    expect(session.notice).toContain(notice)
+  })
+
+  it('makes no projects folder in the place of the chosen one, and puts new projects in its own until the next start', async () => {
+    const chosen = join(dir, 'disk', '作品')
+    await startedWith([join(chosen, '灯塔')], { projects: chosen })
+    const { app, project } = await kernel!.session()
+    await kernel!.newProject()
+    expect([app.projects, project.dir, (await kernel!.session()).project.dir]).toEqual([
+      projects,
+      join(projects, '未命名项目'),
+      join(projects, '未命名项目 2'),
+    ])
+    expect(existsSync(join(dir, 'disk'))).toBe(false)
+  })
+
+  it('keeps its place from a new project while it is listed', async () => {
+    await startedWith([join(dir, '灯塔'), join(projects, '未命名项目 2')])
+    await kernel!.newProject()
+    expect((await kernel!.session()).project.dir).toBe(join(projects, '未命名项目 3'))
+  })
+
+  it.each([
+    ['one that never was', async () => join(dir, '没有')],
+    [
+      'the open one, deleted since',
+      async () => {
+        const open = (await kernel!.session()).project.dir
+        await rm(open, { recursive: true })
+        return open
+      },
+    ],
+  ])('is not opened, nor made again: %s', async (_, gone) => {
+    await startedWith([])
+    const { project } = await kernel!.session()
+    const at = await gone()
+    await expect(kernel!.openProject(at)).rejects.toMatchObject({ code: 'not-found', message: `找不到文件夹「${basename(at)}」` })
+    expect([existsSync(at), (await kernel!.session()).project]).toEqual([false, project])
+  })
+
+  it('keeps a kernel a server starts for it from starting', async () => {
+    const project = join(projects, '海边')
+    const starting = createKernel({ dataDir: join(dir, 'data'), projectsDir: projects, project, version: '1.2.3' })
+    await expect(starting).rejects.toThrow('找不到文件夹「海边」')
+    expect(existsSync(project)).toBe(false)
+  })
+
+  it.each([
+    ['holds no project', async (_found: string) => undefined, '这个文件夹里没有项目'],
+    ['holds one that does not open', (found: string) => withFile(found, '{'), ''],
+  ])('stays on the list when the folder given for it %s', async (_, left, message) => {
+    const gone = join(dir, '灯塔')
+    const found = join(dir, '找到的')
+    await mkdir(found)
+    await left(found)
+    await startedWith([gone])
+    await expect(kernel!.openProject(found, gone)).rejects.toThrow(message)
+    expect(await listed()).toContainEqual([gone, true])
+  })
+
+  it('leaves the list once the folder given for it has opened', async () => {
+    const gone = join(dir, '灯塔')
+    const found = join(dir, '找到的')
+    await withFile(found, JSON.stringify({ version: FORMAT, name: '灯塔', document: { nodes: {}, edges: {} } }))
+    await startedWith([gone])
+    await kernel!.openProject(found, gone)
+    expect((await kernel!.session()).project).toEqual({ name: '灯塔', dir: found })
+    expect(await listed()).toEqual([
+      [found, false],
+      [join(projects, '未命名项目'), false],
+    ])
+  })
+})
+
+it('makes a project in a folder that is there without one', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
+  try {
+    await mkdir(join(dir, '空的'))
+    await kernel.openProject(join(dir, '空的'))
+    expect((await kernel.session()).project).toEqual({ name: '空的', dir: join(dir, '空的') })
+    expect(existsSync(join(dir, '空的', 'project.json'))).toBe(true)
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })
@@ -237,6 +379,7 @@ it('closes a different session for each of two project switches that overlap', a
   const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
   try {
     const close = vi.spyOn(Session.prototype, 'close')
+    await Promise.all(['a', 'b'].map((name) => mkdir(join(dir, name))))
     await Promise.all([kernel.openProject(join(dir, 'a')), kernel.openProject(join(dir, 'b'))])
     // Both closing the session they started from would leave the one opened first running unseen.
     expect(new Set(close.mock.contexts).size).toBe(2)
@@ -262,6 +405,7 @@ it('reads the ledger of the project it opens only once the session before has cl
       return open(...args)
     })
     // Read earlier, it would miss what the runs of that session spent as they stopped, when the project is the same.
+    await mkdir(join(dir, 'a'))
     await kernel.openProject(join(dir, 'a'))
     expect(order).toEqual(['closed', 'read'])
   } finally {
@@ -495,6 +639,7 @@ it('closes the open project it takes down, so a later change cannot save it in t
 it('opens the project a server gives it, and no other', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const project = join(dir, 'projects', '海边')
+  await mkdir(project, { recursive: true })
   const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), project, version: '1.2.3' })
   try {
     expect((await kernel.session()).project).toEqual({ name: '海边', dir: project })
@@ -569,6 +714,7 @@ function gatewayOf(people: Map<string, Person>) {
 /** A picture of model `m` in a new project `project` whose run the app closed on, kept as `kept` says, for the next start. */
 async function keptOver(dir: string, project: string, kept: Omit<KeptRun, 'job'>): Promise<string> {
   const options = { dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), project, version: '1.2.3' }
+  await mkdir(project, { recursive: true })
   const first = await createKernel(options)
   const catalog = {
     models: [{ id: 'm', name: 'M', tiers: ['high'] }],
@@ -648,9 +794,12 @@ it('on a server, goes on with a member’s kept run where they chose to run its 
 it('on a server, places a member’s models as they last chose at another of the server’s kernels', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const { link, push } = gatewayOf(new Map([['m', { runsOn: { m: 'a' } }]]))
+  const project = join(dir, 'projects', '海边')
+  await mkdir(project, { recursive: true })
   const kernel = await createKernel({
     dataDir: join(dir, 'data'),
     projectsDir: join(dir, 'projects'),
+    project,
     version: '1.2.3',
     principalHeader: true,
     gateway: link,
@@ -698,6 +847,7 @@ it('tells a server the ids of its share links once its project is open and each 
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const sharesChanged = vi.fn()
   const project = join(dir, 'projects', '海边')
+  await mkdir(project, { recursive: true })
   const kernel = await createKernel({
     dataDir: join(dir, 'data'),
     projectsDir: join(dir, 'projects'),

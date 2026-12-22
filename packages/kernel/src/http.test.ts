@@ -1469,6 +1469,7 @@ describe('a gateway naming the person a request is for', () => {
     /** The sample board the app came with, outside every person's folder. */
     const sampleOf = () => join(dir, 'sample.picreation')
     beforeAll(async () => {
+      await mkdir(dirOf(), { recursive: true })
       project = await createKernel({
         dataDir: join(dir, 'gateway-data'),
         projectsDir: join(dir, 'gateway-projects'),

@@ -81,10 +81,10 @@ export function importedReport(): ImportReport | null {
 }
 
 export const projects = {
-  /** Opens the project in `dir`. */
-  async open(dir: string): Promise<void> {
+  /** Opens the project in `dir`; with `missing`, as the listed one whose folder is gone, which it takes off the list. */
+  async open(dir: string, missing?: string): Promise<void> {
     await forgetNow()
-    go(await api.openProject(dir))
+    go(await api.openProject(dir, missing))
   },
 
   /** Opens a new project. */
