@@ -12,9 +12,10 @@ import type { AskVia } from './ask'
 import { isPerson, OWNER } from './auth'
 import type { Job } from './backend'
 import type { Ledger } from './ledger'
-import { COLAB_LANE, type RunOrigin } from './runs'
+import type { RunOrigin } from './runs'
 import type { RunKind, RunState } from './shared/api'
 import type { AskAnswer, AskOrigin, AskRequest } from './shared/ask'
+import { onColab } from './shared/calls/colab'
 import { money, pastBudget, readImage, sumCosts, type Recipe } from './shared/image'
 import { KernelError } from './shared/rpc'
 
@@ -391,9 +392,7 @@ export class SpendGate {
     // On a server, another person's runs and holds weigh on their budget, not this one's.
     const theirs = (of: string | undefined) => !this.#options.accountNeeded || of === account
     // A task on Google Colab has no price, while its picture's own recipe, which the estimates below are of, may have one.
-    const goingRuns = goingStates(session).filter(
-      ({ node, lane }) => lane?.id !== COLAB_LANE.id && theirs(session.runs.origin(node)?.account),
-    )
+    const goingRuns = goingStates(session).filter((r) => !onColab(r) && theirs(session.runs.origin(r.node)?.account))
     const goingNow = goingRuns.map((r) => r.node)
     const ours = goingNow.map((node) => session.runs.origin(node)?.actor === request.actor)
     const held = this.#held().filter((h) => theirs(h.account))

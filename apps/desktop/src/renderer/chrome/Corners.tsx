@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
+import { onColab } from '@picreation/kernel/shared/calls/colab'
 import { anyCanRun, money, readImage } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import type { RunState } from '@picreation/kernel/shared/api'
@@ -656,7 +657,7 @@ const UNNAMED = '未命名'
  * One run in the queue: its picture, what it does, as its card says it (`phaseOf`), how many pictures it makes, what it
  * costs, where it runs and its place in that place's queue, and the action that ends it. A failure says it as the card
  * does, naming the edit step it stopped on (`useFailure`); one on a step that still cannot run offers 编辑 on that step
- * in place of 重试, which would stop on it again.
+ * in place of 重试, which would stop on it again. One on Google Colab offers none, as it was not of the card's recipe.
  */
 function QueueRow({
   store,
@@ -692,7 +693,7 @@ function QueueRow({
           ? '已暂停'
           : '排队中'
   const stopped = r.state === 'failed' && r.kind === 'steps' ? failure?.step : undefined
-  const retry = r.state === 'failed' && !(stopped !== undefined && (failure?.stuck || failure?.checking))
+  const retry = r.state === 'failed' && !onColab(r) && !(stopped !== undefined && (failure?.stuck || failure?.checking))
   // A run the app was closed on did not fail: no failure's colour or badge, and making it again is no retry.
   const bad = r.state === 'failed' && !r.interrupted
   return (

@@ -5,9 +5,9 @@ import { ColabCli } from '../colab/cli'
 import { colabInput, colabPicture, colabResult, confirmedJob } from '../colab/picture'
 import type { KernelParts } from '../parts'
 import { within } from '../processes'
-import { COLAB_LANE, type Run } from '../runs'
+import type { Run } from '../runs'
 import type { Session } from '../session'
-import type { ColabPending, ColabPreview, ColabStatus, colabCalls } from '../shared/calls/colab'
+import { COLAB_LANE, type ColabPending, type ColabPreview, type ColabStatus, type colabCalls } from '../shared/calls/colab'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
 
 interface PendingPreview {

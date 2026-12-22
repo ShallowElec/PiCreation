@@ -2,6 +2,7 @@ import type { Receipt } from '@picreation/kernel/shared/agent'
 import type { ImportReport, RunState, Session } from '@picreation/kernel/shared/api'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import { APP_COMMANDS, APP_MENUS } from '@picreation/kernel/shared/appContributions'
+import { COLAB_LANE } from '@picreation/kernel/shared/calls/colab'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -278,6 +279,12 @@ it('a failed run’s queue row offers 重试 and 移除 as icon buttons, each na
     ['移除', '移除'],
   ])
   expect(page.text()).not.toMatch(/重试|移除/)
+})
+
+it('a failed task on Google Colab offers 移除 in its queue row but no 重试, which would run the card’s own recipe', async () => {
+  const page = queued(1, { node: 'n1', state: 'failed', kind: 'generate', message: '网络已断开，请重试', lane: COLAB_LANE })
+  await page.click('队列：1 项失败')
+  expect(page.said().filter((b) => b === '重试' || b === '移除')).toEqual(['移除'])
 })
 
 const here: RunState = { node: 'n1', state: 'running', kind: 'generate', progress: 0.5 }

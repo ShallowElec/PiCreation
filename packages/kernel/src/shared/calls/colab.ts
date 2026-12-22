@@ -1,7 +1,14 @@
 /** A personal Colab runtime is allocated only after confirming one immutable task. */
 import { z } from 'zod'
+import type { RunLane } from '../api'
 import { ASSET_ID } from '../image'
 import { call, nodeId, type CallTable } from '../rpc'
+
+/** Google Colab's GPU, where a task confirmed for it waits its turn whatever its picture's own recipe runs on. */
+export const COLAB_LANE: RunLane = { id: 'machine:colab', slots: 1 }
+
+/** Whether `run` is such a task. Making its picture again is no retry of it: that runs the recipe, maybe a paid one. */
+export const onColab = (run: { lane?: RunLane }): boolean => run.lane?.id === COLAB_LANE.id
 
 /** A GPU a task holds, whether or not it got as far as generating. */
 export interface ColabHeld {

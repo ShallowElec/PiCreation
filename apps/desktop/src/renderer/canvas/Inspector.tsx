@@ -10,6 +10,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactN
 import type { ModelChoice } from '@picreation/plugin-api'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { thumbUrl, type BackendInfo } from '@picreation/kernel/shared/api'
+import { onColab } from '@picreation/kernel/shared/calls/colab'
 import {
   fitChange,
   freshness,
@@ -455,7 +456,7 @@ function ColabRun({ store, id, run }: { store: Store; id: string; run: ReturnTyp
   useEffect(() => {
     setAsset((chosen) => (chosen && choices.includes(chosen) ? chosen : (choices[0] ?? null)))
   }, [choices])
-  const active = run?.state === 'running' || run?.state === 'queued' ? run.lane?.id === 'machine:colab' : false
+  const active = run !== undefined && run.state !== 'failed' && onColab(run)
   if (!localOwner) return null
   const request = () => {
     if (!asset) return

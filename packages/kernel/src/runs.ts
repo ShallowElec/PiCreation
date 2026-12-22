@@ -31,9 +31,6 @@ export type Lane = RunLane
 /** The kernel's machine's GPU. A run of edit steps waits here, as a step may run on an engine of this machine. */
 export const LOCAL_LANE: Lane = { id: 'local', slots: 1 }
 
-/** Google Colab's GPU, which a task confirmed for it runs on whatever its picture's own recipe runs on (`routes/colab.ts`). */
-export const COLAB_LANE: Lane = { id: 'machine:colab', slots: 1 }
-
 /**
  * How many runs at one cloud platform go at once. No plugin says how many its platform allows, so this is few enough
  * to stay under the usual per-key limits.
@@ -145,15 +142,16 @@ interface Job {
 }
 
 /**
- * A failed run as it is kept across a restart (`KeptRuns`): what it did, why, the step it stopped on, and for a
- * generation, what its node was made from (`RunHooks.madeFrom`). `interrupted` marks a run the app stopped rather than
- * one that failed, as one it was closed on.
+ * A failed run as it is kept across a restart (`KeptRuns`): what it did, why, the step it stopped on, the lane it was
+ * in as `shownLane` tells it, and for a generation, what its node was made from (`RunHooks.madeFrom`). `interrupted`
+ * marks a run the app stopped rather than one that failed, as one it was closed on.
  */
 export interface FailedRun {
   node: string
   kind: RunKind
   message: string
   step?: FailedStep
+  lane?: Lane
   from?: unknown
   interrupted?: true
 }
@@ -246,7 +244,7 @@ export class RunQueue {
         ...(held ? { held } : {}),
       })
     }
-    for (const [node, { kind, message, fixes, step, interrupted }] of this.#holding())
+    for (const [node, { kind, message, fixes, step, lane, interrupted }] of this.#holding())
       states.push({
         node,
         state: 'failed',
@@ -254,6 +252,7 @@ export class RunQueue {
         message,
         ...(fixes.length ? { fixes: fixes.map(shownFix) } : {}),
         ...(step ? { step } : {}),
+        ...(lane ? { lane } : {}),
         ...(interrupted ? { interrupted } : {}),
       })
     return states
@@ -352,11 +351,12 @@ export class RunQueue {
    * long gone.
    */
   failures(): FailedRun[] {
-    return [...this.#failed].map(([node, { kind, message, step, from, interrupted }]) => ({
+    return [...this.#failed].map(([node, { kind, message, step, lane, from, interrupted }]) => ({
       node,
       kind,
       message,
       ...(step ? { step } : {}),
+      ...(lane ? { lane } : {}),
       ...(from === undefined ? {} : { from }),
       ...(interrupted ? { interrupted } : {}),
     }))
@@ -521,6 +521,7 @@ export class RunQueue {
             message: error instanceof Error ? error.message : String(error),
             seq: job.seq,
             fixes: error instanceof RunFailure ? error.fixes : [],
+            ...shownLane(job),
             ...(job.from === undefined ? {} : { from: job.from }),
             ...(error instanceof RunFailure && error.step ? { step: error.step } : {}),
           })
