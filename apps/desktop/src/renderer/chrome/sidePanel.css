@@ -1,0 +1,146 @@
+/* The panel at a page's right (SidePanel.tsx): the last in the page's row, 356 px of it. */
+.side-panel {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 356px;
+  min-height: 0;
+  background: var(--sr-s0);
+  color: var(--sr-t1);
+  font-size: 13px;
+  user-select: text;
+}
+
+.side-panel > header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 46px;
+  padding: 0 10px 0 18px;
+}
+
+:is(.side-panel > header, .side-unfold) > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.side-panel > header > svg {
+  margin-right: 6px;
+}
+
+.side-panel > header > h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Side by side, each button takes the pointer over its own box alone. */
+.side-panel > header .icon-button {
+  width: 30px;
+  height: 30px;
+}
+
+.side-panel > header .icon-button::before {
+  content: none;
+}
+
+/* ⌃: it folds to a bar at the top. An open panel's own arrow is no lit switch. */
+.side-panel > header > .icon-button.on {
+  background: none;
+  color: var(--sr-t2);
+}
+
+.side-panel > header > .icon-button.on > svg {
+  rotate: 180deg;
+}
+
+/* How much of the body's lower end fades: some while there is more below, none at its end or where all of it shows. */
+@property --side-fade {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes side-fade {
+  from {
+    --side-fade: 22px;
+  }
+}
+
+/* The gutter kept for the scrollbar makes up the right side's 18 px, so nothing moves as the bar comes and goes. */
+.side-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 18px;
+  overflow: hidden auto;
+  scrollbar-gutter: stable;
+  padding: 0 8px 18px 18px;
+  mask: linear-gradient(#000 calc(100% - var(--side-fade)), transparent);
+  animation: side-fade linear both;
+  animation-timeline: scroll(self);
+  animation-range: calc(100% - 22px) 100%;
+}
+
+.side-panel > footer {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 11px 18px 13px;
+  border-top: 1px solid var(--sr-field);
+}
+
+.side-panel > footer > :last-child {
+  margin-left: auto;
+}
+
+/* Folded: its name and its action, in one line with what stands along the page's top. */
+.side-bar {
+  position: absolute;
+  top: 12px;
+  right: 22px;
+  z-index: 2;
+  display: flex;
+  gap: 6px;
+  height: 36px;
+}
+
+.side-unfold {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 13px;
+  border-radius: 8px;
+  background: var(--sr-s2);
+  color: var(--sr-t1);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.side-unfold > b {
+  font-weight: 600;
+}
+
+@media (width < 900px) {
+  .side-panel {
+    position: absolute;
+    inset: auto 0 0;
+    z-index: 3;
+    width: auto;
+    height: 45%;
+    border-radius: 14px 14px 0 0;
+    box-shadow: var(--sr-float);
+  }
+}
