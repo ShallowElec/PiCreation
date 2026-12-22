@@ -113,6 +113,18 @@ describe('download', () => {
     expect(mirror.gets('/whole')).toHaveLength(1)
   })
 
+  it('ends the check of a whole file once told to stop, and next time checks it without fetching it again', async () => {
+    const mirror = await serve()
+    const target = join(dir, 'model.safetensors')
+    const file = { sources: sourcesOf([`${mirror.origin}/file`]), target, size: content.length, sha256 }
+    const abort = new AbortController()
+    const stopped = download(file, abort.signal, () => {}, { chunk: CHUNK, verifying: () => abort.abort() })
+    await expect(stopped).rejects.toMatchObject({ name: 'AbortError' })
+    await download(file, new AbortController().signal, () => {}, { chunk: CHUNK })
+    expect(await readFile(target)).toEqual(content)
+    expect(mirror.gets('/file')).toHaveLength(CHUNKS)
+  })
+
   it('asks the server for the size when it is not given', async () => {
     const mirror = await serve()
     const target = join(dir, 'uv.tar.gz')

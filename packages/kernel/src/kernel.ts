@@ -1630,15 +1630,17 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       const disconnected = Promise.all([machines.close(), tunnels.closeAll()]).then(() => ssh.home.close())
       const stopped = plugins.stop()
       const closing = session?.close(true)
+      // These first: the rest can take longer than the 40 s the whole stop has (`stopping.ts`), as the scan of a slow drive
+      // does, or fail, which ends it, as saving the queue does on a full disk. A lock left behind keeps other computers out.
+      await part('the project', closing)
+      await part('the project’s lock', locked?.unlock())
+      // The project's runs ended with it, so a Colab task under way is giving its GPU back by now.
+      await part('Google Colab', colab.close())
       await part('the plugins and their programs', stopped)
       await part('the machines', disconnected)
       await part('the downloads', queue.close())
       await part('the check for updates', updates.close())
       await part('the model library', library.close())
-      await part('the project', closing)
-      await part('the project’s lock', locked?.unlock())
-      // The project's runs ended with it, so a Colab task under way is giving its GPU back by now.
-      await part('Google Colab', colab.close())
       await part('the Python environments', envs.close())
       await part('the plugins’ calls', requests.close())
       await part('the log', logs.close())
