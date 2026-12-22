@@ -408,7 +408,8 @@ function stepRows(s: AddSources, node: string | null): AddRow[] {
   const p = node ? readImage(s.doc.nodes[node]) : null
   const media = p && mediaOf(p)
   const steps = s.entries.filter(
-    (e): e is Contribution<'editSteps'> => e.kind === 'editSteps' && e.enabled && (!media || e.data.media.some((m) => m === media)),
+    (e): e is Contribution<'editSteps'> =>
+      e.kind === 'editSteps' && e.enabled && !e.data.retired && (!media || e.data.media.some((m) => m === media)),
   )
   const unable = availability(steps, s.backend)
   const locked = node && p && !s.canEdit(node) ? '这张图现在不能编辑' : undefined

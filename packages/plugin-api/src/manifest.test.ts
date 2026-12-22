@@ -63,6 +63,9 @@ describe('readManifest', () => {
   )
 
   const section = (icon: string) => ({ settingsSections: [{ id: 's', name: '分区', group: '扩展', intro: '说明。', icon }] })
+  const step = (says: object) => ({
+    editSteps: [{ id: 's', name: '抠图', hue: 0, version: 1, media: ['image'], needs: [], settings: {}, defaults: {}, ...says }],
+  })
 
   it.each([
     ['a description', { ...valid, description: '把图片发到云端平台生成。' }],
@@ -87,6 +90,9 @@ describe('readManifest', () => {
     ],
     ['a section icon the app has', contributing(section('globe'))],
     ['a section icon file of the plugin', contributing(section('icons/section.svg'))],
+    ['a step’s place in the rail', contributing(step({ icon: 'cutout', group: 'separate', order: 1, verb: '抠图' }))],
+    ['a step icon file of the plugin', contributing(step({ icon: 'icons/step.png' }))],
+    ['a step offered no more', contributing(step({ retired: true }))],
   ])('accepts %s', (_, manifest) => {
     expect(readManifest(manifest)).toEqual({ ok: true, manifest })
   })
@@ -144,6 +150,8 @@ describe('readManifest', () => {
       'steps',
     ],
     ['a section icon the app does not have', contributing(section('rocket')), 'an icon is one of'],
+    ['a step icon the app does not have', contributing(step({ icon: 'globe' })), 'an icon is one of'],
+    ['a step in a group the rail does not have', contributing(step({ group: 'misc' })), 'group'],
     ['a section icon file outside the plugin', contributing(section('../other/icon.svg')), 'an icon is one of'],
     ['a section icon file that is no picture', contributing(section('icons/section.js')), 'an icon is one of'],
     ['a licence that is not an SPDX expression', { ...valid, license: 'Apache 2' }, 'SPDX'],

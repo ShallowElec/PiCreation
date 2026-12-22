@@ -32,12 +32,17 @@ export {
   assetFields,
   editStepContributionSchema,
   fieldBlocker,
+  isStepIcon,
   settingsSchema,
+  STEP_GROUPS,
+  STEP_ICONS,
   stepFieldSchema,
   stepKind,
   stepTitles,
   type EditStepContribution,
   type StepField,
+  type StepGroup,
+  type StepIcon,
 } from './contributions/editSteps'
 export type { Exporter, ExportMeta, ExportProvenance, ExportRecipe } from './contributions/exporters'
 export { fieldSchema, type Field } from './contributions/fields'

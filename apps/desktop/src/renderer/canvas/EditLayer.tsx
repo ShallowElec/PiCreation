@@ -163,9 +163,9 @@ export const masking = (p: ImageParams | null, step: string | null, kinds: StepK
 /** The overlay tool each of the tool rail's edit tools works with. */
 export const railTool: Record<RailTool, Tool> = { brush: 'mask', lasso: 'mask', object: 'mask', crop: 'crop', pad: 'pad', trim: 'trim' }
 
-/** The step kinds turned on that edit `media`: what the timeline's ＋ offers. */
+/** The step kinds turned on that a new step editing `media` may be of. */
 const offeredFor = (kinds: StepKinds, media: 'image' | 'video') =>
-  [...kinds.values()].filter((c) => c.enabled && c.data.media.includes(media))
+  [...kinds.values()].filter((c) => c.enabled && !c.data.retired && c.data.media.includes(media))
 
 /** Whether picture `p` is a video, and so edited by video steps, or a picture. */
 export const mediaOf = (p: ImageParams): 'image' | 'video' => {

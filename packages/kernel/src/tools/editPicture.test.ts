@@ -299,13 +299,17 @@ describe('edit_picture', () => {
     expect(queued()).toEqual([])
   })
 
-  it('is offered with the kinds of step the plugins turned on offer, and not while they offer none', () => {
+  it('is offered with the kinds of step the plugins turned on offer a new one, and not while they offer none', () => {
     const registry = new ToolRegistry()
-    let offered = steps
+    const retired = (c: Contribution<'editSteps'>) => ({ ...c, data: { ...c.data, retired: true as const } })
+    let offered = steps.map((c) => (c.id === 'cutout' ? retired(c) : c))
     const tool = editPicture({ registry, steps: () => offered, newId: unused })
     tool.sync()
-    expect(registry.get('edit_picture')?.description).toContain('- acme.steps:upscale (放大): Enlarges the picture by factor.')
-    offered = []
+    const { description, input } = registry.get('edit_picture')!
+    expect(description).toContain('- acme.steps:upscale (放大): Enlarges the picture by factor.')
+    expect(description).not.toContain('acme.steps:cutout')
+    expect(input.safeParse({ picture: 'p1', add: [{ step: 'acme.steps:cutout' }] }).success).toBe(false)
+    offered = steps.map(retired)
     tool.sync()
     expect(registry.get('edit_picture')).toBeUndefined()
   })

@@ -56,11 +56,16 @@ const setRecipes = defineCommand({
 /** What the plugin of step kind `kind` declares it as, which names changes to such steps in the undo history; none when unknown. */
 export type StepKindOf = (kind: string) => Pick<EditStepContribution, 'name' | 'settings'> | null
 
-/** A change of the settings `keys` of a step of `kind`, as the undo history names it: by the title of the one it changed. */
+/**
+ * A change of the settings `keys` of a step of `kind`, as the undo history names it: by the title of the one it changed,
+ * which may begin with 修改 itself, as 修改内容 does.
+ */
 function settingsLabel(kindOf: StepKindOf, kind: unknown, keys: readonly string[]): string {
   const declared = typeof kind === 'string' && keys.length === 1 ? kindOf(kind) : null
-  const title = declared && stepTitles(declared)[keys[0]!]
-  return title ? `修改${typeof title === 'string' ? title : title.title}` : '修改步骤设置'
+  const titled = declared && stepTitles(declared)[keys[0]!]
+  if (!titled) return '修改步骤设置'
+  const title = typeof titled === 'string' ? titled : titled.title
+  return title.startsWith('修改') ? title : `修改${title}`
 }
 
 /** A step as sent: any JSON, which the session checks once the command has run. */

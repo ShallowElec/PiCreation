@@ -269,6 +269,24 @@ describe('edit steps of format 3', () => {
     expect(downgrade(migrate(old), 3)).toEqual({ file: old, lost: [] })
   })
 
+  it.each([
+    ['as they were with one result by the model the app picks', { count: 1, model: '' }, []],
+    [
+      'without the count and the model they name, which it lists',
+      { count: 3, model: 'sdxl' },
+      ['1 个编辑步骤的数量', '1 个编辑步骤的模型'],
+    ],
+  ])('steps of the version that names a model come back %s', (_, added, lost) => {
+    const { kind: _kind, ...settings } = OLD.outpaint
+    const call = { kind: 'picreation.steps-basic:outpaint', version: 2, settings: { ...settings, ...added } }
+    const file = migrate(format3([OLD.outpaint]))
+    const nodes = (file['document'] as { nodes: Record<string, NodeRecord> }).nodes
+    const output = { ...picture(10), made: { input: asset(1), step: call, seed: 4, at: 5 } }
+    const params = { ...nodes['a']!.params, steps: [{ id: 's0', on: true, ...call }], outputs: { s0: output } }
+    const down = downgrade({ ...file, document: { nodes: { a: { ...nodes['a']!, params } }, edges: {} } }, 3)
+    expect(down).toEqual({ file: format3([OLD.outpaint]), lost })
+  })
+
   it('the down step lists steps of other plugins as lost, and drops them with their outputs', () => {
     const current = migrate(format3([OLD.upscale]))
     const nodes = (current['document'] as { nodes: Record<string, NodeRecord> }).nodes

@@ -1,20 +1,24 @@
 {
   "schemaVersion": 2,
   "id": "picreation.step-instruct",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "license": "Apache-2.0",
   "name": "指令编辑",
   "description": "编辑步骤「指令编辑」：用一句话说明要怎么改图片。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/step-instruct",
-  "engines": { "@picreation/plugin-api": "^0.7.0" },
+  "engines": { "@picreation/plugin-api": "^0.7.2" },
   "host": "host/index.ts",
   "contributes": {
     "editSteps": [
       {
         "id": "instruct",
         "name": "指令编辑",
-        "description": "用一句话说明要怎么改，可以只改涂抹的区域",
+        "description": "用一句话说明要怎么改，可以只改选中的部分",
+        "icon": "instruct",
+        "group": "change",
+        "order": 1,
+        "verb": "修改",
         "hue": 280,
         "version": 1,
         "media": ["image"],
@@ -22,20 +26,16 @@
         "settings": {
           "instruction": {
             "type": "text",
-            "title": "指令",
+            "title": "修改内容",
             "placeholder": "例如：把天空换成黄昏",
-            "required": "还没有填写指令"
+            "required": "还没有写修改内容"
           },
-          "mask": {
-            "type": "mask",
-            "title": "修改区域",
-            "description": "可选：在图片上涂抹只想修改的区域，按住 Alt 键可擦除；不涂抹则修改整张图片。"
-          },
+          "mask": { "type": "mask", "title": "修改区域" },
+          "count": { "type": "count", "title": "数量", "max": 4 },
           "model": { "type": "model", "title": "模型", "task": "instruct-edit" },
-          "seed": { "type": "seed" },
-          "count": { "type": "count", "title": "数量", "max": 4 }
+          "seed": { "type": "seed" }
         },
-        "defaults": { "instruction": "", "mask": null, "model": "", "seed": null, "count": 1 },
+        "defaults": { "instruction": "", "mask": null, "count": 1, "model": "", "seed": null },
         "agent": {
           "description": "Change the picture as an instruction says, optionally only inside a painted region."
         }

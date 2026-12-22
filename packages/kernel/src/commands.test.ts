@@ -261,7 +261,14 @@ describe('a picture’s edit steps', () => {
   const other: Step = { id: 'o', on: true, kind: 'acme.steps:adjust', version: 1, settings: {} }
   const kindOf: StepKindOf = (kind) =>
     kind === mask.kind
-      ? { name: '局部重绘', settings: { mask: { type: 'mask', title: '重绘区域' }, strength: { type: 'number', title: '重绘幅度' } } }
+      ? {
+          name: '局部重绘',
+          settings: {
+            mask: { type: 'mask', title: '重绘区域' },
+            strength: { type: 'number', title: '重绘幅度' },
+            words: { type: 'text', title: '修改内容' },
+          },
+        }
       : null
   const withSteps = (steps: Step[]) => {
     const results = [{ asset: asset(0), width: 64, height: 64 }]
@@ -286,6 +293,7 @@ describe('a picture’s edit steps', () => {
     ['移动步骤', [mask, other], [other, mask]],
     ['停用步骤', [mask], [{ ...mask, on: false }]],
     ['修改重绘区域', [mask], [{ ...mask, settings: { ...mask.settings, mask: asset(1) } }]],
+    ['修改内容', [mask], [{ ...mask, settings: { ...mask.settings, words: '黄昏' } }]],
     ['修改步骤设置', [mask], [{ ...mask, settings: { mask: asset(1), strength: 0.5 } }]],
   ])('name the undo step %s for what replacing them did', (label, before, after) => {
     const { bus, run } = withSteps(before)
