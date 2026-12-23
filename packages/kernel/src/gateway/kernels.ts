@@ -395,7 +395,17 @@ export class Kernels {
       detached: process.platform !== 'win32',
     })
     kernel.child = child
-    kernel.exited = new Promise((resolve) => child.once('exit', () => resolve()))
+    kernel.exited = new Promise((resolve) => {
+      child.once('exit', () => resolve())
+      child.on('error', (error) => {
+        this.#o.log(`the kernel of project ${id}: ${error.message}`)
+        // One that never began gives no `exit`.
+        if (child.pid !== undefined) return
+        clearTimeout(late)
+        this.#fail(kernel, '服务器暂时无法启动这个项目，请稍后重试')
+        resolve()
+      })
+    })
     for (const stream of [child.stdout, child.stderr])
       if (stream)
         createInterface({ input: stream }).on('line', (line) => {
@@ -443,7 +453,6 @@ export class Kernels {
         else waiting?.resolve()
       }
     })
-    child.on('error', (error) => this.#o.log(`the kernel of project ${id}: ${error.message}`))
     // Its last messages, an ask for a turn among them, may come after its exit, but not after this.
     child.once('disconnect', () => this.#filmTurns.end(kernel))
     child.once('exit', (code, signal) => {

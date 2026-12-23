@@ -508,6 +508,20 @@ describe("the gateway's projects", () => {
     await vi.waitFor(async () => expect(await (await get(url, path, cookie, PAGE)).text()).toContain('找不到显卡驱动'), { timeout: 4_000 })
   })
 
+  it('says at once that the system could not begin a kernel, and starts it on 重试', async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    const node = process.execPath
+    onTestFinished(() => void (process.execPath = node))
+    process.execPath = '/nowhere/node'
+    await vi.waitFor(
+      async () => expect(await (await get(url, `/p/${ids[0]}/`, cookie, PAGE)).text()).toContain('服务器暂时无法启动这个项目'),
+      { timeout: 4_000 },
+    )
+    process.execPath = node
+    await get(url, `/p/${ids[0]}/?retry=`, cookie, PAGE)
+    await opened(url, ids[0]!, cookie)
+  })
+
   it('starts a kernel only once the one before it has let go of its folder', async () => {
     const { url, cookie, ids } = await serverWith(2)
     const [a, b] = ids as [string, string]

@@ -211,8 +211,13 @@ export class GatewayWorker {
         this.#o.started()
       })
     })
-    child.on('error', (error) => this.#o.log(`the server's worker: ${error.message}`))
-    child.once('exit', (code, signal) => {
+    child.on('error', (error) => {
+      this.#o.log(`the server's worker: ${error.message}`)
+      // One that never began gives no `exit`.
+      if (child.pid === undefined) ended('did not start')
+    })
+    child.once('exit', (code, signal) => ended(`exited (${code ?? signal})`))
+    const ended = (how: string) => {
       clearTimeout(late)
       this.#connection.abort(new Unreachable('服务器的后台服务已退出'))
       this.#connection = new AbortController()
@@ -220,11 +225,22 @@ export class GatewayWorker {
       this.#ready = Promise.withResolvers()
       this.#ready.promise.catch(() => undefined)
       this.#waitMs = Date.now() - startedAt >= LASTED_MS ? FIRST_WAIT_MS : Math.min(this.#waitMs * 2, MOST_WAIT_MS)
-      this.#o.log(
-        `the server's worker exited (${code ?? signal})${lastLine && `: ${lastLine}`}; starting it again in ${this.#waitMs / 1000} s`,
-      )
-      this.#restart = setTimeout(() => this.#run(), this.#waitMs)
-    })
+      this.#o.log(`the server's worker ${how}${lastLine && `: ${lastLine}`}; starting it again in ${this.#waitMs / 1000} s`)
+      this.#again()
+    }
+  }
+
+  /** Runs the worker again after the wait; a system short of memory may refuse at once, which is tried again too. */
+  #again(): void {
+    this.#restart = setTimeout(() => {
+      try {
+        this.#run()
+      } catch (error) {
+        this.#waitMs = Math.min(this.#waitMs * 2, MOST_WAIT_MS)
+        this.#o.log(`the server's worker did not start: ${String(error)}; trying again in ${this.#waitMs / 1000} s`)
+        this.#again()
+      }
+    }, this.#waitMs)
   }
 
   /**
