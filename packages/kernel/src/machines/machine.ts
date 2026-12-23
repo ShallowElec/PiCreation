@@ -1854,7 +1854,7 @@ export class Machine {
         }
         // A job already running finishes past the cap; only new ones are refused.
         const capped = this.#billing.capped()
-        if (capped) throw new RunFailure(capped, [{ label: '提高上限', action: { kind: 'machineCard', machine: this.id } }])
+        if (capped) throw new RunFailure(capped, { fixes: [{ label: '提高上限', action: { kind: 'machineCard', machine: this.id } }] })
         // A new run is refused at once while the machine is not connected; one handed over waits for it below.
         this.#connected()
         this.#named(call.account)
@@ -2018,9 +2018,7 @@ export class Machine {
             } else if (event.type === 'preview') await this.#preview(client, job, request, last, call)
             else if (event.type === 'done') return await this.#outputs(client, job, event, request, signal)
             else if (event.type === 'failed' || event.type === 'interrupted')
-              throw event.type === 'failed' && event.code
-                ? new RunFailure(event.reason, [], undefined, event.code)
-                : new Error(event.reason)
+              throw event.type === 'failed' && event.code ? new RunFailure(event.reason, { code: event.code }) : new Error(event.reason)
             // A job cancelled as the machine was taken away ends its run with the reason for that.
             else if (event.type === 'cancelled') throw new Error(this.#gone ?? '远程机器上的任务被取消了')
             // Only once it was handled: what was cut off in the middle is asked for again.

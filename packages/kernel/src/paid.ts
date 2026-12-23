@@ -266,7 +266,7 @@ export class PaidRequests {
         }
         if (record.state !== undefined) return this.#lost(record, to, shown, error)
         now({ status: 'unknown' })
-        return new RunFailure(unsure(to), [], undefined, undefined, id)
+        return new RunFailure(unsure(to), { request: id })
       },
     }
   }
@@ -283,7 +283,7 @@ export class PaidRequests {
         : shown instanceof Error
           ? shown.message
           : String(shown)
-    return new RunFailure(why, [], undefined, error instanceof PluginError ? error.code : undefined, record.id)
+    return new RunFailure(why, { code: error instanceof PluginError ? error.code : undefined, request: record.id })
   }
 }
 

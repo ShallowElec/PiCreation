@@ -161,7 +161,7 @@ export function gpuRunner(runner: Runner, deps: GpuRunDeps): Runner {
           settings: deps.settings(error.plugin),
           ...(onThisMachine(now) ? { gpu: deps.gpu() } : {}),
         })
-        throw new RunFailure(message, fixes, undefined, error.code)
+        throw new RunFailure(message, { fixes, code: error.code })
       }
     },
   }

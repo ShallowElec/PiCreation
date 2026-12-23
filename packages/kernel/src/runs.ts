@@ -49,19 +49,26 @@ export function laneAt(backend: Pick<BackendSummary, 'plugin' | 'cloud' | 'machi
 
 export const failureCode = z.enum(RUN_FAILURE_CODES).catch('engine_error')
 
-/**
- * A run's failure with what the kernel can do about it (gpu/fixes.ts), and for a run of edit steps, the step it stopped
- * on; the queue offers the fixes with the message, and names the step.
- */
+/** What a run's failure carries besides its message, by name, as most of it is text a wrong place would take as well. */
+interface Failing {
+  /** What the kernel can do about it (gpu/fixes.ts), which the queue offers with the message. */
+  fixes?: Fix[] | undefined
+  /** The step a run of edit steps stopped on, which the queue names. */
+  step?: FailedStep | undefined
+  code?: string | undefined
+  /** The paid request it ended on, which stays open (`PaidRequest`), by id. */
+  request?: string | undefined
+}
+
+/** A run's failure. */
 export class RunFailure extends Error {
   override name = 'RunFailure'
   readonly fixes: Fix[]
   readonly step: FailedStep | undefined
   readonly code: RunFailureCode | undefined
-  /** The paid request it ended on, which stays open (`PaidRequest`), by id. */
   readonly request: string | undefined
 
-  constructor(message: string, fixes: Fix[], step?: FailedStep, code?: string, request?: string) {
+  constructor(message: string, { fixes = [], step, code, request }: Failing = {}) {
     super(message)
     this.fixes = fixes
     this.step = step

@@ -1401,7 +1401,7 @@ export class Session {
         const unit = kept.job.recipe.output === 'image' ? '张' : '个'
         // One still open at its platform did not fail.
         const said = `已生成 ${kept.results.length} ${unit}，第 ${kept.index + 1} ${unit}${request ? '' : '失败'}：${message}`
-        throw new RunFailure(said, fixes, undefined, code, request)
+        throw new RunFailure(said, { fixes, code, request })
       } finally {
         if (sent) this.#paid.unfollowed(sent.id)
         // Cancelled while its plugin was still starting, nothing has told its platform.
@@ -1733,7 +1733,7 @@ export class Session {
       const message = ends instanceof Error ? ends.message : String(ends)
       const failure = ends instanceof RunFailure ? ends : undefined
       const where = { id: failed.id, input: read, call: callOf(failed) }
-      throw new RunFailure(message, failure?.fixes ?? [], where, failure?.code, failure?.request)
+      throw new RunFailure(message, { fixes: failure?.fixes, step: where, code: failure?.code, request: failure?.request })
     }
   }
 
