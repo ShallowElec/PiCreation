@@ -622,7 +622,9 @@ function kernelOf(store: Store) {
 }
 
 it('looks at what a tool made once its run ends, and the tool pressed again works on that, with its settings but no words', async () => {
-  const { page, store, at } = await open({ steps: [], state: null, data: SEEDED })
+  const words = { text: { type: 'text', title: '提示词', required: '还没有提示词' } }
+  const data = { ...SEEDED, settings: { ...SEEDED.settings, ...words } }
+  const { page, store, at } = await open({ steps: [], state: null, data })
   const kernel = kernelOf(store)
   await page.settle(() => at()!.do.take(KIND))
   await page.settle(() => at()!.writer.set({ text: '金色', strength: 0.4 }))
@@ -632,6 +634,7 @@ it('looks at what a tool made once its run ends, and the tool pressed again work
   await page.settle(() => kernel.made(step))
   expect([at()!.hand, at()!.at.card]).toEqual([null, step.id])
   await page.settle(() => at()!.do.take(KIND))
+  expect(page.focused()).toBe('提示词')
   expect([at()!.at.card, at()!.link?.in?.asset, at()!.link?.step.settings]).toEqual([
     step.id,
     asset('b'),

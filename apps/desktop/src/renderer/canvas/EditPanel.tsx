@@ -213,7 +213,9 @@ function StepBody({
   )
   return (
     <>
+      {/* A form of its own for each step and tool: the words of the next take the keys, and those of the last end with it. */}
       <StepSettings
+        key={link?.step.id}
         store={store}
         step={c}
         settings={settings}
