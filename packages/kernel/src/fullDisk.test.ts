@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import type * as FsPromises from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -17,9 +17,9 @@ import { IMAGE, type ImageParams } from './shared/image'
 /**
  * While it `refuses` for a reason, what `writeAtomic` and `appendWhole` write with fails for it, and with `cuts` false so
  * does what takes back the part that was written, its first `fits` characters; with `closes` false, a file that was written says only as it is closed
- * that it was not. Both are as on a network drive.
+ * that it was not. Both are as on a network drive, where another may write `meanwhile`.
  */
-const disk = vi.hoisted(() => ({ refuses: '', closes: true, cuts: true, fits: 5 }))
+const disk = vi.hoisted(() => ({ refuses: '', closes: true, cuts: true, fits: 5, meanwhile: () => Promise.resolve() }))
 vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await importOriginal<typeof FsPromises>()
   const refuse = (file?: unknown): Promise<never> =>
@@ -27,7 +27,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return {
     ...fs,
     writeFile: ((...args) => (disk.refuses ? refuse(args[0]) : fs.writeFile(...args))) as typeof fs.writeFile,
-    truncate: ((...args) => (disk.cuts ? fs.truncate(...args) : refuse(args[0]))) as typeof fs.truncate,
+    truncate: ((...args) => (disk.cuts ? fs.truncate(...args) : disk.meanwhile().then(() => refuse(args[0])))) as typeof fs.truncate,
     open: (async (...args) => {
       const handle = await fs.open(...args)
       if (!disk.closes) {
@@ -56,6 +56,7 @@ afterEach(async () => {
   disk.closes = true
   disk.cuts = true
   disk.fits = 5
+  disk.meanwhile = () => Promise.resolve()
   vi.useRealTimers()
   await kernel?.close()
   kernel = undefined
@@ -225,6 +226,7 @@ it('loses nothing that was spent to a line of which a part was written that cann
 
 describe('a line of the ledger that was written whole before the disk said it was not, and could not be taken back', () => {
   const spent = (title: string): LedgerEntry => ({ at: 1, actor: 'user', kind: 'llm', title, cost: [], estimated: false })
+  const line = (title: string) => `${JSON.stringify(spent(title))}\n`
   const file = () => join(dir, 'ledger.jsonl')
   const titles = async () =>
     (await readFile(file(), 'utf8'))
@@ -252,11 +254,22 @@ describe('a line of the ledger that was written whole before the disk said it wa
     expect(await titles()).toEqual(['一', '二', '三'])
   })
 
-  it('takes nothing with it from a file that was changed since', async () => {
+  it.each<[string, (whole: string) => string, string[]]>([
+    ['longer', (whole) => `${line('海')}${line('海')}${whole}`, ['海', '海', '一', '二']],
+    ['as long as before', (whole) => whole.replace('二', '海'), ['一', '海']],
+  ])('takes nothing with it from a file that was changed since, and is %s', async (_, change, there) => {
     const ledger = await torn()
     disk.cuts = true
-    await writeFile(file(), `${JSON.stringify(spent('另一行'))}\n`.repeat(3))
+    await writeFile(file(), change(await readFile(file(), 'utf8')))
     await ledger.add(spent('三'))
-    expect(await titles()).toEqual(['另一行', '另一行', '另一行', '二', '三'])
+    expect(await titles()).toEqual([...there, '二', '三'])
+  })
+
+  it('takes no line with it that another wrote while it was not taken back', async () => {
+    disk.meanwhile = () => appendFile(file(), line('海'))
+    const ledger = await torn()
+    disk.cuts = true
+    await ledger.add(spent('三'))
+    expect(await titles()).toEqual(['一', '二', '海', '二', '三'])
   })
 })

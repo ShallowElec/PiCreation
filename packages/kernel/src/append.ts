@@ -6,8 +6,8 @@ interface Append {
   mode?: number
   sync?: boolean
   start?(): string
-  /** Kept by one who appends again what failed: what of it could not be cut off then is cut off first, or it fails too. */
-  torn?: { whole?: number; left?: number }
+  /** Kept by one who appends again what failed, `text` after the first `whole` bytes: what is left of it is cut off first. */
+  torn?: { whole?: number; text?: string }
 }
 
 /**
@@ -26,8 +26,13 @@ export async function appendWhole(file: string, text: string, { mode, sync = fal
   })
   try {
     let { size } = await handle.stat()
-    // Unless the file was changed since, such as by whoever cut it to its last whole line on reading it.
-    if (torn.whole !== undefined && torn.left === size) await truncate(file, (size = torn.whole))
+    if (torn.whole !== undefined && size > torn.whole) {
+      const written = Buffer.from(torn.text ?? '')
+      const left = await handle.read(Buffer.alloc(written.length + 1), 0, written.length + 1, torn.whole)
+      // Not when another's line is there, who read the file meanwhile and cut it to its last whole line, or wrote after it.
+      const own = left.buffer.subarray(0, left.bytesRead).equals(written.subarray(0, left.bytesRead))
+      if (own) await truncate(file, (size = torn.whole))
+    }
     delete torn.whole
     const last = size > 0 ? (await handle.read(Buffer.alloc(1), 0, 1, size - 1)).buffer.toString() : ''
     const before = size === 0 ? (start?.() ?? '') : last === '\n' ? '' : '\n'
@@ -36,9 +41,7 @@ export async function appendWhole(file: string, text: string, { mode, sync = fal
       if (sync) await handle.datasync()
     } catch (error) {
       // By its path, as Windows cuts no file open for appending only. Why the line failed says more than why this did.
-      await truncate(file, size)
-        .catch(async () => Object.assign(torn, { left: (await handle.stat()).size, whole: size }))
-        .catch(() => undefined)
+      await truncate(file, size).catch(() => Object.assign(torn, { whole: size, text: before + text }))
       throw error
     }
   } finally {
