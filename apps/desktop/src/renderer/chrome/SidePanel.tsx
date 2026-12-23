@@ -55,7 +55,7 @@ export function SidePanel({ label, icon, name, menu, fold, close, foot, action, 
             <ChevronDown />
           </IconButton>
         )}
-        {close && <CancelButton small label="关闭" onClick={close} />}
+        {close && <CancelButton small label={`关闭${label}`} onClick={close} />}
       </header>
       <div className="side-body">{children}</div>
       {(foot || action) && (
