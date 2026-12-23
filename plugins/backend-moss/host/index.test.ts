@@ -11,11 +11,15 @@ import { activate } from './index.ts'
  * inspect `die.safetensors`, it exits and does not start again, as an engine whose GPU went away would not. It answers
  * an inspect of `bad.safetensors` with an error, and of `busy.safetensors` with `busy`. It makes a picture after one
  * step, and notes each load, generate, release and unload in notes.txt beside it; it can `release` when a file named
- * `release` is there, and takes a while to stop when one named `slow-stop` is.
+ * `release` is there, and takes a while to stop when one named `slow-stop` is. `probe` holds the cards it lists,
+ * `check-refusal` the error its checks end in, `failure` the method that fails and its error, and `done-failure` the
+ * error a generation it accepted ends in.
  */
 const SERVER = `#!/usr/bin/env node
 const fs = require('node:fs')
 const path = require('node:path')
+const has = (name) => fs.existsSync(path.join(__dirname, name))
+const held = (name) => (has(name) ? JSON.parse(fs.readFileSync(path.join(__dirname, name), 'utf8')) : undefined)
 const note = (line) => fs.appendFileSync(path.join(__dirname, 'notes.txt'), line + '\\n')
 const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n')
 if (fs.existsSync(path.join(__dirname, 'dead'))) process.exit(1)
@@ -23,7 +27,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   const { id, method, params } = JSON.parse(line)
   if (method === 'hello') {
     const capabilities = { release: fs.existsSync(path.join(__dirname, 'release')), check: !fs.existsSync(path.join(__dirname, 'no-check')) }
-    send({ id, result: { protocol_version: 2, version: 'test', capabilities, values: {} } })
+    send({ id, result: { protocol_version: 2, version: 'test', capabilities, values: {}, probe: { devices: held('probe') } } })
   }
   if (method === 'inspect') {
     if (params.path.includes('crash')) process.exit(1)
@@ -37,26 +41,21 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   }
   if (['load', 'generate', 'release', 'unload'].includes(method)) {
     note(method)
-    const failure = fs.existsSync(path.join(__dirname, 'failure')) ? fs.readFileSync(path.join(__dirname, 'failure'), 'utf8') : ''
-    if (failure === method) send({ id, error: { code: 'io', message: 'cannot read /private/models/token-secret.safetensors' } })
+    const failure = held('failure')
+    if (failure?.method === method) send({ id, error: failure.error })
     else send({ id, result: {} })
   }
   if (method === 'check') {
-    if (fs.existsSync(path.join(__dirname, 'no-check'))) send({ id, error: { code: 'invalid_method', message: 'check is unavailable' } })
-    else if (fs.existsSync(path.join(__dirname, 'check-exit'))) process.exit(1)
-    else if (fs.existsSync(path.join(__dirname, 'check-busy'))) send({ id, error: { code: 'busy', message: 'another check is running' } })
-    else if (fs.existsSync(path.join(__dirname, 'incompatible-tier')))
-      send({ id, result: { ok: false, refused_by: 'load', error: { code: 'invalid_argument', message: 'tier high with attention exact on a bf16 DiT and text encoder is the Reference configuration; use tier reference, or 8-bit attention' }, planned: false, plan: null } })
-    else if (fs.existsSync(path.join(__dirname, 'check-refusal'))) {
-      const code = fs.readFileSync(path.join(__dirname, 'check-refusal'), 'utf8')
-      send({ id, result: { ok: false, refused_by: 'generate', error: { code, message: 'refused by the checked request' }, planned: false, plan: null } })
-    } else send({ id, result: { ok: true, refused_by: null, error: null, planned: true, plan: null } })
+    if (has('no-check')) send({ id, error: { code: 'method_not_found', message: 'unknown method "check"' } })
+    else if (has('check-exit')) process.exit(1)
+    else if (has('check-busy')) send({ id, error: { code: 'busy', message: 'another check is running' } })
+    else if (has('check-refusal'))
+      send({ id, result: { ok: false, refused_by: 'generate', error: held('check-refusal'), planned: false, plan: null } })
+    else send({ id, result: { ok: true, refused_by: null, error: null, planned: true, plan: null } })
   }
-  if (method === 'generate') {
-    const failure = fs.existsSync(path.join(__dirname, 'failure')) ? fs.readFileSync(path.join(__dirname, 'failure'), 'utf8') : ''
-    const doneFailure = fs.existsSync(path.join(__dirname, 'done-failure')) ? fs.readFileSync(path.join(__dirname, 'done-failure'), 'utf8') : ''
-    if (!failure && doneFailure) send({ event: 'done', id, status: 'error', error: { code: doneFailure, message: 'private diagnostic' } })
-    else if (!failure) {
+  if (method === 'generate' && held('failure')?.method !== method) {
+    if (has('done-failure')) send({ event: 'done', id, status: 'error', error: held('done-failure') })
+    else {
       send({ event: 'progress', id, phase: 'denoise', fraction: 0.5 })
       send({ event: 'done', id, status: 'ok', report: { seed_used: 3 } })
     }
@@ -202,6 +201,13 @@ const job = (progress: JobContext['progress'] = () => {}): JobContext => ({
   progress,
   submitted: () => {},
 })
+/** Puts what the server is to answer where it looks for it. */
+const holds = (name: string, value: unknown) => writeFile(join(dir, name), JSON.stringify(value))
+/** planner.cpp:968 and :693, what a card without 8-bit attention, or without room, is told. */
+const HIGH_IS_REFERENCE =
+  'tier high with attention exact on a bf16 DiT and text encoder is the Reference configuration; use tier reference, or 8-bit attention'
+const NO_VRAM =
+  'not enough GPU memory for 1024x1024 in any mode: the leanest plan needs a 6.12 GiB arena (min_memory), but only 1.40 GiB is available (budget 1.90 GiB). Close other GPU applications, raise the budget or lower the resolution.'
 const noted = async () => (await readFile(join(dir, 'notes.txt'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean)
 
 describe('the moss backend', () => {
@@ -297,27 +303,18 @@ describe('the moss backend', () => {
     expect(gpu.leased()).toBe(false)
   })
 
-  it.each([
-    ['invalid_argument', '当前生成参数无效'],
-    ['invalid_params', '当前生成参数无效'],
-    ['not_supported', '当前引擎不支持此操作'],
-  ])('gives the same actionable %s reason at check and execution time', async (code, why) => {
-    await writeFile(join(dir, 'check-refusal'), code)
-    const { backend: b } = backend([await bundle()])
+  it('refuses at check and before loading alike what the engine refuses, in one sentence, with its own words beside it and in the log', async () => {
+    await holds('check-refusal', { code: 'invalid_argument', message: HIGH_IS_REFERENCE })
+    const { backend: b, logged } = backend([await bundle()])
     await ready(b)
-    const check = await b.check!(request(), {})
-    expect(check).toMatchObject({ ok: false, reason: expect.stringContaining(why) })
-    await expect(b.generate(request(), job())).rejects.toMatchObject({ code, message: check.reason })
-    expect(await noted()).toEqual([])
-  })
-
-  it('rejects the documented BF16 high exact-attention conflict before loading or generating', async () => {
-    await writeFile(join(dir, 'incompatible-tier'), '')
-    const { backend: b } = backend([await bundle()])
-    await ready(b)
+    const reason = '这个模型在当前显卡上不支持「高」质量，请把质量改为「最高」'
+    expect(await b.check!(request(), {})).toEqual({ ok: false, reason })
+    await b.check!({ ...request(), prompt: 'a lighthouse at dusk' }, {})
+    expect(logged.filter((line) => line.includes(HIGH_IS_REFERENCE))).toHaveLength(1)
     await expect(b.generate(request(), job())).rejects.toMatchObject({
       code: 'incompatible_tier',
-      message: expect.stringContaining('请把质量改为「最高」'),
+      message: reason,
+      said: HIGH_IS_REFERENCE,
     })
     expect(await noted()).toEqual([])
   })
@@ -325,7 +322,7 @@ describe('the moss backend', () => {
   it.each(['invalid_params', 'invalid_argument', 'not_supported', 'model'])(
     'does not load or generate after a deterministic check refusal of %s',
     async (code) => {
-      await writeFile(join(dir, 'check-refusal'), code)
+      await holds('check-refusal', { code, message: 'Steps must be at most 1000.' })
       const { backend: b } = backend([await bundle()])
       await ready(b)
       await expect(b.generate(request(), job())).rejects.toMatchObject({ code })
@@ -333,9 +330,40 @@ describe('the moss backend', () => {
     },
   )
 
+  it('leaves a check that finds too little memory to the run, whose loaded model the check counted as taken', async () => {
+    await holds('check-refusal', { code: 'out_of_memory', message: NO_VRAM })
+    const { backend: b } = backend([await bundle()])
+    await ready(b)
+    expect(await b.check!(request(), {})).toEqual({ ok: true })
+  })
+
+  it.each([
+    ['8.9', ['reference', 'high']],
+    ['7.5', ['reference']],
+  ])('offers a bf16 bundle on a card of compute capability %s at %j', async (compute_capability, tiers) => {
+    await holds('probe', [{ index: 0, compute_capability, supported: true, unsupported_reason: '' }])
+    const { backend: b } = backend([await bundle()])
+    await ready(b)
+    expect(b.catalog().models.map((m) => m.tiers)).toEqual([tiers])
+  })
+
+  it('says before any run which driver the engine needs when the one installed is too old', async () => {
+    // probe.cpp:148, a cu13 build on a driver of CUDA 12.4.
+    const unsupported_reason =
+      'the driver supports CUDA 12.4, this cu13 build needs CUDA 13.0 or newer (Linux >= 580.65.06, Windows >= 580.88)'
+    await holds('probe', [{ index: 0, compute_capability: '8.9', supported: false, unsupported_reason }])
+    const { backend: b, logged } = backend([await bundle()])
+    const release = process.platform === 'win32' ? '580.88' : '580.65.06'
+    await vi.waitFor(() => expect(b.catalog().problem).toBe(`显卡驱动版本过低：MOSS 本地引擎需要 ${release} 或更高版本的驱动`), {
+      timeout: 3000,
+    })
+    expect(b.catalog().ready).toBe(false)
+    expect(logged).toContain(`moss-server: ${unsupported_reason}`)
+  })
+
   it.each(['busy', 'out_of_memory', 'cuda', 'io'])('leaves a non-deterministic check result of %s to the actual run', async (code) => {
     if (code === 'busy') await writeFile(join(dir, 'check-busy'), '')
-    else await writeFile(join(dir, 'check-refusal'), code)
+    else await holds('check-refusal', { code, message: 'CUDA error: unknown error' })
     const { backend: b } = backend([await bundle()])
     await ready(b)
     await expect(b.generate(request(), job())).resolves.toMatchObject({ seed: 3 })
@@ -348,9 +376,21 @@ describe('the moss backend', () => {
     await ready(b)
     await expect(b.generate(request(), job())).rejects.toMatchObject({
       code: 'exited',
-      message: expect.stringContaining('MOSS 引擎已退出'),
+      message: 'MOSS 本地引擎意外退出，请重试',
+      said: expect.stringContaining('代码 1'),
     })
     expect(await noted()).toEqual([])
+  })
+
+  it('says a crashed engine does not start again, with its last lines beside it', async () => {
+    const { backend: b, listed } = backend([await bundle()])
+    await ready(b)
+    await writeFile(join(dir, 'dead'), '')
+    await [...listed][0]!.dispose()
+    await expect(b.generate(request(), job())).rejects.toMatchObject({
+      message: 'MOSS 本地引擎无法启动，请在「引擎与平台」中检查',
+      said: expect.stringContaining('moss-server'),
+    })
   })
 
   it('leaves validation to a protocol-compatible engine that does not advertise check', async () => {
@@ -361,28 +401,32 @@ describe('the moss backend', () => {
     await expect(b.generate(request(), job())).resolves.toMatchObject({ seed: 3 })
   })
 
-  it.each(['load', 'generate'])('keeps the immediate %s error category while giving the user a safe diagnostic', async (method) => {
-    await writeFile(join(dir, 'failure'), method)
+  it.each(['load', 'generate', 'done'])('names the file the engine could not read when %s fails, and keeps its words', async (when) => {
+    const path = join(dir, 'MOSS-Image', 'sft', 'transformer', 'model.safetensors')
+    // safetensors.cpp, a download that broke off.
+    const error = { code: 'model', message: `${path}: header length 81920 exceeds file size 4096 (truncated file?)` }
+    if (when === 'done') await holds('done-failure', error)
+    else await holds('failure', { method: when, error })
     const { backend: b } = backend([await bundle()])
     await ready(b)
     await expect(b.generate(request(), job())).rejects.toMatchObject({
-      code: 'io',
-      message: expect.stringContaining('无法读取所需文件'),
+      code: 'model',
+      message: '模型文件「model.safetensors」不完整，请重新下载',
+      said: error.message,
     })
-    await expect(b.generate(request(), job())).rejects.not.toThrow('/private/models')
   })
 
-  it.each([
-    ['out_of_memory', '显存不足'],
-    ['cuda', '显卡运行错误'],
-    ['model', '模型文件错误'],
-    ['io', '无法读取所需文件'],
-    ['exited', 'MOSS 引擎已退出'],
-  ])('keeps the done %s category with an actionable error', async (code, message) => {
-    await writeFile(join(dir, 'done-failure'), code)
-    const { backend: b } = backend([await bundle()])
+  it.each(['load', 'done'])('starts a fresh engine for the run after a CUDA error of %s', async (when) => {
+    const error = { code: 'cuda', message: 'CUDA error: an illegal memory access was encountered' }
+    if (when === 'done') await holds('done-failure', error)
+    else await holds('failure', { method: when, error })
+    const { backend: b, listed } = backend([await bundle()])
     await ready(b)
-    await expect(b.generate(request(), job())).rejects.toMatchObject({ code, message: expect.stringContaining(message) })
+    const [first] = listed
+    await expect(b.generate(request(), job())).rejects.toMatchObject({ code: 'cuda' })
+    await rm(join(dir, when === 'done' ? 'done-failure' : 'failure'))
+    await vi.waitFor(() => expect(listed.has(first!)).toBe(false), { timeout: 3000 })
+    await expect(b.generate(request(), job())).resolves.toMatchObject({ seed: 3 })
   })
 
   it.each([

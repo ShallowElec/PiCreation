@@ -106,18 +106,36 @@ function bundleFor(file: string, bundles: Bundle[]): Bundle | undefined {
   return (variant && bundles.find((b) => basename(b.path).toLowerCase().includes(variant))) || bundles[0]
 }
 
+/** The first compute capability with the engine's 8-bit attention, and that of the RTX 50, which alone runs NVFP4. */
+const Q8_ATTENTION = 8
+const NVFP4 = 12
+
 /**
- * The choices the found files make. Complete bundles run at reference or high; a file runs at the tiers the engine
- * allows it. A DiT that borrows a bundle without weights also takes a text encoder file (an INT8 one when there is) and
- * a VAE file (the small one when there is).
+ * Of `tiers`, those the engine runs a DiT of precision `dit` at with a text encoder of precision `encoder` on a card of
+ * compute capability `card` (MossInfer's `resolve_tier`, as MossStudio's `tierForWeights` reads it). `inspect` answers
+ * for the bundle's own text encoder and for every card. Reference takes no quantized weights; High is 8-bit attention,
+ * which a card without it runs only for quantized weights, as on bf16 ones it would be Reference. What is not known, the
+ * weights or the card, rules nothing out by itself.
  */
-export function choicesFrom(bundles: Bundle[], inspected: (Inspected & { size: number })[]): Found {
+export function tiersFor(tiers: string[], dit: string | null | undefined, encoder: string | null | undefined, card?: number): string[] {
+  if (dit === 'nvfp4' && card !== undefined && card < NVFP4) return []
+  const quantized = [dit, encoder].some((p) => p && p !== 'bf16')
+  const exact = card !== undefined && card < Q8_ATTENTION
+  return tiers.filter((tier) => (tier === 'reference' ? !quantized : tier === 'high' ? quantized || !exact : true))
+}
+
+/**
+ * The choices the found files make on a card of compute capability `card`. Complete bundles hold bf16 weights, which run
+ * at reference or high; a file runs at the tiers the engine allows it. A DiT that borrows a bundle without weights also
+ * takes a text encoder file (an INT8 one when there is) and a VAE file (the small one when there is).
+ */
+export function choicesFrom(bundles: Bundle[], inspected: (Inspected & { size: number })[], card?: number): Found {
   const found: Found = { models: [], sources: new Map(), vaes: [], loras: [], controls: [], edits: [], skipped: [] }
   for (const { path } of bundles.filter((b) => b.complete)) {
     found.models.push({
       id: path,
       name: `${basename(dirname(path))} ${basename(path)}`,
-      tiers: ['reference', 'high'],
+      tiers: tiersFor(['reference', 'high'], 'bf16', 'bf16', card),
       note: '模型包',
       file: path,
       family: 'moss-image',
@@ -128,8 +146,8 @@ export function choicesFrom(bundles: Bundle[], inspected: (Inspected & { size: n
     if (!file.loadable && file.kind !== 'unknown' && file.kind !== 'text_encoder') found.skipped.push(`${file.path}: ${file.note ?? ''}`)
     return file.loadable
   })
-  const encoders = usable.filter((f) => f.kind === 'text_encoder').map((f) => f.path)
-  const encoder = encoders.find((p) => /int8/i.test(basename(p))) ?? encoders[0]
+  const encoders = usable.filter((f) => f.kind === 'text_encoder')
+  const encoder = encoders.find((f) => /int8/i.test(basename(f.path))) ?? encoders[0]
   for (const file of usable) {
     const choice = { id: file.path, name: nameOf(file.path), note: gib(file.size), file: file.path }
     if (file.kind === 'vae') found.vaes.push(choice)
@@ -146,12 +164,17 @@ export function choicesFrom(bundles: Bundle[], inspected: (Inspected & { size: n
       found.skipped.push(`${file.path}：单文件 DiT 缺少${missing}`)
       continue
     }
+    const tiers = tiersFor(file.tiers ?? [], file.precision, bundle!.complete ? 'bf16' : encoder!.precision, card)
+    if (file.tiers?.length && !tiers.length) {
+      found.skipped.push(`${file.path}: 这张显卡不能运行 ${file.precision ?? ''} 权重`)
+      continue
+    }
     const note = [file.precision, gib(file.size)].filter(Boolean).join(' · ')
-    found.models.push({ id: file.path, name: nameOf(file.path), tiers: file.tiers ?? [], note, file: file.path, family: 'moss-image' })
+    found.models.push({ id: file.path, name: nameOf(file.path), tiers, note, file: file.path, family: 'moss-image' })
     found.sources.set(file.path, {
       bundle: bundle!.path,
       dit: file.path,
-      ...(bundle!.complete ? {} : { textEncoder: encoder!, vae: vae! }),
+      ...(bundle!.complete ? {} : { textEncoder: encoder!.path, vae: vae! }),
     })
   }
   return found

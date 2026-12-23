@@ -1,6 +1,6 @@
 import type { GenerateRequest } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
-import { engineParams, explainError, errorCode } from './request.ts'
+import { engineParams } from './request.ts'
 
 const request: GenerateRequest = {
   kind: 'image',
@@ -85,22 +85,5 @@ describe('engineParams', () => {
     expect(() => engineParams({ ...request, references: ['/p/a.png'] }, { bundle: '/m/sft' }, undefined, '/tmp/run/picture.png')).toThrow(
       '编辑 LoRA',
     )
-  })
-})
-
-describe('MOSS errors', () => {
-  it('recognizes only the engine diagnostic for the BF16 high exact-attention conflict', () => {
-    const message =
-      'tier high with attention exact on a bf16 DiT and text encoder is the Reference configuration; use tier reference, or 8-bit attention'
-    expect(errorCode('invalid_argument', message)).toBe('incompatible_tier')
-    expect(errorCode('invalid_argument', 'an image input is invalid')).toBe('invalid_argument')
-  })
-
-  it('gives a safe next action without exposing an engine diagnostic', () => {
-    expect(
-      explainError('incompatible_tier', 'tier high with attention exact on a bf16 DiT and text encoder is the Reference configuration'),
-    ).toContain('请把质量改为「最高」')
-    expect(explainError('io', 'could not open /home/alice/models/token-secret.safetensors')).not.toContain('/home/alice')
-    expect(explainError('io', 'could not open /home/alice/models/token-secret.safetensors')).not.toContain('token-secret')
   })
 })

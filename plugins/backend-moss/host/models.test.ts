@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ModelEntry } from '@picreation/plugin-api'
-import { choicesFrom, fromLibrary, type Inspected } from './models.ts'
+import { choicesFrom, fromLibrary, tiersFor, type Inspected } from './models.ts'
 
 let dir: string
 beforeEach(async () => {
@@ -120,4 +120,38 @@ describe('choicesFrom', () => {
     const found = choicesFrom(bundles, [file('/m/control.safetensors', { kind: 'control_adapter', control_kinds: ['color', 'depth'] })])
     expect(found.controls).toMatchObject([{ id: '/m/control.safetensors', kinds: ['color', 'depth'] }])
   })
+})
+
+/**
+ * The tiers `inspect` answers for each kind of DiT, whatever the card, and those MossInfer 2.3.1's `resolve_tier` runs
+ * (planner.cpp:905), as MossStudio picks them (gpuProfile.test.ts): RTX 20 7.5, Volta 7.0, RTX 30 8.6, RTX 50 12.0.
+ */
+const INSPECTED: Record<string, string[]> = { bf16: ['reference', 'high'], int8: ['high'], w4a4: ['turbo'], nvfp4: ['turbo'] }
+it.each<[string, string, number | undefined, string[]]>([
+  ['bf16', 'bf16', 7, ['reference']],
+  ['bf16', 'bf16', 7.5, ['reference']],
+  ['bf16', 'bf16', 8.6, ['reference', 'high']],
+  ['bf16', 'bf16', 12, ['reference', 'high']],
+  ['bf16', 'bf16', undefined, ['reference', 'high']],
+  ['bf16', 'int8', 7.5, ['high']],
+  ['bf16', 'int8', 8.6, ['high']],
+  ['bf16', 'w4a8', undefined, ['high']],
+  ['int8', 'bf16', 7.5, ['high']],
+  ['int8', 'int8', 8.6, ['high']],
+  ['w4a4', 'bf16', 7.5, ['turbo']],
+  ['w4a4', 'int8', 8.6, ['turbo']],
+  ['nvfp4', 'int8', 8.9, []],
+  ['nvfp4', 'int8', 12, ['turbo']],
+])('offers a %s model with a %s text encoder on compute capability %s at %j', (dit, encoder, card, tiers) => {
+  expect(tiersFor(INSPECTED[dit]!, dit, encoder, card)).toEqual(tiers)
+})
+
+it('leaves out a model that no tier runs on this card, and says why', () => {
+  const found = choicesFrom(
+    [{ path: '/m/sft', complete: true }],
+    [file('/m/sft_nvfp4.safetensors', { kind: 'dit', tiers: ['turbo'], precision: 'nvfp4' })],
+    8.9,
+  )
+  expect(found.models.map((m) => m.id)).toEqual(['/m/sft'])
+  expect(found.skipped).toEqual(['/m/sft_nvfp4.safetensors: 这张显卡不能运行 nvfp4 权重'])
 })
