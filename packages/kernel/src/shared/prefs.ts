@@ -44,6 +44,7 @@ export const preferencesSchema = z.object({
   taskModels: z.record(z.string(), taskPlaceSchema),
   advanced: z.boolean(),
   exportFolder: z.string(),
+  aiMark: z.boolean(),
   formerProjects: z.string(),
 })
 
@@ -92,6 +93,7 @@ export function defaultPreferences(version: string): z.infer<typeof preferencesS
     taskModels: {},
     advanced: false,
     exportFolder: '',
+    aiMark: false,
     formerProjects: '',
   }
 }

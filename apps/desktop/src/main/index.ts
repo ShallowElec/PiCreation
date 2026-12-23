@@ -145,8 +145,8 @@ const proxies = trackSessions(app, () => session.defaultSession)
 const devServer = !app.isPackaged && process.env['ELECTRON_RENDERER_URL']
 /**
  * Where the kernel, its Node, the built-in plugins and the sample board are: in an installed app its resources folder
- * (scripts/runtime.mjs puts the kernel and Node there); run from source, the workspace beside this app, and the Node in
- * PICREATION_NODE or on the PATH.
+ * (scripts/runtime.mjs puts the kernel and Node there, and on macOS scripts/ffmpeg-mac.mjs an FFmpeg); run from source,
+ * the workspace beside this app, and the Node in PICREATION_NODE or on the PATH.
  */
 const workspace = (...path: string[]) => join(app.getAppPath(), '..', '..', ...path)
 const resources = (...path: string[]) => join(process.resourcesPath, ...path)
@@ -237,6 +237,8 @@ async function startKernel(token: string, asked: number): Promise<number> {
     ...['--web', webRoot()],
     ...['--builtin-plugins', builtInPlugins()],
     ...['--sample-board', sampleBoard()],
+    // Only on macOS does the app come with one; elsewhere the kernel finds or downloads its own.
+    ...(app.isPackaged && process.platform === 'darwin' ? ['--ffmpeg', resources('ffmpeg')] : []),
     ...extra.flatMap((dir) => ['--plugins', dir]),
     // From the shell's own environment only: the page cannot set it, so a page cannot open installs to any folder.
     ...(process.env['PICREATION_ALLOW_UNLISTED_PLUGINS'] === '1' ? ['--allow-unlisted-plugins'] : []),
@@ -756,7 +758,12 @@ app.on('before-quit', (event) => {
   if (quitting || !quitQuestion.answered()) return
   quitting = true
   hideWindows()
-  kernel.once('exit', () => app.quit())
+  kernel.once('exit', () => {
+    app.quit()
+    // A page hidden right after a click may never say that it may close: Chromium waits a second for it, but without end
+    // while a debugger is attached, such as Playwright's. Not at once, as a server's page sends its last edits there.
+    setTimeout(() => BrowserWindow.getAllWindows().forEach((open) => open.destroy()), 1000)
+  })
   // A kernel that already lost its channel is on its way out by itself.
   if (kernel.connected) kernel.send({ type: 'shutdown' } satisfies ShellMessage)
 })

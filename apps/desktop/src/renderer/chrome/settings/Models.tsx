@@ -20,7 +20,7 @@ import { createPortal } from 'react-dom'
 import type { BackendInfo, Contribution, EnvInfo, ProjectModels } from '@picreation/kernel/shared/api'
 import { RESERVE, SERVER_MACHINE, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { itemOffered } from '@picreation/kernel/shared/calls/worker'
-import { money } from '@picreation/kernel/shared/image'
+import { money, runnableModels } from '@picreation/kernel/shared/image'
 import {
   LIBRARY_FAMILIES,
   MODEL_FORMATS,
@@ -49,7 +49,6 @@ import { within } from '../../actions/library'
 import { api } from '../../bridge'
 import { Choice, Chip as MenuChip, IconMenu, MenuAction, MenuItem } from '../../canvas/controls'
 import { MODEL_TYPE, type DraggedModel } from '../../canvas/incoming'
-import { runnableBy } from '../../firstRun/stage'
 import { Again, Check, Close, Download, FolderOpen, Heart, IconButton, Import, More, Plus, Trash, Updates } from '../../icons'
 import { isEnter, isTyping } from '../../keys'
 import { capabilityName, OWN_MACHINE, tierName } from '../../labels'
@@ -1251,7 +1250,8 @@ function EmptyLibrary({ store, onOffered }: { store: Store; onOffered(): void })
 export function EngineForImported({ store }: { store: Store }) {
   const info = useStore(store, (s) => s.backend)
   const envs = useStore(store, (s) => s.envs)
-  if (runnableBy(info, 'local').length) return null
+  const engines = new Set(info.backends.filter((b) => !b.cloud).map((b) => b.id))
+  if (runnableModels(info).some((m) => engines.has(m.backend))) return null
   const offers = info.backends.flatMap((b) => {
     const own = envs.filter((e) => e.plugin === b.plugin)
     const fetch = !b.cloud && b.machine === undefined && engineState(b, own) === 'absent' ? engineInstall(b, own) : null
@@ -1826,8 +1826,8 @@ export function Offered({ store }: { store: Store }) {
   const remote = on ? (machines?.machines ?? []) : []
   const models = useStore(store, (s) => s.backend.models)
   const offers = backends.map((b) => ({ b, items: offeredItems(b, models) })).filter(({ items }) => items.length > 0)
-  // 推荐 goes only to the model of the start recommended on the backend's machine, as the first-run map offers it; what
-  // a plugin recommends besides, such as the text encoder its model downloads with, is not a way to start.
+  // 推荐 goes only to the model of the start recommended on the backend's machine, as the empty canvas offers it; what a
+  // plugin recommends besides, such as the text encoder its model downloads with, is not a way to start.
   const startOf = (b: (typeof backends)[number]) => {
     const start = localStart(backends, envs, b.machine)
     return start?.backend.id === b.id ? start.model?.id : undefined

@@ -10,17 +10,29 @@ import { absolutePath, call, type CallTable } from '../rpc'
  */
 export const TRASH_BATCH = /^([^/\\]+)-(\d{14})(?:-\d+)?$/
 
+export const NEW_PROJECT = '未命名项目'
+
+/** A name a new project is given, `未命名项目` or `未命名项目 2`…, which renaming the project replaces. */
+export const UNTITLED = new RegExp(`^${NEW_PROJECT}( \\d+)?$`)
+
 export const projectCalls = {
   /** Opens a new project; pages hear `project` and load it, or on a server the page goes to the address answered. */
   newProject: call('own').returns<Navigation | null>(),
   /**
-   * Opens the project in `dir`, making one there when it has none; pages hear `project` and load it, or on a server the
-   * page goes to the address answered.
+   * Opens the project in `dir`, making one there when the folder holds none and is not on the list, and refuses a
+   * folder that is not there; pages hear `project` and load it, or on a server the page goes to the address answered.
+   * `missing` is the listed project whose folder is gone and which the person says is in `dir` now: `dir` has to hold
+   * a project, and the list, the project's share links, the people it is shared with and the runs kept for it follow it
+   * there. When it is back where it was, that is opened instead; and when `dir` is another project of the list, that
+   * one is opened and `missing` stays listed.
    */
-  openProject: call('own', absolutePath('项目文件夹')).returns<Navigation | null>(),
+  openProject: call('own', absolutePath('项目文件夹'), absolutePath('项目文件夹').optional()).returns<Navigation | null>(),
   /** Renames the project in `dir`, the open one without it. */
   renameProject: call('own', z.string().trim().min(1, 'a project needs a name'), absolutePath('项目文件夹').optional()).returns(),
-  /** Makes new projects in `dir` from now on; returns it. */
+  /**
+   * Makes new projects in `dir` from now on; returns it. Whatever would put a project in it while it is gone is refused
+   * with `folder-gone`: only the app's own projects folder is made.
+   */
   moveProjects: call('own', absolutePath('项目位置')).returns<string>(),
   /**
    * Moves the projects in `dirs` into `folder`, each under its own folder name or one free there, and answers where each

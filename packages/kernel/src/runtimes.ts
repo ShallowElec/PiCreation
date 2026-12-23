@@ -77,6 +77,8 @@ export const thisMachine: Machine = {
 export interface Found {
   path: string
   version?: string
+  /** It came with the app, which neither downloaded it nor can remove it. */
+  bundled?: true
   /** For FFmpeg: the encoders this build has, by FFmpeg's names, so a consumer picks one it can use; absent when unknown. */
   encoders?: string[]
 }
@@ -100,7 +102,7 @@ export interface Runtime {
   id: ComponentId
   /** Found on the machine, not downloaded by the app. */
   system(): Promise<Found | null>
-  /** Downloaded by the app earlier. */
+  /** The app's own: come with it (`bundled`), or downloaded by it earlier. */
   ours(): Promise<Found | null>
   /** The newest version there is and its download size, when that can be known. */
   latest?(): Promise<{ version: string; size: number } | null>
@@ -267,7 +269,8 @@ export const MIN_FFMPEG = 6
  * FFmpeg-Builds/FFmpeg-Builds) of the 9.0 release branch. A month's last autobuild is kept for two years, where the
  * daily ones go after two weeks, so the pin stays downloadable. LGPL keeps GPL code such as libx264 out of what the
  * app hands the user; such a build encodes AV1 with SVT-AV1 and VP9 with libvpx. Nobody publishes a maintained
- * static LGPL build for macOS, so there the machine's own FFmpeg is the one used.
+ * static LGPL build for macOS, so there the app comes with one of the same version, which its packaging compiles
+ * (apps/desktop/scripts/ffmpeg-mac.mjs).
  */
 const FFMPEG = {
   version: '9.0.2',
@@ -305,7 +308,7 @@ export function ffmpegAsset(platform: string, arch: string): { name: string; url
 /** The names in `ffmpeg -encoders`' list, which starts after a line of dashes that ends the legend. */
 const encodersOf = (text: string) => [...(text.split(/^ -+$/m)[1] ?? '').matchAll(/^ [VAS]\S{5} +(\S+)/gm)].map((e) => e[1]!)
 
-function ffmpeg(m: Machine, root: string, net: RuntimeNet): Runtime {
+function ffmpeg(m: Machine, root: string, net: RuntimeNet, shipped?: string): Runtime {
   const dir = join(root, 'ffmpeg')
   /** The FFmpeg at `path` when it is recent enough and has its ffprobe beside it, which video consumers use too. */
   const check = async (path: string): Promise<Found | null> => {
@@ -316,21 +319,31 @@ function ffmpeg(m: Machine, root: string, net: RuntimeNet): Runtime {
     const listed = await m.run(path, ['-hide_banner', '-encoders'])
     return listed === null ? { path, version } : { path, version, encoders: encodersOf(listed) }
   }
+  const system = async () => {
+    const path = await onPath(m, 'ffmpeg')
+    return path ? check(path) : null
+  }
   return {
     id: 'ffmpeg',
     dir,
     async unusable() {
-      return ffmpegAsset(m.platform, m.arch)
-        ? null
-        : {
-            reason: `PiCreation 不提供这个系统的 FFmpeg：请自行安装 ${MIN_FFMPEG} 或更高版本（macOS 可用 brew install ffmpeg），再点「重新检查」`,
-          }
+      // Where the app has none to download, the machine's own is used.
+      if (ffmpegAsset(m.platform, m.arch) || (await system())) return null
+      if (shipped) return { reason: '应用内置的 FFmpeg 无法运行：请重新安装 PiCreation' }
+      return {
+        reason:
+          m.platform === 'darwin'
+            ? '没有可用的 FFmpeg：请用 brew install ffmpeg 安装（不含 libass，不能烧录字幕），再点「重新检查」'
+            : `PiCreation 不提供这个系统的 FFmpeg：请自行安装 ${MIN_FFMPEG} 或更高版本，再点「重新检查」`,
+      }
     },
-    async system() {
-      const path = await onPath(m, 'ffmpeg')
-      return path ? check(path) : null
-    },
+    system,
     async ours() {
+      if (shipped) {
+        const found = await check(join(shipped, exe(m, 'ffmpeg')))
+        if (found) return { ...found, bundled: true }
+        console.warn(`[components] the FFmpeg that came with the app does not run: ${shipped}`)
+      }
       for (const version of await versions(dir)) {
         const found = await check(join(dir, version, 'bin', exe(m, 'ffmpeg')))
         if (found) return found
@@ -540,12 +553,13 @@ function cuda(m: Machine, root: string, net: RuntimeNet, row: (typeof CUDA_LIBRA
   }
 }
 
-export function runtimes(m: Machine, root: string, net: RuntimeNet, gpu: Pick<Gpu, 'devices'>): Runtime[] {
+/** The app's runtimes; `shippedFfmpeg` is the folder of the FFmpeg that came with the app, where one did. */
+export function runtimes(m: Machine, root: string, net: RuntimeNet, gpu: Pick<Gpu, 'devices'>, shippedFfmpeg?: string): Runtime[] {
   const tool = uv(m, root, net)
   return [
     tool,
     python(m, root, net, async () => (await tool.ours()) ?? (await tool.system())),
-    ffmpeg(m, root, net),
+    ffmpeg(m, root, net, shippedFfmpeg),
     ...CUDA_LIBRARIES.map((row) => cuda(m, root, net, row, gpu)),
   ]
 }

@@ -12,7 +12,7 @@ import {
   type FilmJob,
   type FilmPreflight,
 } from '@picreation/kernel/shared/filmExport'
-import { audible, pictureLength, type Cut } from '@picreation/kernel/shared/timeline'
+import { audible, captionLines, pictureLength, playedCut, type Cut } from '@picreation/kernel/shared/timeline'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as act from '../actions'
 import { api } from '../bridge'
@@ -20,6 +20,7 @@ import { runtimeAt } from '../chrome/settings/Components'
 import { useEscapeBack } from '../modal'
 import { jump } from '../places/places'
 import { holds, useStore, type Store } from '../store'
+import { Switch } from '../ui/inputs'
 import { Chip, Unavailable } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { exportRecord, exportUnderWay, mayCancel } from './exports'
@@ -45,7 +46,7 @@ const captionOptions: readonly { value: CaptionExport; label: string }[] = [
   { value: 'burn', label: '烧录字幕' },
 ]
 
-const underWay: Record<FilmJob['kind'], string> = { export: '正在导出', transcribe: '正在转写', detach: '正在分离原声' }
+const underWay: Record<FilmJob['kind'], string> = { export: '正在导出', transcribe: '正在转写' }
 /** What a job under way is at. */
 const stateOf = ({ state, kind }: FilmJob) => (state === 'queued' ? '排队中' : underWay[kind])
 /** What an export in the queue waits for. */
@@ -136,8 +137,8 @@ function Preflight({
   failure: string | undefined
   onSelectIssue(id: string | undefined): void
 }) {
-  const clips = cut.clips.filter((clip) => !clip.excluded)
-  const sounds = cut.sounds.filter((sound) => audible(cut, sound.track))
+  const played = playedCut(cut)
+  const { clips, sounds } = played
   const frames = preflight?.durationFrames ?? pictureLength(cut)
   const warnings = preflight?.warnings ?? []
   const errors = preflight?.errors ?? []
@@ -155,8 +156,8 @@ function Preflight({
       </div>
       <PreviewStrip cut={cut} />
       <p className="film-export-preflight-meta">
-        {duration(frames, cut.fps)} · {clips.length} 个画面 · {sounds.length} 段音频 ·{' '}
-        {captionSummary(output.captions, cut.captions.length)}
+        {duration(frames, cut.fps)} · {clips.length} 个画面 · {sounds.filter((sound) => audible(cut, sound.track)).length} 段音频 ·{' '}
+        {captionSummary(output.captions, captionLines(played).length)}
       </p>
       {failure && (
         <p className="film-export-errors" role="alert">
@@ -347,6 +348,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
   const exporting = useStore(store, exportUnderWay)?.id
   const editable = holds(store.state, 'edit')
   const [chosen, setChosen] = useState<Output>({ format: 'mp4', captions: 'none' })
+  const mark = useStore(store, (s) => s.preferences.aiMark)
   const [preflight, setPreflight] = useState<FilmPreflight | null>(null)
   const [checking, setChecking] = useState(editable)
   const [problem, setProblem] = useState<string | null>(null)
@@ -419,7 +421,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
       const latest = await api.checkFilm(payload)
       setPreflight(latest)
       if (latest.errors.length) return
-      const { id } = await api.exportFilm(payload)
+      const { id } = await api.exportFilm({ ...payload, mark })
       setAt(id)
     } catch (error) {
       setProblem(errorText(error))
@@ -444,6 +446,18 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
             disabled={busy}
             onChange={(captions) => choose('captions', captions)}
           />
+          <div className="film-export-switch">
+            AI 标识
+            <Switch
+              checked={ongoing?.output?.mark ?? mark}
+              label="AI 标识"
+              disabled={busy}
+              onChange={(on) => {
+                act.setAiMark(store, on)
+                setAt(null)
+              }}
+            />
+          </div>
         </div>
         {shown ? (
           <Inspection record={shown} label={shown.id === job?.id ? '刚导出' : '历史'} />

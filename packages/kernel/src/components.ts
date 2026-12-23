@@ -81,10 +81,11 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 
 /**
  * The bytes the app's own download of `e` takes, `ours` being what was found of it: the files under its folder, links
- * not followed, as removing it deletes that folder. None for a plugin's runtime, whose folder the kernel does not know.
+ * not followed, as removing it deletes that folder. None for a plugin's runtime, whose folder the kernel does not know,
+ * nor for one that came with the app.
  */
 async function diskOf({ dir }: Pick<Entry, 'dir'>, ours: Found | null): Promise<number | undefined> {
-  if (!dir || !ours) return undefined
+  if (!dir || !ours || ours.bundled) return undefined
   const files = (await readdir(dir, { recursive: true, withFileTypes: true })).filter((f) => f.isFile())
   const sizes = await Promise.all(files.map(async (f) => (await stat(join(f.parentPath, f.name))).size))
   return sizes.reduce((sum, size) => sum + size, 0)
@@ -153,12 +154,13 @@ export class Components {
     machine: Machine = thisMachine,
     gpu: Pick<Gpu, 'devices' | 'forget'> = new Gpu(machine),
     elsewhere?: string,
+    shippedFfmpeg?: string,
   ) {
     this.#elsewhere = elsewhere
     this.#gpu = gpu
     this.#changed = changed
     this.#plugins = plugins
-    for (const r of runtimes(machine, root, net, gpu)) {
+    for (const r of runtimes(machine, root, net, gpu, shippedFfmpeg)) {
       const runtime = { ...r, remove: () => rm(r.dir, { recursive: true, force: true }) }
       this.#entries.set(r.id, { id: r.id, owner: APP, runtime, dir: r.dir, status: { system: null, ours: null } })
     }
@@ -201,6 +203,7 @@ export class Components {
         progress: { fraction, ...(bytesPerSecond ? { bytesPerSecond } : {}), ...(etaSeconds ? { etaSeconds } : {}) },
       }
     }
+    if (s.ours?.bundled) return { ...base, state: 'bundled' }
     if (s.ours) {
       const update = s.latest && s.ours.version && newer(s.latest.version, s.ours.version)
       return { ...base, state: update ? 'update' : 'installed', ...(update ? { latest: s.latest!.version, size: s.latest!.size } : {}) }
@@ -313,7 +316,7 @@ export class Components {
     // A failed look knows nothing of what is installed, and installing on it would download again what may be there.
     if (s.unlooked) await this.#look(e)
     if (s.unlooked) throw new Error(s.unlooked)
-    // The app's download is given even when it does not fit: downloading it again would give the same.
+    // The app's own is given even when it does not fit: downloading it again would give the same.
     const found = [s.ours, s.system].find((f) => f && fits(f)) ?? s.ours
     if (found && !s.job) return found
     if (s.unusable) throw new Error(s.unusable.reason)
@@ -375,10 +378,11 @@ export class Components {
     return job.done
   }
 
-  /** Deletes what the app or the plugin downloaded; a runtime found on the machine is never touched. */
+  /** Deletes what the app or the plugin downloaded; a runtime found on the machine or come with the app is never touched. */
   async remove(id: ComponentId): Promise<void> {
     this.#here()
     const { runtime, status: s } = this.#entryOf(id)
+    if (s.ours?.bundled) return
     s.job?.abort.abort()
     await s.job?.done
     await runtime.remove()

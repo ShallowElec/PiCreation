@@ -26,11 +26,15 @@ vi.mock('./classify', async (actual) => {
 })
 
 let dir: string
+/** The libraries a test opened, which may still be hashing when it ends. */
+let opened: ModelLibrary[] = []
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-library-'))
 })
 afterEach(async () => {
   reading.wait = undefined
+  await Promise.all(opened.map((library) => library.close()))
+  opened = []
   await rm(dir, { recursive: true, force: true })
 })
 
@@ -66,6 +70,7 @@ async function open(index = withBasic(), pending?: (folder: string) => boolean):
     index,
     pending,
   )
+  opened.push(library)
   await mkdir(join(dir, 'data'), { recursive: true })
   await library.load()
   await library.idle()

@@ -17,6 +17,7 @@ export interface FilmIssue {
     | 'muted-sound'
     | 'transition-clamped'
     | 'caption-review'
+    | 'sound-review'
     | 'caption-burn'
     | 'encoder'
     /** The server's disk has no room left for a film. */
@@ -40,7 +41,7 @@ export interface FilmPreflight {
 export interface FilmJob {
   /** An export's is its record's too, once it is done. */
   id: string
-  kind: 'export' | 'transcribe' | 'detach'
+  kind: 'export' | 'transcribe'
   /** The name the cut had as the job started. */
   cut: string
   /** Who started it, and alone may stop it. */
@@ -55,7 +56,7 @@ export interface FilmJob {
   /** Why it failed. */
   error?: string
   /** Of which cut an export is, and as what. */
-  output?: { episodeId: string; cutId: string; format: ExportFormat; captions: CaptionExport }
+  output?: { episodeId: string; cutId: string; format: ExportFormat; captions: CaptionExport; mark: boolean }
 }
 
 /** Whether `job` is under way, running or waiting to. */

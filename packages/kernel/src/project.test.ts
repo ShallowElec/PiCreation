@@ -1,11 +1,15 @@
+import { createHash } from 'node:crypto'
 import type * as FsPromises from 'node:fs/promises'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { stacked } from '@picreation/core'
+import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FORMAT } from './formats'
-import { Project } from './project'
+import { fileSays } from './label/file'
+import { Project, writeAtomic } from './project'
+import { aiLabel, labelledPicture } from './shared/aiLabel'
 
 /** The file that is on another disk than the project, and what stops its copy from there once a part of it is written. */
 const far = vi.hoisted(() => ({ file: '', stop: undefined as AbortController | undefined }))
@@ -114,6 +118,12 @@ describe('Project', () => {
     expect((await Project.open(dir, 'p', '0.1.0')).document.nodes['n']).toEqual(node)
   })
 
+  it('leaves nothing of a file that could not be written', async () => {
+    await mkdir(join(dir, 'taken', 'by a folder'), { recursive: true })
+    await expect(writeAtomic(join(dir, 'taken'), 'a file')).rejects.toThrow()
+    expect(await readdir(dir)).toEqual(['taken'])
+  })
+
   it('names the project file when it cannot be read, as when it is a folder', async () => {
     await mkdir(join(dir, 'project.json'))
     await expect(Project.open(dir, 'p', '0.1.0')).rejects.toThrow(`${join(dir, 'project.json')}: EISDIR`)
@@ -131,6 +141,40 @@ describe('Project', () => {
   it('refuses bytes that are not a picture', async () => {
     const project = await Project.open(dir, 'p', '0.1.0')
     await expect(project.putAsset(new TextEncoder().encode('#!/bin/sh'))).rejects.toThrow('not a PNG')
+  })
+
+  describe('storing what a model made', async () => {
+    const photo = await sharp({ create: { width: 4, height: 3, channels: 3, background: 'red' } })
+      .png()
+      .toBuffer()
+    const label = (id: string) => aiLabel('PiCreation', id)
+    async function stored(bytes: Uint8Array) {
+      const warned: string[] = []
+      const project = await Project.open(dir, 'p', '0.1.0', (message) => warned.push(message))
+      const file = join(dir, 'made')
+      await writeFile(file, bytes)
+      const ids = [await project.putFile(file, label), await project.putFile(file, label)]
+      return { ids, path: project.assetPath(ids[0]!)!, warned }
+    }
+
+    it('writes its AI label, which names it by the hash it came with, and stores the same file once', async () => {
+      const { ids, path, warned } = await stored(photo)
+      expect(await fileSays(path)).toEqual({ label: label(createHash('sha256').update(photo).digest('hex').slice(0, 32)) })
+      expect(ids[1]).toBe(ids[0])
+      expect([await readdir(join(dir, 'assets')), warned]).toEqual([[ids[0]], []])
+    })
+
+    const chunk = (type: string) => Buffer.from(`${type}\x04\0\0\0data`, 'latin1')
+    const CUT_OFF = Buffer.from('\0\0\0\x0cftypisom\0\0\0\x20mdatwhat was', 'latin1')
+    it.each<[string, Uint8Array, string[]]>([
+      ['a file its platform labelled', await labelledPicture(photo, aiLabel('platform', '7')), []],
+      ['a sound with content credentials', Buffer.concat([Buffer.from('RIFF\x1c\0\0\0WAVE'), chunk('data'), chunk('C2PA')]), []],
+      ['a video cut off in the middle, which the log says', CUT_OFF, ['kept a file without its AI label: a damaged MP4']],
+    ])('keeps %s byte for byte', async (_, bytes, said) => {
+      const { path, warned } = await stored(bytes)
+      expect(Buffer.compare(await readFile(path), bytes)).toBe(0)
+      expect([...new Set(warned)]).toEqual(said)
+    })
   })
 
   describe('takes in a film', () => {

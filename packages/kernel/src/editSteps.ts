@@ -98,9 +98,10 @@ export interface StepHooks {
    * Keeps what `step` made from the asset `input`, before its files are deleted, and answers what the next step reads.
    * `step` has the settings and version that ran, which differ from the saved ones when those were migrated. `spent`
    * is what the step cost, by currency, the figure to record rather than the outputs' own `cost`: what the kernel paid
-   * for its engine calls, or what the plugin says its outputs cost where that is more.
+   * for its engine calls, or what the plugin says its outputs cost where that is more. `producer` is who made something
+   * new in it with a model, as an AI label names them; none when no model did.
    */
-  store(step: ContributedStep, made: StepMade, input: string, spent: Cost[]): Promise<StepInput>
+  store(step: ContributedStep, made: StepMade, input: string, spent: Cost[], producer?: string): Promise<StepInput>
   /** Hears what the engine calls of `step` cost that failed after them and has nothing to store: that money is spent too. */
   failed?(step: ContributedStep, spent: Cost[]): void
 }
@@ -129,11 +130,11 @@ export interface StepRuns {
 export interface EditStepsDeps {
   contributions: Pick<Contributions, 'get'>
   invoke: StepInvoke
-  backends: Pick<Backends, 'checkTask' | 'checkRedraw' | 'checkInstruct' | 'task' | 'redraw' | 'instruct' | 'erase'>
+  backends: Pick<Backends, 'checkTask' | 'checkRedraw' | 'checkInstruct' | 'task' | 'redraw' | 'instruct' | 'erase' | 'producer'>
   /** The kernel's picture codec, with writing in the format a path's extension names. */
   codec: Codec & { write(bitmap: Bitmap, path: string): Promise<void> }
-  /** The file of a project asset; null when the project has none of that id. */
-  assetPath(asset: string): string | null
+  /** The file to hand on for a project asset, a picture's upright; null when the project has none of that id. */
+  assetPath(asset: string): Promise<string | null>
   /** Where a run's folder is made, in its plugin's folder of calls. */
   requests: Pick<RequestFolders, 'folder'>
   /** The budget gate, which each engine call a step makes goes through. */
@@ -147,6 +148,8 @@ const UNRESPONSIVE = '插件无响应'
 const REDRAWS = new Set(['image-to-image', 'inpaint'])
 /** The task `ctx.redraw` runs in instruct mode, which a plan's calls for it are checked as: at the size it draws. */
 const INSTRUCT = 'instruct-edit'
+/** The tasks that make nothing new: what they answer is cut from the picture they read, or says where to cut. */
+const CUTTING = new Set(['remove-background', 'segment'])
 
 const size = { width: z.int().positive(), height: z.int().positive(), duration: z.number().positive().optional() }
 /** A runner's plan, as the plugin's process answers it; that process is not trusted to keep to the types. */
@@ -225,6 +228,8 @@ interface RunScope {
   progress(progress: Progress): void
   /** What its engine calls cost so far. */
   spent: Cost[]
+  /** Who made something new in it with a model so far, as an AI label names them. */
+  producer?: string
   /** The step's name, for the person. */
   name: string
   /** What is left of what the run was weighed at, shared by its steps: what its engine calls cost past it is weighed again. */
@@ -266,9 +271,13 @@ export class EditSteps implements StepRuns {
    * work out its output says it waits for that.
    */
   async check(job: StepJob): Promise<StepCheck[]> {
-    let input: StepMedia | string = job.input
-      ? { ...this.#media(job.input), path: this.#d.assetPath(job.input.asset) ?? '' }
-      : '图片还没有结果'
+    let input: StepMedia | string = '图片还没有结果'
+    try {
+      if (job.input) input = { ...this.#media(job.input), path: (await this.#d.assetPath(job.input.asset)) ?? '' }
+    } catch (error) {
+      // The picture they work on cannot be handed to any of them.
+      return job.steps.map((step) => ({ id: step.id, blocker: messageOf(error), cause: 'fault', costs: [] }))
+    }
     const checks: StepCheck[] = []
     for (const step of job.steps) {
       const { check, output } = await this.#check(step, input, job)
@@ -288,7 +297,7 @@ export class EditSteps implements StepRuns {
     const { cost, unpriced } = hooks.weighed ?? NOTHING
     const room: Estimate = { cost, unpriced: [...unpriced] }
     for (const [i, step] of steps.entries()) {
-      const path = this.#d.assetPath(input.asset)
+      const path = await this.#d.assetPath(input.asset)
       if (!path) throw new Error('要编辑的图在项目里找不到了')
       const media = { ...this.#media(input), path }
       const prepared = await this.#prepare(step, media, job)
@@ -327,12 +336,14 @@ export class EditSteps implements StepRuns {
           // What the step spends on its plugin's own platform is the run's starter's, as its engine calls are, and so are
           // the questions it asks.
           ...(scope.origin.account === undefined ? {} : { account: scope.origin.account }),
-          spend: ({ signal, ...spend }) =>
-            this.#d.spend.run({ ...scope.origin, ...spend, signal: signal ? AbortSignal.any([scope.signal, signal]) : scope.signal }),
+          spend: ({ signal, ...spend }) => {
+            scope.producer ??= scope.plugin
+            return this.#d.spend.run({ ...scope.origin, ...spend, signal: signal ? AbortSignal.any([scope.signal, signal]) : scope.signal })
+          },
         })
         const valid = validMade(made, dir)
         stored = true
-        input = await hooks.store(ran, valid, input.asset, charged(scope.spent, valid))
+        input = await hooks.store(ran, valid, input.asset, charged(scope.spent, valid), scope.producer)
       } catch (error) {
         if (!stored) hooks.failed?.(ran, sumCosts(scope.spent))
         throw error
@@ -361,7 +372,8 @@ export class EditSteps implements StepRuns {
       if (!mask) throw new Error('擦除需要选区')
       const { recipe, signal, progress } = scope
       const erased = () => this.#d.backends.erase(recipe, account, r.model, { input, mask }, codec, signal, progress)
-      return this.#keep(scope, [await this.#paid(scope, { task: 'erase', ...on }, erased)])
+      const call = { task: 'erase', ...on }
+      return this.#keep(scope, call, [await this.#paid(scope, call, erased)])
     }
     const ask = { input, mask, prompt: r.prompt, seed: r.seed, ...(r.count ? { count: r.count } : {}) }
     const call: PlannedCall = {
@@ -382,12 +394,16 @@ export class EditSteps implements StepRuns {
             scope.progress,
           ),
     )
-    return this.#keep(scope, drawn)
+    // A redraw with no model of its own is the picture's model's, but the app chooses who follows an instruction.
+    const model = r.model ?? (r.mode === 'instruct' ? undefined : scope.recipe.model)
+    return this.#keep(scope, { ...call, ...(model ? { model } : {}) }, drawn)
   }
 
-  /** Counts what `drawn` cost towards the run's and writes the pictures into its folder. */
-  async #keep(scope: RunScope, drawn: Redrawn[]): Promise<Drawn[]> {
+  /** Counts what `drawn`, the pictures `call` made, cost towards the run's, and writes them into its folder. */
+  async #keep(scope: RunScope, call: PlannedCall, drawn: Redrawn[]): Promise<Drawn[]> {
+    const account = originAccount(scope.origin)
     scope.spent.push(...drawn.flatMap((d) => (d.cost ? [d.cost] : [])))
+    scope.producer ??= this.#d.backends.producer({ ...call, recipe: scope.recipe, ...(account ? { account: account.id } : {}) })
     scope.signal.throwIfAborted()
     return Promise.all(
       drawn.map(async ({ bitmap, seed, cost }) => {
@@ -428,6 +444,7 @@ export class EditSteps implements StepRuns {
     }
     const made = await this.#paid(scope, planned, () => this.#d.backends.task(call, dir, scope.signal, scope.progress))
     if (made.cost) scope.spent.push(made.cost)
+    if (!CUTTING.has(task)) scope.producer ??= this.#d.backends.producer(call)
     return made
   }
 
@@ -643,12 +660,16 @@ export class EditSteps implements StepRuns {
     for (const key of assetFields(c)) {
       const asset = valid.data[key]
       if (typeof asset !== 'string') continue
-      const file = this.#d.assetPath(asset)
-      if (!file) return { blocker: '这一步用到的文件在项目里找不到了' }
-      const field = c.settings[key]
-      // Wiped clean, a mask is as good as none: a run would come back with the picture as it was.
-      if (field && 'required' in field && field.required && !maskBox(await this.#d.codec.read(file))) return { blocker: field.required }
-      assets[key] = file
+      try {
+        const file = await this.#d.assetPath(asset)
+        if (!file) return { blocker: '这一步用到的文件在项目里找不到了' }
+        const field = c.settings[key]
+        // Wiped clean, a mask is as good as none: a run would come back with the picture as it was.
+        if (field && 'required' in field && field.required && !maskBox(await this.#d.codec.read(file))) return { blocker: field.required }
+        assets[key] = file
+      } catch (error) {
+        return { blocker: messageOf(error), cause: 'fault' }
+      }
     }
     return {
       plugin,

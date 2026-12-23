@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
-import { LocalPath } from '../../firstRun/paths'
+import { StartWays } from '../../firstRun/paths'
 import { CANVAS, placeAt } from '../../places/places'
 import shellCss from '../../shell.css?raw'
 import { Store } from '../../store'
@@ -610,6 +610,12 @@ it('a runtime this machine cannot run says 不支持, with why on hover, and the
   expect([shown.text().includes('CUDA 12'), shown.text().includes('没有 NVIDIA 显卡')]).toEqual([true, false])
 })
 
+it('a runtime that came with the app says 内置 and its version, and can be neither downloaded, updated nor removed', () => {
+  const shown = runtimesPlace({ 甲: [], 乙: [] }, [{ id: 'ffmpeg', name: 'FFmpeg', state: 'bundled', version: '9.0.2' }])
+  expect([shown.text().includes('内置'), shown.text().includes('v9.0.2')]).toEqual([true, true])
+  expect(shown.said().filter((label) => ['下载', '更新', '删除'].includes(label))).toEqual([])
+})
+
 it('a runtime with a newer version says 可更新 as a state pill, whose tip names the version', () => {
   const shown = runtimesPlace({ 甲: [], 乙: [] }, [{ id: 'spare-lib', name: '备用库', state: 'update', latest: '2.0' }])
   const pill = shown.tagged('span').find((a) => a['data-tip'] === '可更新至 2.0')
@@ -748,6 +754,7 @@ function modellessStart(plans: StarterPlan[]): { store: Store; info: FirstRunInf
     } as unknown as Store['state']['backend'],
     envs: [{ plugin: 'diffusers', id: 'diffusers', name: '运行环境', state: 'absent', previous: false, bytes: 26e8 }],
     downloads: { downloads: [], net: {} as never, upstreams: [] },
+    models: { models: [], found: [], folders: [] } as unknown as Store['state']['models'],
     contributions: {
       entries: [
         {
@@ -774,7 +781,6 @@ function modellessStart(plans: StarterPlan[]): { store: Store; info: FirstRunInf
     plans,
     found: [],
     disk: { path: '/data/models', freeBytes: 100e9, totalBytes: 500e9 },
-    projectsDisk: { freeBytes: 100e9, totalBytes: 500e9 },
     sampleBoard: false,
   }
   vi.spyOn(api, 'firstRun').mockResolvedValue(info)
@@ -782,20 +788,21 @@ function modellessStart(plans: StarterPlan[]): { store: Store; info: FirstRunInf
   return { store, info }
 }
 
-it.each([
-  ['a starter plan the kernel finds fits leads with its engine', [SD15_PLAN], 'Diffusers'],
-  ['no starter plan fits leads with the start’s engine alone', [], 'sd.cpp'],
-])('where the recommended start has no model, 引擎与平台 and the first-run map agree: %s', async (_, plans, engine) => {
-  const { store, info } = modellessStart(plans)
-  const map = mount(<LocalPath store={store} lookup={info} recheck={() => undefined} recommended />)
-  await map.settle()
-  const offered = ['Diffusers', 'sd.cpp'].filter((name) => map.text().includes(name))
+it.each<[string, StarterPlan[], string[], string]>([
+  ['a starter plan the kernel finds fits leads with its engine, the one offered there', [SD15_PLAN], ['Diffusers'], 'Diffusers'],
+  ['no starter plan fits leads with the start’s engine alone, which would start nothing there', [], [], 'sd.cpp'],
+])('where the recommended start has no model, 引擎与平台 and the empty canvas agree: %s', async (_, plans, engines, engine) => {
+  const { store } = modellessStart(plans)
+  const ways = mount(<StartWays store={store} started={() => undefined} />)
+  await ways.settle()
+  await ways.click('其他模型')
+  const offered = ['Diffusers', 'sd.cpp'].filter((name) => ways.text().includes(name))
   const shown = mount(<Engines store={store} />)
   await shown.settle()
   const installs = shown.tagged('button').flatMap((a) => (a.class?.split(' ').includes('engine-install') ? [a.class.split(' ')] : []))
   // The first card after the part's heading is the one that leads.
   expect({ offered, leads: shown.headings()[1], primary: installs.map((c) => c.includes('primary')) }).toEqual({
-    offered: [engine],
+    offered: engines,
     leads: engine,
     primary: [true, false],
   })

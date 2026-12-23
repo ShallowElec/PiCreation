@@ -11,6 +11,7 @@ import { Item } from '../chrome/ViewMenu'
 import * as icon from '../icons'
 import { Card, Chip, Status } from '../ui/labels'
 import type { StoryDraft, StoryShot } from './draft'
+import { ImportSummary } from './ImportSummary'
 import { resolveShotMedia, shotDisplayNumber, shotRefStatus, ShotThumbImage } from './StoryEditor'
 import { canMergeShots } from './shotEditing'
 
@@ -52,6 +53,7 @@ export function BoardWorkspace({
   hideNotes,
   filter,
   detailShotId,
+  firstShotId,
   rulerOpen,
   importOpen,
   importedText,
@@ -91,6 +93,8 @@ export function BoardWorkspace({
   hideNotes: boolean
   filter: BoardFilter
   detailShotId: string | null
+  /** The empty shot the board was begun with: its words take the keys as it comes. */
+  firstShotId?: string | undefined
   rulerOpen: boolean
   importOpen: boolean
   importedText: string
@@ -439,6 +443,7 @@ export function BoardWorkspace({
             <textarea
               className="shot-text-input"
               aria-label="画面"
+              autoFocus={shot.id === firstShotId && !shot.action}
               rows={2}
               readOnly={!editable}
               value={shot.action}
@@ -1003,6 +1008,7 @@ export function BoardWorkspace({
                 onChange={(event) => onChangeImported(event.target.value)}
               />
               <div className="story-import-actions">
+                <ImportSummary text={importedText} />
                 <button type="button" className="story-btn sm" onClick={onToggleImport}>
                   取消
                 </button>

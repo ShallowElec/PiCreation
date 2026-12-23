@@ -38,6 +38,13 @@ describe('agent tokens', () => {
     expect(tokens.verify(token)).toBeNull()
   })
 
+  it('has written down when a token was last used once it is closed', async () => {
+    const { token } = await tokens.add('a', request())
+    tokens.verify(token)
+    await tokens.close()
+    expect(await readFile(join(dir, 'agent-tokens.json'), 'utf8')).toContain('lastSeen')
+  })
+
   it('refuses a token beyond the limit of an account, and not of another', async () => {
     for (let i = 0; i < AGENT_TOKEN_LIMIT; i++) await tokens.add('a', request())
     await expect(tokens.add('a', request())).rejects.toThrow('访问令牌已达 10 个：先撤销一个')

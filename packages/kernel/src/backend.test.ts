@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -23,6 +23,7 @@ import { SERVER_MACHINE } from './shared/calls/machines'
 import { OWNER as OWNER_ACCOUNT } from './shared/calls/worker'
 import { levelOf, placesOf, type Input, type Recipe } from './shared/image'
 import type { Bitmap, Codec } from './edits'
+import { lies, photo, UPRIGHT } from './fakePhoto'
 import {
   Backends,
   estimated,
@@ -38,6 +39,7 @@ import { libraryModels } from './modelQuery'
 import { wholeRun } from './redraw'
 import { ProviderHealth } from './providerHealth'
 import { RequestFolders } from './requestFolders'
+import { uprightCopies } from './upright'
 import { workerNaming } from './worker'
 
 let requests: RequestFolders
@@ -1739,6 +1741,20 @@ describe('Backends', () => {
       expect(check.mock.calls[0]?.[1]).toMatchObject({ task: 'remove-background', model: runs.model.toLowerCase() })
     })
 
+    it.each<[string, Parameters<typeof tasks>[0], Partial<TaskCall>, string]>([
+      [
+        'the plugin of the platform it runs on',
+        { active: [r], cloud: [{ ...cut('c'), capabilities: ['instruct-edit'] }] },
+        { task: 'instruct-edit' },
+        'c',
+      ],
+      // A platform's model that draws from a picture also redraws part of one, though its catalog has no task of that name.
+      ['the plugin of the platform its model is on', { cloud: [r] }, { task: 'inpaint', model: 'r' }, 'c'],
+      ['the app when it runs on this computer', { active: [r], local: [cut('l')], cloud: [cut('c')] }, {}, 'PiCreation'],
+    ])('what a task makes is labelled as made by %s', (_, models, overrides, producer) => {
+      expect(tasks(models, {}).producer(call(overrides))).toBe(producer)
+    })
+
     /** A model for `task` whose best level is `tier`. */
     const at = (task: Capability, id: string, tier?: string): ModelChoice => ({
       ...cut(id),
@@ -2263,6 +2279,69 @@ describe('Backends', () => {
       expect(masked).toEqual({ ok: false, reason: '当前模型不能局部重绘' })
       expect(check).not.toHaveBeenCalled()
     })
+  })
+})
+
+describe('a photo stored on its side', () => {
+  let photoId = ''
+  const signal = new AbortController().signal
+  let dir = ''
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'picreation-photo-'))
+    const bytes = await photo(6).png().toBuffer()
+    photoId = `${createHash('sha256').update(bytes).digest('hex')}.png`
+    await writeFile(join(dir, photoId), bytes)
+  })
+  afterAll(() => rm(dir, { recursive: true, force: true }))
+
+  /** Backends with one engine, which has `look` see each request it gets while the files are there. */
+  function engine(look: (request: GenerateRequest) => Promise<void>) {
+    const backends = new Backends(
+      () => ({ fields: [], values: {} }),
+      () => undefined,
+      requests,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      uprightCopies(join(dir, 'upright')),
+    )
+    const generate = async (_backend: string, request: GenerateRequest) => {
+      await look(request)
+      const file = join(request.dir, 'out.png')
+      await writeFile(file, 'x')
+      return { outputs: [{ kind: 'image' as const, file, mime: 'image/png', width: 8, height: 8 }] }
+    }
+    backends.attach([{ id: 'a', name: 'A', plugin: 'p', version: '1.0.0' }], { generate } as unknown as BackendCalls)
+    const none = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+    const capabilities: Capability[] = ['image-to-image', 'references', 'segment']
+    backends.catalog('a', { ...none, ready: true, models: [{ id: 'm', name: 'M', tiers: ['high'] }], capabilities })
+    return backends
+  }
+
+  it('reaches the engine upright as the 参考 and the 底图 of a run', async () => {
+    const given: unknown[] = []
+    const backends = engine(async ({ init, references }) => {
+      for (const file of [init?.path, ...(references ?? [])]) given.push(await lies(file ?? ''))
+    })
+    const hooks = { signal, progress: () => {}, preview: () => {}, submitted: () => {}, made: async () => {} }
+    const inputs = [input('init', photoId), input('reference', photoId)]
+    await backends.runner((asset) => join(dir, asset)).generate(job(inputs, { count: 1 }), hooks)
+    expect(given).toEqual([UPRIGHT, UPRIGHT])
+  })
+
+  it('has an object selected at the point of what it shows', async () => {
+    let under: number[] = []
+    const backends = engine(async ({ media, params }) => {
+      const [point] = params?.['points'] as { x: number; y: number }[]
+      const area = { left: point?.x ?? 0, top: point?.y ?? 0, width: 1, height: 1 }
+      under = [...(await sharp(media?.[0]).extract(area).removeAlpha().raw().toBuffer())]
+    })
+    // The green corner, beyond the width of the stored file.
+    const call = { task: 'segment', recipe, media: [join(dir, photoId)], params: { points: [{ x: 35, y: 5, include: true }] } }
+    await backends.task({ ...call, width: 40, height: 20 }, join(dir, 'mask'), signal, () => {})
+    expect(under).toEqual([0, 255, 0])
   })
 })
 

@@ -8,6 +8,7 @@ import type { OpenFilm } from '@picreation/kernel/shared/film'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import * as icon from '../icons'
 import type { StoryDraft, StoryShot } from './draft'
+import { ImportSummary } from './ImportSummary'
 import { findSourceRange, isSourceChanged, resolveShotMedia, shotDisplayNumber, shotRefStatus, ShotThumbImage } from './StoryEditor'
 
 export interface SelectionSpan {
@@ -33,6 +34,7 @@ export function ScriptWorkspace({
   mayEdit,
   locked,
   focus,
+  writing,
   showAnchors,
   litShotId,
   locateShotId,
@@ -73,6 +75,8 @@ export function ScriptWorkspace({
   mayEdit: boolean
   locked: boolean
   focus: boolean
+  /** It opens to be written in: the script has the caret, after the words already there. */
+  writing: boolean
   showAnchors: boolean
   litShotId: string | null
   locateShotId: string | null
@@ -166,6 +170,14 @@ export function ScriptWorkspace({
     editor.setSelectionRange?.(range.start, range.end)
     setSelection({ start: range.start, end: range.end, text: plan.script.slice(range.start, range.end) })
   }
+
+  useEffect(() => {
+    const editor = editorRef.current
+    if (!writing || !editor) return
+    // Set first, as taking the keys brings the caret into sight.
+    editor.setSelectionRange(editor.textLength, editor.textLength)
+    editor.focus()
+  }, [writing])
 
   useEffect(() => {
     if (!locateShotId) return
@@ -291,6 +303,7 @@ export function ScriptWorkspace({
               onChange={(event) => onChangeImported(event.target.value)}
             />
             <div className="story-import-actions">
+              <ImportSummary text={importedText} />
               <button type="button" className="story-btn sm" onClick={onToggleImport}>
                 取消
               </button>

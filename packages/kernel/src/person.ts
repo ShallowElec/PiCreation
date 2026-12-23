@@ -44,8 +44,8 @@ export class PrefsPersons implements PersonStore {
   get(account: string): Person {
     const { value } = this.#prefs
     if (account === OWNER) {
-      const { lastProject, recentProjects, settings, runsOn, preferences, projects } = value
-      return { lastProject, recentProjects, settings, runsOn, preferences, projects }
+      const { lastProject, recentProjects, projectNames, settings, runsOn, preferences, projects } = value
+      return { lastProject, recentProjects, projectNames, settings, runsOn, preferences, projects }
     }
     const people = value.people ?? {}
     return (Object.hasOwn(people, account) ? people[account] : undefined) ?? {}

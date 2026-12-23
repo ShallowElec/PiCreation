@@ -1,3 +1,4 @@
+import { thumbUrl } from '@picreation/kernel/shared/api'
 import type { AskDetail } from '@picreation/kernel/shared/ask'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
@@ -26,7 +27,7 @@ it.each<[string, AskDetail, string[]]>([
     { type: 'steps', steps: [{ text: '发布', effect: 'publish' as never }] },
     ['发布', 'aria-label="删除或覆盖"'],
   ],
-  ['a picture as its thumbnail', { type: 'image', asset: 'abc.png' }, ['src="thumbs/256/abc.png"']],
+  ['a picture as its thumbnail', { type: 'image', asset: 'abc.png' }, [`src="${thumbUrl('abc.png')}"`]],
   ['a change side by side', { type: 'diff', before: '白天', after: '夜晚' }, ['之前', '白天', '之后', '夜晚']],
   ['a fact as its name above its value', { type: 'fact', label: '地址', value: '10.0.0.2' }, ['ui-stat-label">地址', '10.0.0.2']],
 ])('shows %s', (_, detail, parts) => {

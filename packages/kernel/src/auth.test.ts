@@ -9,12 +9,14 @@ const HOUR = 60 * 60 * 1000
 
 let dir = ''
 let file = ''
+let stores: Principals[] = []
 const principals = async () => {
-  const made = new Principals(file, LAUNCH, (message) => {
+  const store = new Principals(file, LAUNCH, (message) => {
     throw new Error(message)
   })
-  await made.load()
-  return made
+  stores.push(store)
+  await store.load()
+  return store
 }
 const request = (ttlMs: number | null) => ({ name: '手机', kind: 'device' as const, scopes: ['view' as const], ttlMs })
 
@@ -25,6 +27,8 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.useRealTimers()
+  await Promise.all(stores.map((store) => store.close()))
+  stores = []
   await rm(dir, { recursive: true, force: true })
 })
 
@@ -52,6 +56,7 @@ it('gives a token kept with manage own and admin in its place, writes that back 
   await writeFile(file, JSON.stringify({ principals: [old, { ...old, id: 'f'.repeat(16), scopes: ['view', 'publish'] }] }))
   const warned: string[] = []
   const store = new Principals(file, LAUNCH, (message) => warned.push(message))
+  stores.push(store)
   await store.load()
   expect(store.verify(token)).toMatchObject({ id: principal.id, scopes: ['view', 'own', 'admin'] })
   expect(store.list().map((p) => p.id)).toEqual([principal.id])
@@ -67,6 +72,15 @@ it('stores only hashes of tokens, readable by the user alone, which still verify
   expect(text).not.toContain(token.slice(20))
   expect(process.platform === 'win32' || ((await stat(file)).mode & 0o777) === 0o600).toBe(true)
   expect((await principals()).verify(token)).toMatchObject({ name: '手机' })
+})
+
+it('has written down when a token was last used once it is closed', async () => {
+  const store = await principals()
+  const { token } = await store.create(request(null))
+  store.verify(token)
+  await store.close()
+  const [kept] = (await principals()).list()
+  expect(kept?.lastUsedAt).toBeTypeOf('number')
 })
 
 it('refuses a revoked token and tells who listens', async () => {

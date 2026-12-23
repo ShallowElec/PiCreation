@@ -297,8 +297,8 @@ export interface LocalStart {
 /**
  * The one start recommended on `machine` (this computer when undefined, as a backend's `machine` is): the first of its
  * engines that recommends a build there and a model with it, or else the first that recommends a build alone. The
- * 模型库 tags its model 推荐; with a model the first-run map and 引擎与平台 lead with it. A start without one gives way
- * to a starter plan that fits, which the map leads with and 引擎与平台 with the plan's engine, so the three never name
+ * 模型库 tags its model 推荐; with a model the empty canvas and 引擎与平台 lead with it. A start without one gives way
+ * to a starter plan that fits, which the canvas offers and whose engine 引擎与平台 leads with, so the three never name
  * different engines. The engine plugins weigh the GPU in what they recommend, as MOSS recommends no build without an
  * NVIDIA GPU it runs on and sd.cpp its model only where no starter plan fits the GPU.
  */

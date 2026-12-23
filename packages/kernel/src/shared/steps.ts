@@ -59,6 +59,8 @@ export const outputSchema = madeMedia.extend({
     /** What the run of the step cost, all its variants together. */
     cost: costSchema.optional(),
     at: z.int().nonnegative().optional(),
+    /** Who made something new in it, as an AI label names them; absent when nobody did, as in a crop or a cut-out. */
+    producer: z.string().optional(),
   }),
   variants: z.array(madeMedia.extend({ seed, cost: costSchema.optional() })).optional(),
 })
