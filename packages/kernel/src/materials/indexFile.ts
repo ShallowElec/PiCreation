@@ -6,6 +6,7 @@ import { existsSync, renameSync, rmSync } from 'node:fs'
 import { copyFile, rename, rm, stat, utimes } from 'node:fs/promises'
 import { join } from 'node:path'
 import { backup, DatabaseSync, type SQLInputValue, type SQLOutputValue, type StatementSync } from 'node:sqlite'
+import { NO_ROOM } from '../diskFloor'
 import { isBroken } from '../materials-indexer/whole'
 import { KernelError } from '../shared/rpc'
 import { sortKey } from './text'
@@ -20,9 +21,6 @@ const BEFORE = 'index.before.sqlite'
 const PARTS = ['', '-wal', '-shm']
 /** How many statements are kept ready: searches differ in their words and filters, so there is no end to theirs. */
 const PREPARED = 200
-
-/** What a person is told when the disk is full. */
-export const NO_ROOM = '磁盘空间不足，腾出空间后重试'
 
 /** What makes the tables, a step per version: an index of version n still needs the steps from n on. */
 export const VERSIONS: readonly string[] = [

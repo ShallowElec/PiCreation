@@ -1,18 +1,32 @@
 import { createHash } from 'node:crypto'
+import type * as FsPromises from 'node:fs/promises'
 import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import sharp from 'sharp'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { lies, photo, UPRIGHT } from './fakePhoto'
 import { liesTurned, uprightCopies } from './upright'
+
+const disk = vi.hoisted(() => ({ isFull: false }))
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof FsPromises>()
+  const writeFile: typeof fs.writeFile = async (...args) => {
+    if (disk.isFull) throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })
+    await fs.writeFile(...args)
+  }
+  return { ...fs, writeFile }
+})
 
 let dir = ''
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-upright-'))
   await mkdir(join(dir, 'assets'))
 })
-afterEach(() => rm(dir, { recursive: true, force: true }))
+afterEach(async () => {
+  disk.isFull = false
+  await rm(dir, { recursive: true, force: true })
+})
 
 /** Keeps `bytes` as a project keeps an asset; gives its path. */
 async function asset(bytes: Uint8Array, type: string): Promise<string> {
@@ -87,6 +101,15 @@ describe('uprightCopies', () => {
     const other = join(dir, basename(path))
     await photo(8).jpeg().toFile(other)
     expect(await ask(other)).toBe(other)
+  })
+
+  it('says in words why there is no copy', async () => {
+    const [path, bytes] = [await asset(await photo(6).png().toBuffer(), 'png'), await photo(6).webp().toBuffer()]
+    const pixels = bytes.indexOf('VP8 ') + 18
+    const broken = await asset(bytes.fill(0xff, pixels, pixels + 20), 'webp')
+    disk.isFull = true
+    await expect(upright(path)).rejects.toThrow('磁盘空间不足，腾出空间后重试')
+    await expect(upright(broken)).rejects.toThrow('图片已损坏，无法读取')
   })
 
   it('hands on a file itself that is upright, or no picture of a project', async () => {

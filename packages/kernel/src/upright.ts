@@ -6,9 +6,11 @@
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+import { NO_ROOM } from './diskFloor'
 import { loadSharp } from './loadSharp'
 import { writeAtomic } from './project'
 import { isPictureAsset, MEDIA_ID } from './shared/image'
+import { KernelError } from './shared/rpc'
 
 /** Whether each picture is tagged to be turned or mirrored, by its file as it was when that was read. */
 const lying = new Map<string, boolean>()
@@ -45,7 +47,9 @@ async function turned(bytes: Uint8Array): Promise<Uint8Array> {
   if (xmp) image.withXmp(xmp.replace(/(?<=tiff:Orientation(?:=["']|>))\d/g, '1'))
   if (format === 'jpeg') image.jpeg({ quality: 95, chromaSubsampling: '4:4:4' })
   if (format === 'webp') image.webp({ quality: 95 })
-  return image.toBuffer()
+  return image.toBuffer().catch((error: unknown) => {
+    throw new KernelError('refused', '图片已损坏，无法读取', { cause: error })
+  })
 }
 
 /**
@@ -76,8 +80,14 @@ export function uprightCopies(dir: string): (file: string) => Promise<string> {
       if (!id.startsWith(createHash('sha256').update(bytes).digest('hex'))) return file
       if (as !== null) compared.add(as)
       if (await isThere()) return copy
-      await mkdir(dir, { recursive: true })
-      await writeAtomic(copy, await turned(bytes))
+      const upright = await turned(bytes)
+      try {
+        await mkdir(dir, { recursive: true })
+        await writeAtomic(copy, upright)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOSPC') throw new KernelError('unavailable', NO_ROOM, { cause: error })
+        throw error
+      }
       return copy
     })
     last = made.catch(() => undefined)

@@ -254,9 +254,13 @@ export class EditSteps implements StepRuns {
    * work out its output says it waits for that.
    */
   async check(job: StepJob): Promise<StepCheck[]> {
-    let input: StepMedia | string = job.input
-      ? { ...this.#media(job.input), path: (await this.#d.assetPath(job.input.asset)) ?? '' }
-      : '图片还没有结果'
+    let input: StepMedia | string = '图片还没有结果'
+    try {
+      if (job.input) input = { ...this.#media(job.input), path: (await this.#d.assetPath(job.input.asset)) ?? '' }
+    } catch (error) {
+      // The picture they work on cannot be handed to any of them.
+      return job.steps.map((step) => ({ id: step.id, blocker: messageOf(error), cause: 'fault', costs: [] }))
+    }
     const checks: StepCheck[] = []
     for (const step of job.steps) {
       const { check, output } = await this.#check(step, input, job)
@@ -600,9 +604,13 @@ export class EditSteps implements StepRuns {
     for (const key of assetFields(c)) {
       const asset = valid.data[key]
       if (typeof asset !== 'string') continue
-      const file = await this.#d.assetPath(asset)
-      if (!file) return { blocker: '这一步用到的文件在项目里找不到了' }
-      assets[key] = file
+      try {
+        const file = await this.#d.assetPath(asset)
+        if (!file) return { blocker: '这一步用到的文件在项目里找不到了' }
+        assets[key] = file
+      } catch (error) {
+        return { blocker: messageOf(error), cause: 'fault' }
+      }
     }
     return {
       plugin,

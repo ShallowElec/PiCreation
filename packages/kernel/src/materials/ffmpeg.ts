@@ -5,12 +5,12 @@
 import { rm, stat } from 'node:fs/promises'
 import { dirname, extname, join } from 'node:path'
 import type { MediaKind } from '@picreation/plugin-api'
+import { NO_ROOM } from '../diskFloor'
 import { rightsInTags } from '../materials-indexer/rights'
 import type { IndexerRequest } from '../materialsIndexer'
 import { newer, type Found } from '../runtimes'
 import { MATERIAL_FORMATS } from '../shared/materials'
 import { KernelError } from '../shared/rpc'
-import { NO_ROOM } from './indexFile'
 import type { FileFacts, MaterialsIndexer } from './materials'
 
 const isSince = (version: string) => (found: Found) => found.version !== undefined && !newer(version, found.version)
