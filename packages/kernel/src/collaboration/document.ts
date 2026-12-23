@@ -5,7 +5,6 @@ import { peerDocument, type PeerItem } from '../shared/calls/collaboration'
 import {
   activeCut,
   activeEpisode,
-  filmEdit,
   filmId,
   filmName,
   filmPlace,
@@ -18,6 +17,7 @@ import {
 import { followCut, storedCut } from '../shared/followCut'
 import { peerCut } from '../shared/peerFilm'
 import { IMAGE, NOTHING_OFFERED, readImage, shownResult } from '../shared/image'
+import { filmChange } from '../shared/reviews'
 import { mediaOf } from '../shared/shots'
 import type { Cut, FilmSource, StoredCut } from '../shared/timeline'
 import { readWords } from '../shared/text'
@@ -146,7 +146,7 @@ function changeFor(session: Session, item: PeerItem, value: string, opened: Open
   const episode = film.episodes.find((candidate) => candidate.id === id.split('/')[0])
   if (!episode) throw new Error('剧集已删除')
   const edited = episodeWith(session, episode, item.kind, id.slice(episode.id.length + 1), value, opened)
-  return { command: 'film.save', args: filmEdit(film, replaceEpisode(film, edited), nodes, Date.now()) }
+  return { command: 'film.save', args: filmChange(session.bus.document, film, replaceEpisode(film, edited), NOTHING_OFFERED, Date.now()) }
 }
 
 function episodeWith(session: Session, episode: Episode, kind: PeerItem['kind'], id: string, value: string, opened: Opened): Episode {

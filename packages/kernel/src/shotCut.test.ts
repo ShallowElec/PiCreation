@@ -1,7 +1,7 @@
 /** A film's cut beside its storyboard and the cards of its shots, on the real bus with the app's commands. */
 import { describe, expect, it } from 'vitest'
 import { card, file, recipe, setting, setup, shot, starts } from './fakeFilm'
-import { filmEdit, readFilm, replaceEpisode, reviewFrame, reviewPlace } from './shared/film'
+import { filmEdit, readFilm, replaceEpisode } from './shared/film'
 import { boardOf, cutWithout, followAgain, shotRuns, storedCut, takenOut, takeShots } from './shared/followCut'
 import { NOTHING_OFFERED } from './shared/image'
 import { editCut, type EditAction } from './shared/editCut'
@@ -149,23 +149,6 @@ describe('a cut nobody has edited', () => {
     expect([clips(film), film.cut().follows]).toEqual([['new', 's1'], true])
     film.undo()
     expect(film.bus.document).toEqual(before)
-  })
-
-  it('has a comment go with the clip it is on, which a split leaves where it was', () => {
-    const film = three()
-    const place = reviewPlace(film.cut(), 168)
-    expect(place).toEqual({ time: 7, clip: { id: 's3', time: 1 } })
-    makes(film, 'video', file('2', 'mp4'), 5)
-    expect(reviewFrame(place, film.cut())).toBe(120 + 72 + 24)
-    film.editCut(act({ type: 'split', clip: 's3', at: 12, nextId: 's3-b' }))
-    expect(reviewFrame(place, film.cut())).toBe(120 + 72 + 24)
-    // Trimmed shorter than that it is on the last frame, and without its clip at its time.
-    film.editCut(act({ type: 'rippleDelete', clip: 's3-b' }))
-    says(film, [...film.episode().story.shots, shot('new')])
-    film.editCut((cut) => takeShots(film.bus.document, film.episode(), cut, NOTHING_OFFERED))
-    expect(reviewFrame(place, film.cut())).toBe(120 + 72 + 11)
-    film.editCut(act({ type: 'exclude', clip: 's3' }))
-    expect([reviewFrame(place, film.cut()), reviewPlace(film.cut(), 9999)]).toEqual([168, { time: 9999 / 24 }])
   })
 
   it('is as long for whoever knows nothing of the models as the video asked for will be', () => {

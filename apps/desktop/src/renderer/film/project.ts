@@ -3,7 +3,6 @@ import {
   activeCut,
   activeEpisode,
   emptyEpisode,
-  filmEdit,
   filmId,
   filmPlace,
   filmRecords,
@@ -14,6 +13,7 @@ import {
   type JoinedShot,
   type OpenFilm,
 } from '@picreation/kernel/shared/film'
+import { filmChange } from '@picreation/kernel/shared/reviews'
 import { joinedCards } from '@picreation/kernel/shared/shots'
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
 import { api, randomId } from '../bridge'
@@ -236,7 +236,7 @@ class Writer {
    */
   change = async (next: OpenFilm | ((film: OpenFilm) => OpenFilm), from = this.snapshot(), joined?: JoinedShot[]): Promise<boolean> => {
     if (typeof next === 'function') return this.change(next(this.snapshot().film))
-    const { put, remove } = filmEdit(from.film, next, from.nodes, Date.now())
+    const { put, remove } = filmChange(from.doc, from.film, next, this.seen.backend, Date.now())
     const made = [...put, ...remove.map((id) => ({ id, params: undefined }))]
     if (made.length && !this.take(made, from.nodes, joined)) return false
     const { id, activeCut } = activeEpisode(next)

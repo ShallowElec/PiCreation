@@ -104,6 +104,19 @@ it('shows a peer what the shots play in a cut nobody has edited, and stores only
   })
 })
 
+it('has a comment stay where it was shown last as a peer deletes the clip it is on', async () => {
+  const at = session()
+  const { nodes } = at.bus.document
+  const { film } = readFilm(nodes)
+  const review = { id: 'note', cutId: 'cut-1', created: 1, text: '太暗', author: '导演', assignee: '', status: 'open' as const }
+  const reviews = [{ ...review, time: 9, clip: { id: 'clip', time: 0.5 } }]
+  const args = filmEdit(film, replaceEpisode(film, { ...film.episodes[0]!, reviews }), nodes, 1)
+  at.bus.execute({ command: 'film.save', args, actor: 'user' })
+  const item = snapshot(at, project, { cuts: {} }).items.find(({ kind }) => kind === 'cut')!
+  await writeItem(at, 'bob', item, JSON.stringify({ ...JSON.parse(item.value), clips: [] }), { cuts: {} })
+  expect(readFilm(at.bus.document.nodes).film.episodes[0]).toMatchObject({ cuts: [{ clips: [] }], reviews: [{ time: 0.5 }] })
+})
+
 /** A project with a video on the canvas, what a member is offered of it, and how they put a source into the cut. */
 function withVideo() {
   const video = { kind: 'video', asset: `${'c'.repeat(64)}.mp4`, width: 640, height: 360, duration: 5, poster: `${'d'.repeat(64)}.png` }

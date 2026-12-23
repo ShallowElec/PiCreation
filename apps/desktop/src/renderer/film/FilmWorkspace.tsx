@@ -1,8 +1,9 @@
 import { equal } from '@picreation/core'
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { editCut, type EditAction } from '@picreation/kernel/shared/editCut'
-import { activeCut, activeEpisode, FIRST_CUT, filmId, replaceEpisode, reviewFrame, type Episode } from '@picreation/kernel/shared/film'
+import { activeCut, activeEpisode, FIRST_CUT, filmId, replaceEpisode, type Episode } from '@picreation/kernel/shared/film'
 import { boardOf, followAgain, followCut, storedCut, takeShots } from '@picreation/kernel/shared/followCut'
+import { reviewFrame } from '@picreation/kernel/shared/reviews'
 import { shotVersions } from '@picreation/kernel/shared/shots'
 import {
   framesLeft,

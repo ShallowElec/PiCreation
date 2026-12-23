@@ -116,10 +116,13 @@ interface Placed {
 type Answer<T = Asked> = (clash: T) => 'mine' | 'theirs' | undefined
 
 /** Makes the edit that turned `on` into `mine` on `theirs`, another version of the record `id`. */
-function place(id: string, on: Held, mine: Held, theirs: Held, answer: Answer<Clash> = () => undefined, touching = false): Placed {
+function place(id: string, on: Held, mine: Held, theirs: Held, answered: Answer<Clash> = () => undefined, touching = false): Placed {
   if (equal(theirs, on)) return { shown: mine, held: mine, base: theirs, goes: mine, clashes: [], waits: false }
   if (equal(mine, on)) return { shown: theirs, held: theirs, base: theirs, goes: mine, clashes: [], waits: false }
   const { type } = filmPlace(id)!
+  // Where a comment is follows from what happens to its picture. Nobody chose it, so nobody is asked about it.
+  const isPlaced = ({ path: [field] }: Clash) => type === 'review' && (field === 'time' || field === 'clip')
+  const answer: Answer<Clash> = (clash) => answered(clash) ?? (isPlaced(clash) ? 'mine' : undefined)
   const whole = (): Placed => {
     const clash = { path: [], field: '', base: on, mine, theirs }
     const said = answer(clash)

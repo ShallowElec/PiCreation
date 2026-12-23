@@ -4,9 +4,10 @@ import { expect } from 'vitest'
 import { APP_NODE_TYPES } from './appManifest'
 import { appCommands } from './commands'
 import { NodeTypes } from './nodeTypes'
-import { filmEdit, filmId, readFilm, replaceEpisode, type Episode } from './shared/film'
+import { filmId, readFilm, replaceEpisode, type Episode } from './shared/film'
 import { followCut, storedCut } from './shared/followCut'
 import { defaultRecipe, IMAGE, NOTHING_OFFERED, OUT, type Result } from './shared/image'
+import { filmChange } from './shared/reviews'
 import { shotShows } from './shared/shots'
 import type { StoryShot } from './shared/story'
 import type { Cut } from './shared/timeline'
@@ -81,7 +82,7 @@ export function setup(
   }
   const edit = (change: Partial<Episode>, account = 'a') => {
     const { film } = readFilm(bus.document.nodes)
-    return run('film.save', filmEdit(film, replaceEpisode(film, { ...episode(), ...change }), bus.document.nodes, 1), account)
+    return run('film.save', filmChange(bus.document, film, replaceEpisode(film, { ...episode(), ...change }), NOTHING_OFFERED, 1), account)
   }
   const undo = (account = 'a') => bus.undoByAccount(account, { actor: `user:${account}` })
   const redo = (account = 'a') => bus.redoByAccount(account, { actor: `user:${account}` })

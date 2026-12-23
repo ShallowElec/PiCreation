@@ -412,6 +412,30 @@ it('leaves the question about a cut open as one about the script is answered', a
   expect([about!.clash.path, cut!.clash.path, page.read().asked]).toEqual([['script'], [], [cut]])
 })
 
+it('asks nobody where a comment is whose clip two people have taken out, and has it where it was shown last', async () => {
+  const clip = { source, inFrame: 0, frames: 48, speed: 1, fit: 'cover', transition: 'cut', transitionFrames: 0, volume: 1 } as const
+  const note = { id: 'note', cutId: 'cut-1', created: 1, text: '太暗', author: '', assignee: '', status: 'open' as const }
+  const on = { id: 'sea', file: source.asset, time: 0.5 }
+  const cutTo = (names: string[], time: number) => (film: Film) =>
+    inEpisode(0, {
+      cuts: [storedCut({ ...film.episodes[0]!.cuts[0]!, clips: names.map((name) => ({ ...clip, id: name, name })) })],
+      reviews: [{ ...note, time, clip: on }],
+    })(film)
+  const page = open()
+  page.others(cutTo(['sea'], 0))
+  page.others((film) =>
+    inEpisode(0, { cuts: [{ ...film.episodes[0]!.cuts[0]!, clips: [{ ...clip, id: 'boat', name: 'boat' }, ...clipsIn(film)] }] })(film),
+  )
+  page.disconnect()
+  await page.edit((film) => inEpisode(0, { cuts: [{ ...film.episodes[0]!.cuts[0]!, clips: [] }] })(film))
+  page.others(cutTo([], 1))
+  page.connect()
+  await page.pass(400)
+  const { asked, status } = page.read()
+  expect([asked, status, page.stored().episodes[0]!.reviews[0]!.time]).toEqual([[], 'saved', 2.5])
+})
+const clipsIn = (film: Film) => film.episodes[0]!.cuts[0]!.clips
+
 /** A page where someone else changed the picture of the first shot and the second’s as the person there did, as shown. */
 async function askedTwice() {
   const page = open()

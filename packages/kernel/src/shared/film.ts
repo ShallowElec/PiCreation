@@ -8,8 +8,8 @@ import { z } from 'zod'
 import { isFilmType, type FilmType } from './nodeTypes'
 import { storySchema, type StoryDraft } from './story'
 import { suggestionSchema, type StorySuggestion } from './storySuggestions'
-import { boardClips, clipAt, cutRecordSchema, emptyCut, endOf, laidOut, sourceSchema, tied } from './timeline'
-import type { Cut, CutRecord, DrawnSound, FilmClip, PlayedClip, SoundClip, StoredCut } from './timeline'
+import { boardClips, cutRecordSchema, emptyCut, laidOut, sourceSchema, tied } from './timeline'
+import type { CutRecord, DrawnSound, PlayedClip, SoundClip, StoredCut } from './timeline'
 
 const id = z.string().min(1).max(256)
 const title = z.string().trim().min(1).max(128)
@@ -53,10 +53,23 @@ export const filmRecords = {
   review: z.strictObject({
     cutId: id,
     created,
-    /** Seconds from the start of the cut, so that the comment stays at its moment whatever the cut's rate. */
+    /**
+     * Seconds from the start of the cut, so that the comment stays at its moment whatever the cut's rate. It is there while no
+     * clip has its picture: where it was made or, once an edit took the last such clip out, where it was shown until then.
+     */
     time: z.number().nonnegative(),
-    /** The clip it is on, and how many seconds after that begins: it goes where the clip goes, and by `time` without it. */
-    clip: z.strictObject({ id, time: z.number().nonnegative() }).optional(),
+    /** The picture it is about (`reviews.ts`). */
+    clip: z
+      .strictObject({
+        id,
+        shot: id.optional(),
+        file: sourceSchema.shape.asset.optional(),
+        /** Seconds into the clip. */
+        time: z.number().nonnegative(),
+        /** The second of the file, which a video shows wherever its clip is trimmed or slipped to and however fast it plays. */
+        second: z.number().nonnegative().optional(),
+      })
+      .optional(),
     text: z.string(),
     author: z.string(),
     assignee: z.string(),
@@ -417,36 +430,6 @@ export function openFilm(film: Film, opened: Opened): OpenFilm {
     return cut !== episode.activeCut && episode.cuts.some((c) => c.id === cut) ? { ...episode, activeCut: cut! } : episode
   })
   return { ...film, episodes, activeEpisode: (episodes.find((e) => e.id === opened.episode) ?? episodes[0]!).id }
-}
-
-/** The clips of `cut` that play, each with the frame it begins at. */
-const playing = ({ fps, clips }: Pick<Cut, 'fps' | 'clips'>): PlayedClip[] =>
-  [...laidOut({ fps, clips, sounds: [], captions: [] }).clips.values()].filter(({ excluded }) => !excluded)
-
-/** Where a comment made at the frame `frame` of `cut` is. */
-export function reviewPlace(cut: Pick<Cut, 'fps' | 'clips'>, frame: number): Pick<Review, 'time' | 'clip'> {
-  const time = frame / cut.fps
-  const clip = clipAt(playing(cut), frame)
-  return { time, ...(clip && { clip: { id: clip.id, time: (frame - clip.start) / cut.fps } }) }
-}
-
-/**
- * The frame of `cut` a comment is on. When its clip has got too short for it, it is on what a split made of the rest, which is
- * of the same shot or the same file, and else on the clip's last frame.
- */
-export function reviewFrame({ time, clip }: Pick<Review, 'time' | 'clip'>, cut: Pick<Cut, 'fps' | 'clips'>): number {
-  const clips = playing(cut)
-  const index = clips.findIndex(({ id }) => id === clip?.id)
-  const on = clips[index]
-  if (!clip || !on) return Math.round(time * cut.fps)
-  const frame = on.start + Math.round(clip.time * cut.fps)
-  const shows = ({ shotId, source }: FilmClip) => shotId ?? source?.asset
-  let last = on
-  for (const next of clips.slice(index + 1)) {
-    if (frame < endOf(last) || shows(next) === undefined || shows(next) !== shows(on)) break
-    last = next
-  }
-  return Math.min(frame, endOf(last) - 1)
 }
 
 export const activeEpisode = (film: OpenFilm) => film.episodes.find((e) => e.id === film.activeEpisode)!

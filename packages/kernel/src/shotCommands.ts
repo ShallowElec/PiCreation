@@ -4,9 +4,10 @@
  */
 import { CommandError, defineCommand, type CommandBus, type ProjectDocument, type Transaction } from '@picreation/core'
 import { z } from 'zod'
-import { filmEdit, filmName, filmPlace, readFilm, replaceEpisode, type Episode, type FilmEdit, type JoinedShot } from './shared/film'
+import { filmName, filmPlace, readFilm, replaceEpisode, type Episode, type FilmEdit, type JoinedShot } from './shared/film'
 import { cutWithout } from './shared/followCut'
-import { readImage } from './shared/image'
+import { NOTHING_OFFERED, readImage } from './shared/image'
+import { filmChange } from './shared/reviews'
 import { cutsWithout, withNextJoined, withShotLength, withShotMoved } from './shared/shotEdits'
 import { shotAt, shotPlaces, type ShotPlace } from './shared/shotPlaces'
 import { allCardsOf, joinedCards, keptWords, shotVersions } from './shared/shots'
@@ -30,11 +31,11 @@ export function storeFilm(tx: Transaction, { put, remove, joined = [] }: FilmEdi
   for (const card of keptWords(tx.document, () => before)) tx.put('nodes', card)
 }
 
-/** Stores what `change` makes of `episode`. */
-function editEpisode(tx: Transaction, episode: Episode, change: Partial<Episode>, joined?: JoinedShot[]): void {
-  const { nodes } = tx.document
-  const { film } = readFilm(nodes)
-  storeFilm(tx, { ...filmEdit(film, replaceEpisode(film, { ...episode, ...change }), nodes, Date.now()), ...(joined && { joined }) })
+/** Stores what `change` makes of `episode`, as `doc` showed it. */
+function editEpisode(tx: Transaction, episode: Episode, change: Partial<Episode>, joined?: JoinedShot[], doc = tx.document): void {
+  const { film } = readFilm(doc.nodes)
+  const edit = filmChange(doc, film, replaceEpisode(film, { ...episode, ...change }), NOTHING_OFFERED, Date.now())
+  storeFilm(tx, { ...edit, ...(joined && { joined }) })
 }
 
 /** The shot `id`, or a refusal when no storyboard has it. */
@@ -102,16 +103,17 @@ const setLength = defineCommand({
  * clips in every cut, and what is said in it.
  */
 function setShots(tx: Transaction, episode: Episode, shots: StoryShot[]): void {
-  const { nodes, edges } = tx.document
+  const doc = tx.document
+  const { nodes, edges } = doc
   const kept = new Set(shots.map(({ id }) => id))
   const out = episode.story.shots.filter(({ id }) => !kept.has(id))
   const gone = new Set(out.map(({ id }) => id))
-  const doc = tx.document
   const cuts = cutsWithout(doc, episode, gone, (cut) => cutWithout(doc, cut, out))
   const ids = new Set(allCardsOf(nodes, gone).map(({ id }) => id))
   for (const { id, from, to } of Object.values(edges)) if (ids.has(from.node) || ids.has(to.node)) tx.remove('edges', id)
   for (const id of ids) tx.remove('nodes', id)
-  editEpisode(tx, episode, { story: { ...episode.story, shots }, shots: episode.shots.filter(({ id }) => !gone.has(id)), cuts })
+  const records = episode.shots.filter(({ id }) => !gone.has(id))
+  editEpisode(tx, episode, { story: { ...episode.story, shots }, shots: records, cuts }, undefined, doc)
 }
 
 const deleteShots = defineCommand({

@@ -1,0 +1,225 @@
+/** The comments on a film's cut, stored beside it as its page and the app's commands do. */
+import { describe, expect, it } from 'vitest'
+import { card, file, setup, shot } from './fakeFilm'
+import { editCut, type EditAction } from './shared/editCut'
+import { followAgain } from './shared/followCut'
+import { reviewFrame, reviewPlace } from './shared/reviews'
+import type { StoryShot } from './shared/story'
+import { laidOut, playedCut, type Cut } from './shared/timeline'
+
+type Film = ReturnType<typeof setup>
+const act = (film: Film, ...actions: EditAction[]) => {
+  for (const action of actions) expect(film.editCut((cut) => editCut(cut, action))).toMatchObject({ ok: true })
+}
+const says = (film: Film, shots: StoryShot[]) => film.edit({ story: { ...film.episode().story, shots } })
+const follow = (film: Film) => film.edit({ cuts: film.episode().cuts.map(followAgain) })
+/** A comment at the frame `frame` of the first cut, and where it is from then on. */
+const comment = (film: Film, frame: number) => {
+  const review = { id: 'note', cutId: 'cut-1', created: 1, text: '太暗', author: '导演', assignee: '', status: 'open' as const }
+  film.edit({ reviews: [{ ...review, ...reviewPlace(film.cut(), frame) }] })
+  return () => reviewFrame(film.episode().reviews[0]!, film.cut())
+}
+/** What is on the screen at the frame `frame` of `cut`: the clip, its shot, the file and which frame of that. */
+const seen = (cut: Cut, frame: number) => {
+  const clips = [...laidOut(cut).clips.values()].filter(({ excluded }) => !excluded)
+  const clip = clips.find(({ start, frames }) => start <= frame && frame < start + frames)
+  if (!clip) return undefined
+  const { shotId, source, inFrame, speed } = clip
+  return { id: clip.id, shotId, file: source?.asset, at: source?.kind === 'video' ? inFrame + (frame - clip.start) * speed : 0 }
+}
+/** A still of 3 s, a video of 5 s, another of 5 s and a shot that shows nothing yet. */
+const four = () =>
+  setup([card('one', [file('1')]), card('two', [file('2', 'mp4')], 's2'), card('three', [file('3', 'mp4')], 's3')], {
+    shots: ['s1', 's2', 's3', 's4'].map((id) => shot(id)),
+  })
+
+describe('a comment', () => {
+  it('stays on its picture as its clip is trimmed, split and moved, slips and plays faster', () => {
+    const film = four()
+    const at = comment(film, 72 + 60)
+    const shows = () => seen(film.cut(), at())
+    expect(shows()).toEqual({ id: 's2', shotId: 's2', file: file('2', 'mp4'), at: 60 })
+    act(film, { type: 'trimStart', clip: 's2', frames: 96 })
+    expect([at(), shows()?.at]).toEqual([72 + 36, 60])
+    act(film, { type: 'split', clip: 's2', at: 24, nextId: 's2-b' }, { type: 'moveClip', clip: 's2-b', to: 4 })
+    expect([at() > 200, shows()]).toEqual([true, { id: 's2-b', shotId: 's2', file: file('2', 'mp4'), at: 60 }])
+    act(film, { type: 'rippleTrim', clip: 's2-b', frames: 60 }, { type: 'slip', clip: 's2-b', frames: -6 })
+    expect(shows()?.at).toBe(60)
+    act(film, { type: 'setSpeed', clip: 's2-b', speed: 2 })
+    expect(shows()?.at).toBe(60)
+  })
+
+  it('is so far into the still of its shot, whose halves are one, and as far into a video that has come since', () => {
+    const film = four()
+    const at = comment(film, 48)
+    act(film, { type: 'split', clip: 's1', at: 24, nextId: 's1-b' })
+    expect(at()).toBe(48)
+    act(film, { type: 'moveClip', clip: 's1-b', to: 4 })
+    expect(seen(film.cut(), at())?.id).toBe('s1-b')
+    act(film, { type: 'rippleDelete', clip: 's1' })
+    expect(seen(film.cut(), at())?.id).toBe('s1-b')
+    follow(film)
+    expect(at()).toBe(48)
+    const video = card('video', [file('4', 'mp4')])
+    film.run('canvas.paste', { nodes: [{ key: 'one', type: video.type, position: video.position, params: video.params }], edges: [] })
+    expect(seen(film.cut(), at())).toMatchObject({ file: file('4', 'mp4'), at: 48 })
+  })
+
+  it.each<[string, (film: Film) => unknown]>([
+    ['its shot is deleted', (film) => film.run('shot.delete', { shots: ['s2'] })],
+    ['its shot is deleted from a cut that is edited', (film) => (act(film, noise), film.run('shot.delete', { shots: ['s2'] }))],
+    ['its shot leaves the script', (film) => says(film, [shot('s1'), shot('s3')])],
+    ['its clip is deleted', (film) => act(film, { type: 'rippleDelete', clip: 's2' })],
+    ['its clip is left out', (film) => act(film, { type: 'exclude', clip: 's2' })],
+  ])('stays where it was last shown as %s, and is back with that', (_, take) => {
+    const film = four()
+    const at = comment(film, 72 + 60)
+    says(film, [shot('s1', { duration: '5' }), ...film.episode().story.shots.slice(1)])
+    expect(at()).toBe(120 + 60)
+    take(film)
+    expect([at(), film.episode().reviews[0]!.time]).toEqual([120 + 60, 7.5])
+    // What comes later is no longer about where it was.
+    act(film, { type: 'rippleTrim', clip: 's1', frames: 24 })
+    expect(at()).toBe(120 + 60)
+    film.undo()
+    film.undo()
+    expect(at()).toBe(120 + 60)
+    act(film, { type: 'rippleTrim', clip: 's1', frames: 24 })
+    expect(at()).toBe(24 + 60)
+  })
+  const noise: EditAction = { type: 'setSpeed', clip: 's3', speed: 2 }
+
+  it('on half of a split shot is on that shot in a cut that follows the storyboard again', () => {
+    const film = four()
+    act(film, { type: 'split', clip: 's2', at: 60, nextId: 's2-b' }, { type: 'moveClip', clip: 's2-b', to: 4 })
+    const at = comment(film, seenAt(film, 's2-b') + 10)
+    follow(film)
+    expect([clipsOf(film), seen(film.cut(), at())]).toMatchObject([['s1', 's2', 's3', 's4'], { id: 's2', at: 70 }])
+  })
+  const clipsOf = (film: Film) => film.cut().clips.map(({ id }) => id)
+  const seenAt = (film: Film, id: string) => laidOut(film.cut()).clips.get(id)!.start
+
+  const waves = { asset: file('5', 'wav'), kind: 'audio' as const, name: '海浪', duration: 60 }
+  const plain = { track: 'effects' as const, inFrame: 0, volume: 1, fadeIn: 0, fadeOut: 0 }
+  it.each<[string, EditAction[], number]>([
+    ['nobody has edited, whose clip ends sooner', [], 119],
+    ['with a sound behind it', [{ type: 'addSound', sound: { ...plain, id: 'waves', source: waves, start: 200, frames: 60 } }], 150],
+  ])('goes to the shot its own is joined to, as far behind that as it was, in a cut %s', (_, edits, into) => {
+    const film = four()
+    act(film, ...edits)
+    const at = comment(film, 72 + 120 + 30)
+    film.run('shot.join', { shot: 's2' })
+    expect([seen(film.cut(), at())?.id, at()]).toEqual(['s2', 72 + into])
+    act(film, { type: 'rippleDelete', clip: 's1' })
+    expect(at()).toBe(into)
+  })
+
+  it.each<[string, (film: Film) => unknown, string]>([
+    ['has no clip', (film) => act(film, { type: 'rippleDelete', clip: 's2' }), 's2'],
+    ['shows nothing yet', (film) => film.run('node.delete', { ids: ['two'] }), 's2'],
+  ])('keeps its picture as its shot is joined to one that %s', (_, make, shotId) => {
+    const film = four()
+    make(film)
+    const at = comment(film, seenAt(film, 's3') + 30)
+    film.run('shot.join', { shot: 's2' })
+    expect(seen(film.cut(), at())).toMatchObject({ shotId, file: file('3', 'mp4'), at: 30 })
+  })
+
+  it('whose clip was deleted stays where that was, whatever its shot is joined to since', () => {
+    const film = four()
+    const at = comment(film, seenAt(film, 's3') + 30)
+    act(film, { type: 'rippleDelete', clip: 's3' }, { type: 'rippleDelete', clip: 's2' })
+    film.run('shot.join', { shot: 's2' })
+    follow(film)
+    expect([clipsOf(film), at()]).toEqual([['s1', 's2', 's4'], 72 + 120 + 30])
+  })
+
+  it('made before it held a picture, or past the end of the film, is at its time', () => {
+    const film = four()
+    expect(reviewPlace(film.cut(), 9999)).toEqual({ time: 9999 / 24 })
+    expect(reviewFrame({ time: 2 }, film.cut())).toBe(48)
+  })
+})
+
+/** `cut` after `action`, or as it is where that is refused, as a trim that would leave none of a file. */
+const orAsItIs = (cut: Cut, action: EditAction) => {
+  try {
+    return editCut(cut, action)
+  } catch {
+    return cut
+  }
+}
+
+/** Numbers from 0 to 1 that are the same in every run (mulberry32). */
+const numbers = (seed: number) => () => {
+  seed = (seed + 0x6d2b79f5) | 0
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+}
+
+it('has a comment on the picture it was made on after any edits in any order, for as long as the film shows that', () => {
+  const did = new Set<string>()
+  /** The edits after which the comment was somewhere else. */
+  const wrong: string[] = []
+  for (let seed = 1; seed <= 60; seed++) {
+    const random = numbers(seed)
+    const pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)]!
+    const film = four()
+    const length = () => playedCut(film.cut()).clips.reduce((sum, { frames }) => sum + frames, 0)
+    const at = comment(film, Math.floor(random() * length()))
+    /** The picture the comment is on, and the shot it is of. */
+    const on = seen(film.cut(), at())!
+    let shot = on.shotId
+    let last = at()
+    const steps: string[] = []
+    for (let step = 1; step <= 12; step++) {
+      const { clips } = film.cut()
+      if (!clips.length) break
+      const { shots } = film.episode().story
+      const clip = pick(clips)
+      const some = 1 + Math.floor(random() * (clip.frames - 1))
+      const edits: Record<string, () => EditAction | undefined> = {
+        trimStart: () => ({ type: 'trimStart', clip: clip.id, frames: some }),
+        trimEnd: () => ({ type: 'rippleTrim', clip: clip.id, frames: some }),
+        split: () => (clip.frames > 1 ? { type: 'split', clip: clip.id, at: some, nextId: `half-${step}` } : undefined),
+        move: () => ({ type: 'moveClip', clip: clip.id, to: Math.floor(random() * clips.length) }),
+        delete: () => (clips.length > 1 ? { type: 'rippleDelete', clip: clip.id } : undefined),
+        speed: () => ({ type: 'setSpeed', clip: clip.id, speed: pick([0.5, 1, 1.5, 2]) }),
+      }
+      const commands: Record<string, () => unknown> = {
+        join: () => {
+          const index = Math.floor(random() * (shots.length - 1))
+          if (shots.length === 1) return
+          film.run('shot.join', { shot: shots[index]!.id })
+          if (shot === shots[index + 1]!.id && clips.some(({ shotId }) => shotId === shot)) shot = shots[index]!.id
+        },
+        deleteShot: () => shots.length > 1 && film.run('shot.delete', { shots: [pick(shots).id] }),
+        follow: () => follow(film),
+      }
+      const name = pick([...Object.keys(edits), ...Object.keys(commands)])
+      const edit = edits[name]?.()
+      const before = film.bus.document
+      if (edit) film.editCut((cut) => orAsItIs(cut, edit))
+      else commands[name]?.()
+      if (film.bus.document === before) continue
+      did.add(name)
+      steps.push(name)
+      const cut = film.cut()
+      const all = Array.from({ length: length() }, (_, frame) => seen(cut, frame)!)
+      const pictures = all.filter((picture) => (on.file ? picture.file === on.file : !picture.file && picture.shotId === shot))
+      const now = seen(cut, at())
+      // Within a frame of its picture, or as near as what is left of that goes.
+      const off = Math.min(...pictures.map((picture) => Math.abs(picture.at - on.at)))
+      const isRight = pictures.length
+        ? now?.file === on.file && Math.abs(now!.at - on.at) < off + 1
+        : // Its shot may have another picture, as after a join. Without the shot it stays where it was.
+          all.some(({ shotId }) => shotId === shot)
+          ? now?.shotId === shot
+          : at() === last
+      if (!isRight) wrong.push(`${seed}: ${steps.join(', ')}`)
+      last = at()
+    }
+  }
+  expect([wrong, did.size]).toEqual([[], 9])
+})

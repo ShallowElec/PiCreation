@@ -9,6 +9,7 @@ import { clipsInCut, followCut, framesOf, moveShot, storedCut, unedited } from '
 import { NOTHING_OFFERED } from './image'
 import { canMergeShots, mergeShots } from './joinShots'
 import { lengthText, withLength } from './shotLength'
+import { reviewsJoined } from './reviews'
 import { allCardsOf, cardsOf, shotShows } from './shots'
 import type { StoryShot } from './story'
 import type { Cut, StoredCut } from './timeline'
@@ -94,5 +95,6 @@ export function withNextJoined(doc: ProjectDocument, episode: Episode, id: strin
   if (references.length || card !== undefined) records.push({ id: first.id, references, ...(card !== undefined && { card }) })
   const shots = story.shots.flatMap((one) => (one === next ? [] : one === first ? mergeShots(first, next) : one))
   const cuts = cutsWithout(doc, episode, new Set([next.id]), (cut) => withJoined(cut, first.id, next.id))
-  return { episode: { ...episode, story: { ...story, shots }, shots: records, cuts }, joined: [{ shot: next.id, to: first.id }] }
+  const reviews = reviewsJoined(doc, episode, first.id, next.id)
+  return { episode: { ...episode, story: { ...story, shots }, shots: records, cuts, reviews }, joined: [{ shot: next.id, to: first.id }] }
 }
