@@ -233,6 +233,19 @@ it.each<[string, string[], number]>([
   expect(vi.mocked(props.onChange).mock.lastCall![0].reviews.at(-1)).toMatchObject({ text: '海浪压住台词', time })
 })
 
+it('keeps a comment on its picture as the clips before that get longer, also one that is still being written', async () => {
+  const cutOf = (first: number) => storedCut({ ...base, clips: [{ ...base.clips[0]!, id: 'before', frames: first }, ...base.clips] })
+  const { props, page } = render({ episode: { ...episode, cuts: [cutOf(24), episode.cuts[1]!] }, frame: 36 })
+  await page.type('审阅意见', '海浪')
+  await page.click('在 00:00:01:12 请求修改')
+  const next = vi.mocked(props.onChange).mock.lastCall![0]
+  await page.type('审阅意见', '再亮一点')
+  page.show(<Versions {...props} episode={{ ...next, cuts: [cutOf(72), episode.cuts[1]!] }} />)
+  await page.click('定位审阅 初剪 · 00:00:03:12')
+  expect(props.onSeek).toHaveBeenCalledExactlyOnceWith(84)
+  expect(page.said()).toContain('在 00:00:03:12 请求修改')
+})
+
 it('shows every review in the version and frame rate that created it, then delegates another cut to the editor', async () => {
   const onReview = vi.fn()
   const { page } = render({ onReview })
@@ -240,7 +253,7 @@ it('shows every review in the version and frame rate that created it, then deleg
   expect(page.text()).toContain('初剪 · 00:00:00:12')
   expect(page.text()).toContain('精剪 · 00:00:00:04')
   await page.click('定位审阅 精剪 · 00:00:00:04')
-  expect(onReview).toHaveBeenCalledWith(episode.reviews[1], episode.cuts[1])
+  expect(onReview).toHaveBeenCalledWith(episode.reviews[1], seen(episode.cuts[1]!))
 })
 
 it.each([
