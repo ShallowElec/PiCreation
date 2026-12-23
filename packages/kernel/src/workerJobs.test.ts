@@ -120,6 +120,7 @@ async function start(): Promise<WorkerJobs> {
     },
     refused: (_, model) => (model === 'mine' ? '所有者还没有批准这个工作流' : undefined),
     pluginOf: (backend) => plugins[backend],
+    processorOnly: (_, model) => model === 'sam',
     turn: () => turn,
     now: () => clock,
     log: () => undefined,
@@ -511,6 +512,36 @@ it.each<[string, number, string[]]>([
   await next.make('picture')
   const last = await run(2)
   expect([next, last].map((r) => `${r.request.prompt} ${r.request.model}`)).toEqual(expected)
+})
+
+it('runs a job of a model on the processor alone beside one on the GPU, which alone is billed its time, each line with its own order', async () => {
+  const jobs = await start()
+  turn = 'p'
+  const submit = (model: string, account: Account) => jobs.submit('b', { ...REQUEST, model }, randomUUID(), C, account)
+  const video = await submit('video', ALICE)
+  const click = await submit('sam', BOB)
+  const [first, second] = [await run(0), await run(1)]
+  await submit('sam', ALICE)
+  await submit('video', BOB)
+  const listed = () => jobs.list(ADMIN).queue!.map((j) => [j.account.id, j.model, j.position ?? j.state])
+  expect(listed()).toEqual([
+    ['alice', 'video', 'running'],
+    ['bob', 'sam', 'running'],
+    ['bob', 'video', 1],
+    ['alice', 'sam', 1],
+  ])
+  clock += 5000
+  const ended = events(jobs, click)
+  await jobs.cancel(click, C)
+  await ended
+  expect([first.signal.aborted, second.signal.aborted, (await run(2)).request.model]).toEqual([false, true, 'sam'])
+  expect(jobs.list(ADMIN).queue?.[0]).toMatchObject({ id: video, state: 'running' })
+  ;(await run(0)).fail(new Error('显存不足'))
+  await events(jobs, video)
+  expect(used.map(({ model, gpuSeconds }) => [model, gpuSeconds])).toEqual([
+    ['sam', 0],
+    ['video', 5],
+  ])
 })
 
 it('refuses an account a job past twenty queued, saying why, and takes another account’s', async () => {
