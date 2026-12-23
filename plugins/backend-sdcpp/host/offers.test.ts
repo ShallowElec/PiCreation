@@ -24,12 +24,14 @@ interface Machine {
   engine?: boolean | null
   /** How the engine's build stands. */
   build?: Partial<LibraryItem>
+  /** Whether the person chose the CPU's build on a machine with a card. */
+  slow?: boolean
   /** What the plugin found in the model library. */
   has?: string[]
 }
 
 /** The plugin's library on a machine, with a queue that keeps what it is asked. */
-async function library({ devices, engine = false, build = {}, has = [] }: Machine = {}) {
+async function library({ devices, engine = false, build = {}, slow = false, has = [] }: Machine = {}) {
   const asked: DownloadRequest[] = []
   const queue: DownloadInfo[] = []
   const downloads = {
@@ -49,6 +51,7 @@ async function library({ devices, engine = false, build = {}, has = [] }: Machin
   const engines = {
     state: () => ({ items: [item] }),
     onChange: () => () => {},
+    slow: () => slow,
     needed: (): OfferedFile | undefined => (engine === null ? undefined : { ...ENGINE, has: () => engine }),
   } as unknown as Engines
   const gpus = Promise.resolve(devices)
@@ -135,4 +138,10 @@ it('says on FLUX.2 klein 4B why the engine it came with could not be installed, 
   const build = { state: 'failed', problem: '磁盘空间不足' } as const
   expect((await library({ devices: [card(8)], has, build })).item(KLEIN)).toMatchObject(build)
   expect((await library({ devices: [card(8)], build })).item(KLEIN)).toMatchObject({ state: 'available' })
+})
+
+it('says on a model for a card that it runs on the CPU build the person chose', async () => {
+  const { item } = await library({ devices: [card(8)], engine: true, slow: true })
+  expect(item(KLEIN)?.note).toMatch(/当前使用 CPU 版引擎，生成很慢$/)
+  expect(item('model:sd15-q8')?.note).not.toMatch(/很慢/)
 })

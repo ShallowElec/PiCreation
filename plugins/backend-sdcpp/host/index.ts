@@ -117,7 +117,7 @@ class SdcppBackend implements Backend {
       downloads: context.downloads,
       archive: context.archive,
       devices: () => context.gpu.devices(),
-      engineChanged: () => this.restart(),
+      engineChanged: (waits) => (waits ? after(this.#runs, () => this.restart()) : this.restart()),
       log: (message, level) => context.log(message, level),
     })
     this.library = withOffers(this.#engines, context.models, this.#devices, {

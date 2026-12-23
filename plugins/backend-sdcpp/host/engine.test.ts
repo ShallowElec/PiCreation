@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { localProcesses } from '@picreation/kernel/testing'
 import type { DownloadInfo, DownloadQueue, GpuDevice } from '@picreation/plugin-api'
 import { Engines, recommend, RELEASE, supervise, type Variant } from './engine.ts'
@@ -153,6 +153,62 @@ it.each<[string, Parameters<typeof setUp>[1]]>([
   expect(engine).toMatchObject({ tag: 'master-2-abc1234', variant: 'cpu' })
   expect((await stat(join(engine.dir, 'sd-server'))).mode & 0o111).not.toBe(0)
   expect(changed()).toBe(1)
+})
+
+describe('a machine with an AMD card and the CPU build in use', () => {
+  const radeon: GpuDevice = { index: 0, name: 'Radeon RX 7900', vendor: 'other', totalBytes: 24e9 }
+
+  /** Its engine library, over a release of both builds; `again` reads the same folder anew, as the app does at a start. */
+  async function machine() {
+    const root = await mkdtemp(join(tmpdir(), 'sdcpp-'))
+    dirs.push(root)
+    await mkdir(join(root, 'engine', 'v1-cpu'), { recursive: true })
+    await copyFile(FAKE_SERVER, join(root, 'engine', 'v1-cpu', 'sd-server'))
+    await writeFile(join(root, 'engine', 'engine.json'), '{"active":"v1-cpu"}')
+    const sha256 = createHash('sha256')
+      .update(await readFile(FAKE_SERVER))
+      .digest('hex')
+    const asset = (name: string) => ({ name, size: 1, sha256 })
+    const release = { tag: 'v1', builds: { 'test-x64': { vulkan: asset('sd-vulkan'), cpu: asset('sd-cpu') } } }
+    const queue = fakeQueue(root, { 'sd-vulkan': FAKE_SERVER })
+    const waited: boolean[] = []
+    const again = async () => {
+      const engines = new Engines(
+        root,
+        {
+          downloads: queue,
+          archive: { extract: (file, into) => copyFile(file, join(into, 'sd-server')) },
+          devices: async () => [radeon],
+          engineChanged: async (waits) => void waited.push(waits),
+          log: () => {},
+        },
+        release,
+        'test-x64',
+      )
+      await engines.start()
+      await vi.waitFor(() => expect(engines.needed()).toBeDefined())
+      return engines
+    }
+    return { queue, waited, again }
+  }
+
+  it('gets the build for the card with a model, which is used once the run under way has ended', async () => {
+    const { queue, waited, again } = await machine()
+    const engines = await again()
+    expect(engines.needed()!.has!()).toBe(false)
+    await queue.enqueue(engines.needed()!)
+    await vi.waitFor(() => expect(engines.engine()?.variant).toBe('vulkan'))
+    expect(engines.needed()!.has!()).toBe(true)
+    expect(waited).toEqual([true])
+  })
+
+  it('keeps the CPU build the person chose by hand, after a restart too, and says so', async () => {
+    const { again } = await machine()
+    const engines = await again()
+    expect(engines.slow()).toBe(false)
+    await engines.use('engine:cpu')
+    for (const at of [engines, await again()]) expect([at.needed()!.has!(), at.slow(), at.engine()?.variant]).toEqual([true, true, 'cpu'])
+  })
 })
 
 it('installs nothing from an archive that does not match its SHA-256, and says why', async () => {

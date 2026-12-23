@@ -129,8 +129,8 @@ const exists = (path: string) =>
 
 export interface EngineHooks extends Pick<PluginServices, 'downloads' | 'archive'> {
   devices(): Promise<GpuDevice[]>
-  /** The engine in use changed; resolves once the old one is stopped. */
-  engineChanged(): Promise<void>
+  /** The engine in use changed; resolves once the old one is stopped, which with `waits` lets the run under way end first. */
+  engineChanged(waits: boolean): Promise<void>
   log(message: string, level: LogLevel): void
 }
 
@@ -144,8 +144,8 @@ export interface Engine {
 /**
  * The engine builds as library items: one per build this machine has, the recommended one marked. What is installed is
  * read from disk and what downloads from the queue, and a build is installed once its archive is there, whether it was
- * asked for here or came with a model, so all of it carries on through a restart; the build in use is kept in
- * `engine/engine.json`.
+ * asked for here or came with a model, so all of it carries on through a restart. The recommended build is used as soon
+ * as it is installed, unless the person chose the one in use by hand; both are kept in `engine/engine.json`.
  */
 export class Engines implements Library {
   readonly #root: string
@@ -155,7 +155,11 @@ export class Engines implements Library {
   readonly #listeners = new Set<() => void>()
   #installed: Engine[] = []
   #active: string | undefined
+  /** The build the person asked for by hand last. */
+  #chosen: string | undefined
   #recommended: Variant | null = null
+  /** Settles once the GPUs answered, or did not. */
+  #asked: Promise<void> = Promise.resolve()
   /** Builds being unpacked after their download. */
   readonly #unpacking = new Set<Variant>()
   /** Why an install failed after its download. */
@@ -169,53 +173,71 @@ export class Engines implements Library {
   }
 
   async start(): Promise<void> {
-    this.#active = await this.#saved()
+    const saved = await this.#saved()
+    this.#active = saved.active
+    this.#chosen = saved.chosen
     await rm(join(this.#root, '.staging'), { recursive: true, force: true })
     await this.#read()
     this.#hooks.downloads.onProgress((download) => {
       this.#changed()
       if (download.state === 'done') void this.#install()
     })
-    void this.#install()
     // Without the GPUs' answer nothing is marked recommended; the builds can still be installed.
-    void this.#hooks.devices().then(
+    this.#asked = this.#hooks.devices().then(
       (devices) => {
         this.#recommended = recommend(devices, Object.keys(this.#offered) as Variant[])
         this.#changed()
       },
       (error: Error) => this.#hooks.log(`could not look at the GPUs: ${error.message}`, 'warn'),
     )
+    void this.#install()
   }
 
   /**
-   * The build in use as `engine.json` names it. A missing file names none; so does one that cannot be read or is not
-   * what `#use` writes, such as one cut short, which is logged, and the user picks a build again.
+   * The build in use and the one chosen by hand as `engine.json` names them. A missing file names none; so does one that
+   * cannot be read or is not what `#keep` writes, such as one cut short, which is logged, and the user picks a build again.
    */
-  async #saved(): Promise<string | undefined> {
+  async #saved(): Promise<{ active?: string; chosen?: string }> {
     const file = join(this.#root, 'engine.json')
     const text = await readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => {
       if (error.code !== 'ENOENT') this.#hooks.log(`${file} could not be read, so no engine is in use: ${error.message}`, 'warn')
       return undefined
     })
-    if (text === undefined) return undefined
+    if (text === undefined) return {}
     let saved: unknown
     try {
       saved = JSON.parse(text)
     } catch (error) {
       this.#hooks.log(`${file} is not JSON, so no engine is in use: ${(error as Error).message}`, 'warn')
-      return undefined
+      return {}
     }
-    const active = (saved as { active?: unknown } | null)?.active
-    if (active === undefined || typeof active === 'string') return active
-    this.#hooks.log(`${file} names no engine folder, so no engine is in use`, 'warn')
-    return undefined
+    const { active, chosen } = (saved ?? {}) as { active?: unknown; chosen?: unknown }
+    if (active !== undefined && typeof active !== 'string')
+      this.#hooks.log(`${file} names no engine folder, so no engine is in use`, 'warn')
+    return { ...(typeof active === 'string' ? { active } : {}), ...(typeof chosen === 'string' ? { chosen } : {}) }
   }
 
-  /** The build this machine is to have, as a file of a model's download; none until its GPUs answer, or where none runs. */
+  /**
+   * The build this machine is to have, as a file of a model's download; none until its GPUs answer, or where none runs.
+   * It is there once installed, whichever is in use, and not asked for where the person chose another by hand.
+   */
   needed(): OfferedFile | undefined {
     const variant = this.#recommended
     const asset = variant && this.#offered[variant]
-    return asset ? { ...this.#request(variant, asset), has: () => !!this.engine() || this.#unpacking.size > 0 } : undefined
+    if (!asset) return undefined
+    const has = () => this.#unpacking.has(variant) || this.#installed.some((e) => e.variant === variant) || this.#byHand()
+    return { ...this.#request(variant, asset), has }
+  }
+
+  /** Whether the build in use is the one the person chose by hand. */
+  #byHand(): boolean {
+    const variant = this.engine()?.variant
+    return variant !== undefined && variant === this.#chosen
+  }
+
+  /** Whether models run on the processor, and stay there, though the machine has a graphics card another build runs on. */
+  slow(): boolean {
+    return this.engine()?.variant === 'cpu' && this.#recommended !== 'cpu' && !!this.needed()?.has?.()
   }
 
   /** The engine in use, when it is installed. */
@@ -282,16 +304,20 @@ export class Engines implements Library {
     }
   }
 
-  async #use(dir: string | undefined): Promise<void> {
+  async #use(dir: string | undefined, waits = false): Promise<void> {
     this.#active = dir
+    await this.#keep()
+    await this.#hooks.engineChanged(waits)
+  }
+
+  async #keep(): Promise<void> {
     await mkdir(this.#root, { recursive: true })
     // Written beside it and renamed over it, so a crash mid-write leaves the old file whole; under a name of its own,
     // so two choices made at once do not write into one file.
     const file = join(this.#root, 'engine.json')
     const next = `${file}.${randomBytes(4).toString('hex')}`
-    await writeFile(next, JSON.stringify(dir ? { active: dir } : {}))
+    await writeFile(next, JSON.stringify({ active: this.#active, chosen: this.#chosen }))
     await rename(next, file)
-    await this.#hooks.engineChanged()
   }
 
   #request(variant: Variant, asset: Asset): OfferedFile {
@@ -311,6 +337,11 @@ export class Engines implements Library {
     const asset = this.#offered[variant]
     if (!asset) return
     this.#failed.delete(id)
+    // An update is no choice of another build.
+    if (!this.#installed.some((e) => e.variant === variant)) {
+      this.#chosen = variant
+      this.#keep().catch((error: Error) => this.#hooks.log(`could not note the build chosen: ${error.message}`, 'warn'))
+    }
     // A download that fails says so in the queue.
     void this.#hooks.downloads
       .enqueue(this.#request(variant, asset))
@@ -326,6 +357,7 @@ export class Engines implements Library {
 
   /** Installs every build whose archive is there: the queue gives a file its name once it is whole and its SHA-256 right. */
   async #install(): Promise<void> {
+    await this.#asked
     for (const [variant, asset] of Object.entries(this.#offered) as [Variant, Asset][]) {
       if (!(await exists(this.#archiveOf(asset))) || this.#unpacking.has(variant)) continue
       this.#unpacking.add(variant)
@@ -355,7 +387,8 @@ export class Engines implements Library {
     }
     const older = this.#installed.filter((e) => e.variant === variant && e.dir !== dir)
     await this.#read()
-    if (!this.engine() || older.some((e) => e.dir === this.#active)) await this.#use(dir)
+    const suits = variant === this.#recommended && !this.#byHand()
+    if (!this.engine() || suits || older.some((e) => e.dir === this.#active)) await this.#use(dir, true)
     for (const e of older) await rm(join(this.#root, e.dir), { recursive: true, force: true })
     await this.#read()
   }
@@ -378,6 +411,7 @@ export class Engines implements Library {
   async use(id: string): Promise<void> {
     const engine = this.#installed.find((e) => `engine:${e.variant}` === id)
     if (!engine) throw new Error('这个引擎还没有安装')
+    this.#chosen = engine.variant
     await this.#use(engine.dir)
     this.#changed()
   }

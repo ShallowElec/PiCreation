@@ -212,8 +212,8 @@ export interface FoundParts {
 
 /**
  * The plugin's one library: `engines`, then the models it recommends for the machine's `gpus`, undefined ones being
- * those of a driver that does not answer. A model for a graphics card brings the engine where none is installed, so one
- * press is all it takes.
+ * those of a driver that does not answer. A model for a graphics card brings the engine build for it, so one press is all
+ * it takes; where the person chose the CPU's by hand it says what that means instead.
  */
 export function withOffers(engines: Engines, models: ModelLibrary, gpus: Promise<GpuDevice[] | undefined>, found: FoundParts): Library {
   const listeners = new Set<() => void>()
@@ -243,7 +243,8 @@ export function withOffers(engines: Engines, models: ModelLibrary, gpus: Promise
       const broken = state.items.find((i) => i.recommended && i.state === 'failed')
       const offered = offers.state().items.map((i): LibraryItem => {
         const stuck = broken?.problem && i.state === 'available' && i.size === broken.size
-        return stuck ? { ...i, state: 'failed', problem: broken.problem! } : i
+        const note = engines.slow() && i.id !== SD15.id ? { note: `${i.note}，当前使用 CPU 版引擎，生成很慢` } : {}
+        return { ...i, ...note, ...(stuck ? { state: 'failed', problem: broken.problem! } : {}) }
       })
       return { ...state, items: [...state.items, ...offered] }
     },
