@@ -7,7 +7,7 @@
   "description": "基础编辑步骤：局部重绘、扩图、裁剪、放大和调整。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/steps-basic",
-  "engines": { "@picreation/plugin-api": "^0.7.2" },
+  "engines": { "@picreation/plugin-api": "^0.7.3" },
   "host": "host/index.ts",
   "contributes": {
     "editSteps": [

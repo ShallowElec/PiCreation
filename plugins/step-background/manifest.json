@@ -7,7 +7,7 @@
   "description": "编辑步骤「抠图」：把主体抠出来，放在透明、白色或黑色背景上。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/step-background",
-  "engines": { "@picreation/plugin-api": "^0.7.2" },
+  "engines": { "@picreation/plugin-api": "^0.7.3" },
   "host": "host/index.ts",
   "contributes": {
     "editSteps": [
