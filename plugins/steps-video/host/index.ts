@@ -14,7 +14,7 @@ import type {
   StepRunContext,
   TaskRequest,
 } from '@picreation/plugin-api'
-import { cutArgs, encode, encoders, ffmpegOf, joinArgs, muxArgs, poster, probe, type Clip, type Ffmpeg } from './ffmpeg.ts'
+import { cutArgs, encode, ffmpegOf, joinArgs, muxArgs, poster, probe, type Clip, type Ffmpeg } from './ffmpeg.ts'
 
 type Context = Pick<PluginContext, 'components' | 'process'>
 
@@ -72,14 +72,8 @@ function trim(context: Context): EditStepRunner {
       const { start, end } = kept(rangeOf(call), source.duration)
       if (end - start < SHORTEST) throw new Error('修剪范围太短')
       const file = join(ctx.dir, 'trimmed.mp4')
-      const args = cutArgs({
-        input,
-        output: file,
-        start,
-        end,
-        ...(source.audio ? { audio: source.audio } : {}),
-        encoders: await encoders(f, ctx.signal),
-      })
+      const args = (encoders: readonly string[]) =>
+        cutArgs({ input, output: file, start, end, ...(source.audio ? { audio: source.audio } : {}), encoders })
       await encode(f, args, { duration: end - start, signal: ctx.signal, progress: (fraction) => ctx.progress({ fraction }) })
       return made(f, file, ctx)
     },
@@ -152,7 +146,7 @@ function extend(context: Context): EditStepRunner {
       if (continuation.duration > (seconds ?? 0) + CONTINUATION_SLACK) return made(f, file, ctx)
       const input: Clip = { path: call.input.path, ...(await probe(f, call.input.path, ctx.signal)) }
       const output = join(ctx.dir, 'extended.mp4')
-      const args = joinArgs({ input, continuation, output, encoders: await encoders(f, ctx.signal) })
+      const args = (encoders: readonly string[]) => joinArgs({ input, continuation, output, encoders })
       const length = input.duration + continuation.duration
       await encode(f, args, { duration: length, signal: ctx.signal, progress: (fraction) => ctx.progress({ fraction }) })
       return made(f, output, ctx)
@@ -185,7 +179,8 @@ function sounding(
       const video: Clip = { path: call.input.path, ...(await probe(f, call.input.path, ctx.signal)) }
       const output = join(ctx.dir, file)
       const keep = call.settings['keep'] as boolean
-      const args = muxArgs({ video, sound: fileOf(answer, 'sound'), keep, output, encoders: await encoders(f, ctx.signal) })
+      const sound = fileOf(answer, 'sound')
+      const args = (encoders: readonly string[]) => muxArgs({ video, sound, keep, output, encoders })
       await encode(f, args, { duration: video.duration, signal: ctx.signal, progress: (fraction) => ctx.progress({ fraction }) })
       return made(f, output, ctx)
     },

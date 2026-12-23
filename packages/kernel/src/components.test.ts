@@ -106,8 +106,8 @@ const driver = (version: string) => ({
   'nvidia-smi --query-gpu=index,uuid,name,compute_cap,driver_version,memory.total,memory.used --format=csv,noheader,nounits': `0, GPU-1, NVIDIA GeForce RTX 4090 Laptop GPU, 8.9, ${version}, 16376, 1024\n`,
 })
 
-async function states(m: Machine): Promise<Record<string, Pick<ComponentInfo, 'state' | 'path'>>> {
-  const components = new Components(root, fakeNet(), () => {}, appOnly, m)
+async function states(m: Machine, shippedFfmpeg?: string): Promise<Record<string, Pick<ComponentInfo, 'state' | 'path'>>> {
+  const components = new Components(root, fakeNet(), () => {}, appOnly, m, undefined, undefined, shippedFfmpeg)
   await components.detect()
   return Object.fromEntries(components.list().map((c) => [c.id, { state: c.state, ...(c.path ? { path: c.path } : {}) }]))
 }
@@ -576,9 +576,41 @@ describe('FFmpeg', () => {
     ],
     ['one older than 6 on PATH', machine([FFMPEG, '/usr/bin/ffprobe'], answersOf(FFMPEG, '5.1.6-0+deb12u1')), { state: 'missing' }],
     ['one without ffprobe beside it', machine([FFMPEG], answersOf(FFMPEG, 'n8.0')), { state: 'missing' }],
-    ['none on macOS, where the app has no build', machine([], {}, {}, 'darwin'), { state: 'unavailable' }],
+    ['none on macOS, where the app has no build to download', machine([], {}, {}, 'darwin'), { state: 'unavailable' }],
+    [
+      'one on PATH on macOS, where the app has no build to download',
+      machine([FFMPEG, '/usr/bin/ffprobe'], answersOf(FFMPEG, '9.1'), {}, 'darwin'),
+      { state: 'system', path: FFMPEG },
+    ],
   ])('finds %s', async (_, m, expected) => {
     expect((await states(m))['ffmpeg']).toEqual(expected)
+  })
+
+  const SHIPPED = '/Applications/PiCreation.app/Contents/Resources/ffmpeg'
+  const both = [FFMPEG, '/usr/bin/ffprobe', `${SHIPPED}/ffmpeg`, `${SHIPPED}/ffprobe`]
+  it.each<[string, Record<string, string>, Pick<ComponentInfo, 'state' | 'path'>]>([
+    ['the one that came with the app', answersOf(`${SHIPPED}/ffmpeg`, '9.0.2'), { state: 'bundled', path: `${SHIPPED}/ffmpeg` }],
+    ['the one on PATH, when the one that came with the app does not run', {}, { state: 'system', path: FFMPEG }],
+  ])('on macOS takes %s', async (_, answers, expected) => {
+    const m = machine(both, { ...answersOf(FFMPEG, '9.1'), ...answers }, {}, 'darwin')
+    expect((await states(m, SHIPPED))['ffmpeg']).toEqual(expected)
+  })
+
+  it.each([
+    ['to install the app again, when the one that came with it does not run', SHIPPED, '应用内置的 FFmpeg 无法运行：请重新安装 PiCreation'],
+    ['to install one, when the app came with none', undefined, 'brew install ffmpeg'],
+  ])('without an FFmpeg on macOS says %s', async (_, shipped, said) => {
+    const components = new Components(root, fakeNet(), () => {}, appOnly, machine([], {}, {}, 'darwin'), undefined, undefined, shipped)
+    await components.detect()
+    expect(components.list().find((c) => c.id === 'ffmpeg')?.problem).toContain(said)
+  })
+
+  it('keeps the one that came with the app when asked to remove it', async () => {
+    const m = machine(both, answersOf(`${SHIPPED}/ffmpeg`, '9.0.2'), {}, 'darwin')
+    const components = new Components(root, fakeNet(), () => {}, appOnly, m, undefined, undefined, SHIPPED)
+    await components.detect()
+    await components.remove('ffmpeg')
+    expect(await components.need('ffmpeg')).toBe(`${SHIPPED}/ffmpeg`)
   })
 
   it.each<[string, Record<string, string>, string[] | undefined]>([

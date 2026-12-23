@@ -18,7 +18,7 @@ describe('ffmpeg', () => {
     output: '/run/trimmed.mp4',
     start: 1.25,
     end: 3.5,
-    encoders: ['libx264', 'libsvtav1', 'libvpx-vp9', 'aac'],
+    encoders: ['libx264', 'h264_videotoolbox', 'libsvtav1', 'libvpx-vp9', 'aac'],
     ...c,
   })
   /** The value after `flag` in `args`. */
@@ -26,7 +26,13 @@ describe('ffmpeg', () => {
 
   it.each([
     ['H.264 where the FFmpeg has libx264', cut({}), 'libx264', ['-crf', '18', '-preset', 'medium']],
-    ['AV1 with the app’s LGPL build', cut({ encoders: ['libsvtav1', 'libvpx-vp9', 'aac'] }), 'libsvtav1', ['-crf', '24']],
+    [
+      'H.264 by the system on a Mac, with the app’s LGPL build',
+      cut({ encoders: ['h264_videotoolbox', 'libsvtav1', 'libvpx-vp9', 'aac'] }),
+      'h264_videotoolbox',
+      ['-allow_sw', '1', '-qmax', '32'],
+    ],
+    ['AV1 with the app’s LGPL build elsewhere', cut({ encoders: ['libsvtav1', 'libvpx-vp9', 'aac'] }), 'libsvtav1', ['-crf', '24']],
     ['VP9 when that is all there is', cut({ encoders: ['libvpx-vp9'] }), 'libvpx-vp9', ['-crf', '24', '-b:v', '0']],
   ])('arguments for a frame-accurate cut: %s', (_, c, encoder, quality) => {
     const args = cutArgs(c)
