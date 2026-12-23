@@ -325,6 +325,10 @@ export class Session {
         const model = typeof weighed === 'object' ? weighed.recipe.model : p?.recipe?.model
         return model === undefined ? LOCAL_LANE : this.#generationLane(node, model, origin)
       },
+      agreed: (node) => {
+        const weighed = this.#weighed.get(node)
+        return weighed?.more && (weighed.more.whole ? null : weighed.at.cost)
+      },
       reads: (node) => inputEdges(this.bus.document, node).map(({ edge }) => edge.from.node),
       madeFrom: (node) => madeNow(this.bus.document, node),
       steps: (node) => {

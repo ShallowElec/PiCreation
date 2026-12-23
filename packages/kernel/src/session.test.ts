@@ -1239,9 +1239,10 @@ describe('Session', () => {
     })
     const nodes = Array.from({ length: 8 }, () => create(params({ count: 1, model: 'cloud' })))
     const answer = Promise.withResolvers<AskAnswer>()
-    const asked: string[] = []
+    /** Each question, with how many pictures were made by then. */
+    const asked: [string | undefined, number][] = []
     const ask = ({ message }: AskRequest) => {
-      asked.push(message ?? '')
+      asked.push([message, made])
       return answer.promise
     }
     const spend = new SpendGate({ session: () => session, budget: () => usd(0.4), ask, warn: (m) => expect.fail(m) })
@@ -1249,7 +1250,33 @@ describe('Session', () => {
     await vi.waitFor(() => expect(made).toBe(7))
     answer.resolve({ action: 'accept', values: {} })
     await idle()
-    expect([asked, made]).toEqual([['生成后，本项目的花费预计达到 US$0.41，超出预算 US$0.40。'], 8])
+    expect([asked, made]).toEqual([[['生成后，本项目的花费预计达到 US$0.41，超出预算 US$0.40。', 7]], 8])
+  })
+
+  it('asks about an agent’s picture that would pass the budget with three waiting ones the person agreed to, not about those', async () => {
+    const told = Promise.withResolvers<void>()
+    // The agent's own request goes on at once, and its picture waits as its turn comes.
+    const waits = [Promise.resolve(), told.promise]
+    let price = 0.25
+    const { session, create, idle } = await open(APP_NODE_TYPES, {
+      ...backends,
+      check: async () => ({ ok: true, cost: yuan(price) }),
+      priceable: () => waits.shift() ?? Promise.resolve(),
+    })
+    const [own, ...batch] = Array.from({ length: 4 }, () => create(params({ count: 1, model: 'cloud' })))
+    const asked: string[] = []
+    const ask = async ({ message }: AskRequest): Promise<AskAnswer> => {
+      asked.push(message ?? '')
+      return { action: 'accept', values: {} }
+    }
+    const spend = new SpendGate({ session: () => session, budget: () => yuan(1), ask, warn: (m) => expect.fail(m) })
+    await spend.run({ actor: 'agent:a', kind: 'generate', nodes: [own!] }, { cap: yuan(1), used: () => session.ledger.total() })
+    await vi.waitFor(() => expect(waits).toEqual([]))
+    await spend.run({ actor: 'agent:a', kind: 'generate', nodes: batch })
+    price = 0.5
+    told.resolve()
+    await idle()
+    expect(asked).toEqual(['预计花费 ¥0.75。', '生成后，本项目的花费预计达到 ¥1.25，超出预算 ¥1.00。'])
   })
 
   it('makes the person’s picture behind an agent’s whose price went up while the question about that is open', async () => {

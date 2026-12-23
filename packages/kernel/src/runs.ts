@@ -111,6 +111,11 @@ export interface RunHooks {
    * of it in any lane, so it reads what they make.
    */
   reads?(node: string): string[]
+  /**
+   * What the person said yes to for the run `start` queues for `node`, or null when nobody was asked about it; undefined
+   * for a run that is not weighed again.
+   */
+  agreed?(node: string): Cost[] | null | undefined
   changed(runs: RunState[]): void
   /**
    * What a generation of `node` is made from now, compared deeply (`madeFrom`): a failed generation keeps what it was
@@ -144,6 +149,8 @@ interface Job {
    * the run said as it started (`madeFrom`).
    */
   from?: unknown
+  /** What the person said yes to for it (`RunHooks.agreed`). */
+  agreed?: Cost[] | null | undefined
   /** What it costs, as `estimated` or `spent` last said; once it has spent, an estimate arriving late is old news. */
   cost?: { cost: Cost; spent: boolean }
   /**
@@ -325,7 +332,8 @@ export class RunQueue {
       if (typeof run === 'string') this.#failed.set(node, { kind, message: run, seq, fixes: [], ...made })
       else {
         const reads = kind === 'generate' ? (this.#hooks.reads?.(node) ?? []) : []
-        this.#waiting.push({ node, run, kind, seq, lane: this.#laneOf(node, kind, origin), reads, ...(origin ? { origin } : {}), ...made })
+        const [lane, agreed] = [this.#laneOf(node, kind, origin), this.#hooks.agreed?.(node)]
+        this.#waiting.push({ node, run, kind, seq, lane, reads, agreed, ...(origin ? { origin } : {}), ...made })
       }
     }
     this.#changed()
@@ -425,6 +433,11 @@ export class RunQueue {
   /** Who started the run `node` has queued or running; undefined for none, or one started with no origin. */
   origin(node: string): RunOrigin | undefined {
     return (this.#runningOf(node)?.job ?? this.#waiting.find((j) => j.node === node))?.origin
+  }
+
+  /** What the person said yes to for the run waiting for `node` (`RunHooks.agreed`); undefined also when none waits. */
+  agreed(node: string): Cost[] | null | undefined {
+    return this.#waiting.find((j) => j.node === node)?.agreed
   }
 
   /** The number of the newest run queued for `node`, whether or not it has ended; undefined while it never had one. */

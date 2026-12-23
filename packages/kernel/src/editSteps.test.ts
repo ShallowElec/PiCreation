@@ -99,7 +99,7 @@ function budgeted(budget: number | null, answer: AskAnswer['action']) {
   const entries: LedgerEntry[] = []
   const project: Spending = {
     bus: { document: { nodes: {}, edges: {} } },
-    runs: { states: () => [], origin: () => undefined },
+    runs: { states: () => [], origin: () => undefined, agreed: () => undefined },
     ledger: {
       total: () => entries.flatMap((e) => e.cost),
       spentBy: () => [],

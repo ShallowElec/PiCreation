@@ -70,6 +70,7 @@ function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Rec
     runs: {
       states: () => queued.map((node) => ({ node, state: 'queued' as const, kind: kinds.get(node) ?? 'generate' })),
       origin: (node) => origins.get(node),
+      agreed: () => undefined,
     },
     generate: (nodes, origin) => {
       for (const node of nodes.filter((n) => !queued.includes(n))) {
@@ -264,16 +265,19 @@ describe('SpendGate', () => {
     expect([ask.mock.calls.length, queued]).toEqual([1, second.kind === 'spend' ? ['a'] : ['a', 'b']])
   })
 
-  it.each<[string, Partial<RunState>, number]>([
-    ['with one of its agent’s being made', { state: 'running' }, 1],
-    ['without one of its agent’s that is asked about itself', { state: 'running', asking: true }, 0],
-    ['without one of its agent’s that waits', {}, 0],
-  ])('weighs a run whole %s', async (_, how, asks) => {
+  it.each<[string, Partial<RunState>, Cost[] | null | undefined, number | null, number]>([
+    ['with one of its agent’s being made', { state: 'running' }, null, null, 1],
+    ['without one of its agent’s that is asked about itself', { state: 'running', asking: true }, null, 1.2, 0],
+    ['without one of its agent’s that waits to be weighed so', {}, null, 1.2, 0],
+    ['against the budget with one that waits and the person agreed to', {}, [yuan(1)], 1.2, 1],
+    ['against what its agent may spend without that one', {}, [yuan(1)], null, 0],
+    ['against the budget with one kept from before a restart, which is not weighed again', {}, undefined, 1.2, 1],
+  ])('weighs a run whole %s', async (_, how, agreed, budget, asks) => {
     const { session } = project()
     const { spend, asked } = gate(session, null)
     await spend.run(agent(['b']), allowance(5))
     const states = () => session.runs.states().map((run) => ({ ...run, ...how }) as RunState)
-    const sent = gate({ ...session, runs: { ...session.runs, states } }, null)
+    const sent = gate({ ...session, runs: { ...session.runs, states, agreed: () => agreed } }, budget)
     await sent.spend.run(whole(0.3), allowance(1.2))
     expect([asked.length, sent.asked.length]).toEqual([0, asks])
   })

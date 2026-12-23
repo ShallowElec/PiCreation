@@ -102,8 +102,8 @@ export interface OutsideSpend extends Spender {
   /**
    * The picture whose run under way this is more of, and what that run was weighed at, which counts as what it has to
    * come: what it would be estimated at now holds this already. With no `weighed`, this is all the run costs
-   * (`WeighMore.whole`): its actor's runs that wait are then left out, as they are weighed so in their turn, and its
-   * other requests do not count against the allowance.
+   * (`WeighMore.whole`): its actor's runs that are weighed so in their turn are then left out, and of the others only
+   * those being made count against the allowance.
    */
   more?: { node: string; weighed?: Cost[] }
   /** For one made by a run under way: how the person is asked about it, so that the question holds up no other run. */
@@ -151,6 +151,11 @@ export interface Spending {
   readonly runs: {
     states(): RunState[]
     origin(node: string): RunOrigin | undefined
+    /**
+     * What the person said yes to for the run waiting for `node`; null when nobody was asked, so that it is weighed whole
+     * as it is sent (`WeighMore.whole`), and undefined for one nothing weighs again, as after a restart.
+     */
+    agreed(node: string): Cost[] | null | undefined
   }
   readonly ledger: Pick<Ledger, 'add' | 'spentBy' | 'total' | 'outsideRuns'>
   /** What a generation of `node` would be sent as now, or why it would not run, as the backends are for `account`. */
@@ -536,25 +541,27 @@ export class SpendGate {
     const ofRun = request.kind === 'spend' ? request.more : undefined
     const whole = ofRun !== undefined && !ofRun.weighed
     // A task on Google Colab has no price, while its picture's own recipe, which the estimates below are of, may have one.
-    // A run weighed whole is what this request adds, and one that goes over is no reason to ask about those that wait.
+    // A run weighed whole is what this request adds, and one that goes over is no reason to ask about those weighed so in
+    // their turn. A waiting run the person said yes to is not, so the budget needs room for it.
     const goingRuns = goingStates(session).filter((r) => {
       const by = session.runs.origin(r.node)
-      if (onColab(r) || !theirs(by?.account)) return false
-      return !whole || (r.node !== ofRun.node && (by?.actor !== request.actor || (r.state === 'running' && !r.asking)))
+      if (onColab(r) || !theirs(by?.account) || (whole && r.node === ofRun.node)) return false
+      if (!whole || by?.actor !== request.actor) return true
+      return r.state === 'queued' ? session.runs.agreed(r.node) !== null : !r.asking
     })
     const goingNow = goingRuns.map((r) => r.node)
-    const ours = goingNow.map((node) => session.runs.origin(node)?.actor === request.actor)
+    // A yes is for more than the actor may spend by itself, so a waiting run leaves that as it is until it is being made.
+    const ours = goingRuns.map(({ node, state }) => session.runs.origin(node)?.actor === request.actor && (!whole || state === 'running'))
     const held = this.#held().filter((h) => theirs(h.account))
     // Each run is weighed as the kind it is now: a generation that has stored its pictures and gone on to its edit steps
     // has only the steps still out of date to come, its pictures and the steps stored being spent already.
     const going =
       budget || allowance
         ? await Promise.all(
-            goingRuns.map(async ({ node, kind }) =>
-              node === ofRun?.node && ofRun.weighed
-                ? { cost: ofRun.weighed, unpriced: [] }
-                : session.estimate(node, kind, session.runs.origin(node)?.account),
-            ),
+            goingRuns.map(async ({ node, kind, state }) => {
+              const agreed = node === ofRun?.node ? ofRun.weighed : whole && state === 'queued' && session.runs.agreed(node)
+              return agreed ? { cost: agreed, unpriced: [] } : session.estimate(node, kind, session.runs.origin(node)?.account)
+            }),
           )
         : []
     // What a run has made is in the ledger already, which `spent` reads. A generation's estimate still holds it, so only
