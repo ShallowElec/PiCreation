@@ -642,11 +642,13 @@ it('runs a step pressed while its object is being looked for once that is found 
 
 it('stores a stroke again that could not be stored before its tool was left', async () => {
   const { page, at, kernel, tool, files, stroke } = await painting()
+  vi.mocked(toast).mockClear()
   await stroke()
   await page.settle(() => at()!.do.look(null))
   tool.show(null)
   await page.settle(() => files[0]!.reject(new Error('磁盘已满')))
-  expect(left()).toEqual(['「p」的局部重绘：磁盘已满'])
+  // The header says so for as long as it lasts: a toast would only name no picture.
+  expect([left(), told()]).toEqual([['「p」的局部重绘：磁盘已满'], []])
   const saving = saveAll()
   await vi.waitFor(() => expect(files).toHaveLength(2))
   await page.settle(() => files[1]!.resolve(asset('e')))

@@ -172,12 +172,14 @@ function endObject(object: RefObject<Selecting | null>): void {
   dropSearch()
 }
 
-/** Stores mask `pixels` in the project as a PNG, until `over`; its asset id. A failure is said in a toast, and passed on. */
+/** Stores mask `pixels` in the project as a PNG, until `over`; its asset id. */
 async function store(pixels: ImageData, over: AbortSignal): Promise<string> {
   try {
     return await api.storePicture(await maskPng(pixels), over)
   } catch (error) {
-    if (!over.aborted) act.failed(error)
+    // The panel and the header say why while it waits to be stored again. What 「详情」 opens goes in 日志 too.
+    const { detail } = act.wordsOf(error)
+    if (!over.aborted && detail !== undefined) act.logPage('mask', detail, 'warn')
     throw error
   }
 }

@@ -98,10 +98,14 @@ export async function stored(place: string): Promise<boolean> {
   return !unstored.has(place)
 }
 
-const says = ({ file: { name }, why }: { file: File; why: Worded }): Worded => ({ ...why, message: `${name}：${why.message}` })
-/** The files not in the project, of `cards` alone where given, by what they are an edit of, each with why. */
-export const leftFiles = (cards?: readonly string[]): Worded[] => [
-  ...[...storing.values()].filter(isOf(cards)).map(({ name }) => ({ message: `${name}：正在保存` })),
+const says = ({ file: { name }, why }: { file: File; why: Worded }) => ({
+  ...why,
+  message: `${name}：${why.message}`,
+  state: `选区没有保存：${why.message}`,
+})
+/** The files not in the project, of `cards` alone where given, by what they are an edit of, each with why; `state` names none. */
+export const leftFiles = (cards?: readonly string[]): (Worded & { state: string })[] => [
+  ...[...storing.values()].filter(isOf(cards)).map(({ name }) => ({ message: `${name}：正在保存`, state: '选区正在保存' })),
   ...[...unstored.values()].filter(({ file }) => isOf(cards)(file)).map(says),
 ]
 const isOf =

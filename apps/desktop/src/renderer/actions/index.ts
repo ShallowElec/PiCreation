@@ -15,6 +15,7 @@ export {
   keepLikedBlocker,
   like,
   likeResult,
+  logPage,
   move,
   paste,
   putStep,

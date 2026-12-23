@@ -110,8 +110,13 @@ async function masked() {
   vi.mocked(toast).mockClear()
   onTestFinished(() => void dropFiles())
   const recipe = defaultRecipe({ model: 'a', tier: 'high', width: 64, height: 64, count: 1 }, backend, '灯塔')
-  const params: ImageParams = { name: '灯塔', recipe, results: [], current: 0, size: 256, steps: [], outputs: {} }
-  const nodes = Object.fromEntries(['p', 'q', 'r', 's'].map((id) => [id, { id, type: IMAGE, position: { x: 0, y: 0 }, params }]))
+  const params: ImageParams = { name: '', recipe, results: [], current: 0, size: 256, steps: [], outputs: {} }
+  const nodes = Object.fromEntries(
+    Object.entries({ p: '灯塔', q: '海边', r: '渡轮', s: '沙漠' }).map(([id, name]) => [
+      id,
+      { id, type: IMAGE, position: { x: 0, y: 0 }, params: { ...params, name } },
+    ]),
+  )
   const feeds = (from: string, to: string) => [
     from + to,
     { id: from + to, from: { node: from, port: 'image' }, to: { node: to, port: 'init' } },
@@ -125,19 +130,24 @@ async function masked() {
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   const sent = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
-  const again = () => Promise.reject(new Error(unstored))
-  await endsInEdit({ name: '「灯塔」的局部重绘', card: 'p', place: 'p/s/mask', store: again })
-  return { store, ran: () => sent.mock.calls.map(([ids]) => ids) }
+  const lost = (card: string, name: string) =>
+    endsInEdit({ name: `「${name}」的局部重绘`, card, place: `${card}/s/mask`, store: () => Promise.reject(new Error(unstored)) })
+  await lost('p', '灯塔')
+  return { store, lost, ran: () => sent.mock.calls.map(([ids]) => ids) }
 }
 
-it('a mask that could not be stored keeps back its picture and what that feeds of a press, and says of which, but no other picture', async () => {
-  const { store, ran } = await masked()
+it('masks that could not be stored keep back their pictures and what those feed of a press, and no other, and one toast names them all', async () => {
+  const { store, lost, ran } = await masked()
   await run(store, ['r', 'q', 'p', 's'])
   await run(store, ['q'])
-  await run(store, ['p'])
+  await lost('s', '沙漠')
+  await run(store, ['p', 's'])
   expect(ran()).toEqual([['s'], ['q']])
-  const said = ['「灯塔」的局部重绘：磁盘空间不足，腾出空间后重试，未生成', 8000, undefined, unstored]
-  expect(vi.mocked(toast).mock.calls).toEqual([said, said])
+  const why = '未生成，选区没有保存：磁盘空间不足，腾出空间后重试'
+  expect(vi.mocked(toast).mock.calls).toEqual([
+    [`「渡轮」、「海边」、「灯塔」${why}`, 8000, undefined, unstored],
+    [`「灯塔」、「沙漠」${why}`, 8000, undefined, unstored],
+  ])
 })
 
 it.each<[string, (store: Store) => Promise<unknown>]>([
