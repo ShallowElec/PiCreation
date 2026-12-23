@@ -319,10 +319,10 @@ function Trouble({
     <div className="add-keys">
       <Problem text="证书与上次信任的不同，可能已更换或遭冒充。请向所有者核对新指纹。" />
       <span className="engine-chips">
-        <Stat label="上次信任的指纹" mono>
+        <Stat label="上次信任的指纹" code>
           {problem.pinned}
         </Stat>
-        <Stat label="现在出示的指纹" mono>
+        <Stat label="现在出示的指纹" code>
           {problem.presented}
         </Stat>
       </span>
@@ -577,7 +577,7 @@ function AddNetworkServer({ manage, choose }: { manage: Servers; choose: Choose 
           <p className="quiet">
             这台服务器用的是自签证书，粘贴的内容里没有它的指纹。请向所有者或在已登录的设备上核对下面的指纹，一致再信任。
           </p>
-          <Stat label="服务器出示的指纹" mono>
+          <Stat label="服务器出示的指纹" code>
             {asked.presented}
           </Stat>
           <label className="add-confirm">
@@ -590,10 +590,10 @@ function AddNetworkServer({ manage, choose }: { manage: Servers; choose: Choose 
         <>
           <Problem text="桌面应用指纹与粘贴的不一致，未连接。请重新核对指纹。" />
           <span className="engine-chips">
-            <Stat label="粘贴的指纹" mono>
+            <Stat label="粘贴的指纹" code>
               {asked.expected}
             </Stat>
-            <Stat label="服务器出示的指纹" mono>
+            <Stat label="服务器出示的指纹" code>
               {asked.presented}
             </Stat>
           </span>

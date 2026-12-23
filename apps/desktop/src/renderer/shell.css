@@ -4833,7 +4833,7 @@ input.number {
   white-space: nowrap;
 }
 
-.billing-pill-main .ui-stat-value.ui-mono {
+.billing-pill-main .ui-stat-value.ui-digits {
   font-size: 13px;
 }
 
