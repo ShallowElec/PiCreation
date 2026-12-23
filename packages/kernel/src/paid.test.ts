@@ -751,6 +751,7 @@ it('a project deleted with a picture still to fetch has it to fetch once restore
   await kernel.newProject()
   await kernel.restoreProject(batch)
   await kernel.openProject(`${at} 3`)
+  expect(await open()).toMatchObject([{ id: request, node: id }])
   platform.file = 200
   await kernel.reconnect(request)
   await arrived('picture', id)
@@ -855,7 +856,11 @@ it.each(things)(
     await kernel.close()
     for (const file of files) await rename(`${file}-killed`, file)
     await start()
-    if (thing === 'step') await run(thing, id)
+    if (thing === 'step') {
+      // Its page shows what the step costs first, which its plugin tells once it runs.
+      await ready()
+      await run(thing, id)
+    }
     await arrived(thing, id)
   },
   60_000,
