@@ -37,7 +37,7 @@ test('quitting stops the kernel cleanly, which removes the kernel.json it publis
   expect(existsSync(published)).toBe(false)
 })
 
-test('starting the app again brings the window of the one that runs to the front, and opens no second', async () => {
+test('starting the app again ends that start, and the app that runs brings its one window to the front', async () => {
   const home = newHome()
   const app = await launch(home)
   try {

@@ -45,7 +45,7 @@ import { asksToMove, mayMove, mayQuit, QUIT_CHOICES, QuitQuestion } from './quit
 import { agentTokenRequest, confirmAgentToken, ownAppImage, security, type AdminCalls } from './remote'
 import { AppWindow } from './appWindow'
 import { saveSkill } from './agentInstall'
-import { FolderInUse, startOrLeave, toldTheFirst } from './secondStart'
+import { FolderInUse, startingNotice, startOrLeave, takeStarts, toldTheFirst } from './secondStart'
 import { serve, type Shown } from './senders'
 import { startMark, type StartMark } from './startMark'
 import type { Keychain, ServerEntry } from './serverList'
@@ -143,7 +143,10 @@ const updates = new Updates(
       app.releaseSingleInstanceLock()
       return localKernel.stop()
     },
-    reopen: () => void openWindow(null).catch(cannotStart),
+    reopen: () => {
+      app.requestSingleInstanceLock()
+      void openWindow(null).catch(cannotStart)
+    },
   },
 )
 const proxies = trackSessions(app, () => session.defaultSession)
@@ -700,12 +703,23 @@ app.on('activate', () => {
   if (BrowserWindow.getAllWindows().length === 0 && started && !quitting) void openWindow(servers.list.current ?? null)
 })
 
-// Someone started the app again. One without a window, as on macOS, opens one; one still starting is about to.
+/** Asks natively, on no window. */
+const askAlone = async (question: Electron.MessageBoxOptions) => (await dialog.showMessageBox(question)).response
+/** Aborted once the app is about to open its first window. */
+const starting = new AbortController()
+const openLogs = async () => {
+  const problem = await shell.openPath(logFolder())
+  if (problem) dialog.showErrorBox('无法打开日志文件夹', problem)
+}
+const sayStarting = startingNotice(askAlone, () => void openLogs(), starting.signal)
+
+// Someone started the app again. One without a window, as on macOS, opens one.
 app.on('second-instance', () => {
   const { window } = theWindow
   if (window?.isMinimized()) window.restore()
   if (window) window.focus()
   else if (started && !quitting) void openWindow(servers.list.current ?? null)
+  else if (!quitting) void sayStarting()
 })
 
 /** Asks natively, on the window if there is one: on macOS the app goes on with it closed. Answers which button was chosen. */
@@ -830,11 +844,9 @@ if (proxying) {
         })
       }
       const asked = devServer ? Number(process.env['PICREATION_DEV_KERNEL_PORT'] ?? 0) : await readLocalPort(localPortFile())
-      const listening = await startOrLeave(
-        (over) => startKernel(token, asked, over),
-        async (question) => (await dialog.showMessageBox(question)).response,
-      )
+      const listening = await startOrLeave((over) => startKernel(token, asked, over), askAlone, app.hasSingleInstanceLock())
       if (listening === null) return app.quit()
+      if (!app.hasSingleInstanceLock()) takeStarts(() => app.requestSingleInstanceLock(), app.getPath('userData'))
       port = listening
       local = { port: asked, asked, listening: port }
       servers = new Servers(join(app.getPath('userData'), 'servers.json'), keychain, app.getPath('temp'), proxies.leave, {
@@ -844,6 +856,7 @@ if (proxying) {
       })
       await servers.list.load()
       started = true
+      starting.abort()
       const { current } = servers.list
       if (current && (await asksToMove(beforeMove))) {
         // As before any move there: asked over 本机, where 取消 stays and the page shows the GPU.
