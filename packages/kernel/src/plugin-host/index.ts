@@ -38,6 +38,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { createProvider } from '@picreation/provider-kit'
 import { useProxy } from '../download.ts'
+import { masked } from '../masked.ts'
 import { extract } from '../extract.ts'
 import { catchFaults } from '../faults.ts'
 import { libraryEnv } from '../processes.ts'
@@ -59,7 +60,12 @@ const LIBRARY_EVERY_MS = 250
 type TargetHandler = (
   method: string,
   args: unknown[],
-  job: { signal: AbortSignal; progress(kind: ProgressKind, value: unknown): void },
+  job: {
+    signal: AbortSignal
+    progress(kind: ProgressKind, value: unknown): void
+    /** As `progress`, resolving once the kernel took note, or rejecting with why it could not. */
+    asked(kind: ProgressKind, value: unknown): Promise<unknown>
+  },
 ) => Promise<unknown>
 
 const send = (message: HostMessage) => process.send?.(message)
@@ -161,14 +167,18 @@ const during = () => {
   return call === undefined ? {} : { call }
 }
 
-/** Calls the kernel's facade and settles with its reply. */
-function request(method: string, ...args: unknown[]): Promise<unknown> {
+/** Sends the message `of` makes of a new request number, and settles with the kernel's reply to it. */
+function replied(of: (request: number) => HostMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const request = nextRequest++
     requests.set(request, { resolve, reject })
-    send({ type: 'api', request, ...during(), method, args })
+    send(of(request))
   })
 }
+
+/** Calls the kernel's facade and settles with its reply. */
+const request = (method: string, ...args: unknown[]): Promise<unknown> =>
+  replied((request) => ({ type: 'api', request, ...during(), method, args }))
 
 /** Tells the kernel's facade something that needs no answer; the kernel logs it if it fails. */
 const notify = (method: string, ...args: unknown[]) => send({ type: 'api', ...during(), method, args })
@@ -290,11 +300,16 @@ const componentsEnv = async (ids: ComponentId[]) => libraryEnv(await Promise.all
 
 /**
  * Target `backend:<id>`: `check(request, credentials)`, `describe(request)`, `edit(request)`, `balance(credentials)`,
- * `checkKey(credentials)`, `generate(request, credentials)` and `resume(request, credentials, state)`. `describe` answers
- * null for a backend without it, `checkKey` false; `edit` is refused, as the kernel offers it only where it is.
+ * `checkKey(credentials)`, `query(state, credentials)`, `generate(request, credentials)` and `resume(request,
+ * credentials, state)`. For a backend without it `describe` answers null, `checkKey` false and `query` `unknown`; `edit`
+ * is refused, as the kernel offers it only where it is.
  */
 function backendTarget(target: string, backend: Backend): TargetHandler {
-  return async (method, args, { signal, progress }) => {
+  return async (method, args, { signal, progress, asked }) => {
+    if (method === 'query') {
+      const [state, given] = args as [JobState, Credentials]
+      return backend.query ? backend.query(state, given) : 'unknown'
+    }
     if (method === 'balance') {
       const [given] = args as [Credentials]
       return backend.balance ? backend.balance(given) : null
@@ -316,11 +331,17 @@ function backendTarget(target: string, backend: Backend): TargetHandler {
       signal,
       credentials: given,
       progress: (value: Progress) => progress('progress', value),
-      submitted: (value: JobState) => progress('submitted', value),
+      submitted: (state: JobState) => progress('submitted', state),
+      sending: async (cost?: Cost) => void (await asked('sending', cost)),
+      ended: () => progress('ended', null),
     }
     if (method === 'generate') return backend.generate(request, job)
-    // A backend that cannot pick a job up again starts it afresh.
-    if (method === 'resume') return backend.resume ? backend.resume(request, state, job) : backend.generate(request, job)
+    if (method === 'resume') {
+      if (backend.resume) return backend.resume(request, state, job)
+      // A replacement plugin may no longer know how to collect a paid job. Reissuing it could charge twice.
+      if (backend.catalog().cloud) throw new Error('当前插件无法恢复已提交的任务。请先到平台查看原任务，避免重复计费。')
+      return backend.generate(request, job)
+    }
     throw unsupported(target, method)
   }
 }
@@ -604,18 +625,25 @@ async function invoke({ call, target, method, args }: Extract<KernelMessage, { t
       return
     }
     const progress = (kind: ProgressKind, value: unknown) => send({ type: 'progress', call, kind, value })
-    const value = await answering.run(call, () => handler(method, args, { signal: abort.signal, progress }))
+    const asked = (kind: ProgressKind, value: unknown) => replied((request) => ({ type: 'progress', call, kind, value, request }))
+    const value = await answering.run(call, () => handler(method, args, { signal: abort.signal, progress, asked }))
     send({ type: 'result', call, ok: true, value })
   } catch (error) {
     // The result carries only the message, which is for the person; the system's words under it are for the log.
+    // Cloud credentials are per invocation. A provider can echo their literal or URL-encoded value in any error.
+    const given = method === 'checkKey' || method === 'balance' ? args[0] : args[1]
+    const secrets =
+      target.startsWith('backend:') && given && typeof given === 'object'
+        ? Object.values(given).filter((value): value is string => typeof value === 'string')
+        : []
     const causes = causesOf(error)
     if (causes.length > 0) {
       const level = target.startsWith('backend:') && SHOWN_FAILURES.has(method) ? 'info' : 'warn'
       const failure = connectionFailure(causes)
       const said = failure ? `${failure.words}（${failure.code}）` : `${messageOf(error)}（${causes.map(messageOf).join(': ')}）`
-      send({ type: 'log', level, message: `${callWords(target, method)}失败：${said}` })
+      send({ type: 'log', level, message: `${callWords(target, method)}失败：${masked(said, secrets)}` })
     }
-    send({ type: 'result', call, ok: false, error: messageOf(error), ...detailsOf(error) })
+    send({ type: 'result', call, ok: false, error: masked(messageOf(error), secrets), ...detailsOf(error) })
   } finally {
     calls.delete(call)
   }
@@ -694,7 +722,9 @@ process.on('message', (data: KernelMessage) => {
       void invoke(data)
       break
     case 'cancel':
-      calls.get(data.call)?.abort(new Error('cancelled'))
+      calls
+        .get(data.call)
+        ?.abort(data.unwatched ? Object.assign(new Error('the app stopped watching'), { name: 'Unwatched' }) : new Error('cancelled'))
       break
     case 'reply': {
       const asked = requests.get(data.request)

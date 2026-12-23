@@ -195,8 +195,25 @@ describe('what the server says, in the app’s terms', () => {
     expect(runError(code, message, {}).message).toBe(words)
   })
 
+  it.each([
+    ['no_gpu', 'cuda'],
+    ['lora', 'model'],
+    ['encode', 'io'],
+    ['busy', 'engine_error'],
+    ['unknown_new_code', 'engine_error'],
+  ])('maps the server-only %s code to the actionable app code %s', (code, expected) => {
+    expect(runError(code, 'failed', {}).code).toBe(expected)
+  })
+
+  it('does not expose a local model path or credential from an engine error', () => {
+    const error = runError('model', 'could not open /private/models/token-secret.safetensors; token=abc123', {})
+    expect(error.message).toContain('无法加载模型：could not open 本地文件')
+    expect(error.message).not.toContain('token=abc123')
+    expect(error.message).not.toContain('/private/models/token-secret.safetensors')
+  })
+
   it('offers no fix for a failure that is not running out of memory', () => {
-    expect(runError('lora', 'bad.safetensors: no such file', { placed: 'gpu' })).toMatchObject({ code: 'lora', fixes: [] })
+    expect(runError('lora', 'bad.safetensors: no such file', { placed: 'gpu' })).toMatchObject({ code: 'model', fixes: [] })
   })
 
   it('fails a video too large for the GPU however placed as out of memory, saying what it needs, with no vram mode', () => {

@@ -664,7 +664,7 @@ describe('the ComfyUI backend', () => {
     expect(made.outputs).toMatchObject([{ width: 40, height: 30 }])
   })
 
-  it('reports why ComfyUI failed a workflow', async () => {
+  it('reports an actionable reason when ComfyUI runs out of memory', async () => {
     fake.play = playsOut(
       fake,
       {},
@@ -674,9 +674,9 @@ describe('the ComfyUI backend', () => {
       },
     )
     const backend = await backendOn(fake.url)
-    await expect(backend.generate(await requestFor({ model: 'sd_xl_base_1.0.safetensors' }), job().context)).rejects.toThrow(
-      'ComfyUI 运行失败（CheckpointLoaderSimple）：out of memory',
-    )
+    const request = await requestFor({ model: 'sd_xl_base_1.0.safetensors' })
+    await expect(backend.generate(request, job().context)).rejects.toThrow('ComfyUI 显存不足：减小图片尺寸或步数后重试')
+    await expect(backend.generate(request, job().context)).rejects.toMatchObject({ code: 'out_of_memory' })
   })
 
   it('takes a cancelled run off the queue and interrupts it, and no one else’s', async () => {
@@ -1181,7 +1181,7 @@ describe('the templates ComfyUI serves', () => {
         .map((m) => m.id),
     ).toEqual([MODEL])
     expect(logs.find((l) => l.includes('image_broken'))).toMatch(
-      /^left out 1 ComfyUI templates \(image_broken\): 读取失败：ComfyUI 出错（状态码 500）/,
+      /^left out 1 ComfyUI templates \(image_broken\): 读取失败：ComfyUI 执行失败：请检查模型、节点输入和 ComfyUI 日志/,
     )
   })
 

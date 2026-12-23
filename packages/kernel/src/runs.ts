@@ -10,8 +10,17 @@ import { equal, type Actor } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { RunProgress as Progress } from './backend'
+import { reasonOf } from './diskFloor'
 import type { Fix } from './gpu/fixes'
-import type { BackendSummary, RunKind, RunLane, RunState } from './shared/api'
+import {
+  RUN_FAILURE_CODES,
+  type BackendSummary,
+  type PartlyMade,
+  type RunFailureCode,
+  type RunKind,
+  type RunLane,
+  type RunState,
+} from './shared/api'
 import { failedAt, type FailedStep, type Link } from './shared/steps'
 import type { Account } from './shared/calls/worker'
 import { KernelError } from './shared/rpc'
@@ -47,19 +56,42 @@ export function laneAt(backend: Pick<BackendSummary, 'plugin' | 'cloud' | 'machi
   return LOCAL_LANE
 }
 
-/**
- * A run's failure with what the kernel can do about it (gpu/fixes.ts), and for a run of edit steps, the step it stopped
- * on; the queue offers the fixes with the message, and names the step.
- */
+export const failureCode = z.enum(RUN_FAILURE_CODES).catch('engine_error')
+
+/** What a run's failure carries besides its message, by name, as most of it is text a wrong place would take as well. */
+interface Failing {
+  /** What the kernel can do about it (gpu/fixes.ts), which the queue offers with the message. */
+  fixes?: Fix[] | undefined
+  /** The step a run of edit steps stopped on, which the queue names. */
+  step?: FailedStep | undefined
+  code?: string | undefined
+  /** The paid request it ended on, which stays open (`PaidRequest`), by id. */
+  request?: string | undefined
+  /** What it made before that; the node's next run makes the rest. */
+  partial?: PartlyMade | undefined
+  /** It ended without having failed, as one that had only a part to make. */
+  interrupted?: true
+}
+
+/** A run's failure. */
 export class RunFailure extends Error {
   override name = 'RunFailure'
   readonly fixes: Fix[]
   readonly step: FailedStep | undefined
+  readonly code: RunFailureCode | undefined
+  readonly request: string | undefined
+  readonly partial: PartlyMade | undefined
+  readonly interrupted: boolean
 
-  constructor(message: string, fixes: Fix[], step?: FailedStep) {
+  constructor(message: string, { fixes = [], step, code, request, partial, interrupted }: Failing = {}) {
     super(message)
     this.fixes = fixes
     this.step = step
+    this.code = code === undefined ? undefined : failureCode.parse(code)
+    this.request = request
+    this.partial = partial
+    // Its job may be done all the same.
+    this.interrupted = !!interrupted || request !== undefined
   }
 }
 
@@ -89,6 +121,25 @@ export const originSchema = z.object({
 export const originAccount = (origin: RunOrigin | undefined): Account | undefined =>
   origin?.account === undefined ? undefined : { id: origin.account, name: origin.accountName ?? origin.account }
 
+/**
+ * Why a run ends that the app only stops watching, as another project opens: its job at a platform runs on
+ * (`JobContext.signal`). `now`, as the person chose, one still waiting for the answer to its request ends without it.
+ */
+export class Unwatched extends Error {
+  override name = 'Unwatched'
+  readonly now: boolean
+
+  constructor(now = false) {
+    super()
+    this.now = now
+  }
+}
+
+/** A call to a plugin ended because its process did: stopped, turned off, updated, or crashed. */
+export class PluginGone extends Error {
+  override name = 'PluginGone'
+}
+
 export interface RunHooks {
   /** The run for a node now, started by `origin`, or why it cannot run. */
   job(node: string, kind: RunKind, origin?: RunOrigin): Run | string
@@ -99,6 +150,8 @@ export interface RunHooks {
    * of it in any lane, so it reads what they make.
    */
   reads?(node: string): string[]
+  /** A restored job may already be running at its provider while waiting here. */
+  cancelWaiting?(node: string): void
   changed(runs: RunState[]): void
   /**
    * What a generation of `node` is made from now, compared deeply (`madeFrom`): a failed generation keeps what it was
@@ -144,16 +197,20 @@ interface Job {
 /**
  * A failed run as it is kept across a restart (`KeptRuns`): what it did, why, the step it stopped on, the lane it was
  * in as `shownLane` tells it, and for a generation, what its node was made from (`RunHooks.madeFrom`). `interrupted`
- * marks a run the app stopped rather than one that failed, as one it was closed on.
+ * marks a run the app stopped rather than one that failed, as one it was closed on. `request` is the paid request it
+ * ended on, which stays open, and `partial` what it made before that.
  */
 export interface FailedRun {
   node: string
   kind: RunKind
   message: string
+  code?: RunFailureCode
   step?: FailedStep
   lane?: Lane
   from?: unknown
   interrupted?: true
+  request?: string
+  partial?: PartlyMade
 }
 
 /** A run that failed (`FailedRun`), with its place in the queue's order and what fixes it. */
@@ -181,6 +238,8 @@ interface Running {
 export class RunQueue {
   readonly #hooks: RunHooks
   readonly #waiting: Job[] = []
+  /** See `hold`. */
+  #held = false
   readonly #failed = new Map<string, Failure>()
   /** The nodes of the failures `states` last listed, to tell whether a change to the document lists other ones. */
   #listed = ''
@@ -244,16 +303,19 @@ export class RunQueue {
         ...(held ? { held } : {}),
       })
     }
-    for (const [node, { kind, message, fixes, step, lane, interrupted }] of this.#holding())
+    for (const [node, { kind, message, code, fixes, step, lane, interrupted, request, partial }] of this.#holding())
       states.push({
         node,
         state: 'failed',
         kind,
         message,
+        ...(code ? { code } : {}),
         ...(fixes.length ? { fixes: fixes.map(shownFix) } : {}),
         ...(step ? { step } : {}),
         ...(lane ? { lane } : {}),
         ...(interrupted ? { interrupted } : {}),
+        ...(request ? { request } : {}),
+        ...(partial ? { partial } : {}),
       })
     return states
   }
@@ -279,6 +341,11 @@ export class RunQueue {
     if (listed.join('\n') !== this.#listed) this.#changed()
   }
 
+  /** What the generation of `node` that is listed as failed made before it did. */
+  partial(node: string): PartlyMade | undefined {
+    return this.#holding().find(([id]) => id === node)?.[1].partial
+  }
+
   /** Fix `index` of those `node`'s failed run offers; undefined once it runs again, or for no such fix. */
   fix(node: string, index: number): Fix | undefined {
     return this.#failed.get(node)?.fixes[index]
@@ -295,11 +362,12 @@ export class RunQueue {
     if (this.#hooks.accountNeeded && origin?.account === undefined)
       throw new KernelError('invalid', 'a run must name the account it is for')
     for (const node of nodes) {
-      if (this.#has(node)) continue
-      this.#failed.delete(node)
+      if (this.has(node)) continue
       const seq = this.#next(node)
       const from = kind === 'generate' ? this.#hooks.madeFrom?.(node) : undefined
       const run = this.#hooks.job(node, kind, origin)
+      // Only now, as what the failed run had made (`partial`) is left out of the one that follows it.
+      this.#failed.delete(node)
       const made = from === undefined ? {} : { from }
       if (typeof run === 'string') this.#failed.set(node, { kind, message: run, seq, fixes: [], ...made })
       else {
@@ -317,7 +385,7 @@ export class RunQueue {
    * its node no longer has. A `paused` one is held until `unpause` lets it go.
    */
   add(node: string, run: Run, lane: Lane, origin?: RunOrigin, from?: unknown, paused = false): void {
-    if (this.#has(node)) return
+    if (this.has(node)) return
     this.#failed.delete(node)
     const made = from === undefined ? {} : { from }
     // It runs with the inputs it was made with, which it reads from no picture as it starts.
@@ -336,6 +404,12 @@ export class RunQueue {
     this.#pump()
   }
 
+  /** While `held`, no run that waits starts: the session is closing, or goes on after all once it is not. */
+  hold(held: boolean): void {
+    this.#held = held
+    this.#pump()
+  }
+
   /** Lets the held runs of `nodes` go (`add`), each in its place in its lane. */
   unpause(nodes: readonly string[]): void {
     const held = this.#waiting.filter((j) => j.paused && nodes.includes(j.node))
@@ -351,14 +425,17 @@ export class RunQueue {
    * long gone.
    */
   failures(): FailedRun[] {
-    return [...this.#failed].map(([node, { kind, message, step, lane, from, interrupted }]) => ({
+    return [...this.#failed].map(([node, { kind, message, code, step, lane, from, interrupted, request, partial }]) => ({
       node,
       kind,
       message,
+      ...(code ? { code } : {}),
       ...(step ? { step } : {}),
       ...(lane ? { lane } : {}),
       ...(from === undefined ? {} : { from }),
       ...(interrupted ? { interrupted } : {}),
+      ...(request ? { request } : {}),
+      ...(partial ? { partial } : {}),
     }))
   }
 
@@ -367,7 +444,7 @@ export class RunQueue {
    * a run or a failure by now. It holds as any failure does (`#holding`).
    */
   restore({ node, ...failed }: FailedRun): void {
-    if (this.#has(node) || this.#failed.has(node)) return
+    if (this.has(node) || this.#failed.has(node)) return
     this.#failed.set(node, { ...failed, seq: this.#next(node), fixes: [] })
     this.#changed()
   }
@@ -444,7 +521,8 @@ export class RunQueue {
     return this.#running.find((r) => r.job.run === run)?.job ?? this.#waiting.find((j) => j.run === run)
   }
 
-  #has(node: string): boolean {
+  /** Whether `node` has a run queued or under way. */
+  has(node: string): boolean {
     return this.#runningOf(node) !== undefined || this.#waiting.some((j) => j.node === node)
   }
 
@@ -453,12 +531,22 @@ export class RunQueue {
     await Promise.all(this.#running.flatMap((r) => r.ended ?? []))
   }
 
-  /** Stops a node's run, or takes it out of the queue, and forgets its failure. */
-  cancel(node: string): void {
+  /**
+   * Stops a node's run, or takes it out of the queue, and forgets its failure. A job at a platform takes a moment to end,
+   * and its run says so from the first.
+   */
+  cancel(node: string, reason: Error = new Error('cancelled')): void {
     const index = this.#waiting.findIndex((j) => j.node === node)
-    if (index >= 0) this.#waiting.splice(index, 1)
+    if (index >= 0) {
+      this.#waiting.splice(index, 1)
+      this.#hooks.cancelWaiting?.(node)
+    }
     this.#failed.delete(node)
-    this.#runningOf(node)?.abort.abort(new Error('cancelled'))
+    const running = this.#runningOf(node)
+    if (running && !running.abort.signal.aborted) {
+      running.abort.abort(reason)
+      running.progress = { ...running.progress, phase: '正在停止' }
+    }
     this.#changed()
     // A run that waited for the picture of one taken out of the queue goes now, and those behind it in its lane; once the
     // caller's other cancels are done, so one it cancels with this, as a session that closes does, is never sent first.
@@ -478,6 +566,7 @@ export class RunQueue {
    * starts nor keeps the runs after it waiting.
    */
   #pump(): void {
+    if (this.#held) return
     const busy = new Map<string, number>()
     for (const { job } of this.#running) busy.set(job.lane.id, (busy.get(job.lane.id) ?? 0) + 1)
     const ahead = new Set(this.#running.map((r) => r.job.node))
@@ -500,6 +589,7 @@ export class RunQueue {
     this.#running.push(running)
     this.#changed()
     const progress = (p: Progress) => {
+      if (running.abort.signal.aborted) return
       running.progress = p
       // Edit steps show the outputs they store, which a preview of the picture made before them would cover.
       if (p.step) delete running.preview
@@ -518,12 +608,16 @@ export class RunQueue {
           this.#failed.set(job.node, {
             // A generation that made its picture and stopped on an edit step failed as a run of steps, retried on its own.
             kind: error instanceof RunFailure && error.step ? 'steps' : job.kind,
-            message: error instanceof Error ? error.message : String(error),
+            message: reasonOf(error, this.#hooks.accountNeeded),
             seq: job.seq,
             fixes: error instanceof RunFailure ? error.fixes : [],
+            ...(error instanceof RunFailure && error.code ? { code: error.code } : {}),
             ...shownLane(job),
             ...(job.from === undefined ? {} : { from: job.from }),
             ...(error instanceof RunFailure && error.step ? { step: error.step } : {}),
+            ...(error instanceof RunFailure && error.interrupted ? { interrupted: true } : {}),
+            ...(error instanceof RunFailure && error.request ? { request: error.request } : {}),
+            ...(error instanceof RunFailure && error.partial ? { partial: error.partial } : {}),
           })
       })
       .finally(() => {

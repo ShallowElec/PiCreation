@@ -267,6 +267,7 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
       // Sharing others' projects is their owners' to do again: restoring the member does not bring it back.
       // The delete is done by now, so a worker that cannot be told for one project only leaves that kernel's client naming them until it is started again.
       for (const project of await o.projects.unshareAll(id)) {
+        o.kernels.tell({ type: 'revokeAccount', account: id, closed: `${account.name} 的账号已删除` }, project.id)
         try {
           await o.worker.nameAccounts(project)
         } catch (error) {
