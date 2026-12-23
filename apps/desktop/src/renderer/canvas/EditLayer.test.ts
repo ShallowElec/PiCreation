@@ -307,6 +307,13 @@ it.each<[string | undefined, string, number]>([
   expect(stepBadge(chain(base, [step], { s: output })[0]!, undefined)?.text).toBe(word)
 })
 
+it('a step says the run for another result of it failed, though the one it has is current', () => {
+  const step = { id: 's', on: true, kind: 'test.steps:x', version: 1, settings: {} }
+  const output = { asset: '9.png', width: 4, height: 4, made: { input: '1.png', step: callOf(step) } }
+  const [link] = chain('1.png', [step], { s: output })
+  expect([stepBadge(link!, undefined), stepBadge(link!, undefined, undefined, '显存不足')?.tip]).toEqual([null, '失败：显存不足'])
+})
+
 it('a step a run failed on says so while its engine starts again', () => {
   const step = { id: 's', on: true, kind: 'test.steps:x', version: 1, settings: {} }
   const check = { blocker: '正在启动引擎', cause: 'starting' as const }

@@ -26,13 +26,15 @@ export function stepBadge(
 ): { text: string; tone: 'neutral' | 'warn' | 'danger'; tip?: string } | null {
   if (link.step.on && running) return { text: `${Math.round(running.state === 'running' ? running.progress * 100 : 0)}%`, tone: 'neutral' }
   if (!link.step.on) return { text: '已停用', tone: 'neutral' }
-  // A step current now that the run comes to is out of date by then, as the run makes the picture it reads anew.
-  if (link.fresh && !queued) return null
+  const failure = failed === undefined ? null : { text: '失败', tone: 'danger' as const, tip: stateTip('失败', failed) }
+  // A step current now that the run comes to is out of date by then, as the run makes the picture it reads anew; one run
+  // again for another result fails with the one it has still current.
+  if (link.fresh && !queued) return failure
   const blocked = blockerWords(check)
   // An engine that stopped under a run is starting again meanwhile; that the run failed is what there is to know.
-  if (blocked && !(check?.cause === 'starting' && failed !== undefined))
-    return { text: blocked.word, tone: failingCause(check) || failed !== undefined ? 'danger' : 'neutral', tip: blocked.tip }
-  if (failed !== undefined) return { text: '失败', tone: 'danger', tip: stateTip('失败', failed) }
+  if (blocked && !(check?.cause === 'starting' && failure))
+    return { text: blocked.word, tone: failingCause(check) || failure ? 'danger' : 'neutral', tip: blocked.tip }
+  if (failure) return failure
   if (queued) return { text: '排队中', tone: 'neutral' }
   const word = stepWord(link)
   const why = WHY_STALE[word]
