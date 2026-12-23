@@ -42,6 +42,7 @@ import type {
 } from '@picreation/plugin-api'
 import { Comfy, type Image, type Queued, type SavedFile } from './client.ts'
 import { isEditor, onlyInPage, toApi, UNREADABLE, type Editor, type ObjectInfo } from './editor.ts'
+import { startFailure, stopFailure, type Failure } from './failure.ts'
 import { carried, Dropped, refsIn, rough, type Stored } from './importer.ts'
 import { ENV, Managed } from './managed.ts'
 import { imageInputsOf, marksOf, picturesLacking, type Marks } from './marks.ts'
@@ -182,6 +183,8 @@ type Kept = Queued & { server: string; managed: boolean; seed: number }
 export type Runner = Library & {
   url(idle: boolean): Promise<string | null>
   file(folder: string, name: string): string | undefined
+  /** Why it went down, once it stopped answering; undefined when it was stopped on request. */
+  ended(): Promise<string | undefined>
   nodes: Pick<Nodes, 'state' | 'add' | 'remove' | 'find' | 'listing'>
 }
 
@@ -364,7 +367,7 @@ export class ComfyBackend implements Backend {
           : []
       }),
     ]
-    const empty = 'ComfyUI 里没有模型：请把模型放进它的 models/checkpoints，或在插件设置中添加工作流文件夹'
+    const empty = 'ComfyUI 里没有模型：请把模型放进它的 models/checkpoints，或在「插件」中添加「工作流文件夹」'
     return {
       ready: !this.#problem && models.length > 0,
       ...(this.#problem ? { problem: this.#problem } : models.length ? {} : { problem: empty, noModels: true }),
@@ -436,7 +439,7 @@ export class ComfyBackend implements Backend {
     } catch (error) {
       problem = error instanceof Error ? error.message : String(error)
       if (!saved && this.#runner?.state().items.every((i) => i.state === 'available'))
-        problem = '未找到 ComfyUI：在「引擎与平台」中安装，或在插件设置中填写地址'
+        problem = '未找到 ComfyUI：在「引擎与平台」中安装，或填写「ComfyUI 地址」'
     }
     const files = [...(await this.#readWorkflows()), ...(offers ? await this.#savedApps(comfy) : [])]
     const templates = offers ? await this.#templatesOf(comfy) : []
@@ -983,7 +986,7 @@ export class ComfyBackend implements Backend {
     if (workflow) return workflow
     if (model.startsWith(SAVED)) throw new Error('找不到这个工作流：ComfyUI 里已没有保存它')
     if (DROPPED.test(model)) throw new Error('找不到这个工作流：拖入的工作流已被移除')
-    if (model.startsWith(WORKFLOW)) throw new Error('找不到这个工作流：它的文件夹已不在插件设置中')
+    if (model.startsWith(WORKFLOW)) throw new Error('找不到这个工作流：它的文件夹已不在「插件」的「工作流文件夹」中')
     if (model.startsWith(TEMPLATE)) throw new Error('找不到这个模板：ComfyUI 已不提供它')
     return undefined
   }
@@ -1134,13 +1137,19 @@ export class ComfyBackend implements Backend {
     this.#runs++
     try {
       return await this.#make(r, job, kept)
+    } catch (error) {
+      const gone = ['comfy_stopped', 'comfy_unreachable'].includes((error as Partial<Failure>).code ?? '')
+      const ended = gone && !job.credentials['url'] ? await this.#runner?.ended() : undefined
+      throw ended === undefined ? error : stopFailure(error as Error, ended)
     } finally {
       this.#runs--
     }
   }
 
   async #make(r: GenerateRequest, job: JobContext, kept: Kept | null): Promise<Made> {
-    const address = await this.#address(job.credentials['url'], this.#runs === 1)
+    const address = await this.#address(job.credentials['url'], this.#runs === 1).catch((error: unknown) => {
+      throw startFailure(error)
+    })
     const follow = { signal: job.signal, progress: job.progress, ...(r.preview ? { preview: r.preview } : {}) }
     const seed = kept?.seed ?? r.seed ?? randomInt(2 ** 32)
     let comfy = this.#comfy(kept?.server ?? address.url)
@@ -1165,12 +1174,13 @@ export class ComfyBackend implements Backend {
       images = kept && !gone ? await comfy.resume(kept, follow) : null
       if (!images) {
         comfy = this.#comfy(address.url)
+        const upload = (file: string) => comfy.upload(file, job.signal)
         const graph = await this.#graph(r, seed, async ({ init, mask, firstFrame, lastFrame, references }) => ({
-          ...(init ? { image: await comfy.upload(init.path) } : {}),
-          ...(mask ? { mask: await comfy.upload(mask) } : {}),
-          ...(firstFrame ? { first: await comfy.upload(firstFrame) } : {}),
-          ...(lastFrame ? { last: await comfy.upload(lastFrame) } : {}),
-          ...(references?.length ? { references: await Promise.all(references.map((file) => comfy.upload(file))) } : {}),
+          ...(init ? { image: await upload(init.path) } : {}),
+          ...(mask ? { mask: await upload(mask) } : {}),
+          ...(firstFrame ? { first: await upload(firstFrame) } : {}),
+          ...(lastFrame ? { last: await upload(lastFrame) } : {}),
+          ...(references?.length ? { references: await Promise.all(references.map(upload)) } : {}),
         }))
         images = await comfy.run(graph, follow, (queued) =>
           job.submitted({ ...queued, server: address.url, managed: address.managed, seed }),
@@ -1194,7 +1204,7 @@ export class ComfyBackend implements Backend {
         continue
       }
       const file = join(r.dir, `${i + 1}-${basename(image.filename)}`)
-      await comfy.download(image, file)
+      await comfy.download(image, file, job)
       if (mime) {
         const poster = await this.#poster(file, job.signal)
         outputs.push({ kind: 'video', file, mime, width: r.width, height: r.height, duration: r.duration!, fps: r.fps!, ...poster })

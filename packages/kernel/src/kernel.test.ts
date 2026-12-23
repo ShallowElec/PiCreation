@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
+import { access, chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -470,6 +470,56 @@ it('has no main backend: a backend named moss that has not reported holds back n
   }
 })
 
+it('logs what a plugin says, and says on the card what its run failed with, without the paths and keys in it', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const manifest = {
+    schemaVersion: 2,
+    id: 'test.local',
+    version: '0.1.0',
+    name: 'local',
+    engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+    host: 'host.mjs',
+    contributes: { backends: [{ id: 'local', name: 'local' }] },
+  }
+  await mkdir(join(dir, 'plugins', 'local'), { recursive: true })
+  await writeFile(join(dir, 'plugins', 'local', 'manifest.json'), JSON.stringify(manifest))
+  await writeFile(
+    join(dir, 'plugins', 'local', 'host.mjs'),
+    `export function activate(context) {
+      context.log(${JSON.stringify(`reads ${dir}/a.json, token=abc`)}, 'info')
+      context.backends.register({
+        id: 'local',
+        catalog: () => ({ ready: true, models: [{ id: 'm', name: 'M', tiers: ['high'] }], capabilities: ['text-to-image'],
+          vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
+        onCatalog: () => () => {},
+        check: async () => ({ ok: true }),
+        generate: async () => { throw new Error(${JSON.stringify(`cannot open ${dir}/a.png, token=abc`)}) },
+      })
+    }`,
+  )
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    pluginDirs: [join(dir, 'plugins')],
+    version: '1.2.3',
+  })
+  try {
+    const { backend } = await sessionOnce(kernel, 'backend', ({ backend }) => backend.models.length > 0 && !backend.starting)
+    const recipe = newPictureRecipe(defaultSettings([]), backend, '灯塔')
+    const params = { name: '灯塔', recipe, results: [], current: 0, size: 100, steps: [], outputs: {} }
+    const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    if (!outcome.ok) throw new Error(outcome.message)
+    await kernel.run([(outcome.result as { id: string }).id])
+    const { runs } = await sessionOnce(kernel, 'runs', ({ runs }) => runs.some((r) => r.state === 'failed'))
+    expect(runs).toMatchObject([{ message: 'cannot open a.png, token=••••' }])
+    const lines = (await kernel.logs()).entries.map((e) => e.message)
+    expect(lines).toEqual(expect.arrayContaining(['reads a.json, token=••••', '「灯塔」生成失败：cannot open a.png, token=••••']))
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it('is not starting for ever when a plugin declares a backend but has no code to run it', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const manifest = {
@@ -795,6 +845,24 @@ it('closes the open project it takes down, so a later change cannot save it in t
     }
     const file = JSON.parse(await readFile(join(taken[0]?.dir ?? '', 'project.json'), 'utf8')) as { version: number }
     expect(file.version).toBe(FORMAT - 1)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('goes on with a project that could not close, and lets go of it as the app stops all the same', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
+  const text = { command: 'node.create', args: { type: 'text', position: { x: 0, y: 0 }, params: { name: '提示词片段 1', text: '' } } }
+  try {
+    const project = join(dir, 'projects', 'a')
+    await withProject(project)
+    await kernel.openProject(project)
+    vi.spyOn(Session.prototype, 'close').mockRejectedValue(new Error('磁盘已满'))
+    await expect(kernel.admin('projects.downgrade', [{ to: FORMAT - 1 }])).rejects.toThrow('磁盘已满')
+    expect(await kernel.execute(text)).toMatchObject({ ok: true })
+    await kernel.close()
+    await expect(access(join(project, LOCK))).rejects.toMatchObject({ code: 'ENOENT' })
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

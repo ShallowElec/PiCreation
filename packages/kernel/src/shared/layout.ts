@@ -71,7 +71,8 @@ export const cardFootprint = (r: Rect): Rect => ({
  * a new card's place, the toolbar and the wires keep it free, and a hovered or selected card covers nothing below it. A
  * picture selected alone grows no further: its prompt field scrolls past what the row leaves it (`.node.card2d
  * .card2d-line .card2d-field` in canvas2d.css), the inspector has the whole of it, and its results and a failed run's
- * reason are drawn over its media (`.card2d-over`).
+ * reason are drawn over its media (`.card2d-over`). The line that says what a result did not follow takes 24 px more,
+ * out of `CARD_GAP` while the row has two rows.
  */
 export const CONTROL_ROW = 80
 

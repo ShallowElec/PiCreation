@@ -15,6 +15,8 @@ Read on 2026-11-24:
 - 模型价格: https://www.volcengine.com/docs/82379/1544106; 模型列表: https://www.volcengine.com/docs/82379/1330310
 - 下线公告: https://ark.volcengine.com/region:cn-beijing/docs/model-deprecation-notice (Seedream 4.0 250828, 4.5, 5.0 260128 and Seedance 1.0 went out of service on 2026-11-24)
 
+What becomes of a task that is cancelled or lost, read on 2026-12-23 in https://ark.volcengine.com/region:cn-beijing/docs/cancel-or-delete-video-generation-tasks-api, https://docs.volcengine.com/docs/ark/get-video-generation-task-api?lang=zh and https://ark.volcengine.com/region:cn-beijing/docs/model-pricing: `DELETE` cancels only a `queued` task, is not supported for a `running` one, and deletes the record of a finished one, so the backend asks where a task stands before it cancels. Only a video that was made is charged. A cancelled task shows as `cancelled` for 24 hours. Submitting takes no idempotency key, and the docs name no page that lists tasks, so there is no `jobsUrl`.
+
 Not settled by the docs:
 
 - The pixel size of a 720p video at each ratio; the sizes offered are 1280×720 and 720×1280, from the token formula's example, and Ark's own `ratio` decides.

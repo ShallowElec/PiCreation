@@ -18,6 +18,11 @@ it.each<[string, AskDetail, string[]]>([
     ['四张图', '合计', '¥2.00'],
   ],
   [
+    'a part of the costs that nobody knows the price of',
+    { type: 'costs', rows: [{ label: '待确认', cost: [], unpriced: true }], total: [{ amount: 2, currency: 'CNY' }] },
+    ['<td>价格未知</td>', '¥2.00 + 价格未知'],
+  ],
+  [
     'a step whose effect this page does not know as the strongest one',
     { type: 'steps', steps: [{ text: '发布', effect: 'publish' as never }] },
     ['发布', 'aria-label="删除或覆盖"'],

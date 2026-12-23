@@ -8,8 +8,9 @@
  */
 import { join } from 'node:path'
 import type { Backend, BackendCatalog, Capability, GenerateRequest, JobContext, Made, PluginContext } from '@picreation/plugin-api'
+import { runError } from './failure.ts'
 import { choicesFrom, RULES, videoFolders, type Found } from './models.ts'
-import { estimate, progressOf, runError, serverCall, videoCall, vramMode, type ServerCall } from './request.ts'
+import { estimate, progressOf, serverCall, videoCall, vramMode, type ServerCall } from './request.ts'
 import { Server, ServerError } from './server.ts'
 import { readFolder, videoRow, type VideoRow } from './video.ts'
 
@@ -28,6 +29,7 @@ const SCHEDULERS = ['normal', 'karras']
  */
 const PLATFORM = 'Diffusers 本地引擎需要 Linux 或 Windows 上的 NVIDIA 显卡'
 const NO_MODELS = '未找到可用的模型：在「模型库」中导入 SD 1.5、SDXL 模型文件或 diffusers 文件夹'
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const unsupported = () => (process.platform === 'linux' || process.platform === 'win32' ? undefined : PLATFORM)
 
 interface Hello {
@@ -81,10 +83,7 @@ class DiffusersBackend implements Backend {
   async envChanged(): Promise<void> {
     const look = ++this.#looks
     await this.#stop()
-    const unready = await this.#context.python.ready(ENV).then(
-      () => undefined,
-      (error: unknown) => (error instanceof Error ? error.message : String(error)),
-    )
+    const unready = await this.#context.python.ready(ENV).then(() => undefined, messageOf)
     if (look !== this.#looks) return
     this.#unready = unready
     this.#changed()
@@ -107,7 +106,7 @@ class DiffusersBackend implements Backend {
       const row = await readFolder(m.path).then(
         (config) => (config ? videoRow(config) : null),
         (error: unknown) => {
-          this.#context.log(`无法读取视频模型 ${m.path} 的配置：${error instanceof Error ? error.message : String(error)}`, 'warn')
+          this.#context.log(`无法读取视频模型 ${m.path} 的配置：${messageOf(error)}`, 'warn')
           return null
         },
       )
@@ -180,6 +179,12 @@ class DiffusersBackend implements Backend {
     if (platform) throw new Error(platform)
     // Asked at each start, so a run says why the environment is not ready now, not when the catalog last heard.
     const python = await this.#context.python.ready(ENV)
+    return this.#launch(python).catch((error: unknown) => {
+      throw runError('start', messageOf(error))
+    })
+  }
+
+  async #launch(python: string): Promise<Server> {
     const server = await Server.start(this.#context.process, python, this.#context.dataDir)
     try {
       const hello = await server.request<Hello>('hello')
@@ -246,21 +251,26 @@ class DiffusersBackend implements Backend {
   }
 
   async #make<T extends Answer>({ method, params }: ServerCall, { signal, progress }: JobContext): Promise<T> {
-    const server = await this.#ready()
-    if (signal.aborted) throw signal.reason
-    const started = server.request<T>(method, params, (event) => progress(progressOf(event)))
-    const cancel = () => void server.request('cancel', { id: started.id }).catch(() => undefined)
-    signal.addEventListener('abort', cancel, { once: true })
+    let cancel: (() => void) | undefined
+    let ran = false
     try {
+      const server = await this.#ready()
+      ran = true
+      if (signal.aborted) throw signal.reason
+      const started = server.request<T>(method, params, (event) => progress(progressOf(event)))
+      cancel = () => void server.request('cancel', { id: started.id }).catch(() => undefined)
+      signal.addEventListener('abort', cancel, { once: true })
       const made = await started
       // Where the driver does not say what each process holds (Windows), this is how the kernel knows.
       this.#context.gpu.holding(made.reserved)
       return made
     } catch (error) {
       if (signal.aborted) throw signal.reason
-      throw error instanceof ServerError ? runError(error.code, error.message, error.data) : error
+      if (error instanceof ServerError) throw runError(error.code, error.message, error.data, params)
+      // What kept a server from starting says so itself; only one that ran has exited.
+      throw ran ? runError('exited', messageOf(error)) : error
     } finally {
-      signal.removeEventListener('abort', cancel)
+      if (cancel) signal.removeEventListener('abort', cancel)
     }
   }
 }

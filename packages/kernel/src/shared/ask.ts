@@ -17,7 +17,8 @@ export type AskDetail =
   | { type: 'fact'; label: string; value: string }
   | { type: 'link'; url: string; label: string }
   | { type: 'steps'; steps: { text: string; effect: Effect; cost?: Cost[] }[] }
-  | { type: 'costs'; rows: { label: string; cost: Cost[] }[]; total: Cost[] }
+  /** `unpriced`: part of the row has a price nobody knows, which its `cost` and the `total` leave out. */
+  | { type: 'costs'; rows: { label: string; cost: Cost[]; unpriced?: boolean }[]; total: Cost[] }
   | { type: 'image'; asset: string }
   | { type: 'diff'; before: string; after: string }
 
@@ -26,7 +27,7 @@ export type AskDetail =
  * provider a login's question is for, which the Agent page asks under that provider's row.
  */
 export interface AskOrigin {
-  kind: 'budget' | 'agent' | 'plan' | 'undo' | 'delete' | 'login' | 'plugin' | 'provider' | 'external' | 'machine'
+  kind: 'budget' | 'agent' | 'plan' | 'undo' | 'delete' | 'login' | 'plugin' | 'provider' | 'external' | 'machine' | 'project'
   label: string
   node?: string
   provider?: string

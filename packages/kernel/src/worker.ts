@@ -615,7 +615,7 @@ export function workerRoutes({
   persons: () => PersonPlugin[]
   /** The free bytes of its disk below which it takes no new job and no download a kernel client starts; 0 for none. */
   floor: number
-  /** An engine's words as the worker tells them to a client, its paths cut out (`withoutPaths`). */
+  /** An engine's words as the worker tells them to a client, without its paths and keys (`shownWith`). */
   told: (text: string) => string
   importers: {
     /** Those of the plugins the worker runs and its kernel clients do not (`ServerState.importers`). */

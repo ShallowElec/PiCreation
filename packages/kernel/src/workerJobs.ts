@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import type { GenerateRequest, Made, Progress } from '@picreation/plugin-api'
 import { appendWhole } from './append'
 import type { FileStore } from './fileStore'
+import { saidOf } from './said'
 import type { Principal } from './shared/auth'
 import { reasonOf } from './shared/reason'
 import { KernelError } from './shared/rpc'
@@ -32,6 +33,7 @@ import {
   type QueuedJob,
 } from './shared/calls/worker'
 import type { UsageLine } from './workerUsage'
+import { RUN_FAILURE_CODES, type RunFailureCode } from './shared/api'
 
 /** How long a job and its files are kept once its client acknowledged it. */
 const ACKED_MS = 24 * 3600_000
@@ -48,6 +50,12 @@ const HEARD_AFTER = 3
 /** How many jobs one account may have queued at once. */
 const QUEUED_MAX = 20
 
+/** Only categories the controller understands cross the worker boundary. */
+const failureCode = (error: unknown): RunFailureCode | undefined => {
+  const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined
+  return RUN_FAILURE_CODES.find((allowed) => allowed === code)
+}
+
 /** Who calls on the jobs: the client its token is, and whether it is the admin, who reaches every job. */
 export interface Caller {
   client: string
@@ -59,6 +67,9 @@ export const callerOf = (principal: Principal | undefined): Caller => ({
   client: principal?.id ?? 'owner',
   admin: !principal || principal.scopes.includes('admin'),
 })
+
+/** What a job made, as its journal holds it: its files in the store. */
+type Kept = Pick<Extract<JobEvent, { type: 'done' }>, 'outputs' | 'seed' | 'cost' | 'note'>
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref())
 
@@ -437,7 +448,7 @@ export class WorkerJobs {
       this.#endTurn(running)
       return running.gpuMs / 1000
     }
-    let made: { outputs: JobOutput[]; seed?: number; cost?: Made['cost'] }
+    let made: Kept
     try {
       made = await this.#deps.run(
         job.backend,
@@ -462,8 +473,16 @@ export class WorkerJobs {
       const status = signal.aborted ? 'cancelled' : 'failed'
       const held = this.#used(job, gpuSeconds(), status)
       if (status === 'cancelled') return this.#recordSurely(job, { type: status, gpuSeconds: held })
-      const reason = reasonOf(error)
-      return this.#recordSurely(job, { type: status, reason: this.#deps.told?.(reason) ?? reason, gpuSeconds: held })
+      const told = (text: string) => this.#deps.told?.(text) ?? text
+      const code = failureCode(error)
+      const said = saidOf(error)
+      return this.#recordSurely(job, {
+        type: status,
+        reason: told(reasonOf(error)),
+        ...(code ? { code } : {}),
+        ...(said === undefined ? {} : { said: told(said) }),
+        gpuSeconds: held,
+      })
     }
     await this.#recordSurely(job, { type: 'done', ...made, gpuSeconds: this.#used(job, gpuSeconds(), 'done') })
   }
@@ -499,7 +518,7 @@ export class WorkerJobs {
   }
 
   /** Puts what a run made into the store, numbering its files in order, a video's poster after the video. */
-  async #keep(made: Made): Promise<{ outputs: JobOutput[]; seed?: number; cost?: Made['cost'] }> {
+  async #keep(made: Made): Promise<Kept> {
     let index = 0
     const keep = async (file: string): Promise<JobFile> => ({ index: index++, ...(await this.#deps.store.keep(file)) })
     const outputs: JobOutput[] = []
@@ -510,7 +529,12 @@ export class WorkerJobs {
         outputs.push({ ...video, ...kept, poster: await keep(poster) })
       } else outputs.push({ ...output, ...kept } as JobOutput)
     }
-    return { outputs, ...(made.seed !== undefined ? { seed: made.seed } : {}), ...(made.cost ? { cost: made.cost } : {}) }
+    return {
+      outputs,
+      ...(made.seed !== undefined ? { seed: made.seed } : {}),
+      ...(made.cost ? { cost: made.cost } : {}),
+      ...(made.note ? { note: made.note } : {}),
+    }
   }
 
   /**
@@ -687,8 +711,12 @@ export class WorkerJobs {
     await this.#deps.store.sweep(referenced, now)
   }
 
-  /** Stops recording: the worker is stopping, and what is running is reported interrupted at the next start. */
-  close(): void {
+  /**
+   * Stops recording: the worker is stopping, and what is running is reported interrupted at the next start. Settles once
+   * nothing more is written to the journals.
+   */
+  async close(): Promise<void> {
     this.#closed = true
+    await Promise.all([...this.#jobs.values()].map((job) => job.writing))
   }
 }

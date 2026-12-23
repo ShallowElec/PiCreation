@@ -33,7 +33,7 @@ import { assetsOf, namedHere, placed, settledIn, withoutSources, type Copied } f
 import { gridNames, howMany } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { stepFieldsOf } from '../registry'
-import { holds, noteSending, type Store } from '../store'
+import { holds, noteSending, type State, type Store } from '../store'
 import { dismiss, toast } from '../toast'
 import { saveAll } from '../unsaved'
 import { ASK_TO_EDIT } from '../ui/labels'
@@ -466,6 +466,17 @@ export function latestPrompt(store: Store, id: string): string {
   return recipe ? promptOf(doc, id, { ...recipe, prompt: latestOwn(id, recipe) }).text : ''
 }
 
+/**
+ * The name of grid cell `p` once `patch` is in its recipe `current`; undefined for a picture that is none, or whose name
+ * stays. It follows the cell's values, so a cell changed in place never names what it no longer is, until the user names it.
+ */
+function cellRenamed({ backend }: Pick<State, 'backend'>, p: ImageParams, current: Recipe, patch: Partial<Recipe>): string | undefined {
+  if (!p.recipe || !p.gridAxes) return undefined
+  const names = gridNames(backend)
+  const now = cellName({ ...current, ...patch }, p.gridAxes, backend, names)
+  return now !== null && p.name === cellName(p.recipe, p.gridAxes, backend, names) ? now : undefined
+}
+
 export async function setRecipe(store: Store, id: string, patch: Partial<Recipe>): Promise<void> {
   const p = readImage(store.state.doc.nodes[id])
   if (!p?.recipe) return
@@ -474,14 +485,9 @@ export async function setRecipe(store: Store, id: string, patch: Partial<Recipe>
   // Only the fields that changed go to main, which merges them into its own copy of the recipe.
   const args: { id: string; recipe: Partial<Recipe>; name?: string } = { id, recipe: patch }
   // The name follows the description until the user names the picture.
-  if (patch.prompt !== undefined && p.name === nameFromPrompt(p.recipe.prompt)) args.name = nameFromPrompt(patch.prompt)
-  else if (p.gridAxes) {
-    // A grid cell's name follows its values the same way, so a cell changed in place never names what it no longer is.
-    const { backend } = store.state
-    const names = gridNames(backend)
-    const now = cellName({ ...current, ...patch }, p.gridAxes, backend, names)
-    if (now !== null && p.name === cellName(p.recipe, p.gridAxes, backend, names)) args.name = now
-  }
+  const follows = patch.prompt !== undefined && p.name === nameFromPrompt(p.recipe.prompt)
+  const name = follows ? nameFromPrompt(patch.prompt!) : cellRenamed(store.state, p, current, patch)
+  if (name !== undefined) args.name = name
   const { prompt } = patch
   if (prompt !== undefined) sentPrompts.set(id, prompt)
   await send('image.setRecipe', args)
@@ -493,14 +499,18 @@ export async function setRecipe(store: Store, id: string, patch: Partial<Recipe>
 
 /**
  * Sets each picture of `changes` to its recipe there, as one undo step: an edit of several selected at once. Only the
- * fields that differ go to main, and a picture none differ in is left out.
+ * fields that differ go to main, and a picture none differ in is left out. A grid's cell is named after its values, as
+ * `setRecipe` does.
  */
 export async function setRecipes(store: Store, changes: { id: string; recipe: Recipe }[]): Promise<void> {
   const items = changes.flatMap(({ id, recipe }) => {
-    const current = readImage(store.state.doc.nodes[id])?.recipe
+    const p = readImage(store.state.doc.nodes[id])
+    const current = p?.recipe
     if (!current) return []
     const changed = Object.entries(recipe).filter(([k, v]) => JSON.stringify(current[k as keyof Recipe]) !== JSON.stringify(v))
-    return changed.length ? [{ id, recipe: Object.fromEntries(changed) }] : []
+    if (!changed.length) return []
+    const name = cellRenamed(store.state, p, current, recipe)
+    return [{ id, recipe: Object.fromEntries(changed), ...(name === undefined ? {} : { name }) }]
   })
   if (items.length) await send('image.setRecipes', { items })
 }

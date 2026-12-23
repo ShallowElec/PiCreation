@@ -1074,7 +1074,7 @@ describe('Backends', () => {
         '「B」现在没有模型「M」',
       ],
       ['the backend chosen for it, though that one is not ready', [{ a: ['m'], b: ['m'], bReady: false }, { m: 'b' }], '引擎没有安装'],
-      ['the backend chosen for it, though that one has not reported yet', [{ a: ['m'], b: null }, { m: 'b' }], '引擎启动中'],
+      ['the backend chosen for it, though that one has not reported yet', [{ a: ['m'], b: null }, { m: 'b' }], '正在启动引擎'],
       ['nowhere while several offer it and none is chosen', [{ a: ['m'], b: ['m'] }], '「M」可以在A、B运行：先在「运行于」中选择'],
       ['nowhere when none offers it, naming it while another model can run', [{ a: ['n'], b: [] }], '没有能运行「m」的引擎或平台'],
       ['nowhere when none offers it and no model can run', [{ a: [], b: [] }], '还没有能生成的模型'],
@@ -1748,11 +1748,15 @@ describe('Backends', () => {
         {},
         '「云端」能抠图：先在「引擎与平台」中填写「云端」的API 密钥',
       ],
-      ['a backend that may offer it is still starting', { active: [r], local: [] }, {}, '引擎启动中，稍后重试'],
     ])('a task is refused with a reason when %s', async (_, models, overrides, reason) => {
       const check = vi.fn()
       expect(await tasks(models, { check }, 'c').checkTask(call(overrides))).toEqual({ ok: false, reason })
       expect(check).not.toHaveBeenCalled()
+    })
+
+    it('a task that a backend still starting may take is refused as one to ask again', async () => {
+      const backends = tasks({ active: [r], local: [] }, { check: vi.fn() }, 'c')
+      expect(await backends.checkTask(call())).toEqual({ ok: false, reason: '正在启动引擎', starting: true })
     })
 
     it('a task is refused as offered by none, not as still to come, once a backend that never reported has dropped out', async () => {
@@ -2349,6 +2353,33 @@ describe('each person’s keys and choices', () => {
     const call = (account: string): TaskCall => ({ task: 'remove-background', recipe, width: 64, height: 64, account })
     const [a, b] = [await backends.checkTask(call('a')), await backends.checkTask(call('b'))]
     expect([a.ok, b.ok]).toEqual([true, false])
+  })
+
+  it('never hands a job sent to a platform to a replacement of its plugin for the same model', async () => {
+    const { backends, sent } = server({ a: 'sk-a' }, [M])
+    const from = { index: 0, sent: { to: { backend: 'cloud', plugin: 'previous', platform: '云端' } } }
+    await expect(backends.runner(files).generate({ ...job([]), account: 'a' }, { ...hooks(), from })).rejects.toThrow(
+      '「云端」插件没有在运行',
+    )
+    expect(sent).toEqual([])
+  })
+
+  it.each<[string, { plugin: string; key?: string }, string, unknown[][]]>([
+    [
+      'asks the platform’s own plugin where a job stands, with the key of whose it is',
+      { plugin: 'c', key: 'sk-a' },
+      'completed',
+      [['cloud', { id: 'r1' }, { apiKey: 'sk-a' }]],
+    ],
+    ['asks no replacement of the plugin a job was sent by', { plugin: 'other', key: 'sk-a' }, 'unknown', []],
+    ['asks nothing without a key', { plugin: 'c' }, 'unknown', []],
+  ])('%s', async (_, { plugin, key }, status, asked) => {
+    const query = vi.fn(async () => 'completed' as const)
+    const { backends } = server(key ? { a: key } : {}, [M])
+    backends.attach([{ id: 'cloud', name: '云端', plugin: 'c', version: '1.0.0' }], { query } as unknown as BackendCalls)
+    backends.catalog('cloud', offering(true, [M]))
+    expect(await backends.query({ backend: 'cloud', plugin, platform: '云端' }, { id: 'r1' }, 'a')).toBe(status)
+    expect(query.mock.calls).toEqual(asked)
   })
 
   it.each([

@@ -339,6 +339,11 @@ export class ModelLibrary {
     }
   }
 
+  /** The folders models are looked for in, without how many each holds, which `state` counts. */
+  folders(): string[] {
+    return this.#folders ? [this.dir, ...this.#saved.imports.map((i) => i.path)] : []
+  }
+
   /** The models on this machine, which its plugins can use. */
   list(): ModelEntry[] {
     return this.#entries
