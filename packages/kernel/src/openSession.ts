@@ -9,7 +9,8 @@ import { gpuRunner } from './gpu/fixes'
 import { KeptRuns } from './keptRuns'
 import { LEDGER, Ledger } from './ledger'
 import type { KernelParts } from './parts'
-import { Project } from './project'
+import { ASSETS, folderThere, Project } from './project'
+import { hasProject } from './projects'
 import { laneAt } from './runs'
 import { Session } from './session'
 import { readImage } from './shared/image'
@@ -23,7 +24,10 @@ import { newPictureRecipe } from './shared/standing'
  * that was open, they hold what that session's runs left and spent as they stopped.
  */
 export async function openSession(parts: KernelParts, dir: string, name: string): Promise<() => Promise<Session>> {
-  const { dataDir, version, logs } = parts
+  const { dataDir, version, logs, projects } = parts
+  // One made here only now is not the one that was in this folder before. With its `assets/` there it is that one, which
+  // lost its file.
+  if (!(await hasProject(dir)) && !(await folderThere(join(dir, ASSETS)))) await projects.newIn(dir)
   const project = await Project.open(dir, name, version, (message) => logs.add('kernel', 'warn', message))
   const keptFile = KeptRuns.fileOf(dataDir, dir)
   await mkdir(dirname(keptFile), { recursive: true })

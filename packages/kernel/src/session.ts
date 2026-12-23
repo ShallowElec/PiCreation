@@ -633,10 +633,15 @@ export class Session {
    * open, as the pages are told of what is spent.
    */
   chargeAgain(): void {
-    const due = this.#kept.due()
-    for (const entry of due) this.#book(entry)
-    for (const { id, origin, title, node, cost, charged } of this.#paid.all())
-      if (charged && cost && !due.some((d) => d.request === id)) this.#charge(origin, title, node, [cost], true, id)
+    const charged = this.#chargedAlone()
+    for (const entry of this.#kept.due()) this.#book(entry)
+    for (const { id, origin, title, node, cost } of charged) this.#charge(origin, title, node, [cost], true, id)
+  }
+
+  /** The requests that were paid for and have no entry waiting: the ledger has theirs, unless it is one from before that. */
+  #chargedAlone() {
+    const due = new Set(this.#kept.due().map((entry) => entry.request))
+    return this.#paid.all().flatMap((r) => (r.charged && r.cost && !due.has(r.id) ? [{ ...r, cost: r.cost }] : []))
   }
 
   /** Puts `entry` in the ledger, and keeps it beside the project until the ledger has it on disk. */
@@ -2099,7 +2104,8 @@ export class Session {
       this.#uncarried = true
       return
     }
-    const due = this.#kept.due().filter((d) => !runs.some((e) => e.request === d.request))
+    const again = [...this.#kept.due(), ...this.#chargedAlone().map((r) => ({ request: r.id, cost: [r.cost] }))]
+    const due = again.filter((d) => !runs.some((e) => e.request === d.request))
     this.#carried(
       unpaid(
         recorded,

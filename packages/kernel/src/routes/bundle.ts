@@ -52,15 +52,18 @@ export async function unpackProject(
   await refuseFolderGone(folder, await jailed(by.principal, workspace.ownOf(root)))
   const leaving = await leave(by)
   const { dir, name, document, manifest } = await unpackBundle(archive, folder, (base) => projects.freeName(base, folder, account))
-  const opened = await openProject(dir, name, by, leaving).catch(async (error: unknown) => {
-    // Imported once more, it is to be the only copy. One that is open by now stays, as only what follows failed, and so
-    // does one on a server, whose gateway may have it on its list.
-    if (!gateway && !projects.isOpen(dir))
-      await rm(dir, { recursive: true, force: true }).catch((left: unknown) =>
-        logs.add('kernel', 'warn', `could not remove ${dir}: ${String(left)}`),
-      )
-    throw error
-  })
+  const opened = await projects
+    .newIn(dir)
+    .then(() => openProject(dir, name, by, leaving))
+    .catch(async (error: unknown) => {
+      // Imported once more, it is to be the only copy. One that is open by now stays, as only what follows failed, and so
+      // does one on a server, whose gateway may have it on its list.
+      if (!gateway && !projects.isOpen(dir))
+        await rm(dir, { recursive: true, force: true }).catch((left: unknown) =>
+          logs.add('kernel', 'warn', `could not remove ${dir}: ${String(left)}`),
+        )
+      throw error
+    })
   const info = backends.info(account)
   const found = plugins.info().plugins
   return {

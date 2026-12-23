@@ -86,7 +86,7 @@ let dir: string
 let server: Server
 let kernel: Kernel
 
-const start = async (options: Pick<KernelOptions, 'principalHeader' | 'people' | 'gateway'> = {}) => {
+const start = async (options: Pick<KernelOptions, 'principalHeader' | 'people' | 'gateway' | 'sampleBoard'> = {}) => {
   kernel = await createKernel({
     ...options,
     dataDir: join(dir, 'data'),
@@ -670,6 +670,117 @@ it('what the first of two pictures cost is put down when the ledger could not be
   platform.stuck = 0
   await start()
   await arrived('picture', id, 2)
+}, 60_000)
+
+/** Has a picture paid for whose file its platform does not give yet: its card, its request, and the folder of its project. */
+async function unfetched(): Promise<{ id: string; request: string; at: string }> {
+  platform.file = 403
+  const id = await add('picture', 1, 'Q')
+  await kernel.run([id])
+  const { id: request } = await lost(id)
+  const { project, spent } = await kernel.session()
+  expect(spent).toEqual([{ amount: 0.6, currency: 'USD' }])
+  return { id, request, at: project.dir }
+}
+
+/** Deletes the project in `at` as a person does in their file manager, off the list too. */
+async function deletedByHand(at: string): Promise<void> {
+  await kernel.newProject()
+  await kernel.forgetProject(at)
+  await rm(at, { recursive: true })
+}
+
+it.each<[string, (at: string) => Promise<unknown>, number[]]>([
+  [
+    'a new project, once that one was deleted,',
+    async (at) => {
+      await kernel.newProject()
+      await kernel.trashProject(at)
+      await kernel.newProject()
+    },
+    [],
+  ],
+  ['a new project, once that one was deleted by hand,', (at) => deletedByHand(at).then(() => kernel.newProject()), []],
+  [
+    'a folder made anew by hand and opened',
+    async (at) => {
+      await deletedByHand(at)
+      await mkdir(at)
+      await kernel.openProject(at)
+    },
+    [],
+  ],
+  [
+    'a project imported from the file of that one, whose costs it has,',
+    async (at) => {
+      const { path } = await kernel.exportProject({ folder: dir })
+      await deletedByHand(at)
+      await kernel.importProject({ path: path! })
+    },
+    [0.6],
+  ],
+])(
+  '%s has no request of the project that was in its folder before, nor its costs',
+  async (_, remake, spent) => {
+    const { at } = await unfetched()
+    await remake(at)
+    const now = await kernel.session()
+    expect([now.project.dir, now.openRequests, now.spent.map((c) => c.amount)]).toEqual([at, [], spent])
+  },
+  60_000,
+)
+
+it('a project deleted with a picture still to fetch has it to fetch once restored beside the one made in its place', async () => {
+  const { id, request, at } = await unfetched()
+  await kernel.newProject()
+  const { batch } = await kernel.trashProject(at)
+  await kernel.newProject()
+  await kernel.restoreProject(batch)
+  await kernel.openProject(`${at} 3`)
+  platform.file = 200
+  await kernel.reconnect(request)
+  await arrived('picture', id)
+}, 60_000)
+
+it('a project that lost its file alone still has the request for the picture it paid for', async () => {
+  const { request, at } = await unfetched()
+  await kernel.newProject()
+  await kernel.forgetProject(at)
+  await rm(join(at, 'project.json'))
+  await kernel.openProject(at)
+  expect(await open()).toMatchObject([{ id: request, homeless: true }])
+}, 60_000)
+
+it('an empty project is kept as the sample opens while the picture deleted from it may still cost money', async () => {
+  const { path: sampleBoard } = await kernel.exportProject({ folder: dir })
+  await kernel.close()
+  await start({ sampleBoard: sampleBoard! })
+  platform.takesCancel = false
+  const id = await ordered('picture')
+  await kernel.execute({ command: 'node.delete', args: { ids: [id] } })
+  await soon(async () => expect(await open()).toMatchObject([{ status: 'stopped', homeless: true }]))
+  const { dir: at } = (await kernel.session()).project
+  await kernel.openSampleBoard()
+  await kernel.openProject(at)
+  expect(await open()).toMatchObject([{ status: 'stopped', homeless: true }])
+}, 60_000)
+
+it('what the first picture cost counts once with the list of requests of an earlier day and its line gone from the ledger', async () => {
+  const { id, request, at } = await unfetched()
+  const [file, earlier] = [await runsFile(), join(dir, 'earlier.json')]
+  // Asked for in vain once more, the request is written down again, by now without the entry the ledger has.
+  await kernel.reconnect(request)
+  await lost(id)
+  await soon(async () => expect(await readFile(file, 'utf8')).not.toContain('"due"'))
+  await copyFile(file, earlier)
+  platform.file = 200
+  await kernel.reconnect(request)
+  await arrived('picture', id)
+  await kernel.close()
+  await copyFile(earlier, file)
+  await rm(join(at, 'agent', 'ledger.jsonl'))
+  await start()
+  expect((await kernel.session()).spent).toEqual([{ amount: 0.6, currency: 'USD' }])
 }, 60_000)
 
 it('a picture that came as an address, with no job, arrives though the project is closed before its file is there', async () => {

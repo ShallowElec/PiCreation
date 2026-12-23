@@ -7,7 +7,7 @@
  * them. And the project's failed runs (`RunQueue.failures`), so a picture whose run failed still says why after a restart.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { readFile, rename } from 'node:fs/promises'
+import { readFile, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { ProjectDocument } from '@picreation/core'
@@ -241,6 +241,11 @@ export class KeptRuns {
     await rename(KeptRuns.fileOf(dataDir, from), KeptRuns.fileOf(dataDir, to)).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== 'ENOENT') throw error
     })
+  }
+
+  /** Deletes what is kept in the data folder `dataDir` for the project that was in `project`, which is gone for good. */
+  static async drop(dataDir: string, project: string): Promise<void> {
+    await rm(KeptRuns.fileOf(dataDir, project), { force: true })
   }
 
   /**
