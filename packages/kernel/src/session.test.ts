@@ -2501,6 +2501,19 @@ describe('Session', () => {
       expect(Object.keys(image()?.outputs ?? {})).toEqual(['a'])
     })
 
+    it('names on a failed run the step it was asked to go up to, or once that is removed, the one it stopped on', async () => {
+      const [stops, pressed, after] = [step('a', BLOCKED), step('b'), step('c')]
+      const { session, id, idle } = await edited([stops, pressed, after])
+      session.runSteps(id, undefined, [], 'b')
+      await idle()
+      const asked = session.runs.states()
+      expect(session.execute({ command: 'image.setSteps', args: { id, steps: [stops, after] } }, undefined)).toMatchObject({ ok: true })
+      expect([asked, session.runs.states()]).toMatchObject([
+        [{ state: 'failed', until: 'b', step: { id: 'a' } }],
+        [{ state: 'failed', until: 'a', step: { id: 'a' } }],
+      ])
+    })
+
     it('names on a failed run the step it stopped on, the picture that step read and its call as it ran', async () => {
       const blocked = step('b', BLOCKED)
       const { run, runs, image } = await edited([step('a'), blocked])

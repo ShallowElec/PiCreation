@@ -710,7 +710,7 @@ export class Session {
     this.#weighed.set(node, { cost: [...weighed, ...ordered], until, free, shown })
     if (ordered.length) this.#bought.set(node, ordered)
     try {
-      this.runs.start([node], 'steps', origin, shown)
+      this.runs.start([node], 'steps', origin, shown, until)
     } finally {
       this.#weighed.delete(node)
     }
@@ -1202,7 +1202,7 @@ export class Session {
     }
     this.#weighed.set(node, { cost: [], until: of.step, collects: true, shown: sentTo(request, this.#stepJob(node, p, null, []).recipe) })
     try {
-      this.runs.start([node], 'steps', origin)
+      this.runs.start([node], 'steps', origin, undefined, of.step)
     } finally {
       this.#weighed.delete(node)
     }

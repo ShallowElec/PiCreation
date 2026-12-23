@@ -197,6 +197,18 @@ describe('RunQueue', () => {
     expect([states(), again.states()]).toEqual([listed, listed])
   })
 
+  it('a failed run of edit steps keeps how far it was asked to go, for its fix too, also after a restart', async () => {
+    const free: Fix = { label: '释放显存', action: { kind: 'free', plugin: 'other' } }
+    const job = () => () => Promise.reject(new RunFailure('显存不足', { fixes: [free] }))
+    const runs = new RunQueue({ job, lane: () => LOCAL_LANE, changed: () => {} })
+    runs.start(['a'], 'steps', undefined, undefined, 's1')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const again = queue()
+    for (const failure of runs.failures()) again.runs.restore(failure)
+    expect([runs.states(), again.states()]).toMatchObject([[{ state: 'failed', until: 's1' }], [{ state: 'failed', until: 's1' }]])
+    expect(runs.fix('a', 0)).toEqual({ kind: 'steps', until: 's1', fix: free })
+  })
+
   it.each([
     [
       'ends for one that goes where it offers instead, which begins after it',

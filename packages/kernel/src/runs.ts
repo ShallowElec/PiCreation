@@ -22,7 +22,7 @@ import {
   type RunState,
 } from './shared/api'
 import { givesWay, type Offer, type ShownPlaces } from './shared/places'
-import { failedAt, type FailedStep, type Link } from './shared/steps'
+import { failedAt, staleUpTo, type FailedStep, type Link } from './shared/steps'
 import { saidOf } from './said'
 import type { Account } from './shared/calls/worker'
 import { KernelError } from './shared/rpc'
@@ -208,6 +208,8 @@ interface Job {
   /** Its place in the order runs were queued in, which tells it from the node's runs before and after it. */
   seq: number
   lane: Lane
+  /** For a run of edit steps, the step it was asked to go up to, if one was. */
+  until?: string
   /** The nodes it reads the pictures of (`RunHooks.reads`). */
   reads: string[]
   origin?: RunOrigin
@@ -226,8 +228,9 @@ interface Job {
 }
 
 /**
- * A failed run as it is kept across a restart (`KeptRuns`): what it did, why, the step it stopped on, the lane it was
- * in as `shownLane` tells it, and for a generation, what its node was made from (`RunHooks.madeFrom`). `interrupted`
+ * A failed run as it is kept across a restart (`KeptRuns`): what it did, why, the step it stopped on and the one it was
+ * asked to go up to (`until`), the lane it was in as `shownLane` tells it, and for a generation, what its node was made
+ * from (`RunHooks.madeFrom`). `interrupted`
  * marks a run the app stopped rather than one that failed, as one it was closed on. `request` is the paid request it
  * ended on, which stays open, `partial` what it made before that, and `retry` and `instead` what the person may press
  * for money (`Failing`).
@@ -239,6 +242,7 @@ export interface FailedRun {
   code?: RunFailureCode
   said?: string
   step?: FailedStep
+  until?: string
   retry?: Offer
   instead?: Offer
   lane?: Lane
@@ -278,8 +282,8 @@ export class RunQueue {
   /** See `hold`. */
   #held = false
   readonly #failed = new Map<string, Failure>()
-  /** The nodes of the failures `states` last listed, to tell whether a change to the document lists other ones. */
-  #listed = ''
+  /** The failures `states` last listed (`#listing`), to tell whether a change to the document lists other ones. */
+  #listed = '[]'
   /** The newest run queued for each node, kept once it ends. */
   readonly #latest = new Map<string, number>()
   readonly #listeners = new Set<() => void>()
@@ -343,7 +347,9 @@ export class RunQueue {
         ...(held ? { held } : {}),
       })
     }
-    for (const [node, { kind, message, code, said, fixes, step, retry, instead, lane, interrupted, request, partial }] of this.#holding())
+    for (const [node, failure] of this.#holding()) {
+      const { kind, message, code, said, fixes, step, retry, instead, lane, interrupted, request, partial } = failure
+      const until = this.#upTo(node, failure)
       states.push({
         node,
         state: 'failed',
@@ -353,6 +359,7 @@ export class RunQueue {
         ...(said ? { said } : {}),
         ...(fixes.length ? { fixes: fixes.map(shownFix) } : {}),
         ...(step ? { step } : {}),
+        ...(until === undefined ? {} : { until }),
         ...(retry === undefined ? {} : { retry }),
         ...(instead === undefined ? {} : { instead }),
         ...(lane ? { lane } : {}),
@@ -360,6 +367,7 @@ export class RunQueue {
         ...(request ? { request } : {}),
         ...(partial ? { partial } : {}),
       })
+    }
     return states
   }
 
@@ -376,12 +384,26 @@ export class RunQueue {
   }
 
   /**
-   * Lists the runs again when a change to the document has put a failure out of date, or an undo brought one back.
+   * The step running the failed steps of `node` again goes up to: the one asked for, or once nothing up to that is left
+   * to run, as it was removed, the one the run stopped on.
+   */
+  #upTo(node: string, { until, step }: Failure): string | undefined {
+    const links = until === undefined ? undefined : this.#hooks.steps?.(node)
+    return links && !staleUpTo(links, until).length ? (step?.id ?? until) : until
+  }
+
+  /**
+   * Lists the runs again when a change to the document has put a failure out of date, an undo brought one back, or the
+   * step one was to go up to is gone.
    * Called after each change to the document.
    */
   recheck(): void {
-    const listed = this.#holding().map(([node]) => node)
-    if (listed.join('\n') !== this.#listed) this.#changed()
+    if (this.#listing() !== this.#listed) this.#changed()
+  }
+
+  /** The failures as they are listed now, each with how far running it again goes. */
+  #listing(): string {
+    return JSON.stringify(this.#holding().map(([node, failure]) => [node, this.#upTo(node, failure)]))
   }
 
   /** What the generation of `node` that is listed as failed made before it did. */
@@ -389,11 +411,13 @@ export class RunQueue {
     return this.#holding().find(([id]) => id === node)?.[1].partial
   }
 
-  /** Fix `index` of those `node`'s failed run offers, and the kind of run to start again; undefined once it runs again, or for no such fix. */
-  fix(node: string, index: number): { kind: RunKind; fix: Fix } | undefined {
+  /** Fix `index` of those `node`'s failed run offers, and the run to start again; undefined once it runs again, or for no such fix. */
+  fix(node: string, index: number): { kind: RunKind; until?: string; fix: Fix } | undefined {
     const failed = this.#failed.get(node)
     const fix = failed?.fixes[index]
-    return fix && { kind: failed.kind, fix }
+    if (!fix) return undefined
+    const until = this.#upTo(node, failed)
+    return { kind: failed.kind, ...(until === undefined ? {} : { until }), fix }
   }
 
   /** The newest preview PNG of `node`'s run; null when it is not running or has none yet. */
@@ -403,9 +427,10 @@ export class RunQueue {
 
   /**
    * Queues each node not already queued or running; a node runs one thing at a time, whatever its kind. A run that gives
-   * way to one going where `shown` says (`givesWay`) is called off for it.
+   * way to one going where `shown` says (`givesWay`) is called off for it. A run of edit steps goes `until` one of them,
+   * which its job takes from who starts it and its failure keeps.
    */
-  start(nodes: string[], kind: RunKind = 'generate', origin?: RunOrigin, shown?: ShownPlaces): void {
+  start(nodes: string[], kind: RunKind = 'generate', origin?: RunOrigin, shown?: ShownPlaces, until?: string): void {
     // Every caller that starts a run knows who for, so one that does not is the kernel's bug, not the person's mistake.
     if (this.#hooks.accountNeeded && origin?.account === undefined)
       throw new KernelError('invalid', 'a run must name the account it is for')
@@ -421,7 +446,7 @@ export class RunQueue {
       const run = this.#hooks.job(node, kind, origin)
       // Only now, as what the failed run had made (`partial`) is left out of the one that follows it.
       this.#failed.delete(node)
-      const made = from === undefined ? {} : { from }
+      const made = { ...(from === undefined ? {} : { from }), ...(until === undefined ? {} : { until }) }
       if (typeof run === 'string') this.#failed.set(node, { kind, message: run, seq, fixes: [], ...made })
       else {
         const reads = kind === 'generate' ? (this.#hooks.reads?.(node) ?? []) : []
@@ -479,13 +504,14 @@ export class RunQueue {
    */
   failures(): FailedRun[] {
     return [...this.#failed].map(
-      ([node, { kind, message, code, said, step, retry, instead, lane, from, interrupted, request, partial }]) => ({
+      ([node, { kind, message, code, said, step, until, retry, instead, lane, from, interrupted, request, partial }]) => ({
         node,
         kind,
         message,
         ...(code ? { code } : {}),
         ...(said ? { said } : {}),
         ...(step ? { step } : {}),
+        ...(until === undefined ? {} : { until }),
         ...(retry === undefined ? {} : { retry }),
         ...(instead === undefined ? {} : { instead }),
         ...(lane ? { lane } : {}),
@@ -613,7 +639,7 @@ export class RunQueue {
 
   #changed(): void {
     const states = this.states()
-    this.#listed = states.flatMap((s) => (s.state === 'failed' ? [s.node] : [])).join('\n')
+    this.#listed = this.#listing()
     this.#hooks.changed(states)
     for (const listener of this.#listeners) listener()
   }
@@ -675,6 +701,7 @@ export class RunQueue {
             ...(said === undefined ? {} : { said }),
             ...shownLane(job),
             ...(job.from === undefined ? {} : { from: job.from }),
+            ...(job.until === undefined ? {} : { until: job.until }),
             ...(error instanceof RunFailure && error.step ? { step: error.step } : {}),
             ...(error instanceof RunFailure && error.interrupted ? { interrupted: true } : {}),
             ...(error instanceof RunFailure && error.request ? { request: error.request } : {}),

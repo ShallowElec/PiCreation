@@ -22,7 +22,7 @@ const FIXES: Fix[] = [
 
 /**
  * The calls over a fake PythonEnvs that lists plugin `picreation.a`'s one environment, the plugin turned on or off,
- * and a session whose node `n` failed with FIXES, and node `s` on its edit steps with the same.
+ * and a session whose node `n` failed with FIXES, and node `s` on its edit steps, run up to `s1`, with the same.
  */
 function serve(enabled = true) {
   const contributions = new Contributions(APP_MANIFEST, () => {})
@@ -58,7 +58,7 @@ function serve(enabled = true) {
       fix: (node: string, index: number) => {
         const kind = node === 'n' ? ('generate' as const) : node === 's' ? ('steps' as const) : undefined
         const fix = FIXES[index]
-        return kind && fix && { kind, fix }
+        return kind && fix && { kind, ...(kind === 'steps' ? { until: 's1' } : {}), fix }
       },
     },
     execute: vi.fn((_request: Request, _principal: Principal | undefined): Outcome => ({ ok: true, result: undefined, rev: 1 })),
@@ -152,10 +152,11 @@ describe('runtimes routes', () => {
     )
   })
 
-  it('applyFix starts the edit steps again, not the picture, when it was they that failed', async () => {
+  it('applyFix starts the edit steps again, not the picture, up to the one that was asked for, when it was they that failed', async () => {
     const { spend, call } = serve()
     await call('applyFix', 's', 0)
-    expect(spend.run.mock.calls).toEqual([[expect.objectContaining({ kind: 'steps', nodes: ['s'] })]])
+    // Nothing the page showed goes with it, so a step that costs money stops with its price.
+    expect(spend.run.mock.calls).toEqual([[{ actor: 'user', account: 'owner', kind: 'steps', nodes: ['s'], until: 's1' }]])
   })
 
   it("applyFix lets a person who may edit and run change the recipe, as their own step, but not free another runtime's memory", async () => {

@@ -149,6 +149,7 @@ const failedSchema = z.object({
   code: failureCode.optional(),
   said: z.string().optional(),
   step: failedStepSchema.optional(),
+  until: z.string().optional(),
   retry: offerSchema.optional(),
   instead: offerSchema.optional(),
   lane: z.object({ id: z.string(), slots: z.int().min(1) }).optional(),

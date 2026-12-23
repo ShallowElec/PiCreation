@@ -336,7 +336,8 @@ export type RunState =
    * the kernel can do about the failure, each `applyFix(node, index)` away, then the run goes again; one with a
    * `machine` is the person's to do on that machine's card, and one with a `url` at that address in their browser, which
    * the page opens instead. `step` is the edit step a run of steps stopped on; none when it stopped before reaching one,
-   * such as on a picture with nothing to edit. `retry` is what the button that runs it again does where that is not the
+   * such as on a picture with nothing to edit; `until` the one it was asked to go up to, as running it again does, or
+   * without it all of them. `retry` is what the button that runs it again does where that is not the
    * same once more, as it costs more than was shown (`offerWords`), and `instead` what may be pressed beside it, as the
    * run waited for an engine that did not start (`EngineWait`).
    * `lane` is where it was, as for a queued run; absent too for one refused before it was queued.
@@ -355,6 +356,7 @@ export type RunState =
       said?: string
       fixes?: { label: string; machine?: string; url?: string }[]
       step?: FailedStep
+      until?: string
       retry?: Offer
       instead?: Offer
       lane?: RunLane
