@@ -118,6 +118,12 @@ function atLeast(have: string, need: string): boolean {
 export const cardsOf = (variant: Variant | null | undefined, devices: GpuDevice[]): GpuDevice[] =>
   variant === 'cuda12' ? devices.filter((d) => d.vendor === 'nvidia') : devices
 
+/** Whether CUDA's build is `offered` and the NVIDIA driver runs it: once that was all it took to recommend it. */
+function runsCuda(devices: GpuDevice[], offered: Variant[]): boolean {
+  const driver = cardsOf('cuda12', devices)[0]?.driver
+  return !!driver && offered.includes('cuda12') && atLeast(driver, CUDA12_DRIVER)
+}
+
 /**
  * The build to suggest among those `offered`: Metal where there is one (Apple), CUDA for an NVIDIA driver that runs
  * it, Vulkan for any other GPU (and an NVIDIA one whose driver is too old for CUDA, or that is too small for a model
@@ -125,9 +131,7 @@ export const cardsOf = (variant: Variant | null | undefined, devices: GpuDevice[
  */
 export function recommend(devices: GpuDevice[], offered: Variant[]): Variant | null {
   if (offered.includes('metal')) return 'metal'
-  const nvidia = cardsOf('cuda12', devices)
-  const driver = nvidia[0]?.driver
-  if (driver && offered.includes('cuda12') && atLeast(driver, CUDA12_DRIVER) && !runsMore(devices, nvidia)) return 'cuda12'
+  if (runsCuda(devices, offered) && !runsMore(devices, cardsOf('cuda12', devices))) return 'cuda12'
   if (devices.some((d) => d.vendor !== 'apple') && offered.includes('vulkan')) return 'vulkan'
   return offered.includes('cpu') ? 'cpu' : null
 }
@@ -187,6 +191,8 @@ export class Engines implements Library {
   /** The build that runs in place of the one in use until the app opens again, as that one could not be tried, and why. */
   #instead: { dir: string; problem: string } | undefined
   #recommended: Variant | null = null
+  /** The builds that may be in use with no choice noted and yet not by hand: the CPU's, and CUDA's where it was recommended. */
+  #unasked: Variant[] = ['cpu']
   /** Settles once the GPUs answered, or did not. */
   #asked: Promise<void> = Promise.resolve()
   /** Builds being unpacked after their download. */
@@ -212,7 +218,9 @@ export class Engines implements Library {
     // Without the GPUs' answer nothing is marked recommended; the builds can still be installed.
     this.#asked = this.#hooks.devices().then(
       (devices) => {
-        this.#recommended = recommend(devices, Object.keys(this.#offered) as Variant[])
+        const offered = Object.keys(this.#offered) as Variant[]
+        this.#recommended = recommend(devices, offered)
+        if (runsCuda(devices, offered)) this.#unasked = ['cpu', 'cuda12']
         this.#changed()
       },
       (error: Error) => this.#hooks.log(`could not look at the GPUs: ${error.message}`, 'warn'),
@@ -270,14 +278,14 @@ export class Engines implements Library {
   }
 
   /**
-   * Whether the build in use is the one the person chose by hand. Where no choice was noted, as before this was kept, only
-   * the CPU's may have come by itself on a machine that is to have another.
+   * Whether the build in use is the one the person chose by hand. Where no choice was noted, as before this was kept, it
+   * is on a machine that is to have another, unless it may have come by itself.
    */
   #byHand(): boolean {
     const { active, chosen } = this.#kept
     const variant = this.#installed.find((e) => e.dir === active)?.variant
     if (variant === undefined || chosen === RECOMMENDED) return false
-    return chosen === undefined ? variant !== 'cpu' && variant !== this.#recommended : variant === chosen
+    return chosen === undefined ? !this.#unasked.includes(variant) && variant !== this.#recommended : variant === chosen
   }
 
   /** The build a model's download brings (`needed`) while it is not there, and what that may fetch as it starts, in words. */

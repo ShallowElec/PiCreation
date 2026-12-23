@@ -230,6 +230,11 @@ describe('the models sd-server runs', () => {
     expect(found.runs.get(model.path)!.unfit).toBe(unfit)
   })
 
+  it('says which build runs a model that is too large only for the cards of the build in use', () => {
+    const [small, radeon] = [card(4), card(16, { vendor: 'other' })]
+    expect(choicesFrom([KLEIN], ALL, [small], [small, radeon]).models[0]!.unfit).toBe('CUDA 版只用 NVIDIA 显卡，改用 Vulkan 版')
+  })
+
   it('makes videos with a Wan GGUF, which the library takes for a picture model by its folder', () => {
     const found = choicesFrom([WAN], HEADERS)
     expect(found.runs.get(WAN.path)!.kind).toBe('video')

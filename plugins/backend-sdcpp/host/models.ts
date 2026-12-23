@@ -464,10 +464,24 @@ function familyOf(m: ModelEntry, header: ModelHeader | undefined): { id?: string
 }
 
 /**
- * The models among `entries` that sd-server runs on the machine's `devices`, with what `headers`, by path, says of them.
- * Without `devices`, as when a driver does not answer, none is too large.
+ * Why a model that needs `least` does not run on `devices`, those of `all` the machine's that the build in use runs on.
+ * Only CUDA's leaves any out, and only Vulkan's runs on those.
  */
-export function choicesFrom(entries: ModelEntry[], headers: ReadonlyMap<string, ModelHeader> = new Map(), devices?: GpuDevice[]): Found {
+function unfitFor(least: Least, devices: GpuDevice[], all: GpuDevice[]): string | undefined {
+  const needs = tooSmall(atMost(devices), least)
+  return needs && (tooSmall(atMost(all), least) ? `该模型${needs}` : 'CUDA 版只用 NVIDIA 显卡，改用 Vulkan 版')
+}
+
+/**
+ * The models among `entries` that sd-server runs on `devices`, those of `all` the machine's that the build in use runs
+ * on, with what `headers`, by path, says of them. Without `devices`, as when a driver does not answer, none is too large.
+ */
+export function choicesFrom(
+  entries: ModelEntry[],
+  headers: ReadonlyMap<string, ModelHeader> = new Map(),
+  devices?: GpuDevice[],
+  all = devices,
+): Found {
   const parts = new Map(Object.values(FAMILIES).flatMap((f) => f.parts.map((p) => [p, partOf(p, entries, headers)])))
   const found: Found = { models: [], runs: new Map(), has: new Set([...parts].flatMap(([p, file]) => (file ? [p.name] : []))) }
   for (const m of entries) {
@@ -494,8 +508,9 @@ export function choicesFrom(entries: ModelEntry[], headers: ReadonlyMap<string, 
       }
     }
     const { capabilities, imageInputs, takes, limits, steps, shift, least } = family
-    const needs = least && devices && tooSmall(atMost(devices), least)
-    const unfit = unsupported ? `stable-diffusion.cpp 不能运行 ${unsupported}` : needs && `该模型${needs}`
+    const unfit = unsupported
+      ? `stable-diffusion.cpp 不能运行 ${unsupported}`
+      : least && devices && unfitFor(least, devices, all ?? devices)
     const lacking = !unfit && missing.length > 0
     const taken = unfit ? undefined : family.taken?.(m, header)
     if (id && !unsupported) found.has.add(id)

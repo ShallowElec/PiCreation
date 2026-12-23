@@ -298,6 +298,14 @@ describe('a machine with an engine from before the app noted what the person cho
     expect([cuda.brings(), cuda.cards([small, radeon])]).toEqual([undefined, [small, radeon]])
   })
 
+  it.each([
+    ['one its driver runs, recommended then', '580.97', { build: 'Vulkan 版引擎' }],
+    ['one its driver is too old for, picked by hand', '472.12', undefined],
+  ])('brings the build for a larger card beside a small NVIDIA one where CUDA’s is in use from before: %s', async (_, driver, brought) => {
+    const engines = await (await machine('cuda12', nvidia(driver))).again([{ ...nvidia(driver), totalBytes: 4 * 2 ** 30 }, radeon])
+    expect(engines.brings()).toEqual(brought)
+  })
+
   it('uses a build installed by hand beside the recommended one, which may not start', async () => {
     const engines = await (await machine('cuda12', nvidia('580.97'))).again()
     engines.download('engine:vulkan')
