@@ -7,6 +7,7 @@ import {
   pictureLength,
   playedCut,
   sourceSchema,
+  tied,
   type Cut,
   type DrawnSound,
   type FilmClip,
@@ -296,9 +297,9 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     if (readOnly || !(await editor.flush())) throw new Error('请先保存剪辑')
     if (!(await api.filmHasSound(clip.source!.asset))) throw new Error('视频没有原声')
     if (!editor.isCurrent(film)) throw new Error('剪辑已变更，请重试')
-    const nextId = randomId()
-    update(editCut(cut, { type: 'detachAudio', clip: clip.id, nextId }))
-    setSelected(nextId)
+    const next = editCut(cut, { type: 'detachAudio', clip: clip.id, nextId: randomId() })
+    update(next)
+    setSelected(next.sounds.find(({ source, start }) => !source && tied(start)?.[0] === clip.id)!.id)
   }
   const transcribe = async (sound: DrawnSound, language: 'auto' | 'zh' | 'en', signal: AbortSignal) => {
     if (!mayTranscribe || readOnly || !(await editor.flush())) throw new Error('请先保存剪辑')

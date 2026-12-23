@@ -5,6 +5,7 @@ import {
   detached,
   framesLeft,
   inPointAfter,
+  laidOut,
   playedCut,
   type Caption,
   type Cut,
@@ -388,7 +389,13 @@ export function Inspector({
               max={4}
               step={0.05}
               disabled={unavailable}
-              why={detached(cut).has(clip.id) ? '声音在自己的轨道上，在那里调音量' : undefined}
+              why={
+                !detached(cut).has(clip.id)
+                  ? undefined
+                  : detached({ sounds: [...laidOut(cut).sounds.values()].map(({ item }) => item) }).has(clip.id)
+                    ? '声音在自己的轨道上，在那里调音量'
+                    : '原声已被剪掉，点「分离音频」恢复'
+              }
               onValue={(volume) => (volume < 0 || volume > 4 ? fail('音量范围为 0 到 4') : updateClip(clip, { volume }))}
             />
             <NumberField

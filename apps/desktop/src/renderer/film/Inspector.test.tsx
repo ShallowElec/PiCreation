@@ -402,7 +402,7 @@ it('ties a sound to a picture, lets go of it and deletes it', async () => {
 
 it('shows a clip’s own sound without a file while the clip is a still, and copies nothing of it', async () => {
   const own = { id: 'own', track: 'dialogue' as const, frames: 48, volume: 1, fadeIn: 0, fadeOut: 0 }
-  const { props, page } = render({ cut: { ...cut, sounds: [{ ...own, start: ['picture', 0, 'cut'] }] }, selected: 'own' })
+  const { props, page } = render({ cut: { ...cut, sounds: [{ ...own, start: ['picture', 0, 'cut', 'own'] }] }, selected: 'own' })
   expect(page.text()).toContain('原声')
   expect(page.text()).toContain('无素材')
   await page.click('复制片段')
@@ -418,14 +418,17 @@ it('writes a caption as it is shown, as far as its words are heard', async () =>
   expect(props.onEdit).toHaveBeenLastCalledWith({ type: 'writeCaption', caption: 'caption', text: '潮退了。' })
 })
 
-it('offers no volume of a clip whose own sound is on a track', () => {
+it.each([
+  ['', 0, '声音在自己的轨道上，在那里调音量'],
+  [', also when edits have left nothing of it', 60, '原声已被剪掉，点「分离音频」恢复'],
+])('offers no volume of a clip whose own sound is on a track%s', (_, start, tip) => {
   const own = { id: 'own', track: 'dialogue' as const, frames: 48, volume: 1, fadeIn: 0, fadeOut: 0 }
-  const { page } = render({ cut: { ...cut, sounds: [{ ...own, start: ['picture', 0, 'cut'] }] } })
+  const { page } = render({ cut: { ...cut, sounds: [{ ...own, start: ['picture', start, 'cut', 'own'] }] } })
   expect(page.valueOf('音量')).toBe('0')
   expect(page.tagged('input').find((input) => input['aria-label'] === '音量')).toMatchObject({
     'aria-disabled': 'true',
     readOnly: '',
-    'data-tip': '声音在自己的轨道上，在那里调音量',
+    'data-tip': tip,
   })
 })
 

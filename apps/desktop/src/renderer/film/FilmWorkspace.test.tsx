@@ -193,6 +193,22 @@ it('detaches the sound of a clip as soon as its video is known to have one', asy
   expect(shown.headings()).toContain('混音')
 })
 
+it('opens the sound of a clip that detaching has brought back', async () => {
+  const store = page()
+  const edited = film()
+  const cut = edited.episodes[0]!.cuts[0]!
+  cut.clips[0]!.source = record.video
+  const plain = { track: 'effects', volume: 1, fadeIn: 0, fadeOut: 0 } as const
+  cut.sounds.push({ ...plain, id: 'lost', start: [cut.clips[0]!.id, 60, 'cut', 'own'], frames: 5 })
+  store.set({ doc: documentOf(edited) })
+  vi.spyOn(api, 'execute').mockReturnValue(new Promise(() => undefined))
+  vi.spyOn(api, 'filmHasSound').mockResolvedValue(true)
+  const shown = mount(<FilmWorkspace store={store} />)
+  await shown.click('灯塔，48 帧')
+  await shown.click('分离音频')
+  expect(shown.headings()).toContain('混音')
+})
+
 it('says of an export that waits for others that it is queued, with no measure of it, and lets it be cancelled', async () => {
   const cancelFilm = vi.spyOn(api, 'cancelFilm').mockResolvedValue(undefined)
   const shown = mount(<FilmWorkspace store={page(job({ state: 'queued', progress: 0 }))} />)
