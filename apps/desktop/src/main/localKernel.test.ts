@@ -1,7 +1,9 @@
 import type { Principal } from '@picreation/kernel/shared/auth'
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { afterEach, expect, it, vi } from 'vitest'
-import { LocalKernel, type Reliance } from './localKernel'
+import { AppWindow } from './appWindow'
+import { LocalKernel, rejoin, type Reliance } from './localKernel'
+import type { Shown } from './senders'
 
 const token = (kind: Principal['kind'], scopes: Principal['scopes'], expiresAt: number | null = null): Principal => ({
   id: kind,
@@ -162,4 +164,27 @@ it('leaves a kernel that ended by itself down once it is not needed', async () =
   const { local, did } = kernel(NOTHING)
   await Promise.all([local.stop(), local.ended('已退出')])
   expect(did).toEqual(['stop'])
+})
+
+const LOCAL: Shown = { page: 'local', origin: 'http://127.0.0.1:47620' }
+const OVER_SSH = { url: 'http://127.0.0.1:47700', ssh: {} }
+const SERVER: Shown = { page: 'server', origin: OVER_SSH.url }
+
+it.each<[string, { shown: Shown; loaded?: boolean; moved?: boolean; tunnel?: string }, (typeof OVER_SSH | null)[]]>([
+  ['stays on the same port', { shown: LOCAL }, []],
+  ['is loaded on another port', { shown: LOCAL, moved: true }, [null]],
+  ['is loaded again when it had not loaded as the kernel ended', { shown: LOCAL, loaded: false }, [null]],
+  ['of a server stays when its tunnel is where it was', { shown: SERVER, tunnel: OVER_SSH.url }, []],
+  ['of a server is loaded where its tunnel is now', { shown: SERVER, tunnel: 'http://127.0.0.1:47701' }, [OVER_SSH]],
+])('the page under a kernel started again %s', async (_, { shown, loaded = true, moved = false, tunnel }, expected) => {
+  const window = new AppWindow<{ webContents: object; isDestroyed(): boolean; destroy(): void }>()
+  const opened = await window.move(
+    async () => shown,
+    () => ({ webContents: {}, isDestroyed: () => false, destroy: () => undefined }),
+  )
+  if (!loaded) window.notLoaded(opened!)
+  const showed: (typeof OVER_SSH | null)[] = []
+  const open = async () => ({ url: tunnel ?? '' })
+  await rejoin(moved, { window, current: OVER_SSH, open, show: (server) => void showed.push(server) })
+  expect(showed).toEqual(expected)
 })

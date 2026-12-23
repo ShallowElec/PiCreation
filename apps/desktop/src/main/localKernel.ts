@@ -11,6 +11,7 @@ import type { Principal } from '@picreation/kernel/shared/auth'
 import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import { staysBilling, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { Restarts } from '@picreation/kernel/shared/restarts'
+import type { Shown } from './senders'
 
 /** What could rely on the kernel besides the window: who reaches it, and the work under way on it. */
 export interface Reliance extends Work {
@@ -36,6 +37,36 @@ function reliedOn({ tokens, remote, machines, colab, runs, turns, film, download
   // One that cannot be told of may be there.
   const gpus = colab.held.length + colab.pending.length > 0 || colab.unread !== undefined
   return paired || remote || machines.some(staysBilling) || gpus || working
+}
+
+/** What `rejoin` moves: the window, and the servers it can show. */
+interface Joined<Server extends { url: string; ssh?: unknown }> {
+  window: { window: unknown; shown: Shown; blank: boolean }
+  /** The server the window is on, if any. */
+  current: Server | undefined
+  /** Opens the tunnel to a server again and answers where it is reached now. */
+  open(server: Server): Promise<{ url: string }>
+  /** Loads the page of a server, or this machine's with null, in a new window. */
+  show(server: Server | null): void
+}
+
+/**
+ * Joins the window to the kernel started again, on another port than before if it `moved`. A page of this machine's
+ * finds it by itself on the same port, unless it was still loading as the kernel ended, and a server's page its server
+ * once the tunnel there is back on its own.
+ */
+export async function rejoin<Server extends { url: string; ssh?: unknown }>(
+  moved: boolean,
+  { window, current, open, show }: Joined<Server>,
+): Promise<void> {
+  if (!window.window) return
+  const { page, origin } = window.shown
+  if (page === 'local') {
+    if (moved || window.blank) show(null)
+  } else if (current?.ssh && current.url === origin) {
+    const at = await open(current).catch(() => null)
+    if (at?.url !== origin) show(current)
+  }
 }
 
 export interface KernelDeps {
