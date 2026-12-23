@@ -1497,6 +1497,71 @@ describe('Session', () => {
 
   const ACME = { backend: 'acme', plugin: 'acme.cloud', platform: 'ACME' }
 
+  it.each<[string, string, 'generate' | 'steps', number]>([
+    ['a picture on order as the app was killed', 'its request was noted to cost', 'generate', 0.6],
+    ['a picture', 'it was weighed at, before it ordered anything,', 'generate', 0.25],
+    ['a run of two pictures', 'it was weighed at, with one of them made and paid for,', 'generate', 0.5],
+    ['an edit step', 'its request was noted to cost', 'steps', 0.6],
+    ['an edit step', 'it was weighed at, before it ordered anything,', 'steps', 0.5],
+  ])('while a platform starts and tells no price, %s counts at what %s towards the budget', async (what, of, kind, noted) => {
+    const orders = of.startsWith('its request')
+    const recipe = params({ model: 'cloud', count: what.includes('two') ? 2 : 1 }).recipe!
+    const picture = { results: [{ asset: `${'0'.repeat(64)}.png`, width: 96, height: 64 }], steps: step(PAID) }
+    const first = await open()
+    const [id, other] = [
+      first.create({ ...params(), recipe, ...(kind === 'steps' ? picture : {}) }),
+      first.create(params({ model: 'elsewhere', count: 1 })),
+    ]
+    await first.session.close(true)
+    if (orders && kind === 'generate') {
+      const kept = await KeptRuns.open(join(dir, 'runs.json'), () => undefined)
+      const job = { node: id, recipe, inputs: [] }
+      const about = { title: '生成', node: id, of: { kind, job, index: 0 }, to: ACME, state: { job: 1 }, cost: yuan(0.6) }
+      await kept.keepPaid({ id: 'r', status: 'sent', at: 1, ...about })
+      await kept.set({ job, results: [], index: 0, sent: true })
+    }
+    let [starts, budget] = [false, 10]
+    const [reached, ended] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+    const waits = async () => {
+      reached.resolve()
+      await ended.promise
+      throw new Error('断开')
+    }
+    const { session, idle } = await open(APP_NODE_TYPES, {
+      ...backends,
+      starting: () => starts,
+      priced: (job) => job.recipe.model === 'elsewhere' || (job.recipe.model === 'cloud' && !starts),
+      runner: () => ({
+        generate: async (job, hooks) => {
+          if (recipe.count > 1) await backends.runner(() => null).generate({ ...job, recipe: { ...recipe, count: 1 } }, hooks)
+          await waits()
+        },
+      }),
+      steps: {
+        ...stepsOf(),
+        check: async (job) => (await stepsOf().check(job)).map((c) => (starts ? { ...c, costs: [] } : c)),
+        run: async (job, hooks) => {
+          const call = orders && (await hooks.pay(job.steps[0]!)(ACME, { seed: 1 } as GenerateRequest, async () => undefined))
+          if (call && 'sending' in call) await call.sending(yuan(0.6))
+          await waits()
+        },
+      },
+    })
+    const ask = vi.fn(async (_request: AskRequest) => ({ action: 'decline' }) as const)
+    const spend = new SpendGate({ session: () => session, budget: () => yuan(budget), ask, warn: () => {} })
+    if (!orders) await spend.run({ actor: 'agent:a', kind, nodes: [id] }, { cap: yuan(10), used: () => [] })
+    // Neither was weighed: what its request was noted to cost is all there is.
+    else if (kind === 'steps') session.runSteps(id)
+    else session.resume()
+    await reached.promise
+    starts = true
+    budget = 0.01
+    await expect(spend.run({ actor: 'user', kind: 'generate', nodes: [other] })).rejects.toThrow('未生成')
+    expect(ask.mock.calls.map(([{ details }]) => details)).toMatchObject([[{ total: [yuan(expect.closeTo(noted + 0.25))] }]])
+    ended.resolve()
+    await idle()
+  })
+
   it.each([
     ['before that step is stored', false],
     ['once that step is stored', true],

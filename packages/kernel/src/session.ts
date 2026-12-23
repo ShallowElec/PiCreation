@@ -298,15 +298,17 @@ export class Session {
   readonly #bought = new Map<string, Bought>()
   /** The nodes whose run under way failed: it orders nothing more, though it takes a moment to end. */
   readonly #over = new Set<string>()
+  /** What the budget gate weighed the run under way of each node at, which stands in for a price (`#noted`). */
+  readonly #weighedAt = new Map<string, Cost[]>()
   /**
    * What the budget gate weighed a run at, for a generation the job it weighed (`job`), and for a run of edit steps
-   * which it was asked for (`how`), whether it only fetches what the steps were sent before (`#goOn`), and where the
-   * person was told the steps go (`shown`), by its node,
+   * which it was asked for (`how`), what it takes of runs before, weighed at nothing (`#ordered`), whether it only
+   * fetches what the steps were sent before (`#goOn`), and where the person was told the steps go (`shown`), by its node,
    * from when it is started until its job is made.
    */
   readonly #weighed = new Map<
     string,
-    { cost: Cost[]; how?: StepsRun; collects?: boolean; job?: Job | string; shown?: ShownPlaces | undefined }
+    { cost: Cost[]; ordered?: Cost[]; how?: StepsRun; collects?: boolean; job?: Job | string; shown?: ShownPlaces | undefined }
   >()
   /**
    * Of each node's run that is held (`resume`): its work, whether it was priced once every backend had said what it asks,
@@ -443,7 +445,7 @@ export class Session {
         const live = new Set(runs.flatMap((r) => (r.state === 'failed' ? [] : [r.node])))
         if (!this.#resuming) this.#kept.forget((node) => live.has(node)).catch(events.error)
         this.#kept.fail(this.runs.failures()).catch(events.error)
-        for (const of of [this.#charged, this.#bought, this.#held, this.#over, this.#again])
+        for (const of of [this.#charged, this.#bought, this.#held, this.#over, this.#weighedAt, this.#again])
           for (const node of of.keys()) if (!live.has(node)) of.delete(node)
         report(runs)
       }),
@@ -797,7 +799,7 @@ export class Session {
     // The queue makes the run's job at once, which takes what it was weighed at and how far it goes from here.
     // What it takes of its last run was weighed at nothing, and yet its engine calls are for that too.
     const ordered = this.#ordered(node, how, origin?.account)
-    this.#weighed.set(node, { cost: [...weighed, ...ordered], how, shown })
+    this.#weighed.set(node, { cost: weighed, ordered, how, shown })
     try {
       this.runs.start([node], 'steps', origin, shown, how.until)
     } finally {
@@ -825,8 +827,9 @@ export class Session {
    * on a priced model of its own, whatever the recipe's. A check that fails adds nothing: the run itself reports what
    * goes wrong. Checked as a run for `account` would be, its steps going where the person was `shown` they go
    * (`runSteps`). What a step paid for or ordered before costs nothing more (`#ordered`); a run under way that only waits
-   * for a job costs what the job does, and one called off or ended on a request nothing more (`openCosts`). A `held` one
-   * costs what is left of it, which is refused while the place it runs at has yet to say its price.
+   * for a job costs what the job does, and one called off or over nothing more (`openCosts`). A `held` one costs what is
+   * left of it, which is refused while the place it runs at has yet to say its price; any other run under way costs what
+   * was noted of it at least, while a plugin that starts cannot say (`#noted`).
    */
   async estimate(
     node: string,
@@ -837,6 +840,39 @@ export class Session {
     shown?: ShownPlaces,
   ): Promise<Cost[]> {
     if (!recipe && (this.#over.has(node) || this.runs.stopping(node))) return []
+    const noted = recipe || kind === 'held' ? [] : this.#noted(node, kind)
+    const told = await this.#told(node, kind, account, recipe, how, shown)
+    return noted.length ? sumCosts([...told, ...unpaid(noted, told)]) : told
+  }
+
+  /**
+   * What the run under way for `node` still costs by what it was weighed at and what its request was noted to cost as it
+   * left, for a generation with what it has spent, as its estimate is: while a plugin starts, nobody can say a price.
+   */
+  #noted(node: string, kind: RunKind): Cost[] {
+    if (!this.#backends.starting()) return []
+    const spent = this.#charged.get(node) ?? []
+    const left = unpaid(this.#held.get(node)?.weighed ?? this.#weighedAt.get(node) ?? [], spent)
+    return [...(kind === 'steps' ? [] : spent), ...left, ...unpaid(this.#onOrder(node), left)].filter((c) => c.amount > 0)
+  }
+
+  /** What the request that the run under way for `node` waits for may cost, until that is spent. */
+  #onOrder(node: string): Cost[] {
+    return this.#paid.all().flatMap((r) => {
+      const waited = r.node === node && !r.late && (r.status === 'sending' || r.status === 'sent')
+      return waited && r.cost && !r.charged ? [r.cost] : []
+    })
+  }
+
+  /** `estimate` by what the places say now. */
+  async #told(
+    node: string,
+    kind: RunKind | 'held',
+    account: string | undefined,
+    recipe: Recipe | undefined,
+    how: StepsRun | undefined,
+    shown: ShownPlaces | undefined,
+  ): Promise<Cost[]> {
     if (kind === 'steps') {
       // Read before the check is awaited, in one step with what the gate reads: each cost is in one place at any moment.
       const { charged = [], taken } = this.#bought.get(node) ?? {}
@@ -847,8 +883,7 @@ export class Session {
     const going = !recipe && this.runs.has(node)
     const kept = going && this.#kept.list().find((k) => k.job.node === node)
     // Every generation is kept from when it is queued but one that waits for a job (`#goOn`).
-    if (going && !kept)
-      return this.#paid.all().flatMap((r) => (r.node === node && r.status === 'sent' && r.cost && !r.charged ? [r.cost] : []))
+    if (going && !kept) return this.#onOrder(node)
     if (kind === 'held' && kept && this.#backends.starting()) {
       const place = this.#backends.platforms.platformOf(kept.job.recipe.model, account)
       if (place === undefined) throw new KernelError('unavailable', '引擎正在启动：稍后再继续')
@@ -1759,7 +1794,7 @@ export class Session {
   }
 
   #generateRun(node: string, origin: RunOrigin | undefined): Run | string {
-    const job = this.#weighed.get(node)?.job ?? this.job(node, origin?.account)
+    const { cost: weighed = [], job = this.job(node, origin?.account) } = this.#weighed.get(node) ?? {}
     if (typeof job === 'string') return job
     const blocked = this.#backends.blocked(job.recipe, origin?.account)
     if (blocked) return blocked
@@ -1772,7 +1807,8 @@ export class Session {
       ...(places ? { named: places.named } : {}),
     }
     this.#keep(kept)
-    const run = this.#generate(kept, this.#weighed.get(node)?.cost, true, places?.quoted)
+    this.#weighedAt.set(node, weighed)
+    const run = this.#generate(kept, weighed, true, places?.quoted)
     this.#price(kept, run)
     return run
   }
@@ -2134,12 +2170,13 @@ export class Session {
    * failed once any of those changes.
    */
   #stepsRun(node: string, origin: RunOrigin | undefined): Run | string {
-    const { cost: weighed = [], how: asked = {}, collects } = this.#weighed.get(node) ?? {}
+    const { cost = [], ordered = [], how: asked = {}, collects } = this.#weighed.get(node) ?? {}
     const chain = this.#chainToRun(node, asked)
     if (typeof chain === 'string') return chain
     if (asked.again) this.#again.set(node, asked)
     const quoted = this.#namedFor(node, origin)?.quoted
-    const how = { weighed, ...(asked.free ? { free: true } : {}), ...(collects ? { collects } : {}) }
+    this.#weighedAt.set(node, cost)
+    const how = { weighed: [...cost, ...ordered], ...(asked.free ? { free: true } : {}), ...(collects ? { collects } : {}) }
     return async (signal, progress) => {
       try {
         await this.#runChain(node, origin, chain, { ...how, named: (await quoted) ?? NOWHERE }, signal, progress)
