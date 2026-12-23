@@ -1,8 +1,20 @@
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { editCut, type EditAction } from '@picreation/kernel/shared/editCut'
 import { activeCut, activeEpisode, filmId, replaceEpisode, reviewFrame, type Episode } from '@picreation/kernel/shared/film'
-import { pictureLength, sourceSchema, type Cut, type FilmSource, type FilmClip, type SoundClip } from '@picreation/kernel/shared/timeline'
-import { useCallback, useEffect, useMemo, useState, type PointerEvent, type DragEvent } from 'react'
+import {
+  framesLeft,
+  laidOut,
+  ownSounds,
+  pictureLength,
+  playedCut,
+  sourceSchema,
+  tied,
+  type Cut,
+  type DrawnSound,
+  type FilmClip,
+  type FilmSource,
+} from '@picreation/kernel/shared/timeline'
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type DragEvent } from 'react'
 import { redo, undo } from '../actions'
 import { api, randomId } from '../bridge'
 import { BillingPills } from '../chrome/BillingPill'
@@ -75,6 +87,26 @@ function ExportButton({ store, readOnly, empty, onOpen }: { store: Store; readOn
   )
 }
 
+/** The clips' own sounds that nothing is heard of. Whether a video has a sound the kernel is asked, once, if one may. */
+function useSilent(cut: Cut, mayAsk: boolean): string[] {
+  const [heard, setHeard] = useState<Record<string, boolean>>({})
+  const asked = useRef(new Set<string>())
+  const own = useMemo(() => ownSounds(cut), [cut])
+  useEffect(() => {
+    if (!mayAsk) return
+    for (const asset of new Set(own.flatMap(({ source }) => source?.asset ?? []))) {
+      if (asked.current.has(asset)) continue
+      asked.current.add(asset)
+      api.filmHasSound(asset).then(
+        (sound) => setHeard((known) => ({ ...known, [asset]: sound })),
+        // A video that cannot be read goes unmarked here, and an export names it.
+        () => undefined,
+      )
+    }
+  }, [own, mayAsk])
+  return own.flatMap(({ id, source }) => (!source || heard[source.asset] === false ? id : []))
+}
+
 function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor }) {
   const { film } = editor
   const episode = activeEpisode(film)
@@ -98,7 +130,9 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const [height, setHeight] = useState(32)
   const [markers, setMarkers] = useState<{ start?: number; end?: number }>({})
   const length = pictureLength(cut)
-  const ranges = useMemo(() => visualSlices(cut), [cut])
+  const played = useMemo(() => playedCut(cut), [cut])
+  const silent = useSilent(cut, mayEdit)
+  const ranges = useMemo(() => visualSlices(played), [played])
   const key = store.state.documentId + '-' + episode.id
   const [opened] = useState(() => {
     const shot = store.state.focusShot
@@ -183,7 +217,8 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     setSelected(id)
     setPanel(id ? 'inspector' : undefined)
     if (!id) return
-    const match = ranges.find((s) => s.clip.id === id) ?? [...cut.sounds, ...cut.captions].find((s) => s.id === id)
+    const { sounds, captions } = laidOut(cut)
+    const match = ranges.find((s) => s.clip.id === id) ?? (sounds.get(id) ?? captions.get(id))?.drawn
     if (match) seek(match.start)
   }
   const toggle = (section: Panel) => {
@@ -212,7 +247,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       const track = (['dialogue', 'ambience', 'effects', 'music'] as const).find(
         (t) =>
           !cut.locked.includes(t) &&
-          !cut.sounds.some((s) => s.track === t && s.start < frame + source.duration! * cut.fps && s.start + s.frames > frame),
+          !played.sounds.some((s) => s.track === t && s.start < frame + source.duration! * cut.fps && s.start + s.frames > frame),
       )
       if (!track) {
         toast('当前时间没有可用音轨')
@@ -224,7 +259,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
         track,
         start: frame,
         inFrame: 0,
-        frames: Math.max(1, Math.floor(source.duration * cut.fps)),
+        frames: Math.max(1, framesLeft({ source, inFrame: 0 }, cut.fps)),
         volume: 1,
         fadeIn: 0,
         fadeOut: 0,
@@ -282,14 +317,13 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   }
   const detachAudio = async (clip: FilmClip) => {
     if (readOnly || !(await editor.flush())) throw new Error('请先保存剪辑')
-    if (!editor.isCurrent(film)) throw new Error('剪辑已变更')
-    const source = await api.filmAudioSource(store.state.documentId, episode.id, cut.id, clip.id)
+    if (!(await api.filmHasSound(clip.source!.asset))) throw new Error('视频没有原声')
     if (!editor.isCurrent(film)) throw new Error('剪辑已变更，请重试')
-    const nextId = randomId()
-    update(editCut(cut, { type: 'detachAudio', clip: clip.id, source, nextId }))
-    setSelected(nextId)
+    const next = editCut(cut, { type: 'detachAudio', clip: clip.id, nextId: randomId() })
+    update(next)
+    setSelected(next.sounds.find(({ source, start }) => !source && tied(start)?.[0] === clip.id)!.id)
   }
-  const transcribe = async (sound: SoundClip, language: 'auto' | 'zh' | 'en', signal: AbortSignal) => {
+  const transcribe = async (sound: DrawnSound, language: 'auto' | 'zh' | 'en', signal: AbortSignal) => {
     if (!mayTranscribe || readOnly || !(await editor.flush())) throw new Error('请先保存剪辑')
     signal.throwIfAborted()
     if (!editor.isCurrent(film)) throw new Error('剪辑已更改')
@@ -386,17 +420,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       else if (key === 'v') setPanel(undefined)
       else if ((key === '[' || key === ']') && !readOnly && range && frame > range.start) {
         if (key === ']') edit({ type: 'rippleTrim', clip: range.clip.id, frames: frame - range.start })
-        else {
-          const nextId = randomId()
-          try {
-            const halves = editCut(cut, { type: 'split', clip: range.clip.id, at: frame - range.start, nextId })
-            update(editCut(halves, { type: 'rippleDelete', clip: range.clip.id }))
-            setSelected(nextId)
-            seek(range.start)
-          } catch (error) {
-            message(error)
-          }
-        }
+        else if (edit({ type: 'trimStart', clip: range.clip.id, frames: range.end - frame })) seek(range.start)
       } else return
       e.preventDefault()
       e.stopPropagation()
@@ -538,7 +562,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
               </div>
             )}
             {length ? (
-              <Monitor cut={cut} frame={Math.min(frame, length - 1)} playing={playing} onSeek={setFrame} onPause={pause} />
+              <Monitor cut={played} frame={Math.min(frame, length - 1)} playing={playing} onSeek={setFrame} onPause={pause} />
             ) : (
               <div className="film-start">
                 <icon.Film />
@@ -605,6 +629,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
               takes={episode.takes}
               soundSources={film.materials.map((material) => material.source)}
               onDetachAudio={detachAudio}
+              silent={silent}
               {...(mayTranscribe ? { onTranscribe: transcribe } : {})}
             />
           </>
@@ -750,6 +775,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
           onChange={update}
           readOnly={readOnly}
           audioUrl={audioUrl}
+          silent={silent}
         />
       </div>
       {exporting && <ExportDialog store={store} episode={episode} onClose={() => store.set({ exportDialog: null })} onSelect={jump} />}

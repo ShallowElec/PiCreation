@@ -408,6 +408,19 @@ it('preserves copy-prompt fallback, split-by-line for sound-only shots, and inli
   expect(draftHarness.latest?.shots).toEqual([expect.objectContaining({ number: '1', action: '灯塔远景' })])
 })
 
+it.each(['script', 'board'] as const)('says in the %s what an import takes and leaves out before it replaces a shot', async (mode) => {
+  const store = storyStore()
+  store.set({ workspace: mode })
+  const shown = mount(<StoryEditor store={store} mode={mode} />)
+  await shown.click('导入分镜')
+  await shown.type('粘贴分镜表', '镜号\t画面\t备注\t机型\n1\t灯塔远景\t日落前\tA7\n2\t码头\t\t')
+  expect(shown.text()).toContain('2 个镜头')
+  expect(shown.text()).toContain('不导入：备注、机型')
+  await shown.type('粘贴分镜表', '镜号\t画面\n1')
+  expect(shown.text()).not.toContain('个镜头')
+  expect(shown.text()).toContain('分镜表只有表头，请添加镜头')
+})
+
 it('supports list/grid/strip layouts, direct prose edits without requiring shot numbers, optional details, reordering and delete confirmation', async () => {
   const refAsset = asset('a')
   draftHarness.initial = {

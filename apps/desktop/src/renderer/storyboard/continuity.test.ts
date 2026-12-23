@@ -30,6 +30,11 @@ it('offers explicit direction and gaze details only when the named cast carries 
   )
 })
 
+it('does not take two people with one first name for the same', () => {
+  const items = continuityItems(shot({ people: 'Mary Ann', action: '向左走' }), shot({ people: 'Mary Jane', action: '向右走' }))
+  expect(items).toEqual([{ label: '动作', before: '向左走', after: '向右走' }])
+})
+
 it('does not infer direction or gaze from unrelated words or a different cast', () => {
   expect(continuityItems(shot({ people: '林遥', action: '林遥站在左边。' }), shot({ people: '父亲', action: '父亲看向右侧。' }))).toEqual([
     { label: '动作', before: '林遥站在左边。', after: '父亲看向右侧。' },

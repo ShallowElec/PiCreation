@@ -1,8 +1,18 @@
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
 import { Eye, Link, Lock, Sound } from '../icons'
-import { cutProblems, pictureEnd, type EditAction } from '@picreation/kernel/shared/editCut'
-import type { Cut, FilmClip, FilmSource, Track } from '@picreation/kernel/shared/timeline'
+import { cutProblems, type EditAction } from '@picreation/kernel/shared/editCut'
+import {
+  laidOut,
+  pictureLength,
+  playedCut,
+  type Cut,
+  type FilmClip,
+  type FilmSource,
+  type PlayedClip,
+  type Track,
+} from '@picreation/kernel/shared/timeline'
+import { soundName } from './clipProperties'
 import './timeline.css'
 
 export interface TimelineProps {
@@ -19,6 +29,8 @@ export interface TimelineProps {
   tools?: ReactNode
   /** A local-only URL resolver. It is deliberately optional so project data never stores a path. */
   audioUrl?(source: FilmSource): string | undefined
+  /** The clips' own sounds of which nothing is heard. */
+  silent?: readonly string[]
 }
 
 type Drag = {
@@ -74,6 +86,8 @@ const time = (frame: number, fps: number) =>
   `${String(Math.floor(frame / fps / 60)).padStart(2, '0')}:${String(Math.floor(frame / fps) % 60).padStart(2, '0')}:${String(frame % fps).padStart(2, '0')}`
 
 type DecodedWave = { sampleRate: number; values: Float32Array }
+/** The largest file read for a waveform, as the page holds all of it: a video's sound comes with its pictures. */
+const WAVE_BYTES = 256 * 2 ** 20
 const decodedWaves = new Map<string, Promise<DecodedWave>>()
 
 function decodedWave(url: string) {
@@ -83,6 +97,10 @@ function decodedWave(url: string) {
     const context = new AudioContext()
     try {
       const response = await fetch(url)
+      if (Number(response.headers.get('content-length')) > WAVE_BYTES) {
+        await response.body?.cancel()
+        throw new Error('the file is too large')
+      }
       const data = await response.arrayBuffer()
       const decoded = await context.decodeAudioData(data)
       return { sampleRate: decoded.sampleRate, values: decoded.getChannelData(0).slice() }
@@ -247,7 +265,7 @@ function TrackControls({ cut, track, onChange, readOnly }: Pick<TimelineProps, '
   )
 }
 
-export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onChange, readOnly, audioUrl, tools }: TimelineProps) {
+export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onChange, readOnly, audioUrl, silent, tools }: TimelineProps) {
   const [scale, setScale] = useState(3)
   const [width, setWidth] = useState(960)
   const [hidden, setHidden] = useState<Track[]>([])
@@ -255,39 +273,18 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
   const [drag, setDrag] = useState<Drag>(null)
   const trackRef = useRef<HTMLDivElement>(null)
   const suppressClick = useRef<string | undefined>(undefined)
-  const end = Math.max(
-    pictureEnd(cut),
-    ...cut.sounds.map((item) => item.start + item.frames),
-    ...cut.captions.map((item) => item.start + item.frames),
-    cut.fps * 8,
-  )
-  const problems = cutProblems(cut)
+  const { clips, sounds, captions } = useMemo(() => laidOut(cut), [cut])
+  const problems = useMemo(() => cutProblems(playedCut(cut)), [cut])
+  const shown = [...sounds.values(), ...captions.values()].map(({ drawn }) => drawn)
+  const end = Math.max(pictureLength(cut), ...shown.map((item) => item.start + item.frames), cut.fps * 8)
   const pixels = LABEL + Math.max(width - LABEL, end * scale + 36)
-  const pictureStarts = useMemo(() => {
-    let start = 0
-    return cut.clips.map((clip) => {
-      const value = start
-      if (!clip.excluded) start += clip.frames
-      return value
-    })
-  }, [cut.clips])
-  const editPoints = useMemo(
-    () => [
-      0,
-      frame,
-      ...pictureStarts,
-      ...cut.clips.map((clip, index) => pictureStarts[index]! + clip.frames),
-      ...cut.sounds.flatMap((sound) => [sound.start, sound.start + sound.frames]),
-      ...cut.captions.flatMap((caption) => [caption.start, caption.start + caption.frames]),
-    ],
-    [cut.captions, cut.clips, cut.sounds, frame, pictureStarts],
-  )
+  const editPoints = () => [0, frame, ...[...clips.values(), ...shown].flatMap((item) => [item.start, item.start + item.frames])]
   const x = (at: number) => at * scale
   const fromPointer = (event: PointerEvent<HTMLElement>) => {
     const box = trackRef.current?.getBoundingClientRect()
     return snapToTimeline(
       (event.clientX - (box?.left ?? 0) + (trackRef.current?.scrollLeft ?? 0) - LABEL) / scale,
-      editPoints,
+      editPoints(),
       scale,
       event.altKey,
     )
@@ -318,7 +315,7 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
     if (!drag) return
     const raw = (event.clientX - drag.startX) / scale
     if (Math.abs(event.clientX - drag.startX) > 4) suppressClick.current = drag.id
-    const target = snapToTimeline(drag.start + raw, editPoints, scale, event.altKey)
+    const target = snapToTimeline(drag.start + raw, editPoints(), scale, event.altKey)
     const delta = target - drag.start
     if (drag.kind === 'clip' && delta) {
       const index = cut.clips.findIndex((clip) => clip.id === drag.id)
@@ -334,7 +331,7 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
         const clip = cut.clips[clipIndex]!
         const next = cut.clips[clipIndex + 1]
         if (!clip.excluded && next && !next.excluded) onEdit({ type: 'roll', left: clip.id, frames: frames - clip.frames })
-        else if (frames < clip.frames) onEdit({ type: 'rippleTrim', clip: clip.id, frames })
+        else onEdit({ type: 'rippleTrim', clip: clip.id, frames })
       } else onEdit({ type: 'trimSound', sound: drag.id, frames })
     }
     setDrag(null)
@@ -342,13 +339,13 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
   const hide = (track: Track) =>
     setHidden((current) => (current.includes(track) ? current.filter((item) => item !== track) : [...current, track]))
   const problemFor = (id: string) => problems.find((item) => item.id === id)
-  const clip = (item: FilmClip, index: number) => (
+  const clip = (item: PlayedClip) => (
     <button
       key={item.id}
       type="button"
       className={`film-item film-video${selected === item.id ? ' selected' : ''}${item.excluded ? ' excluded' : ''}`}
       data-film-clip={item.id}
-      style={{ left: x(pictureStarts[index]!), width: Math.max(54, item.frames * scale) }}
+      style={{ left: x(item.start), width: Math.max(54, item.frames * scale) }}
       aria-label={`${item.name}，${item.frames} 帧`}
       onClick={() => {
         if (suppressClick.current === item.id) {
@@ -357,9 +354,7 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
         }
         onSelect(item.id)
       }}
-      onPointerDown={(event) =>
-        begin(event, { kind: 'clip', id: item.id, start: pictureStarts[index]!, frames: item.frames, startX: 0 }, 'picture')
-      }
+      onPointerDown={(event) => begin(event, { kind: 'clip', id: item.id, start: item.start, frames: item.frames, startX: 0 }, 'picture')}
       onPointerUp={endDrag}
     >
       <ClipThumb source={item.source} />
@@ -371,11 +366,7 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
           aria-label={`调整 ${item.name} 时长`}
           onPointerDown={(event) => {
             event.stopPropagation()
-            begin(
-              event,
-              { kind: 'trim', id: item.id, start: pictureStarts[index]! + item.frames, frames: item.frames, startX: 0 },
-              'picture',
-            )
+            begin(event, { kind: 'trim', id: item.id, start: item.start + item.frames, frames: item.frames, startX: 0 }, 'picture')
           }}
         />
       )}
@@ -405,8 +396,8 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
         {problems.length > 0 && (
           <span className="film-problem-count">
             {problems.map((problem) => {
-              const sound = cut.sounds.find((item) => item.id === problem.id)
-              const previous = [...pictureStarts].filter((start) => start < (sound?.start ?? 0)).at(-1) ?? 0
+              const sound = sounds.get(problem.id)?.drawn
+              const previous = [...clips.values()].findLast(({ start }) => start < (sound?.start ?? 0))?.start ?? 0
               return problem.kind === 'audio-overflow' && sound ? (
                 <span key={problem.id} className="film-repair">
                   <button
@@ -465,7 +456,7 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
               <b>{labels.picture}</b>
               <TrackControls cut={cut} track="picture" onChange={onChange} readOnly={readOnly} />
             </div>
-            {!hidden.includes('picture') && <div className="film-lane">{cut.clips.map(clip)}</div>}
+            {!hidden.includes('picture') && <div className="film-lane">{[...clips.values()].map(clip)}</div>}
           </div>
           <div className="film-track film-captions">
             <div className="film-track-head">
@@ -477,11 +468,11 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
             </div>
             {!hidden.includes('captions') && (
               <div className="film-lane">
-                {cut.captions.map((item) => (
+                {[...captions.values()].map(({ drawn: item, played }) => (
                   <button
                     key={item.id}
                     type="button"
-                    className={`film-item film-caption${selected === item.id ? ' selected' : ''}`}
+                    className={`film-item film-caption${selected === item.id ? ' selected' : ''}${played ? '' : ' excluded'}`}
                     style={{ left: x(item.start), width: Math.max(34, item.frames * scale) }}
                     onClick={() => onSelect(item.id)}
                     onPointerDown={(event) =>
@@ -498,10 +489,10 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
           {(['dialogue', 'ambience', 'effects', 'music'] as const)
             .filter((track) => track === 'dialogue' || showEmpty || cut.sounds.some((sound) => sound.track === track))
             .map((track) => {
-              const sounds = cut.sounds.filter((sound) => sound.track === track)
+              const lane = [...sounds.values()].filter(({ item }) => item.track === track)
               const collapsed = hidden.includes(track)
               return (
-                <div className={`film-track film-audio${sounds.length === 0 ? ' empty' : ' active'}`} key={track}>
+                <div className={`film-track film-audio${lane.length === 0 ? ' empty' : ' active'}`} key={track}>
                   <div className="film-track-head">
                     <button type="button" aria-label={`折叠 ${labels[track]}`} onClick={() => hide(track)}>
                       {collapsed ? '›' : '⌄'}
@@ -511,15 +502,15 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
                   </div>
                   {!collapsed && (
                     <div className="film-lane">
-                      {sounds.length === 0
+                      {lane.length === 0
                         ? null
-                        : sounds.map((item) => {
+                        : lane.map(({ drawn: item, played }) => {
                             const issue = problemFor(item.id)
                             return (
                               <button
                                 key={item.id}
                                 type="button"
-                                className={`film-item film-sound${selected === item.id ? ' selected' : ''}${issue ? ' overflow' : ''}`}
+                                className={`film-item film-sound${selected === item.id ? ' selected' : ''}${played ? '' : ' excluded'}${issue ? ' overflow' : ''}`}
                                 style={{ left: x(item.start), width: Math.max(34, item.frames * scale) }}
                                 onClick={() => {
                                   if (suppressClick.current === item.id) {
@@ -535,15 +526,16 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
                               >
                                 <span className="film-sound-content">
                                   <span className="film-sound-title">
-                                    <b>{item.source.name}</b>
+                                    <b>{soundName(item)}</b>
+                                    {silent?.includes(item.id) && <span className="film-sound-review">待复核</span>}
                                   </span>
                                   <AudioWave
-                                    url={audioUrl?.(item.source)}
+                                    url={item.source && audioUrl?.(item.source)}
                                     pixels={x(item.frames)}
                                     inFrame={item.inFrame}
-                                    frames={item.frames}
+                                    frames={item.frames * item.speed}
                                     fps={cut.fps}
-                                    sourceDuration={item.source.duration}
+                                    sourceDuration={item.source?.duration}
                                   />
                                 </span>
                                 {issue && (
@@ -553,7 +545,7 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
                                 )}
                                 <span
                                   className="film-handle end"
-                                  aria-label={`调整 ${item.source.name} 时长`}
+                                  aria-label={`调整 ${soundName(item)} 时长`}
                                   onPointerDown={(event) => {
                                     event.stopPropagation()
                                     begin(
