@@ -7,7 +7,7 @@ it.each([
   ['the update waiting to be installed', 'update', 'places'],
   ['a place', 'settings', 'places'],
   ['undo', 'undo', 'history'],
-  ['the queue', 'queue', 'find'],
+  ['the search', 'search', 'find'],
 ])('puts %s of the ✦ row in its home', (_, key, home) => {
   expect(homeOf(key)).toBe(home)
 })

@@ -91,7 +91,6 @@ export const APP_COMMANDS = [
   { id: 'reviewExport', title: '导出显示的结果', category: '浏览结果', effect: 'read' },
   // The project page. A person's own key for it is saved under this id.
   { id: 'library', title: '项目列表', category: '项目', effect: 'read', when: 'scope.own' },
-  { id: 'queue', title: '队列', effect: 'read' },
   { id: 'importRecipes', title: '导入参数…', effect: 'edit', when: 'scope.edit' },
   { id: 'exportLiked', title: '导出喜欢的图片', effect: 'read' },
   // A member's shows the server's models, which its owner manages, and asks for downloads (`Models`).
@@ -215,7 +214,6 @@ const STAR_ROW: [AppCommand, string?][] = [
   ['search'],
   ['agent'],
   ['onlyLiked'],
-  ['queue'],
   // Neither belongs to a picture being edited on its own, whose rail holds only what edits it, nor to one in focus.
   ['importRecipes', '!edit && !depth'],
   ['exportLiked', '!edit && !depth'],

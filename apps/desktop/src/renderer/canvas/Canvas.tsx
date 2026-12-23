@@ -555,7 +555,14 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     if (plain()) startDraft(center(), [], act.modelRecipe(store, modelAsked))
   })
 
-  useShowNode({ store, navigation, byId, cardById, setSelection, inspectorShown })
+  /** Takes away at once what covers the canvas: a picture looked into or edited, a comparison, a review. */
+  const uncover = () => {
+    view.leave(editingRef.current?.back)
+    setEditing(null)
+    setComparing(null)
+    reviewing.closed()
+  }
+  useShowNode({ store, navigation, byId, cardById, setSelection, uncover, inspectorShown })
   // A failed row of the queue asks for the step its run stopped on, which the editor opens on, as the card's 编辑 does.
   const editAsked = useStore(store, (s) => s.editNode)
   useEffect(() => {

@@ -2,10 +2,11 @@
  * The bar along the top of 画布, 剧本, 分镜 and 剪辑, the same one on each, so nothing in it moves as the page changes. At
  * its left the project: the way out to the project page, its name with what can be done with it, the episode once there
  * are two, and undo and redo, which the canvas has in its rail. Saving is silent; only a save that failed says so, and why.
- * In the window's middle the pages. At its right the people and the money, then 设定与素材 and the external agents.
+ * In the window's middle the pages. At its right the people and the money, then the queue while it holds anything,
+ * 设定与素材 and the external agents.
  */
 import type { Presence } from '@picreation/kernel/shared/auth'
-import { activeEpisode, type Film } from '@picreation/kernel/shared/film'
+import { activeEpisode, type OpenFilm } from '@picreation/kernel/shared/film'
 import { money } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import type { Cost } from '@picreation/plugin-api'
@@ -34,6 +35,7 @@ import { AgentsButton } from './AgentsButton'
 import { BillingPills } from './BillingPill'
 import { openSharing } from './ExportCard'
 import { LibraryPanel } from './LibraryPanel'
+import { QueuePill } from './QueuePill'
 import { Reveal } from './Reveal'
 import { ServerStatus } from './ServerStatus'
 import { Item, RenameField } from './ViewMenu'
@@ -396,7 +398,7 @@ function useTight(half: RefObject<HTMLElement | null>): number {
   return tight
 }
 
-function PeopleSide({ store, film }: { store: Store; film: Film }) {
+function PeopleSide({ store, film }: { store: Store; film: OpenFilm }) {
   const clients = useStore(store, (s) => s.clients)
   const project = useStore(store, (s) => s.project)
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
@@ -420,6 +422,7 @@ function PeopleSide({ store, film }: { store: Store; film: Film }) {
       )}
       <BillingPills store={store} />
       <ServerStatus store={store} />
+      <QueuePill store={store} film={film} />
       <button
         type="button"
         className={library ? 'home-nav-btn lit' : 'home-nav-btn'}

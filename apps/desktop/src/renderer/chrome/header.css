@@ -260,6 +260,22 @@ span.header-project > span {
   display: none;
 }
 
+.queue-pill {
+  display: inline-flex;
+}
+
+.queue-count {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Under the bar's queue button (QueuePill.tsx): what the canvas's panels look like, placed as a menu is. */
+.queue-panel.flyout {
+  position: fixed;
+  z-index: 80;
+  box-sizing: border-box;
+  max-width: calc(100vw - 16px);
+}
+
 .presence {
   position: relative;
   display: flex;

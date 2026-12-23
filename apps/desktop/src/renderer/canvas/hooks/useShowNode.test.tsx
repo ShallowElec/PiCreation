@@ -70,12 +70,30 @@ it.each([
   const byId = new Map(hit === 'picture' ? [[hit, { rect: RECT }]] : [])
   const cardById = new Map(hit === 'text' ? [[hit, { rect: RECT }]] : [])
   function Probe() {
-    useShowNode({ store, navigation, byId, cardById, setSelection: () => undefined, inspectorShown: true })
+    useShowNode({ store, navigation, byId, cardById, setSelection: () => undefined, uncover: () => undefined, inspectorShown: true })
     return null
   }
   mount(<Probe />)
   act(() => store.set({ showNode: hit }))
   expect(view.camera.x + (RECT.x + RECT.w / 2) * view.camera.z).toBe(middle)
+})
+
+it.each([
+  ['a card is asked for', 'n1', 1],
+  ['one that is gone is', 'gone', 0],
+])('what covers the canvas is taken away as %s, so many times: %#', (_, asked, times) => {
+  const store = page()
+  const navigation = new Navigation(new View())
+  navigation.setScope('project')
+  const uncover = vi.fn()
+  const [byId, cardById] = [new Map([['n1', { rect: RECT }]]), new Map()]
+  function Probe() {
+    useShowNode({ store, navigation, byId, cardById, setSelection: () => undefined, uncover, inspectorShown: false })
+    return null
+  }
+  mount(<Probe />)
+  act(() => store.set({ showNode: asked }))
+  expect(uncover).toHaveBeenCalledTimes(times)
 })
 
 const NONE = new Map<string, never>()
@@ -98,7 +116,7 @@ function selecting() {
     const doc = useStore(store, (s) => s.doc)
     const { selected, byId, cardById } = useScene(doc, null, selection, view, NONE, NONE)
     useKeepSelection(store, selected, byId)
-    useShowNode({ store, navigation, byId, cardById, setSelection, inspectorShown: true })
+    useShowNode({ store, navigation, byId, cardById, setSelection, uncover: () => undefined, inspectorShown: true })
     setSelected = setSelection
     return null
   }

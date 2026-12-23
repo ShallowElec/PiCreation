@@ -109,7 +109,7 @@ function leave(menu: HTMLElement | null, close: () => void): void {
  * not also the card, the question or the browser it is part of.
  *
  * Drawn at the end of the page, it is not next in the order Tab moves in, so it takes the keyboard's focus as it opens:
- * its search field, else the choice picked, else its first control. Closed from the keyboard with the focus inside, or
+ * its search field, else the choice picked, else what says it comes first (`data-first`), else its first control. Closed from the keyboard with the focus inside, or
  * nowhere since a field inside let go of it on Enter, it gives the focus back to the anchor's button, from where Tab
  * carries on along the page. Closed by the pointer, it leaves the focus to the page, as before it opened: on the anchor's
  * button, Enter would open it again rather than reach the canvas, which flies into the picture selected.
@@ -168,6 +168,7 @@ export function Popover({
     const first =
       menu?.querySelector<HTMLElement>('input[type="search"]') ??
       menu?.querySelector<HTMLElement>('[aria-checked="true"]:not(:disabled)') ??
+      menu?.querySelector<HTMLElement>('[data-first]') ??
       menu?.querySelector<HTMLElement>(FOCUSABLE)
     first?.focus({ preventScroll: true })
     // Run before the menu leaves the page, while the focus is still in it.

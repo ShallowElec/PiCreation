@@ -13,7 +13,6 @@ const HOMES: Partial<Record<AppCommand | 'update', Home>> = {
   search: 'find',
   agent: 'find',
   onlyLiked: 'find',
-  queue: 'find',
   models: 'places',
   engines: 'places',
   plugins: 'places',
