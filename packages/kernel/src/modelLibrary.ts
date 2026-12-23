@@ -252,7 +252,7 @@ export class ModelLibrary {
   readonly #default: string
   readonly #file: string
   readonly #changed: (state: ModelsState) => void
-  readonly #log: (message: string) => void
+  readonly #log: (message: string, error?: unknown) => void
   #saved: Saved = { imports: [], known: {}, told: {}, cards: {}, sources: {}, marks: {}, hidden: [] }
   #seen: Seen[] = []
   #missing = new Set<string>()
@@ -296,7 +296,8 @@ export class ModelLibrary {
     file: string,
     dir: string,
     changed: (state: ModelsState) => void,
-    log: (message: string) => void,
+    /** Hears what went wrong, with the `error` when it is that a save failed. */
+    log: (message: string, error?: unknown) => void,
     contributions: Pick<Contributions, 'list'>,
     /** Whether files of a model folder are still downloading; such a folder is left out until they are all there. */
     pending: (folder: string) => boolean = () => false,
@@ -765,7 +766,8 @@ export class ModelLibrary {
     clearTimeout(this.#timer)
     await this.#running
     await this.#hashing
-    await this.#saving
+    // Whoever asked for the last save heard why it failed.
+    await this.#saving.catch(() => undefined)
   }
 
   async #scan(tools: boolean): Promise<void> {
@@ -835,7 +837,7 @@ export class ModelLibrary {
       this.#saved.known = known
       this.#seen = seen.filter((s) => known[s.path])
       this.#incomplete = new Set(this.#seen.filter((s) => s.incomplete || known[s.path]?.whole === false).map((s) => s.path))
-      await this.#save()
+      await this.#keep()
     } catch (error) {
       for (const path of reread) this.#reread.add(path)
       throw error
@@ -954,7 +956,8 @@ export class ModelLibrary {
       if (!known || known.size !== next.size || known.modified !== next.modified) continue
       known.sha256 = sha256
       this.#rekeyed(next.path, sha256)
-      await this.#save()
+      // The next look through the folders goes on from here, with room for the save by then.
+      if (!(await this.#keep())) return
       this.#timer ??= setTimeout(() => {
         this.#timer = undefined
         this.#build()
@@ -1096,6 +1099,20 @@ export class ModelLibrary {
 
   #emit(): void {
     this.#changed(this.state())
+  }
+
+  /**
+   * Saves what was found out about the files, and answers whether it is saved. Lost, it is only found out again, so what
+   * went wrong is for the log and holds up nobody.
+   */
+  async #keep(): Promise<boolean> {
+    try {
+      await this.#save()
+      return true
+    } catch (error) {
+      this.#log('could not save what is known about the model files', error)
+      return false
+    }
   }
 
   #save(): Promise<void> {

@@ -363,7 +363,8 @@ export class CollaborationClient {
     const session = this.#saved().sessions[this.#sessionKey(serviceId, room)]
     if (!session) throw new Error('协作会话已失效')
     if (session.expiresAt <= this.#now()) {
-      void this.forgetSession(serviceId, room)
+      // One that cannot be forgotten now is refused all the same, and forgotten when it is asked for again.
+      this.forgetSession(serviceId, room).catch(() => undefined)
       throw new Error('协作会话已失效')
     }
     return session

@@ -5,11 +5,11 @@
  * apart. It lives beside the project, one entry a line in `agent/ledger.jsonl`, appended and never rewritten. It is
  * not part of the document, so neither undo nor deleting or pasting a picture changes it: money spent stays spent.
  */
-import { appendFile, mkdir, readFile, truncate } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { readFile, truncate } from 'node:fs/promises'
 import type { Actor } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
+import { Lines } from './append'
 import { originSchema } from './runs'
 import { sumCosts } from './shared/image'
 import { costSchema } from './shared/steps'
@@ -61,13 +61,12 @@ function json(line: string): unknown {
 }
 
 export class Ledger {
-  readonly #file: string
+  readonly #lines: Lines
   readonly #entries: LedgerEntry[]
   readonly #listeners: ((entry: LedgerEntry) => void)[] = []
-  #writing: Promise<void> = Promise.resolve()
 
   private constructor(file: string, entries: LedgerEntry[]) {
-    this.#file = file
+    this.#lines = new Lines(file)
     this.#entries = entries
   }
 
@@ -95,21 +94,12 @@ export class Ledger {
 
   /**
    * Records `entry`, which counts at once; the promise settles once it is on disk. Entries are written one after
-   * another, so the file keeps their order.
+   * another, so the file keeps their order, and one that could not be written goes with the next.
    */
   add(entry: LedgerEntry): Promise<void> {
     this.#entries.push(entry)
     for (const listener of this.#listeners) listener(entry)
-    const line = `${JSON.stringify(entry)}\n`
-    const written = this.#writing.then(async () => {
-      // Its own folder alone: that of a project that is gone, as its disk was unplugged, is not made again in its place.
-      await mkdir(dirname(this.#file)).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== 'EEXIST') throw error
-      })
-      await appendFile(this.#file, line)
-    })
-    this.#writing = written.catch(() => undefined)
-    return written
+    return this.#lines.add(JSON.stringify(entry))
   }
 
   /** Has `listener` hear each entry as it is added. */
@@ -153,6 +143,6 @@ export class Ledger {
 
   /** Waits for every entry added so far to be written. */
   saved(): Promise<void> {
-    return this.#writing
+    return this.#lines.settled()
   }
 }

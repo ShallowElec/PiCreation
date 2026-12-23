@@ -3,6 +3,8 @@ import { mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { OWNER } from './auth'
 import { bringsSource, changesSource } from './carried'
+import { reasonOf } from './diskFloor'
+import { onceAMinute } from './faults'
 import { gpuRunner } from './gpu/fixes'
 import { KeptRuns } from './keptRuns'
 import { LEDGER, Ledger } from './ledger'
@@ -54,6 +56,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
   let failed = new Set<string>()
   /** While `resume` runs: the failures it lists again were logged when they happened, before the restart. */
   let resuming = false
+  const once = onceAMinute()
   /**
    * Model `id` as `account` sees it, with the backend it runs on first; a run kept from before its model's id changed
    * names it by the id it had.
@@ -139,8 +142,13 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
       spent: () => emit('spent', parts.spend.spent(OWNER, session)),
       save: (state) => emit('save', state),
       error: (error) => {
-        logs.add('kernel', 'error', `could not save the project: ${error instanceof Error ? error.message : String(error)}`)
-        emit('error', `项目保存失败：${error instanceof Error ? error.message : String(error)}`)
+        logs.failed('could not save the project', error)
+        // It is tried again and again, and the mark at the project's name stays for as long as that fails.
+        const reason = reasonOf(error, parts.accountNeeded)
+        // By its code, as the system's words name the temporary file, another each time.
+        once((error as NodeJS.ErrnoException).code ?? reason, (more) => {
+          if (more === 0) emit('error', `项目保存失败：${reason}`)
+        })
       },
     },
     randomUUID,

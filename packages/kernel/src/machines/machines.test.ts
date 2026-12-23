@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { BackendCatalog, Cost, JobState, Made } from '@picreation/plugin-api'
-import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { APP_NODE_TYPES } from '../appManifest'
 import { OWNER } from '../auth'
 import { Backends, type BackendCalls, type GenerateHooks, type Job, type RunProgress } from '../backend'
@@ -435,6 +435,38 @@ it('runs a picture on 服务器 for the account of the run’s origin', async ()
   const { done } = generate(c, job(2), { account: { id: 'carol', name: '丙' } })
   await done
   expect(await usageOf('carol')).toBe(1)
+})
+
+describe.each<[string, () => Promise<Client>, string]>([
+  [
+    'a machine, which it names',
+    async () => {
+      relay = await startRelay(server.port)
+      const c = await client()
+      await added(c)
+      return c
+    },
+    '「机房」磁盘空间不足，腾出空间后重试',
+  ],
+  ['服务器, whose owner has to make room', () => onServer(['carol']), '服务器磁盘空间不足，请所有者腾出空间'],
+])('a full disk of %s', (_, connected, said) => {
+  const full = Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })
+
+  it('is told as the machine refuses a job for it', async () => {
+    const c = await connected()
+    const dispatch = worker.dispatch.bind(worker)
+    vi.spyOn(console, 'error').mockReturnValue()
+    vi.spyOn(worker, 'dispatch').mockImplementation((name, args, ctx) =>
+      name === 'jobsSubmit' ? Promise.reject(full) : dispatch(name, args, ctx),
+    )
+    await expect(generate(c, job(2), { account: { id: 'carol', name: '丙' } }).done).rejects.toThrow(said)
+  })
+
+  it('is told as a job fails for it', async () => {
+    const c = await connected()
+    vi.spyOn(worker.files!, 'keep').mockRejectedValue(full)
+    await expect(generate(c, job(2), { account: { id: 'carol', name: '丙' } }).done).rejects.toThrow(said)
+  })
 })
 
 it('runs a task on 服务器 for the account it names', async () => {
@@ -1435,6 +1467,53 @@ it('sends a cancel made while the connection was gone first once it is back', as
   await expect(done).rejects.toThrow('取消')
   const events = ended(jobOf(await ran.handed))
   relay.restore()
+  expect((await events).at(-1)?.type).toBe('cancelled')
+})
+
+it('sends a cancel made while the machine is asked how it stands, before it counts as connected', async () => {
+  relay = await startRelay(server.port)
+  const c = await client()
+  const machine = await added(c)
+  const stop = new AbortController()
+  const { ran, done } = generate(c, job(400), { signal: stop.signal })
+  const events = ended(jobOf(await ran.handed))
+  const dispatch = worker.dispatch.bind(worker)
+  const asked = Promise.withResolvers<void>()
+  const answer = Promise.withResolvers<void>()
+  vi.spyOn(worker, 'dispatch').mockImplementation(async (name, args, ctx) => {
+    if (name === 'workerState') {
+      asked.resolve()
+      await answer.promise
+    }
+    return dispatch(name, args, ctx)
+  })
+  await c.machines.connect(machine.id)
+  await asked.promise
+  stop.abort(new Error('取消'))
+  await expect(done).rejects.toThrow('取消')
+  answer.resolve()
+  expect((await events).at(-1)?.type).toBe('cancelled')
+})
+
+it('sends a cancel again whose answer went as the person connected the machine anew', async () => {
+  relay = await startRelay(server.port)
+  const c = await client()
+  const machine = await added(c)
+  const stop = new AbortController()
+  const { ran, done } = generate(c, job(400), { signal: stop.signal })
+  const events = ended(jobOf(await ran.handed))
+  const dispatch = worker.dispatch.bind(worker)
+  const asked = Promise.withResolvers<void>()
+  let cancels = 0
+  vi.spyOn(worker, 'dispatch').mockImplementation(async (name, args, ctx) => {
+    if (name !== 'jobsCancel' || ++cancels > 1) return dispatch(name, args, ctx)
+    asked.resolve()
+    return new Promise(() => undefined)
+  })
+  stop.abort(new Error('取消'))
+  await expect(done).rejects.toThrow('取消')
+  await asked.promise
+  await c.machines.connect(machine.id)
   expect((await events).at(-1)?.type).toBe('cancelled')
 })
 
