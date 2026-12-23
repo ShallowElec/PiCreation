@@ -34,6 +34,7 @@ import {
   modelUnreached,
   placeBlocker as standing,
   placesBlocker,
+  unfitWhy,
   unreached,
   type Blocker,
 } from '@picreation/kernel/shared/standing'
@@ -126,7 +127,14 @@ function unreachedTip(info: BackendInfo, backend: string): string | undefined {
 export function runBlocker(info: BackendInfo, model: string, envs: readonly EnvInfo[] = []): PlaceBlocker | null {
   if (!model || info.starting || !placesOf(info, model).length) return null
   const at = placeOf(info, model)
-  if (at !== undefined) return placeBlocker(info, envs, model, at)
+  if (at !== undefined) {
+    const offered = info.models.filter((m) => m.id === model)
+    const unfit = offered.find((m) => m.backend === at)?.unfit
+    // Chosen to run where it does not fit, one that another place can run asks for that place, not for another model.
+    if (unfit !== undefined && offered.some((m) => m.unfit === undefined))
+      return { reason: unfitWhy(unfit, true), label: CHOOSE, fix: 'choose' }
+    return placeBlocker(info, envs, model, at)
+  }
   return { reason: '未选择运行位置', label: CHOOSE, fix: 'choose' }
 }
 

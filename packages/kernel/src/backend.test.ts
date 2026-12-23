@@ -2013,6 +2013,16 @@ describe('Backends', () => {
       expect(backends.blocked({ ...recipe, model: 'r' }, undefined)).toBe(unfit)
     })
 
+    it.each([
+      ['with why it cannot run here', [], unfit],
+      ['with where to change that, when another place can do it', [cut('r')], `${unfit}：在「运行于」中换一个`],
+    ])('a step on a model chosen for it that is unfit where it runs is refused %s', async (_, local, reason) => {
+      const backends = tasks({ active: [{ ...r, capabilities: [], unfit }], local, cloud: [] }, {})
+      backends.remember({ get: () => ({}), save: async () => undefined })
+      await backends.runOn('r', 'active', OWNER)
+      expect(await backends.checkTask(call({ model: 'r', account: OWNER }))).toEqual({ ok: false, reason })
+    })
+
     it('a model unfit on one backend runs on the other that offers it, without a choice, and is listed as that one offers it', () => {
       const info = tasks({ active: [{ ...r, capabilities: [], unfit }], local: [r], cloud: [] }, {}).info(OWNER)
       expect([placeOf(info, 'r'), info.models[0]]).toEqual(['local', expect.objectContaining({ backend: 'local' })])

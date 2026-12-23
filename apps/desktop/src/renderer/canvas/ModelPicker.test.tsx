@@ -74,6 +74,24 @@ it('a model on a platform that refused its key says 密钥无效 once, with who 
   })
 })
 
+it.each([
+  [
+    'leads to another model, when no other place runs it',
+    undefined,
+    { label: '不支持', reason: '不支持：该模型需要 8 GB 显存', fix: 'model' },
+  ],
+  [
+    'leads to 运行于, when another place runs it',
+    'gpu',
+    { label: '选择位置', reason: '该模型需要 8 GB 显存：在「运行于」中换一个', fix: 'choose' },
+  ],
+])('a model that does not fit where it was chosen to run %s', (_, other, blocked) => {
+  const info = offeredBy({})
+  const model = info.models[0]!
+  info.models = [{ ...model, unfit: '该模型需要 8 GB 显存', capabilities: [] }, ...(other ? [{ ...model, backend: other }] : [])]
+  expect(runBlocker({ ...info, runsOn: { m: 'b' } }, 'm')).toEqual(blocked)
+})
+
 it('a model on a disconnected remote machine says 未连接 and leads to that machine', () => {
   const blocked = runBlocker(disconnectedRemote(), 'm')
   expect(blocked).toMatchObject({ label: '未连接', reason: '未连接：「引擎」，连接中断，正在重连', fix: 'engine', machine: 'm1' })

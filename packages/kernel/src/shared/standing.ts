@@ -171,6 +171,12 @@ export function placeBlocker(
   return approvalBlocker(info, model, backend)
 }
 
+/**
+ * Why a model does not fit where it runs, `unfit` (`ModelChoice.unfit`), with the way out for one that fits at another
+ * place it is offered at (`elsewhere`): that place, not another model.
+ */
+export const unfitWhy = (unfit: string, elsewhere: boolean): string => (elsewhere ? `${unfit}：在「运行于」中换一个` : unfit)
+
 /** Why `model` cannot run where it runs or, not settled yet, on any backend that offers it; null when one can. */
 export function placesBlocker(info: BackendInfo, envs: readonly Pick<EnvInfo, 'plugin' | 'state'>[], model: string): Blocker | null {
   const at = placeOf(info, model)

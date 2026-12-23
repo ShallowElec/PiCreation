@@ -65,7 +65,7 @@ import { currentValues, droppedWords, fieldsProblem } from './shared/modelFields
 import { NEED_KIND, readiness } from './shared/readiness'
 import { KernelError } from './shared/rpc'
 import type { EngineWait, NamedPlace, NamedPlaces, Offer, ShownPlaces } from './shared/places'
-import { notApproved, pageElsewhere } from './shared/standing'
+import { notApproved, pageElsewhere, unfitWhy } from './shared/standing'
 import type { Box, ModelOnBackend, Size } from './shared/steps'
 import { plainPicture } from './codec'
 import type { Bitmap, Codec } from './edits'
@@ -2004,7 +2004,11 @@ export class Backends {
       if (owner === undefined) return this.#unplaced({ model: call.model, refs: call.recipe.refs })
       const model = this.#catalogs.get(owner)?.models.find((m) => m.id === call.model)
       if (!model) return `找不到模型「${call.model}」`
-      if (!able(owner, model.id)) return `「${model.name}」不能${verb}`
+      if (!able(owner, model.id)) {
+        // One this computer cannot run is offered for no task there, whatever it can do elsewhere.
+        const elsewhere = () => [...this.#catalogs.keys()].some((id) => id !== owner && able(id, model.id))
+        return model.unfit === undefined ? `「${model.name}」不能${verb}` : unfitWhy(model.unfit, elsewhere())
+      }
       const ready = this.#usable(owner, call.account)
       return typeof ready === 'string' ? ready : { ready, model }
     }
