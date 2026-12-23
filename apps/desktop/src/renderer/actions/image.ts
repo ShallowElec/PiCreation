@@ -437,7 +437,7 @@ async function ready(
   const madeWith = [...ids, ...texts]
   const [text] = awaitedBy(store.state, madeWith)
   if (!text) return true
-  const why = `${readWords(text.node)?.name} 正在保存`
+  const why = text.closing ? `${text.closing} 正在移除` : `${readWords(text.node)?.name} 正在保存`
   store.set({ starting: new Map([...store.state.starting, ...ids.map((id) => [id, why] as const)]) })
   try {
     return await textsSaved(store, madeWith, then)

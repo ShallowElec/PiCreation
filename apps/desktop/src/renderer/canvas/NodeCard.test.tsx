@@ -63,6 +63,7 @@ const storeWith = (node = picture(), runs: RunState[] = [], scopes: Scope[] = ['
     {
       document: { nodes: { n1: node }, edges: {} },
       rev: 0,
+      history: {},
       runs,
       backend: info,
       settings: { model: '', tier: '', width: 1024, height: 1024, count: 1 },
@@ -2123,8 +2124,9 @@ it('a text the kernel takes long to make can be closed', async () => {
   await page.settle()
   const early = page.said().includes('关闭')
   await page.settle(() => vi.advanceTimersByTime(300))
+  const late = page.text().includes('提示词片段 2')
   await page.click('关闭')
-  expect([early, store.state.added]).toEqual([false, []])
+  expect([early, late, page.text()]).toEqual([false, true, ''])
 })
 
 it('what is typed on a text not made yet as someone else signs in goes with the text, unsent', async () => {

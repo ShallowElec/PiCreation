@@ -73,6 +73,7 @@ function layer(
     {
       document: { nodes: Object.fromEntries(nodes.map((n) => [n.id, n])), edges: {} },
       rev: 0,
+      history: {},
       runs: [],
       preferences: {},
       principal: { id: 'me', scopes: ['view', 'edit', 'run'] },

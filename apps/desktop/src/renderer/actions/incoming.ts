@@ -13,7 +13,7 @@ import { bounds, nodeRect, placeAround } from '../canvas/geometry'
 import type { Source } from '../canvas/incoming'
 import { personOf, type Store } from '../store'
 import { toast } from '../toast'
-import { allRects } from './added'
+import { allRects, begin, came, type Begun } from './added'
 import { connect, remove, send, worded, type Refusal } from './commands'
 import { NODE_SIZE } from './image'
 
@@ -116,6 +116,7 @@ export interface Arriving {
   shape?: Shape
   /** The kernel was asked to put it on the canvas: a picture that stands in its place is it. */
   asked?: boolean
+  begun?: Begun | undefined
   /** Why it did not come in, and what tries again where that may help. */
   notMade?: (Refusal & { retry?(): void }) | undefined
 }
@@ -239,13 +240,14 @@ export async function importPictures(
     if (why) toast(why)
     return !why
   })
+  let begun = begin(store)
   const size = { w: NODE_SIZE, h: NODE_SIZE * 0.75 }
   const places = placeIncoming(store, new Array<typeof size>(fit.length).fill(size), landing, view)
   if (!places.length) return []
   const files = fit.map((source, i) => {
     const file = 'file' in source ? source.file : undefined
     const src = 'url' in source ? dataUrl(source.url) : file && !isJson(file) ? URL.createObjectURL(file) : undefined
-    return { source, card: { key: randomId(), name: nameOf(source), rect: { ...places[i]!, ...size }, src } }
+    return { source, card: { key: randomId(), name: nameOf(source), rect: { ...places[i]!, ...size }, src, begun } }
   })
   store.set({ arriving: [...store.state.arriving, ...files.map((f) => f.card)] })
   void measure(
@@ -258,8 +260,14 @@ export async function importPictures(
   const keysOf = (these: readonly Dropped[]) => new Set(these.map((f) => f.card.key))
   const waiting = ({ card }: Dropped) => store.state.arriving.some((a) => a.key === card.key)
   /** Has the cards of `these` say why they did not come in; 重试 on one asks again for all of them not closed since. */
-  const refuse = (these: readonly Dropped[], why: Refusal, retry: () => Promise<string[]>) =>
-    change(store, keysOf(these), { notMade: { ...why, retry: () => again(retry()) } })
+  const refuse = (these: readonly Dropped[], why: Refusal, retry: () => Promise<string[]>) => {
+    const anew = () => {
+      begun = begin(store)
+      change(store, keysOf(these), { begun })
+      again(retry())
+    }
+    change(store, keysOf(these), { notMade: { ...why, retry: anew } })
+  }
 
   /** Puts files read, `brought`, on the canvas in one step, asked for as `id`, or asked for `again`. */
   const paste = async (brought: readonly (Brought & { file: Dropped; node: object })[], id: string, again = false): Promise<string[]> => {
@@ -302,6 +310,7 @@ export async function importPictures(
         else for (const added of ids) await connect(store, added, landing.into, landing.role)
       }
     }
+    void store.caughtUp().then(() => came(store, begun))
     tellRead(store, brought)
     return ids
   }

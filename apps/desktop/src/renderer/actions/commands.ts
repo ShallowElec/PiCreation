@@ -361,7 +361,7 @@ const UNDO_TRIES = 3
  * again once it has what landed, up to `UNDO_TRIES` times. The kernel also refuses it when another step would be taken
  * back (`other_step`), as an older one is once this one has nothing left to take back.
  */
-async function undoStep(store: Store, rev: number): Promise<void> {
+export async function undoStep(store: Store, rev: number): Promise<void> {
   // The project may have been made view-only for the person since, which the kernel would refuse the undo for.
   if (!holds(store.state, 'edit')) return void toast(ASK_TO_EDIT)
   if (store.state.rev < rev) await store.reached(rev)
@@ -675,21 +675,34 @@ export async function allSaved(then: '撤销' | '重做' | '切换'): Promise<bo
   return !left
 }
 
-/** The files and new texts the kernel was asked to put on the canvas and has not yet, each with where it is. */
-const coming = ({ arriving, added }: State) => [
-  ...arriving.map(({ key, name, notMade }) => ({ key, name, notMade, said: notMade ? '未导入' : '正在导入' })),
-  ...added.flatMap(({ key, id, node, notMade }) =>
-    node && id === undefined ? [{ key, name: node.params.name, notMade, said: notMade ? '未保存' : '正在新建' }] : [],
+/**
+ * The files and new texts the person asked for that are not on the canvas, or not off it again, each with where it is.
+ * It `isLast` unless they took a step since, which only a file still being read lets by: the kernel does what it is asked
+ * in turn.
+ */
+const coming = ({ arriving, added, history }: State) => [
+  ...arriving.flatMap(({ name, begun, asked, notMade }) =>
+    begun ? [{ name, begun, isLast: asked || begun.since === history.undoRev, notMade, said: notMade ? '未导入' : '正在导入' }] : [],
   ),
+  ...added.flatMap(({ id, node, closing, begun, notMade }) => {
+    if (!begun || id !== undefined) return []
+    return [
+      { name: closing ?? node?.params.name, begun, isLast: true, notMade, said: closing ? '正在移除' : notMade ? '未保存' : '正在新建' },
+    ]
+  }),
 ]
 
 /**
- * Waits for the files and new texts on their way to the canvas, the newest step being theirs; whether all have come.
- * With one that has not, a toast says that nothing was undone, as the step before it would be.
+ * Waits for the files or the new text the person asked for last while they are on their way, unless a step of theirs
+ * since is the one to undo. Whether they have come; where not, a toast says that nothing was undone, as the step before
+ * would be.
  */
 async function landed(store: Store): Promise<boolean> {
-  const asked = new Set(coming(store.state).flatMap(({ key, notMade }) => (notMade ? [] : key)))
-  const left = () => coming(store.state).filter(({ key }) => asked.has(key))
+  const [last] = coming(store.state)
+    .filter(({ notMade }) => !notMade)
+    .sort((a, b) => b.begun.order - a.begun.order)
+  if (!last?.isLast) return true
+  const left = () => coming(store.state).filter(({ begun }) => begun.order === last.begun.order)
   await inTime(store.until(() => left().every(({ notMade }) => notMade)))
   const [first] = left()
   if (first) toast(`${String(first.name)}：${first.said}，未撤销`)

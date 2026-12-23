@@ -847,7 +847,7 @@ export function keepStart(store: Store, storage: VisitStorage): void {
     if (personOf(now) !== personOf(before)) return take()
     const { start, awaitingStart, drafts, added } = now
     if (start === before.start && awaitingStart === before.awaitingStart && drafts === before.drafts && added === before.added) return
-    const words = added.flatMap(({ notMade: _, ...a }) => (readWords(a.node)?.text.trim() ? [a] : []))
+    const words = added.flatMap(({ notMade: _, begun: __, ...a }) => (readWords(a.node)?.text.trim() ? [a] : []))
     const kept = read()
     const own = {
       ...(startWritten(now) && start),

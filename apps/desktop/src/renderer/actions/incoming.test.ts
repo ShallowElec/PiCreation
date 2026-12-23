@@ -3,11 +3,14 @@ import type { BackendInfo, PictureInfo, Session } from '@picreation/kernel/share
 import { SOURCE_BYTES } from '@picreation/kernel/shared/calls/assets'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import { KernelError } from '@picreation/kernel/shared/rpc'
+import { TEXT } from '@picreation/kernel/shared/text'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { Store } from '../store'
 import { toast } from '../toast'
+import { undo } from './commands'
 import { giveUp, importPictures, pngOf } from './incoming'
+import { createText } from './text'
 
 // The store reads the page's window and location at import, which unit tests do not have.
 vi.hoisted(() => {
@@ -23,7 +26,15 @@ beforeEach(() => {
 })
 
 const backend = { models: [], backends: [], runsOn: {} } as unknown as BackendInfo
-const session = { document: { nodes: {}, edges: {} }, rev: 0, runs: [], backend, project: { dir: '/a' }, principal: { id: 'me' } }
+const session = {
+  document: { nodes: {}, edges: {} },
+  rev: 0,
+  history: {},
+  runs: [],
+  backend,
+  project: { dir: '/a' },
+  principal: { id: 'me' },
+}
 const page = () => new Store(session as unknown as Session, { state: 'idle' })
 const dropped = (text: string) => [{ file: new File([text], '雨夜.json', { type: 'application/json' }) }]
 
@@ -176,6 +187,64 @@ it('a file goes on coming in, line and all, over a restart of the kernel, which 
     { command: 'canvas.paste', args: { nodes: [{ params: { name: '雨夜' } }] } },
     { command: 'edge.connect', args: { from: { node: 'n' }, to: { node: 'p', port: 'reference' } } },
   ])
+})
+
+const text = { id: 't', type: TEXT, position: { x: 0, y: 900 }, params: { name: '提示词片段 1', text: '' } }
+/** Whether 撤销, pressed now, undoes at once, rather than wait for what is on its way. */
+async function undoesAtOnce(store: Store): Promise<boolean> {
+  const undoing = vi.spyOn(api, 'undo').mockResolvedValue({ ok: false, code: 'nothing_to_undo', message: '', rev: 0 })
+  const pressed = undo(store)
+  // All it does by itself, it has done by the next task.
+  await new Promise((resolve) => setTimeout(resolve))
+  const { length } = undoing.mock.calls
+  store.set({ arriving: [], added: [] })
+  await pressed
+  return length > 0
+}
+
+it.each<[string, (store: Store) => unknown]>([
+  ['a file', (store) => importPictures(store, [picture('雨夜')], at)],
+  ['a text', (store) => createText(store, { x: 0, y: 900 })],
+])('撤销 waits for a file dropped after %s that has come meanwhile', async (_, first) => {
+  const { store, stored, execute } = importing()
+  const answer = Promise.withResolvers<void>()
+  execute.mockImplementationOnce(() =>
+    answer.promise.then(() => {
+      store.set({ doc: { nodes: { n: { ...text, id: 'n' } }, edges: {} }, history: { undoRev: 1 } })
+      return { ok: true, rev: 1, result: { ids: ['n'] } }
+    }),
+  )
+  first(store)
+  await vi.waitFor(() => expect(execute).toHaveBeenCalled())
+  stored.mockReturnValue(new Promise(() => undefined))
+  void importPictures(store, [picture('海边')], at)
+  answer.resolve()
+  await vi.waitFor(() => expect(store.state.history.undoRev).toBe(1))
+  await vi.waitFor(() => expect(store.state.arriving.map((a) => a.name)).toEqual(['海边']))
+  expect(await undoesAtOnce(store)).toBe(false)
+})
+
+it('撤销 does not wait for a file still being read once a text added after it stands', async () => {
+  const { store, stored, execute } = importing()
+  stored.mockReturnValue(new Promise(() => undefined))
+  void importPictures(store, [picture('海边')], at)
+  execute.mockImplementationOnce(async () => {
+    store.set({ history: { undoRev: 1 } })
+    return { ok: true, rev: 1, result: { id: 't' } }
+  })
+  store.set({ doc: { nodes: { t: text }, edges: {} } })
+  createText(store, { x: 0, y: 900 })
+  await vi.waitFor(() => expect(store.state.added[0]?.id).toBe('t'))
+  expect(await undoesAtOnce(store)).toBe(true)
+})
+
+it('撤销 waits for a file asked for again after a later step', async () => {
+  const { store, stored } = importing()
+  stored.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockReturnValue(new Promise(() => undefined))
+  await importPictures(store, [picture('海边')], at)
+  store.set({ history: { undoRev: 4 } })
+  store.state.arriving[0]!.notMade!.retry!()
+  expect(await undoesAtOnce(store)).toBe(false)
 })
 
 it('files dropped by one person do not come in for the next who signs in', async () => {

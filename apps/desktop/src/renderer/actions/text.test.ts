@@ -37,7 +37,13 @@ it('a text added just above a picture is placed so that, grown to its 12 lines, 
 function page(at: { x: number; y: number } | null) {
   const params = { name: '灯塔', recipe: null, results: [], current: 0, size: 320, steps: [], outputs: {} }
   const nodes = at ? { p: { id: 'p', type: IMAGE, position: at, params } } : {}
-  const session = { document: { nodes, edges: {} }, rev: 0, runs: [], principal: { id: 'me' } }
+  const session = {
+    document: { nodes, edges: {} },
+    rev: 0,
+    history: {},
+    runs: [],
+    principal: { id: 'me', scopes: ['view', 'edit', 'run'] },
+  }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   // What is unsaved is counted for the page, whichever store it is in.
   onTestFinished(() => store.set({ added: [] }))
@@ -175,7 +181,7 @@ async function handed() {
   writeAdded(store, createText(store, { x: 0, y: 0 }), '雾中灯塔')
   /** `id` signs in, with `nodes` in the project by then. */
   const signIn = async (id: string, nodes: Record<string, NodeRecord> = {}) => {
-    const session = { project: { dir: '/a' }, document: { nodes, edges: {} }, rev: 0, runs: [], principal: { id } }
+    const session = { project: { dir: '/a' }, document: { nodes, edges: {} }, rev: 0, history: {}, runs: [], principal: { id } }
     vi.spyOn(api, 'session').mockResolvedValueOnce(session as unknown as Session)
     await store.reload()
   }
@@ -188,6 +194,8 @@ it('the words on a text not made yet are not the next person’s who signs in, a
   const next = [store.state.added, left()]
   await signIn('me')
   const [text] = store.state.added
+  // The place it had among what was asked for on the page before says nothing on this one.
+  expect(text?.begun).toBeUndefined()
   const back = [readWords(text?.node)?.text, text?.notMade?.said, left(), execute.mock.calls.length]
   text!.notMade!.retry()
   expect([next, back, execute.mock.calls[1]?.[0]]).toEqual([
@@ -305,13 +313,76 @@ it('someone else’s text just like it in its place is not taken for a text the 
   expect(store.state.added[0]?.id).toBeUndefined()
 })
 
-it('a text closed before the kernel has made it is taken off once it has', async () => {
+it.each([
+  ['undone while its step is the newest, so that 撤销 does not bring it back', 1, ['undo']],
+  ['deleted after a later step', 5, ['node.delete']],
+])('a text closed before the kernel has made it is %s', async (_, undoRev, takes) => {
   const store = page(null)
   const { execute, answers } = kernel(store)
+  const undoing = vi.spyOn(api, 'undo').mockReset().mockResolvedValue({ ok: false, code: 'nothing_to_undo', message: '', rev: 1 })
   const text = createText(store, { x: 0, y: 0 })
   answers()
+  store.set({ history: { undoRev }, rev: 5 })
   dropAdded(store, text)
-  await vi.waitFor(() => expect(execute.mock.calls[1]?.[0]).toMatchObject({ command: 'node.delete', args: { ids: ['t'] } }))
+  const taken = () => [...undoing.mock.calls.map(() => 'undo'), ...execute.mock.calls.slice(1).map(([{ command }]) => command)]
+  await vi.waitFor(() => expect(taken()).toEqual(takes))
+})
+
+/**
+ * Picture `p`, fed by one text, is given another, which is closed before the kernel has made it, as step 1, and the
+ * picture is started. By then the person's newest step is at `undoRev`. What is done then, in order.
+ */
+async function closedAndRun(undoRev: number) {
+  const store = pictured()
+  const old = { id: 'o', type: TEXT, position: { x: -400, y: 0 }, params: { name: '提示词片段 1', text: '水彩' } }
+  const line = { id: 'l', from: { node: 'o', port: TEXT_OUT }, to: { node: 'p', port: PROMPT } }
+  const before = { nodes: { ...store.state.doc.nodes, o: old }, edges: { l: line } }
+  store.set({ doc: before })
+  const { execute, answers } = kernel(store)
+  const done: unknown[] = []
+  vi.spyOn(api, 'undo').mockImplementation(async (_, meant) => {
+    done.push(['undo', meant])
+    store.set({ doc: before, rev: 2, history: {} })
+    return { ok: true, result: { label: '粘贴', kept: 0, nodes: ['t'] }, rev: 2 }
+  })
+  vi.spyOn(api, 'run').mockImplementation(async (ids) => (done.push(['run', ids]), {}))
+  const text = textFor(store, 'p')!
+  answers()
+  // A step the page heard of came with a revision.
+  store.set({ history: { undoRev }, rev: Math.max(2, undoRev) })
+  dropAdded(store, text)
+  const running = run(store, ['p'])
+  const why = store.state.starting.get('p')
+  await running
+  return { store, why, done, sent: execute.mock.calls.length }
+}
+
+it('a text closed on its way is undone, so that the one it took the place of is back before the picture starts', async () => {
+  const { store, why, done, sent } = await closedAndRun(1)
+  expect({ why, done, sent, added: store.state.added }).toEqual({
+    why: '提示词片段 2 正在移除',
+    done: [
+      ['undo', { step: 1 }],
+      ['run', ['p']],
+    ],
+    sent: 1,
+    added: [],
+  })
+})
+
+it('a text closed on its way that a later step keeps from being undone stands, and the picture does not start', async () => {
+  const { store, done, sent } = await closedAndRun(5)
+  expect({ done, sent, added: store.state.added }).toMatchObject({ done: [], sent: 1, added: [{ id: 't', closing: undefined }] })
+  expect(vi.mocked(toast).mock.calls).toEqual([['之后又改过项目，请用工具栏的「撤销」逐步撤销'], ['提示词片段 2 未移除，未生成']])
+})
+
+it('a text closed on its way that the kernel then refuses is gone, and holds no picture back', async () => {
+  const store = pictured()
+  vi.spyOn(api, 'execute').mockReset().mockResolvedValue({ ok: false, code: 'denied', message: '', rev: 0 })
+  const asked = vi.spyOn(api, 'run').mockReset().mockResolvedValue({})
+  dropAdded(store, textFor(store, 'p')!)
+  await run(store, ['p'])
+  expect([store.state.added, asked.mock.calls.length]).toEqual([[], 1])
 })
 
 it('an empty text the kernel makes as someone else signs in stays, as it is not theirs to delete', async () => {
