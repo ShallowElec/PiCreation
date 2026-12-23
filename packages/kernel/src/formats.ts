@@ -252,7 +252,7 @@ function stepsTo5(params: Json, lose: (what: string) => void): Json {
     const { at } = output['made']
     const run = (variants as unknown[]).flatMap((v) => {
       if (!isObject(v) || !isObject(v['made'])) return [v]
-      const { made, ...result } = v
+      const { made: _made, ...result } = v
       const { at: madeAt, seed } = v['made']
       if (madeAt === at) return [seed === undefined ? result : { ...result, seed }]
       lose('个编辑步骤的旧结果')
