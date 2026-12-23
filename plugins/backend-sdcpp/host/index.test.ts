@@ -491,7 +491,7 @@ describe('runs', () => {
       const error = `flux segment 7/27 (flux.single_blocks.0) failed during weight preparation: execution engine cannot make enough memory available on CUDA0: ${need}`
       const gpu = card(used)
       const { backend, work } = await setUp('vulkan', KLEIN_PARTS, { error }, [gpu])
-      await expect(draw(backend)).rejects.toMatchObject({ code: 'out_of_memory', message: `显存不足：需要 ${says} GB` })
+      await expect(draw(backend)).rejects.toMatchObject({ code: 'out_of_memory', message: `显存不足：需要 ${says} GB`, said: error })
 
       await writeFile(join(work, 'fake.json'), '{}')
       gpu.usedBytes = 1.5 * GIB
@@ -500,16 +500,51 @@ describe('runs', () => {
     },
   )
 
-  it.each(['header', 'weights'])(
-    'names the model file whose %s sd-server cannot read, at each try, its words after',
-    async (unreadable) => {
-      const { backend } = await setUp('cpu', [SDXL], { unreadable })
-      for (let i = 0; i < 2; i++)
-        await expect(backend.generate(request({}), job())).rejects.toThrow(
-          /^模型文件「sdxl\.safetensors」可能不完整或已损坏：重新下载\n(sd-server 已退出|stable-diffusion\.cpp 生成失败)/,
-        )
-    },
-  )
+  it.each([
+    ['header', "failed to open '"],
+    ['weights', 'failed to prepare model weights'],
+  ])('names the model file whose %s sd-server cannot read, at each try, its words apart', async (unreadable, words) => {
+    const { backend } = await setUp('cpu', [SDXL], { unreadable })
+    for (let i = 0; i < 2; i++)
+      await expect(backend.generate(request({}), job())).rejects.toMatchObject({
+        code: 'model',
+        message: '模型文件「sdxl.safetensors」可能不完整或已损坏：重新下载',
+        said: expect.stringContaining(words),
+      })
+  })
+
+  // sd.cpp's own words at the pinned release: src/model_manager.cpp, src/api/generation_program.cpp, the server's
+  // routes_sdcpp.cpp and main.cpp, and ggml's for an assertion that failed.
+  const RAM = 'RAM weight capacity exceeded. Requested 9126805504 bytes, 1181116006 bytes available, 0 bytes resident'
+  const VIDEO = 'this model requires a video or dedicated DGL workflow'
+  const UNLOADED = { error: 'No current model is configured', code: 'model_not_loaded' }
+  const ASSERT = 'ggml-backend.cpp:1723: GGML_ASSERT(sched->n_splits > 0) failed'
+  const NO_CONTEXT = '[ERROR] main.cpp:102  - sd_ctx_create failed: unsupported model family'
+  it.each<[string, object, { code: string; message: unknown }, string]>([
+    ['the computer has too little memory', { error: RAM }, { code: 'engine_error', message: '内存不足：关闭其他程序后重试' }, RAM],
+    [
+      'it has a reason the app does not know',
+      { error: VIDEO },
+      { code: 'engine_error', message: '「stable-diffusion.cpp」没有完成这次生成' },
+      VIDEO,
+    ],
+    [
+      'it answers with an error and runs on',
+      { refuses: [503, UNLOADED] },
+      { code: 'engine_error', message: '「stable-diffusion.cpp」没有完成这次生成' },
+      `HTTP 503: ${JSON.stringify(UNLOADED)}`,
+    ],
+    ['it ends in the run', { dies: ASSERT }, { code: 'exited', message: 'stable-diffusion.cpp 意外退出' }, ASSERT],
+    [
+      'it does not take the model',
+      { declines: NO_CONTEXT },
+      { code: 'model', message: expect.stringMatching(/^stable-diffusion\.cpp 无法加载模型「.*sdxl.*」$/) },
+      NO_CONTEXT,
+    ],
+  ])('fails a run in one sentence when %s, with what sd-server said apart', async (_, fake, failure, words) => {
+    const { backend } = await setUp('cpu', [SDXL], fake)
+    await expect(backend.generate(request({}), job())).rejects.toMatchObject({ ...failure, said: expect.stringContaining(words) })
+  })
 
   it.each([
     ['WebM, keeping it', 'webm', false],

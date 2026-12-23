@@ -7,7 +7,7 @@
  */
 import type { CancelSignal } from '@picreation/plugin-api'
 import type { Server } from './engine.ts'
-import { GIB, gib, type Short } from './memory.ts'
+import { ended, failure, unmade } from './failure.ts'
 
 export interface JobProgress {
   stage: string
@@ -33,46 +33,11 @@ export interface Capabilities {
 /** How often a job is looked at: about a step of a small model on a fast GPU. */
 const POLL_MS = 500
 
-/** What an error answer says: `{"error": "…"}`, sometimes with a `message`, or plain text. */
-function reason(text: string): string {
-  try {
-    const { error, message } = JSON.parse(text) as { error?: unknown; message?: unknown }
-    return [error, message].filter((s) => typeof s === 'string').join('：') || text
-  } catch {
-    return text // not JSON: the text is the reason
-  }
-}
+/** How long after its connection broke the app may take to hear that a server ended. */
+const END_MS = 2_000
 
-/** What sd.cpp says when a part of a run fits neither the card nor its limit: what it needs of each, and what each has left. */
-const CARD_FULL =
-  /need ([\d.]+) MB device \/ ([\d.]+) MB budget, available (?:([\d.]+) MB|unknown) device \/ (?:([\d.]+) MB|unlimited) budget/
-/** What it says when the computer's own memory does not hold what the card has no room for. */
-const RAM_FULL = /RAM \w+ capacity exceeded|^out of memory$/
-
-/** A run a part of which was `short` of memory on the card. */
-export class CardFull extends Error {
-  /** The app's code for it (`RunError`). */
-  readonly code = 'out_of_memory'
-  readonly short: Short
-
-  constructor(short: Short) {
-    // Less than a tenth of a GB would read as none.
-    super(`显存不足：还需 ${gib(Math.max(short.card, short.limit, GIB / 10))}`)
-    this.short = short
-  }
-}
-
-/** A failed job's error in words for the user; sd.cpp's message stays for what the app has no words for. */
-function explain(error: Job['error']): Error {
-  const message = error?.message ?? '未知错误'
-  const full = CARD_FULL.exec(message)
-  if (full) {
-    const [needed, allowed, free, left] = full.slice(1).map((mb) => Number(mb ?? Infinity) * 2 ** 20)
-    return new CardFull({ card: needed! - free!, limit: allowed! - left! })
-  }
-  if (RAM_FULL.test(message)) return new Error('内存不足：关闭其他程序后重试')
-  return new Error(`stable-diffusion.cpp 生成失败：${message}`)
-}
+/** What `fetch` rejects with only says that it failed; its cause says how. */
+const messageOf = ({ message, cause }: Error) => (cause instanceof Error ? `${message}: ${cause.message}` : message)
 
 /** Resolves after `ms`, or at once when `signal` aborts, so a run called off is cancelled without waiting a poll. */
 function pause(ms: number, signal?: CancelSignal): Promise<void> {
@@ -118,7 +83,7 @@ export class SdClient {
         await this.#call('POST', `${path}/cancel`)
       }
       const job = await this.#call<Job>('GET', path)
-      if (job.status === 'failed') throw explain(job.error)
+      if (job.status === 'failed') throw unmade(job.error?.message ?? '')
       if (signal.aborted && (job.status === 'cancelled' || job.status === 'completed')) throw signal.reason
       if (job.status === 'cancelled') throw new Error('stable-diffusion.cpp 取消了这次生成')
       if (job.status === 'completed') return job.result
@@ -128,15 +93,17 @@ export class SdClient {
   }
 
   async #call<T>(method: 'GET' | 'POST', path: string, body?: object): Promise<T> {
-    const response = await fetch(`${this.#server.url}${path}`, {
+    const { ok, status, text } = await fetch(`${this.#server.url}${path}`, {
       method,
       headers: { ...this.#server.headers, ...(body ? { 'content-type': 'application/json' } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
-    }).catch((error: Error) => {
-      throw new Error(`无法连接 stable-diffusion.cpp 引擎：${error.message}`)
     })
-    const text = await response.text()
-    if (!response.ok) throw new Error(`stable-diffusion.cpp 出错：${reason(text)}（状态码 ${response.status}）`)
+      .then(async (response) => ({ ok: response.ok, status: response.status, text: await response.text() }))
+      .catch(async (error: Error) => {
+        const end = await Promise.race([this.#server.ended, pause(END_MS)])
+        throw end ? ended(end.message) : failure('engine_error', '无法连接 stable-diffusion.cpp', messageOf(error))
+      })
+    if (!ok) throw unmade(`HTTP ${status}: ${text}`)
     return JSON.parse(text) as T
   }
 }

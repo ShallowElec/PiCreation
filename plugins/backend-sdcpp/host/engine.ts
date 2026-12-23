@@ -571,10 +571,11 @@ export class LibrariesMissing extends Error {
   }
 }
 
-/** A running sd-server: its address, and the headers every request to it needs. */
+/** A running sd-server: its address, the headers every request to it needs, and why it ended, once it has. */
 export interface Server {
   url: string
   headers: Record<string, string>
+  ended: Promise<Error>
 }
 
 /**
@@ -608,11 +609,16 @@ export function supervise(
     ready: { http: '/' },
     restart: {},
   })
+  let end = Promise.withResolvers<Error>()
+  program.onExit((error) => {
+    end.resolve(error)
+    end = Promise.withResolvers()
+  })
   return {
     program,
     async ready() {
       const { port } = await program.ready()
-      return { url: `http://127.0.0.1:${port}`, headers: { authorization: `Bearer ${key}` } }
+      return { url: `http://127.0.0.1:${port}`, headers: { authorization: `Bearer ${key}` }, ended: end.promise }
     },
   }
 }

@@ -22,10 +22,12 @@ import type {
   Made,
   ModelHeader,
   PluginContext,
+  RunError,
   Supervised,
 } from '@picreation/plugin-api'
-import { CardFull, SdClient, type Job } from './client.ts'
+import { SdClient, type Job } from './client.ts'
 import { cardsOf, COMPONENTS, Engines, LibrariesMissing, supervise, type Engine, type Server } from './engine.ts'
+import { CardFull, failure, unreadable, unreadableIn, unstarted } from './failure.ts'
 import { atMost, GIB, holds, inUse, neededFor, roomOn, tooLittle, WORKING, type Room } from './memory.ts'
 import { choicesFrom, lacks, wantsHeader, type Found, type Lora, type Model } from './models.ts'
 import { withOffers } from './offers.ts'
@@ -62,17 +64,6 @@ interface Running {
   ready(): Promise<Server>
   /** A model file it said it could not read. */
   unreadable?: string
-}
-
-/**
- * The model file sd-server names as it gives up reading it: its header as it starts, or its weights, which it loads in
- * the first run.
- */
-const UNREADABLE =
-  /(?:read tensor data failed: |invalid (?:safetensor file|model source) )'(.+?)'(?::|\s*$)|failed to open '(.+?)' with GGUFReader/m
-const unreadableIn = (text: string): string | undefined => {
-  const named = UNREADABLE.exec(text)
-  return named?.[1] ?? named?.[2]
 }
 
 export function activate(context: PluginContext): void {
@@ -307,14 +298,17 @@ class SdcppBackend implements Backend {
       model: asked,
       ...(room ? { room } : {}),
       program: server.program,
-      ready: () => server.ready(),
+      ready: () =>
+        server.ready().catch((error: Error) => {
+          throw model ? unstarted(error, model.name) : error
+        }),
     }
     server.program.onLine((_, line) => {
       const file = unreadableIn(line)
       if (file) next.unreadable = file
     })
     this.#running = next
-    return server.ready()
+    return next.ready()
   }
 
   /**
@@ -394,16 +388,16 @@ class SdcppBackend implements Backend {
     const room = this.#running?.room
     if (!room) return error
     await this.free()
-    return Object.assign(new Error(tooLittle(neededFor(room, error.short), room.free)), { code: error.code })
+    return failure(error.code, tooLittle(neededFor(room, error.short), room.free), error.said)
   }
 
-  /** `error`, a run's failure, as one of the model file the server could not read when it named one; its own words follow. */
+  /** `error`, a run's failure, as one of the model file the server could not read when it named one. */
   #unread(error: unknown): unknown {
     const running = this.#running
-    const said = error instanceof Error ? error.message : String(error)
+    const { said = '' } = error as Partial<RunError>
     const file = running?.unreadable ?? unreadableIn(said)
     delete running?.unreadable
-    return file === undefined ? error : new Error(`模型文件「${basename(file)}」可能不完整或已损坏：重新下载\n${said}`)
+    return file === undefined ? error : unreadable(file, said)
   }
 
   /**
@@ -544,6 +538,6 @@ class SdcppBackend implements Backend {
       args: ['-hide_banner', '-loglevel', 'error', '-y', ...args],
       cwd,
     })
-    if (code !== 0) throw new Error(`FFmpeg 无法${what}：${tail.join('\n') || `退出码 ${code}`}`)
+    if (code !== 0) throw failure('encode', `FFmpeg 无法${what}`, tail.join('\n') || `exit code ${code}`)
   }
 }

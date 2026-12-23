@@ -4,9 +4,10 @@
 // address it listens on to listening.json, the arguments it was started with to args.json, and each request to the
 // native API to requests.jsonl; fake.json there, when a test writes one, gives the video formats its capabilities
 // list, `cancelMs` how long a job cancelled keeps generating, as a real one does until its next step, `error` the
-// message every job fails with, by build, such as `vulkan`, whether it `crashes` as it starts or `stalls`, and
-// `unreadable` whether it cannot read its model file's `header`, over which a real one ends as it starts, or its
-// `weights`, which it loads in the first job. A job is done at the first look, a picture as a PNG of the size asked, a
+// message every job fails with, `refuses` a status and the body it answers every job with, `dies` the line it ends on as
+// it takes a job, `declines` the one it ends on as it starts with a model, by build, such as `vulkan`, whether it
+// `crashes` as it starts or `stalls`, and `unreadable` whether it cannot read its model file's `header`, over which a
+// real one ends as it starts, or its `weights`, which it loads in the first job. A job is done at the first look, a picture as a PNG of the size asked, a
 // video as the format asked; a job whose prompt is `wait` samples until it is cancelled.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -26,6 +27,11 @@ if (start === 'stalls') await new Promise(() => setInterval(() => {}, 1000))
 if (fake.unreadable === 'header' && args.includes('--model')) {
   console.error(`[ERROR] model_loader.cpp:275  - failed to open '${value('--model')}' with GGUFReader`)
   console.error('[ERROR] main.cpp:102  - sd_ctx_create failed: could not create the context')
+  process.exit(1)
+}
+
+if (fake.declines && args.includes('--model')) {
+  console.error(fake.declines)
   process.exit(1)
 }
 
@@ -66,6 +72,11 @@ const server = createServer((req, res) => {
     if (req.url === '/sdcpp/v1/capabilities')
       return answer(200, { preview_modes: ['none', 'proj'], output_formats_by_mode: { vid_gen: fake.videoFormats ?? ['webm', 'avi'] } })
     const submitted = /^\/sdcpp\/v1\/(img_gen|vid_gen)$/.exec(req.url)
+    if (submitted && fake.refuses) return answer(...fake.refuses)
+    if (submitted && fake.dies) {
+      console.error(fake.dies)
+      process.exit(1)
+    }
     if (submitted) {
       const body = JSON.parse(text)
       const id = `job_${jobs.size + 1}`
