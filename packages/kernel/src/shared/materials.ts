@@ -220,8 +220,8 @@ export interface MaterialCollection {
   parent: string | null
   /** The file its cover shows: the one chosen, else its newest that has a picture. */
   cover: string | null
-  /** Those in it and in the 合集 inside it, each once. */
-  count: number
+  /** Those in it and in the 合集 inside it, each once. How many a kept search finds, `countSavedSearches` tells. */
+  count?: number
   /** Of a kept search, what it searches. */
   query?: SavedSearch
 }

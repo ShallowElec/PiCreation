@@ -85,7 +85,18 @@ export function relate(index: MaterialsIndex, file: number): void {
     )
 }
 
-/** Has searches find the materials `items`, by key, by what is said of them now. */
+/** Sorts all names anew when the app's ICU is not the one that did: with a character it puts elsewhere, all later ones move. */
+export function sortNames(index: MaterialsIndex): void {
+  const icu = Number(process.versions.icu)
+  if (index.meta('icu') === icu) return
+  index.transaction(() => {
+    for (const table of ['item', 'result']) index.run(`UPDATE ${table} SET by_name = sort_key(name)`)
+    index.setMeta('icu', icu)
+  })
+}
+
+/** Has searches find the materials `items`, by key, by what is said of them now, and lists sort them by their names. */
 export function describe(index: MaterialsIndex, items: number[]): void {
+  index.run('UPDATE item SET by_name = sort_key(name) WHERE key IN (SELECT value FROM json_each(?))', JSON.stringify(items))
   for (const item of items) index.run('INSERT OR REPLACE INTO item_text (rowid, text) VALUES (?, ?)', item, textOf(index, item))
 }

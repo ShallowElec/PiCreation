@@ -172,6 +172,7 @@ describe('searching in words', () => {
     ['four characters of a 合集 above', '夜色参考', ['红伞']],
     ['every word, long and short, wherever each is', '霓虹 天星小轮', ['渡轮']],
     ['a word in the item and one in its 合集', '红 夜色', ['红伞']],
+    ['long words in the item and in its 合集, and a short one', 'turner 夜色参考 伞', ['红伞']],
     ['the page it came from', 'STAR-ferry', ['渡轮']],
     ['a file’s name with its extension', '渡轮.png', ['渡轮']],
     ['full-width letters as the plain ones', 'turner', ['红伞']],
@@ -229,12 +230,12 @@ describe('filters, colours and likeness', () => {
   })
 
   it('orders by name as it is said, by size, and by when it was added, a page at a time', async () => {
-    for (const name of ['重庆 10.png', '安徽.png', '重庆 9.png']) await keep(name)
+    for (const name of ['Zoo.png', 'apple.png', '重庆 010.png', '安徽.png', '重庆 9.png']) await keep(name)
     const pictures = { facets: { kind: ['image'] } }
-    expect(found({ ...pictures, order: 'name' })).toEqual(['安徽', '重庆 9', '重庆 10', '方', '横', '竖'])
-    expect(found({ ...pictures, order: 'bytes', limit: 1 })).toEqual(['重庆 10'])
+    expect(found({ ...pictures, order: 'name' })).toEqual(['安徽', '重庆 9', '重庆 010', '方', '横', '竖', 'apple', 'Zoo'])
+    expect(found({ ...pictures, order: 'bytes', limit: 1 })).toEqual(['重庆 010'])
     expect(found({ ...pictures, order: 'oldest', limit: 2 })).toEqual(['横', '方'])
-    expect(found({ ...pictures, offset: 1, limit: 2 })).toEqual(['安徽', '重庆 10'])
+    expect(found({ ...pictures, offset: 1, limit: 2 })).toEqual(['安徽', '重庆 010'])
   })
 
   it('finds pictures near a colour, the nearest first, and of those as near the ones with more of it', async () => {
@@ -327,11 +328,39 @@ describe('合集', () => {
     ])
   })
 
-  it('keeps a search among them, which counts what it finds now and holds nothing itself', async () => {
+  it('keeps a search among them, which holds nothing itself', async () => {
     const kept = save({ name: '海', query: { text: '海' } })
     const id = await keep('海浪.png')
-    expect(collections()).toEqual([{ name: '海', parent: null, count: 1 }])
+    expect(collections()).toEqual([{ name: '海', parent: null }])
     expect(() => materials.change([id], { collections: { add: [kept] } })).toThrow('保存的搜索里不能放素材或合集')
+  })
+
+  it('counts what kept searches find once nothing has changed for a second, or ten seconds after it was asked', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'] })
+    const kept = save({ name: '海', query: { text: '海' } })
+    let counts: Record<string, number> | undefined
+    const ask = () => {
+      counts = undefined
+      void materials.countSaved().then((all) => (counts = all))
+    }
+    ask()
+    await vi.advanceTimersByTimeAsync(900)
+    await keep('海浪.png')
+    await allRead()
+    await vi.advanceTimersByTimeAsync(800)
+    expect(counts).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(200)
+    await vi.waitFor(() => expect(counts).toEqual({ [kept]: 1 }))
+    const change = () => save({ id: kept, name: '海' })
+    change()
+    ask()
+    for (let ms = 900; ms < 10_000; ms += 900) {
+      await vi.advanceTimersByTimeAsync(900)
+      expect(counts).toBeUndefined()
+      change()
+    }
+    await vi.advanceTimersByTimeAsync(200)
+    await vi.waitFor(() => expect(counts).toEqual({ [kept]: 1 }))
   })
 
   it('changes nothing when one of the materials named is gone', async () => {
@@ -577,6 +606,9 @@ describe('the index', () => {
   const copied = () => vi.waitFor(async () => (await stat(join(dir, 'library', 'index.backup.sqlite'))).mtimeMs)
   /** A copy of the folder of the library as it is while open, which is how a power cut leaves it. */
   const cutOff = async () => {
+    // What is being written while it is copied may be gone the next moment.
+    await allRead()
+    await copied()
     await cp(join(dir, 'library'), join(dir, 'cut'), { recursive: true, preserveTimestamps: true })
     await materials.close()
     return join(dir, 'cut')
@@ -716,6 +748,16 @@ describe('the index', () => {
     await vi.waitFor(() => expect(materials.state().restored).toEqual({ found: 1 }))
     expect([found().toSorted(), found({ in: 'bin' })]).toEqual([['丢', '找回的素材'].toSorted(), []])
     expect(materials.details([lost])).toMatchObject([{ note: '说明' }])
+  })
+
+  it('has names sorted anew when it was written with another ICU', async () => {
+    for (const name of ['一.png', '安徽.png', '重庆.png']) await keep(name)
+    await materials.close()
+    const db = new DatabaseSync(index())
+    db.exec("UPDATE item SET by_name = name; UPDATE meta SET value = 1 WHERE name = 'icu'")
+    db.close()
+    materials = await opened()
+    expect(found({ order: 'name' })).toEqual(['安徽', '重庆', '一'])
   })
 
   describe('of an earlier version', () => {

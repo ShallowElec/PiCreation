@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { backup, DatabaseSync, type SQLInputValue, type SQLOutputValue, type StatementSync } from 'node:sqlite'
 import { isBroken } from '../materials-indexer/whole'
 import { KernelError } from '../shared/rpc'
+import { sortKey } from './text'
 
 const INDEX = 'index.sqlite'
 const COPY = 'index.backup.sqlite'
@@ -84,6 +85,8 @@ export const VERSIONS: readonly string[] = [
     -- that was said of it when the file turns up again, whose name it then takes if its own is empty.
     gone INTEGER,
     name TEXT NOT NULL,
+    -- What it is sorted by among names (\`sortKey\`).
+    by_name TEXT NOT NULL DEFAULT '',
     note TEXT NOT NULL DEFAULT '',
     aspects TEXT NOT NULL DEFAULT '[]',
     author TEXT,
@@ -194,8 +197,9 @@ export const VERSIONS: readonly string[] = [
     asset TEXT NOT NULL,
     kind TEXT NOT NULL,
     file INTEGER NOT NULL REFERENCES file (key),
-    -- The card's name.
+    -- The card's name, and what that is sorted by.
     name TEXT NOT NULL,
+    by_name TEXT NOT NULL,
     recipe TEXT NOT NULL,
     model TEXT,
     seed INTEGER,
@@ -308,6 +312,7 @@ export class MaterialsIndex {
       db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL')
       upgrade(db, version, versions)
       db.function('hamming', { deterministic: true }, hamming as (...halves: SQLOutputValue[]) => number)
+      db.function('sort_key', { deterministic: true }, sortKey as (...name: SQLOutputValue[]) => string)
       return new MaterialsIndex(dir, db, options)
     } catch (error) {
       db.close()

@@ -24,6 +24,7 @@ import {
 } from '../shared/materials'
 import { hexOf, oklabOf, type Oklab } from './colour'
 import { halvesOf, type Look, type MaterialsIndex } from './indexFile'
+import { folded, keptOf } from './text'
 
 /** How many bits two looks may differ in and still be marked 相似, and be found by 找相似, where any two differ in about 32. */
 export const ALIKE = 8
@@ -69,15 +70,6 @@ const FACETS: Record<Exclude<MaterialFacet, 'liked'>, string> = {
     WHEN file.duration IS NOT NULL THEN 'longer' END`,
 }
 
-/** Text as searches compare it: full-width letters as the plain ones, and all in lower case. */
-export const folded = (text: string): string => text.normalize('NFKC').toLowerCase()
-
-/**
- * What the index keeps of the prompt a file names, and what a search looks in of any: nobody writes a longer one, but a
- * file may hold one of many megabytes, which takes seconds to enter.
- */
-export const keptOf = (prompt: string): string => prompt.slice(0, 20_000).replace(/[\uD800-\uDBFF]$/, '')
-
 /** What a search asks but for its facets: the tables and conditions, their parameters, and how close a match is. */
 interface Asked {
   from: string
@@ -89,28 +81,28 @@ interface Asked {
 }
 
 /**
- * What a search goes through as `item`, and where it looks for its words, as queries that answer the keys, `by`, of what
- * has one: in what was written down of each, given a condition on that, or in the names of what holds it, given their
- * keys. Those names are looked through here, so that renaming one rewrites nothing of what is in it.
+ * What a search goes through as `item`, and how it finds what has its words, as the keys, `by`, of those whose text fits
+ * conditions on that. The text of one leaves out the names of what holds it, so that renaming a 合集 rewrites nothing of
+ * what is in it: `held` answers the rows of the texts of what those named hold.
  */
 const MATERIALS = {
   from: 'item JOIN file ON file.key = item.file',
   liked: 'NULL',
   by: 'item.key',
-  said: (matches: string) => `SELECT rowid AS key FROM item_text WHERE ${matches}`,
+  said: (fits: string) => `SELECT rowid AS key FROM item_text WHERE ${fits}`,
   names: 'SELECT key, name FROM collection WHERE deleted IS NULL',
-  held: (keys: string) => `SELECT item AS key FROM (${HELD}) WHERE top IN ${keys}`,
+  held: (keys: string) => `SELECT item FROM (${HELD}) WHERE top IN ${keys}`,
 }
 /** Each file once, for the first card that has it: a card that was copied with what it made shows nothing new. */
 const RESULTS: typeof MATERIALS = {
-  from: `(SELECT key, id, kind, file, name, NULL AS licence, added FROM result
+  from: `(SELECT key, id, kind, file, name, by_name, NULL AS licence, added FROM result
     WHERE NOT EXISTS (SELECT 1 FROM result AS copy WHERE copy.file = result.file AND copy.key < result.key)
   ) AS item JOIN file ON file.key = item.file`,
   liked: `iif(${LIKED}, 'liked', NULL)`,
   by: 'file.key',
-  said: (matches) => `SELECT file AS key FROM result WHERE key IN (SELECT rowid FROM result_text WHERE ${matches})`,
+  said: (fits) => `SELECT file AS key FROM result WHERE key IN (SELECT rowid FROM result_text WHERE ${fits})`,
   names: 'SELECT key, name FROM project',
-  held: (keys) => `SELECT file AS key FROM result WHERE project IN ${keys}`,
+  held: (keys) => `SELECT key FROM result WHERE project IN ${keys}`,
 }
 
 /** The keys, as JSON, of what has every word of `text` in what is said of it or in the names of what holds it; null for no words. */
@@ -118,20 +110,31 @@ function inText(index: MaterialsIndex, text: string, { said, names, held }: type
   const words = new Set(folded(text).split(/[\s\p{Cc}]+/u))
   words.delete('')
   if (words.size === 0) return null
-  const holders = index.all<{ key: number; name: string }>(names)
+  const holders = index.all<{ key: number; name: string }>(names).map(({ key, name }) => ({ key, name: folded(name) }))
   const params: Asked['params'] = {}
-  const having = [...words].map((word, n) => {
-    // Trigrams find three characters and more; fewer are looked for in all of the text.
-    const long = [...word].length >= 3
-    params[`word${n}`] = long ? `"${word.replaceAll('"', '""')}"` : `%${word.replace(/[\\%_]/g, '\\$&')}%`
-    const matching = said(long ? `text MATCH $word${n}` : `text LIKE $word${n} ESCAPE '\\'`)
-    const named = holders.filter((holder) => folded(holder.name).includes(word)).map((holder) => holder.key)
-    if (named.length === 0) return `SELECT key FROM (${matching})`
-    params[`named${n}`] = JSON.stringify(named)
-    return `SELECT key FROM (${matching} UNION ${held(`(SELECT value FROM json_each($named${n}))`)})`
-  })
+  const phrases: string[] = []
+  const fits: string[] = []
+  for (const [n, word] of [...words].entries()) {
+    const named = holders.filter((holder) => holder.name.includes(word)).map((holder) => holder.key)
+    // Trigrams find three characters and more. All other words are looked for at once, in what those leave.
+    if (named.length === 0 && [...word].length >= 3) {
+      phrases.push(`"${word.replaceAll('"', '""')}"`)
+      continue
+    }
+    params[`word${n}`] = `%${word.replace(/[\\%_]/g, '\\$&')}%`
+    let fit = `text LIKE $word${n} ESCAPE '\\'`
+    if (named.length > 0) {
+      params[`named${n}`] = JSON.stringify(named)
+      fit = `(${fit} OR rowid IN (${held(`(SELECT value FROM json_each($named${n}))`)}))`
+    }
+    fits.push(fit)
+  }
+  if (phrases.length > 0) {
+    params['phrases'] = phrases.join(' AND ')
+    fits.unshift('text MATCH $phrases')
+  }
   // By itself, as a page of what is found and the counts of each facet both ask for it.
-  return index.get<{ keys: string }>(`SELECT json_group_array(key) AS keys FROM (${having.join(' INTERSECT ')})`, params)!.keys
+  return index.get<{ keys: string }>(`SELECT json_group_array(key) AS keys FROM (${said(fits.join(' AND '))})`, params)!.keys
 }
 
 function asked(index: MaterialsIndex, query: SavedSearch): Asked {
@@ -175,8 +178,9 @@ function asked(index: MaterialsIndex, query: SavedSearch): Asked {
   }
   if (query.colour) {
     const apart = 'sqrt((l - $l) * (l - $l) / 4 + (a - $a) * (a - $a) + (b - $b) * (b - $b))'
-    // Of two as near, the one with more of the colour.
-    from += ` JOIN (SELECT file, min(${apart} + ${NEAR_COLOUR} * (1 - share)) AS apart FROM colour WHERE ${apart} <= ${NEAR_COLOUR}
+    // Most are too far off one way alone, which is told in a fraction of the time. Of two as near, the one with more of it.
+    from += ` JOIN (SELECT file, min(${apart} + ${NEAR_COLOUR} * (1 - share)) AS apart FROM colour
+      WHERE abs(a - $a) <= ${NEAR_COLOUR} AND abs(b - $b) <= ${NEAR_COLOUR} AND ${apart} <= ${NEAR_COLOUR}
       GROUP BY file) AS hue ON hue.file = file.key`
     Object.assign(params, oklabOf(query.colour))
     closeness.push('hue.apart')
@@ -204,21 +208,19 @@ function narrowed(of: Asked, query: SavedSearch): Asked {
   }
 }
 
-const byName = new Intl.Collator('zh-CN', { numeric: true })
-
 /** The keys of the materials `query` finds, in its order, from `offset` on. */
 function found(index: MaterialsIndex, of: Asked, query: MaterialSearch): number[] {
   const { from, where, params, closeness } = narrowed(of, query)
   const matching = `FROM ${from} WHERE ${where.join(' AND ')}`
   const { offset, limit, order = closeness.length > 0 ? 'closest' : 'newest' } = query
-  if (order === 'name') {
-    // SQLite would sort Chinese by its code points; people look for it by its sound.
-    const names = index.all<{ key: number; name: string }>(`SELECT item.key, item.name ${matching}`, params)
-    names.sort((a, b) => byName.compare(a.name, b.name) || b.key - a.key)
-    return names.slice(offset, offset + limit).map((row) => row.key)
-  }
   const newest = query.in === 'bin' ? 'item.deleted DESC' : 'item.added DESC'
-  const orders = { newest: [newest], oldest: ['item.added'], bytes: ['file.bytes DESC'], closest: [...closeness, newest] }
+  const orders = {
+    newest: [newest],
+    oldest: ['item.added'],
+    name: ['item.by_name'],
+    bytes: ['file.bytes DESC'],
+    closest: [...closeness, newest],
+  }
   const last = order === 'oldest' ? 'item.key' : 'item.key DESC'
   return index
     .all<{ key: number }>(`SELECT item.key ${matching} ORDER BY ${[...orders[order], last].join(', ')} LIMIT $limit OFFSET $offset`, {
@@ -232,20 +234,23 @@ function found(index: MaterialsIndex, of: Asked, query: MaterialSearch): number[
 /** The materials `query` finds. A facet's counts leave out what is asked of that facet itself, as the 模型库's do. */
 export function search(index: MaterialsIndex, query: MaterialSearch): MaterialsPage {
   const of = asked(index, query)
-  const groups = index.all<Record<MaterialFacet, string | null> & { count: number }>(
-    `SELECT ${MATERIAL_FACETS.map((facet) => `${of.facets[facet]} AS "${facet}"`).join(', ')}, count(*) AS count
-      FROM ${of.from} WHERE ${of.where.join(' AND ')} GROUP BY ${MATERIAL_FACETS.map((_, n) => n + 1).join(', ')}`,
+  // As one text for all facets, which is sorted in two thirds of the time that a column for each takes.
+  const groups = index.all<{ values: string; count: number }>(
+    `SELECT json_array(${MATERIAL_FACETS.map((facet) => of.facets[facet]).join(', ')}) AS "values", count(*) AS count
+      FROM ${of.from} WHERE ${of.where.join(' AND ')} GROUP BY 1`,
     of.params,
   )
   const filters = facetsAsked(query)
   const facets = Object.fromEntries(MATERIAL_FACETS.map((facet) => [facet, {}])) as MaterialsPage['facets']
   let total = 0
-  for (const group of groups) {
+  for (const { values, count } of groups) {
+    const each = JSON.parse(values) as (string | null)[]
+    const group = Object.fromEntries(MATERIAL_FACETS.map((facet, n) => [facet, each[n]!])) as Record<MaterialFacet, string | null>
     const failed = filters.filter((facet) => !query.facets[facet]!.includes(group[facet] ?? ''))
-    if (failed.length === 0) total += group.count
+    if (failed.length === 0) total += count
     for (const facet of MATERIAL_FACETS) {
       const value = group[facet]
-      if (value !== null && failed.every((f) => f === facet)) facets[facet][value] = (facets[facet][value] ?? 0) + group.count
+      if (value !== null && failed.every((f) => f === facet)) facets[facet][value] = (facets[facet][value] ?? 0) + count
     }
   }
   return { tiles: total === 0 ? [] : tiles(index, query.in === 'results' ? 'result' : 'item', found(index, of, query)), total, facets }
@@ -469,8 +474,16 @@ export function textOf(index: MaterialsIndex, key: number): string {
   )
 }
 
+/** What each search kept among the 合集 searches, by its id. */
+export const savedSearches = (index: MaterialsIndex): Map<string, SavedSearch> =>
+  new Map(
+    index
+      .all<{ id: string; query: string }>('SELECT id, query FROM collection WHERE query IS NOT NULL AND deleted IS NULL')
+      .map(({ id, query }) => [id, JSON.parse(query) as SavedSearch]),
+  )
+
 /** How many `query` finds. */
-function countOf(index: MaterialsIndex, query: SavedSearch): number {
+export function countOf(index: MaterialsIndex, query: SavedSearch): number {
   const { from, where, params } = narrowed(asked(index, query), query)
   return index.get<{ count: number }>(`SELECT count(*) AS count FROM ${from} WHERE ${where.join(' AND ')}`, params)!.count
 }
@@ -491,10 +504,7 @@ function collections(index: MaterialsIndex): MaterialCollection[] {
       WHERE collection.deleted IS NULL ORDER BY collection.key`,
   )
   return rows.map(({ key, id, name, parent, cover, query }) => {
-    if (query !== null) {
-      const searched = JSON.parse(query) as SavedSearch
-      return { id, name, parent, cover: null, count: countOf(index, searched), query: searched }
-    }
+    if (query !== null) return { id, name, parent, cover: null, query: JSON.parse(query) as SavedSearch }
     const { count = 0, newest = null, hash = null } = members.get(key) ?? {}
     return { id, name, parent, cover: cover ?? (newest === null ? null : hash), count }
   })

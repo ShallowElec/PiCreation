@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { constants, copyFile, mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import type { SQLInputValue } from 'node:sqlite'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import type { MediaKind } from '@picreation/plugin-api'
 import { receiveUpload, uploadPath } from '../bundle'
 import { sha256Of } from '../download'
@@ -31,12 +32,13 @@ import { THUMB_WIDTHS, type ThumbWidth } from '../shared/thumbs'
 import { thumbnails } from '../thumbs'
 import { isBroken } from '../materials-indexer/whole'
 import type { Oklab } from './colour'
-import { describe, dropUnused, enterFile, nameAfter, relate, type FileBytes } from './entries'
+import { describe, dropUnused, enterFile, nameAfter, relate, sortNames, type FileBytes } from './entries'
 import { LinkedFolders } from './folders'
 import { halvesOf, MaterialsIndex, type Opened } from './indexFile'
-import { details, keptOf, problems, READABLE, search, stateOf } from './queries'
+import { countOf, details, problems, READABLE, savedSearches, search, stateOf } from './queries'
 import { ProjectResults, type ListedProject } from './results'
 import { formatAt } from './sniff'
+import { keptOf } from './text'
 
 /** How long what was deleted stays in the 回收站. */
 const DELETED_KEPT_MS = 30 * 24 * 60 * 60 * 1000
@@ -44,6 +46,9 @@ const DELETED_KEPT_MS = 30 * 24 * 60 * 60 * 1000
 const DELETED_AT_ONCE = 500
 /** How long after the last copy of the index was tried the next is, when something was done by hand since. */
 const COPY_EVERY_MS = 60 * 60 * 1000
+/** How long nothing may have changed when kept searches are counted, and how long one who asks waits for that. */
+const SETTLED_MS = 1000
+const COUNTED_WITHIN_MS = 10_000
 /** How long one who asks to see a file waits for it to be read, or for a wider picture of it than was made then. */
 const SEEN_WITHIN_MS = 10_000
 /** How many wait at once: a browser opens six connections to a kernel, and its calls and events need some of them. */
@@ -136,6 +141,8 @@ export class Materials {
   #why = new KernelError('unavailable', '素材库未打开')
   // Counted from the time on, so that a page never takes a number of an earlier kernel's for one of this one's.
   #revision = Date.now()
+  /** When it last changed, by a clock that nobody sets. */
+  #changedAt = 0
   #restored: MaterialsState['restored']
   /** Settles when what adds or deletes files is done: two at once could delete a file the other counts on. */
   #busy: Promise<unknown> = Promise.resolve()
@@ -152,6 +159,7 @@ export class Materials {
   #copying: Promise<void> = Promise.resolve()
   /** The keys of the materials that are being deleted for good, whose files may be gone already. */
   #forgetting = new Set<number>()
+  #counting: Promise<Record<string, number>> | undefined
 
   constructor(options: MaterialsOptions) {
     this.#o = options
@@ -199,6 +207,7 @@ export class Materials {
     try {
       const opened = await open()
       this.#opened = opened.index
+      sortNames(opened.index)
       this.#copied = (await opened.index.copied()) ?? 0
       this.#copyAfter = this.#copied + COPY_EVERY_MS
       this.results.open()
@@ -294,6 +303,7 @@ export class Materials {
   /** Notes a change. One a person made `byHand` is in no file and cannot be read again, so it has the index copied. */
   #changed(byHand: boolean): void {
     this.#revision++
+    this.#changedAt = performance.now()
     if (byHand) {
       this.#index.setMeta('touched', Date.now())
       this.#planCopy()
@@ -793,6 +803,24 @@ export class Materials {
       index.transaction(() => this.#enter({ hash, format, bytes: size }, { name: FOUND_AGAIN }, [], Math.round(mtimeMs)))
     }
     return formats.size
+  }
+
+  /** How many each kept search finds, by its id, worked out once for all who ask meanwhile. */
+  countSaved(): Promise<Record<string, number>> {
+    return (this.#counting ??= this.#countSaved().finally(() => (this.#counting = undefined)))
+  }
+
+  async #countSaved(): Promise<Record<string, number>> {
+    const last = performance.now() + COUNTED_WITHIN_MS
+    // Each count takes as long as the search, and while a folder is read something changes all the time.
+    for (let left: number; (left = Math.min(this.#changedAt + SETTLED_MS, last) - performance.now()) > 0;)
+      await new Promise((resolve) => setTimeout(resolve, left))
+    const counts: Record<string, number> = {}
+    for (const [id, query] of savedSearches(this.#index)) {
+      counts[id] = countOf(this.#index, query)
+      await nextTurn()
+    }
+    return counts
   }
 
   /** Makes or changes a 合集 or a kept search, and answers its id. */

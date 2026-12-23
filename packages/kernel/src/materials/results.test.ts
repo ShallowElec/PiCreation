@@ -133,6 +133,12 @@ it.each<[string, z.input<typeof materialQuerySchema>, string[]]>([
   expect(found(query)).toEqual(expected)
 })
 
+it('orders results by the names of their cards as they are said', async () => {
+  await save('灯塔', { a: ['夜景', result('街.png', 1)], b: ['海边 10', result('雾.png', 2)], c: ['海边 9', result('浪.png', 3)] })
+  await settle()
+  expect(found({ order: 'name' })).toEqual(['浪.png', '雾.png', '街.png'])
+})
+
 it('finds results that look like a material, and materials that look like a result', async () => {
   facts.set('雾.png', { width: 1024, height: 768, look: '0000000000000000' })
   facts.set('浪.png', { width: 1024, height: 768, look: 'ffffffff00000000' })

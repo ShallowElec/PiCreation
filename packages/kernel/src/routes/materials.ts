@@ -22,6 +22,7 @@ export function materialsRoutes({ materials }: KernelParts): Handlers<typeof mat
     linkMaterials: async (path, ctx) => materials.folders.link(await jailed(ctx.principal, path)),
     relocateMaterials: async (id, path, ctx) => materials.folders.relocate(id, await jailed(ctx.principal, path)),
     unlinkMaterials: (id) => materials.folders.unlink(id),
+    countSavedSearches: () => materials.countSaved(),
     saveCollection: (change) => materials.saveCollection(change),
     deleteCollection: (id) => materials.deleteCollection(id),
     restoreCollection: (id) => materials.restoreCollection(id),

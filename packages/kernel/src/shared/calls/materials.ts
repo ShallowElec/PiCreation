@@ -51,6 +51,11 @@ export const materialsCalls = {
   relocateMaterials: call('own', id, absolutePath('素材文件夹')).returns(),
   /** Unlinks a folder: what only it has leaves the library, and its files stay as they are. */
   unlinkMaterials: call('own', id).returns(),
+  /**
+   * How many each kept search finds, by its id, once nothing has changed for a second, or ten seconds after it was asked:
+   * for a page that shows them, which asks again when the `materials` channel tells of a change.
+   */
+  countSavedSearches: call('own').returns<Record<string, number>>(),
   /** Makes or changes a 合集 or a kept search; answers its id. */
   saveCollection: call('own', collectionSchema).returns<string>(),
   /** Deletes a 合集 with those inside it; what was in them stays in the library. */

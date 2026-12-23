@@ -15,7 +15,7 @@ import { kindOf, readImage, type Recipe, type Result } from '../shared/image'
 import type { ProjectCard } from '../shared/materials'
 import { dropUnused, enterFile, type FileBytes } from './entries'
 import type { MaterialsIndex } from './indexFile'
-import { folded, keptOf } from './queries'
+import { folded, keptOf } from './text'
 import { formatAt } from './sniff'
 
 /** How many cards are read, and results entered or forgotten, before the kernel sees to anything else. */
@@ -225,10 +225,10 @@ export class ProjectResults {
     const { id, node, asset, name, made, liked = false } = result
     const { recipe, seed = null, provenance } = made
     const changed = index.get<{ key: number }>(
-      `INSERT INTO result (id, project, node, asset, kind, file, name, recipe, model, seed, liked, added)
-        VALUES ($id, $project, $node, $asset, $kind, $file, $name, $recipe, $model, $seed, $liked, $added)
-        ON CONFLICT (id) DO UPDATE SET name = excluded.name, recipe = excluded.recipe, model = excluded.model, seed = excluded.seed,
-          liked = excluded.liked, added = excluded.added
+      `INSERT INTO result (id, project, node, asset, kind, file, name, by_name, recipe, model, seed, liked, added)
+        VALUES ($id, $project, $node, $asset, $kind, $file, $name, sort_key($name), $recipe, $model, $seed, $liked, $added)
+        ON CONFLICT (id) DO UPDATE SET name = excluded.name, by_name = excluded.by_name, recipe = excluded.recipe,
+          model = excluded.model, seed = excluded.seed, liked = excluded.liked, added = excluded.added
         WHERE (name, recipe, model, seed, liked, added)
           IS NOT (excluded.name, excluded.recipe, excluded.model, excluded.seed, excluded.liked, excluded.added)
         RETURNING key`,
