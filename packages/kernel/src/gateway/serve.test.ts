@@ -14,12 +14,19 @@ import { Shares } from '../shares'
 import type { Person } from '../workspace'
 import { OWNER_INVITE, startGateway, type Gateway } from './serve'
 
+/** While set, what happens as the gateway next looks into a trash, before it knows what is there. */
+const trashing = vi.hoisted((): { meanwhile: (() => Promise<void>) | null } => ({ meanwhile: null }))
+
 // A file or folder whose name ends in `.vanishing` is deleted just as the gateway looks at it, as a project's kernel
 // renames its temporary files and deletes others while the gateway walks a person's folder.
 vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await importOriginal<typeof FsPromises>()
   const vanish = async (path: unknown) => {
     if (String(path).endsWith('.vanishing')) await fs.rm(String(path), { recursive: true })
+    const { meanwhile } = trashing
+    if (!meanwhile || !String(path).endsWith('.trash')) return
+    trashing.meanwhile = null
+    await meanwhile()
   }
   return {
     ...fs,
@@ -705,20 +712,29 @@ describe("a server's people and their projects", () => {
     await opened(url, b, cookie)
   })
 
-  it.each([
+  it.each<[string, string, number, boolean?]>([
     ['trash', 'its own kernel', 1],
+    ['trash', 'its own kernel, from a moment after the ask,', 1, true],
     ['trash', 'the kernel of another', 0],
     ['forget', 'its own kernel', 1],
-  ])('refuses to %s a project while %s exports it, which stopping that or moving the folder would cut off', async (op, _, by) => {
+  ])('refuses to %s a project while %s exports it, which stopping that or moving the folder would cut off', async (op, _, by, late) => {
     const { url, cookie, ids } = await serverWith(2)
     const [a, b] = ids as [string, string]
     await opened(url, a, cookie)
     await opened(url, b, cookie)
     const account = await ownerId()
     const dir = await realpath(join(root, 'people', account, 'projects', `项目${b}`))
-    await reportBusy(url, ids[by]!, cookie, { exports: [dir] })
+    const begins = async () => {
+      await reportBusy(url, ids[by]!, cookie, { exports: [dir] })
+      // A kernel's reports and asks reach the gateway in order.
+      await ask(url, ids[by]!, cookie, { op: 'person', account })
+    }
+    if (late) trashing.meanwhile = begins
+    else await begins()
     const { error } = await ask(url, a, cookie, { op, account, dir })
     expect([error, existsSync(dir), shutDown(b)]).toEqual([{ code: 'refused', message: '请等待导出完成' }, true, false])
+    // Still on the list, it opens as before.
+    expect((await get(url, `/p/${b}/`, cookie, PAGE)).status).toBe(200)
   })
 
   it('trashes a project asked to be trashed twice at once only once, and brings it back', async () => {

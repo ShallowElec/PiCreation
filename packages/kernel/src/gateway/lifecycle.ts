@@ -415,6 +415,8 @@ export class Lifecycle {
     // From now no page opens it, so no kernel of it starts in the folder about to move.
     await projects.trash(project, from, batch)
     try {
+      // An export may have begun since.
+      await this.#refuseExporting(project)
       await kernels.alone(project.id, () => rename(at, join(trash, batch)), `${accounts.get(account)?.name ?? account} 删除了这个项目`)
     } catch (error) {
       // Marked back only while its folder is still there: one gone otherwise stays marked, and the next listing forgets it.
