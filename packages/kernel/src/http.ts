@@ -1094,7 +1094,11 @@ export async function serve(
         stopRenewing()
         stopRevoke()
         stopAccounts()
-        server.close((error) => (error ? reject(error) : resolve()))
+        server.close((error) => {
+          // A process that ends for a fault closes it at once, and a stop asked for meanwhile still has its last save to make.
+          if (error && (error as NodeJS.ErrnoException).code !== 'ERR_SERVER_NOT_RUNNING') reject(error)
+          else resolve()
+        })
         // The event streams never end on their own.
         server.closeAllConnections()
       }),
