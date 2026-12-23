@@ -127,6 +127,12 @@ class Writer {
     return this.saving
   }
 
+  /** Whether the project still holds the script as this page last read or wrote it. */
+  seesOwn(): boolean {
+    const { documentId, doc } = this.store.state
+    return documentId === this.documentId && doc.nodes[this.id] === this.record
+  }
+
   fail(error: string, status: 'conflict' | 'error' = 'error') {
     this.publish({ ...this.state, status, error })
     return false
@@ -137,8 +143,13 @@ class Writer {
     for (;;) {
       const { plan } = this.state
       if (!this.store.state.online) return this.fail('未连接，请重试')
+      // Taking a shot out writes its cards too, and one written since the script was is no other script.
+      if (this.seesOwn()) this.base = this.store.state.rev
       const result = await send('film.save', { put: [{ id: this.id, params: plan }], remove: [] }, undefined, this.base, this.documentId)
-      if (!result.ok && result.code === 'stale') return this.fail('剧本已在其他窗口修改', 'conflict')
+      if (!result.ok && result.code === 'stale') {
+        if (result.rev > this.base && (await this.store.received(this.documentId, result.rev)) && this.seesOwn()) continue
+        return this.fail('剧本已在其他窗口修改', 'conflict')
+      }
       // A disk error can occur after the project has already accepted and broadcast the edit.
       const { rev, doc } = this.store.state
       if (!result.ok) {

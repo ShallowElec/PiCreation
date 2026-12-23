@@ -4,7 +4,18 @@
  * kernel and the agent tell the same, and a result that arrives is in the film by itself.
  */
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
-import { inputEdges, kindOf, readImage, setInMotion, shownResult, type ImageParams, type Result } from './image'
+import {
+  inputEdges,
+  keptRecipe,
+  kindOf,
+  readImage,
+  setInMotion,
+  shownResult,
+  wordedRecipe,
+  type ImageParams,
+  type Recipe,
+  type Result,
+} from './image'
 import { shotAt } from './shotPlaces'
 import type { Output } from './steps'
 import type { FilmSource } from './timeline'
@@ -105,6 +116,24 @@ export function takesOver(doc: ProjectDocument, ...card: Parameters<typeof setIn
   const source = setInMotion(...card)
   const shot = source === undefined ? undefined : readImage(doc.nodes[source])?.shotId
   return shot !== undefined && shotAt(doc.nodes, shot) !== undefined && shotShows(doc, shot)?.card === source
+}
+
+/**
+ * The cards of the shots that are in a storyboard only `before` or only `after` an edit, as they are from then on where
+ * that changes them. One that said what its shot does has the last of it as its own prompt once the shot is gone, and so
+ * goes on making the same; when the shot is back, saying just that, the card follows it again.
+ */
+export function keptWords(before: ProjectDocument, after: ProjectDocument): NodeRecord[] {
+  return Object.values(after.nodes).flatMap((node) => {
+    const shot = node.params['shotId']
+    if (typeof shot !== 'string') return []
+    const was = shotAt(before.nodes, shot) !== undefined
+    const recipe = was === (shotAt(after.nodes, shot) !== undefined) ? undefined : readImage(node)?.recipe
+    if (!recipe) return []
+    const { prompt } = was ? wordedRecipe(before, node.id, recipe) : keptRecipe(after, node.id, recipe)
+    if (prompt === recipe.prompt) return []
+    return { ...node, params: { ...node.params, recipe: { ...(node.params['recipe'] as Recipe), prompt } } }
+  })
 }
 
 /** Every version of shot `shot`: the results of its cards, in the order the document has them. */

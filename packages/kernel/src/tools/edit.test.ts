@@ -855,6 +855,17 @@ describe('edit tools', () => {
     expect(text.includes('for shot 3, whose words it follows')).toBe(prompt === '')
   })
 
+  it('has a variant of a card whose shot was taken out say what that said', async () => {
+    const { call } = await storyboarded('s3', false, '船靠岸')
+    const { film } = readFilm(doc().nodes)
+    const without = { ...film.episodes[0]!, story: { ...film.episodes[0]!.story, shots: [] } }
+    const args = { ...filmEdit(film, { ...film, episodes: [without] }, doc().nodes, 1) }
+    session.bus.execute({ command: 'film.save', args, actor: 'user' })
+    await call('inspect_item', { item: 'p1' })
+    await call('create_pictures', { pictures: [{ variantOf: 'p1' }] })
+    expect(picture(pictureIds().at(-1)!)).toMatchObject({ shotId: 's3', recipe: { prompt: '船靠岸' } })
+  })
+
   it('has a shot show the video create_pictures makes of its picture, as long as the shot, however often it is asked', async () => {
     const { call } = await storyboarded('s3', false, '船靠岸')
     const params = { results: [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3 }] }

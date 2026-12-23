@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { APP_NODE_TYPES } from './appManifest'
 import { appCommands } from './commands'
 import { NodeTypes } from './nodeTypes'
-import { filmEdit, filmId, readFilm, replaceEpisode, type Episode } from './shared/film'
+import { emptyEpisode, filmEdit, filmId, readFilm, replaceEpisode, type Episode } from './shared/film'
 import { defaultRecipe, IMAGE, OUT, readImage, runRecipe, type Recipe, type Result } from './shared/image'
 import { shotLength } from './shared/shotLength'
 import { shotShows, shotVersions, takesOver } from './shared/shots'
@@ -148,12 +148,60 @@ describe('the words a card of a shot runs with', () => {
     expect(runs(film)).toBe('近景，林晚推开门，老船长，候船室。林晚：二十六岁，短发。')
   })
 
-  it('stay those its picture was made with once no storyboard has the shot', () => {
-    const film = setup([card('c')], { shots: [shot('s1', words)] })
-    const made = { recipe: { ...recipe, prompt: '海鸥掠过' }, followed: '海鸥掠过', inputs: [] }
-    film.run('node.setParams', { id: 'c', params: { results: [{ ...result(file('1')), made }] } })
-    film.edit({ story: { title: '', script: '', shots: [shot('s2')] } })
-    expect(runs(film)).toBe('海鸥掠过')
+  describe('once its shot is taken out', () => {
+    const story = (...shots: StoryShot[]) => ({ story: { title: '', script: '', shots } })
+    const said = '近景，林晚推开门，老船长，候船室'
+
+    it.each<[string, Partial<Recipe>, string]>([
+      ['are the last its shot said, for one never made', {}, said],
+      ['are for a video what its shot said of one', { output: 'video' }, '近景，林晚推开门，缓推，老船长，候船室'],
+      ['are its own where it had some', { prompt: '雾中的码头' }, '雾中的码头'],
+    ])('%s, and one undo has them follow it again', (_, own, prompt) => {
+      const film = setup([prompted('c', own)], { shots: [shot('s1', words), shot('s2')] })
+      const before = film.bus.document
+      film.edit(story(shot('s2')))
+      expect(runs(film)).toBe(prompt)
+      film.undo()
+      expect(film.bus.document).toEqual(before)
+    })
+
+    it('are the same whichever of its results it shows', () => {
+      const made = (own: object, prompt: string) => ({ recipe: { ...recipe, prompt }, inputs: [], ...own })
+      const film = setup([card('c')], { shots: [shot('s1', words)] })
+      const results = [
+        { ...result(file('1')), made: made({ ownPrompt: '雾中的码头' }, '雾中的码头') },
+        { ...result(file('2')), made: made({ followed: said }, said) },
+      ]
+      film.run('node.setParams', { id: 'c', params: { results, current: 1 } })
+      film.edit(story())
+      film.run('node.setParams', { id: 'c', params: { current: 0 } })
+      expect(runs(film)).toBe(said)
+    })
+
+    it('are those someone else gave the shot after whoever took it out last read it', () => {
+      const film = setup([card('c')], { shots: [shot('s1', words)] })
+      const { film: read } = readFilm(film.bus.document.nodes)
+      const out = filmEdit(read, replaceEpisode(read, { ...film.episode(), ...story() }), film.bus.document.nodes, 1)
+      film.edit(story(shot('s1', { ...words, action: '林晚关上门' })), 'b')
+      film.run('film.save', out)
+      expect(runs(film)).toBe('近景，林晚关上门，老船长，候船室')
+    })
+
+    it('go on following it in another episode, and in the script brought back', () => {
+      const film = setup([card('c')], { shots: [shot('s1', words)] })
+      const { film: read } = readFilm(film.bus.document.nodes)
+      const moved = [
+        { ...read.episodes[0]!, ...story() },
+        { ...emptyEpisode('two', '第 2 集'), ...story(shot('s1', words)) },
+      ]
+      film.run('film.save', filmEdit(read, { ...read, episodes: moved }, film.bus.document.nodes, 1))
+      const own = () => readImage(film.bus.document.nodes['c'])!.recipe!.prompt
+      expect([own(), runs(film)]).toEqual(['', said])
+      film.undo()
+      film.edit(story())
+      film.edit(story(shot('s1', words)))
+      expect([own(), runs(film)]).toEqual(['', said])
+    })
   })
 })
 

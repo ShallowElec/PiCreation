@@ -8,11 +8,15 @@ import { filmEdit, filmName, filmPlace, readFilm, replaceEpisode, type Episode, 
 import { readImage } from './shared/image'
 import { lengthText, shotLength, withLength } from './shared/shotLength'
 import { shotAt, type ShotPlace } from './shared/shotPlaces'
-import { shotVersions } from './shared/shots'
+import { keptWords, shotVersions } from './shared/shots'
 
-/** Stores and removes the records of a film an edit changed (`shared/film.ts` `filmEdit`). */
+/**
+ * Stores and removes the records of a film an edit changed (`shared/film.ts` `filmEdit`). The cards of a shot that leaves
+ * the storyboards with it keep its last words, as the document has them and not as whoever took it out last read them.
+ */
 export function storeFilm(tx: Transaction, { put, remove }: FilmEdit): void {
-  const { nodes } = tx.document
+  const before = tx.document
+  const { nodes } = before
   const { unreadable } = readFilm(nodes)
   for (const { id, params } of put) {
     // Whoever sent this was shown none of what is stored there, and would lose it without knowing.
@@ -20,6 +24,7 @@ export function storeFilm(tx: Transaction, { put, remove }: FilmEdit): void {
     tx.put('nodes', { ...(nodes[id] ?? { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 } }), params })
   }
   for (const id of remove) tx.remove('nodes', id)
+  for (const card of keptWords(before, tx.document)) tx.put('nodes', card)
 }
 
 /** Stores what `change` makes of `episode`. */

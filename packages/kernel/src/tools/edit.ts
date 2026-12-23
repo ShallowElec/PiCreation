@@ -529,7 +529,11 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           ...(variantOf !== undefined && { ...sameShot(pictureOf(ctx, variantOf)), from: variantOf }),
           ...(name !== undefined && { name }),
         }
-        if (prompt === undefined && params.shotId === undefined && (variantOf === undefined || !pictureOf(ctx, variantOf).recipe))
+        if (
+          prompt === undefined &&
+          shotPrompt(doc, params.shotId, output) === undefined &&
+          (variantOf === undefined || !pictureOf(ctx, variantOf).recipe)
+        )
           throw new KernelError(
             'invalid',
             `Nothing added: picture ${i + 1} needs a prompt, as it is no variant and follows no storyboard shot.`,

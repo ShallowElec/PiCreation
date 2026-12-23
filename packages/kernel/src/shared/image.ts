@@ -515,8 +515,8 @@ export function feedsOf(doc: ProjectDocument, text: string): string[] {
 /**
  * The prompt picture `node`, of recipe `recipe`, has before a text's words join it: its own, or, for a card of a film's
  * shot without one, the shot's words as they stand now, which it then `follows`: a change of the storyboard is one of its
- * cards. Once no storyboard has the shot, these are the words the picture shown was made with. A sound has none but its
- * own, as its shot's words are of the picture.
+ * cards. A shot that leaves the storyboards leaves its words to them as their own (`shots.ts` `keptWords`). A sound has
+ * none but its own, as its shot's words are of the picture.
  */
 export function promptOf(
   doc: ProjectDocument,
@@ -525,12 +525,8 @@ export function promptOf(
 ): { text: string; follows: boolean } {
   // Read without checking the rest, as cards ask on every change of the page.
   const shot = doc.nodes[node]?.params['shotId']
-  if (!recipe || recipe.prompt.trim() || recipe.output === 'audio' || typeof shot !== 'string')
-    return { text: recipe?.prompt ?? '', follows: false }
-  const says = shotPrompt(doc, shot, recipe.output)
-  if (says !== undefined) return { text: says, follows: true }
-  const p = readImage(doc.nodes[node])
-  return { text: (p && currentResult(p)?.made?.followed) ?? '', follows: true }
+  const says = recipe && !recipe.prompt.trim() && typeof shot === 'string' ? shotPrompt(doc, shot, recipe.output) : undefined
+  return says === undefined ? { text: recipe?.prompt ?? '', follows: false } : { text: says, follows: true }
 }
 
 /** The words of shot `id` as the prompt of an `output` for it; undefined for a sound and for a shot no storyboard has. */

@@ -1,5 +1,6 @@
 import type { EdgeRecord, NodeRecord, ProjectDocument } from '@picreation/core'
 import type { Contribution, Session } from '@picreation/kernel/shared/api'
+import { keptWords } from '@picreation/kernel/shared/shots'
 import type { Step } from '@picreation/kernel/shared/steps'
 import {
   defaultRecipe,
@@ -1007,14 +1008,25 @@ it.each<[string, (m: Making) => unknown, string]>([
   expect((await madeBy(make, '')).map((p) => p.recipe?.prompt)).toEqual([prompt])
 })
 
-/** The cards that `make` makes on a canvas with card `p` of 镜头 3, which says 船靠岸, whose own prompt is `prompt`. */
-async function madeBy(make: (m: Making) => unknown, prompt: string): Promise<ImageParams[]> {
+it.each<[string, (m: Making) => unknown]>([
+  ['变体', (m) => m.edit.variant('p')],
+  ['对比 with another model', (m) => m.drafting.runModels('p', [{ model: 'n', tier: 'high' }])],
+  ['参数网格', cell('船靠岸')],
+])('what %s makes of a card whose shot was taken out says what that said', async (_, make) => {
+  expect((await madeBy(make, '', true)).map((p) => p.recipe?.prompt)).toEqual(['船靠岸'])
+})
+
+/**
+ * The cards that `make` makes on a canvas with card `p` of 镜头 3, which says 船靠岸, whose own prompt is `prompt`; with
+ * `out`, after that shot was taken out.
+ */
+async function madeBy(make: (m: Making) => unknown, prompt: string, out = false): Promise<ImageParams[]> {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'c', ids: ['c', 'd'] } })
   vi.spyOn(api, 'run').mockResolvedValue({})
   vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined as never)
   const made = prompt ? { recipe: shotRecipe, inputs: [], seed: 1 } : undefined
   const results = [{ ...picture.params.results[0], ...(made && { made }) }]
-  const nodes = {
+  const nodes: Record<string, NodeRecord> = {
     p: { ...picture, params: { ...picture.params, ...same, recipe: { ...shotRecipe, prompt }, results } },
     ...storyOf('s3', '船靠岸'),
     q: { ...picture, id: 'q', position: { x: 0, y: 900 }, params: { ...picture.params, ...same } },
@@ -1026,6 +1038,11 @@ async function madeBy(make: (m: Making) => unknown, prompt: string): Promise<Ima
     models: ['m', 'n'].map((id) => ({ id, name: id, backend: 'local', tiers: ['high'], capabilities })),
     backends: [{ id: 'local', name: '本机', plugin: 'test', ready: true, offers }],
     runsOn: {},
+  }
+  if (out) {
+    const left = { ...nodes, ...storyOf('s4', '') }
+    for (const card of keptWords({ nodes, edges: {} }, { nodes: left, edges: {} })) nodes[card.id] = card
+    Object.assign(nodes, storyOf('s4', ''))
   }
   const page = making({ nodes, edges: {} }, backend, { model: 'm', tier: 'high', width: 512, height: 384, count: 1 })
   await act(async () => make(page))
