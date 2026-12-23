@@ -76,7 +76,8 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 
 /**
  * A number. What is typed counts on Enter or on leaving the field, so that 96 over 120 is one edit and not also one to 9;
- * a step of the arrows counts at once. Escape puts the value back.
+ * a step of the arrows counts at once. Escape puts the value back. With `why` it is greyed and says that, which `disabled`
+ * would keep from the pointer and the keyboard.
  */
 function NumberField({
   label,
@@ -85,6 +86,7 @@ function NumberField({
   max,
   step = 1,
   disabled,
+  why,
   unit,
   onValue,
 }: {
@@ -94,6 +96,7 @@ function NumberField({
   max?: number
   step?: number
   disabled: boolean
+  why?: string | undefined
   unit?: string
   onValue(value: number): void
 }) {
@@ -127,6 +130,10 @@ function NumberField({
         max={max}
         step={step}
         disabled={disabled}
+        readOnly={!!why}
+        aria-disabled={why ? 'true' : undefined}
+        aria-description={why}
+        data-tip={why}
         onChange={(event) => setTyped(event.currentTarget.value)}
         onKeyDown={(event) => {
           if (event.key !== 'Escape' || typed === undefined) return
@@ -380,7 +387,8 @@ export function Inspector({
               min={0}
               max={4}
               step={0.05}
-              disabled={unavailable || detached(cut).has(clip.id)}
+              disabled={unavailable}
+              why={detached(cut).has(clip.id) ? '声音在自己的轨道上，在那里调音量' : undefined}
               onValue={(volume) => (volume < 0 || volume > 4 ? fail('音量范围为 0 到 4') : updateClip(clip, { volume }))}
             />
             <NumberField

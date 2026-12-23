@@ -422,7 +422,11 @@ it('offers no volume of a clip whose own sound is on a track', () => {
   const own = { id: 'own', track: 'dialogue' as const, frames: 48, volume: 1, fadeIn: 0, fadeOut: 0 }
   const { page } = render({ cut: { ...cut, sounds: [{ ...own, start: ['picture', 0, 'cut'] }] } })
   expect(page.valueOf('音量')).toBe('0')
-  expect(page.tagged('input').find((input) => input['aria-label'] === '音量')).toMatchObject({ disabled: '' })
+  expect(page.tagged('input').find((input) => input['aria-label'] === '音量')).toMatchObject({
+    'aria-disabled': 'true',
+    readonly: '',
+    'data-tip': '声音在自己的轨道上，在那里调音量',
+  })
 })
 
 it('uses Chinese sound track names and shows seconds beside sound and caption timing', () => {
