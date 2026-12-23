@@ -361,6 +361,18 @@ it('keeps its list when that cannot be read again, and reads it as the connectio
   expect(page.headings()).toEqual(['项目', '海边灯塔', '夜港'])
 })
 
+it('asks for the projects again as the connection comes back, not as it goes', async () => {
+  const list = vi.spyOn(api, 'listProjects').mockResolvedValue([harbor])
+  const store = homeStore()
+  const page = mount(<ProjectsHome store={store} />)
+  const asked = [list.mock.calls.length]
+  for (const online of [false, true]) {
+    await page.settle(() => store.set({ online }))
+    asked.push(list.mock.calls.length)
+  }
+  expect(asked).toEqual([1, 1, 2])
+})
+
 it('leaves another person’s project whose folder is gone to them', async () => {
   vi.spyOn(api, 'listProjects').mockResolvedValue([{ ...gone, name: '合作片', owner: '阿明', role: 'edit' }])
   const page = mount(<ProjectsHome store={homeStore({ server: { name: '机房', role: 'member' } })} />)

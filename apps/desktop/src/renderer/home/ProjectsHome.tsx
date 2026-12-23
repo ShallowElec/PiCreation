@@ -172,6 +172,7 @@ export function ProjectsHome({ store }: { store: Store }) {
   // Read anew as the connection comes back, for want of which it may not have been read.
   const online = useStore(store, (s) => s.online)
   useEffect(() => {
+    if (!online) return
     refresh()
     // A disk plugged in or another window may have changed it by the time the person comes back to this one.
     window.addEventListener('focus', refresh)
