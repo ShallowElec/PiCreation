@@ -271,7 +271,7 @@ describe('a provider definition', () => {
   it.each<[string, Routes, string, JobState | undefined]>([
     ['it does not know the job any more', { [GET]: missing }, 'missing', undefined],
     ['what the job made is gone', { [RESULT]: { status: 410, json: {} } }, 'expired', undefined],
-    ['the file of a job just done is not to be had for now', { [RESULT]: done, [FILE]: { status: 403 } }, 'unfetched', undefined],
+    ['the file of a job just done is not to be had yet', { [RESULT]: done, [FILE]: { status: 403 } }, 'unfetched', undefined],
     ['the file of a job done long ago is gone from its new address too', { [RESULT]: done, [FILE]: { status: 404 } }, 'expired', before],
   ])('believes a platform only after half a minute that %s', async (_, routes, code, state) => {
     const heard: string[] = []
