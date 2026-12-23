@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import {
   _electron as electron,
@@ -14,6 +15,7 @@ import {
   type Page,
   type TestInfo,
 } from '@playwright/test'
+import { UNHANDLED } from '@picreation/kernel/faults'
 
 const appDir = fileURLToPath(new URL('..', import.meta.url))
 const workspace = fileURLToPath(new URL('../../..', import.meta.url))
@@ -89,8 +91,13 @@ async function record(app: ElectronApplication, home: string) {
   })
   // The kernel's output joins the app's; one that takes long to stop says there what it waits for.
   let output = ''
-  for (const stream of [app.process().stdout, app.process().stderr])
-    stream?.on('data', (chunk: Buffer) => (output = (output + chunk.toString()).slice(-2000)))
+  const unhandled: string[] = []
+  for (const input of [app.process().stdout, app.process().stderr])
+    if (input)
+      createInterface({ input }).on('line', (line) => {
+        output = `${output}${line}\n`.slice(-2000)
+        if (line.includes(UNHANDLED)) unhandled.push(line)
+      })
   track(
     app.process(),
     () =>
@@ -108,6 +115,8 @@ async function record(app: ElectronApplication, home: string) {
     phase = 'waiting for quit'
     await close()
     phase = 'close returned'
+    // The app goes on after these, as it should; a test does not. Soft, so that it hides no failure of the test itself.
+    expect.soft(unhandled).toEqual([])
   }
 }
 
@@ -206,7 +215,7 @@ export const startOf = (page: Page) => page.getByRole('region', { name: '开始'
  * Gives the canvas the keys on a project just opened empty, whose field for the first picture's words takes them as it
  * comes, once the engines and platforms have started.
  */
-export async function canvasKeys(page: Page): Promise<void> {
+async function canvasKeys(page: Page): Promise<void> {
   const field = startOf(page).getByRole('textbox', { name: '提示词', exact: true })
   await field.waitFor()
   await expect(field).toBeFocused()

@@ -16,7 +16,6 @@ type BuiltInMount =
   | 'canvas.screen.stage'
   | 'canvas.world.bars'
   | 'canvas.world.frames'
-  | 'canvas.world.library'
   | 'canvas.world.nodes'
 
 /**

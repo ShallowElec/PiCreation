@@ -1418,7 +1418,7 @@ describe('share links and the disk', () => {
     // The floor is 2 GiB, whatever the disk's size.
     space = { free: 2 * 2 ** 30 - 1, total: 1000e9 }
     const refused = await upload()
-    expect([refused.status, await refused.json()]).toEqual([422, { error: '服务器磁盘空间不足', code: 'refused' }])
+    expect([refused.status, await refused.json()]).toEqual([422, { error: '服务器磁盘空间不足，请所有者腾出空间', code: 'refused' }])
     expect((await callGateway(url, cookie, 'server.disk')).body).toEqual({
       free: 2 * 2 ** 30 - 1,
       total: 1000e9,
@@ -1475,7 +1475,7 @@ describe('uploads in parts', () => {
     const id = 'c'.repeat(32)
     expect((await putPart(url, cookie, id, 0, 2, `${home}assets`, 'part0;')).status).toBe(204)
     const last = await putPart(url, cookie, id, 1, 2, `${home}assets`, 'part1;')
-    expect([last.status, await last.json()]).toEqual([422, { error: '服务器磁盘空间不足', code: 'refused' }])
+    expect([last.status, await last.json()]).toEqual([422, { error: '服务器磁盘空间不足，请所有者腾出空间', code: 'refused' }])
   })
 
   it.each([

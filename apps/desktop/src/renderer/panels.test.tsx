@@ -1,0 +1,90 @@
+import type { Session } from '@picreation/kernel/shared/api'
+import { act } from 'react'
+import { expect, it, vi } from 'vitest'
+import { mount } from './fakeDom'
+import { openPanel, usePanel } from './panels'
+import { keepPanels, Store, type Workspace } from './store'
+
+vi.hoisted(() => {
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+
+/** What opens and closes at the sides of page `at` in a window `width` wide, on a device that keeps it in `kept`. */
+function sides(at: Workspace, width: number, kept = new Map<string, string>()) {
+  const window = { width }
+  const crossed = new Set<() => void>()
+  const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
+  keepPanels(store, { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => void kept.set(key, value) })
+  store.set({ workspace: at })
+  let open: string[] = []
+  function Sides() {
+    const [left, right] = [usePanel(store, 'left'), usePanel(store, 'right')]
+    open = [...(left ? ['left'] : []), ...(right ? ['right'] : [])]
+    return null
+  }
+  const page = mount(null)
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: window.width < Number(/width < (\d+)px/.exec(query)![1]),
+    addEventListener: (_: string, listener: () => void) => crossed.add(listener),
+    removeEventListener: (_: string, listener: () => void) => crossed.delete(listener),
+  }))
+  page.show(<Sides />)
+  return {
+    open: () => open,
+    press: (step: string) => act(async () => openPanel(store, step.slice(1) as 'left' | 'right', step[0] === '+')),
+    resize: (to: number) =>
+      act(async () => {
+        window.width = to
+        for (const listener of crossed) listener()
+      }),
+    go: (to: Workspace) => act(async () => store.set({ workspace: to })),
+    kept,
+  }
+}
+
+it.each<[Workspace, string[]]>([
+  ['canvas', []],
+  ['script', []],
+  ['board', ['right']],
+  ['edit', ['right']],
+])('%s opens the first time with what is selected at its right, if it selects, and nothing at its left', (at, open) => {
+  expect(sides(at, 1600).open()).toEqual(open)
+})
+
+it.each([
+  [1100, ['+left', '+right', '-right'], [['left'], ['right'], []]],
+  [1280, ['+left', '-right', '+right', '-left'], [['left', 'right'], ['left'], ['left', 'right'], ['right']]],
+  [1600, ['+left', '-right', '+right', '-left'], [['left', 'right'], ['left'], ['left', 'right'], ['right']]],
+])('%d px wide, a page shows both of its sides only from 1200 px on', async (width, steps, seen) => {
+  const { open, press } = sides('board', width)
+  const shown: string[][] = []
+  for (const step of steps) {
+    await press(step)
+    shown.push(open())
+  }
+  expect(shown).toEqual(seen)
+})
+
+it('keeps what is selected as the window gets too narrow for both, and shows both again in a wide one', async () => {
+  const { open, press, resize } = sides('edit', 1600)
+  await press('+left')
+  await resize(1100)
+  const narrow = open()
+  await resize(1600)
+  expect([narrow, open()]).toEqual([['right'], ['left', 'right']])
+})
+
+it('keeps what is open for each page, on this device', async () => {
+  const first = sides('board', 1600)
+  await first.press('+left')
+  await first.press('-right')
+  await first.go('edit')
+  const other = first.open()
+  expect([other, sides('board', 1600, first.kept).open()]).toEqual([['right'], ['left']])
+})
+
+it('starts anew from what it cannot read', () => {
+  expect(sides('board', 1600, new Map([['picreation.panels', '{"board":{"right":"no"}}']])).open()).toEqual(['right'])
+})

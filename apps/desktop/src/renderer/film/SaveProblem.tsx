@@ -1,3 +1,5 @@
+import { useState } from 'react'
+import { CancelButton } from '../icons'
 import { useStore, type Store } from '../store'
 import { clashName, clashValue } from './names'
 import { useFilm } from './project'
@@ -10,9 +12,12 @@ import './project.css'
 export function SaveProblem({ store }: { store: Store }) {
   const { error, status, nodes, asked, answer, flush } = useFilm(store)
   const away = useStore(store, (s) => s.place.place !== 'canvas')
-  if (!error || away) return null
+  // What only tells of something, as of a script that cannot be read, goes once it is read. What waits to be saved stays.
+  const [read, setRead] = useState('')
+  const tells = status === 'saved' || status === 'saving'
+  if (!error || away || (tells && error === read)) return null
   return (
-    <div className="film-save-issue">
+    <div className="film-save-issue" tabIndex={-1}>
       <div className="film-save-says">
         <span role="alert">{error}</span>
         {status === 'failed' && (
@@ -20,6 +25,7 @@ export function SaveProblem({ store }: { store: Store }) {
             重试
           </button>
         )}
+        {tells && <CancelButton small label="关闭提示" onClick={() => setRead(error)} />}
         {asked.length > 1 && (
           <>
             <button type="button" onClick={() => answer('mine', asked)}>

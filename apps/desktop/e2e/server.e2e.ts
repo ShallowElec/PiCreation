@@ -12,6 +12,8 @@ import { catalogIn, newHome, startKernel, test } from './app'
 test.use({ channel: 'chrome' })
 
 const cli = fileURLToPath(new URL('../../../packages/kernel/dist/cli.js', import.meta.url))
+/** The app's own page, for a server whose projects are opened: without it a project's address answers with an error. */
+const WEB = ['--web', fileURLToPath(new URL('../out/renderer', import.meta.url))]
 /** A person's home: the gateway sends a signed-in browser on to their project's page. */
 const HOME = /\/p\/[0-9a-f]{16}\/$/
 
@@ -20,7 +22,7 @@ const HOME = /\/p\/[0-9a-f]{16}\/$/
  * first start. It leads a process group of its own off Windows, so its worker ends with it even when a test that times
  * out never stops it; its project kernels lead groups of their own, and stop as it goes.
  */
-function startServer(): Promise<{
+function startServer(args: string[] = []): Promise<{
   url: string
   link: string
   code: string
@@ -35,6 +37,7 @@ function startServer(): Promise<{
       cli,
       ...['serve', '--root', home, '--port', '0', '--tls', 'none', '--name', '测试服务器', '--owner-name', '阿明'],
       ...['--plugin-catalog', catalogIn(home)],
+      ...args,
     ],
     { stdio: ['ignore', 'pipe', 'inherit'], detached: process.platform !== 'win32' },
   )
@@ -151,6 +154,31 @@ test('a browser joins an account with a code from a signed-in device once that d
   }
 })
 
+test('the name of the server in the header leaves the episode beside it its room in a narrow window', async ({ browser }) => {
+  const server = await startServer(WEB)
+  try {
+    const context = await browser.newContext({ viewport: { width: 1024, height: 720 } })
+    const page = await context.newPage()
+    await page.goto(server.link)
+    await typeCode(page, server.code, '书房的电脑', '加入')
+    await expect(page).toHaveURL(HOME)
+    await page.locator('button.header-project').click()
+    await page.getByRole('button', { name: '新建剧集', exact: true }).click()
+    await page.getByLabel('剧集名称').fill('第二集 灯塔亮起的那个夜晚')
+    await page.getByRole('button', { name: '创建', exact: true }).click()
+    await page.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '剧本', exact: true }).click()
+    await expect(page.getByRole('main', { name: '剧本', exact: true })).toBeVisible()
+    const chip = (await page.locator('.server-chip .ui-chip').boundingBox())!
+    const episode = (await page.locator('.header-episode').boundingBox())!
+    expect(chip.x + chip.width).toBeLessThanOrEqual(episode.x)
+    await expect(page.locator('button.header-project > span')).toBeVisible()
+    await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeVisible()
+    await context.close()
+  } finally {
+    await server.stop()
+  }
+})
+
 for (const [ended, signal] of [
   ['is stopped with Ctrl+C', 'SIGINT'],
   ['is killed', 'SIGKILL'],
@@ -185,7 +213,7 @@ test('a kernel exports no film while the disk has less free than its command lin
       headers: { authorization: `Bearer ${searchParams.get('token')}` },
       body: JSON.stringify([output]),
     })
-    expect(await answer.json()).toMatchObject({ error: '服务器磁盘空间不足' })
+    expect(await answer.json()).toMatchObject({ error: '服务器磁盘空间不足，请所有者腾出空间' })
   } finally {
     const exited = new Promise((resolve) => kernel.once('exit', resolve))
     kernel.kill('SIGTERM')

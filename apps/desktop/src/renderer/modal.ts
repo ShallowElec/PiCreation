@@ -3,7 +3,8 @@
  * These open over each other and close in any order, so each takes back only its own hold, and Escape belongs to one of
  * them at a time. All but a menu cover the canvas: its keys rest, and pictures waiting to be compared stop waiting.
  */
-import { useEffect, useRef } from 'react'
+import { useEffect, useId, useRef, type KeyboardEvent as KeyEvent } from 'react'
+import { holdsWords } from './keys'
 
 interface Hold {
   readonly name: string
@@ -30,8 +31,14 @@ export function holdModal(name: string, { above = false, covers = true }: { abov
 /** Something that covers the canvas holds the keyboard over it. */
 export const covered = (): boolean => holds.some((h) => h.covers)
 
+/** Something is open over the page, a menu too: what is on the page leaves the keyboard to it. */
+export const held = (): boolean => holds.length > 0
+
 /** Whether Escape is `name`'s: the last opened of the holds above the rest, or of all when none is. */
 export const ownsKeys = (name: string): boolean => (holds.findLast((h) => h.above) ?? holds.at(-1))?.name === name
+
+/** Escape, but for the one an input method takes to let go of the word being composed. */
+export const escapes = (e: Pick<KeyboardEvent, 'key' | 'isComposing'>): boolean => e.key === 'Escape' && !e.isComposing
 
 /** What keeps the window on the page shown, the last held first, each with what it says instead of leaving. */
 const stays: (() => void)[] = []
@@ -76,7 +83,7 @@ export function useEscapeBack(name: string, back: () => void, on = true): void {
     if (!on) return
     const release = holdModal(name)
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && ownsKeys(name)) latest.current()
+      if (escapes(e) && ownsKeys(name)) latest.current()
     }
     window.addEventListener('keydown', key)
     return () => {
@@ -84,4 +91,51 @@ export function useEscapeBack(name: string, back: () => void, on = true): void {
       window.removeEventListener('keydown', key)
     }
   }, [name, on])
+}
+
+/**
+ * While the caller is drawn, and `on`, it closes as menus do: at Escape while it is the last opened, and at a press that
+ * is not `inside` it, which still does what it is on.
+ */
+export function useDismiss(inside: (target: Node) => boolean, close: () => void, on = true): void {
+  const latest = useRef({ inside, close })
+  useEffect(() => {
+    latest.current = { inside, close }
+  })
+  const name = `open ${useId()}`
+  useEffect(() => {
+    if (!on) return
+    const release = holdModal(name, { above: true, covers: false })
+    const press = (e: PointerEvent) => {
+      if (ownsKeys(name) && !latest.current.inside(e.target as Node)) latest.current.close()
+    }
+    // Heard on the document, which it reaches before the window the canvas hears its keys on, and after a field inside
+    // that uses Escape itself and stops it.
+    const key = (e: KeyboardEvent) => {
+      if (!escapes(e) || !ownsKeys(name)) return
+      e.stopPropagation()
+      latest.current.close()
+    }
+    window.addEventListener('pointerdown', press, true)
+    document.addEventListener('keydown', key)
+    return () => {
+      release()
+      window.removeEventListener('pointerdown', press, true)
+      document.removeEventListener('keydown', key)
+    }
+  }, [name, on])
+}
+
+/**
+ * For a panel beside a page, which can have the focus itself, and for its button: Escape closes it, with the focus in it
+ * or on that, once nothing is open over the page. From a field with words in it, the first only leaves the field.
+ */
+export const closesOnEscape = (close: () => void) => (e: KeyEvent<HTMLElement>) => {
+  if (!escapes(e.nativeEvent)) return
+  const writing = holdsWords(e.target)
+  if (!writing && held()) return
+  // The canvas would let go of what is selected as well.
+  e.stopPropagation()
+  if (writing) e.currentTarget.focus({ preventScroll: true })
+  else close()
 }

@@ -22,7 +22,7 @@ import { api } from '../../bridge'
 import { mayContinue } from '../../chrome/queue'
 import { modelName } from '../../labels'
 import { covered } from '../../modal'
-import { startWritten, useStore, type Store } from '../../store'
+import { startWritten, type Store } from '../../store'
 import { toast } from '../../toast'
 import { register } from '../../unsaved'
 import { settle, type Awaiting } from '../awaiting'
@@ -284,14 +284,11 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     },
     [store],
   )
-  const library = useStore(store, (s) => s.library)
-  const away = elsewhere || library
   const free = draft === null
   // A draft that is no picture yet and shows nowhere (`unmade`) goes on here once the canvas alone shows, with no other
-  // on it. In a picture opened over it, or among all projects, it waits: there it would take each press and Escape for
-  // its own.
+  // on it. In a picture opened over it, it waits: there it would take each press and Escape for its own.
   useEffect(() => {
-    if (away) {
+    if (elsewhere) {
       if (!draftRef.current) return
       leaveField()
       store.set({ keptDraft: draftRef.current })
@@ -317,7 +314,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       // The one being written here is kept too, as the page goes.
       if (unmade(store.state) !== draftRef.current) take()
     })
-  }, [store, away, free, setDraft])
+  }, [store, elsewhere, free, setDraft])
   /** Drops the start the new picture waits on, as it goes without becoming a picture, or is made and run. */
   const dropStart = useCallback(() => {
     const asked = store.state.awaitingStart

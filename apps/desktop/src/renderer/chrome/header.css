@@ -1,0 +1,455 @@
+/* The bar along the top of a film's pages (Header.tsx). The pages' names stand in the window's middle whatever is beside them. */
+.frame-header {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 2;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  height: 48px;
+  padding: 0 14px;
+  background: var(--sr-s0);
+}
+
+.header-pages {
+  display: flex;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--sr-s1);
+}
+
+.header-pages button {
+  width: 60px;
+  height: 30px;
+  border-radius: 7px;
+  color: var(--sr-t3);
+  font-size: 13px;
+  transition:
+    background var(--sr-quick),
+    color var(--sr-quick);
+}
+
+.header-pages button:hover {
+  color: var(--sr-t1);
+}
+
+.header-pages [aria-current] {
+  background: var(--sr-s4);
+  color: var(--sr-t1);
+}
+
+/* Pressed while this page is still being saved: it is lit as the one to come, and breathes once that takes a while. */
+.header-pages [aria-busy] {
+  background: var(--sr-s3);
+  color: var(--sr-t1);
+  animation: mark-breathe 1.8s ease-in-out 0.3s infinite;
+}
+
+:root[data-motion='off'] .header-pages [aria-busy] {
+  animation: none;
+}
+
+/* ---- the project: with too little room its longer words shorten, the reason a save failed first, the episode last ---- */
+
+/* The shrink factors lie so far apart that each gives way only after the one before: a pixel less already cuts a name. */
+
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.header-left > * {
+  flex: none;
+}
+
+.project-sep {
+  color: var(--sr-t4);
+  font-size: 12px;
+  user-select: none;
+}
+
+.header-left > :is(.header-project, .home-menu-button:has(.header-project)) {
+  flex: 0 1e4 auto;
+  min-width: 56px;
+  max-width: 320px;
+}
+
+.header-left > .home-menu-button:has(.header-episode) {
+  flex: 0 1 auto;
+  min-width: 56px;
+  max-width: 200px;
+}
+
+.header-left > .server-chip {
+  flex: 0 1e6 auto;
+  display: flex;
+  min-width: 112px;
+}
+
+.header-left > .save-failed {
+  display: contents;
+}
+
+.header-left .save-why {
+  flex: 0 1e8 auto;
+  min-width: 0;
+  max-width: 360px;
+  color: var(--sr-t2);
+  font-size: 12.5px;
+}
+
+:is(.header-project, .header-episode) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.header-project {
+  color: var(--sr-t1);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+span.header-project {
+  padding: 0 10px;
+}
+
+:is(.header-project, .header-episode) > svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+
+:is(.header-project, .header-episode) > span,
+.server-name,
+.save-why {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+span.header-project > span {
+  display: block;
+}
+
+.server-chip .ui-chip {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.server-chip :is(svg, .quiet-inline) {
+  flex: none;
+}
+
+/* Then a server says only its name, a save that failed takes the place of what is not the way out or the project's menu,
+   those two shrink to their icons, and nothing else stays. */
+.header-left[data-tight~='1'] .server-chip .quiet-inline,
+.header-left:is([data-tight~='2']:has(.save-failed), [data-tight~='4'])
+  > :is(.header-history, .server-chip, .home-menu-button:has(.header-episode)),
+.header-left[data-tight~='3'] :is(.project-sep, .way-out, button.header-project > span) {
+  display: none;
+}
+
+.header-left[data-tight~='1'] > .server-chip {
+  min-width: 72px;
+}
+
+.header-left[data-tight~='3'] > .home-menu-button:has(.header-project) {
+  flex: none;
+  min-width: 0;
+}
+
+.header-left input.rename {
+  width: 14em;
+  min-width: 0;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 7px;
+  outline: none;
+  background: var(--sr-field);
+  color: var(--sr-t1);
+  font-size: 14px;
+}
+
+.header-history {
+  display: flex;
+  align-items: center;
+}
+
+.header-history::before {
+  content: '';
+  width: 1px;
+  height: 16px;
+  margin: 0 6px;
+  background: var(--sr-s4);
+}
+
+.header-history .home-nav-btn {
+  justify-content: center;
+  width: 30px;
+  padding: 0;
+}
+
+.frame-header .home-nav-btn:disabled {
+  background: none;
+  color: var(--sr-t4);
+  cursor: default;
+}
+
+/* A new episode's name, asked for in the menu's row. */
+.new-episode {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+}
+
+.new-episode input {
+  flex: 1;
+  min-width: 0;
+  width: 9em;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 7px;
+  outline: none;
+  background: var(--sr-field);
+  color: var(--sr-t1);
+  font-size: inherit;
+}
+
+.new-episode button {
+  padding: 0 10px;
+  border-radius: 7px;
+  color: var(--sr-star);
+}
+
+.new-episode button:disabled {
+  color: var(--sr-t4);
+}
+
+/* ---- the people and the money, 设定与素材 and the agents ---- */
+
+/*
+ * What steps back where there is too little room (`useTight` in Header.tsx): the words beside icons, then what a figure
+ * is of and a machine's longer name, then all of a machine but its cost and 保持开机, with the people as one number; then
+ * the people, and the spend, are in the project's menu; then the queue's word and the agents go, which ✦ leads to as
+ * well; then all machines but the first are counted. It clips what does not fit even so, but for the rings round its buttons, and from the right: what costs money by
+ * the minute stays in sight.
+ */
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  margin: -4px;
+  padding: 4px;
+}
+
+.header-right > * {
+  flex: none;
+}
+
+.header-right > :first-child {
+  margin-left: auto;
+}
+
+.header-right > :is(.presence, .spend, .billing-pills, .billing-pill) {
+  margin-right: 8px;
+}
+
+.frame-header .home-nav-btn.lit {
+  background: var(--sr-s4);
+  color: var(--sr-t1);
+}
+
+/* The bar is the surface: a pill in it is only what it holds, not a floating card. */
+.frame-header .billing-pill {
+  padding-block: 0;
+  background: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
+/* An icon stands in for its word only where there is no room for the word. */
+.tight-icon {
+  display: none;
+}
+
+.header-right[data-tight~='1'] .wide-word {
+  display: none;
+}
+
+.header-right[data-tight~='1'] .tight-icon {
+  display: contents;
+}
+
+.header-right[data-tight~='2'] :is(.spend .ui-meter-track, .billing-pills .ui-stat-label, .billing-pills .icon-button .ui-mono) {
+  display: none;
+}
+
+.header-right[data-tight~='2'] .billing-pill-main {
+  gap: 10px;
+}
+
+.header-right[data-tight~='2'] .billing-pills .ui-stat-value {
+  overflow: hidden;
+  max-width: 6em;
+  text-overflow: ellipsis;
+}
+
+.header-right[data-tight~='3'] :is(.billing-pills .ui-stat:not(:has(> .ui-mono)), .person:not(.count)),
+.header-right[data-tight~='4'] .presence,
+.header-right[data-tight~='5'] .spend,
+.header-right[data-tight~='6'] :is(.queue-word, .agents-button),
+.header-right[data-tight~='7'] .billing-pills > :is(.billing-pill ~ .billing-pill, .past-shown),
+.billing-pills > .past-first {
+  display: none;
+}
+
+.header-right[data-tight~='7'] .billing-pills > .past-first {
+  display: grid;
+}
+
+.header-right[data-tight~='3'] .person.count {
+  display: grid;
+}
+
+.header-right[data-tight~='6'] .billing-pill-main {
+  gap: 4px;
+}
+
+.header-right[data-tight~='6'] :is(.billing-pill, .billing-more) {
+  padding: 0;
+}
+
+.queue-pill {
+  display: inline-flex;
+}
+
+.queue-count {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Under the bar's queue button (QueuePill.tsx): what the canvas's panels look like, placed as a menu is. */
+.queue-panel.flyout {
+  position: fixed;
+  z-index: 80;
+  box-sizing: border-box;
+  max-width: calc(100vw - 16px);
+}
+
+.presence {
+  position: relative;
+  display: flex;
+  padding-left: 6px;
+}
+
+.presence .person {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-left: -6px;
+  border: 2px solid var(--sr-s0);
+  border-radius: 50%;
+  background: oklch(var(--sr-line-lit) var(--hue));
+  color: var(--sr-star-ink);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.presence .person:is(.more, .count) {
+  background: var(--sr-chip);
+  color: var(--sr-t2);
+}
+
+.presence .person.count {
+  display: none;
+}
+
+.spend {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.spend .ui-stat {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.spend .ui-meter-track {
+  width: 64px;
+  height: 3px;
+}
+
+/* ---- under the bar ---- */
+
+/* 设定与素材 beside 画布, 剧本 and 分镜. The canvas stays where it is under it; the others leave it its room. */
+.library-side {
+  position: fixed;
+  inset: 48px auto 0 0;
+  z-index: 1;
+  box-sizing: border-box;
+  width: 300px;
+  padding-bottom: 64px;
+  background: var(--sr-s1);
+}
+
+.library-side ~ .story-workspace {
+  left: 300px;
+}
+
+#root:has(.library-side) :is(.rail, .focus-back, .mount-marks) {
+  left: 312px;
+}
+
+.focus-back {
+  position: fixed;
+  top: 60px;
+  left: 14px;
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 36px;
+  padding: 0 13px 0 8px;
+  border: 1px solid var(--sr-field);
+  border-radius: 10px;
+  background: var(--sr-chrome);
+  color: var(--sr-t1);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.focus-back:hover {
+  background: var(--sr-s3);
+}
+
+.focus-back svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* Narrower than the app's own window gets, as a phone's browser is. */
+@media (width < 1024px) {
+  .header-right .agents-button {
+    display: none;
+  }
+}
+
+@media (width < 640px) {
+  .frame-header {
+    gap: 4px;
+    padding: 0 8px;
+  }
+
+  .header-pages button {
+    width: 48px;
+  }
+}

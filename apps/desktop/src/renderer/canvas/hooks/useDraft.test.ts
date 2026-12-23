@@ -649,7 +649,6 @@ const over: [Partial<State>, Partial<State>] = [{ edited: { node: 'a', step: nul
 it.each<[string, boolean, [Partial<State>, Partial<State>]]>([
   ['a picture opened before the kernel refused it closes', false, over],
   ['a picture opened after closes', true, over],
-  ['all projects no longer show', false, [{ library: true }, { library: false }]],
 ])('a new picture the kernel did not make waits, as the page goes too, until %s', async (_, first, [opens, closes]) => {
   const { store, seen, page, refuse } = writing()
   await page.settle(() => void seen.drafting.finishDraft(false))

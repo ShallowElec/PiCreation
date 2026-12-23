@@ -76,6 +76,7 @@ import { ownFolder, shownEvent } from './ownFolder'
 import { isFor, isPersonChannel } from './personal'
 import { BUNDLE_LIMIT } from './bundle'
 import { codePage } from './codePage'
+import { isFull, reasonOf } from './diskFloor'
 import { accountOf, PRINCIPAL_HEADER, principalFor, refusal, REQUEST_HEADER } from './auth'
 import type { FileStore } from './fileStore'
 import type { Kernel } from './kernel'
@@ -529,6 +530,9 @@ export async function serve(
   }, EXPIRY_SWEEP_MS)
   sweep.unref()
 
+  /** What a person hears of `error`; on a server a full disk is one they cannot make room on. */
+  const told = (error: unknown) => reasonOf(error, principalHeader !== undefined)
+
   /** Answers 403 with why, unless `principal` has `scope`. */
   const allowed = (res: ServerResponse, principal: Principal, scope: Scope) => {
     const why = refusal(principal, scope)
@@ -559,10 +563,11 @@ export async function serve(
       if (error instanceof KernelError || error instanceof Unreachable) {
         const code = error instanceof KernelError ? error.code : 'unavailable'
         console.warn(`[rpc] ${name}: ${code}`)
-        return failCall(res, STATUS[code], code, error.message)
+        return failCall(res, STATUS[code], code, told(error))
       }
       console.error('[rpc]', name, error)
-      failCall(res, 500, 'internal', error instanceof Error ? error.message : String(error))
+      if (isFull(error)) return failCall(res, STATUS.unavailable, 'unavailable', told(error))
+      failCall(res, 500, 'internal', told(error))
     }
   }
 
@@ -981,7 +986,7 @@ export async function serve(
       try {
         return json(res, 200, forProject ? { id: await kernel.importMedia(file) } : { upload: await kernel.uploadMaterial(file) })
       } catch (error) {
-        if (error instanceof KernelError) return failCall(res, STATUS[error.code], error.code, error.message)
+        if (error instanceof KernelError) return failCall(res, STATUS[error.code], error.code, told(error))
         if (error instanceof TooLarge) return failCall(res, 413, 'invalid', error.message)
         throw error
       }
@@ -1051,7 +1056,7 @@ export async function serve(
   server.on('request', (req: IncomingMessage, res: ServerResponse) => {
     handle(req, res).catch((error: unknown) => {
       console.error('[http]', req.method, req.url, error)
-      if (!res.headersSent) fail(res, 500, error instanceof Error ? error.message : String(error))
+      if (!res.headersSent) fail(res, 500, told(error))
       else res.end()
     })
   })
@@ -1089,7 +1094,11 @@ export async function serve(
         stopRenewing()
         stopRevoke()
         stopAccounts()
-        server.close((error) => (error ? reject(error) : resolve()))
+        server.close((error) => {
+          // A process that ends for a fault closes it at once, and a stop asked for meanwhile still has its last save to make.
+          if (error && (error as NodeJS.ErrnoException).code !== 'ERR_SERVER_NOT_RUNNING') reject(error)
+          else resolve()
+        })
         // The event streams never end on their own.
         server.closeAllConnections()
       }),

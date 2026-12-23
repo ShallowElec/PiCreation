@@ -19,6 +19,7 @@ import { projects } from '../actions/projects'
 import { api } from '../bridge'
 import { LeaveQuestion } from '../chrome/LeaveQuestion'
 import { mount } from '../fakeDom'
+import { goTo } from '../pages'
 import { saveToLeave } from '../leave'
 import { keepOpened, Store } from '../store'
 import { toast } from '../toast'
@@ -35,15 +36,9 @@ const heard = vi.hoisted(() => {
   return heard
 })
 vi.mock('../toast', () => ({ toast: vi.fn() }))
-/** Has the page forget what the writers of a test registered, which last as long as it. */
-const forget = vi.hoisted(() => [] as (() => void)[])
-vi.mock(import('../unsaved'), async (original) => {
-  const unsaved = await original()
-  return { ...unsaved, register: (entry) => forget[forget.push(unsaved.register(entry)) - 1]! }
-})
+vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
 beforeEach(() => void vi.useFakeTimers())
 afterEach(() => {
-  for (const entry of forget.splice(0)) entry()
   vi.useRealTimers()
   vi.restoreAllMocks()
 })
@@ -675,6 +670,17 @@ it('sends a command at once, after what was typed before it', async () => {
   ])
 })
 
+it.each([
+  ['leaves the page once an edit is saved', true, 'canvas', '粗剪'],
+  ['stays on the page while an edit cannot be saved', false, 'edit', '剪辑 1'],
+])('%s', async (_, online, workspace, stored) => {
+  const page = open()
+  act(() => page.store.set({ workspace: 'edit', online }))
+  await page.edit(named('粗剪'))
+  await act(async () => void (await goTo(page.store, {})))
+  expect([page.store.state.workspace, nameIn(page.stored())]).toEqual([workspace, stored])
+})
+
 it('takes the cut as unchanged while others change the rest of the film, as a transcription that lands asks', () => {
   const page = open()
   const { film } = page.read()
@@ -693,6 +699,18 @@ it('names a record it cannot read, saves nothing in its place, and saves the res
   expect(await page.edit(inEpisode(0, { name: '启航' }))).toBe(true)
   await page.pass(400)
   expect([page.node(damaged.id)?.params, page.stored().episodes[0]!.name]).toEqual([damaged.params, '启航'])
+})
+
+it('puts away on × what only tells of something, and still says what is not saved', async () => {
+  const page = open()
+  page.write({ put: [{ id: 'cut/episode-1/cut-1', params: { name: '预告片' } }], remove: [] })
+  const notice = mount(<SaveProblem store={page.store} />)
+  const told = notice.text()
+  await notice.click('关闭提示')
+  const closed = notice.text()
+  page.disconnect()
+  await page.edit(inEpisode(0, { name: '启航' }))
+  expect([told, closed, notice.text(), notice.said()]).toEqual(['无法读取剪辑「预告片」', '', '未连接，改动已保留', []])
 })
 
 it('opens an episode and a cut without touching the project, and again after a restart, in this project', async () => {

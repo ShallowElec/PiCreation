@@ -19,7 +19,7 @@ import { shell } from '../shell'
 import { useStore, type Store } from '../store'
 import { Chip, CountBadge, Stat, StatusDot } from '../ui/labels'
 import { register } from '../unsaved'
-import { idleLook, IdleCountdown, machineCard, sessionNow } from './settings/MachineBilling'
+import { idleLook, idleWords, IdleCountdown, machineCard, sessionNow } from './settings/MachineBilling'
 import { machineLook, NextTry, REMOTE_MACHINES, useColab, useMachines, useNow } from './settings/Machines'
 import { timeLeft } from './settings/primitives'
 
@@ -43,20 +43,23 @@ export function BillingPills({ store }: { store: Store }) {
     ...billing.map((m) => <Pill key={m.id} m={m} now={now} store={store} />),
   ]
   if (!pills.length) return null
-  const more = pills.length - SHOWN
+  const more = (count: number, look: string) =>
+    count > 0 && (
+      <button
+        className={`billing-more ${look}`}
+        aria-label={`另有 ${count} 台机器在计费`}
+        data-tip={`另有 ${count} 台机器在计费`}
+        onClick={() => jump(store, placeAt('engine'))}
+      >
+        <CountBadge count={count} />
+      </button>
+    )
   return (
     <div className="billing-pills">
       {pills.slice(0, SHOWN)}
-      {more > 0 && (
-        <button
-          className="billing-more"
-          aria-label={`另有 ${more} 台机器在计费`}
-          data-tip={`另有 ${more} 台机器在计费`}
-          onClick={() => jump(store, placeAt('engine'))}
-        >
-          <CountBadge count={more} />
-        </button>
-      )}
+      {more(pills.length - SHOWN, 'past-shown')}
+      {/* Where the header has room for the first pill alone (header.css). */}
+      {more(pills.length - 1, 'past-first')}
     </div>
   )
 }
@@ -67,9 +70,11 @@ function Pill({ m, now, store }: { m: MachineInfo; now: number; store: Store }) 
   const failed = m.idle?.shutdown?.failed
   // A machine the app lost goes on billing out of its reach, which the pill says instead of calling it running.
   const look = m.state.state === 'connected' ? { tone: 'ok' as const, label: '运行中' } : machineLook(m.state)
+  // In a narrow header only the figures stay beside the dot.
+  const tip = `${m.name}：${[look.label, idleWords(idle)].filter(Boolean).join('，')}。在「引擎与平台」查看`
   return (
     <div className="billing-pill" role="group" aria-label={`${m.name} 计费中`}>
-      <button className="billing-pill-main" data-tip="在「引擎与平台」查看" onClick={() => jump(store, machineCard(m.id))}>
+      <button className="billing-pill-main" data-tip={tip} onClick={() => jump(store, machineCard(m.id))}>
         <StatusDot tone={look.tone} />
         <Stat label={look.label}>{m.name}</Stat>
         <NextTry state={m.state} now={now} />
