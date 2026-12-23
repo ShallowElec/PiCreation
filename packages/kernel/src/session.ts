@@ -191,8 +191,8 @@ export class Session {
   /** What the project does with FFmpeg for its film. */
   readonly films = new FilmJobs()
   readonly #depth: DepthMaps
-  /** The look at a picture under way (`#lookAt`). */
-  #looking: AbortController | undefined
+  /** The last look at a picture of each account (`#lookAt`). */
+  readonly #looking = new Map<string | undefined, AbortController>()
   #closed = false
   /** Closed with its runs kept for the next start, so what they still do is kept too. */
   #keeping = false
@@ -729,12 +729,14 @@ export class Session {
 
   /**
    * Has the engine `call` selects with look at its picture before the first click, which then waits for the mask alone.
-   * Nobody clicked, so only an engine of this machine that charges nothing is asked. A new look ends the one before it:
-   * the picture looked at last is the one about to be clicked.
+   * Nobody clicked, so only an engine of this machine that charges nothing is asked. A new look ends the person's one
+   * before it: the picture they looked at last is the one about to be clicked.
    */
   async #lookAt(call: TaskCall, dir: string): Promise<void> {
-    this.#looking?.abort()
-    const { signal } = (this.#looking = new AbortController())
+    this.#looking.get(call.account)?.abort()
+    const look = new AbortController()
+    this.#looking.set(call.account, look)
+    const { signal } = look
     const { ok, cost, here } = await this.#backends.checkTask(call)
     if (!ok || cost?.amount || here === undefined || signal.aborted) return
     // An engine may refuse to look, and whatever else is wrong with it the click will say.

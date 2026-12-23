@@ -2269,20 +2269,29 @@ describe('Session', () => {
     })
   })
 
-  it('a look at a picture ends the one before it, whose answer nobody waits for', async () => {
+  it.each([
+    ['ends that person’s one before it, whose answer nobody waits for', 'ann', [true, false]],
+    ['leaves another person’s alone', 'bob', [false, false]],
+  ])('a look at a picture %s', async (_, second, ended) => {
     const looks: AbortSignal[] = []
+    let answer = () => {}
     const task: SessionBackends['task'] = (_call, _dir, signal) => {
       looks.push(signal!)
       if (looks.length > 1) return Promise.resolve({ outputs: [] })
-      return new Promise((_, reject) => signal!.addEventListener('abort', () => reject(new Error('cancelled'))))
+      return new Promise((resolve, reject) => {
+        answer = () => resolve({ outputs: [] })
+        signal!.addEventListener('abort', () => reject(new Error('cancelled')))
+      })
     }
     const { session } = await open(APP_NODE_TYPES, { ...backends, task, checkTask: async () => ({ ok: true, here: SAM }) })
     const asset = await photo(session)
-    const look = () => session.selectObject(asset, [], () => expect.fail('nothing was to be paid'), undefined)
-    const first = look()
+    const look = (id: string) => session.selectObject(asset, [], () => expect.fail('nothing was to be paid'), { id, name: id })
+    const first = look('ann')
     await vi.waitFor(() => expect(looks).toHaveLength(1))
-    expect(await Promise.all([first, look()])).toEqual([null, null])
-    expect(looks.map((signal) => signal.aborted)).toEqual([true, false])
+    expect(await look(second)).toBeNull()
+    expect(looks.map((signal) => signal.aborted)).toEqual(ended)
+    answer()
+    expect(await first).toBeNull()
   })
 
   it('saves every change to the project folder', async () => {
