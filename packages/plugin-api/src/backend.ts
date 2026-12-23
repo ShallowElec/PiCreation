@@ -222,6 +222,11 @@ export interface BackendCatalog {
   /** The control adapters `control` can use. */
   controls: ControlChoice[]
   /**
+   * Its engine reads neither what is see-through in a picture nor the way a photo's EXIF turns it, so the app hands it
+   * every picture upright and laid on white, but for a mask, which is so already.
+   */
+  plainInputs?: true
+  /**
    * The program that runs the models, such as ComfyUI v0.45.0, when the backend knows its version, and the address of
    * its own page, when it has one a browser opens.
    */

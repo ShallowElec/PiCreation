@@ -16,7 +16,7 @@ import type {
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createProvider } from '@picreation/provider-kit'
 import { OWNER } from './auth'
-import { pictureSize } from './codec'
+import { codec, pictureSize } from './codec'
 import type { BackendInfo, KeyCheck, UpdatePolicy } from './shared/api'
 import { SERVER_MACHINE } from './shared/calls/machines'
 import { OWNER as OWNER_ACCOUNT } from './shared/calls/worker'
@@ -1912,13 +1912,14 @@ describe('Backends', () => {
   describe('edit steps', () => {
     /**
      * Backends whose only one is ready, offers model `m` (with `model`'s fields) for redrawing as `can` says, and the
-     * control adapters `controls`, and is reached through `calls`.
+     * control adapters `controls`, and is reached through `calls`; it reads colours alone with `plainInputs`.
      */
     function editing(
       calls: Partial<BackendCalls>,
       can: Capability[] = ['image-to-image', 'inpaint'],
       model: Partial<ModelChoice> = {},
       controls: ControlChoice[] = [],
+      plainInputs = false,
     ) {
       const backends = new Backends(
         () => ({ fields: [], values: { apiKey: 'k' } }),
@@ -1935,6 +1936,7 @@ describe('Backends', () => {
         samplers: [],
         schedulers: [],
         controls,
+        ...(plainInputs ? { plainInputs } : {}),
       })
       return backends
     }
@@ -2151,6 +2153,77 @@ describe('Backends', () => {
       )
       await expect(edit).rejects.toThrow('没有能指令编辑的本机模型。重试将改用「云端」，约 US$2.00')
       expect(generate).not.toHaveBeenCalled()
+    })
+
+    describe('a picture given to an engine that reads colours alone', () => {
+      let dir = ''
+      beforeAll(async () => {
+        dir = await mkdtemp(join(tmpdir(), 'picreation-plain-'))
+        await writeFile(join(dir, 'cutout.png'), await codec.encode(red(64)))
+      })
+      afterAll(() => rm(dir, { recursive: true, force: true }))
+
+      /** A picture `side` pixels square that shows nothing, with red left where it is see-through. */
+      const red = (side: number): Bitmap => ({
+        ...square(side),
+        data: Uint8Array.from(
+          Array(side * side)
+            .fill([200, 0, 0, 0])
+            .flat(),
+        ),
+      })
+      const hooks = {
+        signal: new AbortController().signal,
+        progress: () => {},
+        preview: () => {},
+        submitted: () => {},
+        made: async () => {},
+      }
+      const m = { ...recipe, model: 'm' }
+      const cutout = () => join(dir, 'cutout.png')
+      const spec = () => ({ input: red(64), mask: painted(64), prompt: '灯塔', strength: 0.3, seed: 7 })
+      const calls: [string, (b: Backends) => Promise<unknown>][] = [
+        [
+          'a run follows',
+          (b) => b.runner(() => cutout()).generate(job([input('reference', 'cutout.png')], { model: 'm', count: 1 }), hooks),
+        ],
+        [
+          'a task is about',
+          (b) =>
+            b.task(
+              { task: 'image-to-image', recipe: m, width: 64, height: 64, media: [cutout()] },
+              join(dir, 'out'),
+              hooks.signal,
+              () => {},
+            ),
+        ],
+        ['a step redraws', (b) => b.redraw(m, OWNER_ACCOUNT, spec(), codec, hooks.signal, () => {})],
+        [
+          'a remote machine sent',
+          (b) =>
+            b.run(
+              'cloud',
+              async () => requestFor(job([input('reference', 'x.png')], { model: 'm' }), 0, catalog, cutout, ''),
+              hooks,
+              async () => {},
+            ),
+        ],
+      ]
+
+      it.each(calls.flatMap(([what, send]) => [true, false].map((plain) => [what, plain, send] as const)))(
+        'that %s is laid on white when the engine says so (%s)',
+        async (_, plain, send) => {
+          const white = async (file: string) => (await codec.read(file)).data.subarray(0, 4).every((value) => value === 255)
+          const seen: boolean[] = []
+          const generate = async (_backend: string, r: GenerateRequest) => {
+            for (const file of [...(r.media ?? []), ...(r.references ?? []), ...(r.init ? [r.init.path] : [])]) seen.push(await white(file))
+            throw new Error('seen')
+          }
+          const backends = editing({ generate }, ['text-to-image', 'references', 'image-to-image', 'inpaint'], {}, [], plain)
+          await expect(send(backends)).rejects.toThrow('seen')
+          expect(seen).toEqual([plain])
+        },
+      )
     })
 
     it('says a redraw the model cannot do will not run, without asking the backend', async () => {

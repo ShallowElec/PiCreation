@@ -180,6 +180,7 @@ class SdcppBackend implements Backend {
       samplers: SAMPLER_NAMES,
       schedulers: SCHEDULER_NAMES,
       controls: [],
+      plainInputs: true,
       ...(this.#version ? { engine: { name: 'stable-diffusion.cpp', version: this.#version } } : {}),
     }
   }

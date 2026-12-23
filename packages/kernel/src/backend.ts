@@ -39,6 +39,7 @@ import {
   capabilitiesOf,
   fitBlocker,
   inputIssue,
+  isPictureAsset,
   money,
   resolvePlace,
   runnableModels,
@@ -64,6 +65,7 @@ import { NEED_KIND, readiness } from './shared/readiness'
 import { KernelError } from './shared/rpc'
 import { notApproved, pageElsewhere } from './shared/standing'
 import type { Box, ModelOnBackend, Size } from './shared/steps'
+import { plainPicture } from './codec'
 import type { Bitmap, Codec } from './edits'
 import { masked } from './masked'
 import type { ProviderHealth } from './providerHealth'
@@ -441,6 +443,24 @@ function ofPass(reason: string, pass: Size, size: Size): string {
   if (pass.width === size.width && pass.height === size.height) return reason
   const named = `${pass.width}×${pass.height}`
   return reason.includes(named) ? reason.replace(named, `重绘区域 ${named}`) : `重绘区域 ${named}：${reason}`
+}
+
+/**
+ * `request` with its pictures as an engine that reads colours alone takes them (`plainInputs`): one that is see-through
+ * or turned by its EXIF is written anew into the request's folder, and the request names that file.
+ */
+async function withPlainInputs(request: GenerateRequest): Promise<GenerateRequest> {
+  const { mask, ...pictures } = request
+  const written = new Map<string, string>()
+  // One after another: each is in memory whole, and a request may follow several photos.
+  for (const file of new Set(inputsOf(pictures).filter(isPictureAsset))) {
+    const plain = await plainPicture(file)
+    if (!plain) continue
+    const to = join(request.dir, `plain-${written.size}.png`)
+    await writeFile(to, plain)
+    written.set(file, to)
+  }
+  return { ...mapInputs(pictures, (file) => written.get(file) ?? file), ...(mask === undefined ? {} : { mask }) }
 }
 
 /** Why `model` cannot redraw a picture, all of it or only where a mask lets through, or null when it can. */
@@ -2181,8 +2201,11 @@ export class Backends {
   async #request(backend: string, calls: BackendCalls, request: GenerateRequest, call: Call): Promise<Made> {
     const declared = this.#declared.find((d) => d.id === backend)
     const record = declared?.generated ? this.#health?.record.bind(this.#health, declared.plugin, declared.version) : undefined
+    // One picked up again was sent already. A remote machine's catalog does not say so here: its own kernel does this.
+    const plain = this.#catalogs.get(backend)?.plainInputs && call.state === undefined
+    const sent = plain ? await withPlainInputs(request) : request
     try {
-      const made = await calls.generate(backend, request, call)
+      const made = await calls.generate(backend, sent, call)
       record?.()
       return made
     } catch (error) {
