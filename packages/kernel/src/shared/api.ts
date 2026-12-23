@@ -592,6 +592,8 @@ export interface ComponentInfo {
   licence?: string
   /** `unavailable`: it cannot run on this machine (see `problem`), e.g. a CUDA library without a new enough driver. */
   state: 'bundled' | 'system' | 'installed' | 'missing' | 'downloading' | 'update' | 'failed' | 'unavailable'
+  /** What the system said of `problem`, for 「详情」. */
+  detail?: string
   /** Where to fix what keeps it `unavailable`, such as NVIDIA's driver page. */
   link?: string
   /** The program, or for a library the folder that holds it. */

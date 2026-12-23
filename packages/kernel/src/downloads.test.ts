@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DownloadInfo, ModelKind } from '@picreation/plugin-api'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { HttpError } from './download'
 import { Downloads, requestSchema, within, type QueueEvents } from './downloads'
 import { compile, type MirrorSettings } from './net/mirrors'
 import { Net, type Progress, type Served } from './net/service'
@@ -783,7 +784,7 @@ describe('Downloads as pages see them', () => {
       if (!failed) {
         failed = true
         progress({ bytes: CHUNK, total: content.length, source: { id: 'site', name: 'Site' } })
-        return Promise.reject(new Error('HTTP 404'))
+        return Promise.reject(new HttpError(404, { url: base }))
       }
       // Until stopped, which the queue may do before it gets here.
       return new Promise<never>((_, reject) => {
@@ -809,7 +810,8 @@ describe('Downloads as pages see them', () => {
   const errno = (message: string, code: string) => Object.assign(new Error(message), { code })
 
   it.each<[string, Error, string]>([
-    ['an HTTP status a source answered', new Error('HTTP 404'), '下载源上没有这个文件：换源重试'],
+    ['an HTTP status a source answered', new HttpError(404, { url: 'https://a.test/f' }), '下载源上没有这个文件：换源重试'],
+    ['a refusal, which a login may mend', new HttpError(403, { url: 'https://a.test/f' }), '下载源拒绝访问：先在网站上登录或填写访问令牌'],
     ['a full disk', errno('ENOSPC: no space left on device, write', 'ENOSPC'), '磁盘空间不足，腾出空间后重试'],
     [
       'a connection that broke off',

@@ -8,8 +8,10 @@ import { APP_MANIFEST } from './appManifest'
 import type { ComponentInfo } from './shared/api'
 import { Components, pluginRuntime, type ComponentPlugins } from './components'
 import { Contributions } from './contributions'
+import { HttpError } from './download'
 import type { NetRequest, Progress } from './net/service'
 import { ffmpegAsset, pickWheel, uvAsset, type Machine, type RuntimeNet } from './runtimes'
+import { worded } from './shared/reason'
 import { ZipWriter } from './zip'
 
 /** The index with the app's manifest and plugin `acme.sox`, which declares SoX while `on`. */
@@ -327,6 +329,19 @@ describe('Components', () => {
     })
     await expect(new Components(root, net, () => {}, appOnly, machine([], {})).install('uv')).rejects.toThrow('「uv」没有装好')
     expect(asked).toEqual([{ urls: [UV_URL], target: join(root, 'uv', '.downloads', UV_ASSET), size: 100, sha256: SHA }])
+  })
+
+  it.each([
+    [403, '下载源拒绝访问：换源重试'],
+    [404, '下载源上没有这个文件：换源重试'],
+    [503, '下载源暂时出错：稍后重试或换源'],
+  ])('says what a source’s HTTP %i means, with the answer itself behind it', async (status, problem) => {
+    const refused = new HttpError(status, { url: UV_URL })
+    const net = fakeNet({ [UV_RELEASES]: release({ digest: `sha256:${SHA}` }) }, { download: () => Promise.reject(refused) })
+    const components = new Components(root, net, () => {}, appOnly, machine([], {}))
+    const detail = `HTTP ${status} from github.com`
+    expect(worded(await components.need('uv').catch((error: unknown) => error))).toEqual({ message: problem, detail })
+    expect(components.list().find((c) => c.id === 'uv')).toMatchObject({ state: 'failed', problem, detail })
   })
 
   it('reports the fraction, speed and time left that the network measures', async () => {

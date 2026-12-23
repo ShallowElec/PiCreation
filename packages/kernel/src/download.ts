@@ -83,11 +83,24 @@ interface Progress {
   partial?: Record<string, number>
 }
 
-class HttpError extends Error {
+/** A source that answered with no file: what that means for the person, with the answer itself for 「详情」. */
+export class HttpError extends Error {
   readonly status: number
-  constructor(status: number) {
-    super(`HTTP ${status}`)
+  readonly detail: string
+  constructor(status: number, { url }: Pick<Source, 'url'>) {
+    super(
+      status === 401 || status === 403
+        ? '下载源拒绝访问：换源重试'
+        : status === 404 || status === 410
+          ? '下载源上没有这个文件：换源重试'
+          : status === 429
+            ? '下载源限制了次数：稍后重试或换源'
+            : status >= 500
+              ? '下载源暂时出错：稍后重试或换源'
+              : `下载源没有返回文件：换源重试（状态码 ${status}）`,
+    )
     this.status = status
+    this.detail = `HTTP ${status} from ${URL.parse(url)?.host ?? url}`
   }
 }
 
@@ -266,7 +279,7 @@ async function whole(
       await get(source, route, signal, {}, async (response, count) => {
         if (!response.ok || !response.body) {
           await response.body?.cancel()
-          throw new HttpError(response.status)
+          throw new HttpError(response.status, source)
         }
         const handle = await open(`${file.target}.part`, 'w')
         let bytes = 0
@@ -381,7 +394,7 @@ async function chunked(
         const whole = response.status === 200 && i === 0 && end === file.size - 1
         if ((response.status !== 206 && !whole) || !response.body) {
           await response.body?.cancel()
-          throw new HttpError(response.status)
+          throw new HttpError(response.status, source)
         }
         if (whole) {
           bytes -= got.get(i) ?? 0

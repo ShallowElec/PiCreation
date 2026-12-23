@@ -601,6 +601,15 @@ it('a runtime this machine cannot run says 不支持, with why on hover, and the
   expect([shown.text().includes('CUDA 12'), shown.text().includes('没有 NVIDIA 显卡')]).toEqual([true, false])
 })
 
+it('a runtime that did not install says why, with what the source answered behind 详情', async () => {
+  const problem = '下载源上没有这个文件：换源重试'
+  const detail = 'HTTP 404 from github.com'
+  const shown = runtimesPlace({ 甲: [], 乙: [] }, [{ id: 'spare-lib', name: '备用库', state: 'failed', problem, detail }])
+  expect([shown.text().includes(problem), shown.text().includes(detail)]).toEqual([true, false])
+  await shown.click('详情')
+  expect(shown.text()).toContain(detail)
+})
+
 it('a runtime that came with the app says 内置 and its version, and can be neither downloaded, updated nor removed', () => {
   const shown = runtimesPlace({ 甲: [], 乙: [] }, [{ id: 'ffmpeg', name: 'FFmpeg', state: 'bundled', version: '9.0.2' }])
   expect([shown.text().includes('内置'), shown.text().includes('v9.0.2')]).toEqual([true, true])

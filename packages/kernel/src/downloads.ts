@@ -12,7 +12,7 @@ import { mkdir, readFile, rm, rmdir, stat } from 'node:fs/promises'
 import { dirname, resolve, sep } from 'node:path'
 import type { DownloadInfo, DownloadRequest, ModelKind } from '@picreation/plugin-api'
 import { z } from 'zod'
-import { sha256Of } from './download'
+import { HttpError, sha256Of } from './download'
 import { toldSchema } from './modelLibrary'
 import type { Net, Progress, Served, TransferOptions } from './net/service'
 import { writeAtomic } from './project'
@@ -182,17 +182,13 @@ const NO_CONNECTION = new Set([
 ])
 
 /**
- * Why a download failed, as a sentence the user reads. The downloader gives its own reasons in words already; an HTTP
- * status and what a source or the download folder refuses are put into words here, the rest as everywhere.
+ * Why a download failed, as a sentence the user reads. The downloader gives its own reasons in words already; what a
+ * source or the download folder refuses is put into words here, the rest as everywhere.
  */
 function problemOf(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error)
-  const status = Number(/^HTTP (\d{3})$/.exec(message)?.[1] ?? 0)
-  if (status === 401 || status === 403) return '下载源拒绝访问：先在网站上登录或填写访问令牌'
-  if (status === 404 || status === 410) return '下载源上没有这个文件：换源重试'
-  if (status === 429) return '下载源限制了次数：稍后重试或换源'
-  if (status >= 500) return '下载源暂时出错：稍后重试或换源'
-  if (status) return `下载源没有返回文件：换源重试（状态码 ${status}）`
+  // A model's site, unlike where the app fetches its runtimes, can be signed in to.
+  if (error instanceof HttpError && (error.status === 401 || error.status === 403)) return '下载源拒绝访问：先在网站上登录或填写访问令牌'
   const errno = (e: unknown) => (e instanceof Error ? (e as NodeJS.ErrnoException).code : undefined)
   const code = errno(error) ?? errno(error instanceof Error ? error.cause : undefined)
   if (isFull(error)) return NO_ROOM

@@ -13,7 +13,7 @@ import type { ComponentId } from '@picreation/plugin-api'
 import { explainIssues } from '@picreation/plugin-api/issues'
 import type { ComponentInfo } from './shared/api'
 import { APP } from './shared/nodeTypes'
-import { because, inWords, messageOf, UNKNOWN } from './shared/reason'
+import { because, messageOf, worded, type Worded } from './shared/reason'
 import { absolutePath, KernelError } from './shared/rpc'
 import type { Progress } from './net/service'
 import { Gpu } from './gpu/probe'
@@ -54,9 +54,9 @@ interface Status {
   ours: Found | null
   latest?: { version: string; size: number }
   job?: { done: Promise<void>; abort: AbortController; fraction: number; bytesPerSecond?: number; etaSeconds?: number }
-  problem?: string
+  problem?: Worded
   /** Why the last look for it failed. */
-  unlooked?: string
+  unlooked?: Worded
   /** Why it cannot be used on this machine at all, e.g. the NVIDIA driver is missing or too old. */
   unusable?: { reason: string; link?: string } | null
   /** The bytes the app's own download takes, which removing it frees. */
@@ -132,6 +132,9 @@ export function pluginRuntime(call: ComponentCall): Provided {
   }
 }
 
+/** Why it failed, as `ComponentInfo` tells it. */
+const toldAs = ({ message, detail }: Worded) => ({ problem: message, ...(detail === undefined ? {} : { detail }) })
+
 export class Components {
   readonly #gpu: Pick<Gpu, 'forget'>
   readonly #entries = new Map<ComponentId, Entry>()
@@ -189,7 +192,7 @@ export class Components {
         : {}),
       ...(s.latest && !s.ours ? { size: s.latest.size } : {}),
       ...(s.ours && s.disk !== undefined ? { disk: s.disk } : {}),
-      ...(s.problem ? { problem: s.problem } : {}),
+      ...(s.problem && !s.unusable ? toldAs(s.problem) : {}),
     }
     if (s.job) {
       const { fraction, bytesPerSecond, etaSeconds } = s.job
@@ -209,7 +212,7 @@ export class Components {
       return { ...base, state: 'unavailable', problem: s.unusable.reason, ...(s.unusable.link ? { link: s.unusable.link } : {}) }
     if (s.system) return { ...base, state: 'system' }
     if (s.problem) return { ...base, state: 'failed' }
-    return { ...base, state: 'missing', ...(s.unlooked ? { problem: s.unlooked } : {}) }
+    return { ...base, state: 'missing', ...(s.unlooked ? toldAs(s.unlooked) : {}) }
   }
 
   #emit(): void {
@@ -260,7 +263,7 @@ export class Components {
       (error: unknown) => {
         // What an earlier look found may be gone since, and `need` must not give it.
         ;[s.ours, s.system, s.unusable, s.disk] = [null, null, null, undefined]
-        s.unlooked = inWords(error) ?? UNKNOWN
+        s.unlooked = worded(error)
         console.warn(`[components] could not look for ${e.id}: ${messageOf(error)}`)
       },
     )
@@ -311,7 +314,7 @@ export class Components {
     await (e.looked ?? this.#look(e))
     // A failed look knows nothing of what is installed, and installing on it would download again what may be there.
     if (s.unlooked) await this.#look(e)
-    if (s.unlooked) throw new Error(s.unlooked)
+    if (s.unlooked) throw new KernelError('unavailable', s.unlooked.message, { detail: s.unlooked.detail })
     // The app's own is given even when it does not fit: downloading it again would give the same.
     const found = [s.ours, s.system].find((f) => f && fits(f)) ?? s.ours
     if (found && !s.job) return found
@@ -319,9 +322,10 @@ export class Components {
     // `install` names the runtime for the page that installs it; whoever needs it here names what failed in its own
     // words, so its failure is passed on bare, not as 「…」没有装好 inside the caller's own.
     await this.install(id).catch((error: unknown) => {
-      throw new Error(s.problem ?? inWords(error) ?? UNKNOWN, { cause: error })
+      const { message, detail } = s.problem ?? worded(error)
+      throw new KernelError('unavailable', message, { cause: error, detail })
     })
-    if (!s.ours) throw new Error(s.problem ?? `${id} 没有装好`)
+    if (!s.ours) throw new KernelError('unavailable', s.problem?.message ?? `${id} 没有装好`, { detail: s.problem?.detail })
     return s.ours
   }
 
@@ -365,7 +369,7 @@ export class Components {
         await this.#measure(e)
       })
       .catch((error: unknown) => {
-        s.problem = inWords(error) ?? UNKNOWN
+        s.problem = worded(error)
         console.warn(`[components] ${id} did not install: ${messageOf(error)}`)
         if (abort.signal.aborted) return
         const name = this.#plugins.declared().find((d) => d.id === id)?.data.name ?? id
