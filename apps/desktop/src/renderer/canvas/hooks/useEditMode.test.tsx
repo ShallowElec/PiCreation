@@ -690,6 +690,15 @@ it('a step whose edge handles come up as the editor opens on it from the focus v
   expect({ tool: page()?.at.pointer, depth: view.open, card: page()?.at.card }).toEqual({ tool: 'tool', depth: null, card: 's' })
 })
 
+it('the picture moves over as 设定与素材 opens beside its page', () => {
+  const { store, view, modes, item } = canvas()
+  act(() => void modes().enterEdit('p'))
+  act(() => store.set({ panels: { canvas: { left: true, right: true } } }))
+  frames(20)
+  const middle = toScreen(view.camera, { x: item.rect.x + item.rect.w / 2, y: 0 })
+  expect(Math.round(middle.x)).toBe(300 + 98 + (1600 - 300 - 356 - 120) / 2)
+})
+
 it('a picture reshaped by a step chosen as the editor opens is framed in the middle of the window', () => {
   const { view, modes, reshape, item } = canvas()
   act(() => {

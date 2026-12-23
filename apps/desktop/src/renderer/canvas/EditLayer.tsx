@@ -464,11 +464,12 @@ export function pullInside(box: Edges, room: Edges): { x: number; y: number } {
   return { x: along(box.left, box.right, room.left, room.right), y: along(box.top, box.bottom, room.top, room.bottom) }
 }
 
-/** The room on screen a readout over the edited picture stays in: the window, left of the page's panel and above its row. */
+/** The room on screen a readout over the edited picture stays in: its page, left of the panel and above the row of states. */
 function readoutRoom(): Edges {
+  const page = document.querySelector('.edit-page')?.getBoundingClientRect()
   const panel = document.querySelector('.edit-page .side-panel')?.getBoundingClientRect()
   const row = document.querySelector('.edit-page .states')?.getBoundingClientRect()
-  return { left: 0, top: 0, right: panel?.left ?? innerWidth, bottom: row?.top ?? innerHeight }
+  return { left: page?.left ?? 0, top: 0, right: panel?.left ?? innerWidth, bottom: row?.top ?? innerHeight }
 }
 
 /** The edges to extend: drag a side out; the area added shows as a frame around the picture, its size beside the handle dragged. */

@@ -45,13 +45,17 @@ export const PAGE_TOP = 48
 /** How much of a narrow window's height the open panel (`panel`), a sheet there, takes from what is over it (sidePanel.css). */
 export const sheetHeight = ({ w, h }: Viewport, panel: boolean): number => (panel && w < 900 ? (h - PAGE_TOP) * 0.45 : 0)
 
-/** The room the picture has between the tools, the way to mark, the panel and the row of states. */
-export function editArea({ w, h }: Viewport, panel: boolean): Rect {
+/**
+ * The room the picture has between the tools, the way to mark, the panel and the row of states. 设定与素材, open at the
+ * left (`library`), moves the page over by its width, but lies over the page of a window too narrow for that (editPage.css).
+ */
+export function editArea({ w, h }: Viewport, panel: boolean, library = false): Rect {
   const sheet = sheetHeight({ w, h }, panel)
+  const left = library && w >= 900 ? 300 : 0
   return {
-    x: 98,
+    x: left + 98,
     y: PAGE_TOP + 60,
-    w: Math.max(1, w - 120 - (panel && !sheet ? 356 : 0)),
+    w: Math.max(1, w - left - 120 - (panel && !sheet ? 356 : 0)),
     h: Math.max(1, h - PAGE_TOP - 60 - 118 - sheet),
   }
 }

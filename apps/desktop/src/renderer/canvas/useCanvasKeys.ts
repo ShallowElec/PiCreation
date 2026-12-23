@@ -10,6 +10,7 @@ import { isPressable, isSlider, isTyping } from '../keys'
 import { matchKey, type KeyBinding } from '../keymap'
 import { covered } from '../modal'
 import { goTo } from '../pages'
+import { openPanel } from '../panels'
 import { openPlace } from '../places/places'
 import { stepFieldsOf } from '../registry'
 import { holds, type Store } from '../store'
@@ -351,7 +352,11 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
         store.set({ tool: 'select' })
       },
       panTool: () => store.set({ tool: 'pan' }),
-      inspector: () => store.set({ inspectorFolded: !store.state.inspectorFolded }),
+      inspector: () => {
+        const { edited, inspectorFolded } = store.state
+        if (edited) openPanel(store, 'right', inspectorFolded)
+        else store.set({ inspectorFolded: !inspectorFolded })
+      },
       // Kept from the editor, which would otherwise get the letter; not again while editing, which would lose the step.
       editPicture: (e) => {
         if (!solo || (store.state.focus.edit && !store.state.focus.depth)) return

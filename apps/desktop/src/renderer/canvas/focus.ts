@@ -246,11 +246,11 @@ const PICTURE_SHARE = { w: 0.62, h: 0.72 }
 
 /**
  * The camera on the 3D view `layout` of the picture whose middle is `centre`: the picture in the middle of the page's
- * room (`editArea`, with its panel open or not as `panel` says), at its share of it. Where a card around it would leave
+ * room (`editArea`, with `panel` and `library` open or not), at its share of it. Where a card around it would leave
  * that room, the view moves just far enough to bring it in, and only when everything cannot fit does it show smaller.
  */
-export function focusCamera({ boxes }: FocusLayout, centre: Point, viewport: Viewport, panel: boolean): Camera {
-  const area = editArea(viewport, panel)
+export function focusCamera({ boxes }: FocusLayout, centre: Point, viewport: Viewport, panel: boolean, library = false): Camera {
+  const area = editArea(viewport, panel, library)
   const [right, bottom] = [area.x + area.w, area.y + area.h]
   // A card `z` out of the picture's plane shows on an edge of the free part (at `edge`, the window's middle at `middle`)
   // where a point of that plane this much further along would, at any zoom: so perspective comes to a flat fit.

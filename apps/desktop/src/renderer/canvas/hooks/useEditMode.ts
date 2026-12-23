@@ -29,6 +29,7 @@ import {
 import * as act from '../../actions'
 import { isNarrow, isSheet } from '../../narrow'
 import { goTo } from '../../pages'
+import { usePanel } from '../../panels'
 import { holds, NO_FOCUS, personOf, useStore, type PictureAsked, type Store } from '../../store'
 import { fitInto, toScreen, type Camera, type Rect } from '../camera'
 import { snippetDifference } from '../differences'
@@ -174,6 +175,7 @@ export function useEditMode(m: EditMode) {
     [store, setSelection],
   )
   const unfolded = useStore(store, (s) => !s.inspectorFolded)
+  const library = usePanel(store, 'left')
   const viewport = useView(view, (v) => v.viewport)
   const canEdit = useCallback(
     (id: string) => {
@@ -296,7 +298,7 @@ export function useEditMode(m: EditMode) {
     if (!item) return
     const k = item.frame ? item.rect.w / item.frame.width : 1
     const around = border && { left: border.left * k, top: border.top * k, right: border.right * k, bottom: border.bottom * k }
-    const target = fitInto(item.rect, editArea(viewport, unfolded), around ?? undefined)
+    const target = fitInto(item.rect, editArea(viewport, unfolded, library), around ?? undefined)
     if (view.open) view.closeDepth(FLATTEN_MS, target)
     else view.glide(target, FLATTEN_MS)
   }
@@ -317,7 +319,7 @@ export function useEditMode(m: EditMode) {
       return
     }
     if (editing.held || editing.peek !== null) return
-    const key = JSON.stringify([editing.node, item.rect, border, unfolded, viewport])
+    const key = JSON.stringify([editing.node, item.rect, border, unfolded, library, viewport])
     if (key === framed.current) return
     framed.current = key
     fitEdit()

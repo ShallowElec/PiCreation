@@ -1,11 +1,20 @@
 /* The page that edits one picture: what stands round the picture, which keeps the room editPage.ts `editArea` gives it. */
 .edit-page {
+  --page-left: 0px;
+
   position: absolute;
-  inset: 48px 0 0;
+  inset: 48px 0 0 var(--page-left);
   z-index: 8;
   color: var(--sr-t2);
   font-size: 13px;
   pointer-events: none;
+}
+
+/* Beside 设定与素材 (header.css), which lies over the page of a narrower window. */
+@media (width >= 900px) {
+  #root:has(.library-side) .edit-page {
+    --page-left: 300px;
+  }
 }
 
 .edit-page > .side-panel,
@@ -16,6 +25,7 @@
 }
 
 .edit-stage {
+  container: edit-stage / inline-size;
   position: absolute;
   inset: 0 356px 0 0;
 }
@@ -53,6 +63,7 @@
 
 /* The marks stand in the middle, and give way sideways before they would lie on what is beside them. */
 .edit-head {
+  container: edit-head / inline-size;
   position: absolute;
   z-index: 3;
   top: 12px;
@@ -76,8 +87,8 @@
   gap: 6px;
 }
 
-.edit-page.folded .edit-view {
-  margin-right: 254px;
+.edit-page.folded .edit-head {
+  right: 276px;
 }
 
 :is(.edit-back, .edit-view > button) {
@@ -120,7 +131,7 @@
 .edit-page .edit-held {
   position: absolute;
   z-index: 2;
-  left: max(var(--x) + 12px, 106px);
+  left: max(var(--x) - var(--page-left) + 12px, 106px);
   top: max(var(--y) + 12px, 60px);
   padding: 4px 10px;
   border-radius: 8px;
@@ -314,7 +325,7 @@
   font-size: 12px;
 }
 
-@media (width <= 1300px) {
+@container edit-head (width <= 908px) {
   .edit-marks > button > span {
     display: none;
   }
@@ -324,7 +335,7 @@
   }
 }
 
-@media (width <= 1100px) {
+@container edit-head (width <= 708px) {
   .edit-marks {
     padding: 0 3px;
   }
@@ -352,6 +363,16 @@
 
   .edit-view > button {
     padding: 0 10px;
+  }
+}
+
+/* No room beside the way back and the view: the marks stand under them, clear of the tools. */
+@container edit-head (width <= 570px) {
+  .edit-marks {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    justify-self: start;
+    margin-left: 84px;
   }
 }
 
@@ -665,7 +686,7 @@
 }
 
 /* From here on the zoom is its percentage alone, and the row stands clear of the rail on both sides. */
-@media (width <= 1100px) {
+@container edit-stage (width <= 744px) {
   .edit-zoom > .icon-button {
     display: none;
   }

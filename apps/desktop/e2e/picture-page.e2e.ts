@@ -122,6 +122,38 @@ test('a tool is put away before Escape leaves the page, and the header leaves th
   }
 })
 
+for (const [width, height] of [
+  [1280, 800],
+  [1024, 640],
+] as const)
+  test(`设定与素材 in a ${width}×${height} window moves a picture’s page over, whose tools, ways to mark and panel cover none of each other`, async () => {
+    const app = await launch()
+    try {
+      const window = await app.firstWindow()
+      await app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0]?.setContentSize(w, h), [width, height] as const)
+      await expect.poll(() => window.evaluate(() => innerWidth)).toBe(width)
+      await makePicture(window, [0.5, 0.4], '灯塔')
+      await openFlat(window, '灯塔')
+      const page = pageOf(window)
+      await page.getByRole('navigation', { name: '编辑工具' }).getByRole('button', { name: '局部重绘' }).click()
+      await expect(page.getByRole('toolbar', { name: '选区' })).toBeVisible()
+      await window.getByRole('button', { name: '设定与素材', exact: true }).click()
+      await expect(window.locator('.library-side')).toBeVisible()
+      const parts = ['.edit-back', '.edit-marks', '.edit-view', '.edit-rail', '.side-panel, .side-bar']
+      const boxes = await Promise.all(parts.map(async (part) => ({ part, ...(await page.locator(part).boundingBox())! })))
+      expect(boxes.filter((b) => b.x < 300 || b.x + b.width > width).map((b) => b.part)).toEqual([])
+      const meet = boxes.flatMap((a, i) =>
+        boxes
+          .slice(i + 1)
+          .filter((b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height)
+          .map((b) => `${a.part} ${b.part}`),
+      )
+      expect(meet).toEqual([])
+    } finally {
+      await app.close()
+    }
+  })
+
 test('double-clicking media opens the picture page in 3D and its switch returns it flat', async () => {
   const app = await launch()
   try {

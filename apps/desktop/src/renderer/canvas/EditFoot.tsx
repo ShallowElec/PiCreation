@@ -8,6 +8,7 @@ import { api } from '../bridge'
 import { mayContinue } from '../chrome/queue'
 import { SidePanel } from '../chrome/SidePanel'
 import { Film, Picture, Spark, Stop } from '../icons'
+import { openPanel } from '../panels'
 import { useKeyOf } from '../registry'
 import { useStore, type Store } from '../store'
 import { Chip, Stat } from '../ui/labels'
@@ -41,7 +42,7 @@ export function PagePanel({
     <SidePanel
       label="编辑面板"
       icon={mediaOf(page.doc) === 'video' ? <Film /> : <Picture />}
-      fold={{ folded, keys, set: (next) => store.set({ inspectorFolded: next }) }}
+      fold={{ folded, keys, set: (next) => openPanel(store, 'right', !next) }}
       foot={
         page.elsewhere ? (
           <>

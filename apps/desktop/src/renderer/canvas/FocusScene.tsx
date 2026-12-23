@@ -57,8 +57,8 @@ export interface FocusView {
 
 /**
  * The 3D view of picture `id` at `rect`, or null without one, looked at as step `look` made it, or as made (null);
- * undefined for the state in use, as the page opens on. `panel` says whether the page's panel is open, whose part of the
- * window the camera keeps the view out of, and `open` whether the view shows. The card chosen goes back to none for
+ * undefined for the state in use, as the page opens on. `panel` and `library` say whether the page's panel and 设定与素材
+ * are open, whose parts of the window the camera keeps the view out of, and `open` whether the view shows. The card chosen goes back to none for
  * another picture, and once the view is left, so it opens again on the picture itself.
  */
 export function useFocusView({
@@ -69,6 +69,7 @@ export function useFocusView({
   rect,
   look,
   panel,
+  library = false,
   open,
 }: {
   store: Store
@@ -78,6 +79,7 @@ export function useFocusView({
   rect: Rect | null
   look: string | null | undefined
   panel: boolean
+  library?: boolean
   open: boolean
 }): FocusView | null {
   const { entries } = useStore(store, (s) => s.contributions)
@@ -115,7 +117,7 @@ export function useFocusView({
   // One object while nothing it holds changes, so the scene, which is memoised, draws again only then.
   return useMemo(() => {
     if (id === null || !placed || !cards || !layout) return null
-    const frame: FocusFrame = { node: id, to: (vp) => focusCamera(layout, { x: x + w / 2, y: y + h / 2 }, vp, panel) }
+    const frame: FocusFrame = { node: id, to: (vp) => focusCamera(layout, { x: x + w / 2, y: y + h / 2 }, vp, panel, library) }
     return {
       id,
       rect: { x, y, w, h },
@@ -126,7 +128,7 @@ export function useFocusView({
       choose: (card) => setChosen({ id, key: card && cardKey(card) }),
       zoom: frame.to(viewport).z,
     }
-  }, [id, placed, x, y, w, h, cards, layout, choice, viewport, panel])
+  }, [id, placed, x, y, w, h, cards, layout, choice, viewport, panel, library])
 }
 
 /** Puts older result `card` of picture `id` in use. */

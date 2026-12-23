@@ -19,6 +19,7 @@ import { useEditSteps, useKeymap, useWhenContext } from '../registry'
 import { useAble } from '../firstRun/able'
 import { awaitStart } from '../firstRun/start'
 import { useNarrow } from '../narrow'
+import { usePanel } from '../panels'
 import { holds, useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { PERSPECTIVE, toScreen, toWorld, type Point, type Rect } from './camera'
@@ -197,6 +198,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   // left to render. Reduced motion keeps every picture flat, as turning the 3D view off does: a cut into a scene in depth
   // is the harder to follow. A phone's screen has no room for one.
   const inspectorShown = useStore(store, (s) => !s.inspectorFolded)
+  const library = usePanel(store, 'left')
   const depth = useStore(store, (s) => s.preferences.depthView) && !motionOff() && !narrow
   const ahead = depth && !editing && !draft && !comparing && !review ? solo : null
   const focused = byId.get(openNode ?? ahead ?? '')
@@ -209,6 +211,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     rect: focused ? nodeRect(focused.node, focused.p) : null,
     look: page?.look.step,
     panel: inspectorShown,
+    library,
     open: openNode !== null,
   })
   const looking = focus !== null && openNode !== null
