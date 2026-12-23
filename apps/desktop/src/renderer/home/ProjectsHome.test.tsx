@@ -1,5 +1,5 @@
 import type { AgentState } from '@picreation/kernel/shared/agent'
-import type { ProjectSummary, RunState, Session } from '@picreation/kernel/shared/api'
+import { libraryThumbUrl, thumbUrl, type ProjectSummary, type RunState, type Session } from '@picreation/kernel/shared/api'
 import type { FilmJob } from '@picreation/kernel/shared/filmExport'
 import type { FirstRunInfo } from '@picreation/kernel/shared/firstRun'
 import type { Recipe } from '@picreation/kernel/shared/image'
@@ -107,7 +107,7 @@ it('shows each project by its cover, and goes back into the open one as it is', 
   await page.settle()
 
   expect(page.tagged('main')).toEqual([expect.objectContaining({ 'aria-label': '项目' })])
-  expect(page.tagged('img').map((img) => img.src)).toEqual(['library/k2/thumbs/512/a.png'])
+  expect(page.tagged('img').map((img) => img.src)).toEqual([libraryThumbUrl('k2', 'a.png', 512)])
 
   await page.click('打开「海边灯塔」')
   expect([store.state.home, open.mock.calls.length]).toEqual([false, 0])
@@ -305,17 +305,17 @@ it('leaves out a cover that fails to load, and shows a new image when the cover 
   const page = mount(<ProjectsHome store={store} />)
   await page.settle()
 
-  expect(page.tagged('img').map((img) => img.src)).toEqual([`thumbs/512/${a}`, `library/k2/thumbs/512/${b}`])
+  expect(page.tagged('img').map((img) => img.src)).toEqual([thumbUrl(a, 512), libraryThumbUrl('k2', b, 512)])
 
   // Trigger error on the first cover image; it goes while the second stays intact.
   await page.fire('error', 'home-cover-img')
-  expect(page.tagged('img').map((img) => img.src)).toEqual([`library/k2/thumbs/512/${b}`])
+  expect(page.tagged('img').map((img) => img.src)).toEqual([libraryThumbUrl('k2', b, 512)])
 
   // Updating the open project's cover replaces the broken fallback with the new thumbnail.
   await page.settle(() => {
     store.set({ doc: { nodes: { n2: imageNode('n2', c) }, edges: {} } })
   })
-  expect(page.tagged('img').map((img) => img.src)).toEqual([`thumbs/512/${c}`, `library/k2/thumbs/512/${b}`])
+  expect(page.tagged('img').map((img) => img.src)).toEqual([thumbUrl(c, 512), libraryThumbUrl('k2', b, 512)])
 
   // Break the current cover again, then switch to another project; both projects get fresh URLs and recover.
   await page.fire('error', 'home-cover-img')
@@ -325,7 +325,7 @@ it('leaves out a cover that fails to load, and shows a new image when the cover 
       doc: { nodes: { n3: imageNode('n3', d) }, edges: {} },
     })
   })
-  expect(page.tagged('img').map((img) => img.src)).toEqual([`thumbs/512/${d}`, `library/k1/thumbs/512/${a}`])
+  expect(page.tagged('img').map((img) => img.src)).toEqual([thumbUrl(d, 512), libraryThumbUrl('k1', a, 512)])
 })
 
 it('lets a project whose folder is gone leave the list', async () => {

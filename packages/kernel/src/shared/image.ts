@@ -334,6 +334,13 @@ export const resultSchema = z.object({
 })
 export type Result = z.infer<typeof resultSchema>
 
+/**
+ * Whether a run made `result`, so that it is known when, with what or for how much. One brought in with its settings has a
+ * `made` of those alone.
+ */
+export const ran = (result: Result): result is Result & { made: NonNullable<Result['made']> } =>
+  result.made !== undefined && [result.made.at, result.made.provenance, result.made.cost].some((known) => known !== undefined)
+
 export const imageParamsSchema = z.object({
   name: z.string(),
   /** The source shot keeps its identity when its number or place in the draft changes. */

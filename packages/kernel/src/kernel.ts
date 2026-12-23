@@ -68,7 +68,7 @@ import { CATALOG_URL, PluginCatalog } from './pluginCatalog'
 import { personalCredentials, PluginManager } from './pluginManager'
 import { ProcessSupervisor, runSpecSchema } from './processes'
 import { PrefsStore } from './prefs'
-import { folderGone, folderThere, PROJECT_FILE, refuseMissing } from './project'
+import { ASSETS, folderGone, folderThere, namesIn, PROJECT_FILE, refuseMissing } from './project'
 import { hasProject, holdsProject, Projects } from './projects'
 import { ProviderHealth } from './providerHealth'
 import { PythonEnvs } from './pythonEnvs'
@@ -144,8 +144,9 @@ import { onHosts } from './shared/sites'
 import { newPictureRecipe } from './shared/standing'
 import { DEFAULT_NET, defaultPreferences, defaultSettings, renamedSettings } from './shared/prefs'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
-import type { ThumbWidth } from './shared/thumbs'
+import { THUMB_WIDTHS, type ThumbWidth } from './shared/thumbs'
 import { thumbnails } from './thumbs'
+import { uprightCopies } from './upright'
 import { Dispatcher, Plans, startTask } from './tools/dispatcher'
 import { editTools } from './tools/edit'
 import { editPicture } from './tools/editPicture'
@@ -485,6 +486,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const workspace = new Workspace(options.projectsDir ?? join(dataDir, 'projects'), join(dataDir, 'prefs.json'))
   const prefs = new PrefsStore(workspace)
   const { gateway } = options
+  /** Whether it keeps the library of materials of the person at this computer. */
+  const hasMaterials = !gateway && !clientOf && !options.worker
   const persons = gateway ? new GatewayPersons(new PrefsPersons(prefs), gateway) : new PrefsPersons(prefs)
   const listeners = new Map<Channel, Set<(payload: never) => void>>()
   const revokedAccounts = new Set<(account: string, closed?: string) => void>()
@@ -622,6 +625,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   // Backends, the library and the queue tell the plugins of changes, and the plugins are built from them, so these
   // closures reach `plugins`, which is built before any of them is called.
   const health = new ProviderHealth(() => emit('plugins', plugins.info()))
+  const [thumbDir, uprightDir] = [join(dataDir, 'thumbs'), join(dataDir, 'upright')]
+  const upright = uprightCopies(uprightDir)
   const backends = new Backends(
     (plugin, account) => plugins.credentialsOf(plugin, account),
     (info) => {
@@ -645,6 +650,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     options.principalHeader ? undefined : OWNER,
     (plugin, message) => logs.add(plugin, 'warn', message),
     naming,
+    // A worker may run where sharp does not load, and its clients hand it pictures that are upright.
+    options.worker ? undefined : upright,
   )
   const settings = (account: string): Settings => persons.get(account).settings ?? defaultSettings(runnableModels(backends.info(account)))
   /**
@@ -805,6 +812,21 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       await Promise.all(readers.map((importer) => plugins.settled(importer.plugin)))
       return embeddedPrompt(formats, file, type)
     },
+    // A picture that is in a project as well has them made again when they are next asked for.
+    dropped: async (hashes) => {
+      const gone = new Set(hashes)
+      const drop = async (folder: string) => {
+        for (const name of await namesIn(folder))
+          if (gone.has(name.slice(0, 64)))
+            await rm(join(folder, name), { force: true }).catch((error: unknown) =>
+              logs.add('kernel', 'warn', `could not delete ${join(folder, name)}: ${String(error)}`),
+            )
+      }
+      for (const width of THUMB_WIDTHS) await drop(join(thumbDir, String(width)))
+      // A run of the open project may be about to read the upright copy of a photo in it, which goes at the next start.
+      if (session) for (const name of await namesIn(join(session.project.dir, ASSETS))) gone.delete(name.slice(0, 64))
+      await drop(uprightDir)
+    },
     changed: () => materialsNews.changed(),
     warn: (message) => logs.add('kernel', 'warn', message),
   })
@@ -814,13 +836,18 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     (error) =>
       logs.add('kernel', 'warn', `could not tell how the library stands: ${error instanceof Error ? error.message : String(error)}`),
   )
+  /** The file of the open project's asset `id` for a plugin or an agent, to which a picture goes upright. */
+  const handed = async (id: string) => {
+    const path = session?.project.assetPath(id)
+    return path ? upright(path) : null
+  }
   // Checks and runs edit steps in their plugins' processes, and answers the redraws and engine calls those runs make.
   const steps = new EditSteps({
     contributions,
     invoke: (plugin, step, method, args, options) => plugins.invoke(plugin, `editStep:${step}`, method, args, options),
     backends,
     codec,
-    assetPath: (asset) => session?.project.assetPath(asset) ?? null,
+    assetPath: handed,
     requests,
     spend: { run: (request, allowance) => spend.run(request, allowance) },
   })
@@ -1219,7 +1246,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     dispatcher,
     client: (account) => views.active(account)?.client,
     spent: (actor) => current().ledger.spent(actor),
-    assetPath: (id) => session?.project.assetPath(id) ?? null,
+    assetPath: handed,
     skills,
     warn: (message) => logs.add('kernel', 'warn', message),
   })
@@ -1242,7 +1269,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     LAN_SHARE,
   )
   const prepared = new PreparedDownloads(base)
-  const thumbnailAt = thumbnails(join(dataDir, 'thumbs'))
+  const thumbnailAt = thumbnails(thumbDir)
   registerReadTools(tools, {
     views,
     backends: (account) => backends.info(account),
@@ -1274,7 +1301,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     async moved(from, to) {
       await shares.move(from, to)
       await KeptRuns.move(dataDir, from, to)
-      await materials.results.move(from, to)
+      if (hasMaterials) await materials.results.move(from, to)
     },
     warn: (message) => logs.add('kernel', 'warn', message),
   })
@@ -1705,7 +1732,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       materialsNews.stop()
       // Before the plugins stop, whose importers tell the recipe of the file being read: it is not entered without one, but
       // read again at the next start.
-      const materialsClosed = materials.close().then(() => indexer.close())
+      const materialsClosed = materials.close(() => indexer.close())
       // The plugins and the machines stop first, so no backend hears its runs cancelled: they are kept and picked up at
       // the next start. The session closes in the same tick, before its runs hear their requests fail, so it keeps them
       // rather than forgetting them as failed.
@@ -1726,6 +1753,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       await part('the library of materials', materialsClosed)
       await part('the Python environments', envs.close())
       await part('the plugins’ calls', requests.close())
+      await part('the tokens', principals.close())
       await part('the log', logs.close())
     },
   }
@@ -1784,11 +1812,14 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
 
   await mkdir(dataDir, { recursive: true })
   await mkdir(temp, { recursive: true, mode: 0o700 })
-  // What a kernel that was killed left there, and nothing else: the person may have had a folder of that name. An FFmpeg it
-  // left running may still hold a file, on Windows from being deleted, which is no reason not to start.
-  for (const name of (await readdir(temp)).filter((name) => name.startsWith('picreation-')))
-    await rm(join(temp, name), { recursive: true, force: true }).catch((error: unknown) =>
-      logs.add('kernel', 'warn', `could not remove ${join(temp, name)}: ${String(error)}`),
+  // What a kernel that was killed left in `temp`, and nothing else: the person may have had a folder of that name. The
+  // upright copies of photos hold all that those say, such as where they were taken, and are made again when they are
+  // needed. An FFmpeg that kernel left running may still hold a file, on Windows from being deleted, which is no reason
+  // not to start.
+  const left = (await readdir(temp)).filter((name) => name.startsWith('picreation-')).map((name) => join(temp, name))
+  for (const path of [...left, uprightDir])
+    await rm(path, { recursive: true, force: true }).catch((error: unknown) =>
+      logs.add('kernel', 'warn', `could not remove ${path}: ${String(error)}`),
     )
   await principals.load()
   await prefs.load()
@@ -1901,7 +1932,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   await updates.load()
   // The server's models are its worker's, which its machine lists; this machine's folders are not looked through.
   if (!clientOf) await library.load()
-  if (!gateway && !clientOf && !options.worker) await materials.open()
+  if (hasMaterials) await materials.open()
   updates.start()
   void projects
     .sweep()

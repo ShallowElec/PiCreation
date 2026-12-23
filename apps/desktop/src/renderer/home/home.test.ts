@@ -1,4 +1,4 @@
-import type { ProjectSummary } from '@picreation/kernel/shared/api'
+import { libraryThumbUrl, thumbUrl, type ProjectSummary } from '@picreation/kernel/shared/api'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { State } from '../store'
 import {
@@ -98,8 +98,8 @@ it('shows the open project by the name another window gave it, while this page h
 
 it('picks the open project thumbUrl or libraryThumbUrl for closed projects and null when missing', () => {
   const cover = 'abc.png'
-  expect(coverThumbUrl(summary({ open: true, cover }), 1024)).toBe('thumbs/1024/abc.png')
-  expect(coverThumbUrl(summary({ open: false, key: 'k9', cover }), 512)).toBe('library/k9/thumbs/512/abc.png')
+  expect(coverThumbUrl(summary({ open: true, cover }), 1024)).toBe(thumbUrl(cover, 1024))
+  expect(coverThumbUrl(summary({ open: false, key: 'k9', cover }), 512)).toBe(libraryThumbUrl('k9', cover, 512))
   expect(coverThumbUrl(summary({ missing: true, cover }), 512)).toBeNull()
   expect(coverThumbUrl(summary(), 512)).toBeNull()
 })

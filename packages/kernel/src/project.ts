@@ -107,13 +107,20 @@ async function mediaId(file: string, signal?: AbortSignal): Promise<string> {
 export const sourceId = (text: string): string => `${createHash('sha256').update(text).digest('hex')}.json`
 
 /**
- * Writes through a temporary file, so a crash mid-write leaves the old file whole. The temporary name is unique, so two
- * writes of the same file at once cannot trip over each other's temporary file.
+ * Writes through a temporary file, so a crash mid-write leaves the old file whole, and so does a power cut: the data is on
+ * the disk before it takes the file's name. The temporary name is unique, so two writes of the same file at once cannot
+ * trip over each other's temporary file.
  */
 export async function writeAtomic(path: string, data: string | Uint8Array, mode?: number): Promise<void> {
   const temp = `${path}.${randomUUID()}.tmp`
-  await writeFile(temp, data, mode === undefined ? {} : { mode })
-  await rename(temp, path)
+  try {
+    await writeFile(temp, data, { flush: true, ...(mode === undefined ? {} : { mode }) })
+    await rename(temp, path)
+  } catch (error) {
+    // On a full disk it would take the room that the next save needs.
+    await rm(temp, { force: true })
+    throw error
+  }
 }
 
 /**
@@ -173,7 +180,7 @@ export async function refuseFolderGone(folder: string, own: string): Promise<voi
 }
 
 /** The names in a folder; none when it is not there. */
-const namesIn = (dir: string) =>
+export const namesIn = (dir: string) =>
   readdir(dir).catch((error: unknown) => {
     if (gone(error)) return []
     throw error

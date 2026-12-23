@@ -1106,6 +1106,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         rule?.close()
         // After the kernels, whose runs it finishes no more and whose last calls it answers.
         await worker.close()
+        // While the root is this gateway's alone.
+        await Promise.all([devices.close(), agentTokens.close()])
         await unlock()
       },
     }

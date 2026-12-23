@@ -1,4 +1,4 @@
-import type { EnvInfo, PluginInfo, RunState, Session } from '@picreation/kernel/shared/api'
+import { thumbUrl, type EnvInfo, type PluginInfo, type RunState, type Session } from '@picreation/kernel/shared/api'
 import type { Scope } from '@picreation/kernel/shared/auth'
 import { COLAB_LANE } from '@picreation/kernel/shared/calls/colab'
 import { defaultRecipe, IMAGE, type Freshness, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
@@ -234,9 +234,9 @@ it('a card keeps showing its thumbnail until the larger one it steps up to has d
   const page = mount(card(store))
   await page.settle()
   await page.settle(() => page.show(card(store, { thumb: 512 })))
-  expect(page.tagged('img').map((a) => a.src)).toEqual([`thumbs/256/${ASSET}`])
+  expect(page.tagged('img').map((a) => a.src)).toEqual([thumbUrl(ASSET, 256)])
   await page.settle(() => decoded.resolve())
-  expect(page.tagged('img').map((a) => a.src)).toEqual([`thumbs/512/${ASSET}`])
+  expect(page.tagged('img').map((a) => a.src)).toEqual([thumbUrl(ASSET, 512)])
 })
 
 /** Each connected input anchor of a card: its class, edge end, optional port-in and aria-label. */

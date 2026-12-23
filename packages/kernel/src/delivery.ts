@@ -226,7 +226,8 @@ export function settingsMetas(
 /** One picture as a file, in the format, size and with the metadata asked for; a video or sound as it is. */
 async function encode(p: Picture, o: Pick<ExportOptions, 'format' | 'quality' | 'size' | 'metadata'>, embed: Embed): Promise<Uint8Array> {
   if (p.kind !== 'image') return readFile(p.path)
-  const image = sized((await loadSharp())(p.path), p, o.size)
+  // Turned as it shows, for the size is that one and a file without its metadata says no more how to turn it.
+  const image = sized((await loadSharp())(p.path).autoOrient(), p, o.size)
   const encoded =
     o.format === 'png'
       ? image.png()
@@ -391,6 +392,7 @@ export async function contactSheet(pictures: Picture[], o: SheetOptions, date = 
   const tiles: OverlayOptions[] = await Promise.all(
     shown.map(async ({ still, i }) => {
       const { data, info } = await sharp(still)
+        .autoOrient()
         .resize(t, frame, { fit: 'inside', kernel: 'lanczos3' })
         .toBuffer({ resolveWithObject: true })
       const corners = `<svg xmlns="http://www.w3.org/2000/svg" width="${info.width}" height="${info.height}"><rect width="100%" height="100%" rx="${radius}" fill="#fff"/></svg>`
