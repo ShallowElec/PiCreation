@@ -8,7 +8,7 @@ import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FORMAT } from './formats'
 import { fileSays } from './label/file'
-import { Project } from './project'
+import { Project, writeAtomic } from './project'
 import { aiLabel, labelledPicture } from './shared/aiLabel'
 
 /** The file that is on another disk than the project, and what stops its copy from there once a part of it is written. */
@@ -116,6 +116,12 @@ describe('Project', () => {
     await rm(join(dir, 'project.json'), { recursive: true })
     await project.save({ nodes: { n: node }, edges: {} })
     expect((await Project.open(dir, 'p', '0.1.0')).document.nodes['n']).toEqual(node)
+  })
+
+  it('leaves nothing of a file that could not be written', async () => {
+    await mkdir(join(dir, 'taken', 'by a folder'), { recursive: true })
+    await expect(writeAtomic(join(dir, 'taken'), 'a file')).rejects.toThrow()
+    expect(await readdir(dir)).toEqual(['taken'])
   })
 
   it('names the project file when it cannot be read, as when it is a folder', async () => {

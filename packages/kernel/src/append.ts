@@ -52,7 +52,10 @@ export class Lines {
   async #write(): Promise<void> {
     const text = this.#unwritten
     if (!text) return
-    await mkdir(dirname(this.#file), { recursive: true })
+    // Its own folder alone: that of a project that is gone, as its disk was unplugged, is not made again in its place.
+    await mkdir(dirname(this.#file)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EEXIST') throw error
+    })
     await appendWhole(this.#file, text, this.#mode === undefined ? {} : { mode: this.#mode })
     this.#unwritten = this.#unwritten.slice(text.length)
   }

@@ -7,7 +7,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, renameSync } from 'node:fs'
 import { copyFile, mkdir, open, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { emptyDocument, type ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
 import { referencedAssets, type AssetFile } from './assetUsage'
@@ -111,13 +111,20 @@ async function typeOf(file: string): Promise<string> {
 export const sourceId = (text: string): string => `${createHash('sha256').update(text).digest('hex')}.json`
 
 /**
- * Writes through a temporary file, so a crash mid-write leaves the old file whole. The temporary name is unique, so two
- * writes of the same file at once cannot trip over each other's temporary file.
+ * Writes through a temporary file, so a crash mid-write leaves the old file whole, and so does a power cut: the data is on
+ * the disk before it takes the file's name. The temporary name is unique, so two writes of the same file at once cannot
+ * trip over each other's temporary file.
  */
 export async function writeAtomic(path: string, data: string | Uint8Array, mode?: number): Promise<void> {
   const temp = `${path}.${randomUUID()}.tmp`
-  await writeFile(temp, data, mode === undefined ? {} : { mode })
-  await rename(temp, path)
+  try {
+    await writeFile(temp, data, { flush: true, ...(mode === undefined ? {} : { mode }) })
+    await rename(temp, path)
+  } catch (error) {
+    // On a full disk it would take the room that the next save needs.
+    await rm(temp, { force: true })
+    throw error
+  }
 }
 
 /**
@@ -149,8 +156,35 @@ const exists = (path: string) =>
 
 const gone = (error: unknown) => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')
 
+/** Whether there is a folder at `dir`. */
+export const folderThere = (dir: string): Promise<boolean> =>
+  stat(dir).then(
+    (found) => found.isDirectory(),
+    (error: unknown) => {
+      if (gone(error)) return false
+      throw error
+    },
+  )
+
+/** Refuses the project folder `dir` when it is gone, before anything makes a new project in its place. */
+export async function refuseMissing(dir: string): Promise<void> {
+  if (!(await folderThere(dir))) throw new KernelError('not-found', `找不到文件夹「${basename(dir)}」`)
+}
+
+/** That the projects folder `folder` is gone. A drive's root has no name of its own. */
+export const folderGone = (folder: string): string => `找不到项目文件夹「${basename(folder) || folder}」`
+
+/**
+ * Refuses the projects folder `folder` when it is gone, before a project is put in it. One a person chose went with its
+ * disk: made again in its place, it and all in it would be hidden once the disk is back. Only `own`, the app's, is made.
+ */
+export async function refuseFolderGone(folder: string, own: string): Promise<void> {
+  if (resolve(folder) === resolve(own) || (await folderThere(folder))) return
+  throw new KernelError('folder-gone', folderGone(folder))
+}
+
 /** The names in a folder; none when it is not there. */
-const namesIn = (dir: string) =>
+export const namesIn = (dir: string) =>
   readdir(dir).catch((error: unknown) => {
     if (gone(error)) return []
     throw error

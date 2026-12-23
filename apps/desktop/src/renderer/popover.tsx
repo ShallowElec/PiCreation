@@ -93,16 +93,26 @@ export function moveInMenu(menu: Element, key: string): boolean {
 }
 
 /**
+ * Closes `menu` for a press outside it or Tab past its end. A field in it is left first: it keeps what was typed as it
+ * is left, which it does not hear of when it goes with the menu.
+ */
+function leave(menu: HTMLElement | null, close: () => void): void {
+  const focused = document.activeElement as HTMLElement | null
+  if (focused && menu?.contains(focused)) focused.blur()
+  close()
+}
+
+/**
  * A menu opened from `anchor`, in the top layer at `where` the window has room for it. It follows its anchor as the
  * camera or a panel's scroll moves it, and as it grows. A press outside both, Escape, or Tab past its first or last
  * control calls `close`. While open it holds the keyboard, above what it opened in, so Escape closes only the menu and
  * not also the card, the question or the browser it is part of.
  *
  * Drawn at the end of the page, it is not next in the order Tab moves in, so it takes the keyboard's focus as it opens:
- * its search field, else the choice picked, else its first control. Closed from the keyboard with the focus inside, it
- * gives the focus back to the anchor's button, from where Tab carries on along the page. Closed by the pointer, it leaves
- * the focus to the page, as before it opened: on the anchor's button, Enter would open it again rather than reach the
- * canvas, which flies into the picture selected.
+ * its search field, else the choice picked, else its first control. Closed from the keyboard with the focus inside, or
+ * nowhere since a field inside let go of it on Enter, it gives the focus back to the anchor's button, from where Tab
+ * carries on along the page. Closed by the pointer, it leaves the focus to the page, as before it opened: on the anchor's
+ * button, Enter would open it again rather than reach the canvas, which flies into the picture selected.
  */
 export function Popover({
   anchor,
@@ -133,7 +143,8 @@ export function Popover({
     const away = (e: PointerEvent) => {
       byKey.current = false
       const target = e.target as Node
-      if (!anchor.current?.contains(target) && !ref.current?.contains(target)) latest.current.close()
+      if (anchor.current?.contains(target) || ref.current?.contains(target)) return
+      leave(ref.current, latest.current.close)
     }
     const key = (e: KeyboardEvent) => {
       byKey.current = true
@@ -162,7 +173,7 @@ export function Popover({
     // Run before the menu leaves the page, while the focus is still in it.
     return () => {
       const focused = document.activeElement
-      if (byKey.current && focused && menu?.contains(focused)) back?.focus({ preventScroll: true })
+      if (byKey.current && focused && (focused === document.body || menu?.contains(focused))) back?.focus({ preventScroll: true })
     }
   }, [anchor])
   // The keys pressed in it are its own: going on to the window, they would also work the canvas's shortcuts, Enter on an
@@ -171,9 +182,12 @@ export function Popover({
   const keys = (e: KeyEvent<HTMLDivElement>) => {
     e.stopPropagation()
     if (moveInMenu(e.currentTarget, e.key)) e.preventDefault()
+    // Enter on which a field let go of the focus ends here. As the menu closes its button gets the focus, and the rest
+    // of the key would press that and open the menu again.
+    if (e.key === 'Enter' && document.activeElement !== e.target) e.preventDefault()
     if (e.key !== 'Tab') return
     const all = [...e.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE)]
-    if (document.activeElement === (e.shiftKey ? all[0] : all.at(-1))) latest.current.close()
+    if (document.activeElement === (e.shiftKey ? all[0] : all.at(-1))) leave(ref.current, latest.current.close)
   }
   // Placed before it is first drawn, then again on each frame its anchor, its own size or the window has changed: the
   // canvas moves a card's chip by a transform, which no event reports.

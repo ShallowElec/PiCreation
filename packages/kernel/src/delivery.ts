@@ -256,7 +256,9 @@ async function marked(image: Sharp): Promise<Sharp> {
 /** One picture as a file, in the format, size and with the metadata and the mark asked for; a video or sound as it is. */
 async function encode(p: Picture, o: Omit<ExportOptions, 'pictures' | 'naming'>, by: Making): Promise<Uint8Array> {
   if (p.kind !== 'image') return media(p, by)
-  const plain = sized((await loadSharp())(p.path), p, o.size)
+  // Turned as it shows, for its size and the corner of the mark are meant so, and a file without its metadata says no more
+  // how to turn it.
+  const plain = sized((await loadSharp())(p.path).autoOrient(), p, o.size)
   const image = o.mark && p.label !== undefined ? await marked(plain) : plain
   const encoded =
     o.format === 'png'
@@ -458,6 +460,7 @@ export async function contactSheet(pictures: Picture[], o: SheetOptions, date = 
   const tiles: OverlayOptions[] = await Promise.all(
     shown.map(async ({ still, i }) => {
       const { data, info } = await sharp(still)
+        .autoOrient()
         .resize(t, frame, { fit: 'inside', kernel: 'lanczos3' })
         .toBuffer({ resolveWithObject: true })
       const corners = `<svg xmlns="http://www.w3.org/2000/svg" width="${info.width}" height="${info.height}"><rect width="100%" height="100%" rx="${radius}" fill="#fff"/></svg>`

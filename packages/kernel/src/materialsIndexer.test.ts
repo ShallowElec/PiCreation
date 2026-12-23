@@ -6,6 +6,7 @@ import { Readable } from 'node:stream'
 import sharp from 'sharp'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { sha256Of } from './download'
+import { lies, photo } from './fakePhoto'
 import { oklabOf } from './materials/colour'
 import type { Materials } from './materials/materials'
 import { openLibrary } from './materials/testing'
@@ -45,9 +46,9 @@ describe('reading a picture', { timeout: 20_000 }, () => {
   afterAll(() => indexer.close())
 
   it('tells its size and shows it small as it is meant to be seen, when a camera stored it on its side', async () => {
-    const photo = await evening().withMetadata({ orientation: 6 }).jpeg().toBuffer()
+    const stored = await evening().withMetadata({ orientation: 6 }).jpeg().toBuffer()
     const small = join(dir, 'small.webp')
-    expect(await indexer.read(await file('照片.jpg', photo), small)).toMatchObject({ width: 400, height: 640 })
+    expect(await indexer.read(await file('照片.jpg', stored), small)).toMatchObject({ width: 400, height: 640 })
     const { data, info } = await sharp(small).raw().toBuffer({ resolveWithObject: true })
     expect([info.width, info.height]).toEqual([400, 640])
     // The sun, stored at the top left, shows at the top right.
@@ -83,10 +84,10 @@ describe('reading a picture', { timeout: 20_000 }, () => {
     const red = sharp({ create: { width: 90, height: 60, channels: 3, background: '#e03030' } })
     const whole = await red.withIccProfile('p3').withXmp(xmp).png().toBuffer()
     const bare = () => sharp(whole, { ignoreIcc: true }).png()
-    const photo = await file('照片.png', whole)
-    const right = await indexer.read(photo)
+    const kept = await file('照片.png', whole)
+    const right = await indexer.read(kept)
     const squashed = await file('squashed.png', await bare().resize(40, 80, { fit: 'fill' }).toBuffer())
-    expect(await indexer.ask({ path: squashed, width: 1024, of: photo, squashed: true })).toEqual(right)
+    expect(await indexer.ask({ path: squashed, width: 1024, of: kept, squashed: true })).toEqual(right)
     expect(right).toMatchObject({ width: 90, height: 60, author: '阿青' })
 
     // Of a format sharp has no reader for: what it says is found where it lies, and its shape is not known.
@@ -95,6 +96,13 @@ describe('reading a picture', { timeout: 20_000 }, () => {
     const decoded = await file('decoded.png', await bare().toBuffer())
     expect(await indexer.ask({ path: decoded, width: 1024, of: other })).toEqual(right)
     await expect(indexer.ask({ path: squashed, width: 1024, of: other, squashed: true })).rejects.toMatchObject({ code: 'refused' })
+  })
+
+  it('takes one that FFmpeg decoded as it lies, whatever tag it was left with', async () => {
+    const [other, small] = [await file('照片.jxl', 'no reader of sharp’s knows this'), join(dir, 'small.webp')]
+    const decoded = await file('decoded.png', await photo(6).png().toBuffer())
+    expect(await indexer.ask({ path: decoded, small, width: 1024, of: other })).toMatchObject({ width: 20, height: 40 })
+    expect(await lies(small)).toEqual({ ...(await lies(decoded)), tag: 1 })
   })
 
   it('shows what there is of one that was cut off on its way, however wide', async () => {

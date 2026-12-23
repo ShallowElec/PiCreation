@@ -1,8 +1,9 @@
 /** Looks through the index of a 素材库, which takes seconds in a large one, while the kernel goes on using it. */
 import { backup, DatabaseSync } from 'node:sqlite'
 
-/** SQLITE_CORRUPT and SQLITE_NOTADB: the file is no index, however often it is read. */
-export const isBroken = (error: unknown): boolean => [11, 26].includes(((error as { errcode?: number }).errcode ?? 0) & 0xff)
+/** SQLITE_CORRUPT and SQLITE_NOTADB, or an error with one as its cause: the file is no index, however often it is read. */
+export const isBroken = (error: unknown): boolean =>
+  error instanceof Error && ([11, 26].includes(((error as { errcode?: number }).errcode ?? 0) & 0xff) || isBroken(error.cause))
 
 /** Copies the index at `path` to `to`, as it is at one moment. */
 async function copy(path: string, to: string): Promise<void> {

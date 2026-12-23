@@ -64,7 +64,7 @@ async function open(name: string): Promise<Kernel> {
       if (report.type !== 'ask') return
       const { id, ask } = report
       const say = (value: GatewayAnswer) => listeners.forEach((listener) => listener({ type: 'answer', id, value }))
-      if (ask.op !== 'filmTurn') return queueMicrotask(() => say(ask.op === 'person' ? {} : null))
+      if (ask.op !== 'filmTurn') return queueMicrotask(() => say(ask.op === 'person' ? {} : ask.op === 'list' ? [] : null))
       told.push('its turn?')
       void turn.then(() => say(null))
     },

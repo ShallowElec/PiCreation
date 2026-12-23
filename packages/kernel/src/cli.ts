@@ -31,11 +31,12 @@
  * A shell that starts it with an IPC channel (`child_process.fork`, with JSON serialization: a shell's V8 may not read
  * the kernel's structured clones) hears `{ type: 'ready', port }` once it listens, or
  * `{ type: 'failed', message }`, and `{ type: 'proxy', proxy }` with the user's proxy at start and whenever it changes;
- * with `--project`, also `{ type: 'busy', runs, turns, films }` whenever the runs, agent turns or film jobs under way
- * change in number, and `{ type: 'shares', ids }` with the project's share links once it is open and whenever they
- * change. It shuts down after the last save when told `{ type: 'shutdown' }` or when the shell goes away. Started with
- * `--keychain`, the kernel keeps its secrets with the shell's OS keychain, asking it `{ type: 'keychain', id, op, data }`
- * to encrypt or decrypt and hearing `{ type: 'keychain', id, data }` or `{ type: 'keychain', id, error }` back.
+ * with `--project`, also `{ type: 'busy', runs, turns, films, exports }` whenever the runs, agent turns or film jobs
+ * under way change in number, or the projects it exports (`exports`, their folders), and `{ type: 'shares', ids }` with
+ * the project's share links once it is open and whenever they change. It shuts down after the last save when told
+ * `{ type: 'shutdown' }` or when the shell goes away. Started with `--keychain`, the kernel keeps its secrets with the
+ * shell's OS keychain, asking it `{ type: 'keychain', id, op, data }` to encrypt or decrypt and hearing
+ * `{ type: 'keychain', id, data }` or `{ type: 'keychain', id, error }` back.
  */
 import { randomBytes } from 'node:crypto'
 import { readFile, realpath } from 'node:fs/promises'
@@ -111,7 +112,7 @@ const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1
   [--principal-header --people <dir> [--vault-key <file>] [--project <dir> [--person-store gateway]] [--server-name <name>] [--client-of <url> --worker-token-file <file>]]
   [--token <token>, or PICREATION_TOKEN]
   [--tls-cert <cert.pem> --tls-key <key.pem>] [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]...
-  [--sample-board <file.picreation>] [--disk-floor <bytes>] [--keychain]
+  [--sample-board <file.picreation>] [--ffmpeg <dir>] [--disk-floor <bytes>] [--keychain]
   [--allow-unlisted-plugins] [--plugin-catalog <url|path>]
   [--plugin-catalog-key <public-key.pem>] [--fake-backend] [--fake-agent] [--app-version <version>]
 picreation-kernel --worker --data <dir> [--no-halt] [--disk-floor <bytes>] [--port 0 [--next-free-port]] [--builtin-plugins <dir>] [--plugins <dir>]...
@@ -200,6 +201,7 @@ const { values } = parseArgs({
     'builtin-plugins': { type: 'string' },
     plugins: { type: 'string', multiple: true, default: [] },
     'sample-board': { type: 'string' },
+    ffmpeg: { type: 'string' },
     'allow-unlisted-plugins': { type: 'boolean', default: false },
     'plugin-catalog': { type: 'string', default: CATALOG_URL },
     'plugin-catalog-key': { type: 'string' },
@@ -339,6 +341,7 @@ try {
     ...(values['builtin-plugins'] ? { builtInPlugins: resolve(values['builtin-plugins']) } : {}),
     pluginDirs: values.plugins.map((dir) => resolve(dir)),
     ...(values['sample-board'] ? { sampleBoard: resolve(values['sample-board']) } : {}),
+    ...(values.ffmpeg ? { ffmpeg: resolve(values.ffmpeg) } : {}),
     allowUnlistedPlugins: values['allow-unlisted-plugins'],
     pluginCatalog: values['plugin-catalog'],
     ...(values['plugin-catalog-key'] ? { pluginCatalogKey: await readFile(resolve(values['plugin-catalog-key']), 'utf8') } : {}),

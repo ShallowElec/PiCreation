@@ -192,6 +192,16 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   const [requestLoading, setRequestLoading] = useState(false)
   const [requestError, setRequestError] = useState('')
   const [submittedRequest, setSubmittedRequest] = useState<string | null>(null)
+  // Begun with from an empty canvas, a board with no shots starts with an empty one, whose words take the keys.
+  const [firstShot] = useState(() => (store.state.firstShot && plan.shots.length === 0 ? newShot() : null))
+  useEffect(() => {
+    store.set({ firstShot: false })
+    if (firstShot) change((prev) => (prev.shots.length > 0 ? prev : { ...prev, shots: [firstShot] }))
+  }, [store, firstShot, change])
+
+  // Begun with from the canvas, which says where its cards go (`storyAt`), the script takes the keys as it opens.
+  const [writing, setWriting] = useState(() => mode === 'script' && store.state.storyAt !== null)
+  useEffect(() => setWriting(false), [])
 
   const choices = useMemo(() => referenceChoices(doc), [doc])
   const validChoiceIds = useMemo(() => new Set(choices.map((choice) => choice.id)), [choices])
@@ -736,6 +746,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             mayEdit={mayEdit}
             locked={busy}
             focus={scriptFocus}
+            writing={writing}
             showAnchors={showAnchors}
             litShotId={shotId}
             locateShotId={locateShotId}
@@ -784,6 +795,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             hideNotes={hideNotes}
             filter={boardFilter}
             detailShotId={shotId}
+            firstShotId={firstShot?.id}
             rulerOpen={rulerOpen}
             importOpen={importOpen}
             importedText={importedText}
