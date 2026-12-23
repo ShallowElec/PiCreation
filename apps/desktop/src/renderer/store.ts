@@ -315,6 +315,25 @@ const NONE: ReadonlySet<string> = new Set()
 
 const runMap = (runs: RunState[]): ReadonlyMap<string, RunState> => new Map(runs.map((r) => [r.node, r]))
 
+/** What the page changed for its person: some of their preferences, or of their defaults for new pictures. */
+interface Saving {
+  preferences?: Partial<State['preferences']>
+  settings?: Partial<State['settings']>
+}
+
+/** The page's changes for its person the kernel has not answered yet, in the order sent. */
+const saving = new Set<Saving>()
+
+/** Notes `change` as on its way until `answer`, so what the kernel says of the state before it does not undo it here. */
+export async function noteSaving(change: Saving, answer: Promise<unknown>): Promise<void> {
+  saving.add(change)
+  try {
+    await answer
+  } finally {
+    saving.delete(change)
+  }
+}
+
 /** The channels whose payload replaces part of the page's copy, and the part. A channel the page keeps is a row here. */
 const SLICES: { [C in Channel]?: (payload: Events[C]) => Partial<State> } = {
   runs: (runs) => ({ runs: runMap(runs) }),
@@ -337,7 +356,10 @@ const SLICES: { [C in Channel]?: (payload: Events[C]) => Partial<State> } = {
   clients: (clients) => ({ clients }),
   closed: (closed) => ({ closed }),
   save: (saved) => ({ saved }),
-  person: ({ settings, preferences }) => ({ settings, preferences }),
+  person: ({ settings, preferences }) => ({
+    settings: Object.assign({}, settings, ...[...saving].map((s) => s.settings)) as State['settings'],
+    preferences: Object.assign({}, preferences, ...[...saving].map((s) => s.preferences)) as State['preferences'],
+  }),
 }
 
 /** Hands each kept channel's part of the state to `apply`, as it arrives. */

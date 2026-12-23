@@ -24,6 +24,25 @@ async function load(): Promise<PrefsPersons> {
   return new PrefsPersons(prefs)
 }
 
+it.each([OWNER, 'a'])('keeps both of two preferences one person (%s) changed on two pages, and tells of each', async (account) => {
+  const persons = await load()
+  const heard: unknown[] = []
+  persons.on((whose) => heard.push([whose, persons.get(whose).preferences]))
+  await Promise.all([
+    persons.patch(account, { preferences: { taskModels: {} } }),
+    persons.patch(account, { preferences: { sky: true } }),
+    persons.patch(account, { lastProject: '/p' }),
+  ])
+  const both = { taskModels: {}, sky: true }
+  expect([heard, (await load()).get(account).preferences]).toEqual([
+    [
+      [account, { taskModels: {} }],
+      [account, both],
+    ],
+    both,
+  ])
+})
+
 it.each([OWNER, 'a'])('keeps both of two fields one person (%s) patched at once', async (account) => {
   const persons = await load()
   await Promise.all([persons.patch(account, { runsOn: { xl: 'comfyui' } }), persons.patch(account, { lastProject: '/p' })])

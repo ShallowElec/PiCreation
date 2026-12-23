@@ -28,8 +28,8 @@ import {
   type LogBatch,
   type LogState,
   type ImportReport,
-  type PersonNews,
   type ProjectSummary,
+  type PersonNews,
   type Session,
   type Update,
 } from './shared/api'
@@ -969,6 +969,20 @@ describe('tokens and their scopes', () => {
     const { token } = await makeToken([...ROLES.member])
     const { preferences } = (await call('session')).body as Session
     expect((await callAs(token, 'savePreferences', preferences)).status).toBe(200)
+  })
+
+  it('tells every page of a person what one of them changed of their preferences, the machine’s too', async () => {
+    const other = await openStream('tab-other')
+    try {
+      const { preferences } = (await call('session')).body as Session
+      const changed = { recentAdds: ['text'], pluginsNoticed: !preferences.pluginsNoticed }
+      expect((await call('savePreferences', changed)).status).toBe(200)
+      const { preferences: heard } = await other.next<PersonNews>('person', () => true)
+      expect(heard).toEqual({ ...preferences, ...changed })
+      await call('savePreferences', { recentAdds: preferences.recentAdds, pluginsNoticed: preferences.pluginsNoticed })
+    } finally {
+      await other.close()
+    }
   })
 
   it.each(['viewer', 'editor'] as const)('sends a %s only the channels it may see, no admin one', async (role) => {

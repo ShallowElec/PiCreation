@@ -28,7 +28,7 @@ import type { Rect } from '../canvas/camera'
 import { assetsOf, namedHere, placed, withoutSources, type Copied } from '../canvas/clipboard'
 import { gridNames, howMany } from '../labels'
 import { stepFieldsOf } from '../registry'
-import { holds, noteSending, type Store } from '../store'
+import { holds, noteSaving, noteSending, type Store } from '../store'
 import { dismiss, toast } from '../toast'
 import { ASK_TO_EDIT } from '../ui/labels'
 
@@ -124,18 +124,20 @@ export function logPage(where: string, message: string, level: 'warn' | 'error' 
     .catch((e: unknown) => console.error('[log] could not log:', e))
 }
 
-/** Changes some preferences: on the page at once, and in the kernel, which keeps them for the next launch. */
+/**
+ * Changes some preferences: on the page at once, and in the kernel, which keeps them for the next launch and is sent
+ * only these, as another page may have changed others.
+ */
 export function savePreferences(store: Store, patch: Partial<Preferences>): void {
-  const next = { ...store.state.preferences, ...patch }
-  store.set({ preferences: next })
-  void api.savePreferences(next).catch(failed)
+  store.set({ preferences: { ...store.state.preferences, ...patch } })
+  void noteSaving({ preferences: patch }, api.savePreferences(patch)).catch(failed)
 }
 
 /** Changes some of the defaults for new pictures, as `savePreferences` does the preferences. */
 export function saveSettings(store: Store, patch: Partial<Settings>): void {
   const next = { ...store.state.settings, ...patch }
   store.set({ settings: next })
-  void api.saveSettings(next).catch(failed)
+  void noteSaving({ settings: next }, api.saveSettings(next)).catch(failed)
 }
 
 /** Runs a plugin's command by its global id; what it changes in the document arrives as every change does. */

@@ -2,7 +2,8 @@ import { expect, it, vi } from 'vitest'
 import type { Actor } from '@picreation/core'
 import type { AgentState, AgentTurn } from '@picreation/kernel/shared/agent'
 import { PROTOCOL, type Session } from '@picreation/kernel/shared/api'
-import { client, start } from './bridge'
+import { savePreferences } from './actions/commands'
+import { api, client, start } from './bridge'
 import { connect, onPluginEvent, Store } from './store'
 import { toast } from './toast'
 
@@ -87,7 +88,8 @@ it("outlines on a server the pictures the person's own agent writes, not another
   expect([...store.state.agentTouched]).toEqual(['by her agent'])
 })
 
-it('lands on home on fresh launch and enters canvas after project switch, toasting only for another tab', async () => {
+/** A page whose kernel answers it over HTTP; `opened` loads it, as often as asked. */
+function served() {
   const sessionStorageMap = new Map<string, string>()
   const localStorageMap = new Map<string, string>()
   const reload = vi.fn()
@@ -135,15 +137,38 @@ it('lands on home on fresh launch and enters canvas after project switch, toasti
   vi.mocked(toast).mockClear()
 
   const lastSource = (): FakeSource | undefined => FakeSource.last
-  const openOnce = async () => {
+  const opened = async () => {
     FakeSource.last = undefined
     const pending = connect()
     await vi.waitFor(() => expect(lastSource()).toBeDefined())
     lastSource()?.fire('open')
     return pending
   }
+  return { sessionStorageMap, reload, lastSource, opened }
+}
 
-  const fresh = await openOnce()
+it('keeps a preference the page changed while the kernel tells of the ones before it, and takes what another page changed', async () => {
+  const { lastSource, opened } = served()
+  const store = await opened()
+  const answer = Promise.withResolvers<void>()
+  const save = vi.spyOn(api, 'savePreferences').mockReturnValue(answer.promise)
+  savePreferences(store, { budget: { amount: 5, currency: 'CNY' } })
+  const news = { account: 'owner', settings: {}, preferences: { keys: {}, remoteMachines: true, budget: null } }
+  lastSource()?.fire('person', news)
+  const during = store.state.preferences
+  answer.resolve()
+  await vi.waitFor(() => expect(save).toHaveResolved())
+  lastSource()?.fire('person', news)
+  expect({ sent: save.mock.calls, during, after: store.state.preferences.budget }).toEqual({
+    sent: [[{ budget: { amount: 5, currency: 'CNY' } }]],
+    during: { keys: {}, remoteMachines: true, budget: { amount: 5, currency: 'CNY' } },
+    after: null,
+  })
+})
+
+it('lands on home on fresh launch and enters canvas after project switch, toasting only for another tab', async () => {
+  const { sessionStorageMap, reload, lastSource, opened } = served()
+  const fresh = await opened()
   expect(fresh.state.home).toBe(true)
   expect(toast).not.toHaveBeenCalled()
 
@@ -152,7 +177,7 @@ it('lands on home on fresh launch and enters canvas after project switch, toasti
   lastSource()?.fire('project', { by: '本机', client })
   await vi.waitFor(() => expect(reload).toHaveBeenCalled())
   expect(sessionStorageMap.get('picreation.switchedBy')).toBe('')
-  const selfSwitched = await openOnce()
+  const selfSwitched = await opened()
   expect(selfSwitched.state.home).toBe(false)
   expect(sessionStorageMap.has('picreation.switchedBy')).toBe(false)
   expect(toast).not.toHaveBeenCalled()
@@ -162,7 +187,7 @@ it('lands on home on fresh launch and enters canvas after project switch, toasti
   lastSource()?.fire('project', { by: '小林', client: 'other-tab' })
   await vi.waitFor(() => expect(reload).toHaveBeenCalled())
   expect(sessionStorageMap.get('picreation.switchedBy')).toBe('小林')
-  const otherSwitched = await openOnce()
+  const otherSwitched = await opened()
   expect(otherSwitched.state.home).toBe(false)
   expect(sessionStorageMap.has('picreation.switchedBy')).toBe(false)
   expect(toast).toHaveBeenCalledWith('小林 打开了另一个项目')

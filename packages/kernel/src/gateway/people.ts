@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { writeAtomic } from '../project'
 import { PERSON_FILES } from '../secrets'
-import { personSchema, type Person } from '../workspace'
+import { patched, personSchema, type Person } from '../workspace'
 
 export class People {
   readonly #root: string
@@ -28,11 +28,11 @@ export class People {
     return this.#people.get(account) ?? {}
   }
 
-  /** Sets the fields `patch` names on the person's state as it is now; answers the state after, once it is saved. */
+  /** Sets what `patch` names on the person's state as it is now (`patched`); answers the state after, once it is saved. */
   async patch(account: string, patch: Partial<Person>): Promise<Person> {
     await this.#load(account)
     // From here to the write's start nothing waits, so the next patch builds on this one.
-    const person = personSchema.parse({ ...this.#people.get(account), ...patch })
+    const person = personSchema.parse(patched(this.#people.get(account) ?? {}, patch))
     this.#people.set(account, person)
     const file = this.#file(account)
     const write = () => writeAtomic(file, JSON.stringify(person, null, 2), 0o600)

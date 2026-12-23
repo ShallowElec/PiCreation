@@ -34,6 +34,13 @@ export const personSchema = z.object({
 })
 export type Person = z.infer<typeof personSchema>
 
+/** `person` with what `patch` names, of the preferences only the keys it has, as another page may have changed the rest. */
+export const patched = (person: Person, patch: Partial<Person>): Person => ({
+  ...person,
+  ...patch,
+  ...(patch.preferences ? { preferences: { ...person.preferences, ...patch.preferences } } : {}),
+})
+
 const prefsSchema = personSchema.extend({
   /** The local owner opted into the personal Colab CLI. No account secrets belong here. */
   colab: z

@@ -70,17 +70,18 @@ export function projectRoutes({
     forgetProject: (dir, ctx) => projects.forget(dir, accountOf(ctx.principal)),
     installs: () => prefs.value.installs?.findLast((i) => i.version !== version) ?? null,
     saveSettings: (next, ctx) => persons.patch(accountOf(ctx.principal), { settings: next }),
-    async savePreferences(next, ctx) {
-      // A page saves every preference it shows, the machine's among them: those change the machine for everyone, so
-      // only a principal who may change the machine changes them. Anyone else's page may hold machine values from before
-      // the owner changed them, which are left as they are rather than refuse the person's own.
-      const { remoteMachines, pluginsNoticed, ...own } = next
+    async savePreferences(patch, ctx) {
+      // Some are the machine's and change it for everyone, so only a principal who may change the machine changes them;
+      // from anyone else they are left out rather than refuse the person's own.
+      const now = machinePreferences()
+      const { remoteMachines = now.remoteMachines, pluginsNoticed = now.pluginsNoticed, ...own } = patch
+      const machine = { remoteMachines, pluginsNoticed }
+      const changes =
+        refusal(ctx.principal, 'admin') === null && !(remoteMachines === now.remoteMachines && pluginsNoticed === now.pluginsNoticed)
+      // Before the person's own, which has their pages told of both.
+      if (changes) await prefs.update({ machine })
       await persons.patch(accountOf(ctx.principal), { preferences: own })
-      if (refusal(ctx.principal, 'admin') !== null) return
-      const machine = machinePreferences()
-      if (remoteMachines === machine.remoteMachines && pluginsNoticed === machine.pluginsNoticed) return
-      await prefs.update({ machine: { remoteMachines, pluginsNoticed } })
-      await machines.sync()
+      if (changes) await machines.sync()
     },
   }
 }

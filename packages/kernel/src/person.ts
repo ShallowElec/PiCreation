@@ -8,20 +8,20 @@
 import { OWNER } from './auth'
 import type { GatewayLink } from './gatewayLink'
 import type { PrefsStore } from './prefs'
-import type { Person } from './workspace'
+import { patched, type Person } from './workspace'
 
 export interface PersonStore {
   /** Every account with something kept here, the owner first. */
   accounts(): string[]
   get(account: string): Person
   /**
-   * Sets the fields `patch` names on the person's state as it is when applied, so two patches under way at once, from
-   * two pages of one person, each keep the other's fields.
+   * Sets what `patch` names on the person's state as it is when applied (`patched`), so two patches under way at once,
+   * from two pages of one person, each keep what the other changed.
    */
   patch(account: string, patch: Partial<Person>): Promise<void>
   /** Has the person's state at hand before they are served; returns at once where it always is. */
   load(account: string): Promise<void>
-  /** Hears the account whose state changed somewhere else than at this kernel, or was first loaded; returns a function that stops. */
+  /** Hears the account whose pages are to be told of its state: it changed, or was first loaded; returns a function that stops. */
   on(listener: (account: string) => void): () => void
 }
 
@@ -31,6 +31,7 @@ export interface PersonStore {
  */
 export class PrefsPersons implements PersonStore {
   readonly #prefs: PrefsStore
+  readonly #listeners = new Set<(account: string) => void>()
 
   constructor(prefs: PrefsStore) {
     this.#prefs = prefs
@@ -51,17 +52,21 @@ export class PrefsPersons implements PersonStore {
   }
 
   patch(account: string, patch: Partial<Person>): Promise<void> {
-    if (account === OWNER) return this.#prefs.update(patch)
-    const people = this.#prefs.value.people ?? {}
-    return this.#prefs.update({ people: { ...people, [account]: { ...this.get(account), ...patch } } })
+    const person = patched(this.get(account), patch)
+    const { people } = this.#prefs.value
+    const saved = this.#prefs.update(account === OWNER ? person : { people: { ...people, [account]: person } })
+    // What pages keep a copy of. Another page would change it from the old one, and put back what was changed here.
+    if (patch.preferences || patch.settings) for (const listener of this.#listeners) listener(account)
+    return saved
   }
 
   load(): Promise<void> {
     return Promise.resolve()
   }
 
-  on(): () => void {
-    return () => undefined
+  on(listener: (account: string) => void): () => void {
+    this.#listeners.add(listener)
+    return () => this.#listeners.delete(listener)
   }
 }
 
@@ -97,7 +102,7 @@ export class GatewayPersons implements PersonStore {
 
   get(account: string): Person {
     if (account === OWNER) return this.#own.get(account)
-    return Object.assign({}, this.#known.get(account), ...(this.#pending.get(account) ?? [])) as Person
+    return (this.#pending.get(account) ?? []).reduce(patched, this.#known.get(account) ?? {})
   }
 
   async patch(account: string, patch: Partial<Person>): Promise<void> {

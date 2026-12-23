@@ -1719,10 +1719,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     },
   }
 
-  // A person's own state changed at another of a server's kernels, or was first read here.
+  // A person's own state changed, on a server perhaps at another kernel, or was first read here.
   persons.on((account) => {
-    backends.reread(account)
-    renameDefaultModel()
+    if (gateway) {
+      backends.reread(account)
+      renameDefaultModel()
+    }
     emit('person', { account, settings: settings(account), preferences: preferences(account) })
   })
   gateway?.on((message) => {
