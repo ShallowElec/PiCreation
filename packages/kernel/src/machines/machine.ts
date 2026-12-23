@@ -762,7 +762,8 @@ export class Machine {
   start(): void {
     this.#gone = null
     this.#d.held(this.id, this.#record.models ?? [])
-    this.#loop?.abort()
+    // What waits for the old connection's answer hears that it went, and waits for the new one.
+    this.#loop?.abort(new Unreachable('正在重新连接'))
     const loop = new AbortController()
     this.#loop = loop
     void this.#keep(loop.signal)
