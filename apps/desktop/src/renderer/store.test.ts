@@ -233,15 +233,27 @@ const awaited: AwaitedStart = { ask: 3, call: 'asking', plan: 'sdxl', picture: '
 
 /** A new picture still being written as the page goes. */
 const unmade: Draft = { at: { x: 3, y: 4 }, recipe: defaultRecipe(settings, offered, '海边的灯塔'), inputs: [] }
+/** One the kernel was asked for, the page gone before the answer. */
+const sent: Draft = {
+  ...unmade,
+  at: { x: 900, y: 4 },
+  ask: {
+    id: 'second',
+    params: { name: '灯塔', recipe: unmade.recipe, results: [], current: 0, size: 320, steps: [], outputs: {} },
+    lines: [],
+    use: false,
+    kept: unmade.recipe,
+  },
+}
 /** The start it waits on. */
 const asked: AwaitedStart = { ask: 3, call: 'asking', plan: 'sdxl' }
 
 it.each<[string, Draft[], [dir: string, account: string], Draft[], AwaitedStart | null]>([
   [
     'is there once this project is opened again, every one of them, with its wait',
-    [unmade, { ...unmade, at: { x: 900, y: 4 }, ask: 'second' }, { ...unmade, at: { x: 1800, y: 4 } }],
+    [unmade, sent, { ...unmade, at: { x: 1800, y: 4 } }],
     ['/a', 'ann'],
-    [unmade, { ...unmade, at: { x: 900, y: 4 }, ask: 'second' }, { ...unmade, at: { x: 1800, y: 4 } }],
+    [unmade, sent, { ...unmade, at: { x: 1800, y: 4 } }],
     { ...asked, ask: 0, call: 'taken' },
   ],
   ['is no other project’s', [unmade], ['/b', 'ann'], [], null],

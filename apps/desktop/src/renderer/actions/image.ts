@@ -43,7 +43,7 @@ import { applyRefs } from '@picreation/kernel/shared/refs'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import { NEW_TEXT_MODE, TEXT_OUT, type TextMode } from '@picreation/kernel/shared/text'
 import type { RunState } from '@picreation/kernel/shared/api'
-import { api } from '../bridge'
+import { api, randomId } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import type { DraggedModel } from '../canvas/incoming'
 import { besides, draftRect, nodeRect } from '../canvas/geometry'
@@ -125,19 +125,31 @@ export interface Draft {
   textMode?: TextMode | null
   /** It began with the words written on the empty canvas (`State.start`), which go once it is made, whatever its own are by then. */
   fromStart?: boolean
-  /**
-   * What the kernel was asked for it under, so that asked again, as where the answer was lost, it makes no second picture.
-   * One written otherwise since has none, as it is another.
-   */
-  ask?: string
+  /** What the kernel was asked for it, unless it was written otherwise or refused since. */
+  ask?: Ask
+}
+
+/**
+ * A new picture as the kernel was asked for it. Asked again in just these words, as where the answer was lost, it makes no
+ * second one; what it would be asked by now may differ, as the models and the cards change meanwhile.
+ */
+export interface Ask {
+  id: string
+  params: ImageParams
+  lines: PastedLine[]
+  use: boolean
+  /** The recipe as the kernel keeps it, without the words its shot said then. */
+  kept: Recipe
 }
 
 /**
  * The words typed into draft `d` for another model before one that takes no prompt was picked, which nothing shows: they
  * are not its own, as they would name the picture and go out with it.
  */
-export const hiddenWords = ({ backend }: Pick<State, 'backend'>, { recipe, inputs }: Draft): string =>
-  inputs.some((i) => i.role === PROMPT) || takes(backend, recipe).prompt || !recipe.prompt.trim() ? '' : recipe.prompt
+export function hiddenWords({ backend }: Pick<State, 'backend'>, { recipe, inputs, ask }: Draft): string {
+  const shown = ask ? ask.params.recipe?.prompt : inputs.some((i) => i.role === PROMPT) || takes(backend, recipe).prompt
+  return shown || !recipe.prompt.trim() ? '' : recipe.prompt
+}
 
 /** The pictures that stand just where draft `d` is. */
 export function picturesAt(doc: ProjectDocument, d: Draft): NodeRecord[] {
@@ -149,20 +161,21 @@ export function picturesAt(doc: ProjectDocument, d: Draft): NodeRecord[] {
 const plain = ({ source: _source, plugins = {}, modelFields = {}, ...recipe }: Recipe) => ({ ...recipe, plugins, modelFields })
 
 /**
- * The picture the kernel made of draft `d`, once the project has it: the one that stands just where the draft was, with its
- * recipe and its lines. One made of it before it was written otherwise is not it, as a run of that one would cost what is
- * no longer asked for.
+ * The picture the kernel made of draft `d`, once the project has it: the one that stands just where the draft was, with the
+ * recipe and the lines it was asked for with, less those of cards deleted since. One made of it before it was written
+ * otherwise is not it, as a run of that one would cost what is no longer asked for.
  */
-export function draftPicture({ doc, backend }: Pick<State, 'doc' | 'backend'>, d: Draft): NodeRecord | undefined {
+export function draftPicture({ doc }: Pick<State, 'doc'>, d: Draft): NodeRecord | undefined {
+  if (!d.ask) return undefined
+  const { kept, lines: sent } = d.ask
   const line = (from: string, port: string, mode?: TextMode) => [from, port, port === PROMPT && mode].join(' ')
-  const recipe = hiddenWords({ backend }, d) ? { ...d.recipe, prompt: '' } : d.recipe
-  const lines = d.inputs.filter((i) => doc.nodes[i.from]).map((i) => line(i.from, i.role, draftTextMode(d)))
+  const lines = sent.flatMap((l) => (l.to === NEW && doc.nodes[l.from] ? [line(l.from, l.port, l.mode)] : []))
   return picturesAt(doc, d).find((node) => {
     const made = readImage(node)?.recipe
     const into = Object.values(doc.edges).filter((e) => e.to.node === node.id)
     return (
       made &&
-      equal(plain(made), plain(keptRecipe(doc, node.id, recipe))) &&
+      equal(plain(made), plain(kept)) &&
       equal(into.map((e) => line(e.from.node, e.to.port, storedTextMode(node))).sort(), lines.sort())
     )
   })
@@ -233,7 +246,7 @@ const sameInputs = (doc: ProjectDocument, id: string, key: string): PastedLine[]
 
 /**
  * Adds a picture with `lines`, which call it `NEW`, as one step, so undo never leaves it on the canvas without them; its
- * id, or null when it was refused. A video its shot shows from now on (`use`) takes the shot over in the same step. A
+ * id, null when it was refused, or undefined when it may be there all the same, as with no answer. A video its shot shows from now on (`use`) takes the shot over in the same step. A
  * picture of no shot without lines is no paste, and the undo button does not call it one; one of a shot is, as the paste
  * is what tells when it came to it. `ask` names it, and `refused` is told why not, as in `send`.
  */
@@ -244,31 +257,52 @@ async function addPicture(
   use = false,
   ask?: string,
   refused?: (why: Refusal) => void,
-): Promise<string | null> {
+): Promise<string | null | undefined> {
   const add = (command: string, args: unknown) => send(command, args, undefined, undefined, undefined, ask, refused)
-  if (!lines.length && params.shotId === undefined) return createdId(await add('node.create', { type: IMAGE, position, params }))
-  const outcome = await add('canvas.paste', {
-    nodes: [{ key: NEW, type: IMAGE, position, params }],
-    edges: lines,
-    ...(use && { use: [NEW] }),
-  })
-  return outcome.ok ? ((outcome.result as { ids: string[] }).ids[0] ?? null) : null
+  const alone = !lines.length && params.shotId === undefined
+  const outcome = alone
+    ? await add('node.create', { type: IMAGE, position, params })
+    : await add('canvas.paste', {
+        nodes: [{ key: NEW, type: IMAGE, position, params }],
+        edges: lines,
+        ...(use && { use: [NEW] }),
+      })
+  if (!outcome.ok) return outcome.rev >= 0 && outcome.code !== 'unsaved' ? null : undefined
+  return alone ? createdId(outcome) : ((outcome.result as { ids: string[] }).ids[0] ?? null)
 }
+
+/** Whether draft `d` was asked for less an input it could not have, as one left by a press away is. */
+export const askedForLess = ({ ask, inputs }: Draft): boolean => !!ask && ask.lines.filter((l) => l.to === NEW).length < inputs.length
 
 /**
  * Adds the drafted picture with its lines; its id, or null when it was not added, which a toast says why, or `refused`.
  * One made when it was asked for before, whose answer was lost, is not made again. Less the inputs it cannot have, which a
- * toast says why too, unless `whole`: one to run is refused then, as it would cost what was not asked for.
+ * toast says why too, unless `whole`: one to run is refused then, as it would cost what was not asked for. `asks` is told
+ * what the kernel is asked for it, as it is, to ask the same again; and undefined once that is refused.
  */
 export async function createPicture(
   store: Store,
   draft: Draft,
-  { whole = false, refused }: { whole?: boolean; refused?: (why: Refusal) => void } = {},
+  {
+    whole = false,
+    refused,
+    asks = () => undefined,
+  }: { whole?: boolean; refused?: (why: Refusal) => void; asks?: (ask: Ask | undefined) => void } = {},
 ): Promise<string | null> {
-  const { recipe, inputs, feeds } = draft
-  const { doc, backend } = store.state
-  const standing = draft.ask && draftPicture(store.state, draft)
+  const standing = draftPicture(store.state, draft)
   if (standing) return standing.id
+  const ask = draft.ask ?? askFor(store.state, draft, whole, refused)
+  if (!ask) return null
+  if (ask !== draft.ask) asks(ask)
+  const { x, y } = draftRect(draft)
+  const id = await addPicture({ x, y }, ask.params, ask.lines, ask.use, ask.id, refused)
+  if (id === null) asks(undefined)
+  return id ?? null
+}
+
+/** What the kernel is to be asked for draft `draft`; null where it is refused as `createPicture` says. */
+function askFor({ doc, backend }: State, draft: Draft, whole: boolean, refused: (why: Refusal) => void = tell): Ask | null {
+  const { recipe, inputs, feeds } = draft
   const { x, y } = draftRect(draft)
   const position = { x, y }
   const params: ImageParams = {
@@ -301,7 +335,7 @@ export async function createPicture(
   for (const said of lacks) {
     if (!said) continue
     if (whole) {
-      ;(refused ?? tell)({ said })
+      refused({ said })
       return null
     }
     toast(said)
@@ -310,7 +344,7 @@ export async function createPicture(
   const blocker = feeds && doc.nodes[feeds.node] && draw(NEW, feeds.node, feeds.role)
   if (blocker) toast(blocker)
   const use = draft.moves !== undefined && takesOver(doc, recipe.output, inputs, draft.moves)
-  return addPicture(position, params, lines, use, draft.ask, refused)
+  return { id: randomId(), params, lines, use, kept: keptRecipe(ahead, NEW, recipe) }
 }
 
 /**
@@ -321,7 +355,7 @@ export async function createPicture(
 export function hearDrafts(store: Store): void {
   for (const d of store.state.drafts) {
     const { drafts, awaitingStart } = store.state
-    const made = d.ask && draftPicture(store.state, d)
+    const made = draftPicture(store.state, d)
     if (!made) continue
     store.set({
       drafts: drafts.filter((other) => other !== d),
@@ -358,7 +392,8 @@ export async function createVariant(store: Store, id: string): Promise<string | 
     ...(p.textMode && { textMode: p.textMode }),
   }
   const created = await addPicture(at, params, sameInputs(store.state.doc, id, NEW))
-  if (created) await started([created])
+  if (!created) return null
+  await started([created])
   return created
 }
 
