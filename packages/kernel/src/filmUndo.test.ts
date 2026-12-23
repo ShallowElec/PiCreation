@@ -470,6 +470,20 @@ describe('taking back an edit of a film others work in', () => {
     expect(film().episodes[0]!.cuts[0]!.sounds).toEqual(linked)
   })
 
+  it('makes a clip’s own sound that one let go of no own sound of the clip someone has linked it to since', async () => {
+    const { edit, film, undo } = setup()
+    edit(
+      'c',
+      inCut(() => ({ clips: ['c1', 'c2'].map((id) => ({ ...clip(id), source: video })) })),
+    )
+    edit('c', act({ type: 'detachAudio', clip: 'c1', nextId: 'own' }))
+    edit('a', act({ type: 'unlinkSound', sound: 'own' }))
+    edit('b', act({ type: 'linkSound', sound: 'own', clip: 'c2' }))
+    const linked = film().episodes[0]!.cuts[0]!
+    expect(await undo('a')).toMatchObject({ ok: false, code: 'conflict' })
+    expect(film().episodes[0]!.cuts[0]).toEqual(linked)
+  })
+
   it('takes back the captions of an agent’s turn after the person has moved a clip under them', async () => {
     const { edit, film, undo } = setup()
     const names = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6']

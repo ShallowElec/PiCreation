@@ -195,6 +195,16 @@ describe('editCut', () => {
       { type: 'fixOverflow', sound: 'voice', fix: 'extendPicture' },
     ]
     expect(short.reduce(editCut, detached).sounds.map(({ frames }) => frames)).toEqual([58, 40])
+    // One behind the picture that is not asked about stays where it is.
+    const behind = ['near', 'far'].flatMap((id, i): EditAction[] => [
+      {
+        type: 'addSound',
+        sound: { ...cut().sounds[0]!, id, start: 105 + 15 * i, frames: 10, track: 'effects', source: audio, inFrame: 0 },
+      },
+      { type: 'linkSound', sound: id, clip: 'c' },
+    ])
+    const far = [...behind, { type: 'fixOverflow', sound: 'far', fix: 'extendPicture' } as const].reduce<Cut>(editCut, initial)
+    expect([pictureLength(far), starts(far)]).toEqual([130, expect.objectContaining({ near: 105, far: 120 })])
   })
 
   it('refuses any edit on a locked track', () => {
@@ -388,7 +398,7 @@ describe('editCut', () => {
     initial.clips[1] = { ...initial.clips[1]!, speed: 1.5, volume: 0.6 }
     const next = editCut(initial, { type: 'detachAudio', clip: 'b', nextId: 'b-audio' })
     const stored = { id: 'b-audio', track: 'dialogue', frames: 25, volume: 0.6, fadeIn: 0, fadeOut: 0 }
-    expect(next.sounds.at(-1)).toEqual({ ...stored, start: ['b', 0, 'cut'], cutEnd: true })
+    expect(next.sounds.at(-1)).toEqual({ ...stored, start: ['b', 0, 'cut', 'own'], cutEnd: true })
     expect(playedCut(next).sounds.at(-1)).toEqual({ ...stored, start: 30, source: video, inFrame: 30, speed: 1.5 })
     expect(() => editCut(next, { type: 'detachAudio', clip: 'b', nextId: 'again' })).toThrow('镜头原声已分离')
   })
@@ -396,8 +406,21 @@ describe('editCut', () => {
   it('detaches the sound of a clip once, whatever else is linked to the clip', () => {
     const detach = (value: Cut, nextId: string) => editCut(value, { type: 'detachAudio', clip: 'c', nextId })
     const next = detach(cut(), 'c-audio')
-    expect(next.sounds.at(-1)).toMatchObject({ id: 'c-audio', track: 'ambience', start: ['c', 0, 'cut'] })
+    expect(next.sounds.at(-1)).toMatchObject({ id: 'c-audio', track: 'ambience', start: ['c', 0, 'cut', 'own'] })
     expect(() => detach(next, 'again')).toThrow('镜头原声已分离')
+  })
+
+  it('detaches the sound of a clip again when edits have left nothing of it, with what is said in it', () => {
+    const initial = editCut({ ...cut(), sounds: [], captions: [] }, { type: 'detachAudio', clip: 'b', nextId: 'own' })
+    const said: EditAction = { type: 'addCaption', caption: { id: 'said', start: 45, frames: 5, text: '到了', soundId: 'own' } }
+    const lost: EditAction[] = [said, { type: 'trimSound', sound: 'own', start: 45 }, { type: 'rippleTrim', clip: 'b', frames: 12 }]
+    const without = lost.reduce(editCut, initial)
+    expect(playedCut(without)).toMatchObject({ clips: [{}, { volume: 0 }, {}], sounds: [], captions: [] })
+    const again: EditAction[] = [
+      { type: 'detachAudio', clip: 'b', nextId: 'again' },
+      { type: 'rippleTrim', clip: 'b', frames: 25 },
+    ]
+    expect(again.reduce(editCut, without)).toEqual(editCut(initial, said))
   })
 
   it('detaches no sound without an unlocked track for it, nor from a still', () => {
@@ -439,7 +462,7 @@ describe('an edit of a clip', () => {
       { ...clip, id: 'c', inFrame: 20 },
     ],
     sounds: [
-      { ...sound, id: 'own', track: 'dialogue', start: ['b', -6, 'cut'], frames: 40 },
+      { ...sound, id: 'own', track: 'dialogue', start: ['b', -6, 'cut', 'own'], frames: 40 },
       { ...sound, id: 'slam', track: 'ambience', start: ['b', 20, 'picture'], frames: 10, source: video, inFrame: 60, speed: 1.5 },
       { ...sound, id: 'door', start: ['a', 10], frames: 10, source: audio, inFrame: 0 },
       { ...sound, id: 'waves', start: ['b', 30], frames: 20, source: audio, inFrame: 0 },
@@ -487,6 +510,11 @@ describe('an edit of a clip', () => {
       'split',
       { type: 'split', clip: 'b', at: 25, nextId: 'b2' },
       { b: [40, 25, 30], b2: [65, 15, 67], own: [34, 31, 21], 'b2-1': [65, 9, 67], slam: [60, 5, 60], 'b2-2': [65, 5, 67] },
+    ],
+    [
+      'split across what is said',
+      { type: 'split', clip: 'b', at: 10, nextId: 'b2' },
+      { b: [40, 10, 30], b2: [50, 30, 45], own: [34, 16, 21], 'b2-1': [50, 24, 45], words: [44, 6], 'b2-2': [50, 6] },
     ],
     [
       'taken out',
@@ -619,20 +647,111 @@ describe('an edit of a clip', () => {
     expect(played(editCut(late, { type: 'setSpeed', clip: 'b', speed: 0.15 })).thunder).toBeUndefined()
   })
 
+  /** The second clip's own sound begins, and the first one's ends, so many frames after the cut, each on a track of its own. */
+  const met = (at: number, initial = scene()) => {
+    const edits: EditAction[] = [
+      { type: 'detachAudio', clip: 'a', nextId: 'first' },
+      { type: 'trimSound', sound: 'own', start: 40 + at },
+      { type: 'trimSound', sound: 'first', frames: 40 + at },
+    ]
+    return edits.reduce(editCut, initial)
+  }
   it.each<[number, EditAction]>([
-    [-6, { type: 'roll', left: 'a', frames: 7 }],
-    [-6, { type: 'rippleTrim', clip: 'a', frames: 20 }],
-    [-6, { type: 'slip', clip: 'a', frames: 5 }],
-    [-6, { type: 'setSpeed', clip: 'b', speed: 3 }],
+    [-7, { type: 'roll', left: 'a', frames: 7 }],
+    [-7, { type: 'rippleTrim', clip: 'a', frames: 20 }],
+    [-7, { type: 'slip', clip: 'a', frames: 5 }],
+    [-7, { type: 'setSpeed', clip: 'b', speed: 3 }],
     [6, { type: 'roll', left: 'a', frames: -7 }],
     [6, { type: 'trimStart', clip: 'b', frames: 50 }],
     [6, { type: 'slip', clip: 'b', frames: 9 }],
-  ])('has the sounds of two clips meet where they met, %i frames from the cut: %j', (at, action) => {
-    const initial = scene()
-    initial.sounds[0] = { ...initial.sounds[0]!, start: ['b', at, 'cut'], frames: 34 - at }
-    initial.sounds.push({ ...sound, id: 'first', track: 'dialogue', start: ['a', 0, 'cut'], frames: 40 + at, cutEnd: true })
-    const { first, own, b } = played(editCut(initial, action))
+  ])('has the sounds of two clips go on meeting where a person had them meet, %i frames from the cut: %j', (at, action) => {
+    const { first, own, b } = played(editCut(met(at), action))
     expect([first![0]! + first![1]!, own![0]]).toEqual([b![0]! + at, b![0]! + at])
+  })
+
+  it.each<[string, EditAction]>([
+    ['trimmed back', { type: 'trimSound', sound: 'first', frames: 40 }],
+    ['moved', { type: 'moveSound', sound: 'first', start: 1 }],
+    ['unlinked', { type: 'unlinkSound', sound: 'first' }],
+    ['deleted', { type: 'deleteSound', sound: 'first' }],
+    ['taken out with its clip', { type: 'rippleDelete', clip: 'a' }],
+  ])('has a sound begin with its picture again once the one it met is %s', (_, action) => {
+    const offset = (value: Cut) => {
+      const { own, b } = played(editCut(value, { type: 'trimStart', clip: 'b', frames: 36 }))
+      return own![0]! - b![0]!
+    }
+    expect([offset(met(6)), offset(editCut(met(6), action))]).toEqual([6, 2])
+  })
+
+  it('has a sound end with its picture again once the one it met is trimmed away', () => {
+    const ends = (value: Cut) => played(editCut(value, { type: 'rippleTrim', clip: 'a', frames: 36 })).first![1]
+    expect([ends(met(-7)), ends(editCut(met(-7), { type: 'trimSound', sound: 'own', start: 35 }))]).toEqual([29, 33])
+  })
+
+  it.each<[string, EditAction[], EditAction[], met: string]>([
+    [
+      'of another kind on another track',
+      [{ type: 'deleteSound', sound: 'first' }],
+      [
+        { type: 'linkSound', sound: 'door', clip: 'a' },
+        { type: 'moveSound', sound: 'door', start: 36 },
+      ],
+      'own',
+    ],
+    [
+      'of a clip that is not beside its own',
+      [
+        { type: 'detachAudio', clip: 'c', nextId: 'third' },
+        { type: 'trimSound', sound: 'third', start: 86 },
+      ],
+      [{ type: 'trimSound', sound: 'first', frames: 86 }],
+      'third',
+    ],
+  ])('does not tie the beginning of a sound to the end of one %s', (_, before, actions, id) => {
+    const initial = before.reduce(editCut, met(6))
+    const next = actions.reduce(editCut, initial)
+    const { [id]: sound, ...others } = played(next)
+    expect(Object.values(others).map((other) => other![0]! + other![1]!)).toContain(sound![0])
+    expect(next.sounds.find((item) => item.id === id)).toEqual(initial.sounds.find((item) => item.id === id))
+  })
+
+  it('changes nothing about a sound on a locked track when the one it met is trimmed away', () => {
+    const initial: Cut = { ...met(-7), locked: ['ambience'] }
+    const next = editCut(initial, { type: 'trimSound', sound: 'own', start: 35 })
+    expect(next.sounds.at(-1)).toEqual(initial.sounds.at(-1))
+  })
+
+  it.each<[string, EditAction, EditAction]>([
+    ['speed', { type: 'setSpeed', clip: 'b', speed: 6 }, { type: 'setSpeed', clip: 'b', speed: 1.5 }],
+    ['trim of its end', { type: 'rippleTrim', clip: 'b', frames: 5 }, { type: 'rippleTrim', clip: 'b', frames: 40 }],
+  ])('does not hear a sound that begins after its cut once the clip ends before that, and brings it back: %s', (_, there, back) => {
+    // It ends with its words, or with the clip.
+    for (const frames of [13, 25]) {
+      const initial = editCut(met(15), { type: 'trimSound', sound: 'own', frames })
+      const short = editCut(initial, there)
+      expect(played(short).own).toBeUndefined()
+      expect(editCut(short, back).sounds[0]).toEqual(initial.sounds[0])
+    }
+  })
+
+  it('shows both halves of what is said across a split, and has either checked without the other', () => {
+    const halves = (...actions: EditAction[]) => {
+      const { captions } = playedCut(actions.reduce(editCut, scene()))
+      return captions.filter(({ id }) => id !== 'typed').map(({ start, frames, text, review }) => [start, frames, text, review ?? false])
+    }
+    const split: EditAction = { type: 'split', clip: 'b', at: 10, nextId: 'b2' }
+    expect(halves(split)).toEqual([
+      [44, 6, '船来了', false],
+      [50, 6, '船来了', false],
+    ])
+    expect(halves(split, { type: 'rippleDelete', clip: 'b2' })).toEqual([[44, 6, '船来了', true]])
+    expect(halves(split, { type: 'exclude', clip: 'b' })).toEqual([[40, 6, '船来了', true]])
+    // Shortened before that, the clip ends with a part of the words.
+    const short: EditAction = { type: 'rippleTrim', clip: 'b', frames: 14 }
+    expect(halves({ type: 'trimSound', sound: 'own', frames: 46 }, short, split)).toEqual([
+      [44, 6, '船来了', false],
+      [50, 4, '船来了', true],
+    ])
   })
 
   const ringing: EditAction = { type: 'rippleTrim', clip: 'b', frames: 25 }
@@ -643,6 +762,17 @@ describe('an edit of a clip', () => {
       [ringing, { type: 'trimSound', sound: 'own', frames: 36 }, { type: 'rippleTrim', clip: 'b', frames: 20 }],
       'own',
       [34, 31, 21],
+    ],
+    [
+      'trimmed past its clip and back',
+      [
+        { type: 'trimSound', sound: 'own', frames: 56 },
+        { type: 'trimSound', sound: 'own', start: 82 },
+        { type: 'trimSound', sound: 'own', start: 34 },
+        { type: 'rippleTrim', clip: 'b', frames: 45 },
+      ],
+      'own',
+      [34, 61, 21],
     ],
     ['moved', [waiting, { type: 'moveSound', sound: 'slam', start: 38 }], 'slam', [38, 5, 67]],
     ['linked to another clip', [waiting, { type: 'linkSound', sound: 'slam', clip: 'c' }], 'slam', [40, 5, 67]],

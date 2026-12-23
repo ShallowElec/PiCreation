@@ -28,7 +28,7 @@ it('takes a file into the cut to its last whole frame, where its length times th
 
 it.each([25, 30, 60])('leaves a film of whole takes fit for export at %i frames per second, and back at 24', (fps) => {
   const ids = Array.from({ length: 20 }, (_, i) => `clip-${i}`)
-  const own = ids.map((id): SoundClip => ({ ...sound, id: `own-${id}`, start: [id, 0, 'cut'], frames: 121, cutEnd: true }))
+  const own = ids.map((id): SoundClip => ({ ...sound, id: `own-${id}`, start: [id, 0, 'cut', 'own'], frames: 121, cutEnd: true }))
   const initial: Cut = {
     ...film(
       ids.map((id) => clip(id)),
@@ -56,7 +56,7 @@ it.each([25, 30, 60])('leaves no gap where a clip and its sounds were split, at 
   const initial = film(
     [clip('first', 0, 13), clip('second', 10, 80)],
     [
-      { ...sound, id: 'own', start: ['second', -6, 'cut'], frames: 80 },
+      { ...sound, id: 'own', start: ['second', -6, 'cut', 'own'], frames: 80 },
       { ...sound, id: 'slam', start: ['second', 5, 'picture'], frames: 50, source: take, inFrame: 15 },
     ],
   )
@@ -93,7 +93,7 @@ it('keeps what a cut says of its sounds and captions besides their places', () =
     ...film(
       [clip('first', 0, 24 * n), { ...clip('second', 0, 48 * n), volume: 0.6 }],
       [
-        { ...sound, id: 'own', start: ['second', 0, 'cut'], frames: 48 * n, cutEnd: true },
+        { ...sound, id: 'own', start: ['second', 0, 'cut', 'own'], frames: 48 * n, cutEnd: true },
         { ...sound, id: 'behind', start: ['second', 12 * n, 'apart'], frames: 24 * n, source: wav, inFrame: 4 * n },
       ],
     ),
@@ -110,7 +110,7 @@ it('changes what stands on a clip that is left out as it would with the clip', (
   const initial = film(
     [clip('first', 10, 41), clip('second', 10, 36), clip('third')],
     [
-      { ...sound, id: 'own', start: ['second', 0, 'cut'], frames: 36, cutEnd: true },
+      { ...sound, id: 'own', start: ['second', 0, 'cut', 'own'], frames: 36, cutEnd: true },
       { ...sound, id: 'voice', start: ['second', 20], frames: 60, source: wav, inFrame: 5 },
     ],
   )

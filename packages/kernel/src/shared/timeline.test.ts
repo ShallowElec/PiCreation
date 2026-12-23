@@ -18,7 +18,7 @@ it('gives everything its frame of the cut, and a clip’s own sound the file of 
   const played = playedCut(
     cut({
       sounds: [
-        { ...sound, start: ['b', -6, 'cut'] },
+        { ...sound, start: ['b', -6, 'cut', 'own'] },
         { ...recorded, id: 'music', track: 'music', start: 10 },
       ],
       captions: [
@@ -43,10 +43,10 @@ it('gives everything its frame of the cut, and a clip’s own sound the file of 
 })
 
 it.each<[string, Cut['sounds'][number], object]>([
-  ['before the cut begins', { ...sound, start: ['a', -6, 'cut'] }, { start: 0, inFrame: 24, frames: 14 }],
-  ['before the file of its clip begins', { ...sound, start: ['b', -20, 'cut'] }, { start: 32, inFrame: 0, frames: 16 }],
+  ['before the cut begins', { ...sound, start: ['a', -6, 'cut', 'own'] }, { start: 0, inFrame: 24, frames: 14 }],
+  ['before the file of its clip begins', { ...sound, start: ['b', -20, 'cut', 'own'] }, { start: 32, inFrame: 0, frames: 16 }],
   ['before its own file begins', { ...recorded, start: 10, inFrame: -8, speed: 2 }, { start: 14, inFrame: 0, frames: 16 }],
-  ['after its file ends', { ...sound, start: ['b', 0, 'cut'], frames: 200 }, { start: 48, inFrame: 24, frames: 144 }],
+  ['after its file ends', { ...sound, start: ['b', 0, 'cut', 'own'], frames: 200 }, { start: 48, inFrame: 24, frames: 144 }],
 ])('plays nothing of a sound %s', (_, item, played) => {
   expect(playedCut(cut({ sounds: [item] })).sounds).toMatchObject([played])
 })
@@ -54,7 +54,7 @@ it.each<[string, Cut['sounds'][number], object]>([
 it.each<[string, Partial<Cut>, Cut['sounds'][number]['start']]>([
   ['on the clip it begins over', { captions: [{ ...caption, start: 95 }] }, ['b', 47]],
   ['on the last clip, when it begins after that', { captions: [{ ...caption, start: 150 }] }, ['c', 54]],
-  ['on the clip it belongs to, however far from it', { sounds: [{ ...recorded, start: ['b', 60, 'cut'] }] }, ['b', 60, 'cut']],
+  ['on the clip it belongs to, however far from it', { sounds: [{ ...recorded, start: ['b', 60, 'apart'] }] }, ['b', 60, 'apart']],
   ['on the sound it belongs to', { sounds: [{ ...recorded, start: 40 }], captions: [{ ...caption, start: 50, soundId: 's' }] }, ['s', 10]],
   ['at a frame of the cut, on a track that is not in sync', { sounds: [{ ...recorded, start: ['b', 2] }], sync: [] }, 50],
   ['at a frame of the cut, while no clip is played', { clips: [clip('a', { excluded: true })], captions: [{ ...caption, start: 7 }] }, 7],
@@ -85,6 +85,8 @@ it.each<[string, Partial<Cut>, string]>([
     '找不到所在片段',
   ],
   ['a sound with nothing to play', { sounds: [{ ...sound, start: ['a', 0] }] }, '声音缺少素材'],
+  ['a sound without a file on a clip whose own it does not say it is', { sounds: [{ ...sound, start: ['a', 0, 'cut'] }] }, '声音缺少素材'],
+  ['a clip’s own sound with another file', { sounds: [{ ...recorded, start: ['a', 0, 'cut', 'own'] }] }, '声音缺少素材'],
   ['two things of one id', { sounds: [{ ...recorded, id: 'a', start: 0 }] }, '时间线片段重复'],
 ])('refuses a cut with %s', (_, over, message) => {
   expect(cutSchema.safeParse(cut(over)).error?.issues).toEqual([expect.objectContaining({ message })])

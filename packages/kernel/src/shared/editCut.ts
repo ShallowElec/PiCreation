@@ -6,13 +6,14 @@ import {
   fitsSource,
   framesLeft,
   inPointAfter,
+  intoClip,
   laidOut,
   pictureLength,
-  playedCut,
   settled,
   tied,
 } from './timeline'
 import type {
+  Caption,
   Cut,
   CutPlace,
   FilmClip,
@@ -134,49 +135,96 @@ function withSound(cut: Cut, next: SoundClip, to: (n: number) => number): Cut {
 const ofClip = ({ source, speed = 1 }: SoundClip, clip: FilmClip) =>
   !source || (source.asset === clip.source?.asset && speed === clip.speed)
 
-/** A sound with the frame its place asks for, it as the timeline shows it, which a person moves or trims, and its clip. */
-function soundAt(cut: Cut, id: string) {
-  const { clips, sounds } = laidOut(cut)
-  const { item: sound, start, drawn: shown } = sounds.get(id) ?? fail('找不到声音片段')
-  return { sound, start, shown, clip: clips.get(tied(sound.start)?.[0] ?? '') }
+/** The place of a sound that belongs to the clip `id`. One without a file is that clip's own. */
+const tie = ({ source }: Pick<SoundClip, 'source'>, id: string, n: number, keeps: 'cut' | 'picture' | 'apart'): SoundClip['start'] =>
+  source ? [id, n, keeps] : [id, n, keeps, 'own']
+
+type Laid = Pick<ReturnType<typeof laidOut>, 'clips' | 'sounds'>
+/** Which ends of a sound. */
+interface Ends {
+  start: boolean
+  end: boolean
 }
 
-/** Where `at` is on `clip`, for a sound that a person has put there. */
-const on = (clip: PlayedClip | undefined, at: number): SoundClip['start'] => (clip ? [clip.id, at - clip.start, 'cut'] : at)
+/** A sound with the frame its place asks for, it as the timeline shows it, which a person moves or trims, and its clip. */
+function soundAt(cut: Cut, id: string) {
+  const laid = laidOut({ ...cut, captions: [] })
+  const { item: sound, start, drawn: shown } = laid.sounds.get(id) ?? fail('找不到声音片段')
+  return { sound, start, shown, clip: laid.clips.get(tied(sound.start)?.[0] ?? ''), laid }
+}
 
 /**
- * `cut` with `next` for a sound whose start or end a person has just put where it is, or both, which decides what that keeps to.
- * One at its clip's own or outside the clip goes with the cut. So does one that meets a sound of another clip, as in a J- or
- * L-cut, and that one's with it. Any other stays with the picture, and so does the end of another file outside the clip: what is
- * said in it is not cut off because it goes on longer. What was said at the frame `skip` is said at the beginning now.
+ * The sounds that begin, and those that end, where one of the clip beside theirs ends or begins, elsewhere than at the cut, as in
+ * a J- or L-cut. Both lie on one track, or both are their clips' own.
  */
-function put(cut: Cut, next: SoundClip, skip: number, ends = { start: true, end: true }): Cut {
-  const result = withSound(cut, next, (n) => n - skip)
-  const { clips, sounds } = laidOut(result)
-  const [id = '', , kept] = tied(next.start) ?? []
-  const clip = clips.get(id)
-  if (!clip) return result
-  const { cutEnd, ...rest } = next
-  const { start } = sounds.get(next.id)!
-  const [end, stop] = [start + next.frames, endOf(clip)]
-  const apart = end <= clip.start ? clip.start : start >= stop ? stop : undefined
-  const by = kept === 'apart' ? { start: true, end: true } : ends
-  let first = by.start ? start <= clip.start : kept === 'cut'
-  let last = by.end ? end === stop || (end > stop && ofClip(next, clip)) : cutEnd
-  const others = result.sounds.map((other): SoundClip => {
-    const [on, n = 0, keeps] = tied(other.start) ?? []
-    const played = sounds.get(other.id)?.played
-    if (apart !== undefined || !played || !on || on === id || keeps === 'apart') return other
-    const [before, behind] = [by.start && endOf(played) === start, by.end && played.start === end]
-    first ||= before
-    last ||= behind
-    return { ...other, ...(before && { cutEnd: true as const }), ...(behind && n > 0 && { start: [on, n, 'cut'] as const }) }
+function joints({ clips, sounds }: Laid) {
+  const joined = { start: new Set<string>(), end: new Set<string>() }
+  const linked = [...sounds.values()].flatMap(({ item, played }) => {
+    const [id, , keeps] = tied(item.start) ?? []
+    return played && id !== undefined && keeps !== 'apart' ? { item, played, id } : []
   })
-  const placed: SoundClip =
-    apart === undefined
-      ? { ...rest, start: [id, start - clip.start, first ? 'cut' : 'picture'], ...(last && { cutEnd: true }) }
-      : { ...rest, start: [id, start - apart, 'apart'] }
-  return { ...result, sounds: others.map((other) => (other.id === next.id ? placed : other)) }
+  const on = Map.groupBy(linked, ({ id }) => id)
+  const playing = [...clips.values()].filter((clip) => !clip.excluded)
+  for (const [i, clip] of playing.entries())
+    for (const left of on.get(clip.id) ?? [])
+      for (const right of on.get(playing[i + 1]?.id ?? '') ?? []) {
+        if (endOf(left.played) !== right.played.start || right.played.start === endOf(clip)) continue
+        if (left.item.track !== right.item.track && (left.item.source || right.item.source)) continue
+        joined.end.add(left.item.id)
+        joined.start.add(right.item.id)
+      }
+  return joined
+}
+
+/**
+ * `cut`, which was laid out as `before` until a person put the `ends` of the sound `id` where they are, or took something out,
+ * with what those ends keep to. One at its clip's own or outside the clip goes with the cut, and so does one that meets a sound
+ * of the clip beside it. Any other stays with the picture, and so does the end of another file outside the clip: what is said
+ * in it is not cut off because it goes on longer. An end that meets another now, or no longer does, is decided with that, but on
+ * a locked track.
+ */
+function decided(cut: Cut, before: Laid, id?: string, ends?: Ends): Cut {
+  const laid = laidOut({ ...cut, captions: [] })
+  const [was, is] = [joints(before), joints(laid)]
+  const sounds = cut.sounds.map((sound): SoundClip => {
+    const [on = '', n = 0, keeps] = tied(sound.start) ?? []
+    const clip = laid.clips.get(on)
+    const changed = (end: 'start' | 'end') => was[end].has(sound.id) !== is[end].has(sound.id) && !cut.locked.includes(sound.track)
+    const by = sound.id === id ? ends! : { start: changed('start'), end: changed('end') }
+    if (!clip || !keeps || keeps === 'apart' || (!by.start && !by.end)) return sound
+    const { cutEnd, ...rest } = sound
+    const past = n + sound.frames - clip.frames
+    const first = by.start ? n <= 0 || is.start.has(sound.id) : keeps === 'cut'
+    const last = by.end ? past === 0 || (past > 0 && ofClip(sound, clip)) || is.end.has(sound.id) : cutEnd
+    return { ...rest, start: tie(sound, on, n, first ? 'cut' : 'picture'), ...(last && { cutEnd: true }) }
+  })
+  return { ...cut, sounds }
+}
+
+/**
+ * `cut` with `next` for the sound `was`, of which a person has just put those `ends` where they are: it begins at the frame `at`,
+ * and belongs to `clip` or to none. What was said at the frame `skip` is said at the beginning now.
+ */
+function put(
+  cut: Cut,
+  was: Pick<ReturnType<typeof soundAt>, 'sound' | 'laid'>,
+  { cutEnd, ...next }: SoundClip,
+  at: number,
+  clip: PlayedClip | undefined,
+  skip: number,
+  ends: Ends = { start: true, end: true },
+): Cut {
+  const placed = (start: SoundClip['start'], end = false) =>
+    withSound(cut, { ...next, start, ...(end && { cutEnd: true }) }, (n) => n - skip)
+  // One that begins before the cut keeps its place until its start is put somewhere.
+  if (!clip) return decided(placed(at < 0 ? next.start : at), was.laid)
+  const stop = endOf(clip)
+  const apart = at + next.frames <= clip.start ? clip.start : at >= stop ? stop : undefined
+  if (apart !== undefined) return decided(placed(tie(next, clip.id, at - apart, 'apart')), was.laid)
+  const kept = tied(was.sound.start)?.[2] ?? 'apart'
+  if (kept === 'apart') ends = { start: true, end: true }
+  const start = tie(next, clip.id, at - clip.start, ends.start || kept === 'apart' ? 'cut' : kept)
+  return decided(placed(start, cutEnd), was.laid, next.id, ends)
 }
 
 /**
@@ -214,8 +262,9 @@ function withClip(cut: Cut, index: number, next: FilmClip, by: number, others?: 
     const carried: SoundClip = {
       ...sound,
       ...(source && { inFrame: inFrame + passed, speed: own ? next.speed : speed }),
-      start: [id, from, keeps!],
-      frames: slower !== 1 && sound.frames > 0 ? Math.max(1, frames) : frames,
+      start: tie(sound, id, from, keeps!),
+      // Of what is heard over the picture something is left at any speed. Between a cut and the picture there may be nothing.
+      frames: slower !== 1 && sound.frames > 0 && keeps === 'picture' && !cutEnd ? Math.max(1, frames) : frames,
     }
     return withSound(result, carried, to)
   }, changed)
@@ -280,29 +329,43 @@ function applied(cut: Cut, action: EditAction): Cut {
       transitionFrames: 0,
       ...(detached(cut).has(clip.id) && { volume: 0 }),
     }
+    let made = 0
+    const fresh = () => {
+      for (;;) {
+        const id = `${right.id}-${++made}`
+        if (!uses(cut, id)) return id
+      }
+    }
     // Sounds of the clip are cut with it. Everything else goes to the half under its start.
     const halves = new Map<string, SoundClip>()
     const sounds = cut.sounds.flatMap((sound): SoundClip | SoundClip[] => {
       const [on, n = 0, keeps = 'cut'] = tied(sound.start) ?? []
       if (on !== clip.id) return sound
       const from = keeps === 'apart' ? 0 : at
-      if (n >= from) return { ...sound, start: [right.id, n - from, keeps] }
+      if (n >= from) return { ...sound, start: tie(sound, right.id, n - from, keeps) }
       if (keeps === 'apart' || n + sound.frames <= at) return sound
-      const id = nextTimelineId({ ...cut, sounds: [...cut.sounds, ...halves.values()] }, right.id)
-      const half: SoundClip = { ...later(cut, sound, at - n, n + sound.frames - at), id, start: [right.id, 0, 'cut'], fadeIn: 0 }
+      const start = tie(sound, right.id, 0, 'cut')
+      const half: SoundClip = { ...later(cut, sound, at - n, n + sound.frames - at), id: fresh(), start, fadeIn: 0 }
       halves.set(sound.id, half)
       return [{ ...sound, frames: at - n, cutEnd: true, fadeOut: 0 }, half]
     })
-    // What is said in one goes to the half in which it begins, and is shown as long as before.
+    // A caption goes with its words. One across the cut stands on both halves, each with all of its words and as far as they are
+    // heard there, so that it is whole again with its sound.
     const spoken = settled({ ...cut, sync: [...cut.sync, 'captions'] }).captions
-    const captions = spoken.map((caption, i) => {
+    const captions = spoken.flatMap((caption, i): Caption | Caption[] => {
       const half = halves.get(caption.soundId ?? '')
       const n = half && after(caption, caption.soundId!)
       if (n === undefined) return cut.captions[i]!
       const first = cut.sounds.find((sound) => sound.id === caption.soundId)!.frames - half!.frames
-      if (n >= first) return { ...caption, soundId: half!.id, start: [half!.id, n - first] as [string, number] }
-      const over = Math.max(0, n + caption.frames - first)
-      return { ...caption, frames: caption.frames - over, ...(over && { trail: over + (caption.trail ?? 0) }) }
+      const { lead, trail, ...words } = caption
+      const rest = { ...words, soundId: half!.id, start: [half!.id, n - first] as [string, number], ...(trail && { trail }) }
+      if (n >= first) return { ...rest, ...(lead && { lead }) }
+      return n + caption.frames <= first
+        ? caption
+        : [
+            { ...words, ...(lead && { lead }) },
+            { ...rest, id: fresh() },
+          ]
     })
     const clips = [...cut.clips.slice(0, index), left, right, ...cut.clips.slice(index + 1)]
     return moved({ ...cut, clips, sounds, captions }, clip.id, (n) => (n < at ? [clip.id, n] : [right.id, n - at]))
@@ -322,7 +385,7 @@ function applied(cut: Cut, action: EditAction): Cut {
       if (!gone.has(caption.soundId ?? '') && (typeof caption.start === 'number' || !gone.has(caption.start[0]))) return caption
       return laid?.played ? { ...caption, start: laid.start } : []
     })
-    return { ...cut, clips: cut.clips.filter((_, i) => i !== index), sounds, captions }
+    return decided({ ...cut, clips: cut.clips.filter((_, i) => i !== index), sounds, captions }, laidOut(cut))
   }
   if (action.type === 'trimStart') {
     const [clip, index] = item(cut.clips, action.clip, '画面片段')
@@ -383,25 +446,21 @@ function applied(cut: Cut, action: EditAction): Cut {
     if (clip.excluded) fail('不能分离已排除镜头')
     if (clip.source?.kind !== 'video') fail('镜头没有可分离原声')
     if (clip.volume === 0) fail('镜头已静音')
-    if (cut.sounds.some((sound) => tied(sound.start)?.[0] === clip.id && (!sound.source || sound.source.asset === clip.source!.asset)))
-      fail('镜头原声已分离')
-    const { clips, sounds } = playedCut(cut)
-    const over = clips.find((played) => played.id === clip.id)!
-    const vacant = audioTracks.filter(
-      (track) => !sounds.some((sound) => sound.track === track && sound.start < endOf(over) && endOf(sound) > over.start),
+    const laid = laidOut(cut)
+    const linked = cut.sounds.filter((sound) => tied(sound.start)?.[0] === clip.id)
+    if (linked.some(({ id, source }) => (source ? source.asset === clip.source!.asset : laid.sounds.has(id)))) fail('镜头原声已分离')
+    // One of which edits have left nothing can't be reached in the timeline. It is there again, with its words.
+    const lost = linked.find(({ source }) => !source)
+    const over = laid.clips.get(clip.id)!
+    const heard = [...laid.sounds.values()].flatMap(({ played }) => played ?? [])
+    const vacant = [...(lost ? [lost.track] : []), ...audioTracks].filter(
+      (track) => !heard.some((sound) => sound.track === track && sound.start < endOf(over) && endOf(sound) > over.start),
     )
     const track: SoundClip['track'] | undefined = vacant.find((candidate) => !cut.locked.includes(candidate))
     if (track === undefined) fail(vacant.length ? '轨道已锁定' : '当前时间没有可用音轨')
-    const sound: SoundClip = {
-      id: unused(cut, action.nextId),
-      track: track!,
-      start: [clip.id, 0, 'cut'],
-      frames: clip.frames,
-      cutEnd: true,
-      volume: clip.volume,
-      fadeIn: 0,
-      fadeOut: 0,
-    }
+    const whole = { track: track!, start: tie({}, clip.id, 0, 'cut'), frames: clip.frames, cutEnd: true } as const
+    if (lost) return withSound(cut, { ...lost, ...whole }, (n) => n + intoClip(tied(lost.start)!, clip))
+    const sound: SoundClip = { ...whole, id: unused(cut, action.nextId), volume: clip.volume, fadeIn: 0, fadeOut: 0 }
     return { ...cut, sounds: [...cut.sounds, sound] }
   }
   if (action.type === 'addSound') {
@@ -411,19 +470,20 @@ function applied(cut: Cut, action: EditAction): Cut {
     return { ...cut, sounds: [...cut.sounds, action.sound] }
   }
   if (action.type === 'replaceSound') {
-    const { sound, start, shown, clip } = soundAt(cut, action.sound)
+    const was = soundAt(cut, action.sound)
+    const { sound, start, shown, clip } = was
     const { source } = action
     if (source.kind !== 'audio') fail('只能更换音频素材')
     if (source.asset === sound.source?.asset) return cut
     const frames = framesLeft({ source, inFrame: 0 }, cut.fps)
     if (frames < 1 || frames === Infinity) fail('素材没有可用时长')
-    const next = { ...sound, start: on(clip, shown.start), source, inFrame: 0, frames, speed: 1 }
-    const replaced = put(cut, next, shown.start - start)
+    const replaced = put(cut, was, { ...sound, source, inFrame: 0, frames, speed: 1 }, shown.start, clip, shown.start - start)
     const captions = replaced.captions.map((caption) => (caption.soundId === sound.id ? { ...caption, review: true } : caption))
     return { ...replaced, captions }
   }
   if (action.type === 'moveSound' || action.type === 'linkSound' || action.type === 'unlinkSound') {
-    const { sound, start, shown, clip } = soundAt(cut, action.sound)
+    const was = soundAt(cut, action.sound)
+    const { sound, start, shown, clip } = was
     const { source, inFrame, speed, frames } = {
       ...shown,
       ...(action.type === 'moveSound' && action.inFrame !== undefined && { inFrame: action.inFrame }),
@@ -435,11 +495,13 @@ function applied(cut: Cut, action: EditAction): Cut {
     sourceWindow(cut, { ...shown, inFrame })
     if (!source && target !== clip?.id) fail('声音缺少素材')
     // A clip's own sound heard at another time is no longer in step with it, and gets what says so.
-    const next = { ...sound, ...(source && { source, inFrame, speed }), frames, start: on(laidOut(cut).clips.get(target ?? ''), at) }
-    return put(cut, next, shown.start - start + nearest((inFrame - shown.inFrame) / speed))
+    const next = { ...sound, ...(source && { source, inFrame, speed }), frames }
+    const skip = shown.start - start + nearest((inFrame - shown.inFrame) / speed)
+    return put(cut, was, next, at, was.laid.clips.get(target ?? ''), skip)
   }
   if (action.type === 'trimSound') {
-    const { sound, start, shown, clip } = soundAt(cut, action.sound)
+    const was = soundAt(cut, action.sound)
+    const { sound, start, shown, clip } = was
     const from = nonnegative(action.start ?? shown.start)
     const to = from + positive(action.frames ?? endOf(shown) - from)
     sourceWindow(cut, later(cut, shown, from - shown.start, to - from))
@@ -447,25 +509,24 @@ function applied(cut: Cut, action: EditAction): Cut {
     const ends = { start: from !== shown.start, end: to !== endOf(shown) }
     const skip = ends.start ? from - start : 0
     const next = later(cut, sound, skip, (ends.end ? to : start + sound.frames) - start - skip)
-    // One without a clip that goes on past a clip that is left out would be left out with it once it ends sooner.
-    const placed = ends.start || (!clip && start >= 0) ? { ...next, start: on(clip, from) } : next
-    return put(cut, placed, skip, ends)
+    return put(cut, was, next, start + skip, clip, skip, ends)
   }
   if (action.type === 'deleteSound') {
     const [sound] = item(cut.sounds, action.sound, '声音片段')
-    const { clips, captions } = laidOut(cut)
-    const clip = clips.get(typeof sound.start === 'number' ? '' : sound.start[0])
-    return {
+    const laid = laidOut(cut)
+    const clip = laid.clips.get(typeof sound.start === 'number' ? '' : sound.start[0])
+    const left: Cut = {
       ...cut,
       sounds: cut.sounds.filter((other) => other !== sound),
       captions: cut.captions.flatMap((caption) => {
         if (caption.soundId !== sound.id && after(caption, sound.id) === undefined) return caption
-        const laid = captions.get(caption.id)
-        if (!laid) return []
-        const { soundId: _gone, ...free } = laid.drawn
+        const shown = laid.captions.get(caption.id)?.drawn
+        if (!shown) return []
+        const { soundId: _gone, ...free } = shown
         return { ...free, start: clip ? [clip.id, free.start - clip.start] : free.start, review: true }
       }),
     }
+    return decided(left, laid)
   }
   if (action.type === 'addCaption') {
     unused(cut, action.caption.id)
@@ -484,7 +545,7 @@ function applied(cut: Cut, action: EditAction): Cut {
     const frames = action.type === 'moveCaption' ? drawn.frames : positive(action.frames ?? endOf(drawn) - start)
     return { ...cut, captions: replaceAt(cut.captions, index, { ...shown, start, frames }) }
   }
-  const { shown } = soundAt(cut, action.sound)
+  const { shown, laid } = soundAt(cut, action.sound)
   const picture = pictureLength(cut)
   if (action.fix === 'moveEarlier') {
     const latest = nonnegative(picture - shown.frames, '画面长度不足以容纳这段声音')
@@ -503,6 +564,10 @@ function applied(cut: Cut, action: EditAction): Cut {
     return on === id && sound.cutEnd && n + sound.frames === frames ? { ...sound, frames: sound.frames + missing } : sound
   })
   const longer = { ...cut, clips: replaceAt(cut.clips, last, ending), sounds }
-  // It stays where it is, also when it kept its distance from the end of the picture.
-  return applied(longer, { type: 'moveSound', sound: action.sound, start: shown.start })
+  // What lies behind the picture, at a distance from its end, stays where it is, and may be over that now.
+  const over = { ...laid.clips.get(id)!, frames: ending.frames }
+  return [...laid.sounds.values()].reduce((next, { item, start }) => {
+    const [on, n = 0, keeps] = tied(item.start) ?? []
+    return on === id && keeps === 'apart' && n >= 0 ? put(next, { sound: item, laid }, item, start, over, 0) : next
+  }, longer)
 }
