@@ -65,6 +65,8 @@ export class MachineBilling {
   #busySince: number | null = null
   /** The project that last ran something on the machine, which its standing time is charged to. */
   #project: string | undefined
+  /** Standing seconds an ended session could not charge, as with the disk full: charged with the next. */
+  #owed = 0
   /** The charge under way, which the next one waits for, so no standing second is charged twice. */
   #charging: Promise<void> = Promise.resolve()
 
@@ -139,17 +141,17 @@ export class MachineBilling {
 
   /** Charges the standing time not yet charged; what cannot be charged now is tried again next time. */
   settle(): Promise<void> {
-    return this.#session ? this.#settle(this.#session, this.#d.upTo()) : this.#charging
+    return this.#settle(this.#session, this.#d.upTo())
   }
 
-  /** Charges the standing time of `session` not yet charged, up to `at`, once the charge before is done. */
-  #settle(session: Session, at: number): Promise<void> {
+  /** Charges the standing time of `session` not yet charged, up to `at`, and what is owed, once the charge before is done. */
+  #settle(session: Session | null, at: number, last = false): Promise<void> {
     this.#charging = this.#charging.then(async () => {
       const { name, rate } = this.#d.machine()
       if (!rate) return
-      const seconds = this.#standing(session, at) - session.charged
-      if (seconds <= 0) return
-      const cost = [costOf(rate, seconds)]
+      const fresh = session ? Math.max(0, this.#standing(session, at) - session.charged) : 0
+      if (fresh + this.#owed <= 0) return
+      const cost = [costOf(rate, fresh + this.#owed)]
       try {
         // Spent already, so there is nothing to weigh: the person was asked before connecting, at the idle time's worth.
         await this.#d.charge(this.#project, {
@@ -158,8 +160,10 @@ export class MachineBilling {
           estimate: async () => [],
           spend: async () => cost,
         })
-        session.charged += seconds
+        if (session) session.charged += fresh
+        this.#owed = 0
       } catch (error) {
+        if (last) this.#owed += fresh
         this.#d.log(`could not charge the standing time of ${name}: ${error instanceof Error ? error.message : String(error)}`)
       }
     })
@@ -171,7 +175,7 @@ export class MachineBilling {
     const session = this.#session
     if (!session) return this.#charging
     this.#session = null
-    return this.#settle(session, at)
+    return this.#settle(session, at, true)
   }
 }
 
