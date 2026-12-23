@@ -4,14 +4,18 @@
  * person sends to who can help, and nearly always English, so the sentence above it stays the one to read.
  */
 import { useState } from 'react'
-import * as act from './actions'
+import { wordsOf } from '../shared/failure'
 import { Copy, IconButton } from './icons'
 import { toast } from './toast'
 
 export function Said({ text }: { text: string | undefined }) {
   const [open, setOpen] = useState(false)
   if (!text) return null
-  const copy = () => void navigator.clipboard.writeText(text).then(() => toast('已复制详情'), act.failed)
+  const copy = () =>
+    void navigator.clipboard.writeText(text).then(
+      () => toast('已复制详情'),
+      (error: unknown) => toast(wordsOf(error).message),
+    )
   return (
     <div className="said">
       <button type="button" className="chip" aria-expanded={open} onClick={() => setOpen(!open)}>

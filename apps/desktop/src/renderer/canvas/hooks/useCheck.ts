@@ -14,7 +14,7 @@ import {
 import { failedStep } from '@picreation/kernel/shared/steps'
 import { useEffect, useMemo, useState } from 'react'
 import type * as act from '../../actions'
-import { wordsOf } from '../../actions/commands'
+import { wordsOf } from '../../../shared/failure'
 import { api } from '../../bridge'
 import { modelName } from '../../labels'
 import { useEditSteps } from '../../registry'

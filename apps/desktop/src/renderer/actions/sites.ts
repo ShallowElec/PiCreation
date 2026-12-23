@@ -10,7 +10,8 @@ import type { ModelEntry } from '@picreation/plugin-api'
 import { api } from '../bridge'
 import { shell } from '../shell'
 import { toast } from '../toast'
-import { failed, wordsOf } from './commands'
+import { wordsOf } from '../../shared/failure'
+import { failed } from './commands'
 
 /**
  * What a pasted address offers, or why it offers nothing, said for the user: on a capture page, with that page and the

@@ -16,7 +16,8 @@ import { pickPath, serverPath, serverShell, shell } from '../shell'
 import { dropStart, reloadAfter, removeNext, type Store, type ToRemove } from '../store'
 import { keep as keepToast, toast } from '../toast'
 import { saveAll, saveToOpen } from '../unsaved'
-import { failed, Stays, wordsOf } from './commands'
+import { wordsOf } from '../../shared/failure'
+import { failed, Stays } from './commands'
 import { chooseFile, download } from './files'
 
 type Listed = Pick<ProjectSummary, 'dir' | 'name' | 'open'>

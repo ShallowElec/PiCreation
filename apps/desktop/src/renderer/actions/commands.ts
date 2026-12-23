@@ -19,14 +19,14 @@ import { MEDIA_ID } from '@picreation/kernel/shared/mediaId'
 import { NEW_TEXT_MODE, type TextMode } from '@picreation/kernel/shared/text'
 import type { Preferences, Settings } from '@picreation/kernel/shared/api'
 import { PAGE_LINE } from '@picreation/kernel/shared/calls/logs'
-import { inWords, UNKNOWN, type Worded } from '@picreation/kernel/shared/reason'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import type { Declined, Unsaved, UndoOutcome } from '@picreation/kernel/shared/calls/document'
 import type { Step } from '@picreation/kernel/shared/steps'
 import { cellName } from '@picreation/kernel/shared/sweep'
 import { tidyGrowing, tidyMoves, type Move, type TidyTarget } from '@picreation/kernel/shared/tidy'
-import { takenApart } from '../../shared/failure'
+import { wordsOf } from '../../shared/failure'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import { assetsOf, namedHere, placed, settledIn, withoutSources, type Copied } from '../canvas/clipboard'
@@ -60,29 +60,6 @@ function explain(outcome: Extract<Outcome, { ok: false }>, travel: '撤销' | '�
   return '操作未生效，请重试'
 }
 
-/**
- * Why a call to the kernel or the shell failed, with what the system said where the two are apart: the kernel sends them
- * so, and the shell's are in one text (`inFull`), which Electron wraps in "Error invoking remote method".
- */
-function told(error: unknown): Worded {
-  if (error instanceof KernelError) return { message: error.message, ...(error.detail !== undefined && { detail: error.detail }) }
-  const text = error instanceof Error ? error.message : String(error)
-  return takenApart(text.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
-}
-
-/**
- * Why a call to the kernel or the shell failed, in words for the user: the kernel's and the plugins' as they are, and in
- * their place a system error in words or, for an error with no Chinese in it, such as the browser's 「Failed to fetch」,
- * that it did not go through. Its `detail`, which 「详情」 opens beside them (`Said`), is what the system said, as the
- * kernel passed it on, or an error's own words left out of them.
- */
-export function wordsOf(error: unknown): Worded {
-  const { message: said, detail } = told(error)
-  const message = inWords(said) ?? UNKNOWN
-  const left = detail ?? (message === said ? undefined : said)
-  return { message, ...(left !== undefined && { detail: left }) }
-}
-
 /** The page's store, once there is one (`logFrom`): what its person may do, and where a failure's toast leads. */
 let pageStore: Store | undefined
 
@@ -101,11 +78,10 @@ export class Stays extends Error {}
 export function failed(error: unknown): void {
   if (error instanceof Stays) return
   console.error(error)
-  const text = told(error).message
   const store = pageStore
   if (store && error instanceof KernelError && error.code === 'folder-gone') {
     if (folderToast !== undefined) dismiss(folderToast)
-    folderToast = toast(text, OFFER_MS, {
+    folderToast = toast(error.message, OFFER_MS, {
       label: '更改文件夹',
       run: () => jump(store, { ...placeAt('general'), setting: 'projects' }),
     })

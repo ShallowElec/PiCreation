@@ -9,7 +9,8 @@ import { repairPrompt, type Failing } from '../agent/repair'
 import { api } from '../bridge'
 import { holds, type State, type Store } from '../store'
 import { toast } from '../toast'
-import { failed, wordsOf } from './commands'
+import { wordsOf } from '../../shared/failure'
+import { failed } from './commands'
 
 /** How long the notice of a plugin turned on or off offers 撤销. */
 const UNDO_MS = 8000

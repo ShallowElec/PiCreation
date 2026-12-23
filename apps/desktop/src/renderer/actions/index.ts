@@ -37,8 +37,8 @@ export {
   tidy,
   undo,
   undoTurn,
-  wordsOf,
 } from './commands'
+export { wordsOf } from '../../shared/failure'
 export { components, downloads, envs, gpu, library, models } from './library'
 export {
   allRects,

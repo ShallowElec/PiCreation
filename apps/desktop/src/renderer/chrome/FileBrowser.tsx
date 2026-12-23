@@ -10,7 +10,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import type { Folder, FolderEntry, Place } from '@picreation/kernel/shared/api'
 import { OWN_FOLDER } from '@picreation/kernel/shared/calls/files'
 import type { Worded } from '@picreation/kernel/shared/reason'
-import * as act from '../actions'
+import { wordsOf } from '../../shared/failure'
 import { api } from '../bridge'
 import { IconButton, Pencil } from '../icons'
 import { shownPath } from '../labels'
@@ -101,7 +101,7 @@ function Browser({ request, root }: { request: Request; root: string | undefined
         // At first the projects folder, where most things the app asks for are.
         setAt((current) => current ?? places[1]?.path ?? places[0]?.path ?? null)
       },
-      (error: unknown) => setProblem(act.wordsOf(error)),
+      (error: unknown) => setProblem(wordsOf(error)),
     )
   }, [request.machine])
 
@@ -124,7 +124,7 @@ function Browser({ request, root }: { request: Request; root: string | undefined
         const home = roots[0]?.path
         if (last[where] === null && home !== undefined && at !== home) return setAt(home)
         setAnswered(at)
-        setProblem(act.wordsOf(error))
+        setProblem(wordsOf(error))
       },
     )
     return () => {
