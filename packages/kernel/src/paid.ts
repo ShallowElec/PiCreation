@@ -7,6 +7,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import type { Cost, GenerateRequest, JobState, Made } from '@picreation/plugin-api'
 import { unreachable } from '@picreation/provider-kit'
+import { isFull, reasonOf } from './diskFloor'
 import { CLOUD_GRACE_MS, PluginError } from './pluginHost'
 import { PluginGone, RunFailure, Unwatched } from './runs'
 import { KernelError } from './shared/rpc'
@@ -33,6 +34,8 @@ export interface PaidCall {
   submitted(state: JobState): void
   /** See JobContext.ended. */
   ended(): void
+  /** Learns by `price` what a job sent before costs, when the app that sent it wrote down no price. */
+  priced?(price: Price): void
   /** Hears what it made, and answers that for whoever asked for it. */
   finished?(made: Made): Promise<Made>
   /** It came to `error`, which its run would show as `shown`; answers what the run ends with. */
@@ -45,6 +48,11 @@ export interface Followed extends PaidCall {
   /** What it made, at its estimate when the plugin does not say what it cost. */
   finished(made: Made): Promise<Made>
   /**
+   * What is to be put down as spent now that its platform has made it, whatever becomes of that here: what `made` says it
+   * cost, once, so nothing for a job fetched again.
+   */
+  owed(made: Made): Cost[]
+  /**
    * What it made is in the project: answers its id when nothing is left to say, for the write that keeps the results to
    * let go of it (`KeptRuns.set`). One the person had called off stays, for them to hear of it.
    */
@@ -55,7 +63,7 @@ export interface Followed extends PaidCall {
    * What it made could not be kept, for `error`: a job can be fetched again, so it stays, and what came with the answer
    * to its request is lost, though paid for. Answers what the run ends with.
    */
-  unstored(error: unknown): unknown
+  unstored(error: unknown): RunFailure
 }
 
 /** What a request is for, as its run knows it. */
@@ -66,20 +74,20 @@ export class PaidRequests {
   readonly #changed: () => void
   /** Hears that a record could not be written. */
   readonly #error: (error: unknown) => void
-  /** Puts down as spent what a request cost that made nothing to show for it. */
-  readonly #charge: (request: PaidRequest) => void
+  /** Puts down as spent what a request cost that has nothing to show for it. */
+  readonly #spent: (request: PaidRequest) => void
   /** Set as the app quits or the project closes: no request leaves any more, and none under way ends for its run. */
   #held = false
-  #settle: (() => void) | undefined
+  readonly #settling = new Set<() => void>()
 
-  constructor(kept: KeptRuns, changed: () => void, error: (error: unknown) => void, charge: (request: PaidRequest) => void) {
+  constructor(kept: KeptRuns, changed: () => void, error: (error: unknown) => void, spent: (request: PaidRequest) => void) {
     this.#kept = kept
     this.#changed = () => {
-      this.#settle?.()
+      for (const settle of this.#settling) settle()
       changed()
     }
     this.#error = error
-    this.#charge = charge
+    this.#spent = spent
   }
 
   all(): PaidRequest[] {
@@ -114,11 +122,16 @@ export class PaidRequests {
     this.#changed()
   }
 
+  /** Puts down what `request` cost, unless that was done as its platform had made it. */
+  #charge(request: PaidRequest): void {
+    if (!request.charged) this.#spent(request)
+  }
+
   /** `request` was done at its platform, and what it made is not to be had: it is paid for, which the person has yet to hear. */
   expire(request: PaidRequest): void {
     this.#charge(request)
     const { state: _, request: __, of: ___, ...rest } = request
-    this.keep({ ...rest, status: 'expired', at: Date.now() })
+    this.keep({ ...rest, status: 'expired', charged: true, at: Date.now() })
   }
 
   /**
@@ -144,16 +157,32 @@ export class PaidRequests {
    * As `end`, and waits for the requests that left to be answered, at most as long as a platform is given for that:
    * killed with its plugin, one would be neither known to be sent nor known not to be.
    */
-  async hold(): Promise<void> {
+  hold(): Promise<void> {
     this.end()
-    await new Promise<void>((resolve) => {
-      const late = setTimeout(resolve, CLOUD_GRACE_MS)
-      this.#settle = () => {
-        if (this.all().some((r) => r.status === 'sending')) return
+    return this.answered(CLOUD_GRACE_MS)
+  }
+
+  /** How many requests left and have no answer yet: a job is not known by then, and a picture may come with the answer. */
+  get unanswered(): number {
+    return this.all().filter((r) => r.status === 'sending').length
+  }
+
+  /** Waits until every request that left is answered, for `ms` or until `over` at most. */
+  answered(ms: number, over?: AbortSignal): Promise<void> {
+    return new Promise((resolve) => {
+      const done = () => {
         clearTimeout(late)
+        this.#settling.delete(settle)
+        over?.removeEventListener('abort', done)
         resolve()
       }
-      this.#settle()
+      const settle = () => {
+        if (!this.unanswered) done()
+      }
+      const late = setTimeout(done, ms)
+      over?.addEventListener('abort', done, { once: true })
+      this.#settling.add(settle)
+      settle()
     })
   }
 
@@ -199,10 +228,18 @@ export class PaidRequests {
         ...(cost ? { cost } : {}),
       }
     }
+    // What came with the answer to its request is nowhere else, and what a job made is still at its platform.
+    const unstored = (error: unknown): RunFailure => {
+      over()
+      const said = `任务已完成并计费，但结果没有保存：${reasonOf(error)}`
+      if (record?.state !== undefined) return this.#lost(record, to, said, error)
+      release()
+      return new RunFailure(said, { code: 'expired' })
+    }
     let pricing: Promise<void> | undefined
-    const priced = () => {
+    const priced = (by = price) => {
       if (!record || record.cost) return
-      pricing ??= price?.().then((cost) => {
+      pricing ??= by?.().then((cost) => {
         const kept = this.find(id)
         if (!cost || !kept || this.#held) return
         if (record) record = { ...record, cost }
@@ -213,7 +250,6 @@ export class PaidRequests {
       const { gone: _, ...rest } = known
       record = { ...rest, to: { ...known.to, ...to } }
       now({ status: calledOff() ? 'cancelling' : 'sent' })
-      priced()
     }
     signal.addEventListener('abort', cancelling, { once: true })
     return {
@@ -244,6 +280,7 @@ export class PaidRequests {
         priced()
       },
       ended: release,
+      priced,
       finished: async (made) => {
         if (!made.cost) await pricing
         return made.cost || !record?.cost ? made : { ...made, cost: record.cost }
@@ -260,16 +297,25 @@ export class PaidRequests {
         over()
         now({ status: 'made', made, ...(late ? { late } : {}) })
       },
-      unstored: (error) => {
-        over()
-        if (record?.state !== undefined) return this.#lost(record, to, error, error)
-        release()
-        return error
+      owed: ({ cost }) => {
+        if (record?.charged) return []
+        // With no price known there is nothing to put down, and still nothing to pay when it is fetched again.
+        now({ charged: true, ...(cost ? { cost } : {}) })
+        return cost ? [cost] : []
       },
+      unstored,
       failed: (shown, error) => {
+        // As `unstored` answered it, for an edit step, whose requests are stored while its engine is still called.
+        if (error instanceof RunFailure) return error
         over()
         // Not over, but no longer watched: it goes on once the project is opened again.
         if (!record || this.#held || signal.reason instanceof Unwatched) return shown
+        // Its plugin writes nothing before the platform has made it.
+        if (error instanceof PluginError && isFull(error) && !calledOff()) {
+          this.#charge(record)
+          now({ charged: true })
+          return unstored(error)
+        }
         if (error instanceof PluginError && error.code === 'expired') {
           // Its run says so on the card, and one the person had called off says nothing any more.
           if (calledOff() || record.late) this.expire(record)

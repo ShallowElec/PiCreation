@@ -186,6 +186,14 @@ describe('RunQueue', () => {
     expect(next.states()).toEqual([{ node: 'a', state: 'failed', kind: 'generate', message: '显存不足', code: 'out_of_memory' }])
   })
 
+  it('says that the disk is full where a run fails on that, not the system’s words for it, which name a file', async () => {
+    const { runs, states, settle } = queue()
+    const full = Object.assign(new Error("ENOSPC: no space left on device, write '/home/me/x.png'"), { code: 'ENOSPC' })
+    runs.add('a', () => Promise.reject(full), LOCAL_LANE)
+    await settle()
+    expect(states()).toMatchObject([{ state: 'failed', message: '磁盘空间不足，腾出空间后重试' }])
+  })
+
   it('lists the fixes a failure comes with by their labels, and keeps their actions until the node runs again', async () => {
     const { runs, states, settle } = queue()
     const free: Fix = { label: '释放「ComfyUI」占用的 3.0 GB 并重试', action: { kind: 'free', plugin: 'picreation.backend-comfyui' } }

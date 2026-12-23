@@ -10,9 +10,9 @@ export interface Pricing {
 }
 
 /**
- * About what `job` would cost: the backend's check of one request, times the pictures it makes, since each is a request
- * of its own. Null for a model with no price, without asking its backend, because a check can take seconds (a local
- * engine still loading) and a free run has nothing to show.
+ * About what `job` would cost: the backend's check of one request, times the pictures it is still to make, since each is
+ * a request of its own. Null for a model with no price, without asking its backend, because a check can take seconds (a
+ * local engine still loading) and a free run has nothing to show.
  */
 export async function estimate(job: Job, backends: Pricing): Promise<Cost | null> {
   if (!backends.priced(job)) return null
@@ -21,5 +21,5 @@ export async function estimate(job: Job, backends: Pricing): Promise<Cost | null
     (c) => c.cost,
     () => undefined,
   )
-  return cost ? { ...cost, amount: cost.amount * job.recipe.count } : null
+  return cost ? { ...cost, amount: cost.amount * (job.recipe.count - (job.skip ?? 0)) } : null
 }

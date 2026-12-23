@@ -1,5 +1,5 @@
 import type { CheckResult, Cost } from '@picreation/plugin-api'
-import type { BackendInfo, RunState } from '@picreation/kernel/shared/api'
+import { leftOf, type BackendInfo, type RunState } from '@picreation/kernel/shared/api'
 import { currentResult, fitChange, inputEdges, placeOf, readImage, remakesSame, stepChain, sumCosts } from '@picreation/kernel/shared/image'
 import { chain, failedStep } from '@picreation/kernel/shared/steps'
 import { useEffect, useMemo, useState } from 'react'
@@ -84,7 +84,7 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
 
 /**
  * What running each of pictures `ids` once, as it is, would take and cost all together, as their 全部生成 does: the
- * backends' checks summed, a picture's time and cost times how many it makes, with what its edit steps that the run
+ * backends' checks summed, a picture's time and cost times how many it is still to make (`leftOf`), with what its edit steps that the run
  * comes to after take and cost (`stepsCost`). Null until they have answered; a picture without a
  * recipe, or one its backend would not run, adds nothing, as its own run reports what keeps it from running.
  */
@@ -97,7 +97,9 @@ export function useEstimate(store: Store, ids: readonly string[]): { seconds?: n
     return recipe ? [{ id, recipe }] : []
   })
   const stepsKeys = useStore(store, (s) => JSON.stringify(recipes.map(({ id }) => stepsCostKey(s, id))))
+  const left = useStore(store, (s) => recipes.map(({ id, recipe }) => leftOf(s.runs.get(id), recipe.count)).join())
   const key = JSON.stringify([
+    left,
     recipes.map(({ id, recipe }) => [
       id,
       recipe,
@@ -118,7 +120,7 @@ export function useEstimate(store: Store, ids: readonly string[]): { seconds?: n
       })
       void Promise.all([Promise.allSettled(recipes.map(({ id }) => api.check(id))), Promise.all(steps)]).then(([settled, after]) => {
         const fine = settled.flatMap((s, i) =>
-          s.status === 'fulfilled' && s.value.ok ? [{ ...s.value, count: recipes[i]?.recipe.count ?? 1, steps: after[i] ?? NO_STEPS }] : [],
+          s.status === 'fulfilled' && s.value.ok ? [{ ...s.value, count: Number(left.split(',')[i]), steps: after[i] ?? NO_STEPS }] : [],
         )
         const timed = fine.flatMap(({ seconds, count, steps }) => (seconds === undefined ? [] : [seconds * count + (steps.seconds ?? 0)]))
         const costs = sumCosts(

@@ -487,6 +487,7 @@ export function activate(context) {
       estimate: async () => [],
       charged: () => [],
       lostJob: () => undefined,
+      othersJobs: () => [],
       openCosts: () => [],
       generate: () => {},
       runSteps: () => {},

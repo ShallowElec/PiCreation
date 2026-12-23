@@ -423,6 +423,10 @@ const SERVER_EVERY_MS = 1000
 const MATERIALS_EVERY_MS = 1000
 /** How long a person's download waits for the server's worker to answer before they hear it cannot be reached. */
 const SERVER_REACH_MS = 60_000
+/** How long a platform that keeps jobs may take to number one before a person who opens another project is asked to wait. */
+const NUMBERED_MS = 1000
+/** How long that question waits for them, or for the platform's answer. */
+const ANSWERED_MS = 5 * 60_000
 const RUNTIMES_OWNED = '服务器的运行环境由所有者管理'
 const MACHINES_OWNED = '服务器由所有者管理'
 const NO_MATERIALS = '不支持：服务器上还不能使用素材库'
@@ -1283,8 +1287,43 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     return session
   }
 
-  /** Opens the project in `dir`, as the person `account` asked, whose last and recent projects it becomes. */
-  async function openProject(dir: string, name: string, account: string): Promise<void> {
+  /**
+   * Asks the person at page `client` before the project that is open closes on a request that a platform is still
+   * answering, whose picture would be lost with the answer: whether it is to close without waiting for that. The question
+   * ends by itself once the answer is there. With nobody to ask, the answer has as long as closing gives it.
+   */
+  async function leaves(client: string | undefined, account: string): Promise<boolean> {
+    const leaving = session
+    // A platform that keeps jobs answers at once with the job's number, which keeps it.
+    await leaving?.answered(NUMBERED_MS)
+    if (!leaving?.unanswered) return false
+    const over = new AbortController()
+    void leaving.answered(ANSWERED_MS, over.signal).then(() => over.abort())
+    const answer = await asks.ask(
+      {
+        title: `还有 ${leaving.unanswered} 个任务在等结果`,
+        message: '现在切换会丢失还没有收到的结果，平台可能仍会计费。',
+        accept: '仍然切换',
+        decline: '等它完成',
+        danger: true,
+        origin: { kind: 'project', label: '切换项目' },
+        account,
+        timeoutMs: ANSWERED_MS,
+        ...(client === undefined ? {} : { client }),
+      },
+      over.signal,
+    )
+    over.abort()
+    if (answer.action === 'accept') return true
+    if (!leaving.unanswered || answer.action === 'unavailable') return false
+    throw new KernelError('refused', '没有切换项目：还有任务在等结果')
+  }
+
+  /**
+   * Opens the project in `dir`, as the person `account` asked, whose last and recent projects it becomes. `now`, the one
+   * open before closes without waiting for a platform's answer.
+   */
+  async function openProject(dir: string, name: string, account: string, now = false): Promise<void> {
     const at = resolve(dir)
     if (options.project !== undefined && at !== resolve(options.project))
       throw new KernelError('refused', '在服务器上，每个项目在自己的页面里打开')
@@ -1296,7 +1335,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     try {
       const start = await openSession(parts, dir, name)
       const closing = session
-      await closing?.close()
+      await closing?.close(false, now)
       // While the new session starts, no project is open, rather than one that no longer saves what is done to it.
       if (session === closing) session = null
       opened = await start()
@@ -1371,7 +1410,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     current,
     async openProject(dir, name, { principal, client }) {
       if (gateway) return gateway.ask('open', { account: accountOf(principal), dir: resolve(dir) })
-      await openProject(dir, name, accountOf(principal))
+      const account = accountOf(principal)
+      await openProject(dir, name, account, await leaves(client, account))
       emit('project', { by: (principal ?? principals.owner).name, ...(client === undefined ? {} : { client }) })
       return null
     },
@@ -1740,9 +1780,19 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     renameDefaultModel()
     emit('person', { account, settings: settings(account), preferences: preferences(account) })
   })
+  /** Has the open project's owner see to the requests of people who may not open it any more; without any, nothing is asked. */
+  const askPeople = () => {
+    const of = session
+    if (!gateway || !of?.hasRequests) return
+    gateway.ask('people', {}).then(
+      (people) => of.openTo(people),
+      (error: unknown) => logs.add('kernel', 'warn', `could not tell who may open the project: ${String(error)}`),
+    )
+  }
   gateway?.on((message) => {
     if (message.type === 'shutdown' && message.closed !== undefined) emit('closed', message.closed)
     if (message.type === 'revokeAccount') {
+      askPeople()
       // Questions put to their pages end as those pages leave; those for them in particular end only with their access.
       if (message.closed !== undefined) asks.cancel((ask) => ask.account === message.account)
       for (const listener of revokedAccounts) listener(message.account, message.closed)
@@ -1829,6 +1879,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const { sharesChanged } = options
   // Set by `openProject` above, which the narrowing of `session` cannot see.
   const started = session as Session | null
+  askPeople()
   if (sharesChanged && started) {
     const project = started.project.dir
     let told: string | undefined

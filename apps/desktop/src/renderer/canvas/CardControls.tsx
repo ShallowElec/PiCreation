@@ -6,7 +6,7 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { Cost, MediaKind } from '@picreation/plugin-api'
-import { thumbUrl, type BackendInfo, type EnvInfo, type RunState } from '@picreation/kernel/shared/api'
+import { leftOf, thumbUrl, type BackendInfo, type EnvInfo, type OpenRequest, type RunState } from '@picreation/kernel/shared/api'
 import {
   connectedSockets,
   fitBlocker,
@@ -72,7 +72,7 @@ import { useKeyOf } from '../registry'
 import { awaitStart, StartMenu } from '../firstRun/start'
 import { lostJob, quietSample, useProjectSpent, useStore, type State, type Store } from '../store'
 import { toast } from '../toast'
-import { BLOCKED, blockedTip, ORDERS_AGAIN, Stat, Unavailable, WAITS_AGAIN } from '../ui/labels'
+import { BLOCKED, blockedTip, ORDERS_AGAIN, Stat, Unavailable } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { Chip, RunMenu, Text } from './controls'
 import { JoinItems } from './EdgeChip'
@@ -81,6 +81,7 @@ import type { NodeActions } from './ImageNode'
 import { engineBlocker, ModelMenu, PlaceChooser, placeName, recipeRows, runBlocker, taskRows, type PlaceBlocker } from './ModelPicker'
 import {
   againLabel,
+  awayTip,
   checked,
   declared,
   DurationItems,
@@ -95,6 +96,8 @@ import {
   TierItems,
   useServerRate,
   waiting,
+  waitLabel,
+  waitTip,
   type Estimated,
 } from './RecipeBar'
 import { RunStatus } from './RunStatus'
@@ -373,6 +376,10 @@ function inputShortLabel(issue: string): string {
 /** What keeps a picture from running here: where it runs, what it lacks, invalid/missing inputs, or no words. */
 type Stop = PlaceBlocker | 'lacking' | 'prompt' | { input: string }
 
+/** What keeps a run from having `lost`, a job its platform still has: the platform's plugin, which alone can ask for it, is off. */
+const awayStop = (lost: OpenRequest): PlaceBlocker | null =>
+  lost.away ? { reason: blockedTip('off', awayTip(lost)), label: BLOCKED.off, fix: 'engine' } : null
+
 /**
  * What keeps picture `id` from running here (`recipeStop`), then input conflicts or missing required inputs, then
  * whether it has no words (`wordless`), which its run button does not show as a stop, so a click on it asks for them;
@@ -380,7 +387,9 @@ type Stop = PlaceBlocker | 'lacking' | 'prompt' | { input: string }
  */
 function stopOf(store: Store, id: string): Stop | null {
   const p = readImage(store.state.doc.nodes[id])
-  if (!p?.recipe || lostJob(store.state, id)) return null
+  if (!p?.recipe) return null
+  const lost = lostJob(store.state, id)
+  if (lost) return awayStop(lost)
   const recipe = recipeStop(store.state, p.recipe, p.results[p.current]?.made?.provenance)
   if (recipe) return recipe
   const input = cardInputIssue(store.state.backend, p.recipe, connectedSockets(store.state.doc, id))
@@ -1459,7 +1468,8 @@ function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance 
       : undefined
   // Until the backends answer there is no estimate at all: a part of one, the cost a place is known to charge without
   // the time its check tells, would read as the whole.
-  const answered = blocked || needs || silent || input || refusal || !check ? null : checked(check, recipe.count)
+  const left = useStore(store, (s) => leftOf(s.runs.get(id), recipe.count))
+  const answered = blocked || needs || silent || input || refusal || !check ? null : checked(check, left)
   // A platform whose check tells no time still has the time its model's runs here took, as a new picture's button says.
   const usual = useStore(store, (s) => declared(s.backend, s.doc, recipe)?.seconds)
   const making = answered && (answered.seconds === undefined && usual !== undefined ? { ...answered, seconds: usual } : answered)
@@ -1474,7 +1484,9 @@ function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance 
   const unknownCost = !!estimated && !estimated.costs.length && !runsFree(backend, models) && !rate
   // Whatever keeps the recipe from running now, a job lost is at its platform already, and waiting for it costs nothing.
   const lost = useStore(store, (s) => lostJob(s, id))
-  if (lost) return { lost, blocked: null, needs: null, input: null, refusal: undefined, estimated: null, unknownCost: false }
+  if (lost) {
+    return { lost, blocked: awayStop(lost), needs: null, input: null, refusal: undefined, estimated: null, unknownCost: false }
+  }
   return { lost, blocked, needs, input, refusal, estimated, unknownCost, stop: steps.stop }
 }
 
@@ -1842,7 +1854,7 @@ function useRunGo(
 ) {
   const check = useRunCheck(store, id, recipe, made, others)
   const { lost, blocked, needs, input, refusal, estimated, unknownCost } = check
-  const label = lost ? '重新连接' : runLabel(run, freshness, recipe)
+  const label = lost ? waitLabel(lost) : runLabel(run, freshness, recipe)
   const estimate = estimateText(estimated, unknownCost)
   const inputLabel = !blocked && !needs && input ? inputShortLabel(input) : null
   const badge = needs ? `缺 ${needs.needs.length} 项` : refusal?.label
@@ -1853,7 +1865,10 @@ function useRunGo(
       : { word: label, estimate, ...(badge && { badge }) }
   // What a request of the last run was, or may have been, charged for is charged for again.
   const again = run?.state === 'failed' && run.kind === 'generate' && (run.code === 'expired' || run.request !== undefined)
-  const about = lost ? `：${WAITS_AGAIN}` : `${again ? `：${ORDERS_AGAIN}` : ''}${estimateTip(estimated, unknownCost)}`
+  const left = leftOf(run, recipe.count)
+  const rest = left < recipe.count && `只生成剩余的 ${left} ${recipe.output === 'image' ? '张' : '段'}`
+  const does = [rest, again && ORDERS_AGAIN].filter(Boolean).join('，')
+  const about = lost ? `：${waitTip(lost)}` : `${does && `：${does}`}${estimateTip(estimated, unknownCost)}`
   return { ...check, label, about, estimate, inputLabel, text }
 }
 

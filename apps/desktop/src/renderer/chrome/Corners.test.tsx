@@ -97,7 +97,7 @@ it.each([
 })
 
 /** The canvas with the queue on its rail: card `n1`, whose last run ended as `ended`, and request `r1`, on card `node`. */
-function openRequest(request: Partial<OpenRequest>, ended?: Partial<RunState>, node = 'n1') {
+function openRequest(request: Partial<OpenRequest>, ended?: Partial<RunState>, node: string | null = 'n1') {
   const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
   const offered = { models: [], samplers: [], schedulers: [], controls: [] } as never
   const recipe = defaultRecipe({ model: 'm', tier: '', width: 64, height: 64, count: 4 }, offered)
@@ -105,7 +105,9 @@ function openRequest(request: Partial<OpenRequest>, ended?: Partial<RunState>, n
   return rail('canvas', {
     document: { nodes: { n1: { id: 'n1', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} },
     runs: ended ? [{ node: 'n1', state: 'failed', kind: 'generate', interrupted: true, request: 'r1', ...ended }] : [],
-    openRequests: [{ id: 'r1', title: '生成', node, platform: '云平台', at: 1, status: 'stopped', ...request }],
+    openRequests: [
+      { id: 'r1', title: '生成', ...(node === null ? {} : { node }), platform: '云平台', at: 1, status: 'stopped', ...request },
+    ],
     contributions: {
       entries: [
         { ...app, kind: 'commands', id: 'queue', data: APP_COMMANDS.find((c) => c.id === 'queue') },
@@ -131,6 +133,20 @@ it.each<[string, Partial<OpenRequest>, string, string, string[]]>([
     '1 项待确认',
     '与「云平台」的连接中断，任务可能已经完成并计费',
     ['重新连接', '移出列表'],
+  ],
+  [
+    'whose result is made and paid for but not stored',
+    { status: 'lost', reconnects: true, checkable: true, unfetched: true, page: PAGE },
+    '1 项待确认',
+    '任务已完成并计费，结果还没有保存到项目',
+    ['取回结果', '移出列表'],
+  ],
+  [
+    'of someone who may not open the project any more',
+    { status: 'lost', by: '小红', page: PAGE },
+    '1 项待确认',
+    '由 小红 提交',
+    ['打开平台', '移出列表'],
   ],
   ['being cancelled', { status: 'cancelling' }, '1 项待确认', '正在等待「云平台」确认取消', []],
   [
@@ -169,7 +185,7 @@ it.each<[string, Partial<OpenRequest>, string, string, string[]]>([
   await page.click(`队列：${rail}`)
   expect(page.text()).toContain(text)
   const offered = [...page.said(), ...page.links().map((link) => link.name)]
-  const known = ['重新保存', '重新连接', '查询平台', '打开平台', '重新生成', '查看', '移出列表']
+  const known = ['重新保存', '重新连接', '取回结果', '查询平台', '打开平台', '重新生成', '查看', '移出列表']
   expect(known.filter((way) => offered.includes(way))).toEqual(ways)
 })
 
@@ -180,6 +196,29 @@ it.each<[string, Partial<OpenRequest>]>([
   const page = openRequest(request)
   await page.click('队列：1 项待确认')
   expect(page.text()).toContain(text)
+})
+
+it.each<[string, Partial<OpenRequest>]>([
+  ['重新连接', { status: 'lost', reconnects: true, checkable: true, away: true }],
+  ['查询平台', { checkable: true, away: true }],
+])('%s is greyed in the queue while the platform’s plugin is off, which its tip says', async (way, request) => {
+  const page = openRequest(request)
+  await page.click('队列：1 项待确认')
+  const button = page.tagged('button').find((b) => b['aria-label'] === way)
+  expect(button).toMatchObject({ 'aria-disabled': 'true', 'data-tip': '已停用：「云平台」插件没有在运行' })
+})
+
+it('the queue names a request of no card by what it was for', async () => {
+  const page = openRequest({ status: 'unknown', title: '选择物体' }, undefined, null)
+  await page.click('队列：1 项待确认')
+  expect(page.text()).toContain('选择物体')
+  expect(page.text()).not.toContain('已删除')
+})
+
+it('the queue has a run that made some of its pictures retried, though nothing failed', async () => {
+  const page = openRequest({ status: 'completed' }, { message: '已生成 3 张，第 4 张未生成', partial: { made: 3, of: 4 }, request: 'r0' })
+  await page.click('队列：1 项有结果')
+  expect(page.said()).toContain('重试')
 })
 
 it('the queue tells of a request whose card is deleted', async () => {

@@ -9,6 +9,9 @@ import type { ProjectRole } from './shared/gateway'
 import { KernelError, type ErrorCode } from './shared/rpc'
 import type { Person } from './workspace'
 
+/** The accounts that may open a project: its owner's, and those of the members it is shared with; a type, as `Refused`. */
+export type ProjectPeople = { owner: string; members: string[] }
+
 /** What a kernel asks the gateway, by op, and what each answers. An `account` is the person the kernel acts for. */
 export interface GatewayAsks {
   /** The person's own state, as the gateway keeps it. */
@@ -28,6 +31,8 @@ export interface GatewayAsks {
   rename: { ask: { account: string; dir: string; name: string }; answer: null }
   /** The kernel's own project was renamed `name`. */
   renamed: { ask: { name: string }; answer: null }
+  /** Who may open the kernel's own project. */
+  people: { ask: Record<never, never>; answer: ProjectPeople }
   /** Moves the project in `dir` to the trash, closing its pages first. */
   trash: { ask: { account: string; dir: string }; answer: { batch: string } }
   /** Moves a trashed project back. */

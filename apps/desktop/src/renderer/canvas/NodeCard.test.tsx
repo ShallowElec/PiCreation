@@ -660,6 +660,19 @@ it.each<[string, Partial<OpenRequest>, string, unknown[][]]>([
   })
 })
 
+it('the run button of a picture whose last run made three of its four makes the one left, at the price of one', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: { amount: 0.1, currency: 'CNY' } })
+  const message = '已生成 3 张，第 4 张未生成'
+  const ended: RunState = { node: 'n1', state: 'failed', kind: 'generate', message, interrupted: true, partial: { made: 3, of: 4 } }
+  const page = mount(soloCard(storeWith(picture({ recipe: { ...recipe, prompt: '海边的灯塔', count: 4 } }), [ended])))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  const run = page.tagged('button').find((a) => a.class === 'card2d-run')
+  expect(run?.['data-tip']).toMatch(/^重试：只生成剩余的 1 张/)
+  expect(page.text()).toContain('¥0.10')
+})
+
 it('the run button of a picture whose platform charged for a result it no longer has makes it anew, and says that costs again', async () => {
   const message = '任务已完成并计费，但结果已过期，无法取回'
   const page = mount(soloCard(storeWith(picture(), [{ node: 'n1', state: 'failed', kind: 'generate', code: 'expired', message }])))

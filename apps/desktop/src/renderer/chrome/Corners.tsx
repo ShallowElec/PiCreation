@@ -28,7 +28,8 @@ import { visibleAsks } from '../ask/asks'
 import { AskCard } from '../ask/AskCard'
 import { toWorld } from '../canvas/camera'
 import { Mount } from '../canvas/Mount'
-import { againLabel, madeCount, phaseOf, useQueuePlace, waiting } from '../canvas/RecipeBar'
+import { againLabel, awayTip, madeCount, phaseOf, useQueuePlace, WaitAgain, waiting } from '../canvas/RecipeBar'
+import { OrderedBy } from '../canvas/RunStatus'
 import { useFailure, useRunStep } from '../canvas/hooks/useCheck'
 import { type Navigation } from '../canvas/navigation'
 import { useView, type View } from '../canvas/view'
@@ -41,7 +42,7 @@ import { EditTools } from './EditTools'
 import { useKeyOf, useMenu } from '../registry'
 import { holds, quietSample, useProjectSpent, useStore, type Store } from '../store'
 import { dismiss, hold, keep, useToasts } from '../toast'
-import { Chip, ORDERS_AGAIN, Stat, Status, WAITS_AGAIN, type Tone } from '../ui/labels'
+import { Chip, ORDERS_AGAIN, Stat, Status, Unavailable, type Tone } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { BillingPills } from './BillingPill'
 import { comingText, isPaused, laneName, mayContinue, queueText } from './queue'
@@ -684,12 +685,16 @@ function QueuePanel({ store, close, corner }: { store: Store; close: () => void;
 const requestTime = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 
 /** What is known of `request`: its state, and what that means for its money; `picture` is the name of its card, if there. */
-function requestText({ status, platform, title }: OpenRequest, picture: string | undefined): { state: string; tone: Tone; text: string } {
+function requestText(
+  { status, platform, title, unfetched }: OpenRequest,
+  picture: string | undefined,
+): { state: string; tone: Tone; text: string } {
   const at = platform ? `「${platform}」` : '平台'
   switch (status) {
     case 'unknown':
       return { state: '状态未知', tone: 'warn', text: `不确定${at}是否收到了这次请求，可能会计费` }
     case 'lost':
+      if (unfetched) return { state: '结果未保存', tone: 'warn', text: '任务已完成并计费，结果还没有保存到项目' }
       return { state: '连接中断', tone: 'warn', text: `与${at}的连接中断，任务可能已经完成并计费` }
     case 'cancelling':
       return { state: '正在取消', tone: 'warn', text: `正在等待${at}确认取消` }
@@ -740,14 +745,15 @@ function RequestRow({ store, request: r, mayRun, show }: { store: Store; request
           {name}
         </button>
       ) : (
-        <span className="run-gone">已删除的图片</span>
+        <span className="run-gone">{r.node === undefined ? r.title : '已删除的图片'}</span>
       )}
       <span className="run-state">
         <Status tone={tone}>{state}</Status>
-        <Chip tip={`任务：${r.title}`}>{r.title}</Chip>
+        {r.node !== undefined && <Chip tip={`任务：${r.title}`}>{r.title}</Chip>}
         {r.platform && <Chip tip={`平台：${r.platform}`}>{r.platform}</Chip>}
+        {r.by !== undefined && <Chip tip={`${r.by} 已不在这个项目中`}>由 {r.by} 提交</Chip>}
         <Chip tip={`时间：${requestTime.format(r.at)}`}>{requestTime.format(r.at)}</Chip>
-        {open && <Chip tone="warn">{r.cost ? `约 ${money(r.cost)}` : '价格未知'}</Chip>}
+        {open && !r.unfetched && <Chip tone="warn">{r.cost ? `约 ${money(r.cost)}` : '价格未知'}</Chip>}
       </span>
       {mayRun && (
         <span className="run-actions">
@@ -757,9 +763,11 @@ function RequestRow({ store, request: r, mayRun, show }: { store: Store; request
             </button>
           )}
           {r.reconnects ? (
-            <button className="link" data-tip={WAITS_AGAIN} onClick={() => void api.reconnect(r.id).catch(act.failed)}>
-              重新连接
-            </button>
+            <WaitAgain lost={r} look="link" />
+          ) : r.checkable && r.away ? (
+            <Unavailable look="link" reason="off" why={awayTip(r)}>
+              查询平台
+            </Unavailable>
           ) : r.checkable ? (
             <button className="link" disabled={asked === 'asking'} onClick={() => void ask()}>
               查询平台
@@ -868,6 +876,7 @@ function QueueRow({
         {count !== undefined && <Chip tip={`数量 ${count}`}>×{count}</Chip>}
         {bad && <Status tone="danger">失败</Status>}
         {text}
+        <OrderedBy store={store} run={r} />
         {r.state === 'queued' && queue && <Chip tip={`排队位置：${queue.position}`}>第 {queue.position} 位</Chip>}
         {place && <Chip tip={`运行于：${place}`}>{place}</Chip>}
         {r.state !== 'failed' && r.cost && <Chip tone="warn">约 {money(r.cost)}</Chip>}
@@ -882,7 +891,7 @@ function QueueRow({
           )}
           {retry && (
             <icon.IconButton
-              label={bad ? againLabel(r) : '重新生成'}
+              label={r.state === 'failed' && (bad || r.partial) ? againLabel(r) : '重新生成'}
               small
               onClick={() => void (r.kind === 'steps' ? act.runSteps(r.node) : act.run(store, [r.node]))}
             >

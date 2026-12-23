@@ -536,7 +536,11 @@ describe('Session', () => {
       at: expect.any(Number),
     }
     const [request, ...others] = next.session.openRequests('ann')
-    expect([request, others, next.session.openRequests('bob')]).toEqual([{ ...shown, status: 'stopped', checkable: true }, [], []])
+    expect([request, others, next.session.openRequests('bob')]).toEqual([
+      { ...shown, status: 'stopped', away: true, checkable: true },
+      [],
+      [],
+    ])
     expect(() => next.session.dismissRequest('bob', request!.id)).toThrow(expect.objectContaining({ code: 'not-found' }))
     next.session.dismissRequest('ann', request!.id)
     expect(next.session.openRequests('ann')).toEqual([])

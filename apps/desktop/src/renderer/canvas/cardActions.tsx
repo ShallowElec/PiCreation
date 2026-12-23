@@ -5,7 +5,7 @@
  * what is its own: plugins' entries for its menu, the menu 粘贴, and the bar's 全部喜欢, 排列 and 整理.
  */
 import type { ReactNode } from 'react'
-import { assetUrl, type BackendSummary, type RunState } from '@picreation/kernel/shared/api'
+import { assetUrl, leftOf, type BackendSummary, type RunState } from '@picreation/kernel/shared/api'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import {
@@ -215,7 +215,8 @@ export function cardActions(
   }).length
   const exported = !videos ? '导出图片' : videos === pictures.length ? '导出视频' : '导出'
   const { exportFolder } = store.state.preferences
-  const cost = p?.recipe ? (declared(store.state.backend, doc, p.recipe)?.costs ?? []) : []
+  const making = p?.recipe && { ...p.recipe, count: leftOf(first === undefined ? undefined : store.state.runs.get(first), p.recipe.count) }
+  const cost = making ? (declared(store.state.backend, doc, making)?.costs ?? []) : []
   const price = cost.length ? ` 约 ${cost.map(money).join(' + ')}` : ''
   const all: (CardAction | false | null | undefined)[] = [
     compared && { id: 'compare', label: '对比', group: 'make', icon: <icon.Compare />, hint: key('compare'), run: compared.compare },

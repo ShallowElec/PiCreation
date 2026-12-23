@@ -76,6 +76,7 @@ export class Lifecycle {
       await this.#o.projects.rename(project, ask.name)
       return null
     }
+    if (ask.op === 'people') return { owner: project.owner, members: project.members.map(({ account }) => account) }
     const { account } = ask
     if (!mayOpen(project, account)) throw new KernelError('forbidden', '无权替其他成员操作这个项目')
     switch (ask.op) {

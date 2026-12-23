@@ -282,9 +282,11 @@ export class PluginHost {
       const over = new AbortController()
       let cancellation: ReturnType<typeof setTimeout> | undefined
       const abort = () => {
-        if (cloud) cancellation = setTimeout(() => this.#pending.get(call)?.reject(signal?.reason as Error), CLOUD_GRACE_MS)
+        const why: unknown = signal?.reason
+        const grace = why instanceof Unwatched && why.now ? 0 : CLOUD_GRACE_MS
+        if (cloud) cancellation = setTimeout(() => this.#pending.get(call)?.reject(why as Error), grace)
         over.abort()
-        this.#send({ type: 'cancel', call, ...(cloud && signal?.reason instanceof Unwatched ? { unwatched: true } : {}) })
+        this.#send({ type: 'cancel', call, ...(cloud && why instanceof Unwatched ? { unwatched: true } : {}) })
       }
       signal?.addEventListener('abort', abort, { once: true })
       const late =

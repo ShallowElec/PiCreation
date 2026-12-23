@@ -163,6 +163,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
     estimate: async () => [usd(price)],
     charged: () => [],
     lostJob: () => undefined,
+    othersJobs: () => [],
     openCosts: () => [],
     generate: (nodes, origin) => started.push({ nodes, origin }),
     runSteps: unused,

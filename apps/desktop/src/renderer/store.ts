@@ -33,7 +33,7 @@ import type { Presence, PrincipalInfo, Scope } from '@picreation/kernel/shared/a
 import { openedSchema, type FilmExport, type Opened } from '@picreation/kernel/shared/film'
 import type { FilmJob } from '@picreation/kernel/shared/filmExport'
 import type { DiskInfo, JoinInfo, SignedOutWhy } from '@picreation/kernel/shared/gateway'
-import { runnableModels } from '@picreation/kernel/shared/image'
+import { readImage, runnableModels } from '@picreation/kernel/shared/image'
 import type { DownloadsState, ModelsState } from '@picreation/kernel/shared/models'
 import type { UpdateState } from '../shared/shell'
 import { backgroundKey, DEFAULT_BACKGROUND, restoreBackground, type CanvasBackground } from './background'
@@ -642,8 +642,15 @@ export const holds = (state: Pick<State, 'principal'>, scope: Scope): boolean =>
  * The person's newest request for picture `id`, of a `kind`, whose job was lost and can be waited for again, at no cost:
  * a run of the picture does so (`Session.lostJob`), whatever its last run came to.
  */
-export const lostJob = (state: Pick<State, 'openRequests'>, id: string, kind: RunKind = 'generate'): string | undefined =>
-  state.openRequests.findLast((r) => r.node === id && r.kind === kind && r.reconnects)?.id
+export const lostJob = (state: Pick<State, 'openRequests'>, id: string, kind: RunKind = 'generate'): OpenRequest | undefined =>
+  state.openRequests.findLast((r) => r.node === id && r.kind === kind && r.reconnects)
+
+/** Who sent the job at a platform that `run` ended on, when that is someone else: only they can fetch what it made. */
+export function orderedBy(state: Pick<State, 'doc' | 'principal' | 'server'>, run: RunState | undefined): string | undefined {
+  if (state.server === undefined || run?.state !== 'failed' || run.request === undefined) return undefined
+  const by = readImage(state.doc.nodes[run.node])?.startedBy
+  return by?.account === state.principal.account ? undefined : by?.name
+}
 
 /** Where a page keeps, over the reload, who opened the project it reloads into; per tab, as the reload is. */
 const SWITCHED_BY = 'picreation.switchedBy'

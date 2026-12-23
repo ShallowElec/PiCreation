@@ -222,6 +222,8 @@ export interface OpenRequest {
   node?: string
   /** What it makes of its card; absent for one that is over, and for one beside the runs. */
   kind?: RunKind
+  /** Who sent it, for the owner of a project they may not open any more, who sees to it in their place. */
+  by?: string
   /** Its card or its edit step was deleted, so what it makes has no place until an undo brings that back. */
   homeless?: true
   platform?: string
@@ -230,8 +232,12 @@ export interface OpenRequest {
   at: number
   status: 'unknown' | 'lost' | 'cancelling' | 'stopped' | 'completed' | 'made' | 'expired' | 'failed'
   cost?: Cost
+  /** Its platform made it, and `cost` is spent, but what it made is not in the project yet: `reconnect` fetches it. */
+  unfetched?: true
   /** `reconnect` can go on waiting for it: its card, or its edit step as it is now, takes what it makes. */
   reconnects?: true
+  /** Its platform's plugin is not running, so nothing can ask the platform about it now. */
+  away?: true
   /** `checkRequest` can ask the platform about it. */
   checkable?: true
   /** What is known of it is not on disk (`saveRequests`). */
@@ -243,7 +249,8 @@ export const SETTLED: ReadonlySet<OpenRequest['status']> = new Set(['completed',
 
 /**
  * Categories safe to keep with a failed run. A plugin's own diagnostic codes stay in its process logs. `expired`: the
- * platform made it, and charged for it, but no longer has the result.
+ * platform made it, and charged for it, but no longer has the result, or gave it only with an answer that did not fit
+ * on the disk.
  */
 export const RUN_FAILURE_CODES = [
   'expired',
@@ -261,6 +268,19 @@ export const RUN_FAILURE_CODES = [
   'engine_error',
 ] as const
 export type RunFailureCode = (typeof RUN_FAILURE_CODES)[number]
+
+/** How far a generation came that made some of its pictures and not the others: `made` of the `of` it was to make. */
+export interface PartlyMade {
+  made: number
+  of: number
+}
+
+/**
+ * How many pictures running a card again makes that asks for `count`, after `run`: what that did not come to, while the
+ * card asks for as many as it did.
+ */
+export const leftOf = (run: RunState | undefined, count: number): number =>
+  run?.state === 'failed' && run.partial?.of === count ? count - run.partial.made : count
 
 /**
  * A picture's run: `kind` is what it does, making the picture or running its edit steps. A failed one is listed only
@@ -312,6 +332,7 @@ export type RunState =
    * `interrupted` says the run ended without its answer, as one the app was closed on, rather than that it failed: pages
    * show it apart from a failure, with `message` in the status form, and offer to make the picture again rather than to
    * retry. `request` is the open request (`OpenRequest`) it ended on, by id, whose job may be waited for again instead.
+   * `partial` says what a generation made before it ended: run again, the card makes the rest (`leftOf`).
    */
   | {
       node: string
@@ -324,6 +345,7 @@ export type RunState =
       lane?: RunLane
       interrupted?: true
       request?: string
+      partial?: PartlyMade
     }
 
 /**

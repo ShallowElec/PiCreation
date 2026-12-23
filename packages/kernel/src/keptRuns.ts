@@ -42,7 +42,13 @@ export interface Finished {
   shown: number
 }
 
-const jobSchema = z.object({ node: z.string(), recipe: recipeSchema, ownPrompt: z.string().optional(), inputs: z.array(inputSchema) })
+const jobSchema = z.object({
+  node: z.string(),
+  recipe: recipeSchema,
+  ownPrompt: z.string().optional(),
+  inputs: z.array(inputSchema),
+  skip: z.int().optional(),
+})
 
 const keptSchema = z.object({
   job: jobSchema,
@@ -115,6 +121,8 @@ const paidSchema = z.object({
   request: z.custom<Asked>(isObject).optional(),
   /** About what it costs. */
   cost: costSchema.optional(),
+  /** Its platform made it, so what it cost is in the ledger; see `Followed.owed`. */
+  charged: z.literal(true).optional(),
   /** What finds it again at the platform (`JobContext.submitted`). */
   state: z.json().optional(),
   /** What it made, each file an asset of the project. */
@@ -139,6 +147,7 @@ const failedSchema = z.object({
   from: z.json().optional(),
   interrupted: z.literal(true).optional(),
   request: z.string().optional(),
+  partial: z.object({ made: z.int(), of: z.int() }).optional(),
 }) satisfies z.ZodType<FailedRun>
 
 /** What an unreleased build kept of a job at a platform beside its run, and of one that was cancelled. */

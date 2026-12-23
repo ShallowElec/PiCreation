@@ -27,7 +27,7 @@ export type AskDetail =
  * provider a login's question is for, which the Agent page asks under that provider's row.
  */
 export interface AskOrigin {
-  kind: 'budget' | 'agent' | 'plan' | 'undo' | 'delete' | 'login' | 'plugin' | 'provider' | 'external' | 'machine'
+  kind: 'budget' | 'agent' | 'plan' | 'undo' | 'delete' | 'login' | 'plugin' | 'provider' | 'external' | 'machine' | 'project'
   label: string
   node?: string
   provider?: string

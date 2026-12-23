@@ -100,6 +100,8 @@ export interface Job {
    */
   ownPrompt?: string
   inputs: Input[]
+  /** How many of its pictures an earlier run of it made, which this one leaves out (`RunState.partial`). */
+  skip?: number
   /** The account it runs for: whose keys it signs in with and where they chose its model to run. */
   account?: string
 }
@@ -2085,7 +2087,12 @@ export class Backends {
                   )
               },
             },
-            collected ? () => collected : hooks.paid && ((to, r, price) => hooks.paid?.(i, to, r, price)),
+            collected
+              ? (_to, _request, price) => {
+                  collected.priced?.(price)
+                  return collected
+                }
+              : hooks.paid && ((to, r, price) => hooks.paid?.(i, to, r, price)),
           )
         } finally {
           clearInterval(ticking)

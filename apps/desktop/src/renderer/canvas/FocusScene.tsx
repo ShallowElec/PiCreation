@@ -34,14 +34,15 @@ import { useWhenContext, visible } from '../registry'
 import { holds, lostJob, useStore, type Store } from '../store'
 import * as icon from '../icons'
 import { toast } from '../toast'
-import { ASK_TO_EDIT, BLOCKED, CountBadge, ORDERS_AGAIN, WAITS_AGAIN } from '../ui/labels'
+import { ASK_TO_EDIT, BLOCKED, CountBadge, ORDERS_AGAIN } from '../ui/labels'
 import { PERSPECTIVE, type Rect } from './camera'
 import { BusyRun, choosePlace, RunGo, runOrFix, useNeeding, type CardActions } from './CardControls'
 import { DiffChips } from './DiffChips'
 import { useStepChecks, type StepKinds } from './EditLayer'
 import { Clip, useDecodedSrc } from './ImageNode'
 import { RunOverlay } from './NodeCard'
-import { againLabel, othersOf } from './RecipeBar'
+import { againLabel, othersOf, WaitAgain } from './RecipeBar'
+import { OrderedBy } from './RunStatus'
 import {
   cardKey,
   chooseGroup,
@@ -289,14 +290,12 @@ function FocusFailed({
       <span className="focus-reason-why" data-tip={why} aria-description={why}>
         <span className="focus-reason-text">{why}</span>
       </span>
+      <OrderedBy store={store} run={run} />
       {/* Whatever keeps the step from running now, waiting for a job that is at its platform takes nothing of it. */}
-      {run.kind === 'steps' && mayRun && (lost !== undefined || (!failure?.stuck && !failure?.checking)) && (
-        <button
-          className="chip"
-          data-tip={lost === undefined ? (run.code === 'expired' ? ORDERS_AGAIN : undefined) : WAITS_AGAIN}
-          onClick={() => void (lost === undefined ? act.runSteps(id) : api.reconnect(lost).catch(act.failed))}
-        >
-          {lost === undefined ? againLabel(run) : '重新连接'}
+      {run.kind === 'steps' && mayRun && lost && <WaitAgain lost={lost} look="chip" />}
+      {run.kind === 'steps' && mayRun && !lost && !failure?.stuck && !failure?.checking && (
+        <button className="chip" data-tip={run.code === 'expired' ? ORDERS_AGAIN : undefined} onClick={() => void act.runSteps(id)}>
+          {againLabel(run)}
         </button>
       )}
       {failure?.stuck && mayEdit && (

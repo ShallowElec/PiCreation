@@ -1,4 +1,4 @@
-import { copyFile, mkdir, mkdtemp, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url'
 import { API_VERSION } from '@picreation/plugin-api'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mp4, png } from '../../provider-kit/test/fake.ts'
+import type { ShellMessage } from './cli'
+import { GatewayLink } from './gatewayLink'
 import { createKernel, type Kernel, type KernelOptions } from './kernel'
 import { KeptRuns } from './keptRuns'
 import { agent, modern } from './mcp/testing'
@@ -30,6 +32,8 @@ const platform = {
   drops: 0,
   /** The order it refuses, counting from 1. */
   refuses: 0,
+  /** The job it never finishes, by its number. */
+  stuck: 0,
   /** The status it answers with when asked for what a job made. */
   made: 200,
   /** What it waits for before it answers an order. */
@@ -39,7 +43,8 @@ const FRESH = { ...platform }
 
 /**
  * The plugin of that platform. Its waits take a thousandth of their time, but for those that bound an answer. It sends
- * for model S without a word, as a plugin made before `sending` was, and model U has no price.
+ * for model S without a word, as a plugin made before `sending` was, model U has no price, and model Q answers with the
+ * picture itself, with no job to ask about.
  */
 const plugin = (url: string) => `
 const { setTimeout } = globalThis
@@ -54,15 +59,16 @@ export const activate = (context) => context.backends.register(silent(context.pr
     { id: 'v', name: 'V', tiers: ['standard'], price, uses: { 'text-to-video': make('video') } },
     { id: 's', name: 'S', tiers: ['standard'], price, uses: { 'text-to-image': make('picture') } },
     { id: 'u', name: 'U', tiers: ['standard'], unpriced: true, uses: { 'text-to-image': make('picture') } },
+    { id: 'q', name: 'Q', tiers: ['standard'], price, uses: { 'text-to-image': make('once') } },
   ],
-  operations: Object.fromEntries(['picture', 'video'].map((kind) => [kind, {
+  operations: { once: { submit: { url: 'once', json: { prompt: '{{prompt}}' } }, outputs: { list: 'outputs[]', base64: 'data' } }, ...Object.fromEntries(['picture', 'video'].map((kind) => [kind, {
     submit: { url: 'jobs', json: { prompt: '{{prompt}}' } },
     job: { id: 'id' },
     poll: { call: { url: 'jobs/{{job.id}}' }, status: 'status', done: ['completed'], failed: ['cancelled'] },
     result: { url: 'made/' + kind },
     cancel: { method: 'PUT', url: 'jobs/{{job.id}}/cancel' },
     outputs: { list: 'outputs[]', base64: 'data' },
-  }])),
+  }])) },
 }, { response: (_, answer) => answer?.status === 'crash' ? process.exit(1) : answer })))
 `
 
@@ -70,7 +76,7 @@ let dir: string
 let server: Server
 let kernel: Kernel
 
-const start = async (options: Pick<KernelOptions, 'principalHeader' | 'people'> = {}) => {
+const start = async (options: Pick<KernelOptions, 'principalHeader' | 'people' | 'gateway'> = {}) => {
   kernel = await createKernel({
     ...options,
     dataDir: join(dir, 'data'),
@@ -90,23 +96,27 @@ beforeEach(async () => {
       res.end(JSON.stringify(json))
     }
     const [, of, id = '', verb] = (req.url ?? '').split('/')
+    const made = (video = false) => ({ outputs: [{ data: Buffer.from(video ? mp4() : png(64, 64)).toString('base64') }] })
     if (req.method === 'POST') platform.orders++
     const order = platform.orders
     if (platform.drops > 0) {
       platform.drops--
       req.destroy()
     } else if (req.method === 'POST')
-      void platform.held.then(() => (order === platform.refuses ? answer({ error: 'no' }, 400) : answer({ id: `j${++jobs}` })))
+      void platform.held.then(() => {
+        if (order === platform.refuses) answer({ error: 'no' }, 400)
+        else answer(of === 'once' ? made() : { id: `j${++jobs}` })
+      })
     else if (verb === 'cancel') {
       platform.cancels++
       if (platform.takesCancel) cancelled.add(id)
       answer({})
     } else if (of === 'made' && platform.made !== 200) answer({ error: 'no' }, platform.made)
-    else if (of === 'made') answer({ outputs: [{ data: Buffer.from(id === 'video' ? mp4() : png(64, 64)).toString('base64') }] })
+    else if (of === 'made') answer(made(id === 'video'))
     else {
       const crashes = platform.crashes > 0
       if (crashes) platform.crashes--
-      answer({ status: crashes ? 'crash' : cancelled.has(id) ? 'cancelled' : platform.says })
+      answer({ status: crashes ? 'crash' : cancelled.has(id) ? 'cancelled' : id === `j${platform.stuck}` ? 'running' : platform.says })
     }
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -148,7 +158,7 @@ type Thing = 'picture' | 'video' | 'step'
 const ready = () =>
   soon(async () => {
     const { backend, plugins } = await kernel.session()
-    expect(backend.models).toHaveLength(4)
+    expect(backend.models).toHaveLength(5)
     expect(plugins.plugins.map((p) => p.state)).toEqual(['active', 'active'])
   })
 
@@ -217,6 +227,28 @@ async function offline(id: string): Promise<void> {
 /** The file that keeps the requests of the project that is open. */
 const runsFile = async () => KeptRuns.fileOf(join(dir, 'data'), (await kernel.session()).project.dir)
 const failure = async () => (await kernel.session()).runs.find((r) => r.state === 'failed')
+
+/** Has the project take no more files, until what it answers is called. */
+async function noRoom(): Promise<() => Promise<void>> {
+  const assets = join((await kernel.session()).project.dir, 'assets')
+  await mkdir(assets, { recursive: true })
+  await rename(assets, `${assets}-away`)
+  await writeFile(assets, '')
+  return async () => {
+    await rm(assets)
+    await rename(`${assets}-away`, assets)
+  }
+}
+
+/** Orders a picture, holding the platform's answer until what comes with the card's id is called. */
+async function asked(by?: string): Promise<{ id: string; answer: () => void }> {
+  const { promise, resolve } = Promise.withResolvers<void>()
+  platform.held = promise
+  const id = await add('picture', 1, by)
+  await kernel.run([id])
+  await soon(async () => expect(platform.orders).toBe(1))
+  return { id, answer: resolve }
+}
 
 const things: Thing[] = ['picture', 'video', 'step']
 
@@ -292,15 +324,17 @@ describe.each(things)('a %s ordered from a platform is ordered once and arrives'
     [
       'when it cannot be stored, once it can and the person has it fetched again',
       async (id) => {
-        const assets = join((await kernel.session()).project.dir, 'assets')
-        await mkdir(assets, { recursive: true })
-        await rename(assets, `${assets}-away`)
-        await writeFile(assets, '')
+        const back = await noRoom()
         platform.says = 'completed'
-        const { id: request } = await lost(id)
-        await rm(assets)
-        await rename(`${assets}-away`, assets)
-        await kernel.reconnect(request)
+        const request = await lost(id)
+        // It is paid for from then on, whatever becomes of it here.
+        expect({ unfetched: request.unfetched, said: (await failure())?.message, spent: (await kernel.session()).spent }).toEqual({
+          unfetched: true,
+          said: expect.stringMatching(/^任务已完成并计费，但结果没有保存：/),
+          spent: [{ amount: 0.6, currency: 'USD' }],
+        })
+        await back()
+        await kernel.reconnect(request.id)
       },
     ],
     [
@@ -364,30 +398,221 @@ it.each(things)(
   60_000,
 )
 
-it.each(['picture', 'step'] as const)(
-  'a %s one person lost at the platform stays theirs when another runs the card',
-  async (thing) => {
+describe('a job one person of a server lost at the platform', () => {
+  /** A page of member `id`, by the name 小`id`. */
+  const as = (id: string) => {
+    const scopes: Principal['scopes'] = ['view', 'edit', 'run']
+    const device = { id: `d-${id}`, name: id, kind: 'browser' as const }
+    const own = { id, account: id, accountName: `小${id}`, root: join(dir, 'people', id), device }
+    const principal: Principal = { ...own, name: id, kind: 'person', scopes, createdAt: 0, expiresAt: null }
+    kernel.connect(id, principal)
+    const call = (name: string, args: unknown[] = []) => kernel.dispatch(name, args, { principal, client: id })
+    return { call, seen: () => call('session') as Promise<Session> }
+  }
+  /** Has ann lose the job of a `thing` on a server, which `tells` its kernel what the gateway does. */
+  const lostOn = async (thing: Thing) => {
     await kernel.close()
-    await start({ principalHeader: true, people: join(dir, 'people') })
-    const as = (id: string) => {
-      const scopes = ['view', 'edit', 'run'] as const
-      const device = { id: `d-${id}`, name: id, kind: 'browser' as const }
-      const own = { id, account: id, root: join(dir, 'people', id), device }
-      const principal = { ...own, name: id, kind: 'person' as const, scopes: [...scopes], createdAt: 0, expiresAt: null }
-      const call = (name: string, args: unknown[] = []) => kernel.dispatch(name, args, { principal, client: id })
-      return { call, seen: () => call('session') as Promise<Session> }
-    }
-    const [ann, bob] = [as('ann'), as('bob')]
+    const listeners: ((message: ShellMessage) => void)[] = []
+    const tell = (message: ShellMessage) => listeners.forEach((listener) => listener(message))
+    const people = { owner: 'bob', members: ['ann'] }
+    const gateway = new GatewayLink(
+      (report) => {
+        if (report.type !== 'ask') return
+        const value = report.ask.op === 'people' ? structuredClone(people) : {}
+        queueMicrotask(() => tell({ type: 'answer', id: report.id, value }))
+      },
+      (listener) => listeners.push(listener),
+    )
+    await start({ principalHeader: true, people: join(dir, 'people'), gateway })
     const id = await add(thing)
-    const run = thing === 'step' ? (['runSteps', [id]] as const) : (['run', [[id]]] as const)
-    await ann.call(run[0], [...run[1]])
+    const [ann, bob] = [as('ann'), as('bob')]
+    const run = (page: typeof ann) => (thing === 'step' ? page.call('runSteps', [id]) : page.call('run', [[id]]))
+    await run(ann)
     await soon(async () => expect((await ann.seen()).runs[0]).toMatchObject({ phase: '生成中' }))
     platform.drops = Infinity
     await soon(async () => expect((await ann.seen()).openRequests).toMatchObject([{ status: 'lost', reconnects: true }]))
+    await soon(async () => expect((await ann.seen()).runs).toMatchObject([{ state: 'failed' }]))
     Object.assign(platform, { drops: 0, says: 'completed' })
-    await bob.call(run[0], [...run[1]])
-    await soon(async () => expect((await bob.seen()).spent).toHaveLength(1))
-    expect({ hers: (await ann.seen()).openRequests, orders: platform.orders }).toMatchObject({ hers: [{ status: 'lost' }], orders: 2 })
+    return { id, ann, bob, run, people, tell }
+  }
+
+  it.each(['picture', 'step'] as const)(
+    'stays theirs as another runs the card of the %s, who is told whose it is and asked',
+    async (thing) => {
+      const { ann, bob, run } = await lostOn(thing)
+      const answers = async (action: 'accept' | 'decline') => {
+        const ran = run(bob).catch((error: Error) => error.message)
+        await soon(async () => expect((await bob.seen()).asks).toMatchObject([{ title: '小ann 提交的任务还没有取回结果' }]))
+        await bob.call('answerAsk', [(await bob.seen()).asks[0]!.id, { action, ...(action === 'accept' ? { values: {} } : {}) }])
+        await ran
+      }
+      await answers('decline')
+      expect({ runs: (await bob.seen()).runs, orders: platform.orders }).toMatchObject({ runs: [{ state: 'failed' }], orders: 1 })
+      await answers('accept')
+      await soon(async () => expect((await bob.seen()).spent).toHaveLength(1))
+      expect(platform.orders).toBe(2)
+      expect((await ann.seen()).openRequests).toMatchObject([{ status: 'lost' }])
+    },
+    60_000,
+  )
+
+  it('is waited for once when two of their windows ask for it, and is over for a third that asks once it came', async () => {
+    const { id, ann } = await lostOn('picture')
+    const [request] = (await ann.seen()).openRequests!
+    platform.says = 'running'
+    await ann.call('reconnect', [request!.id])
+    await ann.call('reconnect', [request!.id])
+    platform.says = 'completed'
+    await soon(async () => expect((await card(id)).results).toHaveLength(1))
+    await expect(ann.call('reconnect', [request!.id])).rejects.toThrow('这个任务已结束')
+    expect(platform.orders).toBe(1)
+  }, 60_000)
+
+  it("is on the project owner's list once they may not open the project any more, who can only take it off", async () => {
+    const { bob, people, tell } = await lostOn('picture')
+    expect((await bob.seen()).openRequests).toEqual([])
+    people.members = []
+    tell({ type: 'revokeAccount', account: 'ann', closed: '账号已删除' })
+    await soon(async () => expect((await bob.seen()).openRequests).toMatchObject([{ status: 'lost', by: '小ann' }]))
+    const [request] = (await bob.seen()).openRequests!
+    expect(request).not.toHaveProperty('reconnects')
+    expect(request).not.toHaveProperty('checkable')
+    await bob.call('dismissRequest', [request!.id])
+    expect((await bob.seen()).openRequests).toEqual([])
+  }, 60_000)
+})
+
+it('a job an older app wrote down without its price counts at what one costs once it is taken over', async () => {
+  const id = await ordered('picture')
+  const file = await runsFile()
+  await kernel.close()
+  const kept = await readFile(file, 'utf8')
+  const without = kept.replace(/,?"cost":\{"amount":0\.6,"currency":"USD"\}/g, '')
+  expect(without).not.toBe(kept)
+  await writeFile(file, without)
+  platform.drops = Infinity
+  await start()
+  expect(await lost(id)).toMatchObject({ cost: { amount: 0.6, currency: 'USD' } })
+}, 60_000)
+
+it('a picture that came with the answer to its request and cannot be stored is paid for, and its card says so', async () => {
+  const back = await noRoom()
+  await kernel.run([await add('picture', 1, 'Q')])
+  const message = expect.stringMatching(/^任务已完成并计费，但结果没有保存：/)
+  await soon(async () => expect(await failure()).toMatchObject({ code: 'expired', message }))
+  expect({ open: await open(), spent: (await kernel.session()).spent }).toEqual({ open: [], spent: [{ amount: 0.6, currency: 'USD' }] })
+  await back()
+}, 60_000)
+
+it('keeps a job the platform took while the list of requests could not be written, once that can be as the app quits', async () => {
+  const { id, answer } = await asked()
+  const file = await runsFile()
+  await rename(file, `${file}-away`)
+  await mkdir(join(file, 'in-the-way'), { recursive: true })
+  answer()
+  await soon(async () => expect((await kernel.session()).runs[0]).toMatchObject({ phase: '生成中' }))
+  await rm(file, { recursive: true })
+  await rename(`${file}-away`, file)
+  await kernel.close()
+  platform.says = 'completed'
+  await start()
+  await arrived('picture', id)
+}, 60_000)
+
+it('quits as soon as a picture asked for just before has come, which its card shows when the app starts again', async () => {
+  const { id, answer } = await asked('Q')
+  const since = performance.now()
+  const closed = kernel.close()
+  answer()
+  await closed
+  expect(performance.now() - since).toBeLessThan(10_000)
+  await start()
+  await arrived('picture', id)
+}, 60_000)
+
+describe('opening another project while a platform is still making a picture', () => {
+  const scopes: Principal['scopes'] = ['view', 'edit', 'run', 'own']
+  const principal: Principal = { id: 'owner', name: '我', kind: 'owner', scopes, createdAt: 0, expiresAt: null }
+  const page = { principal, client: 'tab' }
+  /** Orders a picture by model `by` and opens a new project from a page; answers what became of both. */
+  const leaving = async (by: string) => {
+    const { id, answer } = await asked(by)
+    const { dir: from } = (await kernel.session()).project
+    kernel.connect('tab', principal)
+    const opened = kernel.dispatch('newProject', [], page).then(
+      () => '',
+      (error: Error) => error.message,
+    )
+    const question = async () => {
+      await soon(async () => expect((await kernel.session()).asks).toMatchObject([{ title: '还有 1 个任务在等结果' }]))
+      return (await kernel.session()).asks[0]!.id
+    }
+    const away = async () => (await kernel.session()).project.dir !== from
+    return { id, answer, from, opened, question, away }
+  }
+
+  it('asks, and stays when the person would rather wait', async () => {
+    const { id, answer, opened, question, away } = await leaving('Q')
+    await kernel.dispatch('answerAsk', [await question(), { action: 'decline' }], page)
+    expect({ said: await opened, away: await away() }).toEqual({ said: '没有切换项目：还有任务在等结果', away: false })
+    answer()
+    await arrived('picture', id)
+  }, 60_000)
+
+  it('goes on by itself once the picture is there', async () => {
+    const { id, answer, from, opened, question, away } = await leaving('Q')
+    await question()
+    answer()
+    expect({ said: await opened, away: await away(), asks: (await kernel.session()).asks }).toEqual({ said: '', away: true, asks: [] })
+    await kernel.openProject(from)
+    await arrived('picture', id)
+  }, 60_000)
+
+  it('goes on at once when the person says so, and then says that the picture may cost money', async () => {
+    const { id, answer, from, opened, question } = await leaving('Q')
+    await kernel.dispatch('answerAsk', [await question(), { action: 'accept', values: {} }], page)
+    const since = performance.now()
+    expect(await opened).toBe('')
+    expect(performance.now() - since).toBeLessThan(10_000)
+    await kernel.openProject(from)
+    expect(await failure()).toMatchObject({ node: id, message: '不确定「云平台」是否收到了这次请求，可能会计费' })
+    answer()
+  }, 60_000)
+
+  it('asks nothing about a job the platform keeps', async () => {
+    const { id, answer, from, opened, away } = await leaving('P')
+    answer()
+    expect({ said: await opened, away: await away() }).toEqual({ said: '', away: true })
+    platform.says = 'completed'
+    await kernel.openProject(from)
+    await arrived('picture', id)
+  }, 60_000)
+})
+
+it.each<[string, Partial<typeof platform>, string, number]>([
+  ['lost', { stuck: 3 }, '已生成 3 张，第 4 张未生成', 4],
+  ['refused', { refuses: 3 }, '已生成 2 张，第 3 张失败：平台拒绝了请求（状态码 400）', 5],
+])(
+  'a run of four pictures whose third was %s says which were not made, and makes and pays for those alone as it runs again',
+  async (_, trouble, message, orders) => {
+    const budget = { amount: 2.4, currency: 'USD' }
+    await kernel.savePreferences({ ...(await kernel.session()).preferences, budget })
+    const id = await add('picture', 4)
+    Object.assign(platform, { says: 'completed', ...trouble })
+    await kernel.run([id])
+    if (platform.stuck) {
+      await soon(async () => expect(platform.orders).toBe(3))
+      platform.drops = Infinity
+      const { id: request } = await lost(id)
+      Object.assign(platform, { drops: 0, stuck: 0 })
+      await kernel.reconnect(request)
+    }
+    await soon(async () => expect((await failure())?.message).toBe(message))
+    // Nobody is at a page to say yes to more than the budget has left, which the pictures not made yet are.
+    await kernel.run([id])
+    await soon(async () => expect((await kernel.session()).runs).toEqual([]))
+    const { spent } = await kernel.session()
+    expect({ orders: platform.orders, spent }).toEqual({ orders, spent: [{ amount: expect.closeTo(2.4), currency: 'USD' }] })
   },
   60_000,
 )

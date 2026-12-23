@@ -117,6 +117,8 @@ export interface Spending {
   job(node: string, account: string | undefined): Job | string
   /** The request a generation of `node` for `account` would wait for in place of ordering another, at no cost. */
   lostJob(node: string, account: string | undefined): string | undefined
+  /** Who else has paid for what a run of `kind` would make of `nodes` and can still fetch it, by name. */
+  othersJobs(nodes: string[], kind: RunKind, account: string | undefined): string[]
   /** What a run of `node` for `account` would cost, with `recipe` in place of its own when given. */
   estimate(node: string, kind: RunKind, account: string | undefined, recipe?: Recipe, until?: string): Promise<Cost[]>
   /** What the run under way for `node` has put down in the ledger so far. */
@@ -407,12 +409,13 @@ export class SpendGate {
     const user = isPerson(request.actor)
     const account = whose(request)
     const budget = this.#options.budget(account)
+    const others = request.kind === 'spend' ? [] : session.othersJobs(request.nodes, request.kind, request.account)
     // With no budget the person is held to nothing, so nothing is checked: a check can take seconds.
-    if (user && !budget) return { ask: null, adds: [], ...unpriced(request.kind === 'spend' ? [] : request.nodes) }
+    if (user && !budget && !others.length) return { ask: null, adds: [], ...unpriced(request.kind === 'spend' ? [] : request.nodes) }
     const { own, each, more, jobs, waiting } = await this.#estimate(session, request)
     const adds = [...own, ...more]
     // A free run needs no grant either: weighed again once added, its pictures are still free.
-    if (!adds.length) return { ask: null, adds, each, more: [], jobs, waiting }
+    if (!adds.length && !others.length) return { ask: null, adds, each, more: [], jobs, waiting }
     if (request.kind !== 'spend' && request.grant !== undefined && this.#use(request.grant, request.actor, adds))
       return { ask: null, adds, each, more: [], jobs, waiting }
     // What runs under way will cost is as good as spent, though it is in no result yet; so is what is held for runs
@@ -450,25 +453,38 @@ export class SpendGate {
       ...open.flatMap((o) => (o.origin?.actor === request.actor ? (o.cost ?? []) : [])),
     ]
     // Whether an amount holds cannot be told while part of what counts against it has no price, so the person says.
-    const doubt = !past && budget && unknown.length > 0
+    const doubt = !past && adds.length > 0 && budget && unknown.length > 0
     const allowed = allowance && within(left(allowance), [...mine, ...adds])
     const unsure = allowed && unknown.some((o) => o.origin?.actor === request.actor)
-    if (!past && !doubt && (user || (allowed && !unsure))) return { ask: null, adds, each, more, jobs, waiting }
+    const may = !past && !doubt && (user || !adds.length || (allowed && !unsure))
+    if (may && !others.length) return { ask: null, adds, each, more, jobs, waiting }
     const verb = verbOf(request)
     const node = request.kind === 'spend' ? request.targets?.[0] : (request.nodes[0] ?? request.planned?.[0]?.on)
     const asker = origin(request.actor, node)
     const name = node === undefined ? undefined : readImage(session.bus.document.nodes[node])?.name
     const whole = this.#options.accountNeeded ? '你在本项目的花费' : '本项目的花费'
     const ask: AskRequest = {
-      title: past ? `${verb}后会超出预算` : doubt ? `${verb}后可能超出预算` : `${asker.label}想${verb}${name ? `「${name}」` : ''}`,
-      message:
-        past && budget
-          ? `${verb}后，${whole}预计达到 ${money(past)}，超出预算 ${money(budget)}。`
+      title: others.length
+        ? `${others.join('、')} 提交的任务还没有取回结果`
+        : past
+          ? `${verb}后会超出预算`
           : doubt
-            ? `队列中有 ${unknown.length} 个待确认的任务价格未知，${whole}可能超出预算 ${money(budget)}。`
-            : unsure
-              ? `预计花费 ${list(adds)}。它还有待确认的任务价格未知，可能超出允许它花的额度。`
-              : `预计花费 ${list(adds)}${allowance ? '，超出了允许它花的额度' : ''}。`,
+            ? `${verb}后可能超出预算`
+            : `${asker.label}想${verb}${name ? `「${name}」` : ''}`,
+      message: [
+        others.length && `${others.join('、')} 重新连接就能取回，不会再次计费。现在${verb}会再付一次费。`,
+        may
+          ? ''
+          : past && budget
+            ? `${verb}后，${whole}预计达到 ${money(past)}，超出预算 ${money(budget)}。`
+            : doubt
+              ? `队列中有 ${unknown.length} 个待确认的任务价格未知，${whole}可能超出预算 ${money(budget)}。`
+              : unsure
+                ? `预计花费 ${list(adds)}。它还有待确认的任务价格未知，可能超出允许它花的额度。`
+                : `预计花费 ${list(adds)}${allowance ? '，超出了允许它花的额度' : ''}。`,
+      ]
+        .filter(Boolean)
+        .join(''),
       details: [
         {
           type: 'costs',

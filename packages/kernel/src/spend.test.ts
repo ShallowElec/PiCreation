@@ -88,6 +88,7 @@ function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Rec
       planned ? [yuan(planned.count)] : (costs[`${kind}:${node}`] ?? []),
     charged: (node) => charged[node] ?? [],
     lostJob: () => undefined,
+    othersJobs: () => [],
     openCosts: () => open,
     runSteps: (node, _origin, cost) => {
       queued.push(`steps:${node}`)
@@ -584,6 +585,28 @@ describe('SpendGate on a server', () => {
     await spend.run(person('bob', ['b']))
     await spend.run(person('ann', ['a']))
     expect([queued, asked]).toEqual([['b', 'a'], []])
+  })
+
+  it.each<[string, number | null, SpendRequest, string]>([
+    ['with no budget', null, user(['a']), '小红 重新连接就能取回，不会再次计费。现在生成会再付一次费。'],
+    [
+      'past the budget, which it says too',
+      0.5,
+      user(['a']),
+      '小红 重新连接就能取回，不会再次计费。现在生成会再付一次费。生成后，本项目的花费预计达到 ¥1.00，超出预算 ¥0.50。',
+    ],
+    [
+      'for an agent, whose price it says too',
+      null,
+      agent(['a']),
+      '小红 重新连接就能取回，不会再次计费。现在生成会再付一次费。预计花费 ¥1.00。',
+    ],
+  ])('asks before a picture is paid for again that another person can still fetch, %s', async (_, budget, request, message) => {
+    const { session, queued } = project()
+    const { spend, asked } = gate({ ...session, othersJobs: () => ['小红'] }, budget, 'decline')
+    await expect(spend.run(request)).rejects.toThrow('没有同意这笔花费')
+    expect(asked).toMatchObject([{ title: '小红 提交的任务还没有取回结果', message, danger: true }])
+    expect(queued).toEqual([])
   })
 
   it('asks the person whose own spend a run would take past their budget', async () => {
