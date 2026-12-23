@@ -21,7 +21,7 @@ import { PAGE_LINE } from '@picreation/kernel/shared/calls/logs'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import type { Declined, Unsaved, UndoOutcome } from '@picreation/kernel/shared/calls/document'
-import type { Step, StepResult, Tool } from '@picreation/kernel/shared/steps'
+import { withDrafts, type Step, type StepResult, type Tool } from '@picreation/kernel/shared/steps'
 import { cellName } from '@picreation/kernel/shared/sweep'
 import { tidyGrowing, tidyMoves, type Move, type TidyTarget } from '@picreation/kernel/shared/tidy'
 import { api } from '../bridge'
@@ -33,7 +33,7 @@ import { jump, placeAt } from '../places/places'
 import { stepFieldsOf } from '../registry'
 import { holds, noteSending, type State, type Store } from '../store'
 import { dismiss, toast } from '../toast'
-import { leftToCome, lostSoFar, saveAll } from '../unsaved'
+import { leftFiles, lostSoFar, saveAll } from '../unsaved'
 import { ASK_TO_EDIT } from '../ui/labels'
 import { explain, STEP_BY_STEP } from './refusal'
 
@@ -180,9 +180,8 @@ export async function runPluginCommand(id: string): Promise<void> {
 /**
  * Runs a command as the person, or as plugin `plugin` for its page components, and says what went wrong. A person who
  * said no when asked first chose so, and a write sent with `baseRev` that is stale is its sender's to tell. One with an
- * `id` is sent once more when no answer comes: the project does it once all the same, and answers for it. The writes of
- * one `visit`, an id made when the caret goes into a field, undo as one step. What went wrong is a toast's to say, or
- * `refused`'s, for a card that shows it itself.
+ * `id` is sent once more when no answer comes: the project does it once all the same, and answers for it. What went wrong
+ * is a toast's to say, or `refused`'s, for a card that shows it itself.
  */
 export async function send(
   command: string,
@@ -191,7 +190,6 @@ export async function send(
   baseRev?: number,
   documentId?: string,
   id?: string,
-  visit?: string,
   refused?: (why: Refusal) => void,
 ): Promise<Outcome | Declined | Unsaved> {
   const request = {
@@ -200,7 +198,6 @@ export async function send(
     ...(baseRev !== undefined && { baseRev }),
     ...(documentId !== undefined && { documentId }),
     ...(id !== undefined && { id }),
-    ...(visit !== undefined && { visit }),
   }
   const execute = () => (plugin ? api.pluginExecute(plugin, request) : api.execute(request))
   const outcome = await noteSending(
@@ -223,8 +220,7 @@ export async function send(
 }
 
 /**
- * Sends a command that replaces a list someone else may be changing too, such as a picture's edit steps or its lines,
- * based on the revision the page's copy is at, so it never overwrites what the page has not seen. When someone else
+ * Sends a command that replaces a list someone else may be changing too, such as a picture's lines, based on the revision the page's copy is at, so it never overwrites what the page has not seen. When someone else
  * changed it since, the page shows their change and says so, and the command is dropped. When only the page's own
  * commands still on their way, or a run storing its results, wrote it since, it is sent again once the page has caught
  * up: the person knows their own changes, and a run never writes these lists.
@@ -435,24 +431,14 @@ export async function keepLiked(store: Store, id: string): Promise<void> {
   await removeResults(store, id, unliked, (sent) => `已删除 ${sent.length} ${isVideo(p) ? '段' : '张'}未喜欢的结果`)
 }
 
-/**
- * Replaces picture `id`'s edit steps: adding, changing, moving, turning off and removing one all come here. `was`, when
- * given, are the steps as they were when the person began on what they wrote.
- */
-export function setSteps(store: Store, id: string, steps: Step[], was?: Step[]): void {
-  if (readImage(store.state.doc.nodes[id])) changeCards(store, [{ id, params: { steps }, was: was && { steps: was } }])
+/** Replaces picture `id`'s edit steps: adding, moving, turning on or off and removing one all come here. Drafts stay. */
+export function setSteps(store: Store, id: string, steps: Step[]): void {
+  const p = readImage(store.state.doc.nodes[id])
+  if (p) changeCards(store, [{ id, params: { steps: withDrafts(steps, p.steps) } }])
 }
 
-/**
- * Puts what the tool in the hand of person `by` is set to into picture `id`, as their draft or, on, as the step it
- * becomes (`image.putStep`). `set` names the setting that changed, `visit` as in `send`.
- */
-export const putStep = (id: string, args: Tool & { set?: string }, visit?: string) =>
-  send('image.putStep', { id, ...args }, undefined, undefined, undefined, undefined, visit)
-
-/** Changes `settings` of step `step` of picture `id`, of the settings' `version`, and keeps the rest; `visit` as in `send`. */
-export const setStep = (id: string, step: string, version: number, settings: Step['settings'], visit?: string) =>
-  send('image.setStep', { id, step, version, settings }, undefined, undefined, undefined, undefined, visit)
+/** Makes what the tool in the person's hand is set to the step it becomes in picture `id`, as it is about to run. */
+export const putStep = (id: string, tool: Tool) => send('image.putStep', { id, ...tool })
 
 /** Chooses `result` of step `step` of picture `id`, and gives the step back what made it, as one undo step. */
 export const chooseVariant = (id: string, step: string, { asset, made: { at } }: StepResult) =>
@@ -655,7 +641,7 @@ export async function allSaved(then: Then): Promise<boolean> {
  */
 export async function written(store: Store, ids: readonly string[], then?: Then): Promise<boolean> {
   const lost = lostSoFar()
-  const leftNow = () => leftToCome()[0] ?? leftOfCards(store, ids)
+  const leftNow = () => leftFiles()[0] ?? leftOfCards(store, ids)
   if (leftNow()) await saveAll()
   const left = leftNow()
   if (left && then) toast(`${left}，未${then}`)

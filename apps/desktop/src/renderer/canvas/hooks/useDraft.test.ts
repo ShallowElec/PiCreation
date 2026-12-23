@@ -312,7 +312,7 @@ it('a new picture runs once a mask on its way to the project is in it', async ()
   const run = vi.spyOn(api, 'run').mockResolvedValue({})
   run.mockClear()
   const upload = Promise.withResolvers<void>()
-  void endsInEdit('遮罩', upload.promise)
+  void endsInEdit({ name: '抠图', place: 'x', store: () => upload.promise })
   const store = storeOf({})
   let seen = {} as Seen
   const page = mountDrafting(store, (s) => (seen = s))

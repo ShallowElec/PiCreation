@@ -3,7 +3,6 @@
  * its foot the one bright button, named by what it does, with what that takes and costs. What keeps it from working
  * stands in a line over it (EditReason.tsx).
  */
-import { useSyncExternalStore } from 'react'
 import { assetUrl, thumbUrl } from '@picreation/kernel/shared/api'
 import { stillOf } from '@picreation/kernel/shared/image'
 import { offerWords } from '@picreation/kernel/shared/places'
@@ -11,8 +10,10 @@ import { stepsOf, stepsToRun, stepSchema, type Step, type StepCheck } from '@pic
 import { fieldBlocker } from '@picreation/plugin-api'
 import * as act from '../actions'
 import { api } from '../bridge'
+import { setSince, useIsSaving } from '../film/project'
 import { Again, Check, Eye, Off, Pencil, Spark } from '../icons'
 import { holds, lostStep, ordersAgain, useStore, type Store } from '../store'
+import { useIsStoring } from '../unsaved'
 import { blockedTip, ORDERS_AGAIN, Stat } from '../ui/labels'
 import { ImportedPanel, OriginalPanel } from './BasePicture'
 import { MenuAction } from './controls'
@@ -38,22 +39,22 @@ export function EditPanel({ store, page, kinds }: { store: Store; page: EditPage
 }
 
 function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage; link: FrameLink; kinds: StepKinds }) {
-  const { c, run, hand, writer, checks } = page
+  const { c, run, hand, checks } = page
   const { step } = link
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const mayRun = useStore(store, (s) => holds(s, 'run')) && mayEdit
   const backend = useStore(store, (s) => s.backend)
-  const patch = useSyncExternalStore(writer.subscribe, writer.patch)
   const tool = toolIn(c)
   const field = tool?.key
   // A stroke just let go is set once it is stored: the button counts it as there, and its press waits for it.
-  const storing = useSyncExternalStore(writer.subscribe, () => field !== undefined && writer.waitsFor(field))
-  const pending = storing || Object.keys(patch).length > 0
+  const storing = useIsStoring(page.file)
+  const isSaving = useIsSaving(store, page.node)
+  const pending = storing || isSaving
   const { links } = frames(page.p)
   const check = checks.checks.get(step.id)
   // A step saved by an older version of its plugin shows as the plugin brings it up to date.
   const older = c && step.version !== c.data.version && check?.settings
-  const settings = { ...(older ? stepSchema.shape.settings.parse(older) : step.settings), ...patch }
+  const settings = older ? { ...stepSchema.shape.settings.parse(older), ...setSince(store, page.node, step.id) } : step.settings
   // What the tool made before its press was undone comes back as it is, for nothing.
   const undone = !page.own && link.fresh && !pending
   const toRun = undone ? [] : stepsToRun(links, { until: step.id, again: true })
@@ -176,7 +177,7 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
                 label="还原设置"
                 onPick={() => {
                   close()
-                  writer.set(back)
+                  page.set.now(back)
                 }}
               />
             )}
@@ -234,7 +235,7 @@ function StepBody({
   check: StepCheck | undefined
   mayEdit: boolean
 }) {
-  const { link, hand, writer } = page
+  const { link, hand, set } = page
   const tool = toolIn(c)
   // The picture the tool is on already says enough for the fields while a step before is to run first.
   const frame = link?.in
@@ -257,9 +258,9 @@ function StepBody({
         check={check}
         models={store.state.backend}
         {...(area ? { area } : {})}
-        onChange={(next) => writer.set(settled.parse(next))}
-        onType={(next, composing) => (composing ? writer.hold() : writer.type(settled.parse(next)))}
-        onLeave={() => writer.leave()}
+        onChange={(next) => set.now(settled.parse(next))}
+        onType={(next, composing) => !composing && set.typed(settled.parse(next))}
+        onLeave={set.left}
       />
       {check?.note && <p className="quiet">{check.note}</p>}
     </>

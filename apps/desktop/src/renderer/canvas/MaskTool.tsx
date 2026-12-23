@@ -279,8 +279,8 @@ export function MaskTool({
   // A step left with an answer on its way: the answer must not reach the footer of the step shown next.
   useEffect(() => () => endObject(object, asked), [])
 
-  const save = async () => {
-    const el = canvas.current
+  /** Stores what `el`, the canvas of the tool, holds as the step's mask, though the tool is gone by then. */
+  const save = async (el: HTMLCanvasElement | null) => {
     if (!el) return
     storing.current?.abort()
     storing.current = new AbortController()
@@ -361,7 +361,7 @@ export function MaskTool({
     } finally {
       looking--
     }
-    await save()
+    await save(canvas.current)
   }
 
   /**
@@ -372,13 +372,15 @@ export function MaskTool({
     stroke.current?.()
     stroke.current = null
     unpainted.current = null
+    const el = canvas.current
+    const again = () => save(el)
     // A press that began elsewhere painted nothing here, so there is nothing to store.
     if (mode === 'brush' && last.current) {
       last.current = null
-      onStoring(save(), save)
+      onStoring(again(), again)
     } else if (lasso) {
       setLasso(null)
-      if (whole && fill(lasso)) onStoring(save(), save)
+      if (whole && fill(lasso)) onStoring(again(), again)
     }
   }
 
@@ -405,7 +407,8 @@ export function MaskTool({
         if (e.button !== 0) return
         e.stopPropagation()
         if (mode === 'object') {
-          onStoring(pick(e), save)
+          const el = canvas.current
+          onStoring(pick(e), () => save(el))
           return
         }
         endObject(object, asked)

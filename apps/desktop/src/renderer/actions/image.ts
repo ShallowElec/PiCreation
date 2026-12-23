@@ -252,7 +252,7 @@ async function addPicture(
   ask?: string,
   refused?: (why: Refusal) => void,
 ): Promise<string | null> {
-  const add = (command: string, args: unknown) => send(command, args, undefined, undefined, undefined, ask, undefined, refused)
+  const add = (command: string, args: unknown) => send(command, args, undefined, undefined, undefined, ask, refused)
   if (!lines.length && params.shotId === undefined) return createdId(await add('node.create', { type: IMAGE, position, params }))
   const outcome = await add('canvas.paste', {
     nodes: [{ key: NEW, type: IMAGE, position, params }],

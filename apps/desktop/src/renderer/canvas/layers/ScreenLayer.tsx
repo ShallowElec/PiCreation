@@ -118,7 +118,7 @@ export function ScreenLayer({
                 {mayEdit && <MarkStrip store={store} page={page} />}
               </EditHead>
               {mayEdit && <EditRail store={store} page={page} kinds={kinds} />}
-              <StateRow store={store} id={page.node} chosen={page.at.card} open={page.do.look} flush={() => page.writer.flush()} />
+              <StateRow store={store} id={page.node} chosen={page.at.card} open={page.do.look} />
               {!focused && <EditZoom store={store} view={view} fit={fitEdit} />}
               {page.held !== null && <HeldName view={view} at={() => onScreen(page.node)} name={page.held} />}
             </div>

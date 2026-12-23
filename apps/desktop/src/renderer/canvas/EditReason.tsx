@@ -3,13 +3,14 @@
  * the one thing to press that helps. A place the words name is a link of its own (SettingsText), and a run that failed
  * is tried again with the bright button. Who may only look reads the words.
  */
-import { useSyncExternalStore, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { AWAY_SUBMITTING } from '@picreation/kernel/shared/calls/machines'
 import { failedStep, sizeBlocker, stepsOf, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import { SettingsText } from '../chrome/settings/sections'
 import { placeAt, jump } from '../places/places'
 import { holds, lostStep, useStore, type Store } from '../store'
+import { saveAll, useUnstored } from '../unsaved'
 import { stateTip } from '../ui/labels'
 import { frames, staleBefore, taskBlocker, toolWaits, type StepKinds } from './EditLayer'
 import { atOnce, type StepDef } from './editPage'
@@ -86,9 +87,9 @@ export function useStepReason(
   kinds: StepKinds,
   off: string | undefined,
 ): ReactNode {
-  const { c, run, link, writer, node, p } = page
+  const { c, run, link, node, p } = page
   const { checks, problem, retry } = page.checks
-  const lost = useSyncExternalStore(writer.subscribe, writer.problem)
+  const lost = useUnstored(page.file)
   const backend = useStore(store, (s) => s.backend)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const mayRun = useStore(store, (s) => holds(s, 'run'))
@@ -121,7 +122,7 @@ export function useStepReason(
     return (
       <>
         <Reason store={store} text={`没有保存：${lost}`} bad>
-          {way('重试', () => void writer.flush())}
+          {way('重试', () => void saveAll())}
         </Reason>
         {quiet}
       </>
@@ -252,7 +253,7 @@ function Mend({
     case 'fault':
       return <Way label="重试" go={page.checks.retry} />
     case 'missing':
-      if (own !== undefined && settings[own]) return <Way label="改用自动" go={() => page.writer.set({ [own]: '' })} />
+      if (own !== undefined && settings[own]) return <Way label="改用自动" go={() => page.set.now({ [own]: '' })} />
       if (page.doc.recipe) return <SwapModel store={store} ids={[page.node]} />
       return <Way label="去引擎与平台" go={() => jump(store, placeAt('engine'))} />
     case 'refused':

@@ -180,6 +180,11 @@ function cardValue(path: readonly string[], base: unknown, value: unknown, { mod
   if (field === 'seed' && value === null) return '随机'
   if (typeof value === 'boolean') return value ? '开' : '关'
   if (typeof value === 'number') return String(value)
+  // A step as a whole, or what a tool is set to, is known best by the words in it.
+  if (isPlainObject(value) && isPlainObject(value['settings'])) {
+    const words = Object.entries(value['settings']).find(([key, one]) => WORDS.has(key) && typeof one === 'string' && one.trim())
+    if (words) return (words[1] as string).trim()
+  }
   if (typeof value !== 'string') return '已修改'
   const names: Record<string, () => string> = {
     model: () => models.find(({ id }) => id === value)?.name ?? value,

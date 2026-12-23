@@ -2,7 +2,7 @@
 import { equal, isPlainObject } from '@picreation/core'
 import { filmPlace, type FilmEdit } from '@picreation/kernel/shared/film'
 import { nameFromPrompt } from '@picreation/kernel/shared/image'
-import { stepsOf, withDrafts, type Step } from '@picreation/kernel/shared/steps'
+import { withDrafts, type Step } from '@picreation/kernel/shared/steps'
 import type { Held } from '../film/edits'
 
 /**
@@ -21,11 +21,12 @@ const parts = Object.keys(PARTS) as (keyof typeof PARTS)[]
 export const cardOf = (id: string): string | undefined => (filmPlace(id) ? undefined : id.slice(0, id.lastIndexOf('#')))
 
 /**
- * The records a card's `params` are to the writer, by their ids. A picture's name goes with its recipe, which it can
- * follow. What people's tools are set to is in none, as it is no step yet (`Step.draft`).
+ * The records a card's `params` are to the writer of person `who`, by their ids. A picture's name goes with its recipe,
+ * which it can follow. Among its steps stands what the person's own tool is set to, and nobody else's (`Step.draft`).
  */
-export function partsOf(card: string, params: Record<string, unknown>): Record<string, Record<string, unknown>> {
-  const valueOf = (key: string) => (key === 'steps' ? stepsOf({ steps: params[key] as Step[] }) : params[key])
+export function partsOf(card: string, params: Record<string, unknown>, who: string): Record<string, Record<string, unknown>> {
+  const valueOf = (key: string) =>
+    key === 'steps' ? (params[key] as Step[]).filter(({ draft }) => draft === undefined || draft === who) : params[key]
   const isIn = (key: string, part: string) => key in params && (key !== 'name' || !!params['recipe'] === (part === 'recipe'))
   return Object.fromEntries(
     parts.map((part) => [
@@ -35,23 +36,53 @@ export function partsOf(card: string, params: Record<string, unknown>): Record<s
   )
 }
 
-/** A card's `params` with `parts`, the records of it that edits are made on, in their places. */
-export function withParts(params: Record<string, unknown>, parts: readonly Held[]): Record<string, unknown> {
+/** A card's `params` with `parts`, the records of it that edits of person `who` are made on, in their places. */
+export function withParts(params: Record<string, unknown>, parts: readonly Held[], who: string): Record<string, unknown> {
   const all = Object.assign({ ...params }, ...parts) as Record<string, unknown>
   if (all['steps'] === params['steps']) return all
-  return { ...all, steps: withDrafts(all['steps'] as Step[], params['steps'] as Step[]) }
+  const others = (params['steps'] as Step[]).filter(({ draft }) => draft !== who)
+  return { ...all, steps: withDrafts(all['steps'] as Step[], others) }
 }
 
 /** The fields of a card that hold prose, as `Clash.field` names them. */
-export const CARD_PROSE = ['recipe.prompt', 'recipe.negative', 'text', 'steps.settings.prompt', 'steps.settings.negative']
+export const CARD_PROSE = [
+  'recipe.prompt',
+  'recipe.negative',
+  'text',
+  ...['prompt', 'negative', 'instruction', 'text'].map((key) => `steps.settings.${key}`),
+]
 
 /** The fields `is` has otherwise than `was`. */
 const changed = (was: Record<string, unknown>, is: Record<string, unknown>) =>
   Object.fromEntries(Object.entries(is).filter(([key, value]) => !equal(was[key], value)))
 
+/**
+ * What a command is to be sent to make the steps `is` of `was`: the one tool set, or run at once as the step it becomes;
+ * else all of them, with the tool only where it changed too. `set` is the setting a tool's change is named for.
+ */
+function stepsSent(was: readonly Step[], is: readonly Step[], set: string | undefined): Record<string, unknown> {
+  const [had, tool] = [was, is].map((steps) => steps.find(({ draft }) => draft !== undefined))
+  const [before, after] = [was, is].map((steps) => steps.filter(({ draft }) => draft === undefined)) as [Step[], Step[]]
+  const ran = tool
+    ? undefined
+    : after.find(
+        (s) =>
+          s.on &&
+          equal(
+            after.filter((other) => other !== s),
+            before,
+          ),
+      )
+  const put = equal(before, after) ? tool : ran
+  if (!put) return { steps: equal(had, tool) ? after : is }
+  const stands = is.slice(0, is.indexOf(put)).findLast(({ draft }) => draft === undefined)
+  return { after: stands?.id ?? null, step: put, ...(put === tool && set !== undefined && { set }) }
+}
+
 /** What a command is to be sent to make `is` of the part `was` of a card: of a recipe only the fields that change. */
-export function changesOf(was: Record<string, unknown>, is: Record<string, unknown>): Record<string, unknown> {
-  const { recipe, ...rest } = changed(was, is)
+export function changesOf(was: Record<string, unknown>, is: Record<string, unknown>, set?: string): Record<string, unknown> {
+  const { recipe, steps, ...rest } = changed(was, is)
+  if (steps) return stepsSent(was['steps'] as Step[], steps as Step[], set)
   return isPlainObject(recipe) && isPlainObject(was['recipe']) ? { ...rest, recipe: changed(was['recipe'], recipe) } : rest
 }
 
@@ -68,6 +99,7 @@ export function commandOf(goes: FilmEdit): { command: string; args: unknown } {
   if (!first) return { command: 'film.save', args: { ...goes } }
   const { id, params } = first
   if ('steps' in params) return { command: 'image.setSteps', args: { id, ...params } }
+  if ('step' in params) return { command: 'image.putStep', args: { id, ...params } }
   if (items.length === 1)
     return 'recipe' in params
       ? { command: 'image.setRecipe', args: { id, ...params } }

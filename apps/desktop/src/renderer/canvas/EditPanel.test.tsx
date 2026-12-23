@@ -8,7 +8,6 @@ import { api } from '../bridge'
 import { commandsOf, mount } from '../fakeDom'
 import { Store } from '../store'
 import { storyOf } from '../storyboard/fakeStory'
-import { toast } from '../toast'
 import { endsInEdit, left, saveAll } from '../unsaved'
 import { EditHead, HeldName } from './EditHead'
 import { EditTool, type StepKinds } from './EditLayer'
@@ -113,6 +112,7 @@ async function open({ steps = [paint({ text: '金色' })], data = {}, outputs = 
   const store = new Store(
     {
       document: { nodes: { p: node }, edges: {} },
+      project: { dir: '/projects/sea' },
       rev: more.rev ?? 0,
       runs: more.run ? [more.run] : [],
       openRequests: more.requests ?? [],
@@ -187,17 +187,6 @@ async function open({ steps = [paint({ text: '金色' })], data = {}, outputs = 
 const executed = () => vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null })
 const check = (more: Partial<StepCheck> = {}): StepCheck => ({ id: 's', costs: [], ...more })
 const failed = (more: object = {}): RunState => ({ node: 'p', state: 'failed', kind: 'steps', message: '显存不足', ...more })
-
-it('says that a change did not get into the project and why, and sends it again', async () => {
-  const execute = vi.spyOn(api, 'execute').mockRejectedValue(new Error('磁盘已满'))
-  const { page, at, later } = await open({ checks: [check()] })
-  await page.settle(() => at()?.writer.set({ text: '银色' }))
-  expect(page.text()).toContain('没有保存：磁盘已满')
-  execute.mockResolvedValue({ ok: true, rev: 0, result: null })
-  await page.click('重试')
-  await later()
-  expect(page.text()).not.toContain('没有保存')
-})
 
 it.each([
   ['a step that is off', { steps: [{ ...paint({ text: '金色' }), on: false }] }, '已停用', '启用'],
@@ -287,17 +276,16 @@ const MARKED = {
   settings: { mask: { type: 'mask', required: '在图上涂出要重绘的部分' }, seed: { type: 'seed' } },
 }
 it('takes a press right after a stroke, and runs once the stroke is stored', async () => {
-  executed().mockResolvedValue({ ok: true, rev: 0, result: null })
-  const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
   const checks = [check({ blocker: '在图上涂出要重绘的部分' })]
-  const { page, at } = await open({ steps: [paint({ mask: null })], data: MARKED, hand: true, checks })
+  const { page, store, at } = await open({ steps: [paint({ mask: null })], data: MARKED, hand: true, checks })
+  const { run } = kernelOf(store)
   const stored = Promise.withResolvers<void>()
-  await page.settle(() => at()!.writer.wait('mask', stored.promise, () => stored.promise))
+  await page.settle(() => at()!.set.once(stored.promise, () => stored.promise))
   expect(page.text()).not.toContain('在图上涂出')
   await page.click('重绘')
   expect(run).not.toHaveBeenCalled()
   await page.settle(() => {
-    at()!.writer.set({ mask: asset('d') })
+    at()!.set.now({ mask: asset('d') })
     stored.resolve()
   })
   expect(run.mock.calls.map(([node, step]) => [node, step])).toEqual([['p', 's']])
@@ -309,18 +297,29 @@ async function stroking() {
   const { page, store, at } = opened
   kernelOf(store)
   await page.settle(() => at()!.do.take(KIND))
-  const { writer } = at()!
-  await page.settle(() => writer.set({ mask: asset('d') }))
+  const { set } = at()!
+  await page.settle(() => set.now({ mask: asset('d') }))
   const stroke = Promise.withResolvers<void>()
-  await page.settle(() => writer.wait('mask', stroke.promise, () => stroke.promise))
-  const end = (failed?: Error) =>
-    page.settle(() => {
-      if (failed) return stroke.reject(failed)
-      writer.set({ mask: asset('e') })
-      stroke.resolve()
-    })
+  const stored = async () => set.now({ mask: asset('e') })
+  await page.settle(() => set.once(stroke.promise.then(stored), stored))
+  const end = (failed?: Error) => page.settle(() => (failed ? stroke.reject(failed) : stroke.resolve()))
   return { ...opened, end }
 }
+
+it.each([
+  ['重试', (page: Awaited<ReturnType<typeof stroking>>['page']) => page.click('重试'), 0],
+  ['the button', (page: Awaited<ReturnType<typeof stroking>>['page']) => page.click('重绘'), 1],
+])('says that a stroke could not be stored and why, holds 反选 meanwhile, and stores it again with %s', async (_, press, runs) => {
+  vi.mocked(invertMask).mockReset()
+  const { page, at, end } = await stroking()
+  await end(new Error("ENOSPC: no space left on device, open 'x'"))
+  await page.click('反选')
+  expect([page.text().includes('没有保存：磁盘空间不足'), left()]).toEqual([true, ['局部重绘：磁盘空间不足']])
+  expect(invertMask).not.toHaveBeenCalled()
+  await press(page)
+  expect([page.text().includes('没有保存'), left(), at()!.link?.step.settings['mask']]).toEqual([false, [], asset('e')])
+  expect(vi.mocked(api.runSteps)).toHaveBeenCalledTimes(runs)
+})
 
 it('keeps every stroke painted while the project’s answers to the strokes before it are late', async () => {
   vi.stubGlobal('Image', class {})
@@ -356,6 +355,53 @@ it('keeps every stroke painted while the project’s answers to the strokes befo
   expect(step().settings['mask']).toBe(asset('f'))
 })
 
+/** The tool that marks a part, drawn on the picture; `paint` paints a stroke and `files` stores the masks of them, in order. */
+async function painting() {
+  vi.stubGlobal('Image', class {})
+  const opened = await open({ steps: [], state: null, data: MARKED })
+  const { page, store, at } = opened
+  const files: PromiseWithResolvers<string>[] = []
+  vi.spyOn(api, 'storePicture').mockImplementation((_, over) => {
+    const file = Promise.withResolvers<string>()
+    over.addEventListener('abort', () => file.reject(over.reason as Error))
+    files.push(file)
+    return file.promise
+  })
+  const kernel = kernelOf(store)
+  await page.settle(() => at()!.do.take(KIND))
+  const tool = mount(<EditTool page={at()!} rect={{ x: 0, y: 0, w: 400, h: 300 }} frame={at()!.link!.in!} />)
+  const paint = async () => {
+    const sent = files.length
+    for (const type of ['pointerdown', 'pointerup']) await tool.fire(type, 'mask-tool', { button: 0, buttons: 1, pointerId: 1 })
+    await vi.waitFor(() => expect(files).toHaveLength(sent + 1))
+  }
+  return { ...opened, kernel, tool, files, paint }
+}
+
+it('waits for a mask whose upload is never answered only until the next stroke, whose mask the step runs with', async () => {
+  const { page, kernel, files, paint } = await painting()
+  await paint()
+  await page.click('重绘')
+  expect(kernel.run).not.toHaveBeenCalled()
+  await paint()
+  await page.settle(() => files[1]!.resolve(asset('e')))
+  await page.settle()
+  expect([kernel.step().settings['mask'], kernel.run.mock.calls.length]).toEqual([asset('e'), 1])
+})
+
+it('stores a stroke again that could not be stored before its tool was left', async () => {
+  const { page, at, kernel, tool, files, paint } = await painting()
+  await paint()
+  await page.settle(() => at()!.do.look(null))
+  tool.show(null)
+  await page.settle(() => files[0]!.reject(new Error('磁盘已满')))
+  expect(left()).toEqual(['局部重绘：磁盘已满'])
+  const saving = saveAll()
+  await vi.waitFor(() => expect(files).toHaveLength(2))
+  await page.settle(() => files[1]!.resolve(asset('e')))
+  expect([await saving, kernel.step().settings['mask']]).toEqual([[], asset('e')])
+})
+
 it('turns the mask round with the stroke that is still being stored', async () => {
   vi.mocked(invertMask).mockReset().mockResolvedValue(asset('f'))
   const { page, at, end } = await stroking()
@@ -383,34 +429,26 @@ it('makes no step when the object pressed for was not found, and says again what
   const { page, at } = await open({ steps: [], data: MARKED, state: null })
   await page.settle(() => at()!.do.take(KIND))
   const looking = Promise.withResolvers<void>()
-  await page.settle(() => at()!.writer.wait('mask', looking.promise, () => looking.promise))
+  await page.settle(() => at()!.set.once(looking.promise, () => looking.promise))
   await page.click('重绘')
   await page.settle(() => looking.resolve())
   expect([execute.mock.calls.length, run.mock.calls.length]).toEqual([0, 0])
   expect(page.text()).toContain('在图上涂出要重绘的部分')
 })
 
-it('says that words typed right before their step was left did not get into the project, as its panel is gone by then', async () => {
-  vi.mocked(toast).mockClear()
-  vi.spyOn(api, 'execute').mockRejectedValue(new Error('磁盘已满'))
-  const { page, at, later } = await open({ checks: [check()] })
-  await page.settle(() => at()?.writer.type({ text: '银色' }))
-  await page.settle(() => at()?.do.look(null))
+it('words typed right before their step was left wait with the window’s other edits until the project has them', async () => {
+  const { page, store, at, later } = await open({ checks: [check()] })
+  const { execute, step } = kernelOf(store)
+  const put = execute.getMockImplementation()!
+  execute.mockRejectedValue(new Error('network error'))
+  await page.settle(() => at()!.set.typed({ text: '银色' }))
+  await page.settle(() => at()!.do.look(null))
   await later()
-  expect(vi.mocked(toast).mock.calls.at(-1)?.[0]).toBe('更改没有保存：磁盘已满')
-})
-
-it('words that could not be saved wait with the window’s other edits, by their step’s name and why, and are saved with them', async () => {
-  const execute = vi.spyOn(api, 'execute').mockRejectedValue(new Error('磁盘已满'))
-  const { page, at, later } = await open({ checks: [check()] })
-  await page.settle(() => at()?.writer.type({ text: '银色' }))
-  const typed = left()
-  await later()
-  const refused = left()
-  execute.mockResolvedValue({ ok: true, rev: 0, result: null })
+  const lost = left()
+  execute.mockImplementation(put)
   const saving = saveAll()
   await page.settle()
-  expect([typed, refused, await saving, left()]).toEqual([['局部重绘：正在保存'], ['局部重绘：磁盘已满'], [], []])
+  expect([lost, await saving, left(), step().settings]).toEqual([['「p」：未连接'], [], [], { text: '银色' }])
 })
 
 it.each<[string, Setup, string]>([
@@ -630,7 +668,7 @@ it('keeps 完成 as the button of a tool that works at once while its own change
 })
 
 it.each([
-  ['puts the settings back but not the words', 0.4, [{ strength: 1 }]],
+  ['puts the settings back but not the words', 0.4, [{ text: '金色', strength: 1 }]],
   ['is not offered while every setting is as it starts', 1, []],
 ])('还原设置 %s', async (_, strength, put) => {
   const execute = executed()
@@ -642,7 +680,7 @@ it.each([
   await page.click('更多')
   expect(page.said().includes('还原设置')).toBe(put.length > 0)
   if (put.length) await page.click('还原设置')
-  expect(execute.mock.calls.map(([sent]) => (sent.args as { settings: object }).settings)).toEqual(put)
+  expect(execute.mock.calls.map(([sent]) => (sent.args as { steps: Step[] }).steps[0]?.settings)).toEqual(put)
 })
 
 it('choosing an older result restores that step’s variant, even when the original has only one result', async () => {
@@ -863,7 +901,7 @@ it.each<[string, StepCheck[] | 'asked', string | undefined, object | undefined]>
   executed().mockResolvedValue({ ok: true, rev: 0, result: null })
   const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
   const { page, at } = await open({ checks })
-  await page.settle(() => void (text !== undefined && at()!.writer.set({ text })))
+  await page.settle(() => void (text !== undefined && at()!.set.now({ text })))
   await page.click('重绘')
   await page.settle()
   expect(run.mock.calls.map(([, , options]) => options?.shown)).toEqual([shown])
@@ -878,7 +916,7 @@ it.each<[string, Setup]>([
   const made = vi.spyOn(api, 'run').mockResolvedValue({})
   const { page, store, later } = await open({ ...setup, checks: costing(0.04), rev: 1 })
   const stored = Promise.withResolvers<void>()
-  void endsInEdit('抠图', stored.promise)
+  void endsInEdit({ name: '抠图', place: 'x', store: () => stored.promise })
   const changed = [paint({ text: '四只小船' })]
   await page.click(name)
   vi.mocked(api.checkSteps).mockResolvedValue(costing(0.16))
@@ -1042,8 +1080,8 @@ function kernelOf(store: Store) {
     store.set({ doc: { ...doc, nodes: { p: { ...node, params: { ...node.params, steps: step ? [step] : [], ...more } } } } })
   }
   const execute = vi.spyOn(api, 'execute').mockImplementation((sent) => {
-    const { step, set } = sent.args as { step: Step; set?: string }
-    change(set === undefined ? { ...step, on: true } : { ...step, draft: 'owner' })
+    const { step, steps: [only] = [step] } = sent.args as { step: Step; steps?: Step[] }
+    change(only ?? null)
     return Promise.resolve({ ok: true, rev: 0, result: null })
   })
   const run = vi.spyOn(api, 'runSteps').mockImplementation((_, step) => {
@@ -1064,7 +1102,7 @@ it('looks at what a tool made once its run ends, and the tool pressed again work
   const { page, store, at } = await open({ steps: [], state: null, data })
   const kernel = kernelOf(store)
   await page.settle(() => at()!.do.take(KIND))
-  await page.settle(() => at()!.writer.set({ text: '金色', strength: 0.4 }))
+  await page.settle(() => at()!.set.now({ text: '金色', strength: 0.4 }))
   await page.click('重绘')
   const step = kernel.step()
   expect([at()!.hand?.id, at()!.at.card]).toEqual([step.id, step.id])
@@ -1083,7 +1121,7 @@ it('a press undone while it runs keeps the tool in hand, whose button brings wha
   const { page, store, at, button } = await open({ steps: [], state: null, data: SEEDED })
   const kernel = kernelOf(store)
   await page.settle(() => at()!.do.take(KIND))
-  await page.settle(() => at()!.writer.set({ text: '金色' }))
+  await page.settle(() => at()!.set.now({ text: '金色' }))
   await page.click('重绘')
   const { id } = kernel.step()
   const draft: Step = { ...kernel.step(), draft: 'owner' }
@@ -1099,13 +1137,13 @@ it('puts a tool away once another window of the person’s took its draft’s pl
   const { page, store, at } = await open({ steps: [], state: null, data: masked, other: masked })
   const kernel = kernelOf(store)
   await page.settle(() => at()!.do.take(KIND))
-  await page.settle(() => at()!.writer.set({ text: '金色', mask: asset('d') }))
+  await page.settle(() => at()!.set.now({ text: '金色', mask: asset('d') }))
   await page.settle(() => kernel.change({ ...paint({ text: '黄昏', mask: null }, 'other'), kind: OTHER, on: false, draft: 'owner' }))
   const note = '已在另一个窗口修改'
   expect([at()!.hand, page.text().includes(note), kernel.step().id]).toEqual([null, true, 'other'])
   await page.settle(() => at()!.do.take(KIND))
   expect(page.text()).not.toContain(note)
-  await page.settle(() => at()!.writer.set({ strength: 0.4 }))
+  await page.settle(() => at()!.set.now({ strength: 0.4 }))
   expect(kernel.step().settings).toMatchObject({ text: '金色', strength: 0.4, mask: asset('d') })
 })
 
@@ -1127,7 +1165,7 @@ it('has a tool left and taken again empty once its words are undone', async () =
   const { page, store, at } = await open({ steps: [], state: null, data: SEEDED })
   const kernel = kernelOf(store)
   await page.settle(() => at()!.do.take(KIND))
-  await page.settle(() => at()!.writer.set({ text: '金色' }))
+  await page.settle(() => at()!.set.now({ text: '金色' }))
   await page.settle(() => at()!.do.look(null))
   await page.settle(() => at()!.do.take(KIND))
   const words = () => at()!.link?.step.settings['text']
@@ -1140,12 +1178,12 @@ it('has a tool left and taken again empty once its words are undone', async () =
 const NEWER = { ...SEEDED, version: 2 }
 const newer = (text: string) => ({ text, strength: 1, seed: null, model: '' })
 it('writes words typed on a step of an older version with the rest as the plugin has it now, though the step was left at once', async () => {
-  const execute = executed()
-  const { page, at, later } = await open({ data: NEWER, checks: [check({ settings: newer('金色') })] })
-  await page.settle(() => at()!.writer.type({ text: '银色' }))
+  const { page, store, at, later } = await open({ data: NEWER, checks: [check({ settings: newer('金色') })] })
+  const kernel = kernelOf(store)
+  await page.settle(() => at()!.set.typed({ text: '银色' }))
   await page.settle(() => at()!.do.look(null))
   await later()
-  expect(execute.mock.calls.map(([sent]) => sent.args)).toEqual([{ id: 'p', step: 's', version: 2, settings: newer('银色') }])
+  expect(kernel.step()).toEqual({ ...paint(newer('银色')), version: 2 })
 })
 
 it('runs a tool left by an older version of its plugin as the plugin has it now', async () => {

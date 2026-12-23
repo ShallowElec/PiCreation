@@ -163,7 +163,7 @@ it('adds a step beside the one someone else added meanwhile', async () => {
     .mockResolvedValue({ ok: true, result: null, rev: 3 })
   setSteps(store, 'p', [step('mine')])
   await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(2))
-  expect(execute.mock.lastCall?.[0]).toMatchObject({ baseRev: 2, args: { id: 'p', steps: [step('mine'), step('theirs')] } })
+  expect(execute.mock.lastCall?.[0]).toMatchObject({ baseRev: 2, args: { id: 'p', after: null, step: step('mine') } })
   expect(toast).not.toHaveBeenCalled()
 })
 

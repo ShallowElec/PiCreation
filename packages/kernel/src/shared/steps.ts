@@ -53,15 +53,15 @@ export function placeAfter(steps: readonly Placed[], after: string | null): numb
 }
 
 /**
- * The steps `next` of a picture whose steps were `had`, with the drafts of those (`Step.draft`): each after the step it
- * stood after, or the nearest before that one still there.
+ * The steps `next` of a picture whose steps were `had`, with the drafts of those (`Step.draft`) but for one that is a step
+ * by now: each after the step it stood after, or the nearest before that one still there.
  */
 export function withDrafts<T extends Placed>(next: readonly T[], had: readonly (T & { id: string })[]): T[] {
   const [all, kept] = [[...next], new Set(next.map((s) => s.id))]
   let after: string | null = null
   for (const s of had) {
-    if (s.draft !== undefined) all.splice(placeAfter(all, after), 0, s)
-    else if (kept.has(s.id)) after = s.id
+    if (s.draft === undefined) after = kept.has(s.id) ? s.id : after
+    else if (!kept.has(s.id)) all.splice(placeAfter(all, after), 0, s)
   }
   return all
 }

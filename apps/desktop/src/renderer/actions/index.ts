@@ -35,7 +35,6 @@ export {
   setCurrent,
   setRecipe,
   setRecipes,
-  setStep,
   setSteps,
   tell,
   tidy,

@@ -210,15 +210,13 @@ export function StateRow({
   /** The state the page shows: a step, or null for the picture as made; none on the canvas. */
   chosen?: string | null
   open: ((step: string | null) => void) | undefined
-  /** Sends what is set on the page and not in the document yet, before a run; whether it is all there. */
-  flush?: () => Promise<boolean>
 }) {
   const node = useStore(store, (s) => s.doc.nodes[id])
   const p = readImage(node)
   return p ? <States store={store} id={id} p={p} {...props} /> : null
 }
 
-function States({ store, id, p, chosen, open, flush }: Parameters<typeof StateRow>[0] & { p: ImageParams }) {
+function States({ store, id, p, chosen, open }: Parameters<typeof StateRow>[0] & { p: ImageParams }) {
   const run = useStore(store, (s) => s.runs.get(id))
   const same = useStore(store, (s) => remakesSame(s.doc, id))
   // That the recipe or an input changed is said of 原图 alone, which 重新生成 makes again: its steps stand as they did.
@@ -306,7 +304,7 @@ function States({ store, id, p, chosen, open, flush }: Parameters<typeof StateRo
           )
         })}
       </div>
-      <UpdateAll store={store} id={id} links={links} checks={checks} run={run} flush={flush} />
+      <UpdateAll store={store} id={id} links={links} checks={checks} run={run} />
     </div>
   )
 }
@@ -435,14 +433,12 @@ function UpdateAll({
   links,
   checks,
   run,
-  flush,
 }: {
   store: Store
   id: string
   links: FrameLink[]
   checks: StepChecks['checks']
   run: RunState | undefined
-  flush: (() => Promise<boolean>) | undefined
 }) {
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const stopped = useStopped(store, id)
@@ -480,8 +476,6 @@ function UpdateAll({
   const update = async () => {
     // The price the person pressed: one that comes while the changes below are stored was never shown to them.
     const shown = placesOf(checks.values())
-    // A change just made on the page, such as the words the press took the focus from, is in first.
-    if (flush && !(await flush())) return
     await store.settled()
     await act.runSteps(store, id, undefined, { shown })
   }

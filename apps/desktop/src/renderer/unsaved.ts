@@ -44,35 +44,74 @@ export const letGo = (): void => void lost++
 /** How many were let go of so far. */
 export const lostSoFar = (): number => lost
 
-/** What ends with an edit of the project, as the upload of a mask does, each with what it is an edit of. */
-const coming = new Map<Promise<unknown>, string>()
-/** Has `work`, which ends with an edit of `name`, count as an edit not saved until then; let go of where it fails. */
-export async function endsInEdit(name: string, work: Promise<unknown>): Promise<void> {
-  coming.set(work, name)
+/** What is stored as a file before an edit of the project can name it, as the mask painted for a step is. */
+interface File {
+  /** What the edit is of, as a message says it. */
+  name: string
+  /** Where the edit puts the file: one at a time is stored anew for a place, the last. */
+  place: string
+  /** Stores it and makes the edit; what it fails with says why, in words. */
+  store(): Promise<unknown>
+}
+/** The files being stored, and by their places those that could not be, each with why: these wait to be stored again. */
+const storing = new Map<Promise<unknown>, File>()
+const unstored = new Map<string, File & { why: string }>()
+
+/** Has `file`, which `work` stores, count as an edit not saved until it is made. */
+export async function endsInEdit(file: File, work = file.store()): Promise<void> {
+  storing.set(work, file)
+  changed()
   try {
     await work
   } catch (error) {
-    letGo()
-    throw error
+    unstored.set(file.place, { ...file, why: (error as Error).message })
   } finally {
-    coming.delete(work)
+    storing.delete(work)
+    changed()
   }
 }
-/** Those edits that are still to come, as a message says it. */
-export const leftToCome = (): string[] => [...coming.values()].map((name) => `${name}：正在保存`)
+
+/** Has nothing more be stored of what failed to be for `place`, as something else was put there since. */
+export function dropFile(place: string): void {
+  if (unstored.delete(place)) changed()
+}
+/** The same for every place, as they are of a project that is left; how many there were. */
+export function dropFiles(): number {
+  const { size } = unstored
+  unstored.clear()
+  return size
+}
+
+/** Whether a file for `place` is being stored. */
+export const isStoring = (place: string): boolean => [...storing.values()].some((file) => file.place === place)
+export const useIsStoring = (place: string): boolean => useSyncExternalStore(subscribe, () => isStoring(place))
+/** Why the file for `place` could not be stored; undefined where none waits to be. */
+export const useUnstored = (place: string): string | undefined => useSyncExternalStore(subscribe, () => unstored.get(place)?.why)
+/** Waits for the files being stored for `place` by now, not for later ones, as one of them may wait here; whether none is left out. */
+export async function stored(place: string): Promise<boolean> {
+  await Promise.allSettled([...storing].flatMap(([work, file]) => (file.place === place ? [work] : [])))
+  return !unstored.has(place)
+}
+
+const says = ({ name, why }: File & { why: string }) => `${name}：${why}`
+/** The files not in the project, by what they are an edit of, each with why. */
+export const leftFiles = (): string[] => [
+  ...[...storing.values()].map(({ name }) => `${name}：正在保存`),
+  ...[...unstored.values()].map(says),
+]
 
 const entries = (withWindow: boolean) => [...kept].filter((entry) => withWindow || !entry.isOfWindow)
 
 /** The edits of the project that are not saved, each with why, and what is the window's own when `withWindow`. */
-export const left = (withWindow = false): string[] => [...leftToCome(), ...entries(withWindow).flatMap((entry) => entry.left() ?? [])]
+export const left = (withWindow = false): string[] => [...leftFiles(), ...entries(withWindow).flatMap((entry) => entry.left() ?? [])]
 
 /** The first edits a save did not get into the project, with why; undefined while there are none, as while saving goes on. */
 export const useFailedSave = (): string | undefined =>
-  useSyncExternalStore(subscribe, () =>
-    entries(false)
-      .find((entry) => entry.hasFailed?.())
-      ?.left(),
-  )
+  useSyncExternalStore(subscribe, () => {
+    const [file] = unstored.values()
+    const entry = entries(false).find((entry) => entry.hasFailed?.())
+    return entry ? entry.left() : file && says(file)
+  })
 
 /** All words that are not saved, as plain text. */
 export const useUnsavedWords = (): string =>
@@ -88,14 +127,15 @@ export const inTime = (work: Promise<unknown> | null) => Promise.race([work, new
  */
 export async function saveAll(withWindow = false): Promise<string[]> {
   const waits = new Set(entries(withWindow))
-  const works = [...coming.keys()]
+  const again = [...unstored.values()]
+  unstored.clear()
+  for (const file of again) void endsInEdit(file)
   const save = async () => {
-    if (works.length) await Promise.allSettled(works)
+    while (storing.size) await Promise.allSettled(storing.keys())
     for (const entry of [...waits]) if (entry.left() === undefined || (await entry.save())) waits.delete(entry)
   }
   await inTime(save())
-  const unsaved = [...waits].flatMap((entry) => entry.left() ?? [])
-  return works.some((work) => coming.has(work)) ? [...leftToCome(), ...unsaved] : unsaved
+  return [...leftFiles(), ...[...waits].flatMap((entry) => entry.left() ?? [])]
 }
 
 /** Sends what the field someone is in holds: many do so only as they are left. It gets the keys back, as the page may stay. */

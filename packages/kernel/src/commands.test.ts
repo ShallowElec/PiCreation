@@ -395,22 +395,25 @@ describe('a picture’s edit steps', () => {
     expect(order()).toEqual(left)
   })
 
-  it('take a change of one setting without losing one made meanwhile, and all of them at another version', () => {
-    const { bus, run } = withSteps([mask, other])
-    const settings = () => readImage(bus.document.nodes['p'])!.steps[0]
-    run('setStep', { step: 'm', version: 1, settings: { mask: asset(1) } })
-    run('setStep', { step: 'm', version: 1, settings: { strength: 0.5 } })
-    expect([settings(), bus.undoLabel]).toEqual([{ ...mask, settings: { mask: asset(1), strength: 0.5 } }, '修改重绘幅度'])
-    run('setStep', { step: 'm', version: 2, settings: { area: asset(2) } })
-    expect(settings()).toEqual({ ...mask, version: 2, settings: { area: asset(2) } })
+  it.each([
+    [
+      'its sender’s draft, which takes the place of the one they had',
+      [other, { ...mask, id: 'f', on: false, draft: 'ann' }],
+      ['o', 'f:ann'],
+    ],
+    ['the draft of another, which is not theirs to change', [other, { ...mask, id: 'e', on: false, draft: 'bo' }], ['o', 'd:ann']],
+    ['the step a draft became', [other, { ...mask, id: 'd' }], ['o', 'd']],
+  ])('replace the steps with a list that holds %s', (_, steps, left) => {
+    const { bus, run, order } = withSteps([other, { ...mask, id: 'd', on: false, draft: 'ann' }])
+    run('setSteps', { steps }, 'ann')
+    expect(order()).toEqual(left)
+    bus.undo({ actor: 'user' })
+    expect(order()).toEqual(['o', 'd:ann'])
   })
 
-  it.each([
-    ['put after', 'putStep', { after: 'gone', step: { ...mask, id: 'd' } }],
-    ['changed', 'setStep', { step: 'gone', version: 1, settings: {} }],
-  ])('refuse a step %s one that is gone', (_, command, args) => {
+  it('refuse a step put after one that is gone', () => {
     const { run, order } = withSteps([mask])
-    expect(run(command, args)).toMatchObject({ ok: false })
+    expect(run('putStep', { after: 'gone', step: { ...mask, id: 'd' } })).toMatchObject({ ok: false })
     expect(order()).toEqual(['m'])
   })
 })
