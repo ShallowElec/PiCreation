@@ -14,7 +14,7 @@ import type { Recipe } from './shared/image'
 
 const HOME = '/home/ada'
 const MODELS = '/mnt/ada/models'
-const PROMPT = 'a lighthouse for Mr Lee'
+const PROMPT = 'a lighthouse for Mr Lee, in heavy fog at dawn'
 
 const moss = (code: string, said: string): RunError & { said?: string } => {
   const asked = { load: { model: `${MODELS}/MOSS`, tier: 'high', dit_file: `${MODELS}/moss.safetensors` }, generate: { loras: [] } }
@@ -207,6 +207,14 @@ describe('a page shows of', () => {
       'engine_error',
       [],
       "SaveImage (9): PermissionError: [Errno 13] Permission denied: 'x.png'",
+    ],
+    [
+      'a ComfyUI node that repeats the prompt it was given',
+      comfy('ValueError', `Unknown wildcard in: ${PROMPT}`, { node_id: '7', node_type: 'WildcardPrompt' }),
+      'ComfyUI 的节点「WildcardPrompt」出错，没有完成这次生成',
+      'engine_error',
+      [],
+      'WildcardPrompt (7): ValueError: Unknown wildcard in: …',
     ],
     // The diffusers server, whose words are its libraries' (python/said.py).
     [

@@ -37,6 +37,10 @@ export interface NodeFailure {
 
 const WEIGHTS = /[^\\/'"\n]+\.(?:safetensors|sft|ckpt|pth?|bin|gguf)(?![\w.])/i
 const baseName = (path: string) => path.replace(/^.*[\\/]/, '')
+const isFile = (value: string) => value.endsWith(WEIGHTS.exec(baseName(value))?.[0] ?? '\n')
+
+/** Whether `value` is longer than an option is: words of the person's, such as their prompt, that nothing repeats. */
+const wordy = (value: unknown): value is string => typeof value === 'string' && value.length > 40 && !isFile(value)
 
 function parsed(text: string): Partial<Refused> | null {
   try {
@@ -62,7 +66,8 @@ function refusal({ error, node_errors }: Refused): Failure {
   const reasons = Object.entries(node_errors).flatMap(([id, { class_type = '', errors = [] }]) =>
     errors.map((reason) => ({ id, node: class_type, reason })),
   )
-  const line = ({ message, details }: Refusal) => [message, details].filter(Boolean).join(': ')
+  const line = ({ message, details, extra_info: { input_name, received_value } = {} }: Refusal) =>
+    [message, wordy(received_value) ? input_name : details].filter(Boolean).join(': ')
   const said = [
     line({ ...error, ...(reasons.length ? { details: '' } : {}) }),
     ...reasons.map((r) => `${r.node} (${r.id}): ${line(r.reason)}`),
@@ -80,9 +85,9 @@ function refusedFor(
   { type, message = '', extra_info: { input_name: input = '', received_value: value } = {} }: Refusal,
 ): string {
   if (type === 'value_not_in_list')
-    return WEIGHTS.test(String(value))
+    return isFile(String(value))
       ? `未安装：ComfyUI 中没有 ${baseName(String(value))}`
-      : `节点「${node}」的「${input}」没有「${String(value)}」这个选项`
+      : `节点「${node}」的「${input}」没有${wordy(value) ? '' : `「${String(value)}」`}这个选项`
   if (type === 'required_input_missing') return `节点「${node}」缺少输入「${input}」`
   const limit = /(smaller than min|bigger than max) of (\S+)$/.exec(message)
   if (limit) {
@@ -102,12 +107,15 @@ const oldDriver = (said: string) => said.includes('NVIDIA driver on your system 
 function givenFile(inputs: NodeFailure['current_inputs']): string | undefined {
   const files = Object.values(inputs ?? {})
     .flat()
-    .filter((value): value is string => typeof value === 'string' && WEIGHTS.exec(baseName(value))?.[0] === baseName(value))
+    .filter((value): value is string => typeof value === 'string' && isFile(value))
   return files.length === 1 ? baseName(files[0]!) : undefined
 }
 
 export function nodeFailure({ node_id, node_type, exception_type = '', exception_message = '', current_inputs }: NodeFailure): Failure {
-  const text = exception_message.trim()
+  const text = Object.values(current_inputs ?? {})
+    .flat()
+    .filter(wordy)
+    .reduce((said, words) => said.replaceAll(words, '…'), exception_message.trim())
   const said = [node_type && `${node_type}${node_id ? ` (${node_id})` : ''}`, exception_type, text].filter(Boolean).join(': ')
   const fail = (message: string, code = 'comfy_execution') => failure(message, code, said)
   if (/OutOfMemoryError$/.test(exception_type) || /ran out of memory on your GPU|(?:CUDA|HIP|MPS backend) out of memory/.test(text))

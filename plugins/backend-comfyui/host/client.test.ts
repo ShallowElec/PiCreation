@@ -272,6 +272,7 @@ describe('the ComfyUI client', () => {
     vi.unstubAllGlobals()
   })
 
+  const PROMPT = 'a lighthouse in heavy fog at dawn, seen from a small boat'
   // What `/prompt` of ComfyUI 0.45.0 answers with 400 (validate_prompt and validate_inputs in its execution.py).
   const failed = { type: 'prompt_outputs_failed_validation', message: 'Prompt outputs failed validation', details: '', extra_info: {} }
   it.each([
@@ -294,6 +295,26 @@ describe('the ComfyUI client', () => {
       },
       '未安装：ComfyUI 中没有 juggernaut.safetensors',
       "Prompt outputs failed validation\nCheckpointLoaderSimple (4): Value not in list: ckpt_name: 'sdxl/juggernaut.safetensors' not in ['flux.safetensors']",
+    ],
+    [
+      'a prompt that is none of its options, which goes unrepeated',
+      failed,
+      {
+        '7': {
+          errors: [
+            {
+              type: 'value_not_in_list',
+              message: 'Value not in list',
+              details: `text: '${PROMPT}' not in ['day', 'night']`,
+              extra_info: { input_name: 'text', received_value: PROMPT },
+            },
+          ],
+          dependent_outputs: ['9'],
+          class_type: 'StylePrompt',
+        },
+      },
+      '节点「StylePrompt」的「text」没有这个选项',
+      'Prompt outputs failed validation\nStylePrompt (7): Value not in list: text',
     ],
     [
       'a picture too wide for it',
