@@ -6,7 +6,7 @@
  * overlay tool its one tool-bound field picks works on the picture itself: the area to redraw (MaskTool.tsx), the edges
  * to drag out, the part to keep.
  */
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { stepKind, type MediaKind } from '@picreation/plugin-api'
 import {
   capabilityVerb,
@@ -1398,7 +1398,7 @@ function StepPanel({
   // The model field's chooser names the model the step runs on, so the facts do not name it again.
   const chooser = !!kind && Object.values(kind.data.settings).some((f) => f.type === 'model')
   // What the mask tool is doing on the picture, such as looking for an object, comes before the step's own status.
-  const selecting = useMaskTool().status
+  const { status: selecting, mode } = useMaskTool()
   const masked = !!kind && Object.values(kind.data.settings).some((f) => f.type === 'mask')
   const waitsTo = toolIn(kind)?.type
   const tool = masked ? selecting : null
@@ -1407,12 +1407,18 @@ function StepPanel({
   const missing = check?.cause === 'missing'
   // What the step still needs stands at the top of the panel (FirstUse), so its foot does not say it again.
   const needs = needsHere(kind, step, models)
-  const offered = useTaskNeed(store, needs) !== undefined && check?.cause !== undefined && check.cause in LACK_WORDS
+  const own = useTaskNeed(store, needs)
+  const offered = own !== undefined && check?.cause !== undefined && check.cause in LACK_WORDS
   // The field that names the model of the small tool the step is, which a platform is named in from there too.
   const [modelKey, modelTask] = Object.entries(kind?.data.settings ?? {}).flatMap(([key, f]) =>
     f.type === 'model' && SMALL_TOOLS.has(f.task) && needs.includes(f.task) ? [[key, f.task] as const] : [],
   )[0] ?? ['', '']
   const platform = useTaskPlatform(store, modelTask)
+  // While 选择对象 is in hand and lacks as much as the step does, one card asks for both.
+  const object = useTaskNeed(store, OBJECT_TASKS)
+  const objectAway = useTaskPlatform(store, OBJECT_TASK)?.chosen
+  const objectAsked = masked && mode === 'object' && !objectAway && !!own && !!object && !own.setup === !object.setup
+  const asked = useMemo(() => (objectAsked ? [...needs, OBJECT_TASK] : needs), [objectAsked, needs])
   const bad = tool ? tool.bad : failed !== undefined || failingCause(check) || (!check?.blocker && !!problem)
   // Up to date or turned off, the step asks nothing of the person: its word is no warning.
   const settled = !tool?.text && failed === undefined && blocker === undefined && !queued && ((link.fresh && !behind) || !step.on)
@@ -1451,7 +1457,12 @@ function StepPanel({
     >
       <h3>{kind?.data.name ?? MISSING}</h3>
       <div className="step-body">
-        <FirstUse store={store} tasks={needs} elsewhere={platform && { ...platform, onUse: () => nameIn(platform.model) }} />
+        <FirstUse
+          key={asked.join()}
+          store={store}
+          tasks={asked}
+          elsewhere={platform && { ...platform, onUse: () => nameIn(platform.model) }}
+        />
         {/* Else the tool works on an earlier picture than the step will read (a mask, which the step scales to it), or
             on none: the steps before it run from here, in place. */}
         {unmade && (
@@ -1487,6 +1498,7 @@ function StepPanel({
             check={check}
             models={models}
             cannotSelect={cannotSelect}
+            objectAsked={objectAsked}
             onChange={set}
           />
         ) : (

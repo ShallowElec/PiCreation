@@ -925,6 +925,27 @@ it.each<[string, Scope[], string, object]>([
   }).toEqual({ owner: false, ...shown, colour: 'bar-status' })
 })
 
+it('a step and 选择对象 in hand ask for what both lack in one card, which goes back to the step’s once it is put down', async () => {
+  const page = await timeline([{ id: 's', costs: [] }], [], 's', { mask: { type: 'mask', title: '选区' } })
+  const [kind] = page.store.state.contributions.entries as Contribution<'editSteps'>[]
+  const items = ['erase', 'segment'].map((task) => ({ ...uninstalled(task).library.items[0]!, id: task }))
+  await page.settle(() =>
+    page.store.set({
+      principal: { ...page.store.state.principal, scopes: ['view', 'edit', 'run', 'admin'] },
+      contributions: { entries: [{ ...kind!, data: { ...kind!.data, needs: ['erase'] } }] },
+      backend: { models: [], backends: [{ ...uninstalled('erase'), library: { items } }], runsOn: {} } as unknown as BackendInfo,
+      preferences: { taskModels: {} } as unknown as Session['preferences'],
+      envs: [],
+      components: [],
+    }),
+  )
+  const cards = () => page.text().match(/首次使用需下载约 \d+ MB/g)
+  await page.click('选择对象')
+  const both = cards()
+  await page.click('画笔')
+  expect({ both, step: cards() }).toEqual({ both: ['首次使用需下载约 360 MB'], step: ['首次使用需下载约 180 MB'] })
+})
+
 it('a platform named in a step’s card is the model of that step and of the next one added, until then of none', async () => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 0, result: null })
   vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined)

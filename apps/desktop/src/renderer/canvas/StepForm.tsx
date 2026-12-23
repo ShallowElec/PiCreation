@@ -73,6 +73,7 @@ export function StepSettings({
   check,
   models,
   cannotSelect,
+  objectAsked,
   onChange,
 }: {
   store: Store
@@ -83,6 +84,7 @@ export function StepSettings({
   models: Offered
   /** Why no backend can select an object for a mask now, when none can. */
   cannotSelect: string | undefined
+  objectAsked?: boolean | undefined
   onChange(patch: Settings): void
 }) {
   // The models the check says the step runs on, which 自动 resolves to.
@@ -96,6 +98,7 @@ export function StepSettings({
       models={models}
       resolved={resolved}
       cannotSelect={cannotSelect}
+      objectAsked={objectAsked}
       onChange={onChange}
     />
   )
@@ -127,6 +130,7 @@ function StepForm({
   models,
   resolved,
   cannotSelect,
+  objectAsked,
   onChange,
 }: {
   store: Store
@@ -138,6 +142,7 @@ function StepForm({
   /** The model, or models, the step runs on as its check says; empty while not known. */
   resolved: string
   cannotSelect: string | undefined
+  objectAsked?: boolean | undefined
   onChange(patch: Settings): void
 }) {
   // The mask's ways to draw are lit only while its tool is in hand, as the rail's are: 选择 or 平移 put both down.
@@ -154,6 +159,7 @@ function StepForm({
           models={models}
           resolved={resolved}
           cannotSelect={cannotSelect}
+          objectAsked={objectAsked}
           inHand={inHand}
           onChange={(value) => onChange({ [key]: value })}
         />
@@ -170,6 +176,7 @@ function StepField({
   models,
   resolved,
   cannotSelect,
+  objectAsked,
   inHand,
   onChange,
 }: {
@@ -180,6 +187,7 @@ function StepField({
   models: Offered
   resolved: string
   cannotSelect: string | undefined
+  objectAsked?: boolean | undefined
   inHand: boolean
   onChange(value: unknown): void
 }) {
@@ -249,6 +257,7 @@ function StepField({
           mask={typeof value === 'string' ? value : null}
           input={input}
           cannotSelect={cannotSelect}
+          objectAsked={objectAsked}
           inHand={inHand}
           // A way to draw chosen here takes the mask tool up, as the rail's does, on the picture being edited.
           onMode={() => store.state.edited && store.set({ tool: 'edit' })}

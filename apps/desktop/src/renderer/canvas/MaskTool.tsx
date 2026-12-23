@@ -473,7 +473,7 @@ const MODES: { mode: MaskMode; label: string; tip: string; icon: ReactNode }[] =
 /**
  * The mask field's part of the step's panel: how to select, the brush's size or what 选择对象 still needs, and
  * clearing or inverting the whole mask. `cannotSelect` is why no backend can select an object now, which keeps that
- * mode off and is its hint.
+ * mode off and is its hint. With `objectAsked`, the step's own card asks for what that mode needs as well.
  */
 export function MaskPanel({
   store,
@@ -481,6 +481,7 @@ export function MaskPanel({
   mask,
   input,
   cannotSelect,
+  objectAsked,
   inHand,
   onMode,
   onChange,
@@ -491,6 +492,7 @@ export function MaskPanel({
   /** The size of the picture the step reads, which the mask has; null while the step before has not made it yet. */
   input: { width: number; height: number } | null
   cannotSelect: string | undefined
+  objectAsked?: boolean | undefined
   /** The mask tool is in hand: only then is its way to draw lit, so one tool at a time shows as active. */
   inHand: boolean
   /** A way to draw the mask was chosen. */
@@ -538,7 +540,7 @@ export function MaskPanel({
         {mode === 'object' && platform?.chosen && <ObjectPlace store={store} platform={platform} />}
       </div>
       {mode === 'brush' && <BrushSize />}
-      {mode === 'object' && !platform?.chosen && (
+      {mode === 'object' && !platform?.chosen && !objectAsked && (
         <FirstUse
           store={store}
           tasks={OBJECT_TASKS}
