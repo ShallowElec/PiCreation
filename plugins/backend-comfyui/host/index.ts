@@ -1197,7 +1197,7 @@ export class ComfyBackend implements Backend {
         continue
       }
       const file = join(r.dir, `${i + 1}-${basename(image.filename)}`)
-      await comfy.download(image, file)
+      await comfy.download(image, file, job)
       if (mime) {
         const poster = await this.#poster(file, job.signal)
         outputs.push({ kind: 'video', file, mime, width: r.width, height: r.height, duration: r.duration!, fps: r.fps!, ...poster })

@@ -1,3 +1,6 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import type { Progress } from '@picreation/plugin-api'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Comfy } from './client.ts'
@@ -101,11 +104,12 @@ describe('the ComfyUI client', () => {
       vi.useFakeTimers()
       vi.stubGlobal('WebSocket', Socket)
       const posted: [string, unknown][] = []
-      const network: { get(path: string): Response } = { get: away }
+      const network: { get(path: string): Response; post(): void } = { get: away, post: () => {} }
       vi.stubGlobal(
         'fetch',
         vi.fn(async (url: string, { method, body }: { method?: string; body?: string } = {}) => {
           if (method !== 'POST') return network.get(new URL(url).pathname)
+          network.post()
           if (!url.endsWith('/prompt')) posted.push([new URL(url).pathname, JSON.parse(body!)])
           return Response.json({ prompt_id: 'p-1' })
         }),
@@ -174,6 +178,62 @@ describe('the ComfyUI client', () => {
         ['/queue', { delete: ['p-1'] }],
         ['/interrupt', { prompt_id: 'p-1' }],
       ])
+    })
+
+    it('calls the workflow off once the network is back, when it is cancelled before', async () => {
+      const cancel = new AbortController()
+      const { posted, network } = await lost(cancel.signal)
+      network.post = () => void away()
+      cancel.abort(new Error('cancelled'))
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(posted).toEqual([])
+      network.post = () => {}
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(posted.map(([path]) => path)).toEqual(['/queue', '/interrupt'])
+    })
+  })
+
+  describe('fetches a finished picture', () => {
+    const cut = () => new Response(new ReadableStream({ start: (body) => body.error(new TypeError('terminated')) }))
+    const fetched = async (...answers: (() => Response)[]) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => (answers.length > 1 ? answers.shift()! : answers[0]!)()),
+      )
+      const file = join(await mkdtemp(join(tmpdir(), 'picreation-comfy-')), 'picture.png')
+      const follow = { signal: new AbortController().signal, progress: () => {} }
+      const done = new Comfy('http://comfy.test', () => {}).download({ filename: 'a.png', subfolder: '', type: 'output' }, file, follow)
+      const outcome = done.then(
+        () => readFile(file, 'utf8'),
+        (error: unknown) => error,
+      )
+      await vi.advanceTimersByTimeAsync(70_000)
+      return outcome.finally(() => rm(dirname(file), { recursive: true }))
+    }
+    const throwing = (code: string) => (): Response => {
+      throw Object.assign(new TypeError('fetch failed'), { cause: { code } })
+    }
+
+    afterEach(() => {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    })
+
+    it.each<[string, () => Response]>([
+      ['the network drops', throwing('ENETUNREACH')],
+      ['the answer is cut off', cut],
+      ['a proxy does not reach ComfyUI', () => new Response('', { status: 502 })],
+    ])('again when %s', async (_, first) => {
+      expect(await fetched(first, () => new Response('png'))).toBe('png')
+    })
+
+    it.each<[string, string, () => Response]>([
+      ['the network stays away', '与 ComfyUI 的连接断开，60 秒内没有恢复，请检查网络后重试', throwing('ENETUNREACH')],
+      ['ComfyUI stopped', 'ComfyUI 停止了，没有取回结果，请重试', throwing('ECONNREFUSED')],
+      ['ComfyUI has it no more', '无法从 ComfyUI 取回文件 a.png：请确认输出仍保留在 ComfyUI 中', () => new Response('', { status: 404 })],
+    ])('or says that %s', async (_, message, answer) => {
+      expect(await fetched(answer)).toMatchObject({ message })
     })
   })
 

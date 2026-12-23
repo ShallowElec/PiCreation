@@ -52,6 +52,7 @@ const SOCKET_OPEN_MS = 10_000
 /** How long a dropped connection is tried again, and how often: a network comes back, or a sleeping computer wakes. */
 const RECONNECT_MS = 60_000
 const RECONNECT_EVERY_MS = 2_000
+const RECONNECTING: Progress = { phase: '连接中断，正在重连' }
 
 /** Whether `error` says the server could not be reached, itself or by the proxy before it, rather than what it answered. */
 const dropped = (error: unknown) =>
@@ -85,7 +86,7 @@ export class Comfy {
   /** Calls the API and reads its JSON answer; a failure says what went wrong in words for the user. */
   async json<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     const response = await this.#fetch(path, body, signal)
-    const text = await response.text()
+    const text = await response.text().catch((error: unknown) => this.#cut(error, signal))
     if (!response.ok) throw answerFailure(response.status, text)
     try {
       return (text ? JSON.parse(text) : null) as T
@@ -101,14 +102,17 @@ export class Comfy {
       ...init,
       ...(body === undefined || body instanceof FormData ? {} : { headers: { 'content-type': 'application/json' } }),
       ...(signal ? { signal } : {}),
-    }).catch((error: unknown) => {
-      if (signal?.aborted) throw error
-      const unreachable = failure(
-        `无法连接到 ${serverName(this.base)} 上的 ComfyUI：请确认它在运行，或在插件设置中填写它的地址`,
-        'comfy_unreachable',
-      )
-      throw Object.assign(unreachable, { cause: error })
-    })
+    }).catch((error: unknown) => this.#cut(error, signal))
+  }
+
+  /** Throws why a request, or its answer, was cut off: the server cannot be reached, unless `signal` called it off. */
+  #cut(error: unknown, signal?: AbortSignal): never {
+    if (signal?.aborted) throw error
+    const unreachable = failure(
+      `无法连接到 ${serverName(this.base)} 上的 ComfyUI：请确认它在运行，或在插件设置中填写它的地址`,
+      'comfy_unreachable',
+    )
+    throw Object.assign(unreachable, { cause: error })
   }
 
   /** The choices a node's input offers, such as the checkpoints CheckpointLoaderSimple can load. */
@@ -207,24 +211,35 @@ export class Comfy {
 
   /**
    * Goes on with a workflow after the connection dropped: ComfyUI runs it whether or not anyone listens. A server that
-   * refuses connections has stopped, and the workflow with it. One that drops again after it was back is tried for as
-   * long again: a proxy that closes quiet connections does so many times in a long run.
+   * refuses connections has stopped, and the workflow with it.
    */
   async #goOn(queued: Queued, follow: Follow): Promise<Image[] | null> {
+    follow.progress(RECONNECTING)
+    try {
+      return await this.#persist(async (back) => {
+        await this.json('/queue', undefined, AbortSignal.timeout(SOCKET_OPEN_MS))
+        return this.#pickUp(queued, follow, back)
+      }, follow)
+    } catch (error) {
+      if (follow.signal.aborted) this.#callOff(queued.prompt)
+      throw refused(error) ? failure('ComfyUI 在生成途中停止了，请重试', 'comfy_stopped') : error
+    }
+  }
+
+  /**
+   * Does `work`, and again for a minute while the server cannot be reached. A connection that drops after `work` said it
+   * was back is tried for as long again: a proxy that closes quiet ones does so many times in a long run. A server that
+   * refuses connections is not waited for: nothing of what it ran is left.
+   */
+  async #persist<T>(work: (back: () => void) => Promise<T>, follow?: Pick<Follow, 'signal' | 'progress'>): Promise<T> {
     let until: number | undefined
     for (;;) {
       try {
-        if (follow.signal.aborted) throw follow.signal.reason
-        follow.progress({ phase: '连接中断，正在重连' })
-        await this.json('/queue', undefined, AbortSignal.timeout(SOCKET_OPEN_MS))
-        return await this.#pickUp(queued, follow, () => (until = undefined))
+        if (follow?.signal.aborted) throw follow.signal.reason
+        return await work(() => (until = undefined))
       } catch (error) {
-        if (follow.signal.aborted) {
-          this.#callOff(queued.prompt)
-          throw follow.signal.reason
-        }
-        if (!dropped(error)) throw error
-        if (refused(error)) throw failure('ComfyUI 在生成途中停止了，请重试', 'comfy_stopped')
+        if (follow?.signal.aborted) throw follow.signal.reason
+        if (!dropped(error) || refused(error)) throw error
         until ??= Date.now() + RECONNECT_MS
         if (Date.now() >= until)
           throw failure(
@@ -233,10 +248,11 @@ export class Comfy {
             (error as Failure).said,
           )
       }
+      follow?.progress(RECONNECTING)
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, RECONNECT_EVERY_MS)
         const stop = () => (clearTimeout(timer), resolve())
-        follow.signal.addEventListener('abort', stop, { once: true })
+        follow?.signal.addEventListener('abort', stop, { once: true })
       })
     }
   }
@@ -247,7 +263,9 @@ export class Comfy {
       ['/queue', { delete: [prompt] }],
       ['/interrupt', { prompt_id: prompt }],
     ] as const)
-      this.json(path, body).catch((error: unknown) => this.#log(`could not call off ${prompt}: ${String(error)}`))
+      this.#persist(() => this.json(path, body, AbortSignal.timeout(SOCKET_OPEN_MS))).catch((error: unknown) =>
+        this.#log(`could not call off ${prompt}: ${String(error)}`),
+      )
   }
 
   /**
@@ -287,12 +305,19 @@ export class Comfy {
   }
 
   /** Writes a picture or video the server made to `file`. */
-  async download(image: Image, file: string): Promise<void> {
+  async download(image: Image, file: string, follow: Pick<Follow, 'signal' | 'progress'>): Promise<void> {
     const query = new URLSearchParams({ filename: image.filename, subfolder: image.subfolder, type: image.type })
-    const response = await fetch(`${this.base}/view?${query}`)
-    if (!response.ok)
-      throw failure(`无法从 ComfyUI 取回文件 ${basename(image.filename)}：请确认输出仍保留在 ComfyUI 中`, 'comfy_output_missing')
-    await writeFile(file, Buffer.from(await response.arrayBuffer()))
+    const bytes = await this.#persist(async () => {
+      const response = await this.#fetch(`/view?${query}`)
+      const answer = await response.arrayBuffer().catch((error: unknown) => this.#cut(error))
+      if (response.ok) return Buffer.from(answer)
+      const why = answerFailure(response.status, Buffer.from(answer).toString())
+      const missing = `无法从 ComfyUI 取回文件 ${basename(image.filename)}：请确认输出仍保留在 ComfyUI 中`
+      throw dropped(why) ? why : failure(missing, 'comfy_output_missing', why.said)
+    }, follow).catch((error: unknown) => {
+      throw refused(error) ? failure('ComfyUI 停止了，没有取回结果，请重试', 'comfy_stopped') : error
+    })
+    await writeFile(file, bytes)
   }
 
   #socket(client: string, signal: CancelSignal): Promise<WebSocket> {
