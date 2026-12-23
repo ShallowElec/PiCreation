@@ -322,6 +322,40 @@ async function stroking() {
   return { ...opened, end }
 }
 
+it('keeps every stroke painted while the project’s answers to the strokes before it are late', async () => {
+  vi.stubGlobal('Image', class {})
+  const { page, store, at } = await open({ steps: [], state: null, data: MARKED })
+  const { execute, step } = kernelOf(store)
+  const put = execute.getMockImplementation()!
+  const answers: (() => void)[] = []
+  execute.mockImplementation((sent) => new Promise((resolve) => answers.push(() => resolve(put(sent)))))
+  const files: ((asset: string) => void)[] = []
+  vi.spyOn(api, 'importImage').mockImplementation(() => new Promise((resolve) => files.push(resolve)))
+  await page.settle(() => at()!.do.take(KIND))
+  const drawn = () => <EditTool page={at()!} rect={{ x: 0, y: 0, w: 400, h: 300 }} frame={at()!.link!.in!} />
+  const tool = mount(drawn())
+  const stroke = async () => {
+    const sent = files.length
+    for (const type of ['pointerdown', 'pointerup']) await tool.fire(type, 'mask-tool', { button: 0, buttons: 1, pointerId: 1 })
+    await vi.waitFor(() => expect(files).toHaveLength(sent + 1))
+  }
+  /** What the kernel answers comes to the page, which draws the tool as it is by then. */
+  const comes = async (what: () => void) => {
+    await page.settle(what)
+    tool.show(drawn())
+  }
+  await stroke()
+  await comes(() => files[0]!(asset('d')))
+  await stroke()
+  await comes(() => files[1]!(asset('e')))
+  await stroke()
+  await comes(() => answers[0]!())
+  await comes(() => files[2]!(asset('f')))
+  await comes(() => answers[1]!())
+  await comes(() => answers[2]?.())
+  expect(step().settings['mask']).toBe(asset('f'))
+})
+
 it('turns the mask round with the stroke that is still being stored', async () => {
   vi.mocked(invertMask).mockReset().mockResolvedValue(asset('f'))
   const { page, at, end } = await stroking()
