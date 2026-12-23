@@ -526,7 +526,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           steps: [],
           outputs: {},
           ...shows,
-          ...(variantOf !== undefined && { ...sameShot(pictureOf(ctx, variantOf)), from: variantOf }),
+          ...(variantOf !== undefined && { ...sameShot(pictureOf(ctx, variantOf), recipe.prompt), from: variantOf }),
           ...(name !== undefined && { name }),
         }
         if (

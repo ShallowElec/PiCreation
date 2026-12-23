@@ -241,7 +241,7 @@ export async function createVariant(store: Store, id: string): Promise<string | 
   const at = besides(source, { w: source.w, h: source.h }, allRects(store))
   const recipe = { ...p.recipe, seed: null }
   const params: ImageParams = {
-    ...sameShot(p),
+    ...sameShot(p, recipe.prompt),
     recipe,
     results: [],
     current: 0,
@@ -385,7 +385,7 @@ export async function runWithModels(store: Store, id: string, others: ModelPick[
     const position = besides(source, size, taken)
     taken.push({ ...position, ...size })
     const params: ImageParams = {
-      ...sameShot(p),
+      ...sameShot(p, recipe.prompt),
       recipe: fitted,
       results: [],
       current: 0,
@@ -444,11 +444,12 @@ export async function createSweep(
   // Cells are pitched by all a card draws, its title, ports and control row, so none lands on its neighbour's.
   const footprint = pictureFootprint({ x: 0, y: 0, w: p.size, h: cellH })
   const placed = cells.map((c, i) => {
+    const recipe = keeps(c) ? { ...c.recipe, prompt: own } : c.recipe
     const params: ImageParams = {
-      ...sameShot(p),
+      ...sameShot(p, recipe.prompt),
       // A cell is told from the others by its values.
       name: c.name,
-      recipe: keeps(c) ? { ...c.recipe, prompt: own } : c.recipe,
+      recipe,
       results: [],
       current: 0,
       size: p.size,

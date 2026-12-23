@@ -95,7 +95,10 @@ export function keepWordsOnUndo(bus: CommandBus): void {
     if (changes.some(({ id }) => filmPlace(id)?.type === 'story'))
       for (const shot of shotPlaces(was.nodes).keys()) if (!shotAt(now.nodes, shot)) last.set(shot, was)
     if (command !== 'undo' && command !== 'redo') return
-    const cards = keptWords(now, (shot) => last.get(shot)).map(({ id, params }) => ({ id, params }))
+    // Only a card it parted from the shot or brought back: any other may be without words as somebody emptied it since.
+    const parted = (shot: string, card: string) => !was.nodes[card] || shotAt(was.nodes, shot) !== undefined
+    const kept = keptWords(now, (shot, card) => (parted(shot, card) ? last.get(shot) : undefined))
+    const cards = kept.map(({ id, params }) => ({ id, params }))
     if (!cards.length) return
     const outcome = bus.execute({ command: keepWords.id, args: { cards }, actor: 'system' })
     if (!outcome.ok) throw new Error(outcome.message)

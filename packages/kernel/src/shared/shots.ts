@@ -175,10 +175,10 @@ export function takesOver(doc: ProjectDocument, ...card: Parameters<typeof setIn
 /**
  * The cards of `doc` that an edit has parted from their shots or brought back to them, as they are from then on. One that
  * says what its shot does has the last of it as its own prompt once the shot is in no storyboard, and so goes on making
- * the same; `last` is the document that had the shot last, if any did. Such a card follows the shot again when that is
- * back, whatever it says by then.
+ * the same; `last` is the document that had the shot last, none where the card is to stay without. Such a card follows the
+ * shot again when that is back, whatever it says by then.
  */
-export function keptWords(doc: ProjectDocument, last: (shot: string) => ProjectDocument | undefined): NodeRecord[] {
+export function keptWords(doc: ProjectDocument, last: (shot: string, card: string) => ProjectDocument | undefined): NodeRecord[] {
   return Object.values(doc.nodes).flatMap((node) => {
     const { shotId: shot, lastWords, ...params } = node.params
     if (typeof shot !== 'string') return []
@@ -188,7 +188,7 @@ export function keptWords(doc: ProjectDocument, last: (shot: string) => ProjectD
     }
     if (shotAt(doc.nodes, shot)) return lastWords ? says('', {}) : []
     const recipe = readImage(node)?.recipe
-    const had = recipe && !recipe.prompt.trim() ? last(shot) : undefined
+    const had = recipe && !recipe.prompt.trim() ? last(shot, node.id) : undefined
     const words = had && recipe && shotPrompt(had, shot, recipe.output)
     return words ? says(words, { lastWords: true }) : []
   })

@@ -296,6 +296,17 @@ describe('the words a card of a shot runs with', () => {
       expect(Object.keys(film.bus.document.nodes)).toEqual([filmId('story', 'episode-1')])
     })
 
+    it('are not given back to a card somebody emptied since, by an undo of something else', () => {
+      const film = setup([card('c')], { shots: [shot('s1', words)] })
+      film.edit(story())
+      film.run('image.setRecipe', { id: 'c', recipe: { prompt: '' } })
+      film.run('node.setParams', { id: 'c', params: { name: '码头' } })
+      film.undo()
+      expect(own(film)).toBe('')
+      film.undo()
+      expect(own(film)).toBe(said)
+    })
+
     it('are given to a card that an undo brings back after somebody else took the shot out', () => {
       const film = setup([card('c')], { shots: [shot('s1', words)] })
       film.run('node.delete', { ids: ['c'] })

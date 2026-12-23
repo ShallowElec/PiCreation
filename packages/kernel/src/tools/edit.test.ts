@@ -15,7 +15,7 @@ import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
 import type { BackendInfo, Contribution } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
-import { emptyEpisode, filmEdit, filmPlace, readFilm } from '../shared/film'
+import { emptyEpisode, filmEdit, filmPlace, readFilm, type Film } from '../shared/film'
 import { FRAME } from '../shared/frame'
 import { defaultRecipe, IMAGE, nodeRect, OUT, PROMPT, readImage, runRecipe, type Offering } from '../shared/image'
 import { CARD_CHROME, cardRect, CONTROL_ROW, pictureFootprint } from '../shared/layout'
@@ -855,15 +855,19 @@ describe('edit tools', () => {
     expect(text.includes('for shot 3, whose words it follows')).toBe(prompt === '')
   })
 
-  it('has a variant of a card whose shot was taken out say what that said', async () => {
+  it('has a variant of a card whose shot was taken out say what that said, until the shot is back', async () => {
     const { call } = await storyboarded('s3', false, '船靠岸')
     const { film } = readFilm(doc().nodes)
     const without = { ...film.episodes[0]!, story: { ...film.episodes[0]!.story, shots: [] } }
-    const args = { ...filmEdit(film, { ...film, episodes: [without] }, doc().nodes, 1) }
-    session.bus.execute({ command: 'film.save', args, actor: 'user' })
+    const save = (from: Film, to: Film) =>
+      session.bus.execute({ command: 'film.save', args: { ...filmEdit(from, to, doc().nodes, 1) }, actor: 'user' })
+    save(film, { ...film, episodes: [without] })
     await call('inspect_item', { item: 'p1' })
-    await call('create_pictures', { pictures: [{ variantOf: 'p1' }] })
-    expect(picture(pictureIds().at(-1)!)).toMatchObject({ shotId: 's3', recipe: { prompt: '船靠岸' } })
+    await call('create_pictures', { pictures: [{ variantOf: 'p1' }, { variantOf: 'p1', prompt: '夜航' }] })
+    const prompts = () => pictureIds().flatMap((id) => (picture(id)?.from === 'a' ? [picture(id)?.recipe?.prompt] : []))
+    expect(prompts()).toEqual(['船靠岸', '夜航'])
+    save(readFilm(doc().nodes).film, film)
+    expect(prompts()).toEqual(['', '夜航'])
   })
 
   it('has a shot show the video create_pictures makes of its picture, however often it is asked, and no length typed for it', async () => {

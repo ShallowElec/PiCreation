@@ -396,11 +396,13 @@ export function readImage(node: NodeRecord | undefined): ImageParams | null {
  * What a new card that shows the same shot as card `p` takes of it: its name, and its shot when it has one. A variant, a
  * copy on another model, a grid's cell and a video made of it (`videoOf`) show it; one made with it as a reference or
  * with its settings (做同款) shows something else. The storyboard, the cut and the export find a shot's pictures by
- * `shotId` alone, so a card that may show something else goes without.
+ * `shotId` alone, so a card that may show something else goes without. With the `prompt` of card `p`, which may be the
+ * last its shot said, the new card follows that shot again when `p` does.
  */
-export const sameShot = (p: ImageParams): Pick<ImageParams, 'name' | 'shotId'> => ({
+export const sameShot = (p: ImageParams, prompt?: string): Pick<ImageParams, 'name' | 'shotId' | 'lastWords'> => ({
   name: p.name,
   ...(p.shotId !== undefined && { shotId: p.shotId }),
+  ...(p.lastWords && prompt === p.recipe?.prompt && { lastWords: p.lastWords }),
 })
 
 type Inputs = readonly { from: string; role: Socket }[]

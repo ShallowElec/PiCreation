@@ -38,9 +38,10 @@ const made = {
 const result = { asset: `${'a'.repeat(64)}.png`, width: 1344, height: 768, made }
 /** The picture `p` that shows the shot, a video `v` that is to take its place, and one more version, `w`. */
 const film = [card('p', [result]), card('v'), card('w')]
+const voice = { ...card('voice'), params: { ...card('voice').params, recipe: { ...recipe, output: 'audio' as const } } }
 const generate = { kind: 'generate' } as const
 
-it.each<[string, { cards?: NodeRecord[]; says?: string; runs?: RunState[] }, string, string?]>([
+it.each<[string, { cards?: NodeRecord[]; says?: string; lacks?: string; runs?: RunState[] }, string, string?]>([
   ['yet to be made', { cards: [card('p')] }, '未生成'],
   ['made and up to date', {}, '3s'],
   ['without a card', { cards: [] }, '3s'],
@@ -59,14 +60,26 @@ it.each<[string, { cards?: NodeRecord[]; says?: string; runs?: RunState[] }, str
   ['whose next video failed', { runs: [{ node: 'v', state: 'failed', message: '显存不足', ...generate }] }, '失败', '显存不足'],
   ['with a failure on a version it does not show', { runs: [{ node: 'w', state: 'failed', message: '显存不足', ...generate }] }, '3s'],
   [
+    'whose voice failed',
+    { cards: [...film, voice], runs: [{ node: 'voice', state: 'failed', message: '网络中断', ...generate }] },
+    '失败',
+    '网络中断',
+  ],
+  ['that lacks a reference, with nothing under way,', { says: '船离岸', lacks: '缺参考图' }, '缺参考图'],
+  [
+    'that lacks a reference, with a card in the queue,',
+    { lacks: '缺参考图', runs: [{ node: 'w', state: 'queued', ...generate }] },
+    '排队中',
+  ],
+  [
     'held since the app was closed',
     { runs: [{ node: 'v', state: 'queued', paused: true, ...generate }] },
     '已暂停',
     '上次关闭时还在排队，继续后才会生成',
   ],
-])('a shot %s says so as its card does', (_, { cards = film, says = '船靠岸', runs = [] }, words, why) => {
+])('a shot %s says so as its card does', (_, { cards = film, says = '船靠岸', lacks, runs = [] }, words, why) => {
   const session = { document: { nodes: nodesOf(says, cards), edges: {} }, rev: 0, runs, backend: none }
   const store = new Store(session as unknown as Session, { state: 'idle' })
-  const shown = mount(<ShotState store={store} shot="s1" className="state" rest="3s" />)
+  const shown = mount(<ShotState store={store} shot="s1" className="state" rest="3s" lacks={lacks} />)
   expect([shown.text(), shown.tagged('span')[0]?.['data-tip']]).toEqual([words, why])
 })

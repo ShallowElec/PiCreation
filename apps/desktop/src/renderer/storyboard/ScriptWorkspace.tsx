@@ -480,11 +480,13 @@ export function ScriptWorkspace({
                     <div className="script-shot-copy">
                       <div className="script-shot-top">
                         <span className="mono story-num">{shotDisplayNumber(shot, index)}</span>
-                        {refStatus.needsAttention ? (
-                          <span className="story-shot-state warn">{refStatus.label}</span>
-                        ) : (
-                          <ShotState store={store} shot={shot.id} className="story-shot-state" rest={lengthText(lengthOf(shot).seconds)} />
-                        )}
+                        <ShotState
+                          store={store}
+                          shot={shot.id}
+                          className="story-shot-state"
+                          rest={lengthText(lengthOf(shot).seconds)}
+                          lacks={refStatus.needsAttention ? refStatus.label : undefined}
+                        />
                       </div>
                       <p>{shot.action.trim() || shot.sound.trim() || '空白镜头'}</p>
                     </div>
