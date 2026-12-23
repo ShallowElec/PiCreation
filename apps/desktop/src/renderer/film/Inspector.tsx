@@ -24,6 +24,7 @@ import {
   prepareSoundCaptionTranscription,
   type PreparedSoundCaptionImport,
 } from './soundSubtitleImport'
+import { SidePanel } from '../chrome/SidePanel'
 import './inspector.css'
 
 export interface InspectorProps {
@@ -147,6 +148,8 @@ function NumberField({
     </Field>
   )
 }
+
+const KIND = { clip: '画面', sound: '声音', caption: '字幕' } as const
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -939,22 +942,8 @@ export function Inspector({
   }
 
   return (
-    <aside className="film-inspector" aria-label="检视器">
-      <header>
-        <strong>
-          {selectedItem?.kind === 'clip'
-            ? '画面'
-            : selectedItem?.kind === 'sound'
-              ? '声音'
-              : selectedItem?.kind === 'caption'
-                ? '字幕'
-                : '检视器'}
-        </strong>
-        <button type="button" aria-label="关闭检视器" onClick={onClose}>
-          ×
-        </button>
-      </header>
-      <div className="film-inspector-body" key={selected}>
+    <SidePanel label="检视器" name={selectedItem ? KIND[selectedItem.kind] : '检视器'} close={onClose}>
+      <div className="film-inspector" key={selected}>
         {selectedItem?.kind === 'clip' && renderClip(selectedItem.item)}
         {selectedItem?.kind === 'sound' && renderSound(selectedItem.item)}
         {selectedItem?.kind === 'caption' && renderCaption(selectedItem.item)}
@@ -965,6 +954,6 @@ export function Inspector({
           </p>
         )}
       </div>
-    </aside>
+    </SidePanel>
   )
 }

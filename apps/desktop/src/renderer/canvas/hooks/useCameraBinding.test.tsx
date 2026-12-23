@@ -64,14 +64,12 @@ function canvas() {
   const world = { classList: classes(), style: { transform: '', setProperty: (name: string, value: string) => void (props[name] = value) } }
   const items = new Map<string, { rect: Rect }>([['p', { rect: { x: 0, y: 0, w: 200, h: 200 } }]])
   function Probe({ dir = '/projects/sea' }) {
-    const projectsRef = useRef({ projectCamera: () => view.camera })
     useCameraBinding({
       view,
       project: dir,
       rootRef: useRef(root as unknown as HTMLDivElement),
       worldRef: useRef(world as unknown as HTMLDivElement),
       itemsRef: useRef(items),
-      projectsRef,
       focus: null,
     })
     return null

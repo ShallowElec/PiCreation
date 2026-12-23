@@ -109,8 +109,7 @@ export class Navigation {
   /** The stop the camera is at or was last at; -1 before the first. */
   #at = -1
   #settle: ReturnType<typeof setTimeout> | undefined
-  /** The project whose camera this is; null while the library shows, whose camera is not the project's. */
-  #scope: string | null = null
+  /** The project whose camera this is; null until the canvas says. */
   #project: string | null = null
   /**
    * The camera is on a glide this sent it on: it counts as at the stop the glide is going to, not where it is on the
@@ -146,18 +145,14 @@ export class Navigation {
     return () => this.#listeners.delete(listener)
   }
 
-  /**
-   * Which project's camera the view now is, or null while the library shows: nothing is recorded or jumped to then. A
-   * different project starts a history of its own.
-   */
-  setScope(scope: string | null): void {
-    if (scope !== null && this.#project !== null && scope !== this.#project) {
+  /** Which project's camera the view now is. A different project starts a history of its own. */
+  setScope(project: string): void {
+    if (this.#project !== null && project !== this.#project) {
       this.#stops = []
       this.#at = -1
       this.#changed()
     }
-    if (scope !== null) this.#project = scope
-    this.#scope = scope
+    this.#project = project
   }
 
   /**
@@ -275,14 +270,14 @@ export class Navigation {
   }
 
   back(): void {
-    if (this.#scope === null) return
+    if (this.#project === null) return
     // A move that has not settled yet is where Back comes back from, so it counts now.
     if (!this.#flying) this.#record()
     this.#step(this.#at - 1)
   }
 
   forward(): void {
-    if (this.#scope !== null) this.#step(this.#at + 1)
+    if (this.#project !== null) this.#step(this.#at + 1)
   }
 
   #step(to: number): void {
@@ -294,7 +289,7 @@ export class Navigation {
   }
 
   #jump(target: Camera, then?: () => void): void {
-    if (this.#scope === null) return
+    if (this.#project === null) return
     if (!this.#flying) this.#record()
     const top = this.#stops[this.#at]
     // Already there, as after pressing the same fit twice: one stop, not two.
@@ -318,7 +313,7 @@ export class Navigation {
   /** Makes where the camera is a stop, if it is far enough from the last one. */
   #record(): void {
     clearTimeout(this.#settle)
-    if (this.#scope === null) return
+    if (this.#project === null) return
     const here = this.#view.camera
     const top = this.#stops[this.#at]
     if (!top || apart(top, here, this.#view.viewport)) this.#push({ ...here })

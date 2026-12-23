@@ -1,4 +1,4 @@
-import { expect } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 import { launch, openCurrentProject, startOf, test } from './app'
 
 test('a scene script becomes editable text shots, then unrun canvas cards that one undo removes together', async () => {
@@ -20,11 +20,11 @@ test('a scene script becomes editable text shots, then unrun canvas cards that o
     const shots = board.getByLabel('分镜列表').getByRole('article')
     await expect(shots).toHaveCount(2)
     await expect(shots.getByText('缺参考图', { exact: true })).toHaveCount(2)
-    await shots.first().getByRole('button', { name: '详情', exact: true }).click()
+    // The board opens with its first shot selected.
     const detail = board.getByRole('complementary', { name: '镜头详情' })
     await expect(detail.getByLabel('人物')).toHaveValue('阿遥')
     await expect(detail.getByLabel('场景')).toHaveValue('海岛码头，黄昏')
-    await detail.getByRole('button', { name: '关闭详情' }).click()
+    await detail.getByRole('button', { name: '关闭镜头详情' }).click()
     await shots.first().getByLabel('画面').fill('阿遥沿海堤跑向灯塔。')
 
     await board.getByRole('button', { name: '添加到画布', exact: true }).click()
@@ -53,6 +53,12 @@ test('a scene script becomes editable text shots, then unrun canvas cards that o
   }
 })
 
+/** Goes to the canvas, which has the page save what was typed first: until then it holds its window open. */
+async function leaveSaved(window: Page) {
+  await window.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '画布', exact: true }).click()
+  await expect(window.locator('.canvas')).toBeVisible()
+}
+
 test('做分镜 on an empty canvas opens 分镜 with one empty shot, whose 画面 takes and keeps what is typed next', async () => {
   const app = await launch()
   try {
@@ -63,8 +69,7 @@ test('做分镜 on an empty canvas opens 分镜 with one empty shot, whose 画�
     await expect(shots.getByLabel('画面')).toBeFocused()
     await window.keyboard.type('阿遥提着录音机跑向灯塔')
     await expect(shots.getByLabel('画面')).toHaveValue('阿遥提着录音机跑向灯塔')
-    // Until then the page holds its window open.
-    await expect(window.locator('.story-topbar').getByText('已保存', { exact: true })).toBeVisible()
+    await leaveSaved(window)
   } finally {
     await app.close()
   }
@@ -85,8 +90,7 @@ test('写剧本 on an empty canvas opens 剧本, which takes what is typed next 
     await expect(script).toBeFocused()
     await window.keyboard.type('，夜')
     await expect(script).toHaveValue('海边灯塔，夜')
-    // Until then the page holds its window open.
-    await expect(window.locator('.story-topbar').getByText('已保存', { exact: true })).toBeVisible()
+    await leaveSaved(window)
   } finally {
     await app.close()
   }

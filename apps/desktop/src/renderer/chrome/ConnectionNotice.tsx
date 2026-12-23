@@ -1,5 +1,6 @@
-import { ASK_OWNER, SIGNED_OUT, type SignedOutWhy } from '@picreation/kernel/shared/gateway'
+import { ASK_OWNER, SIGNED_OUT } from '@picreation/kernel/shared/gateway'
 import type { ReactNode } from 'react'
+import type { SignedOutFor } from '../bridge'
 import { signOut } from '../shell'
 
 /**
@@ -58,7 +59,8 @@ export const ProjectClosed = ({ reason }: { reason: string }) => (
  * to 本机 instead, forgetting the server as 移除 does: it sends the server's token, now revoked, with every request, so
  * no sign-in at the server would let it back, and kept in 服务器 the server would only show this again.
  */
-export function SignedOut({ server, why }: { server: boolean; why: SignedOutWhy }) {
+export function SignedOut({ server, why: said }: { server: boolean; why: SignedOutFor }) {
+  const why = said === 'unsaid' ? 'removed' : said
   const leave = signOut
   if (leave)
     return (

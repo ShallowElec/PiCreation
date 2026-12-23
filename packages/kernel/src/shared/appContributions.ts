@@ -89,11 +89,8 @@ export const APP_COMMANDS = [
   { id: 'reviewPick', title: '设为当前并返回画布', category: '浏览结果', effect: 'edit', when: 'scope.edit' },
   { id: 'reviewRemove', title: '删除这张', category: '浏览结果', effect: 'destructive', when: 'scope.edit' },
   { id: 'reviewExport', title: '导出显示的结果', category: '浏览结果', effect: 'read' },
+  // The project page. A person's own key for it is saved under this id.
   { id: 'library', title: '项目列表', category: '项目', effect: 'read', when: 'scope.own' },
-  { id: 'openIsland', title: '打开所选项目', category: '项目', effect: 'read', when: 'scope.own' },
-  { id: 'openElsewhere', title: '打开其他位置的项目…', effect: 'read', when: 'scope.own' },
-  { id: 'importProject', title: '导入项目…', effect: 'edit', when: 'scope.own' },
-  { id: 'queue', title: '队列', effect: 'read' },
   { id: 'importRecipes', title: '导入参数…', effect: 'edit', when: 'scope.edit' },
   { id: 'exportLiked', title: '导出喜欢的图片', effect: 'read' },
   // A member's shows the server's models, which its owner manages, and asks for downloads (`Models`).
@@ -106,7 +103,6 @@ export const APP_COMMANDS = [
   { id: 'members', title: '成员', effect: 'read', when: 'scope.admin' },
   // Only the desktop app's windows offer it, as the servers are the shell's; a server's own page too, to go back.
   { id: 'servers', title: '服务器', effect: 'read' },
-  { id: 'presence', title: '在线', effect: 'read', when: 'presence' },
 ] as const satisfies NonNullable<Contributes['commands']>
 
 export type AppCommand = (typeof APP_COMMANDS)[number]['id']
@@ -115,9 +111,9 @@ export type AppCommand = (typeof APP_COMMANDS)[number]['id']
 const bind = <C extends AppCommand>(command: C, keys: string[], when: string) => ({ command, keys, when })
 
 /**
- * The page's modes: `canvas` alone or with `selection` and `edit` (and `mask` while a mask step is chosen), or `depth`,
- * `library` or `review` instead of it. The edit view keeps `canvas` for the camera's keys, so a key that acts on the
- * canvas's pictures says `!edit`: there it would act on the picture being edited, or on others hidden behind it.
+ * The page's modes: `canvas` alone or with `selection` and `edit` (and `mask` while a mask step is chosen), or `depth`
+ * or `review` instead of it. The edit view keeps `canvas` for the camera's keys, so a key that acts on the canvas's
+ * pictures says `!edit`: there it would act on the picture being edited, or on others hidden behind it.
  */
 export const APP_KEYBINDINGS = [
   bind('fitAll', ['Shift+1'], 'canvas && !edit'),
@@ -162,7 +158,7 @@ export const APP_KEYBINDINGS = [
   bind('remove', ['Delete', 'Backspace'], 'canvas && !edit'),
   bind('undo', ['Mod+Z'], 'canvas || depth'),
   bind('redo', ['Shift+Mod+Z', 'Mod+Y'], 'canvas || depth'),
-  bind('escape', ['Escape'], 'canvas || depth || edit || library || selection || review'),
+  bind('escape', ['Escape'], 'canvas || depth || edit || selection || review'),
   bind('openDepth', ['Enter'], 'selection && !edit'),
   bind('layer', ['1', '2', '3', '4', '5', '6', '7', '8', '9'], 'depth'),
   bind('layerDown', ['ArrowDown'], 'depth'),
@@ -197,10 +193,9 @@ export const APP_KEYBINDINGS = [
   bind('reviewPick', ['Enter'], 'review'),
   bind('reviewRemove', ['Delete', 'Backspace'], 'review'),
   bind('reviewExport', ['Mod+E'], 'review'),
-  bind('library', ['Shift+P'], 'canvas || library'),
-  bind('openIsland', ['Enter'], 'library'),
+  bind('library', ['Shift+P'], 'canvas'),
   // As in most apps; a place takes the canvas's keys, so Stage.tsx opens 设置 by this chord from the others.
-  bind('settings', ['Mod+,'], 'canvas || depth || library || review'),
+  bind('settings', ['Mod+,'], 'canvas || depth || review'),
 ] satisfies NonNullable<Contributes['keybindings']>
 
 /** The app's commands that keys run. */
@@ -210,29 +205,24 @@ type Entry = NonNullable<Contributes['menus']>[number] & { command: AppCommand }
 
 /**
  * The entries of menu `star.row`, which the page spreads over the tool rail, the top clusters and the ✦'s places (its
- * chrome/homes.ts), at orders ten apart so a plugin's entry can go between two. What only makes sense inside a project
- * leaves while the library shows (`library`). Downloads are a section of 模型库, whose icon counts them.
+ * chrome/homes.ts), at orders ten apart so a plugin's entry can go between two. Downloads are a section of 模型库, whose
+ * icon counts them.
  */
 const STAR_ROW: [AppCommand, string?][] = [
-  ['library'],
-  ['openElsewhere', 'library'],
-  ['importProject', 'library'],
-  ['undo', '!library'],
-  ['redo', '!library'],
-  ['search', '!library'],
-  ['agent', '!library'],
-  ['onlyLiked', '!library'],
-  ['queue', '!library'],
+  ['undo'],
+  ['redo'],
+  ['search'],
+  ['agent'],
+  ['onlyLiked'],
   // Neither belongs to a picture being edited on its own, whose rail holds only what edits it, nor to one in focus.
-  ['importRecipes', '!library && !edit && !depth'],
-  ['exportLiked', '!library && !edit && !depth'],
+  ['importRecipes', '!edit && !depth'],
+  ['exportLiked', '!edit && !depth'],
   ['models'],
   ['engines'],
   ['plugins'],
   ['settings'],
   ['members'],
   ['servers'],
-  ['presence'],
 ]
 
 export const APP_MENUS: Entry[] = STAR_ROW.map(([command, when], i) => ({
