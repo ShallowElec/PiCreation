@@ -78,7 +78,10 @@ it('adds unrun shot cards with no prompt of their own, notes, a frame and dedupl
   })
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['frame', 'shot', 'note', 'script'] } })
 
-  await expect(applyShots(store, plan(['ready', 'ready']), { x: 400, y: 300 })).resolves.toEqual(['shot'])
+  await expect(applyShots(store, plan(['ready', 'ready']), { x: 400, y: 300 })).resolves.toEqual({
+    frame: 'frame',
+    pictures: ['shot'],
+  })
 
   expect(execute).toHaveBeenCalledTimes(1)
   expect(execute.mock.calls[0]?.[0]).toMatchObject({

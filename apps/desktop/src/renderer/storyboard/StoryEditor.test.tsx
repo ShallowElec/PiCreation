@@ -43,7 +43,7 @@ const draftHarness = vi.hoisted(() => ({
   error: '',
   flush: vi.fn(async () => true),
   reload: vi.fn(),
-  apply: vi.fn(async () => ['img-1']),
+  apply: vi.fn(async () => ({ frame: 'frame', pictures: ['img-1'] })),
   linked: vi.fn((_shotId: string): string | undefined => undefined),
   latest: null as StoryDraft | null,
 }))
@@ -81,7 +81,7 @@ afterEach(() => {
   draftHarness.error = ''
   draftHarness.flush = vi.fn(async () => true)
   draftHarness.reload = vi.fn()
-  draftHarness.apply = vi.fn(async () => ['img-1'])
+  draftHarness.apply = vi.fn(async () => ({ frame: 'frame', pictures: ['img-1'] }))
   draftHarness.linked = vi.fn(() => undefined)
   draftHarness.latest = null
   vi.stubGlobal('navigator', { platform: 'Linux' })
@@ -741,11 +741,12 @@ it('locks the workspace content with inert during apply/leaving and unlocks for 
   let rejectApply!: (reason: Error) => void
   draftHarness.apply = vi.fn(
     () =>
-      new Promise<string[]>((_, reject) => {
+      new Promise<never>((_, reject) => {
         rejectApply = reject
       }),
   )
-  const store = storyStore()
+  // At a revision past those of the saves before, which the camera waits for.
+  const store = storyStore({ rev: 99 })
   store.set({ workspace: 'board' })
   const shown = mount(<StoryEditor store={store} mode="board" />)
 
@@ -780,11 +781,13 @@ it('locks the workspace content with inert during apply/leaving and unlocks for 
   await shown.settle(() => finishFlush(false))
   expect('inert' in (shown.tagged('div').find((d) => d.class === 'story-content') ?? {})).toBe(false)
 
-  draftHarness.apply = vi.fn(async () => ['node-1'])
+  draftHarness.apply = vi.fn(async () => ({ frame: 'frame', pictures: ['node-1'] }))
   store.set(leftAt)
   await shown.click('添加到画布')
   expect(draftHarness.apply).toHaveBeenCalledOnce()
   expect(store.state).toMatchObject({ workspace: 'canvas', selected: new Set(['node-1']), focusShot: null })
+  // The whole board comes into sight, its title and notes too, not only the pictures.
+  expect(store.state.bringIntoSight?.ids).toEqual(['frame'])
 })
 
 it('prefers generated canvas output over reference preview, keeps reference preview for ungenerated linked cards, and labels references distinctly in both board and script', async () => {

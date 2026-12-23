@@ -1,3 +1,4 @@
+import { FRAME } from '@picreation/kernel/shared/frame'
 import {
   canMake,
   currentResult,
@@ -62,6 +63,7 @@ import {
 import type { NodeActions } from '../ImageNode'
 import { chooseMaskMode } from '../MaskTool'
 import type { Picture } from '../layers/NodesLayer'
+import { frameFootprint } from '../lod'
 import type { View } from '../view'
 import type { DraftState } from './useDraft'
 
@@ -591,7 +593,9 @@ export function useEditMode(m: EditMode) {
       sightAsked.ids.flatMap((id) => {
         const picture = byId.get(id)
         const rest = picture?.rect ?? restOf(id)
-        return rest ? [picture ? pictureFootprint(rest) : cardFootprint(rest)] : []
+        if (!rest) return []
+        if (picture) return [pictureFootprint(rest)]
+        return [store.state.doc.nodes[id]?.type === FRAME ? frameFootprint(rest) : cardFootprint(rest)]
       }),
     )
     if (!root || !box) return

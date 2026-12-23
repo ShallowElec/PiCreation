@@ -168,7 +168,7 @@ it('adds only missing cards, keeps their board numbers and leaves a previous pro
   })
   expect(read().linked(first.id)).toBe('a')
   const send = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 2, result: { ids: ['frame', 'b'] } })
-  await expect(read().apply({ x: 0, y: 0 })).resolves.toEqual(['b'])
+  await expect(read().apply({ x: 0, y: 0 })).resolves.toEqual({ frame: 'frame', pictures: ['b'] })
   expect(send).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({
       documentId: 'opening',

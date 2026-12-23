@@ -43,9 +43,9 @@ const detail = (shot: Shot, seconds: number): string =>
 /**
  * Adds one horizontal row of ordinary image cards, its notes and its enclosing frame in one undoable canvas edit.
  * Cards are deliberately left unrun, each saying what its shot does (kernel shared/image.ts `promptOf`) until it is given
- * a prompt of its own.
+ * a prompt of its own. It tells the frame and the pictures it added.
  */
-export async function applyShots(store: Store, plan: StoryPlan, at: Point): Promise<string[]> {
+export async function applyShots(store: Store, plan: StoryPlan, at: Point): Promise<{ frame: string; pictures: string[] }> {
   if (!plan.shots.length) throw new Error('请先添加镜头')
   const available = new Set(referenceChoices(store.state.doc).map((choice) => choice.id))
   const invalid = plan.shots.findIndex((shot) => shot.imageIds.some((id) => !available.has(id)))
@@ -113,7 +113,7 @@ export async function applyShots(store: Store, plan: StoryPlan, at: Point): Prom
   nodes.unshift({ key: 'frame', type: FRAME, position: frame.position, params: frame.params })
   const outcome = await send('canvas.paste', { nodes, edges }, undefined, store.state.rev, store.state.documentId)
   if (!outcome.ok) throw new Error('添加到画布失败，请重试')
-  const ids = (outcome.result as { ids?: string[] }).ids ?? []
+  const { ids } = outcome.result as { ids: [string, ...string[]] }
   // The store can be one broadcast behind immediately after a command. The returned order is the contract here.
-  return ids.filter((_, index) => nodes[index]?.type === IMAGE).slice(0, plan.shots.length)
+  return { frame: ids[0], pictures: ids.filter((_, index) => nodes[index]?.type === IMAGE) }
 }

@@ -1,5 +1,6 @@
 import type { EdgeRecord, NodeRecord, ProjectDocument } from '@picreation/core'
 import type { Contribution, Session } from '@picreation/kernel/shared/api'
+import { frameBox, readFrame } from '@picreation/kernel/shared/frame'
 import type { Step } from '@picreation/kernel/shared/steps'
 import {
   defaultRecipe,
@@ -25,6 +26,8 @@ import { toScreen, type Camera, type Rect } from '../camera'
 import type { Picture } from '../layers/NodesLayer'
 import type { StepKinds } from '../EditLayer'
 import { focusState } from '../focus'
+import { TOOLBAR_EDGE } from '../geometry'
+import { frameNameScale } from '../lod'
 import { View } from '../view'
 import { useAdding } from './useAdding'
 import { useDraft, type DraftState } from './useDraft'
@@ -125,7 +128,10 @@ function canvas(
       itemsRef: useRef(items),
       items: [item],
       byId: items,
-      restOf: (id) => items.get(id)?.rect ?? null,
+      restOf: (id) => {
+        const f = readFrame(store.state.doc.nodes[id])
+        return f ? frameBox(store.state.doc.nodes[id]!, f) : (items.get(id)?.rect ?? null)
+      },
       solo,
       frame,
       card: selected && text ? 'p' : null,
@@ -511,6 +517,20 @@ it.each([
   const before = view.camera.y
   frames(21)
   expect(view.camera.y - before).toBe(dy)
+})
+
+it('a storyboard added above what is in sight, larger than the window, comes into it whole, its title clear of the bars along the top', () => {
+  const { store, view } = canvas(new Map(), { root: rootWith({}) }, [], false, null, 'none')
+  const params = { name: '夜航', w: 3000, h: 700, collapsed: false }
+  const frame = { id: 'f', type: 'frame', position: { x: 5000, y: -3000 }, params }
+  act(() => store.set({ doc: { nodes: { ...store.state.doc.nodes, f: frame }, edges: {} } }))
+  act(() => store.set({ bringIntoSight: { ids: ['f'], clear: null } }))
+  frames(21)
+  const { z } = view.camera
+  // The title, 22 px tall before it is scaled, stands on the frame's upper edge.
+  const from = toScreen(view.camera, { x: 5000, y: -3000 - 22 * frameNameScale(z) })
+  const to = toScreen(view.camera, { x: 8000, y: -2300 })
+  expect([from.x >= TOOLBAR_EDGE.left, from.y >= TOOLBAR_EDGE.top, to.x <= 1600, to.y <= 1000]).toEqual([true, true, true, true])
 })
 
 it('a picture the editor shows at another shape, as a crop makes it, is framed again in the middle of the window', () => {
