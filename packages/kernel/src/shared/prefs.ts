@@ -40,7 +40,7 @@ export const preferencesSchema = z.object({
   // Any section id: one a later version no longer has opens the place's first.
   modelsTab: z.string().min(1),
   recentAdds: z.array(z.string().min(1)),
-  objectModel: z.string(),
+  taskModels: z.record(z.string(), z.string()),
   advanced: z.boolean(),
   exportFolder: z.string(),
   formerProjects: z.string(),
@@ -88,7 +88,7 @@ export function defaultPreferences(version: string): z.infer<typeof preferencesS
     modelsSort: 'name',
     modelsTab: 'models',
     recentAdds: [],
-    objectModel: '',
+    taskModels: {},
     advanced: false,
     exportFolder: '',
     formerProjects: '',

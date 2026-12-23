@@ -1,5 +1,5 @@
 import type { LibraryItem } from '@picreation/plugin-api'
-import type { BackendInfo, ComponentInfo, EnvInfo, Session } from '@picreation/kernel/shared/api'
+import { STRUCK_REASON, type BackendInfo, type ComponentInfo, type EnvInfo, type Session } from '@picreation/kernel/shared/api'
 import type { Scope } from '@picreation/kernel/shared/auth'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
@@ -22,7 +22,7 @@ const TASK = ['segment']
  * The card of 选择对象, for a person who holds `scopes`, on a machine whose ONNX Runtime does that task once its
  * environment (51 MB) and its model (184 MB) are there; `stand` says how the two stand then, and what the engine offers.
  */
-function card(scopes: Scope[] = ['admin'], onCancel?: () => void) {
+function card(scopes: Scope[] = ['admin'], onCancel?: () => void, onUse?: () => void) {
   const offer = {
     id: 'sam',
     kind: 'model' as const,
@@ -44,7 +44,8 @@ function card(scopes: Scope[] = ['admin'], onCancel?: () => void) {
   const store = new Store(session as unknown as Session, { state: 'idle' })
   const install = vi.spyOn(api, 'envInstall').mockResolvedValue(undefined)
   const library = vi.spyOn(api, 'libraryCall').mockResolvedValue(undefined)
-  const page = mount(<FirstUse store={store} tasks={TASK} name="选择对象" {...(onCancel ? { onCancel } : {})} />)
+  const elsewhere = onUse && { name: 'fal', price: '价格未知', onUse }
+  const page = mount(<FirstUse store={store} tasks={TASK} name="选择对象" elsewhere={elsewhere} {...(onCancel ? { onCancel } : {})} />)
   const stand = (...now: Parameters<typeof at>) => page.settle(() => store.set(at(...now)))
   return { page, store, stand, install, library }
 }
@@ -178,6 +179,22 @@ it('an environment made for an older version is an update, not a first use', asy
   expect(page.text()).toBe('选择对象更新需下载约 50 MB更新')
 })
 
-it('shows a server’s member nothing, as only its owner installs there', () => {
-  expect(card(['view', 'edit', 'run']).page.text()).toBe('')
+const MEMBER: Scope[] = ['view', 'edit', 'run']
+it.each<[string, Scope[], object, string]>([
+  ['a server’s member, as only its owner installs there', MEMBER, {}, '「ONNX Runtime」：联系所有者安装'],
+  ['a server’s member too, where nobody can install it', MEMBER, { unsupported: '需要 macOS 14' }, '「ONNX Runtime」：需要 macOS 14'],
+  ['where the engine does not run on the system', ['admin'], { unsupported: '需要 macOS 14' }, '「ONNX Runtime」：需要 macOS 14'],
+  ['where its plugin crashed too often', ['admin'], { problem: STRUCK_REASON }, `「ONNX Runtime」：${STRUCK_REASON}`],
+  ['where no engine is made for it', ['admin'], { problem: '未连接' }, '没有能选出物体的引擎'],
+])('says why no engine here does it, and what else would, to %s', async (_, scopes, how, why) => {
+  const use = vi.fn()
+  const { page, store } = card(scopes, undefined, use)
+  const { problem, unsupported } = how as { problem?: string; unsupported?: string }
+  const [engine] = store.state.backend.backends
+  const { library, ...told } = engine!
+  const stands = problem ? { ...told, problem } : { ...told, library: { ...library!, ...(unsupported ? { unsupported } : {}) } }
+  await page.settle(() => store.set({ backend: { ...store.state.backend, backends: [stands] } }))
+  const said = page.text()
+  await page.click('用 fal价格未知')
+  expect({ said, used: use.mock.calls.length }).toEqual({ said: `选择对象${why}用 fal价格未知`, used: 1 })
 })

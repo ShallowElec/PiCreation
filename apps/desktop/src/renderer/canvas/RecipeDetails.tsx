@@ -37,7 +37,7 @@ import { holds, useStore, type Store } from '../store'
 import { stateTip, Chip as Tag } from '../ui/labels'
 import { Chip, Choice, Field, MenuItem, NameChip, Slider } from './controls'
 import { DenoiseEnds, hueOf, RoleItems, RoleTag } from './EdgeChip'
-import { FirstUse, useTaskSetup } from './FirstUse'
+import { FirstUse, useTaskNeed } from './FirstUse'
 import { PipelineView } from './PipelineView'
 import { RemovePart } from './RecipeBar'
 import { portName } from './wires'
@@ -377,7 +377,7 @@ const DEPTH = ['depth']
  */
 function DepthMap({ store, photo }: { store: Store; photo: Result | Output }) {
   const may = useStore(store, (s) => holds(s, 'edit'))
-  const setup = useTaskSetup(store, DEPTH)
+  const setup = useTaskNeed(store, DEPTH)?.setup
   const lacking = setup !== undefined
   const [read, setRead] = useState<{ map?: string; problem?: string }>()
   const [tries, setTries] = useState(0)

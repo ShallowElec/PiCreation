@@ -90,8 +90,8 @@ export interface StepCheck {
    * a video step on a picture; `fault`, its plugin cannot answer, being missing, off or older than the step, or it, or
    * the check of its engine calls, failed; `missing`, the model its engine calls draw on, as the picture's own, is one no
    * engine or platform offers, which the picture's model is changed for, not the step; `uninstalled`, nothing that is
-   * ready does one of its engine tasks, and an engine here would once what it lacks is fetched, which the step's panel
-   * offers (`taskSetup`); `waiting`, it lacks nothing itself but waits on a step before it that cannot run, which its
+   * ready does one of its engine tasks by itself, and the step's panel says what an engine here lacks for it and offers
+   * what can be done (`FirstUse`); `waiting`, it lacks nothing itself but waits on a step before it that cannot run, which its
    * blocker names.
    */
   cause?: StepCause

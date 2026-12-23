@@ -1,11 +1,13 @@
 /**
  * What a tool still needs on this machine the first time it is used: the model that does its task and, before any other
  * such tool has brought it, the Python environment that model runs on. The card names how much that downloads, one press
- * fetches all of it, and how far that has got shows in the same place; it is gone once the tool works. It stands wherever
- * the tool is offered and knows nothing of that place.
+ * fetches all of it, and how far that has got shows in the same place; it is gone once the tool works. Where nothing
+ * can be fetched it says why no engine here does the task, and either way names a platform that would. It stands
+ * wherever the tool is offered and knows nothing of that place.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { taskSetup, type TaskSetup } from '@picreation/kernel/shared/standing'
+import { capabilityVerb } from '@picreation/kernel/shared/api'
+import { backendsFor, engineProblem, SMALL_TOOLS, taskSetup, type TaskSetup } from '@picreation/kernel/shared/standing'
 import * as act from '../actions'
 import { reason } from '../actions/commands'
 import { api } from '../bridge'
@@ -15,22 +17,39 @@ import { holds, useStore, type State, type Store } from '../store'
 import { FailureDetails } from '../ui/labels'
 import { Meter } from '../ui/meters'
 
-/** What this machine lacks for `tasks` (`taskSetup`), on a page that may fetch it: a server's member may not. */
-export const setupOf = (s: Pick<State, 'principal' | 'backend' | 'envs' | 'components'>, tasks: readonly string[]) =>
-  holds(s, 'admin') ? taskSetup(tasks, s.backend, s.envs, s.components) : undefined
+/** What keeps this machine from a tool: what is to be fetched for it, else why no engine here does it (`needOf`). */
+interface TaskNeed {
+  setup?: TaskSetup
+  why?: string
+}
 
 /**
- * `setupOf` as it changes; `tasks` stays the same array from one render to the next. While a backend starts nobody can
+ * What keeps this machine from `tasks`: what it lacks, on a page that may fetch it, as a server's member may not, else
+ * for a small tool, which goes to no platform by itself, why no engine here does it. Undefined where nothing does.
+ */
+export function needOf(s: Pick<State, 'principal' | 'backend' | 'envs' | 'components'>, tasks: readonly string[]): TaskNeed | undefined {
+  const { backend } = s
+  const mayInstall = holds(s, 'admin')
+  const setup = mayInstall ? taskSetup(tasks, backend, s.envs, s.components) : undefined
+  if (setup) return { setup }
+  const undone = backend.starting ? undefined : tasks.find((t) => SMALL_TOOLS.has(t) && !backendsFor(backend, t).length)
+  if (undone === undefined) return undefined
+  const engine = engineProblem(backend, undone, mayInstall)
+  return { why: engine ? `「${engine.name}」：${engine.problem}` : `没有能${capabilityVerb(undone)}的引擎` }
+}
+
+/**
+ * `needOf` as it changes; `tasks` stays the same array from one render to the next. While a backend starts nobody can
  * tell what lacks, so what was lacking before stays: another engine that starts takes no card away.
  */
-export function useTaskSetup(store: Store, tasks: readonly string[]): TaskSetup | undefined {
+export function useTaskNeed(store: Store, tasks: readonly string[]): TaskNeed | undefined {
   const principal = useStore(store, (s) => s.principal)
   const backend = useStore(store, (s) => s.backend)
   const envs = useStore(store, (s) => s.envs)
   const components = useStore(store, (s) => s.components)
-  const setup = useMemo(() => setupOf({ principal, backend, envs, components }, tasks), [principal, backend, envs, components, tasks])
-  const last = useRef(setup)
-  if (!backend.starting) last.current = setup
+  const need = useMemo(() => needOf({ principal, backend, envs, components }, tasks), [principal, backend, envs, components, tasks])
+  const last = useRef(need)
+  if (!backend.starting) last.current = need
   return last.current
 }
 
@@ -41,10 +60,10 @@ export function useTaskSetup(store: Store, tasks: readonly string[]): TaskSetup 
 export const setupSize = (n: number): number => Math.max(1, Math.round(n / 5e6)) * 5e6
 
 /**
- * The card for the tool that needs `tasks`; nothing once it needs no setup. `name` is the tool's, where the place does
- * not say it; `onCancel` puts the tool down, where it can be. `elsewhere` is a platform that could do it instead, where
- * the place has no 模型 field to choose it in. Nothing here stops with the card: a download goes on when the place it
- * stands in closes, and shows as far as it has got when it opens again.
+ * The card for the tool that needs `tasks`; nothing once an engine here does them. `name` is the tool's, where the place
+ * does not say it; `onCancel` puts the tool down, where it can be. `elsewhere` is a platform that could do it instead,
+ * which `onUse` names for it. Nothing here stops with the card: a download goes on when the place it stands in closes,
+ * and shows as far as it has got when it opens again.
  */
 export function FirstUse({
   store,
@@ -59,7 +78,8 @@ export function FirstUse({
   elsewhere?: { name: string; price: string; onUse(): void } | undefined
   onCancel?(): void
 }) {
-  const setup = useTaskSetup(store, tasks)
+  const need = useTaskNeed(store, tasks)
+  const setup = need?.setup
   /**
    * The last press of 下载, until the kernel says how it goes: what was lacking then, and why the kernel refused, if it
    * did. One not refused counts as under way, as the kernel takes up one part after another.
@@ -77,7 +97,27 @@ export function FirstUse({
   // the figures would go back.
   const whole = useRef(0)
   whole.current = bar ? Math.max(whole.current, setup?.whole ?? 0) : 0
-  if (!setup) return null
+  if (!need) return null
+  const platform = elsewhere && (
+    <button className="link" onClick={elsewhere.onUse}>
+      用 {elsewhere.name}
+      <span className="quiet-inline">{elsewhere.price}</span>
+    </button>
+  )
+  const putDown = onCancel && (
+    <IconButton small label="取消" onClick={onCancel}>
+      <Close size={16} />
+    </IconButton>
+  )
+  if (!setup)
+    return (
+      <div className="first-use" role="group" aria-label={name ?? need.why}>
+        {name && <strong>{name}</strong>}
+        <span>{need.why}</span>
+        {platform}
+        {putDown}
+      </div>
+    )
 
   const start = () => {
     setPress({ at: setup })
@@ -144,17 +184,8 @@ export function FirstUse({
             {problem !== undefined ? '重试' : paused ? '继续' : verb}
           </button>
           {setup.details !== undefined && <FailureDetails text={setup.details} />}
-          {elsewhere && (
-            <button className="link" onClick={elsewhere.onUse}>
-              用 {elsewhere.name}
-              <span className="quiet-inline">{elsewhere.price}</span>
-            </button>
-          )}
-          {!bar && onCancel && (
-            <IconButton small label="取消" onClick={onCancel}>
-              <Close size={16} />
-            </IconButton>
-          )}
+          {platform}
+          {!bar && putDown}
         </>
       )}
     </div>

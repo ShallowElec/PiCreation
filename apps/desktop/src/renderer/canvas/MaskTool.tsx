@@ -27,7 +27,7 @@ import type { Store } from '../store'
 import { Field, Slider } from './controls'
 import { FirstUse } from './FirstUse'
 import { underWay } from './gesture'
-import { OBJECT_TASKS, ObjectPlace, selectOn, useObjectPlatform } from './objectPlace'
+import { OBJECT_TASK, OBJECT_TASKS, ObjectPlace, runTaskOn, useTaskPlatform } from './objectPlace'
 
 export type MaskMode = 'brush' | 'lasso' | 'object'
 
@@ -187,7 +187,7 @@ async function invert(mask: string | null, width: number, height: number): Promi
  * The mask on the picture, in world units over its box (`style`): `width` × `height` are the picture's pixels, which
  * the mask has too; `source` is the picture the step reads, where an object is looked for. What looks for it may still
  * have to be fetched (`waits`, see FirstUse.tsx): objects are clicked all the same, and found once it is there. With
- * `platform`, that platform's model looks for it, as the person chose (objectPlace.tsx).
+ * `platform`, that platform's model looks for it, as the person chose (objectPlace.tsx), at the clicks made since.
  */
 export function MaskTool({
   style,
@@ -359,10 +359,15 @@ export function MaskTool({
     const kept = waited.current && object.current
     waited.current = waits
     if (mode !== 'object' || waits) return
-    if (kept) void finding.current()
+    if (platform !== undefined) {
+      // A click kept for the engine here goes to no platform, which charges for each.
+      if (!kept) return
+      endObject(object, asked)
+      setPicked(null)
+    } else if (kept) void finding.current()
     // Looking at a picture takes an engine seconds and the mask of a click a tenth of one, so it looks before the first
     // click. If it cannot, that click says why. A platform would charge for the look.
-    else if (platform === undefined) api.selectObject(source, []).catch(() => undefined)
+    else api.selectObject(source, []).catch(() => undefined)
   }, [mode, waits, source, platform])
 
   /**
@@ -470,7 +475,7 @@ const MODES: { mode: MaskMode; label: string; tip: string; icon: ReactNode }[] =
 ]
 
 /**
- * The mask field's part of the step's panel: how to select, the brush's size or what 选择对象 still has to fetch, and
+ * The mask field's part of the step's panel: how to select, the brush's size or what 选择对象 still needs, and
  * clearing or inverting the whole mask. `cannotSelect` is why no backend can select an object now, which keeps that
  * mode off and is its hint.
  */
@@ -497,7 +502,7 @@ export function MaskPanel({
   onChange(mask: string | null): void
 }) {
   const { mode, erase } = useMaskTool()
-  const platform = useObjectPlatform(store)
+  const platform = useTaskPlatform(store, OBJECT_TASK)
   /** The `onChange` of the latest render: an inverted mask is stored after a wait, in which the step may change again. */
   const latest = useRef(onChange)
   latest.current = onChange
@@ -542,7 +547,7 @@ export function MaskPanel({
           store={store}
           tasks={OBJECT_TASKS}
           name="选择对象"
-          elsewhere={platform && { ...platform, onUse: () => selectOn(store, platform.model) }}
+          elsewhere={platform && { ...platform, onUse: () => runTaskOn(store, OBJECT_TASK, platform.model) }}
           onCancel={() => chooseMaskMode('brush')}
         />
       )}

@@ -46,7 +46,7 @@ import {
   taskBlocker,
   type StepKinds,
 } from '../EditLayer'
-import { setupOf } from '../FirstUse'
+import { needOf } from '../FirstUse'
 import {
   besides,
   bounds,
@@ -61,7 +61,7 @@ import {
 } from '../geometry'
 import type { NodeActions } from '../ImageNode'
 import { chooseMaskMode, useMaskTool } from '../MaskTool'
-import { OBJECT_TASKS, objectPlatform } from '../objectPlace'
+import { OBJECT_TASK, OBJECT_TASKS, taskPlatform } from '../objectPlace'
 import type { Picture } from '../layers/NodesLayer'
 import type { View } from '../view'
 import type { DraftState } from './useDraft'
@@ -344,7 +344,7 @@ export function useEditMode(m: EditMode) {
       return
     }
     if ('add' in to) {
-      const created = newStep(to.add)
+      const created = newStep(to.add, store.state)
       void act.setSteps(store, e.node, insertStep(p.steps, e.step, created))
       chooseStep(created.id)
     } else chooseStep(to.choose)
@@ -376,15 +376,16 @@ export function useEditMode(m: EditMode) {
     if ((running || !editingNow) && store.state.tool === 'edit') store.set({ tool: 'select' })
   }, [store, running, editingNow])
 
-  // What the chosen step, or 选择对象 in hand, still has to fetch is offered in the step's panel (FirstUse.tsx): one
+  // What the chosen step, or 选择对象 in hand, still needs is told in the step's panel (FirstUse.tsx): one
   // folded away opens for it, and stays as the person then leaves it.
   const { mode } = useMaskTool()
   const lacking = useStore(store, (s) => {
     const step = editing && readImage(s.doc.nodes[editing.node])?.steps.find((x) => x.id === editing.step)
     if (!step) return false
     const selecting = mode === 'object' && s.tool === 'edit' && chosenTool === 'mask'
-    const needs = [needsHere(steps.get(step.kind), step, s.backend), selecting && !objectPlatform(s)?.chosen ? OBJECT_TASKS : []]
-    return needs.some((t) => setupOf(s, t)?.state === 'missing')
+    const ownSelects = selecting && !taskPlatform(s, OBJECT_TASK)?.chosen
+    const needs = [needsHere(steps.get(step.kind), step, s.backend), ownSelects ? OBJECT_TASKS : []].map((t) => needOf(s, t))
+    return needs.some((n) => n && (!n.setup || n.setup.state === 'missing'))
   })
   useEffect(() => {
     if (lacking) store.set({ inspectorFolded: false })

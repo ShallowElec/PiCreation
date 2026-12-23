@@ -31,7 +31,7 @@ import { stepChecksKey } from './stepState'
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
@@ -223,7 +223,7 @@ const uninstalled = (task: string) => ({
 
 it.each([
   ['is not greyed on a page that may install it', true, undefined],
-  ['is unavailable to a server’s member as one no engine offers', false, '没有能抠图的模型：在「引擎与平台」中安装引擎或启用平台'],
+  ['sends a server’s member to the owner', false, '「ONNX Runtime」能抠图：联系所有者安装'],
 ])('a step whose task an engine here can be set up for %s, whatever platform lacks its key', (_, mayInstall, reason) => {
   const info = offering('remove-background', { missing: 'API 密钥', cloud: true })
   const backends = [...info.backends, uninstalled('remove-background')] as BackendInfo['backends']
@@ -877,7 +877,7 @@ it.each<[string, Scope[], string, object]>([
     '',
     { offered: true, said: 0 },
   ],
-  ['a server’s member, who may not, reads why, as no error', ['view', 'edit', 'run'], '', { offered: false, said: 1 }],
+  ['a server’s member, who may not, reads why there, as no error', ['view', 'edit', 'run'], '', { offered: false, owner: true, said: 0 }],
   ['one kept on a platform’s model offers no download', ['view', 'edit', 'run', 'admin'], 'cloud:fal:c', { offered: false, said: 1 }],
 ])('a step whose engine is still to install: %s', async (_, scopes, model, shown) => {
   const field = { model: { type: 'model', title: '模型', task: 'remove-background' } }
@@ -892,6 +892,7 @@ it.each<[string, Scope[], string, object]>([
       principal: { ...page.store.state.principal, scopes },
       contributions: { entries: [{ ...kind!, data: { ...kind!.data, needs: ['remove-background'] } }] },
       backend: { models, backends: [uninstalled('remove-background'), fal], runsOn: {} } as unknown as BackendInfo,
+      preferences: { taskModels: {} } as unknown as Session['preferences'],
       envs: [],
       components: [],
     }),
@@ -899,9 +900,44 @@ it.each<[string, Scope[], string, object]>([
   const status = page.tagged('span').find((a) => a.class?.startsWith('bar-status'))
   expect({
     offered: page.text().includes('首次使用需下载约 180 MB'),
+    owner: page.text().includes('「ONNX Runtime」：联系所有者安装用 fal'),
     said: page.text().split('没有能抠图的模型').length - 1,
     colour: status?.class,
-  }).toEqual({ ...shown, colour: 'bar-status' })
+  }).toEqual({ owner: false, ...shown, colour: 'bar-status' })
+})
+
+it('a platform named in a step’s card is the model of that step and of the next one added, until then of none', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 0, result: null })
+  vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined)
+  const field = { model: { type: 'model', title: '模型', task: 'remove-background' } }
+  const page = await timeline([{ id: 's', costs: [] }], [], 's', field)
+  const [kind] = page.store.state.contributions.entries as Contribution<'editSteps'>[]
+  const models = [{ id: 'cloud:fal:c', name: 'C', backend: 'fal', tiers: [], capabilities: ['remove-background'] }]
+  const backends = [{ id: 'fal', name: 'fal', plugin: 'f', ready: true, cloud: true }]
+  const data = { ...kind!.data, needs: ['remove-background'], defaults: { model: '' } }
+  const another = { ...kind!, id: 'y', data: { ...data, name: '抠图' } }
+  await page.settle(() =>
+    page.store.set({
+      preferences: { taskModels: {} } as unknown as Session['preferences'],
+      contributions: { entries: [{ ...kind!, data }, another] },
+      backend: { models, backends, runsOn: {} } as unknown as BackendInfo,
+    }),
+  )
+  /** The models of the picture's steps, as the last change sent them. */
+  const sent = () => (execute.mock.calls.at(-1)?.[0].args as { steps: Step[] }).steps.map((s) => s.settings.model)
+  const add = async () => {
+    await page.click('＋')
+    await page.click('抠图')
+    return sent()
+  }
+  const before = await add()
+  await page.click('用 fal价格未知')
+  const named = sent()
+  expect({ before, named, next: await add() }).toEqual({
+    before: [undefined, ''],
+    named: ['cloud:fal:c'],
+    next: [undefined, 'cloud:fal:c'],
+  })
 })
 
 it('says 已是最新 in a step’s panel in the quiet colour, not the warning one', async () => {

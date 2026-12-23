@@ -6,7 +6,7 @@ import { nothing } from './backend'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, TopicEvent, Topics } from './plugin-host/protocol'
 import { PluginApiError, type Payer, type PluginCaller } from './pluginApi'
 import { pluginEnvironment } from './processes'
-import { STRUCK_REASON } from './shared/api'
+import { FAILED_REASON, STRUCK_REASON } from './shared/api'
 import { KernelError } from './shared/rpc'
 
 /** This many crashes within CRASH_WINDOW_MS leave a plugin struck, so a broken plugin cannot restart forever. */
@@ -372,7 +372,7 @@ export class PluginHost {
         } else {
           this.#events.log('kernel', 'error', `plugin ${id} failed to activate: ${message.reason}`)
           // Its backends will not start; saying so ends the wait for them.
-          for (const backend of this.#plugin.backends) this.#events.catalog(backend.id, nothing('插件启动失败'))
+          for (const backend of this.#plugin.backends) this.#events.catalog(backend.id, nothing(FAILED_REASON))
           this.#setStatus({ state: 'failed', reason: message.reason })
         }
         break

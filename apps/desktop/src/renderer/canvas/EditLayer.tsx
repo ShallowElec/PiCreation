@@ -29,7 +29,7 @@ import {
   sumCosts,
   type ImageParams,
 } from '@picreation/kernel/shared/image'
-import { backendsFor, engineForTask, keyReason } from '@picreation/kernel/shared/standing'
+import { backendsFor, engineForTask, engineProblem, keyReason, platformsFor, SMALL_TOOLS } from '@picreation/kernel/shared/standing'
 import {
   chain,
   failedStep,
@@ -48,7 +48,7 @@ import { FocusBack } from '../chrome/TopClusters'
 import { Back, BeforeAfter, CancelButton, ChevronDown, Eye, IconButton, Models, Off, RunButton, Stop, Trash } from '../icons'
 import { motionOff } from '../motion'
 import { useEditSteps } from '../registry'
-import { holds, useStore, type RailTool, type Store } from '../store'
+import { holds, useStore, type RailTool, type State, type Store } from '../store'
 import { toast } from '../toast'
 import { Switch } from '../ui/inputs'
 import { BLOCKED, Chip as Badge, Stat } from '../ui/labels'
@@ -57,11 +57,11 @@ import type { Rect } from './camera'
 import { cancelLabel, Stopped, useStopped } from './CardControls'
 import { Chip, MenuItem } from './controls'
 import { CropFrame, type Crop } from './CropTool'
-import { FirstUse, useTaskSetup } from './FirstUse'
+import { FirstUse, useTaskNeed } from './FirstUse'
 import { underWay } from './gesture'
 import { MissingStep } from './MissingNode'
 import { MaskTint, MaskTool, useMaskTool } from './MaskTool'
-import { OBJECT_TASKS, useObjectPlatform } from './objectPlace'
+import { OBJECT_TASK, OBJECT_TASKS, runTaskOn, taskPlatform, useTaskPlatform } from './objectPlace'
 import { phaseOf, SwapModel } from './RecipeBar'
 import { StepSettings, type Sides, type StepInputSize } from './StepForm'
 import {
@@ -92,17 +92,19 @@ const pluginOf = (kind: string): string => kind.slice(0, kind.indexOf(':'))
 type Backends = Pick<BackendInfo, 'starting' | 'models' | 'backends'>
 
 /**
- * Why engine task `task` cannot run yet: no backend of `backend` can do it by itself (`backendsFor`). One that offers it
- * but lacks a credential or had its key refused says so, a platform only where no engine here could be set up for it.
- * The words are the kernel's, which a step's blocker shows once it is added. Undefined when one can, when such an engine
- * is there and the page `mayInstall` it, as the tool then offers that itself (FirstUse.tsx), or while it is not known:
- * until every backend has reported, the one that can may be missing.
+ * Why engine task `task` cannot run yet: no backend of `backend` can do it by itself (`backendsFor`). The engine here
+ * made for it says why (`engineProblem`), else one that offers it but lacks a credential or had its key refused. The
+ * words are the kernel's, which a step's blocker shows once it is added. Undefined when one can, when such an engine is
+ * there and the page `mayInstall` it or a platform waits to be named, as the tool then offers that itself
+ * (FirstUse.tsx), or while it is not known: until every backend has reported, the one that can may be missing.
  */
 export function taskBlocker(task: string, backend: Backends, mayInstall: boolean): string | undefined {
   if (backend.starting) return undefined
   const engine = engineForTask(backend, task)
-  if (backendsFor(backend, task).length || (engine && mayInstall)) return undefined
+  if (backendsFor(backend, task).length || platformsFor(backend, task).length || (engine && mayInstall)) return undefined
   const verb = capabilityVerb(task)
+  const here = engineProblem(backend, task, mayInstall)
+  if (here) return `「${here.name}」能${verb}：${here.problem}`
   const offers = (b: BackendSummary) => backend.models.some((m) => m.backend === b.id && m.capabilities.includes(task))
   const locked = backend.backends.find((b) => b.ready && offers(b) && keyReason(b) && (!b.cloud || !engine))
   if (!locked) return `没有能${verb}的模型：在「引擎与平台」中安装引擎或启用平台`
@@ -111,8 +113,8 @@ export function taskBlocker(task: string, backend: Backends, mayInstall: boolean
 }
 
 /**
- * The engine tasks of `step`, of kind `kind`, that this computer may still have to be set up for: none once a platform's
- * model was chosen for the step, which stays the one it runs on.
+ * The engine tasks of `step`, of kind `kind`, that an engine of this machine does: none once a platform's model was
+ * chosen for the step, which stays the one it runs on.
  */
 export function needsHere(
   kind: Contribution<'editSteps'> | undefined,
@@ -400,14 +402,18 @@ export function padOf(p: ImageParams, step: string | null, kinds: StepKinds): Si
   return s && tool?.type === 'pad' ? ((s.settings[tool.key] as Sides | null) ?? null) : null
 }
 
-/** A step of kind `c`, on and with its defaults, as it is added to a picture's timeline. */
-export const newStep = (c: Contribution<'editSteps'>): Step => ({
-  id: crypto.randomUUID(),
-  on: true,
-  kind: stepKind(c.plugin, c.id),
-  version: c.data.version,
-  settings: c.data.defaults,
-})
+/**
+ * A step of kind `c`, on and with its defaults, as it is added to a picture's timeline: a small tool's on the platform
+ * the person had it run on last, where they named one (`runTaskOn`).
+ */
+export function newStep(c: Contribution<'editSteps'>, state: Pick<State, 'backend' | 'preferences'>): Step {
+  const settings = { ...c.data.defaults }
+  for (const [key, f] of Object.entries(c.data.settings)) {
+    const platform = f.type === 'model' && SMALL_TOOLS.has(f.task) ? taskPlatform(state, f.task) : undefined
+    if (platform?.chosen) settings[key] = platform.model
+  }
+  return { id: crypto.randomUUID(), on: true, kind: stepKind(c.plugin, c.id), version: c.data.version, settings }
+}
 
 /**
  * `steps` with `created` right after step `after`, the one chosen on the timeline, or first when the picture as made is
@@ -748,7 +754,7 @@ function StepRows({ store, id, p, open }: { store: Store; id: string; p: ImagePa
             offered={offered}
             unable={unable}
             add={(c) => {
-              const created = newStep(c)
+              const created = newStep(c, store.state)
               change([...p.steps, created])
               open?.(created.id)
             }}
@@ -996,7 +1002,7 @@ function Timeline({
   useLiveStep(store, id, links, chosen, chosenCheck, media, run, inHand && !!chosen && !!toolOf(kinds, chosen.step.kind))
 
   const add = (c: Contribution<'editSteps'>) => {
-    const created = newStep(c)
+    const created = newStep(c, store.state)
     setSteps(store, id, insertStep(p.steps, step, created))
     onStep(created.id)
   }
@@ -1397,14 +1403,26 @@ function StepPanel({
   // A setting still to fill in is no error until a run stops on it (`failed`); a refusal or a fault (`cause`) is. A
   // model nothing offers is not the step's: the picture's model is changed for one that runs (SwapModel).
   const missing = check?.cause === 'missing'
-  // What the step still has to fetch stands at the top of the panel (FirstUse), so its foot does not say it again.
+  // What the step still needs stands at the top of the panel (FirstUse), so its foot does not say it again.
   const needs = needsHere(kind, step, models)
-  const offered = useTaskSetup(store, needs) !== undefined && check?.cause === 'uninstalled'
+  const offered = useTaskNeed(store, needs) !== undefined && check?.cause === 'uninstalled'
+  // The field that names the model of the small tool the step is, which a platform is named in from there too.
+  const [modelKey, modelTask] = Object.entries(kind?.data.settings ?? {}).flatMap(([key, f]) =>
+    f.type === 'model' && SMALL_TOOLS.has(f.task) && needs.includes(f.task) ? [[key, f.task] as const] : [],
+  )[0] ?? ['', '']
+  const platform = useTaskPlatform(store, modelTask)
   const bad = tool ? tool.bad : failed !== undefined || failingCause(check) || (!check?.blocker && !!problem)
   // Up to date or turned off, the step asks nothing of the person: its word is no warning.
   const settled = !tool?.text && failed === undefined && blocker === undefined && !queued && ((link.fresh && !behind) || !step.on)
   // Settings saved by an older version of the step show, and are changed, as its plugin brings them up to date.
   const settings = check?.settings ?? step.settings
+  const set = (patch: Record<string, unknown>) => {
+    if (kind) sending.current = onChange({ version: kind.data.version, settings: { ...settings, ...patch } as Step['settings'] })
+  }
+  const nameIn = (model: string) => {
+    runTaskOn(store, modelTask, model)
+    set({ [modelKey]: model })
+  }
   const beforeTip = before && (before.blocked?.tip ?? (before.costs.length ? `预计花费 ${before.costs.map(money).join(' + ')}` : undefined))
   const variants = link.output?.variants ?? []
   // Content-addressed: two variants alike share a file, and the first of them counts as the one shown.
@@ -1431,7 +1449,7 @@ function StepPanel({
     >
       <h3>{kind?.data.name ?? MISSING}</h3>
       <div className="step-body">
-        <FirstUse store={store} tasks={needs} />
+        <FirstUse store={store} tasks={needs} elsewhere={platform && { ...platform, onUse: () => nameIn(platform.model) }} />
         {/* Else the tool works on an earlier picture than the step will read (a mask, which the step scales to it), or
             on none: the steps before it run from here, in place. */}
         {unmade && (
@@ -1467,9 +1485,7 @@ function StepPanel({
             check={check}
             models={models}
             cannotSelect={cannotSelect}
-            onChange={(patch) => {
-              sending.current = onChange({ version: kind.data.version, settings: { ...settings, ...patch } as Step['settings'] })
-            }}
+            onChange={set}
           />
         ) : (
           <MissingStep store={store} plugin={pluginOf(step.kind)} onRemove={onRemove} />
@@ -1651,8 +1667,8 @@ export function EditTool({
 }) {
   const doc = useStore(store, (s) => s.doc)
   const kinds = useEditSteps(store)
-  const platform = useObjectPlatform(store)
-  const setup = useTaskSetup(store, OBJECT_TASKS)
+  const platform = useTaskPlatform(store, OBJECT_TASK)
+  const need = useTaskNeed(store, OBJECT_TASKS)
   const p = readImage(doc.nodes[id])
   const s = p?.steps.find((x) => x.id === step)
   const tool = s && toolOf(kinds, s.kind)
@@ -1677,7 +1693,7 @@ export function EditTool({
           width={frame.width}
           height={frame.height}
           source={input?.asset ?? frame.asset}
-          waits={!platform?.chosen && setup !== undefined}
+          waits={!platform?.chosen && need !== undefined}
           platform={platform?.chosen ? platform.model : undefined}
           mask={typeof value === 'string' ? value : null}
           onMask={set}

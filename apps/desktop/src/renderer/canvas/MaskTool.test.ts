@@ -1,4 +1,4 @@
-import type { BackendInfo, Contribution, Session } from '@picreation/kernel/shared/api'
+import { STRUCK_REASON, type BackendInfo, type Contribution, type Session } from '@picreation/kernel/shared/api'
 import { IMAGE } from '@picreation/kernel/shared/image'
 import type { Step } from '@picreation/kernel/shared/steps'
 import { createElement, Fragment } from 'react'
@@ -233,7 +233,7 @@ function masking(settings: Step['settings'] = { area: null }) {
  * 选择对象 in hand on that picture, beside its panel, as the app's owner sees them: the engine here has its model (184 MB)
  * still to fetch until `stand` says it is ready; with `platform`, fal can select too. `asked` is what looked for objects.
  */
-async function objects(platform = false) {
+async function objects(platform = false, scopes = ['admin']) {
   const { page, pointer } = brush()
   const { store, picture, tool } = masking()
   const model = (backend: string, id: string) => ({ id, name: id, backend, tiers: [], capabilities: ['segment'] })
@@ -249,8 +249,8 @@ async function objects(platform = false) {
     }
     store.set({ backend: backend as unknown as BackendInfo })
   }
-  store.set({ principal: { scopes: ['admin'] } as unknown as Session['principal'], envs: [], components: [] })
-  store.set({ preferences: { objectModel: '' } as Session['preferences'] })
+  store.set({ principal: { scopes } as unknown as Session['principal'], envs: [], components: [] })
+  store.set({ preferences: { taskModels: {} } as Session['preferences'] })
   stand(false)
   vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined)
   const select = vi.spyOn(api, 'selectObject').mockReturnValue(new Promise(() => undefined))
@@ -287,17 +287,48 @@ it('an object clicked while what finds it is still being fetched is looked for o
   expect({ early, then: asked() }).toEqual({ early: [], then: [[1]] })
 })
 
-it('a platform ready to select is offered in the card with its price, and looks for objects only once it is chosen there', async () => {
+it('a platform ready to select is offered in the card with its price, and gets the clicks made once it is chosen there', async () => {
   const { page, store, pointer, asked } = await objects(true)
   await pointer('pointerdown', 1, 2)
   const before = { asked: asked(), card: page.text().includes('首次使用需下载约 185 MB下载用 fal价格未知') }
   await page.click('用 fal价格未知')
-  const { objectModel } = store.state.preferences
-  expect({ before, objectModel, asked: asked(), card: page.text().includes('首次使用') }).toEqual({
+  const kept = asked()
+  await pointer('pointerdown', 1, 3)
+  const { taskModels } = store.state.preferences
+  expect({ before, taskModels, kept, asked: asked(), card: page.text().includes('首次使用') }).toEqual({
     before: { asked: [], card: true },
-    objectModel: 'cloud:fal:sam',
+    taskModels: { segment: 'cloud:fal:sam' },
+    // The click before was for the engine here.
+    kept: [],
     asked: [[1, 'cloud:fal:sam']],
     card: false,
+  })
+})
+
+it('a click kept while the model is fetched goes nowhere when the engine here gives up, and the card says why', async () => {
+  const { page, store, pointer, asked } = await objects(true)
+  await pointer('pointerdown', 1, 2)
+  const { backend } = store.state
+  const [engine, fal] = backend.backends
+  const { library: _, ...crashed } = { ...engine!, problem: STRUCK_REASON }
+  await page.settle(() => store.set({ backend: { ...backend, backends: [crashed, fal!] } }))
+  const card = page.text().includes(`「ONNX Runtime」：${STRUCK_REASON}用 fal价格未知`)
+  expect({ asked: asked(), card }).toEqual({ asked: [], card: true })
+})
+
+it('a server’s member, who installs nothing there, is asked too before a platform gets a click, and sees that it does', async () => {
+  const { page, store, pointer, asked } = await objects(true, ['view', 'edit', 'run'])
+  await page.settle(() => store.set({ server: {} as Session['server'] }))
+  await pointer('pointerdown', 1, 2)
+  const before = { asked: asked(), card: page.text().includes('「ONNX Runtime」：联系所有者安装用 fal价格未知') }
+  await page.click('用 fal价格未知')
+  await page.click('运行于：fal')
+  const list = page.text().includes('服务器')
+  await page.click('服务器')
+  expect({ before, list, taken: store.state.preferences.taskModels }).toEqual({
+    before: { asked: [], card: true },
+    list: true,
+    taken: { segment: '' },
   })
 })
 

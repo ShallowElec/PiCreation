@@ -343,8 +343,8 @@ export interface Preferences {
   modelsTab: string
   /** What the canvas's add panel added last, newest first, by its rows' keys; its 最近 lists them. */
   recentAdds: string[]
-  /** The platform's model the person lets 选择对象 run on in this computer's place; empty for this computer. */
-  objectModel: string
+  /** The platform's model the person last had a small tool (`SMALL_TOOLS`) run on, by its engine task; none, or '', for none. */
+  taskModels: Record<string, string>
   /** The inspector's 高级 section is open, as the person last left it: the sampler's settings and the VAE. */
   advanced: boolean
   /** The folder an export card saved to last, which its 保存到上次的文件夹 saves to again; empty until one has. */
@@ -414,6 +414,8 @@ export interface PluginInfo {
  * page and its backends say it.
  */
 export const STRUCK_REASON = '插件进程多次崩溃，已停止运行。停用后再启用即可重试。'
+/** Why the backends of a plugin that did not start (`failed`) run nothing. */
+export const FAILED_REASON = '插件启动失败'
 
 /** A program kept running for a plugin, as settings show it. */
 export interface PluginProcess {

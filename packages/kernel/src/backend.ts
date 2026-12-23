@@ -31,7 +31,7 @@ import { QUALITY_LEVEL_IDS, qualityLevel, unmappedTier } from '@picreation/plugi
 import { outsideDefinition, refusedKey, stalled, unreachable } from '@picreation/provider-kit'
 import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import { OWNER } from './auth'
-import type { BackendInfo, CredentialInfo, KeyCheck, LibraryMethod, PipelineInfo, UpdatePolicy } from './shared/api'
+import type { BackendInfo, BackendSummary, CredentialInfo, KeyCheck, LibraryMethod, PipelineInfo, UpdatePolicy } from './shared/api'
 import { SERVER_MACHINE } from './shared/calls/machines'
 import { inputsOf, mapInputs, type Account } from './shared/calls/worker'
 import {
@@ -60,7 +60,7 @@ import {
 import { currentValues, droppedWords, fieldsProblem } from './shared/modelFields'
 import { NEED_KIND, readiness } from './shared/readiness'
 import { KernelError } from './shared/rpc'
-import { modelForTask, notApproved, ownMachine, pageElsewhere, SMALL_TOOLS } from './shared/standing'
+import { engineProblem, modelForTask, notApproved, ownMachine, pageElsewhere, SMALL_TOOLS } from './shared/standing'
 import type { Box, ModelOnBackend, Size } from './shared/steps'
 import type { Bitmap, Codec } from './edits'
 import { masked } from './masked'
@@ -124,7 +124,7 @@ export interface TaskCall {
   height: number
   duration?: number
   seed?: number | null
-  /** Only on an engine, as a platform may charge for it and nobody was asked. */
+  /** Only on an engine, as a platform may charge for it, and nobody was asked or can name one. */
   free?: true
   /** The account it runs for, as a job's (`Job.account`), and its name, which a server's worker is told with it. */
   account?: string
@@ -1486,15 +1486,16 @@ export class Backends {
 
   /**
    * Whether a task would run, what it would cost, and who would run it (`runs`), with the model and the backend by their
-   * ids when that is an engine of this machine (`here`), to ask for just that; a task no backend can do now is refused with the reason, `uninstalled` where an
-   * engine here would once it is set up.
+   * ids when that is an engine of this machine (`here`), to ask for just that; a task no backend can do now is refused
+   * with the reason, `uninstalled` where what lacks is an engine here, as it is for a small tool nobody named a platform
+   * for, rather than something the call asks.
    */
   async checkTask(
     call: TaskCall,
   ): Promise<CheckResult & { runs?: ModelOnBackend; here?: Required<Pick<TaskCall, 'model' | 'on'>>; uninstalled?: true }> {
     const chosen = this.#choose(call)
     if (typeof chosen === 'string') {
-      const uninstalled = !call.model && !this.starting() && this.#installable(call.task)
+      const uninstalled = !call.model && !this.starting() && (SMALL_TOOLS.has(call.task) || this.#installable(call.task))
       return { ok: false, reason: chosen, ...(uninstalled ? { uninstalled } : {}) }
     }
     const { ready, model } = chosen
@@ -1792,10 +1793,10 @@ export class Backends {
 
   /**
    * The model a task runs on: the one the user chose; else the recipe's, when it can do the task; else the first that
-   * can on a ready local backend, in the order `PREFERS` gives the task, then on a ready cloud one. A string says why
-   * there is none: what a backend able to do it lacks, that backends are still starting, or that none offers it, which
-   * it says too of a platform that lacks its key where an engine here could be set up for it (`#installable`). A `free`
-   * call passes the platforms over, as does a small tool where this computer could do it.
+   * can on a ready local backend, in the order `PREFERS` gives the task, then on a ready cloud one. A small tool goes
+   * to nothing that is paid for unless the user chose it (`SMALL_TOOLS`), and a `free` call to no platform at all. A
+   * string says why there is none: what a backend able to do it lacks, that backends are still starting, or that none
+   * offers it, which it says too of a platform that lacks its key where an engine here could be set up for it.
    */
   #choose(asked: TaskCall): { ready: Ready; model: ModelChoice } | string {
     const call = this.#currentCall(asked)
@@ -1834,13 +1835,9 @@ export class Backends {
       [this.#placeOf(call.recipe.model, call.account), call.recipe.model],
       ...[...local, ...where(true)].map((d): [string] => [d.id]),
     ]
-    // A small tool is free on this computer. Where an engine here could do it, what keeps that engine from it is said, be
-    // it not installed, out of date or still looked at, and no picture goes to a platform that charges until the person
-    // chooses it; before every engine has told what it can do, one may. A server's people cannot install one there.
-    const kept =
-      SMALL_TOOLS.has(call.task) &&
-      this.#unnamed !== undefined &&
-      (this.starting() || this.#installable(call.task) || local.some((d) => ownMachine(d) && able(d.id)))
+    const why = (name: string, problem: string) => `「${name}」能${verb}：${problem}`
+    // Why the engine here made for a small tool does not run comes before what a platform lacks.
+    const here = engineProblem({ models: [], backends: this.#engines() }, call.task)
     // A backend that could do the task but cannot run now says what would let it, so the user is not left at a dead end.
     let blocked: string | undefined
     let passed = false
@@ -1850,24 +1847,35 @@ export class Backends {
       const cloud = this.#catalogs.get(backend)?.cloud
       if (cloud && call.free) continue
       const ready = this.#usable(backend, call.account)
-      if (cloud && kept) {
-        passed ||= typeof ready !== 'string'
+      if (typeof ready !== 'string') {
+        if (!SMALL_TOOLS.has(call.task) || !(cloud || this.#billed(backend))) return { ready, model }
+        passed = true
         continue
       }
-      if (typeof ready !== 'string') return { ready, model }
-      if (cloud && this.#installable(call.task)) continue
-      blocked ??= `「${this.#declared.find((d) => d.id === backend)?.name ?? backend}」能${verb}：${ready}`
+      if (cloud && (here || this.#installable(call.task))) continue
+      blocked ??= why(this.#declared.find((d) => d.id === backend)?.name ?? backend, ready)
     }
     if (blocked) return blocked
     if (this.starting()) return '引擎启动中，稍后重试'
+    if (here) return why(here.name, here.problem)
     if (passed) return `没有能${verb}的引擎：在「引擎与平台」中安装，或选择平台的模型`
     return `没有能${verb}的模型：在「引擎与平台」中安装引擎${call.free ? '' : '或启用平台'}`
   }
 
+  /** The engines of this machine, each with its library and why it does not run, as the page's rules for a tool read them. */
+  #engines(): Pick<BackendSummary, 'id' | 'name' | 'problem' | 'library'>[] {
+    return this.#declared.flatMap((d) => {
+      const catalog = this.#catalogs.get(d.id)
+      if (!ownMachine(d) || catalog?.cloud) return []
+      const library = this.#libraries.get(d.id)
+      const problem = catalog?.ready ? undefined : catalog?.problem
+      return [{ id: d.id, name: d.name, ...(problem === undefined ? {} : { problem }), ...(library ? { library } : {}) }]
+    })
+  }
+
   /** Whether an engine of this machine offers to download a model for `task`, or has it (`engineForTask`, as the page asks). */
   #installable(task: Capability): boolean {
-    const engines = this.#declared.filter((d) => ownMachine(d) && !this.#catalogs.get(d.id)?.cloud)
-    return engines.some((d) => modelForTask(this.#libraries.get(d.id), task) !== undefined)
+    return this.#engines().some((b) => modelForTask(b.library, task) !== undefined)
   }
 
   /** Whether `backend` is a machine's that is paid for by the time. */

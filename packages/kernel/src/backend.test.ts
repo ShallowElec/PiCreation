@@ -18,7 +18,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createProvider } from '@picreation/provider-kit'
 import { OWNER } from './auth'
 import { codec as realCodec, pictureSize } from './codec'
-import type { BackendInfo, KeyCheck, UpdatePolicy } from './shared/api'
+import { STRUCK_REASON, type BackendInfo, type KeyCheck, type UpdatePolicy } from './shared/api'
 import { SERVER_MACHINE } from './shared/calls/machines'
 import { OWNER as OWNER_ACCOUNT } from './shared/calls/worker'
 import { levelOf, placesOf, type Input, type Recipe } from './shared/image'
@@ -1733,7 +1733,6 @@ describe('Backends', () => {
         { model: 'L', backend: '本机' },
         { here: { model: 'l', on: 'local' } },
       ],
-      ['a cloud backend when no other can', { active: [r], local: [], cloud: [cut('c')] }, {}, { model: 'C', backend: '云端' }, {}],
     ])('a task goes to %s, and its check names the model when that is on this machine', async (_, models, overrides, runs, here) => {
       const check = vi.fn(async (_backend: string, _request: GenerateRequest) => ({ ok: true }))
       expect(await tasks(models, { check }).checkTask(call(overrides))).toEqual({ ok: true, runs, ...here })
@@ -1760,38 +1759,76 @@ describe('Backends', () => {
       expect(check).toHaveBeenCalledOnce()
     })
 
-    /**
-     * A platform that can do `task`, its key given, beside this computer's engine, not ready, which `lists` a model for
-     * it, `offers` to download one, or has not told yet.
-     */
-    const besidePlatform = (task: Capability, here: 'lists' | 'offers' | 'starts', unnamed?: string | null) => {
+    /** How this computer's engine stands: what its catalog lists, why it does not run and what its library offers. */
+    const HERE = {
+      outdated: { lists: true, problem: '运行环境需要更新', offers: {} },
+      absent: { lists: false, problem: '未安装运行环境', offers: {} },
+      crashed: { lists: false, problem: STRUCK_REASON, offers: null },
+      unsupported: { lists: false, problem: '需要 macOS 14', offers: { unsupported: '需要 macOS 14' } },
+      none: { lists: false, problem: '未连接', offers: null },
+      starting: undefined,
+    }
+    /** A platform that can do `task`, its key given, beside this computer's engine, not ready, which stands as `HERE` says. */
+    const besidePlatform = (task: Capability, how: keyof typeof HERE, unnamed?: string | null) => {
       const check = vi.fn(async (_backend: string, _request: GenerateRequest) => ({ ok: true }))
       const cloud = [{ ...cut('c'), capabilities: [task] }]
-      const backends = tasks({ active: [r], cloud, ...(here === 'starts' ? {} : { local: [] }) }, { check }, undefined, unnamed)
-      const listed = here === 'lists' ? [{ ...cut('l'), capabilities: [task] }] : []
-      if (here !== 'starts') {
-        backends.catalog('local', { ...backends.reported('local')!, ready: false, problem: '运行环境需要更新', models: listed })
-        backends.library('local', { items: [{ id: 'l', kind: 'model', name: 'L', state: 'available', capabilities: [task] }] })
+      const here = HERE[how]
+      const backends = tasks({ active: [r], cloud, ...(here ? { local: [] } : {}) }, { check }, undefined, unnamed)
+      if (here) {
+        const { lists, problem, offers } = here
+        const models = lists ? [{ ...cut('l'), capabilities: [task] }] : []
+        backends.catalog('local', { ...backends.reported('local')!, ready: false, problem, models })
+        const item = { id: 'l', kind: 'model' as const, name: 'L', state: 'available' as const, capabilities: [task] }
+        backends.library('local', offers && { items: [item], ...offers })
       }
       return { backends, check }
     }
 
-    it.each([
-      ['is out of date', 'lists', { reason: '「本机」能抠图：运行环境需要更新', uninstalled: true }],
-      ['is not installed', 'offers', { reason: '没有能抠图的引擎：在「引擎与平台」中安装，或选择平台的模型', uninstalled: true }],
-      ['has not told what it does yet', 'starts', { reason: '引擎启动中，稍后重试' }],
-    ] as const)('a small tool goes to no platform by itself while the engine here %s', async (_, here, refused) => {
-      const { backends, check } = besidePlatform('remove-background', here)
-      expect(await backends.checkTask(call())).toEqual({ ok: false, ...refused })
+    describe.each([
+      ['someone on their own computer', OWNER, undefined],
+      ['a server’s owner', null, OWNER],
+      ['a server’s member', null, 'erin'],
+    ] as const)('a small tool of %s', (_, unnamed, account) => {
+      it.each([
+        ['is out of date', 'outdated', '「本机」能抠图：运行环境需要更新'],
+        ['is not installed', 'absent', '「本机」能抠图：未安装运行环境'],
+        ['crashed too often', 'crashed', `「本机」能抠图：${STRUCK_REASON}`],
+        ['does not run on this system', 'unsupported', '「本机」能抠图：需要 macOS 14'],
+        ['is not made for it', 'none', '没有能抠图的引擎：在「引擎与平台」中安装，或选择平台的模型'],
+        ['has not told what it does yet', 'starting', '引擎启动中，稍后重试'],
+      ] as const)('goes to no platform by itself, and nothing leaves, while the engine here %s', async (_, how, reason) => {
+        const { backends, check } = besidePlatform('remove-background', how, unnamed)
+        const asked = await backends.checkTask(call(account === undefined ? {} : { account }))
+        expect(asked).toEqual({ ok: false, reason, ...(how === 'starting' ? {} : { uninstalled: true }) })
+        expect(check).not.toHaveBeenCalled()
+      })
+    })
+
+    it.each(['segment', 'remove-background', 'erase', 'depth'] as const)(
+      'no platform gets a picture for %s by itself, though nothing else can',
+      async (task) => {
+        const { backends, check } = besidePlatform(task, 'none')
+        expect(await backends.checkTask(call({ task }))).toMatchObject({ ok: false })
+        expect(check).not.toHaveBeenCalled()
+      },
+    )
+
+    it('a small tool goes to no machine paid for by the time by itself, though the picture was made there', async () => {
+      const check = vi.fn(async () => ({ ok: true }))
+      const backends = tasks({ active: [], local: [], cloud: [] }, { check })
+      const rented = { id: 'far', name: '机房', plugin: 'l', version: '1.0.0', machine: 'm-a', billed: true }
+      backends.declare(rented, { check } as Partial<BackendCalls> as BackendCalls, { ...backends.reported('local')!, models: [cut('x')] })
+      const { id } = backends.info(undefined).models[0]!
+      expect(await backends.checkTask(call({ recipe: { ...recipe, model: id } }))).toMatchObject({ ok: false })
       expect(check).not.toHaveBeenCalled()
     })
 
     it.each([
-      ['a small tool whose step names the platform’s model', 'lists', OWNER, { task: 'erase', model: 'cloud:cloud:c' }],
-      ['a small tool of a server’s people, who install nothing there', 'offers', null, { task: 'erase' }],
-      ['any other task', 'starts', OWNER, { task: 'instruct-edit' }],
-    ] as const)('a platform still does %s, whatever an engine here could do', async (_, here, unnamed, asked) => {
-      const { backends } = besidePlatform(asked.task, here, unnamed)
+      ['a small tool whose step names the platform’s model', 'outdated', OWNER, { task: 'erase', model: 'cloud:cloud:c' }],
+      ['a small tool a server’s member names its model for', 'crashed', null, { task: 'erase', model: 'cloud:cloud:c' }],
+      ['any other task, by itself', 'starting', OWNER, { task: 'instruct-edit' }],
+    ] as const)('a platform still does %s, whatever an engine here could do', async (_, how, unnamed, asked) => {
+      const { backends } = besidePlatform(asked.task, how, unnamed)
       expect(await backends.checkTask(call({ ...asked, account: 'a' }))).toEqual({ ok: true, runs: { model: 'C', backend: '云端' } })
     })
 
@@ -1815,7 +1852,7 @@ describe('Backends', () => {
     })
 
     it.each([
-      ['no backend offers it', { active: [r], local: [], cloud: [] }, {}, '没有能抠图的模型：在「引擎与平台」中安装引擎或启用平台'],
+      ['no backend offers it', { active: [r], local: [], cloud: [] }, {}, '没有能抠图的模型：在「引擎与平台」中安装引擎或启用平台', true],
       ['the model chosen for it cannot do it', { active: [r], local: [], cloud: [] }, { model: 'r' }, '「R」不能抠图'],
       [
         'the model chosen for it is offered by two backends and none was chosen for it',
@@ -1828,6 +1865,7 @@ describe('Backends', () => {
         { active: [r], local: [], cloud: [cut('c')] },
         {},
         '「云端」能抠图：先在「引擎与平台」中填写「云端」的API 密钥',
+        true,
       ],
       ['a backend that may offer it is still starting', { active: [r], local: [] }, {}, '引擎启动中，稍后重试'],
       [
@@ -1835,10 +1873,12 @@ describe('Backends', () => {
         { active: [r], local: [], cloud: [cut('b')] },
         { free: true as const },
         '没有能抠图的模型：在「引擎与平台」中安装引擎',
+        true,
       ],
-    ])('a task is refused with a reason when %s', async (_, models, overrides, reason) => {
+    ])('a task is refused with a reason when %s', async (_, models, overrides, reason, uninstalled = false) => {
       const check = vi.fn()
-      expect(await tasks(models, { check }, 'c').checkTask(call(overrides))).toEqual({ ok: false, reason })
+      const refused = { ok: false, reason, ...(uninstalled ? { uninstalled } : {}) }
+      expect(await tasks(models, { check }, 'c').checkTask(call(overrides))).toEqual(refused)
       expect(check).not.toHaveBeenCalled()
     })
 
@@ -1858,7 +1898,8 @@ describe('Backends', () => {
     it('a task is refused as offered by none, not as still to come, once a backend that never reported has dropped out', async () => {
       const backends = tasks({ active: [r], cloud: [] }, { check: vi.fn() })
       backends.catalog('local', null)
-      expect(await backends.checkTask(call())).toEqual({ ok: false, reason: '没有能抠图的模型：在「引擎与平台」中安装引擎或启用平台' })
+      const reason = '没有能抠图的模型：在「引擎与平台」中安装引擎或启用平台'
+      expect(await backends.checkTask(call())).toEqual({ ok: false, reason, uninstalled: true })
     })
 
     it('a run of a model no backend offers fails at once, without waiting, once a backend that never reported has dropped out', async () => {
@@ -2408,9 +2449,9 @@ describe('each person’s keys and choices', () => {
   })
 
   it('never sends a task to a cloud platform only another person has a key for', async () => {
-    const cut: ModelChoice = { id: 'c', name: 'C', tiers: ['standard'], capabilities: ['remove-background'] }
-    const { backends } = server({ a: 'sk-a' }, [cut], [M])
-    const call = (account: string): TaskCall => ({ task: 'remove-background', recipe, width: 64, height: 64, account })
+    const edits: ModelChoice = { id: 'c', name: 'C', tiers: ['standard'], capabilities: ['instruct-edit'] }
+    const { backends } = server({ a: 'sk-a' }, [edits], [M])
+    const call = (account: string): TaskCall => ({ task: 'instruct-edit', recipe, width: 64, height: 64, account })
     const [a, b] = [await backends.checkTask(call('a')), await backends.checkTask(call('b'))]
     expect([a.ok, b.ok]).toEqual([true, false])
   })

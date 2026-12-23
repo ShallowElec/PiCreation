@@ -6,7 +6,15 @@
  * clause of why.
  */
 import type { LibraryItem, LibraryState, ModelKind } from '@picreation/plugin-api'
-import type { BackendInfo, BackendModel, BackendSummary, ComponentInfo, EnvInfo } from './api'
+import {
+  FAILED_REASON,
+  STRUCK_REASON,
+  type BackendInfo,
+  type BackendModel,
+  type BackendSummary,
+  type ComponentInfo,
+  type EnvInfo,
+} from './api'
 import { SERVER_MACHINE } from './calls/machines'
 import { canMake, defaultRecipe, fitRecipe, placeOf, placesOf, runnableModels, type Recipe } from './image'
 import type { LibraryModel, ModelState } from './models'
@@ -307,8 +315,9 @@ export function localStart(backends: readonly BackendSummary[], envs: Envs, mach
 }
 
 /**
- * The engine tasks of the small tools, which an engine without a GPU does on any computer. The app takes a platform for
- * one by itself only where no engine of this computer could do it, installed or not, since a platform charges.
+ * The engine tasks of the small tools, which an engine without a GPU does on any computer. The app takes no platform for
+ * one by itself, whoever asks and however the engines stand, since that gets the picture and charges for it: the person
+ * names it (`platformsFor`).
  */
 export const SMALL_TOOLS: ReadonlySet<string> = new Set(['segment', 'remove-background', 'erase', 'depth'])
 
@@ -339,14 +348,50 @@ export function engineForTask(
   return undefined
 }
 
+/** What the backends of a plugin whose process runs nothing say, as they tell nothing of what they do. */
+const DOWN = new Set<string | undefined>([FAILED_REASON, STRUCK_REASON])
+
 /**
- * The backends that can do engine task `task` now where the person chose no model for it: ready, with a key that was not
- * refused where they want one, and on no machine paid for by the time, which runs only what is sent there.
+ * Why no engine of the page's own machine does small tool `task`, in the words of the one made for it: it does not run
+ * on this system, or what keeps it from running; or in those of one whose plugin did not start or crashed too often,
+ * which may be the one. Someone who may not install (`mayInstall`) is sent to the owner. Undefined where none says so.
  */
-export function backendsFor(info: Pick<BackendInfo, 'models' | 'backends'>, task: string): BackendSummary[] {
-  const offering = new Set(info.models.flatMap((m) => (m.capabilities.includes(task) ? [m.backend] : [])))
-  return info.backends.filter((b) => offering.has(b.id) && b.ready && !b.billed && !keyReason(b))
+export function engineProblem(
+  info: {
+    models: readonly Pick<BackendModel, 'backend' | 'capabilities'>[]
+    backends: readonly Pick<BackendSummary, 'id' | 'name' | 'cloud' | 'machine' | 'problem' | 'busy' | 'library'>[]
+  },
+  task: string,
+  mayInstall = true,
+): { name: string; problem: string } | undefined {
+  if (!SMALL_TOOLS.has(task)) return undefined
+  const does = (list: readonly { capabilities?: readonly string[] }[] = []) => list.some((x) => x.capabilities?.includes(task))
+  const engines = info.backends.filter((b) => !b.cloud && ownMachine(b))
+  const made = engines.filter((b) => does(b.library?.items) || does(info.models.filter((m) => m.backend === b.id)))
+  for (const b of made.length ? made : engines.filter((b) => DOWN.has(b.problem))) {
+    const own = mayInstall || !modelForTask(b.library, task) ? (b.problem ?? b.busy) : '联系所有者安装'
+    const problem = b.library?.unsupported ?? own
+    if (problem !== undefined) return { name: b.name, problem }
+  }
+  return undefined
 }
+
+/** The backends that can do engine task `task` now: ready, with a key that was not refused where they want one. */
+const readyFor = (info: Pick<BackendInfo, 'models' | 'backends'>, task: string): BackendSummary[] => {
+  const offering = new Set(info.models.flatMap((m) => (m.capabilities.includes(task) ? [m.backend] : [])))
+  return info.backends.filter((b) => offering.has(b.id) && b.ready && !keyReason(b))
+}
+
+/**
+ * The backends that can do engine task `task` now where the person chose no model for it: on no machine paid for by the
+ * time, which runs only what is sent there, and for a small tool on no platform either (`SMALL_TOOLS`).
+ */
+export const backendsFor = (info: Pick<BackendInfo, 'models' | 'backends'>, task: string): BackendSummary[] =>
+  readyFor(info, task).filter((b) => !b.billed && !(b.cloud && SMALL_TOOLS.has(task)))
+
+/** The platforms that can do engine task `task` now, once the person names one of their models for it. */
+export const platformsFor = (info: Pick<BackendInfo, 'models' | 'backends'>, task: string): BackendSummary[] =>
+  readyFor(info, task).filter((b) => b.cloud)
 
 /** About what uv downloads for a Python, which nothing tells before it does: 20 to 35 MB by the system. */
 const PYTHON_BYTES = 30e6
@@ -378,10 +423,9 @@ export interface TaskSetup {
 /**
  * What the page's own machine lacks to do engine tasks `tasks`: for each that nothing ready does, the model of the
  * engine that can be set up for it (`engineForTask`), the Python environment it runs on and, for one still to be
- * built, uv and a Python of its version where the machine has none. A platform ready for a small tool (`SMALL_TOOLS`)
- * does not count where that engine is there. Undefined when each can be done, when one can be neither done nor set up
- * here, and until every backend has reported, as the one that does it may be missing. Sizes are those known by now, as
- * uv's comes with the look for newer versions.
+ * built, uv and a Python of its version where the machine has none. Undefined when each can be done, when one can be
+ * neither done nor set up here, and until every backend has reported, as the one that does it may be missing. Sizes are
+ * those known by now, as uv's comes with the look for newer versions.
  */
 export function taskSetup(
   tasks: readonly string[],
@@ -390,10 +434,7 @@ export function taskSetup(
   components: readonly ComponentInfo[],
 ): TaskSetup | undefined {
   if (info.starting) return undefined
-  const undone = tasks.flatMap((task) => {
-    const engine = engineForTask(info, task)
-    return backendsFor(info, task).some((b) => !b.cloud || !engine || !SMALL_TOOLS.has(task)) ? [] : [engine]
-  })
+  const undone = tasks.flatMap((task) => (backendsFor(info, task).length ? [] : [engineForTask(info, task)]))
   const engines = undone.flatMap((engine) => engine ?? [])
   if (!undone.length || engines.length < undone.length) return undefined
   const models = engines

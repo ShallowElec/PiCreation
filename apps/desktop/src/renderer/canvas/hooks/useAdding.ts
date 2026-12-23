@@ -201,7 +201,7 @@ export function useAdding(a: Adding) {
       })
     } else if (action.do === 'step') {
       const p = readImage(store.state.doc.nodes[action.node])
-      const step = newStep(action.step)
+      const step = newStep(action.step, store.state)
       if (p)
         void act.setSteps(store, action.node, [...p.steps, step]).then(() => {
           a.enterEdit(action.node)
