@@ -1,10 +1,29 @@
 /**
- * A start of the app while its data folder is in use, or seems to be. The kernel's lock on the folder decides
- * (`packages/kernel/src/lock.ts`): where the process it names is certainly a PiCreation there is nothing to do but
- * leave, and where that cannot be told, as after a crash of a version before the lock could, or with a home that a
- * network shares, the person knows better.
+ * A start of the app while its data folder is in use, or seems to be. One of an app that runs has that one bring its
+ * window to the front. Otherwise the kernel's lock on the folder decides (`packages/kernel/src/lock.ts`): where the
+ * process it names is certainly a PiCreation there is nothing to do but leave, and where that cannot be told, as after a
+ * crash of a version before the lock could, or with a home that a network shares, the person knows better.
  */
+import { readlinkSync } from 'node:fs'
+import { hostname } from 'node:os'
+import { join } from 'node:path'
 import type { FolderHeld } from '@picreation/kernel'
+
+/**
+ * Whether another start of the app on `userData` runs, which `request` (Electron's `requestSingleInstanceLock`) told to
+ * come to the front. Off Windows, Chromium refuses too, with nobody told, when its own mark, a link to
+ * `<computer>-<pid>`, names another computer: one sharing the home over a network, or this one before it was renamed.
+ */
+export function toldTheFirst(request: () => boolean, userData: string): boolean {
+  if (request()) return false
+  if (process.platform === 'win32') return true
+  try {
+    return readlinkSync(join(userData, 'SingletonLock')).startsWith(`${hostname()}-`)
+  } catch {
+    // The first ended just now; should it still run, the kernel's lock says so.
+    return false
+  }
+}
 
 /** The kernel did not start, as another has the data folder. */
 export class FolderInUse extends Error {

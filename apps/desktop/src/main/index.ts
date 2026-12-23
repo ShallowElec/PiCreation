@@ -45,7 +45,7 @@ import { asksToMove, mayMove, mayQuit, QUIT_CHOICES, QuitQuestion } from './quit
 import { agentTokenRequest, confirmAgentToken, ownAppImage, security, type AdminCalls } from './remote'
 import { AppWindow } from './appWindow'
 import { saveSkill } from './agentInstall'
-import { FolderInUse, startOrLeave } from './secondStart'
+import { FolderInUse, startOrLeave, toldTheFirst } from './secondStart'
 import { serve, type Shown } from './senders'
 import { startMark, type StartMark } from './startMark'
 import type { Keychain, ServerEntry } from './serverList'
@@ -139,6 +139,8 @@ const updates = new Updates(
     ask: () => quitQuestion.ask(),
     stop: () => {
       hideWindows()
+      // The updated app may start before this one has ended.
+      app.releaseSingleInstanceLock()
       return localKernel.stop()
     },
     reopen: () => void openWindow(null).catch(cannotStart),
@@ -698,6 +700,14 @@ app.on('activate', () => {
   if (BrowserWindow.getAllWindows().length === 0 && started && !quitting) void openWindow(servers.list.current ?? null)
 })
 
+// Someone started the app again. One without a window, as on macOS, opens one; one still starting is about to.
+app.on('second-instance', () => {
+  const { window } = theWindow
+  if (window?.isMinimized()) window.restore()
+  if (window) window.focus()
+  else if (started && !quitting) void openWindow(servers.list.current ?? null)
+})
+
 /** Asks natively, on the window if there is one: on macOS the app goes on with it closed. Answers which button was chosen. */
 async function choice(options: Electron.MessageBoxOptions): Promise<number> {
   // There a signal closes no question without a window, so one that has a signal gets the window back.
@@ -762,6 +772,8 @@ app.on('before-quit', (event) => {
   event.preventDefault()
   if (quitting || !quitQuestion.answered()) return
   quitting = true
+  // From now on a new start is not to come to this app's window, which is gone.
+  app.releaseSingleInstanceLock()
   hideWindows()
   kernel.once('exit', () => app.quit())
   // A kernel that already lost its channel is on its way out by itself.
@@ -782,6 +794,8 @@ if (proxying) {
     app.exit(1)
   })
   proxy.once('exit', (code) => app.exit(code ?? 1))
+} else if (toldTheFirst(() => app.requestSingleInstanceLock(), app.getPath('userData'))) {
+  app.exit()
 } else {
   const mark = startMark(join(app.getPath('userData'), 'start-pending'))
   launch = mark
@@ -793,7 +807,10 @@ if (proxying) {
   app.on('will-quit', () => mark.done())
   // Added only here, to come last: electron-updater installs an update in a `quit` listener of its own, which may take
   // longer than the bound.
-  app.on('will-quit', () => app.once('quit', () => boundQuit(nodeBinary())))
+  app.on('will-quit', () => {
+    app.releaseSingleInstanceLock()
+    app.once('quit', () => boundQuit(nodeBinary()))
+  })
   void app
     .whenReady()
     .then(async () => {

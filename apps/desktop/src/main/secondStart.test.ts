@@ -1,5 +1,21 @@
-import { expect, it, vi } from 'vitest'
-import { FolderInUse, startOrLeave } from './secondStart'
+import { mkdtemp, rm, symlink } from 'node:fs/promises'
+import { hostname, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { FolderInUse, startOrLeave, toldTheFirst } from './secondStart'
+
+let dir = ''
+beforeEach(async () => void (dir = await mkdtemp(join(tmpdir(), 'picreation-second-'))))
+afterEach(() => rm(dir, { recursive: true, force: true }))
+
+it.each([
+  ['is told', `${hostname()}-104`, true],
+  ['ended just now', null, false],
+  ['is on another computer, or this one had another name', 'studio-mac-104', false],
+])('a start that Chromium refuses leaves only when the first %s', async (_, mark, told) => {
+  if (mark) await symlink(mark, join(dir, 'SingletonLock'))
+  expect(toldTheFirst(() => false, dir)).toBe(told)
+})
 
 /** Starts with the folder held as `held` says, one start after another, the person pressing `presses`. */
 async function starting(held: FolderInUse['held'][], ...presses: string[]) {
