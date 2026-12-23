@@ -4,13 +4,22 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import type { GenerateRequest, Made, Progress } from '@picreation/plugin-api'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type * as Append from './append'
+import { appendWhole } from './append'
 import { FileStore } from './fileStore'
 import type { Account, JobEvent, JobRequest } from './shared/calls/worker'
 import { WorkerJobs, type Caller } from './workerJobs'
 import type { UsageLine } from './workerUsage'
 
+// As it is, but for a test that has the journal refuse a line.
+vi.mock('./append', { spy: true })
+
 const HOUR = 3600_000
+/** Hears what the worker could not do. */
+const failed = vi.fn()
+const { appendWhole: append } = await vi.importActual<typeof Append>('./append')
+const FULL = Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })
 /** Two kernel clients, and the admin. */
 const C: Caller = { client: 'c', admin: false }
 const D: Caller = { client: 'd', admin: false }
@@ -73,6 +82,9 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  vi.useRealTimers()
+  vi.mocked(appendWhole).mockReset()
+  failed.mockClear()
   for (const jobs of open.splice(0)) jobs.close()
   await rm(dir, { recursive: true, force: true })
 })
@@ -104,10 +116,12 @@ async function start(): Promise<WorkerJobs> {
         woken()
       })
     },
+    refused: (_, model) => (model === 'mine' ? '所有者还没有批准这个工作流' : undefined),
     pluginOf: (backend) => plugins[backend],
     turn: () => turn,
     now: () => clock,
     log: () => undefined,
+    failed,
     ended: (line) => used.push(line),
   })
   open.push(jobs)
@@ -173,6 +187,111 @@ it('replays a job from the event a client asks for, then sends what happens next
     [2, 'progress'],
     [3, 'done'],
   ])
+})
+
+it('tells a client how its job ended once the journal can be written again, as after a full disk', async () => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  const ended = events(jobs, id)
+  const running = await run(0)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  vi.mocked(appendWhole).mockRejectedValueOnce(FULL).mockRejectedValueOnce(FULL)
+  await running.make('picture')
+  await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce())
+  await vi.advanceTimersByTimeAsync(5_000)
+  await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(2))
+  await vi.advanceTimersByTimeAsync(5_000)
+  expect((await ended).at(-1)).toMatchObject({ type: 'done' })
+  // It is in the journal too, which the next start reads.
+  expect((await events(await restart(jobs), id)).at(-1)).toMatchObject({ type: 'done' })
+})
+
+it('goes on with the queue while one journal cannot be written, and tells how that job ended after the third try', async () => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  await jobs.submit('b', REQUEST, randomUUID(), D, BOB)
+  const heard = events(jobs, id)
+  const first = await run(0)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  vi.mocked(appendWhole).mockImplementation((file, ...rest) => (file.includes(id) ? Promise.reject(FULL) : append(file, ...rest)))
+  await first.make('picture')
+  await (await run(1)).make('another')
+  // The machine may shut itself down by then.
+  await vi.waitFor(() => expect(jobs.busy()).toBe(false))
+  for (const tries of [2, 3]) {
+    await vi.advanceTimersByTimeAsync(5_000)
+    await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(tries))
+  }
+  expect((await heard).at(-1)).toMatchObject({ type: 'done' })
+  await jobs.ack(id, C)
+  vi.mocked(appendWhole).mockReset()
+  await vi.advanceTimersByTimeAsync(5_000)
+  await vi.waitFor(async () => expect(await readFile(join(dir, 'jobs', `${id}.jsonl`), 'utf8')).toContain('acked'))
+  const types = async (of: WorkerJobs) => (await events(of, id)).map((event) => event.type)
+  expect(await types(jobs)).toEqual(['queued', 'running', 'done', 'acked'])
+  expect(await types(await restart(jobs))).toEqual(['queued', 'running', 'done', 'acked'])
+})
+
+it('writes a journal anew from its first line when its folder was taken away', async () => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  const running = await run(0)
+  await rm(join(dir, 'jobs'), { recursive: true })
+  const heard = events(jobs, id)
+  await running.make('picture')
+  await heard
+  expect((await events(await restart(jobs), id)).map((event) => event.type)).toEqual(['queued', 'running', 'done'])
+})
+
+it('reads a journal with part of a line in it that did not fit and could not be cut off', async () => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  const ended = events(jobs, id)
+  const running = await run(0)
+  await appendFile(join(dir, 'jobs', `${id}.jsonl`), '{"type":"do')
+  await running.make('picture')
+  await ended
+  expect((await events(await restart(jobs), id)).map((event) => event.type)).toEqual(['queued', 'running', 'done'])
+})
+
+it('leaves no journal of a job it refused as that could not be written', async () => {
+  const jobs = await start()
+  vi.mocked(appendWhole).mockImplementationOnce(async (file) => {
+    // The system has made the file by then.
+    await appendFile(file, '')
+    throw FULL
+  })
+  await expect(jobs.submit('b', REQUEST, randomUUID(), C, ALICE)).rejects.toThrow('ENOSPC')
+  expect(await readdir(join(dir, 'jobs'))).toEqual([])
+})
+
+it('runs one job at a time while the refusal of another is being recorded', async () => {
+  const jobs = await start()
+  const recorded = Promise.withResolvers<void>()
+  jobs.pause()
+  await jobs.submit('b', { ...REQUEST, model: 'mine' }, randomUUID(), C, ALICE)
+  vi.mocked(appendWhole).mockImplementationOnce(async (...line) => {
+    await recorded.promise
+    return append(...line)
+  })
+  jobs.resume()
+  await jobs.submit('b', { ...REQUEST, prompt: '第二张' }, randomUUID(), C, ALICE)
+  recorded.resolve()
+  await run(0)
+  await jobs.submit('b', { ...REQUEST, prompt: '第三张' }, randomUUID(), C, ALICE)
+  expect(jobs.list(ADMIN).queue?.map((job) => job.state)).toEqual(['running', 'queued'])
+})
+
+it('starts though the journal of the job that was running cannot be written', async () => {
+  const jobs = await start()
+  await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  await run(0)
+  await jobs.submit('b', { ...REQUEST, prompt: '第二张' }, randomUUID(), C, ALICE)
+  // Nobody waits here: a worker that did would end, as nothing else keeps it.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  vi.mocked(appendWhole).mockRejectedValueOnce(FULL)
+  await restart(jobs)
+  expect((await run(1)).request.prompt).toBe('第二张')
 })
 
 it('keeps what a job made until a day after its client acknowledged it, then removes it', async () => {

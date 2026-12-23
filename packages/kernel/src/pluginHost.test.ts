@@ -575,6 +575,30 @@ export function activate(context) {
     await expect.poll(() => said, { timeout: 10_000 }).toEqual([JSON.stringify(gpu)])
   })
 
+  it('goes on after a rejection its plugin did not handle, and logs it under the plugin as an error', async () => {
+    const lines: string[] = []
+    const source = `export function activate(context) {
+  const rescan = async () => { throw new Error('no such folder') }
+  void rescan()
+  setTimeout(() => context.log('still here', 'info'), 20)
+}`
+    const host = await start(source, events({ log: (from, level, line) => from === 'test.c' && lines.push(`${level} ${line}`) }))
+    await expect.poll(() => lines.at(-1), { timeout: 10_000 }).toBe('info still here')
+    expect(lines[0]).toMatch(/^error .*Error: no such folder\n\s+at rescan /)
+    expect(host.status()).toEqual({ state: 'active' })
+  })
+
+  it('logs what ended its process under the plugin before it starts again', async () => {
+    const lines: string[] = []
+    const source = "export function activate() { setTimeout(() => { throw new Error('broken') }) }"
+    const host = await start(source, events({ log: (from, level, line) => lines.push(`${from} ${level} ${line}`) }))
+    await expect.poll(() => host.status(), { timeout: 10_000 }).toEqual({ state: 'crashed', restartIn: 1_000 })
+    expect(lines.slice(1)).toEqual([
+      expect.stringMatching(/^test\.c error [^]*Error: broken/),
+      'kernel warn plugin test.c exited with code 1; restarting in 1 s',
+    ])
+  })
+
   it('passes on the level a plugin logs at, debug as well, and one it does not know as info', async () => {
     const lines: string[][] = []
     const source = `export function activate(context) {

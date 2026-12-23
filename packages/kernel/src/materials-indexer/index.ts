@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { pipeline } from 'node:stream/promises'
+import { catchFaults } from '../faults.ts'
 import { loadSharp } from '../loadSharp.ts'
 import type { IndexerAnswer, IndexerNews, IndexerRequest, IndexerWork } from '../materialsIndexer.ts'
 import { saidIn } from './container.ts'
@@ -15,6 +16,7 @@ const sharp = await loadSharp()
 sharp.concurrency(1)
 
 const send = (news: IndexerNews) => process.send?.(news)
+catchFaults({ log: (fault) => void send({ fault }) })
 
 /** Why a picture could not be read, in words for the person. */
 function reasonOf(message: string): string {

@@ -96,6 +96,8 @@ import { KernelError } from './shared/rpc'
 const SOUND_STRIP = { width: 1024, height: 256 }
 /** What asking for a job says while a run of its picture is under way. */
 const BUSY = '这张图片正在运行：结束后再试'
+/** How long after the project could not be saved it is saved again. */
+const SAVE_AGAIN_MS = 10_000
 /** What a run the app closed on in the middle of a request says after the next start (`Session.resume`). */
 const INTERRUPTED = '已中断：应用关闭时还在生成'
 
@@ -241,7 +243,7 @@ export class Session {
   /** How many results the runs each turn started have added, by turn: a free run puts nothing in the ledger. */
   readonly #generated = new Map<string, number>()
   readonly #unsubscribe: () => void
-  readonly #saveDocument: () => void
+  readonly #saveDocument: (again?: boolean) => void
   #lastWrite = Promise.resolve()
   /** What waits for the document as it is now to be on disk, once a write of it failed; the next that succeeds has it too. */
   readonly #unwritten = new Set<() => void>()
@@ -317,8 +319,12 @@ export class Session {
     keepWordsOnUndo(this.bus)
     this.#runner = backends.runner((asset) => project.assetPath(asset))
     // Held-back progress is sent later, so whether the session is still open is asked when it goes, not when it came.
-    this.#paid = new PaidRequests(kept, open(events.openRequests), events.error, ({ origin, title, node, cost, late }) =>
-      this.#charge(origin, title, node, cost ? [cost] : [], late),
+    this.#paid = new PaidRequests(
+      kept,
+      open(events.openRequests),
+      events.error,
+      ({ origin, title, node, cost, late }) => this.#charge(origin, title, node, cost ? [cost] : [], late),
+      accountNeeded,
     )
     const report = throttleRuns(open(events.runs))
     this.runs = new RunQueue({
@@ -375,9 +381,16 @@ export class Session {
     }
     // Saves run one after another, each writing the whole document, so the last to finish says how the file stands.
     let saving = 0
-    const settled = (state: SaveState) => --saving === 0 && saveState(state)
-    this.#saveDocument = () => {
-      if (saving++ === 0) saveState({ state: 'saving' })
+    let again: NodeJS.Timeout | undefined
+    const settled = (state: SaveState) => {
+      if (--saving > 0) return
+      saveState(state)
+      // Whoever made room on the disk need not change the project as well.
+      if (state.state === 'failed' && !this.#closed) again = setTimeout(() => this.#saveDocument(true), SAVE_AGAIN_MS).unref()
+    }
+    this.#saveDocument = (retrying = false) => {
+      clearTimeout(again)
+      if (saving++ === 0 && !retrying) saveState({ state: 'saving' })
       this.#lastWrite = this.project.save(this.bus.document)
       void this.#lastWrite.then(
         () => {
@@ -386,7 +399,7 @@ export class Session {
           settled({ state: 'saved' })
         },
         (error: unknown) => {
-          settled({ state: 'failed', reason: error instanceof Error ? error.message : String(error) })
+          settled({ state: 'failed', reason: reasonOf(error, accountNeeded) })
           events.error(error)
         },
       )
@@ -859,10 +872,11 @@ export class Session {
   }
 
   /**
-   * Waits for every save asked for so far, e.g. before the app quits or another project opens. The list of runs whose
-   * last save failed is written once more, as nothing may have changed in it since there was room again.
+   * Waits for every save asked for so far, e.g. before the app quits or another project opens; one that failed is tried
+   * again, that of the list of runs too, as nothing may have changed in it since there was room.
    */
   async flush(): Promise<void> {
+    if (this.#saved.state === 'failed') this.#saveDocument()
     // Written first, as what is kept until then (`#onDisk`) is let go of only after.
     await this.project.saved()
     await Promise.all([this.#kept.saved(), this.ledger.saved()])
@@ -1596,7 +1610,7 @@ export class Session {
         const { fixes = [], code, request } = error as Partial<RunFailure>
         const unit = unitOf(job)
         // One still open at its platform did not fail.
-        const said = `已生成 ${made} ${unit}，第 ${made + 1} ${unit}${request ? '' : '失败'}：${reasonOf(error)}`
+        const said = `已生成 ${made} ${unit}，第 ${made + 1} ${unit}${request ? '' : '失败'}：${reasonOf(error, this.#accountNeeded)}`
         throw new RunFailure(said, { fixes, code, request, partial: { made, of: job.recipe.count } })
       } finally {
         const left = sent?.id ?? call?.id
@@ -1934,7 +1948,7 @@ export class Session {
         .all()
         .find((r) => r.status === 'sent' && r.node === node && r.of?.kind === 'step' && r.of.step === failed.id)
       const ends = waiting && !signal.aborted ? this.#paid.unfollowed(waiting.id, error) : error
-      const message = reasonOf(ends)
+      const message = reasonOf(ends, this.#accountNeeded)
       const failure = ends instanceof RunFailure ? ends : undefined
       const where = { id: failed.id, input: read, call: callOf(failed) }
       throw new RunFailure(message, { fixes: failure?.fixes, step: where, code: failure?.code, request: failure?.request })

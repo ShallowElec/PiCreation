@@ -76,12 +76,21 @@ export class PaidRequests {
   readonly #error: (error: unknown) => void
   /** Puts down as spent what a request cost that has nothing to show for it. */
   readonly #spent: (request: PaidRequest) => void
+  /** Its files are on a server's disk, which is not the person's own to make room on. */
+  readonly #served: boolean
   /** Set as the app quits or the project closes: no request leaves any more, and none under way ends for its run. */
   #held = false
   readonly #settling = new Set<() => void>()
 
-  constructor(kept: KeptRuns, changed: () => void, error: (error: unknown) => void, spent: (request: PaidRequest) => void) {
+  constructor(
+    kept: KeptRuns,
+    changed: () => void,
+    error: (error: unknown) => void,
+    spent: (request: PaidRequest) => void,
+    served: boolean,
+  ) {
     this.#kept = kept
+    this.#served = served
     this.#changed = () => {
       for (const settle of this.#settling) settle()
       changed()
@@ -231,7 +240,7 @@ export class PaidRequests {
     // What came with the answer to its request is nowhere else, and what a job made is still at its platform.
     const unstored = (error: unknown): RunFailure => {
       over()
-      const said = `任务已完成并计费，但结果没有保存：${reasonOf(error)}`
+      const said = `任务已完成并计费，但结果没有保存：${reasonOf(error, this.#served)}`
       if (record?.state !== undefined) return this.#lost(record, to, said, error)
       release()
       return new RunFailure(said, { code: 'expired' })

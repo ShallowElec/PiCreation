@@ -186,13 +186,19 @@ describe('RunQueue', () => {
     expect(next.states()).toEqual([{ node: 'a', state: 'failed', kind: 'generate', message: '显存不足', code: 'out_of_memory' }])
   })
 
-  it('says that the disk is full where a run fails on that, not the system’s words for it, which name a file', async () => {
-    const { runs, states, settle } = queue()
-    const full = Object.assign(new Error("ENOSPC: no space left on device, write '/home/me/x.png'"), { code: 'ENOSPC' })
-    runs.add('a', () => Promise.reject(full), LOCAL_LANE)
-    await settle()
-    expect(states()).toMatchObject([{ state: 'failed', message: '磁盘空间不足，腾出空间后重试' }])
-  })
+  it.each([
+    ['', false, '磁盘空间不足，腾出空间后重试'],
+    [' of a server, whose owner is to make room', true, '服务器磁盘空间不足，请所有者腾出空间'],
+  ])(
+    'says that the disk%s is full where a run fails on that, not the system’s words, which name a file',
+    async (_, accountNeeded, message) => {
+      const full = Object.assign(new Error("ENOSPC: no space left on device, write '/home/me/x.png'"), { code: 'ENOSPC' })
+      const runs = new RunQueue({ job: () => () => Promise.reject(full), changed: () => undefined, accountNeeded })
+      runs.start(['a'], 'generate', { actor: 'user', account: 'bob' })
+      await vi.waitUntil(() => runs.states()[0]?.state === 'failed')
+      expect(runs.states()).toMatchObject([{ message }])
+    },
+  )
 
   it('lists the fixes a failure comes with by their labels, and keeps their actions until the node runs again', async () => {
     const { runs, states, settle } = queue()

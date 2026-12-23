@@ -44,9 +44,9 @@ const platform = {
 const FRESH = { ...platform }
 
 /**
- * The plugin of that platform. Its waits take a thousandth of their time, but for those that bound an answer. It sends
- * for model S without a word, as a plugin made before `sending` was, model U has no price, and model Q answers with the
- * picture itself, with no job to ask about.
+ * The plugin of that platform. Its waits take a thousandth of their time, but for those of 15 s, which bound an answer:
+ * no look at a job (`max`) waits that long. It sends for model S without a word, as a plugin made before `sending` was,
+ * model U has no price, and model Q answers with the picture itself, with no job to ask about.
  */
 const plugin = (url: string) => `
 const { setTimeout } = globalThis
@@ -66,7 +66,7 @@ export const activate = (context) => context.backends.register(silent(context.pr
   operations: { once: { submit: { url: 'once', json: { prompt: '{{prompt}}' } }, outputs: { list: 'outputs[]', base64: 'data' } }, ...Object.fromEntries(['picture', 'video'].map((kind) => [kind, {
     submit: { url: 'jobs', json: { prompt: '{{prompt}}' } },
     job: { id: 'id' },
-    poll: { call: { url: 'jobs/{{job.id}}' }, status: 'status', done: ['completed'], failed: ['cancelled'] },
+    poll: { call: { url: 'jobs/{{job.id}}' }, max: 10, status: 'status', done: ['completed'], failed: ['cancelled'] },
     result: { url: 'made/' + kind },
     cancel: { method: 'PUT', url: 'jobs/{{job.id}}/cancel' },
     outputs: { list: 'outputs[]', base64: 'data' },
@@ -925,10 +925,9 @@ it('says that a request whose answer never came may cost money, and orders it ag
   const id = await add('picture')
   platform.drops = 1
   await kernel.run([id])
-  await soon(async () => expect(await open()).toMatchObject([{ status: 'unknown' }]))
-  const [failed] = (await kernel.session()).runs
-  expect(failed).toMatchObject({ state: 'failed', message: '不确定「云平台」是否收到了这次请求，可能会计费', interrupted: true })
-  expect(platform.orders).toBe(1)
+  const message = '不确定「云平台」是否收到了这次请求，可能会计费'
+  await soon(async () => expect((await kernel.session()).runs).toMatchObject([{ state: 'failed', message, interrupted: true }]))
+  expect({ open: (await open()).map((r) => r.status), orders: platform.orders }).toEqual({ open: ['unknown'], orders: 1 })
 }, 60_000)
 
 it('orders nothing while it cannot be written down', async () => {

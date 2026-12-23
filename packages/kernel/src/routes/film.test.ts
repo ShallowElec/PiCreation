@@ -452,7 +452,7 @@ it('tells whoever may edit whether a video has a sound to detach, and when it ca
   const asset = await media(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]))
   vi.spyOn(Components.prototype, 'found').mockResolvedValue({ path: 'ffmpeg', encoders })
   const run = vi.spyOn(ProcessSupervisor.prototype, 'run')
-  const ask = () => kernel.dispatch('filmHasSound', [asset], { principal: editor })
+  const ask = () => kernel.dispatch('filmHasSound', [asset, true], { principal: editor })
   const having = (...kinds: string[]) => {
     run.mockImplementation(async (_owner, _handle, _spec, onLine) => {
       onLine('stdout', JSON.stringify({ format: { duration: '5' }, streams: kinds.map((codec_type) => ({ codec_type })) }))
@@ -464,6 +464,16 @@ it('tells whoever may edit whether a video has a sound to detach, and when it ca
   expect(await having('video')).toBe(false)
   run.mockResolvedValue({ code: 1, tail: ['Invalid data found when processing input'] })
   await expect(ask()).rejects.toThrow('视频无法读取')
+})
+
+it('has an FFmpeg downloaded to look for a sound only when asked to, and does not know of one without', async () => {
+  const asset = await media(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]))
+  vi.spyOn(Components.prototype, 'present').mockResolvedValue(null)
+  const download = vi.spyOn(Components.prototype, 'found').mockRejectedValue(new Error('offline'))
+  const ask = (...fetch: boolean[]) => kernel.dispatch('filmHasSound', [asset, ...fetch], { principal: editor })
+  expect(await ask()).toBeNull()
+  expect(download).not.toHaveBeenCalled()
+  await expect(ask(true)).rejects.toThrow('没有可用的 FFmpeg')
 })
 
 it('exports the cut as it was when started, and keeps what was edited meanwhile', async () => {
