@@ -394,6 +394,31 @@
   translate: -50%;
 }
 
+/* How much of the row's ends fades: some on a side where there is more, none at its end or where all of it shows. */
+@property --states-before {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --states-after {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes states-before {
+  to {
+    --states-before: 24px;
+  }
+}
+
+@keyframes states-after {
+  from {
+    --states-after: 24px;
+  }
+}
+
 /* Its padding is the room the ring round the chosen card needs, which the scrolling would cut off. Its cards measure
    their places from it, to scroll the chosen one to its middle. */
 .states-cards {
@@ -405,6 +430,14 @@
   overflow: auto hidden;
   padding: 4px;
   scrollbar-width: none;
+  mask: linear-gradient(to right, transparent, #000 var(--states-before) calc(100% - var(--states-after)), transparent);
+  animation:
+    states-before linear both,
+    states-after linear both;
+  animation-timeline: scroll(self inline);
+  animation-range:
+    0 24px,
+    calc(100% - 24px) 100%;
 }
 
 .state-card {
