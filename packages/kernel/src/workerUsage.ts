@@ -2,8 +2,9 @@
  * How long each account's jobs held a worker's GPU: a line per ended job in `<data>/usage.jsonl`, appended as it ends,
  * which totals per account are summed from and a model's next job is estimated by, from those that made something.
  */
-import { appendFile, readFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { z } from 'zod'
+import { Lines } from './append'
 import type { UsageTotal } from './shared/calls/worker'
 
 const lineSchema = z.object({
@@ -33,13 +34,14 @@ const UNKNOWN_SECONDS = 30
 
 export class WorkerUsage {
   readonly #file: string
-  readonly #log: (message: string) => void
+  readonly #log: (what: string, error: unknown) => void
   /** Each model's last `RECENT` jobs that made something, their GPU seconds, the oldest first. */
   readonly #recent = new Map<string, number[]>()
-  #writing = Promise.resolve()
+  readonly #written: Lines
 
-  constructor(file: string, log: (message: string) => void) {
+  constructor(file: string, log: (what: string, error: unknown) => void) {
     this.#file = file
+    this.#written = new Lines(file, 0o600)
     this.#log = log
   }
 
@@ -65,17 +67,20 @@ export class WorkerUsage {
     this.#recent.set(model, [...(this.#recent.get(model) ?? []), gpuSeconds].slice(-RECENT))
   }
 
-  /** Appends `line`; one that cannot be written is logged, as the job it counts has ended all the same. */
+  /** Appends `line`; one that cannot be written is logged and goes with the next, as the job it counts has ended all the same. */
   record(line: UsageLine): void {
     this.#remember(line)
-    this.#writing = this.#writing
-      .then(() => appendFile(this.#file, `${JSON.stringify(line)}\n`, { mode: 0o600 }))
-      .catch((error: unknown) => this.#log(`could not record the GPU time of job ${line.job}: ${String(error)}`))
+    this.#written.add(JSON.stringify(line)).catch((error: unknown) => this.#log('could not record the GPU time of a job', error))
+  }
+
+  /** Settles once every line so far is written, or could not be when tried once more. */
+  saved(): Promise<void> {
+    return this.#written.settled()
   }
 
   /** The GPU seconds and jobs of each account `counted` lets through, of jobs that ended at `since` or later. */
   async totals(since: number, counted: (account: string) => boolean): Promise<UsageTotal[]> {
-    await this.#writing
+    await this.saved()
     const totals = new Map<string, UsageTotal>()
     for (const { account, gpuSeconds, ended } of await this.#lines()) {
       if (ended < since || !counted(account)) continue

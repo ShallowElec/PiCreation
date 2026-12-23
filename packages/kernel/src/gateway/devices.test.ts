@@ -12,6 +12,8 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   vi.useRealTimers()
+  // `verify` notes when a device was seen without anyone waiting for it.
+  await devices.close()
   await rm(dir, { recursive: true, force: true })
 })
 
