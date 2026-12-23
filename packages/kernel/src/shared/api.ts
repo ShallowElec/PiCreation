@@ -486,9 +486,9 @@ export interface ContributionsState {
 }
 
 /**
- * A runtime the app or a plugin provides to plugins. `system` was found on the machine (and is never removed by the
- * app), `installed` was downloaded by the app or its plugin, `update` is downloaded with a newer version out (`latest`),
- * `missing` is neither and is downloaded when a plugin needs it or the user asks.
+ * A runtime the app or a plugin provides to plugins. `bundled` came with the app, `system` was found on the machine (and
+ * neither is ever removed by the app), `installed` was downloaded by the app or its plugin, `update` is downloaded with a
+ * newer version out (`latest`), `missing` is none of these and is downloaded when a plugin needs it or the user asks.
  */
 export interface ComponentInfo {
   id: ComponentId
@@ -500,10 +500,10 @@ export interface ComponentInfo {
   cuda?: number
   /** What it is for, in words for the user. */
   purpose: string
-  /** Under what licence the app's download of it comes, in words for the user. */
+  /** Under what licence the app's own copy of it comes, in words for the user. */
   licence?: string
   /** `unavailable`: it cannot run on this machine (see `problem`), e.g. a CUDA library without a new enough driver. */
-  state: 'system' | 'installed' | 'missing' | 'downloading' | 'update' | 'failed' | 'unavailable'
+  state: 'bundled' | 'system' | 'installed' | 'missing' | 'downloading' | 'update' | 'failed' | 'unavailable'
   /** Where to fix what keeps it `unavailable`, such as NVIDIA's driver page. */
   link?: string
   /** The program, or for a library the folder that holds it. */
