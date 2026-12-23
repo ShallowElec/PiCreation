@@ -8,7 +8,7 @@
 import type { Limits, PluginFix } from '@picreation/plugin-api'
 import type { Runner } from '../backend'
 import { PluginError } from '../pluginHost'
-import { RunFailure } from '../runs'
+import { PluginGone, RunFailure } from '../runs'
 import type { GpuState, PluginSetting } from '../shared/api'
 import { gb } from '../shared/gpu'
 import type { Recipe } from '../shared/image'
@@ -151,6 +151,8 @@ export function gpuRunner(runner: Runner, deps: GpuRunDeps): Runner {
       try {
         await runner.generate(job, { ...hooks, progress })
       } catch (error) {
+        // Its process went, which no setting mends; why is for the card to know.
+        if (error instanceof PluginGone && error.code) throw new RunFailure(error.message, { code: error.code })
         if (!(error instanceof PluginError)) throw error
         // An engine still starting as the run began has listed its models since.
         const now = deps.model(job.recipe.model, job.account) ?? place
@@ -161,7 +163,7 @@ export function gpuRunner(runner: Runner, deps: GpuRunDeps): Runner {
           settings: deps.settings(error.plugin),
           ...(onThisMachine(now) ? { gpu: deps.gpu() } : {}),
         })
-        throw new RunFailure(message, { fixes, code: error.code })
+        throw new RunFailure(message, { fixes, code: error.code, said: error.said })
       }
     },
   }

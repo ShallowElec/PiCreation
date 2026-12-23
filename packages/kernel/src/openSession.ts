@@ -93,6 +93,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
           settings: (plugin) => parts.plugins.settingsOf(plugin),
           gpu: () => parts.gpuMonitor.state(),
         }),
+      shown: logs.shown,
       current: (kind, id) => backends.current(kind, id),
       starting: () => backends.starting(),
       check: (job, assetPath) => backends.check(job, assetPath),

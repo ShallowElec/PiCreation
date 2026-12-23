@@ -8,6 +8,7 @@
 
 - `manifest.json`：`id`（`publisher.name`）、`version`、`name`、`description`（用一两句中文说明插件做什么）、`license`、`engines`，以及按需要写的 `host`、`ui` 和 `contributes`。`ui` 是插件的页面模块，内核怎样提供它见 [ARCHITECTURE.zh-CN.md](../ARCHITECTURE.zh-CN.md#进程)。`license` 是 SPDX 表达式，例如 `Apache-2.0`。插件的许可证和仓库的（Apache-2.0，见 [LICENSE](../LICENSE)）不同时，还要在 `LICENSE` 文件里附上许可证全文。
 - 有宿主代码时放在 `host/index.ts`：导出 `activate(context)`，工作区的包里只导入 `@picreation/plugin-api`（界面另可导入 `@picreation/starry`）。
+- 生成失败时，错误的消息用一句中文写明出问题的是什么（节点、模型文件、LoRA），引擎自己的原文原样放进 `said`（plugin-api 的 `RunError`），其中不要带提示词等请求内容。插件认不出的原因只作概括说明，留给 `said`，不要猜。
 - 有代码时要有 `package.json` 和 `tsconfig.json`，和工作区里其他包一样做类型检查和测试。
 - 光看 manifest 看不出插件做什么时，写一份 `README.md`。
 - 在 [.github/CODEOWNERS](../.github/CODEOWNERS) 里加一行，写明插件的负责人，由他审查插件的改动。

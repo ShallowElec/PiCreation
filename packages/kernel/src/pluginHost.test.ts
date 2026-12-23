@@ -37,6 +37,7 @@ function events(overrides: Partial<HostEvents> = {}): HostEvents {
     library: () => {},
     status: () => {},
     log: () => {},
+    ownFolders: () => [dir],
     shared: () => ({ models: { dir, models: [] }, downloads: [], proxy: '' }),
     api: async () => undefined,
     emit: () => {},
@@ -164,6 +165,67 @@ describe('PluginHost', () => {
     expect(told).toEqual([STRUCK_REASON])
   })
 
+  it('tells the call a crash ends which engine went and that it comes back, or, as each call after it, how to start one struck off', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const source = `export function activate(context) {
+  context.backends.register({ id: 'b', catalog: () => ({ ready: true, models: [] }), onCatalog: () => {}, check: () => process.exit(3) })
+}`
+    const host = await start(source, events(), { backends: [{ id: 'b', name: '引擎甲' }] })
+    const up = () => expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
+    const crash = () => host.invoke('backend:b', 'check', [{}, {}])
+    const back = '「引擎甲」意外退出，会自动重新启动，可以再试一次'
+    await up()
+    await expect(crash()).rejects.toThrow(back)
+    await expect(crash()).rejects.toThrow('正在启动「Test」')
+    vi.advanceTimersByTime(1_000)
+    await up()
+    await expect(crash()).rejects.toThrow(back)
+    vi.advanceTimersByTime(2_000)
+    await up()
+    await expect(crash()).rejects.toThrow(STRUCK_REASON)
+    await expect(crash()).rejects.toThrow(STRUCK_REASON)
+  })
+
+  it('says that memory may have run out when the system killed the plugin, as Linux does then', async () => {
+    const source = `export function activate(context) {
+  const killed = () => process.kill(process.pid, 'SIGKILL')
+  context.backends.register({ id: 'b', catalog: () => ({ ready: true, models: [] }), onCatalog: () => {}, generate: killed })
+}`
+    const host = await start(source, events(), { backends: [{ id: 'b', name: '引擎甲' }] })
+    await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
+    await expect(host.invoke('backend:b', 'generate', [{}, {}])).rejects.toMatchObject({
+      message: '「引擎甲」意外退出，可能是内存不足，会自动重新启动，请关闭占用内存的程序后重试',
+      code: 'exited',
+    })
+  })
+
+  it('does not ask to try again what a platform may already charge for, when a crash ends it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const source = `export function activate(context) {
+  context.backends.register({ id: 'b', catalog: () => ({ ready: true, models: [] }), onCatalog: () => {}, generate: () => process.exit(3) })
+}`
+    const host = await start(source, events(), { backends: [{ id: 'b', name: 'fal' }] })
+    const told: string[] = []
+    for (const restartIn of [1_000, 2_000, 0]) {
+      await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
+      await host
+        .invoke('backend:b', 'generate', [{}, {}], { cloud: true })
+        .catch((error: Error) => told.push(`${error.name}: ${error.message}`))
+      vi.advanceTimersByTime(restartIn)
+    }
+    const maybe = '这次生成可能已经提交，请先查看结果或平台账单'
+    expect(told).toEqual([
+      `PluginGone: 「fal」意外退出，正在重新启动。${maybe}`,
+      `PluginGone: 「fal」意外退出，正在重新启动。${maybe}`,
+      `PluginGone: 「fal」多次意外退出，已停止运行。${maybe}`,
+    ])
+  })
+
+  it('tells a call to a plugin still activating that it is starting, not that it lacks what was called', async () => {
+    const host = await start('export const activate = () => new Promise(() => {})', events())
+    await expect(host.invoke('editStep:cut', 'plan', [])).rejects.toThrow('正在启动「Test」')
+  })
+
   it('does not strike a plugin whose crashes are more than ten minutes apart', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     const host = await start(CRASHES, events())
@@ -236,7 +298,7 @@ export function deactivate() { off = true; report(); log('deactivated') }`
     /**
      * Backend `b`: its check answers with the request's prompt; its generate hands the job over, reports halfway, and
      * finishes, unless the prompt is `wait`, then it waits to be cancelled and logs that it was, or `oom`, then it fails
-     * out of memory with a fix and something that is none, or `offline`, then it fails as a fetch does whose connection
+     * out of memory with a fix and something that is none, or `said`, then with what its engine said, or `offline`, then it fails as a fetch does whose connection
      * broke off in a way the system gives no code for. Its key check fails as a fetch does that nothing answers.
      */
     const BACKEND = `const offline = (under) => new Error('无法连接平台', { cause: new TypeError('fetch failed', { cause: under }) })
@@ -255,6 +317,8 @@ export function activate(context) {
           code: 'out_of_memory',
           fixes: [{ label: '改用省显存模式', setting: 'vram', value: 'low' }, { label: 7 }],
         }))
+      : request.prompt === 'said'
+      ? Promise.reject(Object.assign(new Error('缺少节点「A」'), { said: 'no A in /opt/engine/a.py for ' + job.credentials.key }))
       : new Promise((resolve) => {
       job.submitted({ id: 'j1' })
       job.progress({ fraction: 0.5 })
@@ -310,6 +374,14 @@ export function activate(context) {
         code: 'out_of_memory',
         fixes: [{ label: '改用省显存模式', setting: 'vram', value: 'low' }],
       })
+    })
+
+    it('rejects with what the engine said and logs it, both without the computer’s paths and the call’s key', async () => {
+      const lines: string[] = []
+      const host = await active(events({ log: (from, level, line) => lines.push(`${from} ${level} ${line}`) }))
+      const failed = await host.invoke('backend:b', 'generate', [{ prompt: 'said' }, { key: 'sk-secret' }]).catch((error: unknown) => error)
+      expect(failed).toMatchObject({ message: '缺少节点「A」', code: 'engine_error', said: 'no A in a.py for ••••' })
+      expect(lines).toContainEqual('test.c warn 「火山方舟」的原文：no A in a.py for ••••')
     })
 
     it.each([
@@ -436,6 +508,21 @@ export function activate(context) {
           expect(await read('fine')).toBe('fine')
         },
       )
+
+      it('does not invite a second paid run once it ended one, nor say that memory ran out', { timeout: 20_000 }, async () => {
+        const late = expect(read('loops', 5_000)).rejects.toThrow('没有在 5 秒内回应')
+        const paid = expect(host!.invoke('importer:i', 'read', ['fine'], { timeoutMs: null, cloud: true })).rejects.toMatchObject({
+          // So that the job it sent is waited for again rather than ordered anew.
+          name: 'PluginGone',
+          message: '「Test」停止响应，正在重新启动。这次生成可能已经提交，请先查看结果或平台账单',
+        })
+        vi.advanceTimersByTime(5_000)
+        await late
+        vi.advanceTimersByTime(10_000)
+        // Asked of the process ended just now, before it is gone.
+        const next = expect(read('fine')).rejects.toThrow('「Test」意外退出，会自动重新启动，可以再试一次')
+        await Promise.all([paid, next])
+      })
 
       it('leaves one alone that hears what it is asked and only takes long', { timeout: 20_000 }, async () => {
         const late = expect(read('waits', 5_000)).rejects.toThrow('没有在 5 秒内回应')
@@ -616,16 +703,16 @@ export function activate(context) {
       ])
   })
 
-  it('answers a failed api request with its error, which the plugin judges, and notes it as the kernel’s, not the plugin’s', async () => {
+  it('answers a failed api request with its error and what the engine it ran on said, which the plugin judges, and notes it as the kernel’s, not the plugin’s', async () => {
     const lines: string[][] = []
     const source = `export async function activate(context) {
-  await context.models.register({ path: 'model.safetensors' }).catch((error) => context.log('answered: ' + error.code + ' ' + error.message))
+  await context.models.register({ path: 'model.safetensors' }).catch((error) => context.log(['answered:', error.code, error.message, error.said].join(' ')))
 }`
     await start(
       source,
       events({
         api: async () => {
-          throw new PluginApiError('invalid', 'bad path')
+          throw Object.assign(new PluginApiError('invalid', 'bad path'), { said: 'EACCES' })
         },
         log: (from, level, line) => lines.push([from, level, line]),
       }),
@@ -634,7 +721,7 @@ export function activate(context) {
       .poll(() => lines.filter(([from, , line]) => from === 'test.c' || line?.includes('failed')), { timeout: 10_000 })
       .toEqual([
         ['kernel', 'info', 'test.c: models.register failed: bad path'],
-        ['test.c', 'info', 'answered: invalid bad path'],
+        ['test.c', 'info', 'answered: invalid bad path EACCES'],
       ])
   })
 

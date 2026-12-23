@@ -68,7 +68,7 @@ export function useNewPicture({
     } else if (blocked.fix === 'choose') choosing[1](true)
     else if (blocked.fix === 'swap' || starts) setMenu(true)
     // A workflow that waits for its server's owner has nothing for the person to do.
-    else if (blocked.fix !== 'wait') jump(store, engineWay(blocked))
+    else if (blocked.fix !== 'wait') jump(store, engineWay(store.state.plugins.plugins, blocked).at)
   }
   useEffect(() => {
     if (!runKey) return

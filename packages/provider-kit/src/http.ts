@@ -134,17 +134,19 @@ export async function answered(
   signal: CancelSignal,
   answerMs = ANSWER_MS,
 ): Promise<Response> {
-  // A platform may answer with an address in its own storage, such as gs://, which `fetch` fails as it does a lost connection.
-  if (!/^https?:/i.test(String(url))) throw new NotAllowed('平台给出的地址不是网址，无法访问')
+  const to = URL.parse(url)
   const late = new AbortController()
   const timer = setTimeout(() => late.abort(), answerMs + bodyBytes(init.body) / SENDING_BYTES_PER_MS)
   try {
+    // A platform may answer with an address in its own storage, such as gs://, which `fetch` fails as it does a lost connection.
+    if (!/^https?:$/.test(to?.protocol ?? '')) throw new NotAllowed('平台给出的地址不是网址，无法访问')
     // The app hands every backend the platform's AbortSignal; plugin-api only names its shape.
     return await transport.fetch(url, { ...init, signal: AbortSignal.any([signal as AbortSignal, late.signal]) })
   } catch (error) {
     if (signal.aborted) throw signal.reason
     if (late.signal.aborted) throw new CallFailed(MESSAGES.stalled, { cause: error })
-    if (error instanceof NotAllowed) throw error
+    // An address may be signed, so only where it leads is told.
+    if (error instanceof NotAllowed) throw Object.assign(error, { said: to ? `not sent to ${to.protocol}//${to.host}` : 'not an address' })
     // What the system said, such as `connect ECONNREFUSED 127.0.0.1:9`, stays in the cause, which the plugin host logs.
     throw new CallFailed(MESSAGES.unreachable, { cause: error, unsent: neverConnected(error) })
   } finally {
