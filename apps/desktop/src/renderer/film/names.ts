@@ -141,10 +141,16 @@ export function clashValue(nodes: Nodes, { id, clash }: Asked, whose: 'mine' | '
   return (Array.isArray(value) ? value.map(say).filter(Boolean).join('、') : say(value)) || (isPlainObject(value) ? '已修改' : '空')
 }
 
-/** What an edit deletes besides, for the question before it: 「，同时删除 3 段声音和 2 条字幕」. Nothing when it deletes nothing. */
-export function alsoDeleted({ cards = 0, clips = 0, sounds = 0, captions = 0 }: Partial<Record<Deleted, number>>): string {
-  const gone = Object.entries({ 张卡片: cards, 个剪辑片段: clips, 段声音: sounds, 条字幕: captions })
+/**
+ * What an edit deletes besides, and that it drops what somebody `changed` in a cut, for the question before it:
+ * 「，同时删除 3 段声音和 2 条字幕」. Nothing when neither is so.
+ */
+export function alsoDeleted(count: Partial<Record<Deleted, number>>, changed = false): string {
+  const { cards = 0, clips = 0, inserted = 0, sounds = 0, captions = 0 } = count
+  const gone = Object.entries({ 张卡片: cards, 个剪辑片段: clips, 段插入的画面: inserted, 段声音: sounds, 条字幕: captions })
   const said = gone.flatMap(([what, count]) => (count ? `${count} ${what}` : []))
-  return said.length ? `，同时删除 ${said.join('、').replace(/、([^、]+)$/, '和 $1')}` : ''
+  const deleted = said.length ? `删除 ${said.join('、').replace(/、([^、]+)$/, '和 $1')}` : []
+  const lost = [changed ? '放弃剪辑中的修改' : [], deleted].flat()
+  return lost.length ? `，同时${lost.join('，')}` : ''
 }
-type Deleted = 'cards' | 'clips' | 'sounds' | 'captions'
+type Deleted = 'cards' | 'clips' | 'inserted' | 'sounds' | 'captions'

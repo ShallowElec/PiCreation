@@ -424,6 +424,7 @@ it('says that a cut follows the storyboard until somebody edits it, and has it f
   ])
   await shown.click('更多')
   await shown.click('重新跟随分镜')
+  await shown.click('重新跟随分镜')
   expect([clips(), follows()]).toEqual([
     ['s3，72 帧', 's1，72 帧', 's2，72 帧'],
     [true, false],
@@ -431,31 +432,54 @@ it('says that a cut follows the storyboard until somebody edits it, and has it f
   expect(execute).toHaveBeenCalledTimes(2)
 })
 
-it.each([
-  ['3 段声音和 2 条字幕', 3, 2],
-  ['1 条字幕', 0, 1],
-])('asks before 重新跟随分镜 deletes %s somebody has put in', async (lost, sounds, captions) => {
-  const { store, shown, execute, clips } = followingPage()
+/** The page of a cut of three shots of 3 s somebody has edited: its first clip has `change`, and so much was put in. */
+async function editedPage(change: object, inserted = 0, sounds = 0, captions = 0) {
+  const page = followingPage()
+  const { store, shown } = page
   for (const key of ['ArrowRight', 'ArrowRight', ']']) await shown.settle(() => press(key))
-  const source = { asset: asset('c', 'wav'), kind: 'audio' as const, name: '潮声', duration: 9 }
-  const wave = { source, track: 'music', start: 0, inFrame: 0, frames: 24, volume: 1, fadeIn: 0, fadeOut: 0 }
   const some = <T,>(count: number, item: T) => Array.from({ length: count }, (_, i) => ({ ...item, id: `${count}-${i}` }))
   const { doc } = store.state
   const cut = doc.nodes['cut/episode/cut-1']!
-  const params = { ...cut.params, sounds: some(sounds, wave), captions: some(captions, { start: 0, frames: 24, text: '起雾了' }) }
+  const [first, ...more] = cut.params['clips'] as { shotId?: string }[]
+  const { shotId: _shot, ...black } = { ...first, name: '黑场', inFrame: 0 }
+  const source = { asset: asset('c', 'wav'), kind: 'audio' as const, name: '潮声', duration: 9 }
+  const wave = { source, track: 'music', start: 0, inFrame: 0, frames: 24, volume: 1, fadeIn: 0, fadeOut: 0 }
+  const params = {
+    ...cut.params,
+    edited: true,
+    clips: [{ ...first, frames: 72, ...change }, ...more, ...some(inserted, black)],
+    sounds: some(sounds, wave),
+    captions: some(captions, { start: 0, frames: 24, text: '起雾了' }),
+  }
   await shown.settle(() => store.set({ doc: { ...doc, nodes: { ...doc.nodes, [cut.id]: { ...cut, params } } } }))
-  const question = `重新跟随分镜，同时删除 ${lost}？`
-  const ask = async () => {
+  const follow = async () => {
     await shown.click('更多')
     await shown.click('重新跟随分镜')
-    return shown.text().includes(question)
   }
-  expect(await ask()).toBe(true)
+  return { ...page, follow }
+}
+
+it.each<[string, ...Parameters<typeof editedPage>]>([
+  ['放弃剪辑中的修改，删除 1 段插入的画面、3 段声音和 2 条字幕', { speed: 2 }, 1, 3, 2],
+  ['删除 1 条字幕', {}, 0, 0, 1],
+  ['放弃剪辑中的修改', { transition: 'fade', transitionFrames: 6 }],
+])('asks before 重新跟随分镜 takes from a cut what somebody has made of it: %s', async (lost, ...made) => {
+  const { shown, execute, clips, follow } = await editedPage(...made)
+  const [had, question] = [clips(), `重新跟随分镜，同时${lost}？`]
+  await follow()
+  expect(shown.text()).toContain(question)
   await shown.click('取消')
-  expect([shown.text().includes(question), clips()[0], execute.mock.calls.length]).toEqual([false, 's1，2 帧', 1])
-  expect(await ask()).toBe(true)
+  expect([shown.text().includes(question), clips(), execute.mock.calls.length]).toEqual([false, had, 1])
+  await follow()
   await shown.click('重新跟随分镜')
-  expect([shown.text().includes(question), clips()[0], execute.mock.calls.length]).toEqual([false, 's1，72 帧', 2])
+  const now = ['s1，72 帧', 's2，72 帧', 's3，72 帧']
+  expect([shown.text().includes(question), clips(), execute.mock.calls.length]).toEqual([false, now, 2])
+})
+
+it('asks nothing before 重新跟随分镜 where the cut is as the storyboard has it', async () => {
+  const { shown, execute, follow } = await editedPage({})
+  await follow()
+  expect([shown.text().includes('重新跟随分镜'), execute.mock.calls.length]).toEqual([false, 2])
 })
 
 it('plays on, with its marks, as a shot of a cut that follows gets longer', async () => {

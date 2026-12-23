@@ -144,7 +144,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const setLibrary = (open: boolean) => openPanel(store, 'left', open)
   const [dropTarget, setDropTarget] = useState<string>()
   const [ripple, setRipple] = useState(false)
-  /** The cut whose sounds and captions 重新跟随分镜 asks about. */
+  /** The cut 重新跟随分镜 asks about. */
   const [asking, setAsking] = useState<string>()
   const exporting = useStore(store, (s) => s.exportDialog !== null && !s.exportDialog.record)
   const [playing, setPlaying] = useState(false)
@@ -479,7 +479,11 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const chosen = cut.clips.find((c) => c.id === selected)
   const placeholders = cut.clips.filter((c) => !c.excluded && !c.source)
   const mayFollow = !readOnly && cut.id === FIRST_CUT && !cut.follows && story.shots.length > 0
-  const lost = alsoDeleted({ sounds: stored.sounds.length, captions: stored.captions.length })
+  const lost = () => {
+    const ofShots = cut.clips.filter(({ shotId }) => shotId !== undefined)
+    const deleted = { inserted: cut.clips.length - ofShots.length, sounds: cut.sounds.length, captions: cut.captions.length }
+    return alsoDeleted(deleted, !equal(ofShots, seen(followAgain(stored)).clips))
+  }
   const follow = () => void changeEpisode({ ...episode, cuts: episode.cuts.map((c) => (c === stored ? followAgain(c) : c)) })
   const reviewCount = episode.reviews.filter((r) => r.cutId === cut.id && r.status === 'open').length
   return (
@@ -507,7 +511,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
                 {...(cut.locked.length > 0 && { disabled: '先解锁所有轨道' })}
                 onPick={() => {
                   close()
-                  if (lost) setAsking(cut.id)
+                  if (lost()) setAsking(cut.id)
                   else follow()
                 }}
               />
@@ -559,9 +563,9 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
           <icon.SidePanel />
         </PanelButton>
       </div>
-      {mayFollow && lost && asking === cut.id && (
+      {mayFollow && asking === cut.id && (
         <ConfirmBar
-          question={{ text: `重新跟随分镜${lost}？`, actionLabel: '重新跟随分镜', danger: true, run: follow }}
+          question={{ text: `重新跟随分镜${lost()}？`, actionLabel: '重新跟随分镜', danger: true, run: follow }}
           onClose={() => setAsking(undefined)}
         />
       )}
