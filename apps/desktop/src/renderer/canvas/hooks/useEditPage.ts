@@ -129,6 +129,8 @@ interface EditActs {
    * pressed says each step goes and what it costs.
    */
   run(shown?: ShownPlaces): Promise<void>
+  /** 全部更新, at what it said each step costs (`shown`): runs all that is out of date once what is being marked is there. */
+  update(shown: ShownPlaces | undefined): Promise<void>
   /** Puts the tool in hand away and looks at what it made, or says that another window's took its place; false with none in hand. */
   putAway(elsewhere?: boolean): boolean
 }
@@ -258,8 +260,8 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
   }, [store, id, step, kind, after, field, file])
 
   const acts = useMemo((): EditActs => {
-    /** The steps whose press of the button is on its way. */
-    const pressed = new Set<string>()
+    /** The steps whose press of the button is on its way, and null for one of 全部更新. */
+    const pressed = new Set<string | null>()
     /** Handlers may act again before React renders, so the ref goes along. */
     const put = (next: Editing) => {
       editingRef.current = next
@@ -305,6 +307,21 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
       const e = editingRef.current
       if (e && page) put({ ...without(e, page), step })
     }
+    /**
+     * Waits, however long it takes, until the stroke let go is stored and the object clicked is found and stored; whether
+     * `press`, which is to run with them, may go on. Without the object it would pay for another part than the one asked
+     * for, or for the whole picture.
+     */
+    const marksIn = async ({ file }: EditPage, press: act.Press): Promise<boolean> => {
+      while ((isStoring(file) || objectFound()) && store.state.online) {
+        const [object] = await Promise.race([Promise.all([objectFound(), stored(file)]), press.cut.then(() => [])])
+        // Another click looks for it anew.
+        if (object === undefined || object === 'drawn' || objectFound()) continue
+        if (press.holds() && object === 'failed') act.tell({ message: '没有找到对象，未运行' })
+        return false
+      }
+      return press.holds()
+    }
     /** Runs step `step` of `page`, or the tool in hand it is of, as that step, at what was `shown` of it. */
     const start = async (page: EditPage, step: string, shown: ShownPlaces | undefined) => {
       const { who, kinds } = latest.current
@@ -312,11 +329,7 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
       // What a tool is set to is no part of the picture yet, but it is what was pressed.
       const press = act.watchPress(store, '运行', (doc) => [act.runsWith(doc, page.node), read(doc)?.steps.find((s) => s.id === step)])
       try {
-        if (!press.holds()) return
-        // However long the stroke takes to be stored, or the object to be found, the step is to run with it.
-        while ((isStoring(page.file) || objectFound()) && store.state.online)
-          await Promise.race([Promise.all([objectFound(), stored(page.file)]), press.cut])
-        if (!press.holds() || !(await act.written(store, [page.node], '运行'))) return
+        if (!press.holds() || !(await marksIn(page, press)) || !(await act.written(store, [page.node], '运行'))) return
         const { documentId, rev } = store.state
         const p = read()
         const put = p && !hasStep(p, step) && withTool(p, page, kinds, who).steps.find((s) => s.id === step)
@@ -325,7 +338,7 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
           put && version !== undefined && put.version !== version
             ? { ...put, version, settings: await upToDate(page.node, step, { after: page.step, step: put }) }
             : put
-        // An object looked for where there is none leaves the part unmarked that the tool needs: there is no step to make.
+        // What the tool needs was taken away while its press waited: there is no step to make.
         if (!press.holds() || (made && page.c && fieldBlocker(page.c.data, made.settings))) return
         if (made) {
           const { rev: at, why } = await act.putStep(page.node, { after: page.step, step: made }, { rev, documentId })
@@ -380,12 +393,24 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
       async run(shown) {
         const { page } = latest.current
         const step = page?.link?.step.id
-        if (!page || step === undefined || !holds(store.state, 'run') || pressed.has(step)) return
+        if (!page || step === undefined || !holds(store.state, 'run') || pressed.has(step) || pressed.has(null)) return
         pressed.add(step)
         try {
           await start(page, step, shown)
         } finally {
           pressed.delete(step)
+        }
+      },
+      async update(shown) {
+        const { page } = latest.current
+        if (!page || !holds(store.state, 'run') || pressed.size) return
+        pressed.add(null)
+        const press = act.watchPress(store, '运行', (doc) => [act.runsWith(doc, page.node)])
+        try {
+          if (press.holds() && (await marksIn(page, press))) await act.runSteps(store, page.node, undefined, { shown })
+        } finally {
+          press.stop()
+          pressed.delete(null)
         }
       },
       putAway(elsewhere = false) {

@@ -79,6 +79,7 @@ export {
   watchPress,
   type Draft,
   type ModelPick,
+  type Press,
   type RecipeEdit,
   type RunsWith,
 } from './image'

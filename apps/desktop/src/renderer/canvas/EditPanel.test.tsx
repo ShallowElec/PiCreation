@@ -162,7 +162,7 @@ async function open({ steps = [paint({ text: '金色' })], data = {}, outputs = 
           {page.held !== null && <HeldName view={view} at={() => null} name={page.held} />}
           <MarkStrip store={store} page={page} />
           <EditPanel store={store} page={page} kinds={kinds} />
-          <StateRow store={store} id="p" chosen={page.at.card} open={page.do.look} />
+          <StateRow store={store} id="p" chosen={page.at.card} open={page.do.look} update={page.do.update} />
         </div>
       )
     )
@@ -577,7 +577,8 @@ async function finding(of = paint({ mask: asset('c') }), more: Setup = {}) {
   await page.click('选择对象')
   await tool.fire('pointerdown', 'mask-tool', { button: 0, buttons: 1, pointerId: 1 })
   await page.settle()
-  return { ...opened, found: () => page.settle(() => looking.resolve(asset('b'))) }
+  const found = () => page.settle(() => looking.resolve(asset('b')))
+  return { ...opened, found, lost: () => page.settle(() => looking.reject(new Error('无法选择对象'))) }
 }
 
 it.each<[string, string | null, (opened: Awaited<ReturnType<typeof finding>>) => Promise<unknown>]>([
@@ -674,15 +675,58 @@ it('offers to load a mask again that did not load', async () => {
   expect(page.text()).not.toContain('选区加载失败')
 })
 
-it('runs a step pressed while its object is being looked for once that is found and stored, with it', async () => {
-  const { page, kernel, files, found } = await finding()
-  await page.click('重绘')
-  expect(kernel.run).not.toHaveBeenCalled()
-  await found()
-  await vi.waitFor(() => expect(files).toHaveLength(1))
-  await page.settle(() => files[0]!.resolve(asset('d')))
-  await page.settle()
-  expect([kernel.step().settings['mask'], kernel.run.mock.calls.length]).toEqual([asset('d'), 1])
+it.each([[['重绘']], [['全部更新']], [['重绘', '全部更新']], [['全部更新', '重绘']]])(
+  'runs once for %j pressed while an object is being looked for, with it, once that is found and stored',
+  async (names) => {
+    const { page, kernel, files, found } = await finding()
+    for (const name of names) await page.click(name)
+    expect(kernel.run).not.toHaveBeenCalled()
+    await found()
+    await vi.waitFor(() => expect(files).toHaveLength(1))
+    await page.settle(() => files[0]!.resolve(asset('d')))
+    await page.settle()
+    expect([kernel.step().settings['mask'], kernel.run.mock.calls.length]).toEqual([asset('d'), 1])
+  },
+)
+
+const GIVEN_UP = ['is given up', ({ page }: Awaited<ReturnType<typeof finding>>) => page.click('画笔'), []] as const
+const NOT_FOUND = ['is not found', ({ lost }: Awaited<ReturnType<typeof finding>>) => lost(), ['没有找到对象，未运行']] as const
+it.each([
+  ['重绘', ...NOT_FOUND],
+  ['全部更新', ...NOT_FOUND],
+  ['重绘', ...GIVEN_UP],
+  ['全部更新', ...GIVEN_UP],
+])('%s runs nothing where the object it waits for %s', async (name, _, ends, said) => {
+  vi.mocked(toast).mockClear()
+  const opened = await finding()
+  await opened.page.click(name)
+  await ends(opened)
+  await opened.page.settle()
+  expect([opened.kernel.run.mock.calls, told()]).toEqual([[], said])
+})
+
+it.each([
+  ['alone', 0],
+  ['with the one painted then', 1],
+])('keeps a stroke still being stored as its picture gets another size, %s', async (_, more) => {
+  const { page, at, store, kernel, tool, files, stroke } = await painting(paint({ mask: null }))
+  await stroke()
+  /** The pictures drawn on the canvases made from here on. */
+  const drawn: unknown[] = []
+  const make = document.createElement
+  vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
+    const node = make(tag) as HTMLCanvasElement
+    if (tag !== 'canvas') return node
+    const context = node.getContext('2d') as unknown as Record<string, unknown>
+    const draws = { drawImage: (picture: unknown) => drawn.push(picture) } as Record<string, unknown>
+    return Object.assign(node, { getContext: () => new Proxy(draws, { get: (own, name: string) => own[name] ?? context[name] }) })
+  })
+  const frame = { ...at()!.link!.in!, width: 800, height: 600 }
+  tool.show(<EditTool page={at()!} rect={{ x: 0, y: 0, w: 400, h: 300 }} frame={frame} />)
+  expect(drawn).toEqual([expect.objectContaining({ nodeName: 'CANVAS' })])
+  for (let i = 0; i < more; i++) await stroke()
+  await page.settle(() => files[more]!.resolve(asset('d')))
+  expect([kernel.step().settings['mask'], mount(<SaveProblem store={store} />).said()]).toEqual([asset('d'), []])
 })
 
 it('stores a stroke again that could not be stored before its tool was left', async () => {

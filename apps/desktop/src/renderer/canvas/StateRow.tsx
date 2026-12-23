@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { previewUrl, thumbUrl, type RunState } from '@picreation/kernel/shared/api'
 import { currentResult, readImage, remakesSame, stillOf, type ImageParams, type Result } from '@picreation/kernel/shared/image'
+import type { ShownPlaces } from '@picreation/kernel/shared/places'
 import { failedStep, staleSteps, stepsOf, type Size, type Step } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import { Again, Back, Eye, More, Off, Trash } from '../icons'
@@ -210,13 +211,15 @@ export function StateRow({
   /** The state the page shows: a step, or null for the picture as made; none on the canvas. */
   chosen?: string | null
   open: ((step: string | null) => void) | undefined
+  /** Does what 全部更新 does at the price `shown`; without it that runs the steps at once. */
+  update?: (shown: ShownPlaces | undefined) => Promise<void>
 }) {
   const node = useStore(store, (s) => s.doc.nodes[id])
   const p = readImage(node)
   return p ? <States store={store} id={id} p={p} {...props} /> : null
 }
 
-function States({ store, id, p, chosen, open }: Parameters<typeof StateRow>[0] & { p: ImageParams }) {
+function States({ store, id, p, chosen, open, update }: Parameters<typeof StateRow>[0] & { p: ImageParams }) {
   const run = useStore(store, (s) => s.runs.get(id))
   const same = useStore(store, (s) => remakesSame(s.doc, id))
   // That the recipe or an input changed is said of 原图 alone, which 重新生成 makes again: its steps stand as they did.
@@ -304,7 +307,7 @@ function States({ store, id, p, chosen, open }: Parameters<typeof StateRow>[0] &
           )
         })}
       </div>
-      <UpdateAll store={store} id={id} links={links} checks={checks} run={run} />
+      <UpdateAll store={store} id={id} links={links} checks={checks} run={run} update={update} />
     </div>
   )
 }
@@ -433,12 +436,14 @@ function UpdateAll({
   links,
   checks,
   run,
+  update = (shown) => act.runSteps(store, id, undefined, { shown }),
 }: {
   store: Store
   id: string
   links: FrameLink[]
   checks: StepChecks['checks']
   run: RunState | undefined
+  update: Parameters<typeof StateRow>[0]['update']
 }) {
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const stopped = useStopped(store, id)
@@ -473,15 +478,14 @@ function UpdateAll({
   // A run that stops short of the steps that wait says where, so that what it makes is not taken for all of them.
   const tip = [blocked && `「${stepName(kinds, stale[stop]!.step.kind)}」${blocked}`, said.tip].filter(Boolean).join('\n') || undefined
   const off = held || stop === 0
-  // At the price the person pressed: one that comes while their changes are stored was never shown to them.
-  const update = () => act.runSteps(store, id, undefined, { shown: price?.places })
   return (
     <button
       className="states-update"
       aria-disabled={off || undefined}
       data-tip={tip}
       aria-description={tip}
-      onClick={() => !off && void update()}
+      // At the price the person pressed: one that comes while their changes are stored was never shown to them.
+      onClick={() => !off && void update(price?.places)}
     >
       <Again />
       全部更新
