@@ -515,6 +515,32 @@ describe('a shot joined to the one before it', () => {
     expect(film.bus.document).toEqual(before)
   })
 
+  it.each<[string, EditAction[], object[]]>([
+    ['cut off at its start', [], [{ id: 's1', inFrame: 48, frames: 132 }]],
+    [
+      'split',
+      [{ type: 'split', clip: 's1', at: 24, nextId: 's1-b' }],
+      [
+        { id: 's1', inFrame: 48, frames: 24 },
+        { id: 's1-b', inFrame: 72, frames: 108 },
+      ],
+    ],
+  ])('holds the last picture of a clip %s, which begins where it did, for what is heard over the other', (_, edits, now) => {
+    const film = setup([], { shots: [shot('s1'), shot('s2')] })
+    makes(film, 'video', file('3', 'mp4'), 5)
+    film.editCut((cut) => ({ ...cut, sounds: [{ ...waves, start: 192 }] }))
+    film.editCut(act({ type: 'trimStart', clip: 's1', frames: 72 }))
+    for (const edit of edits) film.editCut(act(edit))
+    expect(film.cut().sounds).toMatchObject([{ start: ['s2', 72] }])
+    film.editCut(act({ type: 'moveSound', sound: 'waves', start: 84 }))
+    film.run('shot.join', { shot: 's1' })
+    expect(film.cut().clips).toMatchObject(now)
+    expect(playedCut(film.cut()).sounds).toMatchObject([{ start: 84, frames: 48 }])
+    const held = film.cut().clips.at(-1)!
+    // It ends as the sound does, over the last picture of the file.
+    expect([held.follows, held.source?.asset, shortBy(held, 24)]).toEqual([undefined, file('3', 'mp4'), 60])
+  })
+
   it('has its clip where only that is in the cut, which goes on as it was', () => {
     const film = heard()
     film.editCut(act({ type: 'rippleDelete', clip: 's1' }))

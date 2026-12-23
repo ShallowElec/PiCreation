@@ -410,6 +410,19 @@ export function withFrames(cut: Cut, id: string, frames: number): Cut {
 }
 
 /**
+ * `withFrames` for `clip` as it is: what was cut off its beginning stays off. Where its version is too short to go on from
+ * there, it keeps that and holds the last picture.
+ */
+function withLonger(cut: Cut, clip: FilmClip, frames: number): Cut {
+  const longer = withFrames(cut, clip.id, frames)
+  if (item(longer.clips, clip.id, '画面片段')[0].inFrame === clip.inFrame) return longer
+  const before = settled(cut)
+  const { follows: _, ...kept } = clip
+  const index = before.clips.findIndex(({ id }) => id === clip.id)
+  return settled(carrying(before, index, { ...kept, frames }, 0))
+}
+
+/**
  * `cut` once the shot `next` is one with `first`, which was before it. What is heard and written over the clips of `next` goes to
  * the last clip of `first`, behind what that has. The clip gets as long as this needs, and at most as long as they were together.
  * Where no clip of `first` plays, those of `next` are the joined shot's, and go on playing what they do.
@@ -435,7 +448,7 @@ export function withJoined(cut: Cut, first: string, next: string): Cut {
   const most = over.reduce((frames, clip) => frames + clip.frames, on.frames)
   const frames = Math.min(most, Math.max(on.frames, ...moving.map(({ drawn }) => endOf(drawn) - start)))
   const free = linked.reduce((cut, sound) => applied(cut, { type: 'unlinkSound', sound }), before)
-  const longer = over.reduce((cut, clip) => moved(cut, clip.id, (n) => [on.id, clip.start - start + n]), withFrames(free, on.id, frames))
+  const longer = over.reduce((cut, clip) => moved(cut, clip.id, (n) => [on.id, clip.start - start + n]), withLonger(free, on, frames))
   const joined = settled(withoutClips(longer, gone))
   return settled(linked.reduce((cut, sound) => applied(cut, { type: 'linkSound', sound, clip: on.id }), joined))
 }
