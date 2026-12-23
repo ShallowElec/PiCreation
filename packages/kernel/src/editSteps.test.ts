@@ -14,6 +14,7 @@ import type { InvokeOptions } from './pluginHost'
 import { RequestFolders } from './requestFolders'
 import type { RunOrigin } from './runs'
 import type { LedgerEntry } from './ledger'
+import { STRUCK_REASON } from './shared/api'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { defaultRecipe } from './shared/image'
 import { SpendGate, type Spending } from './spend'
@@ -279,6 +280,13 @@ describe('EditSteps.check', () => {
   ])('a step is blocked as a refusal, a fault, a missing model or one to wait for only when %s', async (_, s, plan, backends, cause) => {
     const [check] = await editSteps({ 'cut.plan': plan }, backends).check(job([s]))
     expect({ blocked: !!check?.blocker, cause: check?.cause }).toEqual({ blocked: true, cause })
+  })
+
+  it('a step whose plugin is off after its crashes is a fault that says how to start it again, and no more', async () => {
+    const plan = () => {
+      throw new Error(STRUCK_REASON)
+    }
+    expect(await editSteps({ 'cut.plan': plan }).check(job([step('s')]))).toMatchObject([{ blocker: STRUCK_REASON, cause: 'fault' }])
   })
 
   it.each([

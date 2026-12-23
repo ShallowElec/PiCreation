@@ -468,6 +468,27 @@ it('运行于 of a ComfyUI workflow on a page that does not manage the engines a
   })
 })
 
+it('运行于 of a workflow whose engine’s plugin is off after its crashes opens that plugin, where it is started again', async () => {
+  const comfy = {
+    ...backend,
+    backends: [{ id: 'comfyui', name: 'ComfyUI', plugin: 'picreation.comfyui', ready: false, offers: {} }],
+  } as unknown as BackendInfo
+  const workflow = made({ model: 'workflow:x', refs: [{ kind: 'model', name: 'workflow:x', backend: 'comfyui', title: '工作流' }] })
+  const store = storeWith([picture('n1', workflow)], [], comfy)
+  store.set({
+    principal: { ...store.state.principal, scopes: ['view', 'edit', 'run', 'admin'] },
+    plugins: { plugins: [{ id: 'picreation.comfyui', state: 'struck', credentials: [] }], problems: [] } as unknown as Session['plugins'],
+  })
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  const place = page.tagged('button').find((b) => b.class === 'chip unavailable')
+  await page.click('去插件')
+  expect({ tip: place?.['data-tip'], place: store.state.place }).toEqual({
+    tip: '未启动：「ComfyUI」多次崩溃，已停止运行',
+    place: { ...placeAt('plugins', 'picreation.comfyui'), from: CANVAS },
+  })
+})
+
 it('运行于 of a workflow whose engine is on a remote machine opens that machine, with a way back to the canvas', async () => {
   const comfy = {
     ...backend,

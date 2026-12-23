@@ -165,7 +165,7 @@ describe('PluginHost', () => {
     expect(told).toEqual([STRUCK_REASON])
   })
 
-  it('tells the call a crash ends which engine went and that it comes back, or once it is struck, where to see to it', async () => {
+  it('tells the call a crash ends which engine went and that it comes back, or, as each call after it, how to start one struck off', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     const source = `export function activate(context) {
   context.backends.register({ id: 'b', catalog: () => ({ ready: true, models: [] }), onCatalog: () => {}, check: () => process.exit(3) })
@@ -182,7 +182,8 @@ describe('PluginHost', () => {
     await expect(crash()).rejects.toThrow(back)
     vi.advanceTimersByTime(2_000)
     await up()
-    await expect(crash()).rejects.toThrow('「引擎甲」多次意外退出，已停止运行，请在「引擎与平台」中检查')
+    await expect(crash()).rejects.toThrow(STRUCK_REASON)
+    await expect(crash()).rejects.toThrow(STRUCK_REASON)
   })
 
   it('does not ask to try again what a platform may already charge for, when a crash ends it', async () => {

@@ -6,7 +6,7 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { Cost, MediaKind } from '@picreation/plugin-api'
-import { thumbUrl, type BackendInfo, type BackendModel, type EnvInfo, type RunState } from '@picreation/kernel/shared/api'
+import { thumbUrl, type BackendInfo, type BackendModel, type EnvInfo, type PluginInfo, type RunState } from '@picreation/kernel/shared/api'
 import {
   connectedSockets,
   fitBlocker,
@@ -79,7 +79,17 @@ import { Chip, RunMenu, Text } from './controls'
 import { JoinItems } from './EdgeChip'
 import { useCheck, useEstimate, useFailure, useStepsCost } from './hooks/useCheck'
 import type { NodeActions } from './ImageNode'
-import { engineBlocker, ModelMenu, PlaceChooser, placeName, recipeRows, runBlocker, taskRows, type PlaceBlocker } from './ModelPicker'
+import {
+  engineAt,
+  engineBlocker,
+  ModelMenu,
+  PlaceChooser,
+  placeName,
+  recipeRows,
+  runBlocker,
+  taskRows,
+  type PlaceBlocker,
+} from './ModelPicker'
 import {
   checked,
   declared,
@@ -435,12 +445,12 @@ function openPlaceFix(store: Store, stop: PlaceBlocker, open: Pick<Fix, 'choose'
   if (stop.fix === 'choose') open.choose()
   else if (stop.fix === 'model') open.model()
   else if (stop.fix === 'swap' || stop.fix === 'tier' || startsFrom(store.state.backend, stop)) open.lacking()
-  else jump(store, engineWay(stop))
+  else jump(store, engineWay(store.state.plugins.plugins, stop).at)
 }
 
-/** The place that can fix an engine on this machine or one on a remote machine. */
-export function engineWay(stop: Pick<PlaceBlocker, 'machine' | 'plugin'> | null | undefined) {
-  return stop?.machine === undefined ? placeAt('engine', stop?.plugin) : machineCard(stop.machine)
+/** The place that can fix an engine on this machine (`engineAt`) or one on a remote machine, and what a link there says. */
+export function engineWay(plugins: readonly PluginInfo[], stop: Pick<PlaceBlocker, 'machine' | 'plugin'> | null | undefined) {
+  return stop?.machine === undefined ? engineAt(plugins, stop?.plugin) : { label: '去引擎与平台', at: machineCard(stop.machine) }
 }
 
 /**
@@ -1210,6 +1220,7 @@ export function NoPlace({ store, recipe }: { store: Store; recipe: Recipe }) {
   const principal = useStore(store, (s) => s.principal)
   const stop = engineBlocker({ backend, plugins, envs, principal }, recipe)
   const engine = stop?.engine
+  const way = engineWay(plugins.plugins, stop)
   const told: NonNullable<PlaceBlocker['engine']> =
     engine ??
     (backend.starting ? { state: 'stopped', why: '引擎与平台正在启动' } : { state: 'uninstalled', why: '没有能运行这个模型的引擎或平台' })
@@ -1219,8 +1230,8 @@ export function NoPlace({ store, recipe }: { store: Store; recipe: Recipe }) {
         <Value icon={<Monitor />}>选择位置</Value>
       </Unavailable>
       {stop?.fix !== 'wait' && (
-        <button className="link" onClick={() => jump(store, engineWay(stop))}>
-          去引擎与平台
+        <button className="link" onClick={() => jump(store, way.at)}>
+          {way.label}
         </button>
       )}
     </span>

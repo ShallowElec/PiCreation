@@ -45,7 +45,7 @@ import { blockedTip, Stat, StateBadge, Unavailable } from '../ui/labels'
 import { Chip, MenuItem, NameChip, NumberField } from './controls'
 import { type ModelCheck } from './hooks/useCheck'
 import { CatalogInstall } from './MissingNode'
-import { placeName, runBlocker } from './ModelPicker'
+import { engineAt, placeName, runBlocker } from './ModelPicker'
 import { knownStepChecks, runStepOf, stepCheckAnswers, stepChecksKey, stepsSeconds, type RunStep } from './stepState'
 
 /** The sizes offered for a model that does not say which it takes; 16:9 is SDXL's bucket, 1344×768, as platforms declare it. */
@@ -605,21 +605,22 @@ export function ModelWays({
 /**
  * The one way forward for a model that backend `backend` here names but does not list, such as a workflow brought in
  * while its engine, node packs or their model files are not set up, or lists as still lacking some: that engine in
- * the 引擎与平台, unfolded where its
- * node packs are. Never a download from the card, nor another model in its place, as the workflow is what the picture
+ * the 引擎与平台, unfolded where its node packs are, or its plugin's page (`engineAt`). Never a download from the card, nor another model in its place, as the workflow is what the picture
  * is. It first closes the menu it is in (`close`), for the reasons SwapModel's ways do.
  */
 function EngineWay({ store, backend, close }: { store: Store; backend: string | undefined; close: () => void }) {
   const plugin = useStore(store, (s) => s.backend.backends.find((b) => b.id === backend)?.plugin)
+  const plugins = useStore(store, (s) => s.plugins.plugins)
+  const { label, at } = engineAt(plugins, plugin)
   return (
     <button
       className="link"
       onClick={() => {
         close()
-        jump(store, placeAt('engine', plugin))
+        jump(store, at)
       }}
     >
-      去引擎与平台
+      {label}
     </button>
   )
 }

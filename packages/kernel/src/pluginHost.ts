@@ -276,7 +276,7 @@ export class PluginHost {
       // A call sent nowhere would never be answered, nor rejected by the next crash or stop; nor would one sent to a
       // process being stopped.
       if (this.#quitting || !this.#child?.connected) {
-        reject(this.#comingUp() ?? new Error('插件没有在运行'))
+        reject(this.#comingUp() ?? new Error(this.#status.state === 'struck' ? STRUCK_REASON : '插件没有在运行'))
         return
       }
       // Ends what the plugin asks while answering, such as a question about a spend, once nobody waits for the answer.
@@ -476,8 +476,7 @@ export class PluginHost {
     if (this.#crashes.length >= STRIKE_CRASHES) {
       // In the words of its row on the plugins page, rather than as gone, which reads as still starting.
       this.#drop(
-        (name, { engine, cloud }) =>
-          `「${name}」多次意外退出，已停止运行${cloud ? `。${MAYBE_SENT}` : `，请在「${engine ? '引擎与平台' : '插件'}」中检查`}`,
+        (name, { cloud }) => (cloud ? `「${name}」多次意外退出，已停止运行。${MAYBE_SENT}` : STRUCK_REASON),
         nothing(STRUCK_REASON),
       )
       this.#events.log('kernel', 'error', `plugin ${id} exited with code ${code}; ${STRIKE_CRASHES} crashes in 10 min, so it stays off`)

@@ -36,6 +36,7 @@ import type { StepRunScope } from './plugin-host/protocol'
 import type { InvokeOptions } from './pluginHost'
 import type { RequestFolders } from './requestFolders'
 import { originAccount, type RunOrigin } from './runs'
+import { STRUCK_REASON } from './shared/api'
 import { readImage, sumCosts, type Recipe } from './shared/image'
 import { costSchema, invalidSettings, sizeBlocker, type ModelOnBackend, type StepCause, type StepCheck } from './shared/steps'
 import { unpaid, type SpendGate } from './spend'
@@ -204,7 +205,9 @@ interface Unready {
 const unanswered = (error: unknown): Unready => {
   const message = messageOf(error)
   if (error instanceof Starting) return { blocker: message, cause: 'starting' }
-  return { blocker: message === UNRESPONSIVE ? UNRESPONSIVE : `插件出错：${message}`, cause: 'fault' }
+  // These two say what became of the plugin themselves.
+  const whole = message === UNRESPONSIVE || message === STRUCK_REASON
+  return { blocker: whole ? message : `插件出错：${message}`, cause: 'fault' }
 }
 
 /** A run under way: what its plugin may read, where it writes, and where its engine calls' progress and cancel go. */
