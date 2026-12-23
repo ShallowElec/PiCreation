@@ -168,6 +168,13 @@ describe('taking an edit of a film apart', () => {
       nodes = stored(add(read(), id), nodes, now)
     expect(ids()).toEqual([start, 'z', 'm', 'a'])
   })
+
+  it('leaves an episode deleted that was only shown, though nobody stored the one that stays either', () => {
+    const nodes = record('story/two', { title: '', script: '起雾了。', shots: [] })
+    const [shown, two] = readFilm(nodes).film.episodes
+    expect([shown?.id, two?.id]).toEqual(['episode-1', 'two'])
+    expect(readFilm(stored({ ...film, episodes: [two!] }, nodes)).film.episodes).toEqual([two])
+  })
 })
 
 it.each([

@@ -482,14 +482,15 @@ export function filmEdit(from: Film, to: Film, nodes: Nodes, now: number): FilmE
     if (!equal(held, before.get(id))) changed.add(id)
   }
   // These lists read in the order their items were made: one that is new comes after the one it follows, whatever the
-  // clock of the computer that made that one said. It also ends what was only shown until now, which needs a record to stay.
+  // clock of the computer that made that one said. A list that got longer or shorter ends what the film only showed in it by
+  // itself, which then needs a record to stay.
   const ordered = (type: FilmType, path: string[], items: readonly { id: string }[], had: readonly { id: string }[], first?: string) => {
-    const adds = items.some((item) => !had.some(({ id }) => id === item.id))
+    const other = items.length !== had.length || items.some((item) => !had.some(({ id }) => id === item.id))
     let time = -1
     for (const item of items) {
       const id = filmId(type, ...path, item.id)
       time = Number(paramsOf(nodes, id)?.['created'] ?? (item.id === first ? 0 : Math.max(now, time + 1)))
-      if (adds && !nodes[id]) changed.add(id)
+      if (other && !nodes[id]) changed.add(id)
       if (changed.has(id)) after.set(id, { ...after.get(id), created: time })
     }
   }
