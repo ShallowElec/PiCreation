@@ -17,6 +17,7 @@ type Handler = (received: Received) => unknown
 let server: Server | undefined
 afterEach(async () => {
   vi.useRealTimers()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   server?.closeAllConnections()
   await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()))
@@ -45,21 +46,37 @@ const SCHEDULERS = [
   { name: 'karras', label: 'Karras' },
 ]
 const VAES = [{ model_name: 'clearvae.safetensors', filename: '/webui/models/VAE/clearvae.safetensors' }]
-const LORAS = [{ name: 'cinematic', alias: 'cinematic style', path: '/webui/models/Lora/cinematic.safetensors', metadata: {} }]
+// Two files kohya-ss trained under one name, which A1111 lists as the alias of both (`ss_output_name`).
+const LORAS = ['cinematic', 'cinematic-000008'].map((name) => ({
+  name,
+  alias: 'cinematic style',
+  path: `/webui/models/Lora/${name}.safetensors`,
+  metadata: {},
+}))
 const CONTROL = 'control_v11f1p_sd15_depth [cfd03158]'
-const CONTROL_TYPES = {
+/** What `/controlnet/control_types` answers, with `noop` first in each list as the extension (`none`) and Forge (`None`) do. */
+const controlTypes = (noop: string) => ({
   control_types: {
-    Depth: { model_list: ['None', CONTROL], module_list: ['depth_midas'] },
-    Canny: { model_list: [CONTROL], module_list: ['canny'] },
-    All: { model_list: [CONTROL], module_list: ['none'] },
+    All: { model_list: ['None', CONTROL, 'ip-adapter_sd15 [6a3f6166]'], module_list: [noop, 'canny', 'depth_midas'] },
+    Canny: { model_list: ['None'], module_list: [noop, 'canny'] },
+    Depth: { model_list: ['None', CONTROL], module_list: [noop, 'depth_midas'] },
+    'IP-Adapter': { model_list: ['None', 'ip-adapter_sd15 [6a3f6166]'], module_list: [noop, 'ip-adapter-auto'] },
   },
-}
+})
 const LISTS: Record<string, Handler> = {
   'GET /sdapi/v1/sd-models': () => MODELS,
   'GET /sdapi/v1/samplers': () => SAMPLERS,
   'GET /sdapi/v1/schedulers': () => SCHEDULERS,
 }
 const PICTURE = png(96, 64)
+
+/** An error answer of `status`, as `handle_exception` of A1111's and Forge's modules/api/api.py writes one. */
+class Failed {
+  constructor(
+    readonly status: number,
+    readonly body: unknown,
+  ) {}
+}
 
 /** A fake WebUI answering by `METHOD path`; a handler that returns a promise answers once it settles. */
 async function webui(routes: Record<string, Handler>): Promise<{ url: string; received: Received[] }> {
@@ -75,6 +92,7 @@ async function webui(routes: Record<string, Handler>): Promise<{ url: string; re
       if (!route) return void res.writeHead(404).end('{"detail":"Not Found"}')
       void Promise.resolve(route(r)).then((answer) => {
         if (typeof answer === 'number') return void res.writeHead(answer).end('{"detail":"no"}')
+        if (answer instanceof Failed) return void res.writeHead(answer.status).end(JSON.stringify(answer.body))
         res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answer))
       })
     })
@@ -180,7 +198,9 @@ describe('the AUTOMATIC1111 / Forge backend', () => {
       const auth = init.headers['authorization']!
       const answer = answers[auth]![new URL(url).pathname]
       const response =
-        answer === undefined ? { ok: false, status: 404, json: async () => undefined } : { ok: true, status: 200, json: async () => answer }
+        answer === undefined
+          ? { ok: false, status: 404, text: async () => '{"detail":"Not Found"}' }
+          : { ok: true, status: 200, json: async () => answer }
       if (auth === `Basic ${btoa('old:1')}`) return Promise.resolve(response)
       return new Promise((resolve) => held.push(() => resolve(response)))
     })
@@ -235,7 +255,7 @@ describe('the AUTOMATIC1111 / Forge backend', () => {
     })
   })
 
-  it('lists the WebUI VAEs and LoRAs, and applies the selected VAE and safe LoRA alias to one request', async () => {
+  it('lists the VAEs and LoRAs, and asks for a LoRA by its file’s name, not the one it shares with another', async () => {
     const { url, received } = await webui({
       ...generating('txt2img'),
       'GET /sdapi/v1/sd-vae': () => VAES,
@@ -245,18 +265,42 @@ describe('the AUTOMATIC1111 / Forge backend', () => {
     await backend.refresh()
     expect(backend.catalog()).toMatchObject({
       vaes: [{ id: 'clearvae.safetensors', name: 'clearvae' }],
-      loras: [{ id: 'cinematic', name: 'cinematic style' }],
+      loras: [
+        { id: 'cinematic', name: 'cinematic' },
+        { id: 'cinematic-000008', name: 'cinematic-000008' },
+      ],
     })
-    const request = await requestFor({
-      model: 'sd_xl_base_1.0',
-      vae: 'clearvae.safetensors',
-      loras: [{ id: 'cinematic', strength: 0.65 }],
-    })
+    const request = await requestFor({ model: 'sd_xl_base_1.0', loras: [{ id: 'cinematic-000008', strength: 0.65 }] })
     await backend.generate(request, job({ url }).context)
     expect(received.find((r) => r.path === '/sdapi/v1/txt2img')?.json).toMatchObject({
-      prompt: 'a lighthouse at dusk <lora:cinematic style:0.65>',
-      override_settings: { sd_vae: 'clearvae.safetensors' },
+      prompt: 'a lighthouse at dusk <lora:cinematic-000008:0.65>',
     })
+  })
+
+  it('does not draw a later picture with the VAE an earlier one named', async () => {
+    // The WebUI's own settings, which a request's override as `process_images` of modules/processing.py does.
+    const options: Record<string, string> = { sd_vae: 'Automatic', sd_model_checkpoint: MODELS[1]!.title }
+    const drawnWith: string[] = []
+    const { url } = await webui({
+      ...LISTS,
+      'GET /sdapi/v1/sd-vae': () => VAES,
+      'POST /sdapi/v1/txt2img': ({ json }) => {
+        const { override_settings: override, override_settings_restore_afterwards: restore } = json as {
+          override_settings: Record<string, string>
+          override_settings_restore_afterwards: boolean
+        }
+        const stored = { ...options }
+        Object.assign(options, override)
+        drawnWith.push(options['sd_vae']!)
+        if (restore) for (const key of Object.keys(override)) options[key] = stored[key]!
+        return { images: [Buffer.from(PICTURE).toString('base64')], info: '{}' }
+      },
+    })
+    const backend = new WebUiBackend(credentials({ url }), { pollMs: 0 })
+    await backend.refresh()
+    await backend.generate(await requestFor({ model: 'dreamshaper_8', vae: 'clearvae.safetensors' }), job({ url }).context)
+    await backend.generate(await requestFor({ model: 'sd_xl_base_1.0' }), job({ url }).context)
+    expect(drawnWith).toEqual(['clearvae.safetensors', 'Automatic'])
   })
 
   it('keeps an older WebUI usable without optional VAE or LoRA routes, and refuses a saved choice it cannot verify', async () => {
@@ -271,28 +315,23 @@ describe('the AUTOMATIC1111 / Forge backend', () => {
     expect(received.filter((r) => r.path === '/sdapi/v1/txt2img')).toEqual([])
   })
 
-  it('falls back to the safe LoRA name when its alias could inject another prompt tag', async () => {
-    const { url } = await webui({
-      ...LISTS,
-      'GET /sdapi/v1/sd-vae': () => VAES,
-      'GET /sdapi/v1/loras': () => [{ name: 'safe', alias: 'safe><lora:other:1', path: '/webui/models/Lora/safe.safetensors' }],
-    })
+  it('leaves out a LoRA whose name could put another tag into the prompt', async () => {
+    const { url } = await webui({ ...LISTS, 'GET /sdapi/v1/loras': () => [...LORAS, { name: 'safe><lora:other:1' }] })
     const backend = new WebUiBackend(credentials({ url }))
     await backend.refresh()
-    expect(backend.catalog().loras).toMatchObject([{ id: 'safe', name: 'safe' }])
+    expect(backend.catalog().loras?.map((l) => l.id)).toEqual(['cinematic', 'cinematic-000008'])
   })
 
-  it('offers ControlNet only when its typed model list is present, and sends a documented always-on unit', async () => {
-    const { url, received } = await webui({ ...generating('txt2img'), 'GET /controlnet/control_types': () => CONTROL_TYPES })
+  it.each([
+    ['the ControlNet extension', 'none'],
+    ['Forge', 'None'],
+  ])('hands a control picture to %s as it is, by its own name for no preprocessor', async (_, noop) => {
+    const { url, received } = await webui({ ...generating('txt2img'), 'GET /controlnet/control_types': () => controlTypes(noop) })
     const backend = new WebUiBackend(credentials({ url }), { pollMs: 0 })
     await backend.refresh()
-    expect(backend.catalog()).toMatchObject({
-      capabilities: expect.arrayContaining(['control']),
-      controls: [{ id: CONTROL, kinds: ['canny', 'depth'] }],
-    })
     const control = await inputPicture()
     const request = await requestFor({
-      model: 'sd_xl_base_1.0',
+      model: 'dreamshaper_8',
       control: { adapter: CONTROL, kind: 'depth', path: control, strength: 0.65, start: 0.1, end: 0.8 },
     })
     await backend.generate(request, job({ url }).context)
@@ -303,7 +342,7 @@ describe('the AUTOMATIC1111 / Forge backend', () => {
             {
               enabled: true,
               image: (await readFile(control)).toString('base64'),
-              module: 'none',
+              module: noop,
               model: CONTROL,
               weight: 0.65,
               guidance_start: 0.1,
@@ -312,6 +351,89 @@ describe('the AUTOMATIC1111 / Forge backend', () => {
           ],
         },
       },
+    })
+  })
+
+  it('offers no ControlNet type that needs a preprocessor, and says which base model each is for', async () => {
+    const { url } = await webui({ ...LISTS, 'GET /controlnet/control_types': () => controlTypes('none') })
+    const backend = new WebUiBackend(credentials({ url }))
+    await backend.refresh()
+    expect(backend.catalog().controls).toEqual([{ id: CONTROL, name: CONTROL, kinds: ['depth'], family: 'sd1' }])
+  })
+
+  it('refuses a ControlNet for another base model, which the extension would leave out of the picture without a word', async () => {
+    const { url } = await webui({ ...LISTS, 'GET /controlnet/control_types': () => controlTypes('none') })
+    const backend = new WebUiBackend(credentials({ url }))
+    await backend.refresh()
+    const request = await requestFor({
+      model: 'sd_xl_base_1.0',
+      control: { adapter: CONTROL, kind: 'depth', path: await inputPicture(), strength: 1, start: 0, end: 1 },
+    })
+    await expect(backend.check(request, { url })).resolves.toEqual({
+      ok: false,
+      reason: `ControlNet「${CONTROL}」用于 SD 1.5，不适用于 SDXL 模型`,
+    })
+  })
+
+  it.each([
+    ['schedulers', '/sdapi/v1/schedulers'],
+    ['vaes', '/sdapi/v1/sd-vae'],
+    ['loras', '/sdapi/v1/loras'],
+    ['controls', '/controlnet/control_types'],
+  ] as const)('goes without its %s alone when that route fails, hangs or answers something else', async (part, path) => {
+    const answers: Record<string, unknown> = {
+      '/sdapi/v1/sd-models': MODELS,
+      '/sdapi/v1/samplers': SAMPLERS,
+      '/sdapi/v1/schedulers': SCHEDULERS,
+      '/sdapi/v1/sd-vae': VAES,
+      '/sdapi/v1/loras': LORAS,
+      '/controlnet/control_types': controlTypes('none'),
+    }
+    const limit = new AbortController()
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal)
+    const ways = [
+      () => Promise.resolve(new Response('Internal Server Error', { status: 500 })),
+      () => Promise.resolve(Response.json({ detail: 'something else' })),
+      () => new Promise((_, reject) => limit.signal.addEventListener('abort', () => reject(limit.signal.reason as Error))),
+    ]
+    for (const way of ways) {
+      vi.stubGlobal('fetch', (url: string) => {
+        const { pathname } = new URL(url)
+        return pathname === path ? way() : Promise.resolve(Response.json(answers[pathname]))
+      })
+      const logged: string[] = []
+      const backend = new WebUiBackend(credentials({ url: 'http://webui.test' }), { log: (message) => logged.push(message) })
+      const refreshed = backend.refresh()
+      if (way === ways[2]) {
+        // By the next turn the other routes have been read.
+        await new Promise(setImmediate)
+        limit.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))
+      }
+      await refreshed
+      const catalog = backend.catalog()
+      expect(catalog.ready).toBe(true)
+      expect((['schedulers', 'vaes', 'loras', 'controls'] as const).filter((p) => !catalog[p]?.length)).toEqual([part])
+      expect(logged).toEqual([expect.stringContaining(path)])
+    }
+  })
+
+  it('says a run ran out of GPU memory, with the WebUI’s own words and none of what was sent', async () => {
+    const { url } = await webui({
+      ...LISTS,
+      'POST /sdapi/v1/txt2img': ({ json }) =>
+        new Failed(500, {
+          error: 'OutOfMemoryError',
+          detail: '',
+          body: json,
+          errors: 'CUDA out of memory. Tried to allocate 4.50 GiB. GPU 0 has a total capacity of 8.00 GiB of which 1.02 GiB is free.',
+        }),
+    })
+    const backend = new WebUiBackend(credentials({ url }), { pollMs: 0 })
+    await backend.refresh()
+    await expect(backend.generate(await requestFor({ model: 'sd_xl_base_1.0' }), job({ url }).context)).rejects.toMatchObject({
+      message: '显存不足',
+      code: 'out_of_memory',
+      said: 'HTTP 500 OutOfMemoryError CUDA out of memory. Tried to allocate 4.50 GiB. GPU 0 has a total capacity of 8.00 GiB of which 1.02 GiB is free.',
     })
   })
 
@@ -329,11 +451,11 @@ describe('the AUTOMATIC1111 / Forge backend', () => {
   })
 
   it('refuses a ControlNet kind that the selected adapter did not advertise', async () => {
-    const { url, received } = await webui({ ...generating('txt2img'), 'GET /controlnet/control_types': () => CONTROL_TYPES })
+    const { url, received } = await webui({ ...generating('txt2img'), 'GET /controlnet/control_types': () => controlTypes('none') })
     const backend = new WebUiBackend(credentials({ url }), { pollMs: 0 })
     await backend.refresh()
     const request = await requestFor({
-      model: 'sd_xl_base_1.0',
+      model: 'dreamshaper_8',
       control: { adapter: CONTROL, kind: 'pose', path: await inputPicture(), strength: 1, start: 0, end: 1 },
     })
     await expect(backend.generate(request, job({ url }).context)).rejects.toMatchObject({ code: 'webui_control_kind_missing' })
