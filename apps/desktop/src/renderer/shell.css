@@ -6801,6 +6801,42 @@ input.frame-name {
   pointer-events: none;
 }
 
+/* What is not saved, asked about before another project opens. */
+.leave-question {
+  margin: auto;
+  width: min(440px, calc(100vw - 32px));
+  padding: 22px 24px;
+  border: 0;
+  border-radius: 18px;
+  background: var(--panel);
+  color: var(--sr-t2);
+  box-shadow: 0 60px 140px oklch(0.04 0.006 60 / 0.72);
+  font-size: 14px;
+}
+
+.leave-question::backdrop {
+  background: oklch(0.08 0.006 60 / 0.55);
+}
+
+.leave-question h2 {
+  margin: 0 0 10px;
+  color: var(--sr-t1);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.leave-question p {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+
+.leave-question > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+
 /* ---- the file browser: paths picked without a native dialog, over everything, settings included ---- */
 
 .files {

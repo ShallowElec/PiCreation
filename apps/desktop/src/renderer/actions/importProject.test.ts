@@ -7,7 +7,7 @@ import { projects } from './projects'
 // page makes is chosen at once, as the person picking a project file on their own computer.
 const chosen = vi.hoisted(() => {
   const file = { name: '灯塔.picreation', size: 3 }
-  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined })
   vi.stubGlobal('location', { hostname: 'gpu.example.com', assign: () => undefined })
   vi.stubGlobal('sessionStorage', { setItem: () => undefined })
   const inputs: { accept: string }[] = []

@@ -28,17 +28,64 @@
 }
 .film-save-issue {
   position: fixed;
-  top: 56px;
+  top: 60px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 280;
-  display: flex;
-  align-items: center;
-  gap: 10px;
+  display: grid;
+  gap: 8px;
+  max-width: min(560px, calc(100vw - 32px));
+  max-height: 50vh;
+  overflow: auto;
   font-size: 13px;
-  color: var(--sr-star);
+  color: var(--sr-t2);
   background: var(--sr-s1);
   padding: 7px 15px;
   box-shadow: 0 8px 30px #0009;
   border-radius: 10px;
+}
+/* As a lost connection's line (`p.offline`), it covers no button of a page's own head, and stands under that line. */
+.stage:has(:is(.story-workspace, .film-workspace)) ~ .film-save-issue {
+  top: 118px;
+}
+.film-save-issue:has(~ p.offline) {
+  margin-top: 46px;
+}
+/* The header leads here. */
+.film-save-issue:focus {
+  outline: 2px solid var(--sr-star);
+}
+.film-save-says {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--sr-star);
+}
+.film-save-says > span {
+  flex: 1;
+}
+.film-save-choice {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.film-save-choice > span {
+  grid-column: 1 / -1;
+}
+.film-save-issue .film-save-choice button {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 2px;
+  padding: 6px 9px;
+  background: var(--sr-s2);
+  text-align: start;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.film-save-issue .film-save-choice button:hover {
+  background: var(--sr-s3);
+}
+.film-save-choice small {
+  color: var(--sr-t3);
 }

@@ -1771,7 +1771,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         }
       }
       // Before the plugins stop, so the jobs they were running are found interrupted at the next start, not failed.
-      jobs?.close()
+      const recorded = jobs?.close()
       idle?.close()
       serverNews?.stop()
       serverAdmin?.stop()
@@ -1807,6 +1807,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       // The project's runs ended with it, so a Colab task under way is giving its GPU back by now.
       await part('Google Colab', colab.close())
       await part('the plugins and their programs', stopped)
+      await part('the journals of the jobs', recorded)
       // The jobs they ran have ended by now.
       await part('the GPU time of the jobs', usage?.saved())
       await part('the machines', disconnected)

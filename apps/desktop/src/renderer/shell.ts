@@ -6,7 +6,7 @@
  * downloads are saved on this computer as in the desktop app's own window.
  */
 import { assetUrl } from '@picreation/kernel/shared/api'
-import { SERVER_SAVES_VERSION, type Servers, type ServerShell, type Shell } from '../shared/shell'
+import { LEAVE_VERSION, SERVER_SAVES_VERSION, type Servers, type ServerShell, type Shell } from '../shared/shell'
 import { browse } from './chrome/FileBrowser'
 
 declare global {
@@ -32,6 +32,11 @@ export const backToLocal = serverShell?.backToLocal
 
 /** In a desktop window on a server, signing this desktop out there, which also forgets the server and goes back to 本机. */
 export const signOut = serverShell?.signOut
+
+/** Has the desktop app, where there is one, call `save` before the page goes (`OnLeave`); it may be older than a server's page. */
+export const onLeave: Shell['onLeave'] = (save) => {
+  if (given && given.version >= LEAVE_VERSION) given.onLeave(save)
+}
 
 /**
  * A desktop window on a server whose shell saves the server's downloads on this computer (`saveHere`); a server's page
