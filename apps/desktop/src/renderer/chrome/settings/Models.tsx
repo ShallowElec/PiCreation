@@ -20,7 +20,7 @@ import { createPortal } from 'react-dom'
 import type { BackendInfo, Contribution, EnvInfo, ProjectModels } from '@picreation/kernel/shared/api'
 import { RESERVE, SERVER_MACHINE, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { itemOffered } from '@picreation/kernel/shared/calls/worker'
-import { canMake, money } from '@picreation/kernel/shared/image'
+import { canMake, capabilitiesOf, money } from '@picreation/kernel/shared/image'
 import {
   againFrom,
   LIBRARY_FAMILIES,
@@ -48,7 +48,7 @@ import * as act from '../../actions'
 import { within } from '../../actions/library'
 import { api } from '../../bridge'
 import { Choice, Chip as MenuChip, IconMenu, MenuAction, MenuItem } from '../../canvas/controls'
-import { MODEL_TYPE, type DraggedModel } from '../../canvas/incoming'
+import { EDITOR_TYPE, MODEL_TYPE, type DraggedModel } from '../../canvas/incoming'
 import { Again, Check, Close, Download, FolderOpen, Heart, IconButton, Import, More, Plus, Trash, Updates } from '../../icons'
 import { isEnter, isTyping } from '../../keys'
 import { capabilityName, OWN_MACHINE, tierName } from '../../labels'
@@ -296,6 +296,12 @@ export function draggedOf(m: LibraryModel, info: BackendInfo): DraggedModel | nu
   }
 }
 
+const EDITS = ['instruct-edit', 'camera-angle', 'inpaint', 'outpaint', 'upscale', 'remove-background']
+
+/** Whether `m` edits pictures and makes none by itself, which the canvas says when it is dragged there. */
+const onlyEdits = (m: LibraryModel, info: BackendInfo): boolean =>
+  !NOT_READY.has(m.state) && !draggedOf(m, info) && capabilitiesOf(info, m.id).some((c) => EDITS.includes(c))
+
 /**
  * The model's chips: what kind it is, a licence that keeps it from commercial use, its family and what it can make. The
  * licence comes before the chips a card may have too many of to show.
@@ -485,7 +491,7 @@ interface Pickable {
   names: Names
   selected: boolean
   onSelect(): void
-  /** Starts dragging the model onto the canvas; absent for one that drafts nothing. */
+  /** Starts dragging the model onto the canvas; absent for one that neither drafts there nor is refused by a reason. */
   onDragStart?: (e: DragEvent) => void
   /** Opens 引擎与平台, at the card of the plugin given, for a model nothing installed here runs. */
   onEngines(plugin?: string, machine?: string): void
@@ -910,10 +916,12 @@ function ModelsTab({ store }: { store: Store }) {
     jump(store, machine === undefined ? placeAt('engine', plugin) : machineCard(machine))
   const startDrag = (m: LibraryModel) => {
     const dragged = draggedOf(m, backend)
-    if (!dragged) return undefined
+    if (!dragged && !onlyEdits(m, backend)) return undefined
     return (e: DragEvent) => {
-      e.dataTransfer.setData(MODEL_TYPE, JSON.stringify(dragged))
-      e.dataTransfer.setData('text/plain', m.name)
+      if (dragged) {
+        e.dataTransfer.setData(MODEL_TYPE, JSON.stringify(dragged))
+        e.dataTransfer.setData('text/plain', m.name)
+      } else e.dataTransfer.setData(EDITOR_TYPE, m.name)
       e.dataTransfer.effectAllowed = 'copy'
       // The canvas draws the landing preview, so its transparent pixel replaces Chromium's copy of this model card.
       if (dragImage.current) e.dataTransfer.setDragImage(dragImage.current, 0, 0)
@@ -1962,7 +1970,7 @@ function CloudDetails({ store, model }: { store: Store; model: LibraryModel }) {
 function LocalDetails({ store, model }: { store: Store; model: LibraryModel }) {
   const [editing, setEditing] = useState(false)
   const updates = useStore(store, (s) => s.models.updates)
-  const backends = useStore(store, (s) => s.backend.backends)
+  const { backends, models } = useStore(store, (s) => s.backend)
   const envs = useStore(store, (s) => s.envs)
   const families = familyNames(useStore(store, (s) => s.contributions).entries)
   const names = { backends: new Map(backends.map((b) => [b.id, b.name])), info: { backends } }
@@ -1987,6 +1995,18 @@ function LocalDetails({ store, model }: { store: Store; model: LibraryModel }) {
             />
           </span>
         </Stat>
+        {models
+          .filter((m) => m.id === model.id && m.note && !m.lacking?.length && m.unfit === undefined)
+          .map((m) => (
+            // What the engine takes the file for, whose kind the person may have to correct.
+            <Stat key={m.backend} label={names.backends.get(m.backend) ?? m.backend}>
+              <span className="model-chips">
+                {m.note?.split(' · ').map((part) => (
+                  <Chip key={part}>{part}</Chip>
+                ))}
+              </span>
+            </Stat>
+          ))}
       </span>
       <ul className="models-files" aria-label="文件">
         {model.locations.map((path) => (

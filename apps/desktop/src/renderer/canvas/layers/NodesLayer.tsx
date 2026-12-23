@@ -41,8 +41,8 @@ export interface Picture {
 export interface Dropping {
   rects: Rect[]
   into: { node: string; zone: Role; choose?: boolean } | null
-  /** A model stays under the pointer and is refused where its whole card would cover another. */
-  invalid?: '已有卡片'
+  /** A model stays under the pointer and is refused where its whole card would cover another, or when it only edits. */
+  invalid?: '已有卡片' | '只能编辑图片'
   model?: boolean
 }
 

@@ -2,11 +2,12 @@ import type { BackendInfo, BackendSummary, Contribution, Session } from '@picrea
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { itemOffered } from '@picreation/kernel/shared/calls/worker'
 import type { LibraryEntry, LibraryModel, ModelsPage } from '@picreation/kernel/shared/models'
-import type { LibraryItem, LibraryState } from '@picreation/plugin-api'
+import type { Capability, LibraryItem, LibraryState } from '@picreation/plugin-api'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, expect, it, vi } from 'vitest'
 import * as act from '../../actions'
 import { api } from '../../bridge'
+import { EDITOR_TYPE } from '../../canvas/incoming'
 import { mount } from '../../fakeDom'
 import { holdModal, ownsKeys } from '../../modal'
 import { Store } from '../../store'
@@ -827,6 +828,32 @@ it('dragging a model hides the browser card image for the canvas landing preview
   expect(setDragImage.mock.calls[0]?.slice(1)).toEqual([0, 0])
   expect(setDragImage).toHaveBeenCalledOnce()
   expect(store.state.place).toEqual(CANVAS)
+})
+
+/** The library with one model file, which its engine takes for a FLUX.2 klein 4B that only edits. */
+async function withEditor() {
+  const klein = model({ id: 'sha256:klein', runsOn: ['sdcpp'], capabilities: ['instruct-edit'] })
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [klein], total: 1 })
+  const store = holding([klein], [engine('sdcpp', 'stable-diffusion.cpp', 'ready')])
+  const choice = { id: klein.id, name: klein.name, backend: 'sdcpp', tiers: [], capabilities: ['instruct-edit'] as Capability[] }
+  store.set({ backend: { ...store.state.backend, models: [{ ...choice, note: 'Flux.2 · 按 klein 4B 运行' }] } })
+  const shown = mount(<Models store={store} />)
+  await shown.settle()
+  return { store, shown }
+}
+
+it('a model that only edits can be dragged to the canvas, which is told so and gets nothing to draft with', async () => {
+  const { store, shown } = await withEditor()
+  const setData = vi.fn()
+  await shown.fire('dragstart', 'model-cell', { dataTransfer: { setData, setDragImage: vi.fn(), effectAllowed: '' } })
+  expect(setData.mock.calls.map(([type]) => type)).toEqual([EDITOR_TYPE])
+  expect(store.state.place).toEqual(CANVAS)
+})
+
+it('the details of a model file say what its engine takes it for', async () => {
+  const { shown } = await withEditor()
+  await shown.click('选择 FLUX.1 dev')
+  expect(shown.text()).toContain('stable-diffusion.cppFlux.2按 klein 4B 运行')
 })
 
 it('the 模型库 opened at a model a message names searches for it', async () => {
