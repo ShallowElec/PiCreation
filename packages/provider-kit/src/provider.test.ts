@@ -2,6 +2,7 @@ import { truncate } from 'node:fs/promises'
 import { setGlobalProxyFromEnv } from 'node:http'
 import { createServer, type AddressInfo, type Server, type Socket } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { NotAllowed } from './http'
 import { createProvider } from './provider'
 import type { JobState, Json } from '@picreation/plugin-api'
 import { fakeProvider, inputPicture, mp4, png, requestFor, runOn, type FakeProvider, type Routes } from '../test/fake'
@@ -287,6 +288,50 @@ describe('a provider definition', () => {
     const backend = createProvider({ ...definition, operations: { ...operations, image } }, {}, fake)
     const said = 'HTTP 404 from files.demo.test'
     await expect(runOn(backend, { model: 'pic' })).rejects.toMatchObject({ code: 'expired', said })
+  })
+
+  const FILE_URL = 'https://files.demo.test/clip.mp4'
+  it.each<[string, { model: string }, string, string, string | undefined, string[]]>([
+    ['a request', { model: 'pic' }, 'api.demo.test', FILE_URL, undefined, ['sending', 'ended']],
+    ['the file of a picture', { model: 'pic' }, 'files.demo.test', FILE_URL, 'expired', ['sending']],
+    ['the file of a job', video, 'files.demo.test', FILE_URL, 'unfetched', ['sending', 'submitted']],
+    ['an address that is none of the web', { model: 'pic' }, '', 'gs://files/p.png', 'expired', ['sending']],
+  ])('says at once why the app does not send for %s', async (_, request, host, url, code, says) => {
+    fake = await fakeProvider({
+      ...finished,
+      'POST api.demo.test/v1/images': { json: { data: [{ url }] } },
+    })
+    const refusing: typeof fetch = async (input, init) => {
+      if (new URL(String(input)).host === host) throw new NotAllowed('无法访问这个网站')
+      return fake.fetch(input, init)
+    }
+    const { operations } = definition
+    const image = { ...operations.image, outputs: { list: 'data[]', url: 'url' } }
+    const backend = createProvider({ ...definition, operations: { ...operations, image } }, {}, { ...fake, fetch: refusing })
+    const heard: string[] = []
+    const failure: unknown = await runOn(backend, request, { heard }).catch((error: unknown) => error)
+    const said: unknown = expect.stringMatching(/^not sent to (https|gs):\/\/[\w.]+$/)
+    expect(failure).toMatchObject({ message: expect.stringContaining('无法访问') as unknown, said })
+    expect((failure as { code?: string }).code).toBe(code)
+    expect(heard).toEqual(says)
+    // The one wait is before a job is first asked after.
+    expect(fake.waits).toEqual(says.includes('submitted') ? [2000] : [])
+  })
+
+  it.each<[string, Routes[string]]>([
+    ['cannot be fetched', { status: 503 }],
+    ['is not there yet', { status: 404 }],
+  ])('ends a run called off while it waits for a file that %s', async (_, reply) => {
+    const abort = new AbortController()
+    fake = await fakeProvider({ ...finished, [FILE]: reply })
+    // The wait after the job's own first is the one between two tries for its file.
+    const wait: FakeProvider['wait'] = (ms, signal) => {
+      if (fake.waits.length) abort.abort(new Error('cancelled'))
+      return fake.wait(ms, signal)
+    }
+    const backend = createProvider(definition, {}, { ...fake, wait })
+    await expect(runOn(backend, video, { signal: abort.signal })).rejects.toThrow('cancelled')
+    expect(fake.waits).toHaveLength(2)
   })
 
   it('stops waiting for a platform that has not answered for ten minutes, whose job can be picked up later', async () => {

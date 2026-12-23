@@ -57,6 +57,14 @@ export const MESSAGES = {
   missing: '平台已找不到这个任务，可能已经计费',
 }
 
+/**
+ * A request the app sends nowhere by a rule of its own, with why: what a `Transport` rejects with for one. No other try
+ * changes it, and it says nothing of the platform.
+ */
+export class NotAllowed extends Error {
+  override name = 'NotAllowed'
+}
+
 /** A call that failed: what the platform answered, or that it did not, which says what is known of a job it was about. */
 export class CallFailed extends Error {
   override name = 'CallFailed'
@@ -116,8 +124,8 @@ export function stalled(message: string): boolean {
 
 /**
  * `transport.fetch`, given up as `MESSAGES.stalled` when no answer comes within `answerMs` of its body being sent
- * (`SENDING_BYTES_PER_MS`), and as `MESSAGES.unreachable` when it cannot be sent; once the answer has come, only
- * `signal` stops reading its body.
+ * (`SENDING_BYTES_PER_MS`), and as `MESSAGES.unreachable` when it cannot be sent, unless that is not allowed
+ * (`NotAllowed`); once the answer has come, only `signal` stops reading its body.
  */
 export async function answered(
   transport: Pick<Transport, 'fetch'>,
@@ -126,14 +134,19 @@ export async function answered(
   signal: CancelSignal,
   answerMs = ANSWER_MS,
 ): Promise<Response> {
+  const to = URL.parse(url)
   const late = new AbortController()
   const timer = setTimeout(() => late.abort(), answerMs + bodyBytes(init.body) / SENDING_BYTES_PER_MS)
   try {
+    // A platform may answer with an address in its own storage, such as gs://, which `fetch` fails as it does a lost connection.
+    if (!/^https?:$/.test(to?.protocol ?? '')) throw new NotAllowed('平台给出的地址不是网址，无法访问')
     // The app hands every backend the platform's AbortSignal; plugin-api only names its shape.
     return await transport.fetch(url, { ...init, signal: AbortSignal.any([signal as AbortSignal, late.signal]) })
   } catch (error) {
     if (signal.aborted) throw signal.reason
     if (late.signal.aborted) throw new CallFailed(MESSAGES.stalled, { cause: error })
+    // An address may be signed, so only where it leads is told.
+    if (error instanceof NotAllowed) throw Object.assign(error, { said: to ? `not sent to ${to.protocol}//${to.host}` : 'not an address' })
     // What the system said, such as `connect ECONNREFUSED 127.0.0.1:9`, stays in the cause, which the plugin host logs.
     throw new CallFailed(MESSAGES.unreachable, { cause: error, unsent: neverConnected(error) })
   } finally {
@@ -261,14 +274,13 @@ export interface Paid {
   ended(): void
   /** What the request makes comes with its answer alone: there is no job to ask the platform about after. */
   once: boolean
-  /** The run's own signal, which ends the wait between two tries at once, where one half sent is let finish. */
-  signal: CancelSignal
 }
 
 /**
  * Sends a request and answers its JSON, or throws what went wrong in words for the user (`CallFailed`). A call `aboutKey`
  * holds nothing but the key, such as the balance: only the statuses the definition lists in `keyRefused` say the key was
  * refused there, so that another refusal, such as a key without a scope or a wrong address, does not count as one.
+ * `during` is the run's own signal, which ends the wait between two tries at once, where `signal` lets one half sent end.
  */
 export async function send(
   definition: ProviderDefinition,
@@ -280,7 +292,8 @@ export async function send(
     aboutKey = false,
     answerMs,
     paid,
-  }: { progress?: (progress: Progress) => void; aboutKey?: boolean; answerMs?: number; paid?: Paid } = {},
+    during = signal,
+  }: { progress?: (progress: Progress) => void; aboutKey?: boolean; answerMs?: number; paid?: Paid; during?: CancelSignal } = {},
 ): Promise<Json> {
   for (let attempt = 1; ; attempt++) {
     await paid?.sending()
@@ -293,6 +306,7 @@ export async function send(
       asked = retryAfter(response)
       failure = new CallFailed(refusal(definition, response.status, answer, aboutKey), { status: response.status })
     } catch (error) {
+      if (error instanceof NotAllowed) paid?.ended()
       if (!(error instanceof CallFailed)) throw error
       failure = error
     }
@@ -306,7 +320,7 @@ export async function send(
     const seconds = asked ?? 2 ** (attempt - 1)
     if (attempt >= ATTEMPTS || seconds > LONGEST_WAIT) throw new CallFailed(MESSAGES.busy, status === undefined ? {} : { status })
     progress?.({ phase: `请求过多，${Math.ceil(seconds)} 秒后重试` })
-    await transport.wait(seconds * 1000, paid?.signal ?? signal)
+    await transport.wait(seconds * 1000, during)
   }
 }
 
