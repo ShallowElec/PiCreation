@@ -21,8 +21,9 @@ const box = (type: string, ...parts: Buffer[]) => {
 }
 const track = (kind: string, header: Buffer) => box('trak', box('tkhd', header), box('mdia', box('hdlr', zeros(8), Buffer.from(kind))))
 const lasts = (units: number) => Buffer.concat([zeros(20), u32(units)])
-const mp4 = (...tracks: Buffer[]) =>
-  Buffer.concat([box('ftyp', Buffer.from('isom')), box('mdat', zeros(99)), box('moov', box('mvhd', zeros(12), u32(1000)), ...tracks)])
+const typed = box('ftyp', Buffer.from('isom'))
+const movie = (...held: Buffer[]) => box('moov', box('mvhd', zeros(12), u32(1000)), ...held)
+const mp4 = (...tracks: Buffer[]) => Buffer.concat([typed, box('mdat', zeros(99)), movie(...tracks)])
 /** Version 1 of an MP4's headers, whose times take 64 bits, behind a box whose size does too. */
 const long = Buffer.concat([
   ...[box('ftyp', Buffer.from('isom')), u32(1), Buffer.from('mdat'), u32(0), u32(20), zeros(4)],
@@ -39,9 +40,11 @@ const float = (n: number) => {
   out.writeDoubleBE(n)
   return out
 }
-/** One whose segment, written before its end was known, has a size of all ones. */
 const webm = (...info: Buffer[]) =>
-  Buffer.concat([element('1a45dfa3', element('4282', Buffer.from('webm'))), hex('18538067 01ffffffffffffff'), element('1549a966', ...info)])
+  Buffer.concat([
+    element('1a45dfa3', element('4282', Buffer.from('webm'))),
+    element('18538067', element('1549a966', element('2ad7b1', hex('0f4240')), ...info), element('1f43b675', zeros(40))),
+  ])
 
 const wav = (size: number) =>
   Buffer.concat([
@@ -50,27 +53,57 @@ const wav = (size: number) =>
     ...[Buffer.from('data'), u32le(size), zeros(2500)],
   ])
 
-/** The first frame of an MP3 of 128 kbit and 44.1 kHz in stereo, `counted` of them if it says, after a tag of 200 bytes. */
-const mp3 = (counted?: number) => {
-  const says = counted === undefined ? zeros(12) : Buffer.concat([Buffer.from('Xing'), u32(1), u32(counted)])
-  return Buffer.concat([Buffer.from('ID3'), zeros(3), hex('00000148'), zeros(200), hex('fffb9000'), zeros(32), says, zeros(15_952)])
+/** Frames of an MP3 of 44.1 kHz in stereo, of 128 kbit or of 64. */
+const frames = (count: number, half = false) =>
+  Buffer.concat(Array.from({ length: count }, () => (half ? [hex('fffb5000'), zeros(204)] : [hex('fffb9000'), zeros(413)])).flat())
+/** An MP3 of `count` frames after a tag of 200 bytes and a frame that counts them, which are one frame longer than the sound. */
+const mp3 = (count: number) => {
+  const says = [Buffer.from('Info'), u32(15), u32(count), zeros(4 + 100 + 4), Buffer.from('LAME3.100'), zeros(12), hex('240240')]
+  const first = Buffer.concat([hex('fffb9000'), zeros(32), ...says])
+  return Buffer.concat([Buffer.from('ID3'), zeros(3), hex('00000148'), zeros(200), first, zeros(417 - first.length), frames(count)])
 }
+const FRAME = 1152 / 44_100
 
 it.each<[string, Buffer, number | undefined]>([
   ['an MP4 as its picture, not its longer sound', mp4(track('soun', lasts(5100)), track('vide', lasts(5063))), 5.063],
   ['an MP4 of sound alone', mp4(track('soun', lasts(2500))), 2.5],
   ['an MP4 whose headers count in 64 bits', long, 49 / 24],
   ['an MP4 written as it streams, by nothing', mp4(track('vide', lasts(0))), undefined],
-  ['a WebM by its own unit', webm(element('2ad7b1', hex('0f4240')), element('4489', float(3042))), 3.042],
-  ['a WebM without a length, by nothing', webm(element('2ad7b1', hex('0f4240'))), undefined],
+  ['an MP4 in fragments, whose tables hold the first, by nothing', mp4(track('vide', lasts(1000)), box('mvex')), undefined],
+  [
+    'an MP4 cut short after its headers, by nothing',
+    Buffer.concat([typed, movie(track('vide', lasts(5063))), box('mdat', zeros(99))]).subarray(0, -30),
+    undefined,
+  ],
+  [
+    'an MP4 behind boxes without end, by nothing',
+    Buffer.concat([typed, ...Array.from({ length: 2000 }, () => box('free')), movie(track('vide', lasts(5063)))]),
+    undefined,
+  ],
+  ['a WebM by its own unit', webm(element('4489', float(3042))), 3.042],
+  ['a WebM without a length, by nothing', webm(), undefined],
+  ['a WebM cut short, by nothing', webm(element('4489', float(3042))).subarray(0, -30), undefined],
   ['a WAV', wav(2500), 2.5],
   ['a WAV written as it streams, by what is there', wav(0xffffffff), 2.5],
-  ['an MP3 that counts its frames', mp3(98), (98 * 1152) / 44_100],
-  ['an MP3 that does not, by its size', mp3(), 1],
+  ['an MP3 whose frames differ in size', Buffer.concat([frames(30), frames(10, true)]), 40 * FRAME],
+  ['two MP3s joined, less what their encoder put round each', Buffer.concat([mp3(20), mp3(31)]), 49 * FRAME],
+  ['an MP3 cut short, by the frames it has whole', frames(20).subarray(0, -9), 19 * FRAME],
+  ['an MP3 with something else between its frames, by nothing', Buffer.concat([frames(5), zeros(9), frames(5)]), undefined],
   ['a file cut short, by nothing', mp4(track('vide', lasts(5063))).subarray(0, -30), undefined],
 ])('times %s', async (_, bytes, seconds) => {
   const file = join(dir, 'media')
   await writeFile(file, bytes)
   const found = await mediaSeconds(file)
   expect(found === undefined ? found : Number(found.toFixed(6))).toBe(seconds === undefined ? seconds : Number(seconds.toFixed(6)))
+})
+
+it.each<[string, { duration: number; fps?: number }, number]>([
+  ['a frame more, as its file ends when its last one begins', { duration: 81 / 16, fps: 16 }, 81 / 16],
+  ['more than a frame more', { duration: 5.2, fps: 16 }, 5],
+  ['less', { duration: 4, fps: 16 }, 5],
+  ['more of a sound, which has no frames', { duration: 5.05 }, 5],
+])('times a video of 5 s whose engine tells %s', async (_, told, seconds) => {
+  const file = join(dir, 'media')
+  await writeFile(file, webm(element('4489', float(5000))))
+  expect(await mediaSeconds(file, told)).toBe(seconds)
 })

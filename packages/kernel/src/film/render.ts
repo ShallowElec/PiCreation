@@ -751,7 +751,8 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     const source = await probe(options.runtime, path, options.signal)
     if (!source) throw new KernelError('unavailable', `${clipNamed(clip)}无法读取`)
     if (!source.width || !source.height) throw new KernelError('invalid', `${clipNamed(clip)}没有画面`)
-    if (seconds(clipSourceFrames(clip), cut.fps) > source.duration + 1 / cut.fps)
+    // Its length may be when its last frame begins (mediaLength.ts), which shows for one more of its own frames.
+    if (seconds(clipSourceFrames(clip), cut.fps) > source.duration + 1 / Math.min(cut.fps, source.fps || cut.fps))
       throw new KernelError('invalid', `${clipNamed(clip)}超过源媒体时长`)
     const own = Math.floor(((source.pictureEnd - seconds(clip.inFrame, cut.fps)) / clip.speed) * cut.fps)
     // One more, for a rounding. A file that gives less than it says it holds is damaged.

@@ -570,10 +570,13 @@ describe('Session', () => {
     expect({ runs: session.runs.states(), seeded: result && 'seed' in result }).toEqual({ runs: [], seeded: false })
   })
 
-  it('keeps how long a video a run made lasts by its file, not by what the engine tells', async () => {
+  it.each([
+    ['by its file, not by what the engine tells', 2, 49 / 24],
+    ['as the engine tells where that is a frame more', 50 / 24, 50 / 24],
+  ])('keeps how long a video a run made lasts %s', async (_, duration, seconds) => {
     const made = async () => {
       const file = await mp4('made.mp4', 49)
-      return { kind: 'video' as const, file, mime: 'video/mp4', width: 16, height: 16, duration: 2, fps: 24 }
+      return { kind: 'video' as const, file, mime: 'video/mp4', width: 16, height: 16, duration, fps: 24 }
     }
     const filming: SessionBackends = {
       ...backends,
@@ -583,7 +586,7 @@ describe('Session', () => {
     const id = create(params({ output: 'video', count: 1 }))
     session.generate([id])
     await idle()
-    expect(readImage(session.bus.document.nodes[id])?.results[0]?.duration).toBeCloseTo(49 / 24, 2)
+    expect(readImage(session.bus.document.nodes[id])?.results[0]?.duration).toBeCloseTo(seconds, 2)
   })
 
   /** Picture `海报`, whose second result is a video, wired into `b` as 构图 while it shows its first, a picture. */

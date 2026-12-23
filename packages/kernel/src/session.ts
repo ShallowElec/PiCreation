@@ -952,8 +952,8 @@ export class Session {
    * Stores the files one request made as results, with what they were made from, when, in how many ms and by what; a
    * cost is shared among them. A picture gets its recipe written into its file first, so a copy dragged out of the app
    * carries it, and its asset is the file with the recipe. That copy goes to others, so its recipe names no path
-   * (`exportedMade`); the result keeps the project's ids. A video or sound lasts as long as its file does, whatever the
-   * engine tells, which may be what it was asked for.
+   * (`exportedMade`); the result keeps the project's ids. A video or sound lasts as long as its file does, as the engine
+   * may tell what it was asked for (`mediaSeconds`).
    */
   async #store(asked: Job, made: Made, at: number, ms: number): Promise<Result[]> {
     // The picture's recipe follows its models' ids while the run is under way (`renameModels`), so what it made does too.
@@ -976,7 +976,7 @@ export class Session {
       const poster = output.kind === 'video' && output.poster ? await this.project.putFile(output.poster) : undefined
       if (poster && !isPictureAsset(poster)) throw new Error('引擎返回的视频封面不是图片')
       const size = output.kind === 'audio' ? SOUND_STRIP : { width: output.width, height: output.height }
-      const seconds = output.kind === 'image' ? undefined : await mediaSeconds(output.file)
+      const seconds = output.kind === 'image' ? undefined : await mediaSeconds(output.file, output)
       results.push({
         ...(output.kind === 'image' ? {} : { kind: output.kind }),
         asset,
