@@ -296,10 +296,7 @@ export class Session {
    * requests that is for, or it waits for (`#payStep`): the others it may take of a run before cost nothing (`#ordered`).
    */
   readonly #bought = new Map<string, Bought>()
-  /**
-   * The nodes whose run under way ended on a request without its answer, or failed: it orders nothing more, and what that
-   * request may cost counts as open from then on (`openCosts`), though the run takes a moment to end.
-   */
+  /** The nodes whose run under way failed: it orders nothing more, though it takes a moment to end. */
   readonly #over = new Set<string>()
   /**
    * What the budget gate weighed a run at, for a generation the job it weighed (`job`), and for a run of edit steps
@@ -872,22 +869,16 @@ export class Session {
 
   /**
    * What the steps a run of `node` for `account` goes through, those `how` asks for, were charged for before, or have at
-   * their platform, which the run takes in place of ordering it again (`#payStep`), but for the requests it has `taken`.
+   * their platform, which the run takes in place of ordering it again (`#payStep`). Of the requests the run has `taken`,
+   * what those cost that ended without an answer: they count as open (`openCosts`), and the step may go on without them.
    */
   #ordered(node: string, how: StepsRun | undefined, account = OWNER, taken?: ReadonlySet<string>): Cost[] {
     const p = readImage(this.bus.document.nodes[node])
     const steps = new Set(p ? stepsToRun(stepChain(p), how).map((l) => l.step.id) : [])
     return this.#paid.all().flatMap((r) => {
-      const { of, status, made, cost } = r
-      if (
-        r.node !== node ||
-        ownerOf(r) !== account ||
-        of?.kind !== 'step' ||
-        !steps.has(of.step) ||
-        taken?.has(r.id) ||
-        !this.#asksStill(r)
-      )
-        return []
+      const { of, status, made, cost, charged } = r
+      if (r.node !== node || ownerOf(r) !== account || of?.kind !== 'step' || !steps.has(of.step) || !this.#asksStill(r)) return []
+      if (taken?.has(r.id)) return cost && !charged && (status === 'lost' || status === 'unknown') ? [cost] : []
       if (status === 'made') return made?.cost && !this.#isUsed(r) ? [made.cost] : []
       return status === 'lost' && cost ? [cost] : []
     })
@@ -1064,7 +1055,7 @@ export class Session {
    * What the requests may still cost that are open at their platforms and no run under way waits for, each with who sent
    * it: as good as spent until the platform gives its final answer or the person takes the request off the list. What one
    * whose result is still to be fetched cost is in the ledger, as it was made. One without a `cost` has a price nobody
-   * knows. What a run under way was sent is in its estimate, until it is called off or ends on that (`#over`).
+   * knows. What a run under way was sent is in its estimate, until it is called off or ends without its answer.
    */
   openCosts(): { origin?: RunOrigin; cost?: Cost }[] {
     return this.#paid.all().flatMap(({ status, late, origin, cost, charged }) => {
@@ -1866,8 +1857,10 @@ export class Session {
             const about = this.#sending(kept.job, index, origin)
             // An app from before paid requests were kept left a platform's job with its run.
             const known = index !== first ? undefined : (sent ?? this.#adopted(kept, to))
-            call = this.#follow(kept.job.node, about, to, request, signal, known, price)
-            return call
+            const followed = this.#paid.follow(about, to, request, signal, known, price)
+            call = followed
+            // A generation ends on a request that fails, which counts as open from the same moment (`openCosts`).
+            return { ...call, failed: (shown, error) => (this.#ends(kept.job.node, signal), followed.failed(shown, error)) }
           },
           made: async (index, made) => {
             const { job, named } = kept
@@ -1929,13 +1922,6 @@ export class Session {
       if (fetches && !signal.aborted) this.#hold(restOf(kept), run)
     }
     return run
-  }
-
-  /** Follows a paid request for the run of `node` under way (`PaidRequests.follow`), which orders no more once that failed. */
-  #follow(node: string, ...asked: Parameters<PaidRequests['follow']>): Followed {
-    const call = this.#paid.follow(...asked)
-    this.#over.delete(node)
-    return { ...call, failed: (shown, error) => (this.#ends(node, asked[3]), call.failed(shown, error)) }
   }
 
   /** Says that the run of `node` under `signal` orders nothing more; one called off says so itself (`RunQueue.stopping`). */
@@ -2030,7 +2016,7 @@ export class Session {
         return { made: await this.#unpacked(known.made, request.dir) }
       }
       const about = { title, node, of: { kind: 'step' as const, step: step.id, key, from }, ...(origin ? { origin } : {}) }
-      const call = this.#follow(node, about, to, request, signal, known, price)
+      const call = this.#paid.follow(about, to, request, signal, known, price)
       taken.add(call.id)
       return {
         ...call,

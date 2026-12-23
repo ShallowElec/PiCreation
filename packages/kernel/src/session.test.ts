@@ -1495,6 +1495,42 @@ describe('Session', () => {
     await idle()
   })
 
+  const ACME = { backend: 'acme', plugin: 'acme.cloud', platform: 'ACME' }
+
+  it.each([
+    ['before that step is stored', false],
+    ['once that step is stored', true],
+  ])('a run whose edit step does without a request that failed still counts at the paid step after it, %s', async (_, stored) => {
+    const [reached, ended] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+    const steps: SessionBackends['steps'] = {
+      ...stepsOf(),
+      run: async (job, hooks) => {
+        const [first] = job.steps
+        const call = await hooks.pay(first!)(ACME, { seed: 1 } as GenerateRequest, async () => undefined)
+        if ('made' in call) throw new Error('nothing was made before')
+        await call.sending(yuan(0.5))
+        call.submitted({ job: 1 })
+        call.failed(new Error('断开'), new Error('断开'))
+        if (stored) await hooks.store(first!, (await makeOne(first!, job.input)).made, job.input.asset, [])
+        reached.resolve()
+        await ended.promise
+      },
+    }
+    const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, steps })
+    const both = ['s', 't'].flatMap((of) => step(PAID).map((one) => ({ ...one, id: of })))
+    const results = [{ asset: `${'0'.repeat(64)}.png`, width: 96, height: 64 }]
+    const [id, other] = [create({ ...params(), results, steps: both }), create(params({ model: 'cloud', count: 1 }))]
+    const ask = vi.fn(async (_request: AskRequest) => ({ action: 'decline' }) as const)
+    const spend = new SpendGate({ session: () => session, budget: () => yuan(1), ask, warn: () => {} })
+    session.runSteps(id)
+    await reached.promise
+    await expect(spend.run({ actor: 'user', kind: 'generate', nodes: [other] })).rejects.toThrow('未生成')
+    // The request that failed may still cost ¥0.5, and the step after it does.
+    expect(ask.mock.calls[0]?.[0].details).toMatchObject([{ total: [yuan(1.25)] }])
+    ended.resolve()
+    await idle()
+  })
+
   it.each([
     ['a paid request', true],
     ['its engine, with no request', false],
