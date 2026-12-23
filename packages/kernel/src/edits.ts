@@ -203,6 +203,89 @@ export async function solid(mask: Bitmap): Promise<Bitmap> {
   return { ...mask, data }
 }
 
+/** `b`'s alpha as a gray picture of its own. */
+export async function shapeOf(b: Bitmap): Promise<Bitmap> {
+  const data = new Uint8Array(b.data.length)
+  await inBands(b.height, b.width, (from, to) => {
+    for (let i = from * b.width * 4; i < to * b.width * 4; i += 4) {
+      data[i] = data[i + 1] = data[i + 2] = b.data[i + 3] ?? 0
+      data[i + 3] = 255
+    }
+  })
+  return { ...b, data }
+}
+
+/**
+ * `b` with nothing see-through: there the nearest colours of what shows go on. On any other ground a model that fills in
+ * across the outline of a cut-out draws a rim of that ground along it.
+ */
+export async function spread(b: Bitmap): Promise<Bitmap> {
+  const { width: w, height: h } = b
+  const data = new Uint8Array(b.data)
+  const away = new Uint32Array(w * h)
+  const take = (i: number, from: number) => {
+    const further = (away[from] ?? 0) + 1
+    if (further >= (away[i] ?? 0)) return
+    away[i] = further
+    for (let c = 0; c < 3; c++) data[i * 4 + c] = data[from * 4 + c] ?? 0
+  }
+  // Once down and once up the picture, each pixel from the two just gone over, brings every colour as far as it goes.
+  await inBands(h, w, (from, to) => {
+    for (let i = from * w; i < to * w; i++) {
+      away[i] = (b.data[i * 4 + 3] ?? 0) < 128 ? w + h : 0
+      data[i * 4 + 3] = 255
+      if (i % w > 0) take(i, i - 1)
+      if (i >= w) take(i, i - w)
+    }
+  })
+  await inBands(h, w, (from, to) => {
+    for (let i = (h - from) * w - 1; i >= (h - to) * w; i--) {
+      if (i % w < w - 1) take(i, i + 1)
+      if (i + w < w * h) take(i, i + w)
+    }
+  })
+  return { ...b, data }
+}
+
+/** `b` with the alpha gray picture `shape` shows, cut at half, as a soft one would let the ground show as a veil. */
+export async function shaped(b: Bitmap, shape: Bitmap): Promise<Bitmap> {
+  const half = new Uint8Array(shape.data.length)
+  await inBands(b.height, b.width, (from, to) => {
+    for (let i = from * b.width * 4; i < to * b.width * 4; i += 4) half[i] = (shape.data[i] ?? 0) < 128 ? 0 : 255
+  })
+  const edge = await blurred({ ...shape, data: half }, 1)
+  const data = new Uint8Array(b.data)
+  await inBands(b.height, b.width, (from, to) => {
+    for (let i = from * b.width * 4; i < to * b.width * 4; i += 4) data[i + 3] = edge.data[i] ?? 0
+  })
+  return { ...b, data }
+}
+
+/**
+ * Whether the outline of a cut-out runs into what `gone` marks of `b`: within `reach` pixels round it some of `b` is
+ * see-through and some is not, with little between the two, which smoke or a veil has.
+ */
+export async function outlined(b: Bitmap, gone: Bitmap, reach: number): Promise<boolean> {
+  let [clear, solid, between] = [0, 0, 0]
+  const count = (near: (i: number) => boolean) =>
+    inBands(b.height, b.width, (from, to) => {
+      for (let i = from * b.width * 4; i < to * b.width * 4; i += 4) {
+        if (gone.data[i] || !near(i)) continue
+        const alpha = b.data[i + 3] ?? 0
+        if (alpha < 16) clear++
+        else if (alpha > 239) solid++
+        else between++
+      }
+    })
+  // Most pictures have nothing see-through, which is quicker to tell than what is near.
+  await count(() => true)
+  if (clear === 0 || solid === 0) return false
+  ;[clear, solid, between] = [0, 0, 0]
+  const ring = await grown(gone, reach)
+  await count((i) => !!ring.data[i])
+  return clear > 0 && solid > 0 && 4 * between < clear + solid
+}
+
 /** `mask`, a gray one, with `filter` run over each of its rows, then over each of its columns. */
 async function separable(mask: Bitmap, filter: (line: Float32Array) => Float32Array): Promise<Bitmap> {
   const { width: w, height: h } = mask

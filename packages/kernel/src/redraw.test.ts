@@ -1,5 +1,5 @@
 import type { Progress } from '@picreation/plugin-api'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { codec } from './codec'
 import { crop, type Bitmap } from './edits'
 import {
@@ -338,6 +338,53 @@ describe('an erase', () => {
       opaque(() => alpha),
     )
     expect(new Set(bitmap.data.filter((_, i) => i % 4 === 3))).toEqual(new Set([alpha]))
+  })
+
+  it('lets the outline of a cut-out go on through what it makes up, with no veil beside it', async () => {
+    // A subject up to x = 330, and a mark across its outline; the model answers the picture's shape with that outline.
+    const box = { x: 300, y: 200, width: 60, height: 40 }
+    const calls: string[] = []
+    const { bitmap } = await erased(
+      [box],
+      (p, hole) => {
+        const shape = p.data.every((v, i) => (i % 4 === 3 ? v === 255 : v === p.data[i - (i % 4)]))
+        calls.push(shape ? 'shape' : 'picture')
+        // Soft over 12 pixels, as a model draws an edge.
+        const soft = (x: number) => Math.max(0, Math.min(255, Math.round(((336 - x) / 12) * 255)))
+        return shape ? { ...p, data: p.data.map((v, i) => (i % 4 < 3 && hole.data[i] ? soft((i >> 2) % width) : v)) } : filled(p, hole)
+      },
+      opaque((x) => (x < 330 ? 255 : 0)),
+    )
+    const alphas = (from: number, to: number) =>
+      new Set(crop(bitmap, { ...box, x: from, width: to - from }).data.filter((_, i) => i % 4 === 3))
+    expect({ calls, inside: alphas(300, 326), outside: alphas(334, 360) }).toEqual({
+      calls: ['picture', 'shape'],
+      inside: new Set([255]),
+      outside: new Set([0]),
+    })
+  })
+
+  it('makes no outline of a veil, which lets the ground through by degrees', async () => {
+    const answer = vi.fn(filled)
+    await erased(
+      [{ x: 300, y: 200, width: 60, height: 40 }],
+      answer,
+      opaque((x) => Math.max(0, Math.min(255, x - 200))),
+    )
+    expect(answer).toHaveBeenCalledOnce()
+  })
+
+  it('shows the model the subject’s own colours beyond the outline of a cut-out, not a ground to draw a rim of', async () => {
+    const answer = vi.fn(filled)
+    const { input } = await erased(
+      [{ x: 300, y: 200, width: 60, height: 40 }],
+      answer,
+      opaque((x) => (x < 330 ? 255 : 0)),
+    )
+    const pixel = (b: Bitmap, x: number, y: number) => [...b.data.slice((y * width + x) * 4, (y * width + x + 1) * 4)]
+    const shown = answer.mock.calls[0]![0]
+    for (const y of [0, 220, height - 1]) expect(pixel(shown, width - 1, y)).toEqual(pixel(input, 329, y))
+    expect(pixel(shown, 100, 220)).toEqual(pixel(input, 100, 220))
   })
 
   it('takes the tone of what it makes up from what shows alone, not from the colours hidden in the ground beside it', async () => {

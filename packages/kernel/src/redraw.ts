@@ -19,7 +19,24 @@
  * The plan of engine calls is computed apart from running them, so an estimate counts exactly the calls a run makes.
  */
 import type { Cost, Limits, Progress } from '@picreation/plugin-api'
-import { blend, blurred, crop, cut, grown, matchTone, padded, paste, solid, toneCell, type Bitmap, type Codec } from './edits'
+import {
+  blend,
+  blurred,
+  crop,
+  cut,
+  grown,
+  matchTone,
+  outlined,
+  padded,
+  paste,
+  shaped,
+  shapeOf,
+  solid,
+  spread,
+  toneCell,
+  type Bitmap,
+  type Codec,
+} from './edits'
 import { sumCosts } from './shared/image'
 import { sizeBlocker, type Box, type Size } from './shared/steps'
 
@@ -500,23 +517,32 @@ export async function erase({ input, mask }: EraseSpec, tools: { codec: Codec; e
   const parts = partsOf(mask, 2 * rim + 2 * toneCell(input))
   // A mask that marks nothing takes nothing out, as with a redraw.
   if (parts.length === 0) return { bitmap }
-  const hole = await solid({ ...input, data: new Uint8Array(input.data.length) })
-  const edges: { box: Box; through: Bitmap; gone: Bitmap }[] = []
+  const edges: { box: Box; through: Bitmap; gone: Bitmap; outline: boolean }[] = []
   for (const box of parts) {
     const through = await blurred(await grown(await solid(crop(mask, box)), rim + feather), feather)
     // The model makes up all that is let through in any share, and gets it in white alone, as some take no other shade.
     const gone = await solid(through)
-    paste(hole, gone, box, { left: 0, top: 0 })
-    edges.push({ box, through, gone })
+    edges.push({ box, through, gone, outline: await outlined(crop(input, box), gone, rim) })
   }
-  const made = await tools.engine(input, hole)
+  const holes = async (of: typeof edges) => {
+    const hole = await solid({ ...input, data: new Uint8Array(input.data.length) })
+    for (const { box, gone } of of) paste(hole, gone, box, { left: 0, top: 0 })
+    return hole
+  }
+  // The model knows no transparency, so how an outline goes on through what it makes up it is asked with that alone.
+  const outlines = edges.filter((e) => e.outline)
+  const made = await tools.engine(outlines.length ? await spread(input) : input, await holes(edges))
   const back = await resized(tools.codec, made.bitmap, input)
-  for (const { box, through, gone } of edges) {
+  const shape = outlines.length ? await tools.engine(await shapeOf(input), await holes(outlines)) : undefined
+  const shapes = shape && (await resized(tools.codec, shape.bitmap, input))
+  for (const { box, through, gone, outline } of edges) {
     const kept = crop(input, box)
     // The tone is told by what the model kept alone: over the soft edge it made up what is there, and the picture may
     // still show the thing's shadow. Models answer without transparency, so what they made up takes on that round it too.
-    const toned = await matchTone(kept, crop(back, box), gone, [0, 1, 2, 3])
-    paste(bitmap, await blend(kept, toned, through), box, { left: 0, top: 0 })
+    const toned = await matchTone(kept, crop(back, box), gone, outline ? [0, 1, 2] : [0, 1, 2, 3])
+    const drawn = outline && shapes ? await shaped(toned, crop(shapes, box)) : toned
+    paste(bitmap, await blend(kept, drawn, through), box, { left: 0, top: 0 })
   }
-  return { ...made, bitmap }
+  const [cost] = sumCosts([made, shape].flatMap((call) => call?.cost ?? []))
+  return { ...made, bitmap, ...(cost ? { cost } : {}) }
 }
