@@ -7,6 +7,7 @@ import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { CANVAS, placeAt } from '../places/places'
 import { Store } from '../store'
+import { register } from '../unsaved'
 import { PromptLine } from './PromptLine'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
@@ -51,6 +52,18 @@ it('sends a prompt once when Enter is pressed again before the agent has taken i
   const { shown } = line()
   await shown.type(FIELD, '雾中灯塔')
   await shown.press(FIELD, 'Enter')
+  await shown.press(FIELD, 'Enter')
+  expect(prompt).toHaveBeenCalledExactlyOnceWith('雾中灯塔')
+})
+
+it('asks nothing of the agent, and keeps the words, while an edit it would not see cannot be saved', async () => {
+  const prompt = vi.spyOn(api, 'agentPrompt').mockResolvedValue({ turn: 't2' })
+  const forget = register({ left: () => '剧本：未连接', save: () => Promise.resolve(false) })
+  const { shown } = line()
+  await shown.type(FIELD, '雾中灯塔')
+  await shown.press(FIELD, 'Enter')
+  forget()
+  expect([prompt.mock.calls, shown.valueOf(FIELD)]).toEqual([[], '雾中灯塔'])
   await shown.press(FIELD, 'Enter')
   expect(prompt).toHaveBeenCalledExactlyOnceWith('雾中灯塔')
 })
