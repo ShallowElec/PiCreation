@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { playedCut, type Cut } from '@picreation/kernel/shared/timeline'
-import { activeCaptions, activeSounds, activeVisuals, mediaVolume, previewLength, soundSourceTime, visualSourceTime } from './playback'
+import { activeCaptions, activeSounds, activeVisuals, mediaVolume, previewLength, soundSourceTime, visualSource } from './playback'
 
 const asset = (extension: string) => `${'a'.repeat(64)}.${extension}`
 const stored = (): Cut => ({
@@ -64,7 +64,7 @@ it('keeps picture length while dissolving the next clip over the previous clip f
     ['first', 0.5, true],
     ['second', 0.5, false],
   ])
-  expect(visualSourceTime(layers[0]!, 54, 24, true)).toBe(106 / 24)
+  expect(visualSource(layers[0]!, 54, 24)).toEqual({ time: 106 / 24, held: true })
 })
 
 it('uses the configured dip-to-black length at the first and later cuts', () => {

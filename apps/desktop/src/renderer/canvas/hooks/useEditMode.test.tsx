@@ -21,11 +21,11 @@ import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
 import { storyOf } from '../../storyboard/fakeStory'
+import { register } from '../../unsaved'
 import type { AddRow } from '../addRows'
 import { toScreen, type Camera, type Rect } from '../camera'
 import type { Picture } from '../layers/NodesLayer'
 import type { StepKinds } from '../EditLayer'
-import { focusState } from '../focus'
 import { TOOLBAR_EDGE } from '../geometry'
 import { frameNameScale } from '../lod'
 import { View } from '../view'
@@ -94,6 +94,7 @@ function canvas(
   ghost: Rect | null = null,
   frame: string | null = null,
   text = false,
+  depth = true,
 ) {
   const node = { ...picture, params: { ...picture.params, steps: edits } }
   const p = readImage(node)
@@ -105,12 +106,14 @@ function canvas(
     {
       runs: [],
       preferences: { depthView: true },
+      contributions: { entries: [...steps.values()] },
       document: { nodes: { p: node }, edges: {} },
       rev: 0,
       backend: { models: [], backends: [] },
       envs: [],
       components: [],
       principal: { scopes: ['view', 'edit', 'run', 'admin'] },
+      plugins: { plugins: [] },
     } as unknown as Session,
     { state: 'idle' },
   )
@@ -127,13 +130,15 @@ function canvas(
     },
   }
   function Probe() {
-    state.current = useEditing()
+    const itemsRef = useRef(items)
+    itemsRef.current = items
+    state.current = useEditing(store, steps)
     edit.current = useEditMode({
       store,
       view,
       state: state.current,
       rootRef: useRef(selected?.root ?? null),
-      itemsRef: useRef(items),
+      itemsRef,
       items: [item],
       byId: items,
       restOf: (id) => {
@@ -146,6 +151,7 @@ function canvas(
       ghost,
       draftRef,
       still: true,
+      depth,
       setSelection: () => undefined,
       startDraft: () => undefined,
       steps,
@@ -157,8 +163,8 @@ function canvas(
     if (!edit.current) throw new Error('not mounted')
     return edit.current
   }
-  /** The focus view the canvas holds now, with `p` selected on its own. */
-  const held = () => focusState(view.open?.node ?? null, state.current?.editing ?? null, 'p')
+  /** Whether the canvas shows the 3D view, and whether the page is in it: not on its way out. */
+  const held = () => ({ open: view.open !== null, focused: state.current?.editing?.focused })
   /** A new picture being written at `rect`, or none, as once it is made or left. */
   const write = (rect: Rect | null) => {
     ghost = rect
@@ -176,153 +182,210 @@ function canvas(
     solo = id
     page.show(<Probe />)
   }
-  return { store, view, modes, held, reshape, write, select, item, editing: () => state.current?.editing ?? null }
+  /** Another picture `id` on the canvas, beside the first. */
+  const add = (id: string) => {
+    const other = { ...node, id }
+    items = new Map([...items, [id, { ...item, node: other }]])
+    store.set({ doc: { ...store.state.doc, nodes: { ...store.state.doc.nodes, [id]: other } } } as never)
+    page.show(<Probe />)
+  }
+  return {
+    store,
+    view,
+    modes,
+    held,
+    add,
+    reshape,
+    write,
+    select,
+    item,
+    page: () => state.current?.page,
+    editing: () => state.current?.editing ?? null,
+  }
 }
 
-it.each([
-  ['once the focus view is open again', 20],
-  ['while the camera is still on its way back into it', 3],
-])(
-  'E in a focus view flattens it into the editor, Esc goes back into the focus view, and Esc again %s lands on the canvas where it was',
-  (_, between) => {
-    const { view, modes } = canvas()
-    const before = view.camera
-    act(() => modes().openDepth('p'))
-    frames(20)
-    act(() => void modes().enterEdit('p'))
-    frames(20)
-    const editing = { open: view.open, moved: view.camera !== before }
-    act(() => modes().exitEdit())
-    frames(between)
-    const focused = view.open?.node
-    act(() => view.closeDepth())
-    frames(20)
-    expect({ editing, focused, open: view.open, after: view.camera }).toEqual({
-      editing: { open: null, moved: true },
-      focused: 'p',
-      open: null,
-      after: before,
-    })
-  },
-)
-
-it('a focus view flattened into the editor stays built with its groups out, so Esc after the flatten slides them back', () => {
-  const { modes, held } = canvas()
+it.each([3, 20])('returning to the canvas %i frames into a switch back to 3D restores its camera', (between) => {
+  const { view, modes, held } = canvas()
+  const before = view.camera
   act(() => modes().openDepth('p'))
   frames(20)
-  act(() => void modes().enterEdit('p'))
+  act(() => modes().toggleDepth())
+  const into = view.flight
   frames(2)
-  const flattening = held()
-  frames(20)
-  const editing = held()
+  expect(held()).toEqual({ open: true, focused: false })
+  frames(18)
+  expect(view.open).toBeNull()
+  expect(view.camera).not.toEqual(before)
+  act(() => modes().toggleDepth())
+  expect([into, view.flight]).toEqual([420, 420])
+  frames(between)
+  expect(held()).toEqual({ open: true, focused: true })
   act(() => modes().exitEdit())
-  expect({ flattening, editing, back: held() }).toEqual({
-    flattening: { id: 'p', open: true, leaving: true },
-    editing: { id: 'p', open: false, leaving: true },
-    back: { id: 'p', open: true, leaving: false },
+  frames(20)
+  expect({ open: view.open, after: view.camera }).toEqual({ open: null, after: before })
+})
+
+it.each([
+  ['in 3D', (modes: ReturnType<ReturnType<typeof canvas>['modes']>) => modes.openDepth('p')],
+  ['flat', (modes: ReturnType<ReturnType<typeof canvas>['modes']>) => void modes.enterEdit('p')],
+])('another tab taken over a picture’s page open %s closes the page and leaves the canvas’s camera as it was before it', (_, open) => {
+  const { store, view, modes, select } = canvas()
+  act(() => open(modes()))
+  frames(20)
+  act(() => store.set({ edited: { node: 'p', step: null } }))
+  const now = () => ({ camera: view.camera, open: view.open, edited: store.state.edited })
+  const during = now()
+  select('p', true)
+  const before = { camera: START, open: null }
+  expect(now()).toEqual({ ...before, edited: null })
+  expect(during).not.toMatchObject(before)
+})
+
+it.each([
+  ['its way back goes to the storyboard it was opened from', {}, 'board'],
+  ['the 画布 tab stays on the canvas', { stay: true }, 'canvas'],
+])('from a picture’s page, %s', async (_, how, workspace) => {
+  const { store, modes } = canvas()
+  store.set({ workspace: 'canvas' })
+  act(() => void modes().openPicture({ node: 'p', from: 'board' }))
+  await act(async () => modes().exitEdit(how))
+  expect(store.state.workspace).toBe(workspace)
+})
+
+it('a picture’s page opened from the storyboard stays while something on it cannot be saved', async () => {
+  const { store, modes, editing } = canvas()
+  act(() => void modes().openPicture({ node: 'p', from: 'board' }))
+  const release = register({ left: () => '局部重绘：磁盘已满', save: () => Promise.resolve(false) })
+  await act(async () => modes().exitEdit())
+  release()
+  expect([store.state.workspace, editing()?.node]).toEqual(['canvas', 'p'])
+})
+
+it('an input opened from the 3D view opens in 3D itself, starting where the camera is, and leads back to where the first was opened', async () => {
+  const { store, view, modes, editing, held, add } = canvas()
+  add('q')
+  act(() => void modes().openPicture({ node: 'p', from: 'board' }, true))
+  frames(20)
+  const at = { x: 30, y: 40, z: 1.5 }
+  act(() => modes().openInput('q', at))
+  expect({ camera: view.camera, node: editing()?.node, open: view.open?.node, focused: held().focused }).toEqual({
+    camera: at,
+    node: 'q',
+    open: 'q',
+    focused: true,
+  })
+  frames(20)
+  await act(async () => modes().exitEdit())
+  frames(20)
+  expect({ camera: view.camera, open: view.open, workspace: store.state.workspace }).toEqual({
+    camera: START,
+    open: null,
+    workspace: 'board',
   })
 })
 
-it('a focus view takes 420 ms to flatten into the editor, and 420 ms to come back from it', () => {
-  const { view, modes } = canvas()
+it('an input without a page, as a text, shows on the canvas from the 3D view', () => {
+  const { store, view, modes, editing } = canvas()
   act(() => modes().openDepth('p'))
   frames(20)
-  act(() => void modes().enterEdit('p'))
-  const into = view.flight
-  frames(20)
-  act(() => modes().exitEdit())
-  expect([into, view.flight]).toEqual([420, 420])
+  act(() => modes().openInput('words', { x: 30, y: 40, z: 1.5 }))
+  expect({ page: editing(), open: view.open, shown: store.state.showNode }).toEqual({ page: null, open: null, shown: 'words' })
 })
 
-it('the tool rail’s 裁剪, on a picture with no step that crops, adds the one kind of step that does, chooses it and takes its tool up', () => {
-  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+it('taking the crop tool in depth lays the picture flat without adding an empty step', () => {
+  const execute = vi.spyOn(api, 'execute')
   const crop = {
     plugin: 'test.steps',
-    id: 'adjust',
+    id: 'crop',
     enabled: true,
     data: { version: 1, media: ['image'], needs: [], defaults: {}, settings: { crop: { type: 'crop' } } },
   }
-  const { store, modes, editing } = canvas(new Map([['test.steps:adjust', crop as unknown as Contribution<'editSteps'>]]))
-  act(() => void modes().enterEdit('p'))
-  act(() => store.set({ pickTool: { tool: 'crop' } }))
-  const sent = execute.mock.calls.at(-1)?.[0] as { args: { steps: { id: string; kind: string }[] } } | undefined
-  expect({
-    steps: sent?.args.steps.map((s) => s.kind),
-    chosen: editing()?.step === sent?.args.steps[0]?.id,
-    asked: store.state.pickTool,
-    tool: store.state.tool,
-  }).toEqual({
-    steps: ['test.steps:adjust'],
-    chosen: true,
-    asked: null,
-    tool: 'edit',
+  const { page, modes, view } = canvas(new Map([['test.steps:crop', crop as unknown as Contribution<'editSteps'>]]))
+  act(() => modes().openDepth('p'))
+  frames(20)
+  act(() => page()?.do.take('test.steps:crop'))
+  frames(20)
+  expect({ open: view.open, cell: page()?.at.cell, card: page()?.at.card, pointer: page()?.at.pointer }).toEqual({
+    open: null,
+    cell: 'test.steps:crop',
+    card: null,
+    pointer: 'tool',
   })
+  act(() => void page()?.do.putAway())
+  expect(page()?.at.panel).toBe('original')
+  expect(execute).not.toHaveBeenCalled()
 })
 
 it.each([
   ['O, while no backend can find objects', 'object', []],
   ['B, while no backend can run a step that masks', 'brush', ['inpaint']],
-] as const)('a rail tool’s key asks as its disabled button would, and adds no step: %s', (_, tool, needs) => {
-  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+] as const)('a mask shortcut takes up the tool but adds no step: %s', (_, tool, needs) => {
+  const execute = vi.spyOn(api, 'execute')
   const inpaint = {
     plugin: 'test.steps',
     id: 'inpaint',
     enabled: true,
     data: { version: 1, media: ['image'], needs, defaults: {}, settings: { mask: { type: 'mask' } } },
   }
-  const { store, modes, editing } = canvas(new Map([['test.steps:inpaint', inpaint as unknown as Contribution<'editSteps'>]]))
+  const { page, modes } = canvas(new Map([['test.steps:inpaint', inpaint as unknown as Contribution<'editSteps'>]]))
   act(() => void modes().enterEdit('p'))
-  act(() => store.set({ pickTool: { tool } }))
-  expect({ sent: execute.mock.calls.length, step: editing()?.step, tool: store.state.tool }).toEqual({
-    sent: 0,
-    step: null,
-    tool: 'select',
-  })
+  act(() => page()?.do.markWith(tool))
+  expect(page()?.at).toMatchObject({ marks: 'ways', cell: 'test.steps:inpaint', card: null })
+  expect(execute).not.toHaveBeenCalled()
 })
 
-it('choosing a step whose engine is still to install unfolds the panel, where it is offered, and it may be folded again', () => {
-  const cutout = {
-    plugin: 'test.steps',
-    id: 'cutout',
-    enabled: true,
-    data: { version: 1, media: ['image'], needs: ['remove-background'], defaults: {}, settings: {} },
-  }
-  const item = { id: 'cut', kind: 'model', name: 'BiRefNet', state: 'available', capabilities: ['remove-background'] }
-  const { store, modes } = canvas(new Map([['test.steps:cutout', cutout as unknown as Contribution<'editSteps'>]]), null, [
-    { id: 'c', on: true, kind: 'test.steps:cutout', version: 1, settings: {} },
-  ])
-  const engine = { id: 'onnx', name: 'ONNX Runtime', plugin: 'test.onnx', ready: false, library: { items: [item] } }
-  act(() => store.set({ inspectorFolded: true, backend: { models: [], backends: [engine] } as never }))
-  act(() => void modes().enterEdit('p', 'c'))
-  const chosen = store.state.inspectorFolded
-  act(() => store.set({ inspectorFolded: true }))
-  expect({ chosen, folded: store.state.inspectorFolded }).toEqual({ chosen: false, folded: true })
-})
-
-it.each([
-  ['its last run failed on a step, on that step', 'failed', 'up'],
-  ['its last run made it, on the picture', 'done', null],
-] as const)('a picture opened to edit with no step named, as by E, opens: %s', (_, state, step) => {
+it.each<[string, 'failed' | 'done', string | null, 'enterEdit' | 'openDepth', boolean?]>([
+  ['by E, on the step its last run failed on', 'failed', 'up', 'enterEdit'],
+  ['by E, on the picture its last run made', 'done', null, 'enterEdit'],
+  ['by Enter, in 3D on the picture as used', 'failed', null, 'openDepth'],
+  ['by Enter with the 3D view off, as by E', 'failed', 'up', 'openDepth', false],
+])('a picture opens %s', (_, state, step, how, depth = true) => {
   const upscale = {
     plugin: 'test.steps',
     id: 'upscale',
     enabled: true,
     data: { version: 1, media: ['image'], needs: [], defaults: {}, settings: {} },
   }
-  const { store, modes, editing } = canvas(new Map([['test.steps:upscale', upscale as unknown as Contribution<'editSteps'>]]), null, [
-    { id: 'up', on: true, kind: 'test.steps:upscale', version: 1, settings: {} },
-  ])
+  const kinds = new Map([['test.steps:upscale', upscale as unknown as Contribution<'editSteps'>]])
+  const steps = [{ id: 'up', on: true, kind: 'test.steps:upscale', version: 1, settings: {} }]
+  const { store, modes, editing } = canvas(kinds, null, steps, false, null, null, false, depth)
   act(() => store.set({ runs: new Map([['p', { node: 'p', state, kind: 'steps', message: '显存不足' }]]) } as never))
-  act(() => void modes().enterEdit('p'))
-  expect(editing()?.step).toBe(step)
+  act(() => void modes()[how]('p'))
+  expect({ step: editing()?.step, focused: editing()?.focused }).toEqual({ step, focused: how === 'openDepth' && depth })
 })
 
-it('an edit tool in hand is put down as the edited picture starts running, so what the run makes shows', () => {
-  const { store, modes } = canvas()
-  act(() => void modes().enterEdit('p'))
-  act(() => store.set({ tool: 'edit' }))
+it('an edit tool lets go of the pointer while the picture runs', () => {
+  const paint = {
+    plugin: 'test.steps',
+    id: 'paint',
+    enabled: true,
+    data: { version: 1, media: ['image'], needs: ['inpaint'], defaults: {}, settings: { mask: { type: 'mask', required: '选区' } } },
+  }
+  const { store, modes, page } = canvas(new Map([['test.steps:paint', paint as unknown as Contribution<'editSteps'>]]))
+  act(() => void modes().openPicture({ node: 'p', tool: 'test.steps:paint' }))
+  expect(page()?.at.pointer).toBe('tool')
   act(() => store.set({ runs: new Map([['p', { state: 'queued' }]]) } as never))
-  expect(store.state.tool).toBe('select')
+  expect(page()?.at.pointer).toBe('arrow')
+})
+
+it('a tool that works at once runs what was set while its last change ran, once that run ends', async () => {
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 0, result: null })
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([])
+  const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const turn = {
+    plugin: 'test.steps',
+    id: 'turn',
+    enabled: true,
+    data: { version: 1, media: ['image'], needs: [], defaults: { by: 0 }, settings: { by: { type: 'number', title: '旋转' } } },
+  }
+  const { store, modes, page } = canvas(new Map([['test.steps:turn', turn as unknown as Contribution<'editSteps'>]]))
+  act(() => void modes().openPicture({ node: 'p', tool: 'test.steps:turn' }))
+  act(() => store.set({ runs: new Map([['p', { node: 'p', state: 'running', kind: 'steps', progress: 0 }]]) } as never))
+  page()?.writer.set({ by: 90 })
+  await act(async () => void (await page()?.writer.flush()))
+  expect(runSteps).not.toHaveBeenCalled()
+  await act(async () => store.set({ runs: new Map() }))
+  expect(runSteps.mock.calls).toEqual([['p', page()?.hand?.id, { free: true }]])
 })
 
 /** A canvas root whose selected card has parts at `parts` (left, right) on screen, as the page lays them out. */
@@ -595,8 +658,8 @@ it('a picture padded on one side, shown as its result with the pad tool down, is
 })
 
 it.each([
-  ['beside the open inspector, in the middle of the room left of it', false, 64 + (1600 - 380 - 64) / 2],
-  ['with the inspector folded, in the middle of the window', true, 800],
+  ['beside the open inspector, in the middle of the room left of it', false, 98 + (1600 - 356 - 120) / 2],
+  ['with the inspector folded, in the room past the tool rail', true, 98 + (1600 - 120) / 2],
 ])('a picture with a border being added round it is framed with the border %s', (_, folded, middle) => {
   const pad = {
     plugin: 'test.steps',
@@ -605,12 +668,15 @@ it.each([
     data: { version: 1, media: ['image'], needs: [], defaults: {}, settings: { pad: { type: 'pad' } } },
   }
   const step = { id: 's', on: true, kind: 'test.steps:pad', version: 1, settings: { pad: { left: 0, top: 0, right: 400, bottom: 0 } } }
-  const { store, view, modes, reshape, item } = canvas(new Map([['test.steps:pad', pad as unknown as Contribution<'editSteps'>]]), null, [
-    step,
-  ])
+  const { store, view, modes, reshape, item, page } = canvas(
+    new Map([['test.steps:pad', pad as unknown as Contribution<'editSteps'>]]),
+    null,
+    [step],
+  )
   reshape(item.rect.h)
   act(() => store.set({ inspectorFolded: folded }))
   act(() => void modes().enterEdit('p', 's'))
+  act(() => page()?.do.fix())
   frames(20)
   // The border is 400 of the picture's 400 pixels: as wide again as the picture, on its right.
   const [left, right] = [toScreen(view.camera, item.rect), toScreen(view.camera, { x: item.rect.x + 2 * item.rect.w, y: 0 })]
@@ -625,15 +691,25 @@ it('a step whose edge handles come up as the editor opens on it from the focus v
     data: { version: 1, media: ['image'], needs: [], defaults: {}, settings: { pad: { type: 'pad' } } },
   }
   const step = { id: 's', on: true, kind: 'test.steps:pad', version: 1, settings: { pad: { left: 200, top: 0, right: 0, bottom: 0 } } }
-  const { store, modes, held, reshape, item } = canvas(new Map([['test.steps:pad', pad as unknown as Contribution<'editSteps'>]]), null, [
+  const { page, modes, view, reshape, item } = canvas(new Map([['test.steps:pad', pad as unknown as Contribution<'editSteps'>]]), null, [
     step,
   ])
   reshape(item.rect.h)
   act(() => modes().openDepth('p'))
   frames(20)
   act(() => void modes().enterEdit('p', 's'))
+  act(() => page()?.do.fix())
   frames(20)
-  expect({ tool: store.state.tool, held: held() }).toEqual({ tool: 'edit', held: { id: 'p', open: false, leaving: true } })
+  expect({ tool: page()?.at.pointer, depth: view.open, card: page()?.at.card }).toEqual({ tool: 'tool', depth: null, card: 's' })
+})
+
+it('the picture moves over as 设定与素材 opens beside its page', () => {
+  const { store, view, modes, item } = canvas()
+  act(() => void modes().enterEdit('p'))
+  act(() => store.set({ panels: { canvas: { left: true, right: true } } }))
+  frames(20)
+  const middle = toScreen(view.camera, { x: item.rect.x + item.rect.w / 2, y: 0 })
+  expect(Math.round(middle.x)).toBe(300 + 98 + (1600 - 300 - 356 - 120) / 2)
 })
 
 it('a picture reshaped by a step chosen as the editor opens is framed in the middle of the window', () => {
@@ -644,8 +720,8 @@ it('a picture reshaped by a step chosen as the editor opens is framed in the mid
   })
   frames(20)
   const middle = toScreen(view.camera, { x: item.rect.x + item.rect.w / 2, y: item.rect.y + item.rect.h * 0.25 })
-  // The room above the timeline: 56 px down, as tall as the window less 150 px for the timeline and 88 more (editArea).
-  expect({ x: Math.round(middle.x), y: Math.round(middle.y) }).toEqual({ x: 800, y: 56 + (1000 - 150 - 88) / 2 })
+  // Clear of the header, the rail, the panel and the row of states.
+  expect({ x: Math.round(middle.x), y: Math.round(middle.y) }).toEqual({ x: 98 + (1600 - 356 - 120) / 2, y: 108 + (1000 - 226) / 2 })
 })
 
 /**
@@ -678,6 +754,7 @@ function startedFrom(
     {
       runs: [],
       preferences: {},
+      principal: { scopes: ['edit', 'run'] },
       document: { nodes: { p: node, q }, edges: {} },
       rev: 0,
       backend: backendInfo ?? { models: [], backends: [], runsOn: {} },
@@ -693,7 +770,7 @@ function startedFrom(
     edit.current = useEditMode({
       store,
       view,
-      state: useEditing(),
+      state: useEditing(store, new Map()),
       rootRef: useRef(null),
       itemsRef: useRef(items),
       items: [item],
@@ -705,6 +782,7 @@ function startedFrom(
       ghost: null,
       draftRef: { current: null },
       still: true,
+      depth: true,
       setSelection: () => undefined,
       startDraft,
       steps: new Map(),
@@ -873,7 +951,7 @@ function making(doc: ProjectDocument, backend: object, settings = {}) {
     seen.edit = useEditMode({
       store,
       view,
-      state: useEditing(),
+      state: useEditing(store, new Map()),
       rootRef: useRef(null),
       itemsRef: useRef(items),
       items: [...items.values()],
@@ -885,6 +963,7 @@ function making(doc: ProjectDocument, backend: object, settings = {}) {
       ghost,
       draftRef,
       still: true,
+      depth: true,
       setSelection,
       startDraft,
       steps: new Map(),

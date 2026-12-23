@@ -12,6 +12,7 @@ import {
   type FilmJob,
   type FilmPreflight,
 } from '@picreation/kernel/shared/filmExport'
+import { followCut } from '@picreation/kernel/shared/followCut'
 import { audible, captionLines, pictureLength, playedCut, type Cut } from '@picreation/kernel/shared/timeline'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as act from '../actions'
@@ -341,8 +342,10 @@ export function ExportRecord({ store }: { store: Store }) {
 
 /** The modal never claims a file exists before the kernel put its inspected record in the film. */
 export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialogProps) {
-  const cut = activeCut(episode)
   const doc = useStore(store, (s) => s.doc)
+  const backend = useStore(store, (s) => s.backend)
+  const stored = activeCut(episode)
+  const cut = useMemo(() => followCut(doc, episode, stored, backend), [doc, episode, stored, backend])
   const job = useStore(store, (s) => s.filmJob)
   const ongoing = filmUnderWay(job) ? job : undefined
   const exporting = useStore(store, exportUnderWay)?.id
@@ -356,8 +359,8 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
   const [at, setAt] = useState<string | null>(null)
   const online = useStore(store, (s) => s.serverState?.online)
   const payload = useMemo(
-    () => ({ documentId: store.state.documentId, episodeId: episode.id, cut, ...chosen }),
-    [cut, episode.id, chosen, store.state.documentId],
+    () => ({ documentId: store.state.documentId, episodeId: episode.id, cut: stored, ...chosen }),
+    [stored, episode.id, chosen, store.state.documentId],
   )
   const history = useMemo(() => episode.exports.filter((record) => record.cutId === cut.id), [cut.id, episode.exports])
   // One of another cut, as when the cut was switched while it was made, is found in the film.
@@ -401,8 +404,8 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
     return () => {
       live = false
     }
-    // `online`: a server that has the FFmpeg is asked anew once it is back.
-  }, [payload, busy, editable, online])
+    // `online`: a server that has the FFmpeg is asked anew once it is back. `cut`: a clip may play another version by then.
+  }, [payload, cut, busy, editable, online])
 
   const selectIssue = (id: string | undefined) => {
     if (!id) return

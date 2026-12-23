@@ -49,6 +49,7 @@ import {
 import { currentValues, fieldsProblem, listedModel } from '@picreation/kernel/shared/modelFields'
 import { readiness } from '@picreation/kernel/shared/readiness'
 import { roleHue } from '@picreation/kernel/shared/roles'
+import { stepsOf } from '@picreation/kernel/shared/steps'
 import { composePrompt, readText, replacesOwn, type TextMode } from '@picreation/kernel/shared/text'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import * as act from '../actions'
@@ -1832,7 +1833,7 @@ function SetRun({ store, ids, going }: { store: Store; ids: readonly string[]; g
   const { blocked } = runnableOf(store, ids)
   const counted = ids.filter((id) => {
     const p = readImage(doc.nodes[id])
-    return p && (runs.has(id) || ((p.recipe || p.steps.length > 0) && !blocked.includes(id)))
+    return p && (runs.has(id) || ((p.recipe || stepsOf(p).length > 0) && !blocked.includes(id)))
   })
   // Done once it has a result and no run of it waits, goes or has failed.
   const done = counted.filter((id) => {
@@ -2007,7 +2008,7 @@ export function RunGo({
 }
 
 /** What RunGo's button says of picture `id`, and what it goes by: its word, its estimate and what keeps it from running. */
-function useRunGo(
+export function useRunGo(
   store: Store,
   id: string,
   recipe: Recipe,
@@ -2036,7 +2037,7 @@ function useRunGo(
 }
 
 /** RunGo's button, from what `said` of it (`useRunGo`); `lacksApart`, without its 缺 N 项, which a bare row shows apart. */
-function RunButton({
+export function RunButton({
   store,
   id,
   run,
@@ -2065,7 +2066,7 @@ function RunButton({
   const lacking = needs && `缺 ${needs.needs.length} 项：补齐后才能生成`
   const declined = blocked?.fix === 'swap'
   const offTier = blocked?.fix === 'tier'
-  // A run that stops at a step says where, as the edit view's 运行 N 个步骤 does, so its time is not taken for all of them.
+  // A run that stops at a step says where, as 全部更新 on the picture's page does, so its time is not taken for all of them.
   const stops = stop ? `；「${stop.name}」${stop.tip}` : ''
   const tip = blocked?.reason ?? lacking ?? input ?? refusal?.tip ?? `${label}${about}${stops} ${key('run')}`
   if (busy) return null

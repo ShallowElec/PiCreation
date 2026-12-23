@@ -22,6 +22,8 @@ const PARTS: Record<string, string> = {
   width: '宽度',
   height: '高度',
   inFrame: '源入',
+  from: '源入',
+  trims: '源入',
   frames: '时长',
   start: '开始',
   speed: '速度',
@@ -62,7 +64,7 @@ const VALUES: Record<string, string> = {
   effects: '音效',
   music: '音乐',
 }
-const FRAMES = new Set(['frames', 'start', 'inFrame', 'transitionFrames', 'fadeIn', 'fadeOut'])
+const FRAMES = new Set(['frames', 'start', 'inFrame', 'from', 'transitionFrames', 'fadeIn', 'fadeOut'])
 const SHARES = new Set(['volume', 'zoom'])
 
 /** A record as a message names it, with its episode only where there are several. */
@@ -79,6 +81,13 @@ const wordOf = (value: unknown): string => {
   return word?.trim().slice(0, 20) ?? wordOf(source)
 }
 
+/** What an item is called: by its own words, or a clip of a shot of `episode`, which has none, as that shot. */
+const itemWord = (nodes: Nodes, episode: string, value: unknown): string => {
+  const shot = isPlainObject(value) ? value['shotId'] : undefined
+  if (typeof shot !== 'string') return wordOf(value)
+  return wordOf(value) || filmName(nodes, filmId('shot', episode, shot)).replace(/^(「[^」]*」)?的/, '')
+}
+
 const itemsOf = (nodes: Nodes, id: string, list: string) => {
   const items = paramsOf(nodes, id)?.[list]
   return isItems(items) ? items : []
@@ -90,10 +99,11 @@ export function clashName(nodes: Nodes, { id, clash }: Asked): string {
   const record = recordName(nodes, id)
   const [list = '', item, ...inner] = clash.path
   if (!list) return type === 'story' ? record.replace('剧本', filmTypeNames.story) : record
-  const part = PARTS[inner.at(-1) ?? item ?? list] ?? '设置'
+  // Where a clip begins in each video of its shot is kept by the video's file.
+  const part = PARTS[inner[0] === 'trims' ? 'trims' : (inner.at(-1) ?? item ?? list)] ?? '设置'
   if (!(list in ITEMS)) return type === 'story' ? record.replace('剧本', part) : `${record}的${part}`
   if (!item) return type === 'story' ? record.replace('剧本', '镜头顺序') : `${record}的${ITEMS[list]}顺序`
-  const word = wordOf(itemsOf(nodes, id, list).find((one) => one.id === item) ?? clash.mine ?? clash.theirs)
+  const word = itemWord(nodes, episode!, itemsOf(nodes, id, list).find((one) => one.id === item) ?? clash.mine ?? clash.theirs)
   const whole = type === 'story' ? recordName(nodes, filmId('shot', episode!, item)) : `${record}的${ITEMS[list]}${word && `「${word}」`}`
   return inner.length ? `${whole}${/\d$/.test(whole) ? ' ' : ''}的${part}` : whole
 }
@@ -101,18 +111,28 @@ export function clashName(nodes: Nodes, { id, clash }: Asked): string {
 /** What one of the two has there, as a message says it. */
 export function clashValue(nodes: Nodes, { id, clash }: Asked, whose: 'mine' | 'theirs'): string {
   const { path } = clash
+  const { episode } = filmPlace(id)!
   const field = path.at(-1) ?? ''
   const value = clash[whose]
   if (value === undefined) return path.length % 2 === 0 ? '已删除' : '无'
   if (path.length === 1 && field in ITEMS) {
     const [was, items] = [clash.base as string[], itemsOf(nodes, id, field)]
     return (value as string[])
-      .map((one) => (field === 'shots' ? was.indexOf(one) + 1 : wordOf(items.find((item) => item.id === one))))
+      .map((one) =>
+        field === 'shots'
+          ? was.indexOf(one) + 1
+          : itemWord(
+              nodes,
+              episode!,
+              items.find((item) => item.id === one),
+            ),
+      )
       .join('、')
   }
   const say = (one: unknown): string => {
     if (typeof one === 'string') return VALUES[one] ?? one.trim()
-    if (typeof one === 'number') return FRAMES.has(field) ? `${one} 帧` : SHARES.has(field) ? `${Math.round(one * 100)}%` : String(one)
+    if (typeof one === 'number')
+      return FRAMES.has(field) || path.includes('trims') ? `${one} 帧` : SHARES.has(field) ? `${Math.round(one * 100)}%` : String(one)
     return typeof one === 'boolean' ? (one ? '开' : '关') : wordOf(one)
   }
   if (field === 'imageIds') return `${(value as unknown[]).length} 张`
@@ -120,3 +140,17 @@ export function clashValue(nodes: Nodes, { id, clash }: Asked, whose: 'mine' | '
   if (field === 'start' && Array.isArray(value)) return say(value[1])
   return (Array.isArray(value) ? value.map(say).filter(Boolean).join('、') : say(value)) || (isPlainObject(value) ? '已修改' : '空')
 }
+
+/**
+ * What an edit deletes besides, and that it drops what somebody `changed` in a cut, for the question before it:
+ * 「，同时删除 3 段声音和 2 条字幕」. Nothing when neither is so.
+ */
+export function alsoDeleted(count: Partial<Record<Deleted, number>>, changed = false): string {
+  const { cards = 0, clips = 0, inserted = 0, sounds = 0, captions = 0 } = count
+  const gone = Object.entries({ 张卡片: cards, 个剪辑片段: clips, 段插入的画面: inserted, 段声音: sounds, 条字幕: captions })
+  const said = gone.flatMap(([what, count]) => (count ? `${count} ${what}` : []))
+  const deleted = said.length ? `删除 ${said.join('、').replace(/、([^、]+)$/, '和 $1')}` : []
+  const lost = [changed ? '放弃剪辑中的修改' : [], deleted].flat()
+  return lost.length ? `，同时${lost.join('，')}` : ''
+}
+type Deleted = 'cards' | 'clips' | 'inserted' | 'sounds' | 'captions'

@@ -6,6 +6,7 @@
 import { SETTLED, type OpenRequest, type RunState } from '@picreation/kernel/shared/api'
 import { onColab } from '@picreation/kernel/shared/calls/colab'
 import { activeCut, activeEpisode, type OpenFilm } from '@picreation/kernel/shared/film'
+import { followCut } from '@picreation/kernel/shared/followCut'
 import { money, readImage } from '@picreation/kernel/shared/image'
 import type { JobStatus } from '@picreation/plugin-api'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -62,11 +63,11 @@ export function QueuePill({ store, film }: { store: Store; film: OpenFilm }) {
   /** Its shot, where the page shows it; else its card, on the canvas. */
   const show = (id: string) => {
     const shot = readImage(store.state.doc.nodes[id])?.shotId
-    const { workspace } = store.state
+    const { workspace, doc, backend } = store.state
     const episode = activeEpisode(film)
     const here =
       (workspace === 'board' && episode.story.shots.some((s) => s.id === shot)) ||
-      (workspace === 'edit' && activeCut(episode).clips.some((c) => c.shotId === shot))
+      (workspace === 'edit' && followCut(doc, episode, activeCut(episode), backend).clips.some((c) => c.shotId === shot))
     if (shot && here) chooseShot(store, shot)
     else void goTo(store, { card: id })
   }
@@ -366,9 +367,9 @@ function QueueRow({
   const lost = useStore(store, (s) => (r.state === 'failed' && !onColab(r) ? lostJob(s, r.node, r.kind) : undefined))
   const retry = r.state === 'failed' && !lost && !onColab(r) && !(stopped !== undefined && (failure?.stuck || failure?.checking))
   const again = useStore(store, (s) => ordersAgain(s, r))
-  /** The step's editor is on the canvas. */
+  /** The picture's page is on the canvas. */
   const edit = async (step: string) => {
-    if (await goTo(store, {})) store.set({ editNode: { node: r.node, step } })
+    if (await goTo(store, {})) store.set({ editNode: { node: r.node, state: step } })
   }
   // A run the app was closed on did not fail: no failure's colour or badge, and making it again is no retry.
   const bad = r.state === 'failed' && !r.interrupted

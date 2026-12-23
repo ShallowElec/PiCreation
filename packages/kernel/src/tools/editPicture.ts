@@ -9,8 +9,8 @@ import { z } from 'zod'
 import type { Contribution } from '../shared/api'
 import { stepChain } from '../shared/image'
 import { KernelError } from '../shared/rpc'
-import { staleSteps, type Link, type Step, type StepCheck } from '../shared/steps'
-import { changedStep, handleOf, kindOf, pictureOf, write } from './edit'
+import { staleSteps, stepsOf, type Link, type Step, type StepCheck } from '../shared/steps'
+import { changedStep, handleOf, kindOf, notRetired, pictureOf, write } from './edit'
 import { handle } from './handles'
 import { costText } from './read'
 import type { ToolContext, ToolDef, ToolRegistry, ToolResult } from './registry'
@@ -44,14 +44,14 @@ function stepsText(
   item: string,
   chain: Link[],
   checks: Map<string, StepCheck>,
-  offered: Contribution<'editSteps'>[],
+  kinds: Contribution<'editSteps'>[],
 ): string[] {
   if (!chain.length) return [`${handleOf(ctx, item)} has no edit steps.`]
   return [
     `${handleOf(ctx, item)} edit steps, in order:`,
     ...chain.map(({ step, fresh }) => {
       const check = checks.get(step.id)
-      const name = offered.find((c) => kindOf(c) === step.kind)?.data.name
+      const name = kinds.find((c) => kindOf(c) === step.kind)?.data.name
       return [
         `${ctx.handles.of('s', step.id)} ${step.kind}${name === undefined ? '' : ` (${name})`}`,
         step.on ? (fresh ? 'up to date' : 'not run since changed') : 'off',
@@ -68,7 +68,9 @@ function stepsText(
   ]
 }
 
-function toolOf(offered: Contribution<'editSteps'>[], newId: () => string): ToolDef<z.infer<ReturnType<typeof inputOf>>> {
+/** The tool over the kinds of step `kinds`, those retired only named where a picture has one. */
+function toolOf(kinds: Contribution<'editSteps'>[], newId: () => string): ToolDef<z.infer<ReturnType<typeof inputOf>>> {
+  const offered = notRetired(kinds)
   return {
     name: 'edit_picture',
     title: '编辑图片',
@@ -85,7 +87,7 @@ function toolOf(offered: Contribution<'editSteps'>[], newId: () => string): Tool
     source: 'builtin',
     targets: ({ picture }) => [picture],
     async run({ picture: item, add = [], remove = [], run }, ctx) {
-      const steps = pictureOf(ctx, item).steps
+      const steps = stepsOf(pictureOf(ctx, item))
       if (add.length || remove.length) {
         const missing = remove.filter((id) => !steps.some((s) => s.id === id))
         if (missing.length)
@@ -104,7 +106,7 @@ function toolOf(offered: Contribution<'editSteps'>[], newId: () => string): Tool
       }
       const chain = stepChain(pictureOf(ctx, item))
       const checks = new Map((await ctx.session.checkSteps(item, ctx.account)).map((c) => [c.id, c]))
-      const lines = stepsText(ctx, item, chain, checks, offered)
+      const lines = stepsText(ctx, item, chain, checks, kinds)
       if (!run) return { text: lines.join('\n') }
       // A run stops at the first step that cannot run, after paying for the ones before it; none is started instead.
       const blocked = staleSteps(chain)
@@ -150,13 +152,13 @@ export function editPicture({ registry, steps, newId }: EditPictureOptions): { s
   let held: { key: string; name: string } | undefined
   return {
     sync() {
-      const offered = steps()
-      const key = JSON.stringify(offered.map((c) => [c.plugin, c.id, c.data]))
+      const kinds = steps()
+      const key = JSON.stringify(kinds.map((c) => [c.plugin, c.id, c.data]))
       if (held?.key === key) return
       if (held) registry.unregister(held.name)
       held = undefined
-      if (!offered.length) return
-      const def = toolOf(offered, newId)
+      if (!notRetired(kinds).length) return
+      const def = toolOf(kinds, newId)
       registry.register(def)
       held = { key, name: def.name }
     },

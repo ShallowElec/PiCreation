@@ -5,7 +5,9 @@ import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { Versions, compareCuts } from './Versions'
 import type { Episode } from '@picreation/kernel/shared/film'
-import type { Cut } from '@picreation/kernel/shared/timeline'
+import { followCut, storedCut } from '@picreation/kernel/shared/followCut'
+import { NOTHING_OFFERED } from '@picreation/kernel/shared/image'
+import type { Cut, StoredCut } from '@picreation/kernel/shared/timeline'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {} })
@@ -59,15 +61,15 @@ const episode: Episode = {
   story: { title: '', script: '', shots: [] },
   activeCut: 'cut-a',
   cuts: [
-    base,
-    {
+    storedCut(base),
+    storedCut({
       ...base,
       id: 'cut-b',
       name: '精剪',
       clips: [{ ...base.clips[0]!, frames: 36, source: { ...base.clips[0]!.source!, asset: `${'b'.repeat(64)}.png` } }],
       sounds: [{ ...base.sounds[0]!, volume: 0.7 }],
       captions: [{ ...base.captions[0]!, text: '等海水退去。' }],
-    },
+    }),
   ],
   shots: [],
   history: [],
@@ -78,10 +80,13 @@ const episode: Episode = {
   ],
 }
 
+const seen = (cut: StoredCut) => followCut({ nodes: {}, edges: {} }, episode, cut, NOTHING_OFFERED)
+
 const render = (over: Partial<ComponentProps<typeof Versions>> = {}) => {
   const props = {
     store: new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' }),
     episode,
+    seen,
     frame: 12,
     author: '我',
     readOnly: false,
@@ -95,20 +100,20 @@ const render = (over: Partial<ComponentProps<typeof Versions>> = {}) => {
 
 it('compares real trim, picture, sound and caption changes at their timeline locations', () => {
   const alternate: Cut = {
-    ...episode.cuts[1]!,
+    ...seen(episode.cuts[1]!),
     fps: 30,
     width: 1080,
     height: 1920,
     captionSize: 1.3,
     muted: ['dialogue'],
-    clips: [{ ...episode.cuts[1]!.clips[0]!, fit: 'contain', panX: 0.2, panY: -0.1, volume: 0.6 }],
+    clips: [{ ...seen(episode.cuts[1]!).clips[0]!, fit: 'contain', panX: 0.2, panY: -0.1, volume: 0.6 }],
     sounds: [
       ...episode.cuts[1]!.sounds,
       { ...base.sounds[0]!, id: 'b-only-sound', start: 30, source: { ...base.sounds[0]!.source!, name: 'B 独有声音' } },
     ],
     captions: [...episode.cuts[1]!.captions, { id: 'b-only-caption', start: 15, frames: 12, text: 'B 独有字幕' }],
   }
-  const differences = compareCuts(episode.cuts[0]!, alternate)
+  const differences = compareCuts(base, alternate)
   expect(differences).toEqual(
     expect.arrayContaining([
       expect.objectContaining({ kind: '画面', frame: 0, text: '画幅不同' }),
@@ -160,13 +165,13 @@ it('swaps A and B when switching cuts and keeps an unsaved name with its origina
 it('leaves the language someone else gave a version since as it is when only its name was changed', async () => {
   const { props, page } = render()
   await page.type('版本名称', '定剪')
-  page.show(<Versions {...props} episode={{ ...episode, cuts: [{ ...base, language: '国语' }, episode.cuts[1]!] }} />)
+  page.show(<Versions {...props} episode={{ ...episode, cuts: [storedCut({ ...base, language: '国语' }), episode.cuts[1]!] }} />)
   await page.click('保存名称')
   expect(vi.mocked(props.onChange).mock.lastCall![0].cuts[0]).toMatchObject({ name: '定剪', language: '国语' })
 })
 
 it('uses the former A as B after switching to a third version and disables B without another version', async () => {
-  const third: Cut = { ...base, id: 'cut-c', name: '定剪' }
+  const third = storedCut({ ...base, id: 'cut-c', name: '定剪' })
   const three = { ...episode, cuts: [...episode.cuts, third] }
   const { props, page } = render({ episode: three })
   await page.fire('change', 'B 版本', {}, { value: 'cut-c' })
@@ -177,7 +182,7 @@ it('uses the former A as B after switching to a third version and disables B wit
   await page.click('切到 B')
   expect((props.onChange as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ activeCut: 'cut-a' }))
 
-  const one = { ...episode, cuts: [base] }
+  const one = { ...episode, cuts: [storedCut(base)] }
   const { page: single } = render({ episode: one })
   expect(single.tagged('select').find((item) => item['aria-label'] === 'B 版本')).toEqual(expect.objectContaining({ disabled: '' }))
 })
@@ -228,6 +233,19 @@ it.each<[string, string[], number]>([
   expect(vi.mocked(props.onChange).mock.lastCall![0].reviews.at(-1)).toMatchObject({ text: '海浪压住台词', time })
 })
 
+it('keeps a comment on its picture as the clips before that get longer, also one that is still being written', async () => {
+  const cutOf = (first: number) => storedCut({ ...base, clips: [{ ...base.clips[0]!, id: 'before', frames: first }, ...base.clips] })
+  const { props, page } = render({ episode: { ...episode, cuts: [cutOf(24), episode.cuts[1]!] }, frame: 36 })
+  await page.type('审阅意见', '海浪')
+  await page.click('在 00:00:01:12 请求修改')
+  const next = vi.mocked(props.onChange).mock.lastCall![0]
+  await page.type('审阅意见', '再亮一点')
+  page.show(<Versions {...props} episode={{ ...next, cuts: [cutOf(72), episode.cuts[1]!] }} />)
+  await page.click('定位审阅 初剪 · 00:00:03:12')
+  expect(props.onSeek).toHaveBeenCalledExactlyOnceWith(84)
+  expect(page.said()).toContain('在 00:00:03:12 请求修改')
+})
+
 it('shows every review in the version and frame rate that created it, then delegates another cut to the editor', async () => {
   const onReview = vi.fn()
   const { page } = render({ onReview })
@@ -235,7 +253,7 @@ it('shows every review in the version and frame rate that created it, then deleg
   expect(page.text()).toContain('初剪 · 00:00:00:12')
   expect(page.text()).toContain('精剪 · 00:00:00:04')
   await page.click('定位审阅 精剪 · 00:00:00:04')
-  expect(onReview).toHaveBeenCalledWith(episode.reviews[1], episode.cuts[1])
+  expect(onReview).toHaveBeenCalledWith(episode.reviews[1], seen(episode.cuts[1]!))
 })
 
 it.each([
@@ -243,7 +261,7 @@ it.each([
   [30, '00:00:00:15'],
   [48, '00:00:00:24'],
 ])('shows and opens a review at the same time in a cut of %i frames a second', async (fps, shown) => {
-  const { props, page } = render({ episode: { ...episode, cuts: [{ ...base, fps }, episode.cuts[1]!] } })
+  const { props, page } = render({ episode: { ...episode, cuts: [storedCut({ ...base, fps }), episode.cuts[1]!] } })
   await page.click(`定位审阅 初剪 · ${shown}`)
   expect(props.onSeek).toHaveBeenCalledExactlyOnceWith(fps / 2)
 })

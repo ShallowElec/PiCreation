@@ -2,7 +2,7 @@
  * The app's icons: thin round strokes on a 24-unit grid, in the text colour. Drawn here because the app needs a dozen
  * and a dozen paths are shorter than a dependency.
  */
-import type { SectionIcon } from '@picreation/plugin-api'
+import type { SectionIcon, StepIcon } from '@picreation/plugin-api'
 import type { MouseEvent, ReactNode, Ref } from 'react'
 
 function Icon({ children, size = 18, filled }: { children: ReactNode; size?: number; filled?: boolean }) {
@@ -22,6 +22,26 @@ function Icon({ children, size = 18, filled }: { children: ReactNode; size?: num
     </svg>
   )
 }
+
+/** An icon drawn on a 16-unit grid, as the picture page's are, its strokes as thick as the others'. */
+const fine = (d: string) =>
+  function FineIcon() {
+    return (
+      <svg
+        viewBox="0 0 16 16"
+        width={18}
+        height={18}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={1.2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d={d} />
+      </svg>
+    )
+  }
 
 /** The four-point star with rounded tips: the app's mark, and the button everything else unfolds from. */
 export const Star = ({ size }: { size?: number }) => (
@@ -456,23 +476,6 @@ export const Lasso = () => (
   </Icon>
 )
 
-/** A tilted eraser on the line it rubs out: take away from what is selected. */
-export const Eraser = () => (
-  <Icon>
-    <path d="M8.5 19.5 4.2 15.2a1.8 1.8 0 0 1 0-2.5l8.5-8.5a1.8 1.8 0 0 1 2.5 0l4.6 4.6a1.8 1.8 0 0 1 0 2.5l-8.1 8.2z" />
-    <path d="m9 9 6.5 6.5" />
-    <path d="M8.5 19.5h11" />
-  </Icon>
-)
-
-/** A disc half filled: what is selected and what is not swap places. */
-export const Invert = () => (
-  <Icon>
-    <circle cx="12" cy="12" r="7.5" />
-    <path d="M12 4.5a7.5 7.5 0 0 0 0 15z" fill="currentColor" />
-  </Icon>
-)
-
 /** A pointer on a dashed outline: click an object to select it. */
 export const ObjectSelect = () => (
   <Icon>
@@ -517,7 +520,7 @@ export const Dice = () => (
 )
 
 /** Two corner brackets crossing: keep a part of the picture. */
-export const Crop = () => (
+const Crop = () => (
   <Icon>
     <path d="M7 3.5V17h13.5M3.5 7H17v13.5" />
   </Icon>
@@ -533,7 +536,7 @@ export const Orientation = () => (
 )
 
 /** A frame with arrows out of it: extend the picture past its edges. */
-export const Expand = () => (
+const Expand = () => (
   <Icon>
     <rect x="8" y="8" width="8" height="8" rx="1.5" />
     <path d="M12 2.5v3M10.5 4 12 2.5 13.5 4M12 21.5v-3M10.5 20l1.5 1.5 1.5-1.5M2.5 12h3M4 10.5 2.5 12 4 13.5M21.5 12h-3M20 10.5l1.5 1.5-1.5 1.5" />
@@ -803,6 +806,39 @@ export const SECTION_ICON: Record<SectionIcon, () => ReactNode> = {
   spark: Spark,
 }
 
+/** The two ways a picture's page shows it: flat, and in depth. */
+export const Cube = fine('M8 1.9l5.3 3v6.2L8 14.1l-5.3-3V4.9zM2.7 4.9L8 8l5.3-3.1M8 8v6.1')
+
+/** The icons an edit step may name (plugin-api's STEP_ICONS), each the app's own. */
+export const STEP_ICON: Record<StepIcon, () => ReactNode> = {
+  adjust: fine(
+    'M2.3 4.7h6.5M12.3 4.7h1.4M2.3 11.3h1.4M7.2 11.3h6.5M10.5 3a1.7 1.7 0 1 1 0 3.4 1.7 1.7 0 0 1 0-3.4zM5.4 9.6a1.7 1.7 0 1 1 0 3.4 1.7 1.7 0 0 1 0-3.4z',
+  ),
+  crop: Crop,
+  cutout: fine('M8 4a2.1 2.1 0 1 1 0 4.2A2.1 2.1 0 0 1 8 4zM4 13.7c.2-2.3 1.7-3.5 4-3.5s3.8 1.2 4 3.5M1.9 4.6V1.9h2.7M14.1 4.6V1.9h-2.7'),
+  enlarge: fine('M2.3 9.3h4.4v4.4H2.3zM2.3 6.6V2.3h11.4v11.4H9.4M7.9 8.1l3.1-3.1M8.5 4.9h2.6v2.6'),
+  erase: fine('M6.3 13.2 2.7 9.6a1 1 0 0 1 0-1.4l5.5-5.5a1 1 0 0 1 1.4 0l3.7 3.7a1 1 0 0 1 0 1.4l-5.4 5.4zM5.5 5.4l5.1 5.1M6.3 13.2h7.4'),
+  expand: Expand,
+  extend: fine('M2.2 4.5h6v7h-6zM10.4 8h3.4M12 6.3 13.8 8 12 9.7'),
+  frames: fine('M2.2 4.5h3.2v7H2.2zM10.6 4.5h3.2v7h-3.2zM8 4v1.6M8 7.2v1.6M8 10.4V12'),
+  instruct: fine('M2.8 13.2l.6-2.8L9.8 4 12 6.2l-6.4 6.4zM12.3 8.9l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z'),
+  redraw: fine(
+    'M13.7 2.3 8.3 7.7M8.3 7.6c-1.6-.4-2.9.7-3.1 2.2-.1.9-.6 1.4-1.5 1.6 2 1.1 5.2.7 5.5-1.9.1-.8-.3-1.5-.9-1.9zM2.3 5.2V2.3h2.9M13.7 10.8v2.9h-2.9',
+  ),
+  sound: () => <Sound on />,
+  trim: Scissors,
+  voice: fine('M8 2.2a2 2 0 0 1 2 2v3.2a2 2 0 0 1-4 0V4.2a2 2 0 0 1 2-2zM4 7.4a4 4 0 0 0 8 0M8 11.4v2.4M6 13.8h4'),
+}
+
+/** A dashed frame: the part of the picture that changes. */
+export const Area = fine('M2.5 5.2V2.5h2.7M10.8 2.5h2.7v2.7M13.5 10.8v2.7h-2.7M5.2 13.5H2.5v-2.7M7 2.5h2M7 13.5h2M2.5 7v2M13.5 7v2')
+
+/** A quarter turn and the two mirrors of a picture. */
+export const QuarterRight = fine('M3 9.5h6.5V14H3zM5 6.5C5.3 4 7.5 2.5 10 2.9c1.7.3 3 1.5 3.5 3.1M13.9 3.3l-.3 2.9-2.8-.6')
+export const QuarterLeft = fine('M13 9.5H6.5V14H13zM11 6.5C10.7 4 8.5 2.5 6 2.9c-1.7.3-3 1.5-3.5 3.1M2.1 3.3l.3 2.9 2.8-.6')
+export const FlipAcross = fine('M8 2v12M6 4.5 2.3 11.5H6zM10 4.5l3.7 7H10z')
+export const FlipDown = fine('M2 8h12M4.5 6 11.5 2.3V6zM4.5 10l7 3.7V10z')
+
 /** A round button showing only an icon; its name is read out and shown as a tip on hover. */
 export function IconButton({
   label,
@@ -847,16 +883,6 @@ export function IconButton({
     </button>
   )
 }
-
-/**
- * The run button for a picture: its word (生成, 再生成 N 张, 重新生成, 重试) is its name, the icon says first or again.
- * `blocked` greys it out and names it why it cannot run.
- */
-export const RunButton = ({ label, small, blocked, onClick }: { label: string; small?: boolean; blocked?: string; onClick(): void }) => (
-  <IconButton label={blocked ?? label} primary small={small} disabled={blocked !== undefined} onClick={onClick}>
-    {label === '生成' ? <Generate /> : <Again />}
-  </IconButton>
-)
 
 export const CancelButton = ({
   label = '取消',

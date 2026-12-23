@@ -1,0 +1,367 @@
+/**
+ * The right side of a picture's page: what the tool in hand will do, or the state looked at, with what it made, and at
+ * its foot the one bright button, named by what it does, with what that takes and costs. What keeps it from working
+ * stands in a line over it (EditReason.tsx).
+ */
+import { useEffect, useSyncExternalStore } from 'react'
+import { assetUrl, thumbUrl } from '@picreation/kernel/shared/api'
+import { stillOf } from '@picreation/kernel/shared/image'
+import { offerWords } from '@picreation/kernel/shared/places'
+import { SMALL_TOOLS } from '@picreation/kernel/shared/standing'
+import { stepsOf, stepsToRun, stepSchema, type Listed, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
+import { fieldBlocker } from '@picreation/plugin-api'
+import * as act from '../actions'
+import { api } from '../bridge'
+import { Again, Check, Eye, Off, Pencil, Spark } from '../icons'
+import { openPanel } from '../panels'
+import { holds, lostStep, ordersAgain, useStore, type Store } from '../store'
+import { blockedTip, ORDERS_AGAIN, Stat } from '../ui/labels'
+import { ImportedPanel, OriginalPanel } from './BasePicture'
+import { MenuAction } from './controls'
+import { cropSize, turnCrop, turnOf, turnSize, useDraggedCrop, type Crop } from './CropTool'
+import { Bright, BusyAction, PagePanel, Progress, StoppedOr } from './EditFoot'
+import { frames, inputSize, mediaOf, needsHere, taskBlocker, toolIn, type FrameLink, type StepKinds } from './EditLayer'
+import { maskIn, resets, sameResult, type StepDef } from './editPage'
+import { stepIcon } from './EditRail'
+import { useStepReason } from './EditReason'
+import { FirstUse, useTaskNeed } from './FirstUse'
+import type { EditPage } from './hooks/useEditPage'
+import { MissingStep } from './MissingNode'
+import { runTaskOn, useTaskPlatform } from './objectPlace'
+import { PictureResults } from './PictureResults'
+import { awayTip, Estimate, useStepsPrice, waitLabel, waitTip } from './RecipeBar'
+import { StepSettings, type Sides } from './StepForm'
+import { blockerWords, isBusy, offerOf, stepName } from './stepState'
+
+type Settings = Step['settings']
+
+export function EditPanel({ store, page, kinds }: { store: Store; page: EditPage; kinds: StepKinds }) {
+  const { link, doc } = page
+  if (link) return <StepPanel store={store} page={page} link={link} kinds={kinds} />
+  return doc.recipe ? <OriginalPanel store={store} page={page} recipe={doc.recipe} /> : <ImportedPanel store={store} page={page} />
+}
+
+function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage; link: FrameLink; kinds: StepKinds }) {
+  const { c, run, hand, writer, checks } = page
+  const { step } = link
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const mayRun = useStore(store, (s) => holds(s, 'run')) && mayEdit
+  const mayInstall = useStore(store, (s) => holds(s, 'admin'))
+  const backend = useStore(store, (s) => s.backend)
+  const patch = useSyncExternalStore(writer.subscribe, writer.patch)
+  const tool = toolIn(c)
+  const field = tool?.key
+  // A stroke just let go is set once it is stored: the button counts it as there, and its press waits for it.
+  const storing = useSyncExternalStore(writer.subscribe, () => field !== undefined && writer.waitsFor(field))
+  const pending = storing || Object.keys(patch).length > 0
+  const { links } = frames(page.p)
+  const check = checks.checks.get(step.id)
+  // A step saved by an older version of its plugin shows as the plugin brings it up to date.
+  const older = c && step.version !== c.data.version && check?.settings
+  const settings = { ...(older ? stepSchema.shape.settings.parse(older) : step.settings), ...patch }
+  // What the tool made before its press was undone comes back as it is, for nothing.
+  const undone = !page.own && link.fresh && !pending
+  const toRun = undone ? [] : stepsToRun(links, { until: step.id, again: true })
+  // A job one of them lost is waited for alone; those after it run once it is there, at the price the button then says.
+  // Its own is of what it was set to before a change on its way, which orders another.
+  const lost = useStore(store, (s) => lostStep(s, page.node, pending ? toRun.filter((l) => l.step.id !== step.id) : toRun))
+  const again = useStore(store, (s) => ordersAgain(s, run)) && run?.kind === 'steps'
+  // A run that stopped as a step costs more than the panel said asks that price, for it alone, of the next press.
+  const stopped = run?.state === 'failed' ? toRun.find((l) => l.step.id === run.step?.id) : undefined
+  const asked = run?.state === 'failed' && run.retry && stopped ? offerOf(run.retry, stopped.step.id) : undefined
+  const priced = useStepsPrice(
+    store,
+    toRun.map((l) => {
+      const c = l.step.id === step.id ? weighed(check) : checks.checks.get(l.step.id)
+      if (!c || !asked || l !== stopped) return c
+      const { unpriced: _, ...told } = c
+      return { ...told, costs: asked.cost }
+    }),
+  )
+  // Not known in part, what it all costs is not known.
+  const dearer = priced && asked && { ...priced, free: false, ...(asked.cost.length ? {} : { costs: [] }) }
+  const price = undone ? { costs: [], free: true, rate: null } : (dearer ?? priced)
+
+  // What works at once has nothing to start: its button ends it, whether the run of the last change is over or not.
+  const instant = mayRun && page.instant && hand !== null && (!isBusy(run) || ofStep(page, step))
+  const why = c?.enabled && mayRun && !instant && !lost ? offWhy(c) : undefined
+  const needs = useStepNeeds(store, c, settings)
+  const reason = useStepReason(store, page, step, settings, kinds, why, needs.lacks)
+  // What the step needs on this machine is told in the panel: one folded away opens for it, and stays as it is then left.
+  const { asks } = needs
+  useEffect(() => {
+    if (asks) openPanel(store, 'right', true)
+  }, [store, asks, step.id])
+
+  /** Why the button of a step of `c` would do nothing, or nothing new. */
+  function offWhy(c: StepDef): string | undefined {
+    if (undone) return undefined
+    if (!step.on) return blockedTip('off', '启用后才能运行')
+    const required = fieldBlocker(c.data, storing ? { ...settings, [field!]: settings[field!] ?? true } : settings)
+    if (required) return required
+    const needed = c.data.needs.map((task) => taskBlocker(task, backend, mayInstall)).find((word) => word !== undefined)
+    if (needed !== undefined) return needed
+    if (checks.problem !== undefined) return `无法检查这一步：${checks.problem}`
+    // What was checked before the last change says nothing of what is set now.
+    if (pending) return undefined
+    const same = link.fresh ? sameResult(c, settings) : undefined
+    if (same !== undefined || !checks.checked) return same
+    if (check?.blocker !== undefined) {
+      if (check.cause === 'starting') return `${check.blocker}…`
+      return check.cause === undefined ? check.blocker : blockerWords(check)?.tip
+    }
+    return undefined
+  }
+
+  const busy = !instant && isBusy(run)
+  // A crop tells what its frame keeps as it is dragged and at once when it is let go; the check answers a moment later.
+  const dragged = useDraggedCrop()
+  const cut = tool?.type === 'crop' ? (inputSize(links, checks.checks, step.id) ?? link.in) : undefined
+  const turned = turnOf(c?.data.settings ?? {}, settings)
+  const keeps = cut && cropSize(dragged === undefined ? turnCrop(settings[field!] as Crop | null, turned) : dragged, turnSize(cut, turned))
+  const settled = dragged === undefined && !pending && checks.checked
+  const size = settled ? (check?.output ?? keeps) : (keeps ?? check?.output)
+  const resized = size && (cut || (link.in && (size.width !== link.in.width || size.height !== link.in.height)))
+  const foot = (
+    <>
+      {reason}
+      {busy ? (
+        <Progress store={store} page={page} />
+      ) : (
+        mayRun && !instant && !lost && c?.enabled && price && <Estimate estimate={price} {...price} />
+      )}
+      {!busy && resized && (
+        <Stat label="尺寸" mono>
+          {size.width} × {size.height}
+        </Stat>
+      )}
+    </>
+  )
+  const action = busy ? (
+    mayRun && <BusyAction store={store} page={page} />
+  ) : !mayRun || !c?.enabled ? undefined : instant ? (
+    <Bright store={store} icon={<Check />} label="完成" keys="putToolAway" onPress={() => page.do.putAway()} />
+  ) : (
+    <StoppedOr store={store} id={page.node}>
+      {lost ? (
+        <Bright
+          store={store}
+          icon={<Again />}
+          label={waitLabel(lost)}
+          about={waitTip(lost)}
+          off={lost.away && blockedTip('off', awayTip(lost))}
+          onPress={() => void api.reconnect(lost.id).catch(act.failed)}
+        />
+      ) : (
+        <Bright
+          store={store}
+          icon={<Spark />}
+          label={c.data.verb ?? c.data.name}
+          about={[asked && offerWords(asked), again && stopped && ORDERS_AGAIN].filter(Boolean).join('\n') || undefined}
+          off={why}
+          price={price}
+          onPress={() => void page.do.run(asked).catch(act.failed)}
+        />
+      )}
+    </StoppedOr>
+  )
+  const shown = reason || busy || action || (!busy && resized)
+
+  const change = (each: (s: Step) => Step[]) => void act.setSteps(store, page.node, stepsOf(page.doc).flatMap(each))
+  const back = c ? resets(c, settings) : {}
+  const menu =
+    mayEdit && !busy && (page.own || Object.keys(back).length > 0)
+      ? (close: () => void) => (
+          <>
+            {page.own && (
+              <MenuAction
+                icon={step.on ? <Off /> : <Eye />}
+                label={step.on ? '停用' : '启用'}
+                onPick={() => {
+                  close()
+                  change((s) => [s.id === step.id ? { ...s, on: !s.on } : s])
+                }}
+              />
+            )}
+            {Object.keys(back).length > 0 && (
+              <MenuAction
+                icon={<Again />}
+                label="还原设置"
+                onPick={() => {
+                  close()
+                  writer.set(back)
+                }}
+              />
+            )}
+          </>
+        )
+      : undefined
+  return (
+    <PagePanel
+      store={store}
+      page={page}
+      {...(c && { icon: stepIcon(c) })}
+      name={stepName(kinds, step.kind)}
+      menu={menu}
+      {...(shown && { foot, action })}
+    >
+      {c?.enabled && mayEdit && (
+        <FirstUse
+          key={needs.tasks.join()}
+          store={store}
+          tasks={needs.tasks}
+          elsewhere={needs.platform && { ...needs.platform, onUse: () => writer.set(needs.nameIn(needs.platform!.place)) }}
+        />
+      )}
+      <PictureResults page={page} mayEdit={mayEdit} />
+      {c?.enabled ? (
+        <fieldset className="edit-fields" disabled={!mayEdit}>
+          <StepBody store={store} page={page} c={c} settings={settings} check={check} mayEdit={mayEdit} />
+        </fieldset>
+      ) : (
+        <MissingStep
+          store={store}
+          plugin={step.kind.slice(0, step.kind.indexOf(':'))}
+          {...(mayEdit && { onRemove: () => change((s) => (s.id === step.id ? [] : [s])) })}
+        />
+      )}
+    </PagePanel>
+  )
+}
+
+/** What a step of `c`, set to `settings`, needs on this machine (FirstUse.tsx), and the platform that would do it for its price. */
+function useStepNeeds(store: Store, c: StepDef | undefined, settings: Settings) {
+  const backend = useStore(store, (s) => s.backend)
+  const tasks = needsHere(c, settings, backend)
+  const need = useTaskNeed(store, tasks)
+  // The field that names the model of the small tool the step is, which a platform is named in from the card too.
+  const [key, task] = Object.entries(c?.data.settings ?? {}).flatMap(([key, f]) =>
+    f.type === 'model' && SMALL_TOOLS.has(f.task) && tasks.includes(f.task) ? [[key, f.task] as const] : [],
+  )[0] ?? ['', '']
+  return {
+    tasks,
+    lacks: need !== undefined,
+    /** Nothing of it is on its way yet, so the person is asked. */
+    asks: need !== undefined && (!need.setup || need.setup.state === 'missing'),
+    platform: useTaskPlatform(store, task),
+    /** Has the tool run at `place` from now on, and gives the setting that has this step do so. */
+    nameIn(place: Listed): Settings {
+      runTaskOn(store, task, place)
+      return { [key]: place.model }
+    },
+  }
+}
+
+/** `check` of the tool in hand as one that can run where only a setting is lacking: what it takes is told before that is set. */
+function weighed(check: StepCheck | undefined): StepCheck | undefined {
+  if (!check?.runs || check.cause !== undefined) return check
+  const { blocker: _, ...rest } = check
+  return rest
+}
+
+/** Whether the picture's run is of `step` alone, as a tool that works at once starts one with every change. */
+const ofStep = ({ run }: EditPage, step: Step): boolean =>
+  run?.kind === 'steps' && (run.state === 'queued' ? !run.paused : run.state === 'running' && (!run.step || run.step.id === step.id))
+
+function StepBody({
+  store,
+  page,
+  c,
+  settings,
+  check,
+  mayEdit,
+}: {
+  store: Store
+  page: EditPage
+  c: StepDef
+  settings: Settings
+  check: StepCheck | undefined
+  mayEdit: boolean
+}) {
+  const { link, hand, writer } = page
+  const tool = toolIn(c)
+  // The picture the tool is on already says enough for the fields while a step before is to run first.
+  const frame = link?.in
+  const input = link ? inputSize(frames(page.p).links, page.checks.checks, link.step.id) : null
+  const size = input ?? (frame ? { width: frame.width, height: frame.height, duration: frame.duration } : null)
+  const settled = stepSchema.shape.settings
+  // In hand, a tool has its own ways: over the picture for a mask, and for a frame here in the panel.
+  const area = tool && (!hand || (hand.fix && tool.type === 'mask')) && (
+    <Area page={page} c={c} tool={tool} settings={settings} mayEdit={mayEdit} />
+  )
+  return (
+    <>
+      {/* A form of its own for each step and tool: the words of the next take the keys, and those of the last end with it. */}
+      <StepSettings
+        key={link?.step.id}
+        store={store}
+        step={c}
+        settings={settings}
+        input={size && { ...size, kind: mediaOf(page.doc) }}
+        check={check}
+        models={store.state.backend}
+        {...(area ? { area } : {})}
+        onChange={(next) => writer.set(settled.parse(next))}
+        onType={(next, composing) => (composing ? writer.hold() : writer.type(settled.parse(next)))}
+        onLeave={() => writer.leave()}
+      />
+      {check?.note && <p className="quiet">{check.note}</p>}
+    </>
+  )
+}
+
+/** The size a small picture of an area is drawn in, in px. */
+const STILL = { w: 120, h: 67 }
+
+/** The part a step has of its picture, small: the mask on it, the frame kept or the border added; and the way to change it. */
+function Area({
+  page: { link, hand, do: acts },
+  c,
+  tool,
+  settings,
+  mayEdit,
+}: {
+  page: EditPage
+  c: StepDef
+  tool: NonNullable<ReturnType<typeof toolIn>>
+  settings: Settings
+  mayEdit: boolean
+}) {
+  const mask = maskIn(c, settings)
+  const field = c.data.settings[tool.key]
+  const crop = tool.type === 'crop' ? (settings[tool.key] as Crop | null) : null
+  const pad = tool.type === 'pad' ? (settings[tool.key] as Sides) : { left: 0, top: 0, right: 0, bottom: 0 }
+  const frame = link?.in
+  const still = frame && stillOf(frame as Parameters<typeof stillOf>[0])
+  // A whole picture kept, or none marked, is no part to show.
+  const any = tool.type === 'mask' ? mask !== null : tool.type === 'crop' ? crop !== null : tool.type === 'pad'
+  const [w, h] = frame ? [frame.width + pad.left + pad.right, frame.height + pad.top + pad.bottom] : [1, 1]
+  const by = Math.min(STILL.w / w, STILL.h / h)
+  return (
+    <div className="field">
+      <span className="label">{tool.type === 'mask' ? '选区' : field && 'title' in field ? field.title : c.data.name}</span>
+      <span className="edit-area">
+        {any && still && (
+          <span className={`edit-area-still ${tool.type}`} style={{ width: w * by, height: h * by }}>
+            <img
+              src={thumbUrl(still)}
+              alt=""
+              draggable={false}
+              style={{ left: pad.left * by, top: pad.top * by, width: frame.width * by, height: frame.height * by }}
+            />
+            {mask !== null && <img className="edit-area-mask" src={assetUrl(mask)} alt="" draggable={false} />}
+            {crop && (
+              <i style={{ left: `${crop.x * 100}%`, top: `${crop.y * 100}%`, width: `${crop.w * 100}%`, height: `${crop.h * 100}%` }} />
+            )}
+          </span>
+        )}
+        {mayEdit && (
+          <button className="edit-action quiet" aria-pressed={hand?.fix === true} onClick={acts.fix}>
+            <Pencil />
+            {any || tool.type === 'trim' ? '修改' : '添加'}
+          </button>
+        )}
+      </span>
+    </div>
+  )
+}

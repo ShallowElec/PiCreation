@@ -1,0 +1,761 @@
+/* The page that edits one picture: what stands round the picture, which keeps the room editPage.ts `editArea` gives it. */
+.edit-page {
+  --page-left: 0px;
+
+  position: absolute;
+  inset: 48px 0 0 var(--page-left);
+  z-index: 8;
+  color: var(--sr-t2);
+  font-size: 13px;
+  pointer-events: none;
+}
+
+/* Beside 设定与素材 (header.css), which lies over the page of a narrower window. */
+@media (width >= 900px) {
+  #root:has(.library-side) .edit-page {
+    --page-left: 300px;
+  }
+}
+
+.edit-page > .side-panel,
+.edit-page > .side-bar,
+.edit-stage > :not(.edit-head),
+.edit-head > * {
+  pointer-events: auto;
+}
+
+.edit-stage {
+  container: edit-stage / inline-size;
+  position: absolute;
+  inset: 0 356px 0 0;
+}
+
+.edit-page.folded .edit-stage {
+  right: 0;
+}
+
+/* The picture is behind the page, not in its row, so the panel stands at its right instead of taking room from it. */
+.edit-page > .side-panel {
+  position: absolute;
+  inset: 0 0 0 auto;
+}
+
+/* 254 px, which the strip along the top leaves free for it. */
+.edit-page > .side-bar {
+  max-width: 248px;
+}
+
+.edit-page .side-unfold {
+  min-width: 0;
+}
+
+.edit-page .side-unfold > b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.edit-page :is(.edit-back, .edit-view > button, .edit-rail button, .edit-marks > button, .states button, .edit-zoom button):focus-visible {
+  outline: 2px solid var(--sr-star);
+  outline-offset: 1px;
+}
+
+/* ---- along the top ---- */
+
+/* The marks stand in the middle, and give way sideways before they would lie on what is beside them. */
+.edit-head {
+  container: edit-head / inline-size;
+  position: absolute;
+  z-index: 3;
+  top: 12px;
+  left: 14px;
+  right: 22px;
+  height: 36px;
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+
+.edit-back {
+  justify-self: start;
+}
+
+.edit-view {
+  grid-column: 3;
+  justify-self: end;
+  display: flex;
+  gap: 6px;
+}
+
+.edit-page.folded .edit-head {
+  right: 276px;
+}
+
+:is(.edit-back, .edit-view > button) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 13px;
+  border-radius: 8px;
+  background: var(--sr-s2);
+  color: var(--sr-t1);
+  white-space: nowrap;
+}
+
+:is(.edit-back, .edit-view > button:not(:disabled, [aria-pressed='true'])):hover {
+  background: var(--sr-s3);
+}
+
+/* As the tools of the rail: quiet at rest, so that one pressed stands out, under the pointer that presses it too. */
+.edit-view > button {
+  color: var(--sr-t2);
+}
+
+.edit-view > button[aria-pressed='true'] {
+  background: var(--sr-s4);
+  color: var(--sr-t1);
+}
+
+.edit-view > button:disabled {
+  color: var(--sr-t4);
+}
+
+.edit-head svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+/* Which state is held up, in the picture's corner; clear of the tools and of the row over it while that is off screen. */
+.edit-page .edit-held {
+  position: absolute;
+  z-index: 2;
+  left: max(var(--x) - var(--page-left) + 12px, 106px);
+  top: max(var(--y) + 12px, 60px);
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: oklch(0.16 0.01 85 / 0.82);
+  color: var(--sr-t1);
+  font-size: 12px;
+  pointer-events: none;
+}
+
+/* ---- the tools ---- */
+
+/* As tall as its tools; `fitRail` knows these heights. A tip beside it covers none of them. */
+.edit-rail {
+  --tip-side: right;
+
+  position: absolute;
+  z-index: 3;
+  top: 60px;
+  left: 14px;
+  box-sizing: border-box;
+  width: 72px;
+  padding: 6px 5px;
+  border-radius: 14px;
+  background: var(--sr-s2);
+}
+
+.edit-rail > div {
+  display: grid;
+  gap: 1px;
+}
+
+.edit-rail > div + div::before {
+  content: '';
+  width: 44px;
+  height: 1px;
+  margin: 3px auto 2px;
+  background: var(--sr-field);
+}
+
+.edit-rail > :not(.edit-rail-foot) button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  height: 49px;
+  border-radius: 9px;
+  color: var(--sr-t2);
+  font-size: 12px;
+  line-height: 14px;
+  white-space: nowrap;
+}
+
+.edit-rail > :not(.edit-rail-foot) button :is(svg, img) {
+  width: 19px;
+  height: 19px;
+}
+
+.edit-rail button:hover {
+  background: var(--sr-s3);
+}
+
+.edit-rail button.on {
+  background: var(--sr-s4);
+  color: var(--sr-t1);
+}
+
+.edit-rail > .edit-rail-foot {
+  grid-template-columns: 1fr 1fr;
+}
+
+.edit-rail-foot::before {
+  grid-column: 1 / -1;
+}
+
+.edit-rail-foot > .icon-button {
+  width: 100%;
+  height: 30px;
+}
+
+@media (height < 860px), (width < 900px) {
+  .edit-rail > :not(.edit-rail-foot) button {
+    gap: 3px;
+    height: 44px;
+  }
+
+  .edit-rail > :not(.edit-rail-foot) button :is(svg, img) {
+    width: 18px;
+    height: 18px;
+  }
+}
+
+/* ---- how to mark a part ---- */
+
+.edit-marks {
+  grid-column: 2;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: var(--sr-s2);
+  transition: opacity var(--sr-quick);
+}
+
+.edit-marks[inert] {
+  opacity: 0.4;
+}
+
+.edit-marks > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  color: var(--sr-t2);
+  white-space: nowrap;
+}
+
+.edit-marks > button.square {
+  width: 28px;
+  padding: 0;
+}
+
+.edit-marks > button.word {
+  padding: 0 7px;
+}
+
+.edit-marks > button:is(:disabled, [aria-disabled]) {
+  opacity: 0.35;
+}
+
+.edit-marks > button:not(:disabled, [aria-disabled]):hover {
+  background: var(--sr-s3);
+}
+
+.edit-marks > button.on {
+  background: var(--sr-s4);
+  color: var(--sr-t1);
+}
+
+.edit-marks > i {
+  width: 1px;
+  height: 18px;
+  margin: 0 6px;
+  background: var(--sr-s4);
+}
+
+/* The brush's size, between a small dot and a large one. */
+.edit-size {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 6px;
+}
+
+.edit-size::before,
+.edit-size::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--sr-t3);
+}
+
+.edit-size::after {
+  width: 13px;
+  height: 13px;
+}
+
+.edit-size > input {
+  width: 92px;
+  accent-color: var(--sr-star);
+}
+
+/* What a click is told, and what 选择对象 still needs. */
+.marks-below {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  width: max-content;
+  max-width: min(410px, 100%);
+}
+
+.mark-status {
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--sr-s2);
+  color: var(--sr-t1);
+  font-size: 12px;
+}
+
+@container edit-head (width <= 908px) {
+  .edit-marks > button > span {
+    display: none;
+  }
+
+  .edit-marks > button {
+    padding: 0 7px;
+  }
+}
+
+@container edit-head (width <= 708px) {
+  .edit-marks {
+    padding: 0 3px;
+  }
+
+  .edit-marks > button {
+    padding: 0 6px;
+  }
+
+  .edit-marks > i {
+    margin: 0 3px;
+  }
+
+  .edit-size {
+    gap: 6px;
+    margin: 0 3px;
+  }
+
+  .edit-size > input {
+    width: 56px;
+  }
+
+  :is(.edit-compare > span, .edit-depth > svg) {
+    display: none;
+  }
+
+  .edit-view > button {
+    padding: 0 10px;
+  }
+}
+
+/* No room beside the way back and the view: the marks stand under them, clear of the tools. */
+@container edit-head (width <= 570px) {
+  .edit-marks {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    justify-self: start;
+    margin-left: 84px;
+  }
+}
+
+/* ---- the picture's states ---- */
+
+.states {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+/* Clear of the zoom on both sides, so it keeps to the middle. Without a width of its own it would end at half the page. */
+.edit-page .states {
+  position: absolute;
+  z-index: 3;
+  bottom: 14px;
+  left: 50%;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100% - 350px);
+  padding: 5px 7px 3px;
+  border-radius: 13px;
+  background: var(--sr-s2);
+  translate: -50%;
+}
+
+/* How much of the row's ends fades: some on a side where there is more, none at its end or where all of it shows. */
+@property --states-before {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --states-after {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes states-before {
+  to {
+    --states-before: 24px;
+  }
+}
+
+@keyframes states-after {
+  from {
+    --states-after: 24px;
+  }
+}
+
+/* Its padding is the room the ring round the chosen card needs, which the scrolling would cut off. Its cards measure
+   their places from it, to scroll the chosen one to its middle. */
+.states-cards {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  overflow: auto hidden;
+  padding: 4px;
+  scrollbar-width: none;
+  mask: linear-gradient(to right, transparent, #000 var(--states-before) calc(100% - var(--states-after)), transparent);
+  animation:
+    states-before linear both,
+    states-after linear both;
+  animation-timeline: scroll(self inline);
+  animation-range:
+    0 24px,
+    calc(100% - 24px) 100%;
+}
+
+.state-card {
+  position: relative;
+  flex: none;
+  width: 84px;
+}
+
+.state-card:not(:first-child)::before {
+  content: '';
+  position: absolute;
+  top: 23px;
+  right: 100%;
+  width: 16px;
+  height: 2px;
+  background: var(--sr-s5);
+}
+
+.state-open {
+  display: block;
+  width: 100%;
+  color: var(--sr-t2);
+  font-size: 12px;
+  line-height: 16px;
+  text-align: center;
+}
+
+.state-face {
+  position: relative;
+  display: block;
+  height: 47px;
+  margin-bottom: 5px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--sr-s3);
+}
+
+.state-face > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.state-card:is(.off, .waits) .state-face > img {
+  opacity: 0.5;
+}
+
+.state-card.waits .state-face::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1.5px dashed oklch(0.975 0.014 85 / 0.6);
+  border-radius: 6px;
+}
+
+.state-card.on {
+  .state-open {
+    color: var(--sr-t1);
+  }
+
+  .state-face {
+    outline: 2px solid var(--sr-star);
+    outline-offset: 1.5px;
+  }
+}
+
+.state-name {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.state-name > :is(svg, img) {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+
+.state-name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.state-tag,
+.state-off {
+  position: absolute;
+  z-index: 1;
+  top: 3px;
+  left: 3px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  max-width: calc(100% - 6px);
+  height: 17px;
+  padding: 0 4px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: oklch(0.12 0.008 64 / 0.86);
+  color: var(--sr-t1);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.state-tag.bad {
+  color: var(--sr-err);
+}
+
+:is(.state-tag, .state-off) > svg {
+  flex: none;
+  width: 11px;
+  height: 11px;
+}
+
+.state-card > .icon-menu {
+  position: absolute;
+  z-index: 1;
+  top: 2px;
+  right: 2px;
+  opacity: 0;
+  transition: opacity var(--sr-quick);
+}
+
+.state-card:is(:hover, :focus-within) > .icon-menu {
+  opacity: 1;
+}
+
+.state-card > .icon-menu > .icon-button {
+  width: 21px;
+  height: 21px;
+  border-radius: 5px;
+  background: oklch(0.12 0.008 64 / 0.86);
+}
+
+/* What takes the pointer for it reaches no further than the row's padding: past that it would scroll the row, and take
+   presses meant for the card. */
+.state-card > .icon-menu > .icon-button::before {
+  inset: -4px;
+}
+
+.state-later {
+  display: grid;
+  rotate: 180deg;
+}
+
+.state-card.lifted {
+  z-index: 1;
+}
+
+.states-cards.dragging .state-card {
+  transition: transform var(--sr-medium) var(--sr-drift);
+}
+
+.states-cards.dragging .state-card.lifted {
+  transition: none;
+}
+
+.states-update {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  margin: 13px 4px 0 8px;
+  padding: 0 10px;
+  border-radius: 7px;
+  background: var(--sr-s4);
+  color: var(--sr-t1);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.states-update:not([aria-disabled]):hover {
+  background: var(--sr-s5);
+}
+
+.states-update[aria-disabled] {
+  color: var(--sr-t3);
+  cursor: default;
+}
+
+.states-update > svg {
+  width: 14px;
+  height: 14px;
+}
+
+.states-update > small {
+  color: var(--sr-t2);
+  font-size: 12px;
+}
+
+/* The same row in the canvas's own panel, which is narrower: the time gives way and what is free does, a price never. */
+.inspector .states {
+  margin: 2px 0 10px;
+}
+
+.inspector .state-card {
+  width: 70px;
+}
+
+.inspector .state-face {
+  height: 40px;
+}
+
+.inspector .state-card:not(:first-child)::before {
+  top: 19px;
+}
+
+.inspector .states-update > .spare {
+  display: none;
+}
+
+/* ---- the zoom ---- */
+
+.edit-zoom {
+  position: absolute;
+  z-index: 3;
+  right: 22px;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  height: 36px;
+  padding: 0 4px;
+  border-radius: 10px;
+  background: var(--sr-s2);
+}
+
+.edit-zoom > .icon-button {
+  width: 28px;
+  height: 28px;
+}
+
+.edit-percent {
+  width: 44px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* From here on the zoom is its percentage alone, and the row stands clear of the rail on both sides. */
+@container edit-stage (width <= 744px) {
+  .edit-zoom > .icon-button {
+    display: none;
+  }
+
+  .edit-zoom {
+    padding: 0 2px;
+  }
+
+  .edit-page .states {
+    max-width: calc(100% - 196px);
+  }
+
+  .edit-page .states-update > .spare {
+    display: none;
+  }
+}
+
+/* Too narrow for both: the panel is a sheet over the lower part (sidePanel.css), and the rest stands above it. */
+@media (width < 900px) {
+  .edit-stage {
+    right: 0;
+  }
+
+  .edit-page:not(.folded) .edit-stage {
+    bottom: 45%;
+  }
+
+  .edit-page > .side-panel {
+    inset: auto 0 0;
+  }
+}
+
+/* The Agent's line, once open, stands above the row, and above the sheet where that is under it. */
+#root:has(.edit-page) .agent-dock {
+  bottom: 118px;
+}
+
+@media (width < 900px) {
+  #root:has(.edit-page:not(.folded)) .agent-dock {
+    bottom: calc(45vh + 118px);
+  }
+
+  #root:has(.edit-page:not(.folded)) .corner {
+    bottom: calc(45% + 16px);
+  }
+}
+
+/* The filters a mask is drawn with (MaskTool.tsx `MaskLook`), which take no room. */
+.mask-look {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+.mask-line {
+  flood-color: #fff;
+}
+
+.mask-fill {
+  flood-color: oklch(0.62 0.25 322 / 0.45);
+}
+
+:root[data-motion='off'] :is(.states-cards.dragging .state-card, .state-card > .icon-menu, .edit-marks) {
+  transition: none;
+}

@@ -46,7 +46,7 @@ import { fieldPatch, fieldsProblemInEnglish, type FieldValue } from '../shared/m
 import { KernelError } from '../shared/rpc'
 import { shotRecipe } from '../shared/shotRecipe'
 import { takesOver } from '../shared/shots'
-import type { Step } from '../shared/steps'
+import { stepsOf, type Step } from '../shared/steps'
 import {
   NEW_TEXT_MODE,
   nextTextName,
@@ -374,6 +374,9 @@ const stepsInput = z.object({
 })
 
 export const kindOf = (c: Contribution<'editSteps'>) => stepKind(c.plugin, c.id)
+
+/** The kinds a new step may be of: a retired one only stays for the steps that have it. */
+export const notRetired = (kinds: Contribution<'editSteps'>[]) => kinds.filter((c) => !c.data.retired)
 
 /** The step `name` names among `offered`: by its whole kind, or by its id when only one plugin offers that id. */
 function contributionNamed(name: string, offered: Contribution<'editSteps'>[]): Contribution<'editSteps'> {
@@ -1002,13 +1005,13 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     name: 'edit_steps',
     title: '修改编辑步骤',
     description:
-      'Adds, changes, turns on or off, or removes the edit steps a picture goes through after it is made, of the kinds plugins offer (the built-in ones redraw a painted area, extend, upscale, and crop and adjust). Each reads the output of the step before; generate with what: steps runs those out of date.',
+      'Adds, changes, turns on or off, or removes the edit steps a picture goes through after it is made, of the kinds plugins offer (the built-in ones redraw a painted area, extend, crop, upscale and tone). Each reads the output of the step before; generate with what: steps runs those out of date.',
     effect: 'edit',
     input: stepsInput,
     source: 'builtin',
     targets: ({ item }) => [item],
     async run({ item, ops }, ctx) {
-      const steps = [...pictureOf(ctx, item).steps]
+      const steps = stepsOf(pictureOf(ctx, item))
       const at = (position: number) => {
         if (position > steps.length) throw new KernelError('invalid', `${handleOf(ctx, item)} has ${steps.length} steps, not ${position}.`)
         return position - 1
@@ -1017,7 +1020,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       for (const op of ops) {
         if ('add' in op) {
           const index = op.at === undefined ? steps.length : Math.min(op.at - 1, steps.length)
-          const kind = contributionNamed(op.add, kinds)
+          const kind = contributionNamed(op.add, notRetired(kinds))
           const added = { id: newId(), on: true, kind: kindOf(kind), version: kind.data.version, settings: kind.data.defaults }
           steps.splice(index, 0, changedStep(added, kind, op.settings, index + 1))
         } else if ('change' in op) {

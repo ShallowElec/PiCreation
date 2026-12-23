@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, type Page } from '@playwright/test'
-import { aimInput, draftAt, hoverWire, launch, makePicture, newHome, node, test, unfoldPlaces } from './app'
+import { aimInput, draftAt, hoverWire, launch, makePicture, newHome, node, test, TWO_RUNS, unfoldPlaces } from './app'
 
 /** The ⚙ of a new picture's card, which holds whether it makes a picture or a video, and the models it is made with too, among its settings. */
 const MORE = '更多设置'
@@ -133,13 +133,23 @@ test('interpolating a video doubles its frame rate', async () => {
     const clip = window.locator('.node')
     await clip.click()
     await window.keyboard.press('e')
-    await expect(window.getByRole('list', { name: '编辑步骤' })).toBeVisible()
-    await window.locator('.timeline .chip').click()
-    await window.getByRole('menuitemradio', { name: '补帧' }).click()
-    await window.getByRole('button', { name: '运行 1 个步骤' }).click()
-    await expect(window.locator('.step-panel .bar-status')).toHaveText('已是最新')
+    const edit = window.locator('.edit-page')
+    await expect(edit).toBeVisible()
+    await expect(edit.getByRole('list', { name: '编辑步骤' })).toContainText('原图')
+    await edit.getByRole('navigation', { name: '编辑工具' }).getByRole('button', { name: '补帧' }).click()
+    await edit.getByRole('complementary', { name: '编辑面板' }).getByRole('button', { name: '补帧' }).click()
+    await expect(edit.getByRole('list', { name: '编辑步骤' }).getByRole('button', { name: '补帧：2 倍', exact: true })).toHaveAttribute(
+      'aria-current',
+      'true',
+      TWO_RUNS,
+    )
+    await expect(edit.getByRole('navigation', { name: '编辑工具' }).getByRole('button', { name: '补帧', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+      TWO_RUNS,
+    )
     await window.keyboard.press('Escape')
-    await expect(window.getByRole('list', { name: '编辑步骤' })).toHaveCount(0)
+    await expect(edit).toHaveCount(0)
     await clip.click()
     await expect(video).toHaveAttribute('src', /^assets\//)
     await expect(video).not.toHaveAttribute('src', made)

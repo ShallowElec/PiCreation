@@ -66,9 +66,9 @@ it.each([
   ['node card', 'the catalog lists', LISTED, false, '', ['安装', '删除']],
   ['node card', 'the catalog does not list', NOT_LISTED, false, `目录里没有「${ID}」`, ['删除']],
   ['node card', 'is being installed', LISTED, true, '正在安装…', ['删除']],
-  ['step panel', 'the catalog lists', LISTED, false, '', ['安装', '删除']],
-  ['step panel', 'the catalog does not list', NOT_LISTED, false, `目录里没有「${ID}」`, ['删除']],
-  ['step panel', 'is being installed', LISTED, true, '正在安装…', ['删除']],
+  ['step panel', 'the catalog lists', LISTED, false, '', ['安装', '移除']],
+  ['step panel', 'the catalog does not list', NOT_LISTED, false, `目录里没有「${ID}」`, ['移除']],
+  ['step panel', 'is being installed', LISTED, true, '正在安装…', ['移除']],
 ])('the %s of a plugin this machine lacks that %s shows what it can do then', async (card, _, catalog, installing, says, buttons) => {
   vi.spyOn(api, 'pluginCatalog').mockResolvedValue(catalog)
   const store = storeWith()
@@ -86,7 +86,7 @@ it.each(Object.keys(CARDS))('安装 on the %s installs its plugin from the catal
   await page.settle()
   await page.click('安装')
   expect(install).toHaveBeenCalledWith(ID)
-  expect(page.said()).toEqual(['删除'])
+  expect(page.said()).toEqual([card === 'step panel' ? '移除' : '删除'])
 })
 
 it.each(Object.keys(CARDS))('安装 on the %s asks once before the first third-party plugin runs', async (card) => {
@@ -121,13 +121,13 @@ it('a card that found no catalog yet offers the install once the page’s plugin
   expect(page.text()).toContain('还没有读到插件目录')
   catalog.mockResolvedValue(LISTED)
   await page.settle(() => store.set({ plugins: { plugins: [], problems: [], allowsUnlisted: false } }))
-  expect(page.said()).toEqual(['安装', '删除'])
+  expect(page.said()).toEqual(['安装', '移除'])
 })
 
 // The kernel refuses to install a plugin it has: such a button would only fail.
 it.each([
-  ['off', '已停用', ['启用', '删除']],
-  ['starting', '启动中', ['删除']],
+  ['off', '已停用', ['启用', '移除']],
+  ['starting', '启动中', ['移除']],
 ] as const)('a step whose plugin is installed and %s says so and offers no install', async (state, says, buttons) => {
   vi.spyOn(api, 'pluginCatalog').mockResolvedValue(LISTED)
   const page = mount(CARDS['step panel']!(storeWith([plugin(state)])))

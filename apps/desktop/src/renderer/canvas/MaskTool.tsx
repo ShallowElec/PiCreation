@@ -1,34 +1,20 @@
 /**
  * The mask tool of a step whose kind declares a mask field: the selection is the mask, white on black at the picture's
- * own size, shown over it in the step's colour. Three ways to select: paint it with the brush, draw round it with the
- * lasso, or click an object, which the engine task `segment` finds; the panel's 减选 takes away in each, and Alt held
- * does the other of what it is set to. Every change that settles stores the mask in the project and puts it in the step.
- * The tool works on the picture (`MaskTool`); its mode, the brush size and the actions on the whole mask are in the
- * step's panel (`MaskPanel`).
+ * own size, shown over it as a tint with one white line round it (`MaskLook`). Three ways to select: paint it with the
+ * brush, draw round it with the lasso, or click an object, which the engine task `segment` finds. Each adds or takes
+ * away, and Alt held does the other of what it is set to. Every change that settles stores the mask in the project and
+ * puts it in the step. The tool works on the picture; its ways, its size and what acts on the whole mask stand above
+ * the picture (MarkStrip.tsx).
  */
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type CSSProperties,
-  type ReactNode,
-  type RefObject,
-} from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from 'react'
 import { assetUrl } from '@picreation/kernel/shared/api'
 import type { ObjectPoint } from '@picreation/kernel/shared/calls/document'
 import type { Listed } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
-import { reason } from '../actions/commands'
+import { reasonInWords } from '../actions/commands'
 import { api } from '../bridge'
-import { Eraser, IconButton, Invert, Lasso, ObjectSelect, Pencil, Trash } from '../icons'
-import { chordText } from '../keymap'
-import type { Store } from '../store'
-import { Field, Slider } from './controls'
-import { FirstUse } from './FirstUse'
 import { underWay } from './gesture'
-import { OBJECT_TASK, OBJECT_TASKS, ObjectPlace, runTaskOn, useTaskPlatform } from './objectPlace'
+import { useView, type View } from './view'
 
 export type MaskMode = 'brush' | 'lasso' | 'object'
 
@@ -38,21 +24,22 @@ interface Point {
 }
 
 /**
- * What the tool on the picture and the panel share, kept in the page for the session: the mode, the brush's size as a
- * share of the picture's width, whether it takes away, and what an object selection is doing, which the panel's footer
- * shows.
+ * What the tool on the picture and the page share, kept for the session: the mode, the brush's size as a share of the
+ * picture's width, whether it is being changed, whether the tool takes away, and what an object selection is doing,
+ * which the panel's footer shows.
  */
 interface MaskState {
   mode: MaskMode
   size: number
+  sizing: boolean
   erase: boolean
   status: { text: string; bad: boolean } | null
 }
 
 /** The brush's sizes, as shares of the picture's width, and the step `[` and `]` change it by, as its slider does. */
-const BRUSH = { min: 0.01, max: 0.25, step: 0.01 }
+export const BRUSH = { min: 0.01, max: 0.25, step: 0.01 }
 
-let state: MaskState = { mode: 'brush', size: 0.06, erase: false, status: null }
+let state: MaskState = { mode: 'brush', size: 0.06, sizing: false, erase: false, status: null }
 const listeners = new Set<() => void>()
 function update(patch: Partial<MaskState>): void {
   state = { ...state, ...patch }
@@ -76,14 +63,32 @@ export function chooseMaskMode(mode: MaskMode, blocker?: string): void {
   else update({ mode, status: null })
 }
 
-/** Makes the brush one step smaller (-1) or larger (1), within its sizes. */
-export function resizeBrush(by: -1 | 1): void {
-  // Rounded to the step, so adding hundredths does not drift off the slider's marks.
-  const size = Math.round((state.size + by * BRUSH.step) / BRUSH.step) * BRUSH.step
-  update({ size: Math.min(BRUSH.max, Math.max(BRUSH.min, size)) })
+/** Sets whether the tool takes away from the mask. */
+export const eraseMask = (erase: boolean): void => update({ erase })
+
+/** How long, in ms, after the brush's size last changed its ring still shows in the middle of the picture. */
+const SIZED_MS = 700
+let sized: ReturnType<typeof setTimeout> | undefined
+
+/** Sets the brush's size, within its sizes; its ring shows on the picture meanwhile, where the pointer is not. */
+export function sizeBrush(size: number): void {
+  clearTimeout(sized)
+  sized = setTimeout(() => update({ sizing: false }), SIZED_MS)
+  update({ size: Math.min(BRUSH.max, Math.max(BRUSH.min, size)), sizing: true })
 }
 
-/** Whether a press takes away: the 减选 switch, turned the other way while Alt is held. */
+/** Makes the brush one step smaller (-1) or larger (1). */
+export function resizeBrush(by: -1 | 1): void {
+  // Rounded to the step, so adding hundredths does not drift off the slider's marks.
+  sizeBrush(Math.round((state.size + by * BRUSH.step) / BRUSH.step) * BRUSH.step)
+}
+
+/** The objects being looked for, among them those dropped since, until the engine answers. */
+let looking = 0
+/** Whether an object is being looked for, which the next act on the mask drops: only a mask being stored is waited for. */
+export const findsObject = (): boolean => looking > 0
+
+/** Whether a press takes away: as the strip is set, turned the other way while Alt is held. */
 const subtracting = (alt: boolean): boolean => state.erase !== alt
 
 /**
@@ -132,7 +137,7 @@ export function mergeObject(before: Uint8ClampedArray, found: Uint8ClampedArray,
 }
 
 /** The pixels of picture `asset`, drawn at `width` × `height`. */
-async function pixelsOf(asset: string, width: number, height: number): Promise<Uint8ClampedArray> {
+export async function pixelsOf(asset: string, width: number, height: number): Promise<Uint8ClampedArray> {
   const img = new Image()
   img.src = assetUrl(asset)
   await img.decode()
@@ -162,15 +167,20 @@ function endObject(object: RefObject<Selecting | null>, asked: RefObject<number>
   if (state.status) update({ status: null })
 }
 
-/** Stores what `canvas` shows in the project as a PNG; its asset id, or nothing when that failed, which a toast says. */
-async function store(canvas: HTMLCanvasElement): Promise<string | void> {
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
-  if (!blob) return undefined
-  return api.importImage(new Uint8Array(await blob.arrayBuffer())).catch(act.failed)
+/** Stores what `canvas` shows in the project as a PNG; its asset id. A failure is said in a toast, and passed on. */
+async function store(canvas: HTMLCanvasElement): Promise<string> {
+  try {
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
+    if (!blob) throw new Error('选区太大，没有保存')
+    return await api.importImage(new Uint8Array(await blob.arrayBuffer()))
+  } catch (error) {
+    act.failed(error)
+    throw error
+  }
 }
 
 /** Mask `mask` (null: nothing selected) of a `width` × `height` picture the other way round, stored as a new asset. */
-async function invert(mask: string | null, width: number, height: number): Promise<string | void> {
+export async function invertMask(mask: string | null, width: number, height: number): Promise<string> {
   const data = mask ? await pixelsOf(mask, width, height) : new Uint8ClampedArray(width * height * 4)
   const canvas = document.createElement('canvas')
   canvas.width = width
@@ -199,6 +209,7 @@ export function MaskTool({
   platform,
   mask,
   onMask,
+  onStoring,
 }: {
   style: CSSProperties
   width: number
@@ -208,16 +219,18 @@ export function MaskTool({
   platform?: Listed | undefined
   mask: string | null
   onMask(mask: string): void
+  /** Hears each change to the mask that is still to be stored, which ends once `onMask` had it, and what stores it again. */
+  onStoring(file: Promise<unknown>, again: () => Promise<unknown>): void
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
-  const { mode, size, erase } = useMaskTool()
+  const { mode, size, sizing, erase } = useMaskTool()
   const last = useRef<Point | null>(null)
   /** The mask as it was before the stroke under way, which Escape puts back. */
   const unpainted = useRef<ImageData | null>(null)
   const [lasso, setLasso] = useState<{ path: Point[]; erase: boolean } | null>(null)
   /** Where the pointer is over the picture, in its pixels, which the brush's outline follows; null off it. */
   const [pointer, setPointer] = useState<Point | null>(null)
-  /** Alt was held as the pointer last moved, which turns 减选 the other way: the brush's outline shows which way it paints. */
+  /** Alt was held as the pointer last moved, which turns the tool the other way: the brush's ring shows which way it paints. */
   const [alt, setAlt] = useState(false)
   /** The clicks of the object being selected, drawn on the picture; null once it ends. */
   const [picked, setPicked] = useState<Pick<Selecting, 'points' | 'erase'> | null>(null)
@@ -243,10 +256,12 @@ export function MaskTool({
   const ending = useRef<() => void>(() => undefined)
   const context = () => canvas.current?.getContext('2d', { willReadFrequently: true })
 
-  // A mask from elsewhere (another step, an undo, 清除 or 反选) is drawn afresh, and ends the object being selected.
+  // A mask from elsewhere (an undo, 清除 or 反选) is drawn afresh, and ends the object being selected.
   useLayoutEffect(() => {
     const size = `${width}×${height}`
     if (mask !== null && mask === stored.current && size === drawn.current) return
+    // What is still being stored is of the mask before, and would bring that back.
+    stores.current++
     stored.current = mask
     drawn.current = size
     endObject(object, asked)
@@ -275,10 +290,15 @@ export function MaskTool({
     const el = canvas.current
     if (!el) return
     const n = ++stores.current
-    const asset = await store(el)
-    if (!asset || n !== stores.current) return
-    stored.current = asset
-    latest.current(asset)
+    try {
+      const asset = await store(el)
+      if (n !== stores.current) return
+      stored.current = asset
+      latest.current(asset)
+    } catch (error) {
+      // A later store has all this one had, or a mask from elsewhere took its place.
+      if (n === stores.current) throw error
+    }
   }
   const at = (e: React.PointerEvent): Point => {
     const box = e.currentTarget.getBoundingClientRect()
@@ -328,7 +348,7 @@ export function MaskTool({
     now.points = [...now.points, point]
     object.current = now
     setPicked({ points: now.points, erase: now.erase })
-    if (!waits) void find()
+    if (!waits) look()
   }
   /** Looks for the object clicked, at all its points, and puts what is found into the mask. */
   const find = async () => {
@@ -338,30 +358,35 @@ export function MaskTool({
     if (!ctx || !now || !point) return
     const n = ++asked.current
     update({ status: { text: '正在分析图片…', bad: false } })
+    looking++
     try {
       const selected = await api.selectObject(source, now.points, ...(platform === undefined ? [] : [platform]))
       const found = selected && (await pixelsOf(selected, width, height))
       if (n !== asked.current || !found) return
       ctx.putImageData(new ImageData(mergeObject(now.before.data, found, now.erase), width, height), 0, 0)
       update({ status: null })
-      await save()
     } catch (error) {
       if (n !== asked.current) return
       // The object stays as its last answer drew it; a click that found nothing is not one of its points.
       now.points = now.points.filter((q) => q !== point)
       setPicked({ points: now.points, erase: now.erase })
-      update({ status: { text: reason(error), bad: true } })
+      update({ status: { text: reasonInWords(error), bad: true } })
+      return
+    } finally {
+      looking--
     }
+    await save()
   }
-  const finding = useRef(find)
-  finding.current = find
+  const look = () => onStoring(find(), save)
+  const looks = useRef(look)
+  looks.current = look
   const waited = useRef(waits)
   useEffect(() => {
     const kept = waited.current && object.current
     waited.current = waits
     if (mode !== 'object' || waits) return
     // Kept until what it needs was there, or until the person named a platform beside its price, which is their yes to it.
-    if (kept) void finding.current()
+    if (kept) looks.current()
     // Looking at a picture takes an engine seconds and the mask of a click a tenth of one, so it looks before the first
     // click. If it cannot, that click says why. A model with a price would charge for the look.
     else if (platform === undefined) api.selectObject(source, []).catch(() => undefined)
@@ -378,10 +403,10 @@ export function MaskTool({
     // A press that began elsewhere painted nothing here, so there is nothing to store.
     if (mode === 'brush' && last.current) {
       last.current = null
-      void save()
+      onStoring(save(), save)
     } else if (lasso) {
       setLasso(null)
-      if (whole && fill(lasso)) void save()
+      if (whole && fill(lasso)) onStoring(save(), save)
     }
   }
 
@@ -396,6 +421,9 @@ export function MaskTool({
   }
 
   ending.current = cancel
+  // The pointer is on the strip while the brush's size changes, so its ring stands in the middle of the picture.
+  const ring = mode === 'brush' && !lasso ? (pointer ?? (sizing ? { x: width / 2, y: height / 2 } : null)) : null
+  const less = erase !== alt
 
   return (
     <div
@@ -434,18 +462,21 @@ export function MaskTool({
       onPointerCancel={() => finish(false)}
     >
       <canvas ref={canvas} className="mask-paint" width={width} height={height} />
-      {(lasso || (mode === 'brush' && pointer)) && (
-        <svg
-          className={`mask-lasso${(lasso ? lasso.erase : erase !== alt) ? ' erase' : ''}`}
-          viewBox={`0 0 ${width} ${height}`}
-          preserveAspectRatio="none"
-        >
-          {lasso && <polygon points={lasso.path.map((p) => `${p.x},${p.y}`).join(' ')} vectorEffect="non-scaling-stroke" />}
-          {/* The brush's own size on the picture, so its outline grows and shrinks with the zoom as its strokes do. */}
-          {!lasso && pointer && (
-            <circle className="brush-outline" cx={pointer.x} cy={pointer.y} r={(size * width) / 2} vectorEffect="non-scaling-stroke" />
-          )}
+      {lasso && (
+        <svg className="mask-lasso" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none">
+          {/* Twice, a dark line under the light one, so it shows on any picture. */}
+          {['under', 'line'].map((c) => (
+            <polygon key={c} className={c} points={lasso.path.map((p) => `${p.x},${p.y}`).join(' ')} vectorEffect="non-scaling-stroke" />
+          ))}
         </svg>
+      )}
+      {/* The brush's own size on the picture, so its ring grows and shrinks with the zoom as its strokes do. */}
+      {ring && (
+        <span
+          className={`mask-ring${less ? ' less' : ''}`}
+          style={{ left: `${(ring.x / width) * 100}%`, top: `${(ring.y / height) * 100}%`, width: `${size * 100}%` }}
+          aria-hidden="true"
+        />
       )}
       {picked?.points.map((p, i) => {
         // A click that takes away from the mask: an include in an object taken away, or an exclude in one added.
@@ -465,135 +496,49 @@ export function MaskTool({
   )
 }
 
-const MODES: { mode: MaskMode; label: string; tip: string; icon: ReactNode }[] = [
-  { mode: 'brush', label: '画笔', tip: '画笔 B（Alt 减选）', icon: <Pencil /> },
-  { mode: 'lasso', label: '套索', tip: `套索 ${chordText('Shift+L')}（Alt 减选）`, icon: <Lasso /> },
-  { mode: 'object', label: '选择对象', tip: '选择对象 O（Alt 排除）', icon: <ObjectSelect /> },
-]
-
 /**
- * The mask field's part of the step's panel: how to select, the brush's size or what 选择对象 still needs, and
- * clearing or inverting the whole mask. `cannotSelect` is why no backend can select an object now, which keeps that
- * mode off and is its hint. With `objectAsked`, the step's own card asks for what that mode needs as well.
- */
-export function MaskPanel({
-  store,
-  description,
-  mask,
-  input,
-  cannotSelect,
-  objectAsked,
-  inHand,
-  onMode,
-  onChange,
-}: {
-  store: Store
-  description: string | undefined
-  mask: string | null
-  /** The size of the picture the step reads, which the mask has; null while the step before has not made it yet. */
-  input: { width: number; height: number } | null
-  cannotSelect: string | undefined
-  objectAsked?: boolean | undefined
-  /** The mask tool is in hand: only then is its way to draw lit, so one tool at a time shows as active. */
-  inHand: boolean
-  /** A way to draw the mask was chosen. */
-  onMode(): void
-  onChange(mask: string | null): void
-}) {
-  const { mode, erase } = useMaskTool()
-  const platform = useTaskPlatform(store, OBJECT_TASK)
-  /** The `onChange` of the latest render: an inverted mask is stored after a wait, in which the step may change again. */
-  const latest = useRef(onChange)
-  latest.current = onChange
-  return (
-    <>
-      {description && <p className="quiet">{description}</p>}
-      <div className="mask-modes" role="group" aria-label="选区方式">
-        {MODES.map((m) => {
-          const off = m.mode === 'object' ? cannotSelect : undefined
-          const on = inHand && mode === m.mode && !off
-          return (
-            <button
-              key={m.mode}
-              className={`icon-button${on ? ' on' : ''}`}
-              aria-label={m.label}
-              aria-pressed={on}
-              data-tip={off ?? m.tip}
-              disabled={!!off}
-              onClick={() => {
-                chooseMaskMode(m.mode, off)
-                onMode()
-              }}
-            >
-              {m.icon}
-            </button>
-          )
-        })}
-        <button
-          className={`icon-button${erase ? ' on' : ''}`}
-          aria-label="减选"
-          aria-pressed={erase}
-          data-tip="减选（或按住 Alt）"
-          onClick={() => update({ erase: !erase })}
-        >
-          <Eraser />
-        </button>
-        {mode === 'object' && platform?.chosen && <ObjectPlace store={store} platform={platform} />}
-      </div>
-      {mode === 'brush' && <BrushSize />}
-      {mode === 'object' && !platform?.chosen && !objectAsked && (
-        <FirstUse
-          store={store}
-          tasks={OBJECT_TASKS}
-          name="选择对象"
-          elsewhere={platform && { ...platform, onUse: () => runTaskOn(store, OBJECT_TASK, platform.place) }}
-          onCancel={() => chooseMaskMode('brush')}
-        />
-      )}
-      {/* Greyed rather than gone, so the panel does not shift as there comes to be something to act on. */}
-      <div className="mask-modes" role="group" aria-label="整个选区">
-        <IconButton label="清除选区" disabled={mask === null} onClick={() => onChange(null)}>
-          <Trash />
-        </IconButton>
-        <IconButton
-          label="反选"
-          disabled={!input}
-          onClick={() =>
-            input &&
-            void invert(mask, input.width, input.height)
-              .then((m) => m && latest.current(m))
-              .catch(act.failed)
-          }
-        >
-          <Invert />
-        </IconButton>
-      </div>
-    </>
-  )
-}
-
-/**
- * A step's mask `mask` over the picture in world units over its box (`style`), faint and in the step's colour as the
- * tool's own is, while the tool is put down: it shows what the step redraws, and takes no pointer.
+ * Mask `mask` over the picture in world units over its box (`style`) while it cannot be changed, as during a run: its
+ * line alone, which leaves the preview under it to be seen, and it takes no pointer.
  */
 export const MaskTint = ({ style, mask }: { style: CSSProperties; mask: string }) => (
   <img className="edit-tool mask-tint" style={style} src={assetUrl(mask)} alt="" draggable={false} />
 )
 
-function BrushSize() {
-  const { size } = useMaskTool()
+/** How wide, in px on screen, the line round a mask is. */
+const LINE = 1.7
+
+/**
+ * How a mask is drawn wherever it shows, as filters its white on black goes through (editPage.css): a tint, and one
+ * white line round it that shows on any picture, or the line alone. The line keeps its width on screen at any zoom, once
+ * that settles.
+ */
+export function MaskLook({ view }: { view: View }) {
+  const zoom = useView(view, (v) => v.settledZoom)
   return (
-    <Field label="笔刷大小">
-      <Slider
-        name="笔刷大小"
-        value={size}
-        min={BRUSH.min}
-        max={BRUSH.max}
-        step={BRUSH.step}
-        format={(v) => `${Math.round(v * 100)}%`}
-        scale={100}
-        onCommit={(v) => update({ size: v })}
-      />
-    </Field>
+    <svg className="mask-look" aria-hidden="true">
+      {[
+        { id: 'mask-look', line: LINE / zoom, tint: true },
+        { id: 'mask-look-line', line: LINE / zoom, tint: false },
+        { id: 'mask-look-small', line: 1, tint: true },
+      ].map(({ id, line, tint }) => (
+        <filter key={id} id={id} x="0" y="0" width="1" height="1" colorInterpolationFilters="sRGB">
+          <feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  1 0 0 0 0" result="part" />
+          <feMorphology in="part" operator="dilate" radius={line} />
+          <feComposite in2="part" operator="out" result="round" />
+          <feFlood className="mask-line" />
+          <feComposite in2="round" operator="in" result="line" />
+          {tint && (
+            <>
+              <feFlood className="mask-fill" />
+              <feComposite in2="part" operator="in" />
+              <feMerge>
+                <feMergeNode />
+                <feMergeNode in="line" />
+              </feMerge>
+            </>
+          )}
+        </filter>
+      ))}
+    </svg>
   )
 }

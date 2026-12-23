@@ -6,16 +6,18 @@
  */
 import { useMemo } from 'react'
 import { equal } from '@picreation/core'
-import type { TaskPlace } from '@picreation/kernel/shared/api'
+import type { Contribution, TaskPlace } from '@picreation/kernel/shared/api'
 import { placeOf } from '@picreation/kernel/shared/image'
-import { costsNothing, platformsFor } from '@picreation/kernel/shared/standing'
-import { asksNoMore, type Listed } from '@picreation/kernel/shared/steps'
+import { costsNothing, platformsFor, SMALL_TOOLS } from '@picreation/kernel/shared/standing'
+import { asksNoMore, type Listed, type Step } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import { bytes } from '../chrome/settings/primitives'
 import { OWN_MACHINE, pricesText } from '../labels'
 import { useStore, type State, type Store } from '../store'
 import { Chip, MenuItem } from './controls'
 import { setupSize, useTaskNeed } from './FirstUse'
+
+type Settings = Step['settings']
 
 /** The engine task of 选择对象. */
 export const OBJECT_TASK = 'segment'
@@ -73,6 +75,20 @@ export function useTaskPlatform(store: Store, task: string): TaskPlatform | unde
 export function runTaskOn(store: Store, task: string, place?: Listed): void {
   if (equal(store.state.preferences.taskModels[task], place)) return
   act.savePreferences(store, { taskModels: { [task]: place ?? null } })
+}
+
+/**
+ * `settings` as a new step of `c` starts with them: a small tool runs on the model the person has it run on for a price,
+ * and on no other that costs, though the step before, whose settings these are, still does.
+ */
+export function startOn(state: Pick<State, 'backend' | 'preferences'>, c: Contribution<'editSteps'>, settings: Settings): Settings {
+  const models = Object.entries(c.data.settings).flatMap(([key, f]) => {
+    if (f.type !== 'model' || !SMALL_TOOLS.has(f.task)) return []
+    const platform = taskPlatform(state, f.task)
+    const own = settings[key]
+    return [[key, platform?.chosen ? platform.place.model : typeof own === 'string' && isPaid(state.backend, own) ? '' : own]]
+  })
+  return { ...settings, ...Object.fromEntries(models) }
 }
 
 /** The chip that says `platform` answers the clicks, at what it asks now, with the way back to this machine and what that has to fetch. */

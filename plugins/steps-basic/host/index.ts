@@ -1,8 +1,9 @@
 /**
  * The built-in edit steps: redraw a painted area (inpaint), take marked things out (erase), extend the picture
- * (outpaint), upscale, and crop and adjust. All but the last have the app's redraw draw, which handles the model's
- * limits, tiles and the blend through the mask; adjust is pixel work alone. The kernel has already checked the settings
- * against the manifest's fields, and the required ones are set, when a plan or a run gets them.
+ * (outpaint), upscale, crop and tone. The first four have the app's redraw draw, which handles the model's limits, tiles
+ * and the blend through the mask; the others are pixel work alone, as `adjust` is, which did both before they were two.
+ * The kernel has already checked the settings against the manifest's fields, and the required ones are set, when a plan
+ * or a run gets them.
  */
 import { join } from 'node:path'
 import type { Drawn, EditStepRunner, PluginContext, StepCall, StepMade, StepPlan, StepRunContext } from '@picreation/plugin-api'
@@ -14,6 +15,7 @@ interface Inpaint {
   strength: number
   seed: number | null
   count: number
+  model: string
 }
 interface Erase {
   mask: string
@@ -24,6 +26,8 @@ interface Outpaint {
   pad: Pad
   prompt: string
   seed: number | null
+  count: number
+  model: string
 }
 interface Upscale {
   factor: number
@@ -40,9 +44,12 @@ const settingsOf = <T>(call: StepCall) => call.settings as unknown as T
 const DETAIL = 'high quality, sharp focus, fine detail'
 
 /** Why a redraw has nothing to draw from: neither the step nor the picture (an imported one) says what. */
-function undescribed(call: StepCall, prompt: string, field: string): Pick<StepPlan, 'blocker'> {
-  return !call.description.trim() && !prompt.trim() ? { blocker: `原图没有提示词：填写「${field}」` } : {}
+function undescribed(call: StepCall, prompt: string): Pick<StepPlan, 'blocker'> {
+  return !call.description.trim() && !prompt.trim() ? { blocker: '原图没有提示词，需要在这一步填写' } : {}
 }
+
+/** The model a redraw is asked of; none leaves the choice to the app. */
+const asked = (model: string) => (model ? { model } : {})
 
 /** The pictures a redraw drew, as the step's outputs. */
 const drawn = (pictures: Drawn[]): StepMade => ({
@@ -82,28 +89,31 @@ const inpaint: EditStepRunner = {
     const { width, height } = call.input
     const mask = call.assets['mask']
     return {
-      ...undescribed(call, s.prompt, '重绘内容'),
+      ...undescribed(call, s.prompt),
       output: { width, height },
-      calls: [{ task: 'inpaint', width, height, masked: true, ...(mask ? { mask } : {}), count: s.count }],
+      calls: [{ task: 'inpaint', width, height, masked: true, ...(mask ? { mask } : {}), count: s.count, ...asked(s.model) }],
     }
   },
   async run(call, ctx) {
-    const { prompt, strength, seed, count } = settingsOf<Inpaint>(call)
+    const { strength, seed, count, ...s } = settingsOf<Inpaint>(call)
     const mask = await maskFile(call, ctx)
-    return drawn(await ctx.redraw({ input: call.input.path, mask, prompt: prompt || call.description, strength, seed, count }))
+    const prompt = s.prompt || call.description
+    return drawn(await ctx.redraw({ input: call.input.path, mask, prompt, strength, seed, count, ...asked(s.model) }))
   },
+  // Version 1 left the model to the app.
+  migrate: (settings) => ({ ...settings, model: '' }),
 }
 
 const erase: EditStepRunner = {
   plan(call) {
     const { model } = settingsOf<Erase>(call)
     const { width, height } = call.input
-    return { output: { width, height }, calls: [{ task: 'erase', width, height, ...(model ? { model } : {}) }] }
+    return { output: { width, height }, calls: [{ task: 'erase', width, height, ...asked(model) }] }
   },
   async run(call, ctx) {
     const { model } = settingsOf<Erase>(call)
     const ask = { input: call.input.path, mask: await maskFile(call, ctx), prompt: '', strength: 1, seed: null, mode: 'erase' as const }
-    return drawn(await ctx.redraw({ ...ask, ...(model ? { model } : {}) }))
+    return drawn(await ctx.redraw({ ...ask, ...asked(model) }))
   },
 }
 
@@ -113,8 +123,8 @@ const outpaint: EditStepRunner = {
     const output = extended(s.pad, call.input)
     // The seam mask is written only when the step runs; its box is what that redraw draws, and so what it costs.
     const region = seamBox(call.input, s.pad, output, feather(call.input))
-    const calls = region ? [{ task: 'inpaint', ...output, masked: true, region }] : []
-    return { ...undescribed(call, s.prompt, '扩展内容'), output, calls }
+    const calls = region ? [{ task: 'inpaint', ...output, masked: true, region, count: s.count, ...asked(s.model) }] : []
+    return { ...undescribed(call, s.prompt), output, calls }
   },
   async run(call, ctx) {
     const s = settingsOf<Outpaint>(call)
@@ -122,9 +132,12 @@ const outpaint: EditStepRunner = {
     const [init, mask] = [join(ctx.dir, 'init.png'), join(ctx.dir, 'mask.png')]
     await ctx.image.write(extend(await ctx.image.read(call.input.path), s.pad, size), init)
     await ctx.image.write(seam(call.input, s.pad, size, feather(call.input)), mask)
+    const { seed, count } = s
     // The new area is drawn anew, so all the way.
-    return drawn(await ctx.redraw({ input: init, mask, prompt: s.prompt || call.description, strength: 1, seed: s.seed }))
+    return drawn(await ctx.redraw({ input: init, mask, prompt: s.prompt || call.description, strength: 1, seed, count, ...asked(s.model) }))
   },
+  // Version 1 made one picture and left the model to the app.
+  migrate: (settings) => ({ ...settings, count: 1, model: '' }),
 }
 
 const upscale: EditStepRunner = {
@@ -145,13 +158,25 @@ const upscale: EditStepRunner = {
   },
 }
 
+/** What a crop, a tone or both at once leave as it is: each step declares only the settings it has. */
+const NEUTRAL: Adjust = { crop: null, rotate: 0, flip: false, brightness: 0, contrast: 0, saturation: 0 }
+const adjustOf = (call: StepCall): Adjust => ({ ...NEUTRAL, ...call.settings })
+
 const adjustment: EditStepRunner = {
-  plan: (call) => ({ output: adjusted(settingsOf<Adjust>(call), call.input), calls: [] }),
-  run: async (call, ctx) => written(ctx, adjust(await ctx.image.read(call.input.path), settingsOf<Adjust>(call)), 'adjusted.png'),
+  plan: (call) => ({ output: adjusted(adjustOf(call), call.input), calls: [] }),
+  run: async (call, ctx) => written(ctx, adjust(await ctx.image.read(call.input.path), adjustOf(call)), 'adjusted.png'),
 }
 
 /** The runner of each step the manifest declares. */
-const RUNNERS: Record<string, EditStepRunner> = { adjust: adjustment, inpaint, erase, outpaint, upscale }
+const RUNNERS: Record<string, EditStepRunner> = {
+  adjust: adjustment,
+  crop: adjustment,
+  tone: adjustment,
+  inpaint,
+  erase,
+  outpaint,
+  upscale,
+}
 
 export function activate(context: PluginContext): void {
   for (const [id, runner] of Object.entries(RUNNERS)) context.editSteps.register(id, runner)

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { API_VERSION } from '@picreation/plugin-api'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { mp4, png } from '../../provider-kit/test/fake.ts'
+import { encodePng, mp4, png } from '../../provider-kit/test/fake.ts'
 import type { ShellMessage } from './cli'
 import { GatewayLink } from './gatewayLink'
 import { createKernel, type Kernel, type KernelOptions } from './kernel'
@@ -21,6 +21,7 @@ import type { OpenRequest, Session } from './shared/api'
 import { IMAGE, readImage, type ImageParams, type Recipe } from './shared/image'
 import type { ShownPlaces } from './shared/places'
 import { defaultSettings } from './shared/prefs'
+import { resultsOf } from './shared/steps'
 import { newPictureRecipe } from './shared/standing'
 import type { StepCheck } from './shared/steps'
 
@@ -40,6 +41,8 @@ const platform = {
   drops: 0,
   /** The order it refuses, counting from 1. */
   refuses: 0,
+  /** Each picture it makes is another file than the one before, as a real platform's are. */
+  differs: false,
   /** The job it never finishes, by its number. */
   stuck: 0,
   /** The status it answers with when asked for what a job made. */
@@ -105,14 +108,16 @@ const start = async (options: Pick<KernelOptions, 'principalHeader' | 'people' |
 beforeEach(async () => {
   Object.assign(platform, FRESH)
   const cancelled = new Set<string>()
-  let jobs = 0
+  let [jobs, pictures] = [0, 0]
   server = createServer((req, res) => {
     const answer = (json: unknown, status = 200) => {
       res.writeHead(status, { 'content-type': 'application/json' })
       res.end(JSON.stringify(json))
     }
     const [, of, id = '', verb] = (req.url ?? '').split('/')
-    const bytes = (video: boolean) => Buffer.from(video ? mp4() : png(platform.side, platform.side))
+    const { side } = platform
+    const differing = () => encodePng(new Uint8Array(side * side * 4).fill(200 - ++pictures), side, side)
+    const bytes = (video: boolean) => Buffer.from(video ? mp4() : platform.differs ? differing() : png(side, side))
     const made = (video = false) => ({
       outputs: [platform.file ? { url: `http://${req.headers.host}/file/${id}` } : { data: bytes(video).toString('base64') }],
     })
@@ -212,8 +217,9 @@ async function add(thing: Thing, count = 1, by = thing === 'video' ? 'V' : 'P'):
 /** Where the page says edit steps go, and what they ask there, once `checks` answered. */
 const shownOf = (checks: StepCheck[]): ShownPlaces =>
   Object.fromEntries(checks.flatMap(({ id, shown, costs }) => (shown ? [[id, { places: shown, cost: costs }]] : [])))
-/** Runs the edit steps of card `id` as its page does, which shows their price first. */
-const runSteps = async (id: string) => kernel.runSteps(id, undefined, { shown: shownOf(await kernel.checkSteps(id)) })
+/** Runs the edit steps of card `id` as its page does, which shows their price first; `again` runs the one it has for more results. */
+const runSteps = async (id: string, again?: true) =>
+  kernel.runSteps(id, again && 's', { ...(again ? { again } : {}), shown: shownOf(await kernel.checkSteps(id)) })
 const run = (thing: Thing, id: string) => (thing === 'step' ? runSteps(id) : kernel.run([id]))
 /** Orders `thing` by model `by` on a card of its own, and answers the card's id once the platform has the order. */
 async function ordered(thing: Thing, by?: string): Promise<string> {
@@ -692,6 +698,8 @@ it.each(things)(
   async (thing) => {
     const id = await ordered(thing)
     const files = [await runsFile(), join((await kernel.session()).project.dir, 'project.json')]
+    // Told of before it is on disk: killed until then, the app does not know the job, and says that it may cost money.
+    await soon(async () => expect(await readFile(files[0]!, 'utf8')).toContain('"status":"sent"'))
     for (const file of files) await copyFile(file, `${file}-killed`)
     expect(await readFile(files[0]!, 'utf8')).not.toContain('charged')
     platform.says = 'completed'
@@ -699,6 +707,8 @@ it.each(things)(
     await kernel.close()
     for (const file of files) await rename(`${file}-killed`, file)
     await start()
+    // A step's job is gone on with only once its plugin is there, which a run before that would be in the way of.
+    await ready()
     if (thing === 'step') await run(thing, id)
     await arrived(thing, id)
   },
@@ -1270,8 +1280,7 @@ it('orders nothing while it cannot be written down', async () => {
 
 it('an edit step whose second picture was refused orders only that one when it runs again', async () => {
   const id = await add('step', 2)
-  platform.says = 'completed'
-  platform.refuses = 2
+  Object.assign(platform, { says: 'completed', refuses: 2, differs: true })
   await runSteps(id)
   await soon(async () => expect((await kernel.session()).runs[0]).toMatchObject({ state: 'failed' }))
   expect((await kernel.session()).spent).toEqual([{ amount: 0.6, currency: 'USD' }])
@@ -1281,6 +1290,24 @@ it('an edit step whose second picture was refused orders only that one when it r
     orders: 3,
     spent: [{ amount: 1.2, currency: 'USD' }],
   })
+}, 60_000)
+
+it('runs of a step for more results each order their own, and one whose job was lost is waited for beside those there', async () => {
+  const id = await add('step')
+  const results = async () => resultsOf((await card(id)).outputs['s']).length
+  Object.assign(platform, { says: 'completed', differs: true })
+  for (const times of [1, 2]) {
+    await runSteps(id, true)
+    await arrived('step', id, times)
+  }
+  platform.says = 'running'
+  await runSteps(id, true)
+  await soon(async () => expect((await kernel.session()).runs).toMatchObject([{ state: 'running', phase: '生成中' }]))
+  platform.drops = Infinity
+  expect(await lost(id)).toMatchObject({ kind: 'steps', step: 's' })
+  await offline(id)
+  await arrived('step', id, 3)
+  expect(await results()).toBe(3)
 }, 60_000)
 
 it.each([
@@ -1309,7 +1336,7 @@ it.each([
   60_000,
 )
 
-/** The ways a page starts edit steps: 继续, 运行到这一步, Enter, 重试 and 改用 … run them, 生成 and 全部更新 after making the picture. */
+/** The ways a page starts edit steps: 全部更新, a tool's own button, 重试 and 改用 … run them, 生成 and 重新生成 after making the picture. */
 const presses: Record<string, (id: string, shown: ShownPlaces | undefined) => Promise<unknown>> = {
   'the steps alone': (id, shown) => kernel.runSteps(id, null, shown && { shown }),
   'the steps up to one': (id, shown) => kernel.runSteps(id, 's', shown && { shown }),

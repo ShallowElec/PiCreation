@@ -2374,6 +2374,20 @@ describe('Backends', () => {
       expect(await backends.checkTask(call({ model: 'l' }))).toEqual({ ok: false, reason: '正在启动引擎', starting: true })
     })
 
+    it('a task waits for the engine that can do it while that one is busy starting, and is told so rather than refused', async () => {
+      const backends = tasks({ active: [r], local: [], cloud: [] }, { check: vi.fn() })
+      const listed = { models: [cut('l')], capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+      backends.catalog('local', { ...listed, ready: false, busy: '正在识别模型文件（1/2）' })
+      const waits = { why: '正在等待本机启动' }
+      expect(await backends.checkTask(call())).toEqual({ ok: true, waits, shown: { 'remove-background': null } })
+    })
+
+    it('an engine whose plugin stopped for good is not said to be starting', async () => {
+      const backends = tasks({ active: [r], local: [], cloud: [] }, { check: vi.fn() })
+      backends.catalog('local', null)
+      expect(backends.info(OWNER).backends.find((b) => b.id === 'local')?.problem).toBe('引擎没有启动')
+    })
+
     it('a task is refused as offered by none, not as still to come, once a backend that never reported has dropped out', async () => {
       const backends = tasks({ active: [r], cloud: [] }, { check: vi.fn() })
       backends.catalog('local', null)

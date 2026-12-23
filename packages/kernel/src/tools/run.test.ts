@@ -118,6 +118,7 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   vi.useRealTimers()
+  vi.restoreAllMocks()
   await session.close()
   await rm(dir, { recursive: true, force: true })
 })
@@ -314,6 +315,28 @@ describe('wait_for_run', () => {
     expect(result.text.match(/picreation:\/\/asset\/[0-9a-f]{64}\.png/g)).toHaveLength(5)
     expect(result.text).toContain('1 more are only linked')
     expect(result.images?.map((i) => i.mime)).toEqual(Array(4).fill('image/webp'))
+  })
+
+  it('links every picture a run of edit steps made, with what the run cost once', async () => {
+    const { nodes, call } = await setup(['local'])
+    await call('generate', { items: ['p1'] })
+    await call('wait_for_run', { runs: ['r1'] })
+    const step = { id: 's', on: true, kind: 'acme.steps:redraw', version: 1, settings: {} }
+    session.execute({ command: 'image.setSteps', args: { id: nodes[0], steps: [step] } }, undefined)
+    await call('look', {})
+    vi.spyOn(backends.steps, 'contribution').mockReturnValue(null)
+    vi.spyOn(backends.steps, 'check').mockResolvedValue([{ id: 's', costs: [] }])
+    vi.spyOn(backends.steps, 'run').mockImplementation(async (job, hooks) => {
+      const outputs = [10, 20].map((r) => ({ path: join(dir, `edited-${r}.png`), kind: 'image' as const, width: 64, height: 64 }))
+      for (const [i, { path }] of outputs.entries())
+        await sharp({ create: { width: 64, height: 64, channels: 3, background: { r: 10 * i, g: 0, b: 0 } } }).toFile(path)
+      await hooks.store(job.steps[0]!, { outputs }, job.input.asset, [yuan(0.2)])
+    })
+    await call('generate', { items: ['p1'], what: 'steps' })
+    const { text, images } = await call('wait_for_run', { runs: ['r2'] })
+    expect([text.match(/2 new results/)?.length, text.match(/picreation:/g)?.length, text.match(/cost/g)?.length, images?.length]).toEqual([
+      1, 2, 1, 2,
+    ])
   })
 
   it('gives up at its timeout and says which runs are still under way', async () => {

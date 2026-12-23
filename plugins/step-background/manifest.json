@@ -7,7 +7,7 @@
   "description": "编辑步骤「抠图」：把主体抠出来，放在透明、白色或黑色背景上。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/step-background",
-  "engines": { "@picreation/plugin-api": "^0.7.0" },
+  "engines": { "@picreation/plugin-api": "^0.7.3" },
   "host": "host/index.ts",
   "contributes": {
     "editSteps": [
@@ -15,12 +15,14 @@
         "id": "remove-background",
         "name": "抠图",
         "description": "把主体抠出来，背景换成透明或纯色",
+        "icon": "cutout",
+        "group": "separate",
+        "order": 1,
         "hue": 170,
         "version": 1,
         "media": ["image"],
         "needs": ["remove-background"],
         "settings": {
-          "model": { "type": "model", "title": "模型", "task": "remove-background" },
           "background": {
             "type": "choice",
             "title": "背景",
@@ -29,7 +31,8 @@
               { "value": "white", "title": "白色" },
               { "value": "black", "title": "黑色" }
             ]
-          }
+          },
+          "model": { "type": "model", "title": "模型", "task": "remove-background" }
         },
         "defaults": { "model": "", "background": "transparent" },
         "agent": {

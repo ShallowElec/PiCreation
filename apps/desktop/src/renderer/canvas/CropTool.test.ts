@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { dragCrop, draggedCrop, fitRatio, type Crop } from './CropTool'
+import { dragCrop, draggedCrop, fitRatio, turnCrop, unturnCrop, type Crop } from './CropTool'
 
 const crop = (x: number, y: number, w: number, h: number): Crop => ({ x, y, w, h })
 /** `c` to six places, so shares worked out by different sums compare equal. */
@@ -73,4 +73,14 @@ it.each([
   ['16:9 on 1920×1080', 16 / 9, 1920 / 1080],
 ])('a ratio the whole picture already has leaves no crop: %s', (_, ratio, aspect) => {
   expect(fitRatio(null, ratio, aspect)).toBeNull()
+})
+
+it.each([
+  ['turned clockwise, its top left corner is at the top right', { rotate: 90, flip: false }, crop(0.75, 0, 0.25, 0.5)],
+  ['turned and then mirrored, it is at the top left again', { rotate: 90, flip: true }, crop(0, 0, 0.25, 0.5)],
+  ['on its head, it is at the bottom right', { rotate: 180, flip: false }, crop(0.5, 0.75, 0.5, 0.25)],
+])('a crop is drawn where its part of the picture shows, and saved where it was: %s', (_, turned, shown) => {
+  const part = crop(0, 0, 0.5, 0.25)
+  expect(turnCrop(part, turned)).toEqual(shown)
+  expect(unturnCrop(shown, turned)).toEqual(part)
 })
