@@ -63,8 +63,9 @@ const runs = (kernel: Kernel, match: (runs: RunState[]) => boolean) =>
 
 /** The state the fake handed over for the job it was given, as the kernel keeps it. */
 async function keptJob(): Promise<string> {
-  const files = await readdir(join(dir, 'data', 'runs'))
-  const kept = JSON.parse(await readFile(join(dir, 'data', 'runs', files[0] ?? ''), 'utf8')) as { state?: { id: string } }[]
+  // Beside it a next state may be on its way to disk, in a file that takes its name.
+  const file = (await readdir(join(dir, 'data', 'runs'))).find((name) => name.endsWith('.json')) ?? ''
+  const kept = JSON.parse(await readFile(join(dir, 'data', 'runs', file), 'utf8')) as { state?: { id: string } }[]
   return kept[0]?.state?.id ?? ''
 }
 
