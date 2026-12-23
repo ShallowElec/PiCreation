@@ -26,6 +26,7 @@ import { envProxy } from './download'
 import { Downloads } from './downloads'
 import { FileStore } from './fileStore'
 import { EditSteps } from './editSteps'
+import { embeddedPrompt } from './embedded'
 import { ownFfmpeg, workerFfmpeg } from './film/ffmpeg'
 import { FORMAT } from './formats'
 import { GpuArbiter } from './gpu/arbiter'
@@ -45,6 +46,9 @@ import { SshHome } from './machines/ssh'
 import { freePort } from './machines/sshTransport'
 import { MachineServing } from './machines/serving'
 import { ServerTunnels } from './machines/tunnels'
+import { ffmpegIndexers, type FfmpegRuns } from './materials/ffmpeg'
+import { Materials } from './materials/materials'
+import { IndexerProcess } from './materialsIndexer'
 import { mcpHandler } from './mcp/server'
 import { skillsIn } from './mcp/skills'
 import { ModelLibrary } from './modelLibrary'
@@ -62,7 +66,7 @@ import { givenArgs, ownFolder, shownError, shownResult } from './ownFolder'
 import { Grants } from './permissions'
 import { CATALOG_URL, PluginCatalog } from './pluginCatalog'
 import { personalCredentials, PluginManager } from './pluginManager'
-import { ProcessSupervisor } from './processes'
+import { ProcessSupervisor, runSpecSchema } from './processes'
 import { PrefsStore } from './prefs'
 import { PROJECT_FILE } from './project'
 import { Projects } from './projects'
@@ -91,6 +95,7 @@ import { firstRunRoutes } from './routes/firstRun'
 import { logsRoutes } from './routes/logs'
 import { collaborationRoutes } from './routes/collaboration'
 import { machinesRoutes } from './routes/machines'
+import { materialsRoutes } from './routes/materials'
 import { modelsRoutes } from './routes/models'
 import { pluginsRoutes } from './routes/plugins'
 import { projectRoutes } from './routes/project'
@@ -132,6 +137,7 @@ import {
 import { filmUnderWay } from './shared/filmExport'
 import { isPictureAsset, runnableModels } from './shared/image'
 import { statusProblem } from './shared/http'
+import { materialsCalls } from './shared/calls/materials'
 import type { DownloadsState, NetSettings } from './shared/models'
 import type { FirstRunInfo } from './shared/firstRun'
 import { onHosts } from './shared/sites'
@@ -373,6 +379,12 @@ export interface Kernel extends Api {
   thumbnailAt(asset: string, path: string, width: ThumbWidth): Promise<Uint8Array | null>
   /** A WebP of a picture of the project `key` names in the last `listProjects`, as `thumbnail` makes; null for any other. */
   libraryThumbnail(key: string, asset: string, width: ThumbWidth): Promise<Uint8Array | null>
+  /** Keeps a file, the body of `POST /materials`, for `addMaterials`; returns its upload id. */
+  uploadMaterial(body: AsyncIterable<Uint8Array>): Promise<string>
+  /** The file `hash` of 素材库 and the media type it is served as (`Materials.file`). */
+  materialFile(hash: string): ReturnType<Materials['file']>
+  /** A WebP of a file of 素材库 (`Materials.thumbnail`). */
+  materialThumbnail(hash: string, width: ThumbWidth): ReturnType<Materials['thumbnail']>
   /** Who holds `token`, the launch token or one made since; null for an unknown, revoked or expired one. */
   authenticate(token: string): Principal | null
   /** Redeems a pairing code for a device's token; null for a code that is wrong, used, void or expired. */
@@ -409,13 +421,16 @@ const SWEEP_MS = 60 * 60 * 1000
 const FAKE_PLUGIN = 'picreation.fake-backend'
 /** How often, in ms, a worker tells its clients what its people see of it, at most. */
 const SERVER_EVERY_MS = 1000
+/** How often, in ms, pages are told how 素材库 stands, at most: adding a folder of pictures changes it for each. */
+const MATERIALS_EVERY_MS = 1000
 /** How long a person's download waits for the server's worker to answer before they hear it cannot be reached. */
 const SERVER_REACH_MS = 60_000
 const RUNTIMES_OWNED = '服务器的运行环境由所有者管理'
 const MACHINES_OWNED = '服务器由所有者管理'
+const NO_MATERIALS = '不支持：服务器上还不能使用素材库'
 /**
- * The calls a kernel that runs on a server's worker refuses, and why: the runtimes are the worker's, and its one
- * machine is the server, which only its owner sets up.
+ * The calls a kernel that runs on a server's worker refuses, and why: the runtimes are the worker's, its one machine
+ * is the server, which only its owner sets up, and a library of one person's is not the project's to open.
  */
 const SERVER_OWNED = {
   componentInstall: RUNTIMES_OWNED,
@@ -442,6 +457,7 @@ const SERVER_OWNED = {
   machineServe: MACHINES_OWNED,
   machineOwnerInvite: MACHINES_OWNED,
   machineServerUpdate: MACHINES_OWNED,
+  ...Object.fromEntries(Object.keys(materialsCalls).map((name) => [name, NO_MATERIALS])),
 } satisfies Partial<Record<keyof typeof CALLS, string>>
 
 /**
@@ -666,12 +682,17 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   })
   // One probe for the runtimes and the plugins, so the driver is asked once for both.
   const gpu = new Gpu(thisMachine)
+  let ffmpegPath: string | undefined
   const components = new Components(
     join(dataDir, 'components'),
     network,
     (list) => {
       emit('components', list)
       idle?.activity()
+      const path = list.find((component) => component.id === 'ffmpeg')?.path
+      // Files of 素材库 may have waited for it.
+      if (path !== undefined && path !== ffmpegPath) materials.read()
+      ffmpegPath = path
     },
     // Only a plugin's `need` waits for a plugin, and none runs before `plugins` is made below.
     { declared: () => contributions.list('components', { enabled: true }), settled: (plugin) => plugins.settled(plugin) },
@@ -760,6 +781,36 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       error: (message) => logs.add('kernel', 'error', message),
     },
     network,
+  )
+  const indexer = new IndexerProcess((message) => logs.add('kernel', 'warn', message))
+  const ffmpeg: FfmpegRuns = {
+    need: (fits) => components.found('ffmpeg', fits),
+    run: (spec, heard) =>
+      processes.run({ id: 'picreation.materials', nice: 19, quiet: true }, randomUUID(), runSpecSchema.parse(spec), heard),
+    picture: (request) => indexer.ask(request),
+  }
+  const materials = new Materials({
+    dir: join(dataDir, 'materials'),
+    own: dataDir,
+    indexers: [indexer, ...ffmpegIndexers(ffmpeg)],
+    hash: (path, bytes) => indexer.hash(path, bytes),
+    whole: (path, to) => indexer.whole(path, to),
+    projects: () => projects.list(OWNER),
+    made: async (file, type) => {
+      // The plugins that read it may still be starting.
+      await launched.promise
+      const readers = contributions.list('importers', { enabled: true }).filter((importer) => importer.data.keeps === false)
+      await Promise.all(readers.map((importer) => plugins.settled(importer.plugin)))
+      return embeddedPrompt(formats, file, type)
+    },
+    changed: () => materialsNews.changed(),
+    warn: (message) => logs.add('kernel', 'warn', message),
+  })
+  const materialsNews = atMostEvery(
+    MATERIALS_EVERY_MS,
+    async () => emit('materials', materials.state()),
+    (error) =>
+      logs.add('kernel', 'warn', `could not tell how the library stands: ${error instanceof Error ? error.message : String(error)}`),
   )
   // Checks and runs edit steps in their plugins' processes, and answers the redraws and engine calls those runs make.
   const steps = new EditSteps({
@@ -858,6 +909,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   let bundled: Promise<Bundle> | null = null
   /** The plugins were looked for, which the bundle waits for: machines connect before, and one made then would lack them. */
   const discovered = Promise.withResolvers<void>()
+  /** Settles once the plugins' processes were started. */
+  const launched = Promise.withResolvers<void>()
   const plugins: PluginManager = new PluginManager({
     dataDir,
     base,
@@ -1219,6 +1272,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     async moved(from, to) {
       await shares.move(from, to)
       await KeptRuns.move(dataDir, from, to)
+      await materials.results.move(from, to)
     },
     warn: (message) => logs.add('kernel', 'warn', message),
   })
@@ -1333,6 +1387,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     tunnels,
     downloads,
     library,
+    materials,
     queue,
     shares,
     plugins,
@@ -1404,6 +1459,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...backendsRoutes(parts),
     ...pluginsRoutes(parts),
     ...modelsRoutes(parts),
+    ...materialsRoutes(parts),
     ...downloadsRoutes(parts),
     ...componentsRoutes(parts),
     ...filesRoutes(parts),
@@ -1600,6 +1656,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       const path = projects.pictureOf(key, asset)
       return path ? thumbnailAt(asset, path, width) : null
     },
+    uploadMaterial: (body) => materials.upload(body),
+    materialFile: (hash) => materials.file(hash),
+    materialThumbnail: (hash, width) => materials.thumbnail(hash, width),
     download: (id) => prepared.get(id),
     share: (id, key) => shares.open(id, key),
     // A worker's clients other than the owner's computer hold tokens of their own (`workerClients.ts`).
@@ -1635,6 +1694,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       // Nobody is left to answer, and a waiting timer would hold the process open for minutes.
       asks.cancel(() => true)
       await part('the agents', mcp.close())
+      materialsNews.stop()
+      // Before the plugins stop, whose importers tell the recipe of the file being read: it is not entered without one, but
+      // read again at the next start.
+      const materialsClosed = materials.close().then(() => indexer.close())
       // The plugins and the machines stop first, so no backend hears its runs cancelled: they are kept and picked up at
       // the next start. The session closes in the same tick, before its runs hear their requests fail, so it keeps them
       // rather than forgetting them as failed.
@@ -1652,6 +1715,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       await part('the downloads', queue.close())
       await part('the check for updates', updates.close())
       await part('the model library', library.close())
+      await part('the library of materials', materialsClosed)
       await part('the Python environments', envs.close())
       await part('the plugins’ calls', requests.close())
       await part('the log', logs.close())
@@ -1780,6 +1844,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   await updates.load()
   // The server's models are its worker's, which its machine lists; this machine's folders are not looked through.
   if (!clientOf) await library.load()
+  if (!gateway && !clientOf && !options.worker) await materials.open()
   updates.start()
   void projects
     .sweep()
@@ -1814,6 +1879,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     .catch((error: unknown) =>
       logs.add('kernel', 'error', `could not load the plugins: ${error instanceof Error ? error.message : String(error)}`),
     )
+    .finally(() => launched.resolve())
   await idle?.load()
   await usage?.load()
   await gpuRate?.load()

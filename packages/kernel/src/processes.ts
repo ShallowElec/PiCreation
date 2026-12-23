@@ -212,6 +212,11 @@ export interface ProcessOwner {
   nice?: number
   /** What the log is to say for a line of theirs; the line itself when not given. */
   words?(line: string): string
+  /**
+   * Whether what its programs say is kept in the tail alone, which names what failed: going through a damaged file, a
+   * program says thousands of lines.
+   */
+  quiet?: true
 }
 
 export interface ProcessDeps {
@@ -245,6 +250,19 @@ interface Launched {
   ending?: string
   /** Set once its stdin can no longer be written: it closed it, or exited. */
   stdinError?: Error
+}
+
+/**
+ * Has `child` give way to others as much as `nice` counts. Before it has threads of its own: on Linux each has a priority,
+ * the one of the thread that made it.
+ */
+export function giveWay(child: ChildProcess, nice: number, warn: (message: string) => void): void {
+  try {
+    // A kernel that gives way itself may not have its programs give way less.
+    if (child.pid !== undefined) setPriority(child.pid, Math.max(nice, getPriority()))
+  } catch (error) {
+    warn(`runs at the usual priority: ${error instanceof Error ? error.message : String(error)}`)
+  }
 }
 
 /** Whether it has not ended yet. */
@@ -313,16 +331,6 @@ class Launcher {
     this.#deps.log(this.#owner.id, level, this.#owner.words?.(message) ?? message)
   }
 
-  /** Before the program has threads of its own: on Linux each has a priority, the one of the thread that made it. */
-  #giveWay(pid: number, nice: number): void {
-    try {
-      // A kernel that gives way itself may not have its programs give way less.
-      setPriority(pid, Math.max(nice, getPriority()))
-    } catch (error) {
-      this.log('warn', `process ${pid} runs at the usual priority: ${error instanceof Error ? error.message : String(error)}`)
-    }
-  }
-
   /** Base environment, then the Net service's, then the libraries' folders, then the spec's own. */
   async environment(spec: z.infer<typeof runSpecSchema>): Promise<Env> {
     let env: Env = { ...pluginEnvironment(), ...(await this.#deps.net.env(spec.net ?? [])) }
@@ -350,7 +358,7 @@ class Launcher {
       if (!exitHooked) process.on('exit', killLive)
       exitHooked = true
       live.add(child)
-      if (this.#owner.nice !== undefined) this.#giveWay(child.pid, this.#owner.nice)
+      if (this.#owner.nice !== undefined) giveWay(child, this.#owner.nice, (message) => this.log('warn', `${name}: ${message}`))
     }
     void ended.then(() => live.delete(child))
     // A write to a program that is going away fails (EPIPE) before its exit is seen; the next write says so.
@@ -362,7 +370,7 @@ class Launcher {
       const kept = text.slice(0, KEPT_LINE)
       l.tail.push(kept)
       if (l.tail.length > TAIL) l.tail.shift()
-      this.log(stderrLevel(kept, options?.stderr), `${name}: ${kept}`)
+      if (!this.#owner.quiet) this.log(stderrLevel(kept, options?.stderr), `${name}: ${kept}`)
     })
     return l
   }

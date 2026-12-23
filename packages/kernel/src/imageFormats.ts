@@ -34,13 +34,15 @@ export type ImporterVia = (importer: { plugin: string; id: string }, file: strin
  * Which importers `read` asks and how: those of `plugin` alone, `via` another way, for `account`. The importers elsewhere
  * are asked only for a person named, or `via`: what they read they keep, which only someone who may change the project
  * may cause. With `rejects`, a read that no importer answered, where one failed, rejects with the first failure instead
- * of answering null, for a caller that tries again later rather than does without a recipe.
+ * of answering null, for a caller that tries again later rather than does without a recipe. With `keepsNothing`, only
+ * those that declare they keep nothing of what they read are asked, for a file nobody has brought in to make from.
  */
 export interface ReadOptions {
   plugin?: string
   account?: Account
   via?: ImporterVia
   rejects?: boolean
+  keepsNothing?: boolean
 }
 
 /**
@@ -74,6 +76,8 @@ interface Asked {
   id: string
   name: string
   order: number
+  /** Whether it may keep or list something of the file; true unless it declares otherwise. */
+  keeps: boolean
   remote?: RemoteImporter
 }
 
@@ -179,16 +183,18 @@ export class ImageFormats {
     mime: string,
     use: (found: unknown, plugin: string) => T | null,
     reading: (plugin: string, ask: (file: string) => Promise<unknown>) => Promise<unknown>,
-    { plugin: of, account, via, rejects }: ReadOptions,
+    { plugin: of, account, via, rejects, keepsNothing }: ReadOptions,
   ): Promise<{ value: T; by: string } | null> {
     const here: Asked[] = this.#d.contributions
       .list('importers', { enabled: true })
       .filter((i) => i.data.mime.includes(mime))
-      .map((i) => ({ plugin: i.plugin, id: i.id, name: i.data.name, order: i.data.order ?? Infinity }))
+      .map((i) => ({ plugin: i.plugin, id: i.id, name: i.data.name, order: i.data.order ?? Infinity, keeps: i.data.keeps ?? true }))
     const elsewhere: Asked[] = (account || via ? (this.#d.remote?.() ?? []) : [])
       .filter((i) => i.mime.includes(mime))
-      .map((i) => ({ plugin: i.plugin, id: i.id, name: i.name, order: i.order ?? Infinity, remote: i }))
-    const importers = [...here, ...elsewhere].filter((i) => of === undefined || i.plugin === of).sort((a, b) => a.order - b.order || 0)
+      .map((i) => ({ plugin: i.plugin, id: i.id, name: i.name, order: i.order ?? Infinity, keeps: true, remote: i }))
+    const importers = [...here, ...elsewhere]
+      .filter((i) => (of === undefined || i.plugin === of) && !(keepsNothing && i.keeps))
+      .sort((a, b) => a.order - b.order || 0)
     const failures: unknown[] = []
     for (const importer of importers) {
       const ask = (file: string) =>

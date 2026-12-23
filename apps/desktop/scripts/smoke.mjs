@@ -1,8 +1,8 @@
 // Checks the app `pnpm dist` left unpacked in dist/ on this OS, the way it ships: the kernel on the bundled Node loads
 // sharp and looks for the runtimes (CUDA included, which must report no GPU rather than throw), and the packaged
-// executable opens its canvas. On macOS the FFmpeg that comes with the app also makes a film with every encoder an export
-// may use. Exits non-zero naming the step that failed.
-import { execFile, spawn } from 'node:child_process'
+// executable opens its canvas, on Windows with no console window beside it. On macOS the FFmpeg that comes with the app
+// also makes a film with every encoder an export may use. Exits non-zero naming the step that failed.
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -150,6 +150,17 @@ async function xServer() {
   return { display, stop: () => server.kill() }
 }
 
+/** The windows on Windows' screen, each as its handle and class; not by program, as one terminal shows many consoles. */
+function onScreen() {
+  const list = [
+    'Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes',
+    '$all = [Windows.Automation.Condition]::TrueCondition',
+    '[Windows.Automation.AutomationElement]::RootElement.FindAll("Children", $all).Current |',
+    'ForEach-Object { "$($_.NativeWindowHandle) $($_.ClassName)" }',
+  ].join('\n')
+  return execFileSync('powershell', ['-NoProfile', '-Command', list], { encoding: 'utf8' }).split(/\r?\n/).filter(Boolean)
+}
+
 const cleanups = []
 try {
   const { executable, resources } = await step('find the packaged app', packaged)
@@ -199,6 +210,7 @@ try {
     for (const name of ['XDG_SESSION_TYPE', 'WAYLAND_DISPLAY', 'ELECTRON_OZONE_PLATFORM_HINT']) delete env[name]
   }
   await step('open the current project from the packaged app’s home page', async () => {
+    const before = windows ? onScreen() : []
     const app = await electron.launch({ executablePath: executable, env, timeout: START_TIMEOUT })
     try {
       const window = await app.firstWindow()
@@ -213,6 +225,10 @@ try {
           return components.find(({ id }) => id === 'ffmpeg').state
         })
         if (state !== 'bundled') throw new Error(`the FFmpeg the app came with is not the one it uses: ${state}`)
+      }
+      if (windows) {
+        const opened = onScreen().filter((other) => !before.includes(other))
+        if (!/^\d+ Chrome_WidgetWin_1$/.test(opened.join())) throw new Error(`not the app’s window alone opened: ${opened.join(', ')}`)
       }
     } finally {
       await app.close()

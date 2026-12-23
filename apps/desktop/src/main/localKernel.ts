@@ -72,6 +72,14 @@ export class LocalKernel {
     })
   }
 
+  /** Stops the kernel whatever relies on it: the app is about to restart into an update. */
+  stop(): Promise<void> {
+    return this.#step(async () => {
+      this.#running = false
+      await this.#d.stop()
+    })
+  }
+
   /** Stops the kernel if the window shows a server and nothing else relies on it. */
   settle(): Promise<void> {
     return this.#step(async () => {

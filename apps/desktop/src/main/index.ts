@@ -130,6 +130,14 @@ const updates = new Updates(
   },
   rollbackKernel,
   () => theWindow.window,
+  {
+    ask: () => quitQuestion.ask(),
+    stop: () => {
+      hideWindows()
+      return localKernel.stop()
+    },
+    reopen: () => void openWindow(null).catch(cannotStart),
+  },
 )
 const proxies = trackSessions(app, () => session.defaultSession)
 
@@ -166,7 +174,7 @@ const older = (a: string, b: string) => {
 /** Refuses a Node the kernel cannot run on, with words for the user, before the kernel fails in some less clear way. */
 async function checkNode(node: string): Promise<void> {
   const minimum = kernelPackage.engines.node.match(/\d+(\.\d+)*/)?.[0] ?? '0'
-  const version = await promisify(execFile)(node, ['-p', 'process.versions.node']).then(
+  const version = await promisify(execFile)(node, ['-p', 'process.versions.node'], { windowsHide: true }).then(
     ({ stdout }) => stdout.trim(),
     () => {
       throw new Error(`找不到 Node（${node}）。PiCreation 需要 Node ${minimum} 或更高版本，可以用 PICREATION_NODE 指定它的路径。`)
@@ -247,6 +255,9 @@ async function startKernel(token: string, asked: number): Promise<number> {
   ]
   // The token goes in the environment, which only this user can read, not in the arguments, which anyone can list.
   const env = { ...process.env, PICREATION_TOKEN: token }
+  // Windows opens a console window for a console program whose parent has no console to share, which the app has not; what
+  // the kernel starts shares the kernel's. `fork` hands this on to `spawn`, though its types leave it out.
+  const hidden = { windowsHide: true }
   // Its output joins the app's own, so the kernel's and the plugins' logs are where the app's are.
   const child = fork(kernelEntry(), args, {
     execPath: node,
@@ -255,6 +266,7 @@ async function startKernel(token: string, asked: number): Promise<number> {
     // Not 'advanced': V8's structured clone format differs between Electron's V8 and the kernel's Node, and the kernel
     // could not read anything the shell sent, its shutdown and keychain answers included.
     serialization: 'json',
+    ...hidden,
   })
   kernel = child
   return new Promise((resolve, reject) => {
@@ -288,6 +300,20 @@ function stopKernel(): Promise<void> {
   const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
   if (child.connected) child.send({ type: 'shutdown' } satisfies ShellMessage)
   return exited
+}
+
+/** Hides the windows while the kernel stops, as its last save can take a while and they would still send it edits. */
+function hideWindows(): void {
+  for (const open of BrowserWindow.getAllWindows()) open.hide()
+}
+
+/**
+ * Says why there is no kernel, and quits: without one there is nothing to show, and a window whose page did not load
+ * stays black.
+ */
+function cannotStart(error: unknown): void {
+  showFailure('PiCreation 无法启动', error instanceof Error ? error.message : String(error))
+  app.quit()
 }
 
 /** How long quitting, or a window moved to a server, waits for the kernel to say what goes on. */
@@ -731,8 +757,7 @@ app.on('before-quit', (event) => {
   event.preventDefault()
   if (quitting || !quitQuestion.answered()) return
   quitting = true
-  // The save can take a while; a window left open would send edits to a kernel that is stopping.
-  for (const open of BrowserWindow.getAllWindows()) open.hide()
+  hideWindows()
   kernel.once('exit', () => app.quit())
   // A kernel that already lost its channel is on its way out by itself.
   if (kernel.connected) kernel.send({ type: 'shutdown' } satisfies ShellMessage)
@@ -745,7 +770,8 @@ app.on('before-quit', (event) => {
 const proxying = app.isPackaged && process.argv.slice(1).find((arg) => !arg.startsWith('-')) === 'mcp'
 
 if (proxying) {
-  const proxy = spawn(nodeBinary(), [kernelEntry(), ...process.argv.slice(process.argv.indexOf('mcp'))], { stdio: 'inherit' })
+  const args = [kernelEntry(), ...process.argv.slice(process.argv.indexOf('mcp'))]
+  const proxy = spawn(nodeBinary(), args, { stdio: 'inherit', windowsHide: true })
   proxy.once('error', (error) => {
     console.error('[mcp] could not start the proxy:', error)
     app.exit(1)
@@ -799,10 +825,5 @@ if (proxying) {
         await choose(current.id)
       } else await openWindow(current ?? null)
     })
-    .catch((error: unknown) => {
-      // Without a kernel there is nothing to show, and a window whose page did not load stays black: say why instead
-      // of running on like that.
-      showFailure('PiCreation 无法启动', error instanceof Error ? error.message : String(error))
-      app.quit()
-    })
+    .catch(cannotStart)
 }
