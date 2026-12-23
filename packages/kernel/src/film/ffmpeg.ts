@@ -21,8 +21,11 @@ export class NoFfmpeg extends KernelError {
   }
 }
 
-/** Finds the FFmpeg in use, downloaded first when there is none; rejects with `NoFfmpeg`, and has the log hear why. */
-export type FindFfmpeg = () => Promise<FilmTools>
+/**
+ * Finds the FFmpeg in use, downloaded first when there is none, unless `fetch` is false; rejects with `NoFfmpeg`, and has the
+ * log hear why.
+ */
+export type FindFfmpeg = (fetch?: boolean) => Promise<FilmTools>
 
 /** How long the worker may take to be reached: one that starts again is back in seconds, and a person waits for the answer. */
 const REACH_MS = 10_000
@@ -32,25 +35,30 @@ const missing = (state: keyof typeof WHY, error: unknown, logs: Pick<Logs, 'add'
   return new NoFfmpeg(state)
 }
 
-export function ownFfmpeg(components: Pick<Components, 'found'>, logs: Pick<Logs, 'add'>): FindFfmpeg {
-  return () =>
-    components.found('ffmpeg').catch((error: unknown) => {
+export function ownFfmpeg(components: Pick<Components, 'found' | 'present'>, logs: Pick<Logs, 'add'>): FindFfmpeg {
+  return async (fetch = true) => {
+    const found = await (fetch ? components.found('ffmpeg') : components.present('ffmpeg')).catch((error: unknown) => {
       throw missing('uninstalled', error, logs)
     })
+    if (!found) throw new NoFfmpeg('uninstalled')
+    return found
+  }
 }
 
 export function workerFfmpeg(reach: (signal: AbortSignal) => Promise<WorkerClient>, logs: Pick<Logs, 'add'>): FindFfmpeg {
   let last: FilmTools | undefined
-  return async () => {
+  return async (fetch = true) => {
     const worker = await reach(AbortSignal.timeout(REACH_MS)).catch((error: unknown) => {
       throw missing('disconnected', error, logs)
     })
-    let found: FilmTools | null = null
+    let found: FilmTools | null
     // Null while it still downloads.
-    while (!found)
-      found = await worker.call<FilmTools | null>('filmTools', []).catch((error: unknown) => {
+    do
+      found = await worker.call<FilmTools | null>('filmTools', [fetch]).catch((error: unknown) => {
         throw missing(error instanceof Unreachable ? 'disconnected' : 'uninstalled', error, logs)
       })
+    while (!found && fetch)
+    if (!found) throw new NoFfmpeg('uninstalled')
     // The same object while it stays the same: which encoder works for a film is remembered by the list it is in.
     if (!last || !equal(last, found)) last = found
     return last

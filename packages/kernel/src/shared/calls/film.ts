@@ -27,6 +27,9 @@ export const filmCalls = {
     saved.extend({ soundId: z.string().min(1), language: z.enum(['auto', 'zh', 'en']) }),
     job,
   ).returns<string>(),
-  /** Whether a video of the project has a sound to detach. */
-  filmHasSound: call('edit', z.string().min(1)).returns<boolean>(),
+  /**
+   * Whether a video of the project has a sound to detach, which takes an FFmpeg to see. Only with `fetch`, as when a person
+   * detaches it, is one downloaded first; without, the answer is null, not known, while there is none.
+   */
+  filmHasSound: call('edit', z.string().min(1), z.boolean().optional()).returns<boolean | null>(),
 } satisfies CallTable
