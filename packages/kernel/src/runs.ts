@@ -12,7 +12,7 @@ import { z } from 'zod'
 import type { RunProgress as Progress } from './backend'
 import type { Fix } from './gpu/fixes'
 import type { BackendSummary, RunKind, RunLane, RunState } from './shared/api'
-import type { Offer, ShownPlaces } from './shared/places'
+import { givesWay, type Offer, type ShownPlaces } from './shared/places'
 import { failedAt, type FailedStep, type Link } from './shared/steps'
 import type { Account } from './shared/calls/worker'
 import { KernelError } from './shared/rpc'
@@ -49,21 +49,32 @@ export function laneAt(backend: Pick<BackendSummary, 'plugin' | 'cloud' | 'machi
 }
 
 /**
+ * What a failed run may do for money: `retry` is what trying again does where that is not the same once more, as it
+ * costs more than was shown, and `instead` what it may do besides, as it waited for an engine that did not start.
+ */
+export interface FailureOffers {
+  retry?: Offer | undefined
+  instead?: Offer | undefined
+}
+
+/**
  * A run's failure with what the kernel can do about it (gpu/fixes.ts), for a run of edit steps the step it stopped on,
- * and what trying again does where that is not the same once more, as it costs more than was shown; the queue offers the
- * fixes with the message, names the step and has the retry button do `retry`.
+ * and what the person may press for money; the queue offers the fixes with the message, names the step and has the retry
+ * button do `retry`.
  */
 export class RunFailure extends Error {
   override name = 'RunFailure'
   readonly fixes: Fix[]
   readonly step: FailedStep | undefined
   readonly retry: Offer | undefined
+  readonly instead: Offer | undefined
 
-  constructor(message: string, fixes: Fix[], step?: FailedStep, retry?: Offer) {
+  constructor(message: string, fixes: Fix[], step?: FailedStep, { retry, instead }: FailureOffers = {}) {
     super(message)
     this.fixes = fixes
     this.step = step
     this.retry = retry
+    this.instead = instead
   }
 }
 
@@ -146,9 +157,8 @@ interface Job {
 }
 
 /**
- * A failed run as it is kept across a restart (`KeptRuns`): what it did, why, the step it stopped on, what its retry
- * button does when not the same once more (`RunFailure.retry`), the lane it was in as `shownLane` tells it, and for a
- * generation, what its node was made from (`RunHooks.madeFrom`). `interrupted` marks a run the app stopped rather than one that failed, as one it was closed on.
+ * A failed run as it is kept across a restart (`KeptRuns`): what it did, why, the step it stopped on, what it may do
+ * for money (`FailureOffers`), the lane it was in as `shownLane` tells it, and for a generation, what its node was made from (`RunHooks.madeFrom`). `interrupted` marks a run the app stopped rather than one that failed, as one it was closed on.
  */
 export interface FailedRun {
   node: string
@@ -156,6 +166,7 @@ export interface FailedRun {
   message: string
   step?: FailedStep
   retry?: Offer
+  instead?: Offer
   lane?: Lane
   from?: unknown
   interrupted?: true
@@ -181,6 +192,8 @@ interface Running {
   preview?: { png: Uint8Array; count: number }
   /** Settles once the run has ended, however it ended. */
   ended?: Promise<void>
+  /** Called off for another run of its node, which starts once it has ended (`start`). */
+  replaced?: true
 }
 
 export class RunQueue {
@@ -202,7 +215,8 @@ export class RunQueue {
 
   states(): RunState[] {
     const states: RunState[] = []
-    for (const { job, progress, preview } of this.#running)
+    for (const { job, progress, preview, replaced } of this.#running) {
+      if (replaced) continue
       states.push({
         node: job.node,
         state: 'running',
@@ -220,6 +234,7 @@ export class RunQueue {
         ...(progress.waits ? { waits: progress.waits } : {}),
         ...shownLane(job),
       })
+    }
     // A run waiting for the picture a run ahead of it makes starts when that run ends, not when its lane frees a slot,
     // unless that run is ahead of it in its own one-at-a-time lane, where the two are the same.
     const ahead = new Map(this.#running.map(({ job }) => [job.node, job.lane.id]))
@@ -250,7 +265,7 @@ export class RunQueue {
         ...(held ? { held } : {}),
       })
     }
-    for (const [node, { kind, message, fixes, step, retry, lane, interrupted }] of this.#holding())
+    for (const [node, { kind, message, fixes, step, retry, instead, lane, interrupted }] of this.#holding())
       states.push({
         node,
         state: 'failed',
@@ -259,6 +274,7 @@ export class RunQueue {
         ...(fixes.length ? { fixes: fixes.map(shownFix) } : {}),
         ...(step ? { step } : {}),
         ...(retry === undefined ? {} : { retry }),
+        ...(instead === undefined ? {} : { instead }),
         ...(lane ? { lane } : {}),
         ...(interrupted ? { interrupted } : {}),
       })
@@ -298,12 +314,20 @@ export class RunQueue {
     return this.#runningOf(node)?.preview?.png ?? null
   }
 
-  /** Queues each node not already queued or running; a node runs one thing at a time, whatever its kind. */
-  start(nodes: string[], kind: RunKind = 'generate', origin?: RunOrigin): void {
+  /**
+   * Queues each node not already queued or running; a node runs one thing at a time, whatever its kind. A run that gives
+   * way to one going where `shown` says (`givesWay`) is called off for it.
+   */
+  start(nodes: string[], kind: RunKind = 'generate', origin?: RunOrigin, shown?: ShownPlaces): void {
     // Every caller that starts a run knows who for, so one that does not is the kernel's bug, not the person's mistake.
     if (this.#hooks.accountNeeded && origin?.account === undefined)
       throw new KernelError('invalid', 'a run must name the account it is for')
     for (const node of nodes) {
+      const before = this.#runningOf(node)
+      if (before && shown && givesWay(before.progress.waits, shown)) {
+        before.replaced = true
+        before.abort.abort(new Error('cancelled'))
+      }
       if (this.#has(node)) continue
       this.#failed.delete(node)
       const seq = this.#next(node)
@@ -360,12 +384,13 @@ export class RunQueue {
    * long gone.
    */
   failures(): FailedRun[] {
-    return [...this.#failed].map(([node, { kind, message, step, retry, lane, from, interrupted }]) => ({
+    return [...this.#failed].map(([node, { kind, message, step, retry, instead, lane, from, interrupted }]) => ({
       node,
       kind,
       message,
       ...(step ? { step } : {}),
       ...(retry === undefined ? {} : { retry }),
+      ...(instead === undefined ? {} : { instead }),
       ...(lane ? { lane } : {}),
       ...(from === undefined ? {} : { from }),
       ...(interrupted ? { interrupted } : {}),
@@ -447,7 +472,7 @@ export class RunQueue {
   }
 
   #runningOf(node: string): Running | undefined {
-    return this.#running.find((r) => r.job.node === node)
+    return this.#running.find((r) => r.job.node === node && !r.replaced)
   }
 
   #jobOf(run: Run): Job | undefined {
@@ -475,17 +500,6 @@ export class RunQueue {
     queueMicrotask(() => this.#pump())
   }
 
-  /**
-   * Cancels the run of `node` while it waits for an engine, once `shown` has a place it offers instead
-   * (`EngineWait.instead`): the person pressed that, which starts a run of its own. Resolves once it is out of the way.
-   */
-  async giveWay(node: string, shown: ShownPlaces): Promise<void> {
-    const run = this.#runningOf(node)
-    if (!run || !Object.keys(run.progress.waits?.instead?.places ?? {}).some((task) => shown[task])) return
-    this.cancel(node)
-    await run.ended
-  }
-
   #changed(): void {
     const states = this.states()
     this.#listed = states.flatMap((s) => (s.state === 'failed' ? [s.node] : [])).join('\n')
@@ -495,8 +509,8 @@ export class RunQueue {
 
   /**
    * Starts each waiting run whose lane has a slot free, in the order asked, unless a run ahead of it is making a picture
-   * it reads; one that waits keeps its place in its lane, and the runs after it there wait too. A held run neither
-   * starts nor keeps the runs after it waiting.
+   * it reads or the one it takes the place of has not ended; one that waits keeps its place in its lane, and the runs
+   * after it there wait too. A held run neither starts nor keeps the runs after it waiting.
    */
   #pump(): void {
     const busy = new Map<string, number>()
@@ -505,7 +519,7 @@ export class RunQueue {
     for (const job of [...this.#waiting]) {
       if (job.paused) continue
       const taken = busy.get(job.lane.id) ?? 0
-      const reading = job.reads.some((node) => ahead.has(node))
+      const reading = [job.node, ...job.reads].some((node) => ahead.has(node))
       ahead.add(job.node)
       if (reading) busy.set(job.lane.id, job.lane.slots)
       if (reading || taken >= job.lane.slots) continue
@@ -546,6 +560,7 @@ export class RunQueue {
             ...(job.from === undefined ? {} : { from: job.from }),
             ...(error instanceof RunFailure && error.step ? { step: error.step } : {}),
             ...(error instanceof RunFailure && error.retry !== undefined ? { retry: error.retry } : {}),
+            ...(error instanceof RunFailure && error.instead !== undefined ? { instead: error.instead } : {}),
           })
       })
       .finally(() => {

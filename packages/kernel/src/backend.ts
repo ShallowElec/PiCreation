@@ -2076,7 +2076,10 @@ export class Backends {
     if (first) progress({ fraction: 0 })
     const chosen = this.#choose(call)
     if (typeof chosen === 'string') throw new Error(chosen)
-    if (!isChosen(chosen)) throw new Error(`「${chosen.waitsFor}」仍在启动：稍后重试`)
+    if (!isChosen(chosen)) {
+      const { instead } = await this.#wait(call, chosen, check)
+      throw new RunFailure(`「${chosen.waitsFor}」仍在启动：稍后重试`, [], undefined, { instead })
+    }
     const refused = await this.#notAgreed(call, chosen, () => check(chosen))
     if (refused) throw refused
     return chosen
@@ -2128,7 +2131,7 @@ export class Backends {
       `重试${to === undefined ? '' : `将改用「${to}」，`}${cost ? `约 ${money(cost)}` : '按其价格计费'}。${why}`,
       [],
       undefined,
-      await this.#offer(call, chosen, cost, to),
+      { retry: await this.#offer(call, chosen, cost, to) },
     )
   }
 

@@ -1812,10 +1812,13 @@ describe('Backends', () => {
         await expect(running(waits?.instead?.places)).rejects.toThrow('ran on cloud')
       })
 
-      it('the task fails, saying what still starts, when that takes too long', async () => {
+      it('the task fails, saying what still starts and still offering the cloud one, when that takes too long', async () => {
         vi.useFakeTimers()
         try {
-          const ran = expect(run(undefined).running()).rejects.toThrow('「本机」仍在启动：稍后重试')
+          const ran = expect(run(undefined).running()).rejects.toMatchObject({
+            message: '「本机」仍在启动：稍后重试',
+            instead: { to: '云端', cost: { amount: 0.04, currency: 'USD' } },
+          })
           await vi.advanceTimersByTimeAsync(20_000)
           await ran
         } finally {

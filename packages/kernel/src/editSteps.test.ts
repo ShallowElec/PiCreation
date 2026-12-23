@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Cost, EditStepContribution, Made, StepCall, StepMade } from '@picreation/plugin-api'
 import { APP_MANIFEST } from './appManifest'
-import { ModelMissing } from './backend'
+import { ModelMissing, type RunProgress } from './backend'
 import { codec, writePicture } from './codec'
 import { Contributions } from './contributions'
 import { EditSteps, type ContributedStep, type EditStepsDeps, type StepInput, type StepInvoke } from './editSteps'
@@ -13,11 +13,12 @@ import { runFailure } from './gpu/fixes'
 import type { StepRunScope } from './plugin-host/protocol'
 import { PluginError, type InvokeOptions } from './pluginHost'
 import { RequestFolders } from './requestFolders'
-import type { RunOrigin } from './runs'
+import { RunFailure, type RunOrigin } from './runs'
 import type { LedgerEntry } from './ledger'
 import type { GpuState } from './shared/api'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { defaultRecipe } from './shared/image'
+import type { Offer } from './shared/places'
 import { SpendGate, type Spending } from './spend'
 import type { StepCause } from './shared/steps'
 
@@ -168,6 +169,8 @@ function editSteps(
     failure: (error) => runFailure(error, { settings: [], gpu: GPU }),
   })
 }
+
+const onFal: Offer = { to: 'fal', cost: { amount: 0.04, currency: 'USD' }, places: {} }
 
 const step = (id: string, settings: Record<string, unknown> = {}, kind = `${PLUGIN}:cut`): ContributedStep => ({
   id,
@@ -555,6 +558,38 @@ describe('EditSteps.run', () => {
       named: {},
     })
     expect(engineSignal?.aborted).toBe(true)
+  })
+
+  it.each([
+    ['what its one engine call costs elsewhere', 1, { retry: onFal, instead: onFal }, onFal],
+    ['no price for one of its several engine calls, whose sum it is not', 2, { retry: { to: 'fal', places: {} } }, undefined],
+  ])('offers for a step %s', async (_, calls, offers, waiting) => {
+    const said: RunProgress[] = []
+    const task = vi.fn((_call: unknown, _dir: string, _signal: AbortSignal, progress: (p: RunProgress) => void) => {
+      progress({ fraction: 0, waits: { why: '正在等待引擎启动', instead: onFal } })
+      return Promise.reject(new RunFailure('「fal」已涨价', [], undefined, { retry: onFal, instead: onFal }))
+    })
+    const steps: EditSteps = editSteps(
+      {
+        'cut.plan': () => ({
+          output: { width: 4, height: 4 },
+          calls: Array(calls).fill({ task: 'remove-background', width: 4, height: 4 }),
+        }),
+        'cut.run': ([, scope]) => steps.engine(PLUGIN, (scope as StepRunScope).run, 'remove-background', {}),
+      },
+      { task },
+    )
+    const failed = await steps
+      .run(job([step('s')]), {
+        signal: new AbortController().signal,
+        progress: (p) => said.push(p),
+        store: storing(),
+        origin: PERSON,
+        named: {},
+      })
+      .catch(({ retry, instead }: RunFailure) => ({ ...(retry && { retry }), ...(instead && { instead }) }))
+    expect(failed).toEqual(offers)
+    expect(said.flatMap((p) => p.waits ?? [])).toEqual([{ why: '正在等待引擎启动', ...(waiting && { instead: waiting }) }])
   })
 
   it.each<[string, (error: Error) => string, object]>([

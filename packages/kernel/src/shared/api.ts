@@ -257,7 +257,8 @@ export type RunState =
    * `machine` is the person's to do on that machine's card, and one with a `url` at that address in their browser, which
    * the page opens instead. `step` is the edit step a run of steps stopped on; none when it stopped before reaching one,
    * such as on a picture with nothing to edit. `retry` is what the button that runs it again does where that is not the
-   * same once more, as it costs more than was shown (`offerWords`).
+   * same once more, as it costs more than was shown (`offerWords`), and `instead` what may be pressed beside it, as the
+   * run waited for an engine that did not start (`EngineWait`).
    * `lane` is where it was, as for a queued run; absent too for one refused before it was queued.
    * `interrupted` says the app stopped the run, as one it was closed on, rather than that it failed: pages show it apart
    * from a failure, with `message` in the status form, and offer to make the picture again rather than to retry.
@@ -270,6 +271,7 @@ export type RunState =
       fixes?: { label: string; machine?: string; url?: string }[]
       step?: FailedStep
       retry?: Offer
+      instead?: Offer
       lane?: RunLane
       interrupted?: true
     }

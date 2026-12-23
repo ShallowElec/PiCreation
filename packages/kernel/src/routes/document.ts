@@ -143,7 +143,6 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
     cancel: (node) => current().runs.cancel(node),
     continueRuns: (nodes, ctx) => current().continueRuns(nodes, accountOf(ctx.principal)),
     runSteps: async (node, until, options, ctx) => {
-      if (options?.shown) await current().runs.giveWay(node, options.shown)
       await spend.run({
         ...originOf(ctx.principal),
         kind: 'steps',

@@ -17,7 +17,7 @@ import type { RunKind, RunState } from './shared/api'
 import type { AskAnswer, AskOrigin, AskRequest } from './shared/ask'
 import { onColab } from './shared/calls/colab'
 import { money, pastBudget, readImage, sumCosts, type Recipe } from './shared/image'
-import type { ShownPlaces } from './shared/places'
+import { givesWay, type ShownPlaces } from './shared/places'
 import { KernelError } from './shared/rpc'
 
 /** A picture about to be added with the inputs of picture `on` and a recipe of its own. */
@@ -62,7 +62,10 @@ export interface SpendRequest extends Spender {
    * its steps once one calls an engine or costs anything (`Spending.runSteps`); so it is not weighed, and nobody is asked.
    */
   free?: true
-  /** Where the page that asks said the edit steps of each of `nodes` go, by node (`StepCheck.shown`). */
+  /**
+   * Where the page that asks said the edit steps of each of `nodes` go, by node (`StepCheck.shown`). What it does not say
+   * of a run the person starts was not shown, so their steps go nowhere there that costs.
+   */
   shown?: Record<string, ShownPlaces>
 }
 
@@ -113,8 +116,11 @@ export interface Spending {
   readonly ledger: Pick<Ledger, 'add' | 'spentBy' | 'total' | 'outsideRuns'>
   /** What a generation of `node` would be sent as now, or why it would not run, as the backends are for `account`. */
   job(node: string, account: string | undefined): Job | string
-  /** What a run of `node` for `account` would cost, with `recipe` in place of its own when given. */
-  estimate(node: string, kind: RunKind, account: string | undefined, recipe?: Recipe, until?: string): Promise<Cost[]>
+  /**
+   * What a run of `node` for `account` would cost, with `recipe` in place of its own when given, its steps going where
+   * the person was `shown` they go.
+   */
+  estimate(node: string, kind: RunKind, account: string | undefined, recipe?: Recipe, until?: string, shown?: ShownPlaces): Promise<Cost[]>
   /** What the run under way for `node` has put down in the ledger so far. */
   charged(node: string): Cost[]
   /**
@@ -132,7 +138,7 @@ export interface Spending {
   /**
    * Runs `node`'s edit steps for `origin`, up to step `until` when given; `weighed` is what the gate weighed them at,
    * which their engine calls use up. A `free` run runs none of them once one calls an engine or costs anything. `shown`
-   * is where the person was told they go.
+   * is where the person was told they go; a run of `node` that gives way to that ends for this one.
    */
   runSteps(node: string, origin: RunOrigin, weighed: Cost[], until?: string, free?: boolean, shown?: ShownPlaces): void
 }
@@ -284,8 +290,14 @@ export class SpendGate {
       // Not all of `request.nodes`: one queued or running was left out of the weighing, and may have ended since.
       if (request.kind === 'spend') outside = this.#spend(session, request, adds)
       else if (request.kind === 'steps')
-        for (const [node, cost] of each) session.runSteps(node, origin, cost, request.until, request.free, request.shown?.[node])
-      else session.generate([...each.keys()], origin, each, jobs, request.shown)
+        for (const [node, cost] of each) session.runSteps(node, origin, cost, request.until, request.free, shownOf(request, node))
+      else {
+        const shown = [...each.keys()].flatMap((node) => {
+          const places = shownOf(request, node)
+          return places ? [[node, places] as const] : []
+        })
+        session.generate([...each.keys()], origin, each, jobs, Object.fromEntries(shown))
+      }
     })
     if (!verdict.ok) throw new KernelError('refused', verdict.reason)
     await outside
@@ -328,12 +340,12 @@ export class SpendGate {
     if (request.kind === 'spend') return { ...unpriced(), own: (await request.estimate()).filter((c) => c.amount > 0) }
     const { nodes, kind, planned = [] } = request
     // A picture already queued or running is not queued again, so it adds nothing; it counts once, as under way.
-    const going = goingNodes(session)
+    const going = goingStates(session, request).map((r) => r.node)
     const fresh = [...new Set(nodes)].filter((node) => !going.includes(node))
     // Taken in the same step as the estimates below read the document, so the jobs queued are the ones priced.
     const jobs = new Map(kind === 'generate' ? fresh.map((node) => [node, session.job(node, request.account)]) : [])
     const [own, more] = await Promise.all([
-      Promise.all(fresh.map((node) => session.estimate(node, kind, request.account, undefined, request.until))),
+      Promise.all(fresh.map((node) => session.estimate(node, kind, request.account, undefined, request.until, shownOf(request, node)))),
       Promise.all(planned.map(({ on, recipe }) => session.estimate(on, 'generate', request.account, recipe))),
     ])
     return { own: own.flat(), each: new Map(fresh.map((node, i) => [node, own[i] ?? []])), more: more.flat(), jobs }
@@ -403,7 +415,7 @@ export class SpendGate {
     // On a server, another person's runs and holds weigh on their budget, not this one's.
     const theirs = (of: string | undefined) => !this.#options.accountNeeded || of === account
     // A task on Google Colab has no price, while its picture's own recipe, which the estimates below are of, may have one.
-    const goingRuns = goingStates(session).filter((r) => !onColab(r) && theirs(session.runs.origin(r.node)?.account))
+    const goingRuns = goingStates(session, request).filter((r) => !onColab(r) && theirs(session.runs.origin(r.node)?.account))
     const goingNow = goingRuns.map((r) => r.node)
     const ours = goingNow.map((node) => session.runs.origin(node)?.actor === request.actor)
     const held = this.#held().filter((h) => theirs(h.account))
@@ -491,6 +503,14 @@ export class SpendGate {
 /** Whose budget a request weighs on: its own account's, else the owner's, as on a single-user kernel. */
 const whose = (request: Spender): string => request.account ?? OWNER
 
-/** The runs queued or running, each as the kind it is now. */
-const goingStates = (session: Spending) => session.runs.states().filter((r) => r.state !== 'failed')
-const goingNodes = (session: Spending): string[] => goingStates(session).map((r) => r.node)
+/** Where `request` said the steps of `node` go; nowhere for one of the person's that did not say, as they saw no place or price. */
+const shownOf = (request: SpendRequest, node: string): ShownPlaces | undefined =>
+  request.shown?.[node] ?? (isPerson(request.actor) ? {} : undefined)
+
+/** The runs queued or running, each as the kind it is now, but for those that give way to `request` once it starts. */
+const goingStates = (session: Spending, request: SpendRequest | OutsideSpend) =>
+  session.runs.states().filter((r) => {
+    if (r.state === 'failed') return false
+    const shown = request.kind === 'steps' && request.nodes.includes(r.node) ? shownOf(request, r.node) : undefined
+    return r.state === 'queued' || !shown || !givesWay(r.waits, shown)
+  })

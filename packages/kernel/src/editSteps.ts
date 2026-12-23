@@ -35,7 +35,7 @@ import type { Bitmap, Codec } from './edits'
 import type { StepRunScope } from './plugin-host/protocol'
 import { PluginError, type InvokeOptions } from './pluginHost'
 import type { RequestFolders } from './requestFolders'
-import { originAccount, type RunOrigin } from './runs'
+import { originAccount, RunFailure, type RunOrigin } from './runs'
 import { readImage, sumCosts, type Recipe } from './shared/image'
 import type { EngineWait, NamedPlaces } from './shared/places'
 import { costSchema, invalidSettings, sizeBlocker, type StepCause, type StepCheck } from './shared/steps'
@@ -72,6 +72,8 @@ export interface StepJob {
   recipe: Recipe
   /** The account a check is for: whose keys its engine calls would sign in with and where they run its models. */
   account?: string
+  /** For a check of what a run would do: where it goes (`TaskCall.named`). */
+  named?: NamedPlaces
 }
 
 /** What a run of steps reports and where their outputs go. */
@@ -220,6 +222,8 @@ interface RunScope {
   signal: AbortSignal
   /** Of its engine calls, which may also say that they wait for an engine (`RunProgress.waits`). */
   progress(progress: RunProgress): void
+  /** How many engine calls it plans. */
+  calls: number
   /** What its engine calls cost so far. */
   spent: Cost[]
   /** Who made something new in it with a model so far, as an AI label names them. */
@@ -314,7 +318,8 @@ export class EditSteps implements StepRuns {
         assets: Object.values(prepared.call.assets),
         recipe: job.recipe,
         signal: AbortSignal.any([hooks.signal, ended.signal]),
-        progress: (p) => progress(p, p.waits),
+        progress: (p) => progress(p, p.waits && plan.data.calls.length > 1 ? { why: p.waits.why } : p.waits),
+        calls: plan.data.calls.length,
         spent: [],
         name: prepared.contribution.name,
         room,
@@ -354,9 +359,13 @@ export class EditSteps implements StepRuns {
    * Why a run failed with `error`. Its plugin hears of an engine call that failed in words alone, so where it passes them
    * on, the failure is the call's own, which says what can be done about it.
    */
-  #why({ failed }: RunScope, error: unknown): unknown {
+  #why({ failed, calls }: RunScope, error: unknown): unknown {
     const cause = failed !== undefined && messageOf(failed) === messageOf(error) ? failed : error
-    return cause instanceof PluginError ? this.#d.failure(cause) : cause
+    if (cause instanceof PluginError) return this.#d.failure(cause)
+    if (!(cause instanceof RunFailure) || calls < 2) return cause
+    // What one of several calls would cost is not what the step would.
+    const { to, places } = cause.retry ?? {}
+    return new RunFailure(cause.message, cause.fixes, cause.step, places && { retry: { ...(to === undefined ? {} : { to }), places } })
   }
 
   running(plugin: string, run: string): boolean {
@@ -545,7 +554,7 @@ export class EditSteps implements StepRuns {
     // What a plan's redraw may read, as a run may: its input, when it has run, and the files its settings name.
     const files = { paths: [prepared.call.input.path, ...Object.values(prepared.call.assets)].filter(Boolean) }
     try {
-      const results = await Promise.all(plan.calls.map((c) => this.#price(c, job.recipe, job.account, files, kind)))
+      const results = await Promise.all(plan.calls.map((c) => this.#price(c, job.recipe, job.account, files, kind, job.named)))
       const refused = results.find((r) => !r.ok)
       const costs = sumCosts(plan.calls.flatMap((c, i) => callCost(c, results[i] ?? {})))
       const timed = plan.calls.flatMap((c, i) => callSeconds(c, results[i] ?? {}))

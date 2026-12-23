@@ -36,6 +36,9 @@ export const placeSchema = z.object({
 /** What a page showed of a picture's steps, by task: where each goes, or null for one that waits for an engine to start. */
 export type ShownPlaces = Record<string, NamedPlace | null>
 export const shownSchema = z.record(z.string(), placeSchema.nullable()) satisfies z.ZodType<ShownPlaces>
+/** The places of `shown`, without the tasks that wait. */
+export const placesShown = (shown: ShownPlaces): NamedPlaces =>
+  Object.fromEntries(Object.entries(shown).flatMap(([task, place]) => (place ? [[task, place]] : [])))
 
 /**
  * Something that costs money, for the person to press: the place to change to, left out where it is the same once more,
@@ -61,3 +64,7 @@ export interface EngineWait {
   why: string
   instead?: Offer
 }
+
+/** Whether a run that waits so ends for one that goes where `shown` says: the person pressed what it offers instead. */
+export const givesWay = (waits: EngineWait | undefined, shown: ShownPlaces): boolean =>
+  Object.keys(waits?.instead?.places ?? {}).some((task) => shown[task])

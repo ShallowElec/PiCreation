@@ -51,7 +51,7 @@ import {
 import { choicesNamed, exportedMade } from './shared/exported'
 import { replacesOwn } from './shared/text'
 import { pathFree, pathFreeRecipe, refHash, renamedRecipe, type ChoiceKind, type CurrentIds } from './shared/models'
-import type { NamedPlaces, ShownPlaces } from './shared/places'
+import { placesShown, type NamedPlaces, type ShownPlaces } from './shared/places'
 import { callOf, shown, staleUpTo, type Link, type Output, type Step, type StepCallRecord, type StepCheck } from './shared/steps'
 import type { CheckResult, Cost, ExportMeta, Made, ModelEntry, StepMade } from '@picreation/plugin-api'
 import type { Job, Runner, TaskCall } from './backend'
@@ -586,7 +586,8 @@ export class Session {
    * there is nothing to do. `weighed` is what the budget gate weighed them at, which their engine calls use up; what
    * they cost past it is weighed again. A `free` run, as an instant one is, spends nothing: it runs none of the steps
    * once one of them, as they are when it starts, calls an engine or costs anything. `shown` is where the person was
-   * told the steps go (`StepCheck.shown`), which the run holds to (`TaskCall.named`).
+   * told the steps go (`StepCheck.shown`), which the run holds to (`TaskCall.named`), taking the place of a run that waits
+   * for an engine where it goes on at once elsewhere (`givesWay`).
    */
   runSteps(node: string, origin?: RunOrigin, weighed: Cost[] = [], until?: string, free = false, shown?: ShownPlaces): void {
     const p = readImage(this.bus.document.nodes[node])
@@ -594,7 +595,7 @@ export class Session {
     // The queue makes the run's job at once, which takes what it was weighed at and how far it goes from here.
     this.#weighed.set(node, { cost: weighed, until, free, shown })
     try {
-      this.runs.start([node], 'steps', origin)
+      this.runs.start([node], 'steps', origin, shown)
     } finally {
       this.#weighed.delete(node)
     }
@@ -618,30 +619,43 @@ export class Session {
    * the run stops. For making it, only a priced model is checked, since a check can take seconds (an engine still
    * loading) and a free run cannot take the spend anywhere. Edit steps are always checked: a step may draw on a priced
    * model of its own, whatever the recipe's. A check that fails adds nothing: the run itself reports what goes wrong.
-   * Checked as a run for `account` would be.
+   * Checked as a run for `account` would be, its steps going where the person was `shown` they go (`runSteps`).
    */
-  async estimate(node: string, kind: RunKind, account: string | undefined, recipe?: Recipe, until?: string): Promise<Cost[]> {
-    if (kind === 'steps') return this.#stepsCost(node, account, (links) => staleUpTo(links, until))
+  async estimate(
+    node: string,
+    kind: RunKind,
+    account: string | undefined,
+    recipe?: Recipe,
+    until?: string,
+    shown?: ShownPlaces,
+  ): Promise<Cost[]> {
+    if (kind === 'steps') return this.#stepsCost(node, account, (links) => staleUpTo(links, until), shown)
     const job = this.job(node, account)
     if (typeof job === 'string') return []
     const cost = await estimate(forAccount(recipe ? { ...job, recipe } : job, account), this.#pricing)
     const made = cost ? [cost] : []
     // A picture about to be added has no steps of its own.
     if (recipe) return made
-    return sumCosts([...made, ...(await this.#stepsCost(node, account, (links) => links.filter((l) => l.step.on)))])
+    return sumCosts([...made, ...(await this.#stepsCost(node, account, (links) => links.filter((l) => l.step.on), shown))])
   }
 
   /**
    * What `checkSteps` says picture `node`'s steps that `which` picks would cost for `account`, up to the first that
-   * cannot run. The steps are checked from the picture they read now: before a picture is made again, the one it had.
+   * cannot run, or that stops as it costs more than was `shown`. The steps are checked from the picture they read now:
+   * before a picture is made again, the one it had.
    */
-  async #stepsCost(node: string, account: string | undefined, which: (links: Link[]) => Link[]): Promise<Cost[]> {
+  async #stepsCost(
+    node: string,
+    account: string | undefined,
+    which: (links: Link[]) => Link[],
+    shown: ShownPlaces | undefined,
+  ): Promise<Cost[]> {
     const p = readImage(this.bus.document.nodes[node])
     const run = new Set(p ? which(stepChain(p)).map((l) => l.step.id) : [])
     // Most pictures have no steps, and a check of none still reads the picture.
     if (!run.size) return []
     const costs: Cost[] = []
-    for (const check of await this.checkSteps(node, account).catch(() => [])) {
+    for (const check of await this.checkSteps(node, account, shown).catch(() => [])) {
       if (!run.has(check.id)) continue
       if (check.blocker) break
       costs.push(...check.costs)
@@ -679,14 +693,19 @@ export class Session {
 
   /**
    * What each of picture `node`'s edit steps would do as they are now for `account`, in order, each from the output the
-   * one before it would make: why it cannot run, the size it makes, what its engine calls cost and who runs them.
+   * one before it would make: why it cannot run, the size it makes, what its engine calls cost and who runs them. With
+   * `shown`, as a run started by what a page showed would go (`runSteps`).
    */
-  async checkSteps(node: string, account: string | undefined): Promise<StepCheck[]> {
+  async checkSteps(node: string, account: string | undefined, shown?: ShownPlaces): Promise<StepCheck[]> {
     const p = readImage(this.bus.document.nodes[node])
     if (!p) return []
     const base = currentResult(p)
     const job = this.#stepJob(node, p, base ? stepInput(base) : null, p.steps)
-    return this.#backends.steps.check(account === undefined ? job : { ...job, account })
+    return this.#backends.steps.check({
+      ...job,
+      ...(account === undefined ? {} : { account }),
+      ...(shown ? { named: placesShown(shown) } : {}),
+    })
   }
 
   /**
@@ -1110,20 +1129,20 @@ export class Session {
 
   /**
    * Where picture `node`'s edit steps go as a run of it for `origin` is started (`TaskCall.named`), and what they ask
-   * there: as the page that started it `shown` the person, and as the places' checks tell, which takes a moment, where it
-   * showed nothing. None when no step is on.
+   * there: as the page that started it `shown` the person, and where that has nothing, only places that cost nothing; a
+   * run no page started, as an agent's, goes where it would by itself, at what the places' checks tell, which takes a
+   * moment. None when no step is on.
    */
   #namedFor(node: string, origin: RunOrigin | undefined): { named: NamedPlaces; quoted: Promise<NamedPlaces> } | undefined {
     const p = readImage(this.bus.document.nodes[node])
     if (!p?.steps.some((s) => s.on)) return undefined
     const { recipe } = this.#stepJob(node, p, null, [])
-    const shown = Object.entries(this.#weighed.get(node)?.shown ?? {})
-    const told = Object.fromEntries(shown.flatMap(([task, place]) => (place ? [[task, place]] : [])))
-    // A task the page said waits for an engine goes nowhere by itself that costs, though the engine may have come since.
-    const all = Object.entries(this.#backends.named(recipe, origin?.account))
-    const own = Object.fromEntries(all.filter(([task]) => !shown.some(([t]) => t === task)))
-    const quoted = this.#backends.quoted(own, recipe, origin?.account).then((named) => ({ ...named, ...told }))
-    return { named: { ...own, ...told }, quoted }
+    const own = this.#backends.named(recipe, origin?.account)
+    const shown = this.#weighed.get(node)?.shown
+    if (!shown) return { named: own, quoted: this.#backends.quoted(own, recipe, origin?.account) }
+    const free = Object.fromEntries(Object.entries(own).filter(([, place]) => !place.paid))
+    const named = { ...free, ...placesShown(shown) }
+    return { named, quoted: Promise.resolve(named) }
   }
 
   /**
@@ -1212,8 +1231,8 @@ export class Session {
       const failed = steps[at]
       if (!failed) throw error
       const message = error instanceof Error ? error.message : String(error)
-      const { fixes, retry } = error instanceof RunFailure ? error : { fixes: [], retry: undefined }
-      throw new RunFailure(message, fixes, { id: failed.id, input: read, call: callOf(failed) }, retry)
+      const { fixes = [], retry, instead }: Partial<RunFailure> = error instanceof RunFailure ? error : {}
+      throw new RunFailure(message, fixes, { id: failed.id, input: read, call: callOf(failed) }, { retry, instead })
     }
   }
 

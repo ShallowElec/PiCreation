@@ -2183,22 +2183,69 @@ describe('Session', () => {
       },
     )
 
-    it.each(['steps', 'generate'] as const)(
-      'a run of kind %s holds its edit steps to what the page showed: where it said, and nowhere it said they wait',
-      async (kind) => {
-        const goes = { ...placed('cloud'), 'instruct-edit': placed('cloud')['upscale']!, inpaint: placed('cloud')['upscale']! }
-        const { session, id, idle } = await edited(
-          [step('t', FREE)],
-          {},
-          { ...backends, named: () => goes, quoted: async (at) => quotedAt(at, 0.04) },
-        )
-        const spend = new SpendGate({ session: () => session, budget: () => null, ask: () => expect.fail('asked'), warn: () => {} })
-        const shown = { [id]: { ...placed('local'), inpaint: null } }
-        await spend.run({ actor: 'user', kind, nodes: [id], shown })
-        await idle()
-        expect(named).toEqual({ ...placed('local'), 'instruct-edit': quotedAt(placed('cloud'), 0.04)['upscale'] })
-      },
-    )
+    it.each<[string, 'steps' | 'generate', Actor, boolean, 'shown' | 'free' | 'all']>([
+      ['a page started goes where it showed, and besides only where it costs nothing', 'steps', 'user', true, 'shown'],
+      ['a page started goes where it showed, and besides only where it costs nothing', 'generate', 'user', true, 'shown'],
+      ['of the person’s that says nothing was shown goes only where it costs nothing', 'steps', 'user', false, 'free'],
+      ['of the person’s that says nothing was shown goes only where it costs nothing', 'generate', 'user', false, 'free'],
+      ['an agent started goes where it would by itself', 'steps', 'agent:a', false, 'all'],
+    ])('a run %s (%s)', async (_, kind, actor, said, goes) => {
+      const cloud = placed('cloud')['upscale']!
+      const { paid: _paid, ...free } = placed('local')['upscale']!
+      const own = { upscale: cloud, 'instruct-edit': cloud, inpaint: cloud, 'remove-background': free }
+      const { session, id, idle } = await edited(
+        [step('t', FREE)],
+        {},
+        { ...backends, named: () => own, quoted: async (at) => quotedAt(at, 0.04) },
+      )
+      const spend = new SpendGate({ session: () => session, budget: () => null, ask: () => expect.fail('asked'), warn: () => {} })
+      const shown = { [id]: { ...placed('local'), inpaint: null } }
+      await spend.run({ actor, kind, nodes: [id], ...(said ? { shown } : {}) })
+      await idle()
+      const nothing = { 'remove-background': free }
+      expect(named).toEqual({ shown: { ...placed('local'), ...nothing }, free: nothing, all: quotedAt(own, 0.04) }[goes])
+    })
+
+    it.each([
+      ['ends for the paid place it offers once the person agrees to pay past the budget', 'accept', ['cloud']],
+      ['goes on when the person does not agree to pay past the budget for the place it offers', 'decline', []],
+    ] as const)('a run whose step waits for an engine %s', async (_, action, went) => {
+      const at: string[] = []
+      const using: SessionBackends = {
+        ...backends,
+        steps: {
+          ...stepsOf(),
+          // Priced as it is asked: where it was shown, else nothing, as it waits.
+          check: async ({ steps, named: to }) => steps.map((s) => ({ id: s.id, costs: to?.['upscale'] ? [yuan(0.5)] : [] })),
+          run: ({ recipe: _recipe }, { named: to, signal, progress }) => {
+            if (to['upscale']) return Promise.resolve(void at.push(to['upscale'].backend))
+            progress({
+              fraction: 0,
+              step: { index: 0, count: 1 },
+              waits: { why: '正在等待引擎启动', instead: { places: placed('cloud') } },
+            })
+            return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('cancelled'))))
+          },
+        },
+      }
+      const { session, id, runs, idle } = await edited([step('t', FREE)], {}, using)
+      const during: string[] = []
+      const ask = async () => {
+        during.push(...runs().map((r) => r.state))
+        return action === 'accept' ? { action, values: {} } : { action }
+      }
+      const spend = new SpendGate({ session: () => session, budget: () => yuan(0.4), ask, warn: () => {} })
+      await spend.run({ actor: 'user', kind: 'steps', nodes: [id], shown: { [id]: { upscale: null } } })
+      await vi.waitFor(() => expect(runs()).toMatchObject([{ state: 'running', waits: {} }]))
+      await spend.run({ actor: 'user', kind: 'steps', nodes: [id], shown: { [id]: placed('cloud') } }).catch(() => undefined)
+      if (action === 'accept') await idle()
+      expect({ during, at, left: runs().map((r) => r.state) }).toEqual({
+        during: ['running'],
+        at: went,
+        left: action === 'accept' ? [] : ['running'],
+      })
+      session.runs.cancel(id)
+    })
 
     it('runs nothing of a free run whose step would wait for an engine', async () => {
       const waiting: SessionBackends = {

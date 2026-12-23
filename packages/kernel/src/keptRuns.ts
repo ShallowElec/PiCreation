@@ -52,6 +52,7 @@ const failedSchema = z.object({
   message: z.string(),
   step: failedStepSchema.optional(),
   retry: offerSchema.optional(),
+  instead: offerSchema.optional(),
   lane: z.object({ id: z.string(), slots: z.int().min(1) }).optional(),
   from: z.json().optional(),
   interrupted: z.literal(true).optional(),

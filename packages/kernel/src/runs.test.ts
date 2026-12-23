@@ -185,31 +185,49 @@ describe('RunQueue', () => {
     expect(states()).toEqual([expect.objectContaining({ state: 'failed', kind })])
   })
 
-  it('lists what trying a failed run again does, where that is not the same once more, also after a restart', async () => {
+  it('lists what a failed run may do for money, by trying it again and besides, also after a restart', async () => {
     const { runs, states, settle } = queue()
     const retry = { cost: { amount: 0.04, currency: 'USD' }, places: {} }
-    runs.add('a', () => Promise.reject(new RunFailure('「fal」已涨价', [], undefined, retry)), LOCAL_LANE)
+    const instead = { to: 'fal', places: {} }
+    runs.add('a', () => Promise.reject(new RunFailure('「fal」已涨价', [], undefined, { retry, instead })), LOCAL_LANE)
     await settle()
     const again = queue()
     for (const failure of runs.failures()) again.runs.restore(failure)
-    const listed = [{ node: 'a', state: 'failed', kind: 'generate', message: '「fal」已涨价', retry }]
+    const listed = [{ node: 'a', state: 'failed', kind: 'generate', message: '「fal」已涨价', retry, instead }]
     expect([states(), again.states()]).toEqual([listed, listed])
   })
 
   it.each([
-    ['ends for the place it offers instead', { 'instruct-edit': place }, []],
-    ['goes on for any other press', { 'instruct-edit': null, upscale: place }, ['a']],
-  ])('a run that waits for an engine %s', async (_, shown, left) => {
-    const { runs, states } = queue()
+    [
+      'ends for one that goes where it offers instead, which begins after it',
+      { 'instruct-edit': place },
+      'queued',
+      ['waits', 'ended', 'a'],
+    ],
+    ['goes on for any other press', { 'instruct-edit': null, upscale: place }, 'running', ['waits']],
+  ])('a run that waits for an engine %s', async (_, shown, state, order) => {
+    const began: string[] = []
     const waits = { why: '正在等待引擎启动', instead: { to: 'fal', places: { 'instruct-edit': place } } }
     const waiting: Run = (signal, progress) => {
+      began.push('waits')
       progress({ fraction: 0, waits })
-      return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('cancelled'))))
+      return new Promise((_resolve, reject) =>
+        signal.addEventListener('abort', () =>
+          setTimeout(() => {
+            began.push('ended')
+            reject(new Error('cancelled'))
+          }),
+        ),
+      )
     }
-    runs.add('a', waiting, LOCAL_LANE)
-    expect(states()).toEqual([expect.objectContaining({ node: 'a', state: 'running', waits })])
-    await runs.giveWay('a', shown)
-    expect(states().map((s) => s.node)).toEqual(left)
+    const goes: Run = async () => void began.push('a')
+    // Two at once, as at a platform, so its lane alone does not hold the new one back.
+    const runs = new RunQueue({ job: () => goes, lane: () => ({ id: 'cloud:fal', slots: 2 }), changed: () => {} })
+    runs.add('a', waiting, { id: 'cloud:fal', slots: 2 })
+    runs.start(['a'], 'steps', undefined, shown)
+    expect(runs.states()).toEqual([expect.objectContaining({ node: 'a', state })])
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(began).toEqual(order)
   })
 
   it('lists the fixes a failure comes with by their labels, and keeps their actions until the node runs again', async () => {
