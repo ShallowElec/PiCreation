@@ -153,10 +153,11 @@ async function judge(lock: string, holder: Holder | null, folder: Folder, proces
 
 /**
  * Makes this process the holder of lock file `lock` until the function returned is called; throws `Held` while
- * another holds it.
+ * another holds it. A `shared` folder, a project's, has to be there: where it is gone, its disk not mounted say, one
+ * made here would stand in its place.
  */
 export async function takeLock(lock: string, folder: Folder = 'machine', options: LockOptions = {}): Promise<() => Promise<void>> {
-  await mkdir(dirname(lock), { recursive: true })
+  if (folder !== 'shared') await mkdir(dirname(lock), { recursive: true })
   const text = await mine(options.processes ?? system)
   const finished = `${lock}.${randomUUID()}`
   await writeFile(finished, text, { mode: 0o600 })

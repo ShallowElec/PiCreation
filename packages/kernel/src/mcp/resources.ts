@@ -20,7 +20,7 @@ export const assetType = (id: string): string => (ASSET_TYPES as Record<string, 
  * asset of another project, or an id that is no asset, is not found. Reading needs no more than looking at the
  * project, which every agent the server answers may do.
  */
-export function serveAssets(mcp: McpServer, assetPath: (id: string) => string | null): void {
+export function serveAssets(mcp: McpServer, assetPath: (id: string) => Promise<string | null>): void {
   mcp.registerResource(
     'asset',
     // Not listed: a project holds thousands of files, and an agent learns of the ones that matter from tool results.
@@ -28,7 +28,7 @@ export function serveAssets(mcp: McpServer, assetPath: (id: string) => string | 
     { title: '项目文件', description: 'The full file of a picture, video or sound of the open project, as tool results link to it.' },
     async (uri, { id }) => {
       const asset = typeof id === 'string' ? id : ''
-      const path = assetPath(asset)
+      const path = await assetPath(asset)
       const bytes =
         path === null
           ? null

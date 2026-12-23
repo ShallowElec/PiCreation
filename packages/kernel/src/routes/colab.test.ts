@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -8,6 +8,7 @@ import { Commands, failed, SAID } from '../colab/testing'
 import { createKernel, type Kernel } from '../kernel'
 import { loadSharp } from '../loadSharp'
 import type { KernelParts } from '../parts'
+import { pictureLabel } from '../shared/aiLabel'
 import { freshness, IMAGE, readImage, remakesSame } from '../shared/image'
 import type { ColabPreview, ColabStatus } from '../shared/calls/colab'
 import { shownSettings } from '../shared/recipe'
@@ -169,6 +170,7 @@ it('sends only the confirmed text, seed and normalized base image, and writes th
       made: { inputs: [{ role: 'init', asset }], recipe: { steps: 20, seed: 42 }, provenance: { backend: { id: 'colab' } } },
     },
   ])
+  expect(await pictureLabel(await readFile(kernel.assetPath(card!.results[0]!.asset)!))).toContain('"ContentProducer":"PiCreation"')
   await expect(kernel.colabGenerate(preview.id)).rejects.toMatchObject({ code: 'conflict' })
 })
 

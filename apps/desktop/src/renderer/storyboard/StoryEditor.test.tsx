@@ -1,4 +1,4 @@
-import type { Session } from '@picreation/kernel/shared/api'
+import { thumbUrl, type Session } from '@picreation/kernel/shared/api'
 import { filmEdit, filmPlace, openFilm, readFilm, type Episode, type Film, type FilmEdit } from '@picreation/kernel/shared/film'
 import { useState, type ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -448,6 +448,33 @@ it('supports list/grid/strip layouts, direct prose edits without requiring shot 
   expect(draftHarness.latest?.shots.map((s) => s.id)).toEqual(['s1'])
 })
 
+it.each<[string, string[], string[], string | undefined]>([
+  ['without shots starts with an empty one, whose words have the keys', [], [''], '画面'],
+  ['with shots keeps them as they are', ['灯塔亮起'], ['灯塔亮起'], undefined],
+])('a board begun from an empty canvas %s', async (_, actions, shots, focused) => {
+  draftHarness.initial = { title: '', script: '', shots: actions.map((action) => makeShot({ action })) }
+  const store = storyStore()
+  store.set({ workspace: 'board', firstShot: true })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  await shown.settle()
+  expect({ shots: draftHarness.latest?.shots.map((s) => s.action), focused: shown.focused(), asked: store.state.firstShot }).toEqual({
+    shots,
+    focused,
+    asked: false,
+  })
+})
+
+it.each<[string, { x: number; y: number } | null, string | undefined]>([
+  ['begun from the canvas, as by 写剧本, has the keys', { x: 0, y: 0 }, '剧本'],
+  ['opened from the tabs leaves the keys where they are', null, undefined],
+])('a script %s', async (_, storyAt, focused) => {
+  const store = storyStore()
+  store.set({ workspace: 'script', storyAt })
+  const shown = mount(<StoryEditor store={store} mode="script" />)
+  await shown.settle()
+  expect(shown.focused()).toBe(focused)
+})
+
 it('accepts custom framing and camera notes without requiring a preset or a value', async () => {
   draftHarness.initial = { title: '', script: '', shots: [makeShot({ action: '渡轮靠岸' })] }
   const store = storyStore()
@@ -505,7 +532,7 @@ it('shows real linked canvas thumbnails with error fallback and turns primary CT
   store.set({ workspace: 'board' })
   const shown = mount(<StoryEditor store={store} mode="board" />)
 
-  expect(shown.tagged('img').map((img) => img.src)).toEqual([`thumbs/512/${linkedFile}`])
+  expect(shown.tagged('img').map((img) => img.src)).toEqual([thumbUrl(linkedFile, 512)])
   expect(shown.said()).toContain('添加其余 1 镜')
 
   // Broken linked thumbnail falls back cleanly instead of staying broken.
@@ -773,12 +800,12 @@ it('prefers generated canvas output over reference preview, keeps reference prev
   // Priority order: generated > valid reference > ungenerated linked > empty.
   expect(resolveShotMedia({ nodes: { 'gen-1': generatedNode, 'ref-1': refNode }, edges: {} }, shotWithRef, 'gen-1')).toMatchObject({
     kind: 'linked',
-    url: `thumbs/512/${genFile}`,
+    url: thumbUrl(genFile, 512),
     nodeId: 'gen-1',
   })
   expect(resolveShotMedia({ nodes: { 'pending-1': pendingNode, 'ref-1': refNode }, edges: {} }, shotWithRef, 'pending-1')).toMatchObject({
     kind: 'ref',
-    url: `thumbs/512/${refFile}`,
+    url: thumbUrl(refFile, 512),
     nodeId: 'pending-1',
   })
   expect(resolveShotMedia({ nodes: { 'pending-1': pendingNode }, edges: {} }, shotWithoutRef, 'pending-1')).toMatchObject({
@@ -795,17 +822,17 @@ it('prefers generated canvas output over reference preview, keeps reference prev
   store.set({ workspace: 'board' })
   const shown = mount(<StoryEditor store={store} mode="board" />)
 
-  expect(shown.tagged('img').map((img) => img.src)).toEqual([`thumbs/512/${refFile}`])
+  expect(shown.tagged('img').map((img) => img.src)).toEqual([thumbUrl(refFile, 512)])
   expect(shown.text()).toContain('参考图')
   expect(shown.text()).toContain('画布待生成')
   await shown.click('详情')
   // Only the row's reference preview renders an <img>; the detail 「画布图卡」 box stays 「画布待生成」.
-  expect(shown.tagged('img').map((img) => img.src)).toEqual([`thumbs/512/${refFile}`])
+  expect(shown.tagged('img').map((img) => img.src)).toEqual([thumbUrl(refFile, 512)])
   expect(shown.text()).toContain('画布图卡')
 
   // Script shot column also marks the preview as 「参考图」 (not finished 「已上画布」).
   shown.show(<StoryEditor store={store} mode="script" />)
-  expect(shown.tagged('img').map((img) => img.src)).toEqual([`thumbs/512/${refFile}`])
+  expect(shown.tagged('img').map((img) => img.src)).toEqual([thumbUrl(refFile, 512)])
   expect(shown.text()).toContain('参考图')
   expect(shown.text()).toContain('画布待生成')
   expect(shown.text()).not.toContain('已上画布')

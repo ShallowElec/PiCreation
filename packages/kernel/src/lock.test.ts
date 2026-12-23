@@ -245,6 +245,7 @@ describe('the lock on a project', () => {
     const first = join(projects, '未命名项目')
     const second = join(projects, '第二个')
     try {
+      await mkdir(second)
       await kernel.openProject(second)
       await expect(readFile(join(first, LOCK))).rejects.toMatchObject({ code: 'ENOENT' })
       expect(await holder(second)).toBe(String(process.pid))

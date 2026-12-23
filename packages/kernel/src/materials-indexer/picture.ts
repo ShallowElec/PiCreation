@@ -100,12 +100,13 @@ export async function readPicture(path: string, width: number, small?: string, o
   const sharp = await loadSharp()
   // What a browser shows of a picture cut off in transfer is worth having, too.
   const options = { failOn: 'none' } as const
-  const { autoOrient, icc, xmpAsString: xmp, iptc } = await sharp(path, options).metadata()
-  const size = original?.size ?? autoOrient
+  const { autoOrient, icc, xmpAsString: xmp, iptc, ...lying } = await sharp(path, options).metadata()
+  // FFmpeg has turned what it decoded, and what tag it leaves in depends on its version.
+  const size = original ? (original.size ?? lying) : autoOrient
   const scale = Math.min(1, width / size.width, HEIGHT / size.height)
   // sharp takes a profile only from a file.
-  const { data, info } = await sharp(original?.icc && !icc ? withProfile(await readFile(path), original.icc) : path, options)
-    .autoOrient()
+  const image = sharp(original?.icc && !icc ? withProfile(await readFile(path), original.icc) : path, options)
+  const { data, info } = await (original ? image : image.autoOrient())
     .resize(Math.max(1, Math.round(size.width * scale)), Math.max(1, Math.round(size.height * scale)), { fit: 'fill' })
     .toColourspace('srgb')
     .ensureAlpha()

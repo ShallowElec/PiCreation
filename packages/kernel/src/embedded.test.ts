@@ -196,6 +196,7 @@ describe('importing a picture that carries its recipe', () => {
         size: { kind: 'original' as const },
         naming: `{name}-${format}`,
         metadata: true,
+        mark: false,
       }
       await kernel.exportPictures(options, out, 'job')
       const exported = await readFile(join(out, `灯塔-${format}.${format === 'jpeg' ? 'jpg' : format}`))
@@ -232,6 +233,7 @@ describe('importing a picture that carries its recipe', () => {
       size: { kind: 'original' as const },
       naming: 'flow',
       metadata: true,
+      mark: false,
     }
     await kernel.exportPictures(options, join(dir, 'flow-out'), 'job')
     const info = await kernel.pictureInfo(await kernel.importImage(new Uint8Array(await readFile(join(dir, 'flow-out', 'flow.png')))))

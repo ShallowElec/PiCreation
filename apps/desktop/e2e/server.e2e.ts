@@ -179,7 +179,7 @@ test('a kernel exports no film while the disk has less free than its command lin
   try {
     const { origin, searchParams } = new URL(url)
     // Nothing of this film is saved, which would be the reason if the disk had the room.
-    const output = { documentId: 'none', episodeId: 'none', cut: emptyCut('none'), format: 'webm', captions: 'none' }
+    const output = { documentId: 'none', episodeId: 'none', cut: emptyCut('none'), format: 'webm', captions: 'none', mark: false }
     const answer = await fetch(`${origin}/rpc/exportFilm`, {
       method: 'POST',
       headers: { authorization: `Bearer ${searchParams.get('token')}` },

@@ -163,12 +163,11 @@ export class ServerAdmin {
 
   /**
    * The first run as an owner's page on the server sees it: the GPU, the plans that fit it, the model folders and the
-   * models' disk are the machine's, from its worker; the disk of the person's projects and the sample board are those
-   * of this kernel, which `here` answers.
+   * models' disk are the machine's, from its worker; the sample board is this kernel's, which `here` answers.
    */
   async firstRun(here: Promise<FirstRunInfo>, ctx: CallContext): Promise<FirstRunInfo> {
     const [machine, own] = await Promise.all([this.call('firstRun', [], ctx) as Promise<FirstRunInfo>, here])
-    return { ...machine, projectsDisk: own.projectsDisk, sampleBoard: own.sampleBoard }
+    return { ...machine, sampleBoard: own.sampleBoard }
   }
 
   /**

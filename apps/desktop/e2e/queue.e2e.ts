@@ -126,7 +126,6 @@ test('移除 on a failed run takes it off the queue and the failure mark off the
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    // Above the empty canvas's starters, which a double-click lower down can land on and start a video instead.
     await makePicture(window, [0.3, 0.3], '雾中灯塔')
     await expect(runButton(window, '雾中灯塔')).toBeVisible()
     // A copy asks for more pixels than the stand-in engine has memory for, and fails as a real engine would.

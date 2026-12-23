@@ -347,6 +347,8 @@ export interface Preferences {
   advanced: boolean
   /** The folder an export card saved to last, which its 保存到上次的文件夹 saves to again; empty until one has. */
   exportFolder: string
+  /** Exports show 「AI 生成」 on what a model made, as their AI 标识 was last left. */
+  aiMark: boolean
   /**
    * The projects folder before the person last changed it, whose projects 设置 offers to bring along until it holds none
    * or the person dismisses it; empty when there is none.
@@ -590,6 +592,8 @@ export interface ProjectSummary {
   name: string
   /** When its project.json was last written, in ms since the epoch. */
   modified: number
+  /** When its folder was made, in ms since the epoch; absent once that is gone. */
+  created?: number
   /** Its place among the projects opened last, 0 being the one opened most recently; absent when not among them. */
   opened?: number
   pictures: number
@@ -607,6 +611,8 @@ export interface ProjectSummary {
   owner?: string
   /** On a server, with `owner`: whether the person may change the project shared with them, or only look at it. */
   role?: ProjectRole
+  /** On a server, the person's own, which they shared with others. */
+  shared?: true
   /** A project opened before whose folder is gone; it has nothing else to show. */
   missing?: boolean
   /**
@@ -618,8 +624,10 @@ export interface ProjectSummary {
   bounds: { x: number; y: number; w: number; h: number }
   /** Its largest and newest pictures, at most `LAYOUT_LIMIT`, as they sit on its canvas. */
   layout: IslandItem[]
-  /** A still the project selected for its home cover, when it has one. */
+  /** The picture its card shows: the one its film opens with, else its newest; absent when it has none. */
   cover?: string
+  /** The first words of its script, for a card with no picture to show. */
+  words?: string
   /** Shots in its storyboards, those of all its episodes together. */
   shots?: number
   /** Seconds its episodes run, each by its first cut, when there are pictures to play. */
@@ -1037,10 +1045,13 @@ export interface Hello {
  */
 /** A picture, video or sound, served by the kernel with ranges for seeking; ids are hashes of the bytes, so the URL never changes what it shows. */
 export const assetUrl = (asset: string): string => `assets/${asset}`
-/** A WebP of an asset `width` pixels wide at most, for pictures shown small; made on first use and kept. */
-export const thumbUrl = (asset: string, width: ThumbWidth = 256): string => `thumbs/${width}/${asset}`
+/**
+ * A WebP of an asset `width` pixels wide at most, for pictures shown small; made on first use and kept. A browser keeps
+ * what an address showed for good, so `v` goes up when they are made otherwise: from 2 on, photos stand upright.
+ */
+export const thumbUrl = (asset: string, width: ThumbWidth = 256): string => `thumbs/${width}/${asset}?v=2`
 /** `thumbUrl` of a picture in another project of the last `listProjects`, which names that project by its `key`. */
-export const libraryThumbUrl = (key: string, asset: string, width: ThumbWidth): string => `library/${key}/thumbs/${width}/${asset}`
+export const libraryThumbUrl = (key: string, asset: string, width: ThumbWidth): string => `library/${key}/${thumbUrl(asset, width)}`
 /** The file `hash` of 素材库 (`MaterialTile.hash`), served as `assetUrl` serves an asset. */
 export const materialUrl = (hash: string): string => `materials/${hash}/file`
 /** A WebP of a picture of 素材库, as `thumbUrl` of an asset. */
