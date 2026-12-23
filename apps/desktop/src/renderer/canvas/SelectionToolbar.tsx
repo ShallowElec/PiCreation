@@ -7,14 +7,17 @@
  */
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
+import { readImage, stepChain } from '@picreation/kernel/shared/image'
+import { staleSteps } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import * as icon from '../icons'
 import { useNarrow } from '../narrow'
-import { useKeyOf, useMenu } from '../registry'
-import { holds, useStore, type Store } from '../store'
+import { useEditSteps, useKeyOf, useMenu } from '../registry'
+import { holds, lostJob, useStore, type Store } from '../store'
 import { toScreen, type Rect } from './camera'
 import { cardActions, lined, type CardAction, type PictureVerbs } from './cardActions'
 import { IconMenu, MenuAction } from './controls'
+import { useStepChecks } from './EditLayer'
 import { toolbarSpot } from './geometry'
 import type { View } from './view'
 
@@ -154,7 +157,11 @@ export function CardTools({ store, id, verbs }: { store: Store; id: string; verb
   useStore(store, (s) => holds(s, 'own'))
   useStore(store, (s) => s.backend)
   useStore(store, (s) => s.envs)
+  useStore(store, (s) => lostJob(s, id))
   useStore(store, (s) => s.preferences.exportFolder)
+  // 继续 names what the steps out of date cost, once they are checked.
+  const p = readImage(node)
+  useStepChecks(store, id, p && staleSteps(stepChain(p)).length > 0 ? p : null, useEditSteps(store))
   const narrow = useNarrow()
   const key = useKeyOf(store)
   if (!node) return null

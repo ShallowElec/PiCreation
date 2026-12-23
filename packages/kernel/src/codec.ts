@@ -42,6 +42,18 @@ export async function grayMask(path: string, width: number, height: number): Pro
   return new Uint8Array(await gray.png().toBuffer())
 }
 
+/**
+ * A PNG of picture file `path` as it shows, turned as its EXIF says and on white where it is see-through, for a program
+ * that reads its colours alone; null for a file that is upright and opaque already.
+ */
+export async function plainPicture(path: string): Promise<Uint8Array | null> {
+  const sharp = await loadSharp()
+  const { hasAlpha, orientation = 1 } = await sharp(path).metadata()
+  if (!hasAlpha && orientation === 1) return null
+  const plain = sharp(path).autoOrient().flatten({ background: '#fff' }).toColourspace('srgb')
+  return new Uint8Array(await plain.png().toBuffer())
+}
+
 /** How long the sides of a WebP may be. */
 const WEBP_SIDE = 16_383
 

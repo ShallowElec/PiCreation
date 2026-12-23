@@ -10,6 +10,7 @@ import { expect, it, vi } from 'vitest'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { machineCard } from '../chrome/settings/MachineBilling'
+import { OFFERED } from '../chrome/settings/Models'
 import { mount } from '../fakeDom'
 import { awaitStart } from '../firstRun/start'
 import type { StartAsk } from '../firstRun/paths'
@@ -863,6 +864,20 @@ it('a card on a model its engine lists as lacking two things counts both, names 
   }).toEqual({ rows: [true, true], ways: ['去引擎与平台', '去引擎与平台'], place: { ...placeAt('engine', 'p'), from: CANVAS } })
 })
 
+it('a card on a model file that lacks a part leads to where the 模型库 gets it', async () => {
+  const store = firstRun()
+  const backend = reported(true)
+  const klein = { ...model('klein', 'local'), file: '/models/klein.gguf', lacking: ['Qwen3 4B'] }
+  const listed = { ...backend, models: [...backend.models, klein] } as BackendInfo
+  const recipe = { ...defaultRecipe({ model: '', tier: 'high', width: 1024, height: 1024, count: 1 }, listed), model: 'klein' }
+  const params = { name: '雨夜', recipe, results: [], current: 0, size: 260 }
+  store.set({ backend: listed, doc: { nodes: { n: { id: 'n', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} } })
+  const page = await lacksOpen(store)
+  expect(page.text()).toContain('缺少：Qwen3 4B')
+  await page.click('去模型库')
+  expect(store.state.place).toEqual({ ...OFFERED, from: CANVAS })
+})
+
 it('a row of what a model lacks shows the model’s note on hover, as on a ComfyUI of the user’s own', async () => {
   const store = firstRun()
   const backend = reported(true)
@@ -979,10 +994,16 @@ const inpaints = (ids: string[]) => ({
   kinds: new Map([['test.edit:inpaint', { data: { name: '局部重绘' } } as unknown as Contribution<'editSteps'>]]),
 })
 
-it('a run of edit steps under way reads the step it is on, not the engine’s phase', () => {
-  const { links, kinds } = inpaints(['s1'])
-  const run = { node: 'n1', state: 'running', kind: 'steps', progress: 0.3, phase: '采样', step: { index: 0, count: 1 } } as const
-  expect(statusOf(run, 'fresh', null, undefined, runStepOf(links, run, kinds, new Map(), false))?.text).toBe('局部重绘')
+it.each([
+  ['采样', 1, '局部重绘'],
+  // Nothing moves then, and the step's name would read as a hang.
+  ['启动引擎', 1, '启动引擎'],
+  ['加载模型', 1, '加载模型'],
+  ['连接中断，正在重连', 2, '连接中断，正在重连 1/2'],
+])('a run of edit steps whose engine says %s, of %i, reads %s', (phase, count, text) => {
+  const { links, kinds } = inpaints(['s1', 's2'].slice(0, count))
+  const run = { node: 'n1', state: 'running', kind: 'steps', progress: 0.3, phase, step: { index: 0, count } } as const
+  expect(statusOf(run, 'fresh', null, undefined, runStepOf(links, run, kinds, new Map(), false))?.text).toBe(text)
 })
 
 it('a run of edit steps under way names its place and has the time left of this step and those after it', () => {
@@ -1169,6 +1190,17 @@ it.each([
   expect(page.tagged('input').map((i) => i['data-tip'])).toEqual(tips)
 })
 
+it('the size menu takes a size typed under 自定义 in multiples of the grid its model draws on, and says so', async () => {
+  const klein = { ...model('klein', 'local'), limits: { grid: 16, pixels: { native: 2 ** 20, max: 2 ** 20 } } }
+  const recipe = defaultRecipe({ model: 'klein', tier: 'high', width: 1024, height: 1000, count: 1 }, { ...offered, models: [] } as never)
+  const set = vi.fn()
+  const page = mount(<SizeItems model={klein as never} recipe={recipe} set={set} close={() => undefined} />)
+  expect(page.tagged('input').map((i) => i['data-tip'])).toEqual(['可填 64–1040，向下取到 16 的倍数', '可填 64–1024，向下取到 16 的倍数'])
+  await page.type('宽', '1000')
+  await page.press('宽', 'Enter')
+  expect(set).toHaveBeenCalledExactlyOnceWith({ width: 992 })
+})
+
 it('the 质量 menu of a model with 极速, 高 and 最高 lists every level in order, 标准 greyed as 不支持', () => {
   const sketch = { ...model('sketch', 'local'), tiers: ['reference', 'high', 'low'] }
   const offers = { models: [], samplers: [], schedulers: [], controls: [] }
@@ -1276,12 +1308,12 @@ it.each<[string, RunState[], boolean, { position: number; startsIn?: number }]>(
     document: { nodes, edges: {} },
     runs,
     backend: { models: [], backends: [], runsOn: {} },
+    plugins: { plugins: [] },
     contributions: { entries: [] },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   const p = readImage(store.state.doc.nodes.a)!
-  if (checked)
-    noteStepChecks(store.state.contributions.entries, 'a', stepChecksKey(p, store.state.backend), [{ id: 's1', costs: [], seconds: 20 }])
+  if (checked) noteStepChecks(store.state.contributions.entries, 'a', stepChecksKey(p, store.state), [{ id: 's1', costs: [], seconds: 20 }])
   const Place = () => <span>{JSON.stringify(useQueuePlace(store, 'd'))}</span>
   expect(JSON.parse(mount(<Place />).text())).toEqual(place)
 })

@@ -226,6 +226,25 @@ it('an engine being installed says how much of its build has come, and offers no
   expect([shown.text().includes('22 MB / 44 MB'), shown.text().includes('固定版本')]).toEqual([true, false])
 })
 
+it.each<[string, Partial<BackendSummary>, Partial<LibraryItem>[]]>([
+  [
+    'runs with the build before',
+    { ready: true },
+    [
+      { id: 'engine:cuda12', problem: 'CUDA 12 版引擎无法启动' },
+      { id: 'engine:vulkan', active: true },
+    ],
+  ],
+  ['does not run', { problem: 'CUDA 12 版引擎无法启动' }, [{ id: 'engine:cuda12', active: true }]],
+])('an engine whose new build did not start, and that %s, says why on its card, where 重试 starts it again', async (_, b, items) => {
+  const builds = items.map((i) => ({ kind: 'engine', name: 'v1', state: 'installed', ...i }) as LibraryItem)
+  const call = vi.spyOn(api, 'libraryCall').mockResolvedValue(undefined)
+  const shown = place({ ...b, library: { items: builds } }, [])
+  expect([shown.text().includes('可用'), shown.text().includes('CUDA 12 版引擎无法启动')]).toEqual([b.ready === true, true])
+  await shown.click('重试')
+  expect(call).toHaveBeenCalledWith('use', ['engine:cuda12'], 'e')
+})
+
 it('the owner’s page on a server lists the server’s engines under 服务器引擎, as its own', () => {
   const store = placeStore({ id: 'moss@server', name: 'MOSS', machine: 'server', ready: true }, [])
   store.set({ server: { name: '书房', role: 'owner' }, serverState: { online: true, view: null } })

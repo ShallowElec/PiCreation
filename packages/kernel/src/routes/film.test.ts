@@ -195,6 +195,31 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
+it('answers an edit its file has no room for as not saved, and once it is sent again and there is, as saved', async () => {
+  const { document, documentId, rev, project } = await kernel.session()
+  const args = filmEdit(readFilm(document.nodes).film, replaceEpisode(film, { ...activeEpisode(film), name: '启航' }), document.nodes, 1)
+  const request = { command: 'film.save', args, id: 'save-1', baseRev: rev, documentId }
+  vi.spyOn(Project.prototype, 'save').mockRejectedValueOnce(new Error('磁盘已满'))
+  expect(await kernel.execute(request)).toMatchObject({ ok: false, code: 'unsaved', rev: rev + 1 })
+  expect(await kernel.execute(request)).toMatchObject({ ok: true, rev: rev + 1 })
+  const file = JSON.parse(await readFile(join(project.dir, 'project.json'), 'utf8')) as { document: typeof document }
+  expect(readFilm(file.document.nodes).film.episodes[0]!.name).toBe('启航')
+})
+
+it('answers an edit as not saved when its write fails while the next one’s is still going', async () => {
+  const { document, documentId, rev } = await kernel.session()
+  const renamed = (name: string) => {
+    const args = filmEdit(readFilm(document.nodes).film, replaceEpisode(film, { ...activeEpisode(film), name }), document.nodes, 1)
+    return kernel.execute({ command: 'film.save', args, documentId })
+  }
+  const next = Promise.withResolvers<void>()
+  const save = vi.spyOn(Project.prototype, 'save').mockRejectedValueOnce(new Error('磁盘已满')).mockReturnValueOnce(next.promise)
+  const [first, second] = [renamed('启航'), renamed('返航')]
+  expect(await first).toMatchObject({ ok: false, code: 'unsaved', rev: rev + 1 })
+  next.resolve()
+  expect([await second, save.mock.calls.length]).toMatchObject([{ ok: true, rev: rev + 2 }, 2])
+})
+
 it('rejects stale cut values, absent picture media and callers without the required scopes', async () => {
   const request = await output()
   await expect(kernel.dispatch('checkFilm', [{ ...request, cut: { ...cut, name: 'old copy' } }], {})).rejects.toMatchObject({
@@ -452,7 +477,7 @@ it('tells whoever may edit whether a video has a sound to detach, and when it ca
   const asset = await media(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]))
   vi.spyOn(Components.prototype, 'found').mockResolvedValue({ path: 'ffmpeg', encoders })
   const run = vi.spyOn(ProcessSupervisor.prototype, 'run')
-  const ask = () => kernel.dispatch('filmHasSound', [asset], { principal: editor })
+  const ask = () => kernel.dispatch('filmHasSound', [asset, true], { principal: editor })
   const having = (...kinds: string[]) => {
     run.mockImplementation(async (_owner, _handle, _spec, onLine) => {
       onLine('stdout', JSON.stringify({ format: { duration: '5' }, streams: kinds.map((codec_type) => ({ codec_type })) }))
@@ -464,6 +489,16 @@ it('tells whoever may edit whether a video has a sound to detach, and when it ca
   expect(await having('video')).toBe(false)
   run.mockResolvedValue({ code: 1, tail: ['Invalid data found when processing input'] })
   await expect(ask()).rejects.toThrow('视频无法读取')
+})
+
+it('has an FFmpeg downloaded to look for a sound only when asked to, and does not know of one without', async () => {
+  const asset = await media(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]))
+  vi.spyOn(Components.prototype, 'present').mockResolvedValue(null)
+  const download = vi.spyOn(Components.prototype, 'found').mockRejectedValue(new Error('offline'))
+  const ask = (...fetch: boolean[]) => kernel.dispatch('filmHasSound', [asset, ...fetch], { principal: editor })
+  expect(await ask()).toBeNull()
+  expect(download).not.toHaveBeenCalled()
+  await expect(ask(true)).rejects.toThrow('没有可用的 FFmpeg')
 })
 
 it('exports the cut as it was when started, and keeps what was edited meanwhile', async () => {
@@ -511,14 +546,14 @@ it('ends a cancelled export after 15 seconds when its FFmpeg does not stop', asy
 
 it('does one film job at a time, and counts it as work until it ends', async () => {
   const { finish } = await exporting()
-  expect(busy).toHaveBeenLastCalledWith({ runs: 0, turns: 0, films: 1, exports: [] })
+  expect(busy).toHaveBeenLastCalledWith({ runs: 0, turns: 0, films: 1, exports: [], unsaved: false })
   await expect(kernel.dispatch('exportFilm', [{ ...(await output()), mark: false }], { principal: owner })).rejects.toMatchObject({
     code: 'conflict',
     message: '请等待导出完成',
   })
   finish()
   await ended()
-  expect(busy).toHaveBeenLastCalledWith({ runs: 0, turns: 0, films: 0, exports: [] })
+  expect(busy).toHaveBeenLastCalledWith({ runs: 0, turns: 0, films: 0, exports: [], unsaved: false })
 })
 
 it('ends an export and removes its files when another project opens, and tells the pages there', async () => {

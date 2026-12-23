@@ -5,7 +5,7 @@
  * what is its own: plugins' entries for its menu, the menu 粘贴, and the bar's 全部喜欢, 排列 and 整理.
  */
 import type { ReactNode } from 'react'
-import { assetUrl, type BackendSummary, type RunState } from '@picreation/kernel/shared/api'
+import { assetUrl, leftOf, type BackendSummary, type RunState } from '@picreation/kernel/shared/api'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import {
@@ -16,12 +16,14 @@ import {
   olderMade,
   placeOf,
   readImage,
+  remakesSame,
   shownResult,
   stepChain,
+  sumCosts,
   type Recipe,
 } from '@picreation/kernel/shared/image'
-import { staleSteps } from '@picreation/kernel/shared/steps'
 import { pageElsewhere, placeBlocker, type Blocker } from '@picreation/kernel/shared/standing'
+import { staleSteps } from '@picreation/kernel/shared/steps'
 import { readWords } from '@picreation/kernel/shared/text'
 import * as act from '../actions'
 import { api } from '../bridge'
@@ -30,12 +32,20 @@ import { loopback } from '../chrome/LanShare'
 import * as icon from '../icons'
 import { MOD } from '../labels'
 import { canDragOut, dragOut, serverShell, shell } from '../shell'
-import { holds, type Store } from '../store'
+import { holds, lostJob, type Store } from '../store'
 import { toast } from '../toast'
-import { BLOCKED, blockedTip } from '../ui/labels'
+import { BLOCKED, blockedTip, ORDERS_AGAIN } from '../ui/labels'
 import { stepFieldsOf } from '../registry'
 import { copy, transfer } from './clipboard'
 import { openSweep } from './Inspector'
+import { amounts, awayTip, declared, unpricedRun, waitLabel, waitTip } from './RecipeBar'
+import { knownStepChecks, lastStepChecks, staleCosts, stepChecksKey, sumSteps, type StepsSum } from './stepState'
+
+/** What an action's label says it costs, if anything. */
+const about = ({ costs, unpriced }: StepsSum): string => {
+  const said = amounts(costs, unpriced)
+  return said && ` ${costs.length ? '约 ' : ''}${said}`
+}
 
 /** How the hidden drag out is held: with ⌥ on a Mac, as the shortcuts page says, else with Alt. */
 const ALT = navigator.platform.startsWith('Mac') ? '⌥' : 'Alt'
@@ -176,7 +186,7 @@ function toClipboard(store: Store, copied: NonNullable<ReturnType<typeof copy>>)
 
 /**
  * The actions on the cards of `ids`, in order, as far as the page's token allows: those of the one picture, with
- * `verbs`, first and on the toolbar, then 对比 of its results, 做同款, 用作参考 and 参数网格…; for several cards, with
+ * `verbs`, first and on the toolbar, with 重新生成 while its run button waits for a job it lost, then 对比 of its results, 做同款, 用作参考 and 参数网格…; for several cards, with
  * `several`, 对比 of their pictures and 编组 of them all; then 复制, 复制参数, what the selection bar's 导出 holds for the
  * pictures among them (导出图片, 拼图, 分享链接, 导出参数, and in the desktop app, once it saved into a folder,
  * 保存参数到上次的文件夹), 在 {engine} 中打开 for one picture whose engine opens its model, while it shows no older result
@@ -213,6 +223,17 @@ export function cardActions(
   }).length
   const exported = !videos ? '导出图片' : videos === pictures.length ? '导出视频' : '导出'
   const { exportFolder } = store.state.preferences
+  const making = p?.recipe && { ...p.recipe, count: leftOf(first === undefined ? undefined : store.state.runs.get(first), p.recipe.count) }
+  const cost = making ? (declared(store.state.backend, doc, making)?.costs ?? []) : []
+  const unpriced = !!making && unpricedRun(store.state.backend, making.model, cost[0])
+  const lostSteps = first !== undefined && holds(store.state, 'run') ? lostJob(store.state, first, 'steps') : undefined
+  const links = p ? stepChain(p) : []
+  const checks = p && links.length && knownStepChecks(store.state.contributions.entries, first ?? '', stepChecksKey(p, store.state))
+  const rest = checks ? staleCosts(links, checks) : sumSteps([])
+  // Making the picture anew runs its steps after it, at what the page last said they cost then, which the run carries.
+  const same = first !== undefined && remakesSame(doc, first)
+  const made = links.length ? lastStepChecks(store.state.contributions.entries, first ?? '', true)?.checks : undefined
+  const after = made ? staleCosts(same ? links : links.map((l) => ({ ...l, fresh: false })), made) : sumSteps([])
   const all: (CardAction | false | null | undefined)[] = [
     compared && { id: 'compare', label: '对比', group: 'make', icon: <icon.Compare />, hint: key('compare'), run: compared.compare },
     many && mayEdit && { id: 'group', label: '编组', group: 'make', icon: <icon.Frame />, hint: key('group'), run: many.group },
@@ -229,20 +250,45 @@ export function cardActions(
         bar: true,
         run: one.verbs.variant,
       },
+    // Its run button waits for a job of it that was lost, so ordering another is picked here, at its price.
+    one &&
+      first !== undefined &&
+      holds(store.state, 'run') &&
+      lostJob(store.state, first) !== undefined && {
+        id: 'anew',
+        label: `重新生成${about({ costs: sumCosts([...cost, ...after.costs]), unpriced: unpriced || after.unpriced })}`,
+        group: 'make',
+        about: ORDERS_AGAIN,
+        icon: <icon.Again />,
+        run: () => void act.runAnew(store, first),
+      },
+    // A job of its edit steps that was lost is waited for alone, as the edit view's button does.
+    one &&
+      lostSteps && {
+        id: 'continueSteps',
+        label: waitLabel(lostSteps),
+        group: 'make',
+        about: waitTip(lostSteps),
+        icon: <icon.Again />,
+        bar: true,
+        ...(lostSteps.away && { disabled: blockedTip('off', awayTip(lostSteps)), badge: BLOCKED.off }),
+        run: () => void api.reconnect(lostSteps.id).catch(act.failed),
+      },
     // The picture is current and only its edit steps are not: they run alone, without making the picture again.
     one &&
       first !== undefined &&
       holds(store.state, 'run') &&
+      !lostSteps &&
       freshness(doc, first) === 'fresh' &&
       !busyRun(store.state.runs.get(first)) &&
-      staleSteps(stepChain(one.p)).length > 0 && {
+      staleSteps(links).length > 0 && {
         id: 'continueSteps',
-        label: '继续',
+        label: `继续${about(rest)}`,
         group: 'make',
         about: '只运行待更新的编辑步骤',
         icon: <icon.Play playing={false} />,
         bar: true,
-        run: () => void act.runSteps(first),
+        run: () => void act.runSteps(store, first),
       },
     one &&
       mayEdit &&

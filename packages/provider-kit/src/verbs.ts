@@ -23,6 +23,7 @@ const VERBS: Record<KnownCapability, string> = {
   erase: '擦除',
   depth: '生成深度图',
   'instruct-edit': '指令编辑',
+  'camera-angle': '换机位',
   'video-interpolate': '给视频补帧',
   'video-upscale': '放大视频',
   'video-to-audio': '给视频配音效',

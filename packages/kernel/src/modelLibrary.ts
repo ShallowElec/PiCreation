@@ -14,7 +14,16 @@ import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'nod
 import type { ClassifierRule, ModelCard, ModelEntry, ModelFormat, ModelKind, ModelSource } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { Contributions } from './contributions'
-import { classifyFile, classifyFolder, configuredComponents, familyOrder, type Family, type Part } from './classify'
+import {
+  classifyFile,
+  classifyFolder,
+  configuredComponents,
+  familyOrder,
+  kindByFolder,
+  type Family,
+  type FolderKinds,
+  type Part,
+} from './classify'
 import { writeAtomic } from './project'
 import {
   cardSchema,
@@ -63,6 +72,10 @@ interface Known {
   sha256?: string
   /** The parts an image or video model's file is known not to hold. */
   lacks?: Part[]
+  /** Of a GGUF or safetensors file: whether all of it is there (`Classified`); absent when kept before the library asked. */
+  whole?: boolean
+  /** Could not be read when last looked at, as with its disk away or in use elsewhere, so the next scan opens it again. */
+  unread?: true
   /** When the library first listed the path, in ms since the epoch. */
   added?: number
 }
@@ -80,8 +93,8 @@ export interface About extends Omit<Marks, 'kind' | 'architecture'> {
   /** A model folder whose identity is still being worked out from its weights. */
   identifying?: true
   /**
-   * A diffusers folder without weights its configs call for (`lacksWeights`), which loads as no model, or a bundle of
-   * configs that lacks a part.
+   * A file cut short or that is no model file (`Classified`), a diffusers folder without weights its configs call for
+   * (`lacksWeights`), neither of which loads as a model, or a bundle of configs that lacks a part.
    */
   incomplete?: true
   added?: number
@@ -247,11 +260,11 @@ export class ModelLibrary {
   readonly #default: string
   readonly #file: string
   readonly #changed: (state: ModelsState) => void
-  readonly #log: (message: string) => void
+  readonly #log: (message: string, error?: unknown) => void
   #saved: Saved = { imports: [], known: {}, told: {}, cards: {}, sources: {}, marks: {}, hidden: [] }
   #seen: Seen[] = []
   #missing = new Set<string>()
-  /** The model folders the last scan found without weights they need (`lacksWeights`), by path. */
+  /** The files the last scan found cut short, and the model folders without weights they need (`lacksWeights`), by path. */
   #incomplete = new Set<string>()
   #found: FoundFolder[] = []
   #rules: ClassifierRule[] = []
@@ -270,6 +283,8 @@ export class ModelLibrary {
   /** Files that could not be read to hash this session. */
   readonly #unhashable = new Set<string>()
   #entries: ModelEntry[] = []
+  /** `#entries` without the files that are not whole. */
+  #whole: ModelEntry[] = []
   /** What each remote machine holds, by machine id, as its worker last listed it. */
   readonly #held = new Map<string, HeldModel[]>()
   /** `#entries` with the machines holding each, and the models only remote machines hold. */
@@ -289,7 +304,8 @@ export class ModelLibrary {
     file: string,
     dir: string,
     changed: (state: ModelsState) => void,
-    log: (message: string) => void,
+    /** Hears what went wrong, with the `error` when it is that a save failed. */
+    log: (message: string, error?: unknown) => void,
     contributions: Pick<Contributions, 'list'>,
     /** Whether files of a model folder are still downloading; such a folder is left out until they are all there. */
     pending: (folder: string) => boolean = () => false,
@@ -345,9 +361,17 @@ export class ModelLibrary {
     }
   }
 
-  /** The models on this machine, which its plugins can use. */
+  /** The folders models are looked for in, without how many each holds, which `state` counts. */
+  folders(): string[] {
+    return this.#folders ? [this.dir, ...this.#saved.imports.map((i) => i.path)] : []
+  }
+
+  /**
+   * The models on this machine, which its plugins can use. A file that is not whole is none of them, so it runs nothing
+   * and counts nowhere as there; the person sees it among `state().models`, marked so (`About.incomplete`).
+   */
   list(): ModelEntry[] {
-    return this.#entries
+    return this.#whole
   }
 
   /**
@@ -755,7 +779,8 @@ export class ModelLibrary {
     clearTimeout(this.#timer)
     await this.#running
     await this.#hashing
-    await this.#saving
+    // Whoever asked for the last save heard why it failed.
+    await this.#saving.catch(() => undefined)
   }
 
   async #scan(tools: boolean): Promise<void> {
@@ -808,22 +833,24 @@ export class ModelLibrary {
       for (const s of seen) {
         const kept = this.#saved.known[s.path]
         const same = kept && kept.size === s.size && kept.modified === s.modified
-        if (same && !reread.has(s.path)) {
+        // Kept by a version of the app that did not ask whether a file is whole, it is read once more.
+        const unasked = kept?.whole === undefined && (kept?.format === 'gguf' || kept?.format === 'safetensors')
+        if (same && !unasked && !kept.unread && !reread.has(s.path)) {
           known[s.path] = kept
           continue
         }
-        const what = s.folder ? await this.#folderKind(s.path, order) : await classifyFile(s.path, this.#rules, order, folders)
+        const what = await this.#kindOf(s, order, folders, same ? kept : undefined)
         if (!what) continue
         // A downloaded folder's weights came with their hashes, so it is known without reading them.
         const sha256 = (same ? kept.sha256 : undefined) ?? (s.folder ? await this.#folderHash(s.path, false) : this.#hashes.get(s.path))
         if (sha256) this.#rekeyed(s.path, sha256)
         const added = kept?.added ?? Date.now()
-        known[s.path] = { size: s.size, modified: s.modified, format: 'folder', ...what, ...(sha256 ? { sha256 } : {}), added }
+        known[s.path] = { size: s.size, modified: s.modified, ...what, ...(sha256 ? { sha256 } : {}), added }
       }
       this.#saved.known = known
       this.#seen = seen.filter((s) => known[s.path])
-      this.#incomplete = new Set(this.#seen.filter((s) => s.incomplete).map((s) => s.path))
-      await this.#save()
+      this.#incomplete = new Set(this.#seen.filter((s) => s.incomplete || known[s.path]?.whole === false).map((s) => s.path))
+      await this.#keep()
     } catch (error) {
       for (const path of reread) this.#reread.add(path)
       throw error
@@ -837,9 +864,26 @@ export class ModelLibrary {
     })
   }
 
-  async #folderKind(dir: string, families: Family[]) {
-    const names = await readdir(dir)
-    return classifyFolder(dir, names, this.#rules, families)
+  /**
+   * What the file or folder `s` is; null when it is no model, or gone since it was listed. One that cannot be read stays
+   * listed as what it was `kept` as, if it was, and nothing is concluded from it.
+   */
+  async #kindOf(
+    s: Seen,
+    families: Family[],
+    folders: FolderKinds,
+    kept: Known | undefined,
+  ): Promise<Omit<Known, keyof Hashed | 'added'> | null> {
+    const format = s.folder ? 'folder' : MODEL_FORMATS[extname(s.path).toLowerCase()]!
+    try {
+      if (!s.folder) return await classifyFile(s.path, this.#rules, families, folders)
+      const what = await classifyFolder(s.path, await readdir(s.path), this.#rules, families)
+      return what && { ...what, format }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+      this.#log(`could not read ${s.path}: ${String(error)}`)
+      return { ...(kept ?? { kind: kindByFolder(s.path, folders) ?? 'other', format }), unread: true }
+    }
   }
 
   /** Adds the model files under `dir`, or `dir` itself when it is one model of several files. */
@@ -925,7 +969,8 @@ export class ModelLibrary {
       if (!known || known.size !== next.size || known.modified !== next.modified) continue
       known.sha256 = sha256
       this.#rekeyed(next.path, sha256)
-      await this.#save()
+      // The next look through the folders goes on from here, with room for the save by then.
+      if (!(await this.#keep())) return
       this.#timer ??= setTimeout(() => {
         this.#timer = undefined
         this.#build()
@@ -1032,6 +1077,7 @@ export class ModelLibrary {
       entries.push(entry)
     }
     this.#entries = entries.sort(byName)
+    this.#whole = this.#entries.filter((e) => known[e.path]?.whole !== false)
     this.#merge()
     this.#emit()
   }
@@ -1065,6 +1111,20 @@ export class ModelLibrary {
 
   #emit(): void {
     this.#changed(this.state())
+  }
+
+  /**
+   * Saves what was found out about the files, and answers whether it is saved. Lost, it is only found out again, so what
+   * went wrong is for the log and holds up nobody.
+   */
+  async #keep(): Promise<boolean> {
+    try {
+      await this.#save()
+      return true
+    } catch (error) {
+      this.#log('could not save what is known about the model files', error)
+      return false
+    }
   }
 
   #save(): Promise<void> {

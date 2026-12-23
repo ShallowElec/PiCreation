@@ -4,6 +4,7 @@
  * plugin it came from, and used where it is, never copied. The queue downloads everything big, in order of priority, a
  * few at a time, through the user's proxy and within their bandwidth limit, and carries on after the app restarts.
  */
+import type { Library, LibraryItem } from './library'
 
 /**
  * What a model file is for. `model` is an image model, a whole checkpoint or a diffusion model on its own; `video` is
@@ -71,6 +72,16 @@ export interface ModelEntry {
   card: ModelCard
 }
 
+/** What a GGUF or safetensors file says of itself at its start. */
+export interface ModelHeader {
+  /** Its words on itself by key, such as a GGUF file's `general.architecture`. */
+  metadata: Record<string, string>
+  /** Each tensor's shape, outermost first as PyTorch has it; none where the header goes on in a way the app cannot read. */
+  tensors: Map<string, number[]>
+  /** False when the file is shorter than its tensors take, as a copy or a download cut short leaves it. */
+  whole: boolean
+}
+
 /**
  * Teaches the library a kind of file or folder. Plugins' rules are tried before the app's own, the first that matches
  * wins. A rule gives `tensors`, `folder` or both.
@@ -92,7 +103,14 @@ export interface ModelQuery {
 export interface ModelLibrary {
   /** Where downloads into the library go: the files of the app's own models. */
   readonly dir: string
+  /** The models on this machine; a file that is not whole, as a copy cut short leaves it, is not among them. */
   list(): ModelEntry[]
+  /**
+   * The header of the model file at `path`, for telling more of a file than the library does, such as which variant of
+   * its family it is; null for one that is not of `format` or ends within its header, and rejects for a file that
+   * cannot be read.
+   */
+  header(path: string, format: ModelFormat): Promise<ModelHeader | null>
   /** The models of a kind, of an architecture, or both. */
   find(query: ModelQuery): ModelEntry[]
   /** Calls `listener` after the list changed; returns how to stop. */
@@ -103,6 +121,29 @@ export interface ModelLibrary {
    */
   register(entry: { path: string; kind?: ModelKind; architecture?: string; card?: Partial<ModelCard> }): Promise<void>
   classify(rule: ClassifierRule): void
+  /**
+   * The models `list` gives, asked anew at every look, as a library whose every item downloads all of its files as
+   * one. A file already there is neither counted nor fetched, and one cancel calls off the rest and deletes what it
+   * fetched. `state` says how each stands, after a restart too; `remove` is refused, as a downloaded model is the
+   * app's model library's to delete.
+   */
+  offers(list: () => ModelOffer[]): Library
+}
+
+/** A file of an offered model, as `enqueue` takes it, with the size and SHA-256 it is checked against. */
+export interface OfferedFile extends Pick<DownloadRequest, 'urls' | 'file' | 'into' | 'name' | 'model'> {
+  size: number
+  sha256: string
+  /**
+   * Whether the plugin has what this file is for already, such as in a text encoder the user imported. The file itself
+   * counts as there once the library lists its path or its SHA-256.
+   */
+  has?(): boolean
+}
+
+/** A model a plugin offers to download, with the files it needs beside its own, such as its VAE. */
+export interface ModelOffer extends Pick<LibraryItem, 'id' | 'name' | 'note' | 'tip' | 'licence' | 'recommended'> {
+  files: OfferedFile[]
 }
 
 /** `paused` and `queued` downloads keep what they have and carry on; `failed` ones say why in `problem`. */
@@ -143,6 +184,8 @@ export interface DownloadInfo {
   name: string
   /** The plugin that asked for it. */
   owner: string
+  /** The `id` of the `group` it is a part of now: of another one when that asked for the file first. */
+  group?: string
   /** Where it goes, as an absolute path. */
   file: string
   state: DownloadState

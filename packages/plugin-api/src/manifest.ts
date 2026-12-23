@@ -14,7 +14,13 @@ import { explainIssues } from './issues'
  * a model takes and keeps fixed and whether its engine opens it, an imported model's name and what an import left
  * unread, an exporter's recipe as text other tools read, what a model a library offers can do and whether its download
  * is paused, a model that runs on the processor alone, a program that gives way to others, the task `erase` with a
- * redraw's mode for it, and the task `depth`. 0.7.3 adds whether an importer keeps what it reads.
+ * redraw's mode for it, the task `depth`, the failure of a run too little GPU memory was free for, models of several
+ * files offered as one download, a model file's header, the grid of a model's sizes, why a model cannot run on the
+ * machine, an engine that wants its pictures upright and opaque, the task `camera-angle`, which way a program failed to
+ * start, the most memory a card may have whose driver does not say, what a result did not follow of its request
+ * (`Made.note`), and for what a request to a platform costs: the platform's page of jobs, a note before the request
+ * leaves and once it is over, how its job stands, and a run that is no longer watched though not cancelled. 0.7.3 adds
+ * whether an importer keeps what it reads, and a failure's code for a job whose result came too late.
  */
 export const API_VERSION = '0.7.3'
 

@@ -80,6 +80,8 @@ export type LanShareState = Pick<RemoteState, 'enabled' | 'port' | 'urls' | 'net
 
 /** What is under way or waiting on the kernel, each as `session` and `agentState` show it. */
 export interface Work {
+  /** Why the open project's file lacks its last changes, in words, tried again just now; null when it has them. */
+  unsaved: string | null
   /** The open project's runs. */
   runs: Pick<RunState, 'state'>[]
   /** The owner's built-in agent turns under way. */

@@ -19,6 +19,8 @@ import { SERVER_MACHINE } from '../shared/calls/machines'
 import { defaultRecipe, IMAGE } from '../shared/image'
 import type { sitesCalls } from '../shared/calls/sites'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
+import { againFrom } from '../shared/models'
+import { APP } from '../shared/nodeTypes'
 import { onHosts, type ModelDownloadResult, type SiteAnswer, type SiteOffer, type SiteStep } from '../shared/sites'
 import { inLibrary, reproduceExample, type ExampleParts } from '../sites/examples'
 import { captured, matchPage, mayDownload, shellRule, step, type KitOffer, type PageMatch } from '../sites/kit'
@@ -325,6 +327,32 @@ export function sitesRoutes({
         result.queued.push(queue.add(`site:${rule.id}`, wanted))
       }
       return result
+    },
+
+    async downloadModelAgain(id, ctx) {
+      const model = library.state().models.find((m) => m.id === id)
+      if (!model) throw new KernelError('not-found', '模型库中没有这个模型')
+      const address = againFrom(model)
+      if (address === undefined || model.path === undefined) throw new KernelError('refused', '不知道它的下载地址：在「发现」中重新下载')
+      const { site, page, siteId, ref, version } = model.source
+      const entry = (await sites.sites()).find((s) => s.rule.id === siteId)
+      // Its site may no longer keep files there, whose sign-in is for its own hosts alone.
+      const own = entry && onHosts(address, entry.rule.hosts) ? entry : undefined
+      queue.add(own ? `site:${own.rule.id}` : APP, {
+        urls: [address],
+        file: model.path,
+        name: model.card.name,
+        ...(own ? await signedIn(own, address, undefined, accountOf(ctx.principal)) : {}),
+        // The library keeps a card by the file's bytes, which are about to be others.
+        model: {
+          card: model.card,
+          ...(site ? { site } : {}),
+          ...(page ? { page } : {}),
+          ...(siteId ? { siteId } : {}),
+          ...(ref ? { ref } : {}),
+          ...(version ? { version } : {}),
+        },
+      })
     },
 
     async captureDownload({ site, page, url, filename, cookie }, ctx) {

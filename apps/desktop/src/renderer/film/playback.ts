@@ -1,13 +1,5 @@
 /** Timeline-to-preview mapping: picture time never shrinks, including during a dissolve. */
-import {
-  audible,
-  fadeFrames,
-  pictureLength,
-  type FilmClip,
-  type PlayedClip,
-  type PlayedCut,
-  type PlayedSound,
-} from '@picreation/kernel/shared/timeline'
+import { audible, fadeFrames, pictureLength, type PlayedClip, type PlayedCut, type PlayedSound } from '@picreation/kernel/shared/timeline'
 
 export interface VisualSlice {
   clip: PlayedClip
@@ -34,21 +26,6 @@ export const mediaVolume = (gain: number) => clamp(gain)
 /** Sequential cut ranges; a dissolve overlays picture only and never changes cut time. */
 export function visualSlices(cut: PlayedCut): VisualSlice[] {
   return cut.clips.map((clip) => ({ clip, start: clip.start, end: clip.start + clip.frames }))
-}
-
-/**
- * The shot the next page opens at: the chosen clip's, else the one under the playhead. Nobody moved a playhead that is
- * still where the page opened, so what the page was opened at goes on: a shot, also one not cut in yet, or none (null).
- * An episode opened on the page itself was not opened at anything (undefined), and its playhead counts from the start.
- */
-export function shotToShow(
-  opened: { shot?: string | null | undefined; frame: number },
-  frame: number,
-  chosen?: FilmClip,
-  under?: FilmClip,
-): string | null {
-  if (!chosen && opened.shot !== undefined && frame === opened.frame) return opened.shot
-  return chosen?.shotId ?? under?.shotId ?? null
 }
 
 export const previewLength = pictureLength

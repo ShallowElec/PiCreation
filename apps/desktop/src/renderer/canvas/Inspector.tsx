@@ -49,7 +49,7 @@ import { api } from '../bridge'
 import type { ModelPick } from '../actions'
 import { ColabLeft, useColab } from '../chrome/settings/Machines'
 import { ChevronDown, Clock, Close, Copy, Film, Frame, Models, Pencil, Pick, Picture, Plugin, Text as TextGlyph, Unlink } from '../icons'
-import { modelTitle, tierName, vaeName } from '../labels'
+import { bestTier, lacksTier, modelTitle, toTier, vaeName } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { useEditSteps, useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
@@ -71,6 +71,7 @@ import {
   RunGo,
   runOrFix,
   RunSummary,
+  TierChip,
   useNeeding,
   Value,
   type CardActions,
@@ -109,7 +110,6 @@ import {
   SizeItems,
   startsInText,
   statusOf,
-  TierItems,
   Triggers,
   useQueuePlace,
   useRefusedPick,
@@ -649,7 +649,14 @@ function RecipeSections({
   const fit = (patch: Partial<Recipe>) => set(fitChange(recipe, patch, backend))
   // A run refused for a model picked in 对比 flashes 对比, whose menu marks the model.
   const refused = useRefusedPick(store, id, others)
+  const tierFailed = useStore(store, (s) => {
+    const run = s.runs.get(id)
+    return run?.state === 'failed' && run.kind === 'generate' && run.code === 'incompatible_tier'
+  })
   const model = backend.models.find((m) => m.id === recipe.model)
+  const offTier = lacksTier(model, recipe.tier)
+  // The way out of a 质量 the model has none of, or that its engine refused.
+  const better = model && (offTier || tierFailed) ? bestTier(model) : undefined
   const offers = offersFor(backend, recipe.model)
   const taken = takes(backend, recipe)
   const fields = modelFieldsOf(backend, recipe)
@@ -735,14 +742,12 @@ function RecipeSections({
             <NoPlace store={store} recipe={recipe} />
           ),
         )}
-        {model &&
-          model.tiers.length > 1 &&
-          field(
-            '质量',
-            <Chip label={<Value>{tierName(recipe.tier, model)}</Value>} title="质量">
-              {(close) => <TierItems model={model} recipe={recipe} set={set} close={close} />}
-            </Chip>,
-          )}
+        {model && (model.tiers.length > 1 || offTier) && field('质量', <TierChip model={model} recipe={recipe} set={set} />)}
+        {model && better !== undefined && better !== recipe.tier && !locked && (
+          <button className="link" onClick={() => set({ tier: better })}>
+            {toTier(better, model)}
+          </button>
+        )}
         {lackedVae && vae}
         {model?.fixed && <Fixed fixed={model.fixed} />}
       </Section>
@@ -951,26 +956,29 @@ function FocusInspector({ store, id, card, deselect }: Props & { id: string; car
 /**
  * How a result was made, each a label over its value: its seed when `seed` is set and it has one, how long it took and
  * what it cost, in the words of a run's estimate (`Estimate`); or that it was imported. A history card leaves the seed
- * to its 生成参数, which marks it when it differs.
+ * to its 生成参数, which marks it when it differs. Under them, what it did not follow of its request.
  */
 function MadeStats({ store, made, seed = false }: { store: Store; made: Result['made']; seed?: boolean }) {
   const backend = useStore(store, (s) => s.backend)
   return (
-    <div className="inspector-stats">
-      {made ? (
-        <>
-          {seed && made.seed !== undefined && (
-            <Stat label="种子" mono>
-              {made.seed}
-            </Stat>
-          )}
-          {made.ms !== undefined && <Stat label="用时">{(made.ms / 1000).toFixed(1)} 秒</Stat>}
-          <Stat label="花费">{made.cost ? money(made.cost) : madeFree(backend, made) ? '免费' : '价格未知'}</Stat>
-        </>
-      ) : (
-        <Stat label="来源">导入</Stat>
-      )}
-    </div>
+    <>
+      <div className="inspector-stats">
+        {made ? (
+          <>
+            {seed && made.seed !== undefined && (
+              <Stat label="种子" mono>
+                {made.seed}
+              </Stat>
+            )}
+            {made.ms !== undefined && <Stat label="用时">{(made.ms / 1000).toFixed(1)} 秒</Stat>}
+            <Stat label="花费">{made.cost ? money(made.cost) : madeFree(backend, made) ? '免费' : '价格未知'}</Stat>
+          </>
+        ) : (
+          <Stat label="来源">导入</Stat>
+        )}
+      </div>
+      {made?.note && <p className="quiet">{made.note}</p>}
+    </>
   )
 }
 
@@ -1289,11 +1297,9 @@ function SharedFields({
               <PlaceChip store={store} recipe={first} />
             </Field>
           )}
-          {model && model.tiers.length > 1 && (
+          {model && (model.tiers.length > 1 || recipes.some(({ recipe }) => lacksTier(model, recipe.tier))) && (
             <Field label="质量">
-              <Chip label={<Value>{tiered ? tierName(first.tier, model) : MIXED}</Value>} title="质量">
-                {(close) => <TierItems model={model} recipe={first} mixed={!tiered} set={set} close={close} />}
-              </Chip>
+              <TierChip model={model} recipe={first} mixed={tiered ? undefined : MIXED} set={set} />
             </Field>
           )}
         </Section>

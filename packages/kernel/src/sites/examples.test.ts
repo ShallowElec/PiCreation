@@ -10,6 +10,7 @@ import { createKernel, type Kernel } from '../kernel'
 import { defaultRecipe, readImage, type Offering } from '../shared/image'
 import { autoV2, type ModelsState } from '../shared/models'
 import type { SiteOffer } from '../shared/sites'
+import { weights } from '../testing'
 import { exampleRecipe, reproduceExample, type ExampleParts } from './examples'
 import type { KitExample, KitOffer } from './kit'
 
@@ -72,8 +73,8 @@ const rule = {
 }
 
 /** A LoRA the user has on disk, which the example names by its AutoV2. */
-const INK = 'ink lora weights'
-const BASE = 'base checkpoint weights'
+const INK = weights('ink lora')
+const BASE = weights('base checkpoint')
 /** The site's API answers, by model id: a LoRA whose picture was made with a checkpoint of the site and the user's LoRA. */
 const MODELS: Record<string, unknown> = {
   1: {

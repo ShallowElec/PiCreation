@@ -1,12 +1,13 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, type ImageParams } from '@picreation/kernel/shared/image'
+import type { StepCheck } from '@picreation/kernel/shared/steps'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import * as toasts from '../toast'
-import { ASK_TO_EDIT } from '../ui/labels'
+import { ASK_TO_EDIT, ORDERS_AGAIN } from '../ui/labels'
 import { depthPoint, type Camera } from './camera'
 import type { FocusChoice } from './focus'
 import type { CardActions } from './CardControls'
@@ -205,6 +206,7 @@ function scene(doc: ProjectDocument, session: Partial<Session> = {}, actions = {
       rev: 0,
       runs: [],
       preferences: {},
+      plugins: { plugins: [] },
       contributions: { entries: [] },
       downloads: { downloads: [] },
       principal: { scopes: ['view', 'edit', 'run'] },
@@ -474,15 +476,54 @@ it('a clip in its focus view plays on as one of its edit steps is chosen, and st
   expect({ withStep, withOlder: pause.mock.calls.length }).toEqual({ withStep: 0, withOlder: 1 })
 })
 
-/** Picture `p` in its focus view, whose run of its edit step `s1`, 裁剪, failed on a blocker its check still has. */
-async function failedOnCrop(actions?: CardActions) {
+it('a picture in its focus view whose edit step lost its job waits for that job, and runs no step', async () => {
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([])
+  const calls: string[] = []
+  vi.spyOn(api, 'reconnect').mockImplementation(async (id) => void calls.push(`reconnect ${id}`))
+  vi.spyOn(api, 'runSteps').mockImplementation(async (id) => void calls.push(`run ${id}`))
+  const page = scene(docOf(1, 0, ['s1']), {
+    runs: [{ node: 'p', state: 'failed', kind: 'steps', message: '连接中断', interrupted: true, request: 'r1' }],
+    openRequests: [{ id: 'r1', title: '裁剪', node: 'p', kind: 'steps', at: 1, status: 'lost', reconnects: true }],
+    backend: { models: [], backends: [], runsOn: {} },
+  } as unknown as Partial<Session>)
+  await page.settle()
+  await page.click('重新连接')
+  expect(calls).toEqual(['reconnect r1'])
+})
+
+it.each([
+  ['may have charged for it', 'unknown', true],
+  ['made nothing of it', 'failed', false],
+] as const)('重试 of an edit step whose platform %s says whether it is paid for again', async (_, status, warns) => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([])
+  const page = scene(docOf(1, 0, ['s1']), {
+    runs: [{ node: 'p', state: 'failed', kind: 'steps', message: '连接中断', request: 'r1' }],
+    openRequests: [{ id: 'r1', title: '裁剪', node: 'p', kind: 'steps', at: 1, status }],
+    backend: { models: [], backends: [], runsOn: {} },
+  } as unknown as Partial<Session>)
+  // Until its check is back, the step may be one that cannot run.
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  const warned = page.tagged('button').some((b) => b['data-tip'] === ORDERS_AGAIN)
+  expect({ retry: page.said().includes('重试'), warned }).toEqual({ retry: true, warned: warns })
+})
+
+/** Picture `p` in its focus view, whose run of its edit step `s1`, 裁剪, failed, by default on a blocker its check still has. */
+async function failedOnCrop(
+  actions?: CardActions,
+  offers: object = {},
+  checks: StepCheck[] = [{ id: 's1', costs: [], blocker: '显存不足', cause: 'refused' }],
+) {
   vi.useFakeTimers()
   const call = { kind: 'test.edit:crop', version: 1, settings: {} }
-  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [], blocker: '显存不足', cause: 'refused' }])
+  vi.spyOn(api, 'checkSteps').mockResolvedValue(checks)
   const page = scene(
     docOf(1, 0, ['s1']),
     {
-      runs: [{ node: 'p', state: 'failed', kind: 'steps', message: '显存不足', step: { id: 's1', input: asset(0), call } }],
+      // With the changes in that the tests before it sent, which a press on edit steps waits for.
+      rev: 1,
+      runs: [{ node: 'p', state: 'failed', kind: 'steps', message: '显存不足', step: { id: 's1', input: asset(0), call }, ...offers }],
       contributions: { entries: [{ kind: 'editSteps', plugin: 'test.edit', id: 'crop', enabled: true, data: { name: '裁剪' } }] },
       backend: { models: [], backends: [], runsOn: {} },
     } as unknown as Partial<Session>,
@@ -504,6 +545,38 @@ it('a picture in its focus view whose edit step still cannot run offers 编辑 o
   const retry = page.said().includes('重试')
   await page.click('编辑')
   expect({ retry, edited: edit.mock.calls }).toEqual({ retry: false, edited: [['p', 's1']] })
+})
+
+it.each([
+  [
+    'its retry costs more than was shown offers the paid place for that step alone',
+    'retry',
+    ['改用 fal · US$0.04'],
+    '改用 fal · US$0.04',
+    's1',
+  ],
+  [
+    'the engine it waited for did not start offers the paid place for that step alone',
+    'instead',
+    ['重试', '改用 fal · US$0.04'],
+    '改用 fal · US$0.04',
+    's1',
+  ],
+  [
+    'the engine it waited for did not start tries the steps again up to the one it was asked for',
+    'instead',
+    ['重试', '改用 fal · US$0.04'],
+    '重试',
+    's2',
+  ],
+])('a picture in its focus view whose step stopped as %s', async (_, field, buttons, press, until) => {
+  const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const offer = { to: 'fal', cost: { amount: 0.04, currency: 'USD' }, places: {} }
+  const page = await failedOnCrop(undefined, { [field]: offer, until: 's2' }, [{ id: 's1', costs: [] }])
+  expect(page.said().filter((b) => b === '重试' || b.startsWith('改用'))).toEqual(buttons)
+  await page.click(press)
+  await page.settle()
+  expect(runSteps.mock.calls.map(([id, last]) => [id, last])).toEqual([['p', until]])
 })
 
 it('a step card chosen in a focus view stays chosen as its failure’s 编辑 is clicked over the picture', async () => {

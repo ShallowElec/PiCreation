@@ -296,7 +296,7 @@ async function reportBusy(url: string, id: string, cookie: string, busy: Partial
   const told = await fetch(new URL(`/p/${id}/busy`, url), {
     method: 'POST',
     headers: { cookie, 'x-picreation-client': 'tab-1' },
-    body: JSON.stringify({ runs: 0, turns: 0, films: 0, exports: [], ...busy }),
+    body: JSON.stringify({ runs: 0, turns: 0, films: 0, exports: [], unsaved: false, ...busy }),
   })
   expect(told.status).toBe(204)
 }
@@ -418,6 +418,23 @@ describe("the gateway's projects", () => {
     await vi.waitFor(() => expect(shutDown(ids[0]!)).toBe(true))
   })
 
+  it('stops a kernel whose last changes could not be saved 10 minutes later than another, as the log says', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const { url, cookie, ids } = await serverWith(2, 1)
+    const [a, b] = ids as [string, string]
+    await opened(url, a, cookie)
+    await reportBusy(url, a, cookie, { unsaved: true })
+    const lost = expect.stringContaining(`project ${a} has changes that could not be saved`)
+    ahead += 19 * MINUTE
+    vi.advanceTimersByTime(MINUTE)
+    expect(await (await get(url, `/p/${b}/`, cookie, PAGE)).text()).toContain('服务器正忙：稍后再试')
+    expect(logged).not.toContainEqual(lost)
+    ahead += 7 * MINUTE
+    vi.advanceTimersByTime(MINUTE)
+    expect(logged).toContainEqual(lost)
+    await vi.waitFor(() => expect(shutDown(a)).toBe(true))
+  })
+
   it('stops an idle kernel after the idle minutes the owner saved, over those it was started with', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     const { url, cookie, ids } = await serverWith(1)
@@ -499,6 +516,49 @@ describe("the gateway's projects", () => {
     await vi.waitFor(() => expect(program).toBeDefined(), { timeout: 4_000 })
     await post(url, `/p/${ids[0]}/crash`, cookie)
     await vi.waitFor(() => expect(program!.destroyed).toBe(true))
+  })
+
+  it('starts a kernel that ended by itself again under the open pages, three times in ten minutes', async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    const path = `/p/${ids[0]}/`
+    await opened(url, ids[0]!, cookie)
+    const crash = () => post(url, `${path}crash`, cookie)
+    for (let i = 0; i < 3; i++) {
+      await crash()
+      // Asked for as an open page does, which starts no kernel.
+      await echoed(url, path, cookie)
+    }
+    await crash()
+    await vi.waitFor(async () => expect(await (await get(url, path, cookie)).json()).toMatchObject({ code: 'paused' }))
+    ahead += 10 * MINUTE
+    await opened(url, ids[0]!, cookie)
+    await crash()
+    await echoed(url, path, cookie)
+  })
+
+  it('pauses a project whose kernel ended and does not start again, and opening it says why', async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    const path = `/p/${ids[0]}/`
+    await opened(url, ids[0]!, cookie)
+    onTestFinished(() => void vi.unstubAllEnvs())
+    vi.stubEnv('FAKE_KERNEL_FAIL', '找不到显卡驱动')
+    await post(url, `${path}crash`, cookie)
+    await vi.waitFor(async () => expect(await (await get(url, path, cookie)).json()).toMatchObject({ code: 'paused' }), { timeout: 4_000 })
+    await vi.waitFor(async () => expect(await (await get(url, path, cookie, PAGE)).text()).toContain('找不到显卡驱动'), { timeout: 4_000 })
+  })
+
+  it('says at once that the system could not begin a kernel, and starts it on 重试', async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    const node = process.execPath
+    onTestFinished(() => void (process.execPath = node))
+    process.execPath = '/nowhere/node'
+    await vi.waitFor(
+      async () => expect(await (await get(url, `/p/${ids[0]}/`, cookie, PAGE)).text()).toContain('服务器暂时无法启动这个项目'),
+      { timeout: 4_000 },
+    )
+    process.execPath = node
+    await get(url, `/p/${ids[0]}/?retry=`, cookie, PAGE)
+    await opened(url, ids[0]!, cookie)
   })
 
   it('starts a kernel only once the one before it has let go of its folder', async () => {
@@ -1433,7 +1493,7 @@ describe('share links and the disk', () => {
     // The floor is 2 GiB, whatever the disk's size.
     space = { free: 2 * 2 ** 30 - 1, total: 1000e9 }
     const refused = await upload()
-    expect([refused.status, await refused.json()]).toEqual([422, { error: '服务器磁盘空间不足', code: 'refused' }])
+    expect([refused.status, await refused.json()]).toEqual([422, { error: '服务器磁盘空间不足，请所有者腾出空间', code: 'refused' }])
     expect((await callGateway(url, cookie, 'server.disk')).body).toEqual({
       free: 2 * 2 ** 30 - 1,
       total: 1000e9,
@@ -1490,7 +1550,7 @@ describe('uploads in parts', () => {
     const id = 'c'.repeat(32)
     expect((await putPart(url, cookie, id, 0, 2, `${home}assets`, 'part0;')).status).toBe(204)
     const last = await putPart(url, cookie, id, 1, 2, `${home}assets`, 'part1;')
-    expect([last.status, await last.json()]).toEqual([422, { error: '服务器磁盘空间不足', code: 'refused' }])
+    expect([last.status, await last.json()]).toEqual([422, { error: '服务器磁盘空间不足，请所有者腾出空间', code: 'refused' }])
   })
 
   it.each([
@@ -1961,6 +2021,16 @@ describe('sharing a project', () => {
     await events.next('members')
     const named = (await workerCalls()).filter((call) => call.name === 'clientAccounts' && call.args[0] === clients.get(c.project))
     expect(named.at(-1)?.args[1]).toEqual([c.id])
+  })
+
+  it('tells a project’s kernel that a member who was deleted may not open it any more', async () => {
+    const { url, owner, project, ownerId, memberId } = await ownerAndMember()
+    await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
+    await opened(url, project, owner)
+    expect(await ask(url, project, owner, { op: 'people' })).toEqual({ value: { owner: ownerId, members: [memberId] } })
+    await callGateway(url, owner, 'members.delete', memberId)
+    expect(await heard(project)).toContainEqual({ type: 'revokeAccount', account: memberId, closed: expect.any(String) })
+    expect(await ask(url, project, owner, { op: 'people' })).toEqual({ value: { owner: ownerId, members: [] } })
   })
 
   it('does not bring a deleted member back onto a project when the member whose archive held it is restored', async () => {

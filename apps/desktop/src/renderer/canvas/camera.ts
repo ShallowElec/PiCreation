@@ -91,10 +91,7 @@ export function fitInto(rect: Rect, area: Rect, border: Border = { left: 0, top:
   return { x: area.x + area.w / 2 - (outer.x + outer.w / 2) * z, y: area.y + area.h / 2 - (outer.y + outer.h / 2) * z, z }
 }
 
-/**
- * How a project first shows when its page loads: all its pictures, or, with none, its middle at 100%. A flight into a
- * project's island in the library ends on this camera, so the page that loads next starts where the flight stopped.
- */
+/** How a project first shows when its page loads: all its pictures, or, with none, its middle at 100%. */
 export const framing = (content: Rect | null, view: Viewport): Camera =>
   content ? fit(content, view) : { x: view.w / 2, y: view.h / 2, z: 1 }
 

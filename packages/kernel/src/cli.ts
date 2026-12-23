@@ -31,10 +31,10 @@
  * A shell that starts it with an IPC channel (`child_process.fork`, with JSON serialization: a shell's V8 may not read
  * the kernel's structured clones) hears `{ type: 'ready', port }` once it listens, or
  * `{ type: 'failed', message }`, and `{ type: 'proxy', proxy }` with the user's proxy at start and whenever it changes;
- * with `--project`, also `{ type: 'busy', runs, turns, films, exports }` whenever the runs, agent turns or film jobs
- * under way change in number, or the projects it exports (`exports`, their folders), and `{ type: 'shares', ids }` with
- * the project's share links once it is open and whenever they change. It shuts down after the last save when told
- * `{ type: 'shutdown' }` or when the shell goes away. Started with `--keychain`, the kernel keeps its secrets with the
+ * with `--project`, also `{ type: 'busy', runs, turns, films, exports, unsaved }` whenever the runs, agent turns or film
+ * jobs under way change in number, or the projects it exports (`exports`, their folders), or whether its last changes
+ * could not be saved (`unsaved`), and `{ type: 'shares', ids }` with the project's share links once it is open and
+ * whenever they change. It shuts down after the last save when told `{ type: 'shutdown' }` or when the shell goes away. Started with `--keychain`, the kernel keeps its secrets with the
  * shell's OS keychain, asking it `{ type: 'keychain', id, op, data }` to encrypt or decrypt and hearing
  * `{ type: 'keychain', id, data }` or `{ type: 'keychain', id, error }` back.
  */
@@ -48,6 +48,7 @@ import { chineseIssues } from '@picreation/plugin-api/issues'
 import { version } from '../package.json'
 import { adminSecret, pairCommand, publishAdmin, tokensCommand } from './admin'
 import { fakeAgentModels } from './fakeAgent'
+import { catchFaults, type FaultSink } from './faults'
 import { GatewayLink, type GatewayAnswer, type GatewayAsk, type Refused } from './gatewayLink'
 import { serveCommand } from './gateway/serve'
 import { updateCommand } from './gateway/update'
@@ -140,9 +141,22 @@ HTTPS with Tailscale, either way:
     (renewed files are picked up without a restart);
   or keep the kernel on 127.0.0.1 and put tailscale serve <port> in front of it, which brings its own certificate.`
 
+/** While the kernel starts, being told to stop is noted, and done as soon as it runs. */
+let toldToStop = false
+let stop = () => {
+  toldToStop = true
+}
+// From the first line on, as Node hands what came before to whoever listens first, such as the keychain, which drops it.
+process.on('message', (message: ShellMessage) => {
+  if (message.type === 'shutdown') stop()
+})
+
 // Schema faults reach people through the pages, so zod words them in Chinese; the agent's tools ask for English.
 chineseIssues()
 outliveReaders()
+/** The terminal hears of the faults of this process until a kernel or a gateway with a log runs in it. */
+const faults: FaultSink = { log: (message) => console.error(message) }
+catchFaults(faults)
 
 const named = process.argv[2]
 if (named === 'mcp') {
@@ -166,7 +180,7 @@ const subcommands = {
   pair: pairCommand,
   'worker-client': workerClientCommand,
   // A server runs each project's kernel as this very file.
-  serve: (argv: string[], print: (line: string) => void) => serveCommand(argv, print, fileURLToPath(import.meta.url)),
+  serve: (argv: string[], print: (line: string) => void) => serveCommand(argv, print, fileURLToPath(import.meta.url), faults),
   update: updateCommand,
 }
 const subcommand = named !== undefined && Object.hasOwn(subcommands, named) ? subcommands[named as keyof typeof subcommands] : null
@@ -317,6 +331,14 @@ const dataDir = worker
 const secret = adminSecret()
 const mcpUrl = (served: Server) => new URL('mcp', served.url).href
 
+/** Everything people and agents reach this process by. */
+const servers = new Set<Server>()
+const listen = async (...args: Parameters<typeof serve>): Promise<Server> => {
+  const opened = await serve(...args)
+  servers.add(opened)
+  return opened
+}
+
 // Taken before the kernel reads anything of the data folder, which a second kernel or worker would share.
 let unlock: () => Promise<void>
 try {
@@ -392,7 +414,7 @@ try {
       ? {}
       : {
           listen: (served: Kernel, host: string, port: number, remoteTls: TlsFiles | null, sharesOnly: boolean, nextFree: boolean) =>
-            serve(served, {
+            listen(served, {
               host,
               port,
               nextFree,
@@ -405,7 +427,13 @@ try {
     // file, both absolute, run the stdio proxy whatever started the kernel, a shell or a person at a terminal.
     mcpLaunch: () => ({ url: mcpUrl(server), command: process.execPath, args: [fileURLToPath(import.meta.url)], dataDir }),
   })
-  server = await serve(kernel, {
+  faults.log = (message) => kernel.log('error', message)
+  faults.last = () => {
+    // Nobody is told any more that a change is made, as this save may be past it.
+    for (const opened of servers) void opened.close().catch(() => undefined)
+    return kernel.saved().then(() => kernel.logged())
+  }
+  server = await listen(kernel, {
     host: values.host,
     port: Number(values.port),
     nextFree: values['next-free-port'],
@@ -438,7 +466,7 @@ console.log(
 await report({ type: 'ready', port: server.port })
 
 let stopping = false
-function stop(): void {
+stop = () => {
   if (stopping) return
   stopping = true
   void stopAndExit(
@@ -458,10 +486,7 @@ function stop(): void {
 }
 process.on('SIGINT', stop)
 process.on('SIGTERM', stop)
-process.on('message', (message: ShellMessage) => {
-  if (message.type === 'shutdown') stop()
-})
 // A shell that died cannot tell the kernel to stop; it stops all the same, after its last save. One that died while the
 // kernel started was heard by nobody.
 process.on('disconnect', stop)
-if (process.connected === false) stop()
+if (toldToStop || process.connected === false) stop()

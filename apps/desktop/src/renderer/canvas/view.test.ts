@@ -53,6 +53,60 @@ describe('flight', () => {
     vi.unstubAllGlobals()
   })
 
+  it.each([10, 100])('coasts the same distance over 100 ms in frames of %i ms', (ms) => {
+    setMotion({ motion: 'normal', still: [] })
+    vi.stubGlobal('requestAnimationFrame', (frame: (now: number) => void) => setTimeout(() => frame(performance.now()), ms))
+    const view = new View()
+    view.coast({ x: 1, y: 0 })
+    vi.advanceTimersByTime(100)
+    expect(view.camera.x).toBeCloseTo(80.36, 1)
+  })
+
+  it.each([
+    ['fast', 96],
+    ['normal', 160],
+    ['slow', 256],
+  ] as const)('honours %s motion for zoom and inertia while keeping their destinations', (motion, elapsed) => {
+    setMotion({ motion, still: [] })
+    const pan = new View()
+    const zoom = new View()
+    pan.coast({ x: 1, y: -0.5 })
+    zoom.zoomSmoothly(2, { x: 0, y: 0 })
+    vi.advanceTimersByTime(elapsed)
+    expect(zoom.camera.z).toBeCloseTo(1.9305, 3)
+    expect(pan.camera.x).toBeCloseTo(113.69, 1)
+    vi.advanceTimersByTime(4000)
+    expect(pan.camera).toEqual({ x: 220, y: -110, z: 1 })
+    expect(zoom.camera.z).toBe(2)
+  })
+
+  it.each([33, 16, 8])('keeps up with a wheel that turns on through a zoom, in frames of %i ms', (ms) => {
+    setMotion({ motion: 'normal', still: [] })
+    let draw: ((now: number) => void) | undefined
+    vi.stubGlobal('requestAnimationFrame', (frame: (now: number) => void) => ((draw = frame), 1))
+    vi.stubGlobal('cancelAnimationFrame', () => (draw = undefined))
+    const view = new View()
+    for (let turned = 0; turned < 500; turned += ms) {
+      // The browser hands over a frame's notches just before it draws, and says when the frame began.
+      const began = performance.now()
+      vi.advanceTimersByTime(1)
+      view.zoomSmoothly(2 ** (ms / 500), { x: 0, y: 0 })
+      draw?.(began)
+      vi.advanceTimersByTime(ms - 1)
+    }
+    expect(view.camera.z).toBeGreaterThan(1.75)
+    expect(view.camera.z).toBeLessThan(2)
+  })
+
+  it('stops a pending zoom and applies no inertia with motion off', () => {
+    setMotion({ motion: 'off', still: [] })
+    const view = new View()
+    view.zoomSmoothly(2, { x: 0, y: 0 })
+    view.coast({ x: 1, y: 1 })
+    expect(view.camera).toEqual({ x: 0, y: 0, z: 2 })
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it.each<[string, (view: View) => void]>([
     ['lands', () => vi.advanceTimersByTime(500)],
     ['is taken over by the user moving the camera', (view) => view.setCamera({ x: 5, y: 0, z: 1 })],
@@ -142,6 +196,22 @@ describe('flight', () => {
     then(view)
     vi.advanceTimersByTime(700)
     expect([view.open, view.camera]).toEqual([null, camera])
+  })
+
+  it.each<[string, (view: View) => void, Camera | undefined]>([
+    ['opened', (view) => view.openFocus('a'), undefined],
+    ['opened from the editor', (view) => view.openFocus('a', 420, { x: 5, y: 0, z: 1 }), undefined],
+    ['edited', () => undefined, { x: 5, y: 0, z: 1 }],
+  ])('left while a picture is %s, the canvas is at once as it was before that, and stays so', (_, enter, back) => {
+    setMotion({ motion: 'normal', still: [] })
+    const view = new View()
+    view.setCamera({ x: 5, y: 0, z: 1 })
+    enter(view)
+    vi.advanceTimersByTime(200)
+    view.leave(back)
+    const left = [view.open, view.camera]
+    vi.advanceTimersByTime(700)
+    expect([left, [view.open, view.camera]]).toEqual(Array(2).fill([null, { x: 5, y: 0, z: 1 }]))
   })
 })
 

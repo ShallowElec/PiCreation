@@ -152,20 +152,36 @@ export async function requestFor(request: Partial<GenerateRequest> & Pick<Genera
 
 /**
  * Runs a request on a backend as the app would, into a new folder: with `state`, as a job picked up after a restart.
+ * `heard` gets what the run tells the app of its paid requests, in order, and `submitted` each state it hands over.
  */
 export async function runOn(
   backend: Backend,
   request: Partial<GenerateRequest> & Pick<GenerateRequest, 'model'>,
-  options: { credentials?: Credentials; state?: JobState; signal?: AbortSignal } = {},
+  options: {
+    credentials?: Credentials
+    state?: JobState
+    signal?: AbortSignal
+    sending?: () => Promise<void>
+    heard?: string[]
+    submitted?: JobState[]
+  } = {},
 ): Promise<Ran> {
   const r = await requestFor(request)
-  const submitted: JobState[] = []
+  const submitted = options.submitted ?? []
   const phases: string[] = []
   const job = {
     signal: options.signal ?? new AbortController().signal,
     credentials: options.credentials ?? { apiKey: 'test-key' },
     progress: (p: { phase?: string }) => void (p.phase && phases.push(p.phase)),
-    submitted: (state: JobState) => void submitted.push(state),
+    submitted: (state: JobState) => {
+      submitted.push(state)
+      options.heard?.push('submitted')
+    },
+    sending: async () => {
+      await options.sending?.()
+      options.heard?.push('sending')
+    },
+    ended: () => void options.heard?.push('ended'),
   }
   if (options.state !== undefined && !backend.resume) throw new Error(`backend ${backend.id} cannot resume a job`)
   const made = options.state === undefined ? await backend.generate(r, job) : await backend.resume!(r, options.state, job)

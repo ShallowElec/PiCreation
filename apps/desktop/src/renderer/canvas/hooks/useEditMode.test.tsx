@@ -644,8 +644,8 @@ it('a picture reshaped by a step chosen as the editor opens is framed in the mid
   })
   frames(20)
   const middle = toScreen(view.camera, { x: item.rect.x + item.rect.w / 2, y: item.rect.y + item.rect.h * 0.25 })
-  // The room above the timeline: 40 px down, as tall as the window less 150 px for the timeline and 72 more (editArea).
-  expect({ x: Math.round(middle.x), y: Math.round(middle.y) }).toEqual({ x: 800, y: 40 + (1000 - 150 - 72) / 2 })
+  // The room above the timeline: 56 px down, as tall as the window less 150 px for the timeline and 88 more (editArea).
+  expect({ x: Math.round(middle.x), y: Math.round(middle.y) }).toEqual({ x: 800, y: 56 + (1000 - 150 - 88) / 2 })
 })
 
 /**

@@ -1,13 +1,29 @@
-import { expect, it, onTestFinished, vi } from 'vitest'
 import type { Actor } from '@picreation/core'
 import type { AgentState, AgentTurn } from '@picreation/kernel/shared/agent'
-import { PROTOCOL, type Session } from '@picreation/kernel/shared/api'
+import { PROTOCOL, type Session, type Update } from '@picreation/kernel/shared/api'
 import { defaultRecipe, type Recipe } from '@picreation/kernel/shared/image'
+import { createElement } from 'react'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { savePreferences, saveSettings } from './actions/commands'
 import type { Draft } from './actions/image'
 import { api, client, start } from './bridge'
-import { connect, keepStart, onPluginEvent, removeNext, Store, type AwaitedStart, type StartDraft } from './store'
+import { LeaveQuestion } from './chrome/LeaveQuestion'
+import { mount } from './fakeDom'
+import {
+  chooseShot,
+  connect,
+  keepShot,
+  keepStart,
+  keepUnsent,
+  noteSending,
+  onPluginEvent,
+  removeNext,
+  Store,
+  type AwaitedStart,
+  type StartDraft,
+} from './store'
 import { toast } from './toast'
+import { register } from './unsaved'
 
 vi.mock(import('./toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
 
@@ -52,6 +68,17 @@ it('a plugin’s event reaches only the listeners of that plugin and topic', asy
   expect(heard).toEqual([['test.a', 't', { done: 1 }]])
 })
 
+/** Node `id`, which `actor` added. */
+const added = (rev: number, actor: Actor, id: string): Update => ({
+  broadcast: {
+    rev,
+    actor,
+    command: 'node.add',
+    changes: [{ table: 'nodes', id, after: { id, type: 'image', position: { x: 0, y: 0 }, params: {} } }],
+  },
+  history: {},
+})
+
 /** A store for a page whose holder has `account`, as a server's person does, and a write to it by `actor`. */
 function page(account?: string) {
   const principal = { name: '小林', kind: 'person', scopes: ['view', 'edit'], ...(account === undefined ? {} : { account }) }
@@ -59,17 +86,7 @@ function page(account?: string) {
     { document: { nodes: {}, edges: {} }, rev: 0, runs: [], project: { dir: '/a' }, principal } as unknown as Session,
     { state: 'idle' },
   )
-  const write = (rev: number, actor: Actor, id: string) =>
-    store.update({
-      broadcast: {
-        rev,
-        actor,
-        command: 'node.add',
-        changes: [{ table: 'nodes', id, after: { id, type: 'image', position: { x: 0, y: 0 }, params: {} } }],
-      },
-      history: {},
-    })
-  return { store, write }
+  return { store, write: (rev: number, actor: Actor, id: string) => store.update(added(rev, actor, id)) }
 }
 const turning: AgentState = { providers: [], running: [{ turn: 't' } as AgentTurn], receipts: [] }
 
@@ -126,6 +143,92 @@ it.each<[string, StartDraft, [dir: string, account: string], StartDraft]>([
   expect(load(dir, account).state.start).toEqual(shown)
 })
 
+it.each<[string, string | null | undefined, string, string | null | undefined]>([
+  ['the shot selected', 's3', '/a', 's3'],
+  ['none after the person let go of it', null, '/a', null],
+  ['none chosen where none was', undefined, '/a', undefined],
+  ['none chosen in another project', 's3', '/b', undefined],
+])('a project opened again in this window has %s', (_, shot, dir, shown) => {
+  const kept = new Map<string, string>()
+  const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) }
+  /** The page as it loads with the project in `dir`. */
+  const load = (dir: string) => {
+    const session = { document: { nodes: {}, edges: {} }, rev: 0, runs: [], project: { name: '潮汐来信', dir } }
+    const store = new Store(session as unknown as Session, { state: 'idle' })
+    keepShot(store, storage)
+    return store
+  }
+  const left = load('/a')
+  if (shot !== undefined) chooseShot(left, shot)
+  expect(load(dir).state.focusShot).toBe(shown)
+})
+
+/** A device, by how a page loads on it with the project in `dir` for the person of `account`. */
+function device(stored?: string) {
+  const kept = new Map<string, string>(stored === undefined ? [] : [['picreation.unsent', stored]])
+  const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) }
+  return (dir: string, account: string) => {
+    const session = { document: { nodes: {}, edges: {} }, rev: 0, runs: [], project: { name: '潮汐来信', dir }, principal: { account } }
+    const store = new Store(session as unknown as Session, { state: 'idle' })
+    keepUnsent(store, storage)
+    return store
+  }
+}
+const DAY = 24 * 3_600_000
+
+it.each<[string, (page: Store) => void, [dir: string, account: string], object]>([
+  ['what was typed beside its pages and not sent', () => undefined, ['/a', 'ann'], { comment: '等潮水退去。' }],
+  ['it for 30 days', () => vi.setSystemTime(30 * DAY), ['/a', 'ann'], { comment: '等潮水退去。' }],
+  ['none of it after 30 days', () => vi.setSystemTime(30 * DAY + 1), ['/a', 'ann'], {}],
+  ['none of it once it was sent', (page) => page.set({ unsent: {} }), ['/a', 'ann'], {}],
+  ['none of it once the device was removed', (page) => page.set({ signedOut: 'removed' }), ['/a', 'ann'], {}],
+  ['it while the account is disabled', (page) => page.set({ signedOut: 'disabled' }), ['/a', 'ann'], { comment: '等潮水退去。' }],
+  ['it when nothing says why it is signed out', (page) => page.set({ signedOut: 'unsaid' }), ['/a', 'ann'], { comment: '等潮水退去。' }],
+  ['none of another project', () => undefined, ['/b', 'ann'], {}],
+  ['none of another person', () => undefined, ['/a', 'bob'], {}],
+])('a project opened again on this device has %s', (_, since, [dir, account], shown) => {
+  vi.useFakeTimers({ now: 0, toFake: ['Date'] })
+  onTestFinished(() => void vi.useRealTimers())
+  const load = device()
+  const page = load('/a', 'ann')
+  page.set({ unsent: { comment: '等潮水退去。' } })
+  since(page)
+  expect(load(dir, account).state.unsent).toEqual(shown)
+})
+
+it.each(['null', '[]', '{"ann"'])('keeps what is typed again on a device where what it kept is damaged: %s', (stored) => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const load = device(stored)
+  load('/a', 'ann').set({ unsent: { comment: '等潮水退去。' } })
+  expect(load('/a', 'ann').state.unsent).toEqual({ comment: '等潮水退去。' })
+})
+
+it('two windows on one project keep what is typed in either', () => {
+  const load = device()
+  const [one, other] = [load('/a', 'ann'), load('/a', 'ann')]
+  one.set({ unsent: { comment: '等潮水退去。' } })
+  other.set({ unsent: { setting: '灯塔' } })
+  expect(load('/a', 'ann').state.unsent).toEqual({ comment: '等潮水退去。', setting: '灯塔' })
+})
+
+it('a page someone else signs in to shows what they typed there themselves, and keeps the first person’s for them', async () => {
+  const load = device()
+  load('/a', 'bob').set({ unsent: { setting: '灯塔' } })
+  const page = load('/a', 'ann')
+  page.set({ unsent: { comment: '等潮水退去。' } })
+  const session = {
+    document: { nodes: {}, edges: {} },
+    rev: 0,
+    runs: [],
+    project: { name: '潮汐来信', dir: '/a' },
+    principal: { account: 'bob' },
+  }
+  vi.spyOn(api, 'session').mockResolvedValueOnce(session as unknown as Session)
+  vi.spyOn(console, 'warn').mockImplementationOnce(() => undefined)
+  await page.reload()
+  expect([page.state.unsent, load('/a', 'ann').state.unsent]).toEqual([{ setting: '灯塔' }, { comment: '等潮水退去。' }])
+})
+
 /** A start asked for in this window, which picture `p` waits on. */
 const awaited: AwaitedStart = { ask: 3, call: 'asking', plan: 'sdxl', picture: 'p' }
 
@@ -134,18 +237,24 @@ const unmade: Draft = { at: { x: 3, y: 4 }, recipe: defaultRecipe(settings, offe
 /** The start it waits on. */
 const asked: AwaitedStart = { ask: 3, call: 'asking', plan: 'sdxl' }
 
-it.each<[string, Draft | null, [dir: string, account: string], Draft | null, AwaitedStart | null]>([
-  ['is there once this project is opened again, with its wait', unmade, ['/a', 'ann'], unmade, { ...asked, ask: 0, call: 'taken' }],
-  ['is no other project’s', unmade, ['/b', 'ann'], null, null],
-  ['is no other person’s', unmade, ['/a', 'bob'], null, null],
+it.each<[string, Draft[], [dir: string, account: string], Draft[], AwaitedStart | null]>([
+  [
+    'is there once this project is opened again, every one of them, with its wait',
+    [unmade, { ...unmade, at: { x: 900, y: 4 }, ask: 'second' }, { ...unmade, at: { x: 1800, y: 4 } }],
+    ['/a', 'ann'],
+    [unmade, { ...unmade, at: { x: 900, y: 4 }, ask: 'second' }, { ...unmade, at: { x: 1800, y: 4 } }],
+    { ...asked, ask: 0, call: 'taken' },
+  ],
+  ['is no other project’s', [unmade], ['/b', 'ann'], [], null],
+  ['is no other person’s', [unmade], ['/a', 'bob'], [], null],
   // The next new picture would run by itself for a start it never asked for.
-  ['that went takes its wait along', null, ['/a', 'ann'], null, null],
-  ['an older version wrote takes its wait along', { ...unmade, recipe: {} as Recipe }, ['/a', 'ann'], null, null],
-])('a new picture still being written as the page went %s', (_, keptDraft, [dir, account], shown, waits) => {
+  ['that went takes its wait along', [], ['/a', 'ann'], [], null],
+  ['an older version wrote takes its wait along', [{ ...unmade, recipe: {} as Recipe }], ['/a', 'ann'], [], null],
+])('a new picture still being written as the page went %s', (_, drafts, [dir, account], shown, waits) => {
   const load = windowed()
-  load('/a', 'ann').set({ keptDraft, awaitingStart: asked })
+  load('/a', 'ann').set({ drafts, awaitingStart: asked })
   const { state } = load(dir, account)
-  expect([state.keptDraft, state.awaitingStart]).toEqual([shown, waits])
+  expect([state.drafts, state.awaitingStart]).toEqual([shown, waits])
 })
 
 it.each<[string, [dir: string, account: string], AwaitedStart | null]>([
@@ -161,14 +270,34 @@ it.each<[string, [dir: string, account: string], AwaitedStart | null]>([
 
 it('a page someone else signs in to has nothing of how the first person started the project', async () => {
   const { store } = page('ann')
-  store.set({ start: written('海边的灯塔'), awaitingStart: awaited, keptDraft: unmade, askedDraft: unmade })
+  store.set({ start: written('海边的灯塔'), awaitingStart: awaited, drafts: [unmade] })
   const principal = { account: 'bob', scopes: ['view', 'edit'] }
   const session = { document: { nodes: {}, edges: {} }, rev: 0, runs: [], project: { dir: '/a' }, principal } as unknown as Session
   vi.spyOn(api, 'session').mockResolvedValueOnce(session)
   vi.spyOn(console, 'warn').mockImplementationOnce(() => undefined)
   await store.reload()
-  const { start, awaitingStart, keptDraft, askedDraft } = store.state
-  expect([start, awaitingStart, keptDraft, askedDraft]).toEqual([{}, null, null, null])
+  const { start, awaitingStart, drafts } = store.state
+  expect([start, awaitingStart, drafts]).toEqual([{}, null, []])
+})
+
+it('a page that takes the session again has caught up with its own commands only once that is in', async () => {
+  const { store, write } = page()
+  const again = Promise.withResolvers<Session>()
+  vi.spyOn(api, 'session').mockReturnValueOnce(again.promise)
+  await noteSending(Promise.resolve({ rev: 2 }))
+  const caughtUp = vi.fn()
+  void store.caughtUp().then(caughtUp)
+  const back = store.reload()
+  // Who else is on the project is told as the connection comes back, before the session is.
+  store.set({ clients: [] })
+  write(2, 'user', 'made')
+  await Promise.resolve()
+  const early = caughtUp.mock.calls.length
+  const { document, project, principal } = { document: { nodes: {}, edges: {} }, project: { dir: '/a' }, principal: { scopes: [] } }
+  again.resolve({ document, rev: 2, runs: [], project, principal } as unknown as Session)
+  await back
+  await Promise.resolve()
+  expect([early, caughtUp.mock.calls.length]).toEqual([0, 1])
 })
 
 it('misses no change where the connection comes back before the last ask for the session has failed', async () => {
@@ -193,7 +322,8 @@ function tab() {
   const sessionStorageMap = new Map<string, string>()
   const localStorageMap = new Map<string, string>()
   const reload = vi.fn()
-  vi.stubGlobal('window', { addEventListener: () => undefined })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined })
+  vi.stubGlobal('document', { activeElement: null })
   vi.stubGlobal('location', { hostname: '127.0.0.1', pathname: '/', reload })
   vi.stubGlobal('sessionStorage', {
     getItem: (k: string) => sessionStorageMap.get(k) ?? null,
@@ -323,6 +453,24 @@ it('lands on home on fresh launch and enters canvas after project switch, toasti
   expect(toast).toHaveBeenCalledWith('小林 打开了另一个项目')
 })
 
+it('saves what was typed before 重新进入 loads the page anew', async () => {
+  const { reload, lastSource, openOnce } = tab()
+  await openOnce()
+  reload.mockClear()
+  let isLeft = true
+  const loadsBefore: number[] = []
+  const save = () => {
+    loadsBefore.push(reload.mock.calls.length)
+    isLeft = false
+    return Promise.resolve(true)
+  }
+  onTestFinished(register({ left: () => (isLeft ? '剧本：正在保存' : undefined), save }))
+  lastSource()?.fire('pluginsChanged', {})
+  vi.mocked(toast).mock.calls.at(-1)![2]!.run()
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce())
+  expect(loadsBefore).toEqual([0])
+})
+
 it('loads anew where the connection comes back with another project open, which shows nothing written in the one before', async () => {
   const { session, reload, openOnce } = tab()
   const before = await openOnce()
@@ -335,7 +483,8 @@ it('loads anew where the connection comes back with another project open, which 
   expect([next.state.home, next.state.start]).toEqual([false, {}])
 })
 
-it.each<[string, (window: ReturnType<typeof tab>, page: Store) => unknown]>([
+/** The ways another project is opened from under a page. */
+const SWITCHES: [string, (window: ReturnType<typeof tab>, page: Store) => unknown][] = [
   ['another window opens a project', ({ lastSource }) => lastSource()?.fire('project', { by: '小林', client: 'other-tab' })],
   [
     'the connection comes back with another project open',
@@ -344,18 +493,47 @@ it.each<[string, (window: ReturnType<typeof tab>, page: Store) => unknown]>([
       return page.reload()
     },
   ],
-])('lands on home again where %s while it shows, and on the canvas of a project then opened from it', async (_, switched) => {
-  const window = tab()
-  const { reload, lastSource, openOnce } = window
-  await switched(window, await openOnce())
-  await vi.waitFor(() => expect(reload).toHaveBeenCalled())
-  const again = await openOnce()
+]
 
-  reload.mockClear()
-  lastSource()?.fire('project', { by: '本机', client })
-  await vi.waitFor(() => expect(reload).toHaveBeenCalled())
-  expect([again.state.home, (await openOnce()).state.home]).toEqual([true, false])
+it.each(SWITCHES)('asks where %s while edits wait, which stay on a page that stands still on 取消', async (_, switched) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const window = tab()
+  const store = await window.openOnce()
+  onTestFinished(register({ left: () => '「第 1 集」的剧本：未连接', save: () => Promise.resolve(false) }))
+  const question = mount(createElement(LeaveQuestion))
+  const asked = () =>
+    vi.waitFor(async () => {
+      await question.settle()
+      expect(question.text()).toBe('有修改没有保存「第 1 集」的剧本：未连接放弃并打开取消')
+    })
+
+  void switched(window, store)
+  await asked()
+  await question.click('取消')
+  window.lastSource()?.fire('update', added(9, 'user', 'theirs'))
+  expect([window.reload.mock.calls, store.state.paused, store.state.doc.nodes]).toEqual([[], true, {}])
+
+  void switched(window, store)
+  await asked()
+  await question.click('放弃并打开')
+  await vi.waitFor(() => expect(window.reload).toHaveBeenCalledOnce())
 })
+
+it.each(SWITCHES)(
+  'lands on home again where %s while it shows, and on the canvas of a project then opened from it',
+  async (_, switched) => {
+    const window = tab()
+    const { reload, lastSource, openOnce } = window
+    await switched(window, await openOnce())
+    await vi.waitFor(() => expect(reload).toHaveBeenCalled())
+    const again = await openOnce()
+
+    reload.mockClear()
+    lastSource()?.fire('project', { by: '本机', client })
+    await vi.waitFor(() => expect(reload).toHaveBeenCalled())
+    expect([again.state.home, (await openOnce()).state.home]).toEqual([true, false])
+  },
+)
 
 it('lands on home after a switch made to delete the project before, which that page is to do and no later one', async () => {
   const { reload, lastSource, openOnce } = tab()

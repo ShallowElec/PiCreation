@@ -83,14 +83,13 @@ test('the focus view says how to leave it: 回到画布 in the top left takes th
   try {
     const window = await app.firstWindow()
     await focused(window, 1)
-    // In words, in the project's place, not an icon beside its name.
-    const back = window.getByRole('button', { name: /回到画布/ })
-    await expect(back).toHaveText(/回到画布/)
-    await expect(window.locator('.project-name')).toHaveCount(0)
+    // In words, under the header, which stays as it was.
+    const back = window.getByRole('button', { name: '回到画布' })
+    await expect(back).toHaveText('画布')
+    await expect(window.locator('.frame-header')).toBeVisible()
     await back.click()
     await expect(window.locator('.focus-scene.open')).toHaveCount(0)
-    // Back on the canvas, the project's name is where the way back stood.
-    await expect(window.locator('.project-name')).toBeVisible()
+    await expect(back).toHaveCount(0)
   } finally {
     await app.close()
   }
@@ -115,8 +114,7 @@ test('a picture edited from its focus view names the way back, which the top lef
     await window.keyboard.press('e')
     await expect(window.getByRole('list', { name: '编辑步骤' })).toBeVisible()
     await expect(window.locator('.timeline').getByRole('button', { name: '回到聚焦 Esc' })).toBeVisible()
-    // In the top left, in words where the project's name stood on the canvas.
-    await expect(window.locator('.project-name')).toHaveCount(0)
+    // In the top left, in words under the header.
     await window
       .getByRole('button', { name: /^回到聚焦/ })
       .first()

@@ -370,7 +370,7 @@ export function listedByWorker(info: BackendInfo, models: ModelEntry[], told: (t
     })
   return {
     ...info,
-    models: listed(info.models).map((m) => (m.lacking ? { ...m, lacking: m.lacking.map(told) } : m)),
+    models: listed(info.models).map((m) => ({ ...cut(m, 'unfit'), ...(m.lacking ? { lacking: m.lacking.map(told) } : {}) })),
     backends: info.backends.map((b) => ({
       ...cut(b, 'problem', 'busy'),
       ...(b.key && 'reason' in b.key ? { key: cut(b.key, 'reason') } : {}),
@@ -596,7 +596,7 @@ export function workerRoutes({
   version: string
   dataDir: string
   gpu: Pick<Gpu, 'devices'>
-  components: Pick<Components, 'found'>
+  components: Pick<Components, 'found' | 'present'>
   files: Pick<FileStore, 'has' | 'path'>
   jobs: Pick<WorkerJobs, 'submit' | 'cancel' | 'ack' | 'list' | 'cancelAccount' | 'pause' | 'closing' | 'resume'>
   backends: Pick<Backends, 'checkOn' | 'describeOn' | 'libraryCall' | 'pluginOf'>
@@ -614,7 +614,7 @@ export function workerRoutes({
   persons: () => PersonPlugin[]
   /** The free bytes of its disk below which it takes no new job and no download a kernel client starts; 0 for none. */
   floor: number
-  /** An engine's words as the worker tells them to a client, its paths cut out (`withoutPaths`). */
+  /** An engine's words as the worker tells them to a client, without its paths and keys (`shownWith`). */
   told: (text: string) => string
   importers: {
     /** Those of the plugins the worker runs and its kernel clients do not (`ServerState.importers`). */
@@ -688,7 +688,8 @@ export function workerRoutes({
       }
     },
     personPlugins: persons,
-    async filmTools() {
+    async filmTools(fetch) {
+      if (fetch === false) return components.present('ffmpeg')
       const late = Promise.withResolvers<null>()
       const timer = setTimeout(late.resolve, FETCHED_MS, null)
       try {

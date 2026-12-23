@@ -10,10 +10,11 @@ import { invalidSettings, type Step } from '@picreation/kernel/shared/steps'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import { TEXT, textBox } from '@picreation/kernel/shared/text'
 import { emptyCut } from '@picreation/kernel/shared/timeline'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { api } from '../bridge'
 import { Store, type State } from '../store'
 import { dismiss, toast } from '../toast'
+import { register } from '../unsaved'
 import {
   connect,
   failed,
@@ -25,9 +26,11 @@ import {
   removeCards,
   removeResult,
   setRecipe,
+  setRecipes,
   setSteps,
   tidy,
   undo,
+  undoTurn,
 } from './commands'
 import { createText } from './text'
 
@@ -85,10 +88,11 @@ it('a description on its way is the latest until the document shows it, after wh
   await vi.waitFor(() => expect(latestPrompt(store, 'p')).toBe('a dog'))
 })
 
-it.each([
-  ['the name the grid gave it follows the new model', '高 映射模型', '高 MOSS-Image SFT'],
-  ['a name typed by hand stays', '海边那张', undefined],
-])('a grid cell whose model changes: %s, in the same command as the model', async (_, name, renamed) => {
+it.each<[string, string, string | undefined, 'one' | 'several']>([
+  ['the name the grid gave it follows the new model', '高 映射模型', '高 MOSS-Image SFT', 'one'],
+  ['a name typed by hand stays', '海边那张', undefined, 'one'],
+  ['changed with others, its name follows too', '高 映射模型', '高 MOSS-Image SFT', 'several'],
+])('a grid cell whose model changes: %s, in the same command as the model', async (_, name, renamed, many) => {
   const node = picture('灯塔')
   const params = { ...(node.params as ImageParams), name, gridAxes: [{ kind: 'quality' as const }, { kind: 'model' as const }] }
   const session = {
@@ -103,10 +107,12 @@ it.each([
   ]
   store.set({ backend: { models, backends: [] } as unknown as BackendInfo })
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
-  await setRecipe(store, 'p', { model: 'sft' })
+  const cell = { id: 'p', recipe: { model: 'sft' }, ...(renamed && { name: renamed }) }
+  if (many === 'one') await setRecipe(store, 'p', { model: 'sft' })
+  else await setRecipes(store, [{ id: 'p', recipe: { ...params.recipe!, tier: 'high', model: 'sft' } }])
   // One command is one undo step: undoing it puts back the model and the name together.
   expect(execute.mock.calls.map(([request]) => request)).toEqual([
-    { command: 'image.setRecipe', args: { id: 'p', recipe: { model: 'sft' }, ...(renamed && { name: renamed }) } },
+    many === 'one' ? { command: 'image.setRecipe', args: cell } : { command: 'image.setRecipes', args: { items: [cell] } },
   ])
 })
 
@@ -688,4 +694,19 @@ it.each<[string, State['workspace'], string[], Opened]>([
     await travel(store)
     expect(store.state.opened).toEqual(opened)
   }
+})
+
+it.each([
+  ['撤销', 'undo', undo],
+  ['撤销', 'undoTurn', (store: Store) => undoTurn(store, 't1')],
+  ['重做', 'redo', redo],
+] as const)('%s waits for what is still being saved, and %s takes no older step for what cannot be', async (name, call, travel) => {
+  const sent = vi.spyOn(api, call).mockResolvedValue({ ok: false, code: 'declined', message: '', rev: 1 })
+  let words: string | undefined = '剪辑「粗剪」：未连接'
+  onTestFinished(register({ left: () => words, save: () => Promise.resolve(false) }))
+  await travel(withResults('a'))
+  expect([sent.mock.calls.length, vi.mocked(toast).mock.lastCall]).toEqual([0, [`剪辑「粗剪」：未连接，未${name}`]])
+  words = undefined
+  await travel(withResults('a'))
+  expect(sent).toHaveBeenCalledOnce()
 })

@@ -15,6 +15,8 @@ Read on 2026-11-24:
 - https://developers.openai.com/api/docs/deprecations (gpt-image-1 is shut down, 1.5 and 1-mini end on 2026-12-01, gpt-image-2 on 2027-02-10)
 - https://developers.openai.com/api/docs/guides/error-codes, https://developers.openai.com/api/docs/guides/rate-limits
 
+A picture's request has no job, no cancel and no idempotency key (read on 2026-12-23 in https://developers.openai.com/api/reference/resources/images/methods/generate/ and https://developers.openai.com/api/reference/overview/), so one whose answer was lost may have been charged and cannot be asked about. `jobsUrl` is the platform's Usage page, which shows usage in all and lists no requests.
+
 Not settled by the docs:
 
 - Whether the 2.6 models take any size; only 1024×1024, 1536×1024 and 1024×1536, which every GPT Image model takes, are offered.

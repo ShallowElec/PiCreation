@@ -20,7 +20,7 @@ import type { Frame } from '../EditLayer'
 import type { ModelPick } from '../../actions'
 import type { CardActions } from '../CardControls'
 import { ImageNode, type DropZones } from '../ImageNode'
-import { lodOf, type CardTiers } from '../lod'
+import { lodOf } from '../lod'
 import { MissingNode, NodeBoundary } from '../MissingNode'
 import { OtherCard, PictureCard, TextCard } from '../NodeCard'
 import { resolveNodeType } from '../nodeTypes'
@@ -41,8 +41,8 @@ export interface Picture {
 export interface Dropping {
   rects: Rect[]
   into: { node: string; zone: Role; choose?: boolean } | null
-  /** A model stays under the pointer and is refused where its whole card would cover another. */
-  invalid?: '已有卡片'
+  /** A model stays under the pointer and is refused where its whole card would cover another, or when it only edits. */
+  invalid?: '已有卡片' | '只能编辑图片'
   model?: boolean
 }
 
@@ -90,7 +90,6 @@ export function dropZones(
 export function NodesLayer({
   store,
   view,
-  tiers,
   doc,
   runs,
   backend,
@@ -117,8 +116,6 @@ export function NodesLayer({
 }: {
   store: Store
   view: View
-  /** The tier each card is drawn at, which the recipe bar reads too. */
-  tiers: CardTiers
   doc: ProjectDocument
   runs: ReadonlyMap<string, RunState>
   backend: BackendInfo
@@ -184,6 +181,7 @@ export function NodesLayer({
   }, [drawnFrom, rewired, items, doc, backend])
   // The card a port picks for steps back too: it cannot feed itself.
   const pickedAway = (id: string) => !!picking && !picking.sources.has(id)
+  const { tiers } = view
   // This layer draws again on its own as a zoom settles; what reads the tiers follows before the page is painted.
   useLayoutEffect(() => tiers.drew())
   // Selected on its own, a picture is the one that opens in focus, where it shows its full file. Decoding that file now

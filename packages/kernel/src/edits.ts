@@ -90,7 +90,9 @@ export const toneCell = ({ width, height }: Size) => Math.max(8, Math.round(Math
  * where the mask kept it (the VAE's round trip), and what it draws new follows that tone, so blending it into the exact
  * picture leaves a step at the seam that a feather cannot hide. The offset is measured on a coarse grid where the mask
  * keeps the picture, spread smoothly over the cells it redraws, and added to all of the redraw. `channels` are those
- * moved: with the alpha (3) among them, what is drawn lets the ground through as what is round it does.
+ * moved: with the alpha (3) among them, what is drawn lets the ground through as what is round it does. A kept pixel
+ * counts by how much of it shows: an engine that reads colours alone was given white where the picture is see-through,
+ * not the colours its file has there.
  */
 export async function matchTone(kept: Bitmap, drawn: Bitmap, mask: Bitmap, channels = [0, 1, 2]): Promise<Bitmap> {
   const data = new Uint8Array(drawn.data)
@@ -110,10 +112,8 @@ async function matchChannel(kept: Bitmap, drawn: Bitmap, mask: Bitmap, c: number
       const cells = Math.floor(y / cell) * gw
       for (let x = 0; x < w; x++) {
         const i = (y * w + x) * 4
-        // The colour of a pixel nobody sees says nothing of the tone.
-        if (c < 3 && !kept.data[i + 3]) continue
         const g = cells + Math.floor(x / cell)
-        const k = 1 - (mask.data[i] ?? 0) / 255
+        const k = (1 - (mask.data[i] ?? 0) / 255) * (c < 3 ? (kept.data[i + 3] ?? 0) / 255 : 1)
         area[g] = (area[g] ?? 0) + 1
         weight[g] = (weight[g] ?? 0) + k
         sum[g] = (sum[g] ?? 0) + k * ((kept.data[i + c] ?? 0) - (drawn.data[i + c] ?? 0))

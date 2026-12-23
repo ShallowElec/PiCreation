@@ -12,21 +12,20 @@ import { shotShows, shotsWithCards, type Version } from '@picreation/kernel/shar
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import * as act from '../actions'
 import { send } from '../actions/commands'
 import { randomId } from '../bridge'
 import { toWorld } from '../canvas/camera'
 import type { View } from '../canvas/view'
-import { BillingPills } from '../chrome/BillingPill'
-import { ServerStatus } from '../chrome/ServerStatus'
-import { WorkspaceTabs } from '../chrome/TopClusters'
-import { ProjectTools } from '../film/ProjectTools'
+import { useFilm } from '../film/project'
+import { PanelButton } from '../chrome/PanelButton'
 import { agentAccessLabel, listAgentTokens } from '../chrome/settings/ExternalAgents'
 import { shotSettings } from '../film/shotSettings'
+import { StoryHistory } from '../film/StoryHistory'
 import * as icon from '../icons'
-import { holds, useStore, type Store, type Workspace } from '../store'
+import { goTo } from '../pages'
+import { openPanel, usePanel, useUnsent } from '../panels'
+import { chooseShot, holds, shotAmong, useStore, type Store } from '../store'
 import { toast } from '../toast'
-import { Chip, Status } from '../ui/labels'
 import { boardsOf, referenceChoices } from './apply'
 import { BoardWorkspace, type BoardFilter, type BoardLayout } from './BoardWorkspace'
 import { newShot, useStory, type StoryShot } from './draft'
@@ -60,6 +59,9 @@ interface ShotRefStatus {
   needsAttention: boolean
   label: string
 }
+
+/** Said where no answer came to a request, which the project may have. */
+const UNKNOWN = '未连接，提交状态待确认'
 
 /** Display number for a shot: explicit number when given, otherwise its 1-based position in the list. */
 export const shotDisplayNumber = (shot: Pick<StoryShot, 'number'>, index: number): string => shot.number.trim() || String(index + 1)
@@ -168,15 +170,16 @@ const hasShotData = (shot: StoryShot, linkedId: string | undefined): boolean =>
   )
 
 export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script' | 'board'; view?: Pick<View, 'camera' | 'viewport'> }) {
-  const project = useStore(store, (s) => s.project)
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
-  const mayOwn = useStore(store, (s) => holds(s, 'own'))
-  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const onServer = useStore(store, (s) => Boolean(s.server))
   const mayBrowseAgents = useStore(store, (s) => holds(s, onServer ? 'own' : 'admin'))
   const visible = useStore(store, (s) => s.place.place === 'canvas')
-  const { film, plan, change, status, error, flush, reload, apply, linked } = useStory(store)
+  const { film, plan, change, closed, flush, apply, linked } = useStory(store)
+  const mayEdit = useStore(store, (s) => holds(s, 'edit')) && !closed
+  // The episode's versions, takes and drafts, which are records of their own.
+  const records = useFilm(store)
+  const side = usePanel(store, 'right')
 
   const [scriptFocus, setScriptFocus] = useState(false)
   const [showAnchors, setShowAnchors] = useState(false)
@@ -185,17 +188,28 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   const [hideStills, setHideStills] = useState(false)
   const [hideNotes, setHideNotes] = useState(false)
   const [boardFilter, setBoardFilter] = useState<BoardFilter>('all')
-  // The shot the person is at, one for both pages: lit in the script, open on the board, handed on to the canvas and the
-  // cut. A card may name a shot of another episode, or one since deleted, and nothing may be saved under those here.
-  const [shotAt, setShotAt] = useState<string | null>(() => store.state.focusShot ?? null)
-  const shotId = plan.shots.some((shot) => shot.id === shotAt) ? shotAt : null
+  const shotId = useStore(store, (s) => shotAmong(s, plan.shots)?.id ?? null)
   const [rulerOpen, setRulerOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
-  const [importedText, setImportedText] = useState('')
+  const [importedText, setImportedText] = useUnsent(store, 'shot table', '')
   const [localError, setLocalError] = useState('')
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null)
-  const [applying, setApplying] = useState(false)
-  const [leaving, setLeaving] = useState(false)
+  // What the one page says or asks is not the other's.
+  const [shownMode, setShownMode] = useState(mode)
+  if (shownMode !== mode) {
+    setShownMode(mode)
+    setLocalError('')
+    setPendingConfirm(null)
+  }
+  /** While the page sends an edit of its own, nothing in it takes a press or a key. */
+  const [sending, setBusy] = useState(false)
+  /**
+   * While 版本与建议 saves, the script takes no words, which it would write over, but keeps the keys. With the connection
+   * lost there is no telling when that ends, so the script is free again.
+   */
+  const [keeping, setKeeping] = useState(false)
+  const online = useStore(store, (s) => s.online)
+  const busy = sending || (keeping && online)
   const [requestAgents, setRequestAgents] = useState<StoryRequestAgent[] | null>(null)
   const [requestLoading, setRequestLoading] = useState(false)
   const [requestError, setRequestError] = useState('')
@@ -221,7 +235,6 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       (plan.title.trim() || episode.name) !== pendingRequest.scene),
   )
   const mayRequestStoryboard = mayEdit && mayBrowseAgents
-  const busy = applying || leaving
 
   useEffect(() => {
     if (!submittedRequest || pendingRequest) return
@@ -229,78 +242,28 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     setSubmittedRequest(null)
   }, [episode.suggestions, pendingRequest, submittedRequest])
 
-  /** Saves pending changes before leaving the story workspace; blocks leaving if saving fails or conflicts. */
-  const leave = useCallback(
-    async (after: () => void) => {
-      if (leaving || applying) return
-      if (!mayEdit) {
-        after()
-        return
-      }
-      setLeaving(true)
-      setLocalError('')
-      try {
-        const ok = await flush()
-        if (ok) after()
-      } finally {
-        setLeaving(false)
-      }
-    },
-    [applying, flush, leaving, mayEdit],
-  )
-
-  const switchMode = (next: Workspace) => {
-    if (next === mode) return
-    setPendingConfirm(null)
-    setLocalError('')
-    if (next === 'canvas' || next === 'edit') {
-      void leave(() => store.set({ workspace: next, storyAt: null, focusShot: shotId }))
-      return
-    }
-    store.set({ workspace: next })
-  }
-
-  const goHome = () => {
-    setPendingConfirm(null)
-    setLocalError('')
-    void leave(() => store.set({ home: true, library: false, workspace: 'canvas', storyAt: null, focusShot: shotId }))
-  }
-
   const lengthOf = (shot: StoryShot) => shotLength(doc, shot, backend)
 
-  const locateOnCanvas = (nodeId: string) => {
-    setPendingConfirm(null)
-    void leave(() => store.set({ workspace: 'canvas', storyAt: null, focusShot: null, showNode: nodeId }))
-  }
-
   const locateAllOnCanvas = () => {
-    const ids = plan.shots.flatMap((shot) => {
-      const id = linked(shot.id)
-      return id ? [id] : []
-    })
-    if (!ids.length) return
-    setPendingConfirm(null)
-    void leave(() => {
-      store.set({ workspace: 'canvas', storyAt: null, focusShot: null, selected: new Set(ids) })
-      void act.bringIntoSight(store, boardsOf(store.state.doc, ids)).catch(act.failed)
-    })
+    const cards = plan.shots.flatMap((shot) => linked(shot.id) ?? [])
+    if (cards.length) void goTo(store, { cards, sight: boardsOf(doc, cards) })
   }
 
   const applyToCanvas = async () => {
-    if (!mayEdit || applying || leaving) return
-    setApplying(true)
+    if (!mayEdit || busy) return
+    setBusy(true)
     setLocalError('')
     setPendingConfirm(null)
     const at = store.state.storyAt ?? (view ? toWorld(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 }) : { x: 0, y: 0 })
     try {
       const { frame, pictures } = await apply(at)
-      store.set({ workspace: 'canvas', storyAt: null, focusShot: null, selected: new Set(pictures) })
-      // The frame, for its name, the script and the notes show with the pictures.
-      void act.bringIntoSight(store, [frame]).catch(act.failed)
+      // The header can have taken the person elsewhere meanwhile, where they stay. The frame, for its name, the script and
+      // the notes show with the pictures.
+      if (store.state.workspace === 'board') await goTo(store, { cards: pictures, sight: [frame] })
     } catch (reason) {
-      setLocalError(reason instanceof Error ? reason.message : '添加到画布失败，请重试')
+      setLocalError((reason instanceof Error && reason.message) || '添加到画布失败，请重试')
     } finally {
-      setApplying(false)
+      setBusy(false)
     }
   }
 
@@ -330,7 +293,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     }
     setLocalError('')
     if (!(await flush())) {
-      setLocalError(error || '保存失败，未复制')
+      setLocalError('保存失败，未复制')
       return
     }
     const { id, name, story } = savedEpisode()
@@ -390,7 +353,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       setRequestError('请选择可用的外部 Agent')
       return false
     }
-    setApplying(true)
+    setBusy(true)
     setLocalError('')
     try {
       if (!(await flush())) {
@@ -419,26 +382,27 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       }
       const edit: FilmEdit = { put: [{ id: filmId('story-request', current.id), params: request }], remove: [] }
       const { rev, documentId } = store.state
-      const outcome = await send('film.save', edit, undefined, rev, documentId)
-      if (!outcome.ok) {
-        setLocalError(outcome.code === 'stale' ? '项目已更新，请重试' : '保存失败，未提交')
+      const outcome = await send('film.save', edit, undefined, rev, documentId, randomId())
+      // The project has one it could not write to its file, and `send` said so.
+      if (!outcome.ok && outcome.code !== 'unsaved') {
+        setLocalError(outcome.code === 'stale' ? '项目已更新，请重试' : outcome.rev < 0 ? UNKNOWN : '保存失败，未提交')
         return false
       }
       if (!(await store.received(documentId, outcome.rev))) {
-        setLocalError('未连接，提交状态待确认')
+        setLocalError(UNKNOWN)
         return false
       }
       setSubmittedRequest(request.id)
-      toast('等待助手处理')
+      if (outcome.ok) toast('等待助手处理')
       return true
     } finally {
-      setApplying(false)
+      setBusy(false)
     }
   }
 
   const cancelStoryRequest = async () => {
     if (!mayRequestStoryboard || !pendingRequest || busy) return
-    setApplying(true)
+    setBusy(true)
     setLocalError('')
     try {
       if (!(await flush())) {
@@ -452,35 +416,23 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       }
       const edit: FilmEdit = { put: [], remove: [filmId('story-request', current.id)] }
       const { rev, documentId } = store.state
-      const outcome = await send('film.save', edit, undefined, rev, documentId)
-      if (!outcome.ok) {
-        setLocalError(outcome.code === 'stale' ? '项目已更新，请重试' : '保存失败，未取消')
+      const outcome = await send('film.save', edit, undefined, rev, documentId, randomId())
+      if (!outcome.ok && outcome.code !== 'unsaved') {
+        setLocalError(outcome.code === 'stale' ? '项目已更新，请重试' : outcome.rev < 0 ? UNKNOWN : '保存失败，未取消')
         return
       }
       if (!(await store.received(documentId, outcome.rev))) {
-        setLocalError('未连接，提交状态待确认')
+        setLocalError(UNKNOWN)
         return
       }
       setSubmittedRequest(null)
-      toast('已取消请求')
+      if (outcome.ok) toast('已取消请求')
     } finally {
-      setApplying(false)
+      setBusy(false)
     }
   }
 
   const openAgentSettings = () => store.set({ place: { place: 'settings', section: 'external-agents', from: store.state.place } })
-
-  const copyLocalScript = () => {
-    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
-      setLocalError('无法访问剪贴板，请手动复制剧本')
-      return
-    }
-    setLocalError('')
-    void navigator.clipboard.writeText(plan.script).then(
-      () => toast('已复制本地剧本'),
-      () => setLocalError('复制失败，请手动复制剧本'),
-    )
-  }
 
   const replaceShotsFromText = (text: string, sourceKind: 'split' | 'import') => {
     if (!mayEdit || busy) return
@@ -518,7 +470,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     const fresh: StoryShot = { ...newShot({ action: text, source: text }), anchor: { start, end } }
     const nextOrder = plan.shots.length + 1
     change((prev) => ({ ...prev, shots: [...prev.shots, fresh] }))
-    setShotAt(fresh.id)
+    chooseShot(store, fresh.id)
     setLocalError('')
     toast(`已添加镜头 ${nextOrder}`)
     if (openBoard) store.set({ workspace: 'board' })
@@ -538,7 +490,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
 
   const editShot = (id: string, edit: (shot: StoryShot) => StoryShot) => {
     if (!mayEdit || busy) return
-    change((prev) => ({ ...prev, shots: prev.shots.map((shot) => (shot.id === id ? edit(shot) : shot)) }))
+    change({ ...plan, shots: plan.shots.map((shot) => (shot.id === id ? edit(shot) : shot)) })
   }
 
   const moveShot = (index: number, direction: -1 | 1) => {
@@ -625,95 +577,27 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     if (mayEdit && !busy && (await flush())) await send('shot.use', { shot, card, asset: result.asset })
   }
 
-  const locateShotInScript = (id: string) => {
-    setShotAt(id)
-    setLocateShotId(id)
-    store.set({ workspace: 'script' })
+  const locateShotInScript = (shot: string) => {
+    setLocateShotId(shot)
+    void goTo(store, { workspace: 'script', shot })
   }
 
-  const askReloadConflict = () => {
-    setPendingConfirm({
-      text: '加载项目版本将替换本地未保存改动，确认继续？',
-      actionLabel: '确认加载',
-      danger: true,
-      run: () => {
-        setLocalError('')
-        reload()
-      },
-    })
+  const drafts = episode.suggestions?.length ?? 0
+  const tools = (
+    <PanelButton className="story-btn sm" side="right" open={side} set={(open) => openPanel(store, 'right', open)}>
+      <icon.Clock />
+      <span>版本与建议</span>
+      {drafts > 0 && <b>{drafts}</b>}
+    </PanelButton>
+  )
+  const selectInScript = (start: number, end: number) => {
+    const textarea = document.querySelector<HTMLTextAreaElement>('.script-shell textarea[aria-label="剧本"]')
+    textarea?.focus()
+    textarea?.setSelectionRange(start, end)
   }
-
-  const saveTone = status === 'error' ? 'danger' : status === 'conflict' ? 'warn' : status === 'saving' ? 'neutral' : 'ok'
-  const saveText = status === 'error' ? '保存失败' : status === 'conflict' ? '版本冲突' : status === 'saving' ? '正在保存' : '已保存'
 
   return (
     <div className="story-workspace">
-      <header className="story-topbar">
-        <div className="story-topbar-left">
-          {mayOwn && (
-            <>
-              <button type="button" className="project-home" disabled={leaving || applying} onClick={goHome}>
-                <icon.Back />
-                项目
-              </button>
-              <span className="project-sep" aria-hidden="true">
-                /
-              </span>
-            </>
-          )}
-          <span className="story-project-name" data-tip={project.name}>
-            {project.name}
-          </span>
-          <Status tone={saveTone} tip={error || saveText}>
-            {saveText}
-          </Status>
-          {!mayEdit && <Chip icon={<icon.Eye />}>仅查看</Chip>}
-        </div>
-
-        <WorkspaceTabs active={mode} disabled={leaving || applying} onSelect={switchMode} />
-
-        <div className="story-topbar-right">
-          <ProjectTools
-            store={store}
-            before={flush}
-            story={plan}
-            {...(shotId ? { shotId } : {})}
-            onLocate={(start, end) => {
-              const textarea = document.querySelector<HTMLTextAreaElement>('.script-shell textarea[aria-label="剧本"]')
-              textarea?.focus()
-              textarea?.setSelectionRange(start, end)
-            }}
-          />
-          <BillingPills store={store} />
-          <ServerStatus store={store} />
-        </div>
-      </header>
-
-      {status === 'error' && (
-        <div className="story-banner danger" role="alert">
-          <span>{error || '保存失败，草稿已保留'}</span>
-          <div className="story-banner-actions">
-            <button type="button" className="story-btn sm" disabled={leaving} onClick={() => void flush()}>
-              重试
-            </button>
-          </div>
-        </div>
-      )}
-
-      {status === 'conflict' && (
-        <div className="story-banner warn" role="alert">
-          <span>{error || '项目中的剧本和分镜已在别处更新，本地修改已保留'}</span>
-          <div className="story-banner-actions">
-            <button type="button" className="story-btn sm" onClick={copyLocalScript}>
-              复制本地剧本
-            </button>
-            <button type="button" className="story-btn sm warn" onClick={askReloadConflict}>
-              加载项目版本
-            </button>
-          </div>
-        </div>
-      )}
-
       {pendingConfirm && (
         <div className="story-banner confirm" role="alert">
           <span>{pendingConfirm.text}</span>
@@ -747,7 +631,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
         </div>
       )}
 
-      <div className="story-content" inert={busy} aria-busy={busy || undefined}>
+      <div className="story-content" inert={sending} aria-busy={busy || undefined}>
         {mode === 'script' ? (
           <ScriptWorkspace
             // Someone's undo can turn the page to another episode while a person types: the rest must not go into its script.
@@ -762,14 +646,15 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             focus={scriptFocus}
             writing={writing}
             showAnchors={showAnchors}
+            tools={tools}
             litShotId={shotId}
             locateShotId={locateShotId}
             importOpen={importOpen}
             importedText={importedText}
             linked={linked}
             lengthOf={lengthOf}
-            onChangeTitle={(title) => mayEdit && !busy && change((prev) => ({ ...prev, title }))}
-            onChangeScript={(script) => mayEdit && !busy && change((prev) => ({ ...prev, script }))}
+            onChangeTitle={(title) => mayEdit && !busy && change({ ...plan, title })}
+            onChangeScript={(script) => mayEdit && !busy && change({ ...plan, script })}
             onToggleFocus={() => setScriptFocus((v) => !v)}
             onToggleAnchors={() => setShowAnchors((v) => !v)}
             onToggleImport={() => setImportOpen((v) => !v)}
@@ -790,7 +675,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             onCancelRequest={() => void cancelStoryRequest()}
             onManageAgents={openAgentSettings}
             onExtract={extractSelection}
-            onLitShot={setShotAt}
+            onLitShot={(id) => chooseShot(store, id)}
             onLocated={() => setLocateShotId(null)}
             onMissingSource={setLocalError}
             onOpenBoard={() => !busy && store.set({ workspace: 'board' })}
@@ -804,13 +689,13 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             choices={choices}
             validChoiceIds={validChoiceIds}
             mayEdit={mayEdit}
-            applying={applying}
-            leaving={leaving}
+            applying={busy}
             layout={boardLayout}
             hideStills={hideStills}
             hideNotes={hideNotes}
             filter={boardFilter}
             detailShotId={shotId}
+            detailOpen={side}
             firstShotId={firstShot?.id}
             rulerOpen={rulerOpen}
             importOpen={importOpen}
@@ -821,7 +706,8 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             onToggleHideStills={() => setHideStills((v) => !v)}
             onToggleHideNotes={() => setHideNotes((v) => !v)}
             onChangeFilter={setBoardFilter}
-            onSelectDetail={setShotAt}
+            onSelectDetail={(id) => chooseShot(store, id)}
+            onDetail={(open) => openPanel(store, 'right', open)}
             onToggleRuler={() => setRulerOpen((v) => !v)}
             onToggleImport={() => setImportOpen((v) => !v)}
             onChangeImported={setImportedText}
@@ -836,10 +722,23 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             onRemoveShot={removeShot}
             onUse={(shot, version) => void chooseVersion(shot, version)}
             onApply={() => void applyToCanvas()}
-            onLocateCanvas={locateOnCanvas}
+            onLocateCanvas={(card) => void goTo(store, { card })}
             onLocateAllCanvas={locateAllOnCanvas}
             onLocateScript={locateShotInScript}
             onBackToScript={() => !busy && store.set({ workspace: 'script' })}
+          />
+        )}
+        {mode === 'script' && side && (
+          <StoryHistory
+            // What is being written there is of the episode it was opened at.
+            key={`versions ${film.activeEpisode}`}
+            store={store}
+            editor={records}
+            story={plan}
+            readOnly={!mayEdit || sending || keeping}
+            onSaving={setKeeping}
+            onClose={() => openPanel(store, 'right', false)}
+            onLocate={selectInScript}
           />
         )}
       </div>

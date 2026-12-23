@@ -146,8 +146,8 @@ describe('a check that fails for the machine, not the cut', () => {
   }
   it('leaves 导出 on offer for a full disk, which is looked at again as it is pressed', async () => {
     const exportFilm = vi.spyOn(api, 'exportFilm').mockResolvedValue(job())
-    const page = await finds('room', '服务器磁盘空间不足')
-    expect(page.text()).toContain('服务器磁盘空间不足')
+    const page = await finds('room', '服务器磁盘空间不足，请所有者腾出空间')
+    expect(page.text()).toContain('服务器磁盘空间不足，请所有者腾出空间')
     await page.click('导出')
     expect(exportFilm).toHaveBeenCalledOnce()
   })

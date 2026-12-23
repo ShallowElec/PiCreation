@@ -60,7 +60,7 @@ describe('redraw', () => {
 
   it('a masked redraw draws only the region around the mask, at about native size', async () => {
     const { calls, engine } = recording()
-    await run(picture(4096, 4096), mask(4096, 4096, { x: 1800, y: 1800, width: 300, height: 300 }), engine)
+    await run(picture(2048, 2048), mask(2048, 2048, { x: 800, y: 800, width: 300, height: 300 }), engine)
     // 300 px and a third of it on each side make 500 px, scaled to the model's native megapixel.
     expect(calls.map((c) => [c.init.width, c.init.height, !!c.mask])).toEqual([[1024, 1024, true]])
   })
@@ -71,6 +71,13 @@ describe('redraw', () => {
     ['a region off the grid', 1100, 1000, { x: 0, y: 0, width: 1100, height: 1000 }, { width: 1104, height: 1008 }],
   ])('a masked region larger than native is drawn pixel for pixel within the limits: %s', (_, width, height, painted, size) => {
     expect(redrawPlan({ width, height }, painted, engineLimits())).toEqual([{ box: { x: 0, y: 0, width, height }, size }])
+  })
+
+  it('draws in multiples of the grid a model names', () => {
+    const painted = { x: 0, y: 0, width: 1100, height: 1000 }
+    expect(redrawPlan({ width: 1100, height: 1000 }, painted, engineLimits({ grid: 32 }))).toEqual([
+      { box: painted, size: { width: 1120, height: 1024 } },
+    ])
   })
 
   it('the engine gets the mask white a little past the painted area, fading out further the stronger the redraw', async () => {

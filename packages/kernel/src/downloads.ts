@@ -137,8 +137,8 @@ export interface QueueEvents {
   blocked?(file: string): Promise<string | undefined>
   /** Whether `folder` stays even when a cancel leaves it empty, as the folder downloads go to, which the app lists. */
   kept?(folder: string): boolean
-  /** The queue could not be saved, or a stopped download's part file deleted. */
-  error(message: string): void
+  /** The queue could not do `what`: save its list, or delete a stopped download's part file. */
+  error(what: string, error: unknown): void
 }
 
 /** How often, in ms, progress is passed on: the page and the plugins need it a few times a second at most. */
@@ -276,6 +276,7 @@ export class Downloads {
         id: item.id,
         name: item.name,
         owner: item.owner,
+        ...(item.group ? { group: item.group.id } : {}),
         file: item.file,
         state: item.state,
         priority: item.priority,
@@ -540,7 +541,7 @@ export class Downloads {
         () => {
           this.#cancelTimers.delete(key)
           const item = this.#items.find((candidate) => keyOf(candidate) === key && candidate.cancelAt === at)
-          if (item) void this.cancel(item.id).catch((error: unknown) => this.#events.error(`could not cancel a download: ${String(error)}`))
+          if (item) void this.cancel(item.id).catch((error: unknown) => this.#events.error('could not cancel a download', error))
         },
         Math.max(0, at - this.#now()),
       ),
@@ -663,7 +664,7 @@ export class Downloads {
     for (const running of this.#running.values()) running.abort.abort('close' satisfies Stop)
     // A cancel that could not delete its part file fails for its caller; the queue is still saved.
     await Promise.allSettled(this.#ending)
-    await this.#save()
+    await this.#keep()
   }
 
   #hold(ending: Promise<void>): Promise<void> {
@@ -743,9 +744,7 @@ export class Downloads {
     while (this.#running.size < this.#parallel) {
       const next = this.#line()[0]
       if (!next) return
-      void this.#hold(
-        this.#run(next).catch((error: unknown) => this.#events.error(`could not clean up after a download: ${String(error)}`)),
-      )
+      void this.#hold(this.#run(next).catch((error: unknown) => this.#events.error('could not clean up after a download', error)))
     }
   }
 
@@ -846,7 +845,7 @@ export class Downloads {
   /** Passes the list on, at once for a change of state, else at most every EVERY_MS; a change of state is also saved. */
   #changed(state: boolean): void {
     if (state) {
-      this.#save().catch((error: unknown) => this.#events.error(`could not keep the download queue: ${String(error)}`))
+      void this.#keep()
       clearTimeout(this.#timer)
       this.#timer = undefined
       this.#events.changed(this.list())
@@ -856,6 +855,11 @@ export class Downloads {
       this.#timer = undefined
       this.#events.changed(this.list())
     }, EVERY_MS)
+  }
+
+  /** Saves the list, which the next change saves again if it cannot be now: nobody waits for it to tell why. */
+  #keep(): Promise<void> {
+    return this.#save().catch((error: unknown) => this.#events.error('could not keep the download queue', error))
   }
 
   #save(): Promise<void> {

@@ -61,6 +61,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         saved: s.saved,
         backend: personal('backend', backends.info(OWNER, true), hearer),
         runs: s.runs.states(),
+        openRequests: s.openRequests(account),
         llmSpent: personal('llmSpent', parts.spend.outsideRuns(OWNER, s), hearer),
         spent: personal('spent', parts.spend.spent(OWNER, s), hearer),
         filmJob: s.films.job,
@@ -122,9 +123,12 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
       if (!(kept instanceof Promise)) {
         const outcome = s.execute(kept, ctx.principal)
         if (outcome.ok && request.command === 'film.save') {
-          // A writer may immediately close the project when this returns.
-          await s.project.saved()
-          if (s.saved.state === 'failed') return { ok: false, code: 'failed', message: '保存失败，请重试', rev: outcome.rev }
+          // A writer may immediately close the project when this returns. The newest write has this edit too.
+          const isWritten = await s.written(s.bus.rev).then(
+            () => true,
+            () => false,
+          )
+          if (!isWritten) return { ok: false, code: 'unsaved', message: '项目未保存到磁盘', rev: outcome.rev }
         }
         return outcome
       }
@@ -141,6 +145,10 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
     // whoever starts one is the person, who spends of their own budget.
     run: (nodes, options, ctx) => spend.run({ ...options, ...originOf(ctx.principal), kind: 'generate', nodes, client: ctx.client }),
     cancel: (node) => current().runs.cancel(node),
+    reconnect: (id, ctx) => current().reconnect(accountOf(ctx.principal), id),
+    checkRequest: (id, ctx) => current().checkRequest(accountOf(ctx.principal), id),
+    dismissRequest: (id, ctx) => current().dismissRequest(accountOf(ctx.principal), id),
+    saveRequests: () => current().saveRequests(),
     continueRuns: (nodes, ctx) => current().continueRuns(nodes, accountOf(ctx.principal)),
     runSteps: async (node, until, options, ctx) => {
       await spend.run({
@@ -148,8 +156,9 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         kind: 'steps',
         nodes: [node],
         client: ctx.client,
-        ...(until === undefined ? {} : { until }),
+        ...(until ? { until } : {}),
         ...(options?.free ? { free: true } : {}),
+        ...(options?.shown ? { shown: { [node]: options.shown } } : {}),
       })
     },
     check: (node, recipe, ctx) => current().check(node, accountOf(ctx.principal), recipe),
@@ -158,7 +167,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
       const s = current()
       return backends.edit(s.runJob(node, accountOf(ctx.principal)), (asset) => s.project.assetPath(asset))
     },
-    checkSteps: (node, ctx) => current().checkSteps(node, accountOf(ctx.principal)),
+    checkSteps: (node, options, ctx) => current().checkSteps(node, accountOf(ctx.principal), options),
     // Each click selects on a model that may charge for it, so it is a spend of the person's.
     selectObject: (asset, points, place, ctx) =>
       current().selectObject(

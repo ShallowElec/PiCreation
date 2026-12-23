@@ -48,6 +48,17 @@ button:disabled {
   opacity: 0.4;
 }
 
+/* Only read out: what the eye sees from the rest of the page. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* The app's links look the same whether they are buttons or anchors: an anchor's underline would set it apart. Where a
    part underlines its links, it does so on hover. */
 a.link {
@@ -387,6 +398,46 @@ a.link {
   min-width: 0;
 }
 
+/* What the engine said opens on a line of its own, and the chips stay where they were as it does. */
+.run-status:has(> .said) {
+  flex-wrap: wrap;
+}
+
+.said {
+  display: contents;
+}
+
+.said-box {
+  flex: 1 0 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 6px 6px 6px 10px;
+  border-radius: 8px;
+  background: var(--sr-s2);
+}
+
+.said-text {
+  max-height: 120px;
+  margin: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--sr-t2);
+  font:
+    11.5px/1.5 ui-monospace,
+    Menlo,
+    Consolas,
+    'Noto Sans Mono CJK SC',
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  cursor: text;
+}
+
 /* A run under way: its progress bar takes the room its time left and its cost leave. */
 .run-status > .bar-status:has(> .ui-meter) {
   flex: 1;
@@ -524,13 +575,6 @@ a.link {
 }
 
 /* ---- the recipe bar ---- */
-
-.bar-anchor {
-  position: absolute;
-  left: 0;
-  top: 0;
-  transform-origin: 0 0;
-}
 
 /* As wide as its picture on screen and a margin either side, within what its rows need and what still reads as a bar. */
 .bar {
@@ -2153,6 +2197,26 @@ input.number {
 
 .flyout .run :is(.ui-meter, .run-room) {
   grid-column: 1 / -1;
+}
+
+/* Under its run's line, over the whole row. */
+.flyout .run .said {
+  display: grid;
+  grid-column: 1 / -1;
+  justify-items: start;
+  gap: 6px;
+}
+
+.flyout .run .said-box {
+  width: 100%;
+}
+
+/* What is known of an open request takes a full row rather than squeezing its state. */
+.flyout .run-request-text {
+  grid-column: 1 / -1;
+  color: var(--sr-t3);
+  font-size: 12px;
+  line-height: 1.45;
 }
 
 /*
@@ -5468,178 +5532,6 @@ input.number {
   box-shadow: 0 0 8px var(--sr-star);
 }
 
-/* ---- the library: each project an island in the sky above the open one (canvas/library/) ---- */
-
-.canvas.in-library {
-  cursor: default;
-}
-
-.island {
-  position: absolute;
-  left: 0;
-  top: 0;
-  cursor: pointer;
-}
-
-/* The card the miniature lies on: a little larger than its pictures, by the same few pixels at any zoom. */
-.island::before {
-  content: '';
-  position: absolute;
-  inset: calc(-12px * var(--inv));
-  border-radius: calc(14px * var(--inv));
-  background: oklch(0.975 0.014 85 / 0.05);
-  transition:
-    background var(--sr-medium),
-    box-shadow var(--sr-medium);
-}
-
-.island:hover::before,
-.island.open::before {
-  background: oklch(0.975 0.014 85 / 0.08);
-}
-
-.island.selected::before {
-  background: oklch(0.975 0.014 85 / 0.12);
-  box-shadow: 0 0 calc(40px * var(--inv)) oklch(0.975 0.014 85 / 0.22);
-}
-
-/* A recent project whose folder is gone: hollow, a soft light inside where its pictures were. */
-.island.missing {
-  cursor: default;
-}
-
-.island.missing::before {
-  background: none;
-  box-shadow: inset 0 0 calc(40px * var(--inv)) oklch(0.975 0.014 85 / 0.1);
-}
-
-/* The project being made, until its page loads. */
-.island.ghost {
-  pointer-events: none;
-}
-
-/* The tile that makes a new project where the next island goes: an empty card with a plus at one size on screen. */
-.new-island::before {
-  background: oklch(0.975 0.014 85 / 0.025);
-}
-
-.new-island-mark {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  color: var(--sr-t3);
-}
-
-.new-island-mark svg {
-  width: 28px;
-  height: 28px;
-  transform: scale(var(--inv));
-}
-
-.new-island:hover .new-island-mark {
-  color: var(--sr-t1);
-}
-
-/* Under the project being made it is not seen, but still takes the second click of a double-click (Library.tsx). */
-.new-island:disabled {
-  opacity: 0;
-  cursor: default;
-}
-
-.island-picture {
-  position: absolute;
-  display: block;
-  border-radius: calc(3px * var(--inv));
-  object-fit: cover;
-  background: var(--sr-s2);
-}
-
-/* Name and date at one size on screen, however far the camera is. */
-.island-label {
-  position: absolute;
-  left: calc(-12px * var(--inv));
-  top: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  padding: 20px 0 0 2px;
-  transform: scale(var(--inv));
-  transform-origin: 0 0;
-  font-size: 13px;
-  white-space: nowrap;
-  /* Drawn at one size on screen, the label is no wider than its card is there: zoomed out, its name ellipsizes rather
-     than running into the next island's. */
-  max-width: calc((100% + 24px * var(--inv)) / var(--inv));
-  overflow: hidden;
-}
-
-.island-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  max-width: 100%;
-}
-
-.island-line > * {
-  flex: none;
-}
-
-/* Too narrow for all of it, the caption gives way first, then the name: a label reading only 「当前项目」 no longer says
-   which project it is, but one reading 「6」 for 「6 张」 says a wrong count. Shrinking goes by these weights, so the name
-   starts only once the caption is nearly gone, and keeps its first character; the count keeps its size. */
-.island-line > .island-name {
-  flex: 0 1 auto;
-  min-width: 1.5em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.island-line > .quiet,
-.island-line > .bad {
-  flex: 0 1000 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* Whose a shared project is and what one may do in it, whole on a line under the name: they tell two projects of one
-   name apart, so they are never cut; in a card too narrow for both side by side, they go one under the other. */
-.island-shared {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-}
-
-.island-name {
-  font-weight: 500;
-  color: var(--sr-t1);
-}
-
-input.island-name {
-  font-size: 13px;
-}
-
-/* The selected island's bar, below its name and lined up with its card (ProjectBar.tsx), slides out of it as a drawer would. */
-.project-bar {
-  animation: project-bar-out var(--sr-medium) var(--sr-drift) both;
-}
-
-@keyframes project-bar-out {
-  from {
-    transform: translateY(-12px);
-    clip-path: inset(0 0 100% 0 round 16px);
-  }
-  to {
-    clip-path: inset(0 0 0 0 round 16px);
-  }
-}
-
-:root[data-motion='off'] .project-bar {
-  animation: none;
-}
-
 /* What an imported project lacks, above the ✦ until it is closed. */
 .import-notice h3 {
   display: flex;
@@ -6000,7 +5892,6 @@ input.frame-name {
 .canvas.editing .node:not(.selected),
 .canvas.editing .edge-chip,
 .canvas.editing .frame,
-.canvas.editing .bar-anchor,
 .canvas.editing .minimap,
 .canvas.editing .zoom-cluster {
   opacity: 0;
@@ -6987,6 +6878,42 @@ input.frame-name {
   pointer-events: none;
 }
 
+/* What is not saved, asked about before another project opens. */
+.leave-question {
+  margin: auto;
+  width: min(440px, calc(100vw - 32px));
+  padding: 22px 24px;
+  border: 0;
+  border-radius: 18px;
+  background: var(--panel);
+  color: var(--sr-t2);
+  box-shadow: 0 60px 140px oklch(0.04 0.006 60 / 0.72);
+  font-size: 14px;
+}
+
+.leave-question::backdrop {
+  background: oklch(0.08 0.006 60 / 0.55);
+}
+
+.leave-question h2 {
+  margin: 0 0 10px;
+  color: var(--sr-t1);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.leave-question p {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+
+.leave-question > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+
 /* ---- the file browser: paths picked without a native dialog, over everything, settings included ---- */
 
 .files {
@@ -7254,6 +7181,15 @@ p.offline {
   animation: toast-in 360ms var(--sr-drift);
 }
 
+/* Under the header while it shows, and on 剧本, 分镜 and 剪辑 under the page's own head too, whose buttons it would cover. */
+.stage:not(.away):has(.frame-header) ~ p.offline {
+  top: 60px;
+}
+
+.stage:not(.away):has(:is(.story-workspace, .film-workspace)) ~ p.offline {
+  top: 118px;
+}
+
 p.offline button {
   padding: 3px 12px;
   border-radius: 999px;
@@ -7304,13 +7240,11 @@ p.offline button {
 .canvas.comparing .node,
 .canvas.comparing .edge-chip,
 .canvas.comparing .frame,
-.canvas.comparing .bar-anchor,
 .canvas.comparing .minimap,
 .canvas.comparing .zoom-cluster,
 .canvas.reviewing .node,
 .canvas.reviewing .edge-chip,
 .canvas.reviewing .frame,
-.canvas.reviewing .bar-anchor,
 .canvas.reviewing .minimap,
 .canvas.reviewing .zoom-cluster,
 .canvas.reviewing .focus-scene {

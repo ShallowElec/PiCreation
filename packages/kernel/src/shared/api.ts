@@ -51,6 +51,7 @@ import type { Input, Provenance, Recipe } from './image'
 import type { MaterialsState } from './materials'
 import type { DownloadsState, ModelSearch, ModelsState } from './models'
 import type { CallTable, ClientCalls } from './rpc'
+import type { EngineWait, Offer } from './places'
 import type { FailedStep, Step } from './steps'
 import type { ThumbWidth } from './thumbs'
 import type { ViewCommand } from './view'
@@ -215,6 +216,91 @@ export interface RunLane {
 export type RunKind = 'generate' | 'steps'
 
 /**
+ * A request that cost money, or may, and whose run is over: only the account that sent it sees it. `unknown`: whether the
+ * platform got it is not known. `lost`: the platform has it, and no run waits for it. `cancelling` and `stopped`: the
+ * person called it off, and the platform has yet to say that it is cancelled, or did not. `completed`: it was done all
+ * the same, and is on its card; `made`: the same of an edit step, which uses it as it runs again. `expired`: it was done
+ * and is paid for, and what it made cannot be had any more. `failed`: the platform says it made nothing.
+ */
+export interface OpenRequest {
+  id: string
+  /** What it was for: 生成, or its edit step's name. */
+  title: string
+  node?: string
+  /** What it makes of its card; absent for one that is over, and for one beside the runs. */
+  kind?: RunKind
+  /** The edit step it was sent for, by id. */
+  step?: string
+  /** Who sent it, for the owner of a project they may not open any more, who sees to it in their place. */
+  by?: string
+  /** Its card or its edit step was deleted, so what it makes has no place until an undo brings that back. */
+  homeless?: true
+  platform?: string
+  /** The platform's own page of what the account asked for. */
+  page?: string
+  at: number
+  status: 'unknown' | 'lost' | 'cancelling' | 'stopped' | 'completed' | 'made' | 'expired' | 'failed'
+  cost?: Cost
+  /**
+   * Its platform made it, and `cost` is spent, but what it made is not in the project yet: `reconnect` fetches it, or
+   * `checkRequest` one that was called off.
+   */
+  unfetched?: true
+  /** The platform took it and does not know it any more, so whether it was done, and what it cost, cannot be learnt. */
+  missing?: true
+  /** `reconnect` can go on waiting for it: its card, or its edit step as it is now, takes what it makes. */
+  reconnects?: true
+  /** Its picture was changed since, and what it makes is of what the picture was made from as it was sent. */
+  outdated?: true
+  /** Its platform's plugin is not running, so nothing can ask the platform about it now. */
+  away?: true
+  /** `checkRequest` can ask the platform about it. */
+  checkable?: true
+  /** What is known of it is not on disk (`saveRequests`). */
+  unsaved?: true
+}
+
+/** Where a request's end is known: only the person has yet to hear of it. */
+export const SETTLED: ReadonlySet<OpenRequest['status']> = new Set(['completed', 'made', 'expired', 'failed'])
+
+/**
+ * Categories safe to keep with a failed run. A plugin's own diagnostic codes stay in its process logs. `expired`: the
+ * platform made it, and charged for it, but no longer has the result, or gave it only with an answer that did not fit
+ * on the disk.
+ */
+export const RUN_FAILURE_CODES = [
+  'expired',
+  'unfetched',
+  'out_of_memory',
+  'memory_taken',
+  'incompatible_tier',
+  'cuda',
+  'no_gpu',
+  'model',
+  'lora',
+  'encode',
+  'io',
+  'exited',
+  'busy',
+  'invalid_argument',
+  'engine_error',
+] as const
+export type RunFailureCode = (typeof RUN_FAILURE_CODES)[number]
+
+/** How far a generation came that made some of its pictures and not the others: `made` of the `of` it was to make. */
+export interface PartlyMade {
+  made: number
+  of: number
+}
+
+/**
+ * How many pictures running a card again makes that asks for `count`, after `run`: what that did not come to, while the
+ * card asks for as many as it did.
+ */
+export const leftOf = (run: RunState | undefined, count: number): number =>
+  run?.state === 'failed' && run.partial?.of === count ? count - run.partial.made : count
+
+/**
  * A picture's run: `kind` is what it does, making the picture or running its edit steps. A failed one is listed only
  * while it still holds: a generation while the picture is still made from what that run
  * was (`madeFrom`), a run of edit steps while the step it stopped on still reads the same picture with the same call
@@ -238,7 +324,8 @@ export type RunState =
    * `previewUrl(node, preview)` until the run ends. `vram` is the GPU's memory in use, for a run on this machine;
    * `machine` the remote machine a run is on, by id, which pages tell from its state while the connection is lost.
    * `lane` is as for a queued run. `asking` says it waits for the person to answer a question, such as what it costs, and
-   * holds up no run meanwhile.
+   * holds up no run meanwhile. `waits` says the step it is on has not begun, as it waits for an engine to start, and what
+   * the person may press to go on at once for money.
    */
   | {
       node: string
@@ -255,26 +342,40 @@ export type RunState =
       machine?: string
       lane?: RunLane
       asking?: true
+      waits?: EngineWait
     }
   /**
    * `kind` is what the run that failed did, so a generation's failure is never put on an edit step. `fixes` are what
    * the kernel can do about the failure, each `applyFix(node, index)` away, then the run goes again; one with a
    * `machine` is the person's to do on that machine's card, and one with a `url` at that address in their browser, which
    * the page opens instead. `step` is the edit step a run of steps stopped on; none when it stopped before reaching one,
-   * such as on a picture with nothing to edit.
+   * such as on a picture with nothing to edit; `until` the one it was asked to go up to, as running it again does, or
+   * without it all of them. `retry` is what the button that runs it again does where that is not the
+   * same once more, as it costs more than was shown (`offerWords`), and `instead` what may be pressed beside it, as the
+   * run waited for an engine that did not start (`EngineWait`).
    * `lane` is where it was, as for a queued run; absent too for one refused before it was queued.
-   * `interrupted` says the app stopped the run, as one it was closed on, rather than that it failed: pages show it apart
-   * from a failure, with `message` in the status form, and offer to make the picture again rather than to retry.
+   * `interrupted` says the run ended without its answer, as one the app was closed on, rather than that it failed: pages
+   * show it apart from a failure, with `message` in the status form, and offer to make the picture again rather than to
+   * retry. `request` is the open request (`OpenRequest`) it ended on, by id, whose job may be waited for again instead.
+   * `partial` says what a generation made before it ended: run again, the card makes the rest (`leftOf`).
+   * `said` is what the engine itself said (plugin-api's `RunError.said`), which pages keep behind 「详情」.
    */
   | {
       node: string
       state: 'failed'
       kind: RunKind
       message: string
+      code?: RunFailureCode
+      said?: string
       fixes?: { label: string; machine?: string; url?: string }[]
       step?: FailedStep
+      until?: string
+      retry?: Offer
+      instead?: Offer
       lane?: RunLane
       interrupted?: true
+      request?: string
+      partial?: PartlyMade
     }
 
 /**
@@ -424,9 +525,9 @@ export interface PluginInfo {
 
 /**
  * Why a plugin left off after crashing too often (`struck`) runs nothing, and how to try again: its row on the plugins
- * page and its backends say it.
+ * page and its backends in 引擎与平台 say it.
  */
-export const STRUCK_REASON = '插件进程多次崩溃，已停止运行。停用后再启用即可重试。'
+export const STRUCK_REASON = '插件进程多次崩溃，已停止运行。在「插件」中停用后再启用即可重试。'
 /** Why the backends of a plugin that did not start (`failed`) run nothing. */
 export const FAILED_REASON = '插件启动失败'
 
@@ -584,15 +685,6 @@ export interface AppInfo {
   projects: string
 }
 
-/** A picture of a project's miniature, in the project's world units; `thumb` is the asset it shows small, if any. */
-export interface IslandItem {
-  x: number
-  y: number
-  w: number
-  h: number
-  thumb: string | null
-}
-
 /** One of a person's own projects, with the ids its recipes name models, LoRAs and VAEs by, as the 模型库 lists them. */
 export interface ProjectModels {
   name: string
@@ -641,10 +733,6 @@ export interface ProjectSummary {
    * pictures.
    */
   problem?: string
-  /** The box around all its pictures. */
-  bounds: { x: number; y: number; w: number; h: number }
-  /** Its largest and newest pictures, at most `LAYOUT_LIMIT`, as they sit on its canvas. */
-  layout: IslandItem[]
   /** The picture its card shows: the one its film opens with, else its newest; absent when it has none. */
   cover?: string
   /** The first words of its script, for a card with no picture to show. */
@@ -697,9 +785,6 @@ export interface Install {
   at: number
 }
 
-/** How many pictures a project's miniature shows at most. */
-export const LAYOUT_LIMIT = 48
-
 /** One line of the app's log. */
 export interface LogEntry {
   /** Counts up for the kernel's life, so a page can tell the lines it has from new ones. */
@@ -749,6 +834,7 @@ export interface Session {
   saved: SaveState
   backend: BackendInfo
   runs: RunState[]
+  openRequests?: OpenRequest[]
   /**
    * What the project spent outside runs, on calls to language models and tools' own requests, as on `llmSpent`: on a
    * server, what the person the session is for spent so. No picture records it.
@@ -948,6 +1034,7 @@ export const EVENTS = {
   update: project<Update>('view'),
   save: project<SaveState>('view'),
   runs: project<RunState[]>('view'),
+  openRequests: person<OpenRequest[]>('view'),
   /**
    * What the open project's calls to language models and tools have cost, per currency, after another was recorded: on
    * a server, what the hearer spent so.

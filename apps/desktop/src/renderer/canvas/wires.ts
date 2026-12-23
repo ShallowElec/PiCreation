@@ -9,7 +9,7 @@ import type { Draft } from '../actions'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { OWN_PROMPT, type TextMode } from '@picreation/kernel/shared/text'
 import { toScreen, toWorld, type Camera, type Point, type Rect } from './camera'
-import { CARD_CHROME, intersects, slot } from './geometry'
+import { CARD_CHROME, draftRect, intersects, slot } from './geometry'
 import type { Tier } from './lod'
 
 /** A line as drawn: a real one between two pictures, or one that will feed the picture being drafted. */
@@ -26,15 +26,14 @@ export interface Line {
 }
 
 /**
- * The lines to draw: the document's, and the ones into the draft. A line to a picture in a folded frame ends at the
- * frame; a line within one is not drawn.
+ * The lines to draw: the document's, and the ones into `drafts`, the new picture being written and those being made. A
+ * line to a picture in a folded frame ends at the frame; a line within one is not drawn.
  */
 export function lines(
   doc: ProjectDocument,
   hidden: ReadonlyMap<string, string>,
   rectOf: (id: string) => Rect | null,
-  draft: Draft | null,
-  ghost: Rect | null,
+  drafts: readonly Draft[],
 ): Line[] {
   return [
     ...Object.values(doc.edges).flatMap((edge) => {
@@ -45,25 +44,25 @@ export function lines(
       const role = sockets.find((r) => r === edge.to.port)
       return a && b && role ? [{ id: edge.id, from: edge.from.node, to: edge.to.node, a, b, ends, role, real: true }] : []
     }),
-    ...(draft && ghost
-      ? draft.inputs.flatMap((input) => {
-          const a = rectOf(input.from)
-          return a
-            ? [
-                {
-                  id: `draft-${input.from}`,
-                  from: input.from,
-                  to: '',
-                  a,
-                  b: ghost,
-                  ends: [input.from, ''] as const,
-                  role: input.role,
-                  real: false,
-                },
-              ]
-            : []
-        })
-      : []),
+    ...drafts.flatMap((draft) =>
+      draft.inputs.flatMap((input) => {
+        const a = rectOf(input.from)
+        return a
+          ? [
+              {
+                id: `draft-${input.from}`,
+                from: input.from,
+                to: '',
+                a,
+                b: draftRect(draft),
+                ends: [input.from, ''] as const,
+                role: input.role,
+                real: false,
+              },
+            ]
+          : []
+      }),
+    ),
   ]
 }
 

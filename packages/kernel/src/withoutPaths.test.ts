@@ -43,16 +43,77 @@ it.each([
   ['open file:///mnt/数据/模型', 'open 模型'],
   ['cannot open /home/ann/模型/真人.safetensors', 'cannot open 真人.safetensors'],
   ['cannot open /srv/ann/真人.png失败', 'cannot open 真人.png失败'],
-  ['cannot list /home/李四', 'cannot list 李四'],
+  // Another person's home folder, which is their name.
+  ['cannot list /home/李四', 'cannot list <folder>'],
+  ["Permission denied: '/home/zhangsan'", "Permission denied: '<folder>'"],
+  ['could not create /Users/zhangsan/ (disk full)', 'could not create <folder> (disk full)'],
+  ["Access is denied: 'C:\\\\Users\\\\Zhang San'", "Access is denied: '<folder>'"],
+  ["cannot list /mnt/c/Users/zhangsan or '/mnt/c/Users/Zhang San'", "cannot list <folder> or '<folder>'"],
+  ['cannot list /mnt/c/Users/张三', 'cannot list <folder>'],
+  ['cannot open C:\\Users\\Zhang San: access denied', 'cannot open <folder>: access denied'],
+  ['cannot open C:\\Users\\Zhang San\\x.png', 'cannot open x.png'],
+  // A folder's name with a space, which nothing but the path going on tells.
+  ['cannot open /mnt/Li Wei/models/x.safetensors', 'cannot open x.safetensors'],
+  ['read /a/x.png and sd15/y.png', 'read x.png and sd15/y.png'],
+  // Words between a path and a later slash.
+  ['"POST /sdapi/v1/txt2img HTTP/1.1" 500', '"POST txt2img HTTP/1.1" 500'],
+  ['expected cuda/cpu but /dev/nvidia0 not in cuda/rocm', 'expected cuda/cpu but nvidia0 not in cuda/rocm'],
+  ['torch 2.9 at /opt/venv needs CUDA 12/13', 'torch 2.9 at venv needs CUDA 12/13'],
+  // Its limits: a folder with a space and no file in it, and the words before a later file.
+  ['cannot list /run/media/zhang san/disk', 'cannot list zhang san/disk'],
+  ['searched /data/models and loras/x.safetensors', 'searched x.safetensors'],
+  // And a Windows folder at a drive's top, or a home in lower case with a space.
+  ["cannot list 'E:\\Zhang San'", "cannot list 'Zhang San'"],
+  ['C:\\Users\\zhang san is not accessible', '<folder> san is not accessible'],
+  // A share.
+  ['open file://nas/ann/x.png', 'open x.png'],
+  ['//nas/ann/models/x.gguf not found', 'x.gguf not found'],
+  ['cannot list //nas/ann', 'cannot list <folder>'],
   ['cannot list /data/模型', 'cannot list 模型'],
   ['加载/模型', '加载/模型'],
   ['cannot list /home/ann/x.tar.gz', 'cannot list x.tar.gz'],
+  ['header: C:\\Users\\Li Wei\\AI Models\\sd xl.safetensors', 'header: sd xl.safetensors'],
+  ["No such file: 'C:\\\\Users\\\\Li Wei\\\\a.png' and D:\\b\\c.png", "No such file: 'a.png' and c.png"],
+  ['File "E:/ComfyUI/nodes.py", line 3, in load', 'File "nodes.py", line 3, in load'],
+  ['cannot open \\\\nas\\models\\x.gguf', 'cannot open x.gguf'],
+  ["cannot list 'C:\\Users\\Mei Lin'", "cannot list '<folder>'"],
+  ["cannot list 'C:\\\\Users\\\\Mei Lin\\\\models'", "cannot list 'models'"],
+  ['无法读取 C:\\Users\\张三\\模型\\真人.safetensors，请重新下载', '无法读取 真人.safetensors，请重新下载'],
+  ['无法读取「C:\\Users\\张三\\AI 模型\\sd xl.safetensors」失败', '无法读取「sd xl.safetensors」失败'],
+  ['模型 D:\\AI 模型\\sd xl.safetensors 已损坏', '模型 sd xl.safetensors 已损坏'],
+  ['文件夹「C:\\Users\\Mei Lin」不存在', '文件夹「<folder>」不存在'],
+  ['文件夹「C:\\Users\\张三\\」不存在', '文件夹「<folder>」不存在'],
+  ['C:\\Users\\Mei Lin不存在', '<folder>不存在'],
+  ['无法读取 \\\\server\\share\\模型\\a.ckpt，已停止', '无法读取 a.ckpt，已停止'],
+  ["'\\\\\\\\server\\\\share\\\\a.ckpt'", "'a.ckpt'"],
+  ['open file:///C:/Users/Li%20Wei/a.png now', 'open a.png now'],
+  ['无法打开“file:///C:/Users/张三/a.png”。', '无法打开“a.png”。'],
+  ['"C:/Users/Li Wei/AI/a b.png" is broken', '"a b.png" is broken'],
+  ['C:/Users/Li Wei/AI/a.png is broken', 'a.png is broken'],
+  ['read C:/a/x.png and sd15/y.png', 'read x.png and sd15/y.png'],
+  // A `/` in the sentence after it is none of the path's.
+  [
+    'C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.4\\bin not found, reinstall CUDA/cuDNN',
+    'bin not found, reinstall CUDA/cuDNN',
+  ],
+  ['E:\\AI\\models is full, 12/20 files written and/or moved', 'models is full, 12/20 files written and/or moved'],
+  ['C:/Program Files (x86)/ComfyUI/nodes.py is old', 'nodes.py is old'],
+  ["cannot list 'D:/Li Wei/AI models' and/or b", "cannot list 'AI models' and/or b"],
+  ['cannot read C:/Users/Li Wei/AI/sd xl.gguf', 'cannot read sd xl.gguf'],
+  ['at 12:30:05, 2026-12-23T12:30:05Z', 'at 12:30:05, 2026-12-23T12:30:05Z'],
+  ['比例 16:9，约 00:05<00:12', '比例 16:9，约 00:05<00:12'],
+  ['sd15/model.safetensors, sd15\\model.safetensors', 'sd15/model.safetensors, sd15\\model.safetensors'],
+  ["for '/mnt/models/flux dev/my model.safetensors' at", "for 'my model.safetensors' at"],
+  ['running "/opt/py/bin/python -m pip" failed', 'running "python -m pip" failed'],
+  ['device cuda:0, step 3:7, C:', 'device cuda:0, step 3:7, C:'],
 ])('tells %j in an engine’s words as %j', (said, cut) => {
-  expect(withoutPaths(said, ['/home/ann', '/home/ann/.picreation', '/home/张三', '/home/josé'])).toBe(cut)
+  expect(withoutPaths(said, ['/home/ann', '/home/ann/.picreation', '/home/张三', '/home/josé', 'C:\\Users\\Mei Lin'])).toBe(cut)
 })
 
 it.each([
   ['dots', '/d/x' + '.'.repeat(200_000) + 'a', [], 'x' + '.'.repeat(200_000) + 'a'],
+  ['Windows folders', 'C:' + '\\a b'.repeat(200_000), [], 'a b'],
+  ['quoted words', `'/a${' b'.repeat(200_000)}`, [], `'/a${' b'.repeat(200_000)}`],
   ['slashes after a known folder', '/home/ann' + '/'.repeat(200_000) + 'x', ['/home/ann'], 'x'],
 ])('tells a path with a run of 200 000 %s without stalling', (_, said, folders, cut) => {
   expect(withoutPaths(said, folders)).toBe(cut)

@@ -39,6 +39,7 @@ import type { ModelDownloadResult, SiteOffer, SiteStep } from './shared/sites'
 import type { ModelsPage, ModelsState } from './shared/models'
 import { ROLES, type Principal } from './shared/auth'
 import { KernelError, type CallContext } from './shared/rpc'
+import { weights } from './testing'
 import {
   ACCOUNT_HEADER,
   itemOffered,
@@ -656,7 +657,7 @@ it('takes no new job, nor a download a kernel client asks for, while its disk is
     const { client, token } = await clients.add('kernel', '项目')
     await clients.setAccounts(client.id, ['alice'])
     const asClient = { principal: clients.verify(token) ?? undefined }
-    const refused = { code: 'refused', message: '服务器磁盘空间不足' }
+    const refused = { code: 'refused', message: '服务器磁盘空间不足，请所有者腾出空间' }
     await expect(full.dispatch('jobsSubmit', ['fake', request, 'full', ALICE], asClient)).rejects.toMatchObject(refused)
     await expect(full.dispatch('jobsSubmit', ['fake', request, 'full'], {})).rejects.toMatchObject(refused)
     await expect(full.dispatch('downloadsStart', [DOWNLOAD, ALICE], asClient)).rejects.toMatchObject(refused)
@@ -731,7 +732,7 @@ async function pathsWorker(
         },
         generate: async (request, job) => {
           job.progress({ phase: ${JSON.stringify(`loading ${join(homedir(), 'flows', 'a.json')}`)} })
-          throw new Error(${said})
+          throw Object.assign(new Error(${said}), { said: 'raw: ' + ${said} })
         },
       })
     }`,
@@ -1595,7 +1596,7 @@ it.each<[string, (plugin: string, temp: string) => string]>([
   try {
     const { job } = (await kernel.dispatch('jobsSubmit', ['paths', { ...request, model: flow }, 'k'], {})) as { job: string }
     const ended = (await events(job, 0, TOKEN, `http://127.0.0.1:${served.port}`)).at(-1)
-    expect(ended).toMatchObject({ type: 'failed', reason: 'cannot list <folder>' })
+    expect(ended).toMatchObject({ type: 'failed', reason: 'cannot list <folder>', said: 'raw: cannot list <folder>' })
   } finally {
     if (before === undefined) delete process.env.TMPDIR
     else process.env.TMPDIR = before
@@ -2541,7 +2542,7 @@ it('tells an owner’s page of the worker’s models as they change, and a membe
 it('names the engines an owner’s page finds the worker’s models by as the page lists them, and finds a model by one of them', async () => {
   const elsewhere = await mkdtemp(join(dir, 'models-'))
   const file = join(elsewhere, 'named.safetensors')
-  await writeFile(file, 'weights run on the server')
+  await writeFile(file, weights('run on the server'))
   // Backend `runner` of plugin `test.runner`, which runs that file.
   const runner = `export function activate(context) {
     context.backends.register({
@@ -2622,7 +2623,7 @@ it(
     })
     const data = join(root, 'worker')
     await mkdir(join(data, 'models'), { recursive: true })
-    await writeFile(join(data, 'models', 'owned.safetensors'), 'the owner’s weights')
+    await writeFile(join(data, 'models', 'owned.safetensors'), weights('the owner’s'))
     const owned = await createKernel({
       dataDir: data,
       worker: true,

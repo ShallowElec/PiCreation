@@ -28,6 +28,7 @@ export interface LibraryItem {
   progress?: { fraction: number; bytesPerSecond?: number; etaSeconds?: number }
   /** While `downloading`: the person paused it, and `download` goes on with it. */
   paused?: boolean
+  /** Why it `failed`; for an engine build installed and not in use, why the app uses another, which 重试 (`use`) changes. */
   problem?: string
   /** For an engine: the one in use. */
   active?: boolean

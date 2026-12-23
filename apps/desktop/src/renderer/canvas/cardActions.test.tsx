@@ -1,6 +1,7 @@
 import type { BackendSummary, EnvInfo, Session } from '@picreation/kernel/shared/api'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
+import type { StepCheck } from '@picreation/kernel/shared/steps'
 import { expect, it, vi } from 'vitest'
 import type { Shell } from '../../shared/shell'
 import { api } from '../bridge'
@@ -14,6 +15,7 @@ import { useAdding } from './hooks/useAdding'
 import { incoming } from './incoming'
 import { SelectionBar } from './SelectionBar'
 import { CardTools } from './SelectionToolbar'
+import { noteStepChecks } from './stepState'
 
 // The page in a browser: the page's modules read the window and location at import. React checks the window for a
 // focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -71,9 +73,11 @@ function page(scopes: string[], recipe: boolean) {
     {
       project: { name: '海', dir: '/projects/sea' },
       document: { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} },
+      rev: 0,
       runs: [],
       backend,
       contributions: { entries: [] },
+      plugins: { plugins: [] },
       downloads: { downloads: [] },
       preferences: { keys: {} },
       principal: { scopes },
@@ -107,6 +111,47 @@ it.each([
     count: listed.length,
     all: true,
   })
+})
+
+const fal = { task: 'remove-background', on: 'fal', model: 'birefnet', platform: 'fal' }
+it.each<[string, Omit<StepCheck, 'id'>, string]>([
+  ['at the price of it and its steps', { costs: [{ amount: 0.04, currency: 'USD' }] }, '重新生成 约 US$0.64'],
+  ['saying so of a step whose price nobody knows', { costs: [], unpriced: [fal] }, '重新生成 约 US$0.60 + 价格未知'],
+])('a picture whose run button waits for a job it lost can still be made anew from ⋯, %s', async (_, check, said) => {
+  const calls: string[] = []
+  vi.spyOn(api, 'run').mockImplementation(async ([id], how) => (calls.push(`run ${id}${how?.anew ? ' anew' : ''}`), {}))
+  const store = stepped('灯塔', true)
+  noteStepChecks(store.state.contributions.entries, 'p', '', [{ id: 's', ...check }], true)
+  const m = {
+    id: 'm',
+    backend: 'c',
+    name: 'M',
+    tiers: [''],
+    capabilities: [],
+    prices: [{ tier: '', amount: 0.6, currency: 'USD', per: 'run' }],
+  }
+  store.set({
+    backend: { models: [m], backends: [{ id: 'c', ready: true, cloud: true, name: '云平台' }], runsOn: {} } as never,
+    runs: new Map([['p', { node: 'p', state: 'failed', kind: 'generate', message: '', interrupted: true, request: 'r1' }]]),
+  })
+  const toolbar = mount(<CardTools store={store} id="p" verbs={{ variant: none, same: none, reference: none }} />)
+  await toolbar.click('更多')
+  const anew = () => toolbar.said().find((name) => name.startsWith('重新生成'))
+  expect(anew()).toBeUndefined()
+  store.set({ openRequests: [{ id: 'r1', title: '生成', node: 'p', kind: 'generate', at: 1, status: 'lost', reconnects: true }] })
+  await toolbar.settle()
+  expect(anew()?.startsWith(said)).toBe(true)
+  await toolbar.click(anew()!)
+  expect(calls).toEqual(['run p anew'])
+})
+
+it('a picture whose edit steps lost a job offers to wait for that alone', async () => {
+  const reconnect = vi.spyOn(api, 'reconnect').mockResolvedValue(undefined as never)
+  const store = page(['view', 'edit', 'run'], false)
+  store.set({ openRequests: [{ id: 'r1', title: '放大', node: 'p', kind: 'steps', at: 1, status: 'lost', reconnects: true }] })
+  const toolbar = mount(<CardTools store={store} id="p" verbs={{ variant: none, same: none, reference: none }} />)
+  await toolbar.click(toolbar.said().find((name) => name.startsWith('重新连接'))!)
+  expect(reconnect.mock.calls).toEqual([['r1']])
 })
 
 function withInputs() {
@@ -252,13 +297,34 @@ it.each([
   ['a picture made from another prompt does not, as its run makes the picture again first', '海', false, null],
   ['a picture whose steps are all current does not', '灯塔', true, null],
 ])('%s', async (_, made, ran, runs) => {
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's', costs: [] }])
   const sent = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
   sent.mockClear()
   const toolbar = mount(<CardTools store={stepped(made, ran)} id="p" verbs={{ variant: none, same: none, reference: none }} />)
   // The toolbar names an action first, then what it does.
   const offered = toolbar.said().find((name) => name.startsWith('继续'))
   if (offered) await toolbar.click(offered)
+  await toolbar.settle()
   expect(offered ? sent.mock.calls : null).toEqual(runs)
+})
+
+it('继续 says what the steps it runs cost together, up to the first that cannot run', async () => {
+  vi.useFakeTimers()
+  const store = stepped('灯塔', false)
+  const { p } = store.state.doc.nodes as unknown as Record<'p', { params: { steps: { id: string }[] } }>
+  const steps = ['a', 'b', 'c', 'd'].map((id) => ({ ...p.params.steps[0], id }))
+  store.set({ doc: { nodes: { p: { ...p, params: { ...p.params, steps } } }, edges: {} } as never })
+  const costs = [{ amount: 0.04, currency: 'USD' }]
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([
+    { id: 'a', costs },
+    { id: 'b', costs },
+    { id: 'c', costs, blocker: '还没有填写指令' },
+    { id: 'd', costs },
+  ])
+  const toolbar = mount(<CardTools store={store} id="p" verbs={{ variant: none, same: none, reference: none }} />)
+  await toolbar.settle(() => vi.advanceTimersByTime(1000))
+  vi.useRealTimers()
+  expect(toolbar.said().find((name) => name.startsWith('继续'))).toMatch(/^继续 约 US\$0\.08/)
 })
 
 it.each<[string, () => Promise<string | null>, 'given' | 'file']>([
@@ -594,6 +660,7 @@ async function workflowMenu(
       backend: info,
       envs,
       contributions: { entries: [] },
+      plugins: { plugins: [] },
       downloads: { downloads: [] },
       preferences: { keys: {} },
       principal: { scopes: ['view', 'edit', 'run'] },

@@ -53,6 +53,7 @@ export interface PersonViews {
   spent(account: string): Cost[]
   /** The part of it outside runs (`SpendGate.outsideRuns`). */
   llmSpent(account: string): Cost[]
+  openRequests(account: string): Events['openRequests']
 }
 
 /** Whether `principal` may run the machine; an in-process caller, with none, is the owner. */
@@ -105,6 +106,7 @@ export function personalViews(of: PersonViews) {
           },
     backend: (_info, { principal }, account) => of.backend(account, runsMachine(principal)),
     agent: (_state, _hearer, account) => of.agent(account),
+    openRequests: (_list, _hearer, account) => of.openRequests(account),
     llmSpent: (_total, _hearer, account) => of.llmSpent(account),
     spent: (_total, _hearer, account) => of.spent(account),
     server: (info, _hearer, account) => ownServer(info, account),

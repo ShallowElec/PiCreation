@@ -2,10 +2,10 @@ import type { Limits, PluginFix } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
 import type { GenerateHooks, Job, Runner } from '../backend'
 import { PluginError } from '../pluginHost'
-import { RunFailure } from '../runs'
+import { PluginGone, RunFailure } from '../runs'
 import type { GpuState, PluginSetting } from '../shared/api'
 import type { Recipe } from '../shared/image'
-import { fixesFor, gpuRunner, type Fix } from './fixes'
+import { fixesFor, gpuRunner, runFailure, type Fix, type GpuRunDeps } from './fixes'
 
 const GiB = 2 ** 30
 const DIFFUSERS = 'picreation.backend-diffusers'
@@ -110,6 +110,15 @@ describe('fixesFor', () => {
     expect(message).toBe('显存不足；其他程序占用 2.0 GB：blender')
   })
 
+  it.each<[string, string, Partial<Recipe> | undefined]>([
+    ['a run that did not start for want of free memory, which no smaller picture would', 'memory_taken', {}],
+    ['an edit step, which has no size of its own', 'out_of_memory', undefined],
+  ])('offers to free memory and names other programs, but no smaller size, for %s', (_, code, over) => {
+    const { message, fixes } = fixesFor({ ...oom(), code }, { ...(over ? { recipe: recipe(over) } : {}), settings: [], gpu: GPU })
+    expect(labels(fixes)).toEqual(['释放「ComfyUI」占用的 3.0 GB 并重试'])
+    expect(message).toBe('显存不足；其他程序占用 2.0 GB：blender')
+  })
+
   it.each<[string, PluginFix, PluginSetting[]]>([
     ['a setting the plugin does not have', { ...LOW, setting: 'cache' }, [vram()]],
     ["another plugin's setting", LOW, [{ ...vram(), plugin: 'picreation.backend-comfyui' }]],
@@ -154,15 +163,71 @@ describe('gpuRunner', () => {
     expect(seen).toEqual([[vram, machine]])
   })
 
+  it.each([{ cloud: true }, { cloud: false, machine: 'm-aaaaaaaaaa' }])(
+    'keeps a remote memory failure free of local GPU owners and actions at %j',
+    async (place) => {
+      const error = new PluginError('显存不足', DIFFUSERS, 'out_of_memory', [])
+      const runner = wrap({ generate: () => Promise.reject(error) }, place)
+      await expect(
+        runner.generate(
+          job,
+          hooks(() => undefined),
+        ),
+      ).rejects.toMatchObject({
+        code: 'out_of_memory',
+        message: '显存不足',
+        fixes: [{ action: { kind: 'recipe' } }],
+      })
+    },
+  )
+
+  it('offers a run that began while its engine was starting what its model allows by the time it fails', async () => {
+    let place: ReturnType<GpuRunDeps['model']>
+    const error = new PluginError('显存不足', DIFFUSERS, 'out_of_memory', [])
+    const starting: Runner = {
+      generate: () => {
+        place = { cloud: false, limits: { sizes: [{ width: 768, height: 768 }] } }
+        return Promise.reject(error)
+      },
+    }
+    const run = gpuRunner(starting, { model: () => place, settings: () => [], gpu: () => GPU }).generate(
+      job,
+      hooks(() => undefined),
+    )
+    const { fixes } = (await run.catch((e: unknown) => e)) as RunFailure
+    expect(labels(fixes)).toEqual(['释放「ComfyUI」占用的 3.0 GB 并重试', '改为 768×768 后重试'])
+  })
+
+  it.each([
+    ['incompatible_tier', 'incompatible_tier'],
+    ['unknown plugin diagnostic', 'engine_error'],
+  ])('keeps the public category of %s on the run', async (code, expected) => {
+    const error = new PluginError('请更改质量', DIFFUSERS, code, [])
+    const runner = wrap({ generate: () => Promise.reject(error) }, { cloud: false })
+    await expect(
+      runner.generate(
+        job,
+        hooks(() => undefined),
+      ),
+    ).rejects.toMatchObject({ code: expected, message: error.message })
+  })
+
+  it('keeps that a run did not start for want of free memory as its category', () => {
+    expect(runFailure(new PluginError('显存不足', DIFFUSERS, 'memory_taken', []), { settings: [], gpu: GPU }).code).toBe('memory_taken')
+  })
+
   it('fails a run whose plugin said why with the fixes for it, and passes any other failure on as it is', async () => {
     const failing = (error: Error) =>
       wrap({ generate: () => Promise.reject(error) }, { cloud: false }).generate(
         job,
         hooks(() => undefined),
       )
-    const failure = await failing(new PluginError('显存不足', DIFFUSERS, 'out_of_memory', [LOW])).catch((e: unknown) => e)
+    const failure = await failing(new PluginError('显存不足', DIFFUSERS, 'out_of_memory', [LOW], 'CUDA oom')).catch((e: unknown) => e)
     expect(failure).toBeInstanceOf(RunFailure)
     expect(labels((failure as RunFailure).fixes)).toContain(LOW.label)
+    expect((failure as RunFailure).said).toBe('CUDA oom')
+    const killed = await failing(new PluginGone('「引擎甲」意外退出，可能是内存不足', 'exited')).catch((e: unknown) => e)
+    expect(killed).toEqual(new RunFailure('「引擎甲」意外退出，可能是内存不足', { code: 'exited' }))
     const other = new Error('网络断开')
     await expect(failing(other)).rejects.toBe(other)
   })

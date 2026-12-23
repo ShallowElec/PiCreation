@@ -190,8 +190,16 @@ describe('Components', () => {
     expect(await components.need('uv')).toBe('/usr/bin/uv')
   })
 
+  it('tells what is present without downloading what is not', async () => {
+    // Nothing can be downloaded over this network, so one that tried would fail.
+    const present = (m: Machine) => new Components(root, fakeNet(), () => {}, appOnly, m).present('uv')
+    expect(await present(machine([], {}))).toBeNull()
+    expect(await present(machine(['/usr/bin/uv'], { '/usr/bin/uv --version': 'uv 0.9.7' }))).toMatchObject({ path: '/usr/bin/uv' })
+  })
+
   it.each<[string, (components: Components) => Promise<unknown>]>([
     ['need', (c) => c.need('uv')],
+    ['present', (c) => c.present('uv')],
     ['found', (c) => c.found('python')],
     ['install', (c) => c.install('uv')],
   ])('on a server’s project kernel, lists none and refuses %s without looking on the machine', async (_, ask) => {

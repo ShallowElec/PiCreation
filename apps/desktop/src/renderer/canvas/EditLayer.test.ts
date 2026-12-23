@@ -1,12 +1,14 @@
-import type { BackendInfo, Contribution, RunState, Session } from '@picreation/kernel/shared/api'
+import type { BackendInfo, Contribution, PluginInfo, RunState, Session } from '@picreation/kernel/shared/api'
 import type { Scope } from '@picreation/kernel/shared/auth'
 import { defaultRecipe, IMAGE, readImage, type ImageParams } from '@picreation/kernel/shared/image'
+import type { NamedPlace, Offer } from '@picreation/kernel/shared/places'
 import { callOf, type Size, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import { createElement } from 'react'
 import { expect, it, vi } from 'vitest'
+import * as act from '../actions'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
-import { Store } from '../store'
+import { Store, type State } from '../store'
 import * as toasts from '../toast'
 import {
   applyStep,
@@ -26,7 +28,7 @@ import {
   type Drag,
   type StepKinds,
 } from './EditLayer'
-import { stepChecksKey } from './stepState'
+import { noteStepChecks, offerOf, stepChecksKey } from './stepState'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -47,21 +49,35 @@ const picture = (model: string): ImageParams => {
   return p
 }
 
-/** The one backend, with only what a step's check reads of it and its downloads. */
+/** The one backend, with only what a step's check reads of it and its downloads, and where the step's plugin stands. */
 const backend = (
-  change: { ready?: boolean; missing?: string; downloading?: number; runsOn?: Record<string, string> } = {},
-): BackendInfo => {
-  const { ready = true, missing, downloading = 0, runsOn = {} } = change
+  change: {
+    ready?: boolean
+    starting?: boolean
+    missing?: string
+    downloading?: number
+    runsOn?: Record<string, string>
+    plugin?: PluginInfo['state']
+  } = {},
+) => {
+  const { ready = true, starting, missing, downloading = 0, runsOn = {}, plugin = 'active' } = change
   const library = { items: [{ id: 'engine', progress: downloading }] }
-  return {
+  const info = {
     models: ready ? [{ id: 'm', backend: 'moss' }] : [],
-    backends: [{ id: 'moss', name: 'Moss', plugin: 'moss', ready, offers: {}, library, ...(missing ? { missing } : {}) }],
+    backends: [
+      { id: 'moss', name: 'Moss', plugin: 'moss', ready, offers: {}, library, ...(starting && { starting }), ...(missing && { missing }) },
+    ],
     runsOn,
-  } as unknown as BackendInfo
+  }
+  return { backend: info, plugins: { plugins: [{ id: 'test.steps', state: plugin }] } } as unknown as Pick<State, 'backend' | 'plugins'>
 }
+
+const stepped: ImageParams = { ...picture('m'), steps: [{ id: 's', on: true, kind: 'test.steps:x', version: 1, settings: {} }] }
 
 it.each([
   ['the backend becomes ready', [picture('m'), backend({ ready: false })], [picture('m'), backend()]],
+  ['the backend gives up starting', [picture('m'), backend({ ready: false, starting: true })], [picture('m'), backend({ ready: false })]],
+  ['the plugin of one of them is back after a crash', [stepped, backend({ plugin: 'crashed' })], [stepped, backend()]],
   ['a credential the backend needs is filled in', [picture('m'), backend({ missing: 'API 密钥' })], [picture('m'), backend()]],
   ['the picture’s model changes', [picture('m'), backend()], [picture('x'), backend()]],
   [
@@ -69,6 +85,7 @@ it.each([
     [picture('m'), backend({ runsOn: { m: 'moss' } })],
     [picture('m'), backend({ runsOn: { m: 'other' } })],
   ],
+  ['the last engine still starting has started', [picture('m'), backend({ starting: true })], [picture('m'), backend()]],
 ] as const)('checks a picture’s steps again when %s', (_, before, after) => {
   expect(stepChecksKey(...before)).not.toBe(stepChecksKey(...after))
 })
@@ -392,8 +409,9 @@ async function timeline(
       : {}
   const params = { name: 'p', recipe: null, results, current: 0, size: 260, steps, outputs, ...over }
   const document = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
+  const principal = { scopes: ['view', 'edit', 'run'] }
   const backend = { models: [], backends: [], runsOn: {} }
-  const session = { document, rev: 0, runs, backend, principal: { scopes: ['view', 'edit', 'run'] } }
+  const session = { document, rev: 0, runs, backend, plugins: { plugins: [] }, principal }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   // A kind of step for what the picture is, as a video's steps are for videos.
   const media = [mediaOf(params as ImageParams)]
@@ -430,9 +448,15 @@ function cropping(check: Partial<StepCheck>) {
   const said = vi.spyOn(toasts, 'toast')
   const params = { ...withSteps('adjust'), steps: [{ id: 'c', on: true, kind: 'test.steps:adjust', version: 1, settings: {} }] }
   const document = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
-  const store = new Store({ document, rev: 0, runs: [], principal: { scopes: ['view', 'edit', 'run'] } } as unknown as Session, {
-    state: 'idle',
-  })
+  const session = {
+    document,
+    rev: 0,
+    runs: [],
+    principal: { scopes: ['view', 'edit', 'run'] },
+    contributions: { entries: [] },
+    ...backend(),
+  }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
   return { store, run, said }
 }
 
@@ -454,6 +478,23 @@ it('Enter in the edit view does not run a step for a device that may edit but no
 
 const FREE: StepCheck = { id: 'a', costs: [], output: { width: 4, height: 4 } }
 const ENGINE: StepCheck = { id: 'a', costs: [], output: { width: 4, height: 4 }, runs: [{ model: 'm', backend: 'b' }] }
+/** Waiting for an engine to start, in place of which the person may press fal. */
+const fal: NamedPlace = {
+  backend: 'fal',
+  name: 'fal',
+  model: 'm',
+  tier: 'high',
+  card: { output: 'image', model: 'm', tier: '', width: 512, height: 512, duration: 5 },
+  paid: { cost: { amount: 0.04, currency: 'USD' } },
+}
+const WAITS: StepCheck = {
+  ...FREE,
+  waits: {
+    why: '正在等待 stable-diffusion.cpp 启动',
+    instead: { to: 'fal', cost: { amount: 0.04, currency: 'USD' }, places: { 'instruct-edit': fal } },
+  },
+  shown: { 'instruct-edit': null },
+}
 
 /** A video's clip as picture `p`'s result. */
 const CLIP = { results: [{ asset: `${'a'.repeat(64)}.mp4`, width: 4, height: 4, kind: 'video' as const, duration: 5 }] }
@@ -497,6 +538,7 @@ it.each<[string, StepCheck, StepCheck | null, boolean, unknown[][], boolean?]>([
   ],
   ['runs not as it is chosen, as a step just added changes nothing yet', FREE, null, false, []],
   ['waits for its run button when it needs an engine', ENGINE, ENGINE, false, []],
+  ['waits for its run button when it needs an engine still starting', FREE, WAITS, false, []],
   ['set so it needs an engine runs not on the check of how it was set before', FREE, ENGINE, false, []],
   ['set anew with its tool in hand waits for Enter, as a crop does', FREE, FREE, true, []],
   ['on a video waits for its run button, though it costs nothing, as a clip takes long to cut', FREE, FREE, false, [], true],
@@ -582,7 +624,8 @@ it('the edit view’s 生成 card leads back to the parameter panel, which holds
     outputs: {},
   }
   const document = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
-  const session = { document, rev: 0, runs: [], backend: { models: [], backends: [] }, principal: { scopes: ['view', 'edit', 'run'] } }
+  const principal = { scopes: ['view', 'edit', 'run'] }
+  const session = { document, rev: 0, runs: [], backend: { models: [], backends: [] }, plugins: { plugins: [] }, principal }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   store.set({ inspectorFolded: true, contributions: { entries: [] } })
   vi.spyOn(api, 'checkSteps').mockResolvedValue([])
@@ -662,6 +705,13 @@ it.each<[string, Partial<StepCheck>, RunState[], string, string]>([
     'step-state',
     '未启动：「小工具」能抠图，插件启动失败',
   ],
+  [
+    'waits for its engine to start reads 未启动, not as an error',
+    { blocker: '正在启动引擎', cause: 'starting' },
+    [],
+    'step-state',
+    '未启动：正在启动引擎',
+  ],
   ['whose plugin failed reads 异常 in red', { blocker: '插件出错：boom', cause: 'fault' }, [], 'step-state bad', '异常：插件出错，boom'],
 ])('a step that %s on its card, and names why on its card’s face and the run button', async (_, check, runs, badge, tip) => {
   const page = await timeline([{ id: 's', costs: [], ...check }], runs)
@@ -674,7 +724,7 @@ it('what runs a step on a platform that tells no price says 价格未知, and so
   const page = await timeline([{ id: 's', costs: [], unpriced: [FAL] }], [], 's')
   const upTo = page.tagged('button').find((b) => b['aria-label'] === '运行到这一步')
   expect({
-    all: page.said().includes('运行 1 个步骤，价格未知'),
+    all: page.said().includes('运行 1 个步骤；价格未知'),
     upTo: upTo?.['data-tip'],
     step: page.text().includes('花费价格未知'),
   }).toEqual({
@@ -1054,6 +1104,165 @@ it('运行到这一步 in a chosen step’s settings runs the steps only up to t
   const page = await timeline([{ id: 's', costs: [] }], [], 's')
   await page.click('运行到这一步')
   expect(runSteps).toHaveBeenCalledWith('p', 's')
+})
+
+it('a step whose engine is starting says so on its card and in its panel', async () => {
+  const page = await timeline([WAITS], [], 'a')
+  const status = page.tagged('span').find((s) => s.class?.startsWith('bar-status'))
+  const card = page.tagged('button').find((b) => b.class === 'step-face')
+  expect({
+    card: page.text().includes('等待引擎'),
+    tip: card?.['data-tip'],
+    panel: page.text().replaceAll('\u00a0', ' ').includes(WAITS.waits!.why),
+    status,
+  }).toEqual({
+    card: true,
+    tip: WAITS.waits!.why,
+    panel: true,
+    status: { class: 'bar-status' },
+  })
+})
+
+it.each([
+  ['运行到这一步', 'waits, as the page showed, and goes nowhere that costs', { places: { 'instruct-edit': null }, cost: [] }],
+  [
+    '改用 fal · US$0.04',
+    'goes there, for the price it says',
+    { places: { 'instruct-edit': fal }, cost: [{ amount: 0.04, currency: 'USD' }] },
+  ],
+])('a run started by %s on a step whose engine is starting %s', async (button, _, shown) => {
+  const page = await timeline([WAITS], [], 'a')
+  const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  await page.click(button)
+  await page.settle()
+  expect(runSteps.mock.calls).toEqual([['p', 'a', { shown: { a: shown } }]])
+})
+
+const usd = (amount: number) => ({ amount, currency: 'USD' })
+/** `WAITS` for step `id`, its paid place asking `cost`, or a price not known. */
+const waits = (id: string, cost?: ReturnType<typeof usd>): StepCheck => {
+  const { cost: _cost, ...instead } = WAITS.waits!.instead!
+  return { ...WAITS, id, waits: { why: WAITS.waits!.why, instead: { ...instead, ...(cost && { cost }) } } }
+}
+
+it.each<[string, StepCheck[], string | undefined]>([
+  ['the sum of the steps out of date up to it that go there too', [waits('a', usd(0.04)), waits('b', usd(0.04))], '改用 fal · US$0.12'],
+  ['the sum with a step before it that costs where it is', [{ ...FREE, costs: [usd(0.02)] }], '改用 fal · US$0.06'],
+  ['its own beside a step before it that is free', [FREE], '改用 fal · US$0.04'],
+  ['that it is not known, where that of a step before it is not', [waits('a')], '改用 fal · 价格未知'],
+  [
+    'that it is not known, where only a part of what a step before it costs is',
+    [{ ...FREE, costs: [usd(0.02)], unpriced: [{ task: 'upscale', on: 'fal', model: 'm', platform: 'fal' }] }],
+    '改用 fal · 价格未知',
+  ],
+  ['nothing, where a step before it cannot run', [{ ...FREE, blocker: '还没有填写指令' }], undefined],
+  ['nothing, where a step before it waits and can go nowhere else', [{ ...FREE, waits: { why: '正在等待插件启动' } }], undefined],
+  [
+    'both sums, where a step before it costs money of another currency',
+    [{ ...FREE, costs: [{ amount: 0.2, currency: 'CNY' }] }],
+    '改用 fal · ¥0.20 + US$0.04',
+  ],
+])('the button of the paid place on a step that waits says what its press costs: %s', async (_, before, offered) => {
+  const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const page = await timeline([...before, waits('c', usd(0.04))], [], 'c')
+  expect(page.said().find((b) => b.startsWith('改用'))).toBe(offered)
+  if (offered) await page.click(offered)
+  await page.settle()
+  expect(runSteps.mock.calls.map(([id, until]) => [id, until])).toEqual(offered ? [['p', 'c']] : [])
+})
+
+/** What the edit step `a` costs at fal for `count` pictures. */
+const atFal = (count: number): StepCheck => ({ id: 'a', costs: [usd(0.04 * count)], shown: { 'instruct-edit': fal } })
+const onFal: Offer = { to: 'fal', cost: usd(0.04), places: { 'instruct-edit': fal } }
+const stopped = {
+  node: 'p',
+  state: 'failed',
+  kind: 'steps',
+  message: '连接中断',
+  step: { id: 'a', input: '', call: callOf(xStep('a')) },
+} as const
+
+/** Each button that runs the step, by what it calls; one with an offer names its price itself. */
+const presses: [string, boolean, (store: Store) => Promise<unknown>][] = [
+  ['运行到这一步 or Enter', false, (store) => applyStep(store, 'p', 'a')],
+  ['运行 or 继续', false, (store) => act.runSteps(store, 'p')],
+  ['重试', false, (store) => act.retrySteps(store, stopped)],
+  ['生成 or 全部更新', false, (store) => act.run(store, ['p'])],
+  ['重新生成', false, (store) => act.runAnew(store, 'p')],
+  ['重试 · US$0.04', true, (store) => act.retrySteps(store, { ...stopped, retry: onFal })],
+  ['改用 fal · US$0.04', true, (store) => act.runSteps(store, 'p', 'a', { offer: offerOf(onFal, 'a') })],
+]
+/** The buttons that make the picture first, whose price is of the steps on the picture to come. */
+const makes = ['生成 or 全部更新', '重新生成']
+/**
+ * What the page showed of the step before the press, for how many pictures: on the picture it has, `before` a change of
+ * its settings, and on the one to come at another size, once that was checked. What it costs by the press is not asked
+ * again: the kernel holds the run to what is carried.
+ */
+const moments: [string, { shown: number | null; before?: true; toCome?: number }][] = [
+  ['only its own price where nothing was shown', { shown: null }],
+  ['the price shown', { shown: 1 }],
+  ['the price shown, though 数量 was raised just before the press', { shown: 1, before: true }],
+  ['the price its button said, with the picture to come larger', { shown: 1, toCome: 4 }],
+]
+it.each(
+  presses.flatMap(([button, offers, press]) =>
+    moments.map(([says, { shown, before, toCome }]) => ({
+      button,
+      says,
+      shown,
+      before,
+      toCome,
+      press,
+      carries: offers ? 1 : ((makes.includes(button) ? toCome : undefined) ?? shown),
+    })),
+  ),
+)('$button carries $says', async ({ shown, before, toCome, press, carries }) => {
+  const params = { ...picture('m'), results: [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 4 }], steps: [xStep('a')], outputs: {} }
+  const document = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
+  const session = {
+    document,
+    rev: 0,
+    runs: [],
+    principal: { scopes: ['view', 'edit', 'run'] },
+    contributions: { entries: [] },
+    ...backend(),
+  }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const { entries } = store.state.contributions
+  const key = before ? 'as it was' : stepChecksKey(params, store.state)
+  if (shown !== null) noteStepChecks(entries, 'p', key, [atFal(shown)])
+  if (toCome) noteStepChecks(entries, 'p', key, [atFal(toCome)], true)
+  const run = vi.spyOn(api, 'run').mockResolvedValue({})
+  const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  await press(store)
+  const sent = [
+    ...run.mock.calls.map(([, options]) => options?.shown?.['p']),
+    ...runSteps.mock.calls.map(([, , options]) => options?.shown),
+  ]
+  expect(sent).toEqual([carries === null ? undefined : { a: { places: { 'instruct-edit': fal }, cost: [usd(0.04 * carries)] } }])
+})
+
+it('a run carries which of the price shown a server charges by the hour, as that moves with every run there', async () => {
+  const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const hourly = [{ on: 'far', model: 'm', prices: [{ tier: '', per: 'hour' as const, ...usd(2) }], requests: 1, each: usd(0.04) }]
+  const page = await timeline([{ ...atFal(1), hourly }], [], 'a')
+  await page.click('运行到这一步')
+  await page.settle()
+  expect(runSteps.mock.calls[0]?.[2]?.shown).toEqual({ a: { places: { 'instruct-edit': fal }, cost: [usd(0.04)], hourly } })
+})
+
+it('the buttons that run several steps say in their tip what those cost together', async () => {
+  const page = await timeline(
+    [
+      { ...FREE, costs: [usd(0.04)] },
+      { ...FREE, id: 'b', costs: [usd(0.04)] },
+    ],
+    [],
+    'b',
+  )
+  const tip = (name: string) => page.tagged('button').find((b) => b['aria-label']?.startsWith(name))?.['data-tip']
+  expect([tip('运行到这一步'), tip('运行 2 个步骤')]).toEqual(['预计花费 US$0.08', '运行 2 个步骤；预计花费 US$0.08'])
 })
 
 it('运行到这一步 is greyed, saying what to set, while a step up to it cannot run, though one before it can', async () => {

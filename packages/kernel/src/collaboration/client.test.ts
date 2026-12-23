@@ -193,6 +193,25 @@ describe('CollaborationClient', () => {
     expect(() => client.session(serviceId, roomId)).toThrow('协作会话已失效')
   })
 
+  it('refuses an expired session though the vault cannot be written to forget it', async () => {
+    let now = Date.UTC(2027, 0, 1)
+    const kept = vault()
+    const room = { protocolVersion: 1, roomId, ownerToken: 'owner-token', expiresAt: Date.UTC(2027, 0, 2) }
+    const client = new CollaborationClient({
+      vault: kept,
+      fetch: async () => new Response(JSON.stringify(room), { headers: { 'content-type': 'application/json' } }),
+      now: () => now,
+      random: () => Buffer.alloc(24, 1),
+    })
+    await client.acceptService(packageFor())
+    await client.createRoom(serviceId)
+    now = Date.UTC(2027, 0, 3)
+    kept.change = () => Promise.reject(new Error('ENOSPC: no space left on device, write'))
+    // Twice: the first refusal changes nothing.
+    expect(() => client.session(serviceId, roomId)).toThrow('协作会话已失效')
+    expect(() => client.session(serviceId, roomId)).toThrow('协作会话已失效')
+  })
+
   it('keeps a member waiting token separate until approval arrives', async () => {
     const { client } = buildClient(() => ({
       requestId,

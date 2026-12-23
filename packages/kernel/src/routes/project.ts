@@ -12,6 +12,7 @@ export function projectRoutes({
   persons,
   workspace,
   projects,
+  leave,
   openProject,
   machines,
   machinePreferences,
@@ -21,8 +22,16 @@ export function projectRoutes({
     async newProject(ctx) {
       // On a server the new project gets a page of its own, which the gateway makes.
       if (gateway) return gateway.ask('create', { account: accountOf(ctx.principal) })
-      const dir = await projects.make(accountOf(ctx.principal), version)
-      return openProject(dir, basename(dir), ctx)
+      const account = accountOf(ctx.principal)
+      const leaving = await leave(ctx)
+      const dir = await projects.make(account, version)
+      try {
+        return await openProject(dir, basename(dir), ctx, leaving)
+      } catch (error) {
+        // Asked for once more, it is to be the only one made.
+        await projects.removeEmpty(dir, account)
+        throw error
+      }
     },
     async openProject(given, missing, ctx) {
       const dir = resolve(await jailed(ctx.principal, given, true))

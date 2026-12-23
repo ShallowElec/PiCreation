@@ -59,8 +59,6 @@ const item = (over: Partial<ProjectSummary> = {}): ProjectSummary => ({
   bytes: 4096,
   format: 1,
   open: false,
-  bounds: { x: 0, y: 0, w: 0, h: 0 },
-  layout: [],
   cover: 'a.png',
   ...over,
 })
@@ -223,8 +221,7 @@ it('lists the open project once it holds something or has a name, and until then
 it.each<[string, (store: Store) => void]>([
   ['people are let into it', () => vi.mocked(useHosting).mockReturnValue(true)],
   ['its empty canvas holds words', (store) => store.set({ start: { recipe: { prompt: '海边的灯塔' } as Recipe } })],
-  ['a new picture is still being written in it', (store) => store.set({ keptDraft: { recipe: { prompt: '海边的灯塔' } } as act.Draft })],
-  ['the kernel has yet to make a picture in it', (store) => store.set({ askedDraft: { recipe: { prompt: '海边的灯塔' } } as act.Draft })],
+  ['a new picture in it is not made yet', (store) => store.set({ drafts: [{ recipe: { prompt: '海边的灯塔' } } as act.Draft] })],
 ])('lists the open project though it is empty, and makes another, while %s', async (_, holding) => {
   const empty = { name: '未命名项目', dir: '/projects/empty' }
   vi.spyOn(api, 'listProjects').mockResolvedValue([item({ ...empty, open: true, pictures: 0, bytes: 0, cover: undefined })])
@@ -539,6 +536,18 @@ it('keeps its list when that cannot be read again, and reads it as the connectio
   expect(page.headings()).toEqual(['项目', '海边灯塔', '夜港'])
 })
 
+it('asks for the projects again as the connection comes back, not as it goes', async () => {
+  const list = vi.spyOn(api, 'listProjects').mockResolvedValue([harbor])
+  const store = homeStore()
+  const page = mount(<ProjectsHome store={store} />)
+  const asked = [list.mock.calls.length]
+  for (const online of [false, true]) {
+    await page.settle(() => store.set({ online }))
+    asked.push(list.mock.calls.length)
+  }
+  expect(asked).toEqual([1, 1, 2])
+})
+
 it('leaves another person’s project whose folder is gone to them', async () => {
   vi.spyOn(api, 'listProjects').mockResolvedValue([{ ...gone, name: '合作片', owner: '阿明', role: 'edit' }])
   const page = mount(<ProjectsHome store={homeStore({ server: { name: '机房', role: 'member' } })} />)
@@ -547,6 +556,17 @@ it('leaves another person’s project whose folder is gone to them', async () =>
   expect(page.text()).toContain('找不到文件夹')
   expect(page.said()).not.toContain('重新定位')
   expect(page.said()).not.toContain('从列表移除')
+})
+
+it.each([
+  ['edit', '可编辑'],
+  ['view', '仅查看'],
+] as const)('marks a project shared to %s with its owner and the person’s role, so two of one name tell apart', async (role, said) => {
+  vi.spyOn(api, 'listProjects').mockResolvedValue([item({ key: 'k3', dir: '/srv/shared', name: '合作片', owner: '阿明', role })])
+  const page = mount(<ProjectsHome store={homeStore({ server: { name: '机房', role: 'member' } })} />)
+  await page.settle()
+
+  expect([page.text().includes('阿明'), page.text().includes(said)]).toEqual([true, true])
 })
 
 it('blocks owner-only actions on a project shared with the person', async () => {

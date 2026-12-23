@@ -10,9 +10,8 @@ import { toast } from '../../toast'
 import { ASK_TO_EDIT } from '../../ui/labels'
 import { toWorld, type Point, type Rect } from '../camera'
 import { bounds, bringInto, intersects, pictureFootprint, TOOLBAR_EDGE } from '../geometry'
-import { incoming, MODEL_TYPE, type Incoming } from '../incoming'
+import { EDITOR_TYPE, incoming, MODEL_TYPE, type Incoming } from '../incoming'
 import type { Dropping, Picture } from '../layers/NodesLayer'
-import type { LibraryState } from '../library/Library'
 import type { View } from '../view'
 import type { useInputChoice } from '../InputChoice'
 import { DRAFT } from './useDraft'
@@ -34,8 +33,6 @@ interface Bring {
   /** The one selected picture, if what is selected is one picture: the one a window on a server gets ready to drag out. */
   solo: string | null
   rootRef: RefObject<HTMLDivElement | null>
-  /** Whether the library shows, and its way to bring a project file in at a point of the sky. */
-  projectsRef: RefObject<Pick<LibraryState, 'shown' | 'bring'>>
   /** The picture being edited, the pictures being compared and the picture being written, each null when there is none. */
   editingRef: RefObject<unknown>
   comparingRef: RefObject<unknown>
@@ -63,10 +60,7 @@ export interface BringIn {
    * picture: where what is brought in or added goes, its card measured with that bar, when there is room.
    */
   inView(): Rect
-  /**
-   * Pasting or dropping does nothing while a picture is open, edited or compared, a new one is being written, or the
-   * library shows.
-   */
+  /** Pasting or dropping does nothing while a picture is open, edited or compared, or a new one is being written. */
   busyElsewhere(): boolean
   /** While something is dragged over the canvas: the glow where it will land, and the picture it would feed, if any. */
   dropping: Dropping | null
@@ -86,23 +80,7 @@ export interface BringIn {
 
 /** Pictures, recipes and words brought in by a paste or a drop, and pictures dragged out to other apps. */
 export function useBringIn(b: Bring): BringIn {
-  const {
-    store,
-    view,
-    doc,
-    items,
-    byId,
-    solo,
-    rootRef,
-    projectsRef,
-    editingRef,
-    comparingRef,
-    draftRef,
-    setSelection,
-    draft,
-    socketUnder,
-    local,
-  } = b
+  const { store, view, doc, items, byId, solo, rootRef, editingRef, comparingRef, draftRef, setSelection, draft, socketUnder, local } = b
 
   const inView = useCallback((): Rect => {
     const { camera: c, viewport: v } = view
@@ -111,7 +89,7 @@ export function useBringIn(b: Bring): BringIn {
   }, [view])
 
   const busyElsewhere = (target?: string) =>
-    !!(view.open || editingRef.current || comparingRef.current || (draftRef.current && target !== DRAFT) || projectsRef.current.shown)
+    !!(view.open || editingRef.current || comparingRef.current || (draftRef.current && target !== DRAFT))
 
   /**
    * Pictures that appear while something is brought in, or that it said it made, rise into place one after another
@@ -129,7 +107,7 @@ export function useBringIn(b: Bring): BringIn {
     // Pictures that found no room in sight bring the camera along, so they are never brought in unseen, measured as they
     // were placed: titles and bars too, in the same room.
     const box = bounds(arrived.flatMap((id) => byId.get(id)?.rect ?? []).map(pictureFootprint))
-    const moved = box && !projectsRef.current.shown && bringInto(box, inView(), view.camera)
+    const moved = box && bringInto(box, inView(), view.camera)
     if (moved) view.glide(moved, 360)
     const ms = duration('develop', 560)
     arrived.forEach((id, i) => {
@@ -153,7 +131,7 @@ export function useBringIn(b: Bring): BringIn {
         delay + ms * 0.4,
       )
     })
-  }, [items, byId, inView, view, projectsRef, rootRef])
+  }, [items, byId, inView, view, rootRef])
 
   /** Waits for what bringing something in made, animates it in as it shows, and selects it. */
   const arrive = useCallback(
@@ -215,12 +193,8 @@ export function useBringIn(b: Bring): BringIn {
     e.preventDefault()
     const { items: dragged, types } = e.dataTransfer
     const files = [...dragged].filter((i) => i.kind === 'file').length
-    // Only a project file lands on the library's sky, but only the drop tells a file's name, so any file is let in.
-    if (projectsRef.current.shown) {
-      e.dataTransfer.dropEffect = files ? 'copy' : 'none'
-      return
-    }
-    const model = types.includes(MODEL_TYPE)
+    const editor = types.includes(EDITOR_TYPE)
+    const model = editor || types.includes(MODEL_TYPE)
     const count = files || (model || ['text/uri-list', 'text/html', 'text/plain'].some((t) => types.includes(t)) ? 1 : 0)
     const world = toWorld(view.camera, local(e))
     const into = model ? null : socketUnder(world, e.clientX, e.clientY)
@@ -238,9 +212,10 @@ export function useBringIn(b: Bring): BringIn {
     if (model) {
       // Drag data is protected until drop, so use the new-picture dimensions that every model starts from here.
       const { width, height } = store.state.settings
-      const { rect, invalid } = modelDrop(world, { width, height })
+      const { rect, invalid: taken } = modelDrop(world, { width, height })
+      const invalid: Dropping['invalid'] = editor ? '只能编辑图片' : taken ? '已有卡片' : undefined
       if (invalid) e.dataTransfer.dropEffect = 'none'
-      const next = { rects: [rect], into: null, model: true, ...(invalid && { invalid: '已有卡片' as const }) }
+      const next = { rects: [rect], into: null, model: true, ...(invalid && { invalid }) }
       if (JSON.stringify(next) !== JSON.stringify(dropping)) setDropping(next)
       return
     }
@@ -266,8 +241,7 @@ export function useBringIn(b: Bring): BringIn {
     const what = incoming([...data.files], (type) => data.getData(type))
     const at = toWorld(view.camera, local(e))
     const into = what?.kind === 'pictures' ? socketUnder(at, e.clientX, e.clientY) : null
-    if (what?.kind === 'project' && projectsRef.current.shown) projectsRef.current.bring(what.file, at)
-    else if (what && !busyElsewhere(into?.node)) {
+    if (what && !busyElsewhere(into?.node)) {
       // A project file comes in as a project of its own and leaves this one as it is, so a page that may open projects
       // (`own`) brings it in where it only looks. One that may edit but not open projects is refused by the kernel in its
       // words; one that may do neither is told it only looks, as for anything else.

@@ -10,7 +10,7 @@ import { getPriority, setPriority } from 'node:os'
 import { basename, dirname, isAbsolute } from 'node:path'
 import type { Readable } from 'node:stream'
 import { z } from 'zod'
-import type { ComponentId, LogLevel, ProcessSpec, ProcessState } from '@picreation/plugin-api'
+import type { ComponentId, LogLevel, ProcessSpec, ProcessState, StartFailure } from '@picreation/plugin-api'
 import type { PluginProcess } from './shared/api'
 
 /**
@@ -297,10 +297,17 @@ async function end(l: Launched, stop: ProcessSpec['stop'], log: (message: string
   await within(l.ended, GONE_MS)
 }
 
-/** Why `name` ended, for the user. */
+/**
+ * Whether a program that ended with `signal`, which the app did not send, probably ran out of the computer's memory: on
+ * Linux a SIGKILL is nearly always the system taking it back. Windows and macOS do not tell.
+ */
+export const lacksMemory = (signal: unknown): boolean => signal === 'SIGKILL' && process.platform === 'linux'
+
+/** Why `name` ended by itself, for the user. */
 function endedText(name: string, { code, signal, error }: Outcome): string {
   if (error) return `${name} 无法启动：${error.message}`
-  return `${name} 已退出（${signal ? `信号 ${signal}` : `代码 ${code}`}）`
+  const why = signal ? `信号 ${signal}` : `代码 ${code}`
+  return lacksMemory(signal) ? `${name} 意外退出，可能是内存不足（${why}）` : `${name} 已退出（${why}）`
 }
 
 /** `message` with the lines that say why, as a failure carries them. */
@@ -378,6 +385,17 @@ class Launcher {
   }
 }
 
+/** What a program's `ready()` rejects with when it is not up, with which way it failed for the plugin that asked. */
+export class StartError extends Error {
+  readonly code: StartFailure
+
+  constructor(code: StartFailure, message: string) {
+    super(message)
+    this.name = 'StartError'
+    this.code = code
+  }
+}
+
 type LineListener = (stream: Stream, line: string) => void
 
 /** One program the kernel keeps running for a plugin: the kernel's side of a plugin's `Supervised`. */
@@ -402,7 +420,7 @@ export class SupervisedProcess {
   /** Counts the stops, so a start still finding its port and environment knows it was called off. */
   #stops = 0
   /** Why it last went down, and with what lines; a restart wait refuses `ready()` with it. */
-  #failure: { message: string; error: Error } | undefined
+  #failure: { code: StartFailure; message: string; error: Error } | undefined
   /** The end of the restart wait, and the wait it was. */
   #until = 0
   #lastWait: number | undefined
@@ -448,7 +466,7 @@ export class SupervisedProcess {
         return this.#starting!
       case 'backoff': {
         const seconds = Math.ceil((this.#until - this.#now()) / 1000)
-        return Promise.reject(new Error(`${this.#failure!.error.message}\n${seconds} 秒后可以再启动`))
+        return Promise.reject(new StartError(this.#failure!.code, `${this.#failure!.error.message}\n${seconds} 秒后可以再启动`))
       }
       case 'idle':
       case 'exited':
@@ -524,15 +542,17 @@ export class SupervisedProcess {
     } catch (error) {
       this.#held = undefined
       if (stops !== this.#stops) throw error
-      // It never ran: a free port, the environment or a library could not be had.
-      throw this.#failed(`${this.name} 无法启动：${error instanceof Error ? error.message : String(error)}`, [])
+      // A free port, the environment or a library could not be had.
+      throw this.#failed('never-ran', `${this.name} 无法启动：${error instanceof Error ? error.message : String(error)}`, [])
     }
     this.#launched = launched
     for (const line of this.#held ?? []) launched.child.stdin?.write(`${line}\n`)
     this.#held = undefined
-    const gone = launched.ended.then((outcome) =>
-      launched.stopped ? this.#stopped() : this.#failed(launched.ending ?? endedText(this.name, outcome), launched.tail),
-    )
+    const gone = launched.ended.then((outcome) => {
+      if (launched.stopped) return this.#stopped()
+      if (launched.ending !== undefined) return this.#failed('timed-out', launched.ending, launched.tail)
+      return this.#failed(outcome.error ? 'never-ran' : 'exited', endedText(this.name, outcome), launched.tail)
+    })
     const first = await Promise.race([this.#readiness(launched).then(() => null), gone])
     // Readiness also ends when the program does, or was to as its time was up; then why it ended is the answer.
     if (first || launched.ending !== undefined || !running(launched)) throw first ?? (await gone)
@@ -588,17 +608,19 @@ export class SupervisedProcess {
   }
 
   /** It went down by itself, or failed to start; with a restart policy, `ready()` waits out the next wait. */
-  #failed(message: string, tail: readonly string[]): Error {
+  #failed(code: StartFailure, message: string, tail: readonly string[]): StartError {
     const now = this.#now()
     const error = withTail(message, tail)
-    this.#failure = { message, error }
+    this.#failure = { code, message, error }
     this.#launcher.log('warn', message)
     const restart = this.#spec.restart && { ...RESTART, ...this.#spec.restart }
     const stable = restart !== undefined && this.#upSince !== undefined && now - this.#upSince >= restart.stableMs
     this.#upSince = undefined
+    // Whoever hears of its end is told that alone: the way it failed is for the one who asked it to start.
+    const failed = new StartError(code, error.message)
     if (!restart || this.#closed) {
       this.#set('exited', error)
-      return error
+      return failed
     }
     const wait = this.#lastWait === undefined || stable ? restart.initialMs : Math.min(this.#lastWait * 2, restart.maxMs)
     this.#lastWait = wait
@@ -607,7 +629,7 @@ export class SupervisedProcess {
     // Tells settings and the plugin once it may start again; nothing needs to wait for that.
     this.#waitTimer = setTimeout(() => this.#set('exited'), wait).unref()
     this.#set('backoff', error)
-    return error
+    return failed
   }
 }
 

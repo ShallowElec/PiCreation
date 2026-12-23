@@ -5,9 +5,10 @@ import { TEXT } from '@picreation/kernel/shared/text'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { recipeStop } from '../canvas/CardControls'
+import { noteStepChecks, stepChecksKey } from '../canvas/stepState'
 import { Store } from '../store'
 import { toast } from '../toast'
-import { createPicture, createSweep, createVariant, pictureEdit, runWithModels, type Draft } from './image'
+import { createPicture, createSweep, createVariant, pictureEdit, run, runWithModels, type Draft } from './image'
 
 vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
 
@@ -71,9 +72,24 @@ it('compared with several models, each picture’s recipe refers only to its own
   ])
 })
 
+it('a run of a picture carries where the page last showed its edit steps go, of those it has shown', async () => {
+  const recipe = defaultRecipe({ model: 'a', tier: 'high', width: 64, height: 64, count: 1 }, backend, '灯塔')
+  const step = { id: 's', on: true, kind: 'test.steps:instruct', version: 1, settings: {} }
+  const params: ImageParams = { name: '灯塔', recipe, results: [], current: 0, size: 256, steps: [step], outputs: {} }
+  const nodes = Object.fromEntries(['p', 'q'].map((id) => [id, { id, type: IMAGE, position: { x: 0, y: 0 }, params }]))
+  const session = { document: { nodes, edges: {} }, rev: 1, runs: [], backend, contributions: { entries: [] }, plugins: { plugins: [] } }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const sent = vi.spyOn(api, 'run').mockResolvedValue({})
+  const shown = { 'instruct-edit': null }
+  const key = stepChecksKey(readImage(store.state.doc.nodes['p'])!, store.state)
+  noteStepChecks(store.state.contributions.entries, 'p', key, [{ id: 's', costs: [], shown }])
+  await run(store, ['p', 'q'])
+  expect(sent.mock.lastCall).toEqual([['p', 'q'], { shown: { p: { s: { places: shown, cost: [] } } } }])
+})
+
 const lighthouse = defaultRecipe({ model: 'a', tier: 'high', width: 64, height: 64, count: 1 }, backend, '灯塔')
 const drafting = (draft: Partial<Draft>) => (store: Store) =>
-  createPicture(store, { at: { x: 0, y: 0 }, recipe: lighthouse, inputs: [], ...draft }, false)
+  createPicture(store, { at: { x: 0, y: 0 }, recipe: lighthouse, inputs: [], ...draft })
 const line = (from: string, to: string, port: string) => ({ from, to, port, fromPort: 'image' })
 it.each<[string, (store: Store) => Promise<unknown>, object[]]>([
   [

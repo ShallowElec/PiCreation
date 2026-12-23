@@ -341,6 +341,21 @@ describe('the HTTP layer', () => {
     }
   })
 
+  it.each(['ENOSPC', 'EDQUOT'])('answers a call that %s failed in words for the person, and leaves the path to the log', async (code) => {
+    const full = Object.assign(new Error(`${code}: no room, open '/home/ming/prefs.json'`), { code })
+    const failing = bindCalls({ fail: defineCall('view').returns() }, { fail: () => Promise.reject(full) })
+    const own = await serve({ ...kernel, dispatch: failing.dispatch }, { host: '127.0.0.1', port: 0 })
+    const logged = vi.spyOn(console, 'error').mockReturnValue()
+    try {
+      const res = await fetch(`http://127.0.0.1:${own.port}/rpc/fail`, { method: 'POST', headers: auth })
+      expect([res.status, await res.json()]).toEqual([503, { error: '磁盘空间不足，腾出空间后重试', code: 'unavailable' }])
+      expect(logged.mock.calls).toEqual([['[rpc]', 'fail', full]])
+    } finally {
+      logged.mockRestore()
+      await own.close()
+    }
+  })
+
   // The messages quote a machine's user and address, as an ssh failure does, which the log is not to hold.
   const refused = new KernelError('unavailable', '远程机器不再接受这台电脑的密钥：root@203.0.113.7: Permission denied (publickey).')
   const away = new Unreachable('连不上远程机器：ssh: connect to host 203.0.113.7 port 22: Connection timed out')
@@ -479,7 +494,7 @@ describe('the HTTP layer', () => {
     )
     const { body } = await call('listProjects')
     const listed = (body as ProjectSummary[]).find((p) => p.dir === other)
-    expect(listed?.layout[0]?.thumb).toBe(id)
+    expect(listed?.cover).toBe(id)
     const thumb = (key: string, asset: string) => fetch(`${base}/library/${key}/thumbs/256/${asset}`, { headers: auth })
     const served = await thumb(listed!.key, id)
     expect([served.status, served.headers.get('content-type')]).toEqual([200, 'image/webp'])
@@ -1160,6 +1175,20 @@ describe('a gateway naming the person a request is for', () => {
     gated = await serve(kernel, { host: '127.0.0.1', port: 0, principalHeader: { people: dir } })
   })
   afterAll(() => gated.close())
+
+  it('tells a person that the server’s disk is full, which only its owner can make room on', async () => {
+    const full = Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })
+    const failing = bindCalls({ fail: defineCall('view').returns() }, { fail: () => Promise.reject(full) })
+    const own = await serve({ ...kernel, dispatch: failing.dispatch }, { host: '127.0.0.1', port: 0, principalHeader: { people: dir } })
+    const logged = vi.spyOn(console, 'error').mockReturnValue()
+    try {
+      const answer = await at(own.url, TOKEN, person('小明', [...ROLES.member]), 'fail')
+      expect(answer).toEqual({ status: 503, body: { error: '服务器磁盘空间不足，请所有者腾出空间', code: 'unavailable' } })
+    } finally {
+      logged.mockRestore()
+      await own.close()
+    }
+  })
 
   it.each([
     ['the launch token, to a kernel told to heed it: the person', true, 'launch', 200, '小明'],

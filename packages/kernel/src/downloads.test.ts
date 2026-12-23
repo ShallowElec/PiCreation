@@ -138,8 +138,8 @@ async function open(
       deleted: (file) => deleted.push(file),
       kept: (folder) => folder === kept,
       ...(hashed ? { hashed } : {}),
-      error: (message) => {
-        throw new Error(message)
+      error: (what, error) => {
+        throw new Error(what, { cause: error })
       },
     },
     net,
@@ -225,8 +225,8 @@ describe('Downloads', () => {
       {
         changed() {},
         finished: async () => {},
-        error: (message) => {
-          throw new Error(message)
+        error: (what, error) => {
+          throw new Error(what, { cause: error })
         },
       },
       { download },
@@ -708,6 +708,7 @@ describe('Downloads as pages see them', () => {
     const other = queue.add('test', { ...request('base'), group: second })
     await queue.cancel(own)
     release()
+    await until((list) => list.some((d) => d.id === own && d.state === 'cancelled'))
     await Promise.all([queue.finished(shared), queue.finished(other)])
     expect(await readFile(join(dir, 'encoder'))).toEqual(content)
     expect(queue.groups(dir).map((g) => [g.name, g.state, g.parts.map((p) => p.name)])).toEqual([

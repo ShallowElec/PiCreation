@@ -14,6 +14,14 @@ Read on 2026-11-24:
 - Edit models, read on 2026-11-26: `fal-ai/birefnet/v2`, `fal-ai/sam2/image`, `fal-ai/rife/video`, `fal-ai/seedvr/upscale/video`, `fal-ai/mmaudio-v2` (each at `https://fal.ai/models/<id>/api` and `llms.txt`)
 - Object Removal, read on 2026-12-22: `fal-ai/object-removal/mask` (at `https://fal.ai/models/<id>/api` and `llms.txt`)
 
+What becomes of a request that is cancelled or lost, read on 2026-12-23 in https://fal.ai/docs/documentation/model-apis/inference/queue, `/pricing`, `/request-errors` and `/media-expiration`:
+
+- A cancel is answered with 200 while the request waits, and with 202 once it runs, when it "can still complete". A cancelled request has the status `COMPLETED` with an `error`, so it counts as over here; the docs do not say whether one cancelled while it ran is charged.
+- A request that fails with a 5xx is never charged, one that fails with a 422 may be.
+- A result is kept for an hour, one of 10 KB or more for six minutes, unless the account stores payloads.
+- Submitting takes no idempotency key.
+- The docs name the dashboard's Recent History for past requests, without its address; `jobsUrl` is the dashboard.
+
 Not settled by the docs:
 
 - The storage upload (`POST https://rest.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3`, then a PUT to `upload_url`) is not documented as REST; it is what fal's JavaScript client (`@fal-ai/client` 1.11.0, `src/storage.js`) does.

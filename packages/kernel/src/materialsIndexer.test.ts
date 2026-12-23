@@ -290,10 +290,9 @@ process.send('ready')`
       'failed',
       'ready',
     ])
-    expect([(await readdir(join(dir, 'library', 'derived', '512'))).length, await readdir(join(dir, 'library', 'incoming'))]).toEqual([
-      2,
-      [],
-    ])
+    expect(await readdir(join(dir, 'library', 'derived', '512'))).toHaveLength(2)
+    // What it left is deleted right after its file was told of.
+    await vi.waitFor(async () => expect(await readdir(join(dir, 'library', 'incoming'))).toEqual([]))
     await materials.close()
   })
 
@@ -325,6 +324,21 @@ process.send('ready')`
     await vi.advanceTimersByTimeAsync(5 * 60_000)
     await reading
     expect(await indexer.read(await picture('is fine'))).toEqual({ width: 1, height: 1 })
+  })
+
+  it('has what it did not handle told as an error of the app, and goes on', async () => {
+    const said = `import { catchFaults } from ${JSON.stringify(new URL('./faults.ts', import.meta.url).href)}
+catchFaults({ log: (fault) => process.send({ fault }) })
+process.on('message', ({ id }) => {
+  void Promise.reject(new Error('no such colour'))
+  setTimeout(() => process.send({ id, answer: { hash: 'whole' } }), 20)
+})
+process.send('ready')`
+    const told: unknown[][] = []
+    const indexer = new IndexerProcess((...warning) => told.push(warning), await file('fault.mjs', said))
+    expect(await indexer.hash('a', 1)).toBe('whole')
+    expect(told).toEqual([[expect.stringContaining('Error: no such colour'), 'error']])
+    await indexer.close()
   })
 
   it('that cannot start leaves files waiting, as nothing is wrong with them', async () => {

@@ -60,6 +60,8 @@ function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Rec
   const weighed = new Map<string, Estimate>()
   /** Calls at a price nobody knows, by `<kind>:<node>` as the costs are, or `planned` for those of a planned picture. */
   const unpriced: Record<string, Unpriced[]> = {}
+  /** The requests still open at their platforms, as `Spending.openCosts` tells them. */
+  const open: ReturnType<Spending['openCosts']> = []
   const kinds = new Map<string, RunKind>()
   const session: Spending = {
     bus: {
@@ -93,12 +95,15 @@ function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Rec
         : { cost: costs[`${kind}:${node}`] ?? [], unpriced: unpriced[`${kind}:${node}`] ?? [] },
     priceable: async () => undefined,
     charged: (node) => charged[node] ?? [],
+    lostJob: () => undefined,
+    othersJobs: () => [],
+    openCosts: () => open,
     runSteps: (node, _origin, at) => {
       queued.push(`steps:${node}`)
       weighed.set(node, at)
     },
   }
-  return { session, queued, entries, weighed, unpriced, kinds, edit }
+  return { session, queued, entries, weighed, unpriced, kinds, edit, open }
 }
 
 /** A gate over `session` with `budget` (in yuan) whose questions get `answer`, and the questions it asked. */
@@ -143,6 +148,27 @@ function outside(actor: Actor, estimate: number, actual: Cost[] | undefined, don
 const whole = (estimate: number): OutsideSpend => ({ ...outside('agent:built-in', estimate, []), more: { node: 'a' } })
 
 describe('SpendGate', () => {
+  it.each([
+    ['no budget', null],
+    ['a budget it would not fit in', 1.5],
+  ])('orders nothing in place of a lost job that came while another run was weighed, with %s', async (_, budget) => {
+    const priced = Promise.withResolvers<Estimate>()
+    let lost: string | undefined = 'r1'
+    const ordered: string[] = []
+    const session: Spending = {
+      ...project().session,
+      estimate: () => priced.promise,
+      lostJob: (node) => (node === 'b' ? lost : undefined),
+      generate: (nodes, _origin, _weighed, _jobs, { waiting }) => void ordered.push(...nodes.filter((node) => !waiting.has(node))),
+    }
+    const { spend, asked } = gate(session, budget)
+    const runs = [spend.run(agent(['a']), allowance(5)), spend.run(user(['b']))]
+    lost = undefined
+    priced.resolve({ cost: [yuan(1)], unpriced: [] })
+    await Promise.all(runs)
+    expect({ ordered, asked }).toEqual({ ordered: ['a'], asked: [] })
+  })
+
   it.each([
     ['a picture not under way', user(['a']), [], [yuan(1)]],
     ['nothing for a picture already queued or running', user(['a', 'b']), ['b'], [yuan(1)]],
@@ -250,6 +276,50 @@ describe('SpendGate', () => {
       asked: message === undefined ? [] : [question],
       at: { cost, unpriced },
     })
+  })
+
+  it('asks the person with a budget about a price nobody knows, however much of it is left', async () => {
+    const { session, unpriced, queued } = project()
+    unpriced['steps:b'] = [FAL]
+    const { spend, asked } = gate(session, 100, 'decline')
+    await expect(spend.run(user(['b'], { kind: 'steps' }))).rejects.toMatchObject({ code: 'refused' })
+    const click = { ...outside('user', 0, []), unpriced: () => [FAL] }
+    await expect(spend.run(click)).rejects.toMatchObject({ code: 'refused' })
+    const message = '会用到 fal，价格未知。本项目的花费可能超出预算 ¥100.00。'
+    expect([asked.map((a) => a.message), queued]).toEqual([[message, message], []])
+  })
+
+  it.each([
+    ['with a budget waits until what it asks for can be priced', 100, ['told', 'weighed']],
+    ['without one waits for nothing and is not weighed', null, []],
+  ])('the person %s', async (_, budget, order) => {
+    for (const kind of ['generate', 'spend']) {
+      const did: string[] = []
+      const priceable = async () => void did.push('told')
+      const { session } = project()
+      const estimate = async () => {
+        did.push('weighed')
+        return NOTHING
+      }
+      const { spend } = gate({ ...session, priceable, estimate }, budget)
+      const click = { ...outside('user', 0, []), priceable, estimate: async () => (await estimate()).cost }
+      await spend.run(kind === 'spend' ? click : user(['a']))
+      expect(did).toEqual(order)
+    }
+  })
+
+  it('waits for no platform for a picture that waits for a lost job, nor orders it when that job comes meanwhile', async () => {
+    let lost: string | undefined = 'r1'
+    const ordered: string[] = []
+    const priceable = vi.fn(async () => void (lost = undefined))
+    const session: Spending = {
+      ...project().session,
+      priceable,
+      lostJob: (node) => (node === 'b' ? lost : undefined),
+      generate: (nodes, _origin, _weighed, _jobs, { waiting }) => void ordered.push(...nodes.filter((node) => !waiting.has(node))),
+    }
+    await gate(session, 100).spend.run(user(['a', 'b']))
+    expect([priceable.mock.calls.length, ordered]).toEqual([1, ['a']])
   })
 
   it.each<[string, SpendRequest | OutsideSpend, SpendRequest | OutsideSpend]>([
@@ -422,6 +492,52 @@ describe('SpendGate', () => {
     await session.ledger.add({ at: 0, actor: 'user', kind: 'run', title: '生成', cost: [yuan(0.6)], estimated: false })
     await spend.run(user(['b']))
     expect([queued, asked]).toEqual([['a', 'b'], []])
+  })
+
+  it('counts what an open request may cost against the budget and against what the agent that sent it was allowed', async () => {
+    const { session, open } = project([], 0.5)
+    open.push({ cost: yuan(0.6), origin: { actor: agent([]).actor } })
+    const { spend, asked } = gate(session, 2, 'decline')
+    await expect(spend.run(user(['a']))).rejects.toMatchObject({ code: 'refused' })
+    expect(asked[0]?.details).toEqual([
+      {
+        type: 'costs',
+        rows: [
+          { label: '已花费', cost: [yuan(0.5)] },
+          { label: '待确认', cost: [yuan(0.6)] },
+          { label: '这次生成', cost: [yuan(1)] },
+        ],
+        total: [yuan(2.1)],
+      },
+    ])
+    const unbudgeted = gate(session, null, 'decline').spend
+    await expect(unbudgeted.run(agent(['a']), allowance(1.5))).rejects.toMatchObject({ code: 'refused' })
+    await expect(unbudgeted.run({ ...agent(['a']), actor: 'agent:other' as Actor }, allowance(1.5))).resolves.toEqual({})
+  })
+
+  it.each<[string, SpendRequest, number | null, Partial<AskRequest>]>([
+    [
+      'the budget',
+      user(['a']),
+      100,
+      { title: '生成后可能超出预算', message: '队列中有 1 个待确认的任务价格未知，本项目的花费可能超出预算 ¥100.00。' },
+    ],
+    [
+      'what the agent that sent it was allowed',
+      agent(['a']),
+      null,
+      { message: '预计花费 ¥1.00。它还有待确认的任务价格未知，可能超出允许它花的额度。' },
+    ],
+  ])('asks about a run that fits %s while nobody knows the price of an open request', async (_, request, budget, words) => {
+    const { session, open } = project()
+    open.push({ origin: { actor: request.actor } })
+    const { spend, asked } = gate(session, budget, 'decline')
+    await expect(spend.run(request, allowance(100))).rejects.toMatchObject({ code: 'refused' })
+    const rows = [
+      { label: '待确认', cost: [], unpriced: true },
+      { label: '这次生成', cost: [yuan(1)] },
+    ]
+    expect(asked).toEqual([expect.objectContaining({ ...words, details: [{ type: 'costs', rows, total: [yuan(1)] }] })])
   })
 
   it("counts nothing for a task under way on Google Colab, whatever its picture's own recipe costs", async () => {
@@ -674,6 +790,28 @@ describe('SpendGate on a server', () => {
     await spend.run(person('bob', ['b']))
     await spend.run(person('ann', ['a']))
     expect([queued, asked]).toEqual([['b', 'a'], []])
+  })
+
+  it.each<[string, number | null, SpendRequest, string]>([
+    ['with no budget', null, user(['a']), '小红 重新连接就能取回，不会再次计费。现在生成会再付一次费。'],
+    [
+      'past the budget, which it says too',
+      0.5,
+      user(['a']),
+      '小红 重新连接就能取回，不会再次计费。现在生成会再付一次费。生成后，本项目的花费预计达到 ¥1.00，超出预算 ¥0.50。',
+    ],
+    [
+      'for an agent, whose price it says too',
+      null,
+      agent(['a']),
+      '小红 重新连接就能取回，不会再次计费。现在生成会再付一次费。预计花费 ¥1.00。',
+    ],
+  ])('asks before a picture is paid for again that another person can still fetch, %s', async (_, budget, request, message) => {
+    const { session, queued } = project()
+    const { spend, asked } = gate({ ...session, othersJobs: () => ['小红'] }, budget, 'decline')
+    await expect(spend.run(request)).rejects.toThrow('没有同意这笔花费')
+    expect(asked).toMatchObject([{ title: '小红 提交的任务还没有取回结果', message, danger: true }])
+    expect(queued).toEqual([])
   })
 
   it('asks the person whose own spend a run would take past their budget', async () => {

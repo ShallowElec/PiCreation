@@ -2,11 +2,12 @@ import type { BackendInfo, BackendSummary, Contribution, Session } from '@picrea
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { itemOffered } from '@picreation/kernel/shared/calls/worker'
 import type { LibraryEntry, LibraryModel, ModelsPage } from '@picreation/kernel/shared/models'
-import type { LibraryItem, LibraryState } from '@picreation/plugin-api'
+import type { Capability, LibraryItem, LibraryState } from '@picreation/plugin-api'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, expect, it, vi } from 'vitest'
 import * as act from '../../actions'
 import { api } from '../../bridge'
+import { EDITOR_TYPE } from '../../canvas/incoming'
 import { mount } from '../../fakeDom'
 import { holdModal, ownsKeys } from '../../modal'
 import { Store } from '../../store'
@@ -209,6 +210,27 @@ it('a model file no installed engine runs leads to the card of the engine that w
   )
   await shown.click(`安装 ${SDCPP}`)
   expect(onEngines).toHaveBeenCalledWith('picreation.sdcpp')
+})
+
+/** The card of a file cut short that the app downloaded, or that the person brought in. */
+const cutFile = (downloaded: boolean) => {
+  const entry = { downloaded, format: 'safetensors', source: { url: 'https://hub.example/flux.safetensors' }, card: {} } as LibraryEntry
+  const file = model({ state: 'incomplete', runsOn: [], entry })
+  return mount(<ModelTile model={file} names={NAMES} selected={false} onSelect={() => undefined} onEngines={() => undefined} />)
+}
+
+it('a file cut short that the app downloaded reads 不完整 and is downloaded again from its card', async () => {
+  const again = vi.spyOn(api, 'downloadModelAgain').mockResolvedValue(undefined)
+  const shown = cutFile(true)
+  expect(shown.text()).toContain('不完整')
+  await shown.click('重新下载')
+  expect(again).toHaveBeenCalledExactlyOnceWith('m')
+})
+
+it('a file cut short that the person brought in offers no download, as the app knows no address', () => {
+  const shown = cutFile(false)
+  expect(shown.text()).toContain('不完整')
+  expect(shown.text()).not.toContain('重新下载')
 })
 
 it('a file lacking a part that no installed engine runs offers the engine and not the part, as a card and as a row', async () => {
@@ -469,6 +491,14 @@ it.each([
   const dragged = draggedOf(model(patch), INFO)
   expect(dragged).not.toBeNull()
   expect(act.modelRecipe(storeWith(INFO), dragged!)).toMatchObject(drafted)
+})
+
+it.each([
+  ['only edits', { capabilities: ['instruct-edit'] }],
+  ['cannot run here', { capabilities: [], unfit: '该模型需要 8 GB 显存' }],
+])('a model that %s is not dragged onto the canvas, where another would make the picture', (_, patch) => {
+  const info = { ...INFO, models: INFO.models.map((m) => ({ ...m, ...patch })) } as BackendInfo
+  expect(draggedOf(model({ id: 'sha256:flux' }), info)).toBeNull()
 })
 
 /** A backend `id` whose library has its engine build and one model file, `model`, to download. */
@@ -811,6 +841,32 @@ it('dragging a model hides the browser card image for the canvas landing preview
   expect(store.state.place).toEqual(CANVAS)
 })
 
+/** The library with one model file, which its engine takes for a FLUX.2 klein 4B that only edits. */
+async function withEditor() {
+  const klein = model({ id: 'sha256:klein', runsOn: ['sdcpp'], capabilities: ['instruct-edit'] })
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [klein], total: 1 })
+  const store = holding([klein], [engine('sdcpp', 'stable-diffusion.cpp', 'ready')])
+  const choice = { id: klein.id, name: klein.name, backend: 'sdcpp', tiers: [], capabilities: ['instruct-edit'] as Capability[] }
+  store.set({ backend: { ...store.state.backend, models: [{ ...choice, note: 'Flux.2 · 按 klein 4B 运行' }] } })
+  const shown = mount(<Models store={store} />)
+  await shown.settle()
+  return { store, shown }
+}
+
+it('a model that only edits can be dragged to the canvas, which is told so and gets nothing to draft with', async () => {
+  const { store, shown } = await withEditor()
+  const setData = vi.fn()
+  await shown.fire('dragstart', 'model-cell', { dataTransfer: { setData, setDragImage: vi.fn(), effectAllowed: '' } })
+  expect(setData.mock.calls.map(([type]) => type)).toEqual([EDITOR_TYPE])
+  expect(store.state.place).toEqual(CANVAS)
+})
+
+it('the details of a model file say what its engine takes it for', async () => {
+  const { shown } = await withEditor()
+  await shown.click('选择 FLUX.1 dev')
+  expect(shown.text()).toContain('stable-diffusion.cppFlux.2按 klein 4B 运行')
+})
+
 it('the 模型库 opened at a model a message names searches for it', async () => {
   const query = vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [], total: 0 })
   const store = holding([model({})])
@@ -975,6 +1031,12 @@ it.each([
     model({ id: 'cloud:flux', source: 'cloud', locations: [], size: 0, runsOn: ['bfl'] }),
     platform('bfl', 'offline'),
     '未连接：上次检查连不上「Black Forest Labs」',
+  ],
+  [
+    'a model unfit for this machine, whatever part it lacks besides',
+    model({ state: 'partial', missing: [VAE], runsOn: ['sdcpp'], capabilities: [], unfit: '该模型需要 8 GB 显存' }),
+    engine('sdcpp', SDCPP, 'ready'),
+    '不支持：该模型需要 8 GB 显存',
   ],
 ] as [string, LibraryModel, BackendSummary, string][])('the details of %s grey 新建图片 in place', async (_, picked, backend, tip) => {
   vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [picked], total: 1 })
