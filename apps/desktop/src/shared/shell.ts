@@ -101,8 +101,8 @@ export const LEAVE_VERSION = 5
 
 /**
  * Has the app call `save` before the page goes, as the app quits or its window closes or moves. It saves what the page
- * holds and resolves with what it could not, each with why, which the person is then asked about natively. A page that
- * does not answer within 5 s goes as if it had saved everything (`main/leaveGuard.ts`).
+ * holds and resolves with what it could not, each with why, which the person is then asked about natively. They are asked
+ * too about a page that fails to, or does not answer within 5 s, but not what it holds (`main/leaveGuard.ts`).
  */
 type OnLeave = (save: () => Promise<string[]>) => void
 

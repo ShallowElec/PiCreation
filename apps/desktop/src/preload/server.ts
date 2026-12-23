@@ -27,7 +27,17 @@ const version = 5 satisfies typeof SHELL_VERSION
 
 /** Saves what the page holds, once the page said how. */
 let save = (): Promise<string[]> => Promise.resolve([])
-ipcRenderer.on(channels.save, ({ ports: [answer] }) => void save().then((left) => answer?.postMessage(left)))
+ipcRenderer.on(
+  channels.save,
+  ({ ports: [answer] }) =>
+    void save().then(
+      (left) => answer?.postMessage(left),
+      (error: unknown) => {
+        console.error('[leave] could not save:', error)
+        answer?.postMessage(null)
+      },
+    ),
+)
 
 const shell: ServerShell = {
   version,

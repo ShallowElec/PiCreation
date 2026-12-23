@@ -285,7 +285,7 @@ async function startKernel(token: string, asked: number): Promise<number> {
       reject(new Error(problem))
       // Without the kernel the window can do nothing; say so rather than leave it looking alive.
       if (!quitting && child !== stopping && theWindow.window) {
-        showFailure('PiCreation 意外停止', `${problem}，请重新打开应用。`)
+        showFailure('PiCreation 意外停止', `${problem}，上次保存之后输入的内容可能丢失。请重新打开应用。`)
         app.quit()
       }
     })
@@ -810,7 +810,7 @@ app.on('before-quit', (event) => {
   kernel.once('exit', () => {
     app.quit()
     // A page hidden right after a click may never say that it may close: Chromium waits a second for it, but without end
-    // while a debugger is attached, such as Playwright's. Not at once, as a server's page sends its last edits there.
+    // while a debugger is attached, such as Playwright's.
     setTimeout(() => BrowserWindow.getAllWindows().forEach((open) => open.destroy()), 1000)
   })
   // A kernel that already lost its channel is on its way out by itself.

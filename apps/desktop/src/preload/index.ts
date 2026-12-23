@@ -4,7 +4,17 @@ import { SHELL_VERSION, shellChannels, type Shell, type UpdateState } from '../s
 
 /** Saves what the page holds, once the page said how. */
 let save = (): Promise<string[]> => Promise.resolve([])
-ipcRenderer.on(shellChannels.save, ({ ports: [answer] }) => void save().then((left) => answer?.postMessage(left)))
+ipcRenderer.on(
+  shellChannels.save,
+  ({ ports: [answer] }) =>
+    void save().then(
+      (left) => answer?.postMessage(left),
+      (error: unknown) => {
+        console.error('[leave] could not save:', error)
+        answer?.postMessage(null)
+      },
+    ),
+)
 
 const shell: Shell = {
   version: SHELL_VERSION,

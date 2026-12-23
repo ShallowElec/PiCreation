@@ -7,19 +7,19 @@ afterEach(() => vi.useRealTimers())
 const OFFLINE = ['剧本、剪辑「粗剪」：未连接']
 
 /**
- * A window whose page answers each time it is to save with the next of `left`, never with null, and a person who picks
+ * A window whose page answers each time it is to save with the next of `left`, never with undefined, and a person who picks
  * the next of `picks`; `machines` is what they answer about machines left on. What happened, in order.
  */
-async function leave({ left, picks = [], machines }: { left: (unknown | null)[]; picks?: boolean[]; machines?: boolean }) {
+async function leave({ left, picks = [], machines }: { left: unknown[]; picks?: boolean[]; machines?: boolean }) {
   const did: string[] = []
   const d: LeaveDeps = {
     save: () => {
       const said = left.shift()
       did.push('saves')
-      return said === null ? new Promise(() => {}) : Promise.resolve(said)
+      return said === undefined ? new Promise(() => {}) : Promise.resolve(said)
     },
     confirm: ({ message, detail, buttons, defaultId, cancelId }) => {
-      did.push(`${message} ${detail} ${buttons![1]!}`)
+      did.push([message, detail, buttons![1]].filter((said) => said !== undefined).join(' '))
       expect([buttons![0], defaultId, cancelId]).toEqual(['取消', 0, 0])
       return Promise.resolve(picks.shift()!)
     },
@@ -35,12 +35,14 @@ async function leave({ left, picks = [], machines }: { left: (unknown | null)[];
 }
 
 const ASKED = `还有未保存的改动 ${OFFLINE[0]} 仍然退出`
+const UNKNOWN = '有修改可能没有保存 仍然退出'
 
 it.each<[string, Parameters<typeof leave>[0], boolean, string[]]>([
   ['goes at once when everything was saved', { left: [[]] }, true, ['saves']],
   ['stays on 取消 with what could not be saved', { left: [OFFLINE], picks: [false] }, false, ['saves', ASKED]],
   ['goes on 仍然退出 without it', { left: [OFFLINE], picks: [true] }, true, ['saves', ASKED]],
-  ['goes when the page never answers', { left: [null] }, true, ['saves']],
+  ['stays on 取消 when the page never answers', { left: [undefined], picks: [false] }, false, ['saves', UNKNOWN]],
+  ['goes on 仍然退出 although it could not save', { left: [null], picks: [true] }, true, ['saves', UNKNOWN]],
   [
     'asks about machines after what is not saved, and saves again',
     { left: [[], []], machines: true },
@@ -51,7 +53,7 @@ it.each<[string, Parameters<typeof leave>[0], boolean, string[]]>([
   ['stays when the machines keep it', { left: [[]], machines: false }, false, ['saves', 'machines']],
   [
     'waits for the page no more once the person gave up what it could not save',
-    { left: [OFFLINE, null], picks: [true], machines: true },
+    { left: [OFFLINE, undefined], picks: [true], machines: true },
     true,
     ['saves', ASKED, 'machines'],
   ],

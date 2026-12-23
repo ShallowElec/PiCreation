@@ -4,26 +4,26 @@
  */
 import type { Then } from './quitGuard'
 
-/** How long the page may take to save. One that says nothing by then, such as a page that hangs, has nothing to say. */
+/** How long the page may take to save. Of one that says nothing by then, such as a page that hangs, nobody knows. */
 export const SAVE_MS = 5000
 
-const TITLE = '还有未保存的改动'
-
-/** The question before `left` is given up: staying first, which Enter and Escape pick. */
-export const unsavedDialog = (left: string, then: Then) =>
-  ({
+/** The question before `left`, undefined where nobody knows, is given up: staying first, which Enter and Escape pick. */
+export function unsavedDialog(left: string | undefined, then: Then) {
+  const title = left === undefined ? '有修改可能没有保存' : '还有未保存的改动'
+  return {
     type: 'warning',
-    title: TITLE,
-    message: TITLE,
+    title,
+    message: title,
     ...(left && { detail: left }),
     buttons: ['取消', `仍然${then}`],
     defaultId: 0,
     cancelId: 0,
     noLink: true,
-  }) satisfies Electron.MessageBoxOptions
+  } satisfies Electron.MessageBoxOptions
+}
 
 export interface LeaveDeps {
-  /** Has the page save what it holds: resolves with what it could not, each with why. */
+  /** Has the page save what it holds: resolves with what it could not, each with why, or with no list when it failed. */
   save(): Promise<unknown>
   /** Asks with `dialog`, whose first button leaves everything as it is: whether the second was picked. */
   confirm(dialog: Electron.MessageBoxOptions): Promise<boolean>
@@ -31,20 +31,22 @@ export interface LeaveDeps {
 }
 
 /** What a page said it could not save, a line for each. A server's page is not the app's own: it gets a few short ones. */
-const lines = (said: unknown): string =>
-  (Array.isArray(said) ? said : [])
-    .filter((line) => typeof line === 'string')
-    .slice(0, 5)
-    .map((line) => line.slice(0, 200))
-    .join('\n')
+const lines = (said: unknown): string | undefined =>
+  Array.isArray(said)
+    ? said
+        .filter((line) => typeof line === 'string')
+        .slice(0, 5)
+        .map((line) => line.slice(0, 200))
+        .join('\n')
+    : undefined
 
-/** Has the page save what it holds; resolves with what it could not, empty when that is nothing. */
-export async function savePage(d: LeaveDeps): Promise<string> {
+/** Has the page save what it holds; resolves with what it could not, empty when that is nothing, undefined when it does not say. */
+export async function savePage(d: LeaveDeps): Promise<string | undefined> {
   let late: ReturnType<typeof setTimeout> | undefined
-  const silent = new Promise<string>((resolve) => {
+  const silent = new Promise<undefined>((resolve) => {
     late = setTimeout(() => {
       d.log(`the page did not say within ${SAVE_MS} ms what it could not save`)
-      resolve('')
+      resolve(undefined)
     }, SAVE_MS)
   })
   try {
@@ -60,9 +62,9 @@ export async function savePage(d: LeaveDeps): Promise<string> {
  */
 export async function mayLeave(d: LeaveDeps, then: Then, others?: () => Promise<boolean>): Promise<boolean> {
   const left = await savePage(d)
-  if (left && !(await d.confirm(unsavedDialog(left, then)))) return false
+  if (left !== '' && !(await d.confirm(unsavedDialog(left, then)))) return false
   if (!others) return true
   if (!(await others())) return false
-  const since = left ? '' : await savePage(d)
-  return !since || d.confirm(unsavedDialog(since, then))
+  const since = left === '' ? await savePage(d) : ''
+  return since === '' || d.confirm(unsavedDialog(since, then))
 }
