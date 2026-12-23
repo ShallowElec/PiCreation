@@ -11,10 +11,10 @@ import { api, randomId } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import { bounds, nodeRect, placeAround } from '../canvas/geometry'
 import type { Source } from '../canvas/incoming'
-import type { Store } from '../store'
+import { personOf, type Store } from '../store'
 import { toast } from '../toast'
 import { allRects } from './added'
-import { connect, send, worded, type Refusal } from './commands'
+import { connect, remove, send, worded, type Refusal } from './commands'
 import { NODE_SIZE } from './image'
 
 /** The picture formats a project stores. */
@@ -231,7 +231,8 @@ export async function importPictures(
   view?: Rect,
   again: (made: Promise<string[]>) => void = () => undefined,
 ): Promise<string[]> {
-  const { documentId, doc } = store.state
+  const { project, doc } = store.state
+  const person = personOf(store.state)
   const before = 'into' in landing && !landing.draft ? replacedLine(doc, landing.into, landing.role)?.id : undefined
   const fit = sources.filter((source) => {
     const why = unfit(source)
@@ -260,25 +261,42 @@ export async function importPictures(
   const refuse = (these: readonly Dropped[], why: Refusal, retry: () => Promise<string[]>) =>
     change(store, keysOf(these), { notMade: { ...why, retry: () => again(retry()) } })
 
-  /** Puts files read, `brought`, on the canvas in one step, asked for as `id`. */
-  const paste = async (brought: readonly (Brought & { file: Dropped; node: object })[], id: string): Promise<string[]> => {
+  /** Puts files read, `brought`, on the canvas in one step, asked for as `id`, or asked for `again`. */
+  const paste = async (brought: readonly (Brought & { file: Dropped; node: object })[], id: string, again = false): Promise<string[]> => {
     const stored = brought.map((b) => b.file)
+    const closed = stored.map((file) => !waiting(file))
+    const { documentId } = store.state
+    /** Asks for those not closed since, as another step. */
+    const anew = () =>
+      paste(
+        brought.filter((b) => waiting(b.file)),
+        randomId(),
+      )
+    /** No answer came, so they may be there all the same. */
+    let unheard = false
     change(store, keysOf(stored), { asked: true, notMade: undefined })
     const args = { nodes: brought.map((b) => b.node), edges: [] }
     const outcome = await send('canvas.paste', args, undefined, undefined, undefined, id, (why) =>
-      refuse(stored, why, () => {
-        const left = brought.filter((b) => waiting(b.file))
-        // In the same words, so that it brings no second one where only the answer was lost.
-        return paste(left, left.length === brought.length ? id : randomId())
-      }),
+      // In the same words then, those closed since too, so that nothing comes in twice.
+      refuse(stored, why, () => (unheard ? paste(brought, id, true) : anew())),
     )
+    unheard = !outcome.ok && (outcome.rev < 0 || outcome.code === 'unsaved')
     if (!outcome.ok) return []
-    void store.caughtUp().then(() => leave(store, keysOf(stored)))
     const { ids } = outcome.result as { ids: string[] }
+    void store.caughtUp().then(() => {
+      if (personOf(store.state) !== person) return
+      // The answer may be that of the first time, or the kernel have stopped before it had them in the project's file.
+      const isOld = again || store.state.documentId !== documentId
+      if (isOld && !ids.some((made) => store.state.doc.nodes[made])) return refuse(stored, { said: '图片已被删除，请重试' }, anew)
+      leave(store, keysOf(stored))
+      const unwanted = ids.filter((_, i) => closed[i])
+      if (unwanted.length) void remove(unwanted)
+    })
     // A pasted card may not have reached the renderer by the time the command returns. Never feed a different project
     // or replace a line someone else connected while a file was being read.
     if ('into' in landing) {
-      if (!(await store.received(documentId, outcome.rev))) return []
+      await store.caughtUp()
+      if (store.state.project.dir !== project.dir || personOf(store.state) !== person) return []
       if (!landing.draft) {
         if (replacedLine(store.state.doc, landing.into, landing.role)?.id !== before) toast('输入已更改，图片已导入')
         else for (const added of ids) await connect(store, added, landing.into, landing.role)
@@ -310,7 +328,7 @@ export async function importPictures(
       }
     }
     // Another project's by now, the canvas gets none of them.
-    if (store.state.documentId !== documentId) leave(store, keysOf(some))
+    if (store.state.project.dir !== project.dir) leave(store, keysOf(some))
     reshape(store, keysOf(some), new Map(read.map((b) => [b.file.card.key, b.info])), view)
     const cards = new Map(store.state.arriving.map((a) => [a.key, a]))
     // None waits here any more once someone else has signed in.

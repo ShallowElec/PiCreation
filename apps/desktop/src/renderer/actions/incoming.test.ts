@@ -1,13 +1,13 @@
 import { pictureLabel } from '@picreation/kernel/shared/aiLabel'
 import type { BackendInfo, PictureInfo, Session } from '@picreation/kernel/shared/api'
 import { SOURCE_BYTES } from '@picreation/kernel/shared/calls/assets'
-import { defaultRecipe } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { Store } from '../store'
 import { toast } from '../toast'
-import { importPictures, pngOf } from './incoming'
+import { giveUp, importPictures, pngOf } from './incoming'
 
 // The store reads the page's window and location at import, which unit tests do not have.
 vi.hoisted(() => {
@@ -23,7 +23,8 @@ beforeEach(() => {
 })
 
 const backend = { models: [], backends: [], runsOn: {} } as unknown as BackendInfo
-const page = () => new Store({ document: { nodes: {}, edges: {} }, rev: 0, runs: [], backend } as unknown as Session, { state: 'idle' })
+const session = { document: { nodes: {}, edges: {} }, rev: 0, runs: [], backend, project: { dir: '/a' }, principal: { id: 'me' } }
+const page = () => new Store(session as unknown as Session, { state: 'idle' })
 const dropped = (text: string) => [{ file: new File([text], '雨夜.json', { type: 'application/json' }) }]
 
 it('a dropped JSON workflow becomes a card on the model its importer names, with nothing made yet', async () => {
@@ -75,6 +76,13 @@ function importing() {
   return { store, stored, execute, pasted }
 }
 const at = { at: { x: 0, y: 0 } }
+/** Has the canvas of `store` show the pictures `ids`, as made of files. */
+function stands(store: Store, ids: string[]) {
+  const { doc } = store.state
+  const params = { name: '雨夜', recipe: null, results: [], current: 0, size: 320, steps: [], outputs: {} }
+  const nodes = Object.fromEntries(ids.map((id) => [id, { id, type: IMAGE, position: { x: 0, y: 0 }, params }]))
+  store.set({ doc: { ...doc, nodes: { ...doc.nodes, ...nodes } } })
+}
 
 it('a dropped picture stands on a card in its own shape while it is stored, and the picture then goes just there', async () => {
   const { store, stored, execute } = importing()
@@ -111,6 +119,58 @@ it('files whose answer was lost are asked for again in the same words, so that n
   await again.mock.calls[0]![0]
   const [first, ...rest] = execute.mock.calls.map(([request]) => request)
   expect(rest).toEqual([first, first])
+})
+
+it('a file closed since the answer for it and another was lost is taken off again, if the retry finds it had come in', async () => {
+  const { store, execute } = importing()
+  execute.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+  execute.mockResolvedValue({ ok: true, rev: 1, result: { ids: ['n', 'm'] } })
+  await importPictures(store, [picture('雨夜'), picture('海边')], at)
+  giveUp(store, store.state.arriving[0]!.key)
+  stands(store, ['n', 'm'])
+  store.state.arriving[0]!.notMade!.retry!()
+  await vi.waitFor(() => expect(execute.mock.calls[3]?.[0]).toMatchObject({ command: 'node.delete', args: { ids: ['n'] } }))
+  expect(execute.mock.calls[2]).toEqual(execute.mock.calls[0])
+})
+
+it('files refused are asked for again without the one closed since', async () => {
+  const { store, execute, pasted } = importing()
+  execute.mockResolvedValueOnce({ ok: false, code: 'denied', message: '', rev: 1 })
+  await importPictures(store, [picture('雨夜'), picture('海边')], at)
+  giveUp(store, store.state.arriving[0]!.key)
+  store.state.arriving[0]!.notMade!.retry!()
+  await vi.waitFor(() => expect(pasted()).toEqual([['雨夜', '海边'], ['海边']]))
+})
+
+it('files whose answer was lost, and which were deleted before the retry, stay on their cards, which say so', async () => {
+  const { store, execute } = importing()
+  execute.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+  await importPictures(store, [picture('雨夜')], at)
+  store.state.arriving[0]!.notMade!.retry!()
+  await vi.waitFor(() => expect(store.state.arriving[0]?.notMade?.said).toBe('图片已被删除，请重试'))
+  store.state.arriving[0]!.notMade!.retry!()
+  const [first, , , another] = execute.mock.calls.map(([request]) => request)
+  expect([another?.args, another?.id === first?.id]).toEqual([first?.args, false])
+})
+
+it('a file goes on coming in, line and all, over a restart of the kernel, which gives the project a new document id', async () => {
+  const { store, stored, execute } = importing()
+  const recipe = { ...defaultRecipe({ model: '', tier: '', width: 64, height: 64, count: 1 }, backend, '灯塔'), model: 'm' }
+  const params = { name: '灯塔', recipe, results: [], current: 0, size: 320, steps: [], outputs: {} }
+  const into = { id: 'p', type: IMAGE, position: { x: 900, y: 0 }, params }
+  const takes = { id: 'm', name: 'm', backend: 'b', tiers: [''], capabilities: ['text-to-image', 'references'] }
+  store.set({ doc: { nodes: { p: into }, edges: {} }, backend: { ...backend, models: [takes] } as unknown as BackendInfo })
+  const answer = Promise.withResolvers<string>()
+  stored.mockReturnValue(answer.promise)
+  const made = importPictures(store, [picture('雨夜')], { into: 'p', role: 'reference' })
+  store.set({ documentId: 'anew' })
+  stands(store, ['n'])
+  answer.resolve('a')
+  expect(await made).toEqual(['n'])
+  expect(execute.mock.calls.map(([request]) => request)).toMatchObject([
+    { command: 'canvas.paste', args: { nodes: [{ params: { name: '雨夜' } }] } },
+    { command: 'edge.connect', args: { from: { node: 'n' }, to: { node: 'p', port: 'reference' } } },
+  ])
 })
 
 it('files dropped by one person do not come in for the next who signs in', async () => {
