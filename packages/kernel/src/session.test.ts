@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
+import { encodeMp4 } from '../../../plugins/fake-backend/host/mp4.ts'
 import type { Cost, EditStepContribution, JobState, ModelEntry, ModelRef, ModelSetting, StepMade } from '@picreation/plugin-api'
 import type { Actor, ProjectDocument } from '@picreation/core'
 import type { RunState, SaveState } from './shared/api'
@@ -66,6 +67,14 @@ const llmCall = (amount: number): LedgerEntry => ({
   estimated: true,
 })
 const picture = () => Uint8Array.of(0x89, 0x50, 0x4e, 0x47, Math.random() * 255, Math.random() * 255)
+
+/** A video file of `frames` pictures, 24 a second, by its path. */
+async function mp4(name: string, frames: number): Promise<string> {
+  const path = join(dir, name)
+  const frame = new Uint8Array(16 * 16 * 4)
+  await writeFile(path, encodeMp4(Array<Uint8Array>(frames).fill(frame), 16, 16, 24))
+  return path
+}
 
 /** Edit step kinds: one that costs ¥0.5 a run, as on a cloud model, one that cannot run, and one that is free. */
 const PAID = 'test.steps:upscale'
@@ -547,6 +556,22 @@ describe('Session', () => {
     await idle()
     const result = made(a)
     expect({ runs: session.runs.states(), seeded: result && 'seed' in result }).toEqual({ runs: [], seeded: false })
+  })
+
+  it('keeps how long a video a run made lasts by its file, not by what the engine tells', async () => {
+    const made = async () => {
+      const file = await mp4('made.mp4', 49)
+      return { kind: 'video' as const, file, mime: 'video/mp4', width: 16, height: 16, duration: 2, fps: 24 }
+    }
+    const filming: SessionBackends = {
+      ...backends,
+      runner: () => ({ generate: async (_, hooks) => hooks.made(0, { outputs: [await made()] }) }),
+    }
+    const { session, create, idle } = await open(APP_NODE_TYPES, filming)
+    const id = create(params({ output: 'video', count: 1 }))
+    session.generate([id])
+    await idle()
+    expect(readImage(session.bus.document.nodes[id])?.results[0]?.duration).toBeCloseTo(49 / 24, 2)
   })
 
   /** Picture `海报`, whose second result is a video, wired into `b` as 构图 while it shows its first, a picture. */
@@ -2178,24 +2203,18 @@ describe('Session', () => {
     })
 
     it('runs a video’s steps on the video and shows the video a step makes, with its length, rate and poster', async () => {
-      /** A file the project takes for an MP4: an `ftyp` box first. */
-      const mp4 = async (name: string) => {
-        const path = join(dir, name)
-        await writeFile(path, Uint8Array.of(0, 0, 0, 24, ...new TextEncoder().encode(`ftypisom${name}`)))
-        return path
-      }
       const read: StepInput[] = []
       const trim: MakeStep = async (s, input) => {
         read.push(input)
         const poster = join(dir, 'poster.png')
         await writeFile(poster, picture())
         return {
-          made: { outputs: [{ path: await mp4('cut.mp4'), kind: 'video', width: 96, height: 64, duration: 2, fps: 24, poster }] },
+          made: { outputs: [{ path: await mp4('cut.mp4', 48), kind: 'video', width: 96, height: 64, duration: 4, fps: 24, poster }] },
           spent: [],
         }
       }
       const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, steps: stepsOf(trim) })
-      const clip = await session.project.putFile(await mp4('clip.mp4'))
+      const clip = await session.project.putFile(await mp4('clip.mp4', 96))
       const video = { kind: 'video' as const, asset: clip, width: 96, height: 64, duration: 4, fps: 24 }
       const id = create({ ...params({ output: 'video' }), results: [video] })
       session.execute({ command: 'image.setSteps', args: { id, steps: [step('a')] } }, undefined)
