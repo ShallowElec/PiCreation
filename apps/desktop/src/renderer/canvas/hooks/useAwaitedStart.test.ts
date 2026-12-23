@@ -7,7 +7,7 @@ import { act, createElement } from 'react'
 import { expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
-import { Store } from '../../store'
+import { keepStart, Store } from '../../store'
 import { storyOf } from '../../storyboard/fakeStory'
 import { toast } from '../../toast'
 import { AwaitedPicture } from './useAwaitedStart'
@@ -22,6 +22,9 @@ vi.mock(import('../../unsaved'), async (original) => (await import('../../fakeUn
 vi.mock(import('../../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
 
 const sketch = { id: 'sketch', name: 'sketch', backend: 'local', tiers: ['high'], capabilities: ['text-to-image'] }
+/** It by its file, which the library has read by now. */
+const hashed = { ...sketch, id: 'sha256:5c' }
+const file = '/models/sketch.safetensors'
 
 /** `local`, which runs `models` once the start asked for has come (`ready`). */
 const backend = (ready: boolean, models: object[] = [sketch]) => {
@@ -29,22 +32,33 @@ const backend = (ready: boolean, models: object[] = [sketch]) => {
   return { ...offers, models, backends: [{ id: 'local', name: '本地', plugin: 'p', ready, offers }], runsOn: {} } as never
 }
 
-/** The page beside the canvas, with picture `a`, `of` a shot in `nodes` or of none, waiting on the start; `rev` is how far its copy is. */
-function waiting(recipe: object, { of = {}, nodes = {}, rev = 0 } = {}) {
+/** A window's own storage, which outlives its pages. */
+function windowed() {
+  const kept = new Map<string, string>()
+  const setItem = (key: string, value: string) => void kept.set(key, value)
+  return { getItem: (key: string) => kept.get(key) ?? null, setItem, removeItem: (key: string) => void kept.delete(key) }
+}
+
+/**
+ * The page beside the canvas, with picture `a`, `of` a shot in `nodes` or of none, waiting on the start, or as the page
+ * before it `kept` that; `rev` is how far its copy is.
+ */
+function waiting(recipe: object, { of = {}, nodes = {}, rev = 0, kept = windowed() } = {}) {
   const params = { name: '', recipe, results: [], current: 0, size: 280, steps: [], outputs: {}, ...of }
   const session = {
     document: { nodes: { a: { id: 'a', type: IMAGE, position: { x: 0, y: 0 }, params }, ...nodes }, edges: {} },
     rev,
     runs: [],
     backend: backend(false),
-    models: { models: [] },
+    models: { models: [{ id: hashed.id, path: file, copies: [] }] },
     plugins: { plugins: [] },
     settings: { model: '', tier: '', width: 1024, height: 1024, count: 1 },
     project: { dir: '/projects/sea' },
     principal: { kind: 'owner', scopes: ['view', 'edit', 'run'] },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
-  store.set({ awaitingStart: { ask: 1, call: 'taken', picture: 'a' } })
+  keepStart(store, kept)
+  if (!store.state.awaitingStart) store.set({ awaitingStart: { ask: 1, call: 'taken', picture: 'a' } })
   return { store, page: mount(createElement(AwaitedPicture, { store })) }
 }
 const start = { model: '', tier: '', width: 1024, height: 1024, count: 1 }
@@ -82,7 +96,6 @@ const sets = (store: Store, actor: Actor, patch: object) => {
   const changes = [{ table: 'nodes' as const, id: 'a', after: having(store, patch) }]
   store.update({ broadcast: { rev: 1, actor, command: 'image.setRecipe', changes }, history: {} })
 }
-const hashed = { ...sketch, id: 'sha256:5c' }
 /** The kernel starts again, its revisions from 0, with the picture making `count`, and the page has its session. */
 async function restart(store: Store, count: number) {
   const document = { nodes: { a: having(store, { count }) }, edges: {} }
@@ -116,6 +129,23 @@ it.each<[string, (store: Store) => unknown, string[][], string[][]]>([
   await act(async () => void (await change(store)))
   page.show(createElement(AwaitedPicture, { store, key: 'next' }))
   await page.settle(() => store.set({ backend: backend(true, [sketch, hashed]) }))
+  expect([run.mock.calls.map(([ids]) => ids), vi.mocked(toast).mock.calls]).toEqual([ran, says])
+})
+
+it.each<[string, string, object, string[][], string[][]]>([
+  ['is made as the person left it', 'sketch', {}, [['a']], []],
+  ['is left as it is where someone else changed it', 'sketch', { count: 4 }, [], [['参数刚有变化，未生成']]],
+  ['is made where the app names its model by its file, read by now', `path:${file}`, { model: hashed.id }, [['a']], []],
+])('the picture waiting on a start %s, though another project was open since', async (_, model, patch, ran, says) => {
+  const run = vi.spyOn(api, 'run').mockResolvedValue({})
+  run.mockClear()
+  vi.mocked(toast).mockClear()
+  const [recipe, kept] = [{ ...defaultRecipe(start, backend(false), '雾中灯塔'), model }, windowed()]
+  const { store: left, page } = waiting(recipe, { kept })
+  await page.settle(() => sets(left, 'user', { count: 2 }))
+  page.show(null)
+  const { store, page: back } = waiting(recipe, { kept, nodes: { a: having(left, patch) } })
+  await back.settle(() => store.set({ backend: backend(true, [sketch, hashed]) }))
   expect([run.mock.calls.map(([ids]) => ids), vi.mocked(toast).mock.calls]).toEqual([ran, says])
 })
 

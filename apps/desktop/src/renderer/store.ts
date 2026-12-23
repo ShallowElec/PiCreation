@@ -34,9 +34,9 @@ import { openedSchema, type FilmExport, type Opened } from '@picreation/kernel/s
 import type { FilmJob } from '@picreation/kernel/shared/filmExport'
 import type { DiskInfo, JoinInfo } from '@picreation/kernel/shared/gateway'
 import { readImage, recipeSchema, runnableModels, type Recipe } from '@picreation/kernel/shared/image'
-import type { DownloadsState, ModelsState } from '@picreation/kernel/shared/models'
+import { pathsOf, renamedRecipe, type DownloadsState, type ModelsState } from '@picreation/kernel/shared/models'
 import type { UpdateState } from '../shared/shell'
-import type { Draft } from './actions/image'
+import type { Draft, RunsWith } from './actions/image'
 import { backgroundKey, DEFAULT_BACKGROUND, restoreBackground, type CanvasBackground } from './background'
 import { api, client, onConnection, standStill, start, type SignedOutFor } from './bridge'
 import { followGateway } from './gateway'
@@ -65,6 +65,8 @@ export interface AwaitedStart {
    * picture, the id of the picture it became, or '' while that is being made, when no card shows the start.
    */
   picture?: string
+  /** What that picture is run with as the person last knew it, which someone else may change while another project is open. */
+  runsWith?: RunsWith
 }
 
 /** What a person wrote and chose on the empty canvas (canvas/Starters.tsx). */
@@ -799,8 +801,14 @@ export function keepStart(store: Store, storage: VisitStorage): void {
     store.set({ start: { ...(read.success && { recipe: read.data, picked }), offer }, drafts })
     // The kernel answers an ask to the page that made it, which has gone. One a new picture waited on goes with that
     // picture, or the next one written would wait on it instead.
-    if (awaited && (awaited.picture || drafts.length))
-      store.set({ awaitingStart: { ...awaited, ask: 0, call: awaited.call === 'failed' ? 'failed' : 'taken' } })
+    if (awaited && (awaited.picture || drafts.length)) {
+      const { call, runsWith } = awaited
+      // The app names a model by its file's hash once it has read the file, which may have been meanwhile.
+      const named = (id: string) => store.state.models.models.find((m) => pathsOf(m).some((path) => id === `path:${path}`))?.id
+      const recipe = runsWith?.recipe && { ...runsWith.recipe, ...renamedRecipe(runsWith.recipe, (_, id) => named(id)) }
+      const renamed = recipe && { runsWith: { ...runsWith, recipe } }
+      store.set({ awaitingStart: { ...awaited, ...renamed, ask: 0, call: call === 'failed' ? 'failed' : 'taken' } })
+    }
   }
   let { start, awaitingStart, drafts } = store.state
   store.subscribe(() => {

@@ -373,8 +373,10 @@ export interface ModelPick {
   tier: string
 }
 
+export type RunsWith = ReturnType<typeof runsWith>
+
 /** What card `id` is run with: its recipe with the words that feed it, the pictures it reads, and its edit steps. */
-function runsWith(doc: ProjectDocument, id: string) {
+export function runsWith(doc: ProjectDocument, id: string) {
   const p = readImage(doc.nodes[id])
   if (!p?.recipe) return { steps: p?.steps }
   // The project leaves these out of a recipe it saves where they say nothing, which is no change of it.
@@ -397,21 +399,30 @@ export function watchConnection(store: Store): () => boolean {
 }
 
 /**
- * Watches from now until `stop` whether someone else changes what cards `ids` are run with; of a picture just made of
- * `draft`, `ids` are what feeds it. What the person sets is none of that, as they know of it.
+ * Watches until `stop` whether someone else changes what `look` finds in the project, from now on or since the person
+ * knew it as `since`. What the person sets is none of that, as they know of it: `knows` hears what they know it as.
  */
-export function watchChanges(store: Store, ids: readonly string[], draft?: Draft): { isChanged(): boolean; stop(): void } {
-  const look = ({ doc }: State) => ids.map((id) => (draft ? (readText(doc.nodes[id])?.text ?? shownAsset(doc, id)) : runsWith(doc, id)))
-  let [seen, shown, isChanged] = [store.state, look(store.state), false]
+export function watchChanges<T>(
+  store: Store,
+  look: (doc: ProjectDocument) => T,
+  { since, knows }: { since?: T | undefined; knows?: (now: T) => void } = {},
+): { isChanged(): boolean; stop(): void } {
+  // As JSON, which `since` was kept as while another project was open: that has no `undefined`.
+  const looked = () => JSON.parse(JSON.stringify(look(store.state.doc))) as T
+  let [seen, shown] = [store.state, looked()]
+  let isChanged = since !== undefined && !equal(shown, since)
+  if (!isChanged) knows?.(shown)
   // What the person sets shows at once, on the project as the page has it, or comes with a revision nobody else made.
   const stop = store.subscribe(() => {
     const { doc, documentId, rev } = store.state
     if (doc === seen.doc) return
-    const now = look(store.state)
     // A kernel started again counts its revisions anew.
     const isTold = documentId !== seen.documentId || (rev !== seen.rev && rev !== store.ownRev)
-    if (isTold && !equal(now, shown)) isChanged = true
-    ;[seen, shown] = [store.state, now]
+    const before = shown
+    ;[seen, shown] = [store.state, looked()]
+    if (equal(shown, before)) return
+    if (isTold) isChanged = true
+    else if (!isChanged) knows?.(shown)
   })
   return { isChanged: () => isChanged, stop }
 }
@@ -429,7 +440,9 @@ async function ready(
   then: '生成' | '运行' = '生成',
   { draft, may }: { draft?: Draft; may?: (() => Promise<boolean>) | undefined } = {},
 ): Promise<boolean> {
-  const { isChanged, stop } = watchChanges(store, ids, draft)
+  const { isChanged, stop } = watchChanges(store, (doc) =>
+    ids.map((id) => (draft ? (readText(doc.nodes[id])?.text ?? shownAsset(doc, id)) : runsWith(doc, id))),
+  )
   const made = draft
     ? [{ ...draftShows(store.state.doc, draft), recipe: draft.recipe }]
     : ids.map((id) => readImage(store.state.doc.nodes[id]))

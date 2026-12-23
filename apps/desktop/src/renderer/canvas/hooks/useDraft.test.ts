@@ -561,7 +561,7 @@ it.each([
   mountDrafting(next, see)
   expect([seen.drafting.draft, next.state.awaitingStart]).toEqual([
     makes ? null : written,
-    { ...asked, ask: 0, ...(makes && { picture: 'a' }) },
+    { ...asked, ask: 0, ...(makes && { picture: 'a', runsWith: act.runsWith(next.state.doc, 'a') }) },
   ])
 })
 

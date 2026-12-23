@@ -69,6 +69,7 @@ export {
   runAnew,
   runDraft,
   runSteps,
+  runsWith,
   runWithModels,
   startedAgain,
   stopRun,
@@ -78,6 +79,7 @@ export {
   type Draft,
   type ModelPick,
   type RecipeEdit,
+  type RunsWith,
 } from './image'
 export { importPictures, placeIncoming } from './incoming'
 export {
