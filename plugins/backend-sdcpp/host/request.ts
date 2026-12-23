@@ -1,5 +1,7 @@
 /** The app's request in the terms of sd-server's native API, and what its jobs say in the app's. */
+import { basename } from 'node:path'
 import type { GenerateRequest, Progress } from '@picreation/plugin-api'
+import { angleWords } from './angle.ts'
 import type { JobProgress } from './client.ts'
 import type { Model } from './models.ts'
 
@@ -60,7 +62,10 @@ const snap = (n: number, grid: number) => Math.max(grid, Math.round(n / grid) * 
 
 /** How `r` samples on `model`: as the recipe says, or, for a model distilled to a few steps, with those and no CFG. */
 function sampling(r: GenerateRequest, model: Model): object {
-  if (model.steps !== undefined) return { sample_method: 'euler', sample_steps: model.steps, guidance: { txt_cfg: 1 } }
+  if (model.steps !== undefined) {
+    const shift = model.shift ? { flow_shift: model.shift } : {}
+    return { sample_method: 'euler', sample_steps: model.steps, ...shift, guidance: { txt_cfg: 1 } }
+  }
   const sampler = SAMPLERS[r.sampler]
   if (!sampler) throw new Error(`stable-diffusion.cpp 没有采样器「${r.sampler}」`)
   if (!SCHEDULER_NAMES.includes(r.scheduler)) throw new Error(`stable-diffusion.cpp 没有调度器「${r.scheduler}」`)
@@ -78,12 +83,18 @@ function sampling(r: GenerateRequest, model: Model): object {
  * The job for `r` on `model`. The seed is always sent, so the one used is known; sd-server's default RNG is `cuda`
  * (A1111's Philox, which sd.cpp computes on the CPU), so a seed gives the same noise on every build and as A1111 does,
  * not as ComfyUI does. Throws for a sampler or scheduler sd.cpp does not have.
+ *
+ * Another angle is asked for in its LoRA's words, and drawn at the size the model draws best at, as a task comes with
+ * the size of the picture it is on, such as a photo's 12 megapixels.
  */
 export function submission(r: GenerateRequest, model: Model, extras: Extras): Submission {
-  const width = snap(r.width, model.grid)
-  const height = snap(r.height, model.grid)
+  const angle = r.task === 'camera-angle'
+  const scale = angle && model.pixels ? Math.sqrt(model.pixels / (r.width * r.height)) : 1
+  const width = snap(r.width * scale, model.grid)
+  const height = snap(r.height * scale, model.grid)
+  const loras = (model.loras ?? []).filter((l) => !l.task || l.task === r.task)
   const body: Record<string, unknown> = {
-    prompt: r.prompt,
+    prompt: angle ? angleWords(r.params) : r.prompt,
     // Without CFG it is never read, and a recipe keeps the one it had for another model.
     negative_prompt: model.steps === undefined ? r.negative : '',
     width,
@@ -109,6 +120,8 @@ export function submission(r: GenerateRequest, model: Model, extras: Extras): Su
       ...(r.init && extras.init ? { init_image: extras.init, strength: r.init.strength } : {}),
       ...(extras.init && extras.mask ? { mask_image: extras.mask } : {}),
       ...(extras.references?.length ? { ref_images: extras.references } : {}),
+      // By their paths in the folder the server was started with.
+      ...(loras.length ? { lora: loras.map((l) => ({ path: basename(l.file), multiplier: l.strength })) } : {}),
       output_format: 'png',
       // The app writes its own recipe into what it keeps; sd.cpp's text would be a second, differently worded one.
       embed_image_metadata: false,

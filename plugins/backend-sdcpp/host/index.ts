@@ -9,8 +9,8 @@
  * route that unloads a model, and the next run starts it again.
  */
 import { randomInt } from 'node:crypto'
-import { readFile, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { copyFile, link, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import type {
   Backend,
   BackendCatalog,
@@ -32,7 +32,8 @@ import { withOffers } from './offers.ts'
 import { progressOf, SAMPLER_NAMES, SCHEDULER_NAMES, submission, type Extras, type Submission } from './request.ts'
 
 const NO_ENGINE = '未安装引擎：在「引擎与平台」中安装推荐版本'
-const NO_MODELS = '未找到可用的模型：在「模型库」中下载或导入 SD 1.5、SDXL、SD 3、Flux、FLUX.2 klein 4B 或 Wan 2.1 模型'
+const NO_MODELS =
+  '未找到可用的模型：在「模型库」中下载或导入 SD 1.5、SDXL、SD 3、Flux、FLUX.2 klein 4B、Qwen-Image-Edit-2511 或 Wan 2.1 模型'
 
 /**
  * What a run needs on the GPU besides the weights: sd.cpp's compute buffers for sampling and the VAE's decode, at about
@@ -51,10 +52,10 @@ interface Video {
   frame_count: number
 }
 
-/** The sd-server that runs: of which engine folder, with which options, and how to reach it once up. */
+/** The sd-server that runs: of which engine folder, for which model's options and LoRAs, and how to reach it once up. */
 interface Running {
   dir: string
-  args: string[]
+  model: string
   /** For a model kept within what is free of the card. */
   room?: Room
   program: Supervised
@@ -238,17 +239,39 @@ class SdcppBackend implements Backend {
     const engine = this.#engines.engine()
     if (!engine) throw new Error(NO_ENGINE)
     const args = model?.args ?? []
+    const loras = (model?.loras ?? []).map((l) => l.file)
+    const asked = [...args, ...loras].join('\0')
     const running = this.#running
-    const same = running?.dir === engine.dir && running.args.join('\0') === args.join('\0')
+    const same = running?.dir === engine.dir && running.model === asked
     if (same && (await this.#fits(running))) return running.ready()
     this.#running = null
     await running?.program.dispose()
     if (running?.room) this.#context.gpu.holding(0)
     const room = engine.variant === 'cpu' ? undefined : await this.#room(model)
     const limit = room?.limit === undefined ? [] : ['--max-vram', String(room.limit)]
-    const server = supervise(this.#context.process, engine, join(this.#context.dataDir, 'work'), [...args, ...limit])
-    this.#running = { dir: engine.dir, args, ...(room ? { room } : {}), program: server.program, ready: () => server.ready() }
+    const folder = loras.length ? ['--lora-model-dir', await this.#folderOf(loras)] : []
+    const server = supervise(this.#context.process, engine, join(this.#context.dataDir, 'work'), [...args, ...folder, ...limit])
+    this.#running = { dir: engine.dir, model: asked, ...(room ? { room } : {}), program: server.program, ready: () => server.ready() }
     return server.ready()
+  }
+
+  /**
+   * The folder all of `loras` are in, as sd-server takes them from one, and none that is a link to a file outside it:
+   * their own, else one of the plugin's with a second name for each.
+   */
+  async #folderOf(loras: string[]): Promise<string> {
+    const own = await realpath(dirname(loras[0]!))
+    const files = await Promise.all(loras.map((file) => realpath(file)))
+    if (files.every((file, i) => file === join(own, basename(loras[i]!)))) return own
+    const folder = join(this.#context.dataDir, 'loras')
+    await rm(folder, { recursive: true, force: true })
+    await mkdir(folder, { recursive: true })
+    for (const [i, file] of files.entries()) {
+      const to = join(folder, basename(loras[i]!))
+      // A file on another disk cannot have one here.
+      await link(file, to).catch(() => copyFile(file, to))
+    }
+    return folder
   }
 
   /** Whether the server can take another run of its model as it is: one stopped or never run may have more or less of the card now. */
@@ -314,7 +337,8 @@ class SdcppBackend implements Backend {
     if (model.needs) return `该模型${model.needs}`
     if (model.missing.length) return lacks(model.missing)
     if (r.kind !== model.kind) return `${model.name} 只能生成${model.kind === 'video' ? '视频' : '图片'}`
-    if (r.width * r.height > (model.pixels ?? Infinity)) return '尺寸过大：该模型最多画约 100 万像素，如 1024×1024'
+    if (r.task !== 'camera-angle' && r.width * r.height > (model.pixels ?? Infinity))
+      return '尺寸过大：该模型最多画约 100 万像素，如 1024×1024'
     return undefined
   }
 
@@ -381,7 +405,7 @@ class SdcppBackend implements Backend {
 
   async #inputs(r: GenerateRequest): Promise<Pick<Extras, 'init' | 'mask' | 'references'>> {
     const read = (path: string) => readFile(path).then((bytes) => bytes.toString('base64'))
-    const references = await Promise.all((r.references ?? []).map(read))
+    const references = await Promise.all([...(r.media ?? []), ...(r.references ?? [])].map(read))
     if (!r.init) return { references }
     return { references, init: await read(r.init.path), ...(r.mask ? { mask: await read(r.mask) } : {}) }
   }

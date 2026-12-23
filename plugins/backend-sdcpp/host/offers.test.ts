@@ -1,4 +1,4 @@
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { modelOffers } from '@picreation/kernel/testing'
 import { expect, it } from 'vitest'
 import type { DownloadInfo, DownloadRequest, GpuDevice, LibraryItem, ModelLibrary, OfferedFile } from '@picreation/plugin-api'
@@ -16,6 +16,7 @@ const ENGINE: OfferedFile = {
   sha256: '',
 }
 const KLEIN = 'model:flux2-klein-4b'
+const QWEN = 'model:qwen-image-edit-2511'
 
 interface Machine {
   devices?: GpuDevice[] | undefined
@@ -87,6 +88,24 @@ it.each<[string, string, Machine, boolean]>([
   expect(!!(await library(machine)).item(KLEIN)).toBe(offered)
 })
 
+it.each<[string, string, GpuDevice[], boolean]>([
+  ['offers', 'with a card of 8 GB', [card(7.996)], true],
+  ['does not offer', 'with a card of 6 GB', [card(6)], false],
+  ['does not offer', 'with an Apple chip, on which nobody has shown it to run', [mac(64)], false],
+])('%s Qwen-Image-Edit-2511 on a machine %s', async (_, _machine, devices, offered) => {
+  expect(!!(await library({ devices })).item(QWEN)).toBe(offered)
+})
+
+it('downloads Qwen-Image-Edit-2511 with its parts and the engine as one, both LoRAs into one folder', async () => {
+  const { lib, item, asked } = await library({ devices: [card(8)] })
+  expect(item(QWEN)).toMatchObject({ state: 'available', size: 20_278_621_086 + ENGINE.size, licence: { commercial: true } })
+  lib.download(QWEN)
+  await expect.poll(() => asked.length).toBe(7)
+  const loras = asked.filter((r) => r.model?.kind === 'lora')
+  expect(loras).toHaveLength(2)
+  expect(new Set(loras.map((r) => dirname(r.file))).size).toBe(1)
+})
+
 it.each<[string, Machine, string[], number]>([
   ['with its parts and the engine', {}, ['FLUX.2 klein 4B', 'Qwen3 4B', 'Flux.2 VAE', 'engine'], 5_247_178_964],
   ['without the engine where one is installed', { engine: true }, ['FLUX.2 klein 4B', 'Qwen3 4B', 'Flux.2 VAE'], 5_207_178_964],
@@ -99,13 +118,13 @@ it.each<[string, Machine, string[], number]>([
   expect(new Set(asked.map((r) => r.group!.id)).size).toBe(1)
 })
 
-it.each([KLEIN, 'model:sd15-q8'])('fetches the files of %s from a commit, with their size and SHA-256', async (id) => {
+it.each([KLEIN, QWEN, 'model:sd15-q8'])('fetches the files of %s from a commit, with their size and SHA-256', async (id) => {
   const { lib, asked } = await library({ devices: [card(8)], engine: true })
   lib.download(id)
-  await expect.poll(() => asked.at(-1)?.name).toMatch(/VAE|1\.5/)
+  await expect.poll(() => asked.at(-1)?.name).toMatch(/VAE|1\.5|Angles/)
   for (const request of asked) {
     expect(request.urls).toEqual([
-      expect.stringMatching(/^https:\/\/huggingface\.co\/[^/]+\/[^/]+\/resolve\/[0-9a-f]{40}\/[^/]+\.(gguf|safetensors)$/),
+      expect.stringMatching(/^https:\/\/huggingface\.co\/[^/]+\/[^/]+\/resolve\/[0-9a-f]{40}\/[^?#]+\.(gguf|safetensors)$/),
     ])
     expect(request).toMatchObject({ into: 'models', size: expect.any(Number), sha256: expect.stringMatching(/^[0-9a-f]{64}$/) })
   }

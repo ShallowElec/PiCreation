@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
-import { access, chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, chmod, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
 import { localGpu, localProcesses, modelOffers, type LocalGpu } from '@picreation/kernel/testing'
@@ -88,6 +88,20 @@ const FLUX2_VAE = entry(file('flux2.safetensors', safetensors({ 'bn.running_mean
   size: 249_519_092,
 })
 const KLEIN_PARTS = [KLEIN, QWEN3, FLUX2_VAE]
+/** Qwen-Image-Edit-2511 and its parts, with the LoRA at `lightning` beside the other or elsewhere. */
+const qwen = (lightning = 'qwen-image-edit-2511-lightning-4steps.safetensors') => {
+  mkdirSync(dirname(join(MODELS, lightning)), { recursive: true })
+  const part = (name: string, bytes: Buffer, rest: Partial<ModelEntry>) => entry(file(name, bytes), { size: 1, ...rest })
+  const clip = { kind: 'text-encoder', format: 'gguf' } as const
+  return [
+    part('qwen.gguf', gguf({ 'general.architecture': 'qwen_image' }, { __index_timestep_zero__: [0] }), { format: 'gguf' }),
+    part('qwen-vl.gguf', gguf({ 'general.architecture': 'qwen2vl' }, { 'token_embd.weight': [152064, 3584] }), clip),
+    part('mmproj.gguf', gguf({ 'general.architecture': 'clip' }, { 'mm.2.weight': [3584, 5120] }), clip),
+    part('qwen_image_vae.safetensors', safetensors({ 'decoder.conv1.weight': [384, 16, 3, 3, 3] }), { kind: 'vae' }),
+    part(lightning, Buffer.from('lightning'), { kind: 'lora' }),
+    part('qwen-image-edit-2511-multiple-angles.safetensors', Buffer.from('angles'), { kind: 'lora' }),
+  ]
+}
 /** An NVIDIA card of 8 GB, of which `used` GB are in use; a driver that does not say when left out. */
 const card = (used?: number): GpuDevice => ({
   index: 0,
@@ -278,6 +292,49 @@ describe('runs', () => {
       output_format: 'png',
       embed_image_metadata: false,
     })
+  })
+
+  const LIGHTNING = { path: 'qwen-image-edit-2511-lightning-4steps.safetensors', multiplier: 1 }
+  it.each<[string, Partial<GenerateRequest>, object]>([
+    [
+      'a change in words, with the LoRA for four steps',
+      { task: 'instruct-edit', width: 1344, height: 768 },
+      { prompt: 'a cat', width: 1344, height: 768, lora: [LIGHTNING] },
+    ],
+    [
+      'another angle of a 12-megapixel photo, with the LoRA for angles too, at the size it draws best at',
+      { task: 'camera-angle', params: { azimuth: 90, elevation: 30, distance: 1 }, width: 4032, height: 3024 },
+      {
+        prompt: '<sks> right side view elevated shot medium shot',
+        width: 1184,
+        height: 896,
+        lora: [LIGHTNING, { path: 'qwen-image-edit-2511-multiple-angles.safetensors', multiplier: 0.9 }],
+      },
+    ],
+  ])('asks Qwen-Image-Edit-2511 for %s', async (_, asked, sent) => {
+    const { backend, work } = await setUp('cpu', qwen(), {}, [card()])
+    const [photo, other] = [join(root, 'photo'), join(root, 'other')]
+    await Promise.all([writeFile(photo, 'photo'), writeFile(other, 'other')])
+    const pictures = asked.task === 'camera-angle' ? { media: [photo], references: [other] } : { references: [photo, other] }
+    await backend.generate(request({ ...asked, ...pictures, model: join(MODELS, 'qwen.gguf') }), job())
+
+    const made = ((await lines(join(work, 'requests.jsonl'))) as { url: string; body: unknown }[]).find((r) => r.url.endsWith('img_gen'))
+    expect(made!.body).toMatchObject({
+      ...sent,
+      ref_images: ['photo', 'other'].map((name) => Buffer.from(name).toString('base64')),
+      sample_params: { sample_method: 'euler', sample_steps: 4, flow_shift: 3, guidance: { txt_cfg: 1 } },
+    })
+    expect((await argsOf(work)).slice(-2)).toEqual(['--lora-model-dir', await realpath(MODELS)])
+  })
+
+  it('gives sd-server a folder with both LoRAs of a model when the library has them in two', async () => {
+    const { backend, work } = await setUp('cpu', qwen(join('elsewhere', LIGHTNING.path)), {}, [card()])
+    await backend.generate(request({ model: join(MODELS, 'qwen.gguf') }), job())
+
+    const [option, folder] = (await argsOf(work)).slice(-2)
+    expect(option).toBe('--lora-model-dir')
+    expect((await readdir(folder!)).sort()).toEqual([LIGHTNING.path, 'qwen-image-edit-2511-multiple-angles.safetensors'])
+    expect(await readFile(join(folder!, LIGHTNING.path), 'utf8')).toBe('lightning')
   })
 
   it('refuses a picture larger than FLUX.2 klein 4B draws, saying how large it may be', async () => {

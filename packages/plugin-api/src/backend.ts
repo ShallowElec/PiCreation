@@ -25,7 +25,11 @@ export type MediaKind = 'image' | 'video' | 'audio'
  * click of an object selection asks `segment` again with all the object's points, and the app keeps nothing between
  * the requests, so a backend whose model encodes the picture first (as SAM does) keeps that per input file itself;
  * `video-interpolate` adds frames between a video's frames; `video-upscale` enlarges a video; `video-to-audio` gives a
- * video sound that fits it; `text-to-speech` speaks the prompt.
+ * video sound that fits it; `text-to-speech` speaks the prompt; `camera-angle` shows what is in a picture from where
+ * `params` says the camera stands: `azimuth`, degrees round it from its front by way of its right side (90),
+ * `elevation`, degrees above its eye level (−30 to 60), and `distance`, 1 for a medium shot, 0.6 for a close-up and 1.8
+ * for a wide one; the pictures in `references` show what that picture hides. It makes a picture of the proportions
+ * asked for, at the size the model draws.
  */
 export type KnownCapability =
   | 'text-to-image'
@@ -43,6 +47,7 @@ export type KnownCapability =
   | 'remove-background'
   | 'segment'
   | 'instruct-edit'
+  | 'camera-angle'
   | 'video-interpolate'
   | 'video-upscale'
   | 'video-to-audio'
@@ -105,6 +110,8 @@ export interface Limits {
   pixels?: { native: number; max: number }
   /** The longest side it can draw, in pixels. */
   side?: number
+  /** Its widths and heights are multiples of this; 16 unless it says. */
+  grid?: number
 }
 
 /**

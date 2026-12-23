@@ -2,7 +2,8 @@
  * How a model is kept within a graphics card's memory, for the ones that say how little they run in (`Least`). Left to
  * itself sd.cpp plans each run with what is free at that moment, which on an 8 GB card followed four pictures in a
  * server's first run and ran out of memory in a later one. Told a limit it goes over it by 1 to 1.5 GB and no further.
- * The figures are FLUX.2 klein 4B's, measured with more and less of an NVIDIA card's memory free.
+ * The figures are FLUX.2 klein 4B's, measured with more and less of an NVIDIA card's memory free; Qwen-Image-Edit-2511,
+ * which used 7.0 of 7.4 GiB without a limit, goes by them too.
  */
 import type { GpuDevice } from '@picreation/plugin-api'
 

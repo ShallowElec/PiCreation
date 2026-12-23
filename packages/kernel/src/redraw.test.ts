@@ -72,6 +72,13 @@ describe('redraw', () => {
     expect(redrawPlan({ width, height }, painted, engineLimits())).toEqual([{ box: { x: 0, y: 0, width, height }, size }])
   })
 
+  it('draws in multiples of the grid a model names', () => {
+    const painted = { x: 0, y: 0, width: 1100, height: 1000 }
+    expect(redrawPlan({ width: 1100, height: 1000 }, painted, engineLimits({ grid: 32 }))).toEqual([
+      { box: painted, size: { width: 1120, height: 1024 } },
+    ])
+  })
+
   it('the engine gets the mask white a little past the painted area, fading out further the stronger the redraw', async () => {
     // The painted area and its context are the whole picture, at the native size, so the engine's mask lines up with it.
     const painted = mask(1024, 1024, { x: 200, y: 200, width: 624, height: 624 })

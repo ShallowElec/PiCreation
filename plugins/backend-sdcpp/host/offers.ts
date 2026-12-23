@@ -2,6 +2,7 @@
  * The models this plugin recommends downloading into the app's model library, beside its engine builds. Each file is
  * pinned to a revision with its size and SHA-256, which the queue checks.
  */
+import { posix } from 'node:path'
 import type { DownloadRequest, GpuDevice, Library, LibraryItem, ModelLibrary, ModelOffer, OfferedFile } from '@picreation/plugin-api'
 import type { Engines } from './engine.ts'
 import { tooSmallFor } from './models.ts'
@@ -9,10 +10,15 @@ import { tooSmallFor } from './models.ts'
 /** Where on Hugging Face a file is, at which commit, with its size and SHA-256. */
 type Pinned = [repo: string, revision: string, path: string, size: number, sha256: string]
 
-/** A file of a model, going into one folder per repo, as the other backends keep theirs. */
-const file = ([repo, revision, path, size, sha256]: Pinned, name: string, model: DownloadRequest['model']): OfferedFile => ({
+/** A file of a model, going into `folder`: one per repo unless said, as the other backends keep theirs. */
+const file = (
+  [repo, revision, path, size, sha256]: Pinned,
+  name: string,
+  model: DownloadRequest['model'],
+  folder = repo.replace('/', '--'),
+): OfferedFile => ({
   urls: [`https://huggingface.co/${repo}/resolve/${revision}/${path}`],
-  file: `${repo.replace('/', '--')}/${path}`,
+  file: `${folder}/${posix.basename(path)}`,
   into: 'models',
   name,
   size,
@@ -45,11 +51,21 @@ const SD15: ModelOffer = {
   ],
 }
 
+/** A model that runs on a graphics card, with each file for the family or part models.ts names so, which the user may have already. */
+interface ForCard extends Omit<ModelOffer, 'files'> {
+  family: string
+  /** It was seen to run on Apple chips too. */
+  apple?: true
+  files: Record<string, OfferedFile>
+}
+
 /**
  * FLUX.2 klein 4B, which draws pictures and changes them as words say, with its text encoder and VAE: at 4-bit it runs
- * in 5 GiB of a card. Each file is for a family or a part as models.ts names them, which the user may have already.
+ * in 5 GiB of a card.
  */
-const KLEIN = {
+const KLEIN: ForCard = {
+  family: 'flux2',
+  apple: true,
   id: 'model:flux2-klein-4b',
   name: 'FLUX.2 klein 4B',
   note: '生成和修改图片',
@@ -92,6 +108,93 @@ const KLEIN = {
   },
 }
 
+const apache = (name: string) => ({ name, licence: 'Apache-2.0' })
+/** Both of its LoRAs, as sd-server takes them from one folder. */
+const LORAS = 'Qwen-Image-Edit-2511-LoRA'
+
+/**
+ * Qwen-Image-Edit-2511, which changes a picture as words say and shows it from another angle, which klein cannot, with
+ * all it runs with: at 4-bit it runs in 7 GiB of a card, with the rest in the computer's memory.
+ */
+const QWEN: ForCard = {
+  family: 'qwen-image-edit',
+  id: 'model:qwen-image-edit-2511',
+  name: 'Qwen-Image-Edit-2511',
+  note: '修改图片和换机位',
+  tip: '包含文本编码器、VAE 和 LoRA',
+  licence: { name: 'Apache-2.0', commercial: true },
+  files: {
+    'qwen-image-edit': file(
+      [
+        'unsloth/Qwen-Image-Edit-2511-GGUF',
+        '52838251db242ddd8e8d0118de36c71006d7c397',
+        'qwen-image-edit-2511-Q4_K_M.gguf',
+        12842830432,
+        '07951f61941a81e236cbd4a9b6f250d49626b3ba518f260135bf2e01a87cf1c8',
+      ],
+      'Qwen-Image-Edit-2511',
+      { kind: 'model', architecture: 'qwen-image-edit', card: apache('Qwen-Image-Edit-2511') },
+    ),
+    'Qwen2.5-VL 7B': file(
+      [
+        'unsloth/Qwen2.5-VL-7B-Instruct-GGUF',
+        '68bb8bc4b7df5289c143aaec0ab477a7d4051aab',
+        'Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf',
+        4683072384,
+        'd16776dcd9a28d42758c2958ed3a752aabf20a305252cd64ff2be72b4a78c503',
+      ],
+      'Qwen2.5-VL 7B',
+      { kind: 'text-encoder', card: apache('Qwen2.5-VL 7B') },
+    ),
+    'Qwen2.5-VL 7B mmproj': file(
+      [
+        'unsloth/Qwen2.5-VL-7B-Instruct-GGUF',
+        '68bb8bc4b7df5289c143aaec0ab477a7d4051aab',
+        'mmproj-F16.gguf',
+        1354163040,
+        '987dd0733033fb5dd9b124d1ca926ae865572e432384eee7618b2eec3e735e17',
+      ],
+      'Qwen2.5-VL 7B mmproj',
+      { kind: 'text-encoder', card: apache('Qwen2.5-VL 7B mmproj') },
+    ),
+    'Qwen-Image VAE': file(
+      [
+        'Comfy-Org/Qwen-Image',
+        '1f12b17be14c89b026c51a91d67c32f84bb047bc',
+        'split_files/vae/qwen_image_vae.safetensors',
+        253806246,
+        'a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f',
+      ],
+      'Qwen-Image VAE',
+      { kind: 'vae', architecture: 'qwen-image', card: apache('Qwen-Image VAE') },
+    ),
+    'Lightning LoRA': file(
+      [
+        'lightx2v/Qwen-Image-Edit-2511-Lightning',
+        '107d238d68b8387e32843d0b4a2e24ceb0d3ad86',
+        'Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors',
+        849608296,
+        '22226e8d05d354bb356627d428809f5afd7819399b077238a2b70a82883a904f',
+      ],
+      'Qwen-Image-Edit-2511 Lightning LoRA',
+      { kind: 'lora', architecture: 'qwen-image', card: apache('Qwen-Image-Edit-2511 Lightning 4 steps') },
+      LORAS,
+    ),
+    'Multiple-Angles LoRA': file(
+      [
+        'fal/Qwen-Image-Edit-2511-Multiple-Angles-LoRA',
+        'e3066224ab74263f4a5b6179cd1a3b0a15577e44',
+        'qwen-image-edit-2511-multiple-angles-lora.safetensors',
+        295140688,
+        '42426ded4e25fd22879d9e198b857556445ef4ca56e8da3246d0345155bb6765',
+      ],
+      'Qwen-Image-Edit-2511 Multiple-Angles LoRA',
+      { kind: 'lora', architecture: 'qwen-image', card: apache('Qwen-Image-Edit-2511 Multiple Angles') },
+      LORAS,
+    ),
+  },
+}
+
 /**
  * The video memory of the smallest starter plan of the other engines, Diffusers' SD 1.5, below which the first-run map
  * has none to offer. Taken to the nearest whole GiB, as the map does, since a card sold as 6 GB reports a little less.
@@ -119,10 +222,15 @@ export function withOffers(engines: Engines, models: ModelLibrary, gpus: Promise
     // SD 1.5 is what a machine starts with that has no NVIDIA GPU with memory enough for the other engines, which run
     // larger models far faster there.
     const sd15 = { ...SD15, ...(devices && !devices.some(roomy) ? { recommended: true } : {}) }
-    const klein = Object.entries(KLEIN.files).map(([name, f]) => ({ ...f, has: () => found.has(name) }))
+    const forCards = [KLEIN, QWEN]
+      .filter((m) => !tooSmallFor(m.family, devices) && (m.apple || !devices?.some((d) => d.unified)))
+      .map(({ family: _, apple: _apple, files, ...m }) => ({
+        ...m,
+        files: Object.entries(files).map(([name, f]) => ({ ...f, has: () => found.has(name) })),
+      }))
     list = () => {
       const engine = engines.needed()
-      return tooSmallFor('flux2', devices) || !engine ? [sd15] : [sd15, { ...KLEIN, files: [...klein, engine] }]
+      return [sd15, ...(engine ? forCards.map((m) => ({ ...m, files: [...m.files, engine] })) : [])]
     }
     for (const listener of listeners) listener()
   })

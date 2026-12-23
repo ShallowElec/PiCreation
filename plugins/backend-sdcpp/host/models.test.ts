@@ -56,14 +56,30 @@ describe('the models sd-server runs', () => {
     expect(run!.bytes).toBe(model.size * (args.length / 2))
   })
 
+  const card = (gb: number, rest: Partial<GpuDevice> = {}): GpuDevice => ({
+    index: 0,
+    name: 'GPU',
+    vendor: 'nvidia',
+    totalBytes: gb * 2 ** 30,
+    ...rest,
+  })
+
   // The tensors that tell the real files apart, as Comfy-Org, Black Forest Labs, comfyanonymous, city96, leejet and unsloth
   // publish them; a GGUF file outside a tool's folders is of no kind.
   const ofNoKind = { kind: 'other', format: 'gguf' } as const
   const flux2 = (width: number): Header =>
     tensors({ 'double_blocks.0.x': [1], 'double_stream_modulation_img.lin.weight': [6 * width], 'txt_in.weight': [3072, width] })
   const KLEIN = entry('/m/klein.gguf', ofNoKind)
+  const QWEN = entry('/m/qwen-edit.gguf', ofNoKind)
+  /** What its files from 2511 on have, and Qwen-Image's do not, beside the names both have. */
+  const from2511 = { 'transformer_blocks.0.x': [1], __index_timestep_zero__: [0] }
   const LIBRARY: [ModelEntry, Header][] = [
     [KLEIN, flux2(7680)],
+    [QWEN, { architecture: 'qwen_image', ...tensors(from2511) }],
+    [entry('/m/qwen2.5-3b.gguf', ofNoKind), { architecture: 'qwen2vl', ...tensors({ 'token_embd.weight': [151936, 2048] }) }],
+    [entry('/m/encoder.gguf', ofNoKind), { architecture: 'qwen2vl', ...tensors({ 'token_embd.weight': [152064, 3584] }) }],
+    [entry('/m/3b-eyes.gguf', ofNoKind), { architecture: 'clip', ...tensors({ 'mm.2.weight': [2048, 5120] }) }],
+    [entry('/m/eyes.gguf', ofNoKind), { architecture: 'clip', ...tensors({ 'mm.2.weight': [3584, 5120] }) }],
     [entry('/m/qwen3-vl.gguf', ofNoKind), { architecture: 'qwen3vl', ...tensors({ 'token_embd.weight': [151936, 2560] }) }],
     [entry('/m/qwen3-8b.gguf', ofNoKind), { architecture: 'qwen3', ...tensors({ 'token_embd.weight': [151936, 4096] }) }],
     [
@@ -89,15 +105,50 @@ describe('the models sd-server runs', () => {
     [entry('/m/flux-vae.safetensors', { kind: 'vae' }), tensors({ 'decoder.conv_in.weight': [512, 16, 3, 3] })],
     [entry('/m/wan-ti2v-vae.safetensors', { kind: 'vae' }), tensors({ 'decoder.conv1.weight': [1024, 48, 3, 3, 3] })],
     [entry('/m/wan-vae.safetensors', { kind: 'vae' }), tensors({ 'decoder.conv1.weight': [384, 16, 3, 3, 3] })],
+    [entry('/m/qwen_image_vae.safetensors', { kind: 'vae' }), tensors({ 'decoder.conv1.weight': [384, 16, 3, 3, 3] })],
   ]
+  const ALL = new Map(LIBRARY.map(([file, header]) => [file.path, header]))
   it.each<[string, ModelEntry, string[]]>([
     ['Flux', FLUX, ['/m/clip_l.safetensors', '/m/t5.gguf', '/m/flux-vae.safetensors']],
     ['FLUX.2 klein 4B', KLEIN, ['/m/qwen_3_4b.safetensors', '/m/flux2-vae.safetensors']],
     ['Wan', WAN, ['/m/umt5.gguf', '/m/wan-vae.safetensors']],
+    ['Qwen-Image-Edit-2511', QWEN, ['/m/encoder.gguf', '/m/eyes.gguf', '/m/qwen_image_vae.safetensors']],
   ])('tells the parts of %s by their headers from those of another family with names like theirs', (_, model, parts) => {
     const headers = new Map([...HEADERS, ...LIBRARY.map(([m, header]): [string, Header] => [m.path, header])])
     const run = choicesFrom([model, ...LIBRARY.map(([m]) => m)], headers).runs.get(model.path)
-    expect(run!.args.filter((arg) => !arg.startsWith('--'))).toEqual([model.path, ...parts])
+    expect(run!.args.filter((arg) => arg.startsWith('/'))).toEqual([model.path, ...parts])
+  })
+
+  it('runs Qwen-Image-Edit-2511 with the LoRAs made for it, none for its other versions, the second for angles alone', () => {
+    const lora = (name: string) => entry(`/m/${name}.safetensors`, { kind: 'lora', architecture: 'qwen-image' })
+    const loras = [
+      'Qwen-Image-Lightning-4steps-V2.0',
+      'Qwen-Image-Edit-2509-Lightning-4steps-V1.0-bf16',
+      'Qwen-Image-Edit-2511-Lightning-8steps-V1.0-bf16',
+      'Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16',
+      'qwen-image-edit-2511-multiple-angles-lora',
+    ]
+    const run = choicesFrom([QWEN, ...LIBRARY.map(([file]) => file), ...loras.map(lora)], ALL).runs.get(QWEN.path)!
+    expect(run).toMatchObject({ steps: 4, shift: 3, grid: 32, missing: [], bytes: 6 * 2 ** 30 })
+    expect(run.args.join(' ')).toContain('--model-args qwen_image_zero_cond_t=true')
+    expect(run.loras).toEqual([
+      { file: `/m/${loras[3]}.safetensors`, strength: 1 },
+      { file: `/m/${loras[4]}.safetensors`, strength: 0.9, task: 'camera-angle' },
+    ])
+  })
+
+  it('offers Qwen-Image-Edit-2511 for instructions and other angles, but on too small a card for neither', () => {
+    const offered = (gb: number) => choicesFrom([QWEN], ALL, [card(gb)]).models
+    expect(offered(8)).toEqual([
+      expect.objectContaining({
+        family: 'qwen-image-edit',
+        capabilities: ['instruct-edit', 'camera-angle'],
+        imageInputs: { mode: 'references', maxImages: 3 },
+        limits: { pixels: { native: 2 ** 20, max: 2 ** 20 }, grid: 32 },
+        lacking: ['Qwen2.5-VL 7B', 'Qwen2.5-VL 7B mmproj', 'Qwen-Image VAE', 'Lightning LoRA', 'Multiple-Angles LoRA'],
+      }),
+    ])
+    expect(offered(6)).toEqual([expect.objectContaining({ capabilities: [], note: 'Qwen-Image-Edit · 1.0 GB · 需要 8 GB 显存' })])
   })
 
   it('offers FLUX.2 klein 4B to draw from words and pictures and to edit, with no setting it was not made for', () => {
@@ -114,13 +165,6 @@ describe('the models sd-server runs', () => {
     ])
   })
 
-  const card = (gb: number, rest: Partial<GpuDevice> = {}): GpuDevice => ({
-    index: 0,
-    name: 'GPU',
-    vendor: 'nvidia',
-    totalBytes: gb * 2 ** 30,
-    ...rest,
-  })
   const MAC = { vendor: 'apple', unified: true } as const
   it.each<[string, GpuDevice[], number]>([
     ['on a card of 8 GB, following up to four pictures', [card(8)], 4],
@@ -202,6 +246,12 @@ describe('the models sd-server runs', () => {
       entry('/m/wan2.2_t2v_high_noise_14B_fp8_scaled.safetensors', ofWan),
       undefined,
       'Wan 2.2 A14B',
+    ],
+    [
+      'Qwen-Image-Edit from before 2511, which does not mark the time of its pictures',
+      entry('/m/x.gguf', { format: 'gguf', architecture: 'qwen-image-edit' }),
+      { architecture: 'qwen_image', ...tensors({ 'transformer_blocks.0.x': [1] }) },
+      'Qwen-Image-Edit 2511 以外的版本',
     ],
     [
       'SD 3.5 without its text encoders',

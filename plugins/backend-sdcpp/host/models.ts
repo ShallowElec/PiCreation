@@ -1,9 +1,9 @@
 /**
  * The models sd-server can run, among the app's model library, and the options that start it with each one's files.
- * A whole checkpoint of SD 1.5, SDXL or SD 3 is one file. A Flux.1, FLUX.2 klein or Wan file holds the diffusion model
- * alone and runs with its text encoders and VAE beside it, which the library has as files of their own: they are told
- * apart by their headers, and by family or file name where a header does not say (Flux.1's VAE from SD 3's, which has
- * its shapes). The library does not open GGUF files, so their family is what their header says, else their file name;
+ * A whole checkpoint of SD 1.5, SDXL or SD 3 is one file. A Flux.1, FLUX.2 klein, Qwen-Image-Edit or Wan file holds the
+ * diffusion model alone and runs with its text encoders and VAE beside it, which the library has as files of their own:
+ * they are told apart by their headers, and by family or file name where a header does not say (Flux.1's VAE from SD
+ * 3's, which has its shapes). The library does not open GGUF files, so their family is what their header says, else their file name;
  * one of neither runs as a whole checkpoint, as sd.cpp's own conversions are, named as the user named it. A model whose
  * parts are not all there is still listed, saying which are missing, so the user sees what to fetch; so is a variant
  * of a family this backend does not run yet, such as Wan's image-to-video models, saying what it is, and one that needs
@@ -16,10 +16,19 @@ import { GIB, gib, picturesOn, tooSmall, type Least } from './memory.ts'
 
 type Tensors = Header['tensors']
 
+/** A LoRA a model runs with, for every request or only for those of a task. */
+interface Lora {
+  file: string
+  strength: number
+  task?: Capability
+}
+
 /** A file a family's diffusion model runs with, and the sd-server option that loads it. */
 interface Part {
   name: string
-  option: string
+  /** None for a LoRA, which sd-server finds in a folder and each request names. */
+  option?: string
+  lora?: Pick<Lora, 'strength' | 'task'>
   kind: ModelKind
   /** Whether a file with this header is one; undefined when it does not say, as a part of another family has it too. */
   told(header: Header): boolean | undefined
@@ -110,6 +119,45 @@ const FLUX2_VAE: Part = {
   told: ({ tensors }) => tensors && has(tensors, 'bn.running_mean') && has(tensors, 'encoder.'),
   named: (m) => named(m, /flux[-_. ]?2/i),
 }
+/** What Qwen-Image-Edit reads its words with. A GGUF file of it leaves out the half that sees pictures, which is one of its own. */
+const QWEN25_VL: Part = {
+  name: 'Qwen2.5-VL 7B',
+  option: '--llm',
+  kind: 'text-encoder',
+  told: (header) => header.architecture === 'qwen2vl' && knows(152064, 3584)(header),
+  named: (m) => named(m, /qwen[-_ ]?2[._]5[-_ ]?vl[-_ ]?7b/i) && !named(m, /mmproj/i),
+}
+const QWEN25_VL_VISION: Part = {
+  name: 'Qwen2.5-VL 7B mmproj',
+  option: '--llm_vision',
+  kind: 'text-encoder',
+  told: ({ architecture, tensors }) => architecture === 'clip' && shapeOf(tensors, /^mm\.2\.weight$/)?.[0] === 3584,
+  named: (m) => named(m, /mmproj/i) && named(m, /qwen[-_ ]?2[._]5[-_ ]?vl[-_ ]?7b/i),
+}
+/** Trained on from Wan 2.1's, whose shapes it has. */
+const QWEN_IMAGE_VAE: Part = {
+  name: 'Qwen-Image VAE',
+  option: '--vae',
+  kind: 'vae',
+  told: latents(16, 5),
+  named: (m) => named(m, /qwen[-_ ]?image[-_ ]?vae/i),
+}
+/** The LoRA that brings Qwen-Image-Edit-2511 down from forty steps to four; those of its other versions are not for it. */
+const LIGHTNING: Part = {
+  name: 'Lightning LoRA',
+  kind: 'lora',
+  lora: { strength: 1 },
+  told: () => undefined,
+  named: (m) => named(m, /edit[-_ ]?2511.*lightning.*4[-_ ]?steps?/i),
+}
+const ANGLES: Part = {
+  name: 'Multiple-Angles LoRA',
+  kind: 'lora',
+  // As its page recommends.
+  lora: { strength: 0.9, task: 'camera-angle' },
+  told: () => undefined,
+  named: (m) => named(m, /edit[-_ ]?2511.*multiple[-_ ]?angles/i),
+}
 /** Every Wan model but Wan 2.2 TI2V 5B decodes with the Wan 2.1 VAE; that one's own has 48 channels. */
 const WAN_VAE: Part = {
   name: 'Wan 2.1 VAE',
@@ -183,21 +231,29 @@ function wanVariant(m: ModelEntry, tensors: Tensors): string | undefined {
   return undefined
 }
 
+/** Qwen-Image-Edit from 2511 on takes the pictures it edits in at a time of their own, which its files mark. */
+const qwenEditVariant = (_: ModelEntry, tensors: Tensors) =>
+  has(tensors, '__index_timestep_zero__') ? undefined : 'Qwen-Image-Edit 2511 以外的版本'
+
 interface Family {
   name: string
   kind: 'image' | 'video'
   /** How its own file loads: as a whole checkpoint, or as the diffusion model beside its parts. */
   option: '--model' | '--diffusion-model'
   parts: Part[]
+  /** Options it always runs with. */
+  options?: string[]
   /** Width and height are multiples of this, the latent's scale times the model's patch size. */
   grid: number
   /** It is guidance-distilled, as Flux dev is: the recipe's CFG is its distilled guidance, and real CFG stays 1. */
   distilled?: boolean
   /** The steps it was distilled to: it samples with these and its own schedule, and no setting of the recipe's has a say. */
   steps?: number
+  /** The shift it samples with, when not its own. */
+  shift?: number
   /** What it needs of the card's memory at least, for one kept within what is free (memory.ts). */
   least?: Least
-  /** What it does, when not the catalog's; the first is what one that does not run here is listed as. */
+  /** What it does, when not the catalog's; one that does not run here is listed for what it draws from words alone. */
   capabilities?: Capability[]
   imageInputs?: { mode: 'references'; maxImages: number }
   takes?: ModelChoice['takes']
@@ -223,7 +279,7 @@ const WAN: Limits = {
   durations: [1, 2, 3, 4, 5],
 }
 
-/** The most FLUX.2 klein 4B is asked to draw at once, which is what it draws best at too. */
+/** The most FLUX.2 klein 4B and Qwen-Image-Edit are asked to draw at once, which is what they draw best at too. */
 const MEGAPIXEL = 1024 * 1024
 
 /** The library's families of the models this backend runs, by the ids ComfyUI-GGUF's headers use too. */
@@ -254,6 +310,23 @@ const FAMILIES: Record<string, Family> = {
     limits: { pixels: { native: MEGAPIXEL, max: MEGAPIXEL } },
     variant: flux2Variant,
   },
+  'qwen-image-edit': {
+    name: 'Qwen-Image-Edit',
+    kind: 'image',
+    option: '--diffusion-model',
+    parts: [QWEN25_VL, QWEN25_VL_VISION, QWEN_IMAGE_VAE, LIGHTNING, ANGLES],
+    options: ['--model-args', 'qwen_image_zero_cond_t=true'],
+    // sd.cpp takes the pictures it edits in at multiples of 32, so one drawn on a finer grid would be shifted against them.
+    grid: 32,
+    steps: 4,
+    shift: 3,
+    least: { free: 7 * GIB, shared: 32 * GIB },
+    capabilities: ['instruct-edit', 'camera-angle'],
+    imageInputs: { mode: 'references', maxImages: 3 },
+    takes: ['prompt', 'seed', 'size'],
+    limits: { pixels: { native: MEGAPIXEL, max: MEGAPIXEL }, grid: 32 },
+    variant: qwenEditVariant,
+  },
   wan: {
     name: 'Wan',
     kind: 'video',
@@ -267,6 +340,12 @@ const FAMILIES: Record<string, Family> = {
 }
 
 const UNKNOWN_GGUF: Family = { name: 'GGUF', kind: 'image', option: '--model', parts: [], grid: 8 }
+
+/** The families a tensor of a GGUF file's gives away. */
+const TENSORS: [string, string][] = [
+  ['double_stream_modulation_img.', 'flux2'],
+  ['__index_timestep_zero__', 'qwen-image-edit'],
+]
 
 /** The families a GGUF file's name gives away, when its header names none. */
 const GGUF_NAMES: [RegExp, string][] = [
@@ -284,8 +363,10 @@ export interface Model {
   bytes: number
   grid: number
   distilled: boolean
-  /** The steps it samples with whatever the recipe says, for one distilled to them. */
+  /** The steps it samples with whatever the recipe says, for one distilled to them, and its shift when not its own. */
   steps?: number
+  shift?: number
+  loras?: Lora[]
   /** The most pixels it draws at once, when it has such a limit. */
   pixels?: number
   /** What it needs of the card's memory at least, when it is kept within what is free. */
@@ -330,9 +411,9 @@ function familyOf(m: ModelEntry, header: Header | undefined): { id?: string; fam
     return family && m.kind === (family.kind === 'video' ? 'video' : 'model') ? { id: m.architecture!, family } : null
   }
   // The folder a GGUF file is in says it is a model, not whether it makes pictures or videos. A Flux.2 file's header
-  // names it `flux`, or nothing, so its tensors are asked first.
-  const flux2 = has(header?.tensors, 'double_stream_modulation_img.') ? 'flux2' : undefined
-  const id = flux2 ?? m.architecture ?? header?.architecture ?? GGUF_NAMES.find(([pattern]) => named(m, pattern))?.[1]
+  // names it `flux`, or nothing, and Qwen-Image-Edit's as Qwen-Image, so its tensors are asked first.
+  const told = TENSORS.find(([name]) => has(header?.tensors, name))?.[1]
+  const id = told ?? m.architecture ?? header?.architecture ?? GGUF_NAMES.find(([pattern]) => named(m, pattern))?.[1]
   if (id) return FAMILIES[id] ? { id, family: FAMILIES[id] } : null
   return m.kind === 'other' ? null : { family: UNKNOWN_GGUF }
 }
@@ -352,18 +433,20 @@ export function choicesFrom(entries: ModelEntry[], headers: ReadonlyMap<string, 
     const tensors = header?.tensors
     const unsupported =
       family.encoder && tensors && !has(tensors, family.encoder) ? `${family.name} 的单独扩散模型` : family.variant?.(m, tensors)
-    const args = [family.option, m.path]
+    const args = [family.option, m.path, ...(unsupported ? [] : (family.options ?? []))]
+    const loras: Lora[] = []
     const missing: string[] = []
     let bytes = m.size
     for (const part of unsupported ? [] : family.parts) {
       const file = parts.get(part)
       if (!file) missing.push(part.name)
       else {
-        args.push(part.option, file.path)
+        if (part.option) args.push(part.option, file.path)
+        if (part.lora) loras.push({ file: file.path, ...part.lora })
         bytes += file.size
       }
     }
-    const { capabilities, imageInputs, takes, limits, steps, least } = family
+    const { capabilities, imageInputs, takes, limits, steps, shift, least } = family
     const needs = least && !unsupported ? tooSmall(devices, least) : undefined
     const lacking = !unsupported && !needs && missing.length > 0
     const said = unsupported ? [`暂不支持 ${unsupported}`] : needs ? [needs] : []
@@ -377,13 +460,14 @@ export function choicesFrom(entries: ModelEntry[], headers: ReadonlyMap<string, 
       file: m.path,
       ...(id ? { family: id } : {}),
       // One that does not run is listed for what it is, and no edit is to pick it as a model that can.
-      ...(capabilities ? { capabilities: unsupported || needs ? capabilities.slice(0, 1) : capabilities } : {}),
+      ...(capabilities ? { capabilities: unsupported || needs ? capabilities.filter((c) => c.startsWith('text-to-')) : capabilities } : {}),
       ...(imageInputs ? { imageInputs: { ...imageInputs, maxImages: picturesOn(devices, imageInputs.maxImages) } } : {}),
       ...(takes ? { takes } : {}),
       ...(limits ? { limits } : {}),
     })
     const run: Model = { name: m.card.name, kind: family.kind, args, bytes, grid: family.grid, distilled: !!family.distilled, missing }
-    const own = { ...(steps ? { steps } : {}), ...(limits?.pixels ? { pixels: limits.pixels.max } : {}), ...(least ? { least } : {}) }
+    const sampled = { ...(steps ? { steps } : {}), ...(shift ? { shift } : {}), ...(loras.length ? { loras } : {}) }
+    const own = { ...sampled, ...(limits?.pixels ? { pixels: limits.pixels.max } : {}), ...(least ? { least } : {}) }
     found.runs.set(m.path, { ...run, ...own, ...(unsupported ? { unsupported } : {}), ...(needs ? { needs } : {}) })
   }
   return found
