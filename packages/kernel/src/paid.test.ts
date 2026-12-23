@@ -614,13 +614,15 @@ describe('opening another project while a platform is still making a picture', (
   }, 60_000)
 })
 
-it.each<[string, Partial<typeof platform>, string, number]>([
-  ['lost', { stuck: 3 }, '已生成 3 张，第 4 张未生成', 4],
-  ['refused', { refuses: 3 }, '已生成 2 张，第 3 张失败：平台拒绝了请求（状态码 400）', 5],
+it.each<[string, string, Partial<typeof platform>, string, number, number | null]>([
+  ['lost', 'no budget', { stuck: 3 }, '已生成 3 张，第 4 张未生成', 4, null],
+  ['lost', 'no more in the budget', { stuck: 3 }, '已生成 3 张，第 4 张未生成', 4, 2.4],
+  ['refused', 'no budget', { refuses: 3 }, '已生成 2 张，第 3 张失败：平台拒绝了请求（状态码 400）', 5, null],
+  ['refused', 'no more in the budget', { refuses: 3 }, '已生成 2 张，第 3 张失败：平台拒绝了请求（状态码 400）', 5, 2.4],
 ])(
-  'a run of four pictures whose third was %s says which were not made, and makes and pays for those alone as it runs again',
-  async (_, trouble, message, orders) => {
-    const budget = { amount: 2.4, currency: 'USD' }
+  'a run of four pictures whose third was %s says which were not made, and makes and pays for those alone as it runs again, with %s',
+  async (_, __, trouble, message, orders, amount) => {
+    const budget = amount === null ? null : { amount, currency: 'USD' }
     await kernel.savePreferences({ ...(await kernel.session()).preferences, budget })
     const id = await add('picture', 4)
     Object.assign(platform, { says: 'completed', ...trouble })
