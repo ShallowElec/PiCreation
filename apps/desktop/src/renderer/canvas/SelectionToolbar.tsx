@@ -13,12 +13,13 @@ import * as act from '../actions'
 import * as icon from '../icons'
 import { useNarrow } from '../narrow'
 import { useEditSteps, useKeyOf, useMenu } from '../registry'
-import { holds, lostJob, useStore, type Store } from '../store'
+import { holds, useStore, type Store } from '../store'
 import { toScreen, type Rect } from './camera'
 import { cardActions, lined, type CardAction, type PictureVerbs } from './cardActions'
 import { IconMenu, MenuAction } from './controls'
 import { useStepChecks } from './EditLayer'
 import { toolbarSpot } from './geometry'
+import { useLostCheck } from './hooks/useCheck'
 import type { View } from './view'
 
 /** Screen px the toolbar keeps from what is selected. */
@@ -157,15 +158,15 @@ export function CardTools({ store, id, verbs }: { store: Store; id: string; verb
   useStore(store, (s) => holds(s, 'own'))
   useStore(store, (s) => s.backend)
   useStore(store, (s) => s.envs)
-  useStore(store, (s) => lostJob(s, id))
   useStore(store, (s) => s.preferences.exportFolder)
   // 继续 names what the steps out of date cost, once they are checked.
   const p = readImage(node)
   useStepChecks(store, id, p && staleSteps(stepChain(p)).length > 0 ? p : null, useEditSteps(store))
   const narrow = useNarrow()
   const key = useKeyOf(store)
+  const check = useLostCheck(store, id)
   if (!node) return null
-  const actions = cardActions(store, [id], verbs, key)
+  const actions = cardActions(store, [id], verbs, key, null, check)
   // On a phone, 图生视频 wins the last free spot over 做同款; if it is unavailable, 做同款 remains visible.
   const demoteSame = narrow && actions.some((a) => a.id === 'imageToVideo')
   return (

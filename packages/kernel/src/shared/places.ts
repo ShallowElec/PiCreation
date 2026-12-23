@@ -93,20 +93,32 @@ export const runPlacesSchema = z.object({
 
 /**
  * Something that costs money, for the person to press: the place to change to, left out where it is the same once more,
- * what the step or the picture costs there, when known, and what the run they start by it carries of that step.
+ * what the step or the picture costs there, when known, and what the run they start by it carries of that step. `all`
+ * is what each picture costs that it runs, where one press had started several and they stopped together: `cost` is
+ * theirs then.
  */
 export interface Offer extends ShownPrice {
   to?: string
   places: NamedPlaces
+  all?: Record<string, ShownPrice>
 }
 export const offerSchema = shownPriceSchema.extend({
   to: z.string().optional(),
   places: z.record(z.string(), placeSchema),
+  all: z.record(z.string(), shownPriceSchema).optional(),
 }) satisfies z.ZodType<Offer>
 
+/** The offer to run pictures `all` again, each at its price: money of one currency, or nobody knows what any costs. */
+export function offerOfAll(all: Record<string, ShownPrice>): Offer {
+  const [first, ...rest] = Object.values(all)
+  if (!rest.length) return { ...first, places: {} }
+  const amount = rest.reduce((sum, { cost }) => sum + (cost?.amount ?? 0), first?.cost?.amount ?? 0)
+  return { ...(first?.cost && { cost: { ...first.cost, amount } }), places: {}, all }
+}
+
 /** What the button of an offer says: 改用 fal · US$0.04; several steps may cost money of two currencies. */
-export const offerWords = ({ to, cost = [] }: { to?: string; cost?: Cost | Cost[] }): string =>
-  `${to === undefined ? '重试' : `改用 ${to}`} · ${[cost].flat().map(money).join(' + ') || '价格未知'}`
+export const offerWords = ({ to, cost = [], all }: { to?: string; cost?: Cost | Cost[]; all?: unknown }): string =>
+  `${to !== undefined ? `改用 ${to}` : all ? '全部重试' : '重试'} · ${[cost].flat().map(money).join(' + ') || '价格未知'}`
 
 /** That a step waits for an engine to start, in words for the person, and where it may go at once instead, for money. */
 export interface EngineWait {

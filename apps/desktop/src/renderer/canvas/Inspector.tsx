@@ -38,6 +38,7 @@ import {
 } from '@picreation/kernel/shared/image'
 import { stepsOf } from '@picreation/kernel/shared/steps'
 import type { Cell } from '@picreation/kernel/shared/sweep'
+import type { ShownPrice } from '@picreation/kernel/shared/places'
 import { currentValues, fieldPatch, fieldsProblem, listedModel, type FieldValue } from '@picreation/kernel/shared/modelFields'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import { recipeTriggers } from '@picreation/kernel/shared/triggers'
@@ -120,7 +121,7 @@ interface Props {
   picks: Record<string, ModelPick[]>
   setPicks(id: string, also: ModelPick[]): void
   /** Makes picture `id`'s sweep grid of `cells`, in a frame named `title`. */
-  sweep(id: string, cells: Cell[], title: string): void
+  sweep(id: string, cells: Cell[], title: string, prices: readonly (ShownPrice | undefined)[]): void
   /** The header's × (取消选择). */
   deselect(): void
   /** Opens the picture's page at its state `step`. */
@@ -387,7 +388,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
               others={others}
               setOthers={(also) => setPicks(id, also)}
               sweeping={[sweeping, (on) => store.set({ sweeping: on ? id : null })]}
-              sweep={(cells, title) => sweep(id, cells, title)}
+              sweep={(...grid) => sweep(id, ...grid)}
               locked={!mayEdit}
             />
           }
@@ -819,7 +820,7 @@ function CompareSection({
   others: ModelPick[]
   setOthers(others: ModelPick[]): void
   sweeping: readonly [boolean, (on: boolean) => void]
-  sweep(cells: Cell[], title: string): void
+  sweep(cells: Cell[], title: string, prices: readonly (ShownPrice | undefined)[]): void
   locked: boolean
 }) {
   const doc = useStore(store, (s) => s.doc)

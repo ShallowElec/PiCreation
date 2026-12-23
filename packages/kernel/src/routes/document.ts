@@ -164,6 +164,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
       })
     },
     check: (node, recipe, ctx) => current().check(node, accountOf(ctx.principal), recipe),
+    checkNew: (recipe, inputs, ctx) => current().checkNew(recipe, inputs, accountOf(ctx.principal)),
     pipeline: (node, result, ctx) => current().pipeline(node, accountOf(ctx.principal), result),
     engineEdit: (node, ctx) => {
       const s = current()

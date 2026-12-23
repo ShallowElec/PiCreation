@@ -35,7 +35,6 @@ import {
   runnableModels,
   shownResult,
   stillOf,
-  sumCosts,
   takes,
   unfitWords,
   wordsTaken,
@@ -90,7 +89,7 @@ import { BLOCKED, blockedTip, ORDERS_AGAIN, Stat, Unavailable } from '../ui/labe
 import { Meter } from '../ui/meters'
 import { Chip, RunMenu, Text } from './controls'
 import { JoinItems } from './EdgeChip'
-import { saidCost, useAgainCosts, useCheck, useEstimate, useFailure, useStepsCost } from './hooks/useCheck'
+import { pressCost, useAgainCosts, useCheck, useEstimate, useFailure, useStepsCost, type useNewCost } from './hooks/useCheck'
 import { useDrawn } from './prices'
 import type { NodeActions } from './ImageNode'
 import {
@@ -107,8 +106,6 @@ import {
 import {
   againWords,
   awayTip,
-  checked,
-  declared,
   DurationItems,
   Estimate,
   othersOf,
@@ -120,6 +117,7 @@ import {
   SwapModel,
   TierItems,
   useServerRate,
+  usualSeconds,
   WaitAgain,
   waiting,
   waitLabel,
@@ -266,13 +264,14 @@ function estimateText(e: Estimated | null, unknownCost = false): string | null {
 }
 
 /**
- * The estimate as the run button's tip says it after its word, time and cost both where known: a tight row hides the
- * estimate on the button, and the tip is where the card still tells it.
+ * The estimate as the run button's tip says it after its word, time and cost both where known, with the `rate` of the
+ * server's GPU for a member: a tight row hides the estimate on the button, and the tip is where the card still tells it.
  */
-function estimateTip(e: Estimated | null, unknownCost = false): string {
+function estimateTip(e: Estimated | null, unknownCost: boolean, rate: Cost | null): string {
   const parts = [
     ...(e?.seconds === undefined ? [] : [`约 ${Math.max(1, Math.round(e.seconds))} 秒`]),
     ...(e?.costs.length ? [costText(e.costs)] : unknownCost ? ['价格未知'] : []),
+    ...(e && rate ? [`${money(rate)}/显卡小时`] : []),
   ]
   return parts.length ? `，预计${parts.join('，')}` : ''
 }
@@ -1630,21 +1629,16 @@ function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance 
   // Until the backends answer there is no estimate at all: a part of one, the cost a place is known to charge without
   // the time its check tells, would read as the whole.
   const left = useStore(store, (s) => leftOf(s.runs.get(id), recipe.count))
-  const answered = blocked || needs || silent || input || refusal || !check ? null : checked(check, left)
-  // A platform whose check tells no time still has the time its model's runs here took, as a new picture's button says.
-  const usual = useStore(store, (s) => declared(s.backend, s.doc, recipe)?.seconds)
-  const making = answered && (answered.seconds === undefined && usual !== undefined ? { ...answered, seconds: usual } : answered)
   // A run makes the picture and then runs its edit steps that are on, up to the first that cannot run, so it takes and
   // costs both, and says neither until both are known.
-  const own = check?.[0]?.result
-  let estimated: RunCost | null = null
-  if (making && own && steps) {
-    const costs = sumCosts([...making.costs, ...steps.costs])
-    estimated = {
-      ...(making.seconds === undefined ? {} : { seconds: making.seconds + (steps.seconds ?? 0) }),
-      costs,
-      said: { [id]: saidCost(recipe, left, own, steps.places, costs) },
-    }
+  const answered = blocked || needs || silent || input || refusal || !steps ? null : pressCost(recipe, left, others, check, steps, backend)
+  // A platform whose check tells no time still has the time its model's runs here took, as a new picture's button says.
+  const usual = useStore(store, (s) => usualSeconds(s.backend, s.doc, recipe))
+  const seconds = answered?.seconds ?? usual
+  const estimated: RunCost | null = answered && {
+    ...(seconds === undefined ? {} : { seconds: seconds + (steps?.seconds ?? 0) }),
+    costs: answered.costs,
+    said: { [id]: answered.said },
   }
   const models = [recipe.model, ...others.map((o) => o.model)]
   const rate = useServerRate(store, models)
@@ -1653,9 +1647,9 @@ function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance 
   const lost = useStore(store, (s) => lostJob(s, id))
   useDrawn(store, lost ? null : estimated?.said)
   if (lost) {
-    return { lost, blocked: awayStop(lost), needs: null, input: null, refusal: undefined, estimated: null, unknownCost: false }
+    return { lost, blocked: awayStop(lost), needs: null, input: null, refusal: undefined, estimated: null, unknownCost: false, rate: null }
   }
-  return { lost, blocked, needs, input, refusal, estimated, unknownCost, stop: steps?.stop }
+  return { lost, blocked, needs, input, refusal, estimated, unknownCost, rate, stop: steps?.stop }
 }
 
 /**
@@ -2032,7 +2026,7 @@ export function useRunGo(
   others: ModelPick[],
 ) {
   const check = useRunCheck(store, id, recipe, made, others)
-  const { lost, blocked, needs, input, refusal, estimated, unknownCost } = check
+  const { lost, blocked, needs, input, refusal, estimated, unknownCost, rate } = check
   const label = lost ? waitLabel(lost) : runLabel(run, freshness, recipe)
   const estimate = estimateText(estimated, unknownCost)
   const inputLabel = !blocked && !needs && input ? inputShortLabel(input) : null
@@ -2046,7 +2040,7 @@ export function useRunGo(
   const left = leftOf(run, recipe.count)
   const rest = left < recipe.count && `只生成剩余的 ${left} ${recipe.output === 'image' ? '张' : '段'}`
   const does = [rest, again && ORDERS_AGAIN].filter(Boolean).join('，')
-  const about = lost ? `：${waitTip(lost)}` : `${does && `：${does}`}${estimateTip(estimated, unknownCost)}`
+  const about = lost ? `：${waitTip(lost)}` : `${does && `：${does}`}${estimateTip(estimated, unknownCost, rate)}`
   return { ...check, label, about, estimate, inputLabel, text }
 }
 
@@ -2217,23 +2211,37 @@ export function draftBlocker(info: BackendInfo, recipe: Recipe, envs: readonly E
   return runBlocker(info, recipe.model, envs)
 }
 
-/** What DraftGo's button shows: 生成 with what a run of `recipe` is declared to take and cost, or what fixes `blocked`. */
-export function draftText(
-  info: BackendInfo,
-  doc: ProjectDocument,
+/**
+ * What a new picture of `recipe` takes, as its backend declares it, and costs with its copies on the other models picked,
+ * as `cost` says, for its button: neither until the cost is known, and that the price is not where none is told.
+ */
+export function newEstimate(
+  store: Store,
   recipe: Recipe,
+  cost: ReturnType<typeof useNewCost>,
+): { estimated: Estimated | null; unknownCost: boolean } {
+  const { backend, doc } = store.state
+  const seconds = usualSeconds(backend, doc, recipe)
+  const models = [recipe.model, ...(cost?.said.copies ?? []).map((c) => c.model)]
+  return {
+    estimated: cost && { ...(seconds === undefined ? {} : { seconds }), costs: cost.costs },
+    unknownCost: !!cost && !cost.costs.length && !runsFree(backend, models),
+  }
+}
+
+/** What DraftGo's button shows: 生成 with what the picture takes and costs (`newEstimate`), or what fixes `blocked`. */
+export function draftText(
+  { estimated, unknownCost }: ReturnType<typeof newEstimate>,
   blocked: PlaceBlocker | null,
   issue?: string | null,
 ): RunText {
   if (blocked) return blockedText('生成', blocked)
   if (issue) return { word: inputShortLabel(issue), estimate: null }
-  const estimated = declared(info, doc, recipe)
-  const unknownCost = !!estimated && !estimated.costs.length && !runsFree(info, [recipe.model])
   return { word: '生成', estimate: estimateText(estimated, unknownCost) }
 }
 
 /**
- * The run button of a new picture not made yet: 生成 with what a run of `recipe` is declared to take and cost, or, while
+ * The run button of a new picture not made yet: 生成 with what a run of `recipe` takes and costs (`cost`), or, while
  * `blocked`, what keeps it from running (`blockedText`). `go` makes it, or goes to the fix. The fix may be its menu, open while
  * `menu` says: the way out of a workflow its server's owner declined (DeclinedMenu), whose 换成默认模型 puts the model in
  * by `put`, or, while nothing at all can run, the ways to start (StartMenu), whose start the card then waits on to run.
@@ -2243,6 +2251,7 @@ export function draftText(
 export function DraftGo({
   store,
   recipe,
+  cost,
   blocked,
   issue,
   go,
@@ -2253,6 +2262,7 @@ export function DraftGo({
 }: {
   store: Store
   recipe: Recipe
+  cost: ReturnType<typeof useNewCost>
   blocked: PlaceBlocker | null
   issue?: string | null | undefined
   apart?: boolean
@@ -2262,15 +2272,16 @@ export function DraftGo({
   put(model: string): void
 }) {
   const backend = useStore(store, (s) => s.backend)
-  const doc = useStore(store, (s) => s.doc)
-  const rate = useServerRate(store, [recipe.model])
+  // The time is that of the runs of it in the project.
+  useStore(store, (s) => s.doc)
+  const rate = useServerRate(store, [recipe.model, ...(cost?.said.copies ?? []).map((c) => c.model)])
   const key = useKeyOf(store)
   const at = useRef<HTMLSpanElement>(null)
   const inputLabel = !blocked && issue ? inputShortLabel(issue) : null
-  const estimated = blocked || inputLabel ? null : declared(backend, doc, recipe)
-  const unknownCost = !!estimated && !estimated.costs.length && !runsFree(backend, [recipe.model]) && !rate
+  const { estimated, unknownCost: unknown } = newEstimate(store, recipe, blocked || inputLabel ? null : cost)
+  const unknownCost = unknown && !rate
   const estimate = estimateText(estimated, unknownCost)
-  const tip = blocked?.reason ?? (inputLabel ? issue : null) ?? `生成${estimateTip(estimated, unknownCost)} ${key('run')}`
+  const tip = blocked?.reason ?? (inputLabel ? issue : null) ?? `生成${estimateTip(estimated, unknownCost, rate)} ${key('run')}`
   const took = estimate && <span className="card2d-estimate">{estimate}</span>
   return (
     <>

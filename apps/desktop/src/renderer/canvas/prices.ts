@@ -5,12 +5,15 @@
 import type { RunState } from '@picreation/kernel/shared/api'
 import type { ShownPlaces, ShownPrice } from '@picreation/kernel/shared/places'
 import { useLayoutEffect } from 'react'
+import type { ModelPick } from '../actions'
 import type { Store } from '../store'
 
 /** What a button says that running a picture costs: making it, left out where it names no price of that, and the edit steps the run comes to after. */
 export interface SaidCost {
   price?: ShownPrice | undefined
   steps: ShownPlaces
+  /** What it says that a copy costs with each other model picked beside its own (对比), left out where it names no price of one. */
+  copies?: readonly (ModelPick & { price?: ShownPrice | undefined })[]
 }
 /** By picture. */
 export type SaidCosts = Readonly<Record<string, SaidCost>>

@@ -1,4 +1,3 @@
-import type { ShownPrice } from '@picreation/kernel/shared/places'
 import { useLayoutEffect, useRef, type RefObject } from 'react'
 import type { Draft, ModelPick } from '../../actions'
 import type { Store } from '../../store'
@@ -9,6 +8,7 @@ import type { EditPage } from '../hooks/useEditPage'
 import type { GestureState } from '../hooks/usePointerGestures'
 import type { DropZones } from '../ImageNode'
 import { DraftCard } from '../NodeCard'
+import type { SaidCost } from '../prices'
 import type { Picture } from './NodesLayer'
 
 const ignore = () => undefined
@@ -38,7 +38,7 @@ export function BarsLayer({
   drop: DropZones | null
   takes: string | null
   changeDraft(update: (d: Draft) => Draft): void
-  finishDraft(start: boolean, others: ModelPick[], price?: ShownPrice): void
+  finishDraft(start: boolean, others: ModelPick[], cost?: SaidCost): void
   cancelDraft(): void
   /** Escape in its description: the draft is left as a press away from it leaves it. */
   leaveDraft(): void

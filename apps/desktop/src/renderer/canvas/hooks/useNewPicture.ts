@@ -1,23 +1,25 @@
-import { fitChange, runnableModels, type Recipe, type Socket } from '@picreation/kernel/shared/image'
-import { priceOf, type ShownPrice } from '@picreation/kernel/shared/places'
+import { fitChange, PROMPT, runnableModels, type Input, type Recipe, type Socket } from '@picreation/kernel/shared/image'
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import * as act from '../../actions'
 import { jump } from '../../places/places'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
 import { cardInputIssue, draftBlocker, engineWay, startsFrom } from '../CardControls'
-import { declaredCost } from '../RecipeBar'
+import type { SaidCost } from '../prices'
+import { useNewCost } from './useCheck'
 
 /**
  * A new picture's `recipe` while it is written, on its card (DraftCard) or on the empty canvas (Starters): the model it
  * is given once one can run, what keeps it from being made, and what its 生成 button does, which `runKey` holds while
- * it shows, so Ctrl+Enter does it too with the keys elsewhere. `create` makes the picture at the price the button shows
- * (DraftGo); `inputs` are the roles it is fed in. `picked` says that the person had picked its model before it showed here.
+ * it shows, so Ctrl+Enter does it too with the keys elsewhere. `create` makes the picture, and a copy with each of
+ * `others`, at what the button says that they cost (`cost`, DraftGo), nothing while it says none; `inputs` are what feeds
+ * it, by role. `picked` says that the person had picked its model before it showed here.
  */
 export function useNewPicture({
   store,
   recipe,
   picked,
+  others = [],
   inputs,
   change,
   create,
@@ -26,9 +28,10 @@ export function useNewPicture({
   store: Store
   recipe: Recipe
   picked?: boolean | undefined
-  inputs: readonly Socket[]
+  others?: readonly act.ModelPick[]
+  inputs: readonly { from: string; role: Socket }[]
   change(update: (recipe: Recipe) => Recipe): void
-  create(price: ShownPrice): void
+  create(cost: SaidCost | undefined): void
   runKey?: RefObject<(() => void) | null> | undefined
 }) {
   const backend = useStore(store, (s) => s.backend)
@@ -51,7 +54,17 @@ export function useNewPicture({
     latest.current((r) => fitChange(r, { model, tier }, store.state.backend))
   }, [refill, store])
   const blocked = draftBlocker(backend, recipe, envs)
-  const issue = cardInputIssue(backend, recipe, inputs)
+  const issue = cardInputIssue(
+    backend,
+    recipe,
+    inputs.map((i) => i.role),
+  )
+  const cost = useNewCost(
+    store,
+    recipe,
+    others,
+    inputs.flatMap(({ from, role }): Omit<Input, 'asset'>[] => (role === PROMPT ? [] : [{ role, node: from }])),
+  )
   const starts = startsFrom(backend, blocked)
   // Its run button's menu: the way out of a workflow its server's owner declined, where nothing changes the recipe until
   // 换成默认模型 there is picked, or the ways to start while nothing can run. It closes once neither is the fix.
@@ -66,7 +79,7 @@ export function useNewPicture({
         toast(issue)
         return
       }
-      create(priceOf(recipe, recipe.count, declaredCost(backend, recipe)))
+      create(cost?.said)
     } else if (blocked.fix === 'choose') choosing[1](true)
     else if (blocked.fix === 'swap' || starts) setMenu(true)
     // A workflow that waits for its server's owner has nothing for the person to do.
@@ -84,6 +97,7 @@ export function useNewPicture({
     choosing,
     menu: [menuOpen, setMenu] as const,
     go,
+    cost,
     /** Something can run and the recipe has its model, whether that one can run or not. */
     ready: runnable.length > 0 && !refill,
   }

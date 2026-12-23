@@ -1,7 +1,7 @@
 import { readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, type Locator, type Page } from '@playwright/test'
-import { aimInput, draftAt, launch, makePicture, newHome, node, openSample, stillCamera, test, TWO_RUNS } from './app'
+import { aimInput, draftAt, launch, makeAt, makePicture, newHome, node, openSample, stillCamera, test, TWO_RUNS } from './app'
 
 /** The page's persistent tool or state panel at the right edge. */
 const panelOf = (window: Page) => window.getByRole('complementary', { name: '编辑面板' })
@@ -307,7 +307,7 @@ async function focusedVideo(window: Page) {
   await window.getByRole('menuitemradio', { name: '视频' }).click()
   await draft.locator('.card2d-field').click()
   await window.keyboard.type('海浪')
-  await window.keyboard.press('Enter')
+  await makeAt(window, '¥1.00')
   await expect(window.locator('.node', { has: window.locator('video[aria-label="海浪"]') })).toBeVisible()
   await window.keyboard.press('Enter')
   await expect(mainOf(window).locator('video')).toHaveCount(1)
@@ -521,7 +521,7 @@ test('a failed 补帧 keeps its reason in the page panel while the clip controls
     await window.getByRole('menuitemradio', { name: '视频' }).click()
     await draft.locator('.card2d-field').click()
     await window.keyboard.type('海浪')
-    await window.keyboard.press('Enter')
+    await makeAt(window, '¥1.00')
     const video = window.locator('.node video[aria-label="海浪"]')
     await expect(video).toHaveAttribute('src', /^assets\//)
     // The demo engine reads only the clips it made, so the clip's file, overwritten, fails its 补帧.

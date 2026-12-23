@@ -10,6 +10,7 @@ import {
   runRecipe,
   stepChain,
   sumCosts,
+  type Input,
   type Recipe,
 } from '@picreation/kernel/shared/image'
 import { priceOf, type JobCheck, type ShownPlaces } from '@picreation/kernel/shared/places'
@@ -24,7 +25,7 @@ import { lostJob, useStore, type Store } from '../../store'
 import { stateTip } from '../../ui/labels'
 import { useStepChecks } from '../EditLayer'
 import { offered, type SaidCost } from '../prices'
-import type { RunCost } from '../RecipeBar'
+import { checked, mayCharge, type Estimated, type RunCost } from '../RecipeBar'
 import {
   blockerWords,
   checkStepsOnce,
@@ -116,15 +117,98 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
   return result?.key === key ? result.checks : null
 }
 
+/** The check of picture `id` while its run button only waits for a job it lost, for the 重新生成 beside it in the menus. */
+export function useLostCheck(store: Store, id: string | undefined): ModelCheck[] | null {
+  const lost = useStore(store, (s) => id !== undefined && lostJob(s, id) !== undefined)
+  return useCheck(store, lost && id !== undefined ? id : '', NO_OTHERS)
+}
+const NO_OTHERS: act.ModelPick[] = []
+
 /**
- * What a button that makes picture of `recipe`, `count` of them, says it costs, where the backend checked it as `one` and
- * its edit steps go to `steps`; `costs` is all the button names. A picture whose price is not known is told so only by a
- * button that names no price at all (价格未知).
+ * What a button that makes `count` of `recipe` says that they cost, where the backend checked it as `one`; `costs` is all
+ * the button names. A price that is not known is told only by a button that names none at all (价格未知).
  */
-export const saidCost = (recipe: Recipe, count: number, one: JobCheck, steps: ShownPlaces, costs: Cost[]): SaidCost => ({
-  ...((one.cost || one.rate || !costs.length) && { price: priceOf(recipe, count, one) }),
+const saidPrice = (recipe: Recipe, count: number, one: JobCheck, costs: Cost[]): Pick<SaidCost, 'price'> =>
+  one.cost || one.rate || !costs.length ? { price: priceOf(recipe, count, one) } : {}
+
+/** What such a button says of a picture whose edit steps go to `steps`. */
+const saidCost = (recipe: Recipe, count: number, one: JobCheck, steps: ShownPlaces, costs: Cost[]): SaidCost => ({
+  ...saidPrice(recipe, count, one, costs),
   steps,
 })
+
+/**
+ * What the run button of a picture of `recipe` says that its press costs: `count` of it, checked as the first of `checks`,
+ * and a whole copy with each of `others`, checked as the rest are; `after` is what the edit steps that run after it come
+ * to. Null while one of the checks has not answered.
+ */
+export function pressCost(
+  recipe: Recipe,
+  count: number,
+  others: readonly act.ModelPick[],
+  checks: readonly Pick<ModelCheck, 'result'>[] | null,
+  after: StepsCount,
+  backend: BackendInfo,
+): (Estimated & { said: SaidCost }) | null {
+  const [own, ...copies] = checks ?? []
+  if (!checks || !own) return null
+  const making = checked(checks, [count, ...others.map(() => recipe.count)])
+  const costs = sumCosts([...making.costs, ...after.costs])
+  const said = saidCost(recipe, count, own.result, after.places, costs)
+  const each = others.map((pick, i) => {
+    const one = copies[i]?.result
+    return { ...pick, ...(one && saidPrice(fitChange(recipe, pick, backend), recipe.count, one, costs)) }
+  })
+  return { ...making, costs, said: { ...said, ...(each.length && { copies: each }) } }
+}
+
+/**
+ * What the button of a picture that is only being written says that it costs, by the checks of the places it runs on, as
+ * its card's will: `recipe`, a copy with each of `others`, and the pictures `inputs` feed them. A place that charges
+ * nothing is not asked. Null until all have answered as the recipe is now, and where one would refuse it. Its words
+ * decide no price, so writing them asks nothing anew.
+ */
+export function useNewCost(
+  store: Store,
+  recipe: Recipe,
+  others: readonly act.ModelPick[],
+  inputs: readonly Omit<Input, 'asset'>[],
+): { costs: Cost[]; said: SaidCost } | null {
+  const backend = useStore(store, (s) => s.backend)
+  const recipes = [recipe, ...others.map((pick) => fitChange(recipe, pick, backend))]
+  const models = recipes.map((r) => r.model)
+  const paid = models.map((model) => mayCharge(backend, model))
+  const key = JSON.stringify([recipes.map((r) => ({ ...r, prompt: '', negative: '' })), inputs, placesKey(backend, models)])
+  const [result, setResult] = useState<{ key: string; checks: JobCheck[] } | null>(null)
+  const asks = paid.includes(true)
+  useEffect(() => {
+    if (!asks) return
+    let live = true
+    const timer = setTimeout(() => {
+      const checks = recipes.map((r, i) => (paid[i] ? api.checkNew(r, [...inputs]) : Promise.resolve({ ok: true })))
+      Promise.all(checks).then(
+        (answers) => live && setResult({ key, checks: answers }),
+        // Its run says what is wrong there, before it orders anything.
+        () => live && setResult(null),
+      )
+    }, CHECK_AFTER_MS)
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` holds what the checks depend on
+  }, [key, asks])
+  const checks = asks ? (result?.key === key ? result.checks : null) : recipes.map(() => ({ ok: true }))
+  if (!checks?.every((c) => c.ok)) return null
+  return pressCost(
+    recipe,
+    recipe.count,
+    others,
+    checks.map((c) => ({ result: c })),
+    NO_STEPS,
+    backend,
+  )
+}
 
 /**
  * What running each of pictures `ids` once, as it is, would take and cost all together, as their 全部生成 does: the

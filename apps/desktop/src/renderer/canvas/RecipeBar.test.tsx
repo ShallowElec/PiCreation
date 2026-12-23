@@ -4,7 +4,7 @@ import type { BackendInfo, BackendSummary, Contribution, RunState, Session } fro
 import type { MachineInfo, MachineState } from '@picreation/kernel/shared/calls/machines'
 import { defaultRecipe, IMAGE, PROMPT, readImage, type Recipe } from '@picreation/kernel/shared/image'
 import type { LibraryEntry } from '@picreation/kernel/shared/models'
-import type { ShownPrice } from '@picreation/kernel/shared/places'
+import type { JobCheck, ShownPrice } from '@picreation/kernel/shared/places'
 import { chain } from '@picreation/kernel/shared/steps'
 import { TEXT, type TextMode } from '@picreation/kernel/shared/text'
 import { useState } from 'react'
@@ -22,7 +22,7 @@ import { CANVAS, placeAt } from '../places/places'
 import { useDraft, type DraftState } from './hooks/useDraft'
 import { NOTHING } from './hooks/useScene'
 import { DraftCard, PictureCard } from './NodeCard'
-import { CompareMenu, declared, RemovePart, shapeOf, SizeItems, statusOf, TierItems, useQueuePlace } from './RecipeBar'
+import { CompareMenu, RemovePart, shapeOf, SizeItems, statusOf, TierItems, useQueuePlace } from './RecipeBar'
 import { noteStepChecks, runStepOf, stepChecksKey } from './stepState'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
@@ -974,26 +974,47 @@ it.each([
   expect(statusOf({ node: 'n1', state: 'running', kind, progress: 0.5 }, 'fresh')?.text).toBe(text)
 })
 
-it.each([
-  ['a run', 'run', 'image', 0.5],
-  ['a second of a video, for each second it lasts', 'second', 'video', 0.5 * 5],
-  ['a megapixel, for those of its size', 'megapixel', 'image', 0.5 * 2],
-] as const)('a new picture’s run button tells the price of %s', (_, per, output, amount) => {
-  const priced = { ...model('m', 'local'), prices: [{ tier: 'high', per, amount: 0.5, currency: 'CNY' }] }
-  const info = { ...reported(true), models: [priced] } as unknown as BackendInfo
-  const recipe = { ...defaultRecipe({ model: 'm', tier: 'high', width: 1024, height: 2048, count: 1 }, info, '猫'), output, duration: 5 }
-  expect(declared(info, { nodes: {}, edges: {} }, recipe)?.costs).toEqual([{ amount, currency: 'CNY' }])
+/** A first run's page whose one model `sketch` runs on a platform that declares 0.13 for a picture of its first size. */
+function onPlatform() {
+  const store = firstRun()
+  const prices = [{ tier: 'high', per: 'run', amount: 0.13, currency: 'USD' }]
+  const backends = [{ id: 'local', name: '云端', plugin: 'p', ready: true, cloud: true, offers: offered }]
+  store.set({ backend: { ...reported(true), models: [{ ...model('sketch', 'local'), prices }], backends } as unknown as BackendInfo })
+  return store
+}
+const large = { model: 'sketch', tier: 'high', width: 2048, height: 2048, count: 2 }
+
+it.each<[string, JobCheck, string]>([
+  ['what its platform asks for one of its size, as its card’s will', { ok: true, cost: { amount: 0.23, currency: 'USD' } }, 'US$0.46'],
+  ['that the price is not known where its platform names none', { ok: true }, '价格未知'],
+])('a new picture’s run button says %s, once asked', async (_, answer, says) => {
+  vi.useFakeTimers()
+  const store = onPlatform()
+  const asked = vi.spyOn(api, 'checkNew').mockClear().mockResolvedValue(answer)
+  const { page, seen } = drafting(store, { recipe: { ...act.newRecipe(store, '猫'), ...large } })
+  await page.settle()
+  const before = page.text().includes('US$') || page.text().includes('价格未知')
+  await page.settle(() => vi.advanceTimersByTime(400))
+  // Its words decide no price, so more of them ask nothing anew and leave the price there.
+  await page.settle(() => seen.change((d) => ({ ...d, recipe: { ...d.recipe, prompt: '雾中的猫' } })))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect({ before, says: page.text().includes(says), asked: asked.mock.calls.map(([r]) => [r.width, r.count]) }).toEqual({
+    before: false,
+    says: true,
+    asked: [[2048, 2]],
+  })
 })
 
-it('a new picture’s run button tells the price of the platform its model runs on, not of the first that offers it', () => {
-  const at = (backend: string, amount: number) => ({
-    ...model('m', backend),
-    prices: [{ tier: 'high', per: 'run', amount, currency: 'CNY' }],
-  })
-  const info = { ...reported(true), models: [at('local', 0.5), at('cloud', 0.2)], runsOn: { m: 'cloud' } } as unknown as BackendInfo
-  info.backends = info.backends.map(({ missing: _, ...b }) => b)
-  const recipe = defaultRecipe({ model: 'm', tier: 'high', width: 64, height: 64, count: 2 }, info, '猫')
-  expect(declared(info, { nodes: {}, edges: {} }, recipe)?.costs).toEqual([{ amount: 0.4, currency: 'CNY' }])
+it('a new picture on this computer is ready to press at once, no price asked for', async () => {
+  const store = firstRun()
+  store.set({ backend: reported(true) })
+  const asked = vi.spyOn(api, 'checkNew').mockClear()
+  const create = vi.fn()
+  const { page } = drafting(store, { recipe: { ...act.newRecipe(store, '猫'), model: 'sketch', tier: 'high' }, create })
+  await page.settle()
+  await page.click('生成')
+  expect([create.mock.calls.length, asked.mock.calls.length]).toEqual([1, 0])
 })
 
 /** A picture's edit steps `ids`, none run yet, each a 局部重绘, and how they are named. */
@@ -1109,18 +1130,21 @@ function Drafts({ store, see }: { store: Store; see(now: DraftState): void }) {
       draft={draft}
       rect={ghost}
       change={drafting.changeDraft}
-      create={(start, others, price) => void drafting.finishDraft(start, others, price)}
+      create={(start, others, cost) => void drafting.finishDraft(start, others, cost)}
       cancel={drafting.cancelDraft}
       leave={() => void drafting.leaveDraft()}
     />
   ) : null
 }
 
-it.each<[string, boolean, act.ModelPick[], Record<string, ShownPrice>]>([
-  ['pressed carries the price its button said', true, [], { a: { cost: { amount: 1, currency: 'CNY' } } }],
-  ['compared with another model carries it too', true, [{ model: 'other', tier: 'high' }], { a: { cost: { amount: 1, currency: 'CNY' } } }],
+const yuan = (amount: number): ShownPrice => ({ cost: { amount, currency: 'CNY' } })
+const other = { model: 'other', tier: 'high' }
+it.each<[string, 'once' | 'early' | false, act.ModelPick[], Record<string, ShownPrice>, (ShownPrice | undefined)[]?]>([
+  ['pressed carries the price its button said', 'once', [], { a: yuan(1) }],
+  ['compared with another model carries what its button said of each', 'once', [other], { a: yuan(1) }, [yuan(0.4)]],
+  ['pressed before its button says a price carries none', 'early', [other], {}, [undefined]],
   ['started by itself, as a model can run at last, carries none, which nobody agreed to', false, [], {}],
-])('a new picture %s', async (_, pressed, also, prices) => {
+])('a new picture %s', async (_, pressed, also, prices, copies) => {
   const store = firstRun()
   store.set({ rev: 1 })
   const priced = (id: string) => ({ ...model(id, 'local'), prices: [{ tier: 'high', per: 'run', amount: 0.5, currency: 'CNY' }] })
@@ -1135,18 +1159,24 @@ it.each<[string, boolean, act.ModelPick[], Record<string, ShownPrice>]>([
     return { ok: true, rev: 1, result: { id: 'a' } }
   })
   const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+  const asks = async (r: Recipe) => ({ ok: true, ...yuan(r.model === 'other' ? 0.2 : 0.5) })
+  vi.spyOn(api, 'checkNew').mockImplementation(asks as typeof api.checkNew)
+  vi.useFakeTimers()
   let drafting = {} as DraftState
   const page = mount(<Drafts store={store} see={(now) => (drafting = now)} />)
   const recipe = { ...act.newRecipe(store, '雾中灯塔'), ...(pressed && { model: 'sketch', tier: 'high' }), count: 2 }
   await page.settle(() => drafting.startDraft({ x: 0, y: 0 }, [], recipe))
   await page.settle(() => drafting.changeDraft((d) => ({ ...d, also })))
+  if (pressed === 'once') await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
   if (pressed) await page.fire('click', 'card2d-run')
   else {
     await page.settle(() => awaitStart(store, { call: new Promise(() => undefined) }))
     await page.settle(() => store.set({ backend: able }))
   }
   await page.settle()
-  expect(run.mock.calls.map(([ids, options]) => [ids, options?.prices ?? {}])).toEqual([[['a'], prices]])
+  const [ids, options] = run.mock.calls[0] ?? []
+  expect([run.mock.calls.length, ids, options?.prices ?? {}, options?.planned?.map((p) => p.price)]).toEqual([1, ['a'], prices, copies])
 })
 
 it('a new picture run with a model picked in 对比 that needs the words it lacks flashes ⚙ and marks that model in 对比', async () => {

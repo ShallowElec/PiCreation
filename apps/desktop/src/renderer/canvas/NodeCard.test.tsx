@@ -944,6 +944,21 @@ it.each<[string, number | null, boolean, string]>([
   expect({ passes: page.text().includes('采样 1/2'), eta: /约 (\d+) 秒/.exec(page.text())?.[1] }).toEqual({ passes, eta })
 })
 
+it('the card of the picture selected that stopped for several offers to go on with all, each at its price, beside its own run button', async () => {
+  const usd = (amount: number) => ({ cost: { amount, currency: 'USD' } })
+  const started = vi.spyOn(api, 'run').mockResolvedValue({})
+  const [one, other] = [picture({ results: [] }), { ...picture({ results: [] }), id: 'n2' }]
+  const retry = { ...usd(1.6), places: {}, all: { n1: usd(0.16), n2: usd(1.44) } }
+  const message = '3 张未生成，共约 US$1.60。运行前显示的是 US$0.48'
+  const store = caughtUp(storeWith(one, [{ node: 'n1', state: 'failed', kind: 'generate', message, retry }]))
+  store.set({ doc: { ...store.state.doc, nodes: { n1: one, n2: other } } })
+  const page = mount(soloCard(store))
+  await page.settle()
+  await page.click('全部重试 · US$1.60')
+  await page.settle()
+  expect(started.mock.calls).toEqual([[['n1', 'n2'], { prices: { n1: usd(0.16), n2: usd(1.44) } }]])
+})
+
 it('a card making 3 pictures that an edit step comes after says ×3 while it makes them', async () => {
   vi.useFakeTimers()
   vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [] }])
@@ -2550,6 +2565,8 @@ it('a draft card mirrors formal input controls, drop zones, required blocking, a
   expect(create).not.toHaveBeenCalled()
 
   // Wired first frame on unpriced cloud shows 价格未知; explicit zero price shows 免费.
+  vi.useFakeTimers()
+  const asked = vi.spyOn(api, 'checkNew').mockResolvedValue({ ok: true })
   const wired = mount(
     <DraftCard
       store={storeMissing}
@@ -2561,7 +2578,7 @@ it('a draft card mirrors formal input controls, drop zones, required blocking, a
       leave={() => undefined}
     />,
   )
-  await wired.settle()
+  await wired.settle(() => vi.advanceTimersByTime(400))
   expect({
     thumb: wired.tagged('img').some((i) => i.class === 'card2d-input-thumb' && i.alt === '起手图'),
     unknown: wired.text().includes('价格未知'),
@@ -2579,7 +2596,10 @@ it('a draft card mirrors formal input controls, drop zones, required blocking, a
       leave={() => undefined}
     />,
   )
-  await freeDraft.settle()
+  asked.mockResolvedValue({ ok: true, cost: { amount: 0, currency: 'USD' } })
+  await freeDraft.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect(asked.mock.lastCall?.[1]).toEqual([{ node: 'n1', role: 'first' }])
   expect({ free: freeDraft.text().includes('免费'), unknown: freeDraft.text().includes('价格未知') }).toEqual({
     free: true,
     unknown: false,

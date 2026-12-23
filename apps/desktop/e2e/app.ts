@@ -354,6 +354,15 @@ export async function makePicture(window: Page, at: [number, number], prompt: st
   await expect(window.locator('.inspector')).toBeVisible()
 }
 
+/**
+ * Makes the new picture or video being written once its button says that it costs `price`: one pressed before that was
+ * not shown its price, so it stops without being paid for.
+ */
+export async function makeAt(window: Page, price: string) {
+  await expect(window.locator('.draft-card .card2d-run')).toContainText(price)
+  await window.keyboard.press('Enter')
+}
+
 // Only the main picture names a card. Editing swaps the canvas media for the editor's pile.
 export const node = (window: Page, name: string) =>
   window.locator('.node', { has: window.locator(`:is(.card2d-media, .pile .card) img[alt="${name}"]`) })

@@ -8,7 +8,7 @@ import { createElement } from 'react'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { recipeStop } from '../canvas/CardControls'
-import { useDrawn, type SaidCosts } from '../canvas/prices'
+import { useDrawn, type SaidCost, type SaidCosts } from '../canvas/prices'
 import { noteStepChecks, offerOf, stepChecksKey } from '../canvas/stepState'
 import { mount } from '../fakeDom'
 import { noteSending, Store } from '../store'
@@ -198,6 +198,36 @@ it('a run carries what the control says that drew its price last, where two of t
   inspector(saying({ cost: usd(0.2) }))
   await run(store, ['p'])
   expect(sent.mock.lastCall?.[1]?.prices).toEqual({ p: { cost: usd(0.2) } })
+})
+
+it.each<[string, SaidCost['copies'], ShownPrice | undefined]>([
+  ['the price its button said of it', [{ model: 'b', tier: 'high', price: { cost: usd(0.5) } }], { cost: usd(0.5) }],
+  ['none where its button said none', undefined, undefined],
+])('a copy that 对比 makes is weighed and started at %s, beside the grant', async (_, copies, price) => {
+  const { store, sent } = instructed()
+  sent.mockResolvedValue({ grant: 'g' })
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { ids: ['c'] }, rev: 1 })
+  await runWithModels(store, 'p', [{ model: 'b', tier: 'high' }], {
+    p: { price: { cost: usd(0.04) }, steps: {}, ...(copies && { copies }) },
+  })
+  expect(sent.mock.calls.map(([ids, how]) => [ids, how?.grant, how?.planned?.map((p) => p.price), how?.prices])).toEqual([
+    [['p'], undefined, [price], { p: { cost: usd(0.04) } }],
+    [['c'], 'g', undefined, price && { c: price }],
+  ])
+})
+
+it('a grid weighs and starts each cell at the price its form said of it, past one that is added without starting', async () => {
+  const { store, sent } = instructed()
+  sent.mockResolvedValue({ grant: 'g' })
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { ids: ['f', 'x', 'y', 'z'] }, rev: 1 })
+  const { recipe } = readImage(store.state.doc.nodes['p'])!
+  const cell = (col: number, blocked?: string) => ({ row: 0, col, name: `${col}`, recipe: recipe!, ...(blocked && { blocked }) })
+  const prices = [undefined, { cost: usd(0.1) }, { cost: usd(0.2) }]
+  await createSweep(store, 'p', [cell(0, '没有这个质量'), cell(1), cell(2)], '质量', () => true, prices)
+  expect(sent.mock.calls.map(([ids, how]) => [ids, how?.grant, how?.planned?.map((p) => p.price), how?.prices])).toEqual([
+    [[], undefined, prices.slice(1), undefined],
+    [['y', 'z'], 'g', undefined, { y: prices[1], z: prices[2] }],
+  ])
 })
 
 /** The failure of a run of picture `p` that stopped on its price, with `retry` what its 重试 names. */

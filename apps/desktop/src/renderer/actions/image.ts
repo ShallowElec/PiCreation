@@ -34,7 +34,7 @@ import {
   type Role,
   type Socket,
 } from '@picreation/kernel/shared/image'
-import type { ShownPlaces } from '@picreation/kernel/shared/places'
+import type { ShownPlaces, ShownPrice } from '@picreation/kernel/shared/places'
 import { FRAME, frameBox, readFrame } from '@picreation/kernel/shared/frame'
 import { NODE_SIZE, pictureFootprint } from '@picreation/kernel/shared/layout'
 import { frameAroundCards } from '@picreation/kernel/shared/tidy'
@@ -448,12 +448,13 @@ export async function run(store: Store, ids: string[], said?: SaidCosts): Promis
 
 /**
  * Makes the picture of failed run `run` again, at what the button pressed `said`. A 重试 that names the price the run
- * stopped on, which is that of the picture alone, pays that and no more: its edit steps then stop at theirs.
+ * stopped on, which is that of the picture alone, pays that and no more: its edit steps then stop at theirs. One for
+ * several that stopped together (`Offer.all`) makes them all, each at its own.
  */
 export async function retryPicture(store: Store, { node, retry }: Extract<RunState, { state: 'failed' }>, said?: SaidCosts): Promise<void> {
   if (!retry) return run(store, [node], said)
-  const { cost, hourly } = retry
-  await started(store, [node], { said: { [node]: { price: { ...(cost && { cost }), ...(hourly && { hourly }) }, steps: {} } } })
+  const { cost, hourly, all = { [node]: { ...(cost && { cost }), ...(hourly && { hourly }) } } } = retry
+  await run(store, Object.keys(all), Object.fromEntries(Object.entries(all).map(([id, price]) => [id, { price, steps: {} }])))
 }
 
 /**
@@ -597,10 +598,11 @@ export async function runWithModels(store: Store, id: string, others: ModelPick[
   const source = nodeRect(node, p)
   // All are placed before any is added, so each keeps the next out of its place.
   const taken = allRects(store)
-  const planned: { on: string; recipe: Recipe }[] = []
+  const planned: { on: string; recipe: Recipe; price?: ShownPrice }[] = []
   const nodes = others.map((pick, i) => {
     const fitted = fitChange(recipe, pick, store.state.backend)
-    planned.push({ on: id, recipe: runRecipe(doc, id, fitted) })
+    const price = said[id]?.copies?.find((c) => c.model === pick.model && c.tier === pick.tier)?.price
+    planned.push({ on: id, recipe: runRecipe(doc, id, fitted), ...(price && { price }) })
     const size = { w: p.size, h: (p.size * fitted.height) / fitted.width }
     const position = besides(source, size, taken)
     taken.push({ ...position, ...size })
@@ -624,8 +626,15 @@ export async function runWithModels(store: Store, id: string, others: ModelPick[
   const outcome = await send('canvas.paste', { nodes, edges })
   if (!outcome.ok) return [id]
   const ids = (outcome.result as { ids: string[] }).ids
-  return (await started(store, ids, first.grant ? { grant: first.grant } : undefined)) ? [id, ...ids] : []
+  return (await startedPlanned(store, ids, planned, first)) ? [id, ...ids] : []
 }
+
+/** Starts pictures `ids`, those that were `planned` in that order, at the prices said then, with the grant the plan got. */
+const startedPlanned = (store: Store, ids: string[], planned: readonly { price?: ShownPrice }[], { grant }: { grant?: string }) =>
+  started(store, ids, {
+    ...(grant && { grant }),
+    said: Object.fromEntries(ids.map((id, i) => [id, { price: planned[i]?.price, steps: {} }])),
+  })
 
 /** The room between the cards of a sweep's cells, all each draws included (`pictureFootprint`), in world units. */
 const SWEEP_GAP = 40
@@ -636,8 +645,9 @@ const SWEEP_GAP = 40
  * says but not started: its model cannot make it, the kernel refuses to run it as it stands, and its card says why
  * until its model or value is changed in place. Of the others, only those whose recipe `runs` here start, as the
  * canvas tells (`recipeStop`): the kernel would fail the rest, and each keeps its card's way to what it lacks instead.
- * The budget weighs those that start before any cell is added, so a sweep declined adds nothing. Returns the frame and
- * its box, or null when nothing was made.
+ * The budget weighs those that start before any cell is added, so a sweep declined adds nothing. `prices` are what the
+ * form said that each cell costs, in their order, none where it named no price. Returns the frame and its box, or null
+ * when nothing was made.
  */
 export async function createSweep(
   store: Store,
@@ -645,6 +655,7 @@ export async function createSweep(
   cells: Cell[],
   title: string,
   runs: (recipe: Recipe) => boolean,
+  prices: readonly (ShownPrice | undefined)[] = [],
 ): Promise<{ frame: string; box: Rect } | null> {
   await store.caughtUp()
   const { doc } = store.state
@@ -683,7 +694,7 @@ export async function createSweep(
       x: c.col * (footprint.w + SWEEP_GAP),
       y: c.row * (footprint.h + SWEEP_GAP) + (cellH - heightOf(c.recipe)) / 2,
     }
-    return { id: `cell-${i}`, type: IMAGE, position, params, cell: c }
+    return { id: `cell-${i}`, type: IMAGE, position, params, cell: c, price: prices[i] }
   })
   // Laid out from the origin first, so the frame's size is known before it is placed beside the source.
   const around = frameAroundCards(placed, title)
@@ -698,7 +709,7 @@ export async function createSweep(
   const shift = { x: at.x - around.position.x, y: at.y - around.position.y }
   // Told before the cells are added, so that the budget weighs only what starts.
   const going = placed.map(({ cell }) => !cell.blocked && runs(cell.recipe))
-  const planned = placed.filter((_, i) => going[i]).map(({ cell }) => ({ on: id, recipe: cell.recipe }))
+  const planned = placed.filter((_, i) => going[i]).map(({ cell, price }) => ({ on: id, recipe: cell.recipe, ...(price && { price }) }))
   const granted = planned.length ? await started(store, [], { planned }) : {}
   if (!granted) return null
   const pictures = placed.map(({ id: key, type, position, params }) => ({
@@ -716,6 +727,6 @@ export async function createSweep(
   const [frame, ...ids] = (outcome.result as { ids: string[] }).ids
   if (!frame) return null
   const starts = ids.filter((_, i) => going[i])
-  if (starts.length) await started(store, starts, granted.grant ? { grant: granted.grant } : undefined)
+  if (starts.length) await startedPlanned(store, starts, planned, granted)
   return { frame, box: { ...at, w, h } }
 }

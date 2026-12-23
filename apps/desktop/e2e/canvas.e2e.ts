@@ -143,6 +143,8 @@ test('words written on an empty canvas while nothing can make them are the first
     await expect(start.getByRole('button', { name: '生成', exact: true })).toBeEnabled()
     await expect(words).toHaveValue('雾中灯塔')
     await expect(words).toBeFocused()
+    // What was not shown with its price is not paid, so the press comes once the button has it.
+    await expect(start).toContainText('US$0.20')
     await window.keyboard.press('Enter')
     await expect(node(window, '雾中灯塔')).toBeVisible()
     await expect(start).toHaveCount(0)
@@ -471,7 +473,7 @@ test('what was typed and picked on an empty canvas is there after 剧本, the pr
   }
 })
 
-test('the first picture, waiting for a download, is made once something can make it, though the sample was open and 剧本 shows', async () => {
+test('the first picture, waiting for a download, starts once something can make it, though the sample was open and 剧本 shows, and pays for nothing until its price was seen', async () => {
   const platform = fileURLToPath(new URL('./fixtures/platform', import.meta.url))
   const { app, window, start } = await smallFirstRun({ PICREATION_PLUGIN_DIRS: platform })
   /** Calls the kernel as the page does. */
@@ -488,10 +490,9 @@ test('the first picture, waiting for a download, is made once something can make
       },
       [name, args] as const,
     )
-  const results = async () => {
-    const { document } = (await call('session')) as { document: { nodes: Record<string, { params: { results?: unknown[] } }> } }
-    return Object.values(document.nodes).map((n) => n.params.results?.length)
-  }
+  const session = async () =>
+    (await call('session')) as { document: { nodes: Record<string, { params: { results?: unknown[] } }> }; runs: { state: string }[] }
+  const results = async () => Object.values((await session()).document.nodes).map((n) => n.params.results?.length)
   try {
     await offerPlans(app, window, [plan('sdxl', 'SDXL Base 1.0', 12)])
     await app.context().route('**/rpc/startStarter', (route) => route.fulfill({ json: null }))
@@ -514,8 +515,16 @@ test('the first picture, waiting for a download, is made once something can make
     // Nothing is downloaded in a test: a platform given its key can make the picture instead.
     expect(await results()).toEqual([0])
     await call('saveCredential', 'test.sketch-cloud', 'apiKey', 'sk-test')
-    await expect.poll(results).toEqual([1])
+    // It starts by itself, on a platform that charges and whose price nobody has seen, so it stops before it is sent.
+    await expect.poll(async () => (await session()).runs.map((r) => r.state)).toEqual(['failed'])
     await views.getByRole('button', { name: '画布', exact: true }).click()
+    // Its card names the price, on its button too, and one press makes it.
+    const card = window.locator('.node', { hasText: '雾中灯塔' })
+    await expect(card).toContainText('重试约 US$0.20。运行前未显示价格')
+    expect(await results()).toEqual([0])
+    const again = card.getByRole('button', { name: /^重试/ })
+    await expect(again).toContainText('US$0.20')
+    await again.click()
     await expect(node(window, '雾中灯塔')).toBeVisible()
     expect(await results()).toEqual([1])
   } finally {

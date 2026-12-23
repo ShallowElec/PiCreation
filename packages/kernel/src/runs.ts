@@ -21,7 +21,7 @@ import {
   type RunLane,
   type RunState,
 } from './shared/api'
-import { givesWay, type Offer, type ShownPlaces } from './shared/places'
+import { givesWay, offerOfAll, type Offer, type ShownPlaces } from './shared/places'
 import { failedAt, stepsToRun, type FailedStep, type Link, type StepsRun } from './shared/steps'
 import type { Account } from './shared/calls/worker'
 import { KernelError } from './shared/rpc'
@@ -159,6 +159,19 @@ export class PluginGone extends Error {
   constructor(message: string, code?: RunFailureCode) {
     super(message)
     this.code = code
+  }
+}
+
+/** What `work` comes to, or why `signal` ends the run before that; `work` is waited for no longer then. */
+export async function orEnded<T>(work: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted()
+  const ended = Promise.withResolvers<never>()
+  const heard = () => ended.reject(signal.reason)
+  signal.addEventListener('abort', heard, { once: true })
+  try {
+    return await Promise.race([work(), ended.promise])
+  } finally {
+    signal.removeEventListener('abort', heard)
   }
 }
 
@@ -446,6 +459,7 @@ export class RunQueue {
       const run = this.#hooks.job(node, kind, origin)
       // Only now, as what the failed run had made (`partial`) is left out of the one that follows it.
       this.#failed.delete(node)
+      this.#leave(node)
       const made = { ...(from === undefined ? {} : { from }), ...(until === undefined ? {} : { until }) }
       if (typeof run === 'string') this.#failed.set(node, { kind, message: run, seq, fixes: [], ...made })
       else {
@@ -610,6 +624,11 @@ export class RunQueue {
     return this.#runningOf(node) !== undefined || this.#waiting.some((j) => j.node === node)
   }
 
+  /** Whether the run under way for `node` was called off, which takes a moment to end. */
+  stopping(node: string): boolean {
+    return !!this.#runningOf(node)?.abort.signal.aborted
+  }
+
   /** Waits for the runs under way to end, however each ends; the runs still queued are not waited for. */
   async settled(): Promise<void> {
     await Promise.all(this.#running.flatMap((r) => r.ended ?? []))
@@ -626,6 +645,7 @@ export class RunQueue {
       this.#hooks.cancelWaiting?.(node)
     }
     this.#failed.delete(node)
+    this.#leave(node)
     const running = this.#runningOf(node)
     if (running && !running.abort.signal.aborted) {
       running.abort.abort(reason)
@@ -635,6 +655,15 @@ export class RunQueue {
     // A run that waited for the picture of one taken out of the queue goes now, and those behind it in its lane; once the
     // caller's other cancels are done, so one it cancels with this, as a session that closes does, is never sent first.
     queueMicrotask(() => this.#pump())
+  }
+
+  /** Takes `node`, which runs anew or is gone, out of those the 重试 of another picture's failure goes on with (`Offer.all`). */
+  #leave(node: string): void {
+    for (const failure of this.#failed.values()) {
+      if (!failure.retry?.all?.[node]) continue
+      const { [node]: _, ...all } = failure.retry.all
+      failure.retry = offerOfAll(all)
+    }
   }
 
   #changed(): void {

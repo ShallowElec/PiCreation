@@ -1580,11 +1580,25 @@ it('a picture pressed as its platform’s plugin stops waits for it, and orders 
   expect(platform.orders).toBe(1)
 }, 60_000)
 
-it('the pictures of a grid, agreed to as one, start without a price of their own', async () => {
+it('a grid agreed to as one that named no price orders nothing until its one 重试, which names what all of it costs, is pressed', async () => {
   platform.says = 'completed'
+  const ids = [await add('picture'), await add('picture')]
+  const { recipe } = await card(ids[0]!)
+  const { grant } = await kernel.run([], { planned: ids.map((on) => ({ on, recipe: recipe! })) })
+  await kernel.run(ids, { grant: grant! })
+  let failed: Awaited<ReturnType<typeof failure>>
+  await soon(async () => {
+    expect((failed = await failure())).toMatchObject({ message: '2 张未生成，共约 US$1.20。运行前未显示价格' })
+    expect((await kernel.session()).runs).toHaveLength(1)
+  })
+  expect(platform.orders).toBe(0)
+  await kernel.run(ids, { prices: failed?.state === 'failed' ? (failed.retry?.all ?? {}) : {} })
+  await soon(async () => expect((await kernel.session()).runs).toEqual([]))
+  expect(platform.orders).toBe(2)
+}, 60_000)
+
+it('a picture that is only being written is priced by the platform its model runs on, as its card’s button is', async () => {
   const id = await add('picture')
   const { recipe } = await card(id)
-  const { grant } = await kernel.run([], { planned: [{ on: id, recipe: recipe! }] })
-  await kernel.run([id], { grant: grant! })
-  await soon(async () => expect((await card(id)).results).toHaveLength(1))
+  expect(await kernel.checkNew(recipe!, [])).toEqual(await kernel.check(id))
 }, 60_000)

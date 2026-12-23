@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test'
-import { launch, newHome, openCurrentProject, startOf, test } from './app'
+import { launch, makeAt, newHome, openCurrentProject, startOf, test } from './app'
 
 test('a scene script becomes editable text shots, then unrun canvas cards that one undo removes together', async () => {
   const app = await launch()
@@ -150,7 +150,7 @@ test("a video made with 图生视频 from a shot's picture is among that shot's 
     await window.getByRole('dialog', { name: '添加', exact: true }).getByRole('option', { name: '演示视频 · 首帧' }).click()
     await window.locator('.draft-card .card2d-field').click()
     await window.keyboard.type('他回头')
-    await window.keyboard.press('Enter')
+    await makeAt(window, '¥')
     await expect(window.locator('.node video[aria-label="镜头 1"]')).toBeVisible()
 
     // 分镜 opens at the shot of the video just made, the card selected.

@@ -432,6 +432,10 @@ const sampling = (r: Recipe) => ({
   shift: r.shift,
 })
 
+/** Whether a run of `model` where `catalog` is may cost money: it has a price there, or it is a platform, which may charge and name none. */
+const charges = ({ cloud, models }: BackendCatalog, model: string): boolean =>
+  cloud === true || !!models.find((m) => m.id === model)?.prices?.length
+
 /**
  * The request for picture `index` of a job: the recipe in the backend's terms, and the input pictures as files.
  * A fixed seed counts up from picture to picture, so a run of several gives different pictures that can be made again.
@@ -1282,13 +1286,13 @@ export class Backends {
   }
 
   /**
-   * Whether the model of `job` has a price where the job goes, the backend it runs on for its account: the same model
+   * Whether `job` may cost money where it goes (`charges`), the backend its model runs on for its account: the same model
    * may be free on another backend, which must not let a run skip the spend gate that is then charged.
    */
   priced(job: Job): boolean {
     const place = this.#placeOf(job.recipe.model, job.account)
     const now = this.#now('model', job.recipe.model)
-    return place !== undefined && !!this.#catalogOf(place).models.find((m) => m.id === now)?.prices?.length
+    return place !== undefined && charges(this.#catalogOf(place), now)
   }
 
   /**
@@ -2619,9 +2623,7 @@ export class Backends {
     { signal, agreed }: GenerateHooks,
   ): Promise<void> {
     await this.#settled(signal, () => this.#offering(job.recipe.model).includes(backend))
-    const paid = [catalog, this.#catalogOf(backend)].some(
-      ({ cloud, models }) => cloud || models.find((m) => m.id === job.recipe.model)?.prices?.length,
-    )
+    const paid = [catalog, this.#catalogOf(backend)].some((c) => charges(c, job.recipe.model))
     if (paid) await agreed?.(index, async (recipe) => this.#checkAt(this.#reach(backend, job.account), { ...job, recipe }, assetPath))
   }
 

@@ -707,7 +707,7 @@ describe('the HTTP layer', () => {
     const update = await nextEvent<Update>(
       'update',
       (u) => made(u) !== undefined,
-      () => call('run', [id]),
+      () => call('run', [id], { prices: { [id]: { cost: { amount: 0.5, currency: 'CNY' } } } }),
     )
     const url = `${base}/assets/${made(update)?.asset}`
     const whole = Buffer.from(await (await fetch(url, { headers: auth })).arrayBuffer())

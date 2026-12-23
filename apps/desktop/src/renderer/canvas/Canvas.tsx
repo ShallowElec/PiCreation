@@ -9,6 +9,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { createPortal } from 'react-dom'
 import { connectBlocker, modelInputs, nodeRect, PROMPT, readImage, socketsFor, type Socket } from '@picreation/kernel/shared/image'
 import type { Cell } from '@picreation/kernel/shared/sweep'
+import type { ShownPrice } from '@picreation/kernel/shared/places'
 import * as act from '../actions'
 import { useSearchHits } from '../chrome/SearchPanel'
 import { isLocalGpuBusy } from '../gpuBusy'
@@ -349,9 +350,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   )
 
   /** Makes a sweep grid beside picture `id`, then glides to it with its frame selected, whose bar runs it again. */
-  const sweep = (id: string, cells: Cell[], title: string) =>
+  const sweep = (id: string, cells: Cell[], title: string, prices: readonly (ShownPrice | undefined)[]) =>
     void act
-      .createSweep(store, id, cells, title, (r) => !recipeStop(store.state, r))
+      .createSweep(store, id, cells, title, (r) => !recipeStop(store.state, r), prices)
       .then((made) => {
         if (!made) return
         setSelection(new Set([made.frame]))
@@ -959,7 +960,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 : null
             }
             changeDraft={changeDraft}
-            finishDraft={(start, others, price) => void finishDraft(start, others, price)}
+            finishDraft={(start, others, cost) => void finishDraft(start, others, cost)}
             cancelDraft={dropDraft}
             leaveDraft={escapeDraft}
             draftRun={draftRun}
@@ -1101,9 +1102,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           // Emptied since, the canvas keeps the keys, for ⌘Z to bring back what went.
           fresh: !past.current.held,
           runKey: draftRun,
-          make: (recipe, price) => {
+          make: (recipe, cost) => {
             startDraft(middle(), [], recipe)
-            void finishDraft(true, [], price)
+            void finishDraft(true, [], cost)
           },
           wait: (prompt, ask) => {
             startDraft(middle(), [], act.newRecipe(store, prompt))

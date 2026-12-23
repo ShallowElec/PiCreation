@@ -34,6 +34,8 @@ export interface KeptRun {
   named?: RunPlaces
   /** What the person was shown that making its pictures costs, null for nothing, for a run held to that as it sends each. */
   told?: ShownPrice | null
+  /** The press that started it with others, which stop together where they cost more than that. */
+  press?: string
   /** It started: the request it is on may have been sent, which without `state` nothing can find again. */
   sent?: true
 }
@@ -65,6 +67,7 @@ const keptSchema = z.object({
   origin: originSchema.optional(),
   named: runPlacesSchema.optional(),
   told: shownPriceSchema.nullable().optional(),
+  press: z.string().optional(),
   sent: z.literal(true).optional(),
 })
 

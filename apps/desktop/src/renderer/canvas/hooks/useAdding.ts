@@ -23,6 +23,7 @@ import type { View } from '../view'
 import { joinName, templateJoin } from '../wires'
 import type { BringIn } from './useBringIn'
 import type { DraftState } from './useDraft'
+import { useLostCheck } from './useCheck'
 import type { Scene } from './useScene'
 
 /** What is open over the canvas, at `at` on its screen: the add panel, or the right-click menu of a card or a wire. */
@@ -108,6 +109,7 @@ export function useAdding(a: Adding) {
   const plugins = useMenu(store, 'context')
   const keyOf = useKeyOf(store)
   const pasteBlocked = usePasteBlocker()
+  const check = useLostCheck(store, opened?.kind === 'card' && scene.selected.size === 1 ? opened.node : undefined)
 
   /** Opens the add panel at `at` on screen, or by `by`, adding at `world`, or where `at` is when not given. */
   const add = (at: Point, from: AddFrom, world = toWorld(view.camera, at), by?: Rect) => setOpened({ kind: 'add', at, world, from, by })
@@ -237,7 +239,7 @@ export function useAdding(a: Adding) {
       ...(drag ? { drag } : {}),
       run: () => run(null),
     })
-    const actions = cardActions(store, ids, ids.length === 1 ? a.verbs(node, opened?.at) : null, keyOf, a.several)
+    const actions = cardActions(store, ids, ids.length === 1 ? a.verbs(node, opened?.at) : null, keyOf, a.several, check)
     const paste: MenuEntry = {
       label: '粘贴',
       hint: `${MOD}V`,
