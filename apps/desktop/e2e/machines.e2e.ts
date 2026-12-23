@@ -189,7 +189,7 @@ test('a machine’s place in 运行于 connects inline and runs there, and a run
   }
 })
 
-test('a machine paid for by the time shows a pill beside ✦ with its cost and idle countdown, kept on from there, leading to its card on a page the row does not cover', async () => {
+test('a machine paid for by the time shows a pill in the header with its cost and idle countdown, kept on from there, leading to its card on a page the row does not cover', async () => {
   const home = newHome()
   const port = await freePort()
   const worker = await startWorker(join(home, 'worker'), workerPlugins(home), port)
@@ -219,8 +219,8 @@ test('a machine paid for by the time shows a pill beside ✦ with its cost and i
     const card = place.locator('.machine-card', { hasText: '测试机' })
     await expect(card).toBeInViewport()
     await expect(card).toContainText('计费中')
-    // The pill is taller than the star, and the page still ends as far above the row as above the star alone, so the
-    // row covers none of it.
+    // There the pill stands beside the star, which it is taller than, and the page still ends as far above the row as
+    // above the star alone, so the row covers none of it.
     await expect.poll(async () => (await place.boundingBox())?.x).toBe(0)
     const [row, page] = [(await window.locator('.corner').boundingBox())!, (await place.boundingBox())!]
     expect(row.height).toBeGreaterThan(44)

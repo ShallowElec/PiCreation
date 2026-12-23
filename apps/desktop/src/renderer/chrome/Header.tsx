@@ -373,7 +373,7 @@ function FailedSave({ store }: { store: Store }) {
 
 /**
  * How much of what `half` holds steps back for the rest to fit, as header.css draws it: 1 leaves the words beside an icon
- * out, 2 what else can be done without. Measured, as who is here, what is billed and what runs come and go.
+ * out, 2 what else can be done without, 3 all of a machine that is billed but its cost and 保持开机. Measured, as who is here, what is billed and what runs come and go.
  */
 function useTight(half: RefObject<HTMLElement | null>): number {
   const [tight, setTight] = useState(0)
@@ -383,7 +383,7 @@ function useTight(half: RefObject<HTMLElement | null>): number {
     const fit = () => {
       let level = 0
       at.setAttribute('data-tight', '0')
-      while (level < 2 && at.scrollWidth > at.clientWidth) at.setAttribute('data-tight', String(++level))
+      while (level < 3 && at.scrollWidth > at.clientWidth) at.setAttribute('data-tight', String(++level))
       setTight(level)
     }
     fit()

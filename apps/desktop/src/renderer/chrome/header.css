@@ -248,15 +248,26 @@ span.header-project > span {
   display: contents;
 }
 
-.header-right[data-tight='2'] {
+.header-right:is([data-tight='2'], [data-tight='3'])
+  :is(.spend .ui-meter-track, .billing-pill .ui-stat-label, .billing-pill .icon-button .ui-mono) {
+  display: none;
+}
+
+.header-right:is([data-tight='2'], [data-tight='3']) .billing-pill-main {
+  gap: 10px;
+}
+
+/* What still does not fit runs over to the left, where `useTight` would not see it. */
+.header-right[data-tight='3'] {
   justify-content: flex-end;
 }
 
-.header-right[data-tight='2'] > :first-child {
+.header-right[data-tight='3'] > :first-child {
   margin-left: 0;
 }
 
-.header-right[data-tight='2'] :is(.spend .ui-meter-track, .billing-pill .ui-stat-label, .billing-pill .icon-button) {
+/* What a machine costs and the button that keeps it on are the last to go, so its tip says its name. */
+.header-right[data-tight='3'] .billing-pill-main .ui-stat:not(:has(> .ui-mono)) {
   display: none;
 }
 
