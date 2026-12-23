@@ -496,19 +496,20 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     : null
   // A worker's clients know a choice of no file by an id that holds none of its paths, the same after a restart.
   const naming = options.worker ? workerNaming(await idsKey(dataDir)) : undefined
+  /** The folders whose names say whose they are: the computer's owner's, its data, models, plugins and temp. */
+  const ownFolders = () => [
+    homedir(),
+    dataDir,
+    tmpdir(),
+    ...library.state().folders.map((folder) => folder.path),
+    ...plugins.workerPlugins().map((plugin) => plugin.dir),
+  ]
   /**
-   * How a worker cuts an engine's words for its clients and its owner: every path to its name, and the folders whose
-   * names say whose they are (its owner's, its data, models, plugins and temp) to no name at all. A listing of its
-   * backends makes one for all its words, which may be hundreds: the library's state counts the files of each folder.
+   * How a worker cuts an engine's words for its clients and its owner: every path to its name, and `ownFolders` to no
+   * name at all. A listing of its backends makes one for all its words, which may be hundreds: the library's state counts
+   * the files of each folder.
    */
-  const cutter = () =>
-    pathCutter([
-      homedir(),
-      dataDir,
-      tmpdir(),
-      ...library.state().folders.map((folder) => folder.path),
-      ...plugins.workerPlugins().map((plugin) => plugin.dir),
-    ])
+  const cutter = () => pathCutter(ownFolders())
   /** An engine's words that a worker tells one at a time, such as a job's phase, as `cutter` cuts them. */
   const told = (text: string) => cutter()(text)
   // Made before the GPU's arbiter, which tells it whose turn it is, and given the backends, made later, when it runs a job.
@@ -857,6 +858,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     allowUnlisted: options.allowUnlistedPlugins ?? false,
     served: !!clientOf,
     project: () => session?.project.dir ?? null,
+    ownFolders,
     health,
     requests,
     catalog,

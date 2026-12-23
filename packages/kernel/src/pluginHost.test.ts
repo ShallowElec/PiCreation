@@ -37,6 +37,7 @@ function events(overrides: Partial<HostEvents> = {}): HostEvents {
     library: () => {},
     status: () => {},
     log: () => {},
+    ownFolders: () => [dir],
     shared: () => ({ models: { dir, models: [] }, downloads: [], proxy: '' }),
     api: async () => undefined,
     emit: () => {},

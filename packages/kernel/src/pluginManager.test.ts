@@ -222,6 +222,7 @@ async function start(
     dataDir: data,
     pluginDirs: [join(dir, 'plugins')],
     project: () => join(dir, 'projects', 'p'),
+    ownFolders: () => [dir],
     requests,
     vault: { load: async () => ({}), save: async () => {} },
     prefs,

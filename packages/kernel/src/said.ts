@@ -3,7 +3,6 @@
  * and written for people who read a console. The log gets it as it came; a page gets it behind 「详情」, without what it
  * may tell of the computer and its owner.
  */
-import { homedir, tmpdir } from 'node:os'
 import { withoutPaths } from './withoutPaths'
 
 /** The most of it that is kept: its end, as a traceback ends in its reason. */
@@ -32,5 +31,5 @@ export function shownSaid(said: string, folders: readonly string[]): string {
     .replace(/(\bhttps?:\/\/[^\s"'<>?]+)\?[^\s"'<>]*/gi, '$1?…')
     .replace(/\bBearer\s+[^\s"']+/gi, 'Bearer ••••')
     .replace(/\b((?:[a-z]+[_-])*(?:token|api[_-]?key|secret|password))(["']?\s*[=:]\s*["']?)[^\s"',;]+/gi, '$1$2••••')
-  return withoutPaths(bare, [homedir(), tmpdir(), ...folders])
+  return withoutPaths(bare, folders)
 }

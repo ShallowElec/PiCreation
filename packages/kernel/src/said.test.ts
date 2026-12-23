@@ -24,5 +24,5 @@ it.each([
   ['{"api_key": "sk-123", "token=abc"}', '{"api_key": "••••", "token=••••"}'],
   ['the tokenizer’s max_token length is 77', 'the tokenizer’s max_token length is 77'],
 ])('shows a page %j as %j', (said, shown) => {
-  expect(shownSaid(said, ['/data/kernel'])).toBe(shown)
+  expect(shownSaid(said, [homedir(), '/data/kernel'])).toBe(shown)
 })

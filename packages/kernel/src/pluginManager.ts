@@ -259,6 +259,8 @@ export interface PluginManagerOptions {
   served?: boolean
   /** The open project's folder, whose pictures go to plugins by path; null while none is open. */
   project(): string | null
+  /** The folders whose names say whose they are, which no page reads in an engine's words (`HostEvents.ownFolders`). */
+  ownFolders(): string[]
   /** Which plugins an agent wrote need repair, which their settings show. */
   health?: Pick<ProviderHealth, 'failing' | 'forget'>
   /** Where the kernel makes the folders of the calls it hands to plugins. */
@@ -383,6 +385,7 @@ export class PluginManager {
       library: (backend, state) => backends.library(backend, state),
       status: () => options.changed(this.info()),
       log: (source, level, message) => logs.add(source, level, message),
+      ownFolders: options.ownFolders,
       shared: () => ({ models: { dir: library.dir, models: library.list() }, downloads: queue.list(), proxy: options.net().proxy }),
       api: async (plugin, method, args, call, during) => api.call({ ...this.#caller(plugin, call), ...during }, method, args),
       emit: (plugin, topic, payload) => this.#emit(plugin, topic, payload),
