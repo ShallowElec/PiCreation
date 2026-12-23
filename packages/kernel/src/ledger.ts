@@ -39,6 +39,8 @@ export interface LedgerEntry {
   estimated: boolean
   /** `plan`, paid by a subscription the person holds, which costs nothing per call. */
   billing?: 'metered' | 'plan'
+  /** The paid request it was spent on, by id (`PaidRequest`), of which there is one entry. */
+  request?: string
 }
 
 const entrySchema = originSchema.extend({
@@ -49,6 +51,7 @@ const entrySchema = originSchema.extend({
   cost: z.array(costSchema),
   estimated: z.boolean(),
   billing: z.enum(['metered', 'plan']).optional(),
+  request: z.string().optional(),
 }) satisfies z.ZodType<LedgerEntry>
 
 /** The JSON in `line`; undefined for none, which the caller reports as a damaged line. */
@@ -94,9 +97,11 @@ export class Ledger {
 
   /**
    * Records `entry`, which counts at once; the promise settles once it is on disk. Entries are written one after
-   * another, so the file keeps their order, and one that could not be written goes with the next.
+   * another, so the file keeps their order, and one that could not be written goes with the next. One of a paid request
+   * that has an entry changes nothing: the app may have ended after it wrote that, and before the request's own record.
    */
   add(entry: LedgerEntry): Promise<void> {
+    if (entry.request !== undefined && this.#entries.some((e) => e.request === entry.request)) return Promise.resolve()
     this.#entries.push(entry)
     for (const listener of this.#listeners) listener(entry)
     return this.#lines.add(JSON.stringify(entry))

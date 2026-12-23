@@ -49,6 +49,14 @@ import type { DownloadsState, NetSettings } from './shared/models'
 import type { Views } from './views'
 import type { Workspace } from './workspace'
 
+/** What a person answered before the project that is open closes for another. */
+export interface Leaving {
+  /** The session whose changes, which cannot be saved, are given up. */
+  givenUp: Session | null
+  /** It closes without waiting for what a platform is still answering. */
+  now: boolean
+}
+
 export interface KernelParts {
   version: string
   /** The path the kernel is served under, which the addresses it hands out start with. */
@@ -72,9 +80,12 @@ export interface KernelParts {
   current(): Session
   /**
    * Opens the project in `dir` in place of the open one, and tells the pages to load it and who of `by`'s call opened
-   * it. On a server, has the gateway register it instead, and answers the address of its page (`Navigation`).
+   * it. On a server, has the gateway register it instead, and answers the address of its page (`Navigation`). Asks `by`
+   * first what is to be asked before the open one closes, unless that was done (`leaving`).
    */
-  openProject(dir: string, name: string, by: CallContext): Promise<Navigation | null>
+  openProject(dir: string, name: string, by: CallContext, leaving?: Leaving): Promise<Navigation | null>
+  /** Asks that alone, for a caller that makes the project to open: refused, it is to leave none behind. */
+  leave(by: CallContext): Promise<Leaving>
   logs: Logs
   components: Components
   /** Finds the FFmpeg the project's film is worked with. */

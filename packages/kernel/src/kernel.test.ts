@@ -15,10 +15,12 @@ import { createKernel, type Kernel } from './kernel'
 import { KeptRuns, type KeptRun } from './keptRuns'
 import { Ledger } from './ledger'
 import { LOCK } from './lock'
+import { Project } from './project'
 import { Projects } from './projects'
 import { Session } from './session'
 import { Shares } from './shares'
 import type { Channel, Session as SessionInfo } from './shared/api'
+import type { Principal } from './shared/auth'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
 import { currentValues, fieldPatch } from './shared/modelFields'
 import { defaultSettings } from './shared/prefs'
@@ -104,12 +106,120 @@ it('leaves the notice of a project that would not open for the page, after the s
   await writeFile(join(dir, 'data', 'prefs.json'), JSON.stringify({ lastProject: last }))
   const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
   try {
-    expect(await kernel.admin('work', [])).toEqual({ runs: [], turns: 0, film: null, downloads: [] })
+    expect(await kernel.admin('work', [])).toEqual({ unsaved: null, runs: [], turns: 0, film: null, downloads: [] })
     expect((await kernel.session()).notice).toContain('无法打开上次的项目「damaged」')
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+describe('opening another project while the changes to the open one cannot be saved', () => {
+  const principal: Principal = { id: 'owner', name: '我', kind: 'owner', scopes: ['view', 'edit', 'own'], createdAt: 0, expiresAt: null }
+  const page = { principal, client: 'tab' }
+  let dir: string
+  let kernel: Kernel
+  let project: SessionInfo['project']
+  let other: string
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+    kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
+    project = (await kernel.session()).project
+    other = join(dir, 'projects', '海边')
+    await withProject(other)
+  })
+  afterEach(async () => {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  const write = async () => {
+    const text = { type: 'text', position: { x: 0, y: 0 }, params: { name: '提示词片段 1', text: '森林' } }
+    expect(await kernel.execute({ command: 'node.create', args: text })).toMatchObject({ ok: true })
+  }
+  const file = () => join(project.dir, 'project.json')
+  const blocked = async () => {
+    await rm(file())
+    await mkdir(join(file(), 'in-the-way'), { recursive: true })
+  }
+  /** Opens the other project from the page, and answers what the person is asked with `action`. */
+  const opening = async (action: 'accept' | 'decline', before = async () => undefined as void) => {
+    const opened = kernel.dispatch('openProject', [other], page).then(
+      () => '',
+      (error: Error) => error.message,
+    )
+    await vi.waitFor(async () => expect((await kernel.session()).asks).toHaveLength(1))
+    const [ask] = (await kernel.session()).asks
+    await before()
+    await kernel.dispatch('answerAsk', [ask!.id, action === 'accept' ? { action, values: {} } : { action }], page)
+    return { ask, said: await opened, at: (await kernel.session()).project.dir }
+  }
+  const CHECK = '检查项目文件夹是否可以写入'
+
+  it('is refused with nobody to ask, and goes on once they can be', async () => {
+    await blocked()
+    await write()
+    await expect(kernel.openProject(other)).rejects.toMatchObject({ code: 'unavailable', message: `更改还没有保存：${CHECK}` })
+    await expect(kernel.newProject()).rejects.toThrow(CHECK)
+    expect([(await kernel.session()).project, await kernel.admin('work', [])]).toMatchObject([project, { unsaved: CHECK }])
+    expect((await readdir(join(dir, 'projects'))).sort()).toEqual([project.name, '海边'].sort())
+    await rm(file(), { recursive: true })
+    await kernel.openProject(other)
+    expect(await readFile(file(), 'utf8')).toContain('森林')
+  })
+
+  it.each<[string, () => Promise<void>, string]>([
+    ['its file cannot be written', blocked, CHECK],
+    ['its folder was deleted', () => rm(project.dir, { recursive: true }), '找不到文件夹「未命名项目」，可能已删除或磁盘已断开'],
+    [
+      'its disk does not answer',
+      async () => {
+        await rm(project.dir, { recursive: true })
+        // A link to itself answers as a mount that dropped does.
+        await symlink(project.dir, project.dir)
+      },
+      CHECK,
+    ],
+  ])('asks as %s, stays when one more try fails, and opens it once they are given up', async (_, spoil, why) => {
+    await spoil()
+    await write()
+    kernel.connect('tab', principal)
+    const tried = await opening('decline')
+    expect(tried).toMatchObject({
+      ask: { title: '更改还没有保存', message: why, decline: '重试', accept: '放弃更改并打开', danger: true },
+      said: `更改还没有保存：${why}`,
+      at: project.dir,
+    })
+    expect(await opening('accept')).toMatchObject({ said: '', at: other })
+  })
+
+  it.each([
+    ['the changes cannot be saved', write, { code: 'unavailable', message: '更改还没有保存：磁盘空间不足，腾出空间后重试' }],
+    ['there are none to save', async () => undefined, { code: 'ENOSPC' }],
+  ])('leaves no folder of a new project on a full disk when %s', async (_, change, error) => {
+    const full = Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+    const save = vi.spyOn(Project.prototype, 'save').mockRejectedValue(full)
+    await change()
+    await expect(kernel.newProject()).rejects.toMatchObject(error)
+    expect((await readdir(join(dir, 'projects'))).sort()).toEqual([project.name, '海边'].sort())
+    save.mockRestore()
+  })
+
+  it('leaves no copy of a project that is imported while they cannot be saved', async () => {
+    const { path } = await kernel.exportProject({ dir: other, folder: dir })
+    await blocked()
+    await write()
+    await expect(kernel.importProject({ path: path! })).rejects.toThrow(CHECK)
+    expect((await readdir(join(dir, 'projects'))).sort()).toEqual([project.name, '海边'].sort())
+  })
+
+  it('saves them and opens it as the person has it tried again once there is room', async () => {
+    await blocked()
+    await write()
+    kernel.connect('tab', principal)
+    expect(await opening('decline', () => rm(file(), { recursive: true }))).toMatchObject({ said: '', at: other })
+    expect(await readFile(file(), 'utf8')).toContain('森林')
+  })
 })
 
 /** Leaves a folder at `at` whose project.json reads `text`. */
@@ -954,7 +1064,7 @@ it('tells a server how many runs are under way each time the number changes', { 
     const ended = new Promise<void>((resolve) => kernel.on('runs', (runs) => runs.length === 0 && resolve()))
     await kernel.cancel(id)
     await ended
-    const idle = { runs: 0, turns: 0, films: 0, exports: [] }
+    const idle = { runs: 0, turns: 0, films: 0, exports: [], unsaved: false }
     expect(busyChanged.mock.calls).toEqual([[{ ...idle, runs: 1 }], [idle]])
   } finally {
     await kernel.close()
@@ -1125,6 +1235,26 @@ it('on a server, places a member’s models as they last chose at another of the
     push({ type: 'person', account: 'm', person: { runsOn: { m: 'b' } } })
     await told
     expect(await runsOn()).toEqual({ m: 'b' })
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('tells a server that the last changes could not be saved, until they are', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const busyChanged = vi.fn()
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', busyChanged })
+  try {
+    const save = vi.spyOn(Project.prototype, 'save').mockRejectedValue(new Error('no'))
+    const write = (text: string) =>
+      kernel.execute({ command: 'node.create', args: { type: 'text', position: { x: 0, y: 0 }, params: { name: '片段', text } } })
+    await write('森林')
+    await vi.waitFor(() => expect(busyChanged).toHaveBeenLastCalledWith(expect.objectContaining({ unsaved: true })))
+    save.mockRestore()
+    await write('海边')
+    await vi.waitFor(() => expect(busyChanged).toHaveBeenLastCalledWith(expect.objectContaining({ unsaved: false })))
+    expect(busyChanged).toHaveBeenCalledTimes(2)
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })

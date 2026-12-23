@@ -63,7 +63,7 @@ import {
   type StepCheck,
 } from './shared/steps'
 import type { CheckResult, Cost, ExportMeta, JobStatus, Made, ModelEntry, Output as MadeFile, StepMade } from '@picreation/plugin-api'
-import type { Backends, Job, Runner, TaskCall } from './backend'
+import { drawsAlike, type Backends, type Job, type Runner, type TaskCall } from './backend'
 import type { ProjectPeople } from './gatewayLink'
 import { grayMask, pictureSize } from './codec'
 import { reasonOf } from './diskFloor'
@@ -79,12 +79,12 @@ import { estimate, type Pricing } from './estimate'
 import { throttleRuns } from './runsThrottle'
 import { keepWordsOnUndo } from './shotCommands'
 import { undoTarget } from './undo'
-import type { Finished, KeptRun, KeptRuns, PaidRequest, StepFrom } from './keptRuns'
+import { lacks, type Finished, type KeptRun, type KeptRuns, type PaidRequest, type StepFrom } from './keptRuns'
 import type { Ledger } from './ledger'
 import { unpaid, type Spend } from './spend'
 import type { NodeTypes } from './nodeTypes'
 import { PaidRequests, requestKey, unsure, type About, type Followed, type Paying } from './paid'
-import type { Project } from './project'
+import { folderThere, type Project } from './project'
 import type { Account } from './shared/calls/worker'
 import { LOCAL_LANE, laneAt, originAccount, PluginGone, RunFailure, RunQueue, Unwatched, type Lane, type Run, type RunOrigin } from './runs'
 import { saidOf } from './said'
@@ -327,7 +327,7 @@ export class Session {
       kept,
       open(events.openRequests),
       events.error,
-      ({ origin, title, node, cost, late }) => this.#charge(origin, title, node, cost ? [cost] : [], late),
+      ({ id, origin, title, node, cost, late }) => this.#charge(origin, title, node, cost ? [cost] : [], late, id),
       accountNeeded,
     )
     const report = throttleRuns(open(events.runs))
@@ -435,6 +435,25 @@ export class Session {
   /** Whether the project's file has the changes, as the pages were last told on `save`. */
   get saved(): SaveState {
     return this.#saved
+  }
+
+  /**
+   * Why the project's file lacks the last changes, in words, once one more try to write them failed as well; undefined
+   * when it has them. A project closed without them loses them.
+   */
+  async unsaved(): Promise<string | undefined> {
+    await this.project.saved()
+    if (this.#saved.state === 'failed') {
+      this.#saveDocument(true)
+      await this.project.saved()
+    }
+    if (this.#saved.state !== 'failed') return undefined
+    const { reason } = this.#saved
+    const { dir } = this.project
+    // One that cannot be told of, as on a disk that does not answer, may be there.
+    if (!(await folderThere(dir).catch(() => true))) return `找不到文件夹「${basename(dir)}」，可能已删除或磁盘已断开`
+    // The system's own words are English, and can name a file whose path is not.
+    return /^\p{Script=Han}/u.test(reason) ? reason : '检查项目文件夹是否可以写入'
   }
 
   /** Capture the write at dispatch time. A later successful save must not turn this write's failure into an acknowledgement. */
@@ -606,6 +625,16 @@ export class Session {
       }
       if (Object.keys(changed).length) this.#system(id, changed)
     }
+  }
+
+  /**
+   * Puts what the platforms have made in the ledger once more: the list of requests may say that it was paid for where
+   * the ledger does not, as the app ended while only the project's disk was full. Once the project is the one open, as
+   * the pages are told of what is spent.
+   */
+  chargeAgain(): void {
+    for (const { id, origin, title, node, cost, charged } of this.#paid.all())
+      if (charged && cost) this.#charge(origin, title, node, [cost], true, id)
   }
 
   /** A step's `settings`, each model a model field names by an id it had before named by its id now (`current`); `settings` itself when none is. */
@@ -928,12 +957,13 @@ export class Session {
           ...(own ? {} : { by: nameOf(r) }),
           ...(node === undefined ? {} : { node }),
           ...(r.of ? { kind: r.of.kind === 'step' ? ('steps' as const) : r.of.kind } : {}),
+          ...(r.of?.kind === 'step' ? { step: r.of.step } : {}),
           ...(r.of && !this.#placeFor(r) ? { homeless: true as const } : {}),
           ...(to ? { platform: to.platform } : {}),
           ...(to?.page ? { page: to.page } : {}),
           ...(cost ? { cost } : {}),
           ...(to && state !== undefined && !this.#backends.platforms.holds(to) ? { away: true as const } : {}),
-          ...(r.charged && status === 'lost' ? { unfetched: true as const } : {}),
+          ...(r.charged && (status === 'lost' || status === 'stopped') ? { unfetched: true as const } : {}),
           ...(own && this.#reconnects(r) ? { reconnects: true as const } : {}),
           ...(this.#outdated(r) ? { outdated: true as const } : {}),
           ...(status === 'unknown' && state !== undefined ? { missing: true as const } : {}),
@@ -994,7 +1024,7 @@ export class Session {
   }
 
   /** Whether the edit step `request` was sent for is still to run, reading and drawing with what it did then (`StepFrom`). */
-  #asksStill({ of, node }: PaidRequest): boolean {
+  #asksStill({ of, node, request }: PaidRequest): boolean {
     const p = node === undefined ? null : readImage(this.bus.document.nodes[node])
     if (node === undefined || !p || of?.kind !== 'step') return false
     const link = staleSteps(stepChain(p)).find((l) => l.step.id === of.step)
@@ -1005,7 +1035,14 @@ export class Session {
     if (input !== link.input || !equal(named(call), named(callOf(link.step)))) return false
     if (!recipe || !p.recipe) return !recipe && !p.recipe
     const now = runRecipe(this.bus.document, node, p.recipe)
-    return equal(renamedRecipe({ ...now, ...recipe }, current), renamedRecipe(now, current))
+    const [before, after] = [renamedRecipe({ ...now, ...recipe }, current), renamedRecipe(now, current)]
+    if (!request) return equal(before, after)
+    const { kind } = link.step
+    const model = current('model', request.model) ?? request.model
+    const settings = this.#renamedSettings(kind, link.step.settings, current)
+    const fields = Object.entries(this.#backends.steps.contribution(kind)?.settings ?? {})
+    const own = fields.some(([key, field]) => field.type === 'model' && settings[key] === model)
+    return drawsAlike({ ...request, model }, before, after, own)
   }
 
   /** Paid request `id` as `account`, whose it is, sees it; refused when it is not there or its run still follows it. */
@@ -1239,7 +1276,7 @@ export class Session {
         // The project closed meanwhile takes nothing more: the job is fetched again once it is open. Nor does a card or a
         // step deleted meanwhile, until an undo brings it back.
         if (!followed || this.#closed) return
-        this.#charge(origin, title, job.node, followed.owed(made), late)
+        this.#charge(origin, title, job.node, followed.owed(made), late, followed.id)
         if (!this.#placeFor(request)) return
         if (of?.kind === 'step') {
           await this.#buy(followed, made, request, late || signal.aborted)
@@ -1360,9 +1397,7 @@ export class Session {
 
   /** Has the card of `made`, kept from before, show it if the project was not written with it. */
   #putBack(made: Finished): void {
-    const listed = readImage(this.bus.document.nodes[made.node])?.results
-    if (listed && !made.results.every((r) => listed.some(({ asset }) => asset === r.asset)))
-      this.#addResults(made.node, made.results, undefined, made.shown)
+    if (lacks(this.bus.document, made)) this.#addResults(made.node, made.results, undefined, made.shown)
     this.#onDisk(() => void this.#kept.written(made).catch(this.#keepError))
   }
 
@@ -1595,7 +1630,7 @@ export class Session {
           made: async (index, made) => {
             const { job } = kept
             // Before it is stored, which may fail, and before the run goes on, which a restart may cut off.
-            this.#charge(origin, '生成', job.node, call ? call.owed(made) : made.cost ? [made.cost] : [])
+            this.#charge(origin, '生成', job.node, call ? call.owed(made) : made.cost ? [made.cost] : [], false, call?.id)
             const asked = call && this.#paid.find(call.id)
             if (asked && !this.#placeFor(asked)) {
               // Its card was deleted meanwhile. An undo brings that back, so a job stays at its platform to be fetched
@@ -1665,7 +1700,7 @@ export class Session {
    * writes down what it cost: a step whose later request fails pays for this one all the same, and only once.
    */
   async #buy(call: Followed, made: Made, { origin, title, node }: About, late: boolean): Promise<void> {
-    this.#charge(origin, title, node, call.owed(made), late)
+    this.#charge(origin, title, node, call.owed(made), late, call.id)
     try {
       const outputs = made.outputs.map(async (o): Promise<MadeFile> => {
         const file = await this.project.putFile(o.file)
@@ -2021,9 +2056,9 @@ export class Session {
    * Puts what a run of `node` just spent down to `origin` in the ledger, whoever that is: the budget weighs the ledger,
    * so what a picture's results record and lose when it is deleted, or gain again when it is pasted, does not count. A
    * run nobody named, as the kernel's own on a single-user kernel, is the owner's. What was spent `beside` the queue is
-   * no part of a run `node` may have under way.
+   * no part of a run `node` may have under way. What paid `request` cost is put down once, however often it is fetched.
    */
-  #charge(origin: RunOrigin | undefined, verb: string, node: string | undefined, cost: Cost[], beside = false): void {
+  #charge(origin: RunOrigin | undefined, verb: string, node: string | undefined, cost: Cost[], beside = false, request?: string): void {
     if (!cost.length) return
     if (node !== undefined && !beside) this.#charged.set(node, [...(this.#charged.get(node) ?? []), ...cost])
     const name = node === undefined ? undefined : readImage(this.bus.document.nodes[node])?.name
@@ -2037,6 +2072,7 @@ export class Session {
         ...(node === undefined ? {} : { targets: [node] }),
         cost: sumCosts(cost),
         estimated: false,
+        ...(request === undefined ? {} : { request }),
       })
       .catch(this.#keepError)
   }
