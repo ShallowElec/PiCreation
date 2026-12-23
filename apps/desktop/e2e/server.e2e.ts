@@ -12,6 +12,8 @@ import { catalogIn, newHome, startKernel, test } from './app'
 test.use({ channel: 'chrome' })
 
 const cli = fileURLToPath(new URL('../../../packages/kernel/dist/cli.js', import.meta.url))
+/** The app's own page, for a server whose projects are opened: without it a project's address answers with an error. */
+const WEB = ['--web', fileURLToPath(new URL('../out/renderer', import.meta.url))]
 /** A person's home: the gateway sends a signed-in browser on to their project's page. */
 const HOME = /\/p\/[0-9a-f]{16}\/$/
 
@@ -20,7 +22,7 @@ const HOME = /\/p\/[0-9a-f]{16}\/$/
  * first start. It leads a process group of its own off Windows, so its worker ends with it even when a test that times
  * out never stops it; its project kernels lead groups of their own, and stop as it goes.
  */
-function startServer(): Promise<{
+function startServer(args: string[] = []): Promise<{
   url: string
   link: string
   code: string
@@ -35,6 +37,7 @@ function startServer(): Promise<{
       cli,
       ...['serve', '--root', home, '--port', '0', '--tls', 'none', '--name', '测试服务器', '--owner-name', '阿明'],
       ...['--plugin-catalog', catalogIn(home)],
+      ...args,
     ],
     { stdio: ['ignore', 'pipe', 'inherit'], detached: process.platform !== 'win32' },
   )
@@ -152,7 +155,7 @@ test('a browser joins an account with a code from a signed-in device once that d
 })
 
 test('the name of the server in the header leaves the episode beside it its room in a narrow window', async ({ browser }) => {
-  const server = await startServer()
+  const server = await startServer(WEB)
   try {
     const context = await browser.newContext({ viewport: { width: 1024, height: 720 } })
     const page = await context.newPage()

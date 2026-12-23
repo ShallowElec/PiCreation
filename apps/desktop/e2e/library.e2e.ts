@@ -428,8 +428,8 @@ test('cleaning unused files and undoing restores them', async () => {
     const menu = home.getByRole('button', { name: '更多操作：未命名项目', exact: true })
     const clean = page.getByRole('button', { name: /^清理未使用的文件/ })
     await menu.click()
-    // The open project is the one whose files can be cleaned, and the one that cannot be deleted.
-    await expect(page.getByRole('button', { name: /^删除/ })).toBeDisabled()
+    // The open project is the one whose files can be cleaned, and can be deleted as any other.
+    await expect(page.getByRole('button', { name: '删除', exact: true })).toBeEnabled()
     await expect(clean).toContainText(/（\d+ 个，/)
     const before = await clean.innerText()
     await clean.click()
