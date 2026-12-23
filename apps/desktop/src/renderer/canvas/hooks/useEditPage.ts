@@ -1,10 +1,11 @@
 import type { RunState } from '@picreation/kernel/shared/api'
 import { readImage, stepChain, type ImageParams } from '@picreation/kernel/shared/image'
-import { resultsOf, stepsOf, type Step } from '@picreation/kernel/shared/steps'
+import { resultsOf, stepsOf, type Step, type Tool } from '@picreation/kernel/shared/steps'
 import { fieldBlocker } from '@picreation/plugin-api'
 import { useEffect, useMemo, useRef } from 'react'
 import * as act from '../../actions'
 import { explain } from '../../actions/commands'
+import { api } from '../../bridge'
 import { holds, personOf, useStore, type Store } from '../../store'
 import {
   frames,
@@ -29,12 +30,15 @@ import {
   maskIn,
   pageOf,
   sameResult,
+  seenOf,
   standing,
   toolsOf,
   withMask,
   withTool,
+  type Hand,
   type Page,
   type Place,
+  type Seen,
   type StepDef,
 } from '../editPage'
 import { chooseMaskMode, type MaskMode } from '../MaskTool'
@@ -125,6 +129,17 @@ async function runFree(store: Store, id: string, step: string): Promise<void> {
   if (store.state.documentId === documentId) await act.runSteps(id, step, { free: true })
 }
 
+/**
+ * The settings of step `step` of picture `id`, saved at another version of its plugin, as that brings them up to date;
+ * fails with why it cannot. `tool` is the step when it is none of the picture yet.
+ */
+async function upToDate(id: string, step: string, tool?: Tool): Promise<Settings> {
+  const checks = await (tool ? api.checkSteps(id, tool) : api.checkSteps(id))
+  const check = checks.find((c) => c.id === step)
+  if (!check?.settings) throw new Error(check?.blocker ?? '插件没有更新这一步的设置')
+  return check.settings as Settings
+}
+
 /** What the page of `editing` holds or looks at, everything done there, and what it shows; null while none is open. */
 export function useEditPage(store: Store, { editing, editingRef, setEditing }: EditingState, kinds: StepKinds): EditPage | null {
   const id = editing?.node ?? ''
@@ -132,7 +147,15 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
   const doc = useMemo(() => readImage(node), [node])
   const run = useStore(store, (s) => s.runs.get(id))
   const who = useStore(store, personOf)
-  const place = useMemo(() => (editing && doc ? standing(doc, editing) : null), [editing, doc])
+  const stood = useMemo(() => (editing && doc ? standing(doc, editing) : null), [editing, doc])
+  const seen = useRef<Seen | null>(null)
+  if (doc && stood) seen.current = seenOf(seen.current, doc, who, stood.hand)
+  const lost = seen.current?.lost && seen.current.draft.id === stood?.hand?.id ? seen.current.draft : undefined
+  // Without its draft, which another window of the person's took the place of, a tool goes on from what that was set to.
+  const place = useMemo(() => {
+    if (!lost || !stood?.hand) return stood
+    return { ...stood, hand: { ...stood.hand, start: lost.settings, version: lost.version } }
+  }, [stood, lost])
   const p = useMemo(() => (doc && place ? withTool(doc, place, kinds, who) : null), [doc, place, kinds, who])
   const step = place?.hand?.id ?? place?.step ?? null
   const own = !!doc && !!place && (place.hand === null || hasStep(doc, place.hand.id))
@@ -154,10 +177,13 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
   /** The kind that marked a part last, which the keys of the ways to mark take in hand. */
   const marked = useRef<string | null>(null)
 
+  /** The tools held on this page, by their steps' ids: what is set of one goes on from what it was taken with. */
+  const hands = useRef(new Map<string, Hand>())
+  if (place?.hand) hands.current.set(place.hand.id, place.hand)
   /** Everything sent from here, in one row whichever step it is for, so what is set of the next tool comes last. */
   const sending = useRef<Sending>({ last: Promise.resolve() })
   const kind = link?.step.kind
-  const [after, start] = [place?.step ?? null, place?.hand?.start]
+  const after = place?.step ?? null
   const writer = useMemo(
     () =>
       new StepWriter(sending.current, async (settings, visit) => {
@@ -168,36 +194,26 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
         const { version } = c.data
         const here = page?.link?.step.id === step ? page : null
         const runs = !!here?.instant && holds(store.state, 'run')
-        const now = stepsOf(p).find((s) => s.id === step)
         const { documentId } = store.state
+        const now = stepsOf(p).find((s) => s.id === step)
         const draft = draftOf(p, who)?.step
-        // A step saved by an older version of its plugin is written whole, as the plugin brought it up to date.
-        const whole =
-          now && now.version !== version
-            ? { ...((here?.checks.checks.get(step)?.settings as Settings | undefined) ?? now.settings), ...settings }
-            : settings
+        const hand = hands.current.get(step)
+        const taken = { id: step, on: runs, kind: kindName(c), version: hand?.version ?? version, settings: hand?.start ?? c.data.defaults }
+        const had = now ?? (draft?.id === step ? { ...taken, version: draft.version, settings: draft.settings } : taken)
+        // What an older version of the plugin saved is written whole, as the plugin brings it up to date.
+        const whole = had.version === version ? had.settings : await upToDate(id, step, now ? undefined : { after, step: had })
         const outcome = now
-          ? await act.setStep(id, step, version, whole, visit)
+          ? await act.setStep(id, step, version, had.version === version ? settings : { ...whole, ...settings }, visit)
           : await act.putStep(
               id,
-              {
-                after,
-                step: {
-                  id: step,
-                  on: runs,
-                  kind: kindName(c),
-                  version,
-                  settings: { ...(draft && draft.id === step ? draft.settings : (start ?? c.data.defaults)), ...settings },
-                },
-                set: Object.keys(settings)[0]!,
-              },
+              { after, step: { ...had, version, settings: { ...whole, ...settings } }, set: Object.keys(settings)[0]! },
               visit,
             )
         if (!outcome.ok) throw new Error(explain(outcome))
         if (!(await store.received(documentId, outcome.rev))) throw new Error('连接已断开，更改还没有保存')
         if (runs) void runFree(store, id, step)
       }),
-    [store, id, step, kind, after, start],
+    [store, id, step, kind, after],
   )
   // What was typed for a tool or a step just left goes with it. Its panel is gone by the time that fails, so it is said.
   useEffect(
@@ -226,7 +242,8 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
       if (!hand || !link || !c) return next
       const settings = { ...link.step.settings, ...writer.patch() }
       const had = own ? kept(c, settings) : withMask(c, settings, null)
-      return { ...next, step: own ? hand.id : step, had: hand.fix ? e.had : new Map(e.had).set(hand.kind, had) }
+      const noted = !hand.fix && link.step.version === c.data.version
+      return { ...next, step: own ? hand.id : step, had: noted ? new Map(e.had).set(hand.kind, had) : e.had }
     }
     const take = (kind: string) => {
       const { page, kinds, who } = latest.current
@@ -235,7 +252,9 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
       const { doc, hand, own, link, writer } = page
       if (hand?.kind === kind && !hand.fix && (!own || atOnce(c))) return
       const tried =
-        hand && !own && link ? { kind: hand.kind, settings: { ...link.step.settings, ...writer.patch() }, after: page.step } : undefined
+        hand && !own && link
+          ? { kind: hand.kind, version: link.step.version, settings: { ...link.step.settings, ...writer.patch() }, after: page.step }
+          : undefined
       const free = without(e, page)
       const taken = handOf(doc, kinds, who, c, free.step, free.had, tried)
       put({ ...free, focused: false, hand: taken, marking: maskIn(c, taken.start) !== null })
@@ -251,7 +270,12 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
       if (!(await page.writer.flush())) return
       const read = () => readImage(store.state.doc.nodes[page.node])
       const p = read()
-      const made = p && !hasStep(p, step) && withTool(p, page, kinds, who).steps.find((s) => s.id === step)
+      const put = p && !hasStep(p, step) && withTool(p, page, kinds, who).steps.find((s) => s.id === step)
+      const version = page.c?.data.version
+      const made =
+        put && version !== undefined && put.version !== version
+          ? { ...put, version, settings: await upToDate(page.node, step, { after: page.step, step: put }) }
+          : put
       // An object looked for where there is none leaves the part unmarked that the tool needs: there is no step to make.
       if (made && page.c && fieldBlocker(page.c.data, made.settings)) return
       if (made) {

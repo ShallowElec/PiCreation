@@ -486,15 +486,20 @@ it('keeps 完成 as the button of a tool that works at once while its own change
   expect(page.said()).not.toContain('停止')
 })
 
-it('puts the settings back but not the words, and offers it only while one differs', async () => {
+it.each([
+  ['puts the settings back but not the words', 0.4, [{ strength: 1 }]],
+  ['is not offered while every setting is as it starts', 1, []],
+])('还原设置 %s', async (_, strength, put) => {
+  const execute = executed()
   const data = {
     defaults: { text: '', strength: 1 },
     settings: { text: { type: 'text', title: '提示词' }, strength: { type: 'number', title: '重绘幅度', min: 0, max: 1 } },
   }
-  const { at } = await open({ steps: [paint({ text: '金色', strength: 0.4 })], data, checks: [check()] })
-  const { resets } = await import('./editPage')
-  expect(resets(at()!.c!, { text: '金色', strength: 0.4 })).toEqual({ strength: 1 })
-  expect(resets(at()!.c!, { text: '金色', strength: 1 })).toEqual({})
+  const { page } = await open({ steps: [paint({ text: '金色', strength })], data, checks: [check()] })
+  await page.click('更多')
+  expect(page.said().includes('还原设置')).toBe(put.length > 0)
+  if (put.length) await page.click('还原设置')
+  expect(execute.mock.calls.map(([sent]) => (sent.args as { settings: object }).settings)).toEqual(put)
 })
 
 it('choosing an older result restores that step’s variant, even when the original has only one result', async () => {
@@ -634,6 +639,39 @@ it('a press undone while it runs keeps the tool in hand, whose button brings wha
   expect([at()!.hand?.id, page.text().includes('预计花费免费'), button()!['aria-disabled']]).toEqual([id, true, undefined])
   await page.click('重绘')
   expect([kernel.run.mock.calls.length, at()!.hand, at()!.at.card, kernel.step().draft]).toEqual([1, null, id, undefined])
+})
+
+it('goes on from what a tool was set to once another window of the person’s took its draft’s place', async () => {
+  const { page, store, at } = await open({ steps: [], state: null, data: SEEDED })
+  const kernel = kernelOf(store)
+  await page.settle(() => at()!.do.take(KIND))
+  await page.settle(() => at()!.writer.set({ text: '金色' }))
+  await page.settle(() => kernel.change({ ...paint({ text: '' }, 'other'), on: false, draft: 'owner' }))
+  expect(at()!.link?.step.settings).toMatchObject({ text: '金色' })
+  await page.settle(() => at()!.writer.set({ strength: 0.4 }))
+  expect(kernel.step()).toMatchObject({ id: at()!.hand!.id, settings: { text: '金色', strength: 0.4 } })
+})
+
+/** Version 2 of the plugin, whose step has a model that of version 1 lacks, and what it makes of the words of one. */
+const NEWER = { ...SEEDED, version: 2 }
+const newer = (text: string) => ({ text, strength: 1, seed: null, model: '' })
+it('writes words typed on a step of an older version with the rest as the plugin has it now, though the step was left at once', async () => {
+  const execute = executed()
+  const { page, at, later } = await open({ data: NEWER, checks: [check({ settings: newer('金色') })] })
+  await page.settle(() => at()!.writer.type({ text: '银色' }))
+  await page.settle(() => at()!.do.look(null))
+  await later()
+  expect(execute.mock.calls.map(([sent]) => sent.args)).toEqual([{ id: 'p', step: 's', version: 2, settings: newer('银色') }])
+})
+
+it('runs a tool left by an older version of its plugin as the plugin has it now', async () => {
+  const draft: Step = { ...paint({ text: '金色' }), on: false, draft: 'owner' }
+  const checks = [check({ settings: newer('金色') })]
+  const { page, store, at } = await open({ steps: [draft], state: null, data: NEWER, checks })
+  const kernel = kernelOf(store)
+  await page.settle(() => at()!.do.take(KIND))
+  await page.click('重绘')
+  expect(kernel.step()).toEqual({ ...paint(newer('金色')), version: 2 })
 })
 
 it('asks for another result of a step only where chance may make one', async () => {

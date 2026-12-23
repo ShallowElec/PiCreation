@@ -202,6 +202,8 @@ interface Prepared {
 interface Unready {
   blocker: string
   cause?: StepCause
+  /** Its settings, migrated from an older version, once they are. */
+  settings?: Record<string, unknown>
 }
 
 /** A run under way: what its plugin may read, where it writes, and where its engine calls' progress and cancel go. */
@@ -616,19 +618,20 @@ export class EditSteps implements StepRuns {
     }
     const valid = settingsSchema(c).safeParse(settings)
     if (!valid.success) return { blocker: settingsMessage(c, valid.error) }
+    const shown = migrated ? { settings: valid.data } : {}
     const required = fieldBlocker(c, valid.data)
-    if (required) return { blocker: required }
-    if (typeof input === 'string') return { blocker: input, cause: 'waiting' }
+    if (required) return { blocker: required, ...shown }
+    if (typeof input === 'string') return { blocker: input, cause: 'waiting', ...shown }
     const assets: Record<string, string> = {}
     for (const key of assetFields(c)) {
       const asset = valid.data[key]
       if (typeof asset !== 'string') continue
       try {
         const file = await this.#d.assetPath(asset)
-        if (!file) return { blocker: '这一步用到的文件在项目里找不到了' }
+        if (!file) return { blocker: '这一步用到的文件在项目里找不到了', ...shown }
         assets[key] = file
       } catch (error) {
-        return { blocker: messageOf(error), cause: 'fault' }
+        return { blocker: messageOf(error), cause: 'fault', ...shown }
       }
     }
     return {

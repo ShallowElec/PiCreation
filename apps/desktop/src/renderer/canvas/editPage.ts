@@ -22,6 +22,8 @@ export interface Hand {
   kind: string
   id: string
   start: Settings
+  /** The version of its kind `start` is of, when not the present one: a draft left before its plugin was updated. */
+  version?: number
   /** It was taken to change a step the picture has, by that step's 修改, not to make the next. */
   fix?: true
   /** Its button was pressed: the end of the run puts it away, and the step it made is looked at, unless the press was undone. */
@@ -133,8 +135,30 @@ export function withTool(p: ImageParams, { step, hand }: Pick<Place, 'step' | 'h
   const c = hand && kinds.get(hand.kind)
   if (!hand || !c || hasStep(p, hand.id)) return { ...p, steps }
   const draft = draftOf(p, who)?.step
-  const settings = draft?.id === hand.id ? draft.settings : hand.start
-  return { ...p, steps: insertStep(steps, step, { id: hand.id, on: true, kind: hand.kind, version: c.data.version, settings }) }
+  const { version = c.data.version, settings } = draft?.id === hand.id ? draft : { version: hand.version, settings: hand.start }
+  return { ...p, steps: insertStep(steps, step, { id: hand.id, on: true, kind: hand.kind, version, settings }) }
+}
+
+/** What the tool in hand was last set to in the picture, by its draft, and how many steps the picture had. */
+export interface Seen {
+  draft: Step
+  steps: number
+  /** That draft went without an undo: a tool of the person's in another window took its place. */
+  lost: boolean
+}
+
+/**
+ * What was `seen` of tool `hand` of person `who`, brought up to picture `p`. A person has one draft, so two windows of
+ * theirs take turns at it: the one whose draft went keeps what it was set to. A draft with nothing in its place, neither
+ * another nor a step that one became, was undone.
+ */
+export function seenOf(seen: Seen | null, p: ImageParams, who: string, hand: Hand | null): Seen | null {
+  if (!hand || hasStep(p, hand.id)) return seen
+  const draft = draftOf(p, who)?.step
+  const steps = stepsOf(p).length
+  if (draft?.id === hand.id) return seen?.draft === draft && seen.steps === steps && !seen.lost ? seen : { draft, steps, lost: false }
+  if (seen?.draft.id !== hand.id || seen.lost || (!draft && steps <= seen.steps)) return seen
+  return { ...seen, lost: true }
 }
 
 /** The fields that say what is done to one picture, and where in it; the others are how the tool is set. */
@@ -195,6 +219,7 @@ function carries(p: ImageParams, kinds: StepKinds, a: string | null, b: string |
 /** What a tool is set to before it has run, and the state it is held on or was left on. */
 export interface Tried {
   kind: string
+  version: number
   settings: Settings
   after: string | null
 }
@@ -217,10 +242,13 @@ export function handOf(
 ): Hand {
   const kind = kindName(c)
   const draft = draftOf(p, who)
-  if (draft?.step.kind === kind && draft.after === step) return { kind, id: draft.step.id, start: draft.step.settings }
-  const left = tried ?? (draft ? { kind: draft.step.kind, settings: draft.step.settings, after: draft.after } : undefined)
+  if (draft?.step.kind === kind && draft.after === step) {
+    const { id, version, settings } = draft.step
+    return { kind, id, start: settings, ...(version !== c.data.version && { version }) }
+  }
+  const left = tried ?? (draft ? { ...draft.step, after: draft.after } : undefined)
   const last = stepsOf(p).findLast((s) => s.kind === kind && s.version === c.data.version)
-  const own = left?.kind === kind ? left.settings : (had.get(kind) ?? (last && kept(c, last.settings)))
+  const own = left?.kind === kind && left.version === c.data.version ? left.settings : (had.get(kind) ?? (last && kept(c, last.settings)))
   const mask = left && carries(p, kinds, left.after, step) ? maskIn(kinds.get(left.kind), left.settings) : null
   return { kind, id: randomId(), start: withMask(c, (!atOnce(c) && own) || c.data.defaults, mask) }
 }

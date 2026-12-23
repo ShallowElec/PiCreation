@@ -393,16 +393,18 @@ describe('EditSteps.check', () => {
     expect(checkRedraw).not.toHaveBeenCalled()
   })
 
-  it('checks a step saved at an older version with its settings migrated, and shows those', async () => {
+  it.each([
+    ['', MASK, undefined],
+    [', one that lacks something too', null, expect.any(String)],
+  ])('checks a step saved at an older version with its settings migrated, and shows those%s', async (_, mask, blocker) => {
     const migrate = vi.fn(([settings]: unknown[]) => ({
       ...(settings as object),
       strength: (settings as { strength: number }).strength / 100,
     }))
-    const old = { ...step('s', { strength: 40 }), version: 1 }
+    const old = { ...step('s', { mask, strength: 40 }), version: 1 }
     const [check] = await editSteps({ 'cut.migrate': migrate }).check(job([old]))
-    expect(check).toMatchObject({ settings: { mask: MASK, strength: 0.4 } })
-    expect(check?.blocker).toBeUndefined()
-    expect(migrate.mock.calls[0]?.[0]).toEqual([{ mask: MASK, strength: 40 }, 1])
+    expect([check?.settings, check?.blocker]).toEqual([{ mask, strength: 0.4 }, blocker])
+    expect(migrate.mock.calls[0]?.[0]).toEqual([{ mask, strength: 40 }, 1])
   })
 
   it('says the plugin does not answer when its plan takes longer than 3 s', async () => {
