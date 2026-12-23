@@ -679,6 +679,19 @@ it('an input’s role is changed from its row in 输入', async () => {
   ])
 })
 
+it('an input shows what its line carries, its source as the edit steps leave it', async () => {
+  const [asset, cut] = ['a', 'b'].map((c) => `${c.repeat(64)}.png`)
+  const source = picture('src')
+  const step = { id: 's', on: true, kind: 'test.steps:crop', version: 1, settings: {} }
+  const output = { asset: cut, width: 4, height: 3, made: { input: asset, step: { kind: step.kind, version: 1, settings: {} } } }
+  Object.assign(source.params, { steps: [step], outputs: { s: output } })
+  const edges = { e1: { id: 'e1', from: { node: 'src', port: 'image' }, to: { node: 'a', port: 'init' } } }
+  const store = storeWith([source, picture('a', made({ count: 1 }))], [], three, edges)
+  const page = mount(inspector(store, { kind: 'picture', id: 'a' }))
+  await page.settle()
+  expect(page.tagged('img').at(-1)?.src).toBe(`thumbs/256/${cut}`)
+})
+
 it('shows the selected model’s real input name and hides an unsent redraw strength', async () => {
   const info = {
     models: [

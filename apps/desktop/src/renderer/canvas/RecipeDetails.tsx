@@ -8,7 +8,6 @@ import type { ControlChoice, ModelRef } from '@picreation/plugin-api'
 import { thumbUrl, type Contribution } from '@picreation/kernel/shared/api'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import {
-  currentResult,
   inputEdges,
   inputSlot,
   modelInputs,
@@ -17,6 +16,7 @@ import {
   PROMPT,
   promptSource,
   readImage,
+  shownResult,
   stillOf,
   takes,
   type Recipe,
@@ -273,7 +273,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
       {/* Each input with its role to change and, under it, how strongly that role steers the picture. */}
       {inputs.map(({ edge, role }) => {
         const source = readImage(doc.nodes[edge.from.node])
-        const r = source && currentResult(source)
+        const r = source && shownResult(source)
         const still = r && stillOf(r)
         const name = source?.name ?? '?'
         const roleSpec = inputSlot(backend, recipe.model, inputSpec, role)
