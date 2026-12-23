@@ -559,6 +559,22 @@ describe('EditSteps.run', () => {
     expect(store.mock.calls[0]?.[3]).toEqual([usd(amount)])
   })
 
+  it('says what a run that fails after its engine calls spent on them', async () => {
+    const steps: EditSteps = editSteps(
+      {
+        'cut.run': async (args) => {
+          await steps.engine(PLUGIN, (args[1] as StepRunScope).run, 'remove-background', {})
+          throw new Error('没有找到主体')
+        },
+      },
+      { task: async () => ({ outputs: [], cost: usd(0.25) }) },
+    )
+    const failed = vi.fn()
+    const hooks = { signal: new AbortController().signal, progress: () => {}, store: storing(), failed, origin: PERSON }
+    await expect(steps.run(job([step('s')]), hooks)).rejects.toThrow('没有找到主体')
+    expect(failed.mock.calls).toEqual([[expect.objectContaining({ id: 's' }), [usd(0.25)]]])
+  })
+
   const refused = '未抠图调用估算之外的模型：没有同意这笔花费'
   it.each([
     ['two calls of a run weighed for one, by the person past the budget, who agrees', 'user', 0.4, 'accept', [usd(0.5)], 2, 1, 'done'],

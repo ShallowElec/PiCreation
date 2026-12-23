@@ -92,6 +92,8 @@ export interface StepHooks {
    * for its engine calls, or what the plugin says its outputs cost where that is more.
    */
   store(step: ContributedStep, made: StepMade, input: string, spent: Cost[]): Promise<StepInput>
+  /** Hears what the engine calls of `step` cost that failed after them and has nothing to store: that money is spent too. */
+  failed?(step: ContributedStep, spent: Cost[]): void
 }
 
 /** Calls `method` of edit step `step` in plugin `plugin`'s process. */
@@ -304,6 +306,8 @@ export class EditSteps implements StepRuns {
         origin: hooks.origin,
       }
       this.#runs.set(run, scope)
+      const ran = { ...step, version: prepared.version, settings: prepared.settings }
+      let stored = false
       try {
         const made = await this.#d.invoke(prepared.plugin, prepared.step, 'run', [prepared.call, { run, dir } satisfies StepRunScope], {
           // Like a generation, a step's run may take as long as it takes; the user sees its progress and can cancel it.
@@ -317,8 +321,11 @@ export class EditSteps implements StepRuns {
             this.#d.spend.run({ ...scope.origin, ...spend, signal: signal ? AbortSignal.any([scope.signal, signal]) : scope.signal }),
         })
         const valid = validMade(made, dir)
-        const ran = { ...step, version: prepared.version, settings: prepared.settings }
+        stored = true
         input = await hooks.store(ran, valid, input.asset, charged(scope.spent, valid))
+      } catch (error) {
+        if (!stored) hooks.failed?.(ran, sumCosts(scope.spent))
+        throw error
       } finally {
         // A call the plugin left running would go on spending, and writing into a folder that is about to go.
         ended.abort(new Error('这次编辑已经结束'))

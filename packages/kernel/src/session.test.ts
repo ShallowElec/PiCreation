@@ -1861,6 +1861,18 @@ describe('Session', () => {
       expect(session.ledger.turn('t').entries).toMatchObject([{ kind: 'run', title: '放大「灯塔」', targets: [id], cost: [yuan(0.5)] }])
     })
 
+    it('puts what an edit step spent before it failed down in the ledger', async () => {
+      const run: SessionBackends['steps']['run'] = async ({ steps: [first] }, hooks) => {
+        hooks.failed?.(first!, [yuan(0.5)])
+        throw new Error('没有找到主体')
+      }
+      const { session, id, idle } = await edited([step('u', PAID)], {}, { ...backends, steps: { ...stepsOf(), run } })
+      session.runSteps(id)
+      await idle()
+      expect(session.runs.states()).toMatchObject([{ state: 'failed', message: '没有找到主体' }])
+      expect(session.ledger.total()).toEqual([yuan(0.5)])
+    })
+
     it('has the ledger read after closing hold what an agent’s edit step spent while the project closed', async () => {
       // A step that comes back, paid for, only once it has been cancelled, and a turn of the event loop later.
       const late: SessionBackends = {

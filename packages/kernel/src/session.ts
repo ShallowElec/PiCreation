@@ -54,7 +54,7 @@ import type { CheckResult, Cost, ExportMeta, Made, ModelEntry, StepMade } from '
 import type { Job, Runner, TaskCall } from './backend'
 import { grayMask, pictureSize } from './codec'
 import { DepthMaps } from './depthMaps'
-import { stepsProblem, type EditSteps, type StepInput, type StepJob } from './editSteps'
+import { stepsProblem, type ContributedStep, type EditSteps, type StepInput, type StepJob } from './editSteps'
 import { FilmJobs, untilStopped } from './film/jobs'
 import { authorizer, type Grants } from './permissions'
 import { referencedAssets, unusedFiles, type AssetFile } from './assetUsage'
@@ -1142,6 +1142,8 @@ export class Session {
       // A free run ends here, running nothing and failing nothing, once a step it would run calls an engine or costs
       // anything: the page found them free, and they may have changed since. They stay out of date, for their run button.
       if (free && checks.slice(0, runnable.length).some((c) => c.runs?.length || c.costs.length)) return
+      const charge = (step: ContributedStep, spent: Cost[]) =>
+        this.#charge(origin, this.#backends.steps.contribution(step.kind)?.name ?? step.kind, node, spent)
       if (runnable.length && runnable.length !== steps.length) progress({ fraction: 0, step: { index: 0, count: runnable.length } })
       await this.#backends.steps.run(
         { ...job, steps: runnable, input },
@@ -1153,7 +1155,7 @@ export class Session {
           weighed,
           store: async (step, made, from, spent) => {
             // A step the engine made spent its cost, even one whose output comes too late to be kept.
-            this.#charge(origin, this.#backends.steps.contribution(step.kind)?.name ?? step.kind, node, spent)
+            charge(step, spent)
             const kept = saved.get(step.id)
             if (!kept) throw new Error(`没有要运行的这一步：${step.id}`)
             const output = await this.#storeOutput(made, {
@@ -1174,6 +1176,7 @@ export class Session {
             read = next.asset
             return next
           },
+          failed: charge,
         },
       )
       const blocker = checks[stop]?.blocker
