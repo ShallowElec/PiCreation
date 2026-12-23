@@ -1222,6 +1222,36 @@ describe('Session', () => {
     expect([asked, allowed.used()]).toEqual([[question], [yuan(0.5 * done)]])
   })
 
+  it('asks only about the picture that would pass the project’s budget once an earlier one cost more than expected', async () => {
+    const usd = (amount: number) => ({ amount, currency: 'USD' })
+    let made = 0
+    const { session, create, idle } = await open(APP_NODE_TYPES, {
+      ...backends,
+      runner: (assetPath) => ({
+        generate: (job, hooks) =>
+          backends.runner(assetPath).generate(job, {
+            ...hooks,
+            made: (i, one) => hooks.made(i, { ...one, cost: usd(made++ ? 0.05 : 0.06) }),
+          }),
+      }),
+      check: async () => ({ ok: true, cost: usd(0.05) }),
+      listed: (job) => listed(job, usd(0.05)),
+    })
+    const nodes = Array.from({ length: 8 }, () => create(params({ count: 1, model: 'cloud' })))
+    const answer = Promise.withResolvers<AskAnswer>()
+    const asked: string[] = []
+    const ask = ({ message }: AskRequest) => {
+      asked.push(message ?? '')
+      return answer.promise
+    }
+    const spend = new SpendGate({ session: () => session, budget: () => usd(0.4), ask, warn: (m) => expect.fail(m) })
+    await spend.run({ actor: 'agent:a', kind: 'generate', nodes }, { cap: usd(9), used: () => session.ledger.total() })
+    await vi.waitFor(() => expect(made).toBe(7))
+    answer.resolve({ action: 'accept', values: {} })
+    await idle()
+    expect([asked, made]).toEqual([['生成后，本项目的花费预计达到 US$0.41，超出预算 US$0.40。'], 8])
+  })
+
   it('makes the person’s picture behind an agent’s whose price went up while the question about that is open', async () => {
     let price = 0.25
     const { session, create, idle } = await open(APP_NODE_TYPES, {

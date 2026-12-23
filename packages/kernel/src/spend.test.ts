@@ -2,7 +2,7 @@ import type { Actor, ProjectDocument } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import { describe, expect, it, vi } from 'vitest'
 import type { RunOrigin } from './runs'
-import type { RunKind } from './shared/api'
+import type { RunKind, RunState } from './shared/api'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { COLAB_LANE } from './shared/calls/colab'
 import { defaultRecipe, IMAGE, type ImageParams, type Recipe } from './shared/image'
@@ -262,6 +262,20 @@ describe('SpendGate', () => {
     await vi.waitFor(() => expect(ask).toHaveBeenCalledOnce())
     await spend.run(second, allowance(0.5))
     expect([ask.mock.calls.length, queued]).toEqual([1, second.kind === 'spend' ? ['a'] : ['a', 'b']])
+  })
+
+  it.each<[string, Partial<RunState>, number]>([
+    ['with one of its agent’s being made', { state: 'running' }, 1],
+    ['without one of its agent’s that is asked about itself', { state: 'running', asking: true }, 0],
+    ['without one of its agent’s that waits', {}, 0],
+  ])('weighs a run whole %s', async (_, how, asks) => {
+    const { session } = project()
+    const { spend, asked } = gate(session, null)
+    await spend.run(agent(['b']), allowance(5))
+    const states = () => session.runs.states().map((run) => ({ ...run, ...how }) as RunState)
+    const sent = gate({ ...session, runs: { ...session.runs, states } }, null)
+    await sent.spend.run(whole(0.3), allowance(1.2))
+    expect([asked.length, sent.asked.length]).toEqual([0, asks])
   })
 
   it('weighs an agent’s run only once what it costs can be told, holding up nobody’s meanwhile', async () => {
