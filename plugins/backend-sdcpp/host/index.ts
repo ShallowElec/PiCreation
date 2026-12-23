@@ -286,10 +286,11 @@ class SdcppBackend implements Backend {
 
   /** The server of the engine in use for `model`, or for none yet: the one that runs, or a new one in its place. */
   async #launch(model?: Model): Promise<Server> {
+    const loras = model?.loras ?? []
+    const files = await this.#present(loras)
     const engine = this.#engines.engine()
     if (!engine) throw new Error(NO_ENGINE)
     const args = model?.args ?? []
-    const loras = model?.loras ?? []
     const asked = [...args, ...loras.map((l) => l.file)].join('\0')
     const running = this.#running
     const same = running?.dir === engine.dir && running.model === asked
@@ -299,7 +300,7 @@ class SdcppBackend implements Backend {
     if (running?.room) this.#context.gpu.holding(0)
     const room = engine.variant === 'cpu' ? undefined : await this.#room(model)
     const limit = room?.limit === undefined ? [] : ['--max-vram', String(room.limit)]
-    const folder = loras.length ? ['--lora-model-dir', await this.#folderOf(loras)] : []
+    const folder = loras.length ? ['--lora-model-dir', await this.#folderOf(loras, files)] : []
     const server = supervise(this.#context.process, engine, join(this.#context.dataDir, 'work'), [...args, ...folder, ...limit])
     const next: Running = {
       dir: engine.dir,
@@ -317,18 +318,24 @@ class SdcppBackend implements Backend {
   }
 
   /**
-   * The folder all of `loras` are in, as sd-server takes them from one, and none that is a link to a file outside it:
-   * their own, else one of the plugin's with a second name for each. Throws that one is lacking which went after the
-   * library was last looked through.
+   * Where the files of `loras` are. Throws that one is lacking which went after the library was last looked through, as
+   * sd-server, which reads them for each run, only calls the request invalid.
    */
-  async #folderOf(loras: Lora[]): Promise<string> {
-    const files = await Promise.all(
+  #present(loras: Lora[]): Promise<string[]> {
+    return Promise.all(
       loras.map(({ file, name }) =>
         realpath(file).catch((error: NodeJS.ErrnoException) => {
           throw error.code === 'ENOENT' ? new Error(lacks([name]), { cause: error }) : error
         }),
       ),
     )
+  }
+
+  /**
+   * The folder all of `loras`, at `files`, are in, as sd-server takes them from one, and none that is a link to a file
+   * outside it: their own, else one of the plugin's with a second name for each.
+   */
+  async #folderOf(loras: Lora[], files: string[]): Promise<string> {
     const own = await realpath(dirname(loras[0]!.file))
     if (files.every((file, i) => file === join(own, basename(loras[i]!.file)))) return own
     const folder = join(this.#context.dataDir, 'loras')

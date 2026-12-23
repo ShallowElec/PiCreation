@@ -414,11 +414,16 @@ describe('runs', () => {
     expect(await readFile(join(folder!, LIGHTNING.path), 'utf8')).toBe('lightning')
   })
 
-  it('says which LoRA is gone when it was deleted since the library was looked through', async () => {
+  it.each([
+    ['before the engine started', 0],
+    ['while the engine runs', 1],
+  ])('says which LoRA is gone when it was deleted since the library was looked through, %s', async (_, runs) => {
     const library = qwen(join('gone', LIGHTNING.path))
     const { backend } = await setUp('vulkan', library, {}, [card(0.5)])
+    const drawn = () => backend.generate(request({ model: join(MODELS, 'qwen.gguf') }), job())
+    for (let i = 0; i < runs; i++) await drawn()
     await rm(join(MODELS, 'gone'), { recursive: true })
-    await expect(backend.generate(request({ model: join(MODELS, 'qwen.gguf') }), job())).rejects.toThrow('缺少 Lightning LoRA')
+    await expect(drawn()).rejects.toThrow('缺少 Lightning LoRA')
   })
 
   it('refuses a picture larger than FLUX.2 klein 4B draws, saying how large it may be', async () => {
