@@ -443,7 +443,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     if (!mayEdit || busy) return
     let parsed
     try {
-      parsed = readShots(text)
+      parsed = readShots(text).shots
     } catch (reason) {
       setLocalError(reason instanceof Error ? reason.message : '无法读取分镜表，请检查格式')
       return

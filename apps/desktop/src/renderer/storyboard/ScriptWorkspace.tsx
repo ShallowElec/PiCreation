@@ -8,6 +8,7 @@ import type { OpenFilm } from '@picreation/kernel/shared/film'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import * as icon from '../icons'
 import type { StoryDraft, StoryShot } from './draft'
+import { ImportSummary } from './ImportSummary'
 import { findSourceRange, isSourceChanged, resolveShotMedia, shotDisplayNumber, shotRefStatus, ShotThumbImage } from './StoryEditor'
 
 export interface SelectionSpan {
@@ -302,6 +303,7 @@ export function ScriptWorkspace({
               onChange={(event) => onChangeImported(event.target.value)}
             />
             <div className="story-import-actions">
+              <ImportSummary text={importedText} />
               <button type="button" className="story-btn sm" onClick={onToggleImport}>
                 取消
               </button>

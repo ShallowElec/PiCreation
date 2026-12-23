@@ -24,9 +24,11 @@ const press = vi.hoisted(() => {
   })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('navigator', { platform: 'Linux' })
+  vi.stubGlobal('Element', class {})
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   return (key: string) => {
-    for (const [listener] of [...heard].sort(([, a], [, b]) => Number(b) - Number(a))) listener({ key })
+    const event = { key, preventDefault: () => undefined, stopPropagation: () => undefined }
+    for (const [listener] of [...heard].sort(([, a], [, b]) => Number(b) - Number(a))) listener(event)
   }
 })
 vi.mock('../chrome/Flyout', () => ({ Flyout: ({ children }: { children: ReactNode }) => <div>{children}</div> }))
@@ -148,6 +150,82 @@ it.each<[string, (shown: Shown) => Promise<void>]>([
   await shown.click('正在导出 43%')
   await shown.click('取消')
   expect(cancelFilm).toHaveBeenCalledWith('render')
+})
+
+it('cuts off a clip’s beginning up to the playhead with [ and goes back to where the clip begins', async () => {
+  const store = page()
+  vi.spyOn(api, 'execute').mockReturnValue(new Promise(() => undefined))
+  const shown = mount(<FilmWorkspace store={store} />)
+  for (const key of ['ArrowRight', 'ArrowRight', '[', 'ArrowRight']) await shown.settle(() => press(key))
+  expect(shown.tagged('button').map((button) => button['aria-label'])).toContain('灯塔，46 帧')
+  await shown.settle(() => press('['))
+  expect(shown.tagged('button').map((button) => button['aria-label'])).toContain('灯塔，45 帧')
+})
+
+it('adds a sound to the cut to its last whole frame', async () => {
+  const store = page()
+  const source = { asset: asset('c', 'wav'), kind: 'audio' as const, name: '潮声', duration: 1.16 }
+  const edited = { ...film(), materials: [{ id: 'tide', source, tags: [], collection: '', origin: '', created: 1 }] }
+  edited.episodes[0]!.cuts[0]!.fps = 25
+  store.set({ doc: documentOf(edited) })
+  vi.spyOn(api, 'execute').mockReturnValue(new Promise(() => undefined))
+  const shown = mount(<FilmWorkspace store={store} />)
+  await shown.click('素材')
+  await shown.click('添加音频')
+  await shown.click('潮声')
+  expect(shown.valueOf('时长')).toBe('29')
+})
+
+it('detaches the sound of a clip as soon as its video is known to have one', async () => {
+  const store = page()
+  const edited = film()
+  edited.episodes[0]!.cuts[0]!.clips[0]!.source = record.video
+  store.set({ doc: documentOf(edited) })
+  vi.spyOn(api, 'execute').mockReturnValue(new Promise(() => undefined))
+  const filmHasSound = vi.spyOn(api, 'filmHasSound').mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+  const shown = mount(<FilmWorkspace store={store} />)
+  await shown.click('灯塔，48 帧')
+  await shown.click('分离音频')
+  expect(filmHasSound).toHaveBeenCalledWith(record.video.asset)
+  expect(shown.text()).toContain('视频没有原声')
+  expect(shown.headings()).not.toContain('混音')
+  await shown.click('分离音频')
+  expect(shown.headings()).toContain('混音')
+})
+
+it.each([
+  ['a video with a sound', 'ferry', true, []],
+  ['a video without one', 'ferry', false, ['待复核', '声音待复核：画面没有原声']],
+  ['a still', 'shot', true, ['待复核', '声音待复核：画面没有原声']],
+])('marks a detached sound for review while its clip shows %s', async (_, clip, heard, said) => {
+  const store = page()
+  const edited = film()
+  const plain = { track: 'effects', volume: 1, fadeIn: 0, fadeOut: 0 } as const
+  edited.episodes[0]!.cuts[0]!.sounds.push({ ...plain, id: 'own', start: [clip, 0, 'cut', 'own'], frames: 24 })
+  store.set({ doc: documentOf(edited) })
+  vi.spyOn(api, 'filmHasSound').mockResolvedValue(heard)
+  const shown = mount(<FilmWorkspace store={store} />)
+  await shown.settle()
+  const marks = () => shown.text().match(/(声音)?待复核(：画面没有原声)?/g) ?? []
+  expect(marks()).toEqual(said.slice(0, 1))
+  await shown.fire('click', 'film-sound')
+  expect(marks().toSorted()).toEqual(said.toSorted())
+})
+
+it('opens the sound of a clip that detaching has brought back', async () => {
+  const store = page()
+  const edited = film()
+  const cut = edited.episodes[0]!.cuts[0]!
+  cut.clips[0]!.source = record.video
+  const plain = { track: 'effects', volume: 1, fadeIn: 0, fadeOut: 0 } as const
+  cut.sounds.push({ ...plain, id: 'lost', start: [cut.clips[0]!.id, 60, 'cut', 'own'], frames: 5 })
+  store.set({ doc: documentOf(edited) })
+  vi.spyOn(api, 'execute').mockReturnValue(new Promise(() => undefined))
+  vi.spyOn(api, 'filmHasSound').mockResolvedValue(true)
+  const shown = mount(<FilmWorkspace store={store} />)
+  await shown.click('灯塔，48 帧')
+  await shown.click('分离音频')
+  expect(shown.headings()).toContain('混音')
 })
 
 it('says of an export that waits for others that it is queued, with no measure of it, and lets it be cancelled', async () => {
