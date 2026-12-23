@@ -30,7 +30,11 @@ it.each([
   ['ENAMETOOLONG', '名字太长'],
   ['EXDEV', '不能直接移到另一块磁盘'],
   ['EMFILE', '同时打开的文件太多，请稍后再试'],
+  ['ENFILE', '同时打开的文件太多，请稍后再试'],
+  ['EFBIG', '文件太大，这块磁盘的格式存不下'],
+  ['ENOMEM', '内存不足，请关闭占用内存的程序'],
   ['EADDRINUSE', '端口已被其他程序占用'],
+  ['EADDRNOTAVAIL', '这台机器没有这个地址，请换一个地址'],
   ['ECONNREFUSED', '对方拒绝连接，服务可能没有运行'],
   ['ENETUNREACH', '网络不通，请检查网络'],
   ['EHOSTUNREACH', '网络不通，请检查网络'],
@@ -50,6 +54,9 @@ it.each([
   ['SELF_SIGNED_CERT_IN_CHAIN', '证书无效，请检查系统时间或代理设置'],
   ['UNABLE_TO_GET_ISSUER_CERT_LOCALLY', '证书无效，请检查系统时间或代理设置'],
   ['UNABLE_TO_VERIFY_LEAF_SIGNATURE', '证书无效，请检查系统时间或代理设置'],
+  ['ERR_TLS_CERT_ALTNAME_INVALID', '证书无效，请检查系统时间或代理设置'],
+  ['ERR_SSL_WRONG_VERSION_NUMBER', '无法建立安全连接，请检查代理设置'],
+  ['ERR_PROXY_TUNNEL', '无法连接代理，请检查代理设置'],
 ])('says %s in words, as an error’s code, its cause’s, one of several’s, and in what only its text says', (code, words) => {
   const error = failed(code)
   for (const said of [
@@ -79,6 +86,7 @@ it.each([
   ['ERR_CERT_AUTHORITY_INVALID', '证书无效，请检查系统时间或代理设置'],
   ['ERR_CERT_COMMON_NAME_INVALID', '证书无效，请检查系统时间或代理设置'],
   ['ERR_CERT_DATE_INVALID', '证书无效，请检查系统时间或代理设置'],
+  ['ERR_SSL_PROTOCOL_ERROR', '无法建立安全连接，请检查代理设置'],
 ])('says Chromium’s %s in words, which it tells in its message alone', (code, words) => {
   for (const said of [new Error(`net::${code}`), `https://gpu.example.com/\n${code}`]) expect(inWords(said)).toBe(words)
 })
@@ -86,6 +94,27 @@ it.each([
 it.each([13, 4874])('knows SQLite’s error %i for a full disk, a server’s for who only its owner can help', (errcode) => {
   const error = Object.assign(new Error('database or disk is full'), { code: 'ERR_SQLITE_ERROR', errcode })
   expect([inWords(error), inWords(error, true)]).toEqual([NO_ROOM, DISK_FULL])
+})
+
+it.each([
+  ['a locked database', 5, '文件正被其他程序占用'],
+  ['one locked as another process recovers it', 261, '文件正被其他程序占用'],
+  ['a read-only one', 8, '这个位置只能读，不能写入'],
+])('says %s in words, by the errcode SQLite gives it', (_, errcode, words) => {
+  expect(inWords(Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR', errcode }))).toBe(words)
+})
+
+it.each([
+  ['that asks for a login', 407, '代理需要登录，请检查代理的用户名和密码'],
+  ['that does not get through', 502, '无法连接代理，请检查代理设置'],
+])('says what a proxy %s means, which Node’s fetch tells in its cause’s text', (_, status, words) => {
+  const aborted = Object.assign(new Error(`Proxy response (${status}) !== 200 when HTTP Tunneling`), { code: 'UND_ERR_ABORTED' })
+  expect(inWords(new TypeError('fetch failed', { cause: new Error('Request was cancelled.', { cause: aborted }) }))).toBe(words)
+})
+
+it('says of a port that may not be used that it is the port, not a file', () => {
+  const denied = Object.assign(new Error('listen EACCES: permission denied 0.0.0.0:81'), { code: 'EACCES', syscall: 'listen' })
+  expect(inWords(denied)).toBe('没有使用这个端口的权限，请换一个端口')
 })
 
 it('says that a request ran out of time, whose error has no code of the table', () => {

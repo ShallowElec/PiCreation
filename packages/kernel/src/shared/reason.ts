@@ -21,13 +21,18 @@ const NO_NETWORK = '网络不通，请检查网络'
 const NO_ADDRESS = '找不到这个地址，请检查网络'
 const BAD_CERTIFICATE = '证书无效，请检查系统时间或代理设置'
 const BAD_PROXY = '无法连接代理，请检查代理设置'
+const PROXY_LOGIN = '代理需要登录，请检查代理的用户名和密码'
+const NO_TLS = '无法建立安全连接，请检查代理设置'
+const NO_PORT = '没有使用这个端口的权限，请换一个端口'
+const TOO_MANY = '同时打开的文件太多，请稍后再试'
+const READ_ONLY = '这个位置只能读，不能写入'
 
 /** By the code of Node, the system, OpenSSL, undici (Node's fetch) or Chromium, whose messages say `net::` before it. */
 const WORDS: Readonly<Record<string, string>> = {
   ENOENT: '找不到要用的文件或文件夹，它可能已被移走或删除',
   EACCES: DENIED,
   EPERM: DENIED,
-  EROFS: '这个位置只能读，不能写入',
+  EROFS: READ_ONLY,
   ENOSPC: NO_ROOM,
   EDQUOT: NO_ROOM,
   EIO: '磁盘读写出错，请检查这块磁盘',
@@ -39,8 +44,13 @@ const WORDS: Readonly<Record<string, string>> = {
   ENOTDIR: '需要文件夹，不是文件',
   ENAMETOOLONG: '名字太长',
   EXDEV: '不能直接移到另一块磁盘',
-  EMFILE: '同时打开的文件太多，请稍后再试',
+  EMFILE: TOO_MANY,
+  ENFILE: TOO_MANY,
+  // FAT32 holds no file of 4 GB.
+  EFBIG: '文件太大，这块磁盘的格式存不下',
+  ENOMEM: '内存不足，请关闭占用内存的程序',
   EADDRINUSE: '端口已被其他程序占用',
+  EADDRNOTAVAIL: '这台机器没有这个地址，请换一个地址',
   ECONNREFUSED: REFUSED,
   ENETUNREACH: NO_NETWORK,
   EHOSTUNREACH: NO_NETWORK,
@@ -60,6 +70,9 @@ const WORDS: Readonly<Record<string, string>> = {
   SELF_SIGNED_CERT_IN_CHAIN: BAD_CERTIFICATE,
   UNABLE_TO_GET_ISSUER_CERT_LOCALLY: BAD_CERTIFICATE,
   UNABLE_TO_VERIFY_LEAF_SIGNATURE: BAD_CERTIFICATE,
+  ERR_TLS_CERT_ALTNAME_INVALID: BAD_CERTIFICATE,
+  // What Node's `http` says of any answer but 200 from the proxy; its fetch says it in words alone (`PROXY_SAID`).
+  ERR_PROXY_TUNNEL: BAD_PROXY,
   ERR_CONNECTION_REFUSED: REFUSED,
   ERR_INTERNET_DISCONNECTED: NO_NETWORK,
   ERR_ADDRESS_UNREACHABLE: NO_NETWORK,
@@ -77,8 +90,15 @@ const WORDS: Readonly<Record<string, string>> = {
   ERR_CERT_COMMON_NAME_INVALID: BAD_CERTIFICATE,
   ERR_CERT_DATE_INVALID: BAD_CERTIFICATE,
 }
+/** OpenSSL's and Chromium's codes for one thing: what answered speaks no TLS, or none in common, as a proxy set wrongly does. */
+const TLS = 'ERR_SSL_'
+const byCode = (code: string): string | undefined => (Object.hasOwn(WORDS, code) ? WORDS[code] : code.startsWith(TLS) ? NO_TLS : undefined)
 /** One of these codes in a text, as in "ENOENT: no such file or directory, copyfile …". */
-const CODE = new RegExp(String.raw`\b(?:${Object.keys(WORDS).join('|')})\b`)
+const CODE = new RegExp(String.raw`\b(?:${Object.keys(WORDS).join('|')}|${TLS}\w+)\b`)
+/** SQLite's own codes, by the low byte that its finer ones share: busy, locked, read-only. */
+const SQLITE: Readonly<Record<number, string>> = { 5: IN_USE, 6: IN_USE, 8: READ_ONLY }
+/** How Node's fetch tells what a proxy answered in place of letting it through. */
+const PROXY_SAID = /Proxy response \((\d+)\)/
 /** What is quoted, and an absolute path: a name in Chinese there makes no Chinese sentence. */
 const NAMES = /(["'`]).*?\1|(?<![^\s:(=])(?:[A-Za-z]:)?[\\/]\S*/g
 
@@ -105,15 +125,24 @@ export const isFull = (error: unknown): boolean =>
 
 /** The words for `error` itself: for its code, or its own when they are a Chinese sentence, or for a code in them. */
 function wordsFor(error: unknown): string | undefined {
-  const { code, name } = (error ?? {}) as { code?: unknown; name?: unknown }
-  const known = typeof code === 'string' && Object.hasOwn(WORDS, code) ? WORDS[code] : undefined
+  const { code, name, syscall, errcode } = (error ?? {}) as { code?: unknown; name?: unknown; syscall?: unknown; errcode?: unknown }
+  // A port below 1024, or one that Windows keeps: no file is denied.
+  if (code === 'EACCES' && syscall === 'listen') return NO_PORT
+  const known =
+    code === 'ERR_SQLITE_ERROR' && typeof errcode === 'number'
+      ? SQLITE[errcode & 0xff]
+      : typeof code === 'string'
+        ? byCode(code)
+        : undefined
   if (known !== undefined) return known
   // JSON.parse quotes the file, whose names may be Chinese.
   if (name === 'SyntaxError') return undefined
   // What an `AbortSignal.timeout` ends a request with.
   if (name === 'TimeoutError') return TIMED_OUT
   const text = textOf(error)
-  return isChinese(text) ? text : WORDS[CODE.exec(text)?.[0] ?? '']
+  if (isChinese(text)) return text
+  const proxy = PROXY_SAID.exec(text)?.[1]
+  return proxy ? (proxy === '407' ? PROXY_LOGIN : BAD_PROXY) : byCode(CODE.exec(text)?.[0] ?? '')
 }
 
 /**
