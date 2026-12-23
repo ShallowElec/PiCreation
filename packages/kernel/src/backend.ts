@@ -1785,8 +1785,9 @@ export class Backends {
   /**
    * The model a task runs on: the one the user chose; else the recipe's, when it can do the task; else the first that
    * can on a ready local backend, then on a ready cloud one. While a local one that may do it is still starting, no cloud
-   * one is taken by itself but the one the run's check named. A string says why there is none: what a backend able to do
-   * it, or its model, lacks, that backends are still starting, or that none offers it.
+   * one is taken by itself but the one the run's check named; a check may name one, with its price, while a local one
+   * lists no models yet, which can be minutes and mostly comes to none for the task. A string says why there is none:
+   * what a backend able to do it, or its model, lacks, that backends are still starting, or that none offers it.
    */
   #choose(asked: TaskCall): Chosen | string {
     const call = this.#currentCall(asked)
@@ -1818,9 +1819,10 @@ export class Backends {
     // A backend that could do the task but cannot run now says what would let it, so the user is not left at a dead end.
     let blocked: string | undefined
     let starting = this.starting()
+    let waits = call.named ? starting : !this.#plugins || !this.#declared.every((d) => this.#reported.has(d.id))
     for (const [backend, id] of tries) {
       const catalog = backend === undefined ? undefined : this.#catalogs.get(backend)
-      if (id === undefined && catalog?.cloud && starting && call.named?.[call.task]?.backend !== backend) break
+      if (id === undefined && catalog?.cloud && waits && call.named?.[call.task]?.backend !== backend) break
       const model = able(backend, id)
       if (!backend || !catalog || !model) continue
       const why = (reason: string) => `「${this.#declared.find((d) => d.id === backend)?.name ?? backend}」能${verb}：${reason}`
@@ -1830,7 +1832,7 @@ export class Backends {
       }
       const ready = this.#usable(backend, call.account)
       if (typeof ready !== 'string') return { ready, model, ...(blocked === undefined ? {} : { blocked }) }
-      if (!catalog.ready && !catalog.problem && catalog.busy) starting = true
+      if (!catalog.ready && !catalog.problem && catalog.busy) starting = waits = true
       else blocked ??= why(ready)
     }
     if (starting) return STARTING

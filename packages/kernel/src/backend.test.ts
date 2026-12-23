@@ -1816,6 +1816,12 @@ describe('Backends', () => {
         expect(await backends.checkTask(call({ named }))).toEqual({ ok: false, reason: `${why}。${PRICE}` })
       })
 
+      it('the task is checked on the cloud one, with its price, while the local one lists no models yet, and then goes there', async () => {
+        const { backends, running } = run(offers([], { ready: false, busy: '正在识别模型文件' }))
+        expect(await backends.checkTask(call())).toMatchObject({ ok: true, runs: { backend: '云端' }, cost: { amount: 0.04 } })
+        await expect(running()).rejects.toThrow('ran on cloud')
+      })
+
       it('the task goes to the cloud one its check named, though another engine is starting again', async () => {
         const { backends, running } = run(offers([], { ready: false, problem: '引擎无法启动' }))
         backends.restarting('local')
