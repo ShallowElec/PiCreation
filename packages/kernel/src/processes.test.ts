@@ -109,7 +109,7 @@ async function whileHung(ms: number, work: () => unknown): Promise<void> {
   work()
   await vi.advanceTimersByTimeAsync(ms)
   vi.useRealTimers()
-  const hung = new Set(kill.mock.contexts)
+  const hung = new Set(kill.mock.contexts as ChildProcess[])
   kill.mockRestore()
   for (const child of hung) child.kill('SIGKILL')
 }
