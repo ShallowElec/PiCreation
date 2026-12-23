@@ -212,6 +212,9 @@ export const asksNoMore = (agreed: readonly Price[], now: readonly Price[] = [])
       )
     : !agreed.length
 
+/** `cost` of one run as a price a model would list, where it lists none and only the check of a run tells it. */
+export const perRun = (cost: Cost): Price => ({ ...cost, tier: '', per: 'run' })
+
 /**
  * Requests to a model that charges by the hour, about `each` for one of them: that goes by how long the model's last
  * ones took, so it moves with every one that ends while the price stays the same.

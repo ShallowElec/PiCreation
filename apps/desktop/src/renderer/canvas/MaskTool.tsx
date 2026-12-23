@@ -9,7 +9,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from 'react'
 import { assetUrl } from '@picreation/kernel/shared/api'
 import type { ObjectPoint } from '@picreation/kernel/shared/calls/document'
-import type { Listed } from '@picreation/kernel/shared/steps'
+import { perRun, type Listed } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { underWay } from './gesture'
@@ -206,6 +206,7 @@ export function MaskTool({
   source,
   waits,
   platform,
+  onPlatform,
   mask,
   onMask,
   onStoring,
@@ -216,6 +217,8 @@ export function MaskTool({
   source: string
   waits: boolean
   platform?: Listed | undefined
+  /** Hears the prices the next click agrees to, after one that was not sent as `platform` asks more. */
+  onPlatform(at: Listed): void
   mask: string | null
   onMask(mask: string): void
   /** Hears each change to the mask that is still to be stored, which ends once `onMask` had it, and what stores it again. */
@@ -244,6 +247,8 @@ export function MaskTool({
   /** The object being selected; each answer replaces its part of the mask, starting again from `before`. */
   const object = useRef<Selecting | null>(null)
   const asked = useRef(0)
+  /** `platform` at what it asks, which the status names once a click was not sent for it: the click after is the yes to it. */
+  const dearer = useRef<Listed | undefined>(undefined)
   /**
    * The `onMask` of the latest render: it puts the mask into the step as the step is then, and a store may end after
    * another setting of the step changed, which an older one would put back.
@@ -356,10 +361,18 @@ export function MaskTool({
     const point = now?.points.at(-1)
     if (!ctx || !now || !point) return
     const n = ++asked.current
+    const { current: named } = dearer
+    dearer.current = undefined
+    const at = platform && named?.on === platform.on && named.model === platform.model ? named : platform
+    if (at && at === named) onPlatform(at)
     update({ status: { text: '正在分析图片…', bad: false } })
     looking++
     try {
-      const selected = await api.selectObject(source, now.points, ...(platform === undefined ? [] : [platform]))
+      const selected = await api.selectObject(source, now.points, ...(at === undefined ? [] : [at]))
+      if (typeof selected === 'object' && selected) {
+        if (at && n === asked.current) dearer.current = { ...at, prices: selected.cost ? [perRun(selected.cost)] : [] }
+        throw new Error(selected.why)
+      }
       const found = selected && (await pixelsOf(selected, width, height))
       if (n !== asked.current || !found) return
       ctx.putImageData(new ImageData(mergeObject(now.before.data, found, now.erase), width, height), 0, 0)

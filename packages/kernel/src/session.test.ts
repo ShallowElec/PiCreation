@@ -40,7 +40,7 @@ import {
 import { currentValues } from './shared/modelFields'
 import { readiness } from './shared/readiness'
 import { cellName } from './shared/sweep'
-import { callOf, resultsOf, stepsToRun, type Listed, type Step, type Unpriced } from './shared/steps'
+import { callOf, perRun, resultsOf, stepsToRun, type Listed, type Step, type Unpriced } from './shared/steps'
 import type { NamedPlaces } from './shared/places'
 import { Backends, nothing, type BackendCalls, type Job } from './backend'
 import type { StepHooks, StepInput, StepJob } from './editSteps'
@@ -3256,7 +3256,7 @@ describe('Session', () => {
         { x: 30, y: 15, include: false },
       ],
     })
-    const file = session.project.assetPath(mask!)!
+    const file = session.project.assetPath(mask as string)!
     expect(await sharp(file).metadata()).toMatchObject({ width: 40, height: 30, channels: 1 })
     const data = await sharp(file).toColourspace('b-w').raw().toBuffer()
     expect([data[15 * 40 + 5], data[15 * 40 + 35]]).toEqual([255, 0])
@@ -3312,7 +3312,7 @@ describe('Session', () => {
     ['still starting at the click', true],
     ['there already', false],
   ])('a selection on a platform %s', (_, starting) => {
-    it.each<[string, Price[], number | null, string | undefined, Price[]?]>([
+    it.each<[string, Price[], number | null, string | undefined, Price[]?, number?]>([
       ['at the price the person agreed to is paid', [cents(4)], null, undefined],
       ['at that price is weighed first with a budget', [cents(4)], 1, undefined],
       ['at less than that is paid', [cents(9)], null, undefined],
@@ -3322,7 +3322,17 @@ describe('Session', () => {
       ['that asks more is refused with a budget too, which has room for it', [cents(3)], 1, '重试约 US$0.04。「fal」的价格已更改'],
       ['that asks more is refused past the budget too, with no question first', [cents(3)], 0.01, '重试约 US$0.04。「fal」的价格已更改'],
       ['that has no price any more is refused', [cents(3)], null, '重试约 US$0.04。「fal」的价格已更改', []],
-    ])('%s', async (_, agreed, budget, refused, prices = [cents(4)]) => {
+      ['whose check alone names a price is refused with it', [], null, '重试约 US$0.04。运行前未显示「fal」的价格', []],
+      [
+        'whose check alone names a price is paid once the person agreed to that',
+        [perRun({ amount: 0.04, currency: 'USD' })],
+        1,
+        undefined,
+        [],
+      ],
+      ['that no check names a price of any more is refused', [cents(4)], null, '重试按其价格计费。「fal」现在价格未知', [], 0],
+      ['at a price nobody knew then or now is paid', [], null, undefined, [], 0],
+    ])('%s', async (_, agreed, budget, refused, prices = [cents(4)], told = 4) => {
       const engines = await RequestFolders.create()
       const real = new Backends(
         () => ({ fields: [], values: {} }),
@@ -3336,7 +3346,8 @@ describe('Session', () => {
           .toFile(file)
         return { outputs: [{ kind: 'image' as const, file, mime: 'image/png', width: 40, height: 30 }] }
       })
-      const check = async () => ({ ok: true, cost: { amount: 0.04, currency: 'USD' } })
+      const cost = told ? { cost: { amount: told / 100, currency: 'USD' } } : {}
+      const check = async () => ({ ok: true, ...cost })
       real.attach([{ id: 'fal', name: 'fal', plugin: 'f', version: '1.0.0' }], { check, generate } as unknown as BackendCalls)
       const sam = { id: 'sam', name: 'SAM', tiers: ['standard'], capabilities: ['segment' as const], prices }
       /** What `waits`, on which the platform says what it runs. */
@@ -3359,11 +3370,9 @@ describe('Session', () => {
       })
       const place = { on: 'fal', model: 'cloud:fal:sam', prices: agreed }
       const pay = (s: Spend) => spend.run({ ...s, actor: 'user' })
-      const selected = session.selectObject(await photo(session), [{ x: 0.5, y: 0.5, include: true }], pay, undefined, place).then(
-        () => undefined,
-        (error: Error) => error.message,
-      )
-      expect([await selected, generate.mock.calls.length]).toEqual([refused, refused === undefined ? 1 : 0])
+      const selected = await session.selectObject(await photo(session), [{ x: 0.5, y: 0.5, include: true }], pay, undefined, place)
+      const paid = refused === undefined
+      expect([selected, generate.mock.calls.length]).toEqual([paid ? expect.any(String) : { why: refused, ...cost }, paid ? 1 : 0])
       await engines.close()
     })
   })

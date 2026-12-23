@@ -46,11 +46,12 @@ export function taskPlatform({ backend, preferences }: Pick<State, 'backend' | '
   const platform = platforms.find((b) => b.id === model?.backend)
   if (!model || !platform) return undefined
   const agreed = preferences.taskModels[task]?.prices
-  const chosen = !!agreed && !!named && asksNoMore(agreed, named.prices)
+  // Where it lists no price, only the kernel can tell, by a check, whether it asks more than they agreed to.
+  const chosen = !!agreed && !!named && (!named.prices?.length || asksNoMore(agreed, named.prices))
   return {
     place: { on: platform.id, model: model.id, prices: chosen ? agreed : (model.prices ?? []) },
     name: platform.ownName ?? platform.name,
-    price: pricesText(model.prices),
+    price: pricesText(model.prices?.length || !chosen ? model.prices : agreed),
     engine: !platform.cloud,
     chosen,
   }

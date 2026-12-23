@@ -112,7 +112,9 @@ function brush(onMask: (mask: string) => void = none, onStoring: (file: Promise<
   )
   if (!vi.isMockFunction(api.importImage)) vi.spyOn(api, 'importImage').mockResolvedValue(`${'c'.repeat(64)}.png`)
   const show = (mask: string | null) =>
-    page.show(createElement(MaskTool, { style: {}, width: 4, height: 4, source: 'a', waits: false, mask, onMask, onStoring }))
+    page.show(
+      createElement(MaskTool, { style: {}, width: 4, height: 4, source: 'a', waits: false, onPlatform: none, mask, onMask, onStoring }),
+    )
   show(null)
   const pointer = (type: string, id: number, at: number, altKey = false) =>
     page.fire(type, 'mask-tool', { button: 0, buttons: 1, pointerId: id, clientX: at, clientY: at, altKey })

@@ -1,6 +1,6 @@
 /** Calls on the open project's document and its runs. */
 import type { Outcome } from '@picreation/core'
-import type { CheckResult, JobStatus } from '@picreation/plugin-api'
+import type { CheckResult, Cost, JobStatus } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { PipelineInfo, Session } from '../api'
 import { recipeSchema } from '../image'
@@ -32,6 +32,12 @@ export const request = z.strictObject({ command: z.string().min(1), args: z.unkn
 /** A click on a picture to select an object: where, as shares of its width and height, and whether it adds or excludes. */
 const objectPoint = z.strictObject({ x: z.number().min(0).max(1), y: z.number().min(0).max(1), include: z.boolean() })
 export type ObjectPoint = z.infer<typeof objectPoint>
+
+/** Why a click was not sent to a place that asks more than was agreed to, with what one costs there now, where that is known. */
+export interface Dearer {
+  why: string
+  cost?: Cost
+}
 
 /** A picture about to be added with the inputs of picture `on` and a recipe of its own. */
 const planned = z.strictObject({ on: nodeId, recipe: recipeSchema })
@@ -145,10 +151,10 @@ export const documentCalls = {
    * Selects the object at `points` of the project's picture `asset` by the engine task `segment`, for a mask step's
    * object tool: the id of a new asset, a gray mask of the object (white) at the picture's size. With no points it has
    * the engine look at the picture before the first click, where one of this machine would answer for nothing, and there
-   * is no mask. Given a place, that one selects, as one that costs does only when the person chose it (`SMALL_TOOLS`);
-   * it is refused once it asks more than the prices given with it.
+   * is no mask. Given a place, that one selects, as one that costs does only when the person chose it (`SMALL_TOOLS`).
+   * Where it asks more than the prices given with it, nothing is sent, and the answer is why, with what it asks now.
    */
-  selectObject: call('edit', z.string(), z.array(objectPoint).max(64), listedSchema.optional()).returns<string | null>(),
+  selectObject: call('edit', z.string(), z.array(objectPoint).max(64), listedSchema.optional()).returns<string | null | Dearer>(),
   /**
    * The depth map of the project's picture `asset`, gray, the nearest white, as the id of an asset: what a layout input
    * that is a photo is followed by. An engine reads it the first time it is asked for; refused, with what is lacking,

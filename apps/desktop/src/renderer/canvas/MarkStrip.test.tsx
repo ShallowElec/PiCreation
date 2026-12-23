@@ -194,6 +194,25 @@ it.each([
   expect([asked(), page.text()]).toEqual([clicks.map((n) => [n, agreed]), expect.stringMatching(says)])
 })
 
+it('a click that a platform listing no price asks one for says it, and the next is the yes to that', async () => {
+  const { page, store, click, asked } = await objects(true)
+  await page.click('用 fal价格未知')
+  const why = '重试约 US$0.90。运行前未显示「fal」的价格'
+  vi.mocked(api.selectObject).mockResolvedValueOnce({ why, cost: { amount: 0.9, currency: 'USD' } })
+  await click()
+  const kept = () => store.state.preferences.taskModels['segment']
+  const before = { said: page.text().includes(why), kept: kept(), chip: page.text().includes('fal价格未知') }
+  await click()
+  const unknown = { on: 'fal', model: 'cloud:fal:sam', prices: [] }
+  const told = { ...unknown, prices: [{ tier: '', per: 'run', amount: 0.9, currency: 'USD' }] }
+  expect({ before, asked: asked(), kept: kept(), chip: page.text().includes('falUS$0.90/次') }).toEqual({
+    before: { said: true, kept: unknown, chip: true },
+    asked: [unknown, told].map((at) => [1, at]),
+    kept: told,
+    chip: true,
+  })
+})
+
 it('a yes an older app kept, with no word of its price, is asked for again at the price there is', async () => {
   const { page, store, click, asked } = await objects(true)
   const { backend, preferences } = store.state

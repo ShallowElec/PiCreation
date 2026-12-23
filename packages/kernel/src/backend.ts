@@ -68,7 +68,17 @@ import { worded } from './shared/reason'
 import { KernelError } from './shared/rpc'
 import { dearerWords, type EngineWait, type NamedPlace, type NamedPlaces, type Offer, type StepPlaces } from './shared/places'
 import { costsNothing, engineProblem, modelForTask, notApproved, ownMachine, pageElsewhere, SMALL_TOOLS, unfitWhy } from './shared/standing'
-import { asksNoMore, type Box, type Hourly, type Lack, type Listed, type ModelOnBackend, type Size, type Unpriced } from './shared/steps'
+import {
+  asksNoMore,
+  perRun,
+  type Box,
+  type Hourly,
+  type Lack,
+  type Listed,
+  type ModelOnBackend,
+  type Size,
+  type Unpriced,
+} from './shared/steps'
 import { plainPicture } from './codec'
 import type { Bitmap, Codec } from './edits'
 import { byTheHour } from './estimate'
@@ -1832,7 +1842,7 @@ export class Backends {
   async #withPlace(call: TaskCall, chosen: Chosen, checked: CallCheck): Promise<CallCheck> {
     if (!checked.ok) return checked
     const answer: CallCheck = { ...checked, shown: await this.#placeOfCall(call, chosen) }
-    if (!call.named || !this.#paid(chosen) || (await this.#asShown(call, chosen))) return answer
+    if (!call.named || !this.#paid(chosen) || (await this.#asShown(call, chosen, async () => checked.cost))) return answer
     return { ...answer, dearer: this.#sinceShown(call, chosen, checked.cost) }
   }
 
@@ -2466,10 +2476,13 @@ export class Backends {
    * Whether `chosen` asks no more for `call`'s task than its run's check said. Both prices are for a picture of the size
    * it had then, so only what the place asks tells them apart; what the whole step comes to is held to its own
    * (`EditSteps.check`). One told then and not now, or now and not then, is not the price they were shown. Where neither
-   * is known, only the same place, model and quality do.
+   * is known, only the same place, model and quality do. A model that lists no price asks what its check tells, `told`.
    */
-  async #asShown(call: TaskCall, chosen: Chosen): Promise<boolean> {
-    if (call.prices) return asksNoMore(call.prices, chosen.model.prices)
+  async #asShown(call: TaskCall, chosen: Chosen, told: () => Promise<Cost | undefined>): Promise<boolean> {
+    if (call.prices) {
+      const cost = chosen.model.prices?.length ? undefined : await told()
+      return asksNoMore(call.prices, cost ? [perRun(cost)] : chosen.model.prices)
+    }
     const was = this.#was(call)
     if (!was?.paid) return false
     const same = this.#sameAsShown(call, chosen)
@@ -2483,8 +2496,17 @@ export class Backends {
    * again costs, as `check` tells. Null when it goes on, as for a check of theirs.
    */
   async #notAgreed(call: TaskCall, chosen: Chosen, check: () => Promise<CheckResult>): Promise<RunFailure | null> {
-    if (!call.named || !this.#paid(chosen) || (await this.#asShown(call, chosen))) return null
-    const { ok, reason, cost } = await check()
+    if (!call.named || !this.#paid(chosen)) return null
+    let checked: Promise<CheckResult> | undefined
+    const once = () => (checked ??= check())
+    // A check that fails tells no price either.
+    const told = () =>
+      once().then(
+        ({ cost }) => cost,
+        () => undefined,
+      )
+    if (await this.#asShown(call, chosen, told)) return null
+    const { ok, reason, cost } = await once()
     if (!ok && reason) return new RunFailure(reason)
     const since = this.#sinceShown(call, chosen, cost)
     return new RunFailure(dearerWords(since, cost ? [cost] : []), { retry: await this.#offer(call, chosen, cost, since.to) })
@@ -2511,7 +2533,7 @@ export class Backends {
     if (same && !cost) return { why: `「${place}」现在价格未知` }
     if (same && was?.paid?.untold) return { why: `运行前未显示「${place}」的价格` }
     if (same) return { why: `「${place}」已涨价` }
-    if (call.prices?.length) return { why: `「${place}」的价格已更改` }
+    if (call.prices?.length) return { why: `「${place}」${cost ? '的价格已更改' : '现在价格未知'}` }
     if (call.model) return { why: `运行前未显示「${place}」的价格` }
     if (there) return { why: `「${place}」原来的模型不能再${verb}`, to: model.name }
     // An engine that stopped may give its last lines after its reason.

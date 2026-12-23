@@ -19,7 +19,7 @@ import { useTaskNeed } from './FirstUse'
 import { underWay } from './gesture'
 import type { EditPage } from './hooks/useEditPage'
 import { MaskTint, MaskTool } from './MaskTool'
-import { isPaid, OBJECT_TASK, OBJECT_TASKS, useTaskPlatform } from './objectPlace'
+import { isPaid, OBJECT_TASK, OBJECT_TASKS, runTaskOn, useTaskPlatform } from './objectPlace'
 import type { Sides, StepInputSize } from './StepForm'
 import { checkStepsOnce, stepChecksKey, stepName } from './stepState'
 import { TrimBar, type Trim } from './TrimBar'
@@ -406,6 +406,7 @@ export function EditTool({ store, page, rect, frame }: { store: Store; page: Edi
           source={link.in?.asset ?? frame.asset}
           waits={!platform?.chosen && need !== undefined}
           platform={platform?.chosen ? platform.place : undefined}
+          onPlatform={(at) => runTaskOn(store, OBJECT_TASK, at)}
           mask={typeof value === 'string' ? value : null}
           onMask={set}
           onStoring={(file, again) => writer.wait(tool.key, file, again)}
