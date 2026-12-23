@@ -180,11 +180,11 @@ describe('focusCamera', () => {
   // The room the page leaves the picture: right of the tools, under the head and the ways to mark, above the row of
   // states and left of the panel, or in the narrow window above it, where it takes 45 % of the height.
   const windows: [string, Viewport, boolean, Rect][] = [
-    ['1600×973', { w: 1600, h: 973 }, true, { x: 98, y: 112, w: 1124, h: 743 }],
-    ['1600×973 whose panel is folded', { w: 1600, h: 973 }, false, { x: 98, y: 112, w: 1480, h: 743 }],
-    ['1024×640', { w: 1024, h: 640 }, true, { x: 98, y: 112, w: 548, h: 410 }],
-    ['860×640', { w: 860, h: 640 }, true, { x: 98, y: 112, w: 740, h: 145.4 }],
-    ['3840×2160', { w: 3840, h: 2160 }, true, { x: 98, y: 112, w: 3364, h: 1930 }],
+    ['1600×973', { w: 1600, h: 973 }, true, { x: 98, y: 108, w: 1124, h: 747 }],
+    ['1600×973 whose panel is folded', { w: 1600, h: 973 }, false, { x: 98, y: 108, w: 1480, h: 747 }],
+    ['1024×640', { w: 1024, h: 640 }, true, { x: 98, y: 108, w: 548, h: 414 }],
+    ['860×640', { w: 860, h: 640 }, true, { x: 98, y: 108, w: 740, h: 147.6 }],
+    ['3840×2160', { w: 3840, h: 2160 }, true, { x: 98, y: 108, w: 3364, h: 1934 }],
   ]
   const bare = (p: ReturnType<typeof picture>, inputs = 0) => ({ ...cardsOf(p, inputs), plugins: [] })
   const around: [string, FocusCards, boolean?][] = [

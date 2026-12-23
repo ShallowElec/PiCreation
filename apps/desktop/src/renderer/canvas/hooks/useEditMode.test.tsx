@@ -699,7 +699,7 @@ it('a picture reshaped by a step chosen as the editor opens is framed in the mid
   frames(20)
   const middle = toScreen(view.camera, { x: item.rect.x + item.rect.w / 2, y: item.rect.y + item.rect.h * 0.25 })
   // Clear of the header, the rail, the panel and the row of states.
-  expect({ x: Math.round(middle.x), y: Math.round(middle.y) }).toEqual({ x: 98 + (1600 - 356 - 120) / 2, y: 112 + (1000 - 230) / 2 })
+  expect({ x: Math.round(middle.x), y: Math.round(middle.y) }).toEqual({ x: 98 + (1600 - 356 - 120) / 2, y: 108 + (1000 - 226) / 2 })
 })
 
 /**

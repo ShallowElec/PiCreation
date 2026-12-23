@@ -39,8 +39,8 @@ export interface Place {
   marking: boolean
 }
 
-/** Where the page begins below the window's top: right under the clusters the header has today. */
-export const PAGE_TOP = 52
+/** Where the page begins below the window's top: right under the header (header.css). */
+export const PAGE_TOP = 48
 
 /** How much of a narrow window's height the open panel (`panel`), a sheet there, takes from what is over it (sidePanel.css). */
 export const sheetHeight = ({ w, h }: Viewport, panel: boolean): number => (panel && w < 900 ? (h - PAGE_TOP) * 0.45 : 0)
