@@ -40,7 +40,7 @@ import { originAccount, PluginGone, RunFailure, Unwatched, type RunOrigin } from
 import { STRUCK_REASON } from './shared/api'
 import { money, readImage, sumCosts, type Recipe } from './shared/image'
 import { dearerWords, placesShown, type EngineWait, type NamedPlaces } from './shared/places'
-import { because, worded } from './shared/reason'
+import { because, UNKNOWN, worded } from './shared/reason'
 import { costSchema, invalidSettings, sizeBlocker, type StepCause, type StepCheck } from './shared/steps'
 import { unpaid, type SpendGate } from './spend'
 
@@ -407,11 +407,12 @@ export class EditSteps implements StepRuns {
 
   /**
    * Why a run failed with `error`. Its plugin hears of an engine call that failed in words alone, so where it passes them
-   * on, the failure is the call's own, which says what can be done about it; whatever it says, a paid request left open is
-   * told of.
+   * on, the failure is the call's own, which says what can be done about it; `UNKNOWN` is anyone's, and tells of no call.
+   * Whatever it says, a paid request left open is told of.
    */
   #why({ failed, open, calls }: RunScope, error: unknown): unknown {
-    const passedOn = failed !== undefined && error instanceof Error && worded(failed).message === error.message
+    const words = error instanceof Error && error.message !== UNKNOWN ? error.message : undefined
+    const passedOn = failed !== undefined && worded(failed).message === words
     const cause = open ?? (passedOn ? failed : error)
     if (cause instanceof PluginError) return this.#d.failure(cause)
     if (!(cause instanceof RunFailure) || !(cause.retry ?? cause.instead) || calls < 2) return cause

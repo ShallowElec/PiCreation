@@ -19,6 +19,7 @@ import { STRUCK_REASON, type GpuState } from './shared/api'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { defaultRecipe } from './shared/image'
 import type { Offer } from './shared/places'
+import { UNKNOWN } from './shared/reason'
 import { SpendGate, type Spending } from './spend'
 import type { StepCause } from './shared/steps'
 
@@ -701,6 +702,28 @@ describe('EditSteps.run', () => {
       named: {},
     })
     await expect(running).rejects.toMatchObject(failure)
+  })
+
+  it('tells of a step’s own failure and not of an engine call it got over, where there are words for neither', async () => {
+    const unknown = (detail: string) => new PluginError(UNKNOWN, PLUGIN, 'engine_error', [], detail)
+    const steps: EditSteps = editSteps(
+      {
+        'cut.run': async ([, scope]) => {
+          await steps.engine(PLUGIN, (scope as StepRunScope).run, 'remove-background', {}).catch(() => undefined)
+          throw unknown('items.map is not a function')
+        },
+      },
+      { task: () => Promise.reject(unknown('no kernel image is available')) },
+    )
+    const running = steps.run(job([step('s')]), {
+      signal: new AbortController().signal,
+      pay,
+      progress: () => {},
+      store: storing(),
+      origin: PERSON,
+      named: {},
+    })
+    await expect(running).rejects.toMatchObject({ message: UNKNOWN, detail: 'items.map is not a function' })
   })
 
   it.each([
