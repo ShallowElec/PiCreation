@@ -9,7 +9,7 @@ import type { EditStepContribution, StepField } from '@picreation/plugin-api'
 import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
 import { placeOf, placesOf } from '@picreation/kernel/shared/image'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
-import { ChevronDown, FlipAcross, FlipDown, Quarter } from '../icons'
+import { ChevronDown, FlipAcross, FlipDown, QuarterLeft, QuarterRight } from '../icons'
 import { PluginMount } from '../plugins/PluginMount'
 import type { Store } from '../store'
 import { PlaceChoice, TaskModelChoice } from './CardControls'
@@ -329,17 +329,21 @@ function ModelFields({
 }
 
 /**
- * A quarter turn and the two mirrors of the picture as it shows, turned as `turned` already, each one change. The step
- * turns it before it mirrors it, so a mirrored picture turns the other way round.
+ * A quarter turn either way and the two mirrors of the picture as it shows, turned as `turned` already, each one change.
+ * The step turns it before it mirrors it, so a mirrored picture turns the other way round.
  */
 function Turns({ turned: { rotate, flip }, onChange }: { turned: Turned; onChange(patch: Settings): void }) {
   const by = (degrees: number, mirror: boolean) => onChange({ rotate: (rotate + degrees) % 360, flip: flip !== mirror })
   return (
     <Field label="旋转与翻转">
       <span className="step-turns">
-        <button className="chip" aria-label="向右转 90°" data-tip="向右转 90°" onClick={() => by(flip ? 270 : 90, false)}>
-          <Quarter />
-          90°
+        <button className="chip" onClick={() => by(flip ? 90 : 270, false)}>
+          <QuarterLeft />
+          左转 90°
+        </button>
+        <button className="chip" onClick={() => by(flip ? 270 : 90, false)}>
+          <QuarterRight />
+          右转 90°
         </button>
         <button className="chip" aria-label="水平翻转" data-tip="水平翻转" onClick={() => by(0, true)}>
           <FlipAcross />

@@ -166,6 +166,21 @@ async function sent(fields: object, values: Record<string, unknown>, press: (pag
   return { page, changes: onChange.mock.calls.map(([patch]) => patch as object) }
 }
 
+const turning = {
+  crop: { type: 'crop', title: '裁剪范围' },
+  rotate: { type: 'choice', title: '旋转', options: [] },
+  flip: { type: 'boolean' },
+}
+// The step turns the picture before it mirrors it, so what a mirrored one shows turns the other way.
+it.each([
+  ['左转 90°', { rotate: 0, flip: false }, { rotate: 270, flip: false }],
+  ['右转 90°', { rotate: 270, flip: false }, { rotate: 0, flip: false }],
+  ['左转 90°', { rotate: 0, flip: true }, { rotate: 90, flip: true }],
+  ['右转 90°', { rotate: 0, flip: true }, { rotate: 270, flip: true }],
+])('%s turns the picture that way as it shows, set to %o', async (way, from, to) => {
+  expect((await sent(turning, { crop: null, ...from }, (page) => page.click(way))).changes).toEqual([to])
+})
+
 it('a slider with 0 between its ends fills from there, and a double press takes it back there', async () => {
   const tone = { type: 'number', title: '亮度', min: -1, max: 1, step: 0.05, format: 'signed' }
   const { page, changes } = await sent({ brightness: tone }, { brightness: 0.5 }, async (page) => {

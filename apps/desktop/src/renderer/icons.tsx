@@ -809,7 +809,8 @@ export const STEP_ICON: Record<StepIcon, () => ReactNode> = {
 export const Area = fine('M2.5 5.2V2.5h2.7M10.8 2.5h2.7v2.7M13.5 10.8v2.7h-2.7M5.2 13.5H2.5v-2.7M7 2.5h2M7 13.5h2M2.5 7v2M13.5 7v2')
 
 /** A quarter turn and the two mirrors of a picture. */
-export const Quarter = fine('M3 9.5h6.5V14H3zM5 6.5C5.3 4 7.5 2.5 10 2.9c1.7.3 3 1.5 3.5 3.1M13.9 3.3l-.3 2.9-2.8-.6')
+export const QuarterRight = fine('M3 9.5h6.5V14H3zM5 6.5C5.3 4 7.5 2.5 10 2.9c1.7.3 3 1.5 3.5 3.1M13.9 3.3l-.3 2.9-2.8-.6')
+export const QuarterLeft = fine('M13 9.5H6.5V14H13zM11 6.5C10.7 4 8.5 2.5 6 2.9c-1.7.3-3 1.5-3.5 3.1M2.1 3.3l.3 2.9 2.8-.6')
 export const FlipAcross = fine('M8 2v12M6 4.5 2.3 11.5H6zM10 4.5l3.7 7H10z')
 export const FlipDown = fine('M2 8h12M4.5 6 11.5 2.3V6zM4.5 10l7 3.7V10z')
 

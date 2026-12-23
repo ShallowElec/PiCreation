@@ -1241,7 +1241,7 @@ test('double-clicking a picture outside its media opens its flat editor, where a
     const edit = window.locator('.edit-page')
     await expect(edit).toBeVisible()
     await edit.getByRole('navigation', { name: '编辑工具' }).getByRole('button', { name: '裁剪' }).click()
-    await edit.getByRole('button', { name: '向右转 90°' }).click()
+    await edit.getByRole('button', { name: '右转 90°' }).click()
     await edit.getByRole('complementary', { name: '编辑面板' }).getByRole('button', { name: '完成' }).click()
     await expect(edit.getByRole('list', { name: '编辑步骤' })).toContainText('顺时针 90°')
     await window.keyboard.press('Escape')
@@ -1392,7 +1392,7 @@ test('dragging a step card before another reorders the steps and undo puts them 
     for (const [i, name] of ['裁剪', '指令编辑', '裁剪'].entries()) {
       await rail.getByRole('button', { name }).click()
       if (name === '裁剪') {
-        await panel.getByRole('button', { name: '向右转 90°' }).click()
+        await panel.getByRole('button', { name: '右转 90°' }).click()
         await expect(names).toHaveCount(i + 2)
         await panel.getByRole('button', { name: '完成' }).click()
       } else {
@@ -1503,7 +1503,7 @@ test('a step run shows its result on the picture, and 对比 its input: while th
     await picture.locator('.card2d-title > svg').dblclick()
     await editRail(window).getByRole('button', { name: '裁剪' }).click()
     await expect(window.locator('.crop-frame')).toBeVisible()
-    await editPage(window).getByRole('button', { name: '向右转 90°' }).click()
+    await editPage(window).getByRole('button', { name: '右转 90°' }).click()
     await editPanel(window).getByRole('button', { name: '完成' }).click()
     // The landscape picture turned a quarter stands upright: the result, with the crop frame put away.
     const upright = () =>
