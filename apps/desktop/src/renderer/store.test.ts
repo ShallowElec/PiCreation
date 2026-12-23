@@ -256,6 +256,29 @@ it('lands on home on fresh launch and enters canvas after project switch, toasti
   expect(toast).toHaveBeenCalledWith('小林 打开了另一个项目')
 })
 
+it.each([
+  ['the page is shown again', 'pageshow'],
+  ['the person, who stayed, presses something in it', 'pointerdown'],
+  ['the person, who stayed, presses a key', 'keydown'],
+])('a call the browser cuts off as the page is left fails only once %s', async (_, sign) => {
+  const { openOnce } = tab()
+  const page = new EventTarget()
+  vi.stubGlobal('window', page)
+  await openOnce()
+  const cut = Promise.withResolvers<Response>()
+  vi.stubGlobal('fetch', () => cut.promise)
+  const told = vi.fn()
+  api.newProject().catch(told)
+  page.dispatchEvent(new Event('beforeunload'))
+  cut.reject(new TypeError('Failed to fetch'))
+  await new Promise((resolve) => setTimeout(resolve))
+  page.dispatchEvent(new Event('pagehide'))
+  expect(told).not.toHaveBeenCalled()
+
+  page.dispatchEvent(new Event(sign))
+  await vi.waitFor(() => expect(told).toHaveBeenCalledWith(new TypeError('Failed to fetch')))
+})
+
 it('loads anew where the connection comes back with another project open, which shows nothing written in the one before', async () => {
   const { session, reload, openOnce } = tab()
   const before = await openOnce()

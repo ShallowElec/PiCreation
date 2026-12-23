@@ -2,6 +2,7 @@ import type { Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe } from '@picreation/kernel/shared/image'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { Shell } from '../../shared/shell'
+import type * as Bridge from '../bridge'
 import { api } from '../bridge'
 import { browse } from '../chrome/FileBrowser'
 import { keepStart, Store } from '../store'
@@ -135,18 +136,25 @@ it.each([
 })
 
 const harbor = { dir: '/projects/harbor', name: '雾港', open: true }
-/** Has the desktop app's window export the open project into /out, which goes on until `goes`, as the page does. */
+/**
+ * Has the desktop app's window export the open project into /out, asking the kernel as the page does, which goes on until
+ * the page `goes`.
+ */
 async function exportHarbor() {
   local.shell = { pickPath: () => Promise.resolve('/out') } as unknown as Shell
-  const answer = Promise.withResolvers<never>()
-  const exports = vi.mocked(api.exportProject).mockReturnValueOnce(answer.promise)
-  const exporting = projects.export(harbor)
+  const bridge = await vi.importActual<typeof Bridge>('../bridge')
+  const answer = Promise.withResolvers<Response>()
+  vi.stubGlobal('fetch', () => answer.promise)
+  bridge.followLeaving()
+  const exports = vi.mocked(api.exportProject).mockImplementationOnce(bridge.api.exportProject)
+  void projects.export(harbor)
   await vi.waitFor(() => expect(exports).toHaveBeenCalledOnce())
-  // A browser ends what a page asked for right after it told the page that it goes.
-  const goes = () => {
-    window.dispatchEvent(new Event('pagehide'))
+  // In the order Chrome has it: what the page asked for is cut off before the page hears that it goes.
+  const goes = async () => {
+    window.dispatchEvent(new Event('beforeunload'))
     answer.reject(new TypeError('Failed to fetch'))
-    return exporting
+    await new Promise((resolve) => setTimeout(resolve))
+    window.dispatchEvent(new Event('pagehide'))
   }
   return { exports, goes }
 }

@@ -36,7 +36,7 @@ import type { DownloadsState, ModelsState } from '@picreation/kernel/shared/mode
 import type { UpdateState } from '../shared/shell'
 import type { Draft } from './actions/image'
 import { backgroundKey, DEFAULT_BACKGROUND, restoreBackground, type CanvasBackground } from './background'
-import { api, client, onConnection, start } from './bridge'
+import { api, client, followLeaving, onConnection, start } from './bridge'
 import { followGateway } from './gateway'
 import { shouldStartOnHome } from './home/home'
 import { CANVAS, type Away, type Where } from './places/places'
@@ -825,6 +825,7 @@ export async function connect(options: { imported?: boolean } = {}): Promise<Sto
     store?.set({ online, paused: connection === 'paused', signedOut: connection === 'signedOut' ? why : null })
     if (online) void store?.reload().catch((error: unknown) => console.error('[session] could not reload:', error))
   })
+  followLeaving()
   await start()
   const [session, updates] = await Promise.all([api.session(), shell ? shell.updates() : ({ state: 'unsupported' } as const)])
   if (session.notice) toast(session.notice, 8000)
