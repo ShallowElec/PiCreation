@@ -10,7 +10,7 @@ import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode }
 import { assetUrl, thumbUrl } from '@picreation/kernel/shared/api'
 import { canStartFromPicture, kindOf, shownResult, stillOf, type ImageParams, type Result } from '@picreation/kernel/shared/image'
 import { steppedWidth } from '@picreation/kernel/shared/thumbs'
-import { FocusBack } from '../chrome/TopClusters'
+import { FocusBack } from '../chrome/Header'
 import * as act from '../actions'
 import { ArrowBack, ArrowForward, Check, Export, Grid, Heart, IconButton, LikedOnly, Plus, Recipe, Trash } from '../icons'
 import { modelTitle, pickTier } from '../labels'

@@ -1,5 +1,7 @@
 import { useEffect, useState, type ChangeEvent } from 'react'
 import type { Cut } from '@picreation/kernel/shared/timeline'
+import { useUnsent } from '../panels'
+import type { Store } from '../store'
 import {
   applyCaptionImport,
   isCaptionImportCurrent,
@@ -10,13 +12,14 @@ import {
 import './subtitleImport.css'
 
 export interface ImportCaptionsProps {
+  store: Store
   cut: Cut
   onChange(next: Cut): void
 }
 
 /** Independent subtitle import waits for a deliberate append or replace confirmation before changing the cut. */
-export function ImportCaptions({ cut, onChange }: ImportCaptionsProps) {
-  const [text, setText] = useState('')
+export function ImportCaptions({ store, cut, onChange }: ImportCaptionsProps) {
+  const [text, setText] = useUnsent(store, `captions ${cut.id}`, '')
   const [prepared, setPrepared] = useState<PreparedCaptionImport | null>(null)
   const [choice, setChoice] = useState<CaptionImportMode | null>(null)
   const [error, setError] = useState('')
@@ -49,7 +52,9 @@ export function ImportCaptions({ cut, onChange }: ImportCaptionsProps) {
       setPrepared(next)
       setChoice(cut.captions.length ? null : 'append')
       setError('')
-      setNotice(`${next.format.toUpperCase()} · ${next.captions.length} 条${next.rounded ? ` · ${next.rounded} 条已对齐` : ''}`)
+      setNotice(
+        `${next.format.toUpperCase()} · ${next.captions.length} 条${next.rounded ? ` · ${next.rounded} 条已对齐` : ''}${next.skipped ? ` · 跳过 ${next.skipped} 条` : ''}`,
+      )
     } catch (reason) {
       setPrepared(null)
       setChoice(null)
@@ -73,6 +78,7 @@ export function ImportCaptions({ cut, onChange }: ImportCaptionsProps) {
     try {
       onChange(applyCaptionImport(cut, prepared, choice))
       setNotice(choice === 'append' ? `已追加 ${prepared.captions.length} 条` : `已替换为 ${prepared.captions.length} 条`)
+      setText('')
       setPrepared(null)
       setChoice(null)
       setError('')

@@ -5,9 +5,15 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { OpenFilm } from '@picreation/kernel/shared/film'
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { lengthText, type ShotLength } from '@picreation/kernel/shared/shotLength'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { PanelButton } from '../chrome/PanelButton'
 import * as icon from '../icons'
+import type { Store } from '../store'
+import { Status } from '../ui/labels'
 import type { StoryDraft, StoryShot } from './draft'
+import { ImportSummary } from './ImportSummary'
+import { ShotState } from './ShotState'
 import { findSourceRange, isSourceChanged, resolveShotMedia, shotDisplayNumber, shotRefStatus, ShotThumbImage } from './StoryEditor'
 
 export interface SelectionSpan {
@@ -26,6 +32,7 @@ export interface StoryRequestAgent {
 const EMPTY_SELECTION: SelectionSpan = { start: 0, end: 0, text: '' }
 
 export function ScriptWorkspace({
+  store,
   doc,
   plan,
   film,
@@ -35,11 +42,13 @@ export function ScriptWorkspace({
   focus,
   writing,
   showAnchors,
+  tools,
   litShotId,
   locateShotId,
   importOpen,
   importedText,
   linked,
+  lengthOf,
   onChangeTitle,
   onChangeScript,
   onToggleFocus,
@@ -67,6 +76,7 @@ export function ScriptWorkspace({
   onMissingSource,
   onOpenBoard,
 }: {
+  store: Store
   doc: ProjectDocument
   plan: StoryDraft
   film: OpenFilm
@@ -77,11 +87,14 @@ export function ScriptWorkspace({
   /** It opens to be written in: the script has the caret, after the words already there. */
   writing: boolean
   showAnchors: boolean
+  /** What stands last in the page's head. */
+  tools: ReactNode
   litShotId: string | null
   locateShotId: string | null
   importOpen: boolean
   importedText: string
   linked(shotId: string): string | undefined
+  lengthOf(shot: StoryShot): ShotLength
   onChangeTitle(title: string): void
   onChangeScript(script: string): void
   onToggleFocus(): void
@@ -113,6 +126,7 @@ export function ScriptWorkspace({
   const importId = useId()
   const shellRef = useRef<HTMLElement>(null)
   const editorRef = useRef<HTMLTextAreaElement>(null)
+  const litRef = useRef<HTMLButtonElement>(null)
   const savedScrollRef = useRef<number | null>(null)
   const [selection, setSelection] = useState<SelectionSpan>(EMPTY_SELECTION)
   const [requestSelection, setRequestSelection] = useState<SelectionSpan | null>(null)
@@ -139,6 +153,11 @@ export function ScriptWorkspace({
       savedScrollRef.current = null
     }
   }, [plan.script, plan.shots.length])
+
+  // Only as the page opens: a shot pressed later shows its passage, which this would scroll away from.
+  useEffect(() => {
+    litRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [])
 
   const readSelection = () => {
     const editor = editorRef.current
@@ -234,6 +253,11 @@ export function ScriptWorkspace({
             onChange={(event) => onChangeTitle(event.target.value)}
           />
           <div className="script-head-actions">
+            {locked && (
+              <span role="status">
+                <Status tone="info">正在保存</Status>
+              </span>
+            )}
             {hasShots && (
               <>
                 <button
@@ -266,16 +290,12 @@ export function ScriptWorkspace({
               <span>复制指令</span>
             </button>
             {mayEdit && (
-              <button
-                type="button"
-                className={importOpen ? 'story-btn sm active' : 'story-btn sm'}
-                aria-expanded={importOpen}
-                onClick={onToggleImport}
-              >
+              <PanelButton className="story-btn sm" open={importOpen} set={onToggleImport}>
                 <icon.Import />
                 <span>导入分镜</span>
-              </button>
+              </PanelButton>
             )}
+            {tools}
           </div>
         </header>
 
@@ -302,6 +322,7 @@ export function ScriptWorkspace({
               onChange={(event) => onChangeImported(event.target.value)}
             />
             <div className="story-import-actions">
+              <ImportSummary text={importedText} />
               <button type="button" className="story-btn sm" onClick={onToggleImport}>
                 取消
               </button>
@@ -459,6 +480,7 @@ export function ScriptWorkspace({
                 return (
                   <button
                     key={shot.id}
+                    ref={litShotId === shot.id ? litRef : undefined}
                     type="button"
                     className={litShotId === shot.id ? 'script-shot-item lit' : 'script-shot-item'}
                     data-tip="定位原文"
@@ -474,8 +496,6 @@ export function ScriptWorkspace({
                           alt={`镜头 ${shotDisplayNumber(shot, index)}`}
                           fallback="暂无封面"
                         />
-                      ) : media.kind === 'linked-pending' ? (
-                        <span className="story-thumb-empty">画布待生成</span>
                       ) : refStatus.needsAttention ? (
                         <icon.Alert />
                       ) : (
@@ -486,17 +506,13 @@ export function ScriptWorkspace({
                     <div className="script-shot-copy">
                       <div className="script-shot-top">
                         <span className="mono story-num">{shotDisplayNumber(shot, index)}</span>
-                        {refStatus.needsAttention ? (
-                          <span className="story-shot-state warn">{refStatus.label}</span>
-                        ) : media.kind === 'linked' ? (
-                          <span className="story-shot-state ok">已上画布</span>
-                        ) : linkedId ? (
-                          <span className="story-shot-state">画布待生成</span>
-                        ) : refStatus.needsAttention ? (
-                          <span className="story-shot-state warn">{refStatus.label}</span>
-                        ) : shot.duration.trim() ? (
-                          <span className="story-shot-state">{shot.duration.trim()}</span>
-                        ) : null}
+                        <ShotState
+                          store={store}
+                          shot={shot.id}
+                          className="story-shot-state"
+                          rest={lengthText(lengthOf(shot).seconds)}
+                          lacks={refStatus.needsAttention ? refStatus.label : undefined}
+                        />
                       </div>
                       <p>{shot.action.trim() || shot.sound.trim() || '空白镜头'}</p>
                     </div>

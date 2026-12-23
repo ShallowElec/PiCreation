@@ -1,3 +1,4 @@
+import { FRAME } from '@picreation/kernel/shared/frame'
 import {
   canMake,
   fitChange,
@@ -10,7 +11,9 @@ import {
   promptSource,
   runnableModels,
   shownResult,
+  wordedRecipe,
 } from '@picreation/kernel/shared/image'
+import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
 import { stepsOf } from '@picreation/kernel/shared/steps'
 import {
   useCallback,
@@ -25,7 +28,8 @@ import {
 } from 'react'
 import * as act from '../../actions'
 import { isNarrow, isSheet } from '../../narrow'
-import { holds, personOf, useStore, type PictureAsked, type Store } from '../../store'
+import { goTo } from '../../pages'
+import { holds, NO_FOCUS, personOf, useStore, type PictureAsked, type Store } from '../../store'
 import { fitInto, toScreen, type Camera, type Rect } from '../camera'
 import { snippetDifference } from '../differences'
 import { availability, editable, padOf, type StepKinds } from '../EditLayer'
@@ -35,6 +39,7 @@ import type { NodeActions } from '../ImageNode'
 import { moveStep } from '../StateRow'
 import { useEditPage } from './useEditPage'
 import type { Picture } from '../layers/NodesLayer'
+import { frameFootprint } from '../lod'
 import { useView, type View } from '../view'
 import type { DraftState } from './useDraft'
 
@@ -248,21 +253,18 @@ export function useEditMode(m: EditMode) {
       setEditing(null)
       if (view.open) view.closeDepth(FLATTEN_MS, e.back)
       else view.glide(e.back, FLATTEN_MS)
-      if (e.from && !stay) store.set({ workspace: e.from })
+      if (e.from && !stay) void goTo(store, { workspace: e.from })
     },
     [view, store, editingRef, setEditing],
   )
-  // Another page of the project takes the canvas away with the picture still open: the canvas comes back without it, and
-  // with the camera where it was before.
-  useEffect(
+  // Another page can take the canvas's place while a picture is open on it: the canvas comes back as it was before that,
+  // and nothing goes by what it was in meanwhile.
+  useLayoutEffect(
     () => () => {
-      const e = editingRef.current
-      if (!e) return
-      view.setOpen(null)
-      view.setCamera(e.back)
-      store.set({ edited: null })
+      view.leave(editingRef.current?.back)
+      store.set({ edited: null, focus: NO_FOCUS })
     },
-    [view, store, editingRef],
+    [store, view, editingRef],
   )
   const toggleDepth = useCallback(() => {
     const e = editingRef.current
@@ -326,7 +328,7 @@ export function useEditMode(m: EditMode) {
     (id: string, output: 'image' | 'video', role: 'reference' | 'first'): boolean => {
       const item = byId.get(id)
       if (!item || isVideo(item.p) || !shownResult(item.p)) return false
-      const { backend, settings } = store.state
+      const { doc, backend, settings } = store.state
       const model = runnableModels(backend).find(
         (m) =>
           m.id === settings.model &&
@@ -335,7 +337,8 @@ export function useEditMode(m: EditMode) {
           modelInputs(backend, m.id, output).images.some((input) => input.role === role),
       )?.id
       if (!model) return false
-      const recipe = fitChange(act.newRecipe(store), { model, output }, backend)
+      const fitted = fitChange(act.newRecipe(store), { model, output }, backend)
+      const recipe = output === 'video' ? shotRecipe(doc, item.p.shotId, fitted, backend) : fitted
       const size = { w: act.NODE_SIZE, h: (act.NODE_SIZE * recipe.height) / recipe.width }
       const at = besides(
         item.rect,
@@ -362,7 +365,8 @@ export function useEditMode(m: EditMode) {
    * joined as it joins the picture's own prompt, which the new one takes as the picture takes it back (`ownRecipe`), so
    * the text's words are not in it twice; unless the line no longer makes that result (`snippetDifference`), as it was
    * made before the line or with other words or another join: the new one then takes the prompt the result was made
-   * with, and no line, so it makes another like it.
+   * with, and no line, so it makes another like it. It is of no shot, so the words of a shot the picture follows are its
+   * own.
    */
   const sameAs = useCallback(
     (id: string, result?: number) => {
@@ -372,7 +376,7 @@ export function useEditMode(m: EditMode) {
       const made = item.p.results[result ?? item.p.current]?.made
       const source = promptSource(doc, id)
       const text = source && !(made && snippetDifference(doc, id, made)) ? source : undefined
-      const recipe = made ? (text ? ownRecipe(doc, id, made) : made.recipe) : item.p.recipe
+      const recipe = made && !text ? made.recipe : wordedRecipe(doc, id, made ? ownRecipe(doc, id, made) : item.p.recipe)
       const pictures = made
         ? made.inputs.flatMap((i) => (doc.nodes[i.node] ? [{ from: i.node, role: i.role }] : []))
         : inputEdges(doc, id).map(({ edge, role }) => ({ from: edge.from.node, role }))
@@ -509,7 +513,9 @@ export function useEditMode(m: EditMode) {
       sightAsked.ids.flatMap((id) => {
         const picture = byId.get(id)
         const rest = picture?.rect ?? restOf(id)
-        return rest ? [picture ? pictureFootprint(rest) : cardFootprint(rest)] : []
+        if (!rest) return []
+        if (picture) return [pictureFootprint(rest)]
+        return [store.state.doc.nodes[id]?.type === FRAME ? frameFootprint(rest) : cardFootprint(rest)]
       }),
     )
     if (!root || !box) return

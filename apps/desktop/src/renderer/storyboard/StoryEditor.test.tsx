@@ -1,10 +1,13 @@
 import { thumbUrl, type Session } from '@picreation/kernel/shared/api'
 import { filmEdit, filmPlace, openFilm, readFilm, type Episode, type Film, type FilmEdit } from '@picreation/kernel/shared/film'
-import { useState, type ReactNode } from 'react'
+import { defaultRecipe } from '@picreation/kernel/shared/image'
+import { useEffect, useState, type ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
 import { api } from '../bridge'
+import { Header } from '../chrome/Header'
 import { Store, useStore } from '../store'
+import { register } from '../unsaved'
 import type { Shot } from './plan'
 import type { StoryDraft, StoryShot } from './draft'
 import { findSourceRange, isSourceChanged, resolveShotMedia, shotRefStatus, StoryEditor } from './StoryEditor'
@@ -38,11 +41,8 @@ const makeShot = (fields: Partial<Shot> = {}): StoryShot => ({
 
 const draftHarness = vi.hoisted(() => ({
   initial: { title: '', script: '', shots: [] as StoryShot[] },
-  status: 'saved' as 'saved' | 'saving' | 'error' | 'conflict',
-  error: '',
   flush: vi.fn(async () => true),
-  reload: vi.fn(),
-  apply: vi.fn(async () => ['img-1']),
+  apply: vi.fn(async () => ({ frame: 'frame', pictures: ['img-1'] })),
   linked: vi.fn((_shotId: string): string | undefined => undefined),
   latest: null as StoryDraft | null,
 }))
@@ -53,6 +53,7 @@ vi.mock('./draft', () => ({
     const [plan, setPlan] = useState<StoryDraft>(() => draftHarness.initial)
     const doc = useStore(store, (s) => s.doc)
     draftHarness.latest = plan
+    useEffect(() => register({ left: () => '剧本：正在保存', save: () => draftHarness.flush() }), [])
     return {
       film: openFilm(readFilm(doc.nodes).film, store.state.opened),
       plan,
@@ -62,10 +63,7 @@ vi.mock('./draft', () => ({
           draftHarness.latest = updated
           return updated
         }),
-      status: draftHarness.status,
-      error: draftHarness.error,
       flush: () => draftHarness.flush(),
-      reload: () => draftHarness.reload(),
       apply: () => draftHarness.apply(),
       linked: (shotId: string) => draftHarness.linked(shotId),
     }
@@ -76,22 +74,19 @@ afterEach(() => {
   vi.restoreAllMocks()
   nextMockId = 1
   draftHarness.initial = { title: '', script: '', shots: [] }
-  draftHarness.status = 'saved'
-  draftHarness.error = ''
   draftHarness.flush = vi.fn(async () => true)
-  draftHarness.reload = vi.fn()
-  draftHarness.apply = vi.fn(async () => ['img-1'])
+  draftHarness.apply = vi.fn(async () => ({ frame: 'frame', pictures: ['img-1'] }))
   draftHarness.linked = vi.fn(() => undefined)
   draftHarness.latest = null
   vi.stubGlobal('navigator', { platform: 'Linux' })
 })
 
 const asset = (ch: string) => `${ch.repeat(64)}.png`
-const pictureNode = (id: string, name: string, file: string) => ({
+const pictureNode = (id: string, name: string, file: string, shotId?: string) => ({
   id,
   type: 'image',
   position: { x: 0, y: 0 },
-  params: { name, recipe: null, results: [{ asset: file, width: 512, height: 512 }], current: 0, size: 512 },
+  params: { name, recipe: null, results: [{ asset: file, width: 512, height: 512 }], current: 0, size: 512, ...(shotId && { shotId }) },
 })
 
 function storyStore(over: object = {}) {
@@ -99,7 +94,9 @@ function storyStore(over: object = {}) {
     project: { name: '潮汐来信', dir: '/projects/tide' },
     document: { nodes: {}, edges: {} },
     rev: 0,
+    history: {},
     runs: [],
+    downloads: { downloads: [] },
     asks: [],
     plugins: { plugins: [] },
     contributions: { entries: [] },
@@ -115,6 +112,14 @@ function storyStore(over: object = {}) {
   store.set({ workspace: 'script' })
   return store
 }
+
+/** The page under the header all of a film's pages have. */
+const headed = (store: Store, mode: 'script' | 'board') => (
+  <>
+    <Header store={store} />
+    <StoryEditor store={store} mode={mode} />
+  </>
+)
 
 const { film: emptyFilm } = readFilm({})
 /** The nodes `edit` puts into a document. */
@@ -146,9 +151,6 @@ it('offers editing alongside the storyboard and extracts selected text into a sh
   const store = storyStore()
   const shown = mount(<StoryEditor store={store} mode="script" />)
 
-  const navButtons = shown.said()
-  expect(navButtons).toEqual(expect.arrayContaining(['画布', '剧本', '分镜']))
-  expect(navButtons).toContain('剪辑')
   expect(shown.tagged('main')).toEqual([expect.objectContaining({ 'aria-label': '剧本' })])
 
   await shown.type('剧本', '潮水退去。\n  阿遥听见远处的船笛。\n')
@@ -246,6 +248,57 @@ it('queues one saved selection for a chosen editable external agent without chan
   })
   expect(saved.story).toEqual({ title: '防波堤', script, shots: [] })
   expect(shown.text()).not.toContain('agent-id')
+})
+
+/** The script page with a storyboard request of its whole script about to be submitted, which `answer` answers. */
+async function requesting(answer: (take: () => Promise<number>, tries: number) => Promise<Awaited<ReturnType<typeof api.execute>>>) {
+  const script = '阿遥看向灯塔。'
+  draftHarness.initial = { title: '防波堤', script, shots: [] }
+  vi.spyOn(api, 'devices').mockResolvedValue([
+    { id: 'agent-id', name: 'Codex', kind: 'agent', scopes: ['view', 'edit'], expiresAt: null },
+  ] as never)
+  const store = storyStore({
+    document: savedStoryDocument('防波堤', script),
+    principal: { id: 'owner', name: '小林', kind: 'person', scopes: ['view', 'edit', 'admin'] },
+  })
+  const taken = takeSaves(store).getMockImplementation()!
+  const ids: (string | undefined)[] = []
+  vi.spyOn(api, 'execute').mockImplementation((request) => {
+    // The project does what it is sent twice under one id once.
+    const again = request.id !== undefined && ids.includes(request.id)
+    ids.push(request.id)
+    return answer(async () => (again ? store.state.rev : (await taken(request)).rev), ids.length)
+  })
+  const shown = mount(<StoryEditor store={store} mode="script" />)
+  await shown.fire('mouseup', 'script-editor', {}, { value: script, selectionStart: 0, selectionEnd: script.length })
+  await shown.click('请求分镜')
+  await vi.waitFor(() => expect(shown.text()).toContain('Codex'))
+  await shown.click('选择 Codex')
+  await shown.click('提交请求')
+  return { store, shown, ids }
+}
+
+it('has a request submitted, and cancelled, that the project could not write to its file yet', async () => {
+  const { shown } = await requesting(async (take) => ({ ok: false, code: 'unsaved', message: '项目未保存到磁盘', rev: await take() }))
+  await vi.waitFor(() => expect(shown.text()).toContain('等待助手处理'))
+  expect(shown.text()).not.toContain('未提交')
+  await shown.click('取消请求')
+  await vi.waitFor(() => expect(shown.text()).not.toContain('等待助手处理'))
+  expect(shown.text()).not.toContain('未取消')
+})
+
+it.each([
+  ['asks again under the same id where the answer to a request is lost, and has it submitted', 1, '等待助手处理'],
+  ['does not call a request unsubmitted that no answer tells of', 2, '未连接，提交状态待确认'],
+])('%s', async (_, lost, says) => {
+  const { shown, ids } = await requesting(async (take, tries) => {
+    const rev = await take()
+    if (tries <= lost) throw new TypeError('Failed to fetch')
+    return { ok: true, rev, result: null }
+  })
+  await vi.waitFor(() => expect(shown.text()).toContain(says))
+  expect(shown.text()).not.toContain('未提交')
+  expect([ids.length, new Set(ids).size, typeof ids[0]]).toEqual([2, 1, 'string'])
 })
 
 it('does not submit a stale selected source or overwrite a pending request', async () => {
@@ -408,6 +461,19 @@ it('preserves copy-prompt fallback, split-by-line for sound-only shots, and inli
   expect(draftHarness.latest?.shots).toEqual([expect.objectContaining({ number: '1', action: '灯塔远景' })])
 })
 
+it.each(['script', 'board'] as const)('says in the %s what an import takes and leaves out before it replaces a shot', async (mode) => {
+  const store = storyStore()
+  store.set({ workspace: mode })
+  const shown = mount(<StoryEditor store={store} mode={mode} />)
+  await shown.click('导入分镜')
+  await shown.type('粘贴分镜表', '镜号\t画面\t备注\t机型\n1\t灯塔远景\t日落前\tA7\n2\t码头\t\t')
+  expect(shown.text()).toContain('2 个镜头')
+  expect(shown.text()).toContain('不导入：备注、机型')
+  await shown.type('粘贴分镜表', '镜号\t画面\n1')
+  expect(shown.text()).not.toContain('个镜头')
+  expect(shown.text()).toContain('分镜表只有表头，请添加镜头')
+})
+
 it('supports list/grid/strip layouts, direct prose edits without requiring shot numbers, optional details, reordering and delete confirmation', async () => {
   const refAsset = asset('a')
   draftHarness.initial = {
@@ -475,18 +541,70 @@ it.each<[string, { x: number; y: number } | null, string | undefined]>([
   expect(shown.focused()).toBe(focused)
 })
 
+it('without a shot offers only what works then, adding one with the page’s one bright button', () => {
+  draftHarness.initial = { title: '', script: '灯塔亮起', shots: [] }
+  const store = storyStore()
+  store.set({ workspace: 'board' })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  const bright = shown.tagged('button').flatMap(({ class: look }, i) => (look?.includes('primary') ? [shown.said()[i]] : []))
+  // The first is the view's menu, which is hidden.
+  expect([shown.said().slice(1), bright]).toEqual([['导入分镜', '添加镜头', '添加镜头', '回到剧本'], ['添加镜头']])
+})
+
+it('selects the shot whose row is pressed, whose 详情 then closes and opens the panel at the right', async () => {
+  draftHarness.initial = { title: '', script: '', shots: ['s1', 's2'].map((id) => ({ ...makeShot({ action: id }), id })) }
+  const store = storyStore()
+  store.set({ workspace: 'board', focusShot: 's2' })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  await shown.fire('click', 'board-row')
+  const panel = () => [store.state.focusShot, ...shown.headings().filter((heading) => heading?.startsWith('镜头'))]
+  const seen = [panel()]
+  for (const press of ['详情', '详情']) {
+    await shown.click(press)
+    seen.push(panel())
+  }
+  expect(seen).toEqual([['s1', '镜头 1'], ['s1'], ['s1', '镜头 1']])
+})
+
 it('accepts custom framing and camera notes without requiring a preset or a value', async () => {
   draftHarness.initial = { title: '', script: '', shots: [makeShot({ action: '渡轮靠岸' })] }
   const store = storyStore()
   store.set({ workspace: 'board' })
   const shown = mount(<StoryEditor store={store} mode="board" />)
-  await shown.click('详情')
   await shown.type('景别', '中远景，留出左侧船灯')
   await shown.type('运镜', '贴水面横移，再跟焦')
   expect(draftHarness.latest?.shots[0]).toMatchObject({ size: '中远景，留出左侧船灯', camera: '贴水面横移，再跟焦' })
   await shown.type('景别', '')
   await shown.type('运镜', '')
   expect(draftHarness.latest?.shots[0]).toMatchObject({ size: '', camera: '' })
+})
+
+it('has a shot be as long as its lines until somebody types a length, and again once that is cleared', async () => {
+  draftHarness.initial = { title: '', script: '', shots: [makeShot({ action: '渡轮靠岸' })] }
+  const store = storyStore()
+  store.set({ workspace: 'board' })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  await shown.type('声音', '林晚：船要开了，我们得走了，快一点。')
+  expect(shown.text()).toContain('4.5s')
+  await shown.type('时长', '0:06')
+  expect(shown.text()).toContain('6s')
+  expect(draftHarness.latest?.shots[0]).toMatchObject({ duration: '0:06', held: true })
+  await shown.type('时长', '')
+  expect(shown.text()).toContain('4.5s')
+  expect(draftHarness.latest?.shots[0]).not.toHaveProperty('held')
+})
+
+it.each([
+  ['typed', { duration: '3秒12帧', held: true as const }],
+  ['in a shot table', { duration: '3秒12帧' }],
+])('marks a length %s that it cannot read, and says which one counts', async (_, length) => {
+  draftHarness.initial = { title: '', script: '', shots: [makeShot({ sound: '林晚：船要开了，我们得走了，快一点。', ...length })] }
+  const store = storyStore()
+  store.set({ workspace: 'board' })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  expect(shown.valueOf('时长')).toBe('3秒12帧')
+  expect(shown.tagged('input').find((input) => input['aria-label'] === '时长')?.['aria-invalid']).toBe(true)
+  expect(shown.text()).toContain('无法识别，按 4.5s 计算')
 })
 
 it('splits a shot at the text caret while preserving the existing canvas linkage', async () => {
@@ -528,8 +646,21 @@ it('shows real linked canvas thumbnails with error fallback and turns primary CT
     ],
   }
   draftHarness.linked = vi.fn((id: string) => (id === 's1' ? 'node-1' : undefined))
-  const store = storyStore({ document: { nodes: { 'node-1': pictureNode('node-1', '镜头 1', linkedFile) }, edges: {} } })
-  store.set({ workspace: 'board' })
+  // The first shot stands in its board, inside a frame round more; the second one's card was dragged out of both.
+  const frame = (id: string, w: number) => ({
+    id,
+    type: 'frame',
+    position: { x: -50, y: -50 },
+    params: { name: id, w, h: w, collapsed: false },
+  })
+  const nodes = {
+    ...{ all: frame('all', 2000), board: frame('board', 700) },
+    'node-1': pictureNode('node-1', '镜头 1', linkedFile, 's1'),
+    'node-2': { ...pictureNode('node-2', '镜头 2', linkedFile), position: { x: 5000, y: 0 } },
+  }
+  // At a revision past those of the saves before, which the camera waits for.
+  const store = storyStore({ rev: 99, document: { nodes, edges: {} } })
+  store.set({ workspace: 'board', focusShot: null })
   const shown = mount(<StoryEditor store={store} mode="board" />)
 
   expect(shown.tagged('img').map((img) => img.src)).toEqual([thumbUrl(linkedFile, 512)])
@@ -546,43 +677,24 @@ it('shows real linked canvas thumbnails with error fallback and turns primary CT
   expect(shown.said()).toContain('定位到画布')
   store.set(leftAt)
   await shown.click('定位到画布')
-  expect(draftHarness.flush).toHaveBeenCalledOnce()
   expect(store.state).toMatchObject({ workspace: 'canvas', selected: new Set(['node-1', 'node-2']), focusShot: null })
+  expect(store.state.bringIntoSight?.ids).toEqual(['board', 'node-2'])
 })
 
-it('blocks leaving when flush fails, offers retry, and requires confirmation before reload on conflict', async () => {
-  draftHarness.initial = { title: '潮声', script: '保留本地文字', shots: [] }
-  draftHarness.status = 'error'
-  draftHarness.error = '保存失败：磁盘已满'
+it('stays while the script cannot be saved', async () => {
   draftHarness.flush = vi.fn(async () => false)
-
   const store = storyStore()
-  const shown = mount(<StoryEditor store={store} mode="script" />)
-
+  const shown = mount(headed(store, 'script'))
   await shown.click('画布')
   expect(draftHarness.flush).toHaveBeenCalledOnce()
   expect(store.state.workspace).toBe('script')
-  expect(shown.text()).toContain('保存失败：磁盘已满')
-  await shown.click('重试')
-  expect(draftHarness.flush).toHaveBeenCalledTimes(2)
-
-  // Conflict keeps local script readable and asks before reload replaces it.
-  draftHarness.status = 'conflict'
-  draftHarness.error = '项目已被其他窗口更新'
-  shown.show(<StoryEditor store={store} mode="script" />)
-  expect(shown.valueOf('剧本')).toBe('保留本地文字')
-  await shown.click('加载项目版本')
-  expect(draftHarness.reload).not.toHaveBeenCalled()
-  expect(shown.text()).toContain('替换本地未保存改动')
-  await shown.click('确认加载')
-  expect(draftHarness.reload).toHaveBeenCalledOnce()
 })
 
 it('renders read-only in view-only mode without offering edit or add controls', async () => {
   draftHarness.initial = { title: '潮声', script: '只读剧本', shots: [{ ...makeShot({ action: '只读镜头' }), id: 's1' }] }
   const store = storyStore({ principal: { id: 'viewer', name: '访客', kind: 'person', scopes: ['view'] } })
   store.set({ workspace: 'board' })
-  const shown = mount(<StoryEditor store={store} mode="board" />)
+  const shown = mount(headed(store, 'board'))
 
   expect(shown.text()).toContain('仅查看')
   expect(shown.said()).not.toContain('添加镜头')
@@ -602,7 +714,7 @@ it('shows only one missing-ref hint per shot, keeps an independent button when s
     ],
   }
   const store = storyStore({ document: { nodes: { 'ref-ok': pictureNode('ref-ok', '阿遥', validAsset) }, edges: {} } })
-  store.set({ workspace: 'board' })
+  store.set({ workspace: 'board', focusShot: null })
   const shown = mount(<StoryEditor store={store} mode="board" />)
 
   // With empty thumbnails visible, each shot shows its hint once (in the thumbnail), never duplicated below prose.
@@ -728,7 +840,7 @@ it('checks every matching visual setting without treating another entity referen
   expect(script.text()).toContain('缺林遥参考 · 林遥旧版')
 })
 
-it('locks the workspace content with inert during apply/leaving and unlocks for retry on failure', async () => {
+it('locks the workspace content with inert while cards are added and unlocks for retry on failure', async () => {
   draftHarness.initial = {
     title: '潮声',
     script: '原文',
@@ -737,11 +849,12 @@ it('locks the workspace content with inert during apply/leaving and unlocks for 
   let rejectApply!: (reason: Error) => void
   draftHarness.apply = vi.fn(
     () =>
-      new Promise<string[]>((_, reject) => {
+      new Promise<never>((_, reject) => {
         rejectApply = reject
       }),
   )
-  const store = storyStore()
+  // At a revision past those of the saves before, which the camera waits for.
+  const store = storyStore({ rev: 99 })
   store.set({ workspace: 'board' })
   const shown = mount(<StoryEditor store={store} mode="board" />)
 
@@ -761,39 +874,29 @@ it('locks the workspace content with inert during apply/leaving and unlocks for 
   expect(unlockedDiv?.['aria-busy']).toBeUndefined()
   expect('inert' in (unlockedDiv ?? {})).toBe(false)
 
-  // Leaving while flush is pending also locks content until flush settles.
-  let finishFlush!: (ok: boolean) => void
-  draftHarness.flush = vi.fn(
-    () =>
-      new Promise<boolean>((resolve) => {
-        finishFlush = resolve
-      }),
-  )
-  await shown.click('画布')
-  expect('inert' in (shown.tagged('div').find((d) => d.class === 'story-content') ?? {})).toBe(true)
-  await shown.type('画面', '离开期间的误改')
-  expect(draftHarness.latest?.shots[0]?.action).toBe('第一镜')
-  await shown.settle(() => finishFlush(false))
-  expect('inert' in (shown.tagged('div').find((d) => d.class === 'story-content') ?? {})).toBe(false)
-
-  draftHarness.apply = vi.fn(async () => ['node-1'])
+  draftHarness.apply = vi.fn(async () => ({ frame: 'frame', pictures: ['node-1'] }))
   store.set(leftAt)
   await shown.click('添加到画布')
   expect(draftHarness.apply).toHaveBeenCalledOnce()
   expect(store.state).toMatchObject({ workspace: 'canvas', selected: new Set(['node-1']), focusShot: null })
+  // The whole board comes into sight, its title and notes too, not only the pictures.
+  expect(store.state.bringIntoSight?.ids).toEqual(['frame'])
 })
 
 it('prefers generated canvas output over reference preview, keeps reference preview for ungenerated linked cards, and labels references distinctly in both board and script', async () => {
   const refFile = asset('e')
   const genFile = asset('f')
+  const none = { models: [], capabilities: [], samplers: [], schedulers: [], controls: [] }
+  const waits = defaultRecipe({ model: '', tier: '', width: 1344, height: 768, count: 1 }, none)
   const pendingNode = {
     id: 'pending-1',
     type: 'image',
     position: { x: 0, y: 0 },
-    params: { name: '镜头 1', recipe: null, results: [], current: 0, size: 512 },
+    params: { name: '镜头 1', shotId: 's1', recipe: waits, results: [], current: 0, size: 512 },
   }
   const refNode = pictureNode('ref-1', '人物参考', refFile)
-  const generatedNode = pictureNode('gen-1', '镜头 1 成片', genFile)
+  const generated = pictureNode('gen-1', '镜头 1 成片', genFile)
+  const generatedNode = { ...generated, params: { ...generated.params, shotId: 's1' } }
   const shotWithRef: StoryShot = { ...makeShot({ action: '码头近景' }), id: 's1', imageIds: ['ref-1'] }
   const shotWithoutRef: StoryShot = { ...makeShot({ action: '灯塔远景' }), id: 's2', imageIds: [] }
 
@@ -815,33 +918,52 @@ it('prefers generated canvas output over reference preview, keeps reference prev
   })
   expect(resolveShotMedia({ nodes: {}, edges: {} }, shotWithoutRef, undefined)).toEqual({ kind: 'none', url: null })
 
-  // Board shows reference preview tagged 「参考图」 while detail 「画布图卡」 still shows 「画布待生成」 (never the reference image).
+  // Board shows reference preview tagged 「参考图」 while the shot's versions say 「未生成」 (never the reference image).
   draftHarness.initial = { title: '潮声', script: '码头近景', shots: [shotWithRef] }
   draftHarness.linked = vi.fn(() => 'pending-1')
   const store = storyStore({ document: { nodes: { 'pending-1': pendingNode, 'ref-1': refNode }, edges: {} } })
   store.set({ workspace: 'board' })
   const shown = mount(<StoryEditor store={store} mode="board" />)
 
-  expect(shown.tagged('img').map((img) => img.src)).toEqual([thumbUrl(refFile, 512)])
   expect(shown.text()).toContain('参考图')
-  expect(shown.text()).toContain('画布待生成')
-  await shown.click('详情')
-  // Only the row's reference preview renders an <img>; the detail 「画布图卡」 box stays 「画布待生成」.
+  // The row says so, and the panel beside it.
+  expect(shown.text().split('未生成')).toHaveLength(3)
+  // Only the row's reference preview renders an <img>; the shot has no version to show.
   expect(shown.tagged('img').map((img) => img.src)).toEqual([thumbUrl(refFile, 512)])
-  expect(shown.text()).toContain('画布图卡')
+  expect(shown.tagged('section').map((section) => section['aria-label'])).toContain('版本')
 
-  // Script shot column also marks the preview as 「参考图」 (not finished 「已上画布」).
+  // The script's column of shots marks the preview as 「参考图」 too, and says the same of the shot, once.
   shown.show(<StoryEditor store={store} mode="script" />)
   expect(shown.tagged('img').map((img) => img.src)).toEqual([thumbUrl(refFile, 512)])
   expect(shown.text()).toContain('参考图')
-  expect(shown.text()).toContain('画布待生成')
-  expect(shown.text()).not.toContain('已上画布')
+  expect(shown.text().split('未生成')).toHaveLength(2)
 
   // Clicking the reference preview in board still locates the linked pending card on canvas.
   shown.show(<StoryEditor store={store} mode="board" />)
   store.set(leftAt)
   await shown.click('定位镜头 1 到画布')
-  expect(store.state).toMatchObject({ workspace: 'canvas', showNode: 'pending-1', focusShot: null })
+  expect(store.state).toMatchObject({ workspace: 'canvas', showNode: 'pending-1', focusShot: 's1' })
+})
+
+it('lists the versions of a shot, and uses the one clicked once what the page changed is saved', async () => {
+  const picture = (id: string, file: string) => pictureNode(id, '镜头 1', file, 's1')
+  draftHarness.initial = { title: '潮声', script: '', shots: [{ ...makeShot({ action: '码头近景' }), id: 's1' }] }
+  draftHarness.linked = vi.fn(() => 'one')
+  const store = storyStore({ document: { nodes: { one: picture('one', asset('a')), two: picture('two', asset('b')) }, edges: {} } })
+  store.set({ workspace: 'board' })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  const versions = shown.tagged('button').filter((button) => String(button['aria-label']).startsWith('版本'))
+  expect(versions.map((button) => [button['aria-label'], button['aria-pressed']])).toEqual([
+    ['版本 1', true],
+    ['版本 2', false],
+  ])
+  draftHarness.flush = vi.fn(async () => false)
+  await shown.click('版本 2')
+  expect(execute).not.toHaveBeenCalled()
+  draftHarness.flush = vi.fn(async () => true)
+  await shown.click('版本 2')
+  expect(execute).toHaveBeenCalledWith({ command: 'shot.use', args: { shot: 's1', card: 'two', asset: asset('b') } })
 })
 
 it.each(['剪辑', '画布', '项目'])('hands the shot pressed in the script on to %s, not the one the page was opened at', async (tab) => {
@@ -855,7 +977,7 @@ it.each(['剪辑', '画布', '项目'])('hands the shot pressed in the script on
   }
   const store = storyStore()
   store.set({ focusShot: 's3' })
-  const shown = mount(<StoryEditor store={store} mode="script" />)
+  const shown = mount(headed(store, 'script'))
   await shown.click(shown.said().find((name) => name.includes('灯塔'))!)
   await shown.click(tab)
   expect(store.state.focusShot).toBe('s7')
@@ -869,10 +991,11 @@ it.each([
   const entity = { id: 'lin', name: '林遥', kind: 'character' as const, current: 'r1', revisions: [revision] }
   draftHarness.initial = { title: '潮声', script: '', shots: [{ ...makeShot({ action: '码头' }), id: 's1' }] }
   vi.spyOn(api, 'listProjects').mockResolvedValue([])
-  const store = storyStore({ document: { nodes: storedFilm({ ...emptyFilm, entities: [entity] }), edges: {} } })
+  const episodes = [{ ...emptyFilm.episodes[0]!, story: draftHarness.initial }]
+  const store = storyStore({ document: { nodes: storedFilm({ ...emptyFilm, episodes, entities: [entity] }), edges: {} } })
   store.set({ workspace: 'board', focusShot })
-  const shown = mount(<StoryEditor store={store} mode="board" />)
-  const open = shown.tagged('aside').some((aside) => aside['aria-label'] === '镜头详情')
+  const shown = mount(headed(store, 'board'))
+  const open = shown.headings().includes('镜头 1')
   await shown.click('设定与素材')
   await shown.click('设定')
   expect([open, shown.said().includes('用于此镜')]).toEqual([has, has])

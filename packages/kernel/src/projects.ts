@@ -1,6 +1,6 @@
 /**
  * The project library: every project in the projects folder and every one opened from elsewhere, each summed up for
- * its miniature, and the trash a project in the projects folder goes to before it is gone for good.
+ * its card, and the trash a project in the projects folder goes to before it is gone for good.
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { cp, lstat, mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
@@ -10,7 +10,7 @@ import type { ProjectDocument } from '@picreation/core'
 import { OWNER } from './auth'
 import { refsOf } from './bundle'
 import { migrate, type RawProject } from './formats'
-import { LOCK, lockProject, refuseInUse } from './lock'
+import { LOCK, lockProject, refuseInUse, type ProjectFolder } from './lock'
 import type { GatewayLink } from './gatewayLink'
 import type { PersonStore } from './person'
 import { ASSETS, EMPTY_FOLDERS, parseProjectFile, Project, readProjectFile, refuseFolderGone, refuseMissing, writeAtomic } from './project'
@@ -19,7 +19,7 @@ import type { ChoiceKind, CurrentIds } from './shared/models'
 import { EXPORTING_NOW } from './shared/calls/bundle'
 import { NEW_PROJECT, TRASH_BATCH } from './shared/calls/project'
 import { ASSET_ID, isPictureAsset } from './shared/image'
-import { filmSummary, miniatureOf } from './shared/miniature'
+import { filmSummary, picturesIn } from './shared/miniature'
 import { KernelError } from './shared/rpc'
 import { emptyTrash, newBatch } from './trash'
 import type { Workspace } from './workspace'
@@ -70,22 +70,8 @@ export const openedLast = (recent: string[], dir: string): string[] => [dir, ...
 /** What a project's files say, kept until its project.json changes; its name only where that gives one. */
 type Contents = { name?: string } & Pick<
   ProjectSummary,
-  | 'format'
-  | 'app'
-  | 'problem'
-  | 'pictures'
-  | 'videos'
-  | 'bytes'
-  | 'bounds'
-  | 'layout'
-  | 'cover'
-  | 'words'
-  | 'shots'
-  | 'duration'
-  | 'episodes'
+  'format' | 'app' | 'problem' | 'pictures' | 'videos' | 'bytes' | 'cover' | 'words' | 'shots' | 'duration' | 'episodes'
 >
-
-const NOWHERE = { x: 0, y: 0, w: 0, h: 0 }
 
 const gone = (error: unknown) => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -236,6 +222,14 @@ async function copyAcross(from: string, to: string, warn: (message: string) => v
   )
 }
 
+/** The cards and lines of a project file but for what is no record at all; what each holds is for its reader to check. */
+function recordsOf(document: unknown): ProjectDocument {
+  const records = (table: unknown) =>
+    Object.fromEntries(Object.entries(isObject(table) ? table : {}).filter(([, record]) => isObject(record)))
+  const { nodes, edges } = isObject(document) ? document : {}
+  return { nodes: records(nodes), edges: records(edges) } as ProjectDocument
+}
+
 export interface ProjectsOptions {
   workspace: Workspace
   /** A private, local-only record of same-volume renames that stopped before their related state followed. */
@@ -267,9 +261,9 @@ export interface ProjectsOptions {
  * and never recursively, so a file that turns up meanwhile, or a link to a folder elsewhere, stops it rather than going
  * too.
  */
-export async function deleteEmpty(at: string): Promise<boolean> {
+export async function deleteEmpty(at: string, folder: ProjectFolder = 'shared'): Promise<boolean> {
   if (!(await lstat(at)).isDirectory()) return false
-  await refuseInUse(at)
+  await refuseInUse(at, folder)
   const entries = await readdir(at, { withFileTypes: true })
   const empty = async (name: string) => (await readdir(join(at, name))).length === 0
   for (const e of entries) {
@@ -549,8 +543,6 @@ export class Projects {
           pictures: 0,
           videos: 0,
           bytes: 0,
-          bounds: NOWHERE,
-          layout: [],
         }
         try {
           const mtime = await stat(join(dir, FILE)).then(
@@ -795,11 +787,10 @@ export class Projects {
     let shown: Omit<Contents, 'name' | 'format' | 'app' | 'problem' | 'bytes'>
     try {
       file = JSON.parse(text) as RawProject
-      const { document } = migrate(file)
-      const nodes = isObject(document) && isObject(document['nodes']) ? document['nodes'] : {}
-      shown = { ...miniatureOf(Object.values(nodes)), ...filmSummary(nodes) }
+      const doc = recordsOf(migrate(file)['document'])
+      shown = { ...picturesIn(Object.values(doc.nodes)), ...filmSummary(doc) }
     } catch (error) {
-      return { ...this.#about(file), pictures: 0, videos: 0, bytes: 0, bounds: NOWHERE, layout: [], problem: messageOf(error) }
+      return { ...this.#about(file), pictures: 0, videos: 0, bytes: 0, problem: messageOf(error) }
     }
     return { ...this.#about(file), ...shown, bytes: await assetBytes(dir) }
   }
@@ -873,7 +864,7 @@ export class Projects {
     if (this.isOpen(at)) throw new KernelError('refused', '这是当前打开的项目')
     this.refuseMoving(at)
     await holdsProject(at)
-    await refuseInUse(at)
+    await refuseInUse(at, this.#o.gateway ? 'home' : 'shared')
     return Project.open(at, basename(at), app, (message) => this.#o.warn(message))
   }
 

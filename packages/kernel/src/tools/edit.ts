@@ -23,11 +23,13 @@ import {
   nodeRect,
   OUT,
   PROMPT,
+  promptOf,
   promptSource,
   readImage,
   replacedLine,
   roles,
   sameShot,
+  shotPrompt,
   sockets,
   storedTextMode,
   textModeOf,
@@ -40,6 +42,8 @@ import {
 import { aligned, besides, bounds, distributed, NODE_SIZE, placeAround, type Alignment } from '../shared/layout'
 import { fieldPatch, fieldsProblemInEnglish, type FieldValue } from '../shared/modelFields'
 import { KernelError } from '../shared/rpc'
+import { shotRecipe } from '../shared/shotRecipe'
+import { takesOver } from '../shared/shots'
 import { stepsOf, type Step } from '../shared/steps'
 import {
   NEW_TEXT_MODE,
@@ -103,8 +107,9 @@ function refusal(outcome: Extract<Outcome, { ok: false }>): KernelError {
       return new KernelError('forbidden', `Not changed: ${outcome.message}`)
     case 'failed':
       return new KernelError('refused', `Not changed: ${outcome.message}`)
-    // The tools send only commands there are, and never undo or redo.
+    // The tools send only commands there are, without an id, and never undo or redo.
     case 'unknown_command':
+    case 'forgotten':
     case 'nothing_to_undo':
     case 'nothing_to_redo':
     case 'other_step':
@@ -167,7 +172,8 @@ const changedRecipe = (recipe: Recipe, patch: Partial<Recipe>, catalog: Offering
 const given = <T extends object>(fields: T): Partial<T> =>
   Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)) as Partial<T>
 
-const describe = (r: Recipe) => `${r.model}, ${r.width}×${r.height}, ${r.count} per run`
+const describe = (r: Recipe) =>
+  [r.model, `${r.width}×${r.height}`, ...(r.output === 'video' ? [`${r.duration} s`] : []), `${r.count} per run`].join(', ')
 
 /** Where the models of the pictures run from now on, kept for each model as the person's 运行于 is. */
 const runsOnField = z
@@ -203,7 +209,13 @@ const createInput = z.object({
   pictures: z
     .array(
       z.object({
-        prompt: z.string().min(1).describe('What the picture shows.'),
+        prompt: z
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            "What the picture shows. Left out, a variant keeps its original's, and a video that starts on a storyboard shot's picture follows the shot's words.",
+          ),
         name: z
           .string()
           .optional()
@@ -213,7 +225,7 @@ const createInput = z.object({
         variantOf: picture
           .optional()
           .describe(
-            'Makes it another version of this picture, for the same storyboard shot. Recipe fields and inputs left out are then those of this picture. A text that adds words to its prompt adds them to this one too: leave them out of prompt.',
+            'Makes it another version of this picture, for the same storyboard shot. The prompt, recipe fields and inputs left out are then those of this picture. A text that adds words to its prompt adds them to this one too: leave them out of prompt.',
           ),
         ...recipeFields,
         runsOn: runsOnField,
@@ -240,7 +252,9 @@ const editInput = z.object({
   items: pictures,
   prompt: promptPatch
     .optional()
-    .describe('set the whole description, append text to its end as given (with any separator), or replace every occurrence of a phrase.'),
+    .describe(
+      "set the whole description, append text to its end as given (with any separator), or replace every occurrence of a phrase. A picture for a storyboard shot follows the shot's words until this changes them, and again once set to an empty string.",
+    ),
   ...recipeFields,
   runsOn: runsOnField,
   strength: z.number().optional().describe('How far a redraw may move from its init picture, 0–1.'),
@@ -486,8 +500,8 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         // As 变体 has it, a new seed every run; a picture brought in has no recipe to start from.
         const original = variantOf === undefined ? null : pictureOf(ctx, variantOf).recipe
         const recipe = original
-          ? changedRecipe({ ...original, prompt, seed: null }, given(fields), offering)
-          : fitted(newRecipe(prompt, personOf(ctx)), given(fields), offering)
+          ? changedRecipe({ ...original, ...(prompt !== undefined && { prompt }), seed: null }, given(fields), offering)
+          : fitted(newRecipe(prompt ?? '', personOf(ctx)), given(fields), offering)
         if (runsOn) {
           offers(offering, recipe.model, runsOn)
           placed.set(recipe.model, runsOn)
@@ -498,24 +512,39 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       const kept = new Map(await Promise.all(models.map(async (m) => [m, await options.keptSource(m, personOf(ctx))] as const)))
       // Read once the files are in, so the lines are checked on the canvas the pictures are added to.
       const doc = ctx.session.bus.document
-      const made = wanted.map(({ prompt, name, variantOf, inputs: chosen }, i) => {
-        const recipe = carrying(recipes[i]!, kept.get(recipes[i]!.model))
+      const made = wanted.map(({ prompt, name, variantOf, inputs: chosen, width, height }, i) => {
         const inputs =
           chosen ?? (variantOf === undefined ? [] : inputEdges(doc, variantOf).map(({ edge, role }) => ({ from: edge.from.node, role })))
+        const asked = recipes[i]!
+        const { output } = asked
+        const shows = videoOf(doc, output, inputs)
+        const fresh = variantOf === undefined ? shotRecipe(doc, shows.shotId, asked, offering) : asked
+        const sized = width !== undefined || height !== undefined
+        const recipe = carrying({ ...fresh, ...(sized && { width: asked.width, height: asked.height }) }, kept.get(asked.model))
         const params: ImageParams = {
-          name: nameFromPrompt(prompt),
+          name: nameFromPrompt(prompt ?? ''),
           recipe,
           results: [],
           current: 0,
           size: NODE_SIZE,
           steps: [],
           outputs: {},
-          ...videoOf(doc, recipe.output, inputs),
-          ...(variantOf !== undefined && { ...sameShot(pictureOf(ctx, variantOf)), from: variantOf }),
+          ...shows,
+          ...(variantOf !== undefined && { ...sameShot(pictureOf(ctx, variantOf), recipe.prompt), from: variantOf }),
           ...(name !== undefined && { name }),
         }
+        if (
+          prompt === undefined &&
+          shotPrompt(doc, params.shotId, output) === undefined &&
+          (variantOf === undefined || !pictureOf(ctx, variantOf).recipe)
+        )
+          throw new KernelError(
+            'invalid',
+            `Nothing added: picture ${i + 1} needs a prompt, as it is no variant and follows no storyboard shot.`,
+          )
         const words = variantOf === undefined ? null : promptSource(doc, variantOf)
-        return { params, size: { w: NODE_SIZE, h: (NODE_SIZE * recipe.height) / recipe.width }, inputs, words }
+        const inUse = variantOf === undefined && takesOver(doc, output, inputs)
+        return { params, size: { w: NODE_SIZE, h: (NODE_SIZE * recipe.height) / recipe.width }, inputs, words, inUse }
       })
       const positions = place(
         ctx,
@@ -548,26 +577,33 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         if (!words) return
         const { text, name } = words.text
         const from = words.edge.from.node
-        const why = replacesOwn(text, words.mode)
-          ? 'they would replace its prompt'
-          : repeats(params.recipe!.prompt, text)
-            ? 'its prompt has them already'
-            : connectBlocker(ahead, from, key, PROMPT, offering)
+        const { prompt } = wanted[i]!
+        const why =
+          prompt !== undefined && replacesOwn(text, words.mode)
+            ? 'they would replace its prompt'
+            : prompt !== undefined && repeats(prompt, text)
+              ? 'its prompt has them already'
+              : connectBlocker(ahead, from, key, PROMPT, offering)
         texts.push({ picture: i, from, name, why })
         if (why === null) lines.set(`${key}-text`, { from, to: key, port: PROMPT, fromPort: TEXT_OUT, mode: words.mode })
       })
       const nodes = made.map(({ params }, i) => ({ key: `new-${i}`, type: IMAGE, position: positions[i]!, params }))
       const edges = [...lines.values()]
+      const use = made.flatMap(({ inUse }, i) => (inUse ? [`new-${i}`] : []))
       // The pictures that feed the new ones are read too, as the lines were chosen on what they showed, and so are the
       // originals of variants.
       const sources = [...new Set([...edges.map((e) => e.from), ...wanted.flatMap((p) => p.variantOf ?? [])])]
-      const { ids } = write(ctx, 'canvas.paste', { nodes, edges }, sources) as { ids: string[] }
+      // A shot taken over is changed as the storyboard has it now, whoever wrote there since: only its card.
+      const { ids } = write(ctx, 'canvas.paste', { nodes, edges, use }, sources, { lines: [] }) as { ids: string[] }
       ctx.handles.saw(ids, ctx.session.bus.rev)
       const shots = shotNames(doc)
       const added = ids.map((id, i) => {
-        const { name, shotId, recipe } = made[i]!.params
+        const { inUse, params } = made[i]!
+        const { name, shotId, recipe } = params
         const shot = shots.get(shotId ?? '')
-        return `${handleOf(ctx, id)} "${name}"${shot ? ` for ${shot}` : ''} (${describe(recipe!)})`
+        const follows = promptOf(ctx.session.bus.document, id).follows ? ', whose words it follows' : ''
+        const shown = inUse ? ', which shows it from now on' : ''
+        return `${handleOf(ctx, id)} "${name}"${shot ? ` for ${shot}${follows}${shown}` : ''} (${describe(recipe!)})`
       })
       const instead = replaced.map(
         ({ picture, from, line }) =>
@@ -633,10 +669,19 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         const changed = Object.fromEntries(Object.entries(next).filter(([key, v]) => !equal(p.recipe![key as keyof Recipe], v)))
         if (!Object.keys(changed).length) return `${handleOf(ctx, id)}: already so.`
         write(ctx, 'image.setRecipe', { id, recipe: changed }, [id])
-        return `${handleOf(ctx, id)}: set ${Object.keys(changed).join(', ')} (${describe(next)}).${leftInText(ctx, id, prompt)}`
+        const said = `${handleOf(ctx, id)}: set ${Object.keys(changed).join(', ')} (${describe(next)}).`
+        return said + followsNow(ctx, id, changed) + leftInText(ctx, id, prompt)
       })
       return { ...result, text: result.text + (await runOn(placed, personOf(ctx))) }
     },
+  }
+
+  /** What an answer says of picture `id` for a shot once its `prompt` was set: whether it follows the shot's words from now on. */
+  function followsNow(ctx: ToolContext, id: string, { prompt }: Partial<Recipe>): string {
+    const doc = ctx.session.bus.document
+    const { shotId, recipe } = pictureOf(ctx, id)
+    if (prompt === undefined || !recipe || shotPrompt(doc, shotId, recipe.output) === undefined) return ''
+    return promptOf(doc, id, recipe).follows ? " It follows its shot's words." : " Its prompt no longer follows its shot's words."
   }
 
   /**
@@ -670,10 +715,11 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     return [...placed].map(([model, backend]) => `\n${model} runs on ${backend} from now on.`).join('')
   }
 
-  function patched(ctx: ToolContext, id: string, prompt: string, patch: z.infer<typeof promptPatch> | undefined): string {
-    if (!patch) return prompt
+  function patched(ctx: ToolContext, id: string, own: string, patch: z.infer<typeof promptPatch> | undefined): string {
+    if (!patch) return own
+    const doc = ctx.session.bus.document
     // The prompt under a text that replaces it is not the one the picture is drawn from, so changing it would change nothing.
-    const source = promptSource(ctx.session.bus.document, id)
+    const source = promptSource(doc, id)
     if (source && replacesOwn(source.text.text, source.mode)) {
       const [own, from] = [handleOf(ctx, id), handleOf(ctx, source.edge.from.node)]
       throw new KernelError(
@@ -684,6 +730,8 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       )
     }
     if ('set' in patch) return patch.set
+    // A part of the words of its shot changed makes the whole of them its own.
+    const prompt = promptOf(doc, id).text
     if ('append' in patch) return prompt + patch.append
     const { find } = patch.replace
     if (source && !prompt.includes(find) && source.text.text.includes(find)) {

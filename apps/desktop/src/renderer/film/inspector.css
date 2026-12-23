@@ -1,53 +1,12 @@
+/* What is selected in the cut, in the page's side panel, which spaces its sections. */
 .film-inspector {
-  width: 280px;
-  min-width: 280px;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  color: var(--sr-t1, #f2ede5);
-  background: var(--sr-s0, #110e0b);
-  border-left: 1px solid oklch(0.975 0.014 85 / 0.1);
+  display: contents;
   font-size: 12px;
-}
-
-.film-inspector > header {
-  height: 40px;
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 12px;
-  background: var(--sr-s1, #181411);
-  border-bottom: 1px solid oklch(0.975 0.014 85 / 0.08);
-}
-
-.film-inspector > header button {
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: 5px;
-  color: var(--sr-t2, #bbb4aa);
-  background: transparent;
-  font: 18px/1 inherit;
-}
-
-.film-inspector > header button:hover {
-  color: var(--sr-t1, #f2ede5);
-  background: var(--sr-s3, #302925);
-}
-
-.film-inspector-body {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding-bottom: 12px;
 }
 
 .film-inspector-section {
   margin: 0;
-  padding: 11px 12px;
+  padding-bottom: 16px;
   border-bottom: 1px solid oklch(0.975 0.014 85 / 0.07);
 }
 
@@ -140,7 +99,7 @@
   border-color: var(--sr-star, #e6bd67);
 }
 
-.film-inspector-field > input:disabled,
+.film-inspector-field > input:is(:disabled, [aria-disabled='true']),
 .film-inspector-field > select:disabled,
 .film-inspector-section > textarea[readonly] {
   opacity: 0.5;

@@ -1,7 +1,10 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { once } from 'node:events'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import {
   _electron as electron,
@@ -12,6 +15,7 @@ import {
   type Page,
   type TestInfo,
 } from '@playwright/test'
+import { UNHANDLED } from '@picreation/kernel/faults'
 
 const appDir = fileURLToPath(new URL('..', import.meta.url))
 const workspace = fileURLToPath(new URL('../../..', import.meta.url))
@@ -87,8 +91,13 @@ async function record(app: ElectronApplication, home: string) {
   })
   // The kernel's output joins the app's; one that takes long to stop says there what it waits for.
   let output = ''
-  for (const stream of [app.process().stdout, app.process().stderr])
-    stream?.on('data', (chunk: Buffer) => (output = (output + chunk.toString()).slice(-2000)))
+  const unhandled: string[] = []
+  for (const input of [app.process().stdout, app.process().stderr])
+    if (input)
+      createInterface({ input }).on('line', (line) => {
+        output = `${output}${line}\n`.slice(-2000)
+        if (line.includes(UNHANDLED)) unhandled.push(line)
+      })
   track(
     app.process(),
     () =>
@@ -106,6 +115,8 @@ async function record(app: ElectronApplication, home: string) {
     phase = 'waiting for quit'
     await close()
     phase = 'close returned'
+    // The app goes on after these, as it should; a test does not. Soft, so that it hides no failure of the test itself.
+    expect.soft(unhandled).toEqual([])
   }
 }
 
@@ -154,27 +165,40 @@ const WAYLAND = ['XDG_SESSION_TYPE', 'WAYLAND_DISPLAY', 'ELECTRON_OZONE_PLATFORM
  */
 export const catalogIn = (home: string) => join(home, 'plugin-catalog', 'catalog.json')
 
-/**
- * Starts the built app with its own home and the fake backend, which finishes runs at once unless `env` says otherwise.
- * It records no trace, so scripts outside a test can use it too; tests use `launch`.
- */
-export async function start(home = newHome(), env: Record<string, string> = {}) {
+async function appEnv(home: string) {
   const base = { ...process.env }
   if (process.platform === 'linux') {
     for (const name of WAYLAND) delete base[name]
     base['DISPLAY'] = await display()
   }
-  return electron.launch({
-    args: [appDir],
-    env: {
-      ...base,
-      PICREATION_HOME: home,
-      PICREATION_MOCK_STEP_MS: '0',
-      PICREATION_FAKE_BACKEND: '1',
-      PICREATION_PLUGIN_CATALOG: catalogIn(home),
-      ...env,
-    },
-  })
+  return {
+    ...base,
+    PICREATION_HOME: home,
+    PICREATION_MOCK_STEP_MS: '0',
+    PICREATION_FAKE_BACKEND: '1',
+    PICREATION_PLUGIN_CATALOG: catalogIn(home),
+  }
+}
+
+/**
+ * Starts the built app with its own home and the fake backend, which finishes runs at once unless `env` says otherwise.
+ * It records no trace, so scripts outside a test can use it too; tests use `launch`.
+ */
+export async function start(home = newHome(), env: Record<string, string> = {}) {
+  return electron.launch({ args: [appDir], env: { ...(await appEnv(home)), ...env } })
+}
+
+/**
+ * Starts the app on `home` while another runs there, and resolves with what it exits with. Not through Playwright, which
+ * takes an app that ends at once for one that failed to launch; on Linux without the sandbox, as Playwright does.
+ */
+export async function startAgain(home: string): Promise<number | null> {
+  const binary = createRequire(import.meta.url)('electron') as string
+  const args = [...(process.platform === 'linux' ? ['--no-sandbox'] : []), appDir]
+  const again = spawn(binary, args, { env: await appEnv(home), stdio: 'inherit', detached: process.platform !== 'win32' })
+  track(again, () => 'an app started again')
+  const [code] = (await once(again, 'exit')) as [number | null]
+  return code
 }
 
 /** `start`, recording a trace that the test keeps if it fails. */
@@ -191,7 +215,7 @@ export const startOf = (page: Page) => page.getByRole('region', { name: '开始'
  * Gives the canvas the keys on a project just opened empty, whose field for the first picture's words takes them as it
  * comes, once the engines and platforms have started.
  */
-export async function canvasKeys(page: Page): Promise<void> {
+async function canvasKeys(page: Page): Promise<void> {
   const field = startOf(page).getByRole('textbox', { name: '提示词', exact: true })
   await field.waitFor()
   await expect(field).toBeFocused()

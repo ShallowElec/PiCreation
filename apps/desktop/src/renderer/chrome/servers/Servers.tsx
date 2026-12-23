@@ -27,7 +27,7 @@ import { toast } from '../../toast'
 import { SecretInput, Switch } from '../../ui/inputs'
 import { Chip, Stat, Status, type Tone } from '../../ui/labels'
 import { ADD_MACHINE, Problem } from '../settings/Machines'
-import { SERVER_ROLE } from '../TopClusters'
+import { SERVER_ROLE } from '../Header'
 import { Group, Row } from '../settings/primitives'
 
 const STATUS: Record<ServerStatus | 'checking', { tone: Tone; text: string }> = {

@@ -1,5 +1,6 @@
 import type { EdgeRecord, NodeRecord, ProjectDocument } from '@picreation/core'
 import type { Contribution, Session } from '@picreation/kernel/shared/api'
+import { frameBox, readFrame } from '@picreation/kernel/shared/frame'
 import type { Step } from '@picreation/kernel/shared/steps'
 import {
   defaultRecipe,
@@ -19,10 +20,13 @@ import { createSweep } from '../../actions/image'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
+import { storyOf } from '../../storyboard/fakeStory'
 import type { AddRow } from '../addRows'
 import { toScreen, type Camera, type Rect } from '../camera'
 import type { Picture } from '../layers/NodesLayer'
 import type { StepKinds } from '../EditLayer'
+import { TOOLBAR_EDGE } from '../geometry'
+import { frameNameScale } from '../lod'
 import { View } from '../view'
 import { useAdding } from './useAdding'
 import { useDraft, type DraftState } from './useDraft'
@@ -133,7 +137,10 @@ function canvas(
       itemsRef,
       items: [item],
       byId: items,
-      restOf: (id) => items.get(id)?.rect ?? null,
+      restOf: (id) => {
+        const f = readFrame(store.state.doc.nodes[id])
+        return f ? frameBox(store.state.doc.nodes[id]!, f) : (items.get(id)?.rect ?? null)
+      },
       solo,
       frame,
       card: selected && text ? 'p' : null,
@@ -233,15 +240,15 @@ it.each([
 it.each([
   ['its way back goes to the storyboard it was opened from', {}, 'board'],
   ['the 画布 tab stays on the canvas', { stay: true }, 'canvas'],
-])('from a picture’s page, %s', (_, how, workspace) => {
+])('from a picture’s page, %s', async (_, how, workspace) => {
   const { store, modes } = canvas()
   store.set({ workspace: 'canvas' })
   act(() => void modes().openPicture({ node: 'p', from: 'board' }))
-  act(() => modes().exitEdit(how))
+  await act(async () => modes().exitEdit(how))
   expect(store.state.workspace).toBe(workspace)
 })
 
-it('an input opened from the 3D view opens in 3D itself, starting where the camera is, and leads back to where the first was opened', () => {
+it('an input opened from the 3D view opens in 3D itself, starting where the camera is, and leads back to where the first was opened', async () => {
   const { store, view, modes, editing, held, add } = canvas()
   add('q')
   act(() => void modes().openPicture({ node: 'p', from: 'board' }, true))
@@ -255,7 +262,7 @@ it('an input opened from the 3D view opens in 3D itself, starting where the came
     focused: true,
   })
   frames(20)
-  act(() => modes().exitEdit())
+  await act(async () => modes().exitEdit())
   frames(20)
   expect({ camera: view.camera, open: view.open, workspace: store.state.workspace }).toEqual({
     camera: START,
@@ -589,6 +596,20 @@ it.each([
   expect(view.camera.y - before).toBe(dy)
 })
 
+it('a storyboard added above what is in sight, larger than the window, comes into it whole, its title clear of the bars along the top', () => {
+  const { store, view } = canvas(new Map(), { root: rootWith({}) }, [], false, null, 'none')
+  const params = { name: '夜航', w: 3000, h: 700, collapsed: false }
+  const frame = { id: 'f', type: 'frame', position: { x: 5000, y: -3000 }, params }
+  act(() => store.set({ doc: { nodes: { ...store.state.doc.nodes, f: frame }, edges: {} } }))
+  act(() => store.set({ bringIntoSight: { ids: ['f'], clear: null } }))
+  frames(21)
+  const { z } = view.camera
+  // The title, 22 px tall before it is scaled, stands on the frame's upper edge.
+  const from = toScreen(view.camera, { x: 5000, y: -3000 - 22 * frameNameScale(z) })
+  const to = toScreen(view.camera, { x: 8000, y: -2300 })
+  expect([from.x >= TOOLBAR_EDGE.left, from.y >= TOOLBAR_EDGE.top, to.x <= 1600, to.y <= 1000]).toEqual([true, true, true, true])
+})
+
 it('a picture the editor shows at another shape, as a crop makes it, is framed again in the middle of the window', () => {
   const { view, modes, reshape, item } = canvas()
   act(() => void modes().enterEdit('p'))
@@ -875,6 +896,8 @@ function making(doc: ProjectDocument, backend: object, settings = {}) {
     contributions: { entries: [] },
     downloads: { downloads: [] },
     principal: { scopes: [] },
+    plugins: { plugins: [], problems: [] },
+    envs: [],
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   const items = new Map<string, Picture>()
@@ -1065,12 +1088,64 @@ it.each<[string, (m: Making) => unknown, { name: string; shotId?: string }]>([
   ['做同款 is of no shot', drafted((m) => m.edit.sameAs('p')), { name: '雨夜' }],
   ['a wire let go on empty canvas is of no shot', drafted(picked('first')), { name: '未命名' }],
 ])('what is made from a shot’s card by %s', async (_, make, expected) => {
+  expect((await madeBy(make, '雨夜')).map(({ name, shotId }) => ({ name, shotId }))).toEqual([expected])
+})
+
+it.each<[string, (m: Making) => unknown, unknown]>([
+  ['what 图生视频 makes of the picture it shows', drafted((m) => m.edit.imageToVideo('p')), ['new']],
+  ['what 图生视频 makes of that through its panel', drafted(picked('last', 'video')), ['new']],
+  ['nothing 图生视频 makes of another picture of it', drafted(startingOn('q')), []],
+  ['nothing 变体 makes', (m) => m.edit.variant('p'), []],
+])('from then on a shot shows %s', async (_, make, use) => {
+  await madeBy(make, '')
+  expect(vi.mocked(api.execute).mock.calls.flatMap(([{ args }]) => (args as { use?: unknown[] }).use ?? [])).toEqual(use)
+})
+
+it.each<[string, (m: Making) => unknown, string]>([
+  ['图生视频 follows it too', drafted((m) => m.edit.imageToVideo('p')), ''],
+  ['变体 follows it too', (m) => m.edit.variant('p'), ''],
+  [
+    'a cell of 参数网格 for other words has them as its own',
+    (m) => createSweep(m.store, 'p', [{ row: 0, col: 0, name: '1', recipe: { ...shotRecipe, prompt: '船离岸' } }], '网格', () => false),
+    '船离岸',
+  ],
+  ['做同款, of no shot, has what the shot says as its own', drafted((m) => m.edit.sameAs('p')), '船靠岸'],
+])('of a card that follows its shot, %s', async (_, make, prompt) => {
+  expect((await madeBy(make, '')).map((p) => p.recipe?.prompt)).toEqual([prompt])
+})
+
+it('对比 weighs what another model would make of a card that follows its shot with the words of the shot', async () => {
+  await madeBy((m) => m.drafting.runModels('p', [{ model: 'n', tier: 'high' }]), '')
+  expect(vi.mocked(api.run).mock.calls[0]).toMatchObject([['p'], { planned: [{ on: 'p', recipe: { model: 'n', prompt: '船靠岸' } }] }])
+})
+
+it.each<[string, ((m: Making) => unknown)[]]>([
+  ['变体', [(m) => m.edit.variant('p')]],
+  [
+    '生成 with a model picked in 对比',
+    [(m) => m.drafting.setPicks({ p: [{ model: 'n', tier: 'high' }] }), (m) => m.drafting.runPicture('p')],
+  ],
+])('what %s makes of a card whose shot was taken out says what that said last', async (_, steps) => {
+  expect((await madeBy(steps, '船靠岸', { story: storyOf('s4', ''), followed: '船离岸' })).map((p) => p.recipe?.prompt)).toEqual(['船靠岸'])
+})
+
+/**
+ * The cards that `make`, one step after another, makes on a canvas with card `p` of 镜头 3, whose own prompt is `prompt`.
+ * The shot says 船靠岸 in the storyboard unless there is another `story`; `followed` is what it said when `p` was made.
+ */
+async function madeBy(
+  make: ((m: Making) => unknown) | ((m: Making) => unknown)[],
+  prompt: string,
+  { story = storyOf('s3', '船靠岸'), followed }: { story?: Record<string, NodeRecord>; followed?: string } = {},
+): Promise<ImageParams[]> {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'c', ids: ['c', 'd'] } })
   vi.spyOn(api, 'run').mockResolvedValue({})
   vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined as never)
-  const results = [{ ...picture.params.results[0], made: { recipe: shotRecipe, inputs: [], seed: 1 } }]
-  const nodes = {
-    p: { ...picture, params: { ...picture.params, ...same, recipe: shotRecipe, results } },
+  const made = prompt ? { recipe: shotRecipe, inputs: [], seed: 1, ...(followed && { followed }) } : undefined
+  const results = [{ ...picture.params.results[0], ...(made && { made }) }]
+  const nodes: Record<string, NodeRecord> = {
+    p: { ...picture, params: { ...picture.params, ...same, recipe: { ...shotRecipe, prompt }, results } },
+    ...story,
     q: { ...picture, id: 'q', position: { x: 0, y: 900 }, params: { ...picture.params, ...same } },
     r: { ...picture, id: 'r', position: { x: 900, y: 900 }, params: { ...picture.params, name: '镜头 5', shotId: 's5' } },
   }
@@ -1082,11 +1157,10 @@ it.each<[string, (m: Making) => unknown, { name: string; shotId?: string }]>([
     runsOn: {},
   }
   const page = making({ nodes, edges: {} }, backend, { model: 'm', tier: 'high', width: 512, height: 384, count: 1 })
-  await act(async () => make(page))
-  const made = execute.mock.calls.flatMap(([{ command, args }]) => {
+  for (const step of [make].flat()) await act(async () => step(page))
+  return execute.mock.calls.flatMap(([{ command, args }]) => {
     const { params, nodes } = args as { params: object; nodes: NodeRecord[] }
     if (command === 'node.create') return [params]
     return command === 'canvas.paste' ? nodes.filter((n) => n.type === IMAGE).map((n) => n.params) : []
   }) as ImageParams[]
-  expect(made.map(({ name, shotId }) => ({ name, shotId }))).toEqual([expected])
-})
+}

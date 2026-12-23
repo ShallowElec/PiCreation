@@ -1,5 +1,7 @@
+import type { Session } from '@picreation/kernel/shared/api'
 import { expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
+import { Store, type State } from '../store'
 import { canvasMedia, Library } from './Library'
 import type { OpenFilm } from '@picreation/kernel/shared/film'
 
@@ -15,7 +17,7 @@ const bridge = vi.hoisted(() => ({
 }))
 
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
@@ -46,7 +48,6 @@ const film: OpenFilm = {
           sync: [],
         },
       ],
-      takes: [],
       shots: [{ id: 's', references: [] }],
       reviews: [],
       exports: [],
@@ -57,11 +58,16 @@ const film: OpenFilm = {
   ],
   entities: [],
 }
-const store = { state: { doc: { nodes: {} } } } as never
+/** A page's store that holds `state` besides what every one does. */
+const storeOf = ({ state }: { state: Partial<State> }) => {
+  const store = new Store({ document: { nodes: {}, edges: {} }, runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
+  store.set(state)
+  return store
+}
 const render = (over: Partial<React.ComponentProps<typeof Library>> = {}) => {
   const onChange = vi.fn().mockResolvedValue(true)
   const props = {
-    store,
+    store: storeOf({ state: {} }),
     film,
     onChange,
     readOnly: false,
@@ -103,6 +109,75 @@ it('uses large visual cards with a contextual action while audio keeps a real li
   expect(page.text()).toContain('添加音频')
   await page.click('替换画面')
   expect(props.onUse).toHaveBeenCalledWith(mediaFilm.materials[0]!.source)
+})
+
+it('a material changed and not saved is as it was typed when the panel is opened again, until 取消', async () => {
+  const props = { store: storeOf({ state: {} }) }
+  const first = render(props).page
+  await first.click('展开管理器')
+  await first.click('编辑 防波堤')
+  await first.type('防波堤 名称', '夜晚防波堤')
+  first.show(null)
+  const { page } = render(props)
+  await page.click('展开管理器')
+  expect(page.valueOf('防波堤 名称')).toBe('夜晚防波堤')
+  await page.click('取消')
+  await page.click('编辑 防波堤')
+  expect(page.valueOf('防波堤 名称')).toBe('防波堤')
+})
+
+it('saves of a material only what was changed, over what someone else changed since', async () => {
+  const { props, onChange, page } = render()
+  await page.click('展开管理器')
+  await page.click('编辑 防波堤')
+  await page.type('防波堤 合集', '开场')
+  const [material] = film.materials
+  const theirs = { ...material!, source: { ...material!.source, name: '退潮' }, tags: ['海边', '夜景'] }
+  page.show(<Library {...props} film={{ ...film, materials: [theirs] }} />)
+  const shown = ['名称', '标签', '合集'].map((field) => page.valueOf(`退潮 ${field}`))
+  await page.click('保存')
+  const change = onChange.mock.lastCall![0] as (film: OpenFilm) => OpenFilm
+  expect([shown, change({ ...film, materials: [theirs] }).materials]).toEqual([
+    ['退潮', '海边，夜景', '开场'],
+    [{ ...theirs, collection: '开场' }],
+  ])
+})
+
+it('keeps no form in which nothing is changed, though it stays open', async () => {
+  const { props, page } = render()
+  await page.click('展开管理器')
+  await page.click('编辑 防波堤')
+  await page.type('防波堤 名称', '夜晚防波堤')
+  await page.type('防波堤 名称', '防波堤')
+  expect([props.store.state.unsent, page.valueOf('防波堤 名称')]).toEqual([{}, '防波堤'])
+})
+
+it('takes no words in a material’s form while it is saved, which would be lost', async () => {
+  const { promise, resolve } = Promise.withResolvers<boolean>()
+  const { page } = render({ onChange: () => promise })
+  await page.click('展开管理器')
+  await page.click('编辑 防波堤')
+  const names = ['名称', '标签', '合集', '来源'].map((field) => `防波堤 ${field}`)
+  const open = () => page.tagged('input').filter((field) => names.includes(field['aria-label']!) && !('readOnly' in field)).length
+  const before = open()
+  await page.click('保存')
+  const saving = open()
+  expect(page.said()).toContain('正在保存')
+  await page.settle(() => resolve(false))
+  expect([before, saving, open()]).toEqual([4, 0, 4])
+})
+
+it('takes words in a material’s form again once the connection is lost, and keeps them when its save is answered late', async () => {
+  const { promise, resolve } = Promise.withResolvers<boolean>()
+  const { props, page } = render({ onChange: () => promise })
+  await page.click('展开管理器')
+  await page.click('编辑 防波堤')
+  await page.type('防波堤 合集', '开场')
+  await page.click('保存')
+  await page.settle(() => props.store.set({ online: false }))
+  await page.type('防波堤 来源', '外景')
+  await page.settle(() => resolve(true))
+  expect(page.valueOf('防波堤 来源')).toBe('外景')
 })
 
 it('shows each unfiled canvas result once with its name, preview and canvas origin', async () => {
@@ -165,7 +240,7 @@ it('shows each unfiled canvas result once with its name, preview and canvas orig
     },
   } as never
   expect(canvasMedia(fromCanvas).map((source) => source.name)).toEqual(['海面', '重复海面', '渡轮', '已入库'])
-  const { onChange, edited, page } = render({ store: fromCanvas })
+  const { onChange, edited, page } = render({ store: storeOf(fromCanvas) })
   expect(page.said()).toEqual(expect.arrayContaining(['加入素材 海面']))
   expect(page.said()).toContain('加入素材 渡轮')
   expect(page.tagged('video')).toEqual(expect.arrayContaining([expect.objectContaining({ 'aria-label': '刷帧 渡轮' })]))
@@ -363,17 +438,6 @@ it('keeps a selected old setting version until the user explicitly updates this 
       {
         ...film.episodes[0]!,
         shots: [{ id: 's', references: [{ entityId: 'lin', revisionId: 'old' }] }],
-        takes: [
-          {
-            id: 'take',
-            shotId: 's',
-            source: { asset, kind: 'image', name: '已选画面' },
-            created: 1,
-            references: [{ entityId: 'lin', revisionId: 'old' }],
-            notes: '',
-            by: '本机',
-          },
-        ],
       },
     ],
   }
@@ -383,7 +447,6 @@ it('keeps a selected old setting version until the user explicitly updates this 
   await page.click('更新版本')
   const saved = edited()
   expect(saved.episodes[0]?.shots[0]?.references).toEqual([{ entityId: 'lin', revisionId: 'new' }])
-  expect(saved.episodes[0]?.takes[0]?.references).toEqual([{ entityId: 'lin', revisionId: 'old' }])
 })
 
 it('imports several selected files together and reports unsupported files without discarding valid ones', async () => {

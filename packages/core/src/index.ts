@@ -13,6 +13,8 @@ export { defineCommand, type Actor, type CommandDef, type Effect, type Sender } 
 export {
   emptyDocument,
   equal,
+  isItems,
+  isPlainObject,
   stacked,
   type Change,
   type EdgeRecord,
@@ -22,4 +24,5 @@ export {
   type ProjectDocument,
 } from './document'
 export type { Conflict, Restate } from './history'
+export { merge, origin, stretches, type Clash } from './merge'
 export { CommandError, type Transaction } from './transaction'

@@ -26,17 +26,15 @@ export interface PageContext {
 
 /**
  * The context keys: `canvas` alone or with `selection` and `edit` (and `mask` while a mask step is chosen), `depth` with
- * `edit` while a picture's page shows it in 3D, or `review` or `library` instead of them; `downloads` while there are
- * any; `scope.<scope>` for each scope the page's token holds; `presence` while someone else is there.
+ * `edit` while a picture's page shows it in 3D, or `review` instead of them; `downloads` while there are any;
+ * `scope.<scope>` for each scope the page's token holds; `presence` while someone else is there.
  */
 export function whenContext(focus: Omit<Focus, 'comparing'>, page: PageContext): WhenContext {
   const mode = focus.review
     ? { review: true }
     : focus.depth
       ? { depth: true, edit: focus.edit }
-      : focus.library
-        ? { library: true }
-        : { canvas: true, selection: focus.selection, edit: focus.edit, mask: focus.mask }
+      : { canvas: true, selection: focus.selection, edit: focus.edit, mask: focus.mask }
   const scopes = Object.fromEntries(page.scopes.map((scope) => [`scope.${scope}`, true]))
   return { ...mode, downloads: page.downloads, ...scopes, presence: page.others }
 }
@@ -45,10 +43,10 @@ export function whenContext(focus: Omit<Focus, 'comparing'>, page: PageContext):
  * Every context a page whose token holds every scope can be in: each focus, with and without downloads and others. Two
  * bindings of one chord conflict when both hold in one of them (keymap.ts `holderOf`).
  */
-export const EVERY_CONTEXT: readonly WhenContext[] = Array.from({ length: 256 }, (_, n) =>
+export const EVERY_CONTEXT: readonly WhenContext[] = Array.from({ length: 128 }, (_, n) =>
   whenContext(
-    { depth: !!(n & 1), library: !!(n & 2), selection: !!(n & 4), edit: !!(n & 8), mask: !!(n & 16), review: !!(n & 32) },
-    { downloads: !!(n & 64), scopes: SCOPES, others: !!(n & 128) },
+    { depth: !!(n & 1), selection: !!(n & 2), edit: !!(n & 4), mask: !!(n & 8), review: !!(n & 16) },
+    { downloads: !!(n & 32), scopes: SCOPES, others: !!(n & 64) },
   ),
 )
 

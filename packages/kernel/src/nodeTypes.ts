@@ -26,6 +26,8 @@ export interface NodeTypeDef {
   basis?: string
   /** Says what a write replaced and left the way another version of the node says it (`BusOptions.restate`). */
   restate?: Restate<NodeRecord>
+  /** The params that hold prose, in which several people can write at once (`BusOptions.prose`); names and choices are none. */
+  prose?: readonly string[]
   /** What `nodes` show in the place of `node` whenever they do not hold it, as its params would say it (`BusOptions.shown`). */
   shown?(node: NodeRecord, nodes: ProjectDocument['nodes']): Record<string, unknown> | undefined
 }
@@ -90,6 +92,11 @@ export class NodeTypes {
   /** How a version of `node` says what another says; see `BusOptions.restate`. */
   restate(node: NodeRecord): Restate<NodeRecord> | undefined {
     return this.#types.get(node.type)?.def.restate
+  }
+
+  /** The params of `node` that hold prose; see `BusOptions.prose`. */
+  prose(node: NodeRecord): readonly string[] | undefined {
+    return this.#types.get(node.type)?.def.prose
   }
 
   /** What `doc` shows in the place of `node` whenever it does not hold it; see `BusOptions.shown`. */

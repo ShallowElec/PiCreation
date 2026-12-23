@@ -30,7 +30,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { KernelReport, ShellMessage } from '../cli'
 import type { GatewayAnswer, GatewayAsk, TurnAsk } from '../gatewayLink'
 import type { Busy } from '../kernel'
-import { dataFolderHeld } from '../lock'
+import { dataFolderHeld, LOCK } from '../lock'
 import { KernelError } from '../shared/rpc'
 import { FilmTurns } from './filmTurns'
 import type { ProjectEntry } from './projects'
@@ -38,8 +38,11 @@ import type { ProjectEntry } from './projects'
 export type KernelState =
   | { phase: 'starting' }
   | { phase: 'ready'; port: number; token: string }
-  /** `message` is why, in the kernel's last words: what it reported, or the last line it printed. */
-  | { phase: 'failed'; message: string }
+  /**
+   * `message` is why, in the kernel's last words: what it reported, or the last line it printed. `remedy` is what only
+   * someone at the server can do about it, for its owner and its log, as it names a path there.
+   */
+  | { phase: 'failed'; message: string; remedy?: string }
 
 /** Refuses a kernel while the server runs as many as it may, none of them idle. */
 export class Full extends Error {
@@ -321,10 +324,10 @@ export class Kernels {
     return stopped
   }
 
-  #fail(kernel: Kernel, message: string): void {
-    kernel.state = { phase: 'failed', message }
+  #fail(kernel: Kernel, message: string, remedy?: string): void {
+    kernel.state = { phase: 'failed', message, ...(remedy ? { remedy } : {}) }
     kernel.started.resolve()
-    this.#o.log(`the kernel of project ${kernel.project.id} did not start: ${message}`)
+    this.#o.log(`the kernel of project ${kernel.project.id} did not start: ${message}${remedy ? `。${remedy}` : ''}`)
   }
 
   /** Starts `kernel` once `freed`, the kernel it takes the place of, has exited. */
@@ -337,9 +340,11 @@ export class Kernels {
     // or left by one before it, saves to the folder until it exits.
     const before = Promise.all([freed, this.#stopping.get(id)]).then(() => true)
     while (!(await Promise.race([before, delay(LOCK_POLL_MS, false)]))) if (this.#now() >= until) return this.#fail(kernel, '项目关闭超时')
-    while (await dataFolderHeld(data)) {
-      if (this.#now() >= until) return this.#fail(kernel, `${data} 被另一个进程占用`)
-      await delay(LOCK_POLL_MS)
+    for (let held; (held = await dataFolderHeld(data)); await delay(LOCK_POLL_MS)) {
+      if (this.#now() < until) continue
+      const who = `另一个进程（pid ${held.holder.pid}）`
+      if (held.sure) return this.#fail(kernel, `${who}正在使用这个项目`)
+      return this.#fail(kernel, `${who}可能正在使用这个项目`, `确认它不是 PiCreation 后，删除 ${join(data, LOCK)}，再点「重试」`)
     }
     if (this.#closed || this.#kernels.get(id) !== kernel) return kernel.started.resolve()
     const worker = await this.#o.workerArgs(kernel.project)
@@ -399,7 +404,7 @@ export class Kernels {
         for (const account of this.#o.cancelled()) this.#send(kernel, { type: 'cancelAccount', account })
       } else if (report.type === 'failed' && kernel.state.phase === 'starting') {
         clearTimeout(late)
-        this.#fail(kernel, report.message)
+        this.#fail(kernel, report.message, report.remedy)
       } else if (report.type === 'shares') {
         this.#o.shared(kernel.project, report.ids)
       } else if (report.type === 'busy') {

@@ -6,7 +6,7 @@
  */
 import type { FileHandle } from 'node:fs/promises'
 import { labelAt } from '../shared/aiLabel'
-import { read, saysGenerated, startOf, u32, type Carrier } from './bytes'
+import { heads, PARTS, read, saysGenerated, startOf, u32, type Carrier } from './bytes'
 
 interface Box {
   type: string
@@ -22,7 +22,7 @@ function boxes(b: Buffer, at: number, end: number): Box[] {
   // QuickTime may end a list of user data with four zeros.
   while (at < end && !(at + 4 === end && b.readUInt32BE(at) === 0)) {
     const size = at + 8 > end ? 0 : b.readUInt32BE(at)
-    if (size < 8 || at + size > end) throw new Error('a damaged MP4')
+    if (size < 8 || at + size > end || found.length === PARTS) throw new Error('a damaged MP4')
     found.push({ type: b.toString('latin1', at + 4, at + 8), at, data: at + 8, end: at + size })
     at += size
   }
@@ -96,8 +96,9 @@ export async function mp4(file: FileHandle, size: number): Promise<Carrier> {
   let credentials = false
   let generated = false
   const mdats: Pick<Box, 'data' | 'end'>[] = []
+  const headAt = heads(file, 24)
   for (let at = 0; at < size;) {
-    const head = await read(file, at, 24)
+    const head = await headAt(at)
     if (head.length < 8) throw new Error('a damaged MP4')
     const type = head.toString('latin1', 4, 8)
     const short = head.readUInt32BE(0)
@@ -140,6 +141,27 @@ export async function mp4(file: FileHandle, size: number): Promise<Carrier> {
     ...(labels[0] === undefined ? {} : { label: labels[0] }),
     credentials,
     generated,
+    seconds() {
+      const about = top.find((x) => x.type === 'mvhd')
+      // Written in fragments, only what came first is in its tables.
+      if (!about || top.some((x) => x.type === 'mvex')) return undefined
+      const first = (within: Box, type: string) => held(moov, within).find((x) => x.type === type)
+      const bytes = (x: Box) => moov.subarray(x.data, x.end)
+      const tracks = top.flatMap((track) => {
+        if (track.type !== 'trak') return []
+        const [header, media] = [first(track, 'tkhd'), first(track, 'mdia')]
+        const handler = media && first(media, 'hdlr')
+        if (!header || !handler) return []
+        const b = bytes(header)
+        // Version 1 of a header has 64-bit times; one of a file written as it streams has none, or all bits set.
+        const units = b[0] ? Number(b.readBigUInt64BE(28)) : b.readUInt32BE(20)
+        return [{ kind: bytes(handler).toString('latin1', 8, 12), units: units < 0xffffffff ? units : 0 }]
+      })
+      // As long as the longest of its video tracks, or of its sound where it has no picture.
+      const longest = (kind: string) => Math.max(0, ...tracks.flatMap((track) => (track.kind === kind ? [track.units] : [])))
+      const b = bytes(about)
+      return (longest('vide') || longest('soun')) / b.readUInt32BE(b[0] ? 20 : 12)
+    },
     media() {
       if (unknown) throw new Error(`an MP4 with ${unknown} beside its moov`)
       return tables(moov, top)

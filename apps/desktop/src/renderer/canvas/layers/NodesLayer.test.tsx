@@ -8,7 +8,6 @@ import { mount } from '../../fakeDom'
 import { Store } from '../../store'
 import { cardRect } from '../geometry'
 import { sourcesFor } from '../hooks/usePortPick'
-import { CardTiers } from '../lod'
 import { View } from '../view'
 import { NodesLayer, type Picture } from './NodesLayer'
 
@@ -88,7 +87,6 @@ function layer(
     <NodesLayer
       store={store}
       view={view}
-      tiers={new CardTiers()}
       doc={store.state.doc}
       run={undefined}
       state={null}
@@ -183,6 +181,21 @@ it('a card changes its tier only once the zoom has stood still for 120 ms', asyn
   expect(tier()).toBe('full')
   await page.settle(() => vi.advanceTimersByTime(20))
   expect(tier()).toBe('compact')
+})
+
+it('a canvas come back to from another page draws its cards as it left them, near a bound between two tiers too', async () => {
+  const { page, view, scene, tier } = layer()
+  await page.settle()
+  // 320 world px at 31 % is 99 px on screen, where a card that was compact stays so and one first drawn there is a block.
+  for (const z of [0.4, 0.31]) {
+    await page.settle(() => view.setCamera({ x: 0, y: 0, z }, { zooming: true }))
+    await page.settle(() => vi.advanceTimersByTime(120))
+  }
+  const left = tier()
+  page.show(null)
+  page.show(scene())
+  await page.settle()
+  expect([left, tier()]).toEqual(['compact', 'compact'])
 })
 
 it('decodes the full file of a picture selected on its own, ahead of it opening in focus', async () => {

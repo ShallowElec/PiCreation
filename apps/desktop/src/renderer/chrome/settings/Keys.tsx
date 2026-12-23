@@ -44,9 +44,6 @@ const GESTURES: Shortcut[] = [
   { label: '调整步骤顺序', group: '编辑', keys: [], gestures: ['拖动编辑步骤'] },
   { label: '对比编辑前后', group: '编辑', keys: [], gestures: ['点按或按住「对比」按钮'] },
   { label: '从蒙版中去掉', group: '编辑', keys: [], gestures: [`按住 ${MAC ? '⌥' : 'Alt'} 涂抹、圈出或点选`] },
-  { label: '从当前项目缩小到所有项目', group: '项目', keys: [], gestures: ['缩到最小后继续缩小'] },
-  { label: '新建项目', group: '项目', keys: [], gestures: ['在所有项目中双击空白处'] },
-  { label: '打开项目', group: '项目', keys: [], gestures: ['双击项目'] },
 ]
 
 /** The system's copy, cut and paste: a binding on them would take the clipboard's events from the canvas. */

@@ -218,7 +218,7 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
               { after, step: { ...had, version, settings: { ...whole, ...settings } }, set: Object.keys(settings)[0]! },
               visit,
             )
-        if (!outcome.ok) throw new Error(explain(outcome))
+        if (!outcome.ok) throw new Error(outcome.code === 'unsaved' ? outcome.message : explain(outcome))
         if (!(await store.received(documentId, outcome.rev))) throw new Error('连接已断开，更改还没有保存')
         if (runs) void runFree(store, id, step)
       }),

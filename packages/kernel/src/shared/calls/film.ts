@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { call, type CallTable } from '../rpc'
 import type { FilmJob, FilmPreflight } from '../filmExport'
-import { cutSchema, type FilmSource } from '../timeline'
+import { cutSchema } from '../timeline'
 
 const job = z.string().min(1).max(128)
 const saved = z.strictObject({
@@ -27,5 +27,9 @@ export const filmCalls = {
     saved.extend({ soundId: z.string().min(1), language: z.enum(['auto', 'zh', 'en']) }),
     job,
   ).returns<string>(),
-  filmAudioSource: call('edit', z.string().min(1), z.string().min(1), z.string().min(1), z.string().min(1)).returns<FilmSource>(),
+  /**
+   * Whether a video of the project has a sound to detach, which takes an FFmpeg to see. Only with `fetch`, as when a person
+   * detaches it, is one downloaded first; without, the answer is null, not known, while there is none.
+   */
+  filmHasSound: call('edit', z.string().min(1), z.boolean().optional()).returns<boolean | null>(),
 } satisfies CallTable

@@ -42,7 +42,12 @@ export function Devices({ store }: { store: Store }) {
     // the server's root, which says the device was removed and leads to pairing again.
     if (current && signOut) return void signOut().catch(act.failed)
     void gateway['devices.remove'](id)
-      .then(() => current && location.assign('/'))
+      .then(() => {
+        if (!current) return
+        // As the server tells the page, which goes before it hears that.
+        store.set({ signedOut: 'removed' })
+        location.assign('/')
+      })
       .catch(act.failed)
   }
   return (

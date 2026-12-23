@@ -1,0 +1,103 @@
+/** Who holds what the window's project does not have yet, so that all of it can be saved before the page is gone. */
+import { useSyncExternalStore } from 'react'
+
+interface Unsaved {
+  /** What is not saved and why, as a message says it; undefined when there is nothing. */
+  left(): string | undefined
+  /** Saves it; resolves with whether nothing of it is left. */
+  save(): Promise<boolean>
+  /** Whether a save did not get it into the project, so that it waits for the connection, another try or the person. */
+  hasFailed?(): boolean
+  /**
+   * It is no edit of the project but the window's own, which goes with the window alone: another page, another project
+   * and a page loaded anew leave it as it is.
+   */
+  isOfWindow?: true
+}
+
+const kept = new Set<Unsaved>()
+const listeners = new Set<() => void>()
+const subscribe = (listener: () => void) => {
+  listeners.add(listener)
+  return () => void listeners.delete(listener)
+}
+
+/** Has `entry` saved before the page goes, until the function this returns is called. */
+export function register(entry: Unsaved): () => void {
+  kept.add(entry)
+  return () => void kept.delete(entry)
+}
+
+/** Has what shows what is left look again: whoever is registered says so as what it holds changes. */
+export function changed(): void {
+  for (const listener of [...listeners]) listener()
+}
+
+const entries = (withWindow: boolean) => [...kept].filter((entry) => withWindow || !entry.isOfWindow)
+
+/** The edits of the project that are not saved, each with why, and what is the window's own when `withWindow`. */
+export const left = (withWindow = false): string[] => entries(withWindow).flatMap((entry) => entry.left() ?? [])
+
+/** The first edits a save did not get into the project, with why; undefined while there are none, as while saving goes on. */
+export const useFailedSave = (): string | undefined =>
+  useSyncExternalStore(subscribe, () =>
+    entries(false)
+      .find((entry) => entry.hasFailed?.())
+      ?.left(),
+  )
+
+/** How long the page saves, in ms, before it says what is left: the desktop app waits a second longer for it to answer. */
+const LONGEST = 4000
+export const inTime = (work: Promise<unknown> | null) => Promise.race([work, new Promise((resolve) => setTimeout(resolve, LONGEST))])
+
+/**
+ * Saves every edit, and what is the window's own when `withWindow`; resolves with what is not saved in time, each with
+ * why. One after another: two that change one record would each take the other for someone else.
+ */
+export async function saveAll(withWindow = false): Promise<string[]> {
+  const waits = new Set(entries(withWindow))
+  const save = async () => {
+    for (const entry of [...waits]) if (entry.left() === undefined || (await entry.save())) waits.delete(entry)
+  }
+  await inTime(save())
+  return [...waits].flatMap((entry) => entry.left() ?? [])
+}
+
+/** Sends what the field someone is in holds: many do so only as they are left. It gets the keys back, as the page may stay. */
+export function leaveField(): void {
+  const field = document.activeElement as HTMLElement | null
+  field?.blur()
+  field?.focus({ preventScroll: true })
+}
+
+/** What the person is asked before edits are given up: `then` says what comes instead of them. */
+interface Question {
+  left: readonly string[]
+  then: '打开' | '重新进入'
+  answer(gives: boolean): void
+}
+
+let question: Question | undefined
+/** The question that waits for the person, which `LeaveQuestion` shows. */
+export const useLeaveQuestion = (): Question | undefined => useSyncExternalStore(subscribe, () => question)
+
+/** Saves every edit before another project opens on this page, or it is loaded anew; whether the page may go (`giveUp`). */
+export async function saveToOpen(then: Question['then'] = '打开'): Promise<boolean> {
+  leaveField()
+  return giveUp(await saveAll(), then)
+}
+
+/** Whether the page may go without what is `unsaved`, which is the person's to say if there is any. */
+export async function giveUp(unsaved: readonly string[], then: Question['then']): Promise<boolean> {
+  if (!unsaved.length) return true
+  question?.answer(false)
+  return new Promise((resolve) => {
+    const answer = (gives: boolean) => {
+      question = undefined
+      changed()
+      resolve(gives)
+    }
+    question = { left: unsaved, then, answer }
+    changed()
+  })
+}

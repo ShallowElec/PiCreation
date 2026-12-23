@@ -13,6 +13,12 @@ import { call, nodeId, nodeIds, type CallTable } from '../rpc'
  */
 export type Declined = { ok: false; code: 'declined'; message: string; rev: number }
 
+/**
+ * An edit of a film the project has since `rev`, but could not write to its file. Sent again under its `id`, it is tried
+ * once more.
+ */
+export type Unsaved = { ok: false; code: 'unsaved'; message: string; rev: number }
+
 /** What an undo by the person at a page comes to. */
 export type UndoOutcome = Outcome | Declined
 
@@ -34,12 +40,18 @@ export const documentCalls = {
   /**
    * Runs a command as the person at the keyboard; the kernel fills in the actor, so a page cannot claim another. Its
    * scope is only the least: the command's effect also needs `edit` (edit, destructive) or `run`. On a server's
-   * kernel, deleting pictures someone else started, or results of them, asks the person first. The commands a page
-   * sends with one `visit`, a new id each time the person goes into a field, undo as one step, however often they paused.
+   * kernel, deleting pictures someone else started, or results of them, asks the person first. Sent again under its `id`
+   * after no answer came, a command is run once (`Invocation.id`). The commands a page sends with one `visit`, a new id
+   * each time the person goes into a field, undo as one step, however often they paused.
    */
-  execute: call('view', request.extend({ documentId: z.string().min(1).optional(), visit: z.string().min(1).max(64).optional() })).returns<
-    Outcome | Declined
-  >(),
+  execute: call(
+    'view',
+    request.extend({
+      documentId: z.string().min(1).optional(),
+      id: z.string().min(1).max(64).optional(),
+      visit: z.string().min(1).max(64).optional(),
+    }),
+  ).returns<Outcome | Declined | Unsaved>(),
   /**
    * Takes back the newest step, the owner's of anyone, anyone else's only of their own; when that is a turn whose undo
    * deletes what the person edited since, it asks them first. With `step`, the revision the step the page means last

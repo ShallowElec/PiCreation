@@ -4,10 +4,10 @@ import {
   cardRects,
   connectBlocker,
   isVideo,
-  MEDIA_ID,
   nameFromPrompt,
   OUT,
   PROMPT,
+  promptOf,
   readImage,
   replacedLine,
   type ImageParams,
@@ -15,23 +15,25 @@ import {
   type Socket,
 } from '@picreation/kernel/shared/image'
 import { activeEpisode, filmPlace, openFilm, readFilm } from '@picreation/kernel/shared/film'
+import { MEDIA_ID } from '@picreation/kernel/shared/mediaId'
 import { NEW_TEXT_MODE, type TextMode } from '@picreation/kernel/shared/text'
 import type { Preferences, Settings } from '@picreation/kernel/shared/api'
 import { PAGE_LINE } from '@picreation/kernel/shared/calls/logs'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import type { Presence } from '@picreation/kernel/shared/auth'
-import type { Declined, UndoOutcome } from '@picreation/kernel/shared/calls/document'
+import type { Declined, Unsaved, UndoOutcome } from '@picreation/kernel/shared/calls/document'
 import type { Step, StepResult, Tool } from '@picreation/kernel/shared/steps'
 import { cellName } from '@picreation/kernel/shared/sweep'
 import { tidyGrowing, tidyMoves, type Move, type TidyTarget } from '@picreation/kernel/shared/tidy'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
-import { assetsOf, namedHere, placed, withoutSources, type Copied } from '../canvas/clipboard'
+import { assetsOf, namedHere, placed, settledIn, withoutSources, type Copied } from '../canvas/clipboard'
 import { gridNames, howMany } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { stepFieldsOf } from '../registry'
 import { holds, noteSending, type Store } from '../store'
 import { dismiss, toast } from '../toast'
+import { saveAll } from '../unsaved'
 import { ASK_TO_EDIT } from '../ui/labels'
 
 /**
@@ -46,6 +48,8 @@ const STEP_BY_STEP = '之后又改过项目，请用工具栏的「撤销」逐�
 /** A failure in words for the user, of `travel` where it differs; the core's own messages are for developers and stay in the log. */
 export function explain(outcome: Extract<Outcome | Declined, { ok: false }>, travel: '撤销' | '重做' = '撤销'): string {
   if (outcome.code === 'invalid_args' && WORDED.test(outcome.message)) return outcome.message
+  // A command of the app that refuses says why in the user's words, such as of a version that is gone by now.
+  if (outcome.code === 'failed' && /\p{Script=Han}/u.test(outcome.message)) return outcome.message
   if (outcome.code === 'stale') return '项目刚被改过，请再试一次'
   if (outcome.code === 'other_step') return STEP_BY_STEP
   if (outcome.code === 'conflict') return `无法${travel}「${outcome.label}」：之后有人改过同一处`
@@ -85,13 +89,16 @@ const SYSTEM_ERRORS: Record<string, string> = {
   EAI_AGAIN: '找不到这个地址，请检查网络',
 }
 
+/** The system error whose code `text` names, in words for the user; undefined for any other text. */
+export const systemError = (text: string): string | undefined => SYSTEM_ERRORS[/\b(E[A-Z_]{3,})\b/.exec(text)?.[1] ?? '']
+
 /**
  * `reason` in words for the user: the kernel's and the plugins' words as they are, and in their place a system error in
  * words or, for an error with no Chinese in it, such as the browser's 「Failed to fetch」, that it did not go through.
  */
 export function reasonInWords(error: unknown): string {
   const text = reason(error)
-  return SYSTEM_ERRORS[/\b(E[A-Z_]{3,})\b/.exec(text)?.[1] ?? ''] ?? (/\p{Script=Han}/u.test(text) ? text : '操作未完成，请重试')
+  return systemError(text) ?? (/\p{Script=Han}/u.test(text) ? text : '操作未完成，请重试')
 }
 
 /** The page's store, once there is one (`logFrom`): what its person may do, and where a failure's toast leads. */
@@ -100,6 +107,9 @@ let pageStore: Store | undefined
 /** The newest toast saying the projects folder is gone, which the next takes the place of: both lead to one setting. */
 let folderToast: number | undefined
 
+/** Why no other project opened: the person went back to what is not saved here, which needs no message. */
+export class Stays extends Error {}
+
 /**
  * Says in a toast why a call to the kernel or the shell failed (`reasonInWords`), an error's own words it leaves out
  * behind 「详情」 and in 日志, under the page's lines as a warning: the toast has told the person, so the log keeps the
@@ -107,6 +117,7 @@ let folderToast: number | undefined
  * chooses another.
  */
 export function failed(error: unknown): void {
+  if (error instanceof Stays) return
   console.error(error)
   const text = reason(error)
   const store = pageStore
@@ -173,8 +184,9 @@ export function runPluginCommand(id: string): void {
 
 /**
  * Runs a command as the person, or as plugin `plugin` for its page components, and says what went wrong. A person who
- * said no when asked first chose so, and a write sent with `baseRev` that is stale is its sender's to tell. The writes
- * of one `visit`, an id made when the caret goes into a field, undo as one step.
+ * said no when asked first chose so, and a write sent with `baseRev` that is stale is its sender's to tell. One with an
+ * `id` is sent once more when no answer comes: the project does it once all the same, and answers for it. The writes of
+ * one `visit`, an id made when the caret goes into a field, undo as one step.
  */
 export async function send(
   command: string,
@@ -182,23 +194,31 @@ export async function send(
   plugin?: string,
   baseRev?: number,
   documentId?: string,
+  id?: string,
   visit?: string,
-): Promise<Outcome | Declined> {
+): Promise<Outcome | Declined | Unsaved> {
   const request = {
     command,
     args,
-    ...(baseRev === undefined ? {} : { baseRev }),
-    ...(documentId === undefined ? {} : { documentId }),
-    ...(visit === undefined ? {} : { visit }),
+    ...(baseRev !== undefined && { baseRev }),
+    ...(documentId !== undefined && { documentId }),
+    ...(id !== undefined && { id }),
+    ...(visit !== undefined && { visit }),
   }
+  const execute = () => (plugin ? api.pluginExecute(plugin, request) : api.execute(request))
   const outcome = await noteSending(
-    (plugin ? api.pluginExecute(plugin, request) : api.execute(request)).catch((error: unknown) => {
-      failed(error)
-      return { ok: false, code: 'failed', message: reasonInWords(error), rev: -1 } as const
-    }),
+    execute()
+      .catch((error: unknown) => {
+        if (id === undefined || error instanceof KernelError) throw error
+        return execute()
+      })
+      .catch((error: unknown) => {
+        failed(error)
+        return { ok: false, code: 'failed', message: reasonInWords(error), rev: -1 } as const
+      }),
   )
   if (!outcome.ok && outcome.rev >= 0 && outcome.code !== 'declined' && !(outcome.code === 'stale' && baseRev !== undefined))
-    toast(explain(outcome))
+    toast(outcome.code === 'unsaved' ? outcome.message : explain(outcome))
   return outcome
 }
 
@@ -212,7 +232,7 @@ export async function send(
 async function sendSeen(store: Store, command: string, args: unknown, visit?: string): Promise<void> {
   for (;;) {
     const baseRev = store.state.rev
-    const outcome = await send(command, args, undefined, baseRev, undefined, visit)
+    const outcome = await send(command, args, undefined, baseRev, undefined, undefined, visit)
     if (outcome.ok || outcome.code !== 'stale') return
     // A revision past the kernel's is of another document, such as one open before a restart: nothing to wait for.
     if (outcome.rev <= baseRev) {
@@ -239,7 +259,7 @@ function writerName(clients: readonly Presence[], actor: Actor): string {
   return person?.name ?? '别人'
 }
 
-export const createdId = (outcome: Outcome | Declined): string | null => {
+export const createdId = (outcome: Outcome | Declined | Unsaved): string | null => {
   if (!outcome.ok) return null
   const result = outcome.result as { id?: unknown }
   return typeof result.id === 'string' ? result.id : null
@@ -429,11 +449,11 @@ export async function setSteps(store: Store, id: string, steps: Step[], visit?: 
  * becomes (`image.putStep`). `set` names the setting that changed, `visit` as in `send`.
  */
 export const putStep = (id: string, args: Tool & { set?: string }, visit?: string) =>
-  send('image.putStep', { id, ...args }, undefined, undefined, undefined, visit)
+  send('image.putStep', { id, ...args }, undefined, undefined, undefined, undefined, visit)
 
 /** Changes `settings` of step `step` of picture `id`, of the settings' `version`, and keeps the rest; `visit` as in `send`. */
 export const setStep = (id: string, step: string, version: number, settings: Step['settings'], visit?: string) =>
-  send('image.setStep', { id, step, version, settings }, undefined, undefined, undefined, visit)
+  send('image.setStep', { id, step, version, settings }, undefined, undefined, undefined, undefined, visit)
 
 /** Chooses `result` of step `step` of picture `id`, and gives the step back what made it, as one undo step. */
 export const chooseVariant = (id: string, step: string, { asset, made: { at } }: StepResult) =>
@@ -462,17 +482,24 @@ export async function rewire(store: Store, edge: string, to: string, role: Socke
  */
 const sentPrompts = new Map<string, string>()
 
+/** The prompt picture `id` has of its own as last written. */
+const latestOwn = (id: string, recipe: Recipe): string => sentPrompts.get(id) ?? recipe.prompt
+
 /**
- * Picture `id`'s description as last written. A change that rewrites it, such as adding a LoRA's trigger words, starts
- * from this, so it builds on typing sent a moment before rather than undoing it.
+ * What picture `id` says as last written, by its own prompt or its shot's words (`promptOf`). A change that rewrites it,
+ * such as adding a LoRA's trigger words, starts from this, so it builds on typing sent a moment before rather than
+ * undoing it.
  */
-export const latestPrompt = (store: Store, id: string): string =>
-  sentPrompts.get(id) ?? readImage(store.state.doc.nodes[id])?.recipe?.prompt ?? ''
+export function latestPrompt(store: Store, id: string): string {
+  const { doc } = store.state
+  const recipe = readImage(doc.nodes[id])?.recipe
+  return recipe ? promptOf(doc, id, { ...recipe, prompt: latestOwn(id, recipe) }).text : ''
+}
 
 export async function setRecipe(store: Store, id: string, patch: Partial<Recipe>): Promise<void> {
   const p = readImage(store.state.doc.nodes[id])
   if (!p?.recipe) return
-  const current: Recipe = { ...p.recipe, prompt: latestPrompt(store, id) }
+  const current: Recipe = { ...p.recipe, prompt: latestOwn(id, p.recipe) }
   if (Object.entries(patch).every(([k, v]) => JSON.stringify(current[k as keyof Recipe]) === JSON.stringify(v))) return
   // Only the fields that changed go to main, which merges them into its own copy of the recipe.
   const args: { id: string; recipe: Partial<Recipe>; name?: string } = { id, recipe: patch }
@@ -521,11 +548,9 @@ export async function paste(store: Store, copied: Copied, at: { x: number; y: nu
   if (missing === null) return []
   const pictures = missing.filter((id) => MEDIA_ID.test(id)).length
   if (pictures) toast(`有 ${pictures} 张图在原来的项目里找不到了，粘贴过来会是空的`)
-  const nodes = namedHere(
-    placed(withoutSources(copied, missing), at, cardRects(store.state.doc), view),
-    store.state.backend,
-    stepFieldsOf(store.state.contributions.entries),
-  )
+  const { doc, backend, contributions } = store.state
+  const there = settledIn(placed(withoutSources(copied, missing), at, cardRects(doc), view), doc)
+  const nodes = namedHere(there, backend, stepFieldsOf(contributions.entries))
   const outcome = await send('canvas.paste', { nodes, edges: copied.edges })
   return outcome.ok ? ((outcome.result as { ids: string[] }).ids ?? []) : []
 }
@@ -627,17 +652,30 @@ async function undone(store: Store, outcome: UndoOutcome | void): Promise<boolea
   return outcome.ok
 }
 
+/**
+ * Saves what is still being typed, which is the newest step, before the person goes past it or elsewhere (`then`).
+ * Whether all of it is saved: with something left, it says so, and that they did not go.
+ */
+export async function allSaved(then: '撤销' | '重做' | '切换'): Promise<boolean> {
+  const [left] = await saveAll()
+  if (left) toast(`${left}，未${then}`)
+  return !left
+}
+
 /** Undoes the newest step. */
 export async function undo(store: Store): Promise<void> {
+  if (!(await allSaved('撤销'))) return
   await undone(store, await noteSending(api.undo().catch(failed)))
 }
 
 /** Undoes the agent's turn `turn` wherever it is in history, leaving later steps; resolves with whether it did. */
 export async function undoTurn(store: Store, turn: string): Promise<boolean> {
+  if (!(await allSaved('撤销'))) return false
   return undone(store, await noteSending(api.undoTurn(turn).catch(failed)))
 }
 
 export async function redo(store: Store): Promise<void> {
+  if (!(await allSaved('重做'))) return
   const outcome = await noteSending(api.redo().catch(failed))
   if (outcome?.ok) await showChanged(store, outcome.result as Undone, outcome.rev)
   else if (outcome && outcome.code !== 'nothing_to_redo') toast(explain(outcome, '重做'))

@@ -16,7 +16,6 @@ export const CONTEXT_PRIORITY: Readonly<Record<string, number>> = {
   mask: 5,
   edit: 4,
   depth: 4,
-  library: 3,
   selection: 2,
   canvas: 1,
 }

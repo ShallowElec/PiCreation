@@ -17,6 +17,7 @@ import {
   dialog,
   ipcMain,
   Menu,
+  MessageChannelMain,
   nativeImage,
   nativeTheme,
   safeStorage,
@@ -32,10 +33,11 @@ import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
 import { cleanName } from '@picreation/kernel/shared/delivery'
 import { GATEWAY_CALLS } from '@picreation/kernel/shared/gateway'
-import { MEDIA_ID } from '@picreation/kernel/shared/image'
+import { MEDIA_ID } from '@picreation/kernel/shared/mediaId'
 import { opensExternally } from '../shared/external'
 import { shellChannels, type AgentTokenRequest, type LocalPort, type UpdatePreferences } from '../shared/shell'
 import { siteBrowser } from './browser'
+import { mayLeave, savePage, unsavedDialog, type LeaveDeps } from './leaveGuard'
 import { LocalKernel } from './localKernel'
 import { readLocalPort, saveLocalPort } from './localPort'
 import { pasteOnGesture, takeGesture, watchGestures } from './pasteGate'
@@ -45,6 +47,7 @@ import { asksToMove, mayMove, mayQuit, QUIT_CHOICES, QuitQuestion } from './quit
 import { agentTokenRequest, confirmAgentToken, ownAppImage, security, type AdminCalls } from './remote'
 import { AppWindow } from './appWindow'
 import { saveSkill } from './agentInstall'
+import { FolderInUse, startingNotice, startOrLeave, takeStarts, toldTheFirst } from './secondStart'
 import { serve, type Shown } from './senders'
 import { startMark, type StartMark } from './startMark'
 import type { Keychain, ServerEntry } from './serverList'
@@ -74,8 +77,12 @@ const deviceBackgrounds = new DeviceBackgrounds(join(app.getPath('userData'), 'c
 
 /** The kernel's log, which a user can send along with a problem; every message that the app failed names it. */
 const logFolder = () => join(app.getPath('userData'), 'logs')
-/** Says why the app cannot go on, and where its log is. */
-const showFailure = (title: string, problem: string) => dialog.showErrorBox(title, `${problem}\n\n日志在 ${logFolder()}`)
+/**
+ * Says why the app cannot go on, and where its log is, before it quits. Not with `showErrorBox`, whose title and button
+ * are English on Linux.
+ */
+const showFailure = (title: string, problem: string) =>
+  dialog.showMessageBoxSync({ type: 'error', title, message: title, detail: `${problem}\n\n日志在 ${logFolder()}`, buttons: ['退出'] })
 
 /**
  * Calls the kernel this shell started at `path` with `args`, as the HTTP API takes them; the answer or its error, with
@@ -136,7 +143,11 @@ const updates = new Updates(
       hideWindows()
       return localKernel.stop()
     },
-    reopen: () => void openWindow(null).catch(cannotStart),
+    makeWay: () => app.releaseSingleInstanceLock(),
+    reopen: () => {
+      app.requestSingleInstanceLock()
+      void openWindow(null).catch(cannotStart)
+    },
   },
 )
 const proxies = trackSessions(app, () => session.defaultSession)
@@ -221,9 +232,10 @@ const keychain: Keychain = {
  * Starts the kernel on a Node of its own, never on Electron's: sharp, which the kernel decodes pictures with, crashes
  * inside Electron on Linux (electron/electron#46323), and the kernel is meant to run the same without any shell. The
  * plugin host it forks runs on the same Node. Resolves with its port once it listens: `asked`, or the next free one
- * above it when that is taken.
+ * above it when that is taken. `over` is the pid the person said is no PiCreation's although the data folder's lock
+ * names it.
  */
-async function startKernel(token: string, asked: number): Promise<number> {
+async function startKernel(token: string, asked: number, over?: number): Promise<number> {
   const node = nodeBinary()
   await checkNode(node)
   const extra = process.env['PICREATION_PLUGIN_DIRS']?.split(delimiter).filter(Boolean) ?? []
@@ -251,6 +263,7 @@ async function startKernel(token: string, asked: number): Promise<number> {
     // and run the agent on a scripted model.
     ...(process.env['PICREATION_FAKE_AGENT'] === '1' ? ['--fake-agent'] : []),
     ...((await hasKeychain()) ? ['--keychain'] : []),
+    ...(over === undefined ? [] : ['--take-over', String(over)]),
     ...['--app-version', app.getVersion()],
   ]
   // The token goes in the environment, which only this user can read, not in the arguments, which anyone can list.
@@ -272,7 +285,7 @@ async function startKernel(token: string, asked: number): Promise<number> {
   return new Promise((resolve, reject) => {
     child.on('message', (report: KernelReport) => {
       if (report.type === 'ready') resolve(report.port)
-      else if (report.type === 'failed') reject(new Error(report.message))
+      else if (report.type === 'failed') reject(report.held ? new FolderInUse(report.message, report.held) : new Error(report.message))
       else if (report.type === 'keychain') void answerKeychain(child, report)
       else if (report.type === 'proxy')
         proxies.apply(report.proxy).catch((error: unknown) => console.error('[proxy] could not apply the proxy:', error))
@@ -283,7 +296,7 @@ async function startKernel(token: string, asked: number): Promise<number> {
       reject(new Error(problem))
       // Without the kernel the window can do nothing; say so rather than leave it looking alive.
       if (!quitting && child !== stopping && theWindow.window) {
-        showFailure('PiCreation 意外停止', `${problem}，请重新打开应用。`)
+        showFailure('PiCreation 意外停止', `${problem}，上次保存之后输入的内容可能丢失。请重新打开应用。`)
         app.quit()
       }
     })
@@ -374,17 +387,27 @@ function shownServer(): ServerEntry {
   return entry
 }
 
-/** Moves the window to server `id`, or to 本机 with null, and opens there at the next start, unless the person stays. */
-async function choose(id: string | null): Promise<void> {
-  if (id !== null && !(await mayMove(beforeMove))) return
+/**
+ * Moves the window to server `id`, or to 本机 with null, and opens there at the next start; false when the person stays
+ * where they are, for what the page there could not save or a GPU left on.
+ */
+async function choose(id: string | null): Promise<boolean> {
+  const isThere = () => {
+    const { page, origin } = theWindow.shown
+    return id === null ? page === 'local' : page === 'server' && origin === servers.list.get(id)?.url
+  }
+  const others = async () => id === null || (await mayMove(beforeMove))
+  if (!(await (isThere() ? others() : mayLeave(beforeLeaving, '继续', others)))) return false
   await servers.choose(id)
-  const entry = id === null ? null : servers.list.get(id)!
-  const { shown } = theWindow
   // A window already there stays, as 断开 is asked from 本机 after a server was not shown, and a move under way to
   // elsewhere is dropped: the window goes where it was asked to last.
-  if (entry ? shown.page === 'server' && shown.origin === entry.url : shown.page === 'local') return theWindow.stay()
-  // Not awaited: the page that asked is replaced before the new one loads.
-  void openWindow(entry).catch((error: unknown) => console.error('[window] could not move the window:', error))
+  if (isThere()) theWindow.stay()
+  else
+    // Not awaited: the page that asked is replaced before the new one loads. What is typed until then is saved too.
+    void openWindow(id === null ? null : servers.list.get(id)!, () => savePage(beforeLeaving)).catch((error: unknown) =>
+      console.error('[window] could not move the window:', error),
+    )
+  return true
 }
 
 function handleShellRequests(): void {
@@ -474,7 +497,7 @@ function handleShellRequests(): void {
     installAgent: (_event, request: Parameters<typeof access.installAgent>[0]) => access.installAgent(request),
     servers: () => servers.list.view(servers.problems),
     serverStatus: (_event, id: unknown) => servers.status(text(id)),
-    chooseServer: (_event, id: unknown) => choose(id === null ? null : text(id)),
+    chooseServer: async (_event, id: unknown) => void (await choose(id === null ? null : text(id))),
     addServer: (_event, invite: unknown, trust: unknown) => servers.add(text(invite), trust === undefined ? undefined : text(trust)),
     addSshServer: (_event, invite: unknown, login: unknown) => {
       const { alias, host, port, user } = (login ?? {}) as Record<string, unknown>
@@ -522,12 +545,11 @@ function handleShellRequests(): void {
         },
       ),
     hasSaveFolder: () => shownServer().folder !== undefined,
-    backToLocal: () => choose(null),
+    backToLocal: async () => void (await choose(null)),
     signOut: async () => {
       const { id } = shownServer()
       // The window leaves first: signing out ends the page's session, which would show it signed out until it moved.
-      await choose(null)
-      await servers.remove(id)
+      if (await choose(null)) await servers.remove(id)
     },
     createServerToken: async (_event, asked: AgentTokenRequest) => {
       const entry = shownServer()
@@ -550,18 +572,20 @@ async function fallBack(to: ServerEntry, error: unknown): Promise<void> {
  * the one open: a server's page gets a session and a preload of its own (`servers.ts`), which a window cannot change
  * once made. A move overtaken while it waited makes nothing (`appWindow.ts`). A server that cannot be shown, or speaks
  * another protocol, sends the window back to 本机, where the 服务器 place says why. Once a server shows, this machine's
- * kernel stops unless something else relies on it (`localKernel.ts`).
+ * kernel stops unless something else relies on it (`localKernel.ts`). `last` is done right before the window goes.
  */
-async function openWindow(to: ServerEntry | null): Promise<void> {
+async function openWindow(to: ServerEntry | null, last?: () => Promise<unknown>): Promise<void> {
   // A server reached over SSH is where its tunnel opened, which may be another port than last time.
   let at = to
   const ready = async (): Promise<Shown> => {
     if (to) {
       if (to.ssh) await localKernel.run()
       at = await servers.open(to)
+      await last?.()
       return { page: 'server', origin: at.url }
     }
     await localKernel.run()
+    await last?.()
     return { page: 'local', origin: devServer ? new URL(devServer).origin : `http://127.0.0.1:${port}` }
   }
   let opened: BrowserWindow | null
@@ -578,7 +602,7 @@ async function openWindow(to: ServerEntry | null): Promise<void> {
     void localKernel.settle().catch((error: unknown) => console.error('[kernel] could not stop the kernel:', error))
     // A tunnel that closes for good, as for a changed host key, leaves a page that no longer answers: 本机 says why.
     const shown = at ?? to
-    servers.watch(shown, (error) => void fallBack(shown, error))
+    servers.watch(shown, (error) => void mayLeave(beforeLeaving, '继续').then((go) => (go ? fallBack(shown, error) : undefined)))
   }
 }
 
@@ -611,6 +635,7 @@ async function load(opened: BrowserWindow, to: ServerEntry | null): Promise<void
     opened.show()
     launch?.done()
   })
+  opened.webContents.once('did-navigate', () => paged.add(opened.webContents))
   if (to) watchGestures(opened.webContents)
   // A page that crashed leaves the window black, which must not pass for an app still starting.
   opened.webContents.on('render-process-gone', (_event, { reason }) => {
@@ -632,14 +657,30 @@ async function load(opened: BrowserWindow, to: ServerEntry | null): Promise<void
   opened.on('closed', () => {
     if (theWindow.is(opened)) sites.close()
   })
-  // Closing the window quits the app on Linux and Windows, so it asks first about machines left billing, over the window.
+  /** On macOS, whether the page is asked before the window closes, or was and the window may. */
+  let closing: 'asked' | 'yes' | undefined
+  // Without its kernel this machine's page can save nothing more, and the app would go on for good, its window hidden or
+  // deaf to its close button.
+  const goes = () => quitting || closing === 'yes' || (!to && !kernel)
+  // Closing the window quits the app on Linux and Windows, so all that asks before that is asked first, over the window.
   opened.on('close', (event) => {
-    if (process.platform !== 'darwin' && kernel && !quitQuestion.answered()) event.preventDefault()
+    if (goes()) return
+    if (process.platform !== 'darwin') {
+      if (!quitQuestion.answered()) event.preventDefault()
+      return
+    }
+    event.preventDefault()
+    if (closing) return
+    closing = 'asked'
+    void mayLeave(beforeLeaving, '关闭').then((go) => {
+      closing = go ? 'yes' : undefined
+      if (go && !opened.isDestroyed()) opened.close()
+    })
   })
-  // A page asks to stay open while an edit in it is not saved. Without its kernel that never comes, and the app would go
-  // on for good, its window hidden or deaf to its close button.
+  // What the page holds is saved before each way out above. On any other, such as 重新加载 in macOS's menu, the page asks
+  // to stay while something waits, which Electron takes for a no and says nothing.
   opened.webContents.on('will-prevent-unload', (event) => {
-    if (quitting || (!to && !kernel)) event.preventDefault()
+    if (goes() || dialog.showMessageBoxSync(opened, unsavedDialog('', '继续')) === 1) event.preventDefault()
   })
   // The window only ever shows our own page, or the server's: no pop-ups, no navigating away. Loading this machine's
   // page again is allowed, since it reloads itself when another project opens; a server's page goes to another of its
@@ -693,6 +734,26 @@ app.on('activate', () => {
   if (BrowserWindow.getAllWindows().length === 0 && started && !quitting) void openWindow(servers.list.current ?? null)
 })
 
+/** Asks natively, on no window. */
+const askAlone = async (question: Electron.MessageBoxOptions) => (await dialog.showMessageBox(question)).response
+/** Aborted once the app is about to open its first window. */
+const starting = new AbortController()
+const openLogs = async () => {
+  const problem = await shell.openPath(logFolder())
+  if (problem) dialog.showErrorBox('无法打开日志文件夹', problem)
+}
+const sayStarting = startingNotice(askAlone, () => void openLogs(), starting.signal)
+
+// Someone started the app again. One without a window, as on macOS, opens one.
+app.on('second-instance', () => {
+  if (updates.installing) return
+  const { window } = theWindow
+  if (window?.isMinimized()) window.restore()
+  if (window) window.focus()
+  else if (started && !quitting) void openWindow(servers.list.current ?? null)
+  else if (!quitting) void sayStarting()
+})
+
 /** Asks natively, on the window if there is one: on macOS the app goes on with it closed. Answers which button was chosen. */
 async function choice(options: Electron.MessageBoxOptions): Promise<number> {
   // There a signal closes no question without a window, so one that has a signal gets the window back.
@@ -711,7 +772,26 @@ const colabAsks = {
   release: async (id: string) => void (await rpc('colabRelease', id)),
 }
 
-/** The same before the window goes to a server, as the pages there show no GPU held from here. */
+/** The windows' contents that show a page: until then there is nothing that could be saved, or answer. */
+const paged = new WeakSet<Electron.WebContents>()
+
+/** What has the page in the window save, and asks about what it could not. */
+const beforeLeaving: LeaveDeps = {
+  save: () =>
+    new Promise((resolve) => {
+      const page = theWindow.window?.webContents
+      if (!page || page.isCrashed() || !paged.has(page)) return resolve([])
+      const { port1, port2 } = new MessageChannelMain()
+      port1.on('message', ({ data }) => resolve(data))
+      port1.on('close', () => resolve([]))
+      port1.start()
+      page.postMessage(shellChannels.save, null, [port2])
+    }),
+  confirm: colabAsks.confirm,
+  log: (message) => console.error(`[window] ${message}`),
+}
+
+/** The same as `colabAsks` before the window goes to a server, as the pages there show no GPU held from here. */
 const beforeMove = {
   ...colabAsks,
   failed: (message: string) => dialog.showErrorBox('没有切换到服务器', message),
@@ -720,9 +800,10 @@ const beforeMove = {
 
 /**
  * Asks, before the kernel stops, about a film being exported, then about each remote machine and Colab GPU that would go
- * on billing without it.
+ * on billing without it. One stopped already, as a server's window needs none, has nothing to ask about.
  */
-const askQuit = () =>
+const askKernel = async () =>
+  !kernel ||
   mayQuit({
     ...colabAsks,
     exporting: async () => {
@@ -742,7 +823,7 @@ const askQuit = () =>
   })
 
 const quitQuestion = new QuitQuestion({
-  ask: askQuit,
+  ask: () => mayLeave(beforeLeaving, '退出', askKernel),
   quit: () => app.quit(),
   hasWindow: () => BrowserWindow.getAllWindows().length > 0,
   openWindow: () => {
@@ -751,17 +832,22 @@ const quitQuestion = new QuitQuestion({
   log: (message) => console.error(`[quit] ${message}`),
 })
 
-// Quitting waits for the kernel, which stops after its last save, and first asks about what that would end or leave billing.
+// Quitting first has the page save, and asks about what it could not and what quitting would end or leave billing. Then
+// it waits for the kernel, which stops after its last save.
 app.on('before-quit', (event) => {
+  // Without its kernel this machine's page can save nothing more, and staying would leave a window that does nothing.
+  if (!kernel && (quitting || theWindow.shown.page === 'local')) return
+  if (quitting || !quitQuestion.answered()) return event.preventDefault()
+  quitting = true
   if (!kernel) return
   event.preventDefault()
-  if (quitting || !quitQuestion.answered()) return
-  quitting = true
+  // From now on a new start is not to come to this app's window, which is gone.
+  app.releaseSingleInstanceLock()
   hideWindows()
   kernel.once('exit', () => {
     app.quit()
     // A page hidden right after a click may never say that it may close: Chromium waits a second for it, but without end
-    // while a debugger is attached, such as Playwright's. Not at once, as a server's page sends its last edits there.
+    // while a debugger is attached, such as Playwright's.
     setTimeout(() => BrowserWindow.getAllWindows().forEach((open) => open.destroy()), 1000)
   })
   // A kernel that already lost its channel is on its way out by itself.
@@ -782,6 +868,8 @@ if (proxying) {
     app.exit(1)
   })
   proxy.once('exit', (code) => app.exit(code ?? 1))
+} else if (toldTheFirst(() => app.requestSingleInstanceLock(), app.getPath('userData'))) {
+  app.exit()
 } else {
   const mark = startMark(join(app.getPath('userData'), 'start-pending'))
   launch = mark
@@ -793,7 +881,10 @@ if (proxying) {
   app.on('will-quit', () => mark.done())
   // Added only here, to come last: electron-updater installs an update in a `quit` listener of its own, which may take
   // longer than the bound.
-  app.on('will-quit', () => app.once('quit', () => boundQuit(nodeBinary())))
+  app.on('will-quit', () => {
+    app.releaseSingleInstanceLock()
+    app.once('quit', () => boundQuit(nodeBinary()))
+  })
   void app
     .whenReady()
     .then(async () => {
@@ -813,7 +904,10 @@ if (proxying) {
         })
       }
       const asked = devServer ? Number(process.env['PICREATION_DEV_KERNEL_PORT'] ?? 0) : await readLocalPort(localPortFile())
-      port = await startKernel(token, asked)
+      const listening = await startOrLeave((over) => startKernel(token, asked, over), askAlone, app.hasSingleInstanceLock())
+      if (listening === null) return app.quit()
+      if (!app.hasSingleInstanceLock()) takeStarts(() => app.requestSingleInstanceLock(), app.getPath('userData'))
+      port = listening
       local = { port: asked, asked, listening: port }
       servers = new Servers(join(app.getPath('userData'), 'servers.json'), keychain, app.getPath('temp'), proxies.leave, {
         open: (server, local) => rpc('sshTunnel', server, local),
@@ -822,6 +916,7 @@ if (proxying) {
       })
       await servers.list.load()
       started = true
+      starting.abort()
       const { current } = servers.list
       if (current && (await asksToMove(beforeMove))) {
         // As before any move there: asked over 本机, where 取消 stays and the page shows the GPU.

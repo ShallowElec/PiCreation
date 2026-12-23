@@ -8,7 +8,7 @@ import { libraryThumbUrl, thumbUrl, type ProjectSummary } from '@picreation/kern
 import type { Scope } from '@picreation/kernel/shared/auth'
 import type { PrincipalInfo } from '@picreation/kernel/shared/auth'
 import { UNTITLED } from '@picreation/kernel/shared/calls/project'
-import { filmSummary, miniatureOf } from '@picreation/kernel/shared/miniature'
+import { filmSummary, picturesIn } from '@picreation/kernel/shared/miniature'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import type { State } from '../store'
 
@@ -44,7 +44,7 @@ export function shouldStartOnHome(
 }
 
 /**
- * Merges the live open project's name, picture miniature and film into the summaries from `listProjects()`, and orders
+ * Merges the live open project's name, picture count and film into the summaries from `listProjects()`, and orders
  * recently opened projects first (open project first when unlisted), then by last modified time descending.
  */
 export function mergeCurrentProject(
@@ -52,7 +52,7 @@ export function mergeCurrentProject(
   project: State['project'],
   doc: ProjectDocument,
 ): ProjectSummary[] {
-  const live = { ...miniatureOf(Object.values(doc.nodes)), ...filmSummary(doc.nodes) }
+  const live = { ...picturesIn(Object.values(doc.nodes)), ...filmSummary(doc) }
   let found = false
   const merged = summaries.map((item) => {
     if (item.dir !== project.dir) return item.open ? { ...item, open: false } : item

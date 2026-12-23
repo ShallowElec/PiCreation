@@ -1,7 +1,7 @@
 /** Only the local desktop speaks this API. A peer gets a small project view and never a kernel token. */
 import { z } from 'zod'
 import { call, type CallTable } from '../rpc'
-import { MEDIA_ID } from '../image'
+import { MEDIA_ID } from '../mediaId'
 import { sourceSchema } from '../timeline'
 
 const permission = z.enum(['view', 'edit'])

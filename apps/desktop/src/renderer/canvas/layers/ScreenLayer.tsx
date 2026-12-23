@@ -30,6 +30,7 @@ import { useView, type View } from '../view'
 export function ScreenLayer({
   store,
   view,
+  markTray,
   empty,
   drafting,
   navigation,
@@ -53,12 +54,14 @@ export function ScreenLayer({
 }: {
   store: Store
   view: View
+  /** Where a failed piece's mark goes: in place it would lie under the header. */
+  markTray: HTMLElement | null
   /** The canvas holds nothing. */
   empty: boolean
   /** A new picture is being written, or made. */
   drafting: boolean
   navigation: Navigation
-  /** The corner may hold the minimap, open or folded: not while the library shows, nor on a phone's small screen. */
+  /** The corner may hold the minimap, open or folded: not on a phone's small screen. */
   showMinimap: boolean
   mapPictures: MapPicture[]
   mapFrames: MapFrame[]
@@ -95,7 +98,7 @@ export function ScreenLayer({
   }
   return (
     <>
-      <Mount id="canvas.screen.corner" store={store}>
+      <Mount id="canvas.screen.corner" store={store} tray={markTray}>
         {showMinimap && !empty && <Minimap store={store} view={view} navigation={navigation} pictures={mapPictures} frames={mapFrames} />}
         {showMinimap && (
           <ZoomCluster
@@ -106,7 +109,7 @@ export function ScreenLayer({
           />
         )}
       </Mount>
-      <Mount id="canvas.screen.bottom" store={store}>
+      <Mount id="canvas.screen.bottom" store={store} tray={markTray}>
         {page && !reviewing.review && (
           <div className={`edit-page${folded ? ' folded' : ''}`} key={page.node}>
             <MaskLook view={view} />
@@ -123,7 +126,7 @@ export function ScreenLayer({
           </div>
         )}
       </Mount>
-      <Mount id="canvas.screen.stage" store={store}>
+      <Mount id="canvas.screen.stage" store={store} tray={markTray}>
         {comparing && <CompareView store={store} items={comparing} viewport={view.viewport} from={onScreen} onClose={closeCompare} />}
         {reviewing.review && (
           <ReviewView

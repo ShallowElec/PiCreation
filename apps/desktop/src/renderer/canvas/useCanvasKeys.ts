@@ -9,6 +9,7 @@ import { openDelivery } from '../chrome/ExportCard'
 import { isPressable, isSlider, isTyping } from '../keys'
 import { matchKey, type KeyBinding } from '../keymap'
 import { covered } from '../modal'
+import { goTo } from '../pages'
 import { openPlace } from '../places/places'
 import { stepFieldsOf } from '../registry'
 import { holds, type Store } from '../store'
@@ -24,7 +25,6 @@ import { cancelGesture } from './gesture'
 import { incoming } from './incoming'
 import { openSweep } from './Inspector'
 import { resizeBrush, type MaskMode } from './MaskTool'
-import type { LibraryState } from './library/Library'
 import { mapShown } from './minimapModel'
 import type { Navigation } from './navigation'
 import type { ReviewCommands } from './ReviewView'
@@ -38,8 +38,6 @@ export interface CanvasKeys {
   editing: boolean
   /** The tool in hand on the picture's page works at once: Enter ends it, whichever button was pressed last. */
   instant: boolean
-  /** The library stands in for the canvas: only its own keys work there, so none reaches the project unseen. */
-  library: boolean
   /** A stack is reviewed over the canvas, which steps back: only review's keys work. */
   reviewing: boolean
   /** What a binding's `when` is tested against (registry.ts `whenContext`). */
@@ -58,7 +56,6 @@ export interface CanvasKeys {
   dropTool(): boolean
   exitEdit(): void
   closeReview(): void
-  leaveLibrary(): void
   /** Folds the agent's prompt line, the last thing opened over the canvas; false when it was not open. */
   closeLine(): boolean
   deselect(): void
@@ -100,8 +97,7 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
         else if (k.drafting) k.leaveDraft()
         else if (k.editing) {
           if (!k.dropTool()) k.exitEdit()
-        } else if (k.library) k.leaveLibrary()
-        else if (!k.closeLine()) k.deselect()
+        } else if (!k.closeLine()) k.deselect()
         return
       }
       const submit = app && k.editing && binding.command === 'run'
@@ -180,7 +176,6 @@ interface KeyTargets {
   view: View
   doc: ProjectDocument
   scene: Scene
-  projects: LibraryState
   edgeSelected: string | null
   setEdgeSelected(id: string | null): void
   setSelection(ids: ReadonlySet<string>): void
@@ -216,11 +211,11 @@ interface KeyTargets {
   bring: Pick<BringIn, 'bringIn' | 'busyElsewhere'>
 }
 
-type KeyHandler = 'instant' | 'handlers' | 'runCommand' | 'dropTool' | 'leaveLibrary' | 'closeLine' | 'deselect' | 'copy' | 'paste'
+type KeyHandler = 'instant' | 'handlers' | 'runCommand' | 'dropTool' | 'closeLine' | 'deselect' | 'copy' | 'paste'
 
 /** What each key command does on the canvas, and what copy, cut and paste do there. */
 export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
-  const { store, view, doc, scene, projects, edgeSelected, setEdgeSelected, setSelection, focus, navigation, center } = t
+  const { store, view, doc, scene, edgeSelected, setEdgeSelected, setSelection, focus, navigation, center } = t
   const { selected, solo, byId, frameById, membersOfFrame, items, cards } = scene
   /** Shows the selected card's result `by` places on from the one it shows, stopping at either end. */
   const stepResult = (by: number) => {
@@ -365,11 +360,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       zoomReset: () => view.glide(zoomAt(view.heading, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1 / view.heading.z)),
       zoomIn: () => view.glide(zoomAt(view.heading, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1.5), 200),
       zoomOut: () => view.glide(zoomAt(view.heading, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1 / 1.5), 200),
-      library: () => store.set({ library: !store.state.library }),
-      openIsland: () => {
-        const island = projects.islands.find((i) => i.project.dir === projects.selected)
-        if (island) projects.open(island)
-      },
+      library: () => void goTo(store, { home: true }),
       settings: () => openPlace(store, 'settings'),
     },
     runCommand: act.runPluginCommand,
@@ -379,7 +370,6 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       toPicture()
       return true
     },
-    leaveLibrary: () => store.set({ library: false }),
     closeLine: () => {
       if (!store.state.agentLine) return false
       store.set({ agentLine: false })
@@ -391,7 +381,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
     },
     // The cards go to the system clipboard (`transfer`), so a copy can be pasted into another project.
     copy: (e, cut) => {
-      if (view.open || projects.shown) return
+      if (view.open) return
       const copied = copy(doc, selected, stepFieldsOf(store.state.contributions.entries))
       if (!copied || !e.clipboardData) return
       e.preventDefault()

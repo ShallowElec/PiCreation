@@ -22,10 +22,12 @@ import {
   money,
   placeOf,
   placesOf,
+  promptOf,
   promptSource,
   readImage,
   roles,
   runRecipe,
+  shotPrompt,
   shownResult,
   stepChain,
   stillOf,
@@ -156,6 +158,12 @@ const promptFrom = (doc: ProjectDocument, id: string, handles: Handles) => {
     : ''
 }
 
+/** Whether picture `id` runs with its shot's words, a text's joined to them or not; not where a text's take their place. */
+function followsShot(doc: ProjectDocument, id: string): boolean {
+  const source = promptSource(doc, id)
+  return promptOf(doc, id).follows && !(source && replacesOwn(source.text.text, source.mode))
+}
+
 /**
  * The pictures `ids` and the texts that feed their prompts: a picture's line shows its prompt with the text's handle, so
  * the text is read with it and the agent can change it straight away.
@@ -193,6 +201,7 @@ function brief(
   const inputs = inputsOf(doc, s.id, handles)
   const prompt = p.recipe && runRecipe(doc, s.id, p.recipe).prompt
   const from = p.recipe ? promptFrom(doc, s.id, handles) : ''
+  const own = followsShot(doc, s.id) ? " (its shot's words)" : ''
   const shot = shots.get(p.shotId ?? '')
   return excerpt(
     [
@@ -208,7 +217,7 @@ function brief(
       ...(s.hidden === undefined ? [] : [`folded into ${handles.of('f', s.hidden)}`]),
       `at ${boxText(s.rect)}`,
       // An empty text is still named: the line reads the text, so it must show what the text holds.
-      ...(prompt || from ? [`prompt${from}: ${prompt ? excerpt(prompt, 80) : 'empty'}`] : []),
+      ...(prompt || from ? [`prompt${own}${from}: ${prompt ? excerpt(prompt, 80) : 'empty'}`] : []),
     ].join(' · '),
     MAX_LINE,
   )
@@ -512,12 +521,17 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         if (own?.length) lines.push(`Its model's own fields, which edit_recipes sets by id in fields: ${own.map(fieldText).join('; ')}.`)
         const source = promptSource(doc, item)
         const from = promptFrom(doc, item, handles)
+        const { text, follows } = promptOf(doc, item, p.recipe)
         if (source)
           lines.push(
             replacesOwn(source.text.text, source.mode)
               ? `Its prompt comes${from}, which edit_texts changes; edit_recipes cannot.`
-              : `Its prompt comes${from}, ${JSON.stringify(p.recipe.prompt)}: edit_recipes changes its own words, edit_texts the text's.`,
+              : `Its prompt comes${from}, ${JSON.stringify(text)}: edit_recipes changes its own words, edit_texts the text's.`,
           )
+        if (followsShot(doc, item))
+          lines.push("Its prompt follows its shot's words in the storyboard, until edit_recipes gives it one of its own.")
+        else if (!follows && shotPrompt(doc, p.shotId, p.recipe.output) !== undefined)
+          lines.push("Its prompt is its own; set empty by edit_recipes, it follows its shot's words again.")
       } else lines.push('Imported: it has no recipe and is never run.')
       const inputs = inputsOf(doc, item, handles)
       lines.push(inputs.length ? `Inputs: ${inputs.join(', ')}.` : 'No inputs.')

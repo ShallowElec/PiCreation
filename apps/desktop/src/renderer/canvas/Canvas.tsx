@@ -34,9 +34,8 @@ import { BarsLayer } from './layers/BarsLayer'
 import { FrameBar } from './FrameNode'
 import { Inspector, type Inspected } from './Inspector'
 import { FramesLayer } from './layers/FramesLayer'
-import { Library, useLibrary } from './library/Library'
 import { dropZones, NodesLayer } from './layers/NodesLayer'
-import { CardTiers, frameNameScale } from './lod'
+import { frameNameScale } from './lod'
 import { ScreenLayer } from './layers/ScreenLayer'
 import { blockState } from './minimapModel'
 import { Mount } from './Mount'
@@ -105,7 +104,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const menuPaste = useRef<Point | null>(null)
   const [markTray, setMarkTray] = useState<HTMLDivElement | null>(null)
   const narrow = useNarrow()
-  const [tiers] = useState(() => new CardTiers())
+  const { tiers } = view
   const [wires] = useState(() => new Wires())
 
   const steps = useEditSteps(store)
@@ -186,20 +185,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const placed = usePositionGlide(view, gestureRef, { byId, frameById, cardById: drawnCards }, worldRef, wires.changed)
   const { rectOf, restOf } = placed
 
-  const projects = useLibrary(store, view, doc, () => {
-    // The focus view has a camera flight of its own; the library waits for it to close.
-    if (view.open) return false
-    if (draftRef.current) void finishDraft(false)
-    setEditing(null)
-    setComparing(null)
-    reviewing.closed()
-    setSelection(NOTHING)
-    setEdgeSelected(null)
-    return true
-  })
-  const projectsRef = useRef(projects)
-  projectsRef.current = projects
-
   // While a picture is made on this machine's GPU, the decoration stands still: the specks and the looping CSS
   // animations (on the page's root, so the corners stop too); the stage stills the sky.
   const quiet = useStore(store, (s) => isLocalGpuBusy(s.runs.values(), s.doc.nodes, s.backend))
@@ -234,7 +219,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     rootRef,
     worldRef,
     itemsRef,
-    projectsRef,
     focus: focus?.frame ?? null,
   })
 
@@ -290,7 +274,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   focusKeysRef.current = focusKeys
   const focusStep = useCallback((by: -1 | 1) => focusKeysRef.current?.step(by), [])
 
-  useWheel({ view, store, rootRef, focusStep, projectsRef, local })
+  useWheel({ view, store, rootRef, focusStep, local })
 
   // What may feed the port open or picking, or take a line, told in the document with the new picture's card in it, as
   // it has ports too.
@@ -306,7 +290,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     byId,
     solo,
     rootRef,
-    projectsRef,
     editingRef,
     comparingRef,
     draftRef,
@@ -322,7 +305,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
 
   const panTool = useStore(store, (s) => s.tool === 'pan')
 
-  useLayoutEffect(() => navigation.setScope(projects.shown ? null : projectDir), [navigation, projects.shown, projectDir])
+  useLayoutEffect(() => navigation.setScope(projectDir), [navigation, projectDir])
   useLayoutEffect(() => {
     // A selected card is fitted as it is drawn close up: with its title, its prompt and a picture's control row, which
     // being selected shows, as measured while it is drawn in full; else with the row's usual height.
@@ -350,8 +333,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       const shown = comparableOf(ids, itemsRef.current)
       if (shown.length >= 2) compareNodes(shown)
     },
-    covered: () =>
-      projectsRef.current.shown ? 'library' : view.open || editingRef.current || draftRef.current || reviewRef.current ? 'scene' : null,
+    covered: () => !!(view.open || editingRef.current || draftRef.current || reviewRef.current),
     free: () => freeArea(),
   })
   const pulsed = useView(view, (v) => v.pulsed)
@@ -398,9 +380,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const tidySelected = () => void act.tidy(store, soloFrame ? { frame: soloFrame } : selected.size ? { ids: [...selected] } : 'canvas')
 
   // The ✦ row and other menus test their `when` against what the canvas is in, as its keys do.
-  const [inDepth, inLibrary, anySelected, inEdit, inMask, inReview, inCompare] = [
+  const [inDepth, anySelected, inEdit, inMask, inReview, inCompare] = [
     openNode !== null,
-    projects.shown,
     selected.size > 0,
     editing !== null,
     page?.at.marks === 'ways',
@@ -411,7 +392,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     store.set({
       focus: {
         depth: inDepth,
-        library: inLibrary,
         selection: anySelected,
         edit: inEdit,
         mask: inMask,
@@ -419,7 +399,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         comparing: inCompare,
       },
     })
-  }, [store, inDepth, inLibrary, anySelected, inEdit, inMask, inReview, inCompare])
+  }, [store, inDepth, anySelected, inEdit, inMask, inReview, inCompare])
   useKeepSelection(store, selected, byId)
   // The header stays on the canvas tab while the picture is open.
   const [editedNode, looked] = [editing?.node ?? null, page?.at.card ?? null]
@@ -433,7 +413,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     view,
     doc,
     scene,
-    projects,
     edgeSelected,
     setEdgeSelected,
     setSelection,
@@ -466,7 +445,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       comparing: comparing !== null,
       drafting: draft !== null,
       editing: inEdit,
-      library: inLibrary,
       reviewing: inReview,
       leaveDraft: escapeDraft,
       exitEdit,
@@ -535,8 +513,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   /** The middle of the window, a little up, for a first picture with its controls under it. */
   const middle = () => toWorld(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 - 40 })
   // What the canvas adds and its right-click menus open on: the canvas itself, not a picture looked into, edited,
-  // compared or reviewed, the library, or a new picture being written.
-  const plain = () => !view.open && !projectsRef.current.shown && !editingRef.current && !comparingRef.current && !draftRef.current
+  // compared or reviewed, or a new picture being written.
+  const plain = () => !view.open && !editingRef.current && !comparingRef.current && !draftRef.current
   // A and the rail's ＋ open the add panel in the middle of the window, adding there. After every render, as what it
   // asks of the canvas is read as rendered; the flag keeps it to once per asking.
   const addAsked = useStore(store, (s) => s.openAdd)
@@ -555,7 +533,14 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     if (plain()) startDraft(center(), [], act.modelRecipe(store, modelAsked))
   })
 
-  useShowNode({ store, navigation, byId, cardById, setSelection, inspectorShown })
+  /** Takes away at once what covers the canvas: a picture looked into or edited, a comparison, a review. */
+  const uncover = () => {
+    view.leave(editingRef.current?.back)
+    setEditing(null)
+    setComparing(null)
+    reviewing.closed()
+  }
+  useShowNode({ store, navigation, byId, cardById, setSelection, uncover, inspectorShown })
   // A failed row of the queue asks for the step its run stopped on, which the editor opens on, as the card's 编辑 does.
   const { openPicture } = edit
   const editAsked = useStore(store, (s) => s.editNode)
@@ -578,7 +563,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     doc,
     rootRef,
     local,
-    projects,
     placed,
     space,
     editingRef,
@@ -633,8 +617,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   // What runs flows along the wires into it, standing still while the GPU here is busy or motion is off.
   const running = useMemo(() => new Set([...runs.values()].flatMap((r) => (r.state === 'running' ? [r.node] : []))), [runs])
   const flowing = quiet || motionOff() ? NO_FLOW : running
-  // The wires are hidden in depth, editing one picture, comparing, reviewing and in the library.
-  const wiresShown = !openNode && !editing && !comparing && !review && !projects.shown
+  // The wires are hidden in depth, editing one picture, comparing and reviewing.
+  const wiresShown = !openNode && !editing && !comparing && !review
   // A line drawn onto the new picture's card snaps to its port as onto any picture's: the card is where `landing` and
   // the draft's own lines have it.
   const wireRectOf = (id: string) => (id === DRAFT ? ghost : rectOf(id))
@@ -687,7 +671,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       framesIn: (area) => frames.flatMap((f) => (!f.f.collapsed && intersects(f.box, area) ? [f.box] : [])),
       // The page's own controls and panels over the window, which the wires keep from under, the inspector and the
       // minimap too: measured once the canvas has drawn, since they stand still on screen while the camera moves.
-      chrome: measured([...document.querySelectorAll('.rail, .corner .star, .cluster, .inspector, .inspector-tab, .minimap-map')]),
+      chrome: measured([
+        ...document.querySelectorAll('.frame-header, .rail, .corner .star, .cluster, .inspector, .inspector-tab, .minimap-map'),
+      ]),
       grids,
       selected,
       wire: edgeSelected,
@@ -705,9 +691,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     })
   })
   const link = gesture?.kind === 'link' ? gesture : null
-  // The toolbar and inspector stand for the selection on the canvas; an edit, a comparison, a review, the library and a
-  // new picture's card have their own.
-  const selectionShown = !openNode && !editing && !comparing && !review && !projects.shown && !draft
+  // The toolbar and inspector stand for the selection on the canvas; an edit, a comparison, a review and a new
+  // picture's card have their own.
+  const selectionShown = !openNode && !editing && !comparing && !review && !draft
   // Everything selected that is drawn, frames too: what the toolbar's 删除 and the rest take, as the keys do.
   const chosen = [...selected].filter((id) => !hidden.has(id))
   const pictures = chosen.filter((id) => byId.has(id))
@@ -859,7 +845,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   return (
     <div
       ref={rootRef}
-      className={`canvas${editing ? ' editing' : ''}${comparing ? ' comparing' : ''}${review ? ' reviewing' : ''}${onlyLiked ? ' only-liked' : ''}${projects.shown ? ' in-library' : ''}${mayEdit ? '' : ' read-only'}${panTool ? ' pan-tool' : ''}${port.picking ? ' picking' : ''}`}
+      className={`canvas${editing ? ' editing' : ''}${comparing ? ' comparing' : ''}${review ? ' reviewing' : ''}${onlyLiked ? ' only-liked' : ''}${mayEdit ? '' : ' read-only'}${panTool ? ' pan-tool' : ''}${port.picking ? ' picking' : ''}`}
       style={{ '--perspective': `${PERSPECTIVE}px` } as CSSProperties}
       {...pointerHandlers}
       onPointerDown={(e) => {
@@ -891,114 +877,100 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       }}
     >
       <Ground view={view} wires={wires} />
-      {/* The world layers' marks, which their own place would carry off with the camera. */}
+      {/* Failed pieces' marks: in place, the world's would go off with the camera, and the screen's lie under the header. */}
       <div ref={setMarkTray} className="mount-marks" />
       <div ref={worldRef} className="world">
-        {projects.shown ? (
-          <Mount id="canvas.world.library" store={store} tray={markTray}>
-            <Library library={projects} zoom={settledZoom} view={view} room={toolbarRoom} />
-          </Mount>
-        ) : (
-          <>
-            <Mount id="canvas.world.frames" store={store} tray={markTray}>
-              <FramesLayer
-                frames={frames}
-                rectOf={restOf}
-                membersOf={membersOfFrame}
-                selected={selected}
-                nodes={doc.nodes}
-                pulsed={pulsed}
-                mayEdit={mayEdit}
-                store={store}
-              />
-            </Mount>
-            <Mount id="canvas.world.nodes" store={store} tray={markTray}>
-              <NodesLayer
-                store={store}
-                view={view}
-                tiers={tiers}
-                doc={doc}
-                run={page?.making}
-                state={looked}
-                backend={backend}
-                items={items}
-                cards={cards}
-                rectOf={restOf}
-                hidden={hidden}
-                selected={selected}
-                solo={solo}
-                open={openItem}
-                moving={gesture?.kind === 'move' ? gesture.ids : []}
-                near={inReach}
-                zoom={zoom}
-                settledZoom={settledZoom}
-                actions={cardActions}
-                editing={editing?.node ?? null}
-                link={link}
-                picking={port.picking && sources ? { node: port.picking.node, sources } : null}
-                dropping={bring.dropping}
-                quiet={quiet}
-                pulsed={pulsed}
-                found={found}
-                picks={picks}
-              />
-              {focus && (
-                <FocusScene
-                  store={store}
-                  doc={doc}
-                  focus={focus}
-                  shown={focused?.frame}
-                  run={page?.making}
-                  open={looking}
-                  leaving={!!editing && !editing.focused}
-                  kinds={steps}
-                  review={cardActions.review}
-                  openInput={openInput}
-                />
-              )}
-            </Mount>
-            <Mount id="canvas.world.bars" store={store} tray={markTray}>
-              <BarsLayer
-                store={store}
-                draft={draft}
-                ghost={ghost}
-                drop={
-                  draft && (link?.target === DRAFT || bring.dropping?.into?.node === DRAFT)
-                    ? dropZones(pickDoc, backend, link, bring.dropping)
-                    : null
-                }
-                takes={
-                  draft && link
-                    ? socketsFor(draft.recipe.output)
-                        .filter((r) => !connectBlocker(pickDoc, link.from, DRAFT, r, backend, link.rewire))
-                        .join(' ')
-                    : null
-                }
-                changeDraft={changeDraft}
-                finishDraft={(start, others) => void finishDraft(start, others)}
-                cancelDraft={dropDraft}
-                leaveDraft={escapeDraft}
-                draftRun={draftRun}
-                editing={editing?.focused ? null : page}
-                byId={byId}
-                gestures={gestureState}
-              />
-            </Mount>
-          </>
-        )}
+        <Mount id="canvas.world.frames" store={store} tray={markTray}>
+          <FramesLayer
+            frames={frames}
+            rectOf={restOf}
+            membersOf={membersOfFrame}
+            selected={selected}
+            nodes={doc.nodes}
+            pulsed={pulsed}
+            mayEdit={mayEdit}
+            store={store}
+          />
+        </Mount>
+        <Mount id="canvas.world.nodes" store={store} tray={markTray}>
+          <NodesLayer
+            store={store}
+            view={view}
+            doc={doc}
+            run={page?.making}
+            state={looked}
+            backend={backend}
+            items={items}
+            cards={cards}
+            rectOf={restOf}
+            hidden={hidden}
+            selected={selected}
+            solo={solo}
+            open={openItem}
+            moving={gesture?.kind === 'move' ? gesture.ids : []}
+            near={inReach}
+            zoom={zoom}
+            settledZoom={settledZoom}
+            actions={cardActions}
+            editing={editing?.node ?? null}
+            link={link}
+            picking={port.picking && sources ? { node: port.picking.node, sources } : null}
+            dropping={bring.dropping}
+            quiet={quiet}
+            pulsed={pulsed}
+            found={found}
+            picks={picks}
+          />
+          {focus && (
+            <FocusScene
+              store={store}
+              doc={doc}
+              focus={focus}
+              shown={focused?.frame}
+              run={page?.making}
+              open={looking}
+              leaving={!!editing && !editing.focused}
+              kinds={steps}
+              review={cardActions.review}
+              openInput={openInput}
+            />
+          )}
+        </Mount>
+        <Mount id="canvas.world.bars" store={store} tray={markTray}>
+          <BarsLayer
+            store={store}
+            draft={draft}
+            ghost={ghost}
+            drop={
+              draft && (link?.target === DRAFT || bring.dropping?.into?.node === DRAFT)
+                ? dropZones(pickDoc, backend, link, bring.dropping)
+                : null
+            }
+            takes={
+              draft && link
+                ? socketsFor(draft.recipe.output)
+                    .filter((r) => !connectBlocker(pickDoc, link.from, DRAFT, r, backend, link.rewire))
+                    .join(' ')
+                : null
+            }
+            changeDraft={changeDraft}
+            finishDraft={(start, others) => void finishDraft(start, others)}
+            cancelDraft={dropDraft}
+            leaveDraft={escapeDraft}
+            draftRun={draftRun}
+            editing={editing?.focused ? null : page}
+            byId={byId}
+            gestures={gestureState}
+          />
+        </Mount>
       </div>
       {wiresShown && <WireLabels store={store} wires={wires} tiers={tiers} select={setEdgeSelected} />}
       {toolbar}
       {/* On a canvas with something on it to move round, while nothing takes it or the top's middle over; a phone's is
           moved by touch. */}
-      {!narrow &&
-        !projects.shown &&
-        !editing &&
-        !openNode &&
-        !review &&
-        !comparing &&
-        !port.picking &&
-        (items.length > 0 || cards.length > 0) && <NavHint store={store} rootRef={rootRef} busy={!!draft || !!link || selected.size > 0} />}
+      {!narrow && !editing && !openNode && !review && !comparing && !port.picking && (items.length > 0 || cards.length > 0) && (
+        <NavHint store={store} rootRef={rootRef} busy={!!draft || !!link || selected.size > 0} />
+      )}
       {inspected && (
         <Inspector
           store={store}
@@ -1096,10 +1068,11 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       <ScreenLayer
         store={store}
         view={view}
-        empty={empty && !projects.shown}
+        markTray={markTray}
+        empty={empty}
         drafting={draft !== null || making}
         navigation={navigation}
-        showMinimap={!projects.shown && !narrow && !editing}
+        showMinimap={!narrow && !editing}
         mapPictures={mapPictures}
         mapFrames={scene.map.frames}
         page={page}

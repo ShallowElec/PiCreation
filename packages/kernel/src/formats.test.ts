@@ -87,7 +87,7 @@ const below = Array.from({ length: FORMAT - 1 }, (_, i) => i + 1)
 it('takes away every record of a film on the way to format 5, saying how many of each are lost', () => {
   const ids = [
     ...['story/episode-1', 'story/episode-2', 'episode/episode-1', 'episode/episode-2', 'story-version/episode-1/v1'],
-    ...['cut/episode-1/cut-1', 'shot/episode-1/s1', 'take/episode-1/t1', 'review/episode-1/r1', 'export/episode-1/x1'],
+    ...['cut/episode-1/cut-1', 'shot/episode-1/s1', 'review/episode-1/r1', 'export/episode-1/x1'],
     ...['suggestion/episode-1/g1', 'story-request/episode-1', 'entity/lin', 'material/pier'],
   ]
   const film = Object.fromEntries(ids.map((id) => [id, { id, type: id.split('/')[0], position: { x: 0, y: 0 }, params: {} }]))
@@ -95,7 +95,7 @@ it('takes away every record of a film on the way to format 5, saying how many of
   const { file, lost } = downgrade({ ...plain, document: { nodes: { ...nodes, ...film }, edges } }, 5)
   expect(file['document']).toEqual({ nodes, edges })
   expect(lost).toEqual([
-    ...['2 份剧本与分镜', '1 个剪辑', '1 个设定', '1 个素材', '2 个剧集', '1 个镜头', '1 个镜头版本', '1 条批注'],
+    ...['2 份剧本与分镜', '1 个剪辑', '1 个设定', '1 个素材', '2 个剧集', '1 个镜头', '1 条批注'],
     ...['1 个剧本版本', '1 个分镜建议', '1 个分镜请求', '1 条导出记录'],
   ])
 })
@@ -130,6 +130,20 @@ it('leaves out of format 5 what a tool was set to and did not run, and says so',
   const a = { ...nodes['a']!, params: { ...nodes['a']!.params, steps: [step, { ...step, id: 'd', on: false, draft: 'owner' }] } }
   const { file, lost } = downgrade({ ...plain, document: { nodes: { ...nodes, a }, edges } }, 5)
   expect([(file['document'] as ProjectDocument).nodes['a']?.params['steps'], lost]).toEqual([[step], ['1 个还没运行的编辑']])
+})
+
+it('gives a picture that followed its shot the shot’s words in format 5, which has no shots', () => {
+  const words = { source: '', people: '', scene: '', sound: '', duration: '', references: '', imageIds: [] }
+  const shot = { id: 's1', number: '1', action: '渡轮靠岸', ...words }
+  const story = { title: '', script: '', shots: [shot] }
+  const { nodes, edges } = plain['document'] as ProjectDocument
+  const a = nodes['a']!
+  const ofShot = { shotId: 's1', shotSince: 5, lastWords: true }
+  const follows = { ...a, params: { ...a.params, ...ofShot, recipe: { ...recipe, prompt: '' } } }
+  const film = { id: 'story/episode-1', type: 'story', position: { x: 0, y: 0 }, params: story }
+  const { file } = downgrade({ ...plain, document: { nodes: { ...nodes, a: follows, [film.id]: film }, edges } }, 5)
+  const { shotSince, lastWords, recipe: kept } = readImage((file['document'] as ProjectDocument).nodes['a'])!
+  expect([kept?.prompt, shotSince, lastWords]).toEqual(['渡轮靠岸', undefined, undefined])
 })
 
 describe('downgrade', () => {

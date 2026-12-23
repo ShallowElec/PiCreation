@@ -68,6 +68,14 @@ it('Ctrl+Enter while a new picture is written runs it, as its 生成 button does
   expect(ran).toEqual(['draft'])
 })
 
+it('Shift+P goes to the project page', async () => {
+  const store = new Store({ runs: [], preferences: {}, principal: { scopes: [] } } as unknown as Session, { state: 'idle' })
+  store.set({ home: false })
+  const { handlers } = keyHandlers({ store, scene: {} } as unknown as Parameters<typeof keyHandlers>[0])
+  handlers.library({} as KeyboardEvent)
+  await vi.waitFor(() => expect(store.state.home).toBe(true))
+})
+
 it('I folds the inspector, and opens it again', () => {
   const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
   const { handlers } = keyHandlers({ store, scene: {} } as unknown as Parameters<typeof keyHandlers>[0])

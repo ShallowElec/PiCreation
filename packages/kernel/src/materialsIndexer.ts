@@ -35,8 +35,8 @@ export type IndexerWork = { id: number } & Work
  */
 export type IndexerAnswer =
   { facts: FileFacts } | { hash: string } | { whole: boolean } | { reason: string; detail: string } | { code: string; detail: string }
-/** `ready` once the process can work, then its answers. */
-export type IndexerNews = 'ready' | { id: number; answer: IndexerAnswer }
+/** `ready` once the process can work, then its answers, and what went wrong in it that no answer tells of. */
+export type IndexerNews = 'ready' | { id: number; answer: IndexerAnswer } | { fault: string }
 
 /** What the process did instead of answering. */
 type Failure = 'ended' | 'took too long'
@@ -66,7 +66,7 @@ export class IndexerProcess implements MaterialsIndexer {
   readonly formats = ['png', 'jpg', 'webp', 'gif', 'avif', 'tif', 'svg']
   readonly atOnce = 1
   readonly width: ThumbWidth = 512
-  readonly #warn: (message: string) => void
+  readonly #warn: (message: string, level?: 'error') => void
   readonly #entry: string
   #running: Running | null = null
   /** Settles when the last process started is gone. */
@@ -77,7 +77,7 @@ export class IndexerProcess implements MaterialsIndexer {
   #busy: Promise<unknown> = Promise.resolve()
   #closed = false
 
-  constructor(warn: (message: string) => void, entry = ENTRY) {
+  constructor(warn: (message: string, level?: 'error') => void, entry = ENTRY) {
     this.#warn = warn
     this.#entry = entry
   }
@@ -166,6 +166,7 @@ export class IndexerProcess implements MaterialsIndexer {
     child.on('message', (news) => {
       const said = news as IndexerNews
       if (said === 'ready') begin(true)
+      else if ('fault' in said) this.#warn(`the process that reads files: ${said.fault}`, 'error')
       else running.asked.get(said.id)?.(said.answer)
     })
     this.#gone = new Promise((resolve) => {

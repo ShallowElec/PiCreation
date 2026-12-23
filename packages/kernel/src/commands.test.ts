@@ -500,16 +500,7 @@ describe('film.save', () => {
     ['编辑分镜', put(story, { ...draft, shots: [shot] })],
     ['编辑剪辑', { put: [], remove: [filmId('cut', 'episode-1', 'cut-1')] }],
     ['编辑设定', put(filmId('entity', 'lin'), { name: '林晚' })],
-    [
-      '编辑镜头',
-      {
-        put: [
-          { id: filmId('take', 'episode-1', 'take-1'), params: { shotId: 'wave' } },
-          { id: filmId('shot', 'episode-1', 'wave'), params: { references: [], selected: 'take-1' } },
-        ],
-        remove: [],
-      },
-    ],
+    ['编辑镜头', put(filmId('shot', 'episode-1', 'wave'), { references: [], card: 'p' })],
   ])('names its undo step %s after what it changed', (name, edit) => {
     const bus = edited()
     save(bus, { put: [...put(story, draft).put, ...put(filmId('cut', 'episode-1', 'cut-1'), { name: '粗剪' }).put], remove: [] })

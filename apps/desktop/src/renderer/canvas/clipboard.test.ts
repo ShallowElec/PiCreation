@@ -3,7 +3,8 @@ import type { BackendInfo } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, stepChain, type ImageParams } from '@picreation/kernel/shared/image'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { describe, expect, it } from 'vitest'
-import { assetsOf, copy, namedHere, placed, transfer, type Copied } from './clipboard'
+import { storyOf } from '../storyboard/fakeStory'
+import { assetsOf, copy, namedHere, placed, settledIn, transfer, type Copied } from './clipboard'
 import { incoming } from './incoming'
 import { intersects } from './geometry'
 
@@ -126,6 +127,37 @@ it.each([
   ['with the text that describes it', ['p', 't']],
 ])('a picture copied %s keeps the values of plugins’ recipe fields', (_, ids) => {
   expect(copiedRecipe(ids)?.plugins).toEqual(PLUGINS)
+})
+
+describe('a copied card that follows a shot of a film', () => {
+  const doc = described()
+  const p = doc.nodes['p']!
+  const film = {
+    nodes: {
+      p: {
+        ...p,
+        params: { ...p.params, shotId: 's1', shotSince: 5, lastWords: true, recipe: { ...copiedRecipe(['p', 't']), prompt: '' } },
+      },
+      ...storyOf('s1', '船靠岸'),
+    },
+    edges: {},
+  } as unknown as ProjectDocument
+  const copied = copy(film, ['p'], () => undefined)!
+
+  it.each<[string, ProjectDocument, { shotId?: string; prompt: string }]>([
+    ['goes on following it where the shot is', film, { shotId: 's1', prompt: '' }],
+    ['is of no shot elsewhere, with what the shot said as its own prompt', described(), { prompt: '船靠岸' }],
+  ])('%s', (_, into, { prompt, ...shot }) => {
+    const [{ params, ...node }] = settledIn(copied.nodes, into) as [Copied['nodes'][number]]
+    const { shotId, recipe } = params as unknown as ImageParams
+    // When it came to its shot, and whose words its prompt is, are told of the card itself, not of a copy.
+    expect(Object.keys(params)).not.toEqual(expect.arrayContaining([expect.stringMatching(/^(shotSince|lastWords)$/)]))
+    expect({ words: 'words' in node, shotId, prompt: recipe?.prompt }).toEqual({ words: false, shotId: undefined, ...shot, prompt })
+  })
+
+  it('gives other apps what the shot says', () => {
+    expect(transfer(copied).text).toBe('船靠岸')
+  })
 })
 
 describe('copied cards on the system clipboard', () => {

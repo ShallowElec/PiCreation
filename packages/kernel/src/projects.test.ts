@@ -211,19 +211,7 @@ it('remembers the 50 projects opened last', async () => {
   expect(listed[0]?.dir).toBe(join(root, 'gone 54'))
 })
 
-it('caps an island layout at 48 pictures', async () => {
-  const nodes = Array.from({ length: 60 }, (_, i) => picture(i + 1, i + 1))
-  await project(join(folder, 'Big'), 'Big', nodes)
-  const [summary] = await library.list(OWNER)
-  expect(summary?.pictures).toBe(60)
-  expect(summary?.layout).toHaveLength(48)
-  // The largest pictures are the ones kept.
-  expect(Math.min(...(summary?.layout ?? []).map((item) => item.w))).toBe(13)
-  const assets = new Set(nodes.map((_, i) => asset(i + 1)))
-  expect(summary?.layout.every((item) => item.thumb !== null && assets.has(item.thumb))).toBe(true)
-})
-
-it('summarizes every episode and uses the first take chosen as the project cover', async () => {
+it('summarizes every episode and shows what the first shot with a picture shows as the project cover', async () => {
   const { film } = readFilm({})
   const blank = { number: '', action: '', source: '', people: '', scene: '', sound: '', duration: '', references: '', imageIds: [] }
   const source = (n: number) => ({ asset: asset(n), kind: 'image' as const, name: '画面' })
@@ -241,24 +229,19 @@ it('summarizes every episode and uses the first take chosen as the project cover
   }
   const cuts = [{ ...emptyCut('cut-1'), clips: [clip] }]
   const story = (...ids: string[]) => ({ title: '潮汐来信', script: '', shots: ids.map((id) => ({ id, ...blank })) })
-  const take = { id: 'take-1', shotId: 'shot-3', source: source(71), created: 1, references: [], notes: '', by: '' }
+  const shown = picture(71, 1)
   const episodes = [
     { ...film.episodes[0]!, cuts, story: story('shot-1', 'shot-2') },
-    {
-      ...emptyEpisode('episode-2', '第 2 集'),
-      cuts,
-      story: story('shot-3'),
-      takes: [take],
-      shots: [{ id: 'shot-3', references: [], selected: 'take-1' }],
-    },
+    { ...emptyEpisode('episode-2', '第 2 集'), cuts, story: story('shot-3') },
   ]
   const records = filmEdit(film, { ...film, episodes }, {}, 1).put.map(({ id, params }): NodeRecord => {
     return { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params }
   })
-  await project(join(folder, 'Series'), '潮汐来信', [...records, picture(73, 1)])
+  const cards = [picture(73, 1), { ...shown, params: { ...shown.params, shotId: 'shot-3' } }]
+  await project(join(folder, 'Series'), '潮汐来信', [...records, ...cards])
 
   const [summary] = await library.list(OWNER)
-  expect(summary).toMatchObject({ cover: asset(71), shots: 3, duration: 4, episodes: 2, pictures: 1 })
+  expect(summary).toMatchObject({ cover: asset(71), shots: 3, duration: 4, episodes: 2, pictures: 2 })
 })
 
 it('tells when each project was made, which saving it leaves as it was', async () => {

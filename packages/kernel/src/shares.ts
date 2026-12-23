@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { writeAtomic } from './project'
 import type { ShareInfo, ShareView } from './shared/delivery'
-import { MEDIA_ID } from './shared/image'
+import { MEDIA_ID } from './shared/mediaId'
 import { KernelError } from './shared/rpc'
 
 const recordSchema = z.object({

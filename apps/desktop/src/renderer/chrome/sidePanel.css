@@ -10,6 +10,7 @@
   color: var(--sr-t1);
   font-size: 13px;
   user-select: text;
+  outline: none;
 }
 
 .side-panel > header {

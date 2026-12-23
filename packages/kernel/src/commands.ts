@@ -3,29 +3,34 @@ import { CommandError, defineCommand, equal, removeAt, type ProjectDocument, typ
 import { stepTitles, type EditStepContribution } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { OWNER } from './shared/calls/worker'
-import { filmName, filmPlace, filmTypeNames, readFilm, type FilmEdit } from './shared/film'
+import { filmPlace, filmTypeNames, type FilmEdit } from './shared/film'
 import { readFrame } from './shared/frame'
 import { FILM_TYPES } from './shared/nodeTypes'
-import { PROMPT, readImage, stepChain, storedTextMode } from './shared/image'
+import { keptRecipe, PROMPT, readImage, stepChain, storedTextMode, type Recipe } from './shared/image'
 import { choicesOf, stepsOf, toolSchema, type Step } from './shared/steps'
 import { TEXT_MODES, TEXT_OUT, type TextMode } from './shared/text'
+import { shotCommands, storeFilm, takeOver } from './shotCommands'
 
 /**
  * Puts `recipe`'s fields over those of picture `id`'s recipe as the kernel's document has it, and names it `name` if given.
  * The file the recipe's model was brought in by (`Recipe.source`) goes once the recipe names another model, in the same
  * step, so one undo brings back both: kept, it would still offer the old model to everyone in the project. An empty set
  * of plugins' values is left out, as a recipe that never held any leaves it: 用这张的参数 of a result made with none sends
- * one, and the recipe is then the result's again, which is up to date only when the two are alike to the field.
+ * one, and the recipe is then the result's again, which is up to date only when the two are alike to the field. A card of
+ * a shot set to just what its shot says goes on following it (`keptRecipe`), and another prompt is no longer the last its
+ * shot said.
  */
 function mergeRecipe(tx: Transaction, id: string, recipe: Record<string, unknown>, name?: string): void {
   const node = tx.node(id)
   const p = readImage(node)
   if (!p?.recipe) throw new CommandError('this picture has no recipe')
-  const merged: Record<string, unknown> = { ...p.recipe, ...recipe }
+  const merged: Record<string, unknown> = { ...keptRecipe(tx.document, id, { ...p.recipe, ...recipe } as Recipe) }
   for (const key of ['plugins', 'modelFields']) if (equal(merged[key], {})) delete merged[key]
   const { source, ...rest } = merged
   const left = typeof source === 'object' && source !== null && (source as { model?: unknown }).model !== merged['model']
-  tx.put('nodes', { ...node, params: { ...node.params, recipe: left ? rest : merged, ...(name === undefined ? {} : { name }) } })
+  const { lastWords, ...params } = node.params
+  const kept = lastWords !== undefined && merged['prompt'] === p.recipe.prompt ? { lastWords } : {}
+  tx.put('nodes', { ...node, params: { ...params, ...kept, recipe: left ? rest : merged, ...(name === undefined ? {} : { name }) } })
 }
 
 /**
@@ -337,12 +342,17 @@ const connectText = defineCommand({
   },
 })
 
+/** The latest time a card of `document` came to its shot. The next one's is later, though the clock may have been set back. */
+const latestSince = (document: ProjectDocument): number =>
+  Object.values(document.nodes).reduce((latest, { params }) => Math.max(latest, Number(params['shotSince'] ?? 0)), 0)
+
 /**
  * Adds copied pictures and the connections among them, as one step: undo takes the whole paste back. Each pasted
  * picture has a `key` that the connections use to name it, since its id is only made here. A connection may also come
  * from or go to a node already there, by its id, so pictures made beside another can take its inputs in the same step,
  * and a text made for a picture can feed its prompt, joining it by the connection's `mode`. With `replace`, the line
- * already arriving where a connection goes leaves in the same step, as `edge.connect` replaces one.
+ * already arriving where a connection goes leaves in the same step, as `edge.connect` replaces one. A picture of a shot
+ * comes to it now, whatever it was copied from, and a video in `use` is what its shot shows from now on (`takeOver`).
  */
 const paste = defineCommand({
   id: 'canvas.paste',
@@ -360,13 +370,21 @@ const paste = defineCommand({
         mode: z.enum(TEXT_MODES).optional(),
       }),
     ),
+    use: z.array(z.string()).optional(),
   }),
-  run(tx, { nodes, edges }) {
+  // A variant of a shot's picture that nothing feeds comes this way for its time alone.
+  label: ({ nodes, edges }) => (nodes.length === 1 && !edges.length && nodes[0]?.params['shotId'] !== undefined ? '添加卡片' : '粘贴'),
+  run(tx, { nodes, edges, use = [] }) {
     const ids = new Map<string, string>()
+    let since = latestSince(tx.document)
     for (const { key, type, position, params } of nodes) {
       const id = tx.newId()
       ids.set(key, id)
-      tx.add('nodes', { id, type, position, params })
+      const ofShot = params['shotId'] !== undefined
+      if (ofShot) since = Math.max(since + 1, Date.now())
+      tx.add('nodes', { id, type, position, params: ofShot ? { ...params, shotSince: since } : params })
+      // One of a shot whose prompt is just what the shot says follows it, as after an edit.
+      if (ofShot && readImage(tx.node(id))?.recipe) mergeRecipe(tx, id, {})
     }
     for (const edge of edges) {
       const from = ids.get(edge.from) ?? tx.node(edge.from).id
@@ -376,6 +394,7 @@ const paste = defineCommand({
       if (edge.mode !== undefined) joinBy(tx, to, edge.mode)
       tx.add('edges', { id: tx.newId(), from: { node: from, port: edge.fromPort }, to: { node: to, port: edge.port } })
     }
+    for (const key of use) takeOver(tx, ids.get(key) ?? key)
     return { ids: [...ids.values()] }
   },
 })
@@ -453,16 +472,7 @@ const saveFilm = defineCommand({
     put: z.array(z.strictObject({ id: filmRecord, params: z.record(z.string(), z.json()) })),
     remove: z.array(filmRecord),
   }),
-  run(tx, { put, remove }) {
-    const { nodes } = tx.document
-    const { unreadable } = readFilm(nodes)
-    for (const { id, params } of put) {
-      // Whoever sent this was shown none of what is stored there, and would lose it without knowing.
-      if (unreadable.includes(id)) throw new CommandError(`无法读取${filmName(nodes, id)}`)
-      tx.put('nodes', { ...(nodes[id] ?? { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 } }), params })
-    }
-    for (const id of remove) tx.remove('nodes', id)
-  },
+  run: storeFilm,
 })
 
 /** The app's commands, which name changes of steps in the undo history by what `kindOf` says of their kinds. */
@@ -482,4 +492,5 @@ export const appCommands = (kindOf: StepKindOf) => [
   rewire,
   like,
   arrange,
+  ...shotCommands,
 ]

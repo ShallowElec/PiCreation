@@ -1,8 +1,10 @@
 /** Turns an approved text shot list into ordinary, unrun canvas cards. */
-import type { ProjectDocument } from '@picreation/core'
-import { FRAME, frameAround } from '@picreation/kernel/shared/frame'
-import { IMAGE, OUT, cardRects, kindOf, readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
+import type { NodeRecord, ProjectDocument } from '@picreation/core'
+import { FRAME, frameAround, membersOf, readFrame } from '@picreation/kernel/shared/frame'
+import { IMAGE, OUT, cardRects, kindOf, nodeRect, readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
 import { NODE_SIZE, cardFootprint, pictureFootprint } from '@picreation/kernel/shared/layout'
+import { lengthText, shotLength } from '@picreation/kernel/shared/shotLength'
+import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
 import type { StoryDraft } from '@picreation/kernel/shared/story'
 import { NOTE, textBox, type TextParams } from '@picreation/kernel/shared/text'
 import type { Point } from '../canvas/camera'
@@ -23,28 +25,45 @@ export function referenceChoices(doc: ProjectDocument): { id: string; name: stri
   })
 }
 
-const detail = (shot: Shot): string =>
+/**
+ * What of the canvas shows the boards that pictures `ids` stand in: the innermost frame round each, whose name, script
+ * and notes show with it, or the picture itself where no frame holds it.
+ */
+export function boardsOf(doc: ProjectDocument, ids: readonly string[]): string[] {
+  const rectOf = (node: NodeRecord) => {
+    const picture = readImage(node)
+    return picture && nodeRect(node, picture)
+  }
+  const frames = Object.values(doc.nodes)
+    .flatMap((node) => {
+      const f = readFrame(node)
+      return f ? [{ id: node.id, area: f.w * f.h, holds: new Set(membersOf(doc, node.id, rectOf)) }] : []
+    })
+    .sort((a, b) => a.area - b.area)
+  return [...new Set(ids.map((id) => frames.find(({ holds }) => holds.has(id))?.id ?? id))]
+}
+
+/** What the note beside a shot's card says; `seconds` is how long the shot is, as its page has it. */
+const detail = (shot: Shot, seconds: number): string =>
   [
     shot.size && `景别：${shot.size}`,
     shot.camera && `运镜：${shot.camera}`,
     shot.people && `人物：${shot.people}`,
     shot.scene && `场景：${shot.scene}`,
     shot.sound && `声音：${shot.sound}`,
-    shot.duration && `时长：${shot.duration}`,
+    shot.duration && `时长：${lengthText(seconds)}`,
     shot.references && `参考图：${shot.references}`,
     shot.source && `来源：${shot.source}`,
   ]
     .filter(Boolean)
     .join('\n')
 
-const promptPart = (text: string): string => text.trim().replace(/[。！？.!?]+$/u, '')
-const promptFor = (shot: Shot): string => [shot.action, shot.people, shot.scene].map(promptPart).filter(Boolean).join('，')
-
 /**
  * Adds one horizontal row of ordinary image cards, its notes and its enclosing frame in one undoable canvas edit.
- * Cards are deliberately left unrun. Their normal prompts and reference wires remain fully editable afterwards.
+ * Cards are deliberately left unrun, each saying what its shot does (kernel shared/image.ts `promptOf`) until it is given
+ * a prompt of its own. It tells the frame and the pictures it added.
  */
-export async function applyShots(store: Store, plan: StoryPlan, at: Point): Promise<string[]> {
+export async function applyShots(store: Store, plan: StoryPlan, at: Point): Promise<{ frame: string; pictures: string[] }> {
   if (!plan.shots.length) throw new Error('请先添加镜头')
   const available = new Set(referenceChoices(store.state.doc).map((choice) => choice.id))
   const invalid = plan.shots.findIndex((shot) => shot.imageIds.some((id) => !available.has(id)))
@@ -52,8 +71,10 @@ export async function applyShots(store: Store, plan: StoryPlan, at: Point): Prom
 
   const gap = 80
   const shots = plan.shots.map((shot) => {
-    const recipe = image.newRecipe(store, promptFor(shot))
-    return { shot, recipe, height: (NODE_SIZE * recipe.height) / recipe.width, words: detail(shot) }
+    const { doc, backend } = store.state
+    const recipe = shotRecipe(doc, shot.id, image.newRecipe(store), backend)
+    const words = detail(shot, shotLength(doc, shot, backend).seconds)
+    return { shot, recipe, height: (NODE_SIZE * recipe.height) / recipe.width, words }
   })
   const width = shots.length * NODE_SIZE + Math.max(0, shots.length - 1) * gap
   const imageHeight = Math.max(...shots.map((shot) => shot.height))
@@ -68,7 +89,7 @@ export async function applyShots(store: Store, plan: StoryPlan, at: Point): Prom
   const edges: { from: string; to: string; port: string; fromPort: string }[] = []
 
   for (const [index, item] of shots.entries()) {
-    const { shot, recipe } = item
+    const { shot, recipe, words } = item
     const key = `shot-${index}`
     const picture: ImageParams = {
       name: shot.number ? `镜头 ${shot.number}` : `镜头 ${index + 1}`,
@@ -82,7 +103,6 @@ export async function applyShots(store: Store, plan: StoryPlan, at: Point): Prom
     }
     const x = left + index * (NODE_SIZE + gap)
     nodes.push({ key, type: IMAGE, position: { x, y: top }, params: picture })
-    const words = detail(shot)
     if (words)
       nodes.push({
         key: `note-${index}`,
@@ -111,7 +131,7 @@ export async function applyShots(store: Store, plan: StoryPlan, at: Point): Prom
   nodes.unshift({ key: 'frame', type: FRAME, position: frame.position, params: frame.params })
   const outcome = await send('canvas.paste', { nodes, edges }, undefined, store.state.rev, store.state.documentId)
   if (!outcome.ok) throw new Error('添加到画布失败，请重试')
-  const ids = (outcome.result as { ids?: string[] }).ids ?? []
+  const { ids } = outcome.result as { ids: [string, ...string[]] }
   // The store can be one broadcast behind immediately after a command. The returned order is the contract here.
-  return ids.filter((_, index) => nodes[index]?.type === IMAGE).slice(0, plan.shots.length)
+  return { frame: ids[0], pictures: ids.filter((_, index) => nodes[index]?.type === IMAGE) }
 }

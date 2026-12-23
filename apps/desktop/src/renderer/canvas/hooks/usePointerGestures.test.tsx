@@ -45,7 +45,6 @@ function canvas(query: () => string[] = () => [], tool: 'select' | 'pan' = 'sele
     doc: { nodes: {}, edges: {} },
     rootRef: { current: null },
     local: (e) => ({ x: e.clientX, y: e.clientY }),
-    projects: { shown: false } as Input['projects'],
     placed: { rectOf: () => null, restOf: () => null, lift: () => undefined, leave: () => undefined, away: () => [] },
     space: { current: false },
     editingRef: { current: null },
@@ -412,27 +411,6 @@ it('a double-click on a picture’s media looks into it on a page that may only 
   })
   doubleClick(40, 10, { '[data-node]': 'a', '.card2d-media': '' })
   expect(focused).toEqual(['a'])
-})
-
-it.each([
-  ['opens an island while the open project is the page’s to change', ['view', 'edit', 'own'], 'island', { opened: 1, made: 0 }],
-  ['opens an island while the open project is only to look at', ['view', 'own'], 'island', { opened: 1, made: 0 }],
-  ['makes a project on the sky while the open project is only to look at', ['view', 'own'], 'sky', { opened: 0, made: 1 }],
-  ['makes none on the sky for a page whose person may not make one', ['view', 'edit'], 'sky', { opened: 0, made: 0 }],
-] as const)('a double-click in the library %s', (_, scopes, on, asked) => {
-  const projects = {
-    shown: true,
-    islands: [{ project: { dir: '/a' } }],
-    open: vi.fn(),
-    create: vi.fn(),
-    creates: (scopes as readonly string[]).includes('own'),
-  }
-  const { doubleClick } = canvas(() => [], 'select', {
-    store: { state: { principal: { scopes }, preferences: {}, tool: 'select' } } as unknown as Store,
-    projects: projects as unknown as Input['projects'],
-  })
-  doubleClick(40, 10, on === 'island' ? { '[data-island]': '/a' } : {})
-  expect({ opened: projects.open.mock.calls.length, made: projects.create.mock.calls.length }).toEqual(asked)
 })
 
 it('the named area under the pointer at release decides the input even without another pointer move', () => {

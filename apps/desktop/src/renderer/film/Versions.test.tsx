@@ -1,6 +1,8 @@
+import type { Session } from '@picreation/kernel/shared/api'
 import { expect, it, vi } from 'vitest'
 import type { ComponentProps } from 'react'
 import { mount } from '../fakeDom'
+import { Store } from '../store'
 import { Versions, compareCuts } from './Versions'
 import type { Episode } from '@picreation/kernel/shared/film'
 import type { Cut } from '@picreation/kernel/shared/timeline'
@@ -67,7 +69,6 @@ const episode: Episode = {
       captions: [{ ...base.captions[0]!, text: '等海水退去。' }],
     },
   ],
-  takes: [],
   shots: [],
   history: [],
   exports: [],
@@ -79,6 +80,7 @@ const episode: Episode = {
 
 const render = (over: Partial<ComponentProps<typeof Versions>> = {}) => {
   const props = {
+    store: new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' }),
     episode,
     frame: 12,
     author: '我',
@@ -102,7 +104,7 @@ it('compares real trim, picture, sound and caption changes at their timeline loc
     clips: [{ ...episode.cuts[1]!.clips[0]!, fit: 'contain', panX: 0.2, panY: -0.1, volume: 0.6 }],
     sounds: [
       ...episode.cuts[1]!.sounds,
-      { ...base.sounds[0]!, id: 'b-only-sound', start: 30, source: { ...base.sounds[0]!.source, name: 'B 独有声音' } },
+      { ...base.sounds[0]!, id: 'b-only-sound', start: 30, source: { ...base.sounds[0]!.source!, name: 'B 独有声音' } },
     ],
     captions: [...episode.cuts[1]!.captions, { id: 'b-only-caption', start: 15, frames: 12, text: 'B 独有字幕' }],
   }
@@ -123,6 +125,12 @@ it('compares real trim, picture, sound and caption changes at their timeline loc
       expect.objectContaining({ kind: '字幕', frame: 12, text: expect.stringContaining('B 新增字幕') }),
     ]),
   )
+})
+
+it('compares sounds by their speed too, which is 1 when they have none', () => {
+  const at = (speed: number): Cut => ({ ...base, sounds: [{ ...base.sounds[0]!, speed }] })
+  expect(compareCuts(base, at(1))).toEqual([])
+  expect(compareCuts(base, at(2)).map(({ text }) => text)).toEqual(['父亲录音：时间不同'])
 })
 
 it('keeps the playhead when switching an active version and can locate comparison differences', async () => {
@@ -147,6 +155,14 @@ it('swaps A and B when switching cuts and keeps an unsaved name with its origina
   expect(toA.activeCut).toBe('cut-a')
   page.show(<Versions {...props} episode={toA} />)
   expect(page.valueOf('版本名称')).toBe('初剪未提交名称')
+})
+
+it('leaves the language someone else gave a version since as it is when only its name was changed', async () => {
+  const { props, page } = render()
+  await page.type('版本名称', '定剪')
+  page.show(<Versions {...props} episode={{ ...episode, cuts: [{ ...base, language: '国语' }, episode.cuts[1]!] }} />)
+  await page.click('保存名称')
+  expect(vi.mocked(props.onChange).mock.lastCall![0].cuts[0]).toMatchObject({ name: '定剪', language: '国语' })
 })
 
 it('uses the former A as B after switching to a third version and disables B without another version', async () => {
@@ -189,7 +205,7 @@ it('adds timecoded reviews to the active version and keeps other versions filter
   expect(page.text()).not.toContain('另一版')
   await page.type('审阅意见', '海浪压住台词')
   await page.type('指派', '声音')
-  await page.click('请求修改')
+  await page.click('在 00:00:00:12 请求修改')
   expect(props.onChange).toHaveBeenCalledWith(
     expect.objectContaining({
       reviews: expect.arrayContaining([
@@ -197,6 +213,19 @@ it('adds timecoded reviews to the active version and keeps other versions filter
       ]),
     }),
   )
+})
+
+it.each<[string, string[], number]>([
+  ['stays where its words were begun, wherever the playhead goes', [], 0.5],
+  ['goes to the playhead on 改到', ['改到 00:00:02:00'], 2],
+])('a comment %s', async (_, presses, time) => {
+  const { props, page } = render()
+  await page.type('审阅意见', '海浪')
+  page.show(<Versions {...props} frame={48} />)
+  await page.type('审阅意见', '海浪压住台词')
+  for (const button of presses) await page.click(button)
+  await page.click(page.said().find((name) => name.endsWith('请求修改'))!)
+  expect(vi.mocked(props.onChange).mock.lastCall![0].reviews.at(-1)).toMatchObject({ text: '海浪压住台词', time })
 })
 
 it('shows every review in the version and frame rate that created it, then delegates another cut to the editor', async () => {

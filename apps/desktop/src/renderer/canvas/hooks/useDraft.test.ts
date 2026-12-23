@@ -10,10 +10,11 @@ import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { keepStart, Store, useStore, type AwaitedStart, type State } from '../../store'
 import { toast } from '../../toast'
+import { saveAll } from '../../unsaved'
 import { Text } from '../controls'
 import { cardRect, intersects } from '../geometry'
 import type { Picture } from '../layers/NodesLayer'
-import { DRAFT, useDraft, withDraft, type DraftState } from './useDraft'
+import { DRAFT, keepDrafts, useDraft, withDraft, type DraftState } from './useDraft'
 import { NOTHING } from './useScene'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
@@ -648,7 +649,6 @@ const over: [Partial<State>, Partial<State>] = [{ edited: { node: 'a', step: nul
 it.each<[string, boolean, [Partial<State>, Partial<State>]]>([
   ['a picture opened before the kernel refused it closes', false, over],
   ['a picture opened after closes', true, over],
-  ['all projects no longer show', false, [{ library: true }, { library: false }]],
 ])('a new picture the kernel did not make waits, as the page goes too, until %s', async (_, first, [opens, closes]) => {
   const { store, seen, page, refuse } = writing()
   await page.settle(() => void seen.drafting.finishDraft(false))
@@ -698,6 +698,50 @@ it('a draft with words left by Escape stays as a picture not run, with nothing s
     draft: null,
     selected: [],
   })
+})
+
+it.each<[string, Outcome, string[]]>([
+  ['stays as a picture not run', { ok: true, rev: 1, result: { id: 'a' } }, []],
+  ['is told as not saved, and written on, when it cannot be made', { ok: false, code: 'failed', rev: -1, message: '' }, ['新图片：未保存']],
+])('a draft with words %s as the window goes', async (_, outcome, left) => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue(outcome)
+  execute.mockClear()
+  const store = storeOf({})
+  const forget = keepDrafts(store)
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  expect(await react(() => saveAll(true))).toEqual([])
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], act.newRecipe(store, '雾中灯塔')))
+  // Another page or project leaves it to the window.
+  expect(await react(() => saveAll())).toEqual([])
+  expect(await react(() => saveAll(true))).toEqual(left)
+  forget()
+  const draft = seen.drafting.draft?.recipe.prompt
+  expect({ sent: execute.mock.calls.map(([r]) => r.command), draft }).toEqual({ sent: ['node.create'], draft: left[0] && '雾中灯塔' })
+})
+
+it.each<[string, Partial<State>, string[]]>([
+  ['the words on the empty canvas', { start: { recipe: written.recipe } }, ['雾中灯塔']],
+  [
+    'new pictures no canvas shows',
+    { keptDraft: written, askedDraft: { ...written, recipe: { ...written.recipe, prompt: '雾' } } },
+    ['雾', '雾中灯塔'],
+  ],
+])('%s stay as pictures not run as the window goes, once each', async (_, kept, words) => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+  execute.mockClear()
+  const run = vi.spyOn(api, 'run').mockResolvedValue({})
+  run.mockClear()
+  const store = storeOf({ p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params: {} } })
+  store.set(kept)
+  const forget = keepDrafts(store)
+  expect([await saveAll(true), await saveAll(true)]).toEqual([[], []])
+  forget()
+  const made = execute.mock.calls.map(([{ args }]) => {
+    const { params, nodes } = args as { params?: ImageParams; nodes?: [{ params: ImageParams }] }
+    return (params ?? nodes![0].params).recipe?.prompt
+  })
+  expect([made, run.mock.calls]).toEqual([words, []])
 })
 
 it('a draft with nothing typed, its words a text’s, left by Escape goes with its line', async () => {

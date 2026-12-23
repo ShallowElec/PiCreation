@@ -327,6 +327,14 @@ export const Fold = ({ folded }: { folded: boolean }) => (
   </Icon>
 )
 
+/** A page's right side, closed (chrome/SidePanel.tsx). */
+export const SidePanel = () => (
+  <Icon>
+    <rect x="4" y="5" width="16" height="14" rx="2.5" />
+    <path d="M14.5 5v14" />
+  </Icon>
+)
+
 /** The picture's detail layers. */
 export const Layers = () => (
   <Icon>
@@ -601,6 +609,14 @@ export const Film = () => (
   </Icon>
 )
 
+/** A book: what a film's people, places and things are settled as. */
+export const Book = () => (
+  <Icon>
+    <path d="M5 17.8V6a2 2 0 0 1 2-2h12v16H7.2A2.2 2.2 0 0 1 5 17.8z" />
+    <path d="M5 17.8a2.2 2.2 0 0 1 2.2-2.2H19" />
+  </Icon>
+)
+
 /** A strip of film with its holes: shots. */
 export const Shots = () => (
   <Icon>
@@ -666,6 +682,14 @@ export const Sound = ({ on }: { on: boolean }) => (
   <Icon>
     <path d="M4.5 9.5h3l4.5-4v13l-4.5-4h-3z" />
     {on ? <path d="M15.5 9.5a3.5 3.5 0 0 1 0 5M18 7a7 7 0 0 1 0 10" /> : <path d="m16 10 4 4M20 10l-4 4" />}
+  </Icon>
+)
+
+/** One track heard alone: headphones, their band ending in the cups. */
+export const Headphones = () => (
+  <Icon>
+    <path d="M4.5 14.5V12a7.5 7.5 0 0 1 15 0v2.5" />
+    <path d="M4.5 14.5h2a1.5 1.5 0 0 1 1.5 1.5v2A1.5 1.5 0 0 1 6.5 19.5H6A1.5 1.5 0 0 1 4.5 18zM19.5 14.5h-2A1.5 1.5 0 0 0 16 16v2a1.5 1.5 0 0 0 1.5 1.5h.5a1.5 1.5 0 0 0 1.5-1.5z" />
   </Icon>
 )
 
@@ -859,7 +883,15 @@ export function IconButton({
   )
 }
 
-export const CancelButton = ({ label = '取消', small, onClick }: { label?: string; small?: boolean; onClick(): void }) => (
+export const CancelButton = ({
+  label = '取消',
+  small,
+  onClick,
+}: {
+  label?: string
+  small?: boolean
+  onClick(event: MouseEvent<HTMLButtonElement>): void
+}) => (
   <IconButton label={label} small={small} onClick={onClick}>
     <Close size={16} />
   </IconButton>

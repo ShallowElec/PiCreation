@@ -181,7 +181,8 @@ export class Room {
     delete this.state.request
     if (reason) this.state.error = reason
     this.#signals.length = 0
-    void this.#sync?.close()
+    // What it could not delete is a file half received in the system's folder for such, which nobody misses.
+    this.#sync?.close().catch(() => undefined)
   }
 
   async leave() {

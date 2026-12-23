@@ -101,10 +101,7 @@ export function stateBox(rect: Rect, aspect: number): Rect {
   return { x: rect.x + (rect.w - w) / 2, y: rect.y + (rect.h - h) / 2, w, h }
 }
 
-/**
- * How a project first shows when its page loads: all its pictures, or, with none, its middle at 100%. A flight into a
- * project's island in the library ends on this camera, so the page that loads next starts where the flight stopped.
- */
+/** How a project first shows when its page loads: all its pictures, or, with none, its middle at 100%. */
 export const framing = (content: Rect | null, view: Viewport): Camera =>
   content ? fit(content, view) : { x: view.w / 2, y: view.h / 2, z: 1 }
 

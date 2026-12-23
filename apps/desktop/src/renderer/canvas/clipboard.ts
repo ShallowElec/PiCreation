@@ -3,13 +3,25 @@
  * get the prompts as plain text; the cards travel as JSON inside the HTML beside it (`transfer`), as design tools keep
  * their own data there, so a text field pasted into gets words and never the data. The connections among the copied
  * pictures go with them; connections to pictures left behind do not, so a picture copied without the text that feeds
- * its prompt carries the words it is made from in its own recipe instead.
+ * its prompt carries the words it is made from in its own recipe instead, and one that follows a shot of a film carries
+ * what the shot says beside it (`settledIn`).
  * The text can be pasted anywhere, so it names no path: its models by hash or name (`pathFreeChanges`), and not the
  * project it was copied from, whose files a paste finds by their hashes among the person's projects.
  */
 import type { ProjectDocument } from '@picreation/core'
 import { choicesNamed, pathFreeChanges, type StepFields } from '@picreation/kernel/shared/exported'
-import { ASSET_ID, PROMPT, promptSource, readImage, runRecipe, storedTextMode, type Offering } from '@picreation/kernel/shared/image'
+import {
+  ASSET_ID,
+  PROMPT,
+  promptOf,
+  promptSource,
+  readImage,
+  runRecipe,
+  storedTextMode,
+  type Offering,
+  type Recipe,
+} from '@picreation/kernel/shared/image'
+import { shotAt } from '@picreation/kernel/shared/shotPlaces'
 import { stepsOf } from '@picreation/kernel/shared/steps'
 import { composePrompt, readText, readWords } from '@picreation/kernel/shared/text'
 import type { Point, Rect } from './camera'
@@ -17,7 +29,8 @@ import { bounds, cardRect, clearSpot, nodeRect } from './geometry'
 
 export interface Copied {
   kind: 'picreation/pictures'
-  nodes: { key: string; type: string; position: Point; params: Record<string, unknown> }[]
+  /** `words`: what the shot that the picture follows says, its prompt where its shot is not. */
+  nodes: { key: string; type: string; position: Point; params: Record<string, unknown>; words?: string }[]
   edges: { from: string; to: string; port: string; fromPort: string }[]
 }
 
@@ -44,12 +57,26 @@ export function copy(doc: ProjectDocument, ids: Iterable<string>, fields: StepFi
         ...(p.steps.length === read.steps.length ? {} : { steps: p.steps }),
         ...pathFreeChanges(drawn, fields),
       }
-      return [{ key: id, type: node.type, position: node.position, params }]
+      const { text, follows } = promptOf(doc, id, drawn.recipe)
+      return [{ key: id, type: node.type, position: node.position, params, ...(follows && { words: text }) }]
     }),
     edges: Object.values(doc.edges)
       .filter((e) => chosen.has(e.from.node) && chosen.has(e.to.node))
       .map((e) => ({ from: e.from.node, to: e.to.node, port: e.to.port, fromPort: e.from.port })),
   }
+}
+
+/**
+ * The copied cards as they go into `doc`: one of a shot goes on following it where `doc` has the shot, and elsewhere, as
+ * in another project, is of no shot and has what the shot said as its own prompt.
+ */
+export function settledIn(nodes: Copied['nodes'], doc: ProjectDocument): Omit<Copied['nodes'][number], 'words'>[] {
+  return nodes.map(({ words, ...node }) => {
+    const { shotId, shotSince: _since, lastWords: _last, ...params } = node.params
+    if (typeof shotId !== 'string') return node
+    if (shotAt(doc.nodes, shotId)) return { ...node, params: { ...params, shotId } }
+    return { ...node, params: words === undefined ? params : { ...params, recipe: { ...(params.recipe as Recipe), prompt: words } } }
+  })
 }
 
 /**
@@ -73,10 +100,11 @@ const escapeHtml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '
  * them. A picture a copied text feeds gives the words it is drawn from, its own joined with the text's.
  */
 export function transfer(copied: Copied): { text: string; html: string } {
+  const shots = new Map(copied.nodes.map((n) => [n.key, n.words]))
   const nodes = new Map(copied.nodes.map((n) => [n.key, { id: n.key, type: n.type, position: n.position, params: n.params as never }]))
   const fed = new Map(copied.edges.flatMap((e) => (e.port === PROMPT ? [[e.to, e.from] as const] : [])))
   const prompts = [...nodes.values()].flatMap((node) => {
-    const own = readImage(node)?.recipe?.prompt ?? ''
+    const own = shots.get(node.id) ?? readImage(node)?.recipe?.prompt ?? ''
     const text = readText(nodes.get(fed.get(node.id) ?? ''))
     const words = readWords(node)?.text ?? (text ? composePrompt(own, text.text, storedTextMode(node)) : own)
     return words.trim() ? [words.trim()] : []
