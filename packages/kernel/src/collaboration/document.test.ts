@@ -1,4 +1,4 @@
-import { builtinCommands, CommandBus, type Invocation } from '@picreation/core'
+import { builtinCommands, CommandBus, type Invocation, type ProjectDocument } from '@picreation/core'
 import { expect, it } from 'vitest'
 import { APP_NODE_TYPES } from '../appManifest'
 import { appCommands } from '../commands'
@@ -7,7 +7,8 @@ import { NodeTypes } from '../nodeTypes'
 import type { Session } from '../session'
 import { emptyEpisode, filmEdit, filmPlace, readFilm, replaceEpisode, type Episode } from '../shared/film'
 import { editCut } from '../shared/editCut'
-import { emptyCut, type Cut } from '../shared/timeline'
+import { IMAGE } from '../shared/image'
+import { emptyCut, type Cut, type FilmSource } from '../shared/timeline'
 import { peerMedia, snapshot, writeItem } from './document'
 
 const project = '22222222-2222-4222-8222-222222222222'
@@ -39,8 +40,8 @@ const host = (bus: CommandBus) =>
     execute: (request: Invocation) => bus.execute({ ...request, actor: 'user:peer' }),
     written: () => Promise.resolve(),
   }) as unknown as Session
-/** A film of two episodes on the real bus, with the records of `damaged` as its file held them. */
-const session = (damaged: Record<string, Record<string, unknown>> = {}) => {
+/** A film of two episodes on the real bus, with the records of `damaged` as its file held them, and these cards on the canvas. */
+const session = (damaged: Record<string, Record<string, unknown>> = {}, cards: ProjectDocument['nodes'] = {}) => {
   const { film } = readFilm({})
   const episodes = [episode('episode-1', '海面', 'a'), episode('two', '灯塔', 'b')]
   const records = Object.fromEntries(filmEdit(film, { ...film, episodes }, {}, 1).put.map(({ id, params }) => [id, params]))
@@ -53,7 +54,7 @@ const session = (damaged: Record<string, Record<string, unknown>> = {}) => {
   const types = new NodeTypes(APP_NODE_TYPES)
   const bus = new CommandBus([...builtinCommands, ...appCommands(() => undefined)], {
     newId: () => 'unused',
-    document: { nodes, edges: {} },
+    document: { nodes: { ...nodes, ...cards }, edges: {} },
     onListenerError: (error) => {
       throw error
     },
@@ -100,6 +101,39 @@ it('shows a peer what the shots play in a cut nobody has edited, and stores only
     ...{ id: 's1', shotId: 's1', frames: 24, speed: 1, volume: 1 },
     ...{ fit: 'cover', transition: 'cut', transitionFrames: 0 },
   })
+})
+
+/** A project with a video on the canvas, what a member is offered of it, and how they put a source into the cut. */
+function withVideo() {
+  const video = { kind: 'video', asset: `${'c'.repeat(64)}.mp4`, width: 640, height: 360, duration: 5, poster: `${'d'.repeat(64)}.png` }
+  const params = { name: '浪花', recipe: null, results: [video], current: 0, size: 320 }
+  const at = session({}, { waves: { id: 'waves', type: IMAGE, position: { x: 0, y: 0 }, params } })
+  const opened = { cuts: {} }
+  const offers = () => snapshot(at, project, opened).media!.filter((source) => source.asset === video.asset)
+  const put = async (source: FilmSource) => {
+    const item = snapshot(at, project, opened).items.find(({ kind }) => kind === 'cut')!
+    const cut = JSON.parse(item.value) as Cut
+    await writeItem(at, 'bob', item, JSON.stringify({ ...cut, clips: [{ ...cut.clips[0]!, source }] }), opened)
+    return readFilm(at.bus.document.nodes).film.episodes[0]!.cuts[0]!.clips[0]!.source
+  }
+  return { offers, put }
+}
+
+it('lets a member put a video of the canvas into a cut as it was offered, which is offered once then', async () => {
+  const { offers, put } = withVideo()
+  const [offered] = offers()
+  expect(offered).toMatchObject({ name: '浪花', duration: 5 })
+  expect(await put(offered!)).toEqual(offered)
+  expect(offers()).toEqual([offered])
+})
+
+it.each<[string, Partial<FilmSource>]>([
+  ['another file', { asset: `${'e'.repeat(64)}.mp4` }],
+  ['another length', { duration: 50 }],
+  ['another poster', { poster: `${'e'.repeat(64)}.png` }],
+])('refuses a video in a cut that was offered with %s', async (_, change) => {
+  const { offers, put } = withVideo()
+  await expect(put({ ...offers()[0]!, ...change })).rejects.toThrow('剪辑引用了未共享素材')
 })
 
 it.each<[string, string, Record<string, unknown>, string, string]>([

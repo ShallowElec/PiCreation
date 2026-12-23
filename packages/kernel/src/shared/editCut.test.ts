@@ -803,6 +803,17 @@ describe('an edit of a clip', () => {
     ])
   })
 
+  it.each([
+    { at: 5, holds: 'b2' },
+    { at: 15, holds: 'b' },
+  ])('has a line out of sync go with the half of a split at $at that has more of its words', ({ at, holds }) => {
+    const parts = editCut({ ...scene(), sync: [] }, { type: 'split', clip: 'b', at, nextId: 'b2' })
+    const [other] = ['b', 'b2'].filter((id) => id !== holds)
+    expect(halvesOf(parts)).toEqual([[44, 12, '船来了', false]])
+    expect(halvesOf(parts, { type: 'rippleDelete', clip: other! })).toEqual([[44, 12, '船来了', false]])
+    expect(halvesOf(parts, { type: 'rippleDelete', clip: holds })).toEqual([])
+  })
+
   const ringing: EditAction = { type: 'rippleTrim', clip: 'b', frames: 25 }
   it.each<[string, EditAction[], string, number[]]>([
     ['its beginning trimmed', [waiting, { type: 'trimSound', sound: 'slam', start: 38 }], 'slam', [38, 7, 64]],

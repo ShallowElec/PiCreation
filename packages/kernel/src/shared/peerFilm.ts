@@ -12,9 +12,9 @@ export function peerCut(value: string, id: string, media: readonly FilmSource[],
   }
   const cut = cutSchema.parse(raw)
   if (cut.id !== id) throw new Error('剪辑标识不匹配')
-  const allowed = Map.groupBy(media, ({ asset }) => asset)
+  const shared = Map.groupBy(media, ({ asset }) => asset)
   for (const { source } of [...cut.clips, ...cut.sounds])
-    if (source && !allowed.get(source.asset)?.some((shared) => equal(shared, source))) throw new Error('剪辑引用了未共享素材')
+    if (source && !shared.get(source.asset)?.some((offered) => equal(offered, source))) throw new Error('剪辑引用了未共享素材')
   if (!equal(cut.locked, previous.locked)) throw new Error('不能修改锁定轨')
   const locked = changedLock(previous, cut)
   if (locked) throw new Error(lockText(locked))

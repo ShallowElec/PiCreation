@@ -118,9 +118,9 @@ export function filmRoutes(
   const room = async (bytes?: number) => {
     if (await belowFloor(dataDir, diskFloor, bytes)) throw new KernelError('refused', DISK_FULL)
   }
-  /** The FFmpeg in use. It may have to be downloaded first, which a job that is stopped does not wait for. */
-  const runtime = async (signal?: AbortSignal): Promise<FilmRuntime> => {
-    const found = await untilStopped(ffmpeg, signal)
+  /** The FFmpeg in use. With `fetch` it may have to be downloaded first, which a job that is stopped does not wait for. */
+  const runtime = async (signal?: AbortSignal, fetch = true): Promise<FilmRuntime> => {
+    const found = await untilStopped(() => ffmpeg(fetch), signal)
     return {
       ffmpeg: found.path,
       ffprobe: join(dirname(found.path), process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe'),
@@ -176,11 +176,16 @@ export function filmRoutes(
         return preflightCut(cut, resolve, { format: output.format, captions: output.captions, runtime: tools })
       })
     },
-    async filmHasSound(asset) {
+    async filmHasSound(asset, fetch = false) {
       return explained(CHECK_MEDIA, async () => {
         const path = await resolveAsset(current())(asset)
         if (!path) throw new KernelError('not-found', '找不到视频媒体')
-        const source = await probe(await runtime(), path)
+        const tools = await runtime(undefined, fetch).catch((error: unknown) => {
+          if (fetch || !(error instanceof NoFfmpeg)) throw error
+          return null
+        })
+        if (!tools) return null
+        const source = await probe(tools, path)
         if (!source) throw new KernelError('unavailable', '视频无法读取')
         return source.audio
       })

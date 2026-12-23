@@ -332,8 +332,13 @@ export function changedLock(before: Cut, after: Cut): Track | undefined {
   if (!before.locked.length) return
   const [was, now] = [before, after].map((cut) => {
     const { clips, sounds, captions } = laidOut(cut)
-    // Which sound a caption is of is not shown: a split makes it the half that its words are in.
-    const shown = [...sounds.values(), ...captions.values()].map(({ drawn, played }) => ({ ...drawn, soundId: undefined, out: !played }))
+    // A split makes the sound of a caption the half that its words are in. That it is of one stays, as it is shown and has the
+    // caption follow it.
+    const shown = [...sounds.values(), ...captions.values()].map(({ drawn, played }) => ({
+      ...drawn,
+      soundId: 'soundId' in drawn && drawn.soundId !== undefined,
+      out: !played,
+    }))
     return (track: Track) =>
       track === 'picture' ? [...clips.values()] : shown.filter((item) => ('track' in item ? item.track : 'captions') === track)
   })
@@ -454,7 +459,7 @@ function applied(cut: Cut, action: EditAction): Cut {
     })
     // A caption goes with its words. One across the cut stands on both halves, each with all of its words and as far as they are
     // heard there, so that it is whole again with its sound. On a track that is locked or not in sync it stays as it is, on the half
-    // in which it begins.
+    // that has more of its words.
     const parted = cut.sync.includes('captions') && !cut.locked.includes('captions')
     const spoken = settled({ ...cut, sync: [...cut.sync, 'captions'] }).captions
     const captions = spoken.flatMap((caption, i): Caption | Caption[] => {
@@ -465,9 +470,10 @@ function applied(cut: Cut, action: EditAction): Cut {
       const { lead, trail, ...words } = caption
       const rest = { ...words, soundId: half!.id, start: [half!.id, n - first] as [string, number], ...(trail && { trail }) }
       if (n >= first) return { ...rest, ...(lead && { lead }) }
-      const over = n + caption.frames - first
+      const [before, over] = [first - n, n + caption.frames - first]
       if (over <= 0) return caption
-      if (!parted) return { ...caption, frames: caption.frames - over, trail: over + (trail ?? 0) }
+      if (!parted && over > before) return { ...rest, start: [half!.id, 0], frames: over, lead: before + (lead ?? 0) }
+      if (!parted) return { ...caption, frames: before, trail: over + (trail ?? 0) }
       return [
         { ...words, ...(lead && { lead }) },
         { ...rest, id: fresh() },
