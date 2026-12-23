@@ -142,7 +142,7 @@ function ColabPill({ colab, gpu, now, store }: { colab: ColabStatus; gpu?: Colab
  */
 function useLeaveWarning(billing: boolean) {
   useEffect(
-    () => (shell || !billing ? undefined : register({ left: () => '仍有机器在计费', save: () => Promise.resolve(true) })),
+    () => (shell || !billing ? undefined : register({ isOfWindow: true, left: () => '仍有机器在计费', save: () => Promise.resolve(true) })),
     [billing],
   )
 }

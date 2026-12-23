@@ -1,12 +1,17 @@
 import type { Session } from '@picreation/kernel/shared/api'
+import { act, createElement } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { mount } from './fakeDom'
+import { saveBeforeLeaving, saveToLeave } from './leave'
 import { noteSending, Store } from './store'
-import { register, saveBeforeLeaving, saveToLeave } from './unsaved'
+import { changed, register, saveAll, useFailedSave } from './unsaved'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import.
 const unloads = vi.hoisted(() => {
   const listeners: ((event: { preventDefault(): void }) => void)[] = []
-  vi.stubGlobal('window', { addEventListener: (_: string, listener: (typeof listeners)[number]) => listeners.push(listener) })
+  const addEventListener = (_: string, listener: (typeof listeners)[number]) => listeners.push(listener)
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('document', { activeElement: null })
   return listeners
@@ -22,15 +27,15 @@ afterEach(() => {
   for (const entry of forget.splice(0)) entry()
 })
 
-/** Something of the page that holds `words`, which `save` takes `ms` to save, or cannot. */
-function holding(words: string, ms?: number) {
+/** Something of the page that holds `words`, which `save` takes `ms` to save, or cannot; `entry` says more of it. */
+function holding(words: string, ms?: number, entry: object = {}) {
   const held = { words }
   const save = async () => {
     await new Promise((resolve) => ms !== undefined && setTimeout(resolve, ms))
     held.words = ''
     return true
   }
-  forget.push(register({ left: () => held.words || undefined, save }))
+  forget.push(register({ left: () => held.words || undefined, save, ...entry }))
   return held
 }
 
@@ -68,14 +73,32 @@ it('saves what a field gives only as it is left, and puts the person back in it'
   expect([did, held.words]).toEqual([['灯塔', 'back'], ''])
 })
 
-it.each([
-  ['asks to stay, and saves at once, while something waits', '剧本：正在保存', 1],
-  ['goes when nothing does', '', 0],
-])('a page a browser is leaving %s', async (_, words, asks) => {
-  const held = holding(words, 10)
+it('counts what goes with the window alone only as the window goes', async () => {
+  holding('仍有机器在计费', undefined, { isOfWindow: true })
+  expect(await saveAll()).toEqual([])
+  expect(await leave(4000)).toEqual(['仍有机器在计费'])
+})
+
+it('says what is not saved once a save did not do, and nothing while one is on its way', () => {
+  let status = 'saving'
+  forget.push(register({ left: () => `剧本：${status}`, save: () => Promise.resolve(false), hasFailed: () => status !== 'saving' }))
+  const Header = () => createElement('p', null, useFailedSave() ?? '')
+  const page = mount(createElement(Header))
+  const before = page.text()
+  status = '未连接'
+  act(changed)
+  expect([before, page.text()]).toEqual(['', '剧本：未连接'])
+})
+
+it.each<[string, string, object, number]>([
+  ['asks to stay, and saves at once, while something waits', '剧本：正在保存', {}, 1],
+  ['asks to stay while something would go with it', '仍有机器在计费', { isOfWindow: true, save: () => Promise.resolve(true) }, 1],
+  ['goes when nothing does', '', {}, 0],
+])('a page a browser is leaving %s', async (_, words, entry, asks) => {
+  const held = holding(words, 10, entry)
   saveBeforeLeaving(store)
   const preventDefault = vi.fn()
   unloads.at(-1)!({ preventDefault })
   await vi.advanceTimersByTimeAsync(10)
-  expect([preventDefault.mock.calls.length, held.words]).toEqual([asks, ''])
+  expect([preventDefault.mock.calls.length, held.words]).toEqual([asks, 'save' in entry ? words : ''])
 })

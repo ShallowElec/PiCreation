@@ -41,8 +41,10 @@ import { followGateway } from './gateway'
 import { shouldStartOnHome } from './home/home'
 import { CANVAS, type Away, type Where } from './places/places'
 import type { DraggedModel } from './canvas/incoming'
+import { loadPage } from './reload'
 import { shell } from './shell'
 import { toast } from './toast'
+import { saveToOpen } from './unsaved'
 
 /** A start asked for while nothing could run, which a new picture waits on to run (`State.awaitingStart`). */
 export interface AwaitedStart {
@@ -775,10 +777,6 @@ export function reloadAfter(call: Promise<unknown>): void {
   opening = Promise.allSettled([call])
 }
 
-/** The page is loading itself anew, as when another project opens, which is no leaving to warn about. */
-let reloading = false
-export const isReloading = () => reloading
-
 /**
  * Loads the page anew with the project the kernel has open now, which then says that `by` opened it, if anyone, and shows
  * its canvas, or the project page if `home`.
@@ -787,8 +785,7 @@ function loadNext(by: string, home: boolean): void {
   // An empty mark still tells the next load it switched projects.
   sessionStorage.setItem(SWITCHED_BY, by)
   sessionStorage.setItem(ON_HOME, String(home))
-  reloading = true
-  location.reload()
+  loadPage()
 }
 
 /**
@@ -808,10 +805,7 @@ export async function connect(options: { imported?: boolean } = {}): Promise<Sto
   api.on('pluginsChanged', () =>
     toast('管理员更新了插件，重新进入后生效', 60_000, {
       label: '重新进入',
-      run: () => {
-        reloading = true
-        location.reload()
-      },
+      run: () => void saveToOpen('重新进入').then((goes) => goes && loadPage()),
     }),
   )
   // Someone else's switch is told once the page has loaded, and leaves the project page showing: only a project opened

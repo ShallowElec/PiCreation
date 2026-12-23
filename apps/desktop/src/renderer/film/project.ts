@@ -13,9 +13,10 @@ import {
 } from '@picreation/kernel/shared/film'
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
 import { api, randomId } from '../bridge'
-import { holds, isReloading, noteSending, type State, type Store } from '../store'
+import { isReloading } from '../reload'
+import { holds, noteSending, type State, type Store } from '../store'
 import { toast } from '../toast'
-import { register } from '../unsaved'
+import { changed, register } from '../unsaved'
 import { keepCaret } from './caret'
 import { canGo, isTyping, join, lay, madeOn, paramsOf, settle, shownIn, withRecords } from './edits'
 import type { Asked, Edit, Held, Nodes } from './edits'
@@ -92,7 +93,7 @@ class Writer {
       // What was composed can come after this event.
       setTimeout(() => this.composition === composition && this.composed())
     })
-    register({ left: this.left, save: this.flush })
+    register({ left: this.left, save: this.flush, hasFailed: () => !['saved', 'saving'].includes(this.snapshot().status) })
   }
 
   subscribe = (notify: () => void) => {
@@ -137,6 +138,7 @@ class Writer {
     delete this.value
     keepCaret(() => {
       for (const notify of [...this.listeners]) notify()
+      changed()
     })
     this.keepOpen()
   }

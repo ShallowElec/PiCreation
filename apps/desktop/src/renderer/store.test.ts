@@ -7,6 +7,7 @@ import type { Draft } from './actions/image'
 import { api, client, start } from './bridge'
 import { connect, keepStart, onPluginEvent, removeNext, Store, type AwaitedStart, type StartDraft } from './store'
 import { toast } from './toast'
+import { register } from './unsaved'
 
 vi.mock(import('./toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
 
@@ -271,6 +272,25 @@ it('lands on home on fresh launch and enters canvas after project switch, toasti
   expect(otherSwitched.state.home).toBe(false)
   expect(sessionStorageMap.has('picreation.switchedBy')).toBe(false)
   expect(toast).toHaveBeenCalledWith('小林 打开了另一个项目')
+})
+
+it('saves what was typed before 重新进入 loads the page anew', async () => {
+  const { reload, lastSource, openOnce } = tab()
+  vi.stubGlobal('document', { activeElement: null })
+  await openOnce()
+  reload.mockClear()
+  let isLeft = true
+  const loadsBefore: number[] = []
+  const save = () => {
+    loadsBefore.push(reload.mock.calls.length)
+    isLeft = false
+    return Promise.resolve(true)
+  }
+  onTestFinished(register({ left: () => (isLeft ? '剧本：正在保存' : undefined), save }))
+  lastSource()?.fire('pluginsChanged', {})
+  vi.mocked(toast).mock.calls.at(-1)![2]!.run()
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce())
+  expect(loadsBefore).toEqual([0])
 })
 
 it('loads anew where the connection comes back with another project open, which shows nothing written in the one before', async () => {

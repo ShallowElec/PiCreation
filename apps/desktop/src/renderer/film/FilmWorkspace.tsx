@@ -20,7 +20,7 @@ import { Library } from './Library'
 import { Monitor } from './Monitor'
 import { elapsedFrames, shotToShow, visualSlices } from './playback'
 import { useFilm, type FilmEditor } from './project'
-import { Episodes, SaveProblem } from './ProjectTools'
+import { Episodes } from './ProjectTools'
 import { Timeline } from './Timeline'
 import { Versions } from './Versions'
 import './workspace.css'
@@ -442,7 +442,6 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
           {own && <ExportButton store={store} readOnly={readOnly} empty={!length} onOpen={() => void showExport()} />}
         </div>
       </header>
-      <SaveProblem editor={editor} />
       <div className="film-upper">
         {library && (
           <Library

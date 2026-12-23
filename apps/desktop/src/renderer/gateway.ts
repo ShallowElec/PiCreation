@@ -8,8 +8,10 @@ import { CLIENT_HEADER, type ClientCalls } from '@picreation/kernel/shared/rpc'
 import { answer, client } from './bridge'
 import { stayed } from './modal'
 import { jump, placeAt } from './places/places'
+import { loadPage } from './reload'
 import type { Store } from './store'
 import { keep, toast } from './toast'
+import { saveToOpen } from './unsaved'
 
 export const gateway = Object.fromEntries(
   Object.keys(GATEWAY_CALLS).map((name) => [
@@ -93,7 +95,10 @@ export function followGateway(store: Store): void {
   )
   // A project shared with the person turns up in their 所有项目 without a word otherwise; 打开 goes to its page.
   onGateway('projectShared', ({ id, name, owner }) =>
-    toast(`${owner} 共享了项目「${name}」`, 10_000, { label: '打开', run: () => location.assign(`../${id}/`) }),
+    toast(`${owner} 共享了项目「${name}」`, 10_000, {
+      label: '打开',
+      run: () => void saveToOpen().then((goes) => goes && loadPage(`../${id}/`)),
+    }),
   )
   // Each time the stream (re)opens, take again what it may have told while it was down. A join answered meanwhile
   // stays until it lapses: the gateway has no call that lists the joins still waiting. The lapse timers above do not

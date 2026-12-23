@@ -14,12 +14,16 @@ import {
 import { emptyCut } from '@picreation/kernel/shared/timeline'
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { Stays } from '../actions/commands'
+import { projects } from '../actions/projects'
 import { api } from '../bridge'
+import { LeaveQuestion } from '../chrome/LeaveQuestion'
 import { mount } from '../fakeDom'
+import { saveToLeave } from '../leave'
 import { keepOpened, Store } from '../store'
 import { toast } from '../toast'
-import { saveToLeave } from '../unsaved'
 import { useFilm, type FilmEditor } from './project'
+import { SaveProblem } from './SaveProblem'
 
 /** What the page listens for on the window. */
 const heard = vi.hoisted(() => {
@@ -31,8 +35,15 @@ const heard = vi.hoisted(() => {
   return heard
 })
 vi.mock('../toast', () => ({ toast: vi.fn() }))
+/** Has the page forget what the writers of a test registered, which last as long as it. */
+const forget = vi.hoisted(() => [] as (() => void)[])
+vi.mock(import('../unsaved'), async (original) => {
+  const unsaved = await original()
+  return { ...unsaved, register: (entry) => forget[forget.push(unsaved.register(entry)) - 1]! }
+})
 beforeEach(() => void vi.useFakeTimers())
 afterEach(() => {
+  for (const entry of forget.splice(0)) entry()
   vi.useRealTimers()
   vi.restoreAllMocks()
 })
@@ -332,6 +343,76 @@ it('leaves the question about a cut open as one about the script is answered', a
   const [about, cut] = page.read().asked
   act(() => page.read().answer('mine', [about!]))
   expect([about!.clash.path, cut!.clash.path, page.read().asked]).toEqual([['script'], [], [cut]])
+})
+
+/** A page where someone else changed the picture of the first shot and the second’s as the person there did, as shown. */
+async function askedTwice() {
+  const page = open()
+  page.others(pictured('s2', '雾散了'))
+  page.disconnect()
+  await page.edit(pictured('s1', '灯灭着'))
+  await page.edit(pictured('s2', '起雾了'))
+  page.others(pictured('s1', '灯闪着'))
+  page.others(pictured('s2', '下雨了'))
+  page.connect()
+  await page.pass(400)
+  return { ...page, notice: mount(<SaveProblem store={page.store} />), kept: () => storyIn(page.stored()).shots.map((s) => s.action) }
+}
+
+it('shows what each has where both changed the same, over the project page too, and saves the one that is clicked', async () => {
+  const { store, notice, kept, pass } = await askedTwice()
+  act(() => store.set({ home: true }))
+  expect(notice.said()).toEqual(['全部用我的', '全部用对方的', '我的灯灭着', '对方的灯闪着', '我的起雾了', '对方的下雨了'])
+  await notice.click('我的起雾了')
+  await pass()
+  expect([kept(), notice.said()]).toEqual([
+    ['灯闪着', '起雾了'],
+    ['我的灯灭着', '对方的灯闪着'],
+  ])
+  await notice.click('对方的灯闪着')
+  await pass()
+  expect([kept(), notice.said()]).toEqual([['灯闪着', '起雾了'], []])
+})
+
+it.each([
+  ['全部用我的', ['灯灭着', '起雾了']],
+  ['全部用对方的', ['灯闪着', '下雨了']],
+])('%s answers all at once', async (all, words) => {
+  const { notice, kept, pass } = await askedTwice()
+  await notice.click(all)
+  await pass()
+  expect([kept(), notice.said()]).toEqual([words, []])
+})
+
+it('asks before another project opens while words are not saved, and goes back to them or gives them up', async () => {
+  const { store, edit, disconnect, read } = open()
+  const opens = vi.spyOn(api, 'openProject').mockResolvedValue(null)
+  const page = mount(<LeaveQuestion store={store} />)
+  disconnect()
+  await edit(written('灯塔灭了。'))
+  store.set({ home: true })
+  const refused = projects.open('/projects/other').catch((error: unknown) => error)
+  await page.settle()
+  expect(page.text()).toBe('有修改没有保存「第 1 集」的剧本：未连接放弃并打开回到项目')
+  await page.click('回到项目')
+  expect([await refused, opens.mock.calls, store.state.home, page.said()]).toEqual([expect.any(Stays), [], false, []])
+  expect([storyIn(read().film).script, read().error]).toEqual(['灯塔灭了。', '未连接，改动已保留'])
+
+  const opened = projects.open('/projects/other')
+  await page.settle()
+  await page.click('放弃并打开')
+  await opened
+  expect([opens.mock.calls, page.said()]).toEqual([[['/projects/other']], []])
+})
+
+it('saves what was typed right before another project opens, and asks nothing', async () => {
+  const { store, edit, stored, saves } = open()
+  const opens = vi.spyOn(api, 'openProject').mockResolvedValue(null)
+  const page = mount(<LeaveQuestion store={store} />)
+  await edit(written('灯塔灭了。'))
+  await act(() => projects.open('/projects/other'))
+  expect([storyIn(stored()).script, page.said()]).toEqual(['灯塔灭了。', []])
+  expect(opens.mock.invocationCallOrder[0]).toBeGreaterThan(saves.mock.invocationCallOrder[0]!)
 })
 
 it('brings back what was given up for the others’', async () => {

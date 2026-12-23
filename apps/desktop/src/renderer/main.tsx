@@ -15,15 +15,19 @@ import { AwaitedPicture } from './canvas/hooks/useAwaitedStart'
 import { Navigation } from './canvas/navigation'
 import { View } from './canvas/view'
 import { useViewReport } from './canvas/viewReport'
+import { keepDrafts } from './canvas/hooks/useDraft'
 import { ExportRecord } from './film/ExportDialog'
 import { followExports } from './film/exports'
 import { FilmWorkspace } from './film/FilmWorkspace'
+import { SaveProblem } from './film/SaveProblem'
 import { reconnect } from './bridge'
 import { ConnectionNotice, ProjectClosed, SignedOut, StartFailed } from './chrome/ConnectionNotice'
 import { Corners } from './chrome/Corners'
+import { LeaveQuestion } from './chrome/LeaveQuestion'
 import { CollaborationProvider } from './collaboration/Collaboration'
 import { FileBrowser } from './chrome/FileBrowser'
 import { ProjectsHome } from './home/ProjectsHome'
+import { saveBeforeLeaving } from './leave'
 import { motionOff, setMotion } from './motion'
 import { Stage } from './places/Stage'
 import { keepPluginModules } from './plugins/load'
@@ -32,7 +36,6 @@ import { shell } from './shell'
 import { connect, useStore, type Store } from './store'
 import { StoryEditor } from './storyboard/StoryEditor'
 import { OnServer } from './ui/labels'
-import { saveBeforeLeaving } from './unsaved'
 
 /** A workspace beside the canvas, which reports what is open in it as the canvas reports its own view. */
 function Beside({ store, view, children }: { store: Store; view: View; children: ReactNode }) {
@@ -72,6 +75,8 @@ function App({ store }: { store: Store }) {
       </CollaborationProvider>
       {(home || workspace !== 'canvas') && <AwaitedPicture store={store} />}
       <ExportRecord store={store} />
+      <SaveProblem store={store} />
+      <LeaveQuestion store={store} />
       <FileBrowser root={root} />
       <ConnectionNotice online={online} paused={paused} reconnect={reconnect} />
       <Tips />
@@ -96,6 +101,7 @@ store.set({ quietSample: imported?.sample === true })
 // leads to opens on it.
 logFrom(store)
 saveBeforeLeaving(store)
+keepDrafts(store)
 followExports(store, localStorage)
 hearExports()
 hearDraft(store)

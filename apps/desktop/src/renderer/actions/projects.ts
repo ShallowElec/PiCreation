@@ -10,10 +10,12 @@ import { BUNDLE_EXTENSION, EXPORTING_NOW } from '@picreation/kernel/shared/calls
 import { api, randomId, uploadProject } from '../bridge'
 import { bytes } from '../chrome/settings/primitives'
 import { dropHomeProject, homeOrganizationKey } from '../home/home'
+import { loadPage } from '../reload'
 import { pickPath, serverPath, serverShell, shell } from '../shell'
 import { dropStart, reloadAfter, removeNext, type Store, type ToRemove } from '../store'
 import { keep as keepToast, toast } from '../toast'
-import { failed, reason, reasonInWords } from './commands'
+import { saveAll, saveToOpen } from '../unsaved'
+import { failed, reason, reasonInWords, Stays } from './commands'
 import { chooseFile, download } from './files'
 
 type Listed = Pick<ProjectSummary, 'dir' | 'name' | 'open'>
@@ -43,15 +45,23 @@ const unfinished = new Set<() => Promise<void>>()
 
 const finishNow = () => Promise.all([...unfinished].map((finish) => finish()))
 
+/** Has this page ready for another project to open, with nothing left that only it knows of but what the person gives up. */
+async function readyToOpen(): Promise<void> {
+  if (!(await saveToOpen())) throw new Stays()
+  await finishNow()
+}
+
 /** Has every way from this page to another project wait for `finish` first, until what it returns is called. */
 export function beforeOpening(finish: () => Promise<void>): () => void {
   unfinished.add(finish)
   return () => void unfinished.delete(finish)
 }
 
-/** Goes to the page of the project a server answered, if it did. */
-function go(answer: Navigation | null): void {
-  if (answer) location.assign(answer.navigate)
+/** Goes to the page of the project a server answered, if it did, with what was typed until then saved. */
+async function go(answer: Navigation | null): Promise<void> {
+  if (!answer) return
+  await saveAll()
+  loadPage(answer.navigate)
 }
 
 /** Opens the first project of `dirs` that opens, which one another copy of the app has open does not, else a new one. */
@@ -70,14 +80,14 @@ async function openAny(dirs: readonly string[]): Promise<Navigation | null> {
  * what this page has unfinished is done.
  */
 async function opened(importing: () => Promise<ImportReport>): Promise<void> {
-  await finishNow()
+  await readyToOpen()
   const imported = importing().then((report) => {
     keep(report)
     return report
   })
   reloadAfter(imported)
   const { navigate } = await imported
-  go(navigate === undefined ? null : { navigate })
+  await go(navigate === undefined ? null : { navigate })
 }
 
 /** Imports a project file, one dropped on the page or one on the kernel's machine. */
@@ -143,8 +153,8 @@ export function hearExports(): void {
 
 export const projects = {
   async open(dir: string): Promise<void> {
-    await finishNow()
-    go(await api.openProject(dir))
+    await readyToOpen()
+    await go(await api.openProject(dir))
   },
 
   /**
@@ -153,7 +163,7 @@ export const projects = {
    * that; not when the kernel opened another project instead (`openProject`).
    */
   async locate(gone: string, dir: string, followed: (now: ProjectSummary) => void): Promise<void> {
-    await finishNow()
+    await readyToOpen()
     const locating = (async () => {
       const before = new Set((await api.listProjects()).map((p) => p.dir))
       const answer = await api.openProject(dir, gone)
@@ -164,13 +174,13 @@ export const projects = {
       return answer
     })()
     reloadAfter(locating)
-    go(await locating)
+    await go(await locating)
   },
 
   /** Opens a new project. */
   async create(): Promise<void> {
-    await finishNow()
-    go(await api.newProject())
+    await readyToOpen()
+    await go(await api.newProject())
   },
 
   async rename(store: Store, p: Listed, name: string): Promise<void> {
@@ -197,13 +207,14 @@ export const projects = {
   async removeOpen(project: ToRemove, others: readonly string[]): Promise<void> {
     // As the kernel would refuse once another had opened in its place, for nothing.
     if (!project.forget && underExport().some(({ dir }) => dir === project.dir)) throw new Error(EXPORTING_NOW)
-    await finishNow()
+    // Deleted, it takes what is not saved along.
+    await (project.forget ? readyToOpen() : finishNow())
     const leaving = openAny(others).then((answer) => {
       removeNext(project)
       return answer
     })
     reloadAfter(leaving)
-    go(await leaving)
+    await go(await leaving)
   },
 
   /**

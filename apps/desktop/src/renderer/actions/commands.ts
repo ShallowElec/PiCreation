@@ -99,6 +99,9 @@ let pageStore: Store | undefined
 /** The newest toast saying the projects folder is gone, which the next takes the place of: both lead to one setting. */
 let folderToast: number | undefined
 
+/** Why no other project opened: the person went back to what is not saved here, which needs no message. */
+export class Stays extends Error {}
+
 /**
  * Says in a toast why a call to the kernel or the shell failed (`reasonInWords`), an error's own words it leaves out
  * behind 「详情」 and in 日志, under the page's lines as a warning: the toast has told the person, so the log keeps the
@@ -106,6 +109,7 @@ let folderToast: number | undefined
  * chooses another.
  */
 export function failed(error: unknown): void {
+  if (error instanceof Stays) return
   console.error(error)
   const text = reason(error)
   const store = pageStore
