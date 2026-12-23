@@ -208,6 +208,13 @@ it.each<[string, Partial<ListedProject>]>([
   expect([found(), materials.state().counts.results]).toEqual([[], 0])
 })
 
+it('leaves out a picture that was brought in with the settings it was made with elsewhere', async () => {
+  const brought = { ...result('街.png', 0), made: { recipe, inputs: [], seed: 7 } }
+  await save('灯塔', { a: ['海边', result('雾.png', 1), brought] })
+  await settle()
+  expect(found()).toEqual(['雾.png'])
+})
+
 it('goes on with the other projects when one breaks between being listed and being read', async () => {
   await save('城市', { a: ['夜景', result('街.png', 1)] })
   const { dir: at } = await save('灯塔', { a: ['海边', result('雾.png', 2)] })
