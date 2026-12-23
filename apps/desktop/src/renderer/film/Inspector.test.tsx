@@ -1,8 +1,9 @@
 import { expect, it, vi } from 'vitest'
 import type { ComponentProps } from 'react'
+import { editCut } from '@picreation/kernel/shared/editCut'
+import { inPointAfter, playedCut, type Cut } from '@picreation/kernel/shared/timeline'
 import { mount } from '../fakeDom'
 import { Inspector } from './Inspector'
-import type { Cut } from '@picreation/kernel/shared/timeline'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {} })
@@ -138,6 +139,24 @@ it('trims a video and changes its speed by the edits that take along what is lin
   const slow = at(0.5)
   await slow.set('源入', '30')
   expect(slow.props.onEdit).toHaveBeenLastCalledWith({ type: 'trimStart', clip: 'picture', frames: 36 })
+})
+
+it.each([
+  ['源入', 'picture', 20, '0', [1, 92]],
+  ['源入', 'picture', 19, '0', [0, 91]],
+  ['源出', 'picture', 25, '216', [25, 215]],
+  ['源出', 'voice', 25, '216', [25, 215]],
+] as const)('takes as much of the file as fits at 1.5 times its speed when %s of the %s from %i is set to %s', async (...given) => {
+  const [label, selected, inFrame, value, window] = given
+  const part = { inFrame, frames: 48, speed: 1.5 }
+  const source = { asset: `${'c'.repeat(64)}.mp4`, kind: 'video' as const, duration: 9, name: '渡轮' }
+  const [clips, sounds] = [[{ ...cut.clips[0]!, ...part, source }], [{ ...cut.sounds[0]!, ...part, source }]]
+  let next: Cut = { ...cut, clips, sounds }
+  const { set } = render({ cut: next, selected, onEdit: (action) => (next = editCut(next, action)) })
+  await set(label, value)
+  const played = playedCut(next)
+  const edited = (selected === 'picture' ? played.clips : played.sounds)[0]!
+  expect([edited.inFrame, inPointAfter(edited, edited.frames)]).toEqual(window)
 })
 
 it('offers no part of its file and no speed for a still', () => {

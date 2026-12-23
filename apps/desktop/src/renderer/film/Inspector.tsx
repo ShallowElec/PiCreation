@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent
 import { nextTimelineId, type EditAction } from '@picreation/kernel/shared/editCut'
 import type { Take } from '@picreation/kernel/shared/film'
 import {
+  framesLeft,
   inPointAfter,
   playedCut,
   type Caption,
@@ -11,6 +12,7 @@ import {
   type FilmSource,
   type PlayedCaption,
   type SoundClip,
+  type SourceWindow,
   type Track,
 } from '@picreation/kernel/shared/timeline'
 import { markCaptionsForReview, selectedTimelineItem, soundName, splitCaption, tracksLocked } from './clipProperties'
@@ -45,6 +47,18 @@ const seconds = (frame: number, fps: number) => `${(frame / fps).toFixed(2)} 秒
 const range = (start: number, frames: number, fps: number) => `${seconds(start, fps)}–${seconds(start + frames, fps)}`
 /** How many frames of the cut `frames` of a file last: at least one, so that no arrow of a field is without effect. */
 const lasting = (frames: number, speed: number) => Math.sign(frames) * Math.ceil(Math.abs(frames) / speed - 1e-6)
+/** How long `item` is when it begins at the frame `start` of its file, as near to it as whole frames of the cut come. */
+const lengthFrom = (item: SourceWindow & { speed: number }, start: number, fps: number) => {
+  const first = Math.ceil((item.inFrame + 1) / item.speed - 1e-6) - 1
+  const longest = Math.min(item.frames + first, framesLeft({ ...item, inFrame: 0 }, fps))
+  return Math.min(item.frames - lasting(start - item.inFrame, item.speed), longest)
+}
+/** The same when it ends at the frame `end` of its file. */
+const lengthTo = (item: SourceWindow & { speed: number }, end: number, fps: number) => {
+  const frames = item.frames + lasting(end - inPointAfter(item, item.frames), item.speed)
+  const inFile = end - item.inFrame <= framesLeft({ ...item, speed: 1 }, fps)
+  return inFile ? Math.min(frames, framesLeft(item, fps)) : frames
+}
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
@@ -271,11 +285,11 @@ export function Inspector({
     const sourceOut = inPointAfter(clip, clip.frames)
     const setSourceIn = (value: number) => {
       if (!Number.isInteger(value) || value < 0) return fail('源入点必须是非负帧')
-      applyEdit({ type: 'trimStart', clip: clip.id, frames: clip.frames - lasting(value - clip.inFrame, clip.speed) }, clipTracks)
+      applyEdit({ type: 'trimStart', clip: clip.id, frames: lengthFrom(clip, value, cut.fps) }, clipTracks)
     }
     const setSourceEnd = (value: number) => {
       if (!Number.isInteger(value) || value <= clip.inFrame) return fail('源出点必须晚于源入点')
-      applyEdit({ type: 'rippleTrim', clip: clip.id, frames: clip.frames + lasting(value - sourceOut, clip.speed) }, clipTracks)
+      applyEdit({ type: 'rippleTrim', clip: clip.id, frames: lengthTo(clip, value, cut.fps) }, clipTracks)
     }
     return (
       <>
@@ -637,10 +651,7 @@ export function Inspector({
             value={inPointAfter(sound, sound.frames)}
             min={sound.inFrame + 1}
             disabled={unavailable}
-            onValue={(end) => {
-              const frames = sound.frames + lasting(end - inPointAfter(sound, sound.frames), sound.speed)
-              applyEdit({ type: 'trimSound', sound: sound.id, frames }, soundTracks(sound))
-            }}
+            onValue={(end) => applyEdit({ type: 'trimSound', sound: sound.id, frames: lengthTo(sound, end, cut.fps) }, soundTracks(sound))}
           />
           <NumberField
             label="时长"
