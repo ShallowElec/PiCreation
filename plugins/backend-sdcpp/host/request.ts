@@ -58,7 +58,18 @@ export interface Submission {
   height: number
 }
 
-const snap = (n: number, grid: number) => Math.max(grid, Math.round(n / grid) * grid)
+/**
+ * The size nearest `width` × `height` that `model` draws, in multiples of its grid, or the one under it where the nearest
+ * has more pixels than it draws at once.
+ */
+function sizeOn({ grid, pixels = Infinity }: Model, width: number, height: number): { width: number; height: number } {
+  const on = (round: (n: number) => number) => ({
+    width: Math.max(grid, round(width / grid) * grid),
+    height: Math.max(grid, round(height / grid) * grid),
+  })
+  const nearest = on(Math.round)
+  return nearest.width * nearest.height > pixels ? on(Math.floor) : nearest
+}
 
 /** How `r` samples on `model`: as the recipe says, or, for a model distilled to a few steps, with those and no CFG. */
 function sampling(r: GenerateRequest, model: Model): object {
@@ -90,8 +101,7 @@ function sampling(r: GenerateRequest, model: Model): object {
 export function submission(r: GenerateRequest, model: Model, extras: Extras): Submission {
   const angle = r.task === 'camera-angle'
   const scale = angle && model.pixels ? Math.sqrt(model.pixels / (r.width * r.height)) : 1
-  const width = snap(r.width * scale, model.grid)
-  const height = snap(r.height * scale, model.grid)
+  const { width, height } = sizeOn(model, r.width * scale, r.height * scale)
   const loras = (model.loras ?? []).filter((l) => !l.task || l.task === r.task)
   const body: Record<string, unknown> = {
     prompt: angle ? angleWords(r.params) : r.prompt,

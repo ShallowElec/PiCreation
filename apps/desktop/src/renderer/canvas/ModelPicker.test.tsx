@@ -212,6 +212,15 @@ it('a model that cannot run shows its state as a badge, and why only in its tip'
   expect({ tip: badge?.['data-tip'], said: page.text().includes('需要「引擎」') }).toEqual({ tip: '未安装：需要「引擎」', said: false })
 })
 
+it('a model that can run says what its engine notes of it in its tip', () => {
+  const info = offeredBy({})
+  const klein = { ...info.models[0]!, note: 'Flux.2 · 2.3 GB · 按 klein 4B 运行' }
+  const row = modelMenu({ ...info, models: [klein] }, 'm')
+    .tagged('button')
+    .find((b) => b['aria-label'] === 'M')
+  expect(row?.['data-tip']).toBe(klein.note)
+})
+
 it('a model its engine lists as lacking things is folded away, counting them, with the first as why', async () => {
   const info = offeredBy({})
   const lacking = ['节点包 ComfyUI-KJNodes', '模型文件 umt5_xxl_fp8.safetensors']

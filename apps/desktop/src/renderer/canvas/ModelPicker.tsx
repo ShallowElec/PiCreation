@@ -454,7 +454,7 @@ function ModelRow({
   onMachine(machine: string): void
 }) {
   const { model, places, drops, inputIssue } = row
-  const tip = !blocker ? undefined : blocker.state === 'lacking' ? blocker.why : blockedTip(blocker.state, blocker.why)
+  const tip = !blocker ? model.note : blocker.state === 'lacking' ? blocker.why : blockedTip(blocker.state, blocker.why)
   // A platform the last check did not reach may answer now, so its model stays a choice that says it may not.
   const away = blocker ? undefined : modelUnreached(info, model.id)
   // A place whose key is missing or refused runs nothing, so it is no place to count.

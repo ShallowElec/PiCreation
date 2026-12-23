@@ -7,7 +7,8 @@
  * file name; one of neither runs as a whole checkpoint, as sd.cpp's own conversions are, named as the user named it. A model whose
  * parts are not all there is still listed, saying which are missing, so the user sees what to fetch; so is a variant
  * of a family this backend does not run yet, such as Wan's image-to-video models, saying what it is, and one that needs
- * a larger card than the machine has. All are refused.
+ * a larger card than the machine has. All are refused, and the last two are listed as doing nothing, so that nothing is
+ * started with one.
  */
 import { basename } from 'node:path'
 import type { Capability, GpuDevice, Limits, ModelChoice, ModelEntry, ModelHeader, ModelKind } from '@picreation/plugin-api'
@@ -18,7 +19,9 @@ type Tensors = ModelHeader['tensors'] | undefined
 const architectureOf = (header: ModelHeader | undefined) => header?.metadata['general.architecture']
 
 /** A LoRA a model runs with, for every request or only for those of a task. */
-interface Lora {
+export interface Lora {
+  /** The part it is. */
+  name: string
   file: string
   strength: number
   task?: Capability
@@ -31,13 +34,19 @@ interface Part {
   option?: string
   lora?: Pick<Lora, 'strength' | 'task'>
   kind: ModelKind
-  /** Whether a file with this header is one; undefined when it does not say, as a part of another family has it too. */
-  told(header: ModelHeader): boolean | undefined
+  /** Whether file `m` with this header is one; undefined when it does not say, as a part of another family has it too. */
+  told(header: ModelHeader, m: ModelEntry): boolean | undefined
   /** Whether it is one by its family in the library or its name, for a file whose header does not say. */
   named(m: ModelEntry): boolean
 }
 
 const named = (m: ModelEntry, pattern: RegExp) => pattern.test(basename(m.path)) || pattern.test(m.card.name)
+
+/** What a file calls the model it holds, in GGUF's key or safetensors'; often nothing. */
+const titleOf = (header: ModelHeader | undefined) => header?.metadata['general.name'] ?? header?.metadata['modelspec.title'] ?? ''
+
+/** Whether `pattern` is in the address `m` was downloaded from, or its page's. */
+const cameAs = ({ source }: ModelEntry, pattern: RegExp) => pattern.test(source.url ?? '') || pattern.test(source.page ?? '')
 
 const has = (tensors: Tensors, part: string) => !!tensors && [...tensors.keys()].some((n) => n.includes(part))
 
@@ -120,19 +129,25 @@ const FLUX2_VAE: Part = {
   told: ({ tensors }) => tensors && has(tensors, 'bn.running_mean') && has(tensors, 'encoder.'),
   named: (m) => named(m, /flux[-_. ]?2/i),
 }
-/** What Qwen-Image-Edit reads its words with. A GGUF file of it leaves out the half that sees pictures, which is one of its own. */
+const QWEN2_VL = /qwen[-_ ]?2[-_ ]?vl/i
+/**
+ * What Qwen-Image-Edit reads its words with. A GGUF file of it leaves out the half that sees pictures, which is one of its
+ * own. Qwen2-VL 7B has the shapes and the architecture of this half, and another half that sees.
+ */
 const QWEN25_VL: Part = {
   name: 'Qwen2.5-VL 7B',
   option: '--llm',
   kind: 'text-encoder',
-  told: (header) => architectureOf(header) === 'qwen2vl' && knows(152064, 3584)(header),
+  told: (header, m) =>
+    architectureOf(header) === 'qwen2vl' && knows(152064, 3584)(header) && !named(m, QWEN2_VL) && !QWEN2_VL.test(titleOf(header)),
   named: (m) => named(m, /qwen[-_ ]?2[._]5[-_ ]?vl[-_ ]?7b/i) && !named(m, /mmproj/i),
 }
 const QWEN25_VL_VISION: Part = {
   name: 'Qwen2.5-VL 7B mmproj',
   option: '--llm_vision',
   kind: 'text-encoder',
-  told: (header) => architectureOf(header) === 'clip' && shapeOf(header.tensors, /^mm\.2\.weight$/)?.[0] === 3584,
+  told: (header) =>
+    architectureOf(header) === 'clip' && shapeOf(header.tensors, /^mm\.2\.weight$/)?.[0] === 3584 && has(header.tensors, '.ffn_gate.'),
   named: (m) => named(m, /mmproj/i) && named(m, /qwen[-_ ]?2[._]5[-_ ]?vl[-_ ]?7b/i),
 }
 /** Trained on from Wan 2.1's, whose shapes it has. */
@@ -169,16 +184,18 @@ const WAN_VAE: Part = {
 }
 
 /**
- * The file among `entries` that is `part`, with what `headers` say. One the library has no kind for, as a GGUF file
- * outside a tool's folders, is one only when its header says so.
+ * The file among `entries` that is `part`, with what `headers` say: of several the smallest, which leaves the most of a
+ * card to the model. One the library has no kind for, as a GGUF file outside a tool's folders, is one only when its
+ * header says so.
  */
 function partOf(part: Part, entries: ModelEntry[], headers: ReadonlyMap<string, ModelHeader>): ModelEntry | undefined {
   const told = (m: ModelEntry) => {
     const header = headers.get(m.path)
-    return header && part.told(header)
+    return header && part.told(header, m)
   }
-  const files = entries.filter((m) => m.format !== 'folder')
-  return files.find((m) => m.kind === part.kind && (told(m) ?? part.named(m))) ?? files.find((m) => m.kind === 'other' && told(m))
+  return entries
+    .filter((m) => m.format !== 'folder' && (m.kind === part.kind ? (told(m) ?? part.named(m)) : m.kind === 'other' && told(m)))
+    .reduce<ModelEntry | undefined>((least, m) => (least && least.size <= m.size ? least : m), undefined)
 }
 
 /** The input channels of the weight `name`, its second dimension, when the header was read. */
@@ -193,7 +210,8 @@ function inputs(tensors: Tensors, name: string): number | undefined {
  * and Depth or Canny take the picture's latents in beside the noise, 384 and 128 channels where Flux.1 takes 64 (Flux.2
  * takes 128 too, of its own VAE); Kontext is told from Flux.1 dev only by name.
  */
-function fluxVariant(m: ModelEntry, tensors: Tensors): string | undefined {
+function fluxVariant(m: ModelEntry, header: ModelHeader | undefined): string | undefined {
+  const tensors = header?.tensors
   const channels = inputs(tensors, 'img_in.weight') ?? inputs(tensors, 'x_embedder.weight')
   const clip = !has(tensors, 'double_blocks') || has(tensors, 'vector_in.')
   if (named(m, /kontext/i)) return 'Flux Kontext'
@@ -208,22 +226,27 @@ function fluxVariant(m: ModelEntry, tensors: Tensors): string | undefined {
 /**
  * Flux.2's models other than klein 4B, by how wide the text they take is, which is their text encoder's: 7680 numbers a
  * word in klein 4B, 12288 in klein 9B, 15360 in dev. The one klein 4B was distilled from has its shapes, and needs many
- * more steps than the four it is run with here: only its name tells it.
+ * more steps than the four it is run with here: only words tell it, its own or those of where it came from.
  */
-function flux2Variant(m: ModelEntry, tensors: Tensors): string | undefined {
-  const width = inputs(tensors, 'txt_in.weight')
+function flux2Variant(m: ModelEntry, header: ModelHeader | undefined): string | undefined {
+  const width = inputs(header?.tensors, 'txt_in.weight')
   if (width === 12288) return 'FLUX.2 klein 9B'
   if (width === 15360) return 'FLUX.2 dev'
   if (width !== 7680) return '这个 Flux.2 模型'
-  return named(m, /base/i) ? 'FLUX.2 klein Base' : undefined
+  return named(m, /base/i) || /base/i.test(titleOf(header)) || cameAs(m, /klein[^/]*base/i) ? 'FLUX.2 klein Base' : undefined
 }
+
+/** What a klein is run as where neither the file nor where it came from says which of the two it is, but at most its name. */
+const asKlein4B = (m: ModelEntry, header: ModelHeader | undefined) =>
+  /klein/i.test(titleOf(header)) || cameAs(m, /klein/i) ? undefined : '按 klein 4B 运行'
 
 /**
  * Wan's models other than its text-to-video ones, which share their names: VACE has blocks of its own, image-to-video
  * takes the picture's latents in, 36 channels, and 2.2 TI2V 5B its own VAE's 48; the experts of 2.2 A14B are told from
  * 2.1's 14B only by name.
  */
-function wanVariant(m: ModelEntry, tensors: Tensors): string | undefined {
+function wanVariant(m: ModelEntry, header: ModelHeader | undefined): string | undefined {
+  const tensors = header?.tensors
   const channels = inputs(tensors, 'patch_embedding.weight')
   if (named(m, /vace/i) || has(tensors, 'vace_')) return 'Wan VACE'
   if (named(m, /ti2v/i) || channels === 48) return 'Wan 2.2 TI2V'
@@ -233,8 +256,8 @@ function wanVariant(m: ModelEntry, tensors: Tensors): string | undefined {
 }
 
 /** Qwen-Image-Edit from 2511 on takes the pictures it edits in at a time of their own, which its files mark. */
-const qwenEditVariant = (_: ModelEntry, tensors: Tensors) =>
-  has(tensors, '__index_timestep_zero__') ? undefined : 'Qwen-Image-Edit 2511 以外的版本'
+const qwenEditVariant = (_: ModelEntry, header: ModelHeader | undefined) =>
+  has(header?.tensors, '__index_timestep_zero__') ? undefined : 'Qwen-Image-Edit 2511 以外的版本'
 
 interface Family {
   name: string
@@ -254,7 +277,7 @@ interface Family {
   shift?: number
   /** What it needs of the card's memory at least, for one kept within what is free (memory.ts). */
   least?: Least
-  /** What it does, when not the catalog's; one that does not run here is listed for what it draws from words alone. */
+  /** What it does, when not the catalog's. */
   capabilities?: Capability[]
   imageInputs?: { mode: 'references'; maxImages: number }
   takes?: ModelChoice['takes']
@@ -264,8 +287,10 @@ interface Family {
    * names otherwise. ComfyUI-GGUF's files of these families are the diffusion model alone.
    */
   encoder?: string
-  /** What `m` is, said after 暂不支持, when it is a variant of the family this backend does not run. */
-  variant?: (m: ModelEntry, tensors: Tensors) => string | undefined
+  /** What `m` is, when it is a variant of the family this backend does not run. */
+  variant?: (m: ModelEntry, header: ModelHeader | undefined) => string | undefined
+  /** What it is taken for, said with it, where nothing tells which of two that run differently it is. */
+  taken?: (m: ModelEntry, header: ModelHeader | undefined) => string | undefined
 }
 
 /** Wan 2.1's sizes at 480p and 720p, at the 16 frames a second it was trained at, up to its 81 frames. */
@@ -308,8 +333,9 @@ const FAMILIES: Record<string, Family> = {
     capabilities: ['text-to-image', 'references', 'instruct-edit'],
     imageInputs: { mode: 'references', maxImages: 4 },
     takes: ['prompt', 'seed', 'size'],
-    limits: { pixels: { native: MEGAPIXEL, max: MEGAPIXEL } },
+    limits: { pixels: { native: MEGAPIXEL, max: MEGAPIXEL }, grid: 16 },
     variant: flux2Variant,
+    taken: asKlein4B,
   },
   'qwen-image-edit': {
     name: 'Qwen-Image-Edit',
@@ -372,12 +398,10 @@ export interface Model {
   pixels?: number
   /** What it needs of the card's memory at least, when it is kept within what is free. */
   least?: Least
-  /** What it needs, in words, when the machine's cards are too small for it. */
-  needs?: string
   /** The parts the library lacks, by name. */
   missing: string[]
-  /** What it is, said after 暂不支持, when it is a variant this backend does not run. */
-  unsupported?: string
+  /** Why it does not run here whatever the library has: a variant this backend does not run, or cards too small for it. */
+  unfit?: string
 }
 
 export interface Found {
@@ -396,6 +420,10 @@ export function tooSmallFor(id: string, devices: GpuDevice[] | undefined): strin
   const least = FAMILIES[id]?.least
   return least && tooSmall(devices, least)
 }
+
+/** Whether a model runs on the machine's `devices` that is too large for `some` of them alone. */
+export const runsMore = (devices: GpuDevice[], some: GpuDevice[]): boolean =>
+  Object.keys(FAMILIES).some((id) => tooSmallFor(id, some) && !tooSmallFor(id, devices))
 
 const READ: ReadonlySet<ModelKind> = new Set(['model', 'video', 'text-encoder', 'vae', 'other'])
 
@@ -433,7 +461,7 @@ export function choicesFrom(entries: ModelEntry[], headers: ReadonlyMap<string, 
     const { id, family } = of
     const tensors = header?.tensors
     const unsupported =
-      family.encoder && tensors && !has(tensors, family.encoder) ? `${family.name} 的单独扩散模型` : family.variant?.(m, tensors)
+      family.encoder && tensors && !has(tensors, family.encoder) ? `${family.name} 的单独扩散模型` : family.variant?.(m, header)
     const args = [family.option, m.path, ...(unsupported ? [] : (family.options ?? []))]
     const loras: Lora[] = []
     const missing: string[] = []
@@ -443,25 +471,25 @@ export function choicesFrom(entries: ModelEntry[], headers: ReadonlyMap<string, 
       if (!file) missing.push(part.name)
       else {
         if (part.option) args.push(part.option, file.path)
-        if (part.lora) loras.push({ file: file.path, ...part.lora })
+        if (part.lora) loras.push({ name: part.name, file: file.path, ...part.lora })
         bytes += file.size
       }
     }
     const { capabilities, imageInputs, takes, limits, steps, shift, least } = family
-    const needs = least && !unsupported ? tooSmall(devices, least) : undefined
-    const lacking = !unsupported && !needs && missing.length > 0
-    const said = unsupported ? [`暂不支持 ${unsupported}`] : needs ? [needs] : []
+    const needs = least && tooSmall(devices, least)
+    const unfit = unsupported ? `stable-diffusion.cpp 不能运行 ${unsupported}` : needs && `该模型${needs}`
+    const lacking = !unfit && missing.length > 0
+    const taken = unfit ? undefined : family.taken?.(m, header)
     if (id && !unsupported) found.has.add(id)
     found.models.push({
       id: m.path,
       name: m.card.name,
       tiers: ['standard'],
-      note: lacking ? lacks(missing) : [family.name, gib(m.size), ...said].join(' · '),
+      note: lacking ? lacks(missing) : [family.name, gib(m.size), ...(taken ? [taken] : [])].join(' · '),
       ...(lacking ? { lacking: missing } : {}),
       file: m.path,
       ...(id ? { family: id } : {}),
-      // One that does not run is listed for what it is, and no edit is to pick it as a model that can.
-      ...(capabilities ? { capabilities: unsupported || needs ? capabilities.filter((c) => c.startsWith('text-to-')) : capabilities } : {}),
+      ...(unfit ? { unfit, capabilities: [] } : capabilities ? { capabilities } : {}),
       ...(imageInputs ? { imageInputs: { ...imageInputs, maxImages: picturesOn(devices, imageInputs.maxImages) } } : {}),
       ...(takes ? { takes } : {}),
       ...(limits ? { limits } : {}),
@@ -469,7 +497,7 @@ export function choicesFrom(entries: ModelEntry[], headers: ReadonlyMap<string, 
     const run: Model = { name: m.card.name, kind: family.kind, args, bytes, grid: family.grid, distilled: !!family.distilled, missing }
     const sampled = { ...(steps ? { steps } : {}), ...(shift ? { shift } : {}), ...(loras.length ? { loras } : {}) }
     const own = { ...sampled, ...(limits?.pixels ? { pixels: limits.pixels.max } : {}), ...(least ? { least } : {}) }
-    found.runs.set(m.path, { ...run, ...own, ...(unsupported ? { unsupported } : {}), ...(needs ? { needs } : {}) })
+    found.runs.set(m.path, { ...run, ...own, ...(unfit ? { unfit } : {}) })
   }
   return found
 }

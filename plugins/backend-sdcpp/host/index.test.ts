@@ -96,7 +96,7 @@ const qwen = (lightning = 'qwen-image-edit-2511-lightning-4steps.safetensors') =
   return [
     part('qwen.gguf', gguf({ 'general.architecture': 'qwen_image' }, { __index_timestep_zero__: [0] }), { format: 'gguf' }),
     part('qwen-vl.gguf', gguf({ 'general.architecture': 'qwen2vl' }, { 'token_embd.weight': [152064, 3584] }), clip),
-    part('mmproj.gguf', gguf({ 'general.architecture': 'clip' }, { 'mm.2.weight': [3584, 5120] }), clip),
+    part('mmproj.gguf', gguf({ 'general.architecture': 'clip' }, { 'mm.2.weight': [3584, 5120], 'v.blk.0.ffn_gate.weight': [1] }), clip),
     part('qwen_image_vae.safetensors', safetensors({ 'decoder.conv1.weight': [384, 16, 3, 3, 3] }), { kind: 'vae' }),
     part(lightning, Buffer.from('lightning'), { kind: 'lora' }),
     part('qwen-image-edit-2511-multiple-angles.safetensors', Buffer.from('angles'), { kind: 'lora' }),
@@ -284,11 +284,11 @@ describe('runs', () => {
     [
       'FLUX.2 klein 4B, with its parts',
       KLEIN_PARTS,
-      ['--diffusion-model', KLEIN.path, '--llm', QWEN3.path, '--vae', FLUX2_VAE.path],
-      [card()],
+      ['--diffusion-model', KLEIN.path, '--llm', QWEN3.path, '--vae', FLUX2_VAE.path, '--max-vram', '5'],
+      [card(0.5)],
     ],
   ])('makes a picture with %s, starting sd-server with its files', async (_, library, args, devices) => {
-    const { backend, work } = await setUp('cpu', library, {}, devices)
+    const { backend, work } = await setUp(devices ? 'vulkan' : 'cpu', library, {}, devices)
     const made = await backend.generate(request({ model: library[0]!.path }), job())
 
     expect(made).toMatchObject({ seed: 5, outputs: [{ kind: 'image', mime: 'image/png', width: 64, height: 48 }] })
@@ -303,7 +303,7 @@ describe('runs', () => {
     ['three pictures to follow', { references: ['a', 'b', 'c'] }, ['a', 'b', 'c']],
     ['a picture to change as the words say', { task: 'instruct-edit', references: ['a'] }, ['a']],
   ])('asks FLUX.2 klein 4B for a picture from %s in its own four steps, without the settings it takes none of', async (_, asked, sent) => {
-    const { backend, work } = await setUp('cpu', KLEIN_PARTS, {}, [card()])
+    const { backend, work } = await setUp('vulkan', KLEIN_PARTS, {}, [card(0.5)])
     const references = await Promise.all(
       (asked.references ?? []).map(async (name) => {
         await writeFile(join(root, name), name)
@@ -340,13 +340,13 @@ describe('runs', () => {
       { task: 'camera-angle', params: { azimuth: 90, elevation: 30, distance: 1 }, width: 4032, height: 3024 },
       {
         prompt: '<sks> right side view elevated shot medium shot',
-        width: 1184,
-        height: 896,
+        width: 1152,
+        height: 864,
         lora: [LIGHTNING, { path: 'qwen-image-edit-2511-multiple-angles.safetensors', multiplier: 0.9 }],
       },
     ],
   ])('asks Qwen-Image-Edit-2511 for %s', async (_, asked, sent) => {
-    const { backend, work } = await setUp('cpu', qwen(), {}, [card()])
+    const { backend, work } = await setUp('vulkan', qwen(), {}, [card(0.5)])
     const [photo, other] = [join(root, 'photo'), join(root, 'other')]
     await Promise.all([writeFile(photo, 'photo'), writeFile(other, 'other')])
     const pictures = asked.task === 'camera-angle' ? { media: [photo], references: [other] } : { references: [photo, other] }
@@ -369,6 +369,13 @@ describe('runs', () => {
     expect(option).toBe('--lora-model-dir')
     expect((await readdir(folder!)).sort()).toEqual([LIGHTNING.path, 'qwen-image-edit-2511-multiple-angles.safetensors'])
     expect(await readFile(join(folder!, LIGHTNING.path), 'utf8')).toBe('lightning')
+  })
+
+  it('says which LoRA is gone when it was deleted since the library was looked through', async () => {
+    const library = qwen(join('gone', LIGHTNING.path))
+    const { backend } = await setUp('vulkan', library, {}, [card(0.5)])
+    await rm(join(MODELS, 'gone'), { recursive: true })
+    await expect(backend.generate(request({ model: join(MODELS, 'qwen.gguf') }), job())).rejects.toThrow('缺少 Lightning LoRA')
   })
 
   it('refuses a picture larger than FLUX.2 klein 4B draws, saying how large it may be', async () => {

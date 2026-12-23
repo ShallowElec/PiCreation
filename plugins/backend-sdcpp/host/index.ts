@@ -27,7 +27,7 @@ import type {
 import { CardFull, SdClient, type Job } from './client.ts'
 import { Engines, supervise, type Server } from './engine.ts'
 import { GIB, holds, inUse, neededFor, roomOn, tooLittle, WORKING, type Room } from './memory.ts'
-import { choicesFrom, lacks, wantsHeader, type Found, type Model } from './models.ts'
+import { choicesFrom, lacks, wantsHeader, type Found, type Lora, type Model } from './models.ts'
 import { withOffers } from './offers.ts'
 import { progressOf, SAMPLER_NAMES, SCHEDULER_NAMES, submission, type Extras, type Submission } from './request.ts'
 
@@ -262,8 +262,8 @@ class SdcppBackend implements Backend {
     const engine = this.#engines.engine()
     if (!engine) throw new Error(NO_ENGINE)
     const args = model?.args ?? []
-    const loras = (model?.loras ?? []).map((l) => l.file)
-    const asked = [...args, ...loras].join('\0')
+    const loras = model?.loras ?? []
+    const asked = [...args, ...loras.map((l) => l.file)].join('\0')
     const running = this.#running
     const same = running?.dir === engine.dir && running.model === asked
     if (same && (await this.#fits(running))) return running.ready()
@@ -280,17 +280,24 @@ class SdcppBackend implements Backend {
 
   /**
    * The folder all of `loras` are in, as sd-server takes them from one, and none that is a link to a file outside it:
-   * their own, else one of the plugin's with a second name for each.
+   * their own, else one of the plugin's with a second name for each. Throws that one is lacking which went after the
+   * library was last looked through.
    */
-  async #folderOf(loras: string[]): Promise<string> {
-    const own = await realpath(dirname(loras[0]!))
-    const files = await Promise.all(loras.map((file) => realpath(file)))
-    if (files.every((file, i) => file === join(own, basename(loras[i]!)))) return own
+  async #folderOf(loras: Lora[]): Promise<string> {
+    const files = await Promise.all(
+      loras.map(({ file, name }) =>
+        realpath(file).catch((error: NodeJS.ErrnoException) => {
+          throw error.code === 'ENOENT' ? new Error(lacks([name]), { cause: error }) : error
+        }),
+      ),
+    )
+    const own = await realpath(dirname(loras[0]!.file))
+    if (files.every((file, i) => file === join(own, basename(loras[i]!.file)))) return own
     const folder = join(this.#context.dataDir, 'loras')
     await rm(folder, { recursive: true, force: true })
     await mkdir(folder, { recursive: true })
     for (const [i, file] of files.entries()) {
-      const to = join(folder, basename(loras[i]!))
+      const to = join(folder, basename(loras[i]!.file))
       // A file on another disk cannot have one here.
       await link(file, to).catch(() => copyFile(file, to))
     }
@@ -356,8 +363,7 @@ class SdcppBackend implements Backend {
   /** Why `r` cannot run on `model`, in words for the user. */
   #unrunnable(r: GenerateRequest, model: Model | undefined): string | undefined {
     if (!model) return '未找到该模型的文件'
-    if (model.unsupported) return `stable-diffusion.cpp 暂不支持 ${model.unsupported}`
-    if (model.needs) return `该模型${model.needs}`
+    if (model.unfit) return model.unfit
     if (model.missing.length) return lacks(model.missing)
     if (r.kind !== model.kind) return `${model.name} 只能生成${model.kind === 'video' ? '视频' : '图片'}`
     if (r.task !== 'camera-angle' && r.width * r.height > (model.pixels ?? Infinity))

@@ -1129,6 +1129,17 @@ it.each([
   expect(page.tagged('input').map((i) => i['data-tip'])).toEqual(tips)
 })
 
+it('the size menu takes a size typed under 自定义 in multiples of the grid its model draws on, and says so', async () => {
+  const klein = { ...model('klein', 'local'), limits: { grid: 16, pixels: { native: 2 ** 20, max: 2 ** 20 } } }
+  const recipe = defaultRecipe({ model: 'klein', tier: 'high', width: 1024, height: 1000, count: 1 }, { ...offered, models: [] } as never)
+  const set = vi.fn()
+  const page = mount(<SizeItems model={klein as never} recipe={recipe} set={set} close={() => undefined} />)
+  expect(page.tagged('input').map((i) => i['data-tip'])).toEqual(['可填 64–1040，向下取到 16 的倍数', '可填 64–1024，向下取到 16 的倍数'])
+  await page.type('宽', '1000')
+  await page.press('宽', 'Enter')
+  expect(set).toHaveBeenCalledExactlyOnceWith({ width: 992 })
+})
+
 it('the 质量 menu of a model with 极速, 高 and 最高 lists every level in order, 标准 greyed as 不支持', () => {
   const sketch = { ...model('sketch', 'local'), tiers: ['reference', 'high', 'low'] }
   const offers = { models: [], samplers: [], schedulers: [], controls: [] }

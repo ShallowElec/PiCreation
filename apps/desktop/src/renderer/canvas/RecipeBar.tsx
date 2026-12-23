@@ -182,22 +182,23 @@ export function SizeItems({ model, recipe, mixed, set, close }: ItemsProps) {
   ]
 }
 
-/** The least side of a size, in px, as a recipe takes it, and the step sizes are typed in, which models draw in. */
+/** The least side of a size, in px, as a recipe takes it, and the step sizes are typed in for a model that names no grid. */
 const LEAST_SIDE = 64
 const SIDE_STEP = 8
 
 /**
  * 自定义 under the size chip's shapes: a width and a height typed in, each sent with Enter or on leaving it, the menu
- * staying open for the other. On multiples of SIDE_STEP, as models draw, rounded down, so within what `model` can
- * draw: its longest side, and its most pixels with the other side as it is, which each field's tip says.
+ * staying open for the other. On multiples of the grid `model` draws on, rounded down, so within what it can draw: its
+ * longest side, and its most pixels with the other side as it is, which each field's tip says.
  */
 function CustomSize({ model, recipe, set }: Pick<ItemsProps, 'model' | 'recipe' | 'set'>) {
   const side = Math.min(4096, model?.limits?.side ?? 4096)
   const most = model?.limits?.pixels?.max ?? Infinity
-  const upTo = (other: number) => Math.min(side, Math.floor(most / other / SIDE_STEP) * SIDE_STEP)
+  const step = model?.limits?.grid ?? SIDE_STEP
+  const least = Math.ceil(LEAST_SIDE / step) * step
+  const upTo = (other: number) => Math.min(side, Math.floor(most / other / step) * step)
   // The most a field reaches is the step at or under its limit, as a number typed past the step is rounded down.
-  const tip = (max: number) =>
-    `可填 ${LEAST_SIDE}–${LEAST_SIDE + Math.floor((max - LEAST_SIDE) / SIDE_STEP) * SIDE_STEP}，向下取到 ${SIDE_STEP} 的倍数`
+  const tip = (max: number) => `可填 ${least}–${least + Math.floor((max - least) / step) * step}，向下取到 ${step} 的倍数`
   const [widest, highest] = [upTo(recipe.height), upTo(recipe.width)]
   return (
     <div className="menu-custom">
@@ -205,9 +206,9 @@ function CustomSize({ model, recipe, set }: Pick<ItemsProps, 'model' | 'recipe' 
       <NumberField
         name="宽"
         value={recipe.width}
-        min={LEAST_SIDE}
+        min={least}
         max={widest}
-        step={SIDE_STEP}
+        step={step}
         tip={tip(widest)}
         onCommit={(width) => set({ width })}
       />
@@ -215,9 +216,9 @@ function CustomSize({ model, recipe, set }: Pick<ItemsProps, 'model' | 'recipe' 
       <NumberField
         name="高"
         value={recipe.height}
-        min={LEAST_SIDE}
+        min={least}
         max={highest}
-        step={SIDE_STEP}
+        step={step}
         tip={tip(highest)}
         onCommit={(height) => set({ height })}
       />

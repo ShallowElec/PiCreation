@@ -16,8 +16,8 @@ const entry = (path: string, rest: Partial<ModelEntry> = {}): ModelEntry => ({
   card: { name: basename(path) },
   ...rest,
 })
-const tensors = (shapes: Record<string, number[]>, architecture?: string): ModelHeader => ({
-  metadata: architecture ? { 'general.architecture': architecture } : {},
+const tensors = (shapes: Record<string, number[]>, architecture?: string, metadata: Record<string, string> = {}): ModelHeader => ({
+  metadata: { ...metadata, ...(architecture ? { 'general.architecture': architecture } : {}) },
   tensors: new Map(Object.entries(shapes)),
   whole: true,
 })
@@ -70,22 +70,29 @@ describe('the models sd-server runs', () => {
   // The tensors that tell the real files apart, as Comfy-Org, Black Forest Labs, comfyanonymous, city96, leejet and unsloth
   // publish them; a GGUF file outside a tool's folders is of no kind.
   const ofNoKind = { kind: 'other', format: 'gguf' } as const
-  const flux2 = (width: number, architecture?: string): ModelHeader =>
+  const flux2 = (width: number, architecture?: string, metadata?: Record<string, string>): ModelHeader =>
     tensors(
       { 'double_blocks.0.x': [1], 'double_stream_modulation_img.lin.weight': [6 * width], 'txt_in.weight': [3072, width] },
       architecture,
+      metadata,
     )
   const KLEIN = entry('/m/klein.gguf', ofNoKind)
   const QWEN = entry('/m/qwen-edit.gguf', ofNoKind)
   /** What its files from 2511 on have, and Qwen-Image's do not, beside the names both have. */
   const from2511 = { 'transformer_blocks.0.x': [1], __index_timestep_zero__: [0] }
+  const READER = { 'token_embd.weight': [152064, 3584] }
+  const EYES = { 'mm.2.weight': [3584, 5120], 'v.blk.0.ffn_gate.weight': [3420, 1280] }
   const LIBRARY: [ModelEntry, ModelHeader][] = [
     [KLEIN, flux2(7680)],
     [QWEN, tensors(from2511, 'qwen_image')],
     [entry('/m/qwen2.5-3b.gguf', ofNoKind), tensors({ 'token_embd.weight': [151936, 2048] }, 'qwen2vl')],
-    [entry('/m/encoder.gguf', ofNoKind), tensors({ 'token_embd.weight': [152064, 3584] }, 'qwen2vl')],
+    [entry('/m/2-7b.gguf', ofNoKind), tensors(READER, 'qwen2vl', { 'general.name': 'Qwen2 VL 7B Instruct' })],
+    [entry('/m/Qwen2-VL-7B-Instruct-Q4_K_M.gguf', ofNoKind), tensors(READER, 'qwen2vl')],
+    [entry('/m/encoder-f16.gguf', { ...ofNoKind, size: 2 ** 34 }), tensors(READER, 'qwen2vl')],
+    [entry('/m/encoder.gguf', ofNoKind), tensors(READER, 'qwen2vl', { 'general.name': 'Qwen2.5 VL 7B Instruct' })],
+    [entry('/m/2-7b-eyes.gguf', ofNoKind), tensors({ 'mm.2.weight': [3584, 5120] }, 'clip')],
     [entry('/m/3b-eyes.gguf', ofNoKind), tensors({ 'mm.2.weight': [2048, 5120] }, 'clip')],
-    [entry('/m/eyes.gguf', ofNoKind), tensors({ 'mm.2.weight': [3584, 5120] }, 'clip')],
+    [entry('/m/eyes.gguf', ofNoKind), tensors(EYES, 'clip')],
     [entry('/m/qwen3-vl.gguf', ofNoKind), tensors({ 'token_embd.weight': [151936, 2560] }, 'qwen3vl')],
     [entry('/m/qwen3-8b.gguf', ofNoKind), tensors({ 'token_embd.weight': [151936, 4096] }, 'qwen3')],
     [
@@ -119,7 +126,7 @@ describe('the models sd-server runs', () => {
     ['FLUX.2 klein 4B', KLEIN, ['/m/qwen_3_4b.safetensors', '/m/flux2-vae.safetensors']],
     ['Wan', WAN, ['/m/umt5.gguf', '/m/wan-vae.safetensors']],
     ['Qwen-Image-Edit-2511', QWEN, ['/m/encoder.gguf', '/m/eyes.gguf', '/m/qwen_image_vae.safetensors']],
-  ])('tells the parts of %s by their headers from those of another family with names like theirs', (_, model, parts) => {
+  ])('tells the parts of %s by their headers from those of another family, and takes the smallest that fits', (_, model, parts) => {
     const headers = new Map([...HEADERS, ...LIBRARY.map(([m, header]): [string, ModelHeader] => [m.path, header])])
     const run = choicesFrom([model, ...LIBRARY.map(([m]) => m)], headers).runs.get(model.path)
     expect(run!.args.filter((arg) => arg.startsWith('/'))).toEqual([model.path, ...parts])
@@ -138,14 +145,13 @@ describe('the models sd-server runs', () => {
     expect(run).toMatchObject({ steps: 4, shift: 3, grid: 32, missing: [], bytes: 6 * 2 ** 30 })
     expect(run.args.join(' ')).toContain('--model-args qwen_image_zero_cond_t=true')
     expect(run.loras).toEqual([
-      { file: `/m/${loras[3]}.safetensors`, strength: 1 },
-      { file: `/m/${loras[4]}.safetensors`, strength: 0.9, task: 'camera-angle' },
+      { name: 'Lightning LoRA', file: `/m/${loras[3]}.safetensors`, strength: 1 },
+      { name: 'Multiple-Angles LoRA', file: `/m/${loras[4]}.safetensors`, strength: 0.9, task: 'camera-angle' },
     ])
   })
 
-  it('offers Qwen-Image-Edit-2511 for instructions and other angles, but on too small a card for neither', () => {
-    const offered = (gb: number) => choicesFrom([QWEN], ALL, [card(gb)]).models
-    expect(offered(8)).toEqual([
+  it('offers Qwen-Image-Edit-2511 for instructions and other angles', () => {
+    expect(choicesFrom([QWEN], ALL, [card(8)]).models).toEqual([
       expect.objectContaining({
         family: 'qwen-image-edit',
         capabilities: ['instruct-edit', 'camera-angle'],
@@ -154,17 +160,16 @@ describe('the models sd-server runs', () => {
         lacking: ['Qwen2.5-VL 7B', 'Qwen2.5-VL 7B mmproj', 'Qwen-Image VAE', 'Lightning LoRA', 'Multiple-Angles LoRA'],
       }),
     ])
-    expect(offered(6)).toEqual([expect.objectContaining({ capabilities: [], note: 'Qwen-Image-Edit · 1.0 GB · 需要 8 GB 显存' })])
   })
 
   it('offers FLUX.2 klein 4B to draw from words and pictures and to edit, with no setting it was not made for', () => {
-    expect(choicesFrom([KLEIN], new Map(LIBRARY.map(([m, header]) => [m.path, header]))).models).toEqual([
+    expect(choicesFrom([KLEIN], ALL).models).toEqual([
       expect.objectContaining({
         family: 'flux2',
         capabilities: ['text-to-image', 'references', 'instruct-edit'],
         imageInputs: { mode: 'references', maxImages: 4 },
         takes: ['prompt', 'seed', 'size'],
-        limits: { pixels: { native: 2 ** 20, max: 2 ** 20 } },
+        limits: { pixels: { native: 2 ** 20, max: 2 ** 20 }, grid: 16 },
         lacking: ['Qwen3 4B', 'Flux.2 VAE'],
         note: '缺少 Qwen3 4B、Flux.2 VAE：在「模型库」中下载或导入',
       }),
@@ -177,28 +182,32 @@ describe('the models sd-server runs', () => {
     ['on a card of 6 GB, following up to three', [card(6)], 3],
     ['on a Mac with 16 GB', [card(16, MAC)], 4],
   ])('edits with FLUX.2 klein 4B %s', (_, devices, maxImages) => {
-    const { models, runs } = choicesFrom(
-      LIBRARY.map(([m]) => m),
-      new Map(LIBRARY.map(([m, header]) => [m.path, header])),
-      devices,
-    )
-    const model = models.find((m) => m.id === KLEIN.path)
-    expect(model).toMatchObject({
-      capabilities: expect.arrayContaining(['instruct-edit']),
-      imageInputs: { maxImages },
-      note: 'Flux.2 · 1.0 GB',
-    })
-    expect(runs.get(KLEIN.path)!.needs).toBeUndefined()
+    const library = LIBRARY.map(([m]) => m)
+    const model = choicesFrom(library, ALL, devices).models.find((m) => m.id === KLEIN.path)
+    expect(model).toMatchObject({ capabilities: expect.arrayContaining(['instruct-edit']), imageInputs: { maxImages } })
+    expect(model).not.toHaveProperty('unfit')
   })
 
-  it.each<[string, GpuDevice[], string]>([
-    ['a card of 4 GB', [card(4)], '需要 6 GB 显存'],
-    ['no card', [], '需要 6 GB 显存'],
-    ['a Mac with 8 GB', [card(8, MAC)], '需要 16 GB 内存'],
-  ])('lists FLUX.2 klein 4B on a machine with %s by what it needs, and offers it for no edit', (_, devices, needs) => {
-    const { models, runs } = choicesFrom([KLEIN], new Map(LIBRARY.map(([m, header]) => [m.path, header])), devices)
-    expect(models).toEqual([expect.objectContaining({ capabilities: ['text-to-image'], note: `Flux.2 · 1.0 GB · ${needs}` })])
-    expect(runs.get(KLEIN.path)!.needs).toBe(needs)
+  it.each<[string, Partial<ModelEntry>, Record<string, string>, string]>([
+    ['nothing says which klein it is', {}, {}, 'Flux.2 · 1.0 GB · 按 klein 4B 运行'],
+    ['its header says so', {}, { 'general.name': 'FLUX.2 klein 4B' }, 'Flux.2 · 1.0 GB'],
+    ['it came from its page', { source: { page: 'https://huggingface.co/x/FLUX.2-klein-4B-GGUF' } }, {}, 'Flux.2 · 1.0 GB'],
+  ])('notes on a model of the shapes klein 4B and Base share what it is run as, where %s', (_, rest, metadata, note) => {
+    const headers = new Map(ALL).set(KLEIN.path, flux2(7680, undefined, metadata))
+    const library = [{ ...KLEIN, ...rest }, ...LIBRARY.slice(1).map(([m]) => m)]
+    expect(choicesFrom(library, headers).models.find((m) => m.id === KLEIN.path)?.note).toBe(note)
+  })
+
+  it.each<[string, ModelEntry, GpuDevice[], string]>([
+    ['FLUX.2 klein 4B on a machine with a card of 4 GB', KLEIN, [card(4)], '该模型需要 6 GB 显存'],
+    ['FLUX.2 klein 4B on a machine with no card', KLEIN, [], '该模型需要 6 GB 显存'],
+    ['FLUX.2 klein 4B on a Mac with 8 GB', KLEIN, [card(8, MAC)], '该模型需要 16 GB 内存'],
+    ['Qwen-Image-Edit-2511 on a machine with a card of 6 GB', QWEN, [card(6)], '该模型需要 8 GB 显存'],
+  ])('lists %s as unfit, and for nothing it could do', (_, model, devices, unfit) => {
+    const found = choicesFrom([model], ALL, devices)
+    expect(found.models).toEqual([expect.objectContaining({ capabilities: [], unfit })])
+    expect(found.models[0]).not.toHaveProperty('lacking')
+    expect(found.runs.get(model.path)!.unfit).toBe(unfit)
   })
 
   it('makes videos with a Wan GGUF, which the library takes for a picture model by its folder', () => {
@@ -288,6 +297,18 @@ describe('the models sd-server runs', () => {
       'FLUX.2 klein Base',
     ],
     [
+      'the model klein 4B was distilled from, by its title',
+      entry('/m/x.safetensors', { architecture: 'flux2' }),
+      flux2(7680, undefined, { 'modelspec.title': 'FLUX.2 [klein] 4B Base' }),
+      'FLUX.2 klein Base',
+    ],
+    [
+      'the model klein 4B was distilled from, by its address',
+      entry('/m/x.gguf', { ...ofNoKind, source: { url: 'https://example.com/FLUX.2-klein-base-4B-GGUF/resolve/main/x.gguf' } }),
+      flux2(7680),
+      'FLUX.2 klein Base',
+    ],
+    [
       'Flux.3, by its picture input',
       entry('/m/flux3-image-klein.gguf', ofNoKind),
       tensors({ 'emb_in.image.weight': [3072, 128] }),
@@ -300,10 +321,10 @@ describe('the models sd-server runs', () => {
       tensors({ 'double_blocks.0.x': [1], 'vector_in.x': [1], 'img_in.weight': [3072, 128] }),
       'Flux Depth 和 Canny',
     ],
-  ])('lists %s as not run yet, and does not run it', (_, model, header, what) => {
+  ])('lists %s as unfit, and does not run it', (_, model, header, what) => {
     const found = choicesFrom([model, ...PARTS], new Map(header ? [[model.path, header]] : []))
-    expect(found.models[0]!.note).toContain(`暂不支持 ${what}`)
-    expect(found.models[0]!.capabilities ?? []).not.toContain('instruct-edit')
-    expect(found.runs.get(model.path)).toMatchObject({ unsupported: what, args: [expect.any(String), model.path] })
+    const unfit = `stable-diffusion.cpp 不能运行 ${what}`
+    expect(found.models[0]).toMatchObject({ capabilities: [], unfit })
+    expect(found.runs.get(model.path)).toMatchObject({ unfit, args: [expect.any(String), model.path] })
   })
 })
