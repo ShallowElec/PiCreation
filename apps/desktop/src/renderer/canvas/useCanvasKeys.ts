@@ -195,8 +195,8 @@ interface KeyTargets {
   moveStep(by: -1 | 1): void
   page: EditPage | null
   fitEdit(): void
-  /** Presses the picture panel's main button. */
-  applyStep(): void
+  /** Presses the picture panel's bright button. */
+  pressBright(): void
   /** Holds the edited picture's chosen step's other side up to compare, or lets it go. */
   holdCompare(held: boolean): void
   compare(): void
@@ -236,10 +236,11 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       focusPrevious: () => focus?.step(-1, HISTORY),
       focusNext: () => focus?.step(1, HISTORY),
       focusUse: () => focus?.use(),
-      runOpen: () => (t.page ? t.applyStep() : view.open && t.runPicture(view.open.node)),
+      runOpen: () => (t.page ? t.pressBright() : view.open && t.runPicture(view.open.node)),
       previousStep: () => t.chooseStepBy(-1),
       nextStep: () => t.chooseStepBy(1),
-      applyStep: () => t.applyStep(),
+      // Enter only ends what costs nothing: a run is asked for by ⌘/Ctrl+Enter or its button.
+      putToolAway: () => t.page?.instant && t.page.do.putAway(),
       stepEarlier: () => t.moveStep(-1),
       stepLater: () => t.moveStep(1),
       compareStep: (e) => {
@@ -266,7 +267,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
         else if (selected.size) void act.removeCards(store, [...selected])
       },
       run: () => {
-        if (t.page) return t.applyStep()
+        if (t.page) return t.pressBright()
         // The new picture being written is the one in hand, whatever was selected before it.
         if (t.draftRun.current) t.draftRun.current()
         else if (solo) t.runPicture(solo)

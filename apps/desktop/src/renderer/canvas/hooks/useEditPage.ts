@@ -3,6 +3,7 @@ import { readImage, stepChain, type ImageParams } from '@picreation/kernel/share
 import { resultsOf, stepsOf, type Step } from '@picreation/kernel/shared/steps'
 import { useEffect, useMemo, useRef } from 'react'
 import * as act from '../../actions'
+import { explain } from '../../actions/commands'
 import { holds, personOf, useStore, type Store } from '../../store'
 import {
   frames,
@@ -87,6 +88,24 @@ interface EditActs {
   putAway(): boolean
 }
 
+/**
+ * Runs step `step` of picture `id` by itself, once nothing runs on the picture: the kernel starts nothing on one that
+ * does, and the step is changed again while the change before runs. One already run with what it is set to runs no more.
+ */
+async function runFree(store: Store, id: string, step: string): Promise<void> {
+  const { documentId } = store.state
+  await new Promise<void>((idle) => {
+    const look = () => {
+      if (isBusy(store.state.runs.get(id))) return
+      stop()
+      idle()
+    }
+    const stop = store.subscribe(look)
+    look()
+  })
+  if (store.state.documentId === documentId) await act.runSteps(id, step, { free: true })
+}
+
 /** What the page of `editing` holds or looks at, everything done there, and what it shows; null while none is open. */
 export function useEditPage(store: Store, { editing, editingRef, setEditing }: EditingState, kinds: StepKinds): EditPage | null {
   const id = editing?.node ?? ''
@@ -126,7 +145,7 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
         const p = readImage(store.state.doc.nodes[id])
         const { page, kinds, who } = latest.current
         const c = kind === undefined ? undefined : kinds.get(kind)
-        if (!p || !c || step === null) return false
+        if (!p || !c || step === null) throw new Error('这一步已被移除')
         const { version } = c.data
         const here = page?.link?.step.id === step ? page : null
         const runs = !!here?.instant && holds(store.state, 'run')
@@ -156,9 +175,9 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
               },
               visit,
             )
-        if (!outcome.ok || !(await store.received(documentId, outcome.rev))) return false
-        if (runs) await act.runSteps(id, step, { free: true })
-        return true
+        if (!outcome.ok) throw new Error(explain(outcome))
+        if (!(await store.received(documentId, outcome.rev))) throw new Error('连接已断开，更改还没有保存')
+        if (runs) void runFree(store, id, step)
       }),
     [store, id, step, kind, after, start],
   )

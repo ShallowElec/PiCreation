@@ -1,10 +1,11 @@
 import type { Step } from '@picreation/kernel/shared/steps'
+import { inWords } from '../actions/commands'
 import { randomId } from '../bridge'
 
 type Settings = Step['settings']
 
-/** Sends settings of one step; true once the page's own copy of the document has them. */
-type Put = (settings: Settings, visit: string | undefined) => Promise<boolean>
+/** Sends settings of one step; done once the page's own copy of the document has them, and fails with why it has not. */
+type Put = (settings: Settings, visit: string | undefined) => Promise<void>
 
 /** How long, in ms, after the last key what was typed is sent. */
 const TYPED_AFTER_MS = 300
@@ -16,10 +17,18 @@ export interface Sending {
   last: Promise<unknown>
 }
 
+/** A file painted for setting `key` that is not in the project, why, and what stores it again. */
+interface Lost {
+  key: string
+  why: string
+  again: () => Promise<unknown>
+}
+
 /**
  * Sends what is set of one step on a picture's page. Words go a moment after the last key, all of one visit of their
  * field as one undo step; anything else goes at once. What the page's document lacks yet is kept here (`patch`): the
  * panel shows it, and the button waits until none is left (`flush`), so a run takes the words typed right before it.
+ * What did not get there says so (`problem`) until it does: the button tries again, and runs nothing without it.
  */
 export class StepWriter {
   /** Set here and not in the page's document yet. */
@@ -29,6 +38,8 @@ export class StepWriter {
   #visit: string | undefined
   #timer: ReturnType<typeof setTimeout> | undefined
   readonly #files = new Set<Promise<unknown>>()
+  #lost: Lost | undefined
+  #refused: string | undefined
   readonly #listeners = new Set<() => void>()
   readonly #sending: Sending
   readonly #put: Put
@@ -40,6 +51,9 @@ export class StepWriter {
 
   /** The same object until it changes. */
   readonly patch = (): Settings => this.#patch
+
+  /** Why something set here is not in the document, in words for the person; undefined while all of it is or goes there. */
+  readonly problem = (): string | undefined => this.#lost?.why ?? this.#refused
 
   readonly subscribe = (listener: () => void): (() => void) => {
     this.#listeners.add(listener)
@@ -69,28 +83,41 @@ export class StepWriter {
   /** Takes `settings` set at once, by a press, a drag let go or a stroke. */
   set(settings: Settings): void {
     this.leave()
+    if (this.#lost && this.#lost.key in settings) this.#lost = undefined
     this.#unsent = { ...this.#unsent, ...settings }
     this.#keep({ ...this.#patch, ...settings })
     this.#send()
   }
 
-  /** Holds the button until `file` is stored, as a painted mask is before its name can be set. */
-  wait(file: Promise<unknown>): void {
+  /**
+   * Holds the button until `file` is stored, as a painted mask is before its name can be set as `key`; `again` stores
+   * it another time should it fail.
+   */
+  wait(key: string, file: Promise<unknown>, again: () => Promise<unknown>): void {
     // A new mask can cancel an outstanding object selection. Only the run waits for it, never the next setting.
     this.#files.add(file)
-    const remove = () => this.#files.delete(file)
-    void file.then(remove, remove)
+    void file
+      .catch((error: unknown) => {
+        this.#lost = { key, why: inWords(error), again }
+        this.#tell()
+      })
+      .finally(() => this.#files.delete(file))
   }
 
-  /** Sends what is left and waits for all of it; whether the page's document has everything set here. */
+  /** Sends what is left, and what failed once more, and waits for all of it; whether the page's document has everything set here. */
   async flush(): Promise<boolean> {
     this.leave()
+    const lost = this.#lost
+    if (lost) {
+      this.#lost = undefined
+      this.wait(lost.key, lost.again(), lost.again)
+    }
     let last
     do {
       last = this.#sending.last
-      await Promise.all([last, ...this.#files])
+      await Promise.allSettled([last, ...this.#files])
     } while (last !== this.#sending.last || this.#files.size)
-    return this.#patch === NONE
+    return this.#patch === NONE && !this.#lost
   }
 
   #send(): void {
@@ -100,15 +127,25 @@ export class StepWriter {
     this.#unsent = NONE
     const visit = this.#visit
     this.#sending.last = this.#sending.last.then(async () => {
-      if (await this.#put(settings, visit)) {
+      try {
+        await this.#put(settings, visit)
+        this.#refused = undefined
         const left = Object.entries(this.#patch).filter(([key, value]) => !(key in settings) || settings[key] !== value)
         this.#keep(left.length ? Object.fromEntries(left) : NONE)
-      } else this.#unsent = { ...settings, ...this.#unsent }
+      } catch (error) {
+        this.#refused = inWords(error)
+        this.#unsent = { ...settings, ...this.#unsent }
+        this.#tell()
+      }
     })
   }
 
   #keep(patch: Settings): void {
     this.#patch = patch
+    this.#tell()
+  }
+
+  #tell(): void {
     for (const listener of this.#listeners) listener()
   }
 }

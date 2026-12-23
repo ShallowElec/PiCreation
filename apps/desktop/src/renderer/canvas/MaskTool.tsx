@@ -10,7 +10,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { assetUrl } from '@picreation/kernel/shared/api'
 import type { ObjectPoint } from '@picreation/kernel/shared/calls/document'
 import * as act from '../actions'
-import { reason } from '../actions/commands'
+import { inWords } from '../actions/commands'
 import { api } from '../bridge'
 import { underWay } from './gesture'
 import { useView, type View } from './view'
@@ -161,15 +161,20 @@ function endObject(object: RefObject<Selecting | null>, asked: RefObject<number>
   if (state.status) update({ status: null })
 }
 
-/** Stores what `canvas` shows in the project as a PNG; its asset id, or nothing when that failed, which a toast says. */
-async function store(canvas: HTMLCanvasElement): Promise<string | void> {
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
-  if (!blob) return undefined
-  return api.importImage(new Uint8Array(await blob.arrayBuffer())).catch(act.failed)
+/** Stores what `canvas` shows in the project as a PNG; its asset id. A failure is said in a toast, and passed on. */
+async function store(canvas: HTMLCanvasElement): Promise<string> {
+  try {
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
+    if (!blob) throw new Error('选区太大，没有保存')
+    return await api.importImage(new Uint8Array(await blob.arrayBuffer()))
+  } catch (error) {
+    act.failed(error)
+    throw error
+  }
 }
 
 /** Mask `mask` (null: nothing selected) of a `width` × `height` picture the other way round, stored as a new asset. */
-export async function invertMask(mask: string | null, width: number, height: number): Promise<string | void> {
+export async function invertMask(mask: string | null, width: number, height: number): Promise<string> {
   const data = mask ? await pixelsOf(mask, width, height) : new Uint8ClampedArray(width * height * 4)
   const canvas = document.createElement('canvas')
   canvas.width = width
@@ -202,8 +207,8 @@ export function MaskTool({
   source: string
   mask: string | null
   onMask(mask: string): void
-  /** Hears each change to the mask that is still to be stored, which ends once `onMask` had it. */
-  onStoring(file: Promise<unknown>): void
+  /** Hears each change to the mask that is still to be stored, which ends once `onMask` had it, and what stores it again. */
+  onStoring(file: Promise<unknown>, again: () => Promise<unknown>): void
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const { mode, size, sizing, erase } = useMaskTool()
@@ -271,10 +276,15 @@ export function MaskTool({
     const el = canvas.current
     if (!el) return
     const n = ++stores.current
-    const asset = await store(el)
-    if (!asset || n !== stores.current) return
-    stored.current = asset
-    latest.current(asset)
+    try {
+      const asset = await store(el)
+      if (n !== stores.current) return
+      stored.current = asset
+      latest.current(asset)
+    } catch (error) {
+      // A later store has all this one had.
+      if (n === stores.current) throw error
+    }
   }
   const at = (e: React.PointerEvent): Point => {
     const box = e.currentTarget.getBoundingClientRect()
@@ -331,14 +341,15 @@ export function MaskTool({
       if (n !== asked.current) return
       ctx.putImageData(new ImageData(mergeObject(now.before.data, found, now.erase), width, height), 0, 0)
       update({ status: null })
-      await save()
     } catch (error) {
       if (n !== asked.current) return
       // The object stays as its last answer drew it; a click that found nothing is not one of its points.
       now.points = now.points.filter((q) => q !== point)
       setPicked({ points: now.points, erase: now.erase })
-      update({ status: { text: reason(error), bad: true } })
+      update({ status: { text: inWords(error), bad: true } })
+      return
     }
+    await save()
   }
 
   /**
@@ -352,10 +363,10 @@ export function MaskTool({
     // A press that began elsewhere painted nothing here, so there is nothing to store.
     if (mode === 'brush' && last.current) {
       last.current = null
-      onStoring(save())
+      onStoring(save(), save)
     } else if (lasso) {
       setLasso(null)
-      if (whole && fill(lasso)) onStoring(save())
+      if (whole && fill(lasso)) onStoring(save(), save)
     }
   }
 
@@ -382,7 +393,7 @@ export function MaskTool({
         if (e.button !== 0) return
         e.stopPropagation()
         if (mode === 'object') {
-          onStoring(pick(e))
+          onStoring(pick(e), save)
           return
         }
         endObject(object, asked)

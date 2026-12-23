@@ -72,7 +72,7 @@ export const APP_COMMANDS = [
   { id: 'runOpen', title: '生成这张图片', category: '聚焦', effect: 'run', when: 'scope.run' },
   { id: 'previousStep', title: '上一个步骤', category: '编辑', effect: 'read' },
   { id: 'nextStep', title: '下一个步骤', category: '编辑', effect: 'read' },
-  { id: 'applyStep', title: '应用编辑', category: '编辑', effect: 'run', when: 'scope.run' },
+  { id: 'putToolAway', title: '完成', category: '编辑', effect: 'read' },
   { id: 'stepEarlier', title: '前移所选步骤', category: '编辑', effect: 'edit', when: 'scope.edit' },
   { id: 'stepLater', title: '后移所选步骤', category: '编辑', effect: 'edit', when: 'scope.edit' },
   { id: 'compareStep', title: '按住对比编辑前后', category: '编辑', effect: 'read' },
@@ -176,8 +176,8 @@ export const APP_KEYBINDINGS = [
   // open with the focus view, which ranks the same and has the arrows too; `!depth` says so.
   bind('previousStep', ['ArrowLeft'], 'edit && !depth'),
   bind('nextStep', ['ArrowRight'], 'edit && !depth'),
-  // Enter applies the chosen step, as an image editor applies a crop; `!depth` as for the arrows.
-  bind('applyStep', ['Enter'], 'edit && !depth'),
+  // Enter ends a tool that works at once, as an image editor ends a crop; `!depth` as for the arrows.
+  bind('putToolAway', ['Enter'], 'edit && !depth'),
   bind('stepEarlier', ['['], 'edit'),
   bind('stepLater', [']'], 'edit'),
   bind('compareStep', ['\\'], 'edit'),

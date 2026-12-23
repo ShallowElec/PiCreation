@@ -41,7 +41,7 @@ const WORDED = /^[^：]*(参数|设置)无效：/
 const STEP_BY_STEP = '之后又改过项目，请用工具栏的「撤销」逐步撤销'
 
 /** A failure in words for the user; the core's own messages are for developers and stay in the log. */
-function explain(outcome: Extract<Outcome, { ok: false }>): string {
+export function explain(outcome: Extract<Outcome | Declined, { ok: false }>): string {
   if (outcome.code === 'invalid_args' && WORDED.test(outcome.message)) return outcome.message
   if (outcome.code === 'stale') return '项目刚被改过，请再试一次'
   if (outcome.code === 'other_step') return STEP_BY_STEP
@@ -80,18 +80,25 @@ const SYSTEM_ERRORS: Record<string, string> = {
 }
 
 /**
- * Says in a toast why a call to the kernel or the shell failed: the kernel's and the plugins' words as they are, and in
+ * Why a call to the kernel or the shell failed, in words for the user: the kernel's and the plugins' as they are, and in
  * their place a system error in words or, for an error with no Chinese in it, such as the browser's 「Failed to fetch」,
- * that it did not go through, the error's own words behind 「详情」 and in 日志, under the page's lines as a warning: the
- * toast has told the person, so the log keeps the words without counting them as a new error.
+ * that it did not go through.
+ */
+export function inWords(error: unknown): string {
+  const text = reason(error)
+  return SYSTEM_ERRORS[/\b(E[A-Z_]{3,})\b/.exec(text)?.[1] ?? ''] ?? (/\p{Script=Han}/u.test(text) ? text : '操作未完成，请重试')
+}
+
+/**
+ * Says in a toast why a call to the kernel or the shell failed (`inWords`), an error's own words behind 「详情」 and in
+ * 日志, under the page's lines as a warning: the toast has told the person, so the log keeps the words without counting
+ * them as a new error.
  */
 export function failed(error: unknown): void {
   console.error(error)
-  const text = reason(error)
-  const plain =
-    SYSTEM_ERRORS[/\b(E[A-Z_]{3,})\b/.exec(text)?.[1] ?? ''] ?? (/\p{Script=Han}/u.test(text) ? undefined : '操作未完成，请重试')
-  if (plain) {
-    toast(plain, 8000, undefined, text)
+  const [text, words] = [reason(error), inWords(error)]
+  if (words !== text) {
+    toast(words, 8000, undefined, text)
     logPage('toast', text, 'warn')
   } else toast(text)
 }

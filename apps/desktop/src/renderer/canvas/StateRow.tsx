@@ -181,33 +181,22 @@ function useStepDrag(store: Store, id: string, steps: readonly Step[], row: Reac
 export function StateRow({
   store,
   id,
-  chosen,
-  open,
+  ...props
 }: {
   store: Store
   id: string
   /** The state the page shows: a step, or null for the picture as made; none on the canvas. */
   chosen?: string | null
   open: ((step: string | null) => void) | undefined
+  /** Sends what is set on the page and not in the document yet, before a run; whether it is all there. */
+  flush?: () => Promise<boolean>
 }) {
   const node = useStore(store, (s) => s.doc.nodes[id])
   const p = readImage(node)
-  return p ? <States store={store} id={id} p={p} chosen={chosen} open={open} /> : null
+  return p ? <States store={store} id={id} p={p} {...props} /> : null
 }
 
-function States({
-  store,
-  id,
-  p,
-  chosen,
-  open,
-}: {
-  store: Store
-  id: string
-  p: ImageParams
-  chosen: string | null | undefined
-  open: ((step: string | null) => void) | undefined
-}) {
+function States({ store, id, p, chosen, open, flush }: Parameters<typeof StateRow>[0] & { p: ImageParams }) {
   const run = useStore(store, (s) => s.runs.get(id))
   const same = useStore(store, (s) => remakesSame(s.doc, id))
   const behind = useStore(store, (s) => isStale(freshness(s.doc, id)))
@@ -281,7 +270,7 @@ function States({
           )
         })}
       </div>
-      <UpdateAll store={store} id={id} links={links} checks={checks} run={run} />
+      <UpdateAll store={store} id={id} links={links} checks={checks} run={run} flush={flush} />
     </div>
   )
 }
@@ -383,12 +372,17 @@ function UpdateAll({
   links,
   checks,
   run,
+  flush = async () => {
+    await store.settled()
+    return true
+  },
 }: {
   store: Store
   id: string
   links: FrameLink[]
   checks: StepChecks['checks']
   run: RunState | undefined
+  flush: (() => Promise<boolean>) | undefined
 }) {
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const stopped = useStopped(store, id)
@@ -412,7 +406,7 @@ function UpdateAll({
       onClick={() => {
         if (stop === 0) return
         // A change just made on the page, such as the words the press took the focus from, is in first.
-        void Promise.resolve(store.settled()).then(() => act.runSteps(id))
+        void flush().then((all) => (all ? act.runSteps(id) : undefined))
       }}
     >
       <Again />

@@ -74,10 +74,10 @@ describe('matchKey', () => {
     ['F, which shows only the liked pictures, as in review', press('f'), on('canvas', 'selection'), 'onlyLiked'],
     ['Shift+G on a selection, which opens its grid of settings', press('G', { shiftKey: true }), on('canvas', 'selection'), 'sweep'],
     [
-      'Enter while editing, which applies the chosen step rather than open focus over it',
+      'Enter while editing, which puts away a tool that works at once rather than open focus over it',
       press('Enter'),
       on('canvas', 'selection', 'edit'),
-      'applyStep',
+      'putToolAway',
     ],
     ['C', press('c'), on('canvas', 'selection'), 'compare'],
     ['R', press('r'), on('canvas', 'selection'), 'review'],

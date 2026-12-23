@@ -134,7 +134,7 @@ export function ScreenLayer({
                 </button>
               )}
               <EditRail store={store} page={page} kinds={kinds} />
-              <StateRow store={store} id={page.node} chosen={page.at.card} open={page.do.look} />
+              <StateRow store={store} id={page.node} chosen={page.at.card} open={page.do.look} flush={() => page.writer.flush()} />
               {!focused && <EditZoom store={store} view={view} fit={fitEdit} />}
             </div>
             <EditPanel store={store} page={page} kinds={kinds} />

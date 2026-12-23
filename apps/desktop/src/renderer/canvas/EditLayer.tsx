@@ -8,7 +8,7 @@ import { stepKind, type MediaKind } from '@picreation/plugin-api'
 import { capabilityVerb, type BackendInfo, type Contribution } from '@picreation/kernel/shared/api'
 import { currentResult, kindOf, shownResult, stepChain, type ImageParams } from '@picreation/kernel/shared/image'
 import { resultsOf, type Link, type Size, type Step, type StepCheck, type Tool as HeldTool } from '@picreation/kernel/shared/steps'
-import { reason } from '../actions/commands'
+import { inWords } from '../actions/commands'
 import { api } from '../bridge'
 import { useStore, type Store } from '../store'
 import type { Rect } from './camera'
@@ -339,7 +339,7 @@ export function useStepChecks(store: Store, id: string, p: ImageParams | null, k
       const asked = tool ? api.checkSteps(id, tool) : checkStepsOnce(store, id, key)
       asked.then(
         (list) => current && setState({ checks: new Map(list.map((c) => [c.id, c])), key }),
-        (error: unknown) => current && setState({ checks: new Map(), problem: reason(error), key }),
+        (error: unknown) => current && setState({ checks: new Map(), problem: inWords(error), key }),
       )
     }, CHECK_AFTER_MS)
     return () => {
@@ -381,7 +381,7 @@ export function EditTool({ page, rect, frame }: { page: EditPage; rect: Rect; fr
           source={link.in?.asset ?? frame.asset}
           mask={typeof value === 'string' ? value : null}
           onMask={set}
-          onStoring={(file) => writer.wait(file)}
+          onStoring={(file, again) => writer.wait(tool.key, file, again)}
         />
       )
     case 'pad':

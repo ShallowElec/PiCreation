@@ -275,6 +275,26 @@ it('an edit tool lets go of the pointer while the picture runs', () => {
   expect(page()?.at.pointer).toBe('arrow')
 })
 
+it('a tool that works at once runs what was set while its last change ran, once that run ends', async () => {
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 0, result: null })
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([])
+  const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const turn = {
+    plugin: 'test.steps',
+    id: 'turn',
+    enabled: true,
+    data: { version: 1, media: ['image'], needs: [], defaults: { by: 0 }, settings: { by: { type: 'number', title: '旋转' } } },
+  }
+  const { store, modes, page } = canvas(new Map([['test.steps:turn', turn as unknown as Contribution<'editSteps'>]]))
+  act(() => void modes().openPicture({ node: 'p', tool: 'test.steps:turn' }))
+  act(() => store.set({ runs: new Map([['p', { node: 'p', state: 'running', kind: 'steps', progress: 0 }]]) } as never))
+  page()?.writer.set({ by: 90 })
+  await act(async () => void (await page()?.writer.flush()))
+  expect(runSteps).not.toHaveBeenCalled()
+  await act(async () => store.set({ runs: new Map() }))
+  expect(runSteps.mock.calls).toEqual([['p', page()?.hand?.id, { free: true }]])
+})
+
 /** A canvas root whose selected card has parts at `parts` (left, right) on screen, as the page lays them out. */
 const rootWith = (parts: Record<string, readonly [number, number]>) => {
   const box = ([left, right]: readonly [number, number]) => ({ left, right, top: 200, bottom: 300 })

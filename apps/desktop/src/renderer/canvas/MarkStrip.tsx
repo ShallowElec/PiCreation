@@ -4,7 +4,7 @@
  * pressed again, folds them and keeps the mark. While the picture runs it waits, dimmed.
  */
 import type { ReactNode } from 'react'
-import * as act from '../actions'
+import { SettingsText } from '../chrome/settings/sections'
 import { Area, Lasso, Minus, ObjectSelect, Pencil, Plus } from '../icons'
 import { useKeyOf } from '../registry'
 import { useStore, type Store } from '../store'
@@ -28,10 +28,8 @@ export function MarkStrip({ store, page }: { store: Store; page: EditPage }) {
   if (page.at.marks === 'none' || !link || !tool || !c) return null
   const mask = maskIn(c, link.step.settings)
   const set = (mask: string | null) => writer.set({ [tool.key]: mask })
-  const invert = () => {
-    const picture = link.in
-    if (picture) writer.wait(invertMask(mask, picture.width, picture.height).then((m) => m && set(m), act.failed))
-  }
+  const picture = link.in
+  const inverted = async () => picture && set(await invertMask(mask, picture.width, picture.height))
   const open = page.at.marks === 'ways'
   return (
     <div className="edit-marks" role="toolbar" aria-label="选区" inert={open && page.at.pointer === 'arrow'}>
@@ -51,7 +49,7 @@ export function MarkStrip({ store, page }: { store: Store; page: EditPage }) {
         <>
           {status && (
             <span className="mark-status" role={status.bad ? 'alert' : 'status'}>
-              {status.text}
+              <SettingsText store={store} text={status.text} />
             </span>
           )}
           {WAYS.map((w) => {
@@ -66,7 +64,7 @@ export function MarkStrip({ store, page }: { store: Store; page: EditPage }) {
                 aria-disabled={off === undefined ? undefined : 'true'}
                 data-tip={off ?? `${w.name} ${keyOf(w.command)}`}
                 aria-description={off}
-                onClick={() => off === undefined && page.do.markWith(w.mode)}
+                onClick={() => page.do.markWith(w.mode)}
               >
                 {w.icon}
                 <span>{w.name}</span>
@@ -106,7 +104,7 @@ export function MarkStrip({ store, page }: { store: Store; page: EditPage }) {
             </label>
           )}
           <i />
-          <button className="word" disabled={mask === null} onClick={invert}>
+          <button className="word" disabled={mask === null} onClick={() => writer.wait(tool.key, inverted(), inverted)}>
             反选
           </button>
           <button className="word" disabled={mask === null} onClick={() => set(null)}>
