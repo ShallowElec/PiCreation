@@ -57,6 +57,13 @@ it.each<[string, path: string[], mine: unknown, theirs: unknown, [name: string, 
   ['p#recipe', ['recipe', 'prompt'], '海面起雾', '', ['「海边」的提示词', '海面起雾', '空']],
   ['p#recipe', ['recipe', 'model'], 'm', '', ['「海边」的模型', 'SDXL', '空']],
   ['p#rest', ['text'], '水彩', '油画', ['「海边」的文字', '水彩', '油画']],
+  [
+    'p#steps',
+    ['steps', 'd'],
+    { settings: { mask: 'm', instruction: '换成夜晚' } },
+    { settings: { mask: 'm' } },
+    ['「海边」的编辑步骤', '换成夜晚', '已修改'],
+  ],
 ])('says of %s %j what both changed and to what', (id, path, mine, theirs, said, base) => {
   const asked = { id, clash: { path, field: path.filter((_, i) => i % 2 === 0).join('.'), base, mine, theirs } }
   expect([clashName(nodes, asked), clashValue(nodes, asked, 'mine', backend), clashValue(nodes, asked, 'theirs', backend)]).toEqual(said)
