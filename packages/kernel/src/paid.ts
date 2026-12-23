@@ -8,10 +8,9 @@ import { readFile } from 'node:fs/promises'
 import type { Cost, GenerateRequest, JobState, Made } from '@picreation/plugin-api'
 import { unreachable } from '@picreation/provider-kit'
 import { Starting } from './backend'
-import { isFull, reasonOf } from './shared/reason'
+import { because, isFull, worded } from './shared/reason'
 import { CLOUD_GRACE_MS, PluginError } from './pluginHost'
 import { jobRunsOn, PluginGone, RunFailure, Unwatched } from './runs'
-import { saidOf } from './said'
 import { KernelError } from './shared/rpc'
 import { inputsOf, mapInputs } from './shared/calls/worker'
 import type { KeptRuns, PaidRequest, Platform } from './keptRuns'
@@ -245,10 +244,11 @@ export class PaidRequests {
     // What came with the answer to its request is nowhere else, and what a job made is still at its platform.
     const unstored = (error: unknown): RunFailure => {
       over()
-      const said = `任务已完成并计费，但结果没有保存：${reasonOf(error, this.#served)}`
-      if (record?.state !== undefined) return this.#lost(record, to, said, error)
+      const { message, detail } = worded(because('任务已完成并计费，但结果没有保存', error), this.#served)
+      const shown = new RunFailure(message, { code: 'expired', detail })
+      if (record?.state !== undefined) return this.#lost(record, to, shown, error)
       release()
-      return new RunFailure(said, { code: 'expired', said: saidOf(error) })
+      return shown
     }
     let pricing: Promise<void> | undefined
     const priced = (by = price) => {
@@ -337,7 +337,7 @@ export class PaidRequests {
             this.#charge(record)
             release()
           }
-          return new RunFailure(shown instanceof Error ? shown.message : String(shown), { code: error.code, said: error.said })
+          return new RunFailure(worded(shown).message, { code: error.code, detail: error.detail })
         }
         if (calledOff()) {
           now({ status: 'stopped' })
@@ -346,11 +346,11 @@ export class PaidRequests {
         if (error instanceof PluginError && error.code === 'missing') {
           // Kept with its job, which the platform can be asked about once more.
           now({ status: 'unknown' })
-          return new RunFailure(`「${to.platform}」已找不到这个任务，可能已经计费`, { said: error.said, request: id })
+          return new RunFailure(`「${to.platform}」已找不到这个任务，可能已经计费`, { detail: error.detail, request: id })
         }
         if (record.state !== undefined) return this.#lost(record, to, shown, error)
         now({ status: 'unknown' })
-        return new RunFailure(unsure(to), { said: saidOf(error), request: id })
+        return new RunFailure(unsure(to), { detail: worded(error).detail, request: id })
       },
     }
   }
@@ -361,16 +361,10 @@ export class PaidRequests {
     const gone = error instanceof PluginGone || error instanceof Starting
     this.keep({ ...record, status: 'lost', at: Date.now(), ...(gone ? { gone } : {}) })
     const message = error instanceof Error ? error.message : String(error)
-    const why = gone
-      ? stopped(to)
-      : unreachable(message)
-        ? `与「${to.platform}」的连接中断，任务可能已经完成并计费`
-        : shown instanceof Error
-          ? shown.message
-          : String(shown)
+    const why = gone ? stopped(to) : unreachable(message) ? `与「${to.platform}」的连接中断，任务可能已经完成并计费` : worded(shown).message
     return new RunFailure(why, {
       code: error instanceof PluginError ? error.code : undefined,
-      said: saidOf(error),
+      detail: worded(error).detail,
       request: record.id,
     })
   }

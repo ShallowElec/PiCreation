@@ -66,7 +66,6 @@ import type { CheckResult, Cost, ExportMeta, JobStatus, Made, ModelEntry, Output
 import type { Backends, Job, Runner, TaskCall } from './backend'
 import type { ProjectPeople } from './gatewayLink'
 import { grayMask, pictureSize } from './codec'
-import { reasonOf } from './shared/reason'
 import { mediaSeconds } from './mediaLength'
 import { stepsProblem, type ContributedStep, type EditSteps, type StepInput, type StepJob } from './editSteps'
 import { FilmJobs } from './film/jobs'
@@ -87,11 +86,10 @@ import { PaidRequests, requestKey, unsure, type About, type Followed, type Payin
 import type { Project } from './project'
 import type { Account } from './shared/calls/worker'
 import { LOCAL_LANE, laneAt, originAccount, RunFailure, RunQueue, Unwatched, type Lane, type Run, type RunOrigin } from './runs'
-import { saidOf } from './said'
 import { accountOf, actorOf, isPerson, OWNER } from './auth'
 import { readiness } from './shared/readiness'
 import { resolveRefs } from './shared/refs'
-import { inWords, UNKNOWN } from './shared/reason'
+import { because, inWords, UNKNOWN, worded } from './shared/reason'
 import { KernelError } from './shared/rpc'
 
 /** Sound has no picture; it shows as a strip of this size. */
@@ -1622,8 +1620,9 @@ export class Session {
         const { fixes = [], code, request } = error as Partial<RunFailure>
         const unit = unitOf(job)
         // One still open at its platform did not fail.
-        const words = `已生成 ${made} ${unit}，第 ${made + 1} ${unit}${request ? '' : '失败'}：${reasonOf(error, this.#accountNeeded)}`
-        throw new RunFailure(words, { fixes, code, said: saidOf(error), request, partial: { made, of: job.recipe.count } })
+        const words = `已生成 ${made} ${unit}，第 ${made + 1} ${unit}${request ? '' : '失败'}`
+        const { message, detail } = worded(because(words, error), this.#accountNeeded)
+        throw new RunFailure(message, { fixes, code, detail, request, partial: { made, of: job.recipe.count } })
       } finally {
         const left = sent?.id ?? call?.id
         if (left !== undefined) this.#paid.unfollowed(left)
@@ -1952,22 +1951,22 @@ export class Session {
           },
         },
       )
-      const blocker = checks[stop]?.blocker
-      if (blocker !== undefined) throw new Error(blocker)
+      const { blocker, detail } = checks[stop] ?? {}
+      if (blocker !== undefined) throw new RunFailure(blocker, { detail })
     } catch (error) {
       const failed = steps[at]
       if (!failed) throw error
       const sent = this.#paid.all().filter((r) => r.node === node && r.of?.kind === 'step' && r.of.step === failed.id)
       const waiting = sent.find((r) => r.status === 'sent') ?? sent.find((r) => r.status === 'sending')
       const ends = waiting && !signal.aborted ? this.#paid.unfollowed(waiting.id, error) : error
-      const message = reasonOf(ends, this.#accountNeeded)
+      const { message, detail } = worded(ends, this.#accountNeeded)
       const failure = ends instanceof RunFailure ? ends : undefined
       const where = { id: failed.id, input: read, call: callOf(failed) }
       throw new RunFailure(message, {
         fixes: failure?.fixes,
         step: where,
         code: failure?.code,
-        said: saidOf(ends),
+        detail,
         request: failure?.request,
       })
     }

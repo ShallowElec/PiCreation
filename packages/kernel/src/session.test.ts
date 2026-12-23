@@ -594,7 +594,7 @@ describe('Session', () => {
     await idle()
     const [request] = session.openRequests(OWNER)
     expect(request).toMatchObject({ status: 'lost' })
-    expect(session.runs.states()).toMatchObject([{ state: 'failed', code, message, said: 'EACCES', request: request!.id }])
+    expect(session.runs.states()).toMatchObject([{ state: 'failed', code, message, detail: 'EACCES', request: request!.id }])
   })
 
   it('goes on as before when it cannot close, as what became of a cancelled request cannot be written, until it can', async () => {
@@ -2316,10 +2316,10 @@ describe('Session', () => {
     })
 
     it('keeps on a failed run what the platform said and the request its step ended on', async () => {
-      const lost = new RunFailure('连接中断', { said: 'EOF occurred', request: 'r1' })
+      const lost = new RunFailure('连接中断', { detail: 'EOF occurred', request: 'r1' })
       const { run, runs } = await edited([step('a')], {}, { ...backends, steps: stepsOf(() => Promise.reject(lost)) })
       await run()
-      expect(runs()).toMatchObject([{ message: '连接中断', said: 'EOF occurred', request: 'r1', step: { id: 'a' } }])
+      expect(runs()).toMatchObject([{ message: '连接中断', detail: 'EOF occurred', request: 'r1', step: { id: 'a' } }])
     })
 
     it('still names the step a failed run stopped on after a restart', async () => {

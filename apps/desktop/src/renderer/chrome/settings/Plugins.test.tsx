@@ -143,6 +143,14 @@ it('a folder that cannot be used says why, and 详情 opens what the system said
   expect(shown.text()).toContain(detail)
 })
 
+it('the page of a plugin that did not start says why, and 详情 opens what the system said of it', async () => {
+  const [reason, detail] = ['插件启动失败', "Cannot find package 'left-pad'"]
+  const shown = await place(storeFor([plugin({ state: 'failed', reason, detail })]), PAGE)
+  expect([shown.text().includes(reason), shown.text().includes(detail)]).toEqual([true, false])
+  await shown.click('详情')
+  expect(shown.text()).toContain(detail)
+})
+
 it('a plugin’s row opens its page, which gives the place’s head the way back to the list', async () => {
   const store = storeFor([plugin()])
   const shown = await place(store, INSTALLED)

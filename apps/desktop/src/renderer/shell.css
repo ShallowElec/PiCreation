@@ -399,7 +399,8 @@ a.link {
 }
 
 /* What the engine said opens on a line of its own, and the chips stay where they were as it does. */
-.run-status:has(> .said) {
+.run-status:has(> .said),
+.step-foot:has(> .said) {
   flex-wrap: wrap;
 }
 
@@ -4729,6 +4730,10 @@ input.number {
 /* Under a sentence in a column, 详情 is as wide as its word. */
 :is(.library-text, .pref-detail, .add-keys) > .said > .chip {
   align-self: flex-start;
+}
+
+.plugin-page-title > .said > .said-box {
+  align-self: stretch;
 }
 
 /* An error with a long path or a loader's message: it breaks anywhere and shows four lines, the rest in its tip. */

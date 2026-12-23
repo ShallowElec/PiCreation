@@ -606,6 +606,17 @@ it('a step that cannot run yet greys the run button, which says what the step la
   expect(page.said().filter((name) => name.startsWith('运行') || name.startsWith('待设置'))).toEqual(['待设置：还没有填写指令'])
 })
 
+const detail = "EACCES: permission denied, open 'mask.png'"
+it.each<[string, Partial<StepCheck>, RunState[]]>([
+  ['the system keeps from running', { blocker: '插件出错：没有读写这个文件或文件夹的权限', cause: 'fault', detail }, []],
+  ['a run failed on', {}, [{ node: 'p', state: 'failed', kind: 'steps', message: '没有读写这个文件或文件夹的权限', detail }]],
+])('the panel of a step %s opens what the system said behind 详情', async (_, check, runs) => {
+  const page = await timeline([{ id: 's', costs: [], ...check }], runs, 's')
+  expect(page.text()).not.toContain(detail)
+  await page.click('详情')
+  expect(page.text()).toContain(detail)
+})
+
 const failedOnSteps: RunState = { node: 'p', state: 'failed', kind: 'steps', message: '还没有填写指令' }
 it.each<[string, Partial<StepCheck>, RunState[], string, string]>([
   ['lacks a setting reads 待设置, not as an error', { blocker: '还没有填写指令' }, [], 'step-state', '待设置：还没有填写指令'],

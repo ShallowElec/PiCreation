@@ -7,8 +7,9 @@ import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedStat
 import { PluginApiError, type Payer, type PluginCaller } from './pluginApi'
 import { lacksMemory, pluginEnvironment } from './processes'
 import { jobRunsOn, PluginGone, Unwatched } from './runs'
-import { saidBy, saidOf, shownSaid } from './said'
+import { saidBy, shownSaid } from './said'
 import { STRUCK_REASON } from './shared/api'
+import { because, detailOf, messageOf, worded } from './shared/reason'
 import { KernelError } from './shared/rpc'
 
 /** This many crashes within CRASH_WINDOW_MS leave a plugin struck, so a broken plugin cannot restart forever. */
@@ -90,21 +91,21 @@ export class NoTarget extends Error {
 
 /**
  * A plugin's call failed with a `code` that says why (plugin-api's RunError), and the fixes it offers that have the
- * contract's form; whether they name settings of `plugin`'s own is for whoever shows them to check. `said` is what its
- * engine said, as a page may show it (`shownSaid`).
+ * contract's form; whether they name settings of `plugin`'s own is for whoever shows them to check. `detail` is what its
+ * engine or the system said, as a page may show it (`shownSaid`).
  */
 export class PluginError extends Error {
   override name = 'PluginError'
   readonly plugin: string
   readonly code: string
   readonly fixes: PluginFix[]
-  readonly said: string | undefined
+  readonly detail: string | undefined
 
-  constructor(message: string, plugin: string, code: string, fixes: unknown, said?: string) {
+  constructor(message: string, plugin: string, code: string, fixes: unknown, detail?: string) {
     super(message)
     this.plugin = plugin
     this.code = code
-    this.said = said
+    this.detail = detail
     // The plugin's process says what it likes; only the fixes of the form the contract gives are kept.
     this.fixes = (Array.isArray(fixes) ? fixes : []).filter(
       (f): f is PluginFix =>
@@ -143,7 +144,7 @@ export interface InvokeOptions {
 export type PluginStatus =
   | { state: 'starting' }
   | { state: 'active' }
-  | { state: 'failed'; reason: string }
+  | { state: 'failed'; reason: string; detail?: string }
   /** Its process exited unexpectedly; it starts again in `restartIn` ms. */
   | { state: 'crashed'; restartIn: number }
   /** Left off after crashing too often, until the user turns it on again. */
@@ -375,11 +376,21 @@ export class PluginHost {
   #start(): void {
     this.#restart = undefined
     // Structured clone rather than JSON, so a message arrives as it was sent, undefined fields and all.
-    const child = fork(HOST_ENTRY, [], { serialization: 'advanced', env: pluginEnvironment() })
+    let child: ChildProcess
+    try {
+      child = fork(HOST_ENTRY, [], { serialization: 'advanced', env: pluginEnvironment() })
+    } catch (error) {
+      // As for want of memory. Not at once: whoever makes this host does not listen yet.
+      return queueMicrotask(() => this.#unbegun(error))
+    }
     this.#child = child
     child.on('message', (message: HostMessage) => this.#receive(child, message))
-    // The process could not be started or messaged; 'exit' follows when it is gone, so only log it here.
-    child.on('error', (error) => this.#events.log('kernel', 'error', `plugin ${this.#plugin.id} process error: ${error.message}`))
+    child.on('error', (error) => {
+      this.#events.log('kernel', 'error', `plugin ${this.#plugin.id} process error: ${messageOf(error)}`)
+      // Without a pid it never began, and no exit follows, only what comes of messaging it; with one, it could not be
+      // messaged or killed, and its exit follows.
+      if (child.pid === undefined && this.#child === child) this.#unbegun(error)
+    })
     child.on('exit', (code, signal) => {
       clearTimeout(this.#unheard)
       this.#unheard = undefined
@@ -406,10 +417,11 @@ export class PluginHost {
           for (const backend of silent) this.#events.catalog(backend.id, nothing('插件没有提供这个引擎'))
           this.#setStatus({ state: 'active' })
         } else {
-          this.#events.log('kernel', 'error', `plugin ${id} failed to activate: ${message.reason}`)
+          const { reason, detail } = message
+          this.#events.log('kernel', 'error', `plugin ${id} failed to activate: ${detail ?? reason}`)
           // Its backends will not start; saying so ends the wait for them.
           for (const backend of this.#plugin.backends) this.#events.catalog(backend.id, nothing('插件启动失败'))
-          this.#setStatus({ state: 'failed', reason: message.reason })
+          this.#setStatus({ state: 'failed', reason, ...(detail === undefined ? {} : { detail }) })
         }
         break
       case 'log':
@@ -451,20 +463,20 @@ export class PluginHost {
       await pending.progress?.(kind, value)
     })().then(
       () => answer({ type: 'reply', request, ok: true }),
-      (error: unknown) => answer({ type: 'reply', request, ok: false, error: error instanceof Error ? error.message : String(error) }),
+      (error: unknown) => answer({ type: 'reply', request, ok: false, error: worded(error).message }),
     )
   }
 
   /**
    * The error a failed call of the plugin's ends in. What `engine`, the backend called, said goes to the log too, as a
-   * page may show it: there the plugin's sentence stands for it.
+   * page may show it, unless its process `noted` it: there the plugin's sentence stands for it.
    */
-  #failure({ error, code, fixes, said }: Extract<HostMessage, { type: 'result'; ok: false }>, engine: string | undefined): Error {
+  #failure({ error, code, fixes, said, noted }: Extract<HostMessage, { type: 'result'; ok: false }>, engine: string | undefined): Error {
     const { id } = this.#plugin
     const words = saidBy(said)
     if (typeof code !== 'string' && words === undefined) return new Error(error)
     const shown = words === undefined ? undefined : shownSaid(words, this.#events.ownFolders())
-    if (shown !== undefined && engine !== undefined) this.#events.log(id, 'warn', `「${engine}」的原文：${shown}`)
+    if (shown !== undefined && engine !== undefined && !noted) this.#events.log(id, 'warn', `「${engine}」的原文：${shown}`)
     return new PluginError(error, id, typeof code === 'string' ? code : 'engine_error', fixes, shown)
   }
 
@@ -487,10 +499,11 @@ export class PluginHost {
     this.#events.api(this.#plugin.id, method, args, pending ? call : undefined, during).then(
       (value) => request !== undefined && answer({ type: 'reply', request, ok: true, value }),
       (error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error)
-        if (request === undefined) return this.#events.log(this.#plugin.id, 'error', `${method} failed: ${message}`)
-        this.#events.log('kernel', 'info', `${this.#plugin.id}: ${method} failed: ${message}`)
-        const said = saidOf(error)
+        if (request === undefined) return this.#events.log(this.#plugin.id, 'error', `${method} failed: ${messageOf(error)}`)
+        this.#events.log('kernel', 'info', `${this.#plugin.id}: ${method} failed: ${messageOf(error)}`)
+        // The facade's refusals are for the plugin's author.
+        const { message, detail: said } =
+          error instanceof PluginApiError ? { message: error.message, detail: detailOf(error) } : worded(error)
         answer({
           type: 'reply',
           request,
@@ -501,6 +514,15 @@ export class PluginHost {
         })
       },
     )
+  }
+
+  /** The system could not begin the process, for `error`: the plugin did not start, and stays so until it is turned on again. */
+  #unbegun(error: unknown): void {
+    if (this.#quitting) return
+    this.#child = undefined
+    const { message: reason, ...rest } = worded(because('无法启动插件进程', error))
+    this.#drop(() => new PluginGone(reason), nothing('插件启动失败'))
+    this.#setStatus({ state: 'failed', reason, ...rest })
   }
 
   #setStatus(status: PluginStatus): void {

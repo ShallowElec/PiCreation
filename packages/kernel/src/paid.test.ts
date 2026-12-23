@@ -365,7 +365,7 @@ describe.each(things)('a %s ordered from a platform is ordered once and arrives'
         })
         expect(await failure()).toMatchObject({
           message: '任务已完成并计费，但结果没有保存：平台没有提供结果文件，可能已过期：稍后重试，或在队列中移出列表',
-          said: expect.stringMatching(/^HTTP 403 from /),
+          detail: expect.stringMatching(/^HTTP 403 from /),
           code: 'unfetched',
           request,
         })

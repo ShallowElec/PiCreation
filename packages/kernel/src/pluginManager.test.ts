@@ -1058,7 +1058,7 @@ export function activate(context) {
       const plugins = await generated()
       const broken = await written('1.0.1')
       await writeFile(join(broken, 'host.mjs'), `export function activate() { throw new Error('broken') }`)
-      await expect(plugins.replaceGenerated(broken)).rejects.toThrow('broken')
+      await expect(plugins.replaceGenerated(broken)).rejects.toMatchObject({ message: '新版本没有启动：插件启动失败', detail: 'broken' })
       expect(plugins.info().plugins[0]).toMatchObject({ version: '1.0.0' })
       await expect.poll(stateOf, { timeout: 10_000 }).toBe('active')
       expect(await plugins.pluginCall('acme.tool', 'version', [])).toBe('1.0.0')

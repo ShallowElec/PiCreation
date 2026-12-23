@@ -645,7 +645,7 @@ export class PluginManager {
           ...(this.#blocked.has(manifest.id)
             ? { reason: this.#blocked.get(manifest.id) }
             : status?.state === 'failed'
-              ? { reason: status.reason }
+              ? { reason: status.reason, ...(status.detail === undefined ? {} : { detail: status.detail }) }
               : status?.state === 'crashed'
                 ? { restartIn: status.restartIn }
                 : {}),
@@ -1396,8 +1396,10 @@ export class PluginManager {
       // Absent while it is off or has no host code: then nothing of it runs that could fail.
       const status = await this.#hosts.get(id)?.settled(SETTLE_MS)
       if (status && status.state !== 'active')
-        throw new Error(
+        throw new KernelError(
+          'unavailable',
           `新版本没有启动：${status.state === 'failed' ? status.reason : status.state === 'crashed' ? '进程意外退出' : '启动超时'}`,
+          status.state === 'failed' ? { detail: status.detail } : {},
         )
     } catch (error) {
       const started = this.#hosts.get(id)

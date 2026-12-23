@@ -311,7 +311,7 @@ const jobEvent = z.discriminatedUnion('type', [
     type: z.enum(['failed', 'interrupted']),
     reason: z.string(),
     code: failureCode.optional(),
-    said: z.string().optional(),
+    detail: z.string().optional(),
   }),
   z.object({ seq: count, type: z.enum(['queued', 'running', 'preview', 'cancelled', 'acked']) }),
 ])
@@ -2034,8 +2034,8 @@ export class Machine {
             else if (event.type === 'done') return await this.#outputs(client, job, event, request, signal)
             else if (event.type === 'failed' || event.type === 'interrupted') {
               const reason = event.reason === NO_ROOM ? this.#diskFull() : event.reason
-              throw event.type === 'failed' && (event.code || event.said)
-                ? new RunFailure(reason, { code: event.code, said: event.said })
+              throw event.type === 'failed' && (event.code || event.detail)
+                ? new RunFailure(reason, { code: event.code, detail: event.detail })
                 : new Error(reason)
             } else if (event.type === 'cancelled') {
               // A job cancelled as the machine was taken away ends its run with the reason for that.

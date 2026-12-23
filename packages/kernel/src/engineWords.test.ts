@@ -335,8 +335,8 @@ describe('a page shows of', () => {
     ],
   ])('%s', async (_, error, message, code, fixes, said) => {
     const failure = await shown(error)
-    expect(failure).toMatchObject({ message, code, said })
+    expect(failure).toMatchObject({ message, code, detail: said })
     expect(failure.fixes.map((fix) => fix.label)).toEqual(fixes)
-    expect(`${failure.message}\n${failure.said}`).not.toMatch(/\bada\b|Lee|0f3c|hf_abc/)
+    expect(`${failure.message}\n${failure.detail}`).not.toMatch(/\bada\b|Lee|0f3c|hf_abc/)
   })
 })

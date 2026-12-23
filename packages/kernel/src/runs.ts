@@ -10,7 +10,7 @@ import { equal, type Actor } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { RunProgress as Progress } from './backend'
-import { reasonOf } from './shared/reason'
+import { worded } from './shared/reason'
 import type { Fix } from './gpu/fixes'
 import {
   RUN_FAILURE_CODES,
@@ -22,7 +22,6 @@ import {
   type RunState,
 } from './shared/api'
 import { failedAt, type FailedStep, type Link } from './shared/steps'
-import { saidOf } from './said'
 import type { Account } from './shared/calls/worker'
 import { KernelError } from './shared/rpc'
 
@@ -66,8 +65,8 @@ interface Failing {
   /** The step a run of edit steps stopped on, which the queue names. */
   step?: FailedStep | undefined
   code?: string | undefined
-  /** What the engine said, as a page may show it (`shownSaid`). */
-  said?: string | undefined
+  /** What the engine or the system said, as a page may show it behind 「详情」 (`shownSaid`). */
+  detail?: string | undefined
   /** The paid request it ended on, which stays open (`PaidRequest`), by id. */
   request?: string | undefined
   /** What it made before that; the node's next run makes the rest. */
@@ -82,17 +81,17 @@ export class RunFailure extends Error {
   readonly fixes: Fix[]
   readonly step: FailedStep | undefined
   readonly code: RunFailureCode | undefined
-  readonly said: string | undefined
+  readonly detail: string | undefined
   readonly request: string | undefined
   readonly partial: PartlyMade | undefined
   readonly interrupted: boolean
 
-  constructor(message: string, { fixes = [], step, code, said, request, partial, interrupted }: Failing = {}) {
+  constructor(message: string, { fixes = [], step, code, detail, request, partial, interrupted }: Failing = {}) {
     super(message)
     this.fixes = fixes
     this.step = step
     this.code = code === undefined ? undefined : failureCode.parse(code)
-    this.said = said
+    this.detail = detail
     this.request = request
     this.partial = partial
     // Its job may be done all the same.
@@ -227,7 +226,7 @@ export interface FailedRun {
   kind: RunKind
   message: string
   code?: RunFailureCode
-  said?: string
+  detail?: string
   step?: FailedStep
   lane?: Lane
   from?: unknown
@@ -326,14 +325,14 @@ export class RunQueue {
         ...(held ? { held } : {}),
       })
     }
-    for (const [node, { kind, message, code, said, fixes, step, lane, interrupted, request, partial }] of this.#holding())
+    for (const [node, { kind, message, code, detail, fixes, step, lane, interrupted, request, partial }] of this.#holding())
       states.push({
         node,
         state: 'failed',
         kind,
         message,
         ...(code ? { code } : {}),
-        ...(said ? { said } : {}),
+        ...(detail ? { detail } : {}),
         ...(fixes.length ? { fixes: fixes.map(shownFix) } : {}),
         ...(step ? { step } : {}),
         ...(lane ? { lane } : {}),
@@ -449,12 +448,12 @@ export class RunQueue {
    * long gone.
    */
   failures(): FailedRun[] {
-    return [...this.#failed].map(([node, { kind, message, code, said, step, lane, from, interrupted, request, partial }]) => ({
+    return [...this.#failed].map(([node, { kind, message, code, detail, step, lane, from, interrupted, request, partial }]) => ({
       node,
       kind,
       message,
       ...(code ? { code } : {}),
-      ...(said ? { said } : {}),
+      ...(detail ? { detail } : {}),
       ...(step ? { step } : {}),
       ...(lane ? { lane } : {}),
       ...(from === undefined ? {} : { from }),
@@ -629,17 +628,17 @@ export class RunQueue {
     running.ended = job
       .run(running.abort.signal, progress, preview)
       .catch((error: unknown) => {
-        const said = saidOf(error)
-        const message = reasonOf(error, this.#hooks.accountNeeded)
+        const { message, detail } = worded(error, this.#hooks.accountNeeded)
+        const shown = (text: string) => this.#hooks.shown?.(text) ?? text
         if (!running.abort.signal.aborted)
           this.#failed.set(job.node, {
             // A generation that made its picture and stopped on an edit step failed as a run of steps, retried on its own.
             kind: error instanceof RunFailure && error.step ? 'steps' : job.kind,
-            message: this.#hooks.shown?.(message) ?? message,
+            message: shown(message),
             seq: job.seq,
             fixes: error instanceof RunFailure ? error.fixes : [],
             ...(error instanceof RunFailure && error.code ? { code: error.code } : {}),
-            ...(said === undefined ? {} : { said }),
+            ...(detail === undefined ? {} : { detail: shown(detail) }),
             ...shownLane(job),
             ...(job.from === undefined ? {} : { from: job.from }),
             ...(error instanceof RunFailure && error.step ? { step: error.step } : {}),

@@ -15,6 +15,7 @@ import { origin, type Allowance, type SpendGate } from '../spend'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import type { Scope as TokenScope } from '../shared/auth'
 import { readImage } from '../shared/image'
+import { detailOf, messageOf } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { Handles, resolveHandles } from './handles'
 import type { Audience, CallerContext, Confirm, JsonSchema, ToolContext, ToolDef, ToolRegistry, ToolResult } from './registry'
@@ -129,8 +130,9 @@ export class Dispatcher {
     try {
       return await this.#call(name, rawArgs, caller, scope)
     } catch (error) {
-      if (error instanceof KernelError) return { text: error.message, isError: true }
-      const message = error instanceof Error ? error.message : String(error)
+      // With what the system said, as an agent mends by it what it wrote.
+      if (error instanceof KernelError) return { text: [error.message, detailOf(error) ?? []].flat().join(': '), isError: true }
+      const message = messageOf(error)
       this.#options.error(`tool ${name} failed: ${message}`)
       return { text: `${name} failed: ${message}`, isError: true }
     }

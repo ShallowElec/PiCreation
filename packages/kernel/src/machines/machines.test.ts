@@ -1798,13 +1798,13 @@ it.each([
   ['new_worker_code', 'engine_error'],
 ])('keeps a worker failure with category %s readable without local GPU fixes', async (code, expected) => {
   const c = await client()
-  const liar = await lyingWorker([], 1, { seq: 0, at: 0, type: 'failed', reason: '显存不足', code, said: 'CUDA oom', gpuSeconds: 1 })
+  const liar = await lyingWorker([], 1, { seq: 0, at: 0, type: 'failed', reason: '显存不足', code, detail: 'CUDA oom', gpuSeconds: 1 })
   relay = await startRelay(Number(new URL(liar.url).port))
   try {
     await added(c)
     const error = await generate(c, job(1)).done.catch((error: unknown) => error)
     expect(error).toBeInstanceOf(RunFailure)
-    expect(error).toMatchObject({ message: '显存不足', code: expected, said: 'CUDA oom', fixes: [] })
+    expect(error).toMatchObject({ message: '显存不足', code: expected, detail: 'CUDA oom', fixes: [] })
   } finally {
     await liar.close()
   }

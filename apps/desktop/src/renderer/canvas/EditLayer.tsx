@@ -22,6 +22,7 @@ import {
   sumCosts,
   type ImageParams,
 } from '@picreation/kernel/shared/image'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import {
   chain,
   failedStep,
@@ -40,6 +41,7 @@ import { FocusBack } from '../chrome/Header'
 import { Back, BeforeAfter, CancelButton, ChevronDown, Eye, IconButton, Models, Off, RunButton, Stop, Trash } from '../icons'
 import { motionOff } from '../motion'
 import { useEditSteps } from '../registry'
+import { Said } from '../said'
 import { holds, lostJob, useStore, type RailTool, type Store } from '../store'
 import { toast } from '../toast'
 import { Switch } from '../ui/inputs'
@@ -571,7 +573,7 @@ function StepOf({ store, id, p, step }: { store: Store; id: string; p: ImagePara
       problem={problem}
       models={backend}
       cannotSelect={taskBlocker('segment', backend)}
-      failed={failed?.step === step ? failed.message : undefined}
+      failed={failed?.step === step ? failed : undefined}
       behind={behind}
       onChange={(patch) =>
         act.setSteps(
@@ -1091,7 +1093,7 @@ function Timeline({
           problem={problem}
           models={backend}
           cannotSelect={taskBlocker('segment', backend)}
-          failed={failed?.step === chosen.step.id ? failed.message : undefined}
+          failed={failed?.step === chosen.step.id ? failed : undefined}
           behind={behind}
           onChange={(patch) => change(chosen.step.id, patch)}
           onRemove={() => remove(chosen.step.id)}
@@ -1349,7 +1351,7 @@ function StepPanel({
   /** Why no backend can select an object now, when none can. */
   cannotSelect: string | undefined
   /** Why the picture's run failed on this step, while that is still so (`failedStep`). */
-  failed: string | undefined
+  failed: Worded | undefined
   /** The picture is behind its recipe or inputs (`stepWord`). */
   behind: boolean
   /** Sends the change; resolves once the kernel has answered. */
@@ -1375,6 +1377,7 @@ function StepPanel({
   const settled = !tool?.text && failed === undefined && blocker === undefined && !queued && ((link.fresh && !behind) || !step.on)
   // Settings saved by an older version of the step show, and are changed, as its plugin brings them up to date.
   const settings = check?.settings ?? step.settings
+  const { detail } = failed ?? check ?? {}
   const beforeTip = before && (before.blocked?.tip ?? (before.costs.length ? `预计花费 ${before.costs.map(money).join(' + ')}` : undefined))
   const variants = link.output?.variants ?? []
   // Content-addressed: two variants alike share a file, and the first of them counts as the one shown.
@@ -1496,10 +1499,14 @@ function StepPanel({
         ) : (
           <span className={`bar-status${bad ? ' bad' : settled ? ' settled' : ''}`}>
             {keepEnd(
-              tool?.text ?? failed ?? (missing ? blockerWords(check)?.tip : blocker) ?? (queued ? '排队中' : stepWord(link, behind)),
+              tool?.text ??
+                failed?.message ??
+                (missing ? blockerWords(check)?.tip : blocker) ??
+                (queued ? '排队中' : stepWord(link, behind)),
             )}
           </span>
         )}
+        {detail && !running && !tool?.text && <Said text={detail} />}
         {missing && !running && <SwapModel store={store} ids={[id]} />}
         {/*
          * The timeline's run button runs every step that waits; this one stops after this step, as a cloud step costs.

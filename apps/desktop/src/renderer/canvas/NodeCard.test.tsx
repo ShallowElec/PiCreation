@@ -1102,7 +1102,7 @@ it.each<[string, string | undefined, (page: ReturnType<typeof mount>) => Promise
   actions.select.mockClear()
   const store = storeWith(
     picture(),
-    failedAs('generate').map((run) => ({ ...run, ...(said && { said }) })),
+    failedAs('generate').map((run) => ({ ...run, ...(said && { detail: said }) })),
   )
   store.set({ inspectorFolded: true, foldedSections: ['状态', '模型'] })
   const page = mount(card(store))

@@ -13,9 +13,8 @@ import { join } from 'node:path'
 import type { GenerateRequest, Made, Progress } from '@picreation/plugin-api'
 import { appendWhole } from './append'
 import type { FileStore } from './fileStore'
-import { saidOf } from './said'
 import type { Principal } from './shared/auth'
-import { reasonOf } from './shared/reason'
+import { worded } from './shared/reason'
 import { KernelError } from './shared/rpc'
 import {
   inputsOf,
@@ -475,12 +474,12 @@ export class WorkerJobs {
       if (status === 'cancelled') return this.#recordSurely(job, { type: status, gpuSeconds: held })
       const told = (text: string) => this.#deps.told?.(text) ?? text
       const code = failureCode(error)
-      const said = saidOf(error)
+      const { message, detail } = worded(error)
       return this.#recordSurely(job, {
         type: status,
-        reason: told(reasonOf(error)),
+        reason: told(message),
         ...(code ? { code } : {}),
-        ...(said === undefined ? {} : { said: told(said) }),
+        ...(detail === undefined ? {} : { detail: told(detail) }),
         gpuSeconds: held,
       })
     }

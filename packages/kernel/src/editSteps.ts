@@ -38,6 +38,7 @@ import type { Paying } from './paid'
 import type { RequestFolders } from './requestFolders'
 import { originAccount, PluginGone, RunFailure, type RunOrigin } from './runs'
 import { STRUCK_REASON } from './shared/api'
+import { because, worded } from './shared/reason'
 import { readImage, sumCosts, type Recipe } from './shared/image'
 import { costSchema, invalidSettings, sizeBlocker, type ModelOnBackend, type StepCause, type StepCheck } from './shared/steps'
 import { unpaid, type SpendGate } from './spend'
@@ -187,7 +188,6 @@ const madeSchema = z.object({
     .min(1, '插件没有给出结果'),
 })
 
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 /** A failure of the plugin's, in words for the card. */
 const inside = (dir: string, file: string) => resolve(file).startsWith(resolve(dir) + sep)
 
@@ -206,16 +206,22 @@ interface Prepared {
 /** Why a step is not ready to plan or run, and of what kind (`StepCheck.cause`). */
 interface Unready {
   blocker: string
+  detail?: string
   cause?: StepCause
 }
 
 /** What `error`, which a step's plugin answered a quick call with, says of the step. */
 const unanswered = (error: unknown): Unready => {
-  const message = messageOf(error)
-  if (error instanceof Starting) return { blocker: message, cause: 'starting' }
+  if (error instanceof Starting) return { blocker: error.message, cause: 'starting' }
+  const { message } = error instanceof Error ? error : { message: '' }
   // These two say what became of the plugin themselves.
-  const whole = message === UNRESPONSIVE || message === STRUCK_REASON
-  return { blocker: whole ? message : `插件出错：${message}`, cause: 'fault' }
+  return message === UNRESPONSIVE || message === STRUCK_REASON ? { blocker: message, cause: 'fault' } : faulty(because('插件出错', error))
+}
+
+/** `error`, which keeps a step from running, as its card tells it. */
+function faulty(error: unknown): Unready {
+  const { message: blocker, ...rest } = worded(error)
+  return { blocker, ...rest, cause: 'fault' }
 }
 
 /** A run under way: what its plugin may read, where it writes, and where its engine calls' progress and cancel go. */
@@ -282,7 +288,7 @@ export class EditSteps implements StepRuns {
       if (job.input) input = { ...this.#media(job.input), path: (await this.#d.assetPath(job.input.asset)) ?? '' }
     } catch (error) {
       // The picture they work on cannot be handed to any of them.
-      return job.steps.map((step) => ({ id: step.id, blocker: messageOf(error), cause: 'fault', costs: [] }))
+      return job.steps.map((step) => ({ id: step.id, ...faulty(error), costs: [] }))
     }
     const checks: StepCheck[] = []
     for (const step of job.steps) {
@@ -571,7 +577,7 @@ export class EditSteps implements StepRuns {
       }
     } catch (error) {
       const cause = error instanceof ModelMissing ? 'missing' : error instanceof Starting ? 'starting' : 'fault'
-      return { check: { ...base, blocker: messageOf(error), cause, costs: [] }, output }
+      return { check: { ...base, ...faulty(error), cause, costs: [] }, output }
     }
   }
 
@@ -660,7 +666,7 @@ export class EditSteps implements StepRuns {
         if (!file) return { blocker: '这一步用到的文件在项目里找不到了' }
         assets[key] = file
       } catch (error) {
-        return { blocker: messageOf(error), cause: 'fault' }
+        return faulty(error)
       }
     }
     return {

@@ -2409,7 +2409,7 @@ export function Failed({
           {againLabel(run)}
         </button>
       )}
-      {!shown && !run.said && (
+      {!shown && !run.detail && (
         <button className="chip" onClick={details}>
           详情
         </button>

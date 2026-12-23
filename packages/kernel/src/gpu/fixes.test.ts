@@ -212,7 +212,7 @@ describe('gpuRunner', () => {
     const failure = await failing(new PluginError('显存不足', DIFFUSERS, 'out_of_memory', [LOW], 'CUDA oom')).catch((e: unknown) => e)
     expect(failure).toBeInstanceOf(RunFailure)
     expect(labels((failure as RunFailure).fixes)).toContain(LOW.label)
-    expect((failure as RunFailure).said).toBe('CUDA oom')
+    expect((failure as RunFailure).detail).toBe('CUDA oom')
     const killed = await failing(new PluginGone('「引擎甲」意外退出，可能是内存不足', 'exited')).catch((e: unknown) => e)
     expect(killed).toEqual(new RunFailure('「引擎甲」意外退出，可能是内存不足', { code: 'exited' }))
     const other = new Error('网络断开')

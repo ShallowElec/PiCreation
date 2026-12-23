@@ -525,6 +525,7 @@ function PluginPage({
           </span>
           {p.description && <p className="plugin-about">{p.description}</p>}
           {why && <small className={troubled(p) ? 'bad' : ''}>{why}</small>}
+          {p.detail && <Said text={p.detail} />}
           <PluginActions store={store} plugin={p} />
           {/* Named beside their icons: a tip over a bare icon would cover the description above it. */}
           {(p.homepage || p.repository) && (

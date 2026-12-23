@@ -338,7 +338,7 @@ export type RunState =
    * show it apart from a failure, with `message` in the status form, and offer to make the picture again rather than to
    * retry. `request` is the open request (`OpenRequest`) it ended on, by id, whose job may be waited for again instead.
    * `partial` says what a generation made before it ended: run again, the card makes the rest (`leftOf`).
-   * `said` is what the engine itself said (plugin-api's `RunError.said`), which pages keep behind 「详情」.
+   * `detail` is what the engine itself said (plugin-api's `RunError.said`) or the system, which pages keep behind 「详情」.
    */
   | {
       node: string
@@ -346,7 +346,7 @@ export type RunState =
       kind: RunKind
       message: string
       code?: RunFailureCode
-      said?: string
+      detail?: string
       fixes?: { label: string; machine?: string; url?: string }[]
       step?: FailedStep
       lane?: RunLane
@@ -473,9 +473,11 @@ export interface PluginInfo {
    * `off` is turned off by the user; `crashed` waits to restart after its process exited, and `struck` is left off
    * after crashing too often, until the user turns it on again; `idle` has nothing to run (no host code);
    * `blocked` is a version the plugin catalog blocks, which runs nothing and cannot be turned on, `reason` saying why.
+   * `detail` is what the system said of a failed start, for 「详情」.
    */
   state: 'starting' | 'active' | 'failed' | 'crashed' | 'struck' | 'off' | 'idle' | 'blocked'
   reason?: string
+  detail?: string
   /** While `crashed`: in how many milliseconds, counted from when it crashed, its process starts again. */
   restartIn?: number
   /**

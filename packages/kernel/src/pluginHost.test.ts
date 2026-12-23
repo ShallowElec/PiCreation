@@ -139,6 +139,24 @@ describe('PluginHost', () => {
     await expect.poll(() => seen, { timeout: 10_000 }).toEqual([['b', '插件启动失败']])
   })
 
+  it('fails to start, its backends with it, when the system cannot begin its process, with what the system said apart', async () => {
+    const told: (string | undefined)[] = []
+    const node = process.execPath
+    process.execPath = join(dir, 'gone')
+    try {
+      const host = await start(CRASHES, events({ catalog: (_, catalog) => told.push(catalog?.problem) }), {
+        backends: [{ id: 'b', name: 'B' }],
+      })
+      const reason = '无法启动插件进程：找不到要用的文件或文件夹，它可能已被移走或删除'
+      await expect
+        .poll(() => host.status(), { timeout: 10_000 })
+        .toEqual({ state: 'failed', reason, detail: expect.stringContaining('ENOENT') })
+      expect(told).toEqual(['插件启动失败'])
+    } finally {
+      process.execPath = node
+    }
+  })
+
   it('restarts a crashed plugin after a backoff that doubles, and strikes it at the third crash within ten minutes', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     const host = await start(CRASHES, events())
@@ -298,7 +316,8 @@ export function deactivate() { off = true; report(); log('deactivated') }`
     /**
      * Backend `b`: its check answers with the request's prompt; its generate hands the job over, reports halfway, and
      * finishes, unless the prompt is `wait`, then it waits to be cancelled and logs that it was, or `oom`, then it fails
-     * out of memory with a fix and something that is none, or `said`, then with what its engine said, or `offline`, then it fails as a fetch does whose connection
+     * out of memory with a fix and something that is none, or `said`, then with what its engine said, `full` or `bug`, then
+     * with an error that is none of the contract's, or `offline`, then it fails as a fetch does whose connection
      * broke off in a way the system gives no code for. Its key check fails as a fetch does that nothing answers.
      */
     const BACKEND = `const offline = (under) => new Error('无法连接平台', { cause: new TypeError('fetch failed', { cause: under }) })
@@ -317,6 +336,10 @@ export function activate(context) {
           code: 'out_of_memory',
           fixes: [{ label: '改用省显存模式', setting: 'vram', value: 'low' }, { label: 7 }],
         }))
+      : request.prompt === 'full'
+      ? Promise.reject(Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }))
+      : request.prompt === 'bug'
+      ? Promise.reject(new TypeError('picture.map is not a function for ' + job.credentials.key))
       : request.prompt === 'said'
       ? Promise.reject(Object.assign(new Error('缺少节点「A」'), { said: 'no A in /opt/engine/a.py for ' + job.credentials.key }))
       : new Promise((resolve) => {
@@ -380,7 +403,7 @@ export function activate(context) {
       const lines: string[] = []
       const host = await active(events({ log: (from, level, line) => lines.push(`${from} ${level} ${line}`) }))
       const failed = await host.invoke('backend:b', 'generate', [{ prompt: 'said' }, { key: 'sk-secret' }]).catch((error: unknown) => error)
-      expect(failed).toMatchObject({ message: '缺少节点「A」', code: 'engine_error', said: 'no A in a.py for ••••' })
+      expect(failed).toMatchObject({ message: '缺少节点「A」', code: 'engine_error', detail: 'no A in a.py for ••••' })
       expect(lines).toContainEqual('test.c warn 「火山方舟」的原文：no A in a.py for ••••')
     })
 
@@ -398,6 +421,17 @@ export function activate(context) {
         expect(lines).toContainEqual(`test.c ${level} ${line}`)
       },
     )
+
+    it.each([
+      ['the system’s', 'full', '磁盘空间不足，腾出空间后重试', 'ENOSPC: no space left on device, write'],
+      ['a bug’s', 'bug', '操作未完成，请重试', 'picture.map is not a function for ••••'],
+    ])('puts an error that is %s into words, with its own apart, which the log keeps once', async (_, prompt, message, detail) => {
+      const warned: string[] = []
+      const host = await active(events({ log: (_, level, line) => level === 'warn' && warned.push(line) }))
+      const failed = await host.invoke('backend:b', 'generate', [{ prompt }, { key: 'sk-secret' }]).catch((error: unknown) => error)
+      expect(failed).toMatchObject({ message, detail })
+      expect(warned).toEqual([`「火山方舟」生成失败：${message}（${detail}）`])
+    })
 
     it('passes progress of kind submitted and progress to the caller', async () => {
       const host = await active()
@@ -712,7 +746,7 @@ export function activate(context) {
       source,
       events({
         api: async () => {
-          throw Object.assign(new PluginApiError('invalid', 'bad path'), { said: 'EACCES' })
+          throw Object.assign(new PluginApiError('invalid', 'bad path'), { detail: 'EACCES' })
         },
         log: (from, level, line) => lines.push([from, level, line]),
       }),
@@ -720,7 +754,7 @@ export function activate(context) {
     await expect
       .poll(() => lines.filter(([from, , line]) => from === 'test.c' || line?.includes('failed')), { timeout: 10_000 })
       .toEqual([
-        ['kernel', 'info', 'test.c: models.register failed: bad path'],
+        ['kernel', 'info', 'test.c: models.register failed: bad path: EACCES'],
         ['test.c', 'info', 'answered: invalid bad path EACCES'],
       ])
   })

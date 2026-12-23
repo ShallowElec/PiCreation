@@ -144,7 +144,9 @@ type Words<T> = (payload: T, text: (said: string) => string) => T
 
 const saveWords: Words<Events['save']> = (save, text) => (save.state === 'failed' ? { ...save, reason: text(save.reason) } : save)
 const runsWords: Words<Events['runs']> = (runs, text) =>
-  runs.map((run) => (run.state === 'failed' ? { ...run, message: text(run.message) } : run))
+  runs.map((run) =>
+    run.state === 'failed' ? { ...run, message: text(run.message), ...(run.detail && { detail: text(run.detail) }) } : run,
+  )
 
 /** How the news of each channel that quotes a failure's words reads to the person; the others quote none. */
 const WORDS: { [C in Channel]?: Words<Events[C]> } = { error: (said, text) => text(said), save: saveWords, runs: runsWords }
@@ -168,6 +170,7 @@ const SHOWN: Shown = {
     saved: saveWords(s.saved, text),
     runs: runsWords(s.runs, text),
   }),
+  checkSteps: (checks, _, text) => checks.map((check) => ({ ...check, ...(check.detail && { detail: text(check.detail) }) })),
   listProjects: (list, shown, text) =>
     list.map((p) => ({ ...p, dir: shown(p.dir), ...(p.problem === undefined ? {} : { problem: text(p.problem) }) })),
   moveProjects: (folder, shown) => shown(folder),

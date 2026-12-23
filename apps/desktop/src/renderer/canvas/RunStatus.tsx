@@ -116,7 +116,7 @@ export function RunStatus({
             {fix.label}
           </button>
         ))}
-      {run?.state === 'failed' && run.said && <Said text={run.said} />}
+      {run?.state === 'failed' && run.detail && <Said text={run.detail} />}
     </div>
   )
 }

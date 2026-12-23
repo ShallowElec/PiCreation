@@ -7,10 +7,6 @@ import { expect, it } from 'vitest'
 const SOURCES = fileURLToPath(new URL('.', import.meta.url))
 /** The desktop app's main process, which tells failures in native dialogs and to the page. */
 const SHELL = fileURLToPath(new URL('../../../apps/desktop/src/main/', import.meta.url))
-/** Read by a program, an agent's model, or passing on a sentence the app made: a refused key's, a `KernelError`'s. */
-const APART = /^(mcp\/|tools\/|backend\.ts|told\.ts)/
-/** What a plugin or a program of its own said, which its card shows as it came. */
-const OF_PLUGINS = /^(plugin-host\/|editSteps\.ts|processes\.ts)/
 
 const isChinese = (text: string) => /[\p{Script=Han}：]/u.test(text)
 const some = (node: ts.Node, test: (inner: ts.Node) => boolean): boolean =>
@@ -110,8 +106,7 @@ it.each([
 
 it('puts no system’s own words, English and with paths in them, into a sentence for a person', async () => {
   const found: string[] = []
-  for await (const [path, source] of sourcesOf(SOURCES))
-    if (!APART.test(path) && !OF_PLUGINS.test(path)) found.push(...rawSentences(path, source))
+  for await (const [path, source] of sourcesOf(SOURCES)) found.push(...rawSentences(path, source))
   for await (const [path, source] of sourcesOf(SHELL)) found.push(...rawSentences(path, source))
   expect(found, 'say these with `saying` or `because` (shared/reason.ts)').toEqual([])
 })

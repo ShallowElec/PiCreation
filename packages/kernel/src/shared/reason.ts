@@ -2,7 +2,8 @@
  * What a failure of the system is in words for a person: one table for the kernel, the shell and the page. The system's
  * own words, English and often with a path in them, are never part of a sentence: they go behind 「详情」 and in 日志.
  */
-import { KernelError, type ErrorCode } from './rpc'
+// With its extension, as Node itself loads this file for the plugins' processes when the kernel runs from source.
+import { KernelError, type ErrorCode } from './rpc.ts'
 
 /** What a person hears when a file cannot be written as the disk of their own computer is full. */
 export const NO_ROOM = '磁盘空间不足，腾出空间后重试'
@@ -127,12 +128,18 @@ export function inWords(error: unknown, server = false): string | undefined {
   return isFull(error) ? (server ? DISK_FULL : NO_ROOM) : undefined
 }
 
+/** A failure whose message the app or a plugin wrote for the person: only those have a `detail`, if an empty one. */
+const isOwn = (error: unknown): error is Error & { detail?: unknown } => error instanceof Error && 'detail' in error
+
+/** What `error` carries for 「详情」. */
+export const detailOf = (error: unknown): string | undefined =>
+  isOwn(error) && typeof error.detail === 'string' && error.detail ? error.detail : undefined
+
 /** What `error` says, then what lies behind it, each thing once. */
 function saidBy(error: unknown): string[] {
   const said: string[] = []
   for (const e of behind(error))
-    for (const text of [textOf(e), e instanceof KernelError ? e.detail : undefined])
-      if (text && !said.some((before) => before.includes(text))) said.push(text)
+    for (const text of [textOf(e), detailOf(e)]) if (text && !said.some((before) => before.includes(text))) said.push(text)
   return said
 }
 
@@ -147,17 +154,14 @@ export interface Worded {
 
 /** `error` as a person is told it; a full disk is the server's with `server`, as in `inWords`. */
 export function worded(error: unknown, server = false): Worded {
-  const known = error instanceof KernelError
+  const carried = detailOf(error)
   const here = inWords(error)
-  // One in English is the kernel's for programs, which read it.
-  const message = inWords(error, server) ?? (known ? error.message : UNKNOWN)
-  const said = known && error.detail !== undefined ? [error.detail] : saidBy(error)
+  // One of these in English is for programs, which read it, or of a plugin that speaks no Chinese.
+  const message = inWords(error, server) ?? (isOwn(error) ? error.message : UNKNOWN)
+  const said = carried === undefined ? saidBy(error) : [carried]
   const detail = said.filter((text) => !message.includes(text) && !here?.includes(text)).join(': ')
   return { message, ...(detail && { detail }) }
 }
-
-/** Why a run failed: whose disk is full, that of a server with `server`, or what the engine or platform said. */
-export const reasonOf = (error: unknown, server = false): string => (isFull(error) ? (server ? DISK_FULL : NO_ROOM) : textOf(error))
 
 /** `what` failed, and why where there are words for that: 「无法打开项目「灯塔」：这个位置只能读，不能写入」. */
 export function saying(what: string, error: unknown, server = false): string {

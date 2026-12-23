@@ -221,6 +221,7 @@ describe('EditSteps.check', () => {
     expect(await editSteps(handlers, backends).check(job([s]))).toMatchObject([{ id: 's', blocker }])
   })
 
+  const denied = Object.assign(new Error("EACCES: permission denied, open 'mask.png'"), { code: 'EACCES' })
   const planned: Handler = () => ({ output: { width: 1024, height: 768 }, calls: [{ task: 'image-to-image', width: 1024, height: 768 }] })
   it.each<[string, ContributedStep, Handler, Partial<EditStepsDeps['backends']>, StepCause | undefined]>([
     [
@@ -285,6 +286,15 @@ describe('EditSteps.check', () => {
   ])('a step is blocked as a refusal, a fault, a missing model or one to wait for only when %s', async (_, s, plan, backends, cause) => {
     const [check] = await editSteps({ 'cut.plan': plan }, backends).check(job([s]))
     expect({ blocked: !!check?.blocker, cause: check?.cause }).toEqual({ blocked: true, cause })
+  })
+
+  it.each([
+    ['its plugin’s plan', '插件出错：没有读写这个文件或文件夹的权限', {}],
+    ['the engine’s check', '没有读写这个文件或文件夹的权限', { checkRedraw: () => Promise.reject(denied) }],
+  ])('a step the system keeps from %s says so in words, with the system’s own apart', async (_, blocker, backends) => {
+    const plan: Handler = 'checkRedraw' in backends ? planned : () => Promise.reject(denied)
+    const checks = await editSteps({ 'cut.plan': plan }, backends).check(job([step('s')]))
+    expect(checks).toMatchObject([{ blocker, cause: 'fault', detail: denied.message }])
   })
 
   it('a step whose plugin is off after its crashes is a fault that says how to start it again, and no more', async () => {

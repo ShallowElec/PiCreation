@@ -1595,7 +1595,7 @@ it.each<[string, (plugin: string, temp: string) => string]>([
   try {
     const { job } = (await kernel.dispatch('jobsSubmit', ['paths', { ...request, model: flow }, 'k'], {})) as { job: string }
     const ended = (await events(job, 0, TOKEN, `http://127.0.0.1:${served.port}`)).at(-1)
-    expect(ended).toMatchObject({ type: 'failed', reason: 'cannot list <folder>', said: 'raw: cannot list <folder>' })
+    expect(ended).toMatchObject({ type: 'failed', reason: 'cannot list <folder>', detail: 'raw: cannot list <folder>' })
   } finally {
     if (before === undefined) delete process.env.TMPDIR
     else process.env.TMPDIR = before
