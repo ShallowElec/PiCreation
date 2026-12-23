@@ -2043,10 +2043,12 @@ function TierMenu({
   return (
     <RunMenu anchor={anchor} shown={shown}>
       {(close) =>
-        backend.models.flatMap((model) => {
-          const off = recipes.filter(({ recipe }) => recipe.model === model.id)
-          const best = bestTier(model)
-          if (!off.length || best === undefined) return []
+        // Several backends may list a model, each with tiers of its own: it runs on the first (`unsupported`).
+        [...new Set(recipes.map(({ recipe }) => recipe.model))].flatMap((id) => {
+          const model = backend.models.find((m) => m.id === id)
+          const best = model && bestTier(model)
+          if (!model || best === undefined) return []
+          const off = recipes.filter(({ recipe }) => recipe.model === id)
           const words = new Set(off.map(({ recipe }) => tierName(recipe.tier, model)))
           return [
             <div key={model.id} className="need-row">
@@ -2055,13 +2057,10 @@ function TierMenu({
                 className="link"
                 onClick={() => {
                   close()
-                  // One picture's, so a grid's cell is renamed after its values as it is by its own 质量.
-                  if (off.length === 1) void act.setRecipe(store, off[0]!.id, { tier: best })
-                  else
-                    void act.setRecipes(
-                      store,
-                      off.map(({ id, recipe }) => ({ id, recipe: { ...recipe, tier: best } })),
-                    )
+                  void act.setRecipes(
+                    store,
+                    off.map(({ id, recipe }) => ({ id, recipe: { ...recipe, tier: best } })),
+                  )
                 }}
               >
                 {toTier(best, model)}

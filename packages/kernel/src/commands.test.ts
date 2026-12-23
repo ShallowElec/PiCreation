@@ -88,7 +88,7 @@ describe('image.setRecipes', () => {
   const none = { models: [], backends: [], runsOn: {} } as unknown as Parameters<typeof defaultRecipe>[1]
   const counts = (bus: CommandBus) => ['a', 'b'].map((id) => readImage(bus.document.nodes[id])?.recipe?.count)
 
-  it('sets the fields of every picture listed, keeping their others, and one undo puts all of them back', () => {
+  it('sets the fields of every picture listed, and its name where given, keeping their others, and one undo puts all of them back', () => {
     const document = { nodes: { a: picture('a', 1), b: picture('b', 3) }, edges: {} } as unknown as ProjectDocument
     const bus = new CommandBus([...builtinCommands, ...appCommands(() => undefined)], {
       newId: () => 'x',
@@ -98,14 +98,15 @@ describe('image.setRecipes', () => {
       },
     })
     const items = [
-      { id: 'a', recipe: { count: 2, tier: 'low' } },
+      { id: 'a', recipe: { count: 2, tier: 'low' }, name: '低' },
       { id: 'b', recipe: { count: 2 } },
     ]
     expect(bus.execute({ command: 'image.setRecipes', args: { items }, actor: 'user' })).toMatchObject({ ok: true })
+    const names = () => ['a', 'b'].map((id) => readImage(bus.document.nodes[id])?.name)
     const a = readImage(bus.document.nodes['a'])?.recipe
-    const set = { counts: counts(bus), tier: a?.tier, prompt: a?.prompt }
+    const set = { counts: counts(bus), tier: a?.tier, prompt: a?.prompt, names: names() }
     bus.undo({ actor: 'user' })
-    expect([set, counts(bus)]).toEqual([{ counts: [2, 2], tier: 'low', prompt: '灯塔' }, [1, 3]])
+    expect([set, counts(bus), names()]).toEqual([{ counts: [2, 2], tier: 'low', prompt: '灯塔', names: ['低', 'b'] }, [1, 3], ['a', 'b']])
   })
 })
 

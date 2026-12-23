@@ -564,8 +564,10 @@ it('a picture at a 质量 its model has none of says so on its 质量, and its r
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   execute.mockClear()
-  // A bf16 MOSS model saved at 高, opened on a card that runs it at 最高 alone.
-  const alone = { ...backend, models: [{ ...backend.models[0], tiers: ['reference'] }] }
+  // A bf16 MOSS model saved at 高, opened on a card that runs it at 最高 alone; another backend, which it does not run
+  // on, lists it at 极速.
+  const listed = (at: string, tier: string) => ({ ...backend.models[0], backend: at, tiers: [tier] })
+  const alone = { ...backend, models: [listed('b', 'reference'), listed('c', 'turbo')], runsOn: { m: 'b' } }
   const store = storeWith(picture({ recipe: { ...recipe, tier: 'high' } }), [], undefined, alone)
   const page = mount(soloCard(store))
   await page.settle()
@@ -574,13 +576,15 @@ it('a picture at a 质量 its model has none of says so on its 质量, and its r
   await page.fire('click', 'card2d-run')
   await page.settle()
   const clicked = execute.mock.calls.length
+  const ways = page.text().match(/改为.{1,2}质量/g)
   await page.click('改为最高质量')
-  expect({ said, clicked, chosen: store.state.choosingModel, ran: actions.run.mock.calls, sent: execute.mock.calls }).toEqual({
+  expect({ said, clicked, ways, chosen: store.state.choosingModel, ran: actions.run.mock.calls, sent: execute.mock.calls }).toEqual({
     said: ['chip warn', 'card2d-run'],
     clicked: 0,
+    ways: ['改为最高质量'],
     chosen: null,
     ran: [],
-    sent: [[{ command: 'image.setRecipe', args: { id: 'n1', recipe: { tier: 'reference' } } }]],
+    sent: [[{ command: 'image.setRecipes', args: { items: [{ id: 'n1', recipe: { tier: 'reference' } }] } }]],
   })
 })
 
