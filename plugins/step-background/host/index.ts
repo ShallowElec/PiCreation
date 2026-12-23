@@ -64,6 +64,17 @@ function onto(picture: Bitmap, fill: number): Bitmap {
   return { ...picture, data }
 }
 
+/** Whether `cut` has no subject: no more than one in 2000 pixels of `picture` keeps over half of its alpha. */
+function isEmpty(picture: Bitmap, cut: Bitmap): boolean {
+  let [shows, left] = [0, 0]
+  for (let i = 3; i < cut.data.length; i += 4) {
+    const alpha = picture.data[i] ?? 0
+    if (alpha > 0) shows++
+    if (2 * (cut.data[i] ?? 0) > alpha) left++
+  }
+  return 2000 * left <= shows
+}
+
 const removeBackground: EditStepRunner = {
   plan(call) {
     const { width, height } = call.input
@@ -84,6 +95,7 @@ const removeBackground: EditStepRunner = {
     let answer = await ctx.image.read(file)
     if (answer.width !== width || answer.height !== height) answer = await ctx.image.resize(answer, width, height)
     const cut = isMatte(answer) ? matted(picture, answer) : within(picture, answer)
+    if (isEmpty(picture, cut)) throw new Error('没有找到主体')
     const path = join(ctx.dir, 'cut-out.png')
     await ctx.image.write(s.background === 'transparent' ? cut : onto(cut, FILL[s.background]), path)
     return { outputs: [{ path, kind: 'image', width, height, ...(made.cost ? { cost: made.cost } : {}) }] }

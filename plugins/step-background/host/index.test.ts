@@ -99,6 +99,15 @@ describe('去背景', () => {
   })
 
   it.each([
+    ['a cut-out of nothing', pixels([0, 0, 0, 0], [0, 0, 0, 0])],
+    ['a matte with no more than a haze', pixels([20, 20, 20, 255], [3, 3, 3, 255])],
+  ])('says that there is no subject and makes no picture, of %s', async (_, answer) => {
+    const { ctx, pictures } = context(answer)
+    await expect(runner().run(call({ background: 'white' }), ctx)).rejects.toThrow('没有找到主体')
+    expect(pictures).not.toHaveProperty('/run/cut-out.png')
+  })
+
+  it.each([
     ['white', pixels([10, 20, 30, 255], [255, 255, 255, 255])],
     ['black', pixels([10, 20, 30, 255], [0, 0, 0, 255])],
   ])('a %s background fills where the matte is empty, opaque', async (background, filled) => {
