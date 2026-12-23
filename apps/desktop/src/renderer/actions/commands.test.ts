@@ -200,7 +200,7 @@ it.each([
 })
 
 it('adds a text asked for over a picture clear of it, so its port does not land on the picture’s', async () => {
-  const session = { document: { nodes: { p: picture('a cat') }, edges: {} }, rev: 1, runs: [] }
+  const session = { document: { nodes: { p: picture('a cat') }, edges: {} }, rev: 1, runs: [], principal: { id: 'me' } }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { id: 't' }, rev: 2 })
   createText(store, { x: 0, y: 128 })
@@ -712,4 +712,46 @@ it.each([
   words = undefined
   await travel(withResults('a'))
   expect(sent).toHaveBeenCalledOnce()
+})
+
+const arriving = { key: 'k', name: '海面', rect: { x: 0, y: 0, w: 1, h: 1 } }
+const adding = {
+  key: 'k',
+  asks: { command: 'node.create', args: {}, id: 'r' },
+  node: { id: 'k', type: TEXT, position: { x: 0, y: 0 }, params: { name: '提示词片段 1', text: '' } },
+}
+const refused = { said: '磁盘空间不足', retry: () => undefined }
+it.each<[string, Partial<State>, Partial<State>, string[]]>([
+  ['a file comes in, once it has', { arriving: [arriving] }, { arriving: [] }, []],
+  [
+    'a file does not come in: nothing',
+    { arriving: [arriving] },
+    { arriving: [{ ...arriving, notMade: refused }] },
+    ['海面：未导入，未撤销'],
+  ],
+  ['a new text is made, once it is', { added: [adding] }, { added: [{ ...adding, id: 't', node: undefined }] }, []],
+  ['a new text is not made: nothing', { added: [adding] }, { added: [{ ...adding, notMade: refused }] }, ['提示词片段 1：未保存，未撤销']],
+])('撤销 pressed while %s is undone', async (_, before, after, said) => {
+  const store = new Store({ document: { nodes: {}, edges: {} }, rev: 0, runs: [], principal: EDITS } as unknown as Session, {
+    state: 'idle',
+  })
+  const undoing = vi.spyOn(api, 'undo').mockResolvedValue({ ok: false, code: 'nothing_to_undo', message: '', rev: 0 })
+  store.set(before)
+  const pressed = undo(store)
+  // All it does by itself, it has done by the next task.
+  await new Promise((resolve) => setTimeout(resolve))
+  const early = undoing.mock.calls.length
+  store.set(after)
+  await pressed
+  expect([early, undoing.mock.calls.length, vi.mocked(toast).mock.calls.map(([text]) => text)]).toEqual([0, said.length ? 0 : 1, said])
+})
+
+it('撤销 pressed after a file did not come in takes back the step before it', async () => {
+  const store = new Store({ document: { nodes: {}, edges: {} }, rev: 0, runs: [], principal: EDITS } as unknown as Session, {
+    state: 'idle',
+  })
+  const undoing = vi.spyOn(api, 'undo').mockResolvedValue({ ok: false, code: 'nothing_to_undo', message: '', rev: 0 })
+  store.set({ arriving: [{ ...arriving, notMade: refused }] })
+  await undo(store)
+  expect(undoing).toHaveBeenCalledTimes(1)
 })

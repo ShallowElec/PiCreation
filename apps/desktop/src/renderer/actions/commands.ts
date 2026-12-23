@@ -32,7 +32,7 @@ import { jump, placeAt } from '../places/places'
 import { stepFieldsOf } from '../registry'
 import { holds, noteSending, type State, type Store } from '../store'
 import { dismiss, toast } from '../toast'
-import { saveAll } from '../unsaved'
+import { inTime, saveAll } from '../unsaved'
 import { ASK_TO_EDIT } from '../ui/labels'
 import { allRects } from './added'
 
@@ -675,9 +675,30 @@ export async function allSaved(then: '撤销' | '重做' | '切换'): Promise<bo
   return !left
 }
 
+/** The files and new texts the kernel was asked to put on the canvas and has not yet, each with where it is. */
+const coming = ({ arriving, added }: State) => [
+  ...arriving.map(({ key, name, notMade }) => ({ key, name, notMade, said: notMade ? '未导入' : '正在导入' })),
+  ...added.flatMap(({ key, id, node, notMade }) =>
+    node && id === undefined ? [{ key, name: node.params.name, notMade, said: notMade ? '未保存' : '正在新建' }] : [],
+  ),
+]
+
+/**
+ * Waits for the files and new texts on their way to the canvas, the newest step being theirs; whether all have come.
+ * With one that has not, a toast says that nothing was undone, as the step before it would be.
+ */
+async function landed(store: Store): Promise<boolean> {
+  const asked = new Set(coming(store.state).flatMap(({ key, notMade }) => (notMade ? [] : key)))
+  const left = () => coming(store.state).filter(({ key }) => asked.has(key))
+  await inTime(store.until(() => left().every(({ notMade }) => notMade)))
+  const [first] = left()
+  if (first) toast(`${String(first.name)}：${first.said}，未撤销`)
+  return !first
+}
+
 /** Undoes the newest step. */
 export async function undo(store: Store): Promise<void> {
-  if (!(await allSaved('撤销'))) return
+  if (!(await allSaved('撤销')) || !(await landed(store))) return
   await undone(store, await noteSending(api.undo().catch(failed)))
 }
 
