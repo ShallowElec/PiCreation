@@ -2,7 +2,7 @@
  * Adding pictures to make, from a draft, as a variant or with several models at once, and starting them. The kernel
  * weighs every run against the budget and asks this page past it; a run not agreed to is refused, and said in a toast.
  */
-import type { ProjectDocument } from '@picreation/core'
+import { equal, type NodeRecord, type ProjectDocument } from '@picreation/core'
 import {
   canMake,
   cardRects,
@@ -13,6 +13,7 @@ import {
   IMAGE,
   inputEdges,
   inputIssue,
+  keptRecipe,
   nameFromPrompt,
   OUT,
   PROMPT,
@@ -24,6 +25,8 @@ import {
   runRecipe,
   sameShot,
   shotPrompt,
+  storedTextMode,
+  takes,
   videoOf,
   type ImageParams,
   type Recipe,
@@ -129,10 +132,40 @@ export interface Draft {
   ask?: string
 }
 
-/** The picture the kernel made of draft `d`, once `doc` has it: the one that stands just where the draft was. */
-export const draftPicture = (doc: ProjectDocument, d: Draft) => {
+/**
+ * The words typed into draft `d` for another model before one that takes no prompt was picked, which nothing shows: they
+ * are not its own, as they would name the picture and go out with it.
+ */
+export const hiddenWords = ({ backend }: Pick<State, 'backend'>, { recipe, inputs }: Draft): string =>
+  inputs.some((i) => i.role === PROMPT) || takes(backend, recipe).prompt || !recipe.prompt.trim() ? '' : recipe.prompt
+
+/** The pictures that stand just where draft `d` is. */
+export function picturesAt(doc: ProjectDocument, d: Draft): NodeRecord[] {
   const { x, y } = draftRect(d)
-  return Object.values(doc.nodes).find((node) => readImage(node) && node.position.x === x && node.position.y === y)
+  return Object.values(doc.nodes).filter((node) => node.position.x === x && node.position.y === y && readImage(node))
+}
+
+/** `recipe` to tell it from another by, whatever way the kernel keeps it: less the file it finds for the model, and empty sets. */
+const plain = ({ source: _source, plugins = {}, modelFields = {}, ...recipe }: Recipe) => ({ ...recipe, plugins, modelFields })
+
+/**
+ * The picture the kernel made of draft `d`, once the project has it: the one that stands just where the draft was, with its
+ * recipe and its lines. One made of it before it was written otherwise is not it, as a run of that one would cost what is
+ * no longer asked for.
+ */
+export function draftPicture({ doc, backend }: Pick<State, 'doc' | 'backend'>, d: Draft): NodeRecord | undefined {
+  const line = (from: string, port: string, mode?: TextMode) => [from, port, port === PROMPT && mode].join(' ')
+  const recipe = hiddenWords({ backend }, d) ? { ...d.recipe, prompt: '' } : d.recipe
+  const lines = d.inputs.filter((i) => doc.nodes[i.from]).map((i) => line(i.from, i.role, draftTextMode(d)))
+  return picturesAt(doc, d).find((node) => {
+    const made = readImage(node)?.recipe
+    const into = Object.values(doc.edges).filter((e) => e.to.node === node.id)
+    return (
+      made &&
+      equal(plain(made), plain(keptRecipe(doc, node.id, recipe))) &&
+      equal(into.map((e) => line(e.from.node, e.to.port, storedTextMode(node))).sort(), lines.sort())
+    )
+  })
 }
 
 /** Which cards that feed draft `d` are deleted, in words, by the `names` they are known to have had; undefined when none is. */
@@ -234,7 +267,7 @@ export async function createPicture(
 ): Promise<string | null> {
   const { recipe, inputs, feeds } = draft
   const { doc, backend } = store.state
-  const standing = draft.ask && draftPicture(doc, draft)
+  const standing = draft.ask && draftPicture(store.state, draft)
   if (standing) return standing.id
   const { x, y } = draftRect(draft)
   const position = { x, y }
@@ -287,8 +320,8 @@ export async function createPicture(
  */
 export function hearDrafts(store: Store): void {
   for (const d of store.state.drafts) {
-    const { drafts, awaitingStart, doc } = store.state
-    const made = d.ask && draftPicture(doc, d)
+    const { drafts, awaitingStart } = store.state
+    const made = d.ask && draftPicture(store.state, d)
     if (!made) continue
     store.set({
       drafts: drafts.filter((other) => other !== d),

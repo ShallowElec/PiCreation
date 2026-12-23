@@ -1,4 +1,4 @@
-import type { NodeRecord, Outcome } from '@picreation/core'
+import type { NodeRecord, Outcome, ProjectDocument } from '@picreation/core'
 import type { BackendInfo, RunState, Session } from '@picreation/kernel/shared/api'
 import { connectBlocker, defaultRecipe, IMAGE, PROMPT, readImage, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
 import { KernelError } from '@picreation/kernel/shared/rpc'
@@ -54,15 +54,16 @@ interface Finish {
 
 const another = (seen: Seen) => seen.drafting.setSelection(new Set(['b']))
 
-const storeOf = (nodes: Record<string, NodeRecord>) => {
+const storeOf = (nodes: Record<string, NodeRecord>, edges: ProjectDocument['edges'] = {}) => {
   const session = {
-    document: { nodes, edges: {} },
+    document: { nodes, edges },
     // Level with the revision the kernel answers with: a recipe made with other models too waits for the page to catch
     // up. The picture is not in the page's copy then, so no other model runs and the picture alone is selected.
     rev: 1,
     runs: [],
     backend: { models: [], samplers: [], schedulers: [], controls: [] },
     settings: { model: '', tier: '', width: 1024, height: 1024, count: 1 },
+    principal: { id: 'me' },
   }
   return new Store(session as unknown as Session, { state: 'idle' })
 }
@@ -450,6 +451,12 @@ const p: NodeRecord = {
   params: { name: '海边', recipe: null, results: [], current: 0, size: 320, steps: [], outputs: {} },
 }
 
+/** Its picture `a` on the canvas, beside `p` and with the line from it. */
+const withMade = (a: NodeRecord): ProjectDocument => ({
+  nodes: { p, a },
+  edges: { e: { id: 'e', from: { node: 'p', port: 'image' }, to: { node: 'a', port: 'reference' } } },
+})
+
 /** A canvas with `written` being written on it, which waits on `asked`; the kernel answers that it makes none by `refuse`. */
 const writing = () => {
   const store = storeOf({ p })
@@ -536,7 +543,8 @@ it.each([
   load(store)
   await page.settle(() => void seen.drafting.finishDraft(false))
 
-  const next = load(storeOf({ p, ...(makes && { a: made() }) }))
+  const { nodes, edges } = makes ? withMade(made()) : { nodes: { p }, edges: {} }
+  const next = load(storeOf(nodes, edges))
   mountDrafting(next, see)
   expect([seen.drafting.draft, next.state.awaitingStart]).toEqual([
     makes ? null : written,
@@ -646,6 +654,25 @@ it('a new picture that waits for the one before is not made once someone else ha
   expect(prompts()).toEqual(['雾'])
 })
 
+it.each<[string, act.ModelPick[]]>([
+  ['its own model', []],
+  ['others too', [{ model: 'm2', tier: 'fast' }]],
+])('a new picture to run on %s does not run once someone else has signed in', async (_, others) => {
+  const { answers } = answering()
+  const run = vi.spyOn(api, 'run').mockResolvedValue({})
+  run.mockClear()
+  const store = storeOf({})
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], act.newRecipe(store, '雾中灯塔')))
+  await page.settle(() => void seen.drafting.finishDraft(true, others))
+  const { position, params } = vi.mocked(api.execute).mock.calls[0]![0].args as NodeRecord
+  const doc = { nodes: { a: { id: 'a', type: IMAGE, position, params } }, edges: {} }
+  await page.settle(() => store.set({ doc, drafts: [], making: [] }))
+  await page.settle(() => answers[0]?.resolve({ ok: true, rev: 1, result: { id: 'a' } }))
+  expect([answers.length, run.mock.calls]).toEqual([1, []])
+})
+
 it('a new picture on the page the browser’s Back shows again is made once', async () => {
   const { answers, prompts } = answering()
   const store = storeOf({})
@@ -672,7 +699,12 @@ it.each([
   await page.settle(() => void seen.drafting.finishDraft(false))
   const { params, ...node } = made()
   const recipe = { ...readImage({ params, ...node })!.recipe!, prompt }
-  const next = load(storeOf({ a: { ...node, params: { ...params, recipe } } }))
+  const { nodes, edges } = withMade({ ...node, params: { ...params, recipe } })
+  const loads = storeOf(nodes, edges)
+  // The model the words were left out for takes none.
+  if (!prompt) loads.set({ backend: inputBackend([{ id: 'm', takes: ['size'] }]) })
+  const next = load(loads)
+  expect(next.state.drafts).toEqual([])
   expect(next.state.start.recipe?.prompt).toBe(left)
 })
 
@@ -725,7 +757,7 @@ it.each<[string, ('answer' | 'show')[], number]>([
 ])('a new picture stays on the canvas as it was written until its picture stands there, where the kernel %s', async (_, order, between) => {
   const { answers } = answering()
   const store = storeOf({ p })
-  store.set({ backend: inputBackend([{ id: 'm' }]), drafts: [written] })
+  store.set({ rev: 0, backend: inputBackend([{ id: 'm' }]), drafts: [written] })
   const seen = {} as Seen
   const page = mountDrafting(store, (now) => Object.assign(seen, now))
   await page.settle(() => void seen.drafting.finishDraft(true))
@@ -734,7 +766,7 @@ it.each<[string, ('answer' | 'show')[], number]>([
   const [{ position, params }] = (vi.mocked(api.execute).mock.calls[0]![0].args as { nodes: [NodeRecord] }).nodes
   const steps = {
     answer: () => answers[0]?.resolve({ ok: true, rev, result: { ids: ['a'] } }),
-    show: () => store.set({ rev, doc: { nodes: { p, a: { id: 'a', type: IMAGE, position, params } }, edges: {} } }),
+    show: () => store.set({ rev, doc: withMade({ id: 'a', type: IMAGE, position, params }) }),
   }
   const waiting = [seen.drafting.making]
   for (const step of order) {
@@ -775,9 +807,11 @@ it.each<[string, boolean]>([
   ['run', true],
   ['left by a press away', false],
 ])('a new picture %s that the kernel did not make says why until it is asked for again, in the same way', async (_, start) => {
-  const { store, seen, page, refuse } = writing()
+  const { store, seen, page, made, refuse } = writing()
   const run = vi.spyOn(api, 'run').mockResolvedValue({})
   run.mockClear()
+  // Nothing waits to run it once it is there.
+  store.set({ awaitingStart: null })
   await page.settle(() => void seen.drafting.finishDraft(start))
   vi.mocked(toast).mockClear()
   await refuse(LOST)
@@ -786,6 +820,8 @@ it.each<[string, boolean]>([
   const { answers } = answering()
   await page.settle(retry!)
   expect([seen.drafting.notMade, seen.drafting.making]).toEqual([undefined, [written]])
+  const picture = made()
+  await page.settle(() => store.set({ doc: withMade(picture) }))
   await page.settle(() => answers[0]?.resolve({ ok: true, rev: store.state.rev, result: { ids: ['a'] } }))
   expect(run.mock.calls.map(([ids]) => ids)).toEqual(start ? [['a']] : [])
 })
@@ -797,10 +833,11 @@ it.each<[string, boolean]>([
   const { store, seen, page, made, refuse } = writing()
   const run = vi.spyOn(api, 'run').mockResolvedValue({})
   run.mockClear()
+  store.set({ awaitingStart: null })
   await page.settle(() => void seen.drafting.finishDraft(start))
   await refuse(LOST)
   const back = seen.drafting.draft
-  await page.settle(() => store.set({ doc: { nodes: { p, a: made() }, edges: {} } }))
+  await page.settle(() => store.set({ doc: withMade(made()) }))
   expect([back, seen.drafting.draft, [...seen.selection]]).toEqual([written, null, ['a']])
   expect(run.mock.calls.map(([ids]) => ids)).toEqual(start ? [['a']] : [])
 })
@@ -826,9 +863,70 @@ it.each<[string, (seen: Seen) => void, string]>([
   await page.settle(() => void seen.drafting.finishDraft(true))
   await refuse(LOST)
   await page.settle(() => edit(seen))
-  await page.settle(() => store.set({ doc: { nodes: { p, a: made() }, edges: {} } }))
+  await page.settle(() => store.set({ doc: withMade(made()) }))
   expect([seen.drafting.draft?.recipe.prompt, run.mock.calls]).toEqual([words, []])
   expect(intersects(seen.drafting.ghost!, cardRect(made()))).toBe(false)
+})
+
+it.each<[string, Partial<act.Draft>]>([
+  ['words', { recipe: { ...written.recipe, prompt: '雪夜' } }],
+  ['settings', { recipe: { ...written.recipe, count: 1 } }],
+  ['lines', { inputs: [] }],
+])(
+  'a new picture with other %s asked for once the first answer was lost is not taken for the first, which does not run',
+  async (_, other) => {
+    const { store, seen, page, made, refuse } = writing()
+    const run = vi.spyOn(api, 'run').mockResolvedValue({})
+    run.mockClear()
+    await page.settle(() => void seen.drafting.finishDraft(true))
+    await refuse(LOST)
+    vi.spyOn(console, 'error').mockImplementationOnce(() => undefined)
+    await page.settle(() => seen.drafting.changeDraft((d) => ({ ...d, ...other })))
+    await page.settle(() => void seen.drafting.finishDraft(true))
+    await page.settle(() => store.set({ doc: withMade(made()) }))
+    expect(seen.drafting.draft).toMatchObject(other)
+    expect(run.mock.calls).toEqual([])
+  },
+)
+
+it('a new picture being written goes as someone else signs in, and does not run once its picture shows', async () => {
+  const { store, seen, page, made, refuse } = writing()
+  const run = vi.spyOn(api, 'run').mockResolvedValue({})
+  run.mockClear()
+  await page.settle(() => void seen.drafting.finishDraft(true))
+  await refuse(LOST)
+  const principal = { id: 'bob' } as State['principal']
+  await page.settle(() => store.set({ principal, doc: withMade(made()), drafts: [], making: [] }))
+  expect([seen.drafting.draft, run.mock.calls]).toEqual([null, []])
+})
+
+it('a new picture moved before the kernel answers for it runs', async () => {
+  const { store, seen, page } = writing()
+  const run = vi.spyOn(api, 'run').mockResolvedValue({})
+  run.mockClear()
+  const answer = Promise.withResolvers<Outcome>()
+  vi.mocked(api.execute).mockReturnValue(answer.promise)
+  await page.settle(() => void seen.drafting.finishDraft(true))
+  const [{ position, params }] = (vi.mocked(api.execute).mock.calls.at(-1)![0].args as { nodes: [NodeRecord] }).nodes
+  for (const at of [position, { x: 2000, y: 0 }])
+    await page.settle(() => store.set({ doc: withMade({ id: 'a', type: IMAGE, position: at, params }) }))
+  await page.settle(() => answer.resolve({ ok: true, rev: 1, result: { ids: ['a'] } }))
+  expect(run.mock.calls.map(([ids]) => ids)).toEqual([['a']])
+})
+
+it('a new picture whose picture someone deleted before it was asked for again stays, says so, and is asked for as another', async () => {
+  const { seen, page, refuse } = writing()
+  const run = vi.spyOn(api, 'run').mockResolvedValue({})
+  run.mockClear()
+  await page.settle(() => void seen.drafting.finishDraft(true))
+  await refuse(LOST)
+  // The kernel answers as it did the first time.
+  vi.mocked(api.execute).mockResolvedValue({ ok: true, rev: 1, result: { ids: ['a'] } })
+  await page.settle(seen.drafting.notMade!.retry!)
+  expect([seen.drafting.draft?.recipe.prompt, seen.drafting.notMade?.said]).toEqual(['雾中灯塔', '图片已被删除，请重试'])
+  await page.settle(seen.drafting.notMade!.retry!)
+  const names = vi.mocked(api.execute).mock.calls.map(([request]) => request.id)
+  expect([names.slice(0, -1), names.at(-1) === 'written', run.mock.calls]).toEqual([['written', 'written', 'written'], false, []])
 })
 
 it('a new picture undone before the kernel answers for it neither comes back nor runs', async () => {
@@ -840,7 +938,7 @@ it('a new picture undone before the kernel answers for it neither comes back nor
   vi.mocked(api.execute).mockReturnValue(made.promise)
   await page.settle(() => void seen.drafting.finishDraft(true))
   const [{ position, params }] = (vi.mocked(api.execute).mock.calls.at(-1)![0].args as { nodes: [NodeRecord] }).nodes
-  await page.settle(() => store.set({ doc: { nodes: { p, a: { id: 'a', type: IMAGE, position, params } }, edges: {} } }))
+  await page.settle(() => store.set({ doc: withMade({ id: 'a', type: IMAGE, position, params }) }))
   await page.settle(() => store.set({ doc: { nodes: { p }, edges: {} } }))
   const shown = seen.drafting.making
   await page.settle(() => made.resolve({ ok: true, rev: 1, result: { ids: ['a'] } }))
@@ -979,6 +1077,24 @@ it.each<[string, Partial<State>, string[]]>([
     return (params ?? nodes![0].params).recipe?.prompt
   })
   expect([made, run.mock.calls]).toEqual([words, []])
+})
+
+it.each<[string, Partial<State>]>([
+  ['the words on the empty canvas', { start: { recipe: written.recipe } }],
+  ['a new picture no canvas shows', { drafts: [{ at: written.at, recipe: written.recipe, inputs: [] }] }],
+])('%s, asked for again as the window closes, the first answer lost, make one picture', async (_, kept) => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const execute = vi.spyOn(api, 'execute').mockRejectedValue(LOST)
+  execute.mockClear()
+  const store = storeOf({})
+  store.set(kept)
+  const forget = keepDrafts(store)
+  const first = await saveAll(true)
+  execute.mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+  expect([first, await saveAll(true)]).toEqual([['新图片：未保存'], []])
+  forget()
+  const [{ id }] = execute.mock.calls[0]!
+  expect([typeof id, new Set(execute.mock.calls.map(([r]) => JSON.stringify(r))).size]).toEqual(['string', 1])
 })
 
 it('a draft with nothing typed, its words a text’s, left by Escape goes with its line', async () => {
