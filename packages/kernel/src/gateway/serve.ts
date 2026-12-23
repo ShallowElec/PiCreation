@@ -48,7 +48,8 @@ import { parseArgs } from 'node:util'
 import { version } from '../../package.json'
 import { BUNDLE_LIMIT } from '../bundle'
 import { refusal } from '../auth'
-import { DISK_FULL } from '../diskFloor'
+import { DISK_FULL, reasonOf } from '../diskFloor'
+import type { FaultSink } from '../faults'
 import {
   attemptLimit,
   body,
@@ -279,9 +280,13 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   const now = options.now ?? Date.now
   const run = options.run ?? execRun
   await mkdir(root, { recursive: true, mode: 0o700 })
-  const unlock = await takeLock(join(root, '.lock'), false).catch((error: unknown) => {
-    if (error instanceof Held) throw new Error(`另一个 PiCreation 服务器（pid ${error.holder.pid}）正在使用 ${root}`)
-    throw error
+  const lock = join(root, '.lock')
+  const unlock = await takeLock(lock, 'home').catch((error: unknown) => {
+    if (!(error instanceof Held)) throw error
+    const { sure, holder } = error
+    const who = holder.elsewhere ? `「${holder.host}」上的 PiCreation 服务器` : `另一个 PiCreation 服务器（pid ${holder.pid}）`
+    const using = `${who}${sure ? '正在' : '可能正在'}使用 ${root}`
+    throw new Error(sure ? using : `${using}。确认没有别的服务器在运行后，删除 ${lock}，再启动`, { cause: error })
   })
   try {
     const accounts = new Accounts(join(root, 'accounts.json'))
@@ -861,7 +866,10 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
           kernels.retry(id)
           return res.writeHead(303, { location: base }).end()
         }
-        if (page) return failedPage(res, project.name, state.message, base)
+        if (page) {
+          const remedy = who.account.role === 'owner' ? state.remedy : undefined
+          return failedPage(res, project.name, remedy ? `${state.message}。${remedy}` : state.message, base)
+        }
         return json(res, 503, { error: state.message, code: 'unavailable' })
       }
       if (state.phase === 'starting') {
@@ -1027,7 +1035,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     server.on('request', (req: IncomingMessage, res: ServerResponse) => {
       handle(req, res).catch((error: unknown) => {
         log(`${req.method} ${new URL(req.url ?? '/', 'http://gateway').pathname} failed: ${String(error)}`)
-        if (!res.headersSent) json(res, 500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
+        if (!res.headersSent) json(res, 500, { error: reasonOf(error, true), code: 'internal' })
         else res.end()
       })
     })
@@ -1160,7 +1168,7 @@ function systemUser(): string {
  * `kernel`, the kernel's own `cli.js`, and answers 0; or until SIGUSR2 with `<root>/update.json` asks it to stop for
  * an update (`update.ts`), and answers `UPDATE_EXIT`.
  */
-export async function serveCommand(argv: string[], print: (line: string) => void, kernel: string): Promise<number> {
+export async function serveCommand(argv: string[], print: (line: string) => void, kernel: string, faults?: FaultSink): Promise<number> {
   const { values } = parseArgs({
     args: argv,
     options: {
@@ -1205,6 +1213,10 @@ export async function serveCommand(argv: string[], print: (line: string) => void
     logging = logging
       .then(() => appendFile(logFile, `${new Date().toISOString()} ${line}\n`, { mode: 0o600 }))
       .catch((error: unknown) => print(`could not write ${logFile}: ${String(error)}`))
+  }
+  if (faults) {
+    faults.log = log
+    faults.last = () => logging
   }
   // Before the gateway takes the root's lock, by which `update` finds it.
   const asks = new UpdateAsks()

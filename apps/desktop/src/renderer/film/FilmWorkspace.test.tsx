@@ -190,7 +190,7 @@ it('detaches the sound of a clip as soon as its video is known to have one', asy
   const shown = mount(<FilmWorkspace store={store} />)
   await shown.click('灯塔，48 帧')
   await shown.click('分离音频')
-  expect(filmHasSound).toHaveBeenCalledWith(record.video.asset)
+  expect(filmHasSound).toHaveBeenCalledWith(record.video.asset, true)
   expect(shown.text()).toContain('视频没有原声')
   expect(shown.headings()).not.toContain('混音')
   await shown.click('分离音频')
@@ -214,6 +214,24 @@ it.each([
   expect(marks()).toEqual(said.slice(0, 1))
   await shown.fire('click', 'film-sound')
   expect(marks().toSorted()).toEqual(said.toSorted())
+})
+
+it('marks no detached sound while the kernel has nothing to look with, and asks again as the cut changes', async () => {
+  const store = page()
+  const edited = film()
+  const cut = edited.episodes[0]!.cuts[0]!
+  const plain = { track: 'effects', volume: 1, fadeIn: 0, fadeOut: 0 } as const
+  cut.sounds.push({ ...plain, id: 'own', start: ['ferry', 0, 'cut', 'own'], frames: 24 })
+  store.set({ doc: documentOf(edited) })
+  const filmHasSound = vi.spyOn(api, 'filmHasSound').mockResolvedValueOnce(null).mockResolvedValue(false)
+  const shown = mount(<FilmWorkspace store={store} />)
+  await shown.settle()
+  expect(shown.text()).not.toContain('待复核')
+  cut.sounds[0] = { ...cut.sounds[0]!, volume: 0.5 }
+  await shown.settle(() => store.set({ doc: documentOf(edited) }))
+  expect(shown.text()).toContain('待复核')
+  // Never to be fetched for a cut that is only open.
+  expect(filmHasSound.mock.calls.map(([, fetch]) => fetch)).toEqual([undefined, undefined])
 })
 
 it('opens the sound of a clip that detaching has brought back', async () => {

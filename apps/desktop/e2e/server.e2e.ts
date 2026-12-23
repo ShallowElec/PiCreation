@@ -213,7 +213,7 @@ test('a kernel exports no film while the disk has less free than its command lin
       headers: { authorization: `Bearer ${searchParams.get('token')}` },
       body: JSON.stringify([output]),
     })
-    expect(await answer.json()).toMatchObject({ error: '服务器磁盘空间不足' })
+    expect(await answer.json()).toMatchObject({ error: '服务器磁盘空间不足，请所有者腾出空间' })
   } finally {
     const exited = new Promise((resolve) => kernel.once('exit', resolve))
     kernel.kill('SIGTERM')

@@ -32,3 +32,18 @@ it('preserves every locked track even when the proposed JSON is otherwise valid'
   const changed = { ...locked, clips: [{ ...locked.clips[0]!, frames: 12 }] }
   expect(() => peerCut(JSON.stringify(changed), 'cut', [source], locked)).toThrow('画面轨已锁定')
 })
+
+it('takes no link to its sound off a locked subtitle, which would no longer follow it', () => {
+  const voice: FilmSource = { asset: `${'c'.repeat(64)}.wav`, kind: 'audio', duration: 1, name: '旁白' }
+  const plain = { source: voice, inFrame: 0, speed: 1, track: 'dialogue', volume: 1, fadeIn: 0, fadeOut: 0 } as const
+  const line = { id: 'line', start: 6, frames: 12, text: '船来了' }
+  const locked: Cut = {
+    ...cut,
+    sounds: [{ ...plain, id: 'voice', start: 0, frames: 24 }],
+    captions: [{ ...line, soundId: 'voice' }],
+    locked: ['captions'],
+  }
+  const propose = (value: Cut) => peerCut(JSON.stringify(value), 'cut', [source, voice], locked)
+  expect(propose(locked)).toEqual(locked)
+  expect(() => propose({ ...locked, captions: [line] })).toThrow('字幕轨已锁定')
+})

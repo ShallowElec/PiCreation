@@ -45,6 +45,7 @@ function setup(may = () => true) {
       await Promise.resolve()
       did.push('stop the kernel')
     },
+    makeWay: () => void did.push('make way'),
     reopen: () => void did.push('reopen'),
   }
   vi.mocked(autoUpdater.quitAndInstall).mockImplementation(() => void did.push('install'))
@@ -95,14 +96,15 @@ it('takes the projects down and pins the app before restarting into the older ve
   await updates.install()
   expect(kernel.downgrade).toHaveBeenCalledWith(3, false)
   expect(JSON.parse(await readFile(pinFile(), 'utf8'))).toEqual({ version: '0.1.0' })
-  expect(did).toEqual(['ask', 'take the projects down', 'stop the kernel', 'install'])
+  expect(did).toEqual(['ask', 'take the projects down', 'stop the kernel', 'make way', 'install'])
 })
 
-it('starts the installer only once the kernel is gone', async () => {
+it('starts the installer, and lets another start of the app open, only once the kernel is gone', async () => {
   const { did, updates } = setup()
   autoUpdater.emit('update-downloaded', { version: '0.3.0' })
   await updates.install()
-  expect(did).toEqual(['ask', 'stop the kernel', 'install'])
+  expect(did).toEqual(['ask', 'stop the kernel', 'make way', 'install'])
+  expect(updates.installing).toBe(true)
 })
 
 it('goes on running with the update waiting when the person stays', async () => {
@@ -111,6 +113,7 @@ it('goes on running with the update waiting when the person stays', async () => 
   autoUpdater.emit('update-downloaded', { version: '0.1.0' })
   await updates.install()
   expect(did).toEqual(['ask'])
+  expect(updates.installing).toBe(false)
   expect(kernel.downgrade).not.toHaveBeenCalled()
   expect(updates.state).toEqual({ state: 'ready', version: '0.1.0', rollback: true })
 })
@@ -120,7 +123,8 @@ it('comes back, saying why, when the installer cannot start', async () => {
   autoUpdater.emit('update-downloaded', { version: '0.3.0' })
   vi.mocked(autoUpdater.quitAndInstall).mockImplementation(() => void autoUpdater.emit('error', new Error('EACCES')))
   await updates.install()
-  expect(did).toEqual(['ask', 'stop the kernel', 'reopen'])
+  expect(did).toEqual(['ask', 'stop the kernel', 'make way', 'reopen'])
+  expect(updates.installing).toBe(false)
   expect(updates.state).toEqual({ state: 'error', message: 'EACCES' })
 })
 
