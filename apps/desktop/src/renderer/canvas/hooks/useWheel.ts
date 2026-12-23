@@ -45,7 +45,10 @@ export function useWheel({ view, store, rootRef, focusStep, projectsRef, local }
     let resting = 0
     let last = -Infinity
     let mouse = false
-    /** When zooming out at the smallest zoom began in this gesture; `pulled` once it took the canvas to the library. */
+    /**
+     * When zooming out at the smallest zoom began in this gesture; `pulled` once it took the canvas to the library, or
+     * left a focus view.
+     */
     let pull: number | null = null
     let pulled = false
     const wheel = (e: WheelEvent) => {
@@ -76,7 +79,10 @@ export function useWheel({ view, store, rootRef, focusStep, projectsRef, local }
       if (view.open) {
         // In focus the wheel travels through the cards, and pinching out leaves it.
         if (zoom) {
-          if (e.deltaY > 0) view.closeDepth()
+          if (e.deltaY > 0) {
+            view.closeDepth()
+            pulled = true
+          }
           return
         }
         // One card per flick: a card takes a moment to change places, and a trackpad keeps sending after the fingers lift.
@@ -90,7 +96,8 @@ export function useWheel({ view, store, rootRef, focusStep, projectsRef, local }
         return
       }
       travel = 0
-      // The rest of the gesture that pulled the canvas out to the library lets the flight out play.
+      // The rest of the gesture that pulled the canvas out to the library lets the flight out play, and that of a pinch
+      // that left a focus view leaves the canvas where it landed.
       if (pulled) return
       const out = (zoom || (mouse && store.state.preferences.wheel === 'zoom')) && e.deltaY > 0
       if (out && !projectsRef.current.shown && view.camera.z <= MIN_ZOOM * 1.01) {

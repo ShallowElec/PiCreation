@@ -26,22 +26,25 @@ import {
 } from 'electron'
 import type { KernelReport, ShellMessage } from '@picreation/kernel'
 import kernelPackage from '@picreation/kernel/package.json' with { type: 'json' }
+import type { Work } from '@picreation/kernel/shared/admin'
 import type { Calls, Install } from '@picreation/kernel/shared/api'
+import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
 import { cleanName } from '@picreation/kernel/shared/delivery'
 import { GATEWAY_CALLS } from '@picreation/kernel/shared/gateway'
 import { MEDIA_ID } from '@picreation/kernel/shared/image'
 import { opensExternally } from '../shared/external'
-import { shellChannels, type AgentClient, type AgentTokenRequest, type LocalPort, type UpdatePreferences } from '../shared/shell'
+import { shellChannels, type AgentTokenRequest, type LocalPort, type UpdatePreferences } from '../shared/shell'
 import { siteBrowser } from './browser'
 import { LocalKernel } from './localKernel'
 import { readLocalPort, saveLocalPort } from './localPort'
 import { pasteOnGesture, takeGesture, watchGestures } from './pasteGate'
 import { trackSessions } from './proxy'
-import { busyDialog, mayQuit, QUIT_CHOICES, quitDialog, QuitQuestion } from './quitGuard'
+import { boundQuit } from './quitBound'
+import { asksToMove, mayMove, mayQuit, QUIT_CHOICES, QuitQuestion } from './quitGuard'
 import { agentTokenRequest, confirmAgentToken, ownAppImage, security, type AdminCalls } from './remote'
 import { AppWindow } from './appWindow'
-import { installAgent, type AgentInstallPlan } from './agentInstall'
+import { saveSkill } from './agentInstall'
 import { serve, type Shown } from './senders'
 import { startMark, type StartMark } from './startMark'
 import type { Keychain, ServerEntry } from './serverList'
@@ -107,11 +110,12 @@ const sites = siteBrowser({
   reproduceExample: (...args) => rpc('reproduceExample', ...args),
 })
 
-/** Calls the admin channel; the launch token does not open it, but the secret the kernel wrote at this start does. */
+/** What opens the admin channel, which the launch token does not: the secret the kernel wrote at this start. */
+const adminSecret = async () => `Admin ${await readFile(join(app.getPath('userData'), 'admin.secret'), 'utf8')}`
+
+/** Calls the admin channel. */
 function admin<N extends keyof AdminCalls>(name: N, ...args: Parameters<AdminCalls[N]>): ReturnType<AdminCalls[N]> {
-  return readFile(join(app.getPath('userData'), 'admin.secret'), 'utf8').then((secret) =>
-    callKernel(`admin/${name}`, `Admin ${secret}`, args),
-  ) as ReturnType<AdminCalls[N]>
+  return adminSecret().then((secret) => callKernel(`admin/${name}`, secret, args)) as ReturnType<AdminCalls[N]>
 }
 
 const rollbackKernel: RollbackKernel = {
@@ -149,29 +153,6 @@ const nodeBinary = () =>
     ? resources('node', process.platform === 'win32' ? 'node.exe' : join('bin', 'node'))
     : (process.env['PICREATION_NODE'] ?? 'node')
 
-/** The setup dialog repeats the exact fixed targets, so page code cannot make the native prompt describe a different write. */
-async function confirmAgentInstall(plan: AgentInstallPlan): Promise<boolean> {
-  const client = plan.client === 'codex' ? 'Codex' : 'Claude Code'
-  const home = app.getPath('home')
-  const shown = (path: string) => `~${path.slice(home.length)}`
-  const detail = [
-    `将写入 ${shown(plan.config)}，添加 PiCreation 的 MCP 连接。`,
-    `将复制 ${plan.skillNames.length} 个 PiCreation 技能到 ${shown(plan.skills)}。`,
-    '不会启动 Agent，不会读取其他密钥，也不会覆盖已有的 PiCreation 配置或技能；遇到同名内容会停止并保留原样。',
-  ].join('\n\n')
-  const options = {
-    type: 'warning' as const,
-    message: `安装 PiCreation 到 ${client}？`,
-    detail,
-    buttons: ['安装', '取消'],
-    defaultId: 1,
-    cancelId: 1,
-    noLink: true,
-  }
-  const parent = theWindow.window
-  const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options)
-  return response === 0
-}
 // A Node outside the app cannot read inside app.asar, where electron-builder puts the page; it is unpacked beside it.
 const webRoot = () => join(import.meta.dirname, '../renderer').replace(/app\.asar([\\/])/, 'app.asar.unpacked$1')
 
@@ -307,21 +288,24 @@ function stopKernel(): Promise<void> {
   return exited
 }
 
-/** How long quitting, or a window moved to a server, waits for the kernel to list the machines. */
-const MACHINES_MS = 5000
+/** How long quitting, or a window moved to a server, waits for the kernel to say what goes on. */
+const ANSWER_MS = 5000
 
 /**
  * The kernel's remote machines. A kernel that does not answer soon fails, so it cannot keep the app from quitting;
  * one with remote machines off refuses, and has none.
  */
 const listMachines = () =>
-  callKernel<MachinesState>('rpc/machinesList', `Bearer ${token}`, [], AbortSignal.timeout(MACHINES_MS)).then(
+  callKernel<MachinesState>('rpc/machinesList', `Bearer ${token}`, [], AbortSignal.timeout(ANSWER_MS)).then(
     (state) => state.machines,
     (error: unknown) => {
       if ((error as { code?: string }).code === 'refused') return []
       throw error
     },
   )
+
+/** What the kernel knows of the GPUs of Google Colab its tasks hold or left held, waited for as the machines are. */
+const colabStatus = () => callKernel<ColabStatus>('rpc/colabStatus', `Bearer ${token}`, [false], AbortSignal.timeout(ANSWER_MS))
 
 const localKernel = new LocalKernel({
   start: async () => {
@@ -334,8 +318,14 @@ const localKernel = new LocalKernel({
   onServer: () => theWindow.shown.page === 'server' && !servers.list.current?.ssh,
   // Settled within `listMachines`' timeout, which fails them all: a kernel that does not answer is kept running.
   reliance: async () => {
-    const [tokens, remote, machines, work] = await Promise.all([admin('tokens.list'), admin('remote.get'), listMachines(), admin('work')])
-    return { tokens, remote: remote.enabled, machines, ...work }
+    const [tokens, remote, machines, colab, work] = await Promise.all([
+      admin('tokens.list'),
+      admin('remote.get'),
+      listMachines(),
+      colabStatus(),
+      admin('work'),
+    ])
+    return { tokens, remote: remote.enabled, machines, colab, ...work }
   },
   log: (message) => console.error(`[kernel] ${message}`),
 })
@@ -356,8 +346,9 @@ function shownServer(): ServerEntry {
   return entry
 }
 
-/** Moves the window to server `id`, or to 本机 with null, and opens there at the next start. */
+/** Moves the window to server `id`, or to 本机 with null, and opens there at the next start, unless the person stays. */
 async function choose(id: string | null): Promise<void> {
+  if (id !== null && !(await mayMove(beforeMove))) return
   await servers.choose(id)
   const entry = id === null ? null : servers.list.get(id)!
   const { shown } = theWindow
@@ -377,8 +368,14 @@ function handleShellRequests(): void {
     return picked.canceled ? [] : picked.filePaths
   }
   const which = (kind: unknown) => (kind === 'folder' ? 'openDirectory' : 'openFile')
-  // An AppImage's own file is the one path to it that lasts: it runs from a new mount at each launch.
-  const access = security(admin, () => theWindow.window, app.isPackaged ? ownAppImage(process.env, process.execPath) : undefined)
+  const access = security(
+    admin,
+    () => theWindow.window,
+    // A separate setup keeps to its folder here too, or trying it out would change the person's own agents.
+    { ...(home ? { home, env: {} } : { home: app.getPath('home'), env: process.env }), skillSource: builtInSkills() },
+    // An AppImage's own file is the one path to it that lasts: it runs from a new mount at each launch.
+    app.isPackaged ? ownAppImage(process.env, process.execPath) : undefined,
+  )
   const text = (value: unknown) => {
     if (typeof value !== 'string') throw new Error('expected a text')
     return value
@@ -398,6 +395,10 @@ function handleShellRequests(): void {
       if (!(await stat(path)).isDirectory()) return shell.showItemInFolder(path)
       const problem = await shell.openPath(path)
       if (problem) throw new Error(problem)
+    },
+    saveSkill: async (_event, skill: unknown) => {
+      const [folder] = await pick(['openDirectory', 'createDirectory'], '保存 Skill 到文件夹')
+      return folder === undefined ? { state: 'cancelled' } : saveSkill(builtInSkills(), text(skill), folder)
     },
     copyImage: async (_event, png: unknown, text: unknown, html: unknown) => {
       // A server's page from before the HTML was passed sends none: its picture and text still go.
@@ -442,18 +443,7 @@ function handleShellRequests(): void {
     setLanShare: (_event, enabled: boolean) => access.setLanShare(enabled),
     pair: (_event, request: Parameters<typeof access.pair>[0]) => access.pair(request),
     createToken: (_event, request: Parameters<typeof access.createToken>[0]) => access.createToken(request),
-    installAgent: (_event, asked: unknown) => {
-      const { client, token } = (asked ?? {}) as { client?: unknown; token?: unknown }
-      if ((client !== 'codex' && client !== 'claude-code') || typeof token !== 'string') throw new Error('expected an agent setup request')
-      return installAgent({
-        client: client as AgentClient,
-        token,
-        endpoint: `http://127.0.0.1:${local.listening}/mcp`,
-        home: app.getPath('home'),
-        skillSource: builtInSkills(),
-        confirm: confirmAgentInstall,
-      })
-    },
+    installAgent: (_event, request: Parameters<typeof access.installAgent>[0]) => access.installAgent(request),
     servers: () => servers.list.view(servers.problems),
     serverStatus: (_event, id: unknown) => servers.status(text(id)),
     chooseServer: (_event, id: unknown) => choose(id === null ? null : text(id)),
@@ -618,6 +608,11 @@ async function load(opened: BrowserWindow, to: ServerEntry | null): Promise<void
   opened.on('close', (event) => {
     if (process.platform !== 'darwin' && kernel && !quitQuestion.answered()) event.preventDefault()
   })
+  // A page asks to stay open while an edit in it is not saved. Without its kernel that never comes, and the app would go
+  // on for good, its window hidden or deaf to its close button.
+  opened.webContents.on('will-prevent-unload', (event) => {
+    if (quitting || (!to && !kernel)) event.preventDefault()
+  })
   // The window only ever shows our own page, or the server's: no pop-ups, no navigating away. Loading this machine's
   // page again is allowed, since it reloads itself when another project opens; a server's page goes to another of its
   // projects by navigating.
@@ -670,28 +665,48 @@ app.on('activate', () => {
   if (BrowserWindow.getAllWindows().length === 0 && started && !quitting) void openWindow(servers.list.current ?? null)
 })
 
-/** Asks, before the kernel stops, about each remote machine that would go on billing once the app is gone. */
+/** Asks natively, on the window if there is one: on macOS the app goes on with it closed. Answers which button was chosen. */
+async function choice(options: Electron.MessageBoxOptions): Promise<number> {
+  // There a signal closes no question without a window, so one that has a signal gets the window back.
+  if (options.signal && !theWindow.window && started)
+    await openWindow(servers.list.current ?? null).catch((error: unknown) => console.error('[window] could not open the window:', error))
+  const parent = theWindow.window
+  const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options)
+  return response
+}
+
+/** What asks about the GPUs of Google Colab, and gives them back. */
+const colabAsks = {
+  colab: colabStatus,
+  ask: async (question: Electron.MessageBoxOptions) => QUIT_CHOICES[await choice(question)]?.answer ?? 'cancel',
+  confirm: async (question: Electron.MessageBoxOptions) => (await choice(question)) === 1,
+  release: async (id: string) => void (await rpc('colabRelease', id)),
+}
+
+/** The same before the window goes to a server, as the pages there show no GPU held from here. */
+const beforeMove = {
+  ...colabAsks,
+  failed: (message: string) => dialog.showErrorBox('没有切换到服务器', message),
+  log: (message: string) => console.error(`[window] ${message}`),
+}
+
+/**
+ * Asks, before the kernel stops, about a film being exported, then about each remote machine and Colab GPU that would go
+ * on billing without it.
+ */
 const askQuit = () =>
   mayQuit({
-    machines: listMachines,
-    ask: async (message) => {
-      const options = quitDialog(message)
-      // On macOS the app goes on with its window closed, so the question may have no window to sit on.
-      const parent = theWindow.window
-      const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options)
-      return QUIT_CHOICES[response]?.answer ?? 'cancel'
+    ...colabAsks,
+    exporting: async () => {
+      const { film } = await callKernel<Work>('admin/work', await adminSecret(), [], AbortSignal.timeout(ANSWER_MS))
+      return film?.kind === 'export' ? film.cut : null
     },
+    machines: listMachines,
     serverLoad: async (m) => {
       const entry = m.transport.kind === 'ssh' ? servers.list.onMachine(m.id, m.transport.server?.address) : undefined
       if (!entry) throw new Error('这台电脑没有以所有者身份登录这台服务器')
       const [jobs, online] = await Promise.all([rpc('machineJobs', m.id), servers.online(entry)])
       return { ...jobs, online }
-    },
-    confirm: async (message) => {
-      const parent = theWindow.window
-      const options = busyDialog(message)
-      const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options)
-      return response === 1
     },
     shutdown: async (id) => void (await rpc('machineShutdown', id)),
     failed: (message) => dialog.showErrorBox('PiCreation 没有退出', message),
@@ -708,7 +723,7 @@ const quitQuestion = new QuitQuestion({
   log: (message) => console.error(`[quit] ${message}`),
 })
 
-// Quitting waits for the kernel, which stops after its last save, and first asks about machines left billing.
+// Quitting waits for the kernel, which stops after its last save, and first asks about what that would end or leave billing.
 app.on('before-quit', (event) => {
   if (!kernel) return
   event.preventDefault()
@@ -743,6 +758,9 @@ if (proxying) {
   if (mark.failed) app.disableHardwareAcceleration()
   // Quitting before the window painted is no crash, as when the kernel could not start and the user was told why.
   app.on('will-quit', () => mark.done())
+  // Added only here, to come last: electron-updater installs an update in a `quit` listener of its own, which may take
+  // longer than the bound.
+  app.on('will-quit', () => app.once('quit', () => boundQuit(nodeBinary())))
   void app
     .whenReady()
     .then(async () => {
@@ -771,7 +789,13 @@ if (proxying) {
       })
       await servers.list.load()
       started = true
-      await openWindow(servers.list.current ?? null)
+      const { current } = servers.list
+      if (current && (await asksToMove(beforeMove))) {
+        // As before any move there: asked over 本机, where 取消 stays and the page shows the GPU.
+        await servers.choose(null)
+        await openWindow(null)
+        await choose(current.id)
+      } else await openWindow(current ?? null)
     })
     .catch((error: unknown) => {
       // Without a kernel there is nothing to show, and a window whose page did not load stays black: say why instead

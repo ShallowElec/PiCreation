@@ -72,13 +72,7 @@ const server = createServer((req, res) => {
         id,
         body.prompt === 'wait'
           ? { id, status: 'generating', progress: { stage: 'sampling', completed: 1, total: 2 } }
-          : body.prompt === 'out of memory'
-            ? {
-                id,
-                status: 'failed',
-                error: { code: 'out_of_memory', message: 'CUDA out of memory at /private/models/secret.safetensors' },
-              }
-            : { id, status: 'completed', result },
+          : { id, status: 'completed', result },
       )
       return answer(202, { id, kind: submitted[1], status: 'queued' })
     }

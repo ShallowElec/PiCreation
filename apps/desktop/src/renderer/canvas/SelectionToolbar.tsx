@@ -116,7 +116,7 @@ export function ActionButton({ action: a, compact = false }: { action: CardActio
     <icon.IconButton
       label={[a.about ? `${a.label}：${a.about}` : a.label, a.hint].filter(Boolean).join(' ')}
       {...(named && { name: a.label })}
-      onClick={() => a.run(null)}
+      onClick={(e) => a.run(e.currentTarget)}
     >
       {(!named || a.id === 'imageToVideo' || a.id === 'compare') && a.icon}
     </icon.IconButton>

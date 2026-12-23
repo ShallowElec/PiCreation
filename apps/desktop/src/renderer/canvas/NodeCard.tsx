@@ -6,6 +6,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { assetUrl, previewUrl, thumbUrl, type RunState } from '@picreation/kernel/shared/api'
 import type { Presence } from '@picreation/kernel/shared/auth'
+import { onColab } from '@picreation/kernel/shared/calls/colab'
 import {
   currentResult,
   fitChange,
@@ -52,6 +53,7 @@ import {
 import { hueOf } from '../chrome/TopClusters'
 import { RenameField } from '../chrome/ViewMenu'
 import { StartProgress } from '../firstRun/start'
+import { useHover } from '../hover'
 import { modelTitle, tierName } from '../labels'
 import { jump } from '../places/places'
 import { PluginMount } from '../plugins/PluginMount'
@@ -513,6 +515,7 @@ function PictureCardView(props: CardProps) {
   // A dot shows no picture, so it loads none.
   const shown = useDecodedSrc(still, still && tier !== 'dot' ? src(still) : undefined)
   const [hovered, setHovered] = useState(false)
+  const hover = useHover(setHovered)
   // The 运行于 chooser, open while a run of a model not yet told where it runs asks first.
   const choosing = useState(false)
   // The 缺 N 项 menu, open while a run of a recipe that lacks a file or plugin shows what gets it instead. The card's run
@@ -636,10 +639,16 @@ function PictureCardView(props: CardProps) {
     )
   // The selection shows one 重试: the card's run button says it for a failed generation where it shows. A failure of
   // the edit steps is retried by running the steps alone, never by making the picture again, which the run button does;
-  // an imported picture has no recipe to make it again from.
+  // an imported picture has no recipe to make it again from, and a task on Google Colab was not of the recipe.
   const ran = solo && mayRun && !!recipe
   const retry =
-    run?.state !== 'failed' || !mayRun ? undefined : run.kind === 'steps' ? () => void act.runSteps(id) : p.recipe && !ran ? go : undefined
+    run?.state !== 'failed' || !mayRun || onColab(run)
+      ? undefined
+      : run.kind === 'steps'
+        ? () => void act.runSteps(id)
+        : p.recipe && !ran
+          ? go
+          : undefined
   const panel = <PanelButton store={store} id={id} solo={solo} select={actions.select} />
   // A run the app was closed on did not fail: its badge says so, and the run button makes the picture again.
   const failed = tier === 'full' && run?.state === 'failed' && !run.interrupted ? run : undefined
@@ -666,12 +675,7 @@ function PictureCardView(props: CardProps) {
           compact={tier === 'compact'}
         />
       </TitleRow>
-      <div
-        className={`card2d-stack${dropHue ? ' drop' : ''}`}
-        style={dropHue}
-        onPointerEnter={() => setHovered(true)}
-        onPointerLeave={() => setHovered(false)}
-      >
+      <div className={`card2d-stack${dropHue ? ' drop' : ''}`} style={dropHue} {...hover}>
         {older > 0 && <span className="card2d-peek far" />}
         {older > 0 && <span className="card2d-peek" />}
         <div className="card2d-box">

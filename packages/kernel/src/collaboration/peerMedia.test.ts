@@ -68,7 +68,7 @@ describe('PeerFiles', () => {
   it('copies only an approved requested timeline source in acknowledged bounded batches', async () => {
     const asset = await media(9 * 40 * 1024 + 17)
     approved.mockReturnValue([sourceFor(asset)])
-    const host = new PeerFiles({ owner: () => currentOwner })
+    const host = new PeerFiles({ owner: { current: () => currentOwner, opened: () => ({ cuts: {} }) } })
     const guest = new PeerFiles({ member: () => currentMember })
 
     await guest.request(asset, [sourceFor(asset)])
@@ -87,7 +87,7 @@ describe('PeerFiles', () => {
   it('refuses media omitted by either member document or owner approval', async () => {
     const asset = await media(128)
     approved.mockReturnValue([])
-    const host = new PeerFiles({ owner: () => currentOwner })
+    const host = new PeerFiles({ owner: { current: () => currentOwner, opened: () => ({ cuts: {} }) } })
     const guest = new PeerFiles({ member: () => currentMember })
 
     await expect(guest.request(asset, [])).rejects.toThrow('媒体不在此项目中')
@@ -97,7 +97,7 @@ describe('PeerFiles', () => {
   it('repeats a manual request from the last confirmed batch offset', async () => {
     const asset = await media(10 * 40 * 1024)
     approved.mockReturnValue([sourceFor(asset)])
-    const host = new PeerFiles({ owner: () => currentOwner })
+    const host = new PeerFiles({ owner: { current: () => currentOwner, opened: () => ({ cuts: {} }) } })
     const guest = new PeerFiles({ member: () => currentMember })
 
     await guest.request(asset, [sourceFor(asset)])
@@ -112,7 +112,7 @@ describe('PeerFiles', () => {
   it('does not commit media after the member project changes', async () => {
     const asset = await media(64)
     approved.mockReturnValue([sourceFor(asset)])
-    const host = new PeerFiles({ owner: () => currentOwner })
+    const host = new PeerFiles({ owner: { current: () => currentOwner, opened: () => ({ cuts: {} }) } })
     const guest = new PeerFiles({ member: () => currentMember })
 
     await guest.request(asset, [sourceFor(asset)])
@@ -128,7 +128,7 @@ describe('PeerFiles', () => {
   it('restores only hash-verified media from the member project after reconnecting', async () => {
     const asset = await media(64)
     approved.mockReturnValue([sourceFor(asset)])
-    const host = new PeerFiles({ owner: () => currentOwner })
+    const host = new PeerFiles({ owner: { current: () => currentOwner, opened: () => ({ cuts: {} }) } })
     const guest = new PeerFiles({ member: () => currentMember })
 
     await guest.request(asset, [sourceFor(asset)])

@@ -83,6 +83,11 @@ const storeWith = (nodes: ReturnType<typeof picture>[], entries: Contribution[] 
     { state: 'idle' },
   )
 
+/** Where a picture in its focus view is on the canvas. */
+const focusRect = { x: 0, y: 0, w: 420, h: 315 }
+/** The first result of `picture`, on its card in the focus view while another is current. */
+const olderCard = { kind: 'result', index: 0, asset: `${'a'.repeat(64)}.png`, aspect: 0.75 } as const
+
 const none = () => undefined
 const actions = { run: none, cancel: none, fix: none, review: none, select: none, edit: none, askPrompt: none }
 const inspector = (store: Store, inspected: Inspected, tiers = new CardTiers()) => (
@@ -110,6 +115,7 @@ it('shows the Colab confirmation before it sends the selected project image', as
     name: 'Google Colab',
     cli: 'unknown',
     pending: [],
+    held: [],
     busy: false,
   })
   const preview = vi
@@ -125,6 +131,31 @@ it('shows the Colab confirmation before it sends the selected project image', as
   expect(generated).not.toHaveBeenCalled()
   await page.click('确认并生成')
   expect(generated).toHaveBeenCalledExactlyOnceWith('00000000-0000-4000-8000-000000000000')
+})
+
+it.each<[string, { blocked?: true }, number]>([
+  ['an earlier task whose GPU may still be held', { blocked: true }, 0],
+  ['nothing beside a damaged record', {}, 1],
+])('waits with a Colab task for %s', async (_, blocked, asked) => {
+  const store = storeWith([picture('n1')])
+  store.set({ principal: { ...store.state.principal, kind: 'owner', scopes: ['view', 'edit', 'run', 'own', 'admin'] } })
+  const status = {
+    available: true,
+    added: true,
+    name: 'Google Colab',
+    cli: 'unknown' as const,
+    pending: [{ id: 'job-1' }],
+    held: [],
+    busy: false,
+  }
+  vi.spyOn(api, 'colabStatus').mockResolvedValue({ ...status, ...blocked })
+  const preview = vi.spyOn(api, 'colabPreview').mockRejectedValue(new Error('没有发送'))
+  preview.mockClear()
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  await page.click('用 Google Colab 生成')
+  expect(page.text()).toContain('GPU 未释放')
+  expect(preview).toHaveBeenCalledTimes(asked)
 })
 
 it('does not present another machine’s run as a Colab run', async () => {
@@ -147,6 +178,7 @@ it('does not present another machine’s run as a Colab run', async () => {
     name: 'Google Colab',
     cli: 'unknown',
     pending: [],
+    held: [],
     busy: false,
   })
   const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
@@ -345,7 +377,7 @@ it('the run button of a picture in its focus view opens 运行于 in the inspect
   view.setViewport({ w: 1600, h: 1000 })
   function Focused() {
     const doc = store.state.doc
-    const focus = useFocusView({ store, view, doc, id: 'n1', rect: { x: 0, y: 0, w: 420, h: 315 }, inspector: true, shown: true })
+    const focus = useFocusView({ store, view, doc, id: 'n1', rect: focusRect, inspector: true, open: true, editing: null })
     return (
       focus && (
         <>
@@ -384,7 +416,7 @@ it('a failed picture in its focus view says why under it, beside 重试, in plac
   view.setViewport({ w: 1600, h: 1000 })
   function Focused() {
     const doc = store.state.doc
-    const focus = useFocusView({ store, view, doc, id: 'n1', rect: { x: 0, y: 0, w: 420, h: 315 }, inspector: true, shown: true })
+    const focus = useFocusView({ store, view, doc, id: 'n1', rect: focusRect, inspector: true, open: true, editing: null })
     return (
       focus && (
         <>
@@ -1118,7 +1150,7 @@ it('an older result chosen in a picture’s focus view is made the current one a
     inspector(storeWith([{ ...node, params: { ...node.params, results, current: 1 } }]), {
       kind: 'focus',
       id: 'n1',
-      card: { kind: 'result', index: 0, aspect: 0.75 },
+      card: olderCard,
     }),
   )
   await page.click('设为当前')
@@ -1269,7 +1301,7 @@ it('an older result’s recipe in the inspector marks what it was made with diff
     inspector(storeWith([{ ...node, params: { ...node.params, results, current: 1 } }]), {
       kind: 'focus',
       id: 'n1',
-      card: { kind: 'result', index: 0, aspect: 0.75 },
+      card: olderCard,
     }),
   )
   const marked = page.tagged('span').filter((a) => a.class?.split(' ').includes('differs'))
@@ -1294,8 +1326,8 @@ function olderShown(own: string, inputs: Input[] = [], older = '雪山') {
 it.each<[string, Inspected, Inspected]>([
   [
     'another card of a focus view',
-    { kind: 'focus', id: 'n1', card: { kind: 'result', index: 0, aspect: 0.75 } },
-    { kind: 'focus', id: 'n1', card: { kind: 'result', index: 1, aspect: 0.75 } },
+    { kind: 'focus', id: 'n1', card: olderCard },
+    { kind: 'focus', id: 'n1', card: { ...olderCard, index: 1 } },
   ],
   ['another step', { kind: 'step', id: 'n1', step: 'a' }, { kind: 'step', id: 'n1', step: 'b' }],
 ])('the inspector opens %s on a panel of its own, at its top, not where the last was scrolled to', (_, first, then) => {
@@ -1337,7 +1369,7 @@ it('a picture showing an older result made from other settings shows them under 
  */
 const panels: [string, Inspected, string][] = [
   ['in its panel', { kind: 'picture', id: 'n1' }, '雪山'],
-  ['on its card in the focus view', { kind: 'focus', id: 'n1', card: { kind: 'result', index: 0, aspect: 0.75 } }, '雪原'],
+  ['on its card in the focus view', { kind: 'focus', id: 'n1', card: olderCard }, '雪原'],
 ]
 
 it.each(
@@ -1399,7 +1431,7 @@ it.each([
     inspector(storeWith([{ ...node, params: { ...node.params, results: [result('vae-ft-mse', 'c'), result(now, 'd')], current: 1 } }]), {
       kind: 'focus',
       id: 'n1',
-      card: { kind: 'result', index: 0, aspect: 0.75 },
+      card: olderCard,
     }),
   )
   const marked = page.tagged('span').filter((a) => a.class?.split(' ').includes('differs'))
@@ -1431,7 +1463,7 @@ it.each([
     const results = [result(VAE, 'c'), result('', 'd')]
     const store = storeWith([{ ...node, params: { ...node.params, results, current: 1 } }], [], info)
     store.set({ models: { ...store.state.models, models: library as unknown as LibraryEntry[] } })
-    const page = mount(inspector(store, { kind: 'focus', id: 'n1', card: { kind: 'result', index: 0, aspect: 0.75 } }))
+    const page = mount(inspector(store, { kind: 'focus', id: 'n1', card: olderCard }))
     const marked = page.tagged('span').filter((a) => a.class?.split(' ').includes('differs'))
     expect([page.text().includes('VAE清透'), page.text().includes('sha256:'), marked.map((a) => a['data-tip'])]).toEqual([
       true,
@@ -1499,7 +1531,7 @@ it.each([
     text as unknown as ReturnType<typeof picture>,
   ]
   const store = storeWith(nodes, [], backend, edges)
-  const page = mount(inspector(store, { kind: 'focus', id: 'n1', card: { kind: 'result', index: 0, aspect: 0.75 } }))
+  const page = mount(inspector(store, { kind: 'focus', id: 'n1', card: olderCard }))
   await page.settle()
   await page.click('用这张的参数')
   const sent = execute.mock.calls.map(([call]) => (call.args as { recipe: Partial<Recipe> }).recipe)
@@ -2086,7 +2118,7 @@ it('an older result’s 结果 leaves its seed to 生成参数, so the history c
     inspector(storeWith([{ ...node, params: { ...node.params, results: [result(8), result(7)], current: 1 } }]), {
       kind: 'focus',
       id: 'n1',
-      card: { kind: 'result', index: 0, aspect: 0.75 },
+      card: olderCard,
     }),
   )
   expect([page.text().split('种子').length - 1, page.text().includes('用时3.0 秒')]).toEqual([1, true])
@@ -2108,7 +2140,7 @@ it.each([
     inspector(storeWith([{ ...node, params: { ...node.params, results: [result(8), result(7)], current: 1 } }], [], info), {
       kind: 'focus',
       id: 'n1',
-      card: { kind: 'result', index: 0, aspect: 0.75 },
+      card: olderCard,
     }),
   )
   expect(['采样器', '调度器', 'VAE', '步数', 'CFG'].filter((label) => page.text().includes(label))).toEqual(listed)

@@ -43,10 +43,24 @@ const TOKEN = /^pc_([0-9a-f]{16})_([A-Za-z0-9_-]{43})$/
 interface Stored extends Principal {
   /** The sha256 of the token's secret, in hex. */
   hash: string
+  /**
+   * The configuration of a coding agent on this computer the desktop app made the token for. It stays here: no answer
+   * holds it. A token the person made has none, as only they know where it is in use.
+   */
+  installedIn?: string
 }
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest()
-const shown = ({ hash: _, ...principal }: Stored): Principal => principal
+const shown = ({ hash: _, installedIn: _installedIn, ...principal }: Stored): Principal => principal
+
+/** Whether agent configuration `file` holds token `id`; one that is not there any more holds none. */
+async function holds(file: string, id: string): Promise<boolean> {
+  const text = await readFile(file, 'utf8').catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return ''
+    throw error
+  })
+  return text.includes(`pc_${id}_`)
+}
 
 /** What each effect of a command needs on top of `execute`'s own scope. */
 export const EFFECT_SCOPE: Record<Effect, Scope> = { read: 'view', edit: 'edit', destructive: 'edit', run: 'run' }
@@ -269,8 +283,11 @@ export class Principals {
     return shown(stored)
   }
 
-  /** Makes a token and keeps its hash; the token itself is in this answer only. */
-  async create({ name, kind, scopes, ttlMs, limits }: TokenRequest): Promise<{ principal: Principal; token: string }> {
+  /** Makes a token, for agent configuration `installedIn` if any; keeps its hash, the token itself is in this answer only. */
+  async create(
+    { name, kind, scopes, ttlMs, limits }: TokenRequest,
+    installedIn?: string,
+  ): Promise<{ principal: Principal; token: string }> {
     const id = randomBytes(8).toString('hex')
     const secret = randomBytes(32).toString('base64url')
     const now = Date.now()
@@ -283,9 +300,29 @@ export class Principals {
       createdAt: now,
       expiresAt: ttlMs === null ? null : now + ttlMs,
     }
-    this.#stored.set(id, { ...principal, hash: sha256(secret).toString('hex') })
-    await this.#save()
+    this.#stored.set(id, { ...principal, hash: sha256(secret).toString('hex'), installedIn })
+    await this.#save().catch((error: unknown) => {
+      // Nobody is given it now, and the next save would keep it listed for good.
+      this.#stored.delete(id)
+      throw error
+    })
     return { principal, token: `pc_${id}_${secret}` }
+  }
+
+  /**
+   * Token `id` is in the agent configuration it was made for: revokes those made for that one before, of which an install
+   * that was cut off may have left several, and `replaced`, the token it took the place of, which was made for another path
+   * when the configuration has moved since. When that one still holds it, this configuration is a copy, and it stays, as
+   * does one the person made for no configuration.
+   */
+  async installed(id: string, replaced = ''): Promise<void> {
+    const file = this.#stored.get(id)?.installedIn
+    if (file === undefined) return
+    const [, before] = TOKEN.exec(replaced) ?? []
+    for (const { id: other, installedIn } of [...this.#stored.values()]) {
+      if (other === id || installedIn === undefined) continue
+      if (installedIn === file || (other === before && !(await holds(installedIn, other)))) await this.revoke(other)
+    }
   }
 
   /** Makes a code a device redeems for a token with `scopes` that works `ttlMs` from then (null: for good). */
@@ -317,11 +354,19 @@ export class Principals {
     for (const [code, { expiresAt }] of this.#pairings) if (now >= expiresAt) this.#pairings.delete(code)
   }
 
-  /** Revokes a token; whoever listens with `onRevoke` hears it at once, before it is saved. */
+  /**
+   * Revokes a token; whoever listens with `onRevoke` hears it at once, before it is saved. One whose end cannot be saved is
+   * refused from now on too, but stays listed, expired, for the person to revoke again: the next start would bring it back.
+   */
   async revoke(id: string): Promise<void> {
-    if (!this.#stored.delete(id)) throw new KernelError('not-found', '没有这个令牌')
+    const token = this.#stored.get(id)
+    if (!token) throw new KernelError('not-found', '没有这个令牌')
+    this.#stored.delete(id)
     for (const listener of this.#revoked) listener(id)
-    await this.#save()
+    await this.#save().catch((error: unknown) => {
+      this.#stored.set(id, { ...token, expiresAt: Date.now() })
+      throw error
+    })
   }
 
   /** Every token made, newest first, expired ones too: the person sees them and revokes them. */

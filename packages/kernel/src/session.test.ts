@@ -276,10 +276,8 @@ async function open(
 describe('Session', () => {
   it('rejects edits left in flight by a different project even when both are at revision zero', async () => {
     const { session } = await open()
-    const result = session.execute(
-      { command: 'story.save', documentId: 'another-project', baseRev: 0, args: { title: '', script: '海港', shots: [] } },
-      undefined,
-    )
+    const args = { put: [{ id: 'story/episode-1', params: { title: '', script: '海港', shots: [] } }], remove: [] }
+    const result = session.execute({ command: 'film.save', documentId: 'another-project', baseRev: 0, args }, undefined)
     expect(result).toMatchObject({ ok: false, code: 'stale' })
     expect(session.bus.document.nodes).toEqual({})
   })
@@ -287,7 +285,8 @@ describe('Session', () => {
   it('writes the same draft again after a disk failure without making a second undo step', async () => {
     const { session } = await open(undefined, undefined, false, () => undefined)
     vi.spyOn(session.project, 'save').mockRejectedValueOnce(new Error('磁盘已满'))
-    const request = { command: 'story.save', args: { title: '', script: '潮声', shots: [] }, documentId: session.documentId, baseRev: 0 }
+    const args = { put: [{ id: 'story/episode-1', params: { title: '', script: '潮声', shots: [] } }], remove: [] }
+    const request = { command: 'film.save', args, documentId: session.documentId, baseRev: 0 }
     expect(session.execute(request, undefined).ok).toBe(true)
     await session.flush()
     expect(session.saved.state).toBe('failed')
@@ -295,7 +294,8 @@ describe('Session', () => {
     await session.flush()
     expect(session.saved.state).toBe('saved')
     expect(session.bus.rev).toBe(1)
-    expect(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8')).document.nodes.story.params.script).toBe('潮声')
+    const saved = JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))
+    expect(saved.document.nodes['story/episode-1'].params.script).toBe('潮声')
   })
   it('tells the pages a burst of changes is being saved, then once that the file has them all', async () => {
     const { session, create, saves } = await open()

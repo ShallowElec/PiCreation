@@ -15,14 +15,17 @@ import {
 import { TEXT, TEXT_OUT, type TextMode } from '@picreation/kernel/shared/text'
 import { act, useRef, useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { createSweep } from '../../actions/image'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
-import { toScreen, type Rect } from '../camera'
+import type { AddRow } from '../addRows'
+import { toScreen, type Camera, type Rect } from '../camera'
 import type { Picture } from '../layers/NodesLayer'
 import type { StepKinds } from '../EditLayer'
 import { focusState } from '../focus'
 import { View } from '../view'
+import { useAdding } from './useAdding'
 import { useDraft, type DraftState } from './useDraft'
 import { useEditing, useEditMode } from './useEditMode'
 import { NOTHING } from './useScene'
@@ -70,6 +73,9 @@ const picture = {
   params: { name: '灯塔', recipe: null, results: [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3 }], current: 0, size: 320 },
 }
 
+/** Where the canvas's camera starts. */
+const START = { x: -100, y: 50, z: 0.7 }
+
 /** Picture `p` (or with `text`, a card that is no picture, as a text), with edit steps `edits`, on the canvas, with the canvas's camera somewhere of its own; what its edit mode does. */
 function canvas(
   steps: StepKinds = new Map(),
@@ -85,6 +91,7 @@ function canvas(
   if (!p) throw new Error('not a picture')
   const item: Picture = { node, p, rect: nodeRect(node, p), frame: undefined }
   let items = new Map([['p', item]])
+  let solo = selected && !ghost && !frame && !text ? 'p' : null
   const store = new Store(
     {
       runs: [],
@@ -98,9 +105,15 @@ function canvas(
   if (writing) store.set({ writeText: 'p' })
   const view = new View()
   view.setViewport({ w: 1600, h: 1000 })
-  view.setCamera({ x: -100, y: 50, z: 0.7 })
+  view.setCamera(START)
   const edit: { current: ReturnType<typeof useEditMode> | null } = { current: null }
   const state: { current: ReturnType<typeof useEditing> | null } = { current: null }
+  // The new picture being written: only whether there is one is asked of it.
+  const draftRef = {
+    get current() {
+      return ghost as unknown as DraftState['draft']
+    },
+  }
   function Probe() {
     state.current = useEditing()
     edit.current = useEditMode({
@@ -112,10 +125,11 @@ function canvas(
       items: [item],
       byId: items,
       restOf: (id) => items.get(id)?.rect ?? null,
-      solo: selected && !ghost && !frame && !text ? 'p' : null,
+      solo,
       frame,
       card: selected && text ? 'p' : null,
       ghost,
+      draftRef,
       still: true,
       setSelection: () => undefined,
       startDraft: () => undefined,
@@ -130,13 +144,24 @@ function canvas(
   }
   /** The focus view the canvas holds now, with `p` selected on its own. */
   const held = () => focusState(view.open?.node ?? null, state.current?.editing ?? null, 'p')
+  /** A new picture being written at `rect`, or none, as once it is made or left. */
+  const write = (rect: Rect | null) => {
+    ghost = rect
+    page.show(<Probe />)
+  }
   /** The picture shown `h` high, as the result of a step that changes its shape is. */
   const reshape = (h: number) => {
     const frame = { asset: `${'b'.repeat(64)}.png`, width: 400, height: Math.round((400 * h) / item.rect.w) }
     items = new Map([['p', { ...item, rect: { ...item.rect, h }, frame }]])
     page.show(<Probe />)
   }
-  return { store, view, modes, held, reshape, item, editing: () => state.current?.editing ?? null }
+  /** Picture `id` selected on its own, or none, once another page has had the canvas's place when it is `left`. */
+  const select = (id: string | null, left = false) => {
+    if (left) page.show(null)
+    solo = id
+    page.show(<Probe />)
+  }
+  return { store, view, modes, held, reshape, write, select, item, editing: () => state.current?.editing ?? null }
 }
 
 it.each([
@@ -181,6 +206,17 @@ it('a focus view flattened into the editor stays built with its groups out, so E
     editing: { id: 'p', open: false, leaving: true },
     back: { id: 'p', open: true, leaving: false },
   })
+})
+
+it('a focus view takes 420 ms to flatten into the editor, and 420 ms to come back from it', () => {
+  const { view, modes } = canvas()
+  act(() => modes().openDepth('p'))
+  frames(20)
+  act(() => void modes().enterEdit('p'))
+  const into = view.flight
+  frames(20)
+  act(() => modes().exitEdit())
+  expect([into, view.flight]).toEqual([420, 420])
 })
 
 it('the tool rail’s 裁剪, on a picture with no step that crops, adds the one kind of step that does, chooses it and takes its tool up', () => {
@@ -283,6 +319,34 @@ it.each([
   expect(view.camera.x - before).toBe(dx)
 })
 
+it.each<[string, [id: string | null, left?: boolean][], [number, number]]>([
+  ['selected after the one it opened with is flown to', [['q']], [0, 17]],
+  ['selected after it opened with none is flown to', [[null, true], ['q']], [0, 17]],
+  ['selected as it opens again, for the shot another page was at, is in sight from the first frame', [['q', true]], [17, 17]],
+  ['selected already as it opens again is left where the person has panned it', [['p', true]], [0, 0]],
+])('on the canvas, a card partly out of sight %s', (_, picks, [stands, heads]) => {
+  vi.stubGlobal('CSS', { escape: (s: string) => s })
+  // Its ports are 17 px under the tool rail.
+  const { view, select } = canvas(new Map(), { root: rootWith({ title: [80, 400], port: [55, 79] }) })
+  frames(21)
+  view.setCamera(START)
+  for (const pick of picks) select(...pick)
+  frames(1)
+  expect([view.camera.x - START.x, view.heading.x - START.x]).toEqual([stands, heads])
+})
+
+it('a selected card is brought into sight again as the canvas opens in a window made smaller meanwhile', () => {
+  vi.stubGlobal('CSS', { escape: (s: string) => s })
+  const root = Object.assign(rootWith({ title: [800, 1120], out: [1122, 1150] }), { clientWidth: 1600, clientHeight: 1000 })
+  const { view, select } = canvas(new Map(), { root })
+  frames(21)
+  Object.assign(root, { clientWidth: 1100 })
+  select('p', true)
+  view.setViewport({ w: 1100, h: 1000 })
+  frames(1)
+  expect(view.camera).toEqual({ ...START, x: START.x - 74 })
+})
+
 it('a selected card made taller, as a 9:16 picked for it makes it, brings the camera along until its foot shows again', () => {
   vi.stubGlobal('CSS', { escape: (s: string) => s })
   let bottom = 300
@@ -340,21 +404,90 @@ it.each([
   expect(view.camera.z).toBeCloseTo(zoom)
 })
 
-it.each([
-  ['left as it was goes back to where it came from', false, { x: -100, y: 50, z: 0.7 }],
-  ['zoomed by the person since stays theirs', true, null],
-])('the camera a new picture’s card brought in to write %s', (_, zoomed, back) => {
+const DRAFT_AT = { x: 0, y: 0, w: 320, h: 240 }
+/** A canvas whose camera has come to a new picture's card to write it; `grow` has that card reach past the window's foot. */
+function atDraft() {
   vi.stubGlobal('CSS', { escape: (s: string) => s })
-  const card = { querySelectorAll: () => [{ getBoundingClientRect: () => ({ left: 600, right: 824, top: 300, bottom: 468 }) }] }
+  let bottom = 468
+  const card = { querySelectorAll: () => [{ getBoundingClientRect: () => ({ left: 600, right: 824, top: 300, bottom }) }] }
   const root = {
     getBoundingClientRect: () => ({ left: 0, top: 0 }),
     querySelector: (selector: string) => (selector === '.draft-card' ? card : null),
   } as unknown as HTMLDivElement
-  const { view, modes } = canvas(new Map(), { root }, [], false, { x: 0, y: 0, w: 320, h: 240 })
+  const page = canvas(new Map(), { root }, [], false, DRAFT_AT)
   frames(21)
-  expect(view.camera.z).toBeCloseTo(1)
-  if (zoomed) view.setCamera({ ...view.camera, z: 1.4 })
-  expect(modes().beforeDraft()).toEqual(back)
+  expect(page.view.camera.z).toBeCloseTo(1)
+  const grow = () => {
+    const { y } = page.view.camera
+    bottom = 1000
+    page.write({ ...DRAFT_AT, h: 480 })
+    frames(21)
+    expect(page.view.camera.y).toBeLessThan(y)
+  }
+  return { ...page, grow }
+}
+const rounded = ({ x, y, z }: Camera) => [x, y, z].map((v) => v.toFixed(3))
+/** Moves the camera as the person does, and tells where to. */
+const moved = (view: View, to: Partial<Camera>) => {
+  view.setCamera({ ...view.camera, ...to })
+  return view.camera
+}
+it.each<[string, (view: View, grow: () => void) => Camera, number]>([
+  ['goes back to where it was', () => START, 21],
+  [
+    'with motion reduced is back on the next frame',
+    () => {
+      vi.stubGlobal('matchMedia', () => ({ matches: true }))
+      return START
+    },
+    1,
+  ],
+  ['stays where the person has panned it since', (view) => moved(view, { x: 900 }), 21],
+  ['stays as the person has zoomed it since', (view) => moved(view, { z: 1.4 }), 21],
+  [
+    'goes back to where it was though the card, grown past the window’s foot, brought it on since',
+    (_, grow) => {
+      grow()
+      return START
+    },
+    21,
+  ],
+  [
+    'goes back to where the person had panned it before the card, grown past the window’s foot, brought it on',
+    (view, grow) => {
+      const panned = moved(view, { x: 900 })
+      grow()
+      return panned
+    },
+    21,
+  ],
+])('the camera that came to a new picture’s card to write it, once the card is left, %s', async (_, meanwhile, n) => {
+  const { view, modes, write, grow } = atDraft()
+  const back = meanwhile(view, grow)
+  await act(() => modes().backFromDraft(() => write(null)))
+  frames(n)
+  expect(rounded(view.camera)).toEqual(rounded(back))
+})
+
+it('leaving a new picture already in sight keeps the camera, which came to the one made before it', async () => {
+  const { view, modes, write } = atDraft()
+  const { camera } = view
+  write(null)
+  write({ ...DRAFT_AT, h: 200 })
+  frames(21)
+  await act(() => modes().backFromDraft(() => write(null)))
+  frames(21)
+  expect(rounded(view.camera)).toEqual(rounded(camera))
+})
+
+it('the camera stays for a new picture begun while the kernel keeps the one just left', async () => {
+  const { view, modes, write } = atDraft()
+  const { camera } = view
+  await act(() => modes().backFromDraft(() => [null, { ...DRAFT_AT, h: 200 }].forEach(write)))
+  // Sent back, it would come to the new one and stand here again by the time it rests.
+  expect(rounded(view.heading)).toEqual(rounded(camera))
+  frames(21)
+  expect(rounded(view.camera)).toEqual(rounded(camera))
 })
 
 it.each([
@@ -522,6 +655,7 @@ function startedFrom(
       frame: null,
       card: null,
       ghost: null,
+      draftRef: { current: null },
       still: true,
       setSelection: () => undefined,
       startDraft,
@@ -645,6 +779,74 @@ it('图生视频 does not treat an image-only model as a first-frame video model
   })
 })
 
+/** A page on `doc`, caught up with the kernel: the canvas's drafts, edit mode and add panel, mounted together as it has them. */
+function making(doc: ProjectDocument, backend: object, settings = {}) {
+  const session = {
+    document: doc,
+    rev: 1,
+    runs: [],
+    backend,
+    settings,
+    models: { models: [] },
+    preferences: { recentAdds: [] },
+    contributions: { entries: [] },
+    downloads: { downloads: [] },
+    principal: { scopes: [] },
+  }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const items = new Map<string, Picture>()
+  for (const node of Object.values(doc.nodes)) {
+    const p = readImage(node)
+    if (p) items.set(node.id, { node, p, rect: nodeRect(node, p), frame: undefined })
+  }
+  const view = new View()
+  view.setViewport({ w: 1600, h: 1000 })
+  const seen = { store } as {
+    store: Store
+    edit: ReturnType<typeof useEditMode>
+    drafting: DraftState
+    adding: ReturnType<typeof useAdding>
+  }
+  function Probe() {
+    const [selection, setSelection] = useState(NOTHING)
+    seen.drafting = useDraft({
+      store,
+      runs: new Map(),
+      byId: items,
+      selection,
+      setSelection,
+      elsewhere: false,
+      compare: () => undefined,
+      pulse: () => undefined,
+    })
+    const { ghost, draftRef, startDraft } = seen.drafting
+    seen.edit = useEditMode({
+      store,
+      view,
+      state: useEditing(),
+      rootRef: useRef(null),
+      itemsRef: useRef(items),
+      items: [...items.values()],
+      byId: items,
+      restOf: (id) => items.get(id)?.rect ?? null,
+      solo: null,
+      frame: null,
+      card: null,
+      ghost,
+      draftRef,
+      still: true,
+      setSelection,
+      startDraft,
+      steps: new Map(),
+    })
+    seen.adding = useAdding({ store, view, startDraft } as unknown as Parameters<typeof useAdding>[0])
+    return null
+  }
+  mount(<Probe />)
+  return seen
+}
+type Making = ReturnType<typeof making>
+
 /** What a copy is fed and runs with: the text's line into its prompt, how the line joins, and the prompt it runs with. */
 interface Copied {
   line?: { node: string; port: string }
@@ -684,7 +886,7 @@ it.each<[string, TextMode | undefined, { prompt: string; ownPrompt?: string }, C
     { prompt: '猫，水彩' },
   ],
 ])('做同款 of a picture a snippet feeds %s', async (_, mode, then, copied) => {
-  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'c' } })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'c', ids: ['c'] } })
   const offers = { models: [], samplers: [], schedulers: [], capabilities: [], controls: [] }
   const recipe = (prompt: string) => defaultRecipe({ model: 'm', tier: '', width: 512, height: 384, count: 1 }, offers, prompt)
   const made = { recipe: recipe(then.prompt), ...(then.ownPrompt === undefined ? {} : { ownPrompt: then.ownPrompt }), inputs: [], seed: 1 }
@@ -694,61 +896,24 @@ it.each<[string, TextMode | undefined, { prompt: string; ownPrompt?: string }, C
   const text = { id: 't', type: TEXT, position: { x: 0, y: 300 }, params: { name: '提示词片段 1', text: '水彩' } }
   const line = { id: 'e', from: { node: 't', port: TEXT_OUT }, to: { node: 'p', port: PROMPT } }
   const doc: ProjectDocument = { nodes: { p: node, t: text }, edges: { e: line } }
-  const p = readImage(node)
-  if (!p) throw new Error('not a picture')
-  const item: Picture = { node, p, rect: nodeRect(node, p), frame: undefined }
-  const items = new Map([['p', item]])
-  const session = { runs: [], preferences: {}, document: doc, rev: 1, backend: { models: [], backends: [], runsOn: {} } }
-  const store = new Store(session as unknown as Session, { state: 'idle' })
-  const view = new View()
-  view.setViewport({ w: 1600, h: 1000 })
-  const seen: { edit?: ReturnType<typeof useEditMode>; drafting?: DraftState } = {}
-  function Probe() {
-    const [selection, setSelection] = useState(NOTHING)
-    const drafting = useDraft({
-      store,
-      runs: new Map(),
-      byId: items,
-      selection,
-      setSelection,
-      elsewhere: false,
-      compare: () => undefined,
-      pulse: () => undefined,
-    })
-    seen.drafting = drafting
-    seen.edit = useEditMode({
-      store,
-      view,
-      state: useEditing(),
-      rootRef: useRef(null),
-      itemsRef: useRef(items),
-      items: [item],
-      byId: items,
-      restOf: (id) => items.get(id)?.rect ?? null,
-      solo: null,
-      frame: null,
-      card: null,
-      ghost: drafting.ghost,
-      still: true,
-      setSelection,
-      startDraft: drafting.startDraft,
-      steps: new Map(),
-    })
-    return null
-  }
-  mount(<Probe />)
-  await act(async () => seen.edit?.sameAs('p'))
-  await act(() => seen.drafting?.finishDraft(false))
+  const page = making(doc, { models: [], backends: [], runsOn: {} })
+  await act(async () => page.edit.sameAs('p'))
+  await act(() => page.drafting.finishDraft(false))
   // The copy as the kernel holds it once it has made what was sent: a text's line drawn with a join stores it on the copy.
   let copy: NodeRecord | undefined
   const edges: Record<string, EdgeRecord> = {}
   for (const [{ command, args }] of execute.mock.calls) {
     if (command === 'node.create') copy = { id: 'c', type: IMAGE, position: { x: 0, y: 0 }, ...(args as { params: ImageParams }) }
-    if (command === 'edge.connect') edges[command] = { id: command, ...(args as Omit<EdgeRecord, 'id'>) }
-    if (command === 'edge.connectText' && copy) {
-      const { from, mode } = args as { from: string; mode: string }
-      edges[command] = { id: command, from: { node: from, port: TEXT_OUT }, to: { node: 'c', port: PROMPT } }
-      copy = { ...copy, params: { ...copy.params, textMode: mode } }
+    if (command === 'canvas.paste') {
+      const { nodes, edges: lines } = args as {
+        nodes: NodeRecord[]
+        edges: { from: string; port: string; fromPort: string; mode?: string }[]
+      }
+      copy = { ...nodes[0]!, id: 'c' }
+      for (const { from, port, fromPort, mode } of lines) {
+        edges[port] = { id: port, from: { node: from, port: fromPort }, to: { node: 'c', port } }
+        if (mode) copy = { ...copy, params: { ...copy.params, textMode: mode } }
+      }
     }
   }
   const own = readImage(copy)?.recipe
@@ -759,4 +924,85 @@ it.each<[string, TextMode | undefined, { prompt: string; ownPrompt?: string }, C
     join: storedTextMode(copy),
     prompt: runRecipe(after, 'c', own).prompt,
   }).toEqual(copied)
+})
+
+/** Starts a new picture with `start` and leaves it as one not run. */
+const drafted = (start: (m: Making) => unknown) => (m: Making) => {
+  start(m)
+  return m.drafting.finishDraft(false)
+}
+/** Picks input `role` of a video model for card `p` in the add panel, opened by 图生视频 (`video`) or by a wire let go. */
+const picked = (role: 'first' | 'last', category?: 'video') => (m: Making) =>
+  m.adding.pick(
+    { kind: 'add', at: { x: 0, y: 0 }, world: { x: 0, y: 0 }, from: { from: 'output', node: 'p', ...(category && { category }) } },
+    { key: role, section: 'models', action: { do: 'picture', output: 'video', model: 'm', role } } as AddRow,
+  )
+const shotRecipe = defaultRecipe(
+  { model: 'm', tier: 'high', width: 512, height: 384, count: 1 },
+  { models: [], samplers: [], schedulers: [], capabilities: [], controls: [] },
+  '雨夜',
+)
+const same = { name: '镜头 3', shotId: 's3' }
+/** Has 图生视频 of card `p` start on card `id` instead. */
+const startingOn = (id: string) => (m: Making) => {
+  m.edit.imageToVideo('p')
+  m.drafting.feedDraft(id, 'first')
+}
+it.each<[string, (m: Making) => unknown, { name: string; shotId?: string }]>([
+  ['图生视频 shows that shot, under its name', drafted((m) => m.edit.imageToVideo('p')), same],
+  ['图生视频 through its panel does too, whichever input is picked', drafted(picked('last', 'video')), same],
+  ['变体 does too', (m) => m.edit.variant('p'), same],
+  ['对比 with another model does too', (m) => m.drafting.runModels('p', [{ model: 'n', tier: 'high' }]), same],
+  [
+    '参数网格 shows that shot, each cell under its values',
+    (m) => createSweep(m.store, 'p', [{ row: 0, col: 0, name: 'CFG 5', recipe: shotRecipe }], '网格', () => false),
+    { name: 'CFG 5', shotId: 's3' },
+  ],
+  ['图生视频 given another picture of the shot to start on does too', drafted(startingOn('q')), same],
+  [
+    '图生视频 whose line is taken off and drawn again does too',
+    drafted((m) => {
+      m.edit.imageToVideo('p')
+      m.drafting.changeDraft((d) => ({ ...d, inputs: [] }))
+      m.drafting.feedDraft('p', 'first')
+    }),
+    same,
+  ],
+  ['图生视频 given 镜头 5 to start on shows that shot instead', drafted(startingOn('r')), { name: '镜头 5', shotId: 's5' }],
+  [
+    '图生视频 changed to make a picture is of no shot',
+    drafted((m) => {
+      m.edit.imageToVideo('p')
+      m.drafting.changeDraft((d) => ({ ...d, recipe: { ...d.recipe, output: 'image' } }))
+    }),
+    { name: '未命名' },
+  ],
+  ['用作参考 is of no shot', drafted((m) => m.edit.drawFrom('p')), { name: '未命名' }],
+  ['做同款 is of no shot', drafted((m) => m.edit.sameAs('p')), { name: '雨夜' }],
+  ['a wire let go on empty canvas is of no shot', drafted(picked('first')), { name: '未命名' }],
+])('what is made from a shot’s card by %s', async (_, make, expected) => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'c', ids: ['c', 'd'] } })
+  vi.spyOn(api, 'run').mockResolvedValue({})
+  vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined as never)
+  const results = [{ ...picture.params.results[0], made: { recipe: shotRecipe, inputs: [], seed: 1 } }]
+  const nodes = {
+    p: { ...picture, params: { ...picture.params, ...same, recipe: shotRecipe, results } },
+    q: { ...picture, id: 'q', position: { x: 0, y: 900 }, params: { ...picture.params, ...same } },
+    r: { ...picture, id: 'r', position: { x: 900, y: 900 }, params: { ...picture.params, name: '镜头 5', shotId: 's5' } },
+  }
+  const capabilities = ['text-to-image', 'references', 'text-to-video', 'image-to-video', 'last-frame']
+  const offers = { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] }
+  const backend = {
+    models: ['m', 'n'].map((id) => ({ id, name: id, backend: 'local', tiers: ['high'], capabilities })),
+    backends: [{ id: 'local', name: '本机', plugin: 'test', ready: true, offers }],
+    runsOn: {},
+  }
+  const page = making({ nodes, edges: {} }, backend, { model: 'm', tier: 'high', width: 512, height: 384, count: 1 })
+  await act(async () => make(page))
+  const made = execute.mock.calls.flatMap(([{ command, args }]) => {
+    const { params, nodes } = args as { params: object; nodes: NodeRecord[] }
+    if (command === 'node.create') return [params]
+    return command === 'canvas.paste' ? nodes.filter((n) => n.type === IMAGE).map((n) => n.params) : []
+  }) as ImageParams[]
+  expect(made.map(({ name, shotId }) => ({ name, shotId }))).toEqual([expected])
 })

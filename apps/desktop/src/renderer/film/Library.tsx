@@ -1,8 +1,14 @@
 import { assetUrl, libraryThumbUrl, type ProjectSummary } from '@picreation/kernel/shared/api'
 import { kindOf, readImage, shownResult } from '@picreation/kernel/shared/image'
-import type { Entity, EntityRevision, Film, Material } from '@picreation/kernel/shared/film'
+import {
+  activeEpisode,
+  replaceEpisode,
+  type Entity,
+  type EntityRevision,
+  type Material,
+  type OpenFilm,
+} from '@picreation/kernel/shared/film'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
-import type { StoryDraft } from '@picreation/kernel/shared/story'
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent } from 'react'
 import { api } from '../bridge'
 import type { Store } from '../store'
@@ -10,13 +16,13 @@ import './library.css'
 
 export interface LibraryProps {
   store: Store
-  film: Film
-  onChange(film: Film): Promise<boolean>
+  film: OpenFilm
+  /** Takes the film changed, or how to change it as it is when the change is made. */
+  onChange(next: OpenFilm | ((film: OpenFilm) => OpenFilm)): Promise<boolean>
   readOnly: boolean
   onUse(source: FilmSource): void
   onClose(): void
   shotId?: string
-  story?: StoryDraft
   showSettings?: boolean
   useLabel?: string
 }
@@ -137,10 +143,6 @@ function MediaPreview({ source }: { source: FilmSource }) {
   return <img className="film-library-thumb" src={src} alt={source.name} />
 }
 
-function updateEpisode(film: Film, episode: Film['episodes'][number]): Film {
-  return { ...film, episodes: film.episodes.map((item) => (item.id === episode.id ? episode : item)) }
-}
-
 const hasPicture = (revision: EntityRevision) => revision.references.some((source) => source.kind === 'image')
 
 const compatibleReference = (entity: Entity, source: FilmSource) =>
@@ -149,7 +151,7 @@ const compatibleReference = (entity: Entity, source: FilmSource) =>
 const wrongReference = (entity: Entity, revision: EntityRevision) =>
   revision.references.some((source) => (entity.kind === 'voice' ? source.kind !== 'audio' : source.kind !== 'image'))
 
-export function Library({ store, film, onChange, readOnly, onUse, onClose, shotId, useLabel, story, showSettings }: LibraryProps) {
+export function Library({ store, film, onChange, readOnly, onUse, onClose, shotId, useLabel, showSettings }: LibraryProps) {
   const [tab, setTab] = useState<Tab>(showSettings ? 'entities' : 'materials')
   const [expanded, setExpanded] = useState(false)
   const [query, setQuery] = useState('')
@@ -168,10 +170,8 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
   const [focusMaterial, setFocusMaterial] = useState<string | null>(null)
   const [editing, setEditing] = useState<{ id: string; draft: MaterialDraft } | null>(null)
   const [removing, setRemoving] = useState<string | null>(null)
-  const filmRef = useRef(film)
   const materialRefs = useRef(new Map<string, HTMLElement>())
-  const writes = useRef(Promise.resolve(true))
-  const episode = film.episodes.find((item) => item.id === film.activeEpisode)!
+  const episode = activeEpisode(film)
   const shot = shotId ? episode.shots.find((item) => item.id === shotId) : undefined
   const sources = canvasMedia(store)
   const canvasAssets = new Set(film.materials.map((material) => material.source.asset))
@@ -180,9 +180,6 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
     canvasAssets.add(source.asset)
     return true
   })
-  useEffect(() => {
-    filmRef.current = film
-  }, [film])
   useEffect(() => {
     void api.listProjects().then(
       (listed) =>
@@ -207,27 +204,17 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
     const target = materialRefs.current.get(focusMaterial)
     target?.scrollIntoView({ block: 'nearest' })
   }, [focusMaterial, visible])
-  const commit = (build: (current: Film) => Film) => {
-    const write = async () => {
-      const next = build(filmRef.current)
-      filmRef.current = next
-      setSaving(true)
-      try {
-        const done = await onChange(next)
-        if (!done) setImportReport('保存失败，请重试')
-        return done
-      } catch {
-        setImportReport('保存失败，请重试')
-        return false
-      } finally {
-        setSaving(false)
-      }
+  const commit = async (next: Parameters<LibraryProps['onChange']>[0]) => {
+    setSaving(true)
+    try {
+      const done = await onChange(next)
+      if (!done) setImportReport('保存失败，请重试')
+      return done
+    } finally {
+      setSaving(false)
     }
-    const next = writes.current.then(write, write)
-    writes.current = next
-    return next
   }
-  const save = (next: Film) => void commit(() => next)
+  const save = (next: OpenFilm) => void commit(next)
   const addMaterials = async (materials: readonly Material[]) => {
     if (!materials.length) return [] as Material[]
     let added: Material[] = []
@@ -293,7 +280,7 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
       const shots = currentEpisode.shots.some((item) => item.id === shotId)
         ? currentEpisode.shots.map((item) => (item.id === shotId ? { ...item, references } : item))
         : [...currentEpisode.shots, { ...savedShot, references }]
-      return updateEpisode(currentFilm, { ...currentEpisode, shots })
+      return replaceEpisode(currentFilm, { ...currentEpisode, shots })
     })
   }
   const importFiles = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -631,7 +618,7 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
             {film.entities.map((entity) => {
               const current = entity.revisions.find((revision) => revision.id === entity.current)!
               const used = film.episodes.flatMap((item) => {
-                const shots = item.story?.shots ?? story?.shots ?? []
+                const { shots } = item.story
                 return item.shots.flatMap((usedShot) => {
                   if (!usedShot.references.some((ref) => ref.entityId === entity.id && ref.revisionId === current.id)) return []
                   const index = shots.findIndex((s) => s.id === usedShot.id)

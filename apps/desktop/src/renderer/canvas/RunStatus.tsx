@@ -29,8 +29,9 @@ export function vramLine(run: RunState | undefined): string | null {
 /**
  * `status` in the class `className` gives it where it shows, with what `run` adds to it. The fixes show only with
  * `onFix`, which makes fix `index` and runs the picture again, so a page that may not run is offered none; a fix on a
- * remote machine, such as raising its cap, is the person's to make on its card, which it takes the page to. A settings
- * path the status names is a link to that section, the 模型库 searched for `model`, the picture's model, when given.
+ * remote machine, such as raising its cap, is the person's to make on its card, which it takes the page to, and one with
+ * an address theirs to make in the browser, which it opens there. A settings path the status names is a link to that
+ * section, the 模型库 searched for `model`, the picture's model, when given.
  */
 export function RunStatus({
   status,
@@ -89,7 +90,15 @@ export function RunStatus({
       {onFix &&
         run?.state === 'failed' &&
         run.fixes?.map((fix, i) => (
-          <button key={i} className="chip" onClick={() => (fix.machine ? jump(store, machineCard(fix.machine, 'cap')) : onFix(i))}>
+          <button
+            key={i}
+            className="chip"
+            onClick={() => {
+              if (fix.machine) jump(store, machineCard(fix.machine, 'cap'))
+              else if (fix.url) window.open(fix.url, '_blank', 'noopener')
+              else onFix(i)
+            }}
+          >
             {fix.label}
           </button>
         ))}

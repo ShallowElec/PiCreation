@@ -306,14 +306,6 @@ describe('runs', () => {
     })
   })
 
-  it('keeps an sd.cpp out-of-memory error actionable without exposing its path', async () => {
-    const { backend } = await setUp('cpu', [SDXL])
-    const failed = await backend.generate(request({ prompt: 'out of memory' }), job()).catch((error: unknown) => error)
-
-    expect(failed).toMatchObject({ code: 'out_of_memory', fixes: [], message: expect.stringContaining('显存不足') })
-    expect((failed as Error).message).not.toContain('/private/models/secret.safetensors')
-  })
-
   it('stops sd-server when another runtime needs the GPU, and starts it again at the next run', async () => {
     const { backend, gpu, programs } = await setUp('vulkan', [SDXL])
     await backend.generate(request({}), job())

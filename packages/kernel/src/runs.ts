@@ -67,9 +67,9 @@ export class RunFailure extends Error {
   }
 }
 
-/** A fix as a page sees it: its label, and the machine whose card the page opens for one the person does there. */
-const shownFix = ({ label, action }: Fix): { label: string; machine?: string } =>
-  action.kind === 'machineCard' ? { label, machine: action.machine } : { label }
+/** A fix as a page sees it: its label, and what the page opens for one the person does there, a machine's card or an address. */
+const shownFix = ({ label, action }: Fix): { label: string; machine?: string; url?: string } =>
+  action.kind === 'machineCard' ? { label, machine: action.machine } : action.kind === 'link' ? { label, url: action.url } : { label }
 
 /**
  * Who started a run, and in which agent turn or task, so what it spends is put down to them; and the account
@@ -148,9 +148,9 @@ interface Job {
 }
 
 /**
- * A failed run as it is kept across a restart (`KeptRuns`): what it did, why, the step it stopped on, and for a
- * generation, what its node was made from (`RunHooks.madeFrom`). `interrupted` marks a run the app stopped rather than
- * one that failed, as one it was closed on.
+ * A failed run as it is kept across a restart (`KeptRuns`): what it did, why, the step it stopped on, the lane it was
+ * in as `shownLane` tells it, and for a generation, what its node was made from (`RunHooks.madeFrom`). `interrupted`
+ * marks a run the app stopped rather than one that failed, as one it was closed on.
  */
 export interface FailedRun {
   node: string
@@ -158,6 +158,7 @@ export interface FailedRun {
   message: string
   code?: RunFailureCode
   step?: FailedStep
+  lane?: Lane
   from?: unknown
   interrupted?: true
 }
@@ -250,7 +251,7 @@ export class RunQueue {
         ...(held ? { held } : {}),
       })
     }
-    for (const [node, { kind, message, code, fixes, step, interrupted }] of this.#holding())
+    for (const [node, { kind, message, code, fixes, step, lane, interrupted }] of this.#holding())
       states.push({
         node,
         state: 'failed',
@@ -259,6 +260,7 @@ export class RunQueue {
         ...(code ? { code } : {}),
         ...(fixes.length ? { fixes: fixes.map(shownFix) } : {}),
         ...(step ? { step } : {}),
+        ...(lane ? { lane } : {}),
         ...(interrupted ? { interrupted } : {}),
       })
     return states
@@ -357,12 +359,13 @@ export class RunQueue {
    * long gone.
    */
   failures(): FailedRun[] {
-    return [...this.#failed].map(([node, { kind, message, code, step, from, interrupted }]) => ({
+    return [...this.#failed].map(([node, { kind, message, code, step, lane, from, interrupted }]) => ({
       node,
       kind,
       message,
       ...(code ? { code } : {}),
       ...(step ? { step } : {}),
+      ...(lane ? { lane } : {}),
       ...(from === undefined ? {} : { from }),
       ...(interrupted ? { interrupted } : {}),
     }))
@@ -531,6 +534,7 @@ export class RunQueue {
             seq: job.seq,
             fixes: error instanceof RunFailure ? error.fixes : [],
             ...(error instanceof RunFailure && error.code ? { code: error.code } : {}),
+            ...shownLane(job),
             ...(job.from === undefined ? {} : { from: job.from }),
             ...(error instanceof RunFailure && error.step ? { step: error.step } : {}),
           })

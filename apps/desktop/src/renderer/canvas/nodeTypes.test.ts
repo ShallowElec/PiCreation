@@ -56,6 +56,6 @@ describe('resolveNodeType', () => {
   })
 })
 
-it('keeps the project script and saved views out of canvas selection', () => {
-  expect(['story', 'view', 'image', 'note', 'unknown'].filter(onCanvas)).toEqual(['image', 'note', 'unknown'])
+it('keeps the records of the film and saved views out of canvas selection', () => {
+  expect(['story', 'cut', 'entity', 'view', 'image', 'note', 'unknown'].filter(onCanvas)).toEqual(['image', 'note', 'unknown'])
 })

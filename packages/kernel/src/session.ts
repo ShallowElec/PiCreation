@@ -53,6 +53,7 @@ import type { CheckResult, Cost, ExportMeta, Made, ModelEntry, StepMade } from '
 import type { Backends, Job, Runner, TaskCall } from './backend'
 import { grayMask, pictureSize } from './codec'
 import { stepsProblem, type EditSteps, type StepInput, type StepJob } from './editSteps'
+import { FilmJobs } from './film/jobs'
 import { authorizer, type Grants } from './permissions'
 import { referencedAssets, unusedFiles, type AssetFile } from './assetUsage'
 import { appCommands } from './commands'
@@ -184,6 +185,8 @@ export class Session {
   readonly project: Project
   /** What was spent here, which the budget weighs: the document's records go when a picture does. */
   readonly ledger: Ledger
+  /** What the project does with FFmpeg for its film. */
+  readonly films = new FilmJobs()
   #closed = false
   /** Closed with its runs kept for the next start, so what they still do is kept too. */
   #keeping = false
@@ -263,6 +266,9 @@ export class Session {
       onListenerError: events.error,
       authorize: authorizer(grants),
       check: (changes, doc) => nodeTypes.check(changes, doc) ?? stepsProblem(changes, (step) => backends.steps.settingsProblem(step)),
+      basis: (node) => nodeTypes.basis(node),
+      restate: (node) => nodeTypes.restate(node),
+      shown: (node, doc) => nodeTypes.shown(node, doc),
     })
     this.#runner = backends.runner((asset) => project.assetPath(asset))
     // Held-back progress is sent later, so whether the session is still open is asked when it goes, not when it came.
@@ -391,7 +397,7 @@ export class Session {
     const by = { actor: actorOf(principal), ...this.stepAccount(accountOf(principal)) }
     const outcome = this.bus.execute({ command, args, ...by, ...(baseRev === undefined ? {} : { baseRev }) })
     // Retrying an identical draft after a failed write produces no changes and hence no broadcast to save it.
-    if (['story.save', 'film.save', 'film.switch'].includes(command) && outcome.ok && this.#saved.state === 'failed') this.#saveDocument()
+    if (command === 'film.save' && outcome.ok && this.#saved.state === 'failed') this.#saveDocument()
     return outcome
   }
 
@@ -824,8 +830,9 @@ export class Session {
     }
   }
 
-  /** Cancels the runs, queued or running, that `account` started; a kept one is forgotten with it. */
+  /** Cancels the runs, queued or running, and the film job that `account` started; a kept run is forgotten with it. */
   cancelAccount(account: string): void {
+    this.films.cancelAccount(account)
     for (const { node } of this.runs.states()) if (this.runs.origin(node)?.account === account) this.runs.cancel(node)
   }
 
@@ -887,10 +894,10 @@ export class Session {
   }
 
   /**
-   * Stops the runs and stops telling the pages anything, then waits for the run under way to end and for the last
-   * save: what it stores and spends while it stops, such as an engine call that came back as it was cancelled, is on
-   * disk before the project is opened again or moved. With `keepRuns`, for when the app quits, the runs stay kept for
-   * the next start; the plugins must be stopped first, so no backend hears a cancel.
+   * Stops the runs and the film job and stops telling the pages anything but the job's end, then waits for the run under
+   * way and the job to end and for the last save: what a run stores and spends while it stops, such as an engine call
+   * that came back as it was cancelled, is on disk before the project is opened again or moved. With `keepRuns`, for when
+   * the app quits, the runs stay kept for the next start; the plugins must be stopped first, so no backend hears a cancel.
    */
   async close(keepRuns = false): Promise<void> {
     // Leave the session usable on a failed save so the person can free disk space and retry.
@@ -899,7 +906,7 @@ export class Session {
     this.#keeping = keepRuns
     this.#unsubscribe()
     for (const run of this.runs.states()) this.runs.cancel(run.node)
-    await this.runs.settled()
+    await Promise.all([this.runs.settled(), this.films.close()])
     // A request still winding down above may have reported a write failure while closing.
     for (const { record } of this.#unsaved.values()) await this.saveCancellation(record.account, record.id)
     await Promise.all([keepRuns ? undefined : this.#kept.forget(() => false), this.flush()])

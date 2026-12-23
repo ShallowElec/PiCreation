@@ -53,6 +53,7 @@ const failedSchema = z.object({
   message: z.string(),
   code: failureCode.optional(),
   step: failedStepSchema.optional(),
+  lane: z.object({ id: z.string(), slots: z.int().min(1) }).optional(),
   from: z.json().optional(),
   interrupted: z.literal(true).optional(),
 }) satisfies z.ZodType<FailedRun>

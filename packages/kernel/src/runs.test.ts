@@ -150,6 +150,14 @@ describe('RunQueue', () => {
     expect(states()).toEqual([{ node: 'a', state: 'running', kind: 'generate', progress: 0 }])
   })
 
+  it('says which lane a failed run was in', async () => {
+    const { runs, ctl, states, settle } = queue({}, { a: cloudLane })
+    runs.start(['a'])
+    ctl.fail('a', '额度不足')
+    await settle()
+    expect([states(), runs.failures()]).toMatchObject([[{ state: 'failed', lane: cloudLane }], [{ lane: cloudLane }]])
+  })
+
   it.each(['generate', 'steps'] as const)('says a %s run is one while it waits and runs', (kind) => {
     const { runs, states } = queue()
     runs.start(['a', 'b'], kind)
