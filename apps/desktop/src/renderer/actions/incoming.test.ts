@@ -106,18 +106,8 @@ it('replaces an imported original while preserving earlier results and edit step
   await replacePicture(store, 'p')
 
   expect(execute).toHaveBeenCalledWith({
-    command: 'node.setParams',
-    args: {
-      id: 'p',
-      params: {
-        results: [
-          { asset: old, width: 10, height: 8 },
-          { asset: replacement, width: 12, height: 9 },
-        ],
-        current: 1,
-      },
-    },
-    baseRev: 0,
+    command: 'image.replace',
+    args: { id: 'p', asset: replacement, width: 12, height: 9 },
     documentId: store.state.documentId,
   })
 })

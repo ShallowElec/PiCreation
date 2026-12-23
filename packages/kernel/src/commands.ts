@@ -231,6 +231,25 @@ const setCurrent = defineCommand({
 })
 
 /**
+ * Puts another file in an imported picture's place, for its edit steps and the lines leaving it to start from. The one
+ * it had stays among its results, so choosing between them is never a second import.
+ */
+const replacePicture = defineCommand({
+  id: 'image.replace',
+  title: '替换图片',
+  effect: 'edit',
+  args: z.strictObject({ id: z.string(), asset: z.string(), width: z.int().min(1), height: z.int().min(1) }),
+  run(tx, { id, ...file }) {
+    const node = tx.node(id)
+    const p = readImage(node)
+    if (!p || p.recipe) throw new CommandError('this node is not an imported picture')
+    const had = p.results.findIndex((r) => r.asset === file.asset)
+    const [results, current] = had < 0 ? [[...p.results, file], p.results.length] : [p.results, had]
+    tx.put('nodes', { ...node, params: { ...node.params, results, current } })
+  },
+})
+
+/**
  * Removes results of a picture, as one undo step: 删除这张 one, 只保留喜欢的 those not liked. They are named by their
  * files, which a picture lists once each (a run's picture the same as one it has is that one), not by their places,
  * which shift as results go: a request sent from a copy that is behind, as a second click before the first removal
@@ -470,6 +489,7 @@ export const appCommands = (kindOf: StepKindOf) => [
   setStep(kindOf),
   chooseVariant,
   setCurrent,
+  replacePicture,
   removeResults,
   paste,
   connectText,

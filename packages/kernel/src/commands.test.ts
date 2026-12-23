@@ -182,6 +182,35 @@ describe('image.setCurrent', () => {
   })
 })
 
+describe('image.replace', () => {
+  const replace = (bus: CommandBus, n: number) =>
+    bus.execute({ command: 'image.replace', args: { id: 'p', asset: asset(n), width: 32, height: 16 }, actor: 'user' })
+  const held = (bus: CommandBus) => {
+    const p = readImage(bus.document.nodes['p'])!
+    return { results: p.results.map((r) => r.asset), shown: p.results[p.current]?.asset, steps: p.steps.length }
+  }
+
+  it('puts a new file in an imported picture’s place, keeps the old one and its steps, and undoes as 替换图片', () => {
+    const bus = edited()
+    replace(bus, 5)
+    const label = bus.undoLabel
+    const now = held(bus)
+    bus.undo({ actor: 'user' })
+    expect([now, label, held(bus)]).toEqual([
+      { results: [asset(0), asset(5)], shown: asset(5), steps: 1 },
+      '替换图片',
+      { results: [asset(0)], shown: asset(0), steps: 1 },
+    ])
+  })
+
+  it('goes back to a file the picture already has rather than list it twice', () => {
+    const bus = edited()
+    replace(bus, 5)
+    replace(bus, 0)
+    expect(held(bus)).toEqual({ results: [asset(0), asset(5)], shown: asset(0), steps: 1 })
+  })
+})
+
 describe('image.removeResults', () => {
   /** A picture with results 0–3, result `current` shown, results 1 and 3 liked; made from a recipe unless `imported`. */
   function pictureWith(current: number, imported = false): CommandBus {
