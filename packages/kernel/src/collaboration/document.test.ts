@@ -52,7 +52,7 @@ const session = (damaged: Record<string, Record<string, unknown>> = {}, cards: P
     ]),
   )
   const types = new NodeTypes(APP_NODE_TYPES)
-  const bus = new CommandBus([...builtinCommands, ...appCommands(() => undefined)], {
+  const bus = new CommandBus([...builtinCommands, ...appCommands(() => null)], {
     newId: () => 'unused',
     document: { nodes: { ...nodes, ...cards }, edges: {} },
     onListenerError: (error) => {

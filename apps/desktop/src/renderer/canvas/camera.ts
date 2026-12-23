@@ -91,6 +91,16 @@ export function fitInto(rect: Rect, area: Rect, border: Border = { left: 0, top:
   return { x: area.x + area.w / 2 - (outer.x + outer.w / 2) * z, y: area.y + area.h / 2 - (outer.y + outer.h / 2) * z, z }
 }
 
+/**
+ * Where the picture at `rect` shows large in the shape `aspect`, height over width, of the state looked at: about the
+ * same middle and as much of the canvas, so it neither jumps nor seems to come nearer.
+ */
+export function stateBox(rect: Rect, aspect: number): Rect {
+  const w = Math.sqrt((rect.w * rect.h) / aspect)
+  const h = w * aspect
+  return { x: rect.x + (rect.w - w) / 2, y: rect.y + (rect.h - h) / 2, w, h }
+}
+
 /** How a project first shows when its page loads: all its pictures, or, with none, its middle at 100%. */
 export const framing = (content: Rect | null, view: Viewport): Camera =>
   content ? fit(content, view) : { x: view.w / 2, y: view.h / 2, z: 1 }

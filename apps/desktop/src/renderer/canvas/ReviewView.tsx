@@ -60,7 +60,7 @@ interface Props {
   /** Where each picture is on screen now, to fly from and back to. */
   from(id: string): Rect | null
   viewport: { w: number; h: number }
-  /** Where leaving goes back to: 画布, or 聚焦 when review was opened from a picture's focus view. */
+  /** Where leaving goes back to: 画布, or 编辑 when review was opened from a picture's page. */
   back: string
   /** Called once the pictures are back in their places. */
   onClosed(): void

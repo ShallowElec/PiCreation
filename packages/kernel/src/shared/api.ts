@@ -223,7 +223,7 @@ export interface OpenRequest {
   node?: string
   /** What it makes of its card; absent for one that is over, and for one beside the runs. */
   kind?: RunKind
-  /** The edit step it was sent for, by id. */
+  /** The edit step of its card it was for. */
   step?: string
   /** Who sent it, for the owner of a project they may not open any more, who sees to it in their place. */
   by?: string
@@ -313,12 +313,12 @@ export type RunState =
   | { node: string; state: 'queued'; kind: RunKind; cost?: Cost; lane?: RunLane; held?: true; paused?: true }
   /**
    * `phase` is what the backend is doing, in words, e.g. 加载模型. `step` is, for a run of edit steps, the one under way,
-   * counting from 0, of the `count` the run goes through, with `base` when the run made the picture before them, which is
-   * its first pass. `overdue` says it has taken longer than its model usually does, so it tells no time left. `preview` counts the previews so far; the newest is at
-   * `previewUrl(node, preview)` until the run ends. `vram` is the GPU's memory in use, for a run on this machine;
-   * `machine` the remote machine a run is on, by id, which pages tell from its state while the connection is lost.
-   * `lane` is as for a queued run. `waits` says the step it is on has not begun, as it waits for an engine to start,
-   * and what the person may press to go on at once for money.
+   * by its id and by its place, counting from 0, of the `count` the run goes through, with `base` when the run made the
+   * picture before them, which is its first pass. `overdue` says it has taken longer than its model usually does, so it
+   * tells no time left. `preview` counts the previews so far; the newest is at `previewUrl(node, preview)` until the run
+   * ends. `vram` is the GPU's memory in use, for a run on this machine; `machine` the remote machine a run is on, by id,
+   * which pages tell from its state while the connection is lost. `lane` is as for a queued run. `waits` says the step it
+   * is on has not begun, as it waits for an engine to start, and what the person may press to go on at once for money.
    */
   | {
       node: string
@@ -326,7 +326,7 @@ export type RunState =
       kind: RunKind
       progress: number
       phase?: string
-      step?: { index: number; count: number; base?: true }
+      step?: { id: string; index: number; count: number; base?: true }
       etaSeconds?: number
       overdue?: true
       preview?: number
@@ -899,6 +899,8 @@ export type SaveState = { state: 'saving' | 'saved' } | { state: 'failed'; reaso
 export type Request = Omit<Invocation, 'actor' | 'turn' | 'account'> & {
   /** Deferred writes belong to the project where the person started editing, even across a project switch. */
   documentId?: string
+  /** The person's one stay in a field, whose writes undo as one step. */
+  visit?: string
 }
 
 /**

@@ -367,9 +367,9 @@ function QueueRow({
   const lost = useStore(store, (s) => (r.state === 'failed' && !onColab(r) ? lostJob(s, r.node, r.kind) : undefined))
   const retry = r.state === 'failed' && !lost && !onColab(r) && !(stopped !== undefined && (failure?.stuck || failure?.checking))
   const again = useStore(store, (s) => ordersAgain(s, r))
-  /** The step's editor is on the canvas. */
+  /** The picture's page is on the canvas. */
   const edit = async (step: string) => {
-    if (await goTo(store, {})) store.set({ editNode: { node: r.node, step } })
+    if (await goTo(store, {})) store.set({ editNode: { node: r.node, state: step } })
   }
   // A run the app was closed on did not fail: no failure's colour or badge, and making it again is no retry.
   const bad = r.state === 'failed' && !r.interrupted

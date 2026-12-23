@@ -54,6 +54,7 @@ function canvas(query: () => string[] = () => [], tool: 'select' | 'pan' = 'sele
     startDraft: () => undefined,
     enterEdit: () => undefined,
     focus: () => undefined,
+    putDown: () => false,
     wireAt: () => null,
     contextMenu: () => undefined,
     wireDropped: () => undefined,
@@ -422,4 +423,15 @@ it('the named area under the pointer at release decides the input even without a
   send('onPointerMove', 120, 150)
   send('onPointerUp', 120, 200)
   expect(picked).toEqual(['last'])
+})
+
+it('a press beside the cards of the 3D view puts down the one chosen, and the next lays the picture flat', () => {
+  let chosen = true
+  const { view, send } = canvas(undefined, undefined, { putDown: () => chosen && !(chosen = false) })
+  view.setOpen({ node: 'p', depth: 1 })
+  const closing = () => {
+    send('onPointerDown', 5, 5)
+    return !!view.open?.closing || view.open === null
+  }
+  expect([closing(), closing()]).toEqual([false, true])
 })

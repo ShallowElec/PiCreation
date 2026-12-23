@@ -1,7 +1,7 @@
 import { builtinCommands, CommandBus, type Invocation } from '@picreation/core'
 import { describe, expect, it } from 'vitest'
 import type { AskAnswer, AskRequest } from './shared/ask'
-import { undoAsking } from './undo'
+import { undoAsking, visitTurn } from './undo'
 
 const rethrow = (error: unknown) => {
   throw error
@@ -132,6 +132,14 @@ describe('undoAsking', () => {
     await undoAsking(parts, actor, 'tab-1')
     expect(asked.map((a) => a.title)).toEqual(['撤销这一步会删掉别人之后改过的 1 处'])
     expect(bus().document.nodes[tower] !== undefined).toBe(stays)
+  })
+
+  it('speaks of a stay in a field as of a step of one’s own, not as of a turn of someone else’s', async () => {
+    const { parts, asked, run, create } = setup()
+    const page = create('大纲', { turn: visitTurn('v1') })
+    run('node.setParams', { id: page, params: { text: 'theirs' } }, { actor: 'user:p1' })
+    await undoAsking(parts, 'user', 'tab-1')
+    expect(asked.map((a) => a.title)).toEqual(['撤销这一步会删掉别人之后改过的 1 处'])
   })
 
   it('undoes a plain step at once, even one deleting a picture a run wrote results into since', async () => {

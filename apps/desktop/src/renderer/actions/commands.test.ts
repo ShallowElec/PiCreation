@@ -149,11 +149,14 @@ it('sends steps again, without a word, once the page has caught up with its own 
     .spyOn(api, 'execute')
     .mockResolvedValueOnce({ ok: false, code: 'stale', message: '', rev: 2 })
     .mockResolvedValueOnce({ ok: true, result: null, rev: 3 })
-  const sent = setSteps(store, 'p', [step('again')])
+  const sent = setSteps(store, 'p', [step('again')], 'visit')
   await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(1))
   written('user', ['before'])
   await sent
-  expect(execute.mock.calls.map(([request]) => request.baseRev)).toEqual([1, 2])
+  expect(execute.mock.calls.map(([request]) => [request.baseRev, request.visit])).toEqual([
+    [1, 'visit'],
+    [2, 'visit'],
+  ])
   expect(toast).not.toHaveBeenCalled()
 })
 

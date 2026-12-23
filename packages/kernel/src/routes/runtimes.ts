@@ -71,7 +71,7 @@ export function runtimesRoutes({
       const session = current()
       const failed = session.runs.fix(node, index)
       if (!failed) throw new KernelError('not-found', '这个修复已经不能用了')
-      const { kind, until, fix } = failed
+      const { fix, ...run } = failed
       const { action } = fix
       requireScope(ctx.principal, action.kind === 'recipe' ? 'edit' : 'admin')
       // The model takes a while to get there, so the run is not tried again now; the download shows in the list.
@@ -88,10 +88,9 @@ export function runtimesRoutes({
       // As `run` and `runSteps` start it: whoever reaches this call is the person.
       await spend.run({
         ...originOf(ctx.principal),
-        kind,
+        ...run,
         nodes: [node],
         client: ctx.client,
-        ...(until === undefined ? {} : { until }),
       })
     },
   }

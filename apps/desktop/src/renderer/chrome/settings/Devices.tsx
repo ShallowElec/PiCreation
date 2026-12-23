@@ -66,7 +66,7 @@ export function Devices({ store }: { store: Store }) {
                   </span>
                   <span className="library-facts">
                     <Stat label="上次使用">{dateTime(d.lastSeen)}</Stat>
-                    <Stat label="地址" mono>
+                    <Stat label="地址" code>
                       {d.lastAddress}
                     </Stat>
                   </span>
@@ -145,10 +145,10 @@ function AddDevice({ store, count }: { store: Store; count: number }) {
             <PairCode code={code.code} />
             {code.shown && (
               <>
-                <Stat label="桌面应用指纹" mono>
+                <Stat label="桌面应用指纹" code>
                   {code.shown.spki}
                 </Stat>
-                <Stat label="浏览器 SHA-256 指纹" mono>
+                <Stat label="浏览器 SHA-256 指纹" code>
                   {code.shown.certificate}
                 </Stat>
               </>

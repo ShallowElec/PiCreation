@@ -295,6 +295,7 @@ export class View {
         if (to) this.camera = { x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k, z: from.z + (to.z - from.z) * k }
       },
       () => {
+        if (to) this.camera = to
         this.open = null
       },
     )
