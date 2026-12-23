@@ -1,6 +1,7 @@
 import type { StoryShot } from '@picreation/kernel/shared/story'
 
-export type Shot = Omit<StoryShot, 'id' | 'imageIds' | 'anchor'>
+/** A shot as a script or a table has it, all in words; nobody set its length (`held`). */
+export type Shot = Omit<StoryShot, 'id' | 'imageIds' | 'anchor' | 'held'>
 
 const hasContent = (shot: Shot): boolean => Boolean(shot.action.trim() || shot.source.trim() || shot.sound.trim())
 

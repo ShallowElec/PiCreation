@@ -57,7 +57,7 @@ const PLAIN = 3
 const BETWEEN = 0.3
 const AFTER = 0.5
 
-export interface ShotLength {
+interface ShotLength {
   seconds: number
   /** Somebody set it, so it stays as it is when the words change. */
   held: boolean
