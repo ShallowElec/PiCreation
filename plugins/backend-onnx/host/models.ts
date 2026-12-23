@@ -17,6 +17,8 @@ export interface Model {
   revision: string
   /** One that allows commercial use, as the app offers these models at a tool, where nothing says otherwise. */
   licence: string
+  /** About how long the task takes on a 12 megapixel photo with four cores, from the start of the server. */
+  seconds: number
   /**
    * All its files. `path` is where one is in the repo and `name` what it is called here: weights in a file of their own
    * keep their name, by which their graph finds them. `part` is what python/tasks.py calls a file it opens.
@@ -33,6 +35,7 @@ export const MODELS: Model[] = [
     repo: 'onnx-community/sam2.1-hiera-small-ONNX',
     revision: 'e0218acf80c8609ba2c7e53ef9666927653193fa',
     licence: 'Apache-2.0',
+    seconds: 3,
     files: [
       {
         part: 'encoder',
@@ -70,6 +73,7 @@ export const MODELS: Model[] = [
     repo: 'AssetFurnace/birefnet-lite-onnx',
     revision: '7d8f1d2b2bb8ece3c6feeefc1a10682fd5de53b0',
     licence: 'MIT',
+    seconds: 7,
     files: [
       {
         part: 'model',
@@ -88,6 +92,7 @@ export const MODELS: Model[] = [
     repo: 'Carve/LaMa-ONNX',
     revision: 'c3c0c9e468934d62e79c329e35d82dd09ff8c444',
     licence: 'Apache-2.0',
+    seconds: 6,
     files: [
       {
         part: 'model',
@@ -107,6 +112,7 @@ export const MODELS: Model[] = [
     revision: 'c3b67641fd837b2368757101311e5d21e511441e',
     // The larger sizes of this model may not be used commercially.
     licence: 'Apache-2.0',
+    seconds: 2,
     files: [
       {
         part: 'model',

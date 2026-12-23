@@ -12,6 +12,7 @@ import type {
   Backend,
   BackendCatalog,
   CancelSignal,
+  CheckResult,
   GenerateRequest,
   JobContext,
   Made,
@@ -128,6 +129,7 @@ class OnnxBackend implements Backend {
         name: model.name,
         tiers: ['turbo'],
         capabilities: [model.task],
+        seconds: model.seconds,
         processorOnly: true,
       })),
       capabilities: [],
@@ -146,6 +148,12 @@ class OnnxBackend implements Backend {
 
   #changed(): void {
     for (const listener of this.#listeners) listener()
+  }
+
+  /** Says how long a task takes, which the page tells before it starts one. */
+  check(r: GenerateRequest): Promise<CheckResult> {
+    const seconds = this.#found.find((f) => f.path === r.model)?.model.seconds
+    return Promise.resolve({ ok: true, ...(seconds === undefined ? {} : { seconds }) })
   }
 
   async generate(r: GenerateRequest, job: JobContext): Promise<Made> {

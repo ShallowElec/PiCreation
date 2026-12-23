@@ -151,6 +151,13 @@ it.each([
   await expect(select(b)).resolves.toMatchObject({ outputs: [{ width: 640 }] })
 })
 
+it('says about how long a task takes, for its button and for its progress', async () => {
+  const { b } = await backend(installed())
+  const seconds = expect.any(Number) as number
+  expect(await b.check!({ model: sam!.path } as GenerateRequest, {})).toEqual({ ok: true, seconds })
+  expect(b.catalog().models).toMatchObject([{ name: 'SAM 2.1 Small', seconds }])
+})
+
 it('ends a cancelled task in the middle, with why it was called off', async () => {
   const { b } = await backend(installed())
   const cancel = new AbortController()
