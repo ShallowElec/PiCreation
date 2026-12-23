@@ -948,8 +948,9 @@ let placed: {
   places: Map<string, QueuePlace>
 } | null = null
 
-function placesIn({ runs, doc, backend, contributions }: State): Map<string, QueuePlace> {
-  const plugins = contributions.entries
+function placesIn(state: State): Map<string, QueuePlace> {
+  const { runs, doc, backend } = state
+  const plugins = state.contributions.entries
   const answers = stepCheckAnswers()
   if (
     placed?.runs !== runs ||
@@ -964,7 +965,7 @@ function placesIn({ runs, doc, backend, contributions }: State): Map<string, Que
       const p = readImage(doc.nodes[r.node])
       const picture = p?.recipe ? time(p.recipe) : undefined
       const links = p ? stepChain(p) : []
-      const checks = p && links.length ? knownStepChecks(plugins, r.node, stepChecksKey(p, backend)) : undefined
+      const checks = p && links.length ? knownStepChecks(plugins, r.node, stepChecksKey(p, state)) : undefined
       const same = !!p && remakesSame(doc, r.node)
       if (r.state === 'running')
         return (

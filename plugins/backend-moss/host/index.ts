@@ -20,7 +20,7 @@ import type {
   Progress,
 } from '@picreation/plugin-api'
 import { Engine, EngineError, type EngineEvent } from './engine.ts'
-import { explain, told, unsupportedCard } from './failure.ts'
+import { explain, REFUSED, told, unsupportedCard } from './failure.ts'
 import { MossLibrary } from './library.ts'
 import { BUNDLE, choicesFrom, fromLibrary, type Found, type Inspected } from './models.ts'
 import { engineParams, phaseName, type EngineParams } from './request.ts'
@@ -437,7 +437,7 @@ class MossBackend implements Backend {
         // A check counts what the engine's own loaded model holds as taken, which the run itself has the use of.
         if (!result.ok && code !== 'out_of_memory') {
           this.#logRefusal(said)
-          return { ok: false, reason: explain(code, said, params).message }
+          return { ok: false, reason: explain(code, said, params, REFUSED).message }
         }
         const seconds = result.plan?.estimate?.total_s
         return { ok: true, ...(seconds !== undefined ? { seconds } : {}) }

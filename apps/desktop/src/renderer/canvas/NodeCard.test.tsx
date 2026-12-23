@@ -609,6 +609,20 @@ it('a picture whose model takes no prompt runs from its run button without askin
   expect({ asked: actions.askPrompt.mock.calls, ran: actions.run.mock.calls }).toEqual({ asked: [], ran: [['n1']] })
 })
 
+it('a check that fails while the engines start reads as that, and leaves the picture to be run, which waits for them', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'check').mockRejectedValue(new Error('正在启动引擎'))
+  actions.run.mockClear()
+  const page = mount(
+    soloCard(storeWith(picture({ recipe: { ...recipe, prompt: '海边的灯塔' } }), [], undefined, { ...backend, starting: true })),
+  )
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect(page.tagged('button').find((a) => a.class === 'card2d-run')?.['data-tip']).toBe('未启动：正在启动引擎')
+  await page.fire('click', 'card2d-run')
+  expect(actions.run).toHaveBeenCalledWith('n1')
+})
+
 it('tells a lost check apart from a refusal without printing the raw exception or disabling generation', async () => {
   vi.useFakeTimers()
   vi.spyOn(api, 'check').mockRejectedValue(new Error('ECONNRESET /private/file'))
@@ -973,13 +987,19 @@ it('a card whose run the app was closed on says 已中断 rather than 失败, an
   })
 })
 
-it('详情 of a failed run whose engine said nothing selects its card and opens the inspector at 状态', async () => {
+it.each<[string, string | undefined, (page: ReturnType<typeof mount>) => Promise<void>]>([
+  ['详情 of a failed run whose engine said nothing', undefined, (page) => page.click('详情')],
+  ['the line of a failed run, whose 详情 opens what its engine said', 'CUDA out of memory', (page) => page.fire('click', 'card2d-reason')],
+])('%s selects its card and opens the inspector at 状态', async (_, said, press) => {
   actions.select.mockClear()
-  const store = storeWith(picture(), failedAs('generate'))
+  const store = storeWith(
+    picture(),
+    failedAs('generate').map((run) => ({ ...run, ...(said && { said }) })),
+  )
   store.set({ inspectorFolded: true, foldedSections: ['状态', '模型'] })
   const page = mount(card(store))
   await page.settle()
-  await page.click('详情')
+  await press(page)
   expect({ selected: actions.select.mock.calls, folded: store.state.inspectorFolded, sections: store.state.foldedSections }).toEqual({
     selected: [['n1']],
     folded: false,

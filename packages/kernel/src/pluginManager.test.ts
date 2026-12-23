@@ -540,7 +540,7 @@ describe('PluginManager', () => {
     const { calls } = await start()
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     const pid = await pidOf(calls)
-    await expect(calls.check('a', REQUEST, {})).rejects.toThrow('插件进程意外退出，正在重启')
+    await expect(calls.check('a', REQUEST, {})).rejects.toThrow('「a」意外退出，会自动重新启动，可以再试一次')
     expect(states()).toEqual({ 'test.a': 'crashed', 'test.b': 'active' })
     expect(plugins?.info().plugins.find((p) => p.id === 'test.a')?.restartIn).toBe(1_000)
     vi.advanceTimersByTime(1_000)
@@ -555,7 +555,7 @@ describe('PluginManager', () => {
     const { backends, calls } = await start()
     await expect.poll(() => backendA(backends)?.ready, { timeout: 10_000 }).toBe(true)
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
-    await expect(calls.check('a', REQUEST, {})).rejects.toThrow('插件进程意外退出，正在重启')
+    await expect(calls.check('a', REQUEST, {})).rejects.toThrow('「a」意外退出，会自动重新启动，可以再试一次')
     expect(backendA(backends)).toMatchObject({ ready: false, starting: true })
     vi.advanceTimersByTime(1_000)
     await expect.poll(() => backendA(backends)?.ready, { timeout: 10_000 }).toBe(true)
@@ -627,7 +627,7 @@ describe('PluginManager', () => {
 
   it('a plugin’s programs stop when its process crashes', async () => {
     const pid = await program()
-    await expect(plugins!.pluginCall('test.proc', 'crash', [])).rejects.toThrow('插件进程意外退出')
+    await expect(plugins!.pluginCall('test.proc', 'crash', [])).rejects.toThrow('「test.proc」意外退出，会自动重新启动，可以再试一次')
     await expect.poll(() => alive(pid), { timeout: 10_000 }).toBe(false)
   })
 

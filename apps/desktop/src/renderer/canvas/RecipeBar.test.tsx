@@ -1221,12 +1221,12 @@ it.each<[string, RunState[], boolean, { position: number; startsIn?: number }]>(
     document: { nodes, edges: {} },
     runs,
     backend: { models: [], backends: [], runsOn: {} },
+    plugins: { plugins: [] },
     contributions: { entries: [] },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   const p = readImage(store.state.doc.nodes.a)!
-  if (checked)
-    noteStepChecks(store.state.contributions.entries, 'a', stepChecksKey(p, store.state.backend), [{ id: 's1', costs: [], seconds: 20 }])
+  if (checked) noteStepChecks(store.state.contributions.entries, 'a', stepChecksKey(p, store.state), [{ id: 's1', costs: [], seconds: 20 }])
   const Place = () => <span>{JSON.stringify(useQueuePlace(store, 'd'))}</span>
   expect(JSON.parse(mount(<Place />).text())).toEqual(place)
 })

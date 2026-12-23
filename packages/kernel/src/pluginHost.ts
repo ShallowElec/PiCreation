@@ -2,7 +2,7 @@ import { fork, type ChildProcess } from 'node:child_process'
 import { extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { BackendCatalog, Credentials, LibraryState, LogLevel, PluginFix } from '@picreation/plugin-api'
-import { nothing } from './backend'
+import { nothing, Starting } from './backend'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, TopicEvent, Topics } from './plugin-host/protocol'
 import { PluginApiError, type Payer, type PluginCaller } from './pluginApi'
 import { pluginEnvironment } from './processes'
@@ -209,7 +209,7 @@ export class PluginHost {
     this.#quitting = true
     clearTimeout(this.#restart)
     for (const done of [...this.#settled]) done(this.#status)
-    this.#drop(new Error(reason), restarts ? 'restarts' : null)
+    this.#drop(() => reason, restarts ? 'restarts' : null)
     return this.#halt()
   }
 
@@ -270,7 +270,7 @@ export class PluginHost {
       // A call sent nowhere would never be answered, nor rejected by the next crash or stop; nor would one sent to a
       // process being stopped.
       if (this.#quitting || !this.#child?.connected) {
-        reject(new Error('插件没有在运行'))
+        reject(this.#comingUp() ?? new Error('插件没有在运行'))
         return
       }
       // Ends what the plugin asks while answering, such as a question about a spend, once nobody waits for the answer.
@@ -378,7 +378,8 @@ export class PluginHost {
       case 'result': {
         const pending = this.#pending.get(message.call)
         if (message.ok) pending?.resolve(message.value)
-        else pending?.reject(message.missing ? new NoTarget(message.error) : this.#failure(message, pending.engine))
+        // One still activating has not registered all it will.
+        else pending?.reject(message.missing ? (this.#comingUp() ?? new NoTarget(message.error)) : this.#failure(message, pending.engine))
         break
       }
     }
@@ -438,12 +439,20 @@ export class PluginHost {
     this.#events.status()
   }
 
+  /** What a call the plugin cannot take yet is told while its process starts, or waits to start again after a crash. */
+  #comingUp(): Starting | undefined {
+    const { state } = this.#status
+    if (this.#quitting || (state !== 'starting' && state !== 'crashed')) return undefined
+    return new Starting(`正在启动「${this.#name}」`)
+  }
+
   /**
-   * Rejects the calls under way with `error`, and takes the plugin's backends away: for good, or until it has started
-   * again if it `restarts`, or leaves them not ready with the reason a `catalog` of nothing gives.
+   * Rejects the calls under way, each with what `why` says of the engine it was made to, or of the plugin, and takes the
+   * plugin's backends away: for good, or until it has started again if it `restarts`, or leaves them not ready with the
+   * reason a `catalog` of nothing gives.
    */
-  #drop(error: Error, then: 'restarts' | BackendCatalog | null = null): void {
-    for (const pending of this.#pending.values()) pending.reject(error)
+  #drop(why: (name: string, engine: boolean) => string, then: 'restarts' | BackendCatalog | null = null): void {
+    for (const pending of this.#pending.values()) pending.reject(new Error(why(pending.engine ?? this.#name, pending.engine !== undefined)))
     this.#pending.clear()
     for (const { id } of this.#plugin.backends) {
       if (then === 'restarts') this.#events.restarting(id)
@@ -459,12 +468,16 @@ export class PluginHost {
     const { id } = this.#plugin
     if (this.#crashes.length >= STRIKE_CRASHES) {
       // In the words of its row on the plugins page, rather than as gone, which reads as still starting.
-      this.#drop(new Error(STRUCK_REASON), nothing(STRUCK_REASON))
+      this.#drop(
+        (name, engine) => `「${name}」多次意外退出，已停止运行，请在「${engine ? '引擎与平台' : '插件'}」中检查`,
+        nothing(STRUCK_REASON),
+      )
       this.#events.log('kernel', 'error', `plugin ${id} exited with code ${code}; ${STRIKE_CRASHES} crashes in 10 min, so it stays off`)
       this.#setStatus({ state: 'struck' })
       return
     }
-    this.#drop(new Error('插件进程意外退出，正在重启'), 'restarts')
+    // What a run says stays with its picture, so it has to hold once the plugin is back.
+    this.#drop((name) => `「${name}」意外退出，会自动重新启动，可以再试一次`, 'restarts')
     const restartIn = Math.min(BACKOFF_MS * 2 ** (this.#crashes.length - 1), MAX_BACKOFF_MS)
     this.#events.log('kernel', 'warn', `plugin ${id} exited with code ${code}; restarting in ${restartIn / 1000} s`)
     this.#setStatus({ state: 'crashed', restartIn })

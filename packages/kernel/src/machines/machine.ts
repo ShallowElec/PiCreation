@@ -23,7 +23,7 @@ import type {
   RequestDescription,
 } from '@picreation/plugin-api'
 import { z } from 'zod'
-import type { BackendCalls, Backends, Call } from '../backend'
+import { STARTING, type BackendCalls, type Backends, type Call } from '../backend'
 import type { RemoteImporter } from '../imageFormats'
 import type { HeldModel } from '../modelLibrary'
 import { failureCode, RunFailure } from '../runs'
@@ -485,7 +485,7 @@ function knownOf(info: BackendInfo, versions: Record<string, string>): KnownBack
         ready: b.ready,
         // One not reported yet has no catalog there, so its problem is only the worker's word for starting, which names
         // no place and so fits a server as well as a remote machine: as what it is busy with, it reads as starting.
-        ...(b.starting ? { busy: b.problem ?? '引擎启动中' } : b.problem ? { problem: b.problem } : {}),
+        ...(b.starting ? { busy: b.problem ?? STARTING } : b.problem ? { problem: b.problem } : {}),
         // What it is busy with, as while it starts its engine, so it reads as starting here as on its own machine.
         ...(b.busy ? { busy: b.busy } : {}),
         ...(b.engine ? { engine: b.engine } : {}),

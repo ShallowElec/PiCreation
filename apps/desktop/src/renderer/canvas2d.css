@@ -1117,6 +1117,10 @@ body,
   text-overflow: ellipsis;
 }
 
+.card2d-reason.opens {
+  cursor: pointer;
+}
+
 .card2d-error .chip {
   order: 2;
   height: var(--over-chip);

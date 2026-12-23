@@ -1450,7 +1450,10 @@ function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance 
   const refusal = refused
     ? { label: '无法生成', tip: `无法生成：${refused.result.reason || '引擎不支持当前参数，请检查模型设置。'}` }
     : answers?.some((c) => c.unavailable)
-      ? { label: '未能预检', tip: '未能完成生成前检查，请检查引擎或平台连接。仍可尝试生成。' }
+      ? // A run asked for meanwhile waits for the engine, so the button stays one to press.
+        backend.starting
+        ? { label: BLOCKED.stopped, tip: blockedTip('stopped', '正在启动引擎') }
+        : { label: '未能预检', tip: '未能完成生成前检查，请检查引擎或平台连接。仍可尝试生成。' }
       : undefined
   // Until the backends answer there is no estimate at all: a part of one, the cost a place is known to charge without
   // the time its check tells, would read as the whole.
@@ -2097,11 +2100,11 @@ export function LikeButton({ store, id, liked }: { store: Store; id: string; lik
 }
 
 /**
- * A failed run: why, in a sentence that names the edit step it stopped on, then 重试 where given, 详情, which opens what
- * the engine said in place (RunStatus), or where it said nothing, the inspector at the run's 状态, which has the whole
- * sentence, and what the kernel offers to fix it, for a page that may run; a failure of the edit
- * steps also offers 编辑, which opens the editor on that step. A step that still cannot run as it is is not offered
- * 重试, which would stop on it at once.
+ * A failed run: why, in a sentence that names the edit step it stopped on, which a click opens the inspector at the
+ * run's 状态 for, where the whole of it is; then 重试 where given, 详情, which opens what the engine said in place
+ * (RunStatus), or where it said nothing, the inspector as the sentence does, and what the kernel offers to fix it, for a
+ * page that may run; a failure of the edit steps also offers 编辑, which opens the editor on that step. A step that still
+ * cannot run as it is is not offered 重试, which would stop on it at once.
  */
 export function Failed({
   store,
@@ -2129,7 +2132,7 @@ export function Failed({
 }) {
   const model = useStore(store, (s) => modelNameOf(s, id))
   const failure = useFailure(store, id, run)
-  // 详情 opens what is already on screen while the inspector shows this card's 状态, so it would do nothing.
+  // Neither opens what is already on screen: while the inspector shows this card's 状态, it would do nothing.
   const shown = useStore(store, (s) => inspected && !s.inspectorFolded && !s.foldedSections.includes('状态'))
   const details = () => {
     actions.select(id)
@@ -2144,6 +2147,7 @@ export function Failed({
         run={run}
         className="card2d-reason"
         model={model}
+        {...(shown ? {} : { onWhole: details })}
         {...(mayRun ? { onFix: (i: number) => actions.fix(id, i) } : {})}
       />
       {retry && !failure?.stuck && !failure?.checking && (

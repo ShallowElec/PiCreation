@@ -164,6 +164,31 @@ describe('PluginHost', () => {
     expect(told).toEqual([STRUCK_REASON])
   })
 
+  it('tells the call a crash ends which engine went and that it comes back, or once it is struck, where to see to it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const source = `export function activate(context) {
+  context.backends.register({ id: 'b', catalog: () => ({ ready: true, models: [] }), onCatalog: () => {}, check: () => process.exit(3) })
+}`
+    const host = await start(source, events(), { backends: [{ id: 'b', name: '引擎甲' }] })
+    const up = () => expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
+    const crash = () => host.invoke('backend:b', 'check', [{}, {}])
+    const back = '「引擎甲」意外退出，会自动重新启动，可以再试一次'
+    await up()
+    await expect(crash()).rejects.toThrow(back)
+    await expect(crash()).rejects.toThrow('正在启动「Test」')
+    vi.advanceTimersByTime(1_000)
+    await up()
+    await expect(crash()).rejects.toThrow(back)
+    vi.advanceTimersByTime(2_000)
+    await up()
+    await expect(crash()).rejects.toThrow('「引擎甲」多次意外退出，已停止运行，请在「引擎与平台」中检查')
+  })
+
+  it('tells a call to a plugin still activating that it is starting, not that it lacks what was called', async () => {
+    const host = await start('export const activate = () => new Promise(() => {})', events())
+    await expect(host.invoke('editStep:cut', 'plan', [])).rejects.toThrow('正在启动「Test」')
+  })
+
   it('does not strike a plugin whose crashes are more than ten minutes apart', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     const host = await start(CRASHES, events())

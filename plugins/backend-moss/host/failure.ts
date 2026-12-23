@@ -82,18 +82,26 @@ function fileProblem(said: string, asked: EngineParams): string | undefined {
     return `模型「${basename(String(asked.load['dit_file']))}」是 NVFP4 格式，只能在 RTX 50 系列显卡上运行，请换用 INT8 版本`
 }
 
+/** What a refusal that is not known here says: the engine's words for it stay in English behind the run's 详情. */
+export const REFUSED = '「MOSS 本地引擎」不接受当前的设置'
+
 const BY_CODE: Record<string, string> = {
   busy: 'MOSS 本地引擎正忙，请稍后重试',
   cuda: '显卡运行出错，MOSS 本地引擎将重新启动，请重试',
   exited: 'MOSS 本地引擎意外退出，请重试',
-  invalid_argument: 'MOSS 本地引擎不接受当前参数',
-  invalid_params: 'MOSS 本地引擎不接受当前参数',
-  not_supported: 'MOSS 本地引擎不支持当前参数',
+  invalid_argument: REFUSED,
+  invalid_params: REFUSED,
+  not_supported: REFUSED,
   start: 'MOSS 本地引擎无法启动，请在「引擎与平台」中检查',
 }
 
-/** The failure the engine told as `code` and `said` when it was asked for `asked`. */
-export function explain(code: string, said: string, asked: EngineParams): { code: string; message: string } {
+/** The failure the engine told as `code` and `said` when it was asked for `asked`; `otherwise` for one not known here. */
+export function explain(
+  code: string,
+  said: string,
+  asked: EngineParams,
+  otherwise = '「MOSS 本地引擎」没有完成这次生成',
+): { code: string; message: string } {
   if (code === 'out_of_memory') return memory(said)
   const rule = sizeRule(said)
   if (rule) return { code, message: `MOSS 不支持 ${String(asked.generate['width'])}×${String(asked.generate['height'])}：${rule}` }
@@ -101,7 +109,7 @@ export function explain(code: string, said: string, asked: EngineParams): { code
   if (known) return { code, message: known }
   // Every refusal of a tier names it, as MossStudio tells them; a file's path may too, so files come first.
   if (/\btier\b/i.test(said)) return { code: 'incompatible_tier', message: tierRefusal(said, asked.load['tier']) }
-  return { code, message: BY_CODE[code] ?? '「MOSS 本地引擎」没有完成这次生成' }
+  return { code, message: BY_CODE[code] ?? otherwise }
 }
 
 /** `error` as the app shows it when it is the engine's, which carries its own words along. */

@@ -8,6 +8,7 @@ import type { RunState } from '@picreation/kernel/shared/api'
 import { AWAY, AWAY_SUBMITTING, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { gb } from '@picreation/kernel/shared/gpu'
 import { money } from '@picreation/kernel/shared/image'
+import type { MouseEvent } from 'react'
 import { machineCard } from '../chrome/settings/MachineBilling'
 import { MachineChip, useMachines, useNow } from '../chrome/settings/Machines'
 import { SettingsText } from '../chrome/settings/sections'
@@ -32,13 +33,15 @@ export function vramLine(run: RunState | undefined): string | null {
  * `status` in the class `className` gives it where it shows, with what `run` adds to it. The fixes show only with
  * `onFix`, which makes fix `index` and runs the picture again, so a page that may not run is offered none; a fix on a
  * remote machine, such as raising its cap, is the person's to make on its card, which it takes the page to. A settings
- * path the status names is a link to that section, the 模型库 searched for `model`, the picture's model, when given.
+ * path the status names is a link to that section, the 模型库 searched for `model`, the picture's model, when given. With
+ * `onWhole`, a click on the line anywhere else does it, to show the whole of what is cut to one line here.
  */
 export function RunStatus({
   status,
   run,
   className,
   onFix,
+  onWhole,
   store,
   model,
 }: {
@@ -46,6 +49,7 @@ export function RunStatus({
   run: RunState | undefined
   className: string
   onFix?: (index: number) => void
+  onWhole?: () => void
   store: Store
   model?: string | undefined
 }) {
@@ -59,7 +63,10 @@ export function RunStatus({
         <>
           {/* A badge, not a 「失败：」 before the words: a backend's own message has colons of its own. */}
           {status?.failed && <Status tone="danger">失败</Status>}
-          <span className={`${className}${status?.bad ? ' bad' : ''}`}>
+          <span
+            className={`${className}${status?.bad ? ' bad' : ''}${onWhole ? ' opens' : ''}`}
+            {...(onWhole ? { onClick: (e: MouseEvent) => !(e.target as Element).closest('button') && onWhole() } : {})}
+          >
             {status &&
               (status.progress === undefined ? (
                 <SettingsText store={store} text={status.text} model={model} />

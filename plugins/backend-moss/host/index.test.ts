@@ -330,6 +330,15 @@ describe('the moss backend', () => {
     },
   )
 
+  it('says of a refusal it does not know only that the engine refuses, and leaves its own words to the run', async () => {
+    const said = 'moss: no plan for a 1024x1024 canvas'
+    await holds('check-refusal', { code: 'model', message: said })
+    const { backend: b } = backend([await bundle()])
+    await ready(b)
+    expect(await b.check!(request(), {})).toEqual({ ok: false, reason: '「MOSS 本地引擎」不接受当前的设置' })
+    await expect(b.generate(request(), job())).rejects.toMatchObject({ code: 'model', said })
+  })
+
   it('leaves a check that finds too little memory to the run, whose loaded model the check counted as taken', async () => {
     await holds('check-refusal', { code: 'out_of_memory', message: NO_VRAM })
     const { backend: b } = backend([await bundle()])

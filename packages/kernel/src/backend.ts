@@ -262,6 +262,13 @@ export interface PluginCredentials {
   missing?: string
 }
 
+/** Why no model takes a task (`#choose`), as the check of one answers it: `starting` when one may take it in a moment. */
+const refusal = (why: Error): CheckResult & { starting?: true } => ({
+  ok: false,
+  reason: why.message,
+  ...(why instanceof Starting ? { starting: true } : {}),
+})
+
 /** A catalog that offers nothing, saying why. */
 export const nothing = (problem: string): BackendCatalog => ({
   ready: false,
@@ -555,6 +562,19 @@ export class ModelMissing extends Error {
   override name = 'ModelMissing'
 }
 
+/** What is said of an engine that is still starting, unless it tells what it is busy with. */
+export const STARTING = '正在启动引擎'
+
+/**
+ * What a request needs is still starting, an engine or the plugin asked: it is there in a moment, so nothing failed and
+ * nothing is asked of the person (`StepCheck.cause`).
+ */
+export class Starting extends KernelError {
+  constructor(message = STARTING) {
+    super('unavailable', message)
+  }
+}
+
 export class Backends {
   /** Each backend's catalog as it reported it, in its own ids. */
   readonly #reportedCatalogs = new Map<string, BackendCatalog>()
@@ -762,7 +782,7 @@ export class Backends {
   /** How to reach `backend`: its machine's proxy, or its plugin's host. */
   #to(backend: string): BackendCalls {
     const to = this.#proxies.get(backend) ?? this.#plugins
-    if (!to) throw new Error('正在启动插件')
+    if (!to) throw new Starting()
     return to
   }
 
@@ -1048,8 +1068,7 @@ export class Backends {
   #catalogOf(backend: string): BackendCatalog {
     const declared = this.#declared.some((d) => d.id === backend)
     return (
-      this.#catalogs.get(backend) ??
-      nothing(!this.#plugins ? '正在启动插件' : declared ? '引擎启动中' : `找不到运行位置「${backend}」：在「运行于」中换一个`)
+      this.#catalogs.get(backend) ?? nothing(declared || !this.#plugins ? STARTING : `找不到运行位置「${backend}」：在「运行于」中换一个`)
     )
   }
 
@@ -1495,9 +1514,9 @@ export class Backends {
    * Whether a task would run, what it would cost, and who would run it (`runs`); a task no backend
    * can do now is refused with the reason.
    */
-  async checkTask(call: TaskCall): Promise<CheckResult & { runs?: ModelOnBackend }> {
+  async checkTask(call: TaskCall): Promise<CheckResult & { runs?: ModelOnBackend; starting?: true }> {
     const chosen = this.#choose(call)
-    if (typeof chosen === 'string') return { ok: false, reason: chosen }
+    if (chosen instanceof Error) return refusal(chosen)
     const { ready, model } = chosen
     const request = taskRequest(this.#currentCall(call), ready.catalog, model, join(this.#requests.root, 'check'))
     return { ...(await ready.calls.check(ready.backend, request, ready.credentials)), runs: this.#runs(ready.backend, model.name) }
@@ -1525,9 +1544,9 @@ export class Backends {
       height: spec.input.height,
       ...(account === undefined ? {} : { account: account.id, accountName: account.name }),
     }
-    await this.#settled(signal, () => typeof this.#choose(call) !== 'string')
+    await this.#settled(signal, () => !(this.#choose(call) instanceof Error))
     const chosen = this.#choose(call)
-    if (typeof chosen === 'string') throw new Error(chosen)
+    if (chosen instanceof Error) throw chosen
     const on = chosen.model
     const engine: InstructEngine = async (reference, size, ask, report) => {
       // The kernel's own: `task` hands the backend a copy of the reference.
@@ -1563,7 +1582,7 @@ export class Backends {
     model: string | undefined,
     size: Size,
     mask: Bitmap | Box | null,
-  ): Promise<CheckResult & { runs?: ModelOnBackend; note?: string }> {
+  ): Promise<CheckResult & { runs?: ModelOnBackend; note?: string; starting?: true }> {
     const call: TaskCall = {
       task: 'instruct-edit',
       recipe,
@@ -1573,7 +1592,7 @@ export class Backends {
       ...(account === undefined ? {} : { account }),
     }
     const chosen = this.#choose(call)
-    if (typeof chosen === 'string') return { ok: false, reason: chosen }
+    if (chosen instanceof Error) return refusal(chosen)
     const on = chosen.model
     const box = mask && 'data' in mask ? maskBox(mask) : mask
     // A mask that lets nothing through makes no call.
@@ -1591,9 +1610,9 @@ export class Backends {
    * folder only another plugin or the kernel reaches, such as an edit step's; what it makes is moved into `dir`.
    */
   async task(call: TaskCall, dir: string, signal: AbortSignal, progress: (progress: RunProgress) => void): Promise<Made> {
-    await this.#settled(signal, () => typeof this.#choose(call) !== 'string')
+    await this.#settled(signal, () => !(this.#choose(call) instanceof Error))
     const chosen = this.#choose(call)
-    if (typeof chosen === 'string') throw new Error(chosen)
+    if (chosen instanceof Error) throw chosen
     const { ready, model } = chosen
     const own = await this.#folder(ready.backend, 'task')
     try {
@@ -1749,10 +1768,10 @@ export class Backends {
 
   /**
    * The model a task runs on: the one the user chose; else the recipe's, when it can do the task; else the first that
-   * can on a ready local backend, then on a ready cloud one. A string says why there is none:
-   * what a backend able to do it lacks, that backends are still starting, or that none offers it.
+   * can on a ready local backend, then on a ready cloud one. An error says why there is none:
+   * what a backend able to do it lacks, that backends are still `Starting`, or that none offers it.
    */
-  #choose(asked: TaskCall): { ready: Ready; model: ModelChoice } | string {
+  #choose(asked: TaskCall): { ready: Ready; model: ModelChoice } | Error {
     const call = this.#currentCall(asked)
     const verb = capabilityVerb(call.task)
     /** The first model of `backend` that can do the task, or model `id` when it can. */
@@ -1766,10 +1785,10 @@ export class Backends {
       // Several backends offering it with none chosen is not a missing model: the person picks where it runs.
       if (owner === undefined) return this.#unplaced({ model: call.model, refs: call.recipe.refs })
       const model = this.#catalogs.get(owner)?.models.find((m) => m.id === call.model)
-      if (!model) return `找不到模型「${call.model}」`
-      if (!able(owner, model.id)) return `「${model.name}」不能${verb}`
+      if (!model) return new Error(`找不到模型「${call.model}」`)
+      if (!able(owner, model.id)) return new Error(`「${model.name}」不能${verb}`)
       const ready = this.#usable(owner, call.account)
-      return typeof ready === 'string' ? ready : { ready, model }
+      return ready instanceof Error ? ready : { ready, model }
     }
     // A machine billed by the time runs only what the person sent there: a task is never moved onto one.
     const where = (cloud: boolean) =>
@@ -1779,17 +1798,17 @@ export class Backends {
       ...[...where(false), ...where(true)].map((id): [string] => [id]),
     ]
     // A backend that could do the task but cannot run now says what would let it, so the user is not left at a dead end.
-    let blocked: string | undefined
+    let blocked: Error | undefined
+    let starting = this.starting() ? new Starting() : undefined
     for (const [backend, id] of tries) {
       const model = able(backend, id)
       if (backend === undefined || !model) continue
       const ready = this.#usable(backend, call.account)
-      if (typeof ready !== 'string') return { ready, model }
-      blocked ??= `「${this.#declared.find((d) => d.id === backend)?.name ?? backend}」能${verb}：${ready}`
+      if (!(ready instanceof Error)) return { ready, model }
+      if (ready instanceof Starting) starting = ready
+      else blocked ??= new Error(`「${this.#declared.find((d) => d.id === backend)?.name ?? backend}」能${verb}：${ready.message}`)
     }
-    if (blocked) return blocked
-    if (this.starting()) return '引擎启动中，稍后重试'
-    return `没有能${verb}的模型：在「引擎与平台」中安装引擎或启用平台`
+    return blocked ?? starting ?? new Error(`没有能${verb}的模型：在「引擎与平台」中安装引擎或启用平台`)
   }
 
   /** Whether `backend` is a machine's that is paid for by the time. */
@@ -1810,7 +1829,7 @@ export class Backends {
     const { model } = recipe
     const place = this.#placeOf(model, account)
     if (place === undefined) {
-      if (this.#offering(model).length || this.starting()) throw new Error(this.#unplaced(recipe))
+      if (this.#offering(model).length || this.starting()) throw this.#unplaced(recipe)
       // Said as the picture's state, with no way to look for the model: a picture that lacks its model is changed to the
       // default model, or with none that can run, the way on is an engine or a platform.
       throw new ModelMissing(
@@ -1881,7 +1900,7 @@ export class Backends {
   blocked(recipe: Recipe, account: string | undefined): string | null {
     if (this.starting()) return null
     const place = this.#placeOf(recipe.model, account)
-    if (place === undefined) return this.#unplaced(recipe)
+    if (place === undefined) return this.#unplaced(recipe).message
     const current = this.currentRecipe(recipe)
     const info = this.info(account)
     // The worker would refuse it as well, but only once it is queued, and in the same words.
@@ -1908,13 +1927,13 @@ export class Backends {
    * Why `recipe`'s model runs nowhere: several backends offer it and none was chosen, only a machine billed by the time
    * does and the person has not sent it there, or none offers it.
    */
-  #unplaced(recipe: Named): string {
+  #unplaced(recipe: Named): Error {
     const offering = this.#offering(recipe.model)
     const names = offering.map((id) => this.#declared.find((d) => d.id === id)?.name ?? id).join('、')
-    if (offering.length > 1) return `「${this.#nameOf(recipe)}」可以在${names}运行：先在「运行于」中选择`
-    if (offering.length === 1) return `「${this.#nameOf(recipe)}」只能在按时计费的${names}运行：先在「运行于」中选择`
-    if (this.starting()) return '引擎启动中'
-    return `没有能运行「${this.#nameOf(recipe)}」的引擎或平台：在「模型库」中查找`
+    if (offering.length > 1) return new Error(`「${this.#nameOf(recipe)}」可以在${names}运行：先在「运行于」中选择`)
+    if (offering.length === 1) return new Error(`「${this.#nameOf(recipe)}」只能在按时计费的${names}运行：先在「运行于」中选择`)
+    if (this.starting()) return new Starting()
+    return new Error(`没有能运行「${this.#nameOf(recipe)}」的引擎或平台：在「模型库」中查找`)
   }
 
   /** `recipe`'s model as people read it (`modelTitle`): as a backend offering it, the library or the recipe names it. */
@@ -1925,23 +1944,29 @@ export class Backends {
 
   #reach(backend: string, account: string | undefined, handed = false): Ready {
     const ready = this.#usable(backend, account, handed)
-    // A backend not ready, as one on a machine whose connection went, is a state the page shows, not a bug.
-    if (typeof ready === 'string') throw new KernelError('unavailable', ready)
+    if (ready instanceof Error) throw ready
     return ready
   }
 
   /**
-   * `backend` ready to take a request, or why it cannot: it has not started, or its plugin's credentials are missing.
+   * `backend` ready to take a request, or why it cannot, a state the page shows rather than a bug: it is `Starting`, it
+   * is not ready, as one on a machine whose connection went, or its plugin's credentials are missing.
    * A request `handed` to a machine's worker before is picked up whether the machine is connected or not: the job runs
    * on there, and its proxy waits for the machine to come back.
    */
-  #usable(backend: string, account: string | undefined, handed = false): Ready | string {
+  #usable(backend: string, account: string | undefined, handed = false): Ready | KernelError {
     const catalog = this.#catalogOf(backend)
     const declared = this.#declared.find((d) => d.id === backend)
     const waits = handed && declared?.machine !== undefined
-    if ((!catalog.ready && !waits) || !this.#reachable(backend)) return catalog.problem ?? catalog.busy ?? '引擎尚未就绪'
+    if (!this.#reachable(backend)) return new Starting()
+    if (!catalog.ready && !waits) {
+      const { problem, busy } = catalog
+      if ((declared && !this.#reported.has(backend)) || (!problem && busy)) return new Starting(busy)
+      return new KernelError('unavailable', problem ?? '引擎尚未就绪')
+    }
     const credentials = this.#credentialsOf(declared, account)
-    if (credentials.missing) return `先在「引擎与平台」中填写「${declared?.name ?? backend}」的${credentials.missing}`
+    if (credentials.missing)
+      return new KernelError('unavailable', `先在「引擎与平台」中填写「${declared?.name ?? backend}」的${credentials.missing}`)
     return { backend, catalog, calls: this.#calls, credentials: credentials.values }
   }
 
