@@ -173,7 +173,7 @@ function AudioWave({
 function ClipThumb({ source }: { source: FilmClip['source'] }) {
   const [videoFailed, setVideoFailed] = useState(false)
   useEffect(() => setVideoFailed(false), [source?.asset])
-  if (!source) return <span className="film-thumb film-thumb-empty">待选片</span>
+  if (!source) return <span className="film-thumb film-thumb-empty">未生成</span>
   if (source.kind === 'image' || source.poster)
     return <img className="film-thumb" src={assetUrl(source.poster ?? source.asset)} alt="" draggable={false} />
   if (source.kind === 'video' && !videoFailed)

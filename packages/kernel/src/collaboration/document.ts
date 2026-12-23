@@ -16,7 +16,8 @@ import {
   type Opened,
 } from '../shared/film'
 import { peerCut } from '../shared/peerFilm'
-import { IMAGE, kindOf, readImage, shownResult } from '../shared/image'
+import { IMAGE, readImage, shownResult } from '../shared/image'
+import { mediaOf } from '../shared/shots'
 import type { FilmSource } from '../shared/timeline'
 import { readWords } from '../shared/text'
 
@@ -26,25 +27,14 @@ const unique = (sources: readonly FilmSource[]) =>
   [...Map.groupBy(sources, ({ asset }) => asset).values()].flatMap((same) =>
     same.filter((source, i) => same.findIndex((other) => equal(other, source)) === i),
   )
-const sourceOf = (node: ReturnType<typeof readImage>): FilmSource | undefined => {
-  if (!node) return
-  const shown = shownResult(node)
-  if (!shown) return
-  return {
-    asset: shown.asset,
-    kind: kindOf(shown),
-    name: node.name,
-    width: shown.width,
-    height: shown.height,
-    ...(shown.duration ? { duration: shown.duration } : {}),
-    ...('poster' in shown && shown.poster ? { poster: shown.poster } : {}),
-  }
+const sourceOf = (image: ReturnType<typeof readImage>): FilmSource | undefined => {
+  const shown = image && shownResult(image)
+  return shown ? mediaOf(image.name, shown) : undefined
 }
 /** Media addresses only. The transfer channel resolves and verifies the content locally. */
 export function peerMedia(session: Session, opened: Opened): FilmSource[] {
   const episode = activeEpisode(openFilm(readFilm(session.bus.document.nodes).film, opened))
   return unique([
-    ...episode.takes.map((take) => take.source),
     ...episode.cuts.flatMap((cut) => [
       ...cut.clips.flatMap((clip) => (clip.source ? [clip.source] : [])),
       ...cut.sounds.flatMap((sound) => (sound.source ? [sound.source] : [])),

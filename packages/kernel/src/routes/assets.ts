@@ -12,9 +12,10 @@ import type { RawProject } from '../formats'
 import { readFilm } from '../shared/film'
 import type { FilmSource } from '../shared/timeline'
 import type { assetsCalls } from '../shared/calls/assets'
-import { defaultRecipe, kindOf, readImage, type Recipe } from '../shared/image'
+import { defaultRecipe, readImage, type Recipe } from '../shared/image'
 import { applyRefs } from '../shared/refs'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
+import { mediaOf } from '../shared/shots'
 import { asBroughtIn } from '../upright'
 
 /** The file type of a stored picture, by its extension. */
@@ -116,23 +117,11 @@ export function assetsRoutes({
       }
       const { film } = readFilm(doc.nodes)
       for (const m of film.materials) add(m.source)
-      for (const e of film.episodes) {
-        for (const t of e.takes) add(t.source)
-        for (const f of e.exports) add(f.video)
-      }
+      for (const e of film.episodes) for (const f of e.exports) add(f.video)
       for (const node of Object.values(doc.nodes)) {
         const p = readImage(node)
         if (!p) continue
-        for (const r of p.results)
-          add({
-            name: p.name,
-            asset: r.asset,
-            kind: kindOf(r),
-            width: r.width,
-            height: r.height,
-            ...(r.duration ? { duration: r.duration } : {}),
-            ...(r.poster ? { poster: r.poster } : {}),
-          })
+        for (const r of p.results) add(mediaOf(p.name, r))
       }
       return [...items.values()]
     },

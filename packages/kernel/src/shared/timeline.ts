@@ -1,6 +1,6 @@
 /** An edit owns its source ranges. Changing a canvas selection never changes a cut. */
 import { z } from 'zod'
-import { MEDIA_ID } from './image'
+import { MEDIA_ID } from './mediaId'
 
 const id = z.string().min(1).max(256)
 const frame = z.int().min(0).max(10_000_000)

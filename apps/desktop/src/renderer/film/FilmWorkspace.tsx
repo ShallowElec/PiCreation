@@ -1,6 +1,7 @@
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { editCut, type EditAction } from '@picreation/kernel/shared/editCut'
 import { activeCut, activeEpisode, filmId, replaceEpisode, reviewFrame, type Episode } from '@picreation/kernel/shared/film'
+import { shotVersions } from '@picreation/kernel/shared/shots'
 import {
   framesLeft,
   laidOut,
@@ -238,7 +239,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   }
   const assemble = () => {
     try {
-      update(fromBoard(episode, story, doc))
+      update(fromBoard(episode, story, doc, store.state.backend))
     } catch (error) {
       message(error)
     }
@@ -632,7 +633,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
               readOnly={readOnly}
               onShot={(id) => void go('board', id)}
               onClose={() => setPanel(undefined)}
-              takes={episode.takes}
+              versions={chosen?.shotId ? shotVersions(doc, chosen.shotId).map(({ source }) => source) : []}
               soundSources={film.materials.map((material) => material.source)}
               onDetachAudio={detachAudio}
               silent={silent}

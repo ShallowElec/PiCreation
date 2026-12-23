@@ -91,7 +91,6 @@ const clip = (id: string): FilmClip => {
 const shot = (id: string, action = '') => {
   return { id, action, number: '', source: '', people: '', scene: '', sound: '', duration: '', references: '', imageIds: [] }
 }
-const take = (id: string) => ({ id, shotId: 's1', source, created: 1, references: [], notes: '', by: '' })
 const version = (id: string) => ({ id, created: 1, notes: '', avoid: '', references: [], variant: '' })
 const entity = (id: string, name: string): Entity => ({
   id,
@@ -641,8 +640,7 @@ describe('taking back an edit of a film others work in', () => {
             captions: [{ ...caption, soundId: 'w1' }],
           },
         ],
-        takes: [take('k1'), take('k2')],
-        shots: [{ id: 's1', references: [], selected: 'k1' }],
+        shots: [{ id: 's1', references: [] }],
         reviews: [{ id: 'n1', cutId: 'cut-1', created: 1, time: 0, text: '太暗', author: 'a', assignee: '', status: 'open' }],
       },
     ],
@@ -696,20 +694,6 @@ describe('taking back an edit of a film others work in', () => {
         ['w1', ['c1', 0]],
         ['t1', ['w1', 0]],
       ],
-    ],
-    [
-      'a take chosen, when the one chosen before is gone since',
-      inEpisode(({ shots }) => ({ shots: changed(shots, 's1', { selected: 'k2' }) })),
-      inEpisode(({ takes }) => ({ takes: without(takes, 'k1') })),
-      (_, { takes, shots }) => [ids(takes), shots],
-      [['k2'], [{ id: 's1', references: [] }]],
-    ],
-    [
-      'a new take someone has chosen since',
-      inEpisode(({ takes }) => ({ takes: [...takes, take('k3')] })),
-      inEpisode(({ shots }) => ({ shots: changed(shots, 's1', { selected: 'k3' }) })),
-      (_, { takes, shots }) => [ids(takes), shots],
-      [['k1', 'k2'], [{ id: 's1', references: [] }]],
     ],
     [
       'a new character someone has given a shot since',
