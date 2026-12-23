@@ -108,7 +108,8 @@ export function taskBlocker(task: string, backend: Backends, mayInstall: boolean
   if (here) return `「${here.name}」能${verb}：${here.problem}`
   const offers = (b: BackendSummary) => backend.models.some((m) => m.backend === b.id && m.capabilities.includes(task))
   const locked = backend.backends.find((b) => b.ready && offers(b) && keyReason(b) && (!b.cloud || !engine))
-  if (!locked) return `没有能${verb}的模型：在「引擎与平台」中安装引擎或启用平台`
+  // No platform reads depth.
+  if (!locked) return `没有能${verb}的模型：在「引擎与平台」中安装引擎${task === 'depth' ? '' : '或启用平台'}`
   const key = locked.missing ? `填写「${locked.name}」的${locked.missing}` : `更换「${locked.name}」的密钥`
   return `「${locked.name}」能${verb}：先在「引擎与平台」中${key}`
 }

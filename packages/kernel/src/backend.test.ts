@@ -1820,6 +1820,9 @@ describe('Backends', () => {
       backends.declare(rented, { check } as Partial<BackendCalls> as BackendCalls, { ...backends.reported('local')!, models: [cut('x')] })
       const { id } = backends.info(undefined).models[0]!
       expect(await backends.checkTask(call({ recipe: { ...recipe, model: id } }))).toMatchObject({ ok: false })
+      // One that is to cost nothing, as reading a layout's depth, advises no platform either.
+      const reason = '没有能抠图的模型：在「引擎与平台」中安装引擎'
+      expect(await backends.checkTask(call({ free: true }))).toMatchObject({ ok: false, reason })
       expect(check).not.toHaveBeenCalled()
     })
 

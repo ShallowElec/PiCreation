@@ -1858,7 +1858,7 @@ export class Backends {
     if (blocked) return blocked
     if (this.starting()) return '引擎启动中，稍后重试'
     if (here) return why(here.name, here.problem)
-    if (passed) return `没有能${verb}的引擎：在「引擎与平台」中安装，或选择平台的模型`
+    if (passed && !call.free) return `没有能${verb}的引擎：在「引擎与平台」中安装，或选择平台的模型`
     return `没有能${verb}的模型：在「引擎与平台」中安装引擎${call.free ? '' : '或启用平台'}`
   }
 

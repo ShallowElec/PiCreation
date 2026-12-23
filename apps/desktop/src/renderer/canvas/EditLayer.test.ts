@@ -208,6 +208,11 @@ it.each([
   expect(availability([removal], backends, true).get('test.bg:remove')).toBe(reason)
 })
 
+it('a step that reads depth, which no platform does, is not sent to one', () => {
+  const reads = { ...removal, data: { ...removal.data, needs: ['depth'] } }
+  expect([...availability([reads], offering('segment'), true).values()]).toEqual(['没有能生成深度图的模型：在「引擎与平台」中安装引擎'])
+})
+
 it('no step is marked unavailable while a backend is still starting', () => {
   expect(availability([removal], offering('segment', {}, true), true).size).toBe(0)
 })

@@ -373,12 +373,13 @@ const DEPTH = ['depth']
 
 /**
  * The depth map a run follows in place of layout input `photo` (`readsDepth`), small. Reading it takes an engine
- * seconds, once for each picture; what that lacks the first time stands in its place (`FirstUse`).
+ * seconds, once for each picture; what that lacks the first time stands in its place (`FirstUse`). Where no engine here
+ * can and none is to be fetched, all that is left is a map made elsewhere: `onMap` takes the input for one.
  */
-function DepthMap({ store, photo }: { store: Store; photo: Result | Output }) {
+function DepthMap({ store, photo, onMap }: { store: Store; photo: Result | Output; onMap(): void }) {
   const may = useStore(store, (s) => holds(s, 'edit'))
-  const setup = useTaskNeed(store, DEPTH)?.setup
-  const lacking = setup !== undefined
+  const need = useTaskNeed(store, DEPTH)
+  const lacking = need !== undefined
   const [read, setRead] = useState<{ map?: string; problem?: string }>()
   const [tries, setTries] = useState(0)
   useEffect(() => {
@@ -394,7 +395,16 @@ function DepthMap({ store, photo }: { store: Store; photo: Result | Output }) {
     }
   }, [may, photo.asset, lacking, tries])
   if (!may) return null
-  if (!read?.map && setup) return <FirstUse store={store} tasks={DEPTH} name="生成深度图" />
+  if (!read?.map && need?.setup) return <FirstUse store={store} tasks={DEPTH} name="生成深度图" />
+  if (!read?.map && need)
+    return (
+      <div className="first-use">
+        <span>{need.why}</span>
+        <button className="pill" onClick={onMap}>
+          改用深度图
+        </button>
+      </div>
+    )
   if (read?.problem !== undefined)
     return (
       <div className="first-use">
@@ -441,6 +451,11 @@ function ControlFields({
   const adapter = controls.find((c) => c.id === recipe.control.adapter) ?? controls[0]
   const listed = byFamily(controls, family, all, adapter?.id)
   const change = (patch: Partial<Recipe['control']>) => set({ control: { ...recipe.control, ...patch } })
+  const takeFor = (from: 'picture' | 'map') => {
+    // A recipe that does not say takes it for a map, so one put back reads as it did before.
+    const { from: _from, ...control } = recipe.control
+    set({ control: from === 'picture' ? { ...control, from } : control })
+  }
   return (
     <>
       {controls.length > 1 && (
@@ -471,13 +486,11 @@ function ControlFields({
               { value: 'picture', label: '照片' },
               { value: 'map', label: '深度图' },
             ]}
-            onChange={(from) => {
-              // A recipe that does not say takes it for a map, so one put back reads as it did before.
-              const { from: _from, ...control } = recipe.control
-              set({ control: from === 'picture' ? { ...control, from } : control })
-            }}
+            onChange={(v) => takeFor(v === 'picture' ? v : 'map')}
           />
-          {readsDepth(recipe) && input && kindOf(input) === 'image' && <DepthMap store={store} photo={input} />}
+          {readsDepth(recipe) && input && kindOf(input) === 'image' && (
+            <DepthMap store={store} photo={input} onMap={() => takeFor('map')} />
+          )}
         </Field>
       )}
       <Field label="构图权重">

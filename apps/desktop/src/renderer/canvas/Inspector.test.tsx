@@ -721,9 +721,13 @@ it('an input shows what its line carries, its source as the edit steps leave it'
 
 /**
  * The inspector of a picture whose layout input is a photo, on a machine whose engine that reads depth has its model
- * `there` or offers it to download.
+ * `there` or offers it to download, where the system is not `unsupported` by it. The page is an owner's unless `scopes`
+ * say otherwise.
  */
-function photoLayout(there: boolean) {
+function photoLayout(
+  there: boolean,
+  { unsupported, scopes = ['view', 'edit', 'run', 'admin'] }: { unsupported?: string; scopes?: string[] } = {},
+) {
   const recipe = made()
   const info = {
     models: [
@@ -738,7 +742,10 @@ function photoLayout(there: boolean) {
         plugin: 'p',
         ready: there,
         offers,
-        library: { items: [{ id: 'd', kind: 'model', name: 'Depth', size: 99e6, state: 'available', capabilities: ['depth'] }] },
+        library: {
+          items: [{ id: 'd', kind: 'model', name: 'Depth', size: 99e6, state: 'available', capabilities: ['depth'] }],
+          ...(unsupported === undefined ? {} : { unsupported }),
+        },
       },
     ],
     runsOn: {},
@@ -746,7 +753,7 @@ function photoLayout(there: boolean) {
   const edges = { e1: { id: 'e1', from: { node: 'src', port: 'image' }, to: { node: 'a', port: 'control' } } }
   const target = picture('a', { ...recipe, control: { ...recipe.control, from: 'picture' } })
   const store = storeWith([picture('src'), target], [], info, edges)
-  store.set({ principal: { scopes: ['view', 'edit', 'run', 'admin'] } as never, components: [] })
+  store.set({ principal: { scopes } as never, components: [] })
   return { page: mount(inspector(store, { kind: 'picture', id: 'a' })), recipe }
 }
 
@@ -768,6 +775,20 @@ it('a layout input that is a photo offers what reading its depth needs while no 
   await page.settle()
   expect(page.text()).toContain('生成深度图首次使用需下载约 100 MB下载')
   expect(page.text()).not.toContain('没有能生成深度图的模型')
+})
+
+it.each([
+  ['on a system the engine does not run on', { unsupported: '需要 macOS 14 或更高版本' }, '「ONNX Runtime」：需要 macOS 14 或更高版本'],
+  ['for a member, who may not install it', { scopes: ['view', 'edit', 'run'] }, '「ONNX Runtime」：联系所有者安装'],
+])('a layout input that is a photo can be taken for a depth map %s, which says why', async (_, place, why) => {
+  vi.spyOn(api, 'depthMap').mockRejectedValue(new Error('没有能生成深度图的模型'))
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const { page, recipe } = photoLayout(false, place)
+  await page.settle()
+  expect(page.text()).toContain(`${why}改用深度图`)
+  expect(page.text()).not.toContain('重试')
+  await page.click('改用深度图')
+  expect(execute.mock.calls.map(([call]) => call.args)).toEqual([{ id: 'a', recipe: { control: recipe.control } }])
 })
 
 it('shows the selected model’s real input name and hides an unsent redraw strength', async () => {
