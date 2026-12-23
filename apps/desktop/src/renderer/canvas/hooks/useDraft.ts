@@ -20,7 +20,7 @@ import { composePrompt, readText, replacesOwn, TEXT_OUT } from '@picreation/kern
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
 import * as act from '../../actions'
 import { randomId } from '../../bridge'
-import { mayContinue } from '../../chrome/queue'
+import { isPaused } from '../../chrome/queue'
 import { modelName } from '../../labels'
 import { covered } from '../../modal'
 import { personOf, startWritten, useStore, type Store } from '../../store'
@@ -457,8 +457,8 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
   }
   const runPicture = (id: string) => {
     const run = runs.get(id)
-    // One held after a restart goes on, as its card's 继续 does.
-    if (run && mayContinue(store.state, run)) return void act.continueRuns(store, [id])
+    // One held after a restart goes on, as its card's 继续 does; of someone else's, the kernel says whose it is.
+    if (run && isPaused(run)) return void act.continueRuns(store, [id])
     const state = run?.state
     if (state === 'queued' || state === 'running') return toast(state === 'queued' ? '已在排队' : '正在生成')
     // Reached by the keys, as a card's run button stops before it: what it lacks opens in the menu its click opens.

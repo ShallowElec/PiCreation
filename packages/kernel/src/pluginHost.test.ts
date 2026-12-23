@@ -629,6 +629,7 @@ export function activate(context) {
       openCosts: () => [],
       generate: () => {},
       runSteps: () => {},
+      continueRuns: () => {},
     }
     let accept: (() => void) | undefined
     const gate = new SpendGate({

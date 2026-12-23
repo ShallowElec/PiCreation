@@ -85,7 +85,8 @@ export const documentCalls = {
   cancel: call('run', nodeId).returns(),
   /**
    * Lets the runs of these pictures go that were held after a restart (`RunState.paused`), those the caller started; on
-   * a server, someone else's stays held, as it spends their money.
+   * a server, someone else's stays held, as it spends their money. It asks past the budget as `run` does, weighing each
+   * at what is left of it.
    */
   continueRuns: call('run', nodeIds).returns(),
   /** Goes on waiting for the job of one of the caller's open requests (`OpenRequest.reconnects`), at no cost. */
@@ -99,8 +100,8 @@ export const documentCalls = {
    * Runs a picture's edit steps that are out of date, in order, up to the step id given, all of them for null, as one run of
    * that picture; `cancel` stops it. With `again`, the step given runs even when it is current, and its results join
    * those it has. It asks past the budget as `run` does. With `free`, as an instant run of a step that takes a moment
-   * sends it, it spends nothing and asks nothing: it runs none of the steps once one of them calls an engine or costs
-   * anything. `shown` is where the page said each step goes and what it costs there (`StepCheck`), by its id, which is
+   * sends it, it spends nothing and asks nothing: it ends before the first of the steps that calls an engine or costs
+   * anything, or cannot run. `shown` is where the page said each step goes and what it costs there (`StepCheck`), by its id, which is
    * all the person agreed to, nothing when left out: a step that would cost more by now, there or elsewhere, fails,
    * saying what. With the place a run waiting for an engine offers instead (`EngineWait`), that run gives way to this one
    * once it may start.

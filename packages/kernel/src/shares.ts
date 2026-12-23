@@ -6,9 +6,10 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { mkdir, readdir, readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { z } from 'zod'
 import { writeAtomic } from './project'
+import { TRASH } from './projects'
 import type { ShareInfo, ShareView } from './shared/delivery'
 import { MEDIA_ID } from './shared/mediaId'
 import { KernelError } from './shared/rpc'
@@ -101,6 +102,13 @@ export class Shares {
     await this.#save(from)
   }
 
+  /** Ends every share of the project that was in `project`, which is gone for good. */
+  async drop(project: string): Promise<void> {
+    if (!this.#projects.get(project)?.length) return
+    this.#projects.delete(project)
+    await this.#save(project)
+  }
+
   /** Ends a share: its link stops working at once. */
   async revoke(project: string, id: string): Promise<void> {
     const shares = this.#projects.get(project) ?? []
@@ -112,11 +120,11 @@ export class Shares {
     await this.#save(project)
   }
 
-  /** The share `id` when `key` is its key; null for anything else, a revoked share included. */
+  /** The share `id` when `key` is its key; null for anything else, one revoked or of a project in the trash included. */
   open(id: string, key: string): Access | null {
     for (const [project, shares] of this.#projects) {
       const share = shares.find((s) => s.id === id)
-      if (!share) continue
+      if (!share || basename(dirname(project)) === TRASH) continue
       const given = Buffer.from(key)
       const own = Buffer.from(share.key)
       if (given.length !== own.length || !timingSafeEqual(given, own)) return null

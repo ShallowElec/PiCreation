@@ -62,6 +62,7 @@ function serve({
     () => {},
   ),
   project = { name: '未命名项目', dir: '/srv/people/a/projects/未命名项目' },
+  paying,
 }: {
   env?: EnvInfo['state']
   groups?: SiteFileGroup[]
@@ -75,6 +76,8 @@ function serve({
   clients?: Clients
   /** The open project, which holds nothing. */
   project?: { name: string; dir: string }
+  /** The account with a paid request still open in it. */
+  paying?: string | undefined
 } = {}) {
   const contributions = new Contributions(APP_MANIFEST, () => {})
   contributions.rebuild([{ manifest, builtIn: true, enabled: true }])
@@ -103,7 +106,11 @@ function serve({
       network: { upstreamOf: async () => 'huggingface' },
       queue,
       projects: { isOpen: () => gateway !== undefined, removeEmpty: vi.fn() },
-      current: vi.fn(() => ({ project, bus: { document: { nodes: {}, edges: {} } } })) as never,
+      current: vi.fn(() => ({
+        project,
+        bus: { document: { nodes: {}, edges: {} } },
+        openRequests: (of: string) => (of === paying ? [{}] : []),
+      })) as never,
       gateway: gateway as GatewayLink | undefined,
       clients,
       sampleBoard,
@@ -203,11 +210,12 @@ const MEMBER: Principal = {
 }
 const askedGateway = () => ({ ask: vi.fn(() => new Promise<never>(() => {})) })
 
-it.each<[string, Principal, (clients: Clients) => void, boolean]>([
+it.each<[string, Principal, (clients: Clients) => void, boolean, string?]>([
   ['deletes the person’s own empty project once the page that asked has left and no other page is open', MEMBER, () => {}, true],
   ['keeps the empty project while another page has it open', MEMBER, (c) => void c.connect('other-tab', MEMBER), false],
   ['keeps an empty project shared with the person, which is its owner’s', { ...MEMBER, projectOwner: '阿明' }, () => {}, false],
-])('on a server, opening the sample from an empty 未命名项目 %s', async (_, principal, before, deleted) => {
+  ['keeps an empty project where a paid request of the person’s is still open', MEMBER, () => {}, false, 'a'],
+])('on a server, opening the sample from an empty 未命名项目 %s', async (_, principal, before, deleted, paying) => {
   const gateway = askedGateway()
   const clients = new Clients(
     () => {},
@@ -215,7 +223,7 @@ it.each<[string, Principal, (clients: Clients) => void, boolean]>([
   )
   const leave = clients.connect('tab', principal)
   before(clients)
-  const { routes } = serve({ gateway, clients, sampleBoard: '/app/sample.picreation' })
+  const { routes } = serve({ gateway, clients, paying, sampleBoard: '/app/sample.picreation' })
   await routes.openSampleBoard(undefined, { principal, client: 'tab' })
   // Not while the page that asked is still there, waiting for the answer to go to the sample.
   expect(gateway.ask).not.toHaveBeenCalled()

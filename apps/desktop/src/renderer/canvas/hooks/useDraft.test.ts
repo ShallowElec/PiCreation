@@ -1463,13 +1463,27 @@ it('asking for the prompt of a picture not selected, as its card’s 重试 does
   expect({ selected: [...seen.selection], asked: store.state.writePrompt }).toEqual({ selected: ['a'], asked: 'a' })
 })
 
-it('running a picture whose run was held after a restart, as Ctrl+Enter does, lets that run go', async () => {
-  const going = vi.spyOn(api, 'continueRuns').mockResolvedValue(undefined)
+const theirs = '未继续：小李 提交的任务已暂停，只有本人能继续'
+it.each([
+  ['lets that run go', undefined, []],
+  ['says whose it is when only its own person may', theirs, [[theirs]]],
+])('running a picture whose run was held after a restart, as Ctrl+Enter does, %s', async (_, refused, said) => {
+  const going = vi.spyOn(api, 'continueRuns')
+  if (refused === undefined) going.mockResolvedValue(undefined)
+  else going.mockRejectedValue(new Error(refused))
   vi.mocked(toast).mockClear()
-  const node: NodeRecord = { id: 'a', type: IMAGE, position: { x: 0, y: 0 }, params: { name: 'a', results: [], current: 0, size: 256 } }
+  const startedBy = { account: refused === undefined ? 'me' : 'li', name: '' }
+  const node: NodeRecord = {
+    id: 'a',
+    type: IMAGE,
+    position: { x: 0, y: 0 },
+    params: { name: 'a', recipe: null, results: [], current: 0, size: 256, steps: [], outputs: {}, startedBy },
+  }
   const held = new Map<string, RunState>([['a', { node: 'a', state: 'queued', kind: 'generate', paused: true }]])
   let seen = {} as Seen
-  const page = mountDrafting(storeOf({ a: node }), (s) => (seen = s), undefined, held)
+  const store = storeOf({ a: node })
+  store.set({ server: {} as never, principal: { id: 'me', account: 'me' } as State['principal'] })
+  const page = mountDrafting(store, (s) => (seen = s), undefined, held)
   await page.settle(() => seen.drafting.runPicture('a'))
-  expect({ continued: going.mock.calls, said: vi.mocked(toast).mock.calls }).toEqual({ continued: [[['a']]], said: [] })
+  expect({ continued: going.mock.calls, said: vi.mocked(toast).mock.calls }).toEqual({ continued: [[['a']]], said })
 })

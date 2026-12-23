@@ -297,15 +297,10 @@ export class Lifecycle {
       const moving = (async () => {
         await holdsProject(at)
         const to = join(root, folder)
-        // Its kernel keeps both by the project's folder, and is stopped meanwhile.
         await kernels.alone(
           project.id,
           async () => {
-            const data = join(root, 'kernels', project.id)
-            const shares = new Shares(join(data, 'shares'), () => undefined)
-            await shares.load()
-            await shares.move(from, to)
-            await KeptRuns.move(data, from, to)
+            await this.#keptFollows(project, from, to)
             await projects.move(project, folder)
           },
           `${accounts.get(account)?.name ?? account} 重新定位了这个项目`,
@@ -317,6 +312,15 @@ export class Lifecycle {
       this.#adding.set(folder, moving)
       return moving
     })
+  }
+
+  /** Has the share links and runs of `project`, which its kernel keeps by its folder, follow it; that kernel is stopped. */
+  async #keptFollows(project: ProjectEntry, from: string, to: string): Promise<void> {
+    const data = join(this.#o.root, 'kernels', project.id)
+    const shares = new Shares(join(data, 'shares'), () => undefined)
+    await shares.load()
+    await shares.move(from, to)
+    await KeptRuns.move(data, from, to)
   }
 
   /** Has `account`'s recent projects, and the one they opened last, lead to `to`, where the project in `from` went. */
@@ -457,7 +461,10 @@ export class Lifecycle {
         throw new KernelError('not-found', NOT_IN_TRASH)
       let free = name
       for (let n = 2; await exists(join(root, into, free)); n++) free = `${name} ${n}`
-      await kernels.alone(project.id, () => rename(join(root, project.folder), join(root, into, free)))
+      await kernels.alone(project.id, async () => {
+        if (free !== name) await this.#keptFollows(project, join(root, into, name), join(root, into, free))
+        await rename(join(root, project.folder), join(root, into, free))
+      })
       await projects.trash(project, join(into, free))
       this.#o.log(`restored the project ${project.id} of ${account}`)
     })

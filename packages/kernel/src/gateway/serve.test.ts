@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { FORMAT } from '../formats'
 import type { Busy } from '../kernel'
 import { takeLock } from '../lock'
+import { KeptRuns } from '../keptRuns'
 import { Shares } from '../shares'
 import type { Person } from '../workspace'
 import { OWNER_INVITE, startGateway, type Gateway } from './serve'
@@ -732,7 +733,11 @@ describe("a server's people and their projects", () => {
     const release = holdWrites(file)
     await ask(url, cookie, ids[0]!)
     await vi.waitFor(() => expect(saving.waiting).toBe(1))
-    const { pid } = JSON.parse(await readFile(join(root, 'worker', 'worker.json'), 'utf8')) as { pid: number }
+    // The page may be answered before the worker has started.
+    const { pid } = await vi.waitFor(
+      async () => JSON.parse(await readFile(join(root, 'worker', 'worker.json'), 'utf8')) as { pid: number },
+      { timeout: 4_000, interval: 50 },
+    )
     const closing = stop(running[0]!)
     // The worker is the last to go: from then on only the write is waited for.
     await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow('ESRCH'), { timeout: 4_000, interval: 50 })
@@ -1022,6 +1027,31 @@ describe("a server's people and their projects", () => {
     expect((await opened(url, b, red)).heard.project).toBe(to)
     expect((await kept()).list(to).map(({ id }) => id)).toEqual([share.id])
     expect(await recent()).toEqual([to])
+  })
+
+  it('has the share links and the runs of a project follow it as it is restored under another name', async () => {
+    const { url, cookie, ids } = await serverWith(2)
+    const [a, b] = ids as [string, string]
+    await opened(url, a, cookie)
+    const owner = await ownerId()
+    const from = join(root, 'people', owner, 'projects', `项目${b}`)
+    const data = join(root, 'kernels', b)
+    const kept = async (project: string) => {
+      const shares = new Shares(join(data, 'shares'), () => undefined)
+      await shares.load()
+      return { shares, runs: await KeptRuns.open(KeptRuns.fileOf(data, project), (error) => expect.fail(String(error))) }
+    }
+    const failure = { node: 'a', kind: 'generate' as const, message: '显存不足' }
+    await mkdir(join(data, 'runs'), { recursive: true })
+    const before = await kept(from)
+    const share = await before.shares.create(from, '作品', [])
+    await before.runs.fail([failure])
+    const { value } = await ask(url, a, cookie, { op: 'trash', account: owner, dir: from })
+    await mkdir(from)
+    await ask(url, a, cookie, { op: 'restore', account: owner, batch: (value as { batch: string }).batch })
+    const to = `${from} 2`
+    const { shares, runs } = await kept(to)
+    expect([existsSync(join(to, 'project.json')), shares.list(to), runs.failures()]).toEqual([true, [share], [failure]])
   })
 
   it.each([

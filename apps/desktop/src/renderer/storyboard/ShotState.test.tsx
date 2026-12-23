@@ -75,7 +75,7 @@ it.each<[string, { cards?: NodeRecord[]; says?: string; lacks?: string; runs?: R
     'held since the app was closed',
     { runs: [{ node: 'v', state: 'queued', paused: true, ...generate }] },
     '已暂停',
-    '上次关闭时还在排队，继续后才会生成',
+    '上次关闭时未完成，继续后才会运行',
   ],
 ])('a shot %s says so as its card does', (_, { cards = film, says = '船靠岸', lacks, runs = [] }, words, why) => {
   const session = { document: { nodes: nodesOf(says, cards), edges: {} }, rev: 0, runs, backend: none }
