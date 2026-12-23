@@ -73,6 +73,7 @@ export {
   startedAgain,
   stopRun,
   swapModel,
+  watchChanges,
   watchConnection,
   type Draft,
   type ModelPick,

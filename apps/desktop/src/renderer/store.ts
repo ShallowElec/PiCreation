@@ -29,7 +29,7 @@ import type {
 import { builtinAgent, type AgentState } from '@picreation/kernel/shared/agent'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
-import type { Presence, PrincipalInfo, Scope } from '@picreation/kernel/shared/auth'
+import { actorOf, type Presence, type PrincipalInfo, type Scope } from '@picreation/kernel/shared/auth'
 import { openedSchema, type FilmExport, type Opened } from '@picreation/kernel/shared/film'
 import type { FilmJob } from '@picreation/kernel/shared/filmExport'
 import type { DiskInfo, JoinInfo } from '@picreation/kernel/shared/gateway'
@@ -462,6 +462,8 @@ export class Store {
   #held: Update[] | null = null
   /** How often the page lost its connection: others may have changed anything since, which it hears of only once back. */
   cuts = 0
+  /** The revision the person's own newest change made, as told of it: one of any other revision may be someone else's. */
+  ownRev: number | null = null
 
   constructor(session: Session, updates: UpdateState) {
     this.#state = {
@@ -559,6 +561,7 @@ export class Store {
     const { broadcast, history } = update
     // Paused, the page hears of another project if of any.
     if (this.#state.paused || broadcast.rev <= this.#state.rev) return
+    if (broadcast.actor === actorOf(this.#state.principal)) this.ownRev = broadcast.rev
     this.set({
       doc: applyBroadcast(this.#state.doc, broadcast),
       rev: broadcast.rev,
@@ -640,6 +643,7 @@ export class Store {
       const session = await api.session()
       if (session.project.dir !== this.#state.project.dir) return loadNext('', this.#state.home, this)
       const changedPerson = backgroundKey(session.principal) !== backgroundKey(this.#state.principal)
+      this.ownRev = null
       this.set({
         ...fromSession(session),
         ...(changedPerson

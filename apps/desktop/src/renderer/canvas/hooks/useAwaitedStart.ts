@@ -3,26 +3,42 @@ import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
 import { useEffect } from 'react'
 import * as act from '../../actions'
 import { useStore, type Store } from '../../store'
+import { toast } from '../../toast'
 import { stopOf } from '../CardControls'
+
+/** What watches the picture that waits, from page to page: the canvas and those in its place use the hook in turn. */
+const watches = new WeakMap<Store, { picture: string; watch: ReturnType<typeof act.watchChanges> }>()
 
 /**
  * The start a new picture waited on, carried to the picture a press away made of it (`awaitingStart`), has `run` run
  * that picture once something can run: once, as the person asked. Its model, given while nothing could run, becomes the
  * one a new picture starts on, as the new picture's would have (DraftCard), a step undo takes back; one a ref names
- * stays, for its card to say what it lacks. A picture gone meanwhile or one that has run is left as it is.
+ * stays, for its card to say what it lacks. A picture gone meanwhile or one that has run is left as it is, and so is one
+ * someone else changed while it waited, which a toast says: nobody pays for what they have not seen.
  */
 export function useAwaitedStart(store: Store, run: (id: string) => void): void {
   const waiting = useStore(store, (s) => s.awaitingStart?.picture || null)
   // Not as a lost connection comes back, before it is: the start would be spent on a run that is refused.
   const ready = useStore(store, (s) => s.online && runnableModels(s.backend).length > 0)
   useEffect(() => {
+    const last = watches.get(store)
+    if (last?.picture === waiting) return
+    last?.watch.stop()
+    if (waiting) watches.set(store, { picture: waiting, watch: act.watchChanges(store, [waiting]) })
+    else watches.delete(store)
+  }, [store, waiting])
+  useEffect(() => {
     if (!waiting || !ready) return
+    const watch = watches.get(store)?.watch
+    watches.delete(store)
     store.set({ awaitingStart: null })
     void (async () => {
       // A picture made a moment ago may not have reached the page's copy yet.
       await store.caughtUp()
+      watch?.stop()
       const p = readImage(store.state.doc.nodes[waiting])
       if (!p?.recipe || p.results.length > 0 || store.state.runs.has(waiting)) return
+      if (watch?.isChanged()) return void toast('参数刚有变化，未生成')
       const { backend, doc } = store.state
       if (!p.recipe.refs.some((r) => r.kind === 'model') && !runnableModels(backend).some((m) => m.id === p.recipe?.model)) {
         const { model, tier } = act.newRecipe(store)

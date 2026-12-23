@@ -397,6 +397,26 @@ export function watchConnection(store: Store): () => boolean {
 }
 
 /**
+ * Watches from now until `stop` whether someone else changes what cards `ids` are run with; of a picture just made of
+ * `draft`, `ids` are what feeds it. What the person sets is none of that, as they know of it.
+ */
+export function watchChanges(store: Store, ids: readonly string[], draft?: Draft): { isChanged(): boolean; stop(): void } {
+  const look = ({ doc }: State) => ids.map((id) => (draft ? (readText(doc.nodes[id])?.text ?? shownAsset(doc, id)) : runsWith(doc, id)))
+  let [seen, shown, isChanged] = [store.state, look(store.state), false]
+  // What the person sets shows at once, on the project as the page has it, or comes with a revision of their own.
+  const stop = store.subscribe(() => {
+    const { doc, documentId, rev } = store.state
+    if (doc === seen.doc) return
+    const now = look(store.state)
+    // A kernel started again counts its revisions anew.
+    const isTold = documentId !== seen.documentId || (rev !== seen.rev && rev !== store.ownRev)
+    if (isTold && !equal(now, shown)) isChanged = true
+    ;[seen, shown] = [store.state, now]
+  })
+  return { isChanged: () => isChanged, stop }
+}
+
+/**
  * Whether what cards `ids` are run with is saved: what was set on them, and the words that feed them. One without a
  * prompt of its own is made with the words of its shot, so the film's edits are saved first. Nothing starts, which a
  * toast says, while some of it cannot be or the page is not connected, nor where someone else changed it meanwhile:
@@ -409,15 +429,7 @@ async function ready(
   then: '生成' | '运行' = '生成',
   { draft, may }: { draft?: Draft; may?: (() => Promise<boolean>) | undefined } = {},
 ): Promise<boolean> {
-  const look = ({ doc }: State) => ids.map((id) => (draft ? (readText(doc.nodes[id])?.text ?? shownAsset(doc, id)) : runsWith(doc, id)))
-  let [seen, shown, isChanged] = [store.state, look(store.state), false]
-  // What the person sets shows at once, on the project as the page has it; what others do comes with a later revision.
-  const stop = store.subscribe(() => {
-    if (store.state.doc === seen.doc) return
-    const now = look(store.state)
-    if (store.state.rev !== seen.rev && !equal(now, shown)) isChanged = true
-    ;[seen, shown] = [store.state, now]
-  })
+  const { isChanged, stop } = watchChanges(store, ids, draft)
   const made = draft
     ? [{ ...draftShows(store.state.doc, draft), recipe: draft.recipe }]
     : ids.map((id) => readImage(store.state.doc.nodes[id]))
@@ -431,8 +443,8 @@ async function ready(
   }
   // Not even with all of it saved: others can change it before the page hears of it.
   if (!store.state.online) toast(`未连接，未${then}`)
-  else if (isChanged) toast(`参数刚有变化，未${then}`)
-  return store.state.online && !isChanged
+  else if (isChanged()) toast(`参数刚有变化，未${then}`)
+  return store.state.online && !isChanged()
 }
 
 /**
