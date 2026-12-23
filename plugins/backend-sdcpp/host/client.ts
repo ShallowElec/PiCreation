@@ -7,6 +7,7 @@
  */
 import type { CancelSignal } from '@picreation/plugin-api'
 import type { Server } from './engine.ts'
+import { ended, failure, unmade } from './failure.ts'
 
 export interface JobProgress {
   stage: string
@@ -32,22 +33,11 @@ export interface Capabilities {
 /** How often a job is looked at: about a step of a small model on a fast GPU. */
 const POLL_MS = 500
 
-/** What an error answer says: `{"error": "…"}`, sometimes with a `message`, or plain text. */
-function reason(text: string): string {
-  try {
-    const { error, message } = JSON.parse(text) as { error?: unknown; message?: unknown }
-    return [error, message].filter((s) => typeof s === 'string').join('：') || text
-  } catch {
-    return text // not JSON: the text is the reason
-  }
-}
+/** How long after its connection broke the app may take to hear that a server ended. */
+const END_MS = 2_000
 
-/** A failed job's error in words for the user; sd.cpp's message stays for the details. */
-function explain(error: Job['error']): string {
-  const message = error?.message ?? '未知错误'
-  if (error?.code === 'out_of_memory') return `显存不足：减小尺寸或时长后重试（${message}）`
-  return `stable-diffusion.cpp 生成失败：${message}`
-}
+/** What `fetch` rejects with only says that it failed; its cause says how. */
+const messageOf = ({ message, cause }: Error) => (cause instanceof Error ? `${message}: ${cause.message}` : message)
 
 /** Resolves after `ms`, or at once when `signal` aborts, so a run called off is cancelled without waiting a poll. */
 function pause(ms: number, signal?: CancelSignal): Promise<void> {
@@ -93,7 +83,7 @@ export class SdClient {
         await this.#call('POST', `${path}/cancel`)
       }
       const job = await this.#call<Job>('GET', path)
-      if (job.status === 'failed') throw new Error(explain(job.error))
+      if (job.status === 'failed') throw unmade(job.error?.message ?? '')
       if (signal.aborted && (job.status === 'cancelled' || job.status === 'completed')) throw signal.reason
       if (job.status === 'cancelled') throw new Error('stable-diffusion.cpp 取消了这次生成')
       if (job.status === 'completed') return job.result
@@ -103,15 +93,17 @@ export class SdClient {
   }
 
   async #call<T>(method: 'GET' | 'POST', path: string, body?: object): Promise<T> {
-    const response = await fetch(`${this.#server.url}${path}`, {
+    const { ok, status, text } = await fetch(`${this.#server.url}${path}`, {
       method,
       headers: { ...this.#server.headers, ...(body ? { 'content-type': 'application/json' } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
-    }).catch((error: Error) => {
-      throw new Error(`无法连接 stable-diffusion.cpp 引擎：${error.message}`)
     })
-    const text = await response.text()
-    if (!response.ok) throw new Error(`stable-diffusion.cpp 出错：${reason(text)}（状态码 ${response.status}）`)
+      .then(async (response) => ({ ok: response.ok, status: response.status, text: await response.text() }))
+      .catch(async (error: Error) => {
+        const end = await Promise.race([this.#server.ended, pause(END_MS)])
+        throw end ? ended(end.message) : failure('engine_error', '无法连接 stable-diffusion.cpp', messageOf(error))
+      })
+    if (!ok) throw unmade(`HTTP ${status}: ${text}`)
     return JSON.parse(text) as T
   }
 }

@@ -6,7 +6,7 @@ import { nothing, Starting } from './backend'
 import { isFull } from './diskFloor'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, TopicEvent, Topics } from './plugin-host/protocol'
 import { PluginApiError, type Payer, type PluginCaller } from './pluginApi'
-import { lacksMemory, pluginEnvironment } from './processes'
+import { lacksMemory, pluginEnvironment, StartError } from './processes'
 import { jobRunsOn, PluginGone, Unwatched } from './runs'
 import { saidBy, saidOf, shownSaid } from './said'
 import { STRUCK_REASON } from './shared/api'
@@ -499,12 +499,13 @@ export class PluginHost {
         if (request === undefined) return this.#events.log(this.#plugin.id, 'error', `${method} failed: ${message}`)
         this.#events.log('kernel', 'info', `${this.#plugin.id}: ${method} failed: ${message}`)
         const said = saidOf(error)
+        const coded = error instanceof PluginApiError || error instanceof StartError
         answer({
           type: 'reply',
           request,
           ok: false,
           error: message,
-          ...(error instanceof PluginApiError ? { code: error.code } : {}),
+          ...(coded ? { code: error.code } : {}),
           ...(said === undefined ? {} : { said }),
         })
       },

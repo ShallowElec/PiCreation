@@ -102,7 +102,7 @@ import {
   type PlaceBlocker,
 } from './ModelPicker'
 import {
-  againLabel,
+  againWords,
   awayTip,
   checked,
   declared,
@@ -2412,7 +2412,7 @@ export function Failed({
       />
       {retry && !lost && !failure?.stuck && !failure?.checking && (
         <button className="chip card2d-retry" data-tip={again ? ORDERS_AGAIN : undefined} onClick={retry}>
-          {againLabel(run)}
+          {againWords(run, failure?.costs)}
         </button>
       )}
       {!shown && !run.said && (

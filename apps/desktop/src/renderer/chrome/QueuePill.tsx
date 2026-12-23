@@ -12,7 +12,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { useFailure, useRunStep } from '../canvas/hooks/useCheck'
-import { againLabel, awayTip, madeCount, phaseOf, useQueuePlace, WaitAgain, waiting } from '../canvas/RecipeBar'
+import { againWords, awayTip, madeCount, phaseOf, useQueuePlace, WaitAgain, waiting } from '../canvas/RecipeBar'
 import { OrderedBy } from '../canvas/RunStatus'
 import { useHover } from '../hover'
 import * as icon from '../icons'
@@ -223,6 +223,7 @@ function RequestRow({ store, request: r, mayRun, show }: { store: Store; request
   // Its run, while its picture is as that was, says why it ended, and can be made anew.
   const run = useStore(store, (s) => (r.node === undefined ? undefined : s.runs.get(r.node)))
   const ended = run?.state === 'failed' && run.request === r.id ? run : undefined
+  const again = useFailure(store, r.node ?? '', ended)
   const [asked, setAsked] = useState<JobStatus | 'asking' | null>(null)
   const { state, tone, text } = requestText(r, name)
   const ask = async () => {
@@ -281,9 +282,9 @@ function RequestRow({ store, request: r, mayRun, show }: { store: Store; request
             <button
               className="link"
               data-tip={ORDERS_AGAIN}
-              onClick={() => void (ended.kind === 'steps' ? act.runSteps(ended.node) : act.runAnew(ended.node))}
+              onClick={() => void (ended.kind === 'steps' ? act.retrySteps(store, ended) : act.runAnew(store, ended.node))}
             >
-              重新生成
+              {againWords(ended, again?.costs, '重新生成')}
             </button>
           )}
           {r.status === 'completed' && name !== undefined && (
@@ -357,7 +358,7 @@ function QueueRow({
     r.state === 'failed'
       ? (failure?.line ?? r.message)
       : r.state === 'running' && !waiting(r)
-        ? `${phaseOf(r, step)} ${Math.round(r.progress * 100)}%`
+        ? (r.waits?.why ?? `${phaseOf(r, step)} ${Math.round(r.progress * 100)}%`)
         : isPaused(r)
           ? '已暂停'
           : '排队中'
@@ -396,9 +397,9 @@ function QueueRow({
           {lost && <WaitAgain lost={lost} look="link" />}
           {retry && (
             <icon.IconButton
-              label={`${r.state === 'failed' && (bad || r.partial) ? againLabel(r) : '重新生成'}${again ? `：${ORDERS_AGAIN}` : ''}`}
+              label={`${againWords(r, failure?.costs, bad || r.partial ? undefined : '重新生成')}${again ? `：${ORDERS_AGAIN}` : ''}`}
               small
-              onClick={() => void (r.kind === 'steps' ? act.runSteps(r.node) : act.run(store, [r.node]))}
+              onClick={() => void (r.kind === 'steps' ? act.retrySteps(store, r) : act.run(store, [r.node]))}
             >
               <icon.Again />
             </icon.IconButton>

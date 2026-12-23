@@ -13,6 +13,7 @@ import { Ledger, type LedgerEntry } from './ledger'
 import { ModelLibrary } from './modelLibrary'
 import type { JobRequest, WorkerState } from './shared/calls/worker'
 import { IMAGE, type ImageParams } from './shared/image'
+import { gguf } from './testing'
 
 /**
  * While it `refuses` for a reason, what `writeAtomic` and `appendWhole` write with fails for it, and with `cuts` false so
@@ -154,7 +155,7 @@ it('stops hashing models at a save that fails, and goes on at the next look thro
   const failed = vi.fn()
   const file = join(dir, 'library.json')
   await mkdir(join(dir, 'models'))
-  for (const name of ['a', 'b']) await writeFile(join(dir, 'models', `${name}.gguf`), name)
+  for (const name of ['a', 'b']) await writeFile(join(dir, 'models', `${name}.gguf`), gguf({ 'general.name': name }))
   const library = new ModelLibrary(file, join(dir, 'models'), () => {}, failed, new Contributions(APP_MANIFEST, () => {}))
   disk.refuses = 'ENOSPC'
   await library.load()
