@@ -140,3 +140,11 @@ export function clashValue(nodes: Nodes, { id, clash }: Asked, whose: 'mine' | '
   if (field === 'start' && Array.isArray(value)) return say(value[1])
   return (Array.isArray(value) ? value.map(say).filter(Boolean).join('、') : say(value)) || (isPlainObject(value) ? '已修改' : '空')
 }
+
+/** What an edit deletes besides, for the question before it: 「，同时删除 3 段声音和 2 条字幕」. Nothing when it deletes nothing. */
+export function alsoDeleted({ cards = 0, clips = 0, sounds = 0, captions = 0 }: Partial<Record<Deleted, number>>): string {
+  const gone = Object.entries({ 张卡片: cards, 个剪辑片段: clips, 段声音: sounds, 条字幕: captions })
+  const said = gone.flatMap(([what, count]) => (count ? `${count} ${what}` : []))
+  return said.length ? `，同时删除 ${said.join('、').replace(/、([^、]+)$/, '和 $1')}` : ''
+}
+type Deleted = 'cards' | 'clips' | 'sounds' | 'captions'

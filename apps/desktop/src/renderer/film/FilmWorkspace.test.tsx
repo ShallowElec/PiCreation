@@ -431,6 +431,33 @@ it('says that a cut follows the storyboard until somebody edits it, and has it f
   expect(execute).toHaveBeenCalledTimes(2)
 })
 
+it.each([
+  ['3 段声音和 2 条字幕', 3, 2],
+  ['1 条字幕', 0, 1],
+])('asks before 重新跟随分镜 deletes %s somebody has put in', async (lost, sounds, captions) => {
+  const { store, shown, execute, clips } = followingPage()
+  for (const key of ['ArrowRight', 'ArrowRight', ']']) await shown.settle(() => press(key))
+  const source = { asset: asset('c', 'wav'), kind: 'audio' as const, name: '潮声', duration: 9 }
+  const wave = { source, track: 'music', start: 0, inFrame: 0, frames: 24, volume: 1, fadeIn: 0, fadeOut: 0 }
+  const some = <T,>(count: number, item: T) => Array.from({ length: count }, (_, i) => ({ ...item, id: `${count}-${i}` }))
+  const { doc } = store.state
+  const cut = doc.nodes['cut/episode/cut-1']!
+  const params = { ...cut.params, sounds: some(sounds, wave), captions: some(captions, { start: 0, frames: 24, text: '起雾了' }) }
+  await shown.settle(() => store.set({ doc: { ...doc, nodes: { ...doc.nodes, [cut.id]: { ...cut, params } } } }))
+  const question = `重新跟随分镜，同时删除 ${lost}？`
+  const ask = async () => {
+    await shown.click('更多')
+    await shown.click('重新跟随分镜')
+    return shown.text().includes(question)
+  }
+  expect(await ask()).toBe(true)
+  await shown.click('取消')
+  expect([shown.text().includes(question), clips()[0], execute.mock.calls.length]).toEqual([false, 's1，2 帧', 1])
+  expect(await ask()).toBe(true)
+  await shown.click('重新跟随分镜')
+  expect([shown.text().includes(question), clips()[0], execute.mock.calls.length]).toEqual([false, 's1，72 帧', 2])
+})
+
 it('plays on, with its marks, as a shot of a cut that follows gets longer', async () => {
   vi.stubGlobal('requestAnimationFrame', () => 1)
   vi.stubGlobal('cancelAnimationFrame', () => undefined)

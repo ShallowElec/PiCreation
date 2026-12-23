@@ -20,6 +20,7 @@ import { send } from '../actions/commands'
 import { randomId } from '../bridge'
 import { toWorld } from '../canvas/camera'
 import type { View } from '../canvas/view'
+import { alsoDeleted } from '../film/names'
 import { useFilm, type FilmEditor } from '../film/project'
 import { PanelButton } from '../chrome/PanelButton'
 import { agentAccessLabel, listAgentTokens } from '../chrome/settings/ExternalAgents'
@@ -32,6 +33,7 @@ import { chooseShot, holds, shotAmong, useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { boardsOf, referenceChoices } from './apply'
 import { BoardWorkspace, type BoardFilter, type BoardLayout } from './BoardWorkspace'
+import { ConfirmBar, type Question } from './ConfirmBar'
 import { newShot, useStory, type StoryShot } from './draft'
 import { agentRequest, agentSelectionRequest, readShots } from './plan'
 import { ScriptWorkspace, type SelectionSpan, type StoryRequestAgent } from './ScriptWorkspace'
@@ -45,13 +47,6 @@ interface ShotMedia {
   url: string | null
   nodeId?: string
   name?: string
-}
-
-interface PendingConfirm {
-  text: string
-  actionLabel: string
-  danger?: boolean
-  run(): void
 }
 
 interface ShotRefStatus {
@@ -196,7 +191,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   const [importOpen, setImportOpen] = useState(false)
   const [importedText, setImportedText] = useUnsent(store, 'shot table', '')
   const [localError, setLocalError] = useState('')
-  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null)
+  const [pendingConfirm, setPendingConfirm] = useState<Question | null>(null)
   // What the one page says or asks is not the other's.
   const [shownMode, setShownMode] = useState(mode)
   if (shownMode !== mode) {
@@ -575,12 +570,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   }
 
   /** What is deleted besides, for the question before: `cards`, and what `change` takes out of the cuts. */
-  const alsoGone = (cards: number, change: Parameters<typeof takenOut>[2]) => {
-    const { clips, sounds, captions } = takenOut(doc, episode, change)
-    const gone = Object.entries({ 张卡片: cards, 个剪辑片段: clips, 段声音: sounds, 条字幕: captions })
-    const said = gone.flatMap(([what, count]) => (count ? `${count} ${what}` : []))
-    return said.length ? `，同时删除 ${said.join('、').replace(/、([^、]+)$/, '和 $1')}` : ''
-  }
+  const alsoGone = (cards: number, change: Parameters<typeof takenOut>[2]) => alsoDeleted({ cards, ...takenOut(doc, episode, change) })
   const goesWith = (shots: readonly StoryShot[]) =>
     alsoGone(allCardsOf(doc.nodes, new Set(shots.map(({ id }) => id))).length, (cut) => cutWithout(doc, cut, shots))
 
@@ -623,27 +613,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
 
   return (
     <div className="story-workspace">
-      {pendingConfirm && (
-        <div className="story-banner confirm" role="alert">
-          <span>{pendingConfirm.text}</span>
-          <div className="story-banner-actions">
-            <button type="button" className="story-btn sm" onClick={() => setPendingConfirm(null)}>
-              取消
-            </button>
-            <button
-              type="button"
-              className={pendingConfirm.danger ? 'story-btn sm danger' : 'story-btn sm primary'}
-              onClick={() => {
-                const run = pendingConfirm.run
-                setPendingConfirm(null)
-                run()
-              }}
-            >
-              {pendingConfirm.actionLabel}
-            </button>
-          </div>
-        </div>
-      )}
+      {pendingConfirm && <ConfirmBar question={pendingConfirm} onClose={() => setPendingConfirm(null)} />}
 
       {localError && (
         <div className="story-banner danger" role="alert">

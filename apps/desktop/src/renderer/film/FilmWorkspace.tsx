@@ -28,6 +28,7 @@ import { held } from '../modal'
 import { goTo } from '../pages'
 import { openPanel, usePanel } from '../panels'
 import { chooseShot, holds, useStore, type Store } from '../store'
+import { ConfirmBar } from '../storyboard/ConfirmBar'
 import { toast } from '../toast'
 import { Chip } from '../ui/labels'
 import { Ring } from '../ui/meters'
@@ -38,6 +39,7 @@ import { Inspector } from './Inspector'
 import { ImportCaptions } from './ImportCaptions'
 import { Library } from './Library'
 import { Monitor } from './Monitor'
+import { alsoDeleted } from './names'
 import { elapsedFrames, visualSlices } from './playback'
 import { useFilm, type FilmEditor } from './project'
 import { Timeline } from './Timeline'
@@ -141,6 +143,8 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const setLibrary = (open: boolean) => openPanel(store, 'left', open)
   const [dropTarget, setDropTarget] = useState<string>()
   const [ripple, setRipple] = useState(false)
+  /** The cut whose sounds and captions 重新跟随分镜 asks about. */
+  const [asking, setAsking] = useState<string>()
   const exporting = useStore(store, (s) => s.exportDialog !== null && !s.exportDialog.record)
   const [playing, setPlaying] = useState(false)
   const [reverse, setReverse] = useState(false)
@@ -473,6 +477,9 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   }
   const chosen = cut.clips.find((c) => c.id === selected)
   const placeholders = cut.clips.filter((c) => !c.excluded && !c.source)
+  const mayFollow = !readOnly && cut.id === FIRST_CUT && !cut.follows && story.shots.length > 0
+  const lost = alsoDeleted({ sounds: stored.sounds.length, captions: stored.captions.length })
+  const follow = () => void changeEpisode({ ...episode, cuts: episode.cuts.map((c) => (c === stored ? followAgain(c) : c)) })
   const reviewCount = episode.reviews.filter((r) => r.cutId === cut.id && r.status === 'open').length
   return (
     <main className="film-workspace" aria-label="剪辑" onDragEnd={() => setDropTarget(undefined)}>
@@ -490,7 +497,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
             <icon.Copy />
           </button>
         )}
-        {!readOnly && cut.id === FIRST_CUT && !cut.follows && story.shots.length > 0 && (
+        {mayFollow && (
           <IconMenu label="更多" icon={<icon.More />}>
             {(close) => (
               <MenuAction
@@ -499,7 +506,8 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
                 {...(cut.locked.length > 0 && { disabled: '先解锁所有轨道' })}
                 onPick={() => {
                   close()
-                  void changeEpisode({ ...episode, cuts: episode.cuts.map((c) => (c === stored ? followAgain(c) : c)) })
+                  if (lost) setAsking(cut.id)
+                  else follow()
                 }}
               />
             )}
@@ -550,6 +558,12 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
           <icon.SidePanel />
         </PanelButton>
       </div>
+      {mayFollow && lost && asking === cut.id && (
+        <ConfirmBar
+          question={{ text: `重新跟随分镜${lost}？`, actionLabel: '重新跟随分镜', danger: true, run: follow }}
+          onClose={() => setAsking(undefined)}
+        />
+      )}
       <div className="film-upper">
         {library && (
           <Library
