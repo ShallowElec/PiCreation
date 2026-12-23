@@ -27,7 +27,7 @@ interface TaskNeed {
  * What keeps this machine from `tasks`: what it lacks, on a page that may fetch it, as a server's member may not, else
  * for a small tool, which goes nowhere that costs by itself, why no engine here does it. Undefined where nothing does.
  */
-export function needOf(s: Pick<State, 'principal' | 'backend' | 'envs' | 'components'>, tasks: readonly string[]): TaskNeed | undefined {
+function needOf(s: Pick<State, 'principal' | 'backend' | 'envs' | 'components'>, tasks: readonly string[]): TaskNeed | undefined {
   const { backend } = s
   const mayInstall = holds(s, 'admin')
   const setup = mayInstall ? taskSetup(tasks, backend, s.envs, s.components) : undefined

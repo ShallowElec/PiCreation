@@ -281,7 +281,10 @@ function Mend({
       return own === undefined && page.doc.recipe && !(check.output && sizeBlocker(check.output)) ? (
         <Way label="更换模型" go={() => page.do.look(null)} />
       ) : null
-    // Mended before it, by the engine coming up, or in its own settings.
+    // Mended in the card of what it needs, before it, by the engine coming up, or in its own settings.
+    case 'uninstalled':
+    case 'unsupported':
+    case 'stopped':
     case 'waiting':
     case 'starting':
     case undefined:

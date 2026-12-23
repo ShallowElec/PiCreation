@@ -38,7 +38,7 @@ interface TaskPlatform {
 const isAt = (place: TaskPlace | undefined, m: { id: string; backend: string }) => place?.model === m.id && place.on === m.backend
 
 /** What can do engine task `task` for its price now (`platformsFor`): the one the person named, else the first; undefined with none. */
-export function taskPlatform({ backend, preferences }: Pick<State, 'backend' | 'preferences'>, task: string): TaskPlatform | undefined {
+function taskPlatform({ backend, preferences }: Pick<State, 'backend' | 'preferences'>, task: string): TaskPlatform | undefined {
   const platforms = platformsFor(backend, task)
   const able = platforms.flatMap((b) => backend.models.filter((m) => m.backend === b.id && m.capabilities.includes(task)))
   const named = able.find((m) => isAt(preferences.taskModels[task], m))

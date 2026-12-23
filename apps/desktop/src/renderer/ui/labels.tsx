@@ -3,7 +3,7 @@
  * under its name (Stat), the keys a view takes (KeyHints), the surface they sit on (Card), what a page with nothing on
  * it yet says (Empty), and a control that cannot be used here and why (Unavailable). Pages show information with these instead of joining words with 「·」, and never restyle them locally.
  */
-import { createContext, useContext, useState, type ReactNode } from 'react'
+import { createContext, useContext, type ReactNode } from 'react'
 import { Download, Engine, Eye, Key, Machine, Monitor, Off, People, Settings, Unlink } from '../icons'
 
 /** The meaning a label's colour carries. `accent` is the star's own light: what is chosen or the app's own. */

@@ -3432,8 +3432,9 @@ describe('Session', () => {
       const place = { on: 'fal', model: 'cloud:fal:sam', prices: agreed }
       const pay = (s: Spend) => spend.run({ ...s, actor: 'user' })
       const selected = await session.selectObject(await photo(session), [{ x: 0.5, y: 0.5, include: true }], pay, undefined, place)
-      const paid = refused === undefined
-      expect([selected, generate.mock.calls.length]).toEqual([paid ? expect.any(String) : { why: refused, ...cost }, paid ? 1 : 0])
+      const answer = typeof selected === 'string' ? undefined : selected
+      const held = refused === undefined ? undefined : { why: refused, ...cost }
+      expect([answer, generate.mock.calls.length]).toEqual([held, held ? 0 : 1])
       await engines.close()
     })
   })
