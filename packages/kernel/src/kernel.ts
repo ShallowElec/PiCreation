@@ -1733,6 +1733,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       await part('the library of materials', materialsClosed)
       await part('the Python environments', envs.close())
       await part('the plugins’ calls', requests.close())
+      await part('the tokens', principals.close())
       await part('the log', logs.close())
     },
   }
