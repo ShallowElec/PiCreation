@@ -6,8 +6,9 @@ import { cornerMark } from '../label/mark'
 import { loadSharp } from '../loadSharp'
 import { within } from '../processes'
 import { cutSchema, audible, fadeFrames, pictureLength, type Cut, type FilmClip, type SoundClip } from '../shared/timeline'
-import type { CaptionExport, ExportFormat, FilmCodec, FilmIssue, FilmPreflight } from '../shared/filmExport'
+import type { CaptionExport, ExportFormat, FilmIssue, FilmPreflight } from '../shared/filmExport'
 import { KernelError } from '../shared/rpc'
+import { VIDEO_ENCODERS, type VideoEncoder } from './encoders'
 import { ENDS_MS, untilStopped } from './jobs'
 export type { ExportFormat, FilmPreflight } from '../shared/filmExport'
 export type ResolveFilmAsset = (asset: string) => string | undefined | Promise<string | undefined>
@@ -118,55 +119,6 @@ const dissolveFrames = (clip: FilmClip): number => (clip.transition === 'dissolv
 /** The cut's picture timing is authoritative: effects never silently shorten a clip. */
 export function renderedFrames(cut: Cut): number {
   return pictureLength(cut)
-}
-
-/** A video encoder at a visually clean constant quality; left to its defaults, most aim at a low bitrate instead. */
-interface VideoEncoder {
-  name: string
-  codec: FilmCodec
-  args: string[]
-  /** For one that only takes frames in the graphics card's memory: what opens the card, and the filter that puts them there. */
-  upload?: { device: string[]; filter: string }
-}
-
-/** In the order they are tried. The computer's own H.264 comes first: an FFmpeg under the LGPL, as the app's is, has no libx264. */
-const VIDEO_ENCODERS: Record<ExportFormat, VideoEncoder[]> = {
-  mp4: [
-    {
-      name: 'h264_nvenc',
-      codec: 'H.264',
-      args: ['-preset', 'p5', '-tune', 'hq', '-rc', 'vbr', '-cq', '19', '-b:v', '0', '-pix_fmt', 'yuv420p'],
-    },
-    { name: 'h264_qsv', codec: 'H.264', args: ['-global_quality', '20', '-pix_fmt', 'nv12'] },
-    {
-      name: 'h264_vaapi',
-      codec: 'H.264',
-      args: ['-rc_mode', 'CQP', '-qp', '20'],
-      upload: { device: ['-init_hw_device', 'vaapi=card', '-filter_hw_device', 'card'], filter: 'format=nv12,hwupload' },
-    },
-    {
-      name: 'h264_amf',
-      codec: 'H.264',
-      args: ['-quality', 'quality', '-rc', 'cqp', '-qp_i', '19', '-qp_p', '19', '-qp_b', '21', '-pix_fmt', 'yuv420p'],
-    },
-    { name: 'h264_mf', codec: 'H.264', args: ['-rate_control', 'quality', '-quality', '80', '-pix_fmt', 'nv12'] },
-    // Intel Macs have no constant quality, which FFmpeg refuses there.
-    { name: 'h264_videotoolbox', codec: 'H.264', args: ['-q:v', '65', '-pix_fmt', 'yuv420p'] },
-    { name: 'libx264', codec: 'H.264', args: ['-crf', '18', '-pix_fmt', 'yuv420p'] },
-    { name: 'libsvtav1', codec: 'AV1', args: ['-preset', '8', '-crf', '20', '-pix_fmt', 'yuv420p'] },
-  ],
-  webm: [
-    {
-      name: 'libvpx-vp9',
-      codec: 'VP9',
-      // Left alone, libvpx codes 1080p at a few frames a second, whatever the processor. Rows and tiles share the work out
-      // among the cores; its realtime mode is four times as fast again, for a larger file, not a worse picture.
-      args: [
-        ...['-crf', '32', '-b:v', '0', '-pix_fmt', 'yuv420p'],
-        ...['-deadline', 'realtime', '-cpu-used', '6', '-row-mt', '1', '-tile-columns', '6'],
-      ],
-    },
-  ],
 }
 
 /** Long enough for a card that is waking up; a driver that hangs answers never. */
