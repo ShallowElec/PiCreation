@@ -286,7 +286,7 @@ it.each([
   release()
   const says = saved.state === 'failed' || failed !== undefined
   expect([shown.text().includes('保存失败'), shown.said().includes('重试'), shown.text().includes('已保存')]).toEqual([says, says, false])
-  if (why) expect(shown.text()).toContain(why)
+  expect(shown.text()).toContain(why ?? '剧本')
 })
 
 it('writes a project’s file again and saves what waits on 重试', async () => {
