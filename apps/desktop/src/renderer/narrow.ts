@@ -20,7 +20,7 @@ function watch(query: string): { is(): boolean; use(): boolean } {
 
 export const { is: isNarrow, use: useNarrow } = watch('(width < 640px)')
 
-export const { is: isSheet, use: useSheet } = watch('(width < 900px)')
+export const { is: isSheet } = watch('(width < 900px)')
 
 /** Below 1200 px a page of a film has room for one panel beside it (panels.ts). */
 export const { is: isCramped, use: useCramped } = watch('(width < 1200px)')

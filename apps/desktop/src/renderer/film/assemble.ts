@@ -1,9 +1,3 @@
-import type { ProjectDocument } from '@picreation/core'
-import { activeCut, type Episode } from '@picreation/kernel/shared/film'
-import type { Offering } from '@picreation/kernel/shared/image'
-import { shotLength } from '@picreation/kernel/shared/shotLength'
-import { shotShows } from '@picreation/kernel/shared/shots'
-import type { StoryDraft, StoryShot } from '@picreation/kernel/shared/story'
 import {
   clipAt,
   cutSchema,
@@ -11,6 +5,7 @@ import {
   framesLeft,
   laidOut,
   pictureLength,
+  shortBy,
   tied,
   type Caption,
   type Cut,
@@ -21,39 +16,28 @@ import {
 } from '@picreation/kernel/shared/timeline'
 import { randomId } from '../bridge'
 
-export function makePicture(fps: number, source?: FilmSource, shot?: StoryShot, seconds = source?.duration ?? 3): FilmClip {
-  const frames = Math.max(1, Math.min(Math.round(seconds * fps), framesLeft({ source, inFrame: 0 }, fps)))
+/** A clip that is no shot's, of all of `source`; a still stands for three seconds. */
+export function makePicture(fps: number, source?: FilmSource): FilmClip {
+  const frames = Math.max(1, Math.min(Math.round((source?.duration ?? 3) * fps), framesLeft({ source, inFrame: 0 }, fps)))
   return {
     id: randomId(),
-    ...(shot ? { shotId: shot.id } : {}),
-    name: shot?.action || shot?.source || source?.name || '空镜头',
+    name: source?.name || '空镜头',
     ...(source ? { source } : {}),
     inFrame: 0,
     frames,
     speed: 1,
-    fit: 'contain',
+    fit: 'cover',
     transition: 'cut',
     transitionFrames: 0,
     volume: 1,
   }
 }
 
-/** Append only new shots. Timeline choices, trims and intentional exclusions are retained on every import. */
-export function fromBoard(episode: Episode, story: StoryDraft, doc: ProjectDocument, offering: Offering): Cut {
-  const cut = activeCut(episode)
-  if (cut.locked.includes('picture')) throw new Error('画面轨已锁定')
-  const used = new Set(cut.clips.map((c) => c.shotId))
-  const more = story.shots
-    .filter((s) => !used.has(s.id))
-    .map((s) => makePicture(cut.fps, shotShows(doc, s.id)?.source, s, shotLength(doc, s, offering).seconds))
-  if (!more.length) throw new Error(story.shots.length ? '镜头已在时间线中' : '请先添加分镜')
-  return { ...cut, clips: [...cut.clips, ...more] }
-}
-
 /**
  * `cut` at another frame rate. Everything begins and ends at the frame nearest to where it did, so that a long cut doesn't
  * drift, and plays there what it played at that time, so that the two halves of a split clip still meet. A clip that goes on
- * to the end of its file can lose its last frame, and then what is at its end stays there.
+ * to the end of its file can lose its last frame, and then what is at its end stays there. One that goes on after its file
+ * does so for as long.
  */
 export function changeRate(cut: Cut, fps: number): Cut {
   if (cut.fps === fps) return cut
@@ -71,15 +55,21 @@ export function changeRate(cut: Cut, fps: number): Cut {
   const changed = new Map<string, PlayedClip>()
   let end = 0
   for (const clip of clips.values()) {
+    const from = (inFrame: number) => Math.max(0, inPoint({ inFrame, speed: clip.speed }, clip.start, frames(clip.start)))
+    const { trims } = clip
     const next = {
       ...clip,
       start: end,
-      inFrame: Math.max(0, inPoint(clip, clip.start, frames(clip.start))),
+      inFrame: from(clip.inFrame),
+      ...(clip.from !== undefined && { from: from(clip.from) }),
+      ...(trims && { trims: Object.fromEntries(Object.entries(trims).map(([file, inFrame]) => [file, from(inFrame)])) }),
       frames: Math.max(1, frames(clip.start + clip.frames) - frames(clip.start)),
       transitionFrames: frames(clip.transitionFrames),
     }
-    while (next.inFrame > 0 && !fitsSource(next, fps)) next.inFrame--
-    next.frames = Math.max(1, Math.min(next.frames, framesLeft(next, fps)))
+    if (!shortBy(clip, cut.fps)) {
+      while (next.inFrame > 0 && !fitsSource(next, fps)) next.inFrame--
+      next.frames = Math.max(1, Math.min(next.frames, framesLeft(next, fps)))
+    }
     changed.set(clip.id, next)
     if (!clip.excluded) end += next.frames
   }
@@ -123,8 +113,15 @@ export function changeRate(cut: Cut, fps: number): Cut {
     ...cut,
     fps,
     clips: cut.clips.map((clip) => {
-      const { inFrame, frames, transitionFrames } = changed.get(clip.id)!
-      return { ...clip, inFrame, frames, transitionFrames }
+      const { inFrame, from, trims, frames, transitionFrames } = changed.get(clip.id)!
+      return { ...clip, inFrame, ...(from !== undefined && { from }), ...(trims && { trims }), frames, transitionFrames }
+    }),
+    // A shot nobody has touched in the cut stays as it was taken.
+    ...(cut.board && {
+      board: cut.board.map((shot) => {
+        const clip = cut.clips.find(({ id }) => id === shot.id)
+        return { ...shot, frames: clip?.frames === shot.frames ? changed.get(shot.id)!.frames : Math.max(1, frames(shot.frames)) }
+      }),
     }),
     sounds: cut.sounds.map((sound) => ({
       ...sound,

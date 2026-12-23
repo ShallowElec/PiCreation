@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 import { activeCut, filmEdit, filmId, filmPlace, readFilm, type Episode } from './film'
 import { IMAGE } from './image'
 import { filmSummary } from './miniature'
-import type { FilmClip, FilmSource } from './timeline'
+import type { StoredClip, FilmSource } from './timeline'
 
 const asset = (name: string) => `${name.repeat(64)}.png`
 const still = (name: string): FilmSource => ({ asset: asset(name), kind: 'image', name })
@@ -34,7 +34,7 @@ function film(change: (episode: Episode) => void): NodeRecord[] {
 const use = (episode: Episode, id: string, card: string) => episode.shots.push({ id, references: [], card })
 
 const CLIP = { inFrame: 0, frames: 48, speed: 1, fit: 'cover', transition: 'cut', transitionFrames: 0, volume: 1 } as const
-const place = (episode: Episode, clip: Partial<FilmClip> & { id: string }) =>
+const place = (episode: Episode, clip: Partial<StoredClip> & { id: string }) =>
   activeCut(episode).clips.push({ ...CLIP, name: clip.id, ...clip })
 
 function exported(episode: Episode, id: string, first: FilmSource): void {

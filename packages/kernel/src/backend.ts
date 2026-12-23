@@ -155,7 +155,7 @@ export type RunProgress = Omit<Progress, 'fraction'> & {
   vram?: Vram
   machine?: string
   /** `base`: the run made the picture before it came to its edit steps, which counts as the first of its passes. */
-  step?: { index: number; count: number; base?: true }
+  step?: { id: string; index: number; count: number; base?: true }
   /** It has taken longer than the model usually does, so no time left is known (`estimated`). */
   overdue?: true
   /** It has not begun: it waits for an engine to start. */
@@ -1202,10 +1202,11 @@ export class Backends {
 
   /** A backend's catalog, or an empty one saying why there is none. */
   #catalogOf(backend: string): BackendCatalog {
-    const declared = this.#declared.some((d) => d.id === backend)
-    return (
-      this.#catalogs.get(backend) ?? nothing(declared || !this.#plugins ? STARTING : `找不到运行位置「${backend}」：在「运行于」中换一个`)
-    )
+    const kept = this.#catalogs.get(backend)
+    if (kept) return kept
+    if (this.#plugins && !this.#declared.some((d) => d.id === backend)) return nothing(`找不到运行位置「${backend}」：在「运行于」中换一个`)
+    // One that reported, and has nothing now, is not on its way: its plugin stopped for good.
+    return nothing(this.#reported.has(backend) ? '引擎没有启动' : STARTING)
   }
 
   /**

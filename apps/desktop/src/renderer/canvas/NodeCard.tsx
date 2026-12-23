@@ -31,7 +31,7 @@ import {
 import { CARD_CHROME } from '@picreation/kernel/shared/layout'
 import { pluginOf } from '@picreation/kernel/shared/nodeTypes'
 import { roleHue } from '@picreation/kernel/shared/roles'
-import { staleSteps, type Link } from '@picreation/kernel/shared/steps'
+import { staleSteps, stepsOf, type Link } from '@picreation/kernel/shared/steps'
 import { composePrompt, NOTE, readText, readWords, textBox, TEXT_WORDS } from '@picreation/kernel/shared/text'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import { recipeTriggers } from '@picreation/kernel/shared/triggers'
@@ -532,10 +532,9 @@ function PictureCardView(props: CardProps) {
   // The 运行于 chooser, open while a run of a model not yet told where it runs asks first.
   const choosing = useState(false)
   // The 缺 N 项 menu, open while a run of a recipe that lacks a file or plugin shows what gets it instead. The card's run
-  // button is the selection's only one while it is selected alone and drawn in full, out of its focus view, which shows
-  // its own over the card; only then does the run key open the menu here.
-  const covered = useStore(store, (s) => s.focus.depth)
-  const needing = useNeeding(store, [id], solo && tier === 'full' && !covered)
+  // button is the selection's only one while it is selected alone and drawn in full; only then does the run key open the
+  // menu here.
+  const needing = useNeeding(store, [id], solo && tier === 'full')
   const { provenance: made, note } = p?.results[p.current]?.made ?? {}
   // What it lacks shows whether or not the menu is open: in its control row while that shows, else by its title.
   const lacked = useLacks(store, p?.recipe ?? null, made)?.needs.length ?? 0
@@ -943,7 +942,7 @@ function Badges({
  * making them again, a warning that what the picture shows is behind them, as 已改动 says of its recipe.
  */
 function StepsTag({ store, id, p, busy, compact }: { store: Store; id: string; p: ImageParams; busy: boolean; compact: boolean }) {
-  const count = p.steps.length
+  const count = stepsOf(p).length
   const stale = staleSteps(stepChain(p))
   if (stale.length && !busy) return <StaleSteps store={store} id={id} p={p} stale={stale} compact={compact} />
   return count ? (

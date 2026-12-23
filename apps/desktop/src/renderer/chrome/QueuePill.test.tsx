@@ -1,7 +1,9 @@
 import type { OpenRequest, RunState, Session } from '@picreation/kernel/shared/api'
 import { COLAB_LANE } from '@picreation/kernel/shared/calls/colab'
-import { emptyEpisode, filmEdit, filmPlace, openFilm, readFilm } from '@picreation/kernel/shared/film'
+import { emptyEpisode, filmEdit, filmPlace, FIRST_CUT, openFilm, readFilm } from '@picreation/kernel/shared/film'
+import { storedCut } from '@picreation/kernel/shared/followCut'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
+import { emptyCut, type StoredCut } from '@picreation/kernel/shared/timeline'
 import type { JobStatus } from '@picreation/plugin-api'
 import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -29,14 +31,17 @@ vi.mock('../popover', async (original) => ({
 
 afterEach(() => vi.restoreAllMocks())
 
+/** The first cut of an episode once somebody has left only the shot s1 in it. */
+const ONLY_S1 = storedCut({ ...emptyCut(FIRST_CUT), clips: [{ ...makePicture(24), id: 'k1', shotId: 's1' }] })
+
 /**
  * The header's queue on project 灯塔 with `cards`, each a picture called after its id, of the shot given, and `runs`. Its
- * episode has the shots s1 and s2, of which the cut has only s1.
+ * episode has the shots s1 and s2, and the cut `cut`.
  */
-function queue(cards: Record<string, object>, runs: RunState[], then: (store: Store) => void = () => undefined) {
+function queue(cards: Record<string, object>, runs: RunState[], then: (store: Store) => void = () => undefined, cut: StoredCut = ONLY_S1) {
   const episode = emptyEpisode('episode', '第 1 集')
   episode.story.shots = ['s1', 's2'].map((id) => ({ ...newShot({ action: id }), id }))
-  episode.cuts[0]!.clips = [{ ...makePicture(24), id: 'k1', name: 'k1', shotId: 's1' }]
+  episode.cuts = [cut]
   const film = { ...readFilm({}).film, episodes: [episode] }
   const nodes = [
     ...filmEdit(readFilm({}).film, film, {}, 1).put.map(({ id, params }) => ({ id, type: filmPlace(id)!.type, params })),
@@ -121,6 +126,16 @@ it.each<[string, Workspace, string | undefined, Partial<Record<'workspace' | 'fo
   expect(store?.state).toMatchObject(then)
 })
 
+it('a press on a row selects its shot on 剪辑 while the cut is the storyboard, as nobody has edited it', async () => {
+  let store: Store | undefined
+  const opened = (s: Store) => (store = s).set({ workspace: 'edit' })
+  const page = queue({ 灯塔: { shotId: 's2' } }, [{ node: '灯塔', ...RUNNING }], opened, emptyCut(FIRST_CUT))
+  await page.click('生成中 1')
+  await page.click('灯塔')
+  await page.settle()
+  expect(store?.state).toMatchObject({ workspace: 'edit', focusShot: 's2' })
+})
+
 it.each([
   [4, '×4'],
   [1, null],
@@ -145,8 +160,8 @@ it('a queue row of a run making 4 pictures that an edit step comes after says ×
 })
 
 it.each([
-  [{ index: 1, count: 2 }, '裁剪 2/2 50%'],
-  [{ index: 0, count: 1 }, '裁剪 50%'],
+  [{ id: 's2', index: 1, count: 2 }, '裁剪 2/2 50%'],
+  [{ id: 's1', index: 0, count: 1 }, '裁剪 50%'],
 ])('a queue row of a run of edit steps at %o names the step it is on, as its card does, and no ×N: %s', async (step, words) => {
   const crop = (id: string) => ({ id, on: true, kind: 'test.edit:crop', version: 1, settings: {} })
   const page = queued(4, { node: 'n1', state: 'running', kind: 'steps', progress: 0.5, step }, (store) => {
@@ -370,7 +385,7 @@ it('a run stopped on an edit step that still cannot run names the step and offer
   expect({ line: page.text().includes('「放大」不支持：显存不足'), retry: said.includes('重试'), asked: store?.state.editNode }).toEqual({
     line: true,
     retry: false,
-    asked: { node: 'n1', step: 's2' },
+    asked: { node: 'n1', state: 's2' },
   })
 })
 

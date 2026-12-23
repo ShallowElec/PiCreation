@@ -10,7 +10,7 @@ import { API_VERSION, type Manifest } from '@picreation/plugin-api'
 import type { NodeTypeDef } from './nodeTypes'
 import { MIN_FFMPEG, MIN_PYTHON } from './runtimes'
 import { APP_COMMANDS, APP_DETAIL_SECTIONS, APP_KEYBINDINGS, APP_MENUS } from './shared/appContributions'
-import { filmProse, filmRecords, filmTypeNames, restateStarts, shownRecord } from './shared/film'
+import { filmProse, filmRecords, filmTypeNames, restateJoins, restateStarts, shownRecord } from './shared/film'
 import { FRAME, frameParamsSchema } from './shared/frame'
 import { IMAGE, imageParamsSchema, OUT, sockets } from './shared/image'
 import { APP, FILM_TYPES } from './shared/nodeTypes'
@@ -37,6 +37,7 @@ export const APP_NODE_TYPES: NodeTypeDef[] = [
     params: filmRecords[type],
     sockets: { in: [], out: [] },
     ...(type === 'cut' ? { basis: 'fps', restate: restateStarts } : {}),
+    ...(type === 'shot' ? { restate: restateJoins } : {}),
     prose: filmProse[type],
     shown: shownRecord,
   })),

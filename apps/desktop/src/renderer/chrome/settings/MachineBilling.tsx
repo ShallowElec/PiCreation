@@ -72,7 +72,7 @@ export function IdleCountdown({ idle, size }: { idle: IdleLook; size?: number })
       return (
         <span className="machine-idle">
           <Ring value={idle.left} max={idle.of} {...(size ? { size } : {})} />
-          <span className="ui-mono">{minutesLeft(idle.left)}</span>
+          <span className="ui-digits">{minutesLeft(idle.left)}</span>
         </span>
       )
   }
@@ -239,7 +239,7 @@ export function IdleShutdown({
         <IconButton label="少 5 分钟" small disabled={disabled || minutes <= 5} onClick={() => onMinutes(minutes - 5)}>
           −
         </IconButton>
-        <span className="ui-mono">{minutes} 分钟</span>
+        <span className="ui-digits">{minutes} 分钟</span>
         <IconButton label="多 5 分钟" small disabled={disabled || minutes >= 240} onClick={() => onMinutes(minutes + 5)}>
           +
         </IconButton>

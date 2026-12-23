@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { OWNER } from '../auth'
 import { activeEpisode, filmEdit, openFilm, readFilm, replaceEpisode, type Episode, type Film, type FilmEdit } from '../shared/film'
 import { kindOf, readImage, shownResult, type Offering } from '../shared/image'
-import { shotLength } from '../shared/shotLength'
+import { shotRuns } from '../shared/followCut'
 import { proposedShots, type StoryDraft } from '../shared/story'
 import { suggestionSchema, type StorySuggestion } from '../shared/storySuggestions'
 import { KernelError } from '../shared/rpc'
@@ -247,7 +247,7 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
             source,
             shots: shots.map((shot) => ({
               ...shot,
-              length_s: shotLength(ctx.session.bus.document, shot, offering).seconds,
+              length_s: shotRuns(ctx.session.bus.document, shot, offering).seconds,
               imageIds: shot.imageIds.filter((id) => allowed.has(id)),
             })),
             references: references.map((reference) => reference.id),

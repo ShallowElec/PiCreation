@@ -17,7 +17,7 @@ import { dropStart, reloadAfter, removeNext, type Store, type ToRemove } from '.
 import { keep as keepToast, toast } from '../toast'
 import { saveAll, saveToOpen } from '../unsaved'
 import { wordsOf } from '../../shared/failure'
-import { failed, Stays } from './commands'
+import { allSaved, failed, Stays } from './commands'
 import { chooseFile, download } from './files'
 
 type Listed = Pick<ProjectSummary, 'dir' | 'name' | 'open'>
@@ -194,15 +194,22 @@ export const projects = {
     if (p.open) store.set({ project: { ...store.state.project, name } })
   },
 
-  /** The desktop app asks for a folder to write the file into; a browser downloads it. */
-  async export({ dir, name }: Listed): Promise<void> {
+  /**
+   * The desktop app asks for a folder to write the file into; a browser downloads it. The open project is exported with
+   * what was just made here in it, such as a stroke still being stored.
+   */
+  async export({ dir, name, open }: Listed): Promise<void> {
+    const ready = () => (open ? allSaved('导出') : Promise.resolve(true))
     if (!shell) {
-      const fetched = api.exportProject({ dir }).then(({ download: url }) => void (url && download(url)))
+      const fetched = ready().then(async (all) => {
+        const { download: url } = all ? await api.exportProject({ dir }) : {}
+        if (url) download(url)
+      })
       // Where it fails nothing opens either, once: the next page would not show why.
       return fetched.finally(beforeOpening(() => fetched))
     }
     const folder = await shell.pickPath('folder', '导出到哪个文件夹')
-    if (folder) await exported({ job: randomId(), folder, dir, name })
+    if (folder && (await ready())) await exported({ job: randomId(), folder, dir, name })
   },
 
   /**
@@ -267,8 +274,12 @@ export const projects = {
     })
   },
 
-  /** Moves the open project's unused files to its trash; `counted` counts them again, after the move and after 撤销. */
+  /**
+   * Moves the open project's unused files to its trash, once those of what was just made here are known to be used;
+   * `counted` counts them again, after the move and after 撤销.
+   */
   async clean(counted: () => void): Promise<void> {
+    if (!(await allSaved('清理'))) return
     const { batch, count, bytes: size } = await api.cleanUnused()
     counted()
     if (!batch) {

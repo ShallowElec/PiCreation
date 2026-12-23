@@ -1,21 +1,33 @@
 /**
- * An edit step's panel, made from the fields its plugin declares (contributions/editSteps.ts): each plain field as the
+ * An edit step's settings, made from the fields its plugin declares (contributions/editSteps.ts): each plain field as the
  * control for its type, and for the one field that binds an overlay tool, what the tool's work on the picture does not
- * show, such as the presets of an extension's border. The tool itself works on the picture (`EditTool`). A step whose
- * plugin draws a panel of its own (`panel`) shows that one instead, and this one again if the plugin's fails.
+ * show, such as the ratio of a crop, or the part it has (`area`). The tool itself works on the picture (`EditTool`). A
+ * step whose plugin draws a panel of its own (`panel`) shows that one instead, and this one again if the plugin's fails.
  */
+import type { ReactNode } from 'react'
 import type { EditStepContribution, StepField } from '@picreation/plugin-api'
 import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
 import { placeOf, placesOf } from '@picreation/kernel/shared/image'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
-import { Models } from '../icons'
+import { ChevronDown, FlipAcross, FlipDown, QuarterLeft, QuarterRight } from '../icons'
 import { PluginMount } from '../plugins/PluginMount'
-import { useStore, type Store } from '../store'
-import { Chip as Badge, Unavailable } from '../ui/labels'
+import type { Store } from '../store'
 import { PlaceChoice, TaskModelChoice } from './CardControls'
 import { Chip, Choice, Field, NumberField, Slider, Text } from './controls'
-import { CropRatios, type Crop } from './CropTool'
-import { MaskPanel } from './MaskTool'
+import {
+  CropRatios,
+  FREE,
+  RatioField,
+  ratioThat,
+  readRatio,
+  turnCrop,
+  turnOf,
+  turns,
+  turnSize,
+  unturnCrop,
+  type Crop,
+  type Turned,
+} from './CropTool'
 import { placeName, taskRows } from './ModelPicker'
 import { trimClock, type Trim } from './TrimBar'
 
@@ -58,45 +70,33 @@ function formatOf(f: Extract<StepField, { type: 'number' }>): (v: number) => str
  */
 const KIT = { Field, Text, Slider, NumberField, Choice }
 
+/** How a step's form is told of a change: `onChange` sends it at once, `onType` as it is written, until `onLeave`. */
+interface Changes {
+  onChange(patch: Settings): void
+  /** Words as they are written; `composing` while an input method still puts them together. */
+  onType(patch: Settings, composing: boolean): void
+  onLeave(): void
+}
+
+interface FormProps extends Changes {
+  store: Store
+  settings: Settings
+  /** The picture the step reads; null while the step before has not made its output yet. */
+  input: (StepInputSize & { kind: 'image' | 'video' }) | null
+  check: StepCheck | undefined
+  models: Offered
+  /** What stands for the field an overlay tool sets: the part it has, small, or nothing; the tool's own controls without it. */
+  area?: ReactNode
+}
+
 /**
  * A step's settings: the panel its plugin's page module exports as `panel`, given `{ settings, onChange, input, check,
  * kit }`, or the generated form. A plugin panel that fails to load or throws gives way to the generated form, which
  * says so; one whose plugin is off or has no page module, to the form alone.
  */
-export function StepSettings({
-  store,
-  step,
-  settings,
-  input,
-  check,
-  models,
-  cannotSelect,
-  onChange,
-}: {
-  store: Store
-  step: Contribution<'editSteps'>
-  settings: Settings
-  input: (StepInputSize & { kind: 'image' | 'video' }) | null
-  check: StepCheck | undefined
-  models: Offered
-  /** Why no backend can select an object for a mask now, when none can. */
-  cannotSelect: string | undefined
-  onChange(patch: Settings): void
-}) {
-  // The models the check says the step runs on, which 自动 resolves to.
-  const resolved = [...new Set(check?.runs?.map((r) => r.model))].join('、')
-  const form = (
-    <StepForm
-      store={store}
-      step={step.data}
-      settings={settings}
-      input={input}
-      models={models}
-      resolved={resolved}
-      cannotSelect={cannotSelect}
-      onChange={onChange}
-    />
-  )
+export function StepSettings({ step, ...props }: FormProps & { step: Contribution<'editSteps'> }) {
+  const { store, settings, onChange, input, check } = props
+  const form = <StepForm step={step.data} {...props} />
   if (!step.data.panel) return form
   return (
     <PluginMount
@@ -117,155 +117,126 @@ export function StepSettings({
   )
 }
 
-function StepForm({
-  store,
-  step,
-  settings,
-  input,
-  models,
-  resolved,
-  cannotSelect,
-  onChange,
-}: {
-  store: Store
-  step: Omit<EditStepContribution, 'id'>
-  settings: Settings
-  /** Null while the step before has not made its output yet. */
-  input: StepInputSize | null
-  models: Offered
-  /** The model, or models, the step runs on as its check says; empty while not known. */
-  resolved: string
-  cannotSelect: string | undefined
-  onChange(patch: Settings): void
-}) {
-  // The mask's ways to draw are lit only while its tool is in hand, as the rail's are: 选择 or 平移 put both down.
-  const inHand = useStore(store, (s) => s.tool === 'edit')
+/**
+ * The generated form: the words first where a part of the picture is marked, as they say what becomes of it, else the
+ * fields as the plugin has them, and then what runs a step that leaves nothing of that to choose. What few people set,
+ * the seed and a border's numbers, waits folded under 更多参数.
+ */
+function StepForm({ step, ...props }: FormProps & { step: Omit<EditStepContribution, 'id'> }) {
+  const { settings, onChange } = props
+  const fields = Object.entries(step.settings)
+  const words = fields.some(([, f]) => f.type === 'mask') ? fields.filter(([, f]) => f.type === 'text') : []
+  const ordered = [...words, ...fields.filter((f) => !words.includes(f))]
+  // Quarter turns and a mirror are pressed as what they do to the picture as it shows (`Turns`).
+  const turning = turns(step.settings)
+  const turned = turnOf(step.settings, settings)
+  const pad = fields.find(([, f]) => f.type === 'pad')?.[0]
+  const seed = fields.find(([, f]) => f.type === 'seed')?.[0]
   return (
     <>
-      {Object.entries(step.settings).map(([key, field]) => (
-        <StepField
-          key={key}
-          store={store}
-          field={field}
-          value={settings[key]}
-          input={input}
-          models={models}
-          resolved={resolved}
-          cannotSelect={cannotSelect}
-          inHand={inHand}
-          onChange={(value) => onChange({ [key]: value })}
-        />
-      ))}
+      {ordered.map(([key, field]) =>
+        field.type === 'seed' || (turning && (key === 'rotate' || key === 'flip')) ? null : (
+          <StepField key={key} name={key} field={field} turned={turned} {...props} />
+        ),
+      )}
+      {turning && <Turns turned={turned} onChange={onChange} />}
+      {!fields.some(([, f]) => f.type === 'model') && <RunsOn check={props.check} />}
+      {(seed !== undefined || (pad !== undefined && props.area === undefined)) && (
+        <details className="step-more">
+          <summary>
+            更多参数
+            <ChevronDown />
+          </summary>
+          {pad !== undefined && props.area === undefined && (
+            <PadNumbers pad={settings[pad] as Sides} onChange={(value) => onChange({ [pad]: value })} />
+          )}
+          {seed !== undefined && (
+            <SeedField
+              value={typeof settings[seed] === 'number' ? settings[seed] : null}
+              onChange={(value) => onChange({ [seed]: value })}
+            />
+          )}
+        </details>
+      )}
     </>
   )
 }
 
 function StepField({
-  store,
+  name: key,
   field: f,
-  value,
+  turned,
+  store,
+  settings,
   input,
+  check,
   models,
-  resolved,
-  cannotSelect,
-  inHand,
+  area,
   onChange,
-}: {
-  store: Store
-  field: StepField
-  value: unknown
-  input: StepInputSize | null
-  models: Offered
-  resolved: string
-  cannotSelect: string | undefined
-  inHand: boolean
-  onChange(value: unknown): void
-}) {
+  onType,
+  onLeave,
+}: FormProps & { name: string; field: StepField; turned: Turned }) {
+  const value = settings[key]
+  const set = (value: unknown) => onChange({ [key]: value })
   switch (f.type) {
     case 'text':
+      return (
+        <Field label={f.title}>
+          {/* The words a step cannot do without take the keys as it is taken in hand. */}
+          <span className="step-words" onBlur={onLeave}>
+            <Text
+              name={f.title}
+              value={typeof value === 'string' ? value : ''}
+              placeholder={f.placeholder}
+              autoFocus={'required' in f && area === undefined}
+              onCommit={set}
+              onDraft={(words, composing) => onType({ [key]: words }, composing)}
+            />
+          </span>
+        </Field>
+      )
     case 'number':
     case 'boolean':
     case 'choice':
-      return <PlainField field={f} value={value} onChange={onChange} />
+      return <PlainField field={f} value={value} onChange={set} />
     case 'seed':
-      return <SeedField value={typeof value === 'number' ? value : null} onChange={onChange} />
-    case 'count':
+      return null
+    case 'count': {
+      const most = Array.from({ length: f.max }, (_, i) => i + 1)
+      // A few to pick from, and the one a step has, whichever it is.
       return (
         <Field label={f.title}>
           <Choice
             value={String(value)}
-            options={Array.from({ length: f.max }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }))}
-            onChange={(v) => onChange(Number(v))}
+            options={most.filter((n) => n === 1 || n === 2 || n === 4 || n === value).map((n) => ({ value: String(n), label: String(n) }))}
+            onChange={(v) => set(Number(v))}
           />
         </Field>
       )
-    case 'model': {
-      const id = typeof value === 'string' ? value : ''
-      const able = taskRows(models, f.task)
-      const name = id ? (models.models.find((m) => m.id === id)?.name ?? id) : '自动'
-      const at = id ? placeOf(models, id) : undefined
-      // With one model able to run it, or none, and that one or 自动 kept, there is nothing to choose; a model kept that
-      // is no longer offered keeps the menu, to go to the one that can run it or back to 自动.
-      const fixed = able.length <= 1 && (id === '' || id === able[0]?.model.id)
-      // 自动 says the model it comes to only on hover, the one place the panel names it.
-      const tip = id === '' && resolved ? `${f.title}：自动（${resolved}）` : `${f.title}：${name}`
-      return (
-        <>
-          <Field label={f.title}>
-            {fixed ? (
-              <Badge icon={<Models />}>{id ? name : (able[0]?.model.name ?? name)}</Badge>
-            ) : (
-              <Chip label={name} title={tip} wide>
-                {(close) => <TaskModelChoice store={store} task={f.task} model={id} pick={onChange} close={close} />}
-              </Chip>
-            )}
-          </Field>
-          {/* As on a picture, where the model runs is a choice of its own, and always says where; 自动 has none. */}
-          {id && placesOf(models, id).length > 0 && (
-            <Field label="运行于">
-              <Chip label={at === undefined ? '选择位置' : placeName(models, at).name} warn={at === undefined} wide>
-                {(close) => <PlaceChoice store={store} model={id} tier="" close={close} />}
-              </Chip>
-            </Field>
-          )}
-        </>
-      )
     }
-    case 'mask':
+    case 'model':
       return (
-        <MaskPanel
-          description={f.description}
-          mask={typeof value === 'string' ? value : null}
-          input={input}
-          cannotSelect={cannotSelect}
-          inHand={inHand}
-          // A way to draw chosen here takes the mask tool up, as the rail's does, on the picture being edited.
-          onMode={() => store.state.edited && store.set({ tool: 'edit' })}
-          onChange={onChange}
-        />
+        <ModelFields title={f.title} task={f.task} id={typeof value === 'string' ? value : ''} {...{ store, check, models }} pick={set} />
       )
+    case 'mask':
+      return area
     case 'pad':
-      return <PadField description={f.description} pad={value as Sides} input={input} onChange={onChange} />
+      return area === undefined ? <PadRatios pad={value as Sides} input={input} onChange={set} /> : area
     case 'crop':
-      return (
-        <>
-          {f.description && <p className="quiet">{f.description}</p>}
-          {/* 重置 at the end of the ratios' name, where it has room beside them in any panel. */}
-          <div className="field">
-            <span className="step-field-head">
-              <span className="label">比例</span>
-              <Reset disabled={value === null || value === undefined} onClick={() => onChange(null)} />
-            </span>
-            <CropRatios crop={(value as Crop | null) ?? null} input={input} onChange={onChange} />
-          </div>
-        </>
+      return area === undefined ? (
+        <CropRatios
+          crop={turnCrop((value as Crop | null) ?? null, turned)}
+          input={input && turnSize(input, turned)}
+          onChange={(crop) => set(unturnCrop(crop, turned))}
+        />
+      ) : (
+        area
       )
     case 'trim': {
       // Nothing trimmed keeps all of the video, as long as it is.
       const kept = (value as Trim | null) ?? (input?.duration ? { start: 0, end: input.duration } : null)
       return (
         <>
-          {f.description && <p className="quiet">{f.description}</p>}
           {kept && (
             <Field label={f.title}>
               <span className="trim-times">
@@ -273,22 +244,120 @@ function StepField({
               </span>
             </Field>
           )}
-          <Reset disabled={value === null || value === undefined} onClick={() => onChange(null)} />
+          {area}
         </>
       )
     }
   }
 }
 
-/**
- * Puts an overlay tool's field back as its step starts: one word for the crop, the extension and the trim alike. It
- * stays, greyed, with nothing to put back, so the panel does not shift as it comes and goes.
- */
-const Reset = ({ disabled, onClick }: { disabled: boolean; onClick(): void }) => (
-  <button className="chip" disabled={disabled} onClick={onClick}>
-    重置
-  </button>
+/** The models `check` says a step runs on, and where they run, in words; empty while no engine is known to run it. */
+const ranBy = (check: StepCheck | undefined): { takes: string; runs: string } => ({
+  takes: [...new Set(check?.runs?.map((r) => r.model))].join('、'),
+  runs: [...new Set(check?.runs?.map((r) => r.backend))].join('、'),
+})
+
+/** A field with nothing to choose: what it is, in words on the line its control would take. */
+const Told = ({ label, children }: { label: string; children: ReactNode }) => (
+  <Field label={label}>
+    <span className="step-told">{children}</span>
+  </Field>
 )
+
+/** What runs a step that has no model of its own to choose, as one that takes the picture's: 放大, say. */
+function RunsOn({ check }: Pick<FormProps, 'check'>) {
+  const { takes, runs } = ranBy(check)
+  if (!takes) return null
+  return (
+    <div className="step-model">
+      <Told label="模型">{takes}</Told>
+      <Told label="运行于">{runs}</Told>
+    </div>
+  )
+}
+
+/** The model a step runs on and, beside it, where it runs: with 自动, the ones its check says it takes. */
+function ModelFields({
+  store,
+  title,
+  task,
+  id,
+  check,
+  models,
+  pick,
+}: Pick<FormProps, 'store' | 'check' | 'models'> & { title: string; task: string; id: string; pick(id: string): void }) {
+  const able = taskRows(models, task)
+  const { takes, runs } = ranBy(check)
+  const name = id ? (models.models.find((m) => m.id === id)?.name ?? id) : takes || '自动'
+  const at = id ? placeOf(models, id) : undefined
+  const places = placesOf(models, id)
+  // Its one place is still asked for where it is paid by the time.
+  const where = at !== undefined && places.length < 2 ? placeName(models, at).name : places.length ? undefined : runs
+  // With one model able to run it, or none, and that one or 自动 kept, there is nothing to choose; a model kept that is
+  // no longer offered keeps the menu, to go to the one that can run it or back to 自动.
+  const fixed = able.length <= 1 && (id === '' || id === able[0]?.model.id)
+  return (
+    <div className="step-model">
+      {fixed ? (
+        <Told label={title}>{id ? name : (able[0]?.model.name ?? name)}</Told>
+      ) : (
+        <Field label={title}>
+          <Chip
+            label={<span className="card2d-value">{name}</span>}
+            title={id ? `${title}：${name}` : `${title}：自动${takes && `（${takes}）`}`}
+            wide
+          >
+            {(close) => <TaskModelChoice store={store} task={task} model={id} pick={pick} close={close} />}
+          </Chip>
+        </Field>
+      )}
+      {where === undefined ? (
+        <Field label="运行于">
+          <Chip
+            label={<span className="card2d-value">{at === undefined ? '选择位置' : placeName(models, at).name}</span>}
+            warn={at === undefined}
+            wide
+          >
+            {(close) => <PlaceChoice store={store} model={id} tier="" close={close} />}
+          </Chip>
+        </Field>
+      ) : (
+        // Its place is kept until the first check answers, so nothing moves as that comes.
+        (where || (check === undefined && able.length > 0)) && <Told label="运行于">{where}</Told>
+      )}
+    </div>
+  )
+}
+
+/**
+ * A quarter turn either way and the two mirrors of the picture as it shows, turned as `turned` already, each one change.
+ * The step turns it before it mirrors it, so a mirrored picture turns the other way round.
+ */
+function Turns({ turned: { rotate, flip }, onChange }: { turned: Turned; onChange(patch: Settings): void }) {
+  const by = (degrees: number, mirror: boolean) => onChange({ rotate: (rotate + degrees) % 360, flip: flip !== mirror })
+  return (
+    <Field label="旋转与翻转">
+      <span className="step-turns">
+        <button className="chip" onClick={() => by(flip ? 90 : 270, false)}>
+          <QuarterLeft />
+          左转 90°
+        </button>
+        <button className="chip" onClick={() => by(flip ? 270 : 90, false)}>
+          <QuarterRight />
+          右转 90°
+        </button>
+        <button className="chip" aria-label="水平翻转" data-tip="水平翻转" onClick={() => by(0, true)}>
+          <FlipAcross />
+          水平
+        </button>
+        <button className="chip" aria-label="垂直翻转" data-tip="垂直翻转" onClick={() => by(180, true)}>
+          <FlipDown />
+          垂直
+        </button>
+      </span>
+    </Field>
+  )
+}
 
 /** The kinds of field every form has: words, a number, on or off, one of some options. */
 type Plain = Extract<StepField, { type: 'text' | 'number' | 'boolean' | 'choice' }>
@@ -368,58 +437,56 @@ function SeedField({ value, onChange }: { value: number | null; onChange(value: 
 
 export type Sides = { left: number; top: number; right: number; bottom: number }
 
-/** The border an extension adds, side by side in pixels, with presets worked out from the picture it reads. */
-function PadField({
-  description,
-  pad,
-  input,
-  onChange,
-}: {
-  description: string | undefined
-  pad: Sides
-  input: StepInputSize | null
-  onChange(pad: Sides): void
-}) {
-  const w = input?.width ?? 1024
-  const h = input?.height ?? 1024
-  const set = (patch: Partial<Sides>) => onChange({ ...pad, ...patch })
-  // As wide as 16:9 at the picture's height. A picture within 2% of that already is 16:9, as its size chip calls it
-  // (shapeOf): 1344×768, the app's own 16:9, would otherwise gain 11 px a side.
-  const wide = w / h >= (0.98 * 16) / 9 ? 0 : Math.round(((h * 16) / 9 - w) / 2)
+/**
+ * The border that makes a `w`×`h` picture the smallest of `ratio` that holds it, as wide on either side; a quarter of the
+ * picture all round where it has that ratio, within 2% as its size chip calls it (`shapeOf`), so a pick always adds some.
+ */
+function padTo(ratio: number, w: number, h: number): Sides {
+  const [x, y] = Math.abs(w / h / ratio - 1) < 0.02 ? [w / 4, h / 4] : [Math.max(0, h * ratio - w) / 2, Math.max(0, w / ratio - h) / 2]
+  return { left: Math.round(x), right: Math.round(x), top: Math.round(y), bottom: Math.round(y) }
+}
+
+/** The size border `pad` makes a picture of `w`×`h`, and its ratio by name: 自由 for no border and for no such ratio. */
+function padded(pad: Sides, w: number, h: number): { wide: number; tall: number; name: string } {
+  const [wide, tall] = [w + pad.left + pad.right, h + pad.top + pad.bottom]
+  const has = (ratio: number) => Math.abs(wide - tall * ratio) <= Math.max(1, ratio)
+  return { wide, tall, name: wide === w && tall === h ? FREE : ratioThat(has, w / h, tall > wide) }
+}
+
+/** The ratio border `pad` widens a picture of `size` to, as its tile reads; null for no border and for no such ratio. */
+export function padRatio(pad: Sides, size: { width: number; height: number }): string | null {
+  const { wide, tall, name } = padded(pad, size.width, size.height)
+  return name === FREE ? null : readRatio(name, tall > wide)
+}
+
+/** The ratios to extend a picture to, of the border it has the one that makes. */
+function PadRatios({ pad, input, onChange }: { pad: Sides; input: StepInputSize | null; onChange(pad: Sides): void }) {
+  const [w, h] = [input?.width ?? 1024, input?.height ?? 1024]
+  const { wide, tall, name } = padded(pad, w, h)
   return (
-    <>
-      {description && <p className="quiet">{description}</p>}
-      <div className="pad-grid">
-        {(['left', 'top', 'right', 'bottom'] as const).map((side) => (
-          <Field key={side} label={{ left: '左', top: '上', right: '右', bottom: '下' }[side]}>
-            <span className="step-unit">
-              <NumberField value={pad[side]} min={0} max={2048} onCommit={(v) => set({ [side]: v })} />
-              <span className="step-unit-suffix">px</span>
-            </span>
-          </Field>
-        ))}
-      </div>
-      <span className="step-row pad-presets">
-        <button
-          className="chip"
-          onClick={() => set({ left: Math.round(w / 4), right: Math.round(w / 4), top: Math.round(h / 4), bottom: Math.round(h / 4) })}
-        >
-          四周各扩展 1/4
-        </button>
-        {wide > 0 ? (
-          <button className="chip" onClick={() => set({ left: wide, right: wide, top: 0, bottom: 0 })}>
-            扩展为 16:9
-          </button>
-        ) : (
-          <Unavailable look="chip" reason="unsupported" why="图片已是 16:9 或更宽">
-            扩展为 16:9
-          </Unavailable>
-        )}
-        <Reset
-          disabled={[pad.left, pad.top, pad.right, pad.bottom].every((v) => v === 0)}
-          onClick={() => set({ left: 0, right: 0, top: 0, bottom: 0 })}
-        />
-      </span>
-    </>
+    <RatioField
+      name={name}
+      aspect={w / h}
+      upright={tall > wide}
+      why={wide === tall ? '正方形不分横竖' : undefined}
+      onPick={(_, ratio) => ratio !== null && onChange(padTo(ratio, w, h))}
+      onTurn={() => onChange(padTo(tall / wide, w, h))}
+    />
+  )
+}
+
+/** The border an extension adds, side by side in pixels, for one that has to be exact. */
+function PadNumbers({ pad, onChange }: { pad: Sides; onChange(pad: Sides): void }) {
+  return (
+    <div className="pad-grid">
+      {(['left', 'top', 'right', 'bottom'] as const).map((side) => (
+        <Field key={side} label={{ left: '左', top: '上', right: '右', bottom: '下' }[side]}>
+          <span className="step-unit">
+            <NumberField value={pad[side]} min={0} max={2048} onCommit={(v) => onChange({ ...pad, [side]: v })} />
+            <span className="step-unit-suffix">px</span>
+          </span>
+        </Field>
+      ))}
+    </div>
   )
 }

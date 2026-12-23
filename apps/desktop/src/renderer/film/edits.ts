@@ -9,9 +9,11 @@ import {
   filmProse,
   filmRecords,
   readFilm,
+  restateJoins,
   restateStarts,
   shownRecord,
   type FilmEdit,
+  type JoinedShot,
 } from '@picreation/kernel/shared/film'
 
 /** What a record holds; undefined where there is no such record. */
@@ -69,6 +71,8 @@ interface Flight {
 export interface Edit {
   /** By the record's id. */
   writes: Map<string, Write>
+  /** The shots it makes one with another. */
+  joined?: JoinedShot[]
   /** When it is to be saved, in ms as `Date.now` tells them. */
   due: number
   /** When the typing it is of began, if it is of any. */
@@ -112,11 +116,23 @@ interface Placed {
 /** Whose value is to stand where both changed the same, once the person said it. */
 type Answer<T = Asked> = (clash: T) => 'mine' | 'theirs' | undefined
 
+/** What a comment holds but for where it is. */
+const withoutPlace = ({ time: _time, clip: _clip, ...said }: Record<string, unknown>) => said
+
 /** Makes the edit that turned `on` into `mine` on `theirs`, another version of the record `id`. */
-function place(id: string, on: Held, mine: Held, theirs: Held, answer: Answer<Clash> = () => undefined, touching = false): Placed {
+function place(id: string, on: Held, mine: Held, theirs: Held, answered: Answer<Clash> = () => undefined, touching = false): Placed {
   if (equal(theirs, on)) return { shown: mine, held: mine, base: theirs, goes: mine, clashes: [], waits: false }
   if (equal(mine, on)) return { shown: theirs, held: theirs, base: theirs, goes: mine, clashes: [], waits: false }
   const { type } = filmPlace(id)!
+  // Where a comment is follows from what happens to its picture. Nobody chose it, so nobody is asked about it, and it brings
+  // back no comment that the other side deleted.
+  const wasOnlyPlaced = (params: Held) => !!params && equal(withoutPlace(params), withoutPlace(on ?? {}))
+  const placed = ({ path: [field] }: Clash) => {
+    if (type !== 'review') return undefined
+    if (field === undefined) return !theirs && wasOnlyPlaced(mine) ? 'theirs' : !mine && wasOnlyPlaced(theirs) ? 'mine' : undefined
+    return field === 'time' || field === 'clip' ? 'mine' : undefined
+  }
+  const answer: Answer<Clash> = (clash) => answered(clash) ?? placed(clash)
   const whole = (): Placed => {
     const clash = { path: [], field: '', base: on, mine, theirs }
     const said = answer(clash)
@@ -126,7 +142,7 @@ function place(id: string, on: Held, mine: Held, theirs: Held, answer: Answer<Cl
   // Frames counted at another rate are other frames, so then no number goes from one version to another.
   const rates = new Set([on, mine, theirs].flatMap((params) => params?.['fps'] ?? []))
   if (rates.size > 1 && counts(on, mine) && counts(on, theirs)) return whole()
-  const [was, my, their] = type === 'cut' && rates.size === 1 ? alike(on, mine, theirs) : [on, mine, theirs]
+  const [was, my, their] = type === 'shot' || (type === 'cut' && rates.size === 1) ? alike(type, on, mine, theirs) : [on, mine, theirs]
   const how = { prose: filmProse[type] ?? [], touching }
   const clashes: Clash[] = []
   const beside = (side: 'mine' | 'theirs') =>
@@ -149,11 +165,16 @@ function place(id: string, on: Held, mine: Held, theirs: Held, answer: Answer<Cl
   return { shown, held, base, goes, clashes, waits: type === 'cut' && clashes.some(({ field }) => !how.prose.includes(field)) }
 }
 
-/** Three versions of a cut with every start nobody moved said one way, whichever clip each of them says it by. */
-function alike(on: Held, mine: Held, theirs: Held): Held[] {
+/**
+ * Three versions of a record, so said that nobody is asked about what nobody chose: a shot has all that were joined to it by
+ * either, and a cut has every start nobody moved said one way, whichever clip each of them says it by.
+ */
+function alike(type: 'shot' | 'cut', on: Held, mine: Held, theirs: Held): Held[] {
   if (!on || !mine || !theirs) return [on, mine, theirs]
   const node = (params: Held) => ({ params }) as NodeRecord
-  const [was, my] = restateStarts([node(on), node(mine)], [node(on), node(theirs)])
+  const first = node(on)
+  if (type === 'shot') return [...restateJoins([first, node(mine)], [first, node(theirs)]).map(({ params }) => params), theirs]
+  const [was, my] = restateStarts([first, node(mine)], [first, node(theirs)])
   const [same, their] = restateStarts([was, node(theirs)], [was, my])
   return [same.params, my.params, their.params]
 }
@@ -178,8 +199,14 @@ function carry(id: string, write: Write, on: 'base' | 'sent' | 'guess' | 'certai
   return { ...place(id, base, shown, now, answer, doubt), doubt, isUnclear }
 }
 
-/** One's own deletion of what others changed, which the person is asked about as a whole. */
-const isDeletion = ({ clash }: Asked): boolean => clash.path.length === 0 && clash.mine === undefined
+/**
+ * Whether the person is asked about something `edit` stands or falls with: a record it deletes and others changed, or
+ * either of two shots it makes one.
+ */
+const isWhole = ({ joined = [] }: Edit, { clash: { path, mine } }: Asked): boolean =>
+  path.length === 0
+    ? mine === undefined
+    : path.length === 2 && path[0] === 'shots' && joined.some(({ shot, to }) => path[1] === shot || path[1] === to)
 
 /**
  * Has an edit that asks something take in a later one that changes what it asks about, with those that one was made
@@ -188,7 +215,7 @@ const isDeletion = ({ clash }: Asked): boolean => clash.path.length === 0 && cla
 function gather(edits: Edit[]): boolean {
   for (const [first, edit] of edits.entries()) {
     const { flight, clashes = [], writes } = edit
-    if (flight || clashes.some(isDeletion)) continue
+    if (flight || clashes.some((asked) => isWhole(edit, asked))) continue
     const last = edits.findLastIndex(({ met }, i) => i > first && clashes.some(({ id }) => met?.has(id)))
     const [later, records] = [[] as Edit[], new Set<string>()]
     for (const one of edits.slice(first + 1, last + 1).reverse()) {
@@ -207,6 +234,7 @@ function gather(edits: Edit[]): boolean {
           had.mine = place(id, write.base, write.mine, had.mine).shown
         } else writes.set(id, write)
       }
+      if (one.joined) edit.joined = [...(edit.joined ?? []), ...one.joined]
       edit.due = Math.max(edit.due, one.due)
       edits.splice(edits.indexOf(one), 1)
     }
@@ -291,11 +319,13 @@ function layOnce(edits: Edit[], nodes: Nodes, rev: number, answer: Answer = () =
       steps.set(id, { from, to: next.held })
       shown.set(id, placed.shown)
     }
+    // Two shots become one as a whole: with half of that saved, words would be there twice, or cards without their shot.
+    if (edit.joined && (clashes.length || met.size)) waits = true
     Object.assign(edit, { clashes, met })
     delete edit.flight
     delete edit.goes
     if (!waits) {
-      edit.goes = { put: [], remove: [] }
+      edit.goes = { put: [], remove: [], ...(edit.joined && { joined: edit.joined }) }
       for (const [id, { from, to }] of steps) {
         saved.set(id, to)
         // An edit can leave a record as it is shown and yet have it stored, as another cut does the first one.
@@ -395,7 +425,7 @@ export function settle(edits: Edit[], nodes: Nodes, rev: number, asked: readonly
   const isIn = (all: readonly Asked[], clash: Asked) => all.some((one) => isSame(one, clash) && equal(one.clash.base, clash.clash.base))
   const others = edits.flatMap(({ clashes }) => clashes ?? []).filter((clash) => !isIn(asked, clash))
   const isThere = (a: Asked, b: Asked) => a.id === b.id && equal(a.clash.path, b.clash.path)
-  const left = edits.filter((edit) => whose === 'mine' || !edit.clashes?.some((clash) => isDeletion(clash) && isIn(asked, clash)))
+  const left = edits.filter((edit) => whose === 'mine' || !edit.clashes?.some((clash) => isWhole(edit, clash) && isIn(asked, clash)))
   edits.splice(0, edits.length, ...left)
   return lay(edits, nodes, rev, (clash) => {
     if (isIn(asked, clash)) return whose

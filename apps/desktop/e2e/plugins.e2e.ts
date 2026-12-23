@@ -306,10 +306,11 @@ async function editPicture(window: Page, name: string) {
   await window.keyboard.press('e')
 }
 
-/** Adds the edit step `name` from the timeline's menu. */
+/** Takes an edit tool from its page rail. Fixture steps without a group are under 更多. */
 async function addStep(window: Page, name: string) {
-  await window.locator('.timeline .chip').click()
-  await window.getByRole('menuitemradio', { name }).click()
+  const rail = window.locator('.edit-page').getByRole('navigation', { name: '编辑工具' })
+  await rail.getByRole('button', { name: '更多' }).click()
+  await window.getByRole('menuitem', { name }).click()
 }
 
 test("a step's plugin draws its panel, and one that throws gives way to the generated form, which says so", async () => {
@@ -317,7 +318,7 @@ test("a step's plugin draws its panel, and one that throws gives way to the gene
   try {
     const window = await app.firstWindow()
     await editPicture(window, '灯塔')
-    const panel = window.locator('.step-panel')
+    const panel = window.getByRole('complementary', { name: '编辑面板' })
     await addStep(window, '自带面板')
     await expect(panel.getByText('插件自己的强度')).toBeVisible()
     await addStep(window, '出错的面板')
@@ -338,7 +339,9 @@ test('a picture keeps a step whose plugin was removed, shown as a missing-plugin
     const window = await first.app.firstWindow()
     await editPicture(window, '灯塔')
     await addStep(window, '自带面板')
-    await expect(window.locator('.timeline-steps .step-card:not(.base) .step-name')).toHaveText(['自带面板'])
+    // A tool in the hand is no step yet: the first thing set makes it one.
+    await window.getByRole('complementary', { name: '编辑面板' }).getByRole('slider').press('ArrowRight')
+    await expect(window.getByRole('list', { name: '编辑步骤' })).toContainText('自带面板')
   } finally {
     await first.app.close()
   }
@@ -348,15 +351,14 @@ test('a picture keeps a step whose plugin was removed, shown as a missing-plugin
     const window = await second.app.firstWindow()
     await node(window, '灯塔').click()
     await window.keyboard.press('e')
-    await window.getByRole('button', { name: '未安装', exact: true }).click()
-    const panel = window.locator('.step-panel')
-    await expect(panel).toContainText('插件「test.steps」，安装后恢复')
-    await expect(panel.locator('.bar-status')).toHaveText('插件「test.steps」未安装')
-    // A test's kernel has no signed catalog to install from, so the card says so instead of offering to install.
-    await expect(panel).toContainText('还没有读到插件目录')
-    await expect(panel.getByRole('button', { name: '安装', exact: true })).toHaveCount(0)
-    await panel.getByRole('button', { name: '删除', exact: true }).click()
-    await expect(window.locator('.timeline-steps .step-card:not(.base)')).toHaveCount(0)
+    const row = window.getByRole('list', { name: '编辑步骤' })
+    const card = row.locator('.state-card').filter({ hasText: '缺少插件' })
+    await card.locator('.state-open').click()
+    const panel = window.getByRole('complementary', { name: '编辑面板' })
+    await expect(panel).toContainText('未安装：插件「test.steps」，安装后恢复')
+    await card.getByRole('button', { name: '更多' }).click()
+    await window.getByRole('menuitem', { name: '移除' }).click()
+    await expect(card).toHaveCount(0)
   } finally {
     await second.app.close()
   }

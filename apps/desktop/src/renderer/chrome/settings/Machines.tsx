@@ -65,7 +65,7 @@ export function NextTry({ state, now }: { state: MachineState; now: number }) {
   return (
     <span className="machine-tip" data-tip={state.retries > 0 ? `下次重连，已重试 ${state.retries} 次` : '下次重连'}>
       <Chip tone="warn" icon={<Clock />}>
-        <span className="ui-mono">{seconds > 0 ? `${seconds} 秒` : '重连中'}</span>
+        <span className="ui-digits">{seconds > 0 ? `${seconds} 秒` : '重连中'}</span>
       </Chip>
     </span>
   )
@@ -560,7 +560,7 @@ function MachineCard({ m, keyProtection, now, store }: { m: MachineInfo; keyProt
       </span>
       <BillingSettings m={m} store={store} />
       {m.transport.kind === 'ssh' && (
-        <Stat label="数据文件夹" mono>
+        <Stat label="数据文件夹" code>
           <span className="machine-folder">
             <Folder />
             {m.transport.dataDir}

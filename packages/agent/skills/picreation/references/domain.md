@@ -42,14 +42,24 @@ A line feeds the picture it leaves into the run of the picture it reaches, in on
 
 A picture offers only the sockets its model can use. A new line into a socket that takes one replaces the line there, in the same step; the tool's answer names the line it replaced. A line carries what its source shows, after the source's edit steps, so a new result upstream puts the pictures downstream out of date.
 
+## Shots of a film
+
+A project can hold a film, whose episodes each have a script, a storyboard of shots and a cut. A picture on the canvas can be for one shot (镜头). A shot can have several pictures, and every result of each is a version (版本) of it.
+
+- A picture for a shot with an empty prompt of its own follows the shot: it runs with what the storyboard says of it and of the people, places and props bound to it, whatever that says by then. Its own prompt takes the place of all that, so leave it empty unless something else is wanted.
+- A shot shows one version, the one in use (使用中). A video made from the picture in use takes its place once it is there. Until then, and for any other new version, the film shows what it showed.
+- The first cut follows the storyboard until somebody edits it. In every cut a shot's clip plays the version in use, unless one was kept there (锁定版本). A new result is therefore in the film without anything done to the cut.
+- A new video of a shot starts in the film's shape and as long as the shot. Give it a size or a length only when the person asks for one.
+
 ## Edit steps
 
 After a picture is made it can go through edit steps, in order, left to right on its timeline:
 
 - inpaint (局部重绘): redraws a painted area, with its own prompt and strength;
 - outpaint (扩图): adds pixels on each side and draws them to fit;
+- crop (裁剪): crops, turns and flips;
 - upscale (放大): enlarges by a factor of 1 to 4, adding detail by its strength (0 only resizes);
-- adjust (裁剪与调整): crop, turn, flip, brightness, contrast and saturation;
+- tone (调整): brightness, contrast and saturation;
 - and the steps plugins add.
 
 Steps change nothing in place. Each reads the output of the step before it and writes its own, so a step can be changed, turned off, moved or removed, and only the steps after it run again. The canvas and every line leaving the picture see the last output. Making a picture again runs its steps that are on after it, in the same run, and its estimate includes them. A video has no edit steps.

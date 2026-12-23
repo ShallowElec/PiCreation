@@ -1,13 +1,14 @@
 import { z } from 'zod'
 import { call, type CallTable } from '../rpc'
 import type { FilmJob, FilmPreflight } from '../filmExport'
-import { cutSchema } from '../timeline'
+import { storedCutSchema } from '../timeline'
 
 const job = z.string().min(1).max(128)
 const saved = z.strictObject({
   documentId: z.string().min(1),
   episodeId: z.string().min(1),
-  cut: cutSchema,
+  /** As it is stored, so that it is the one the caller sees; what its clips play is worked out from the document. */
+  cut: storedCutSchema,
 })
 const output = saved.extend({
   format: z.enum(['mp4', 'webm']),

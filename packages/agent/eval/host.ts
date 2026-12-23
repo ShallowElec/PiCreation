@@ -88,7 +88,7 @@ export const TOOLS = [
     'edit_steps',
     '改编辑步骤',
     'edit',
-    'Add, change or remove edit steps (inpaint, outpaint, upscale, adjust) on pictures. Does not run them.',
+    'Add, change or remove edit steps (inpaint, outpaint, crop, upscale, tone) on pictures. Does not run them.',
     object({ items, add: { type: 'object', description: 'kind and its settings' }, remove: string }, ['items']),
   ),
   tool(

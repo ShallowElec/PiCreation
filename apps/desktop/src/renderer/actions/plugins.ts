@@ -5,6 +5,7 @@
  */
 import type { CatalogPlugin, PluginCatalogInfo, PluginInfo } from '@picreation/kernel/shared/api'
 import { placeOf, readImage } from '@picreation/kernel/shared/image'
+import { stepsOf } from '@picreation/kernel/shared/steps'
 import { repairPrompt, type Failing } from '../agent/repair'
 import { api } from '../bridge'
 import { holds, type State, type Store } from '../store'
@@ -33,7 +34,9 @@ function lostWith(state: State, p: Pick<PluginInfo, 'id'>): string {
     const place = model && placeOf(state.backend, model)
     return place !== undefined && ids.has(place)
   }).length
-  const edited = Object.values(state.doc.nodes).filter((n) => readImage(n)?.steps.some((step) => step.kind.startsWith(`${p.id}:`))).length
+  const edited = Object.values(state.doc.nodes).filter((n) =>
+    stepsOf(readImage(n) ?? { steps: [] }).some((step) => step.kind.startsWith(`${p.id}:`)),
+  ).length
   if (cards || edited) {
     const affected = [cards && `${cards} 张卡片暂不能生成`, edited && `${edited} 张卡片的编辑步骤将缺少`].filter(Boolean).join('，')
     return `：${affected}`

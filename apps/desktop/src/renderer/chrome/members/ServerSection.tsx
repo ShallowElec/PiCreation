@@ -121,7 +121,7 @@ export function ServerSection({ store }: { store: Store }) {
               >
                 −
               </IconButton>
-              <span className="ui-mono">{minutes} 分钟</span>
+              <span className="ui-digits">{minutes} 分钟</span>
               <IconButton
                 label={`多 ${STEP} 分钟`}
                 small
