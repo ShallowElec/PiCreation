@@ -213,7 +213,7 @@ export class Comfy {
     for (;;) {
       try {
         if (follow.signal.aborted) throw follow.signal.reason
-        follow.progress({ phase: '正在重新连接 ComfyUI' })
+        follow.progress({ phase: '连接中断，正在重连' })
         await this.json('/queue', undefined, AbortSignal.timeout(SOCKET_OPEN_MS))
         return await this.#pickUp(queued, follow)
       } catch (error) {
@@ -263,7 +263,10 @@ export class Comfy {
       const history = await this.json<Record<string, History>>(`/history/${queued.prompt}`)
       if (history[queued.prompt]) return imagesOf(history[queued.prompt]!)
       const queue = await this.json<{ queue_running: unknown[][]; queue_pending: unknown[][] }>('/queue')
-      if ([...queue.queue_running, ...queue.queue_pending].some((item) => item[1] === queued.prompt)) return await watch.images()
+      const holds = (items: unknown[][]) => items.some((item) => item[1] === queued.prompt)
+      // It says that it started a workflow only once, so one already running would read as waiting until its next step.
+      if (holds(queue.queue_running)) follow.progress({ phase: '生成中' })
+      if (holds([...queue.queue_running, ...queue.queue_pending])) return await watch.images()
       // It may have finished between the two looks, leaving the queue for the history.
       const again = await this.json<Record<string, History>>(`/history/${queued.prompt}`)
       return again[queued.prompt] ? imagesOf(again[queued.prompt]!) : null

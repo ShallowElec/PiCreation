@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest'
+import type { Progress } from '@picreation/plugin-api'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Comfy } from './client.ts'
 
 class Socket {
@@ -80,6 +81,62 @@ describe('the ComfyUI client', () => {
     await expect(run).rejects.toBe(reason)
     expect(Socket.latest?.close).toHaveBeenCalledOnce()
     vi.unstubAllGlobals()
+  })
+
+  describe('once the connection to a running workflow is lost', () => {
+    /** A run in the moment its connection drops, on a network that takes what is posted and answers nothing else. */
+    const lost = async (signal = new AbortController().signal) => {
+      vi.useFakeTimers()
+      vi.stubGlobal('WebSocket', Socket)
+      const posted: [string, unknown][] = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string, { method, body }: { method?: string; body?: string } = {}) => {
+          if (method !== 'POST') throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENETUNREACH' } })
+          if (!url.endsWith('/prompt')) posted.push([new URL(url).pathname, JSON.parse(body!)])
+          return Response.json({ prompt_id: 'p-1' })
+        }),
+      )
+      const phases: unknown[] = []
+      let ended: unknown = 'not yet'
+      const progress = ({ phase }: Progress) => void phases.push(phase)
+      new Comfy('http://comfy.test', () => {}).run({}, { signal, progress }, () => {}).catch((error: unknown) => (ended = error))
+      Socket.latest!.send('open')
+      await vi.advanceTimersByTimeAsync(0)
+      Socket.latest!.send('close')
+      await vi.advanceTimersByTimeAsync(0)
+      return { posted, phases, ended: () => ended }
+    }
+
+    afterEach(() => {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    })
+
+    it('tries for a minute, saying so, then ends', async () => {
+      const { phases, ended } = await lost()
+      await vi.advanceTimersByTimeAsync(58_000)
+      expect(ended()).toBe('not yet')
+      expect(phases.at(-1)).toBe('连接中断，正在重连')
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(ended()).toMatchObject({
+        message: '与 ComfyUI 的连接断开，60 秒内没有恢复，请检查网络后重试',
+        code: 'comfy_connection_lost',
+      })
+    })
+
+    it('ends at once when it is cancelled, and calls the workflow off', async () => {
+      const cancel = new AbortController()
+      const reason = new Error('cancelled')
+      const { posted, ended } = await lost(cancel.signal)
+      cancel.abort(reason)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(ended()).toBe(reason)
+      expect(posted).toEqual([
+        ['/queue', { delete: ['p-1'] }],
+        ['/interrupt', { prompt_id: 'p-1' }],
+      ])
+    })
   })
 
   it('clamps valid ComfyUI progress and ignores invalid progress without losing the outputs', async () => {

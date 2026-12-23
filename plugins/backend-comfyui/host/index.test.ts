@@ -684,21 +684,44 @@ describe('the ComfyUI backend', () => {
     })
   })
 
-  it('goes on with a workflow after the connection dropped', async () => {
-    const ends = playsOut(fake, OUTPUT)
+  it('goes on with a workflow after the connection dropped, and says so meanwhile', async () => {
     fake.play = (queued) => {
       fake.queue.queue_running = [[1, queued.prompt]]
       fake.drop(queued.client)
     }
     // It ends once it is listened to again: by then the queue has been asked for the second time.
+    const ends = ({ prompt, client }: Queued) => {
+      fake.history[prompt] = { outputs: OUTPUT, status: { status_str: 'success', messages: [] } }
+      fake.send(client, { type: 'executing', data: { node: null, prompt_id: prompt } })
+    }
     let asked = 0
     fake.before = (r) => {
       if (r.path === '/queue' && ++asked === 2) setImmediate(() => ends(fake.queued[0]!))
     }
     const backend = await backendOn(fake.url)
-    const run = backend.generate(await requestFor({ model: 'sd_xl_base_1.0.safetensors' }), job().context)
+    const { context, progress } = job()
+    const run = backend.generate(await requestFor({ model: 'sd_xl_base_1.0.safetensors' }), context)
     await expect(run).resolves.toMatchObject({ outputs: [{ width: 96, height: 64 }] })
     expect(fake.queued).toHaveLength(1)
+    // Neither hung while it is lost, nor waiting for its turn once it is found running.
+    expect(progress.map((p) => p.phase)).toEqual(['排队中', '连接中断，正在重连', '排队中', '生成中', '取回结果'])
+  })
+
+  // As the app says a program ended, with its last lines (processes.ts), which are Python's own.
+  it.each([
+    [
+      '显卡驱动版本过低，请更新驱动后重启 ComfyUI',
+      'RuntimeError: The NVIDIA driver on your system is too old (found version 11040). Please update your GPU driver',
+    ],
+    ['ComfyUI 无法启动，请在「引擎与平台」中检查', "ModuleNotFoundError: No module named 'torchsde'"],
+  ])('says 「%s」 of its own ComfyUI that does not start', async (message, line) => {
+    const said = `ComfyUI 已退出（代码 1）\nTraceback (most recent call last):\n${line}`
+    const { managed } = ownComfy(undefined, () => {
+      throw new Error(said)
+    })
+    const backend = await backendOn(undefined, [], managed)
+    const run = backend.generate(await requestFor({ model: 'sd_xl_base_1.0.safetensors' }), { ...job().context, credentials: {} })
+    await expect(run).rejects.toMatchObject({ message, code: 'comfy_start', said })
   })
 
   it.each([
