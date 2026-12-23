@@ -378,6 +378,14 @@ describe('EditSteps.check', () => {
   it.each<[string, { cost: Cost; then?: Cost }, Cost[], string | undefined]>([
     ['comes to what was shown goes on', { cost: dollars(0.04) }, [dollars(0.08)], undefined],
     ['comes to more than was shown is stopped', { cost: dollars(0.04) }, [dollars(0.04)], '重试约 US$0.08。运行前显示的是 US$0.04'],
+    ['reads a file a little larger than planned goes on', { cost: dollars(0.0408) }, [dollars(0.08)], undefined],
+    ['reads one larger than that is stopped', { cost: dollars(0.041) }, [dollars(0.08)], '重试约 US$0.082。运行前显示的是 US$0.08'],
+    [
+      'comes to a sum that reads as the one shown is stopped',
+      { cost: dollars(0.0022) },
+      [dollars(0.0042)],
+      '重试约 US$0.004。运行前显示的价格更低',
+    ],
     ['costs money and was shown no price is stopped', { cost: dollars(0.04) }, [], '重试约 US$0.08。运行前未显示价格'],
     [
       'goes to a server that expects to charge more at the same rate goes on',
@@ -390,7 +398,7 @@ describe('EditSteps.check', () => {
     const checkTask = async () => ({ ok: true, ...price })
     const steps = editSteps({ 'cut.plan': () => ({ output: { width: 1024, height: 768 }, calls }) }, { checkTask })
     const [check] = await steps.check({ ...job([step('s')]), named: { s: { places: {}, cost } } })
-    expect([check?.blocker, check?.retry?.cost]).toEqual([blocker, blocker && dollars(0.08)])
+    expect([check?.blocker, check?.retry?.cost]).toEqual([blocker, blocker && dollars(price.cost.amount * 2)])
   })
 
   it('gives as its time the backends’ estimates of the plan’s engine calls, one after another, each variant counted', async () => {

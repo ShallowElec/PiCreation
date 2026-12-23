@@ -616,7 +616,7 @@ export class EditSteps implements StepRuns {
       const refused = results.find((r) => !r.ok)
       const costs = sumCosts(plan.calls.flatMap((c, i) => callCost(c, results[i] ?? {})))
       const now = plan.calls.flatMap((c, i) => callCost(c, results[i]?.then ? { cost: results[i].then } : (results[i] ?? {})))
-      const dearer = named && (results.find((r) => r.dearer)?.dearer ?? pastShown(now, named.cost))
+      const dearer = named && (results.find((r) => r.dearer)?.dearer ?? pastShown(now, named.cost, costs))
       const timed = plan.calls.flatMap((c, i) => callSeconds(c, results[i] ?? {}))
       const runs = results
         .flatMap((r) => (r.runs ? [r.runs] : []))
@@ -809,12 +809,24 @@ function splitKind(kind: string): [string, string] {
 const callCost = (c: PlannedCall, checked: Pick<CheckResult, 'cost'>): Cost[] =>
   checked.cost ? [{ ...checked.cost, amount: checked.cost.amount * (c.count ?? 1) }] : []
 
-/** What changed where a step comes to `now`, more than the `told` its run was started at; undefined where it does not. */
-const pastShown = (now: Cost[], told: Cost[]): CallCheck['dearer'] =>
+/** How far past the price shown a step may come: a file is often made a little larger or longer than the step before it planned. */
+const LEEWAY = 1.02
+
+/**
+ * What changed where a step comes to `now`, more than the `told` its run was started at; undefined where it does not.
+ * `said` is what the person reads that it costs now.
+ */
+function pastShown(now: Cost[], told: Cost[], said: Cost[]): CallCheck['dearer'] {
+  const agreed = told.map((c) => ({ ...c, amount: c.amount * LEEWAY }))
   // Sums of the same prices may differ in their last digits.
-  unpaid(now, told).some((c) => c.amount > 1e-9)
-    ? { why: told.length ? `运行前显示的是 ${told.map(money).join(' + ')}` : '运行前未显示价格' }
-    : undefined
+  if (!unpaid(now, agreed).some((c) => c.amount > 1e-9)) return undefined
+  if (!told.length) return { why: '运行前未显示价格' }
+  const was = list(told)
+  return { why: was === list(said) ? '运行前显示的价格更低' : `运行前显示的是 ${was}` }
+}
+
+/** `costs` as the person reads them together. */
+const list = (costs: Cost[]) => costs.map(money).join(' + ')
 
 /** The offer to run a step again for `costs`; none in two currencies, which the plain 重试 names once the page checked it. */
 const retryAt = (to: string | undefined, costs: Cost[], places: NamedPlaces): Pick<StepCheck, 'retry'> =>
