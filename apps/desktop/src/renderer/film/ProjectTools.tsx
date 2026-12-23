@@ -1,4 +1,3 @@
-import { activeEpisode } from '@picreation/kernel/shared/film'
 import type { StoryDraft } from '@picreation/kernel/shared/story'
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -10,8 +9,7 @@ import { holds, useStore, type Store } from '../store'
 import { saveAll } from '../unsaved'
 import { Library } from './Library'
 import { ShotPanel } from './ShotPanel'
-import { StoryHistory } from './StoryHistory'
-import { useFilm, type FilmEditor } from './project'
+import type { FilmEditor } from './project'
 import './project.css'
 
 /**
@@ -51,50 +49,28 @@ export function SaveProblem({ editor }: { editor: FilmEditor }) {
   )
 }
 
-/** The button in the head of 剧本 or 分镜 that opens what goes with the page, and the drawer it opens. */
-export function ProjectTools({
-  store,
-  story,
-  shotId,
-  onLocate,
-}: {
-  store: Store
-  story: StoryDraft
-  shotId?: string
-  onLocate(start: number, end: number): void
-}) {
-  const editor = useFilm(store)
+/** 选片 in the head of 分镜, and the drawer it opens over the page. */
+export function ProjectTools({ store, editor, story, shotId }: { store: Store; editor: FilmEditor; story: StoryDraft; shotId?: string }) {
   const readonly = useStore(store, (s) => !holds(s, 'edit'))
-  const mode = useStore(store, (s) => s.workspace)
   const away = useStore(store, (s) => s.place.place !== 'canvas')
   const runs = useStore(store, (s) => s.runs)
   const doc = useStore(store, (s) => s.doc)
-  const [panel, setPanel] = useState<'history' | 'shots' | 'references'>()
+  const [panel, setPanel] = useState<'shots' | 'references'>()
   const [focus, setFocus] = useState<string>()
-  const count = activeEpisode(editor.film).suggestions?.length ?? 0
   const failed = [...runs.values()].filter((run) => run.state === 'failed' && doc.nodes[run.node]?.params['shotId']).length
   const close = () => setPanel(undefined)
-  const open = async (next: typeof panel) => {
+  const open = async () => {
     if ((await saveAll()).length) return
     setFocus(shotId)
-    setPanel(next === panel ? undefined : next)
+    setPanel(panel ? undefined : 'shots')
   }
   return (
     <>
-      {mode === 'script' ? (
-        <button type="button" className="story-btn sm" onClick={() => void open('history')}>
-          <icon.Clock />
-          <span>版本与建议</span>
-          {count > 0 && <b>{count}</b>}
-        </button>
-      ) : (
-        <button type="button" className="story-btn sm" onClick={() => void open('shots')}>
-          <icon.Film />
-          <span>选片</span>
-          {failed > 0 && <b>{failed} 失败</b>}
-        </button>
-      )}
-      {editor.status === 'conflict' && !away && createPortal(<SaveProblem editor={editor} />, document.body)}
+      <button type="button" className="story-btn sm" onClick={() => void open()}>
+        <icon.Film />
+        <span>选片</span>
+        {failed > 0 && <b>{failed} 失败</b>}
+      </button>
       {panel &&
         createPortal(
           <div
@@ -108,21 +84,6 @@ export function ProjectTools({
             }}
           >
             <button type="button" className="film-dismiss" aria-label="关闭面板" onClick={close} />
-            {panel === 'history' && (
-              <div className="film-history-drawer">
-                <StoryHistory
-                  film={editor.film}
-                  story={story}
-                  readOnly={readonly}
-                  onChange={editor.change}
-                  onClose={close}
-                  onLocate={(a, b) => {
-                    close()
-                    onLocate(a, b)
-                  }}
-                />
-              </div>
-            )}
             {panel === 'shots' && (
               <ShotPanel
                 store={store}

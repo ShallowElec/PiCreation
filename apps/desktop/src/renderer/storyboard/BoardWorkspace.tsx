@@ -1,12 +1,13 @@
 /**
  * Storyboard workspace: three layouts (list default, balanced grid, horizontal strip with collapsible duration ruler),
- * merged view settings popover, direct prose editing without layout reflow, optional right-hand detail panel and real
+ * merged view settings popover, direct prose editing without layout reflow, the selected shot's details at the right and real
  * canvas-linked thumbnails. Never requires shot numbers or optional fields.
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { OpenFilm } from '@picreation/kernel/shared/film'
-import { useCallback, useEffect, useId, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { Flyout } from '../chrome/Flyout'
+import { SidePanel } from '../chrome/SidePanel'
 import { Item } from '../chrome/ViewMenu'
 import * as icon from '../icons'
 import { Card, Chip, Status } from '../ui/labels'
@@ -52,6 +53,7 @@ export function BoardWorkspace({
   filter,
   tools,
   detailShotId,
+  detailOpen,
   firstShotId,
   rulerOpen,
   importOpen,
@@ -62,6 +64,7 @@ export function BoardWorkspace({
   onToggleHideNotes,
   onChangeFilter,
   onSelectDetail,
+  onDetail,
   onToggleRuler,
   onToggleImport,
   onChangeImported,
@@ -92,7 +95,10 @@ export function BoardWorkspace({
   filter: BoardFilter
   /** What stands before the page's one bright button. */
   tools: ReactNode
+  /** The shot selected. */
   detailShotId: string | null
+  /** Whether the panel at the right shows it. */
+  detailOpen: boolean
   /** The empty shot the board was begun with: its words take the keys as it comes. */
   firstShotId?: string | undefined
   rulerOpen: boolean
@@ -103,7 +109,8 @@ export function BoardWorkspace({
   onToggleHideStills(): void
   onToggleHideNotes(): void
   onChangeFilter(filter: BoardFilter): void
-  onSelectDetail(shotId: string | null): void
+  onSelectDetail(shotId: string): void
+  onDetail(open: boolean): void
   onToggleRuler(): void
   onToggleImport(): void
   onChangeImported(value: string): void
@@ -167,7 +174,7 @@ export function BoardWorkspace({
           type="button"
           className={`still-box${media.kind === 'ref' ? ' ref' : ''}${media.url ? '' : refStatus.needsAttention ? ' missing' : ''}`}
           aria-label={linkedId ? `定位镜头 ${num} 到画布` : `查看镜头 ${num} 详情`}
-          onClick={() => (linkedId ? onLocateCanvas(linkedId) : onSelectDetail(shot.id))}
+          onClick={() => (linkedId ? onLocateCanvas(linkedId) : showDetail(shot.id))}
         >
           {media.url ? (
             <ShotThumbImage key={media.url} src={media.url} alt={`镜头 ${num}`} fallback="暂无画面" />
@@ -214,7 +221,7 @@ export function BoardWorkspace({
             <Chip key={`${text}-${idx}`}>{text}</Chip>
           ))}
           {showInlineGap && (
-            <button type="button" className="shot-gap-action" onClick={() => onSelectDetail(shot.id)}>
+            <button type="button" className="shot-gap-action" onClick={() => showDetail(shot.id)}>
               <icon.Alert />
               <span>{refStatus.label}</span>
             </button>
@@ -258,7 +265,7 @@ export function BoardWorkspace({
             <Item
               onClick={() => {
                 closeShotMenu()
-                onSelectDetail(shot.id)
+                showDetail(shot.id)
               }}
             >
               编辑详情
@@ -366,10 +373,9 @@ export function BoardWorkspace({
     )
   }
 
-  const toggleDetail = (event: MouseEvent, shot: StoryShot) => {
-    // The row it is in would select the shot again.
-    event.stopPropagation()
-    onSelectDetail(shot.id === detailShotId ? null : shot.id)
+  const showDetail = (shotId: string) => {
+    onSelectDetail(shotId)
+    onDetail(true)
   }
 
   const shotProps = (shot: StoryShot, index: number) => ({
@@ -477,9 +483,9 @@ export function BoardWorkspace({
             {shot.duration.trim() && <span className="sec-quiet mono">{formatDuration(shot.duration)}</span>}
             <button
               type="button"
-              className={selected ? 'story-btn xs quiet active' : 'story-btn xs quiet'}
-              aria-pressed={selected}
-              onClick={(event) => toggleDetail(event, shot)}
+              className={selected && detailOpen ? 'story-btn xs quiet active' : 'story-btn xs quiet'}
+              aria-pressed={selected && detailOpen}
+              onClick={() => (selected && detailOpen ? onDetail(false) : showDetail(shot.id))}
             >
               详情
             </button>
@@ -505,9 +511,9 @@ export function BoardWorkspace({
             {shot.duration.trim() && <span className="sec-quiet mono">{formatDuration(shot.duration)}</span>}
             <button
               type="button"
-              className={selected ? 'story-btn xs quiet active' : 'story-btn xs quiet'}
-              aria-pressed={selected}
-              onClick={(event) => toggleDetail(event, shot)}
+              className={selected && detailOpen ? 'story-btn xs quiet active' : 'story-btn xs quiet'}
+              aria-pressed={selected && detailOpen}
+              onClick={() => (selected && detailOpen ? onDetail(false) : showDetail(shot.id))}
             >
               详情
             </button>
@@ -554,9 +560,9 @@ export function BoardWorkspace({
             {shot.duration.trim() && <span className="sec-quiet mono">{formatDuration(shot.duration)}</span>}
             <button
               type="button"
-              className={selected ? 'story-btn xs quiet active' : 'story-btn xs quiet'}
-              aria-pressed={selected}
-              onClick={(event) => toggleDetail(event, shot)}
+              className={selected && detailOpen ? 'story-btn xs quiet active' : 'story-btn xs quiet'}
+              aria-pressed={selected && detailOpen}
+              onClick={() => (selected && detailOpen ? onDetail(false) : showDetail(shot.id))}
             >
               详情
             </button>
@@ -618,8 +624,14 @@ export function BoardWorkspace({
     )
   }
 
+  const closeDetail = () => onDetail(false)
   const renderDetailPanel = () => {
-    if (!detailShot) return null
+    if (!detailShot)
+      return (
+        <SidePanel label="镜头详情" name="镜头详情" close={closeDetail}>
+          <span className="detail-muted">未选择镜头</span>
+        </SidePanel>
+      )
     const num = shotDisplayNumber(detailShot, detailIndex)
     const linkedId = linked(detailShot.id)
     const linkedMedia = linkedId ? resolveShotMedia(doc, detailShot, linkedId) : null
@@ -627,228 +639,209 @@ export function BoardWorkspace({
     const refStatus = shotRefStatus(detailShot, validChoiceIds, film)
 
     return (
-      <aside className="board-detail-panel" aria-label="镜头详情">
-        <header className="board-detail-head">
-          <h3>
-            <span className="mono story-num">{num}</span>
-            <span>镜头详情</span>
-          </h3>
-          <div className="story-inline-row">
-            {linkedId && (
+      <SidePanel label="镜头详情" name={`镜头 ${num}`} close={closeDetail}>
+        <div className="detail-grid-2">
+          <label className="detail-field">
+            <span>镜号</span>
+            <input
+              aria-label="镜号"
+              placeholder="默认按顺序"
+              readOnly={!mayEdit}
+              value={detailShot.number}
+              onChange={(event) => onUpdateShot(detailShot.id, { number: event.target.value })}
+            />
+          </label>
+          <label className="detail-field">
+            <span>时长</span>
+            <input
+              aria-label="时长"
+              placeholder="选填"
+              readOnly={!mayEdit}
+              value={detailShot.duration}
+              onChange={(event) => onUpdateShot(detailShot.id, { duration: event.target.value })}
+            />
+          </label>
+          <label className="detail-field">
+            <span>景别</span>
+            <input
+              aria-label="景别"
+              placeholder="选填"
+              readOnly={!mayEdit}
+              list={sizesId}
+              value={detailShot.size ?? ''}
+              onChange={(event) => onUpdateShot(detailShot.id, { size: event.target.value })}
+            />
+            <datalist id={sizesId}>
+              {SHOT_SIZES.map((option) => (
+                <option key={option} value={option} />
+              ))}
+            </datalist>
+          </label>
+          <label className="detail-field">
+            <span>运镜</span>
+            <input
+              aria-label="运镜"
+              placeholder="选填"
+              readOnly={!mayEdit}
+              list={movesId}
+              value={detailShot.camera ?? ''}
+              onChange={(event) => onUpdateShot(detailShot.id, { camera: event.target.value })}
+            />
+            <datalist id={movesId}>
+              {CAM_MOVES.map((option) => (
+                <option key={option} value={option} />
+              ))}
+            </datalist>
+          </label>
+          <label className="detail-field">
+            <span>人物</span>
+            <input
+              aria-label="人物"
+              placeholder="选填"
+              readOnly={!mayEdit}
+              value={detailShot.people}
+              onChange={(event) => onUpdateShot(detailShot.id, { people: event.target.value })}
+            />
+          </label>
+          <label className="detail-field">
+            <span>场景</span>
+            <input
+              aria-label="场景"
+              placeholder="选填"
+              readOnly={!mayEdit}
+              value={detailShot.scene}
+              onChange={(event) => onUpdateShot(detailShot.id, { scene: event.target.value })}
+            />
+          </label>
+          <label className="detail-field full">
+            <span>声音</span>
+            <input
+              aria-label="声音"
+              placeholder="对白、旁白或环境音"
+              readOnly={!mayEdit}
+              value={detailShot.sound}
+              onChange={(event) => onUpdateShot(detailShot.id, { sound: event.target.value })}
+            />
+          </label>
+          <label className="detail-field full">
+            <span>参考说明</span>
+            <input
+              aria-label="参考说明"
+              placeholder="选填"
+              readOnly={!mayEdit}
+              value={detailShot.references}
+              onChange={(event) => onUpdateShot(detailShot.id, { references: event.target.value })}
+            />
+          </label>
+        </div>
+
+        <section className="detail-section" aria-label="参考图">
+          <div className="detail-sec-head">
+            <span>参考图</span>
+            {refStatus.staleIds.length > 0 ? (
+              <div className="story-inline-row">
+                <Status tone="warn">参考图已失效</Status>
+                {editable && (
+                  <button
+                    type="button"
+                    className="story-btn xs warn"
+                    onClick={() => onUpdateShot(detailShot.id, { imageIds: detailShot.imageIds.filter((id) => validChoiceIds.has(id)) })}
+                  >
+                    移除失效参考图
+                  </button>
+                )}
+              </div>
+            ) : refStatus.needsAttention ? (
+              <Status tone="warn">{refStatus.label}</Status>
+            ) : refStatus.validCount > 0 ? (
+              <Chip>已关联 {refStatus.validCount} 张</Chip>
+            ) : refStatus.checkedNames.length > 0 ? (
+              <Chip>已核对 {refStatus.checkedNames.join('、')}</Chip>
+            ) : (
+              <span className="detail-muted">无参考图</span>
+            )}
+          </div>
+          {editable && choices.length > 0 && (
+            <select
+              aria-label="选择参考图"
+              value=""
+              onChange={(event) => {
+                const id = event.target.value
+                if (id && !selectedRefs.has(id)) onUpdateShot(detailShot.id, { imageIds: [...detailShot.imageIds, id] })
+              }}
+            >
+              <option value="">选择参考图</option>
+              {choices
+                .filter((choice) => !selectedRefs.has(choice.id))
+                .map((choice) => (
+                  <option key={choice.id} value={choice.id}>
+                    {choice.name}
+                  </option>
+                ))}
+            </select>
+          )}
+          {detailShot.imageIds.length > 0 && (
+            <div className="detail-ref-list">
+              {detailShot.imageIds.map((id) => {
+                const choice = choices.find((item) => item.id === id)
+                return (
+                  <span key={id} className="detail-ref-chip">
+                    <span>{choice?.name ?? '图片已移除'}</span>
+                    {mayEdit && (
+                      <button
+                        type="button"
+                        aria-label={`移除参考图 ${choice?.name ?? id}`}
+                        onClick={() => onUpdateShot(detailShot.id, { imageIds: detailShot.imageIds.filter((item) => item !== id) })}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </span>
+                )
+              })}
+            </div>
+          )}
+        </section>
+
+        {linkedId && linkedMedia && (
+          <section className="detail-section" aria-label="画布关联">
+            <div className="detail-sec-head">
+              <span>画布图卡</span>
               <button type="button" className="story-btn xs quiet" onClick={() => onLocateCanvas(linkedId)}>
                 定位到画布
               </button>
-            )}
-            <button type="button" className="icon-button small" aria-label="关闭详情" onClick={() => onSelectDetail(null)}>
-              <icon.Close size={14} />
-            </button>
-          </div>
-        </header>
-
-        <div className="board-detail-body">
-          <div className="detail-grid-2">
-            <label className="detail-field">
-              <span>镜号</span>
-              <input
-                aria-label="镜号"
-                placeholder="默认按顺序"
-                readOnly={!mayEdit}
-                value={detailShot.number}
-                onChange={(event) => onUpdateShot(detailShot.id, { number: event.target.value })}
-              />
-            </label>
-            <label className="detail-field">
-              <span>时长</span>
-              <input
-                aria-label="时长"
-                placeholder="选填"
-                readOnly={!mayEdit}
-                value={detailShot.duration}
-                onChange={(event) => onUpdateShot(detailShot.id, { duration: event.target.value })}
-              />
-            </label>
-            <label className="detail-field">
-              <span>景别</span>
-              <input
-                aria-label="景别"
-                placeholder="选填"
-                readOnly={!mayEdit}
-                list={sizesId}
-                value={detailShot.size ?? ''}
-                onChange={(event) => onUpdateShot(detailShot.id, { size: event.target.value })}
-              />
-              <datalist id={sizesId}>
-                {SHOT_SIZES.map((option) => (
-                  <option key={option} value={option} />
-                ))}
-              </datalist>
-            </label>
-            <label className="detail-field">
-              <span>运镜</span>
-              <input
-                aria-label="运镜"
-                placeholder="选填"
-                readOnly={!mayEdit}
-                list={movesId}
-                value={detailShot.camera ?? ''}
-                onChange={(event) => onUpdateShot(detailShot.id, { camera: event.target.value })}
-              />
-              <datalist id={movesId}>
-                {CAM_MOVES.map((option) => (
-                  <option key={option} value={option} />
-                ))}
-              </datalist>
-            </label>
-            <label className="detail-field">
-              <span>人物</span>
-              <input
-                aria-label="人物"
-                placeholder="选填"
-                readOnly={!mayEdit}
-                value={detailShot.people}
-                onChange={(event) => onUpdateShot(detailShot.id, { people: event.target.value })}
-              />
-            </label>
-            <label className="detail-field">
-              <span>场景</span>
-              <input
-                aria-label="场景"
-                placeholder="选填"
-                readOnly={!mayEdit}
-                value={detailShot.scene}
-                onChange={(event) => onUpdateShot(detailShot.id, { scene: event.target.value })}
-              />
-            </label>
-            <label className="detail-field full">
-              <span>声音</span>
-              <input
-                aria-label="声音"
-                placeholder="对白、旁白或环境音"
-                readOnly={!mayEdit}
-                value={detailShot.sound}
-                onChange={(event) => onUpdateShot(detailShot.id, { sound: event.target.value })}
-              />
-            </label>
-            <label className="detail-field full">
-              <span>参考说明</span>
-              <input
-                aria-label="参考说明"
-                placeholder="选填"
-                readOnly={!mayEdit}
-                value={detailShot.references}
-                onChange={(event) => onUpdateShot(detailShot.id, { references: event.target.value })}
-              />
-            </label>
-          </div>
-
-          <section className="detail-section" aria-label="参考图">
-            <div className="detail-sec-head">
-              <span>参考图</span>
-              {refStatus.staleIds.length > 0 ? (
-                <div className="story-inline-row">
-                  <Status tone="warn">参考图已失效</Status>
-                  {editable && (
-                    <button
-                      type="button"
-                      className="story-btn xs warn"
-                      onClick={() => onUpdateShot(detailShot.id, { imageIds: detailShot.imageIds.filter((id) => validChoiceIds.has(id)) })}
-                    >
-                      移除失效参考图
-                    </button>
-                  )}
-                </div>
-              ) : refStatus.needsAttention ? (
-                <Status tone="warn">{refStatus.label}</Status>
-              ) : refStatus.validCount > 0 ? (
-                <Chip>已关联 {refStatus.validCount} 张</Chip>
-              ) : refStatus.checkedNames.length > 0 ? (
-                <Chip>已核对 {refStatus.checkedNames.join('、')}</Chip>
+            </div>
+            <div className="detail-linked-card">
+              {linkedMedia.kind === 'linked' && linkedMedia.url ? (
+                <ShotThumbImage key={linkedMedia.url} src={linkedMedia.url} alt={linkedMedia.name ?? `镜头 ${num}`} fallback="暂无画面" />
               ) : (
-                <span className="detail-muted">无参考图</span>
+                <span className="story-thumb-empty">画布待生成</span>
               )}
             </div>
-            {editable && choices.length > 0 && (
-              <select
-                aria-label="选择参考图"
-                value=""
-                onChange={(event) => {
-                  const id = event.target.value
-                  if (id && !selectedRefs.has(id)) onUpdateShot(detailShot.id, { imageIds: [...detailShot.imageIds, id] })
-                }}
-              >
-                <option value="">选择参考图</option>
-                {choices
-                  .filter((choice) => !selectedRefs.has(choice.id))
-                  .map((choice) => (
-                    <option key={choice.id} value={choice.id}>
-                      {choice.name}
-                    </option>
-                  ))}
-              </select>
-            )}
-            {detailShot.imageIds.length > 0 && (
-              <div className="detail-ref-list">
-                {detailShot.imageIds.map((id) => {
-                  const choice = choices.find((item) => item.id === id)
-                  return (
-                    <span key={id} className="detail-ref-chip">
-                      <span>{choice?.name ?? '图片已移除'}</span>
-                      {mayEdit && (
-                        <button
-                          type="button"
-                          aria-label={`移除参考图 ${choice?.name ?? id}`}
-                          onClick={() => onUpdateShot(detailShot.id, { imageIds: detailShot.imageIds.filter((item) => item !== id) })}
-                        >
-                          ×
-                        </button>
-                      )}
-                    </span>
-                  )
-                })}
-              </div>
-            )}
           </section>
+        )}
 
-          {linkedId && linkedMedia && (
-            <section className="detail-section" aria-label="画布关联">
-              <div className="detail-sec-head">
-                <span>画布图卡</span>
-                <button type="button" className="story-btn xs quiet" onClick={() => onLocateCanvas(linkedId)}>
-                  定位到画布
-                </button>
-              </div>
-              <div className="detail-linked-card">
-                {linkedMedia.kind === 'linked' && linkedMedia.url ? (
-                  <ShotThumbImage key={linkedMedia.url} src={linkedMedia.url} alt={linkedMedia.name ?? `镜头 ${num}`} fallback="暂无画面" />
-                ) : (
-                  <span className="story-thumb-empty">画布待生成</span>
-                )}
-              </div>
-            </section>
-          )}
-
-          {detailShot.source.trim() && (
-            <section className="detail-section" aria-label="原文来源">
-              <div className="detail-sec-head">
-                <span>原文来源</span>
-                <button type="button" className="story-btn xs quiet" onClick={() => onLocateScript(detailShot.id)}>
-                  定位原文
-                </button>
-              </div>
-              <p className="detail-source-text">{detailShot.source}</p>
-            </section>
-          )}
-
-          {mayEdit && (
-            <div className="detail-danger-foot">
-              <button type="button" className="story-btn sm danger" onClick={() => onRemoveShot(detailShot, detailIndex)}>
-                <icon.Trash />
-                <span>删除镜头</span>
+        {detailShot.source.trim() && (
+          <section className="detail-section" aria-label="原文来源">
+            <div className="detail-sec-head">
+              <span>原文来源</span>
+              <button type="button" className="story-btn xs quiet" onClick={() => onLocateScript(detailShot.id)}>
+                定位原文
               </button>
             </div>
-          )}
-        </div>
-      </aside>
+            <p className="detail-source-text">{detailShot.source}</p>
+          </section>
+        )}
+
+        {mayEdit && (
+          <div className="detail-danger-foot">
+            <button type="button" className="story-btn sm danger" onClick={() => onRemoveShot(detailShot, detailIndex)}>
+              <icon.Trash />
+              <span>删除镜头</span>
+            </button>
+          </div>
+        )}
+      </SidePanel>
     )
   }
 
@@ -1005,6 +998,12 @@ export function BoardWorkspace({
                   {applying ? '添加中…' : linkedCount > 0 ? `添加其余 ${unlinkedCount} 镜` : '添加到画布'}
                 </button>
               )}
+
+              {!detailOpen && plan.shots.length > 0 && (
+                <icon.IconButton label="展开镜头详情" onClick={() => onDetail(true)}>
+                  <icon.SidePanel />
+                </icon.IconButton>
+              )}
             </div>
           </header>
 
@@ -1148,7 +1147,7 @@ export function BoardWorkspace({
         </section>
       </div>
 
-      {renderDetailPanel()}
+      {detailOpen && plan.shots.length > 0 && renderDetailPanel()}
     </main>
   )
 }

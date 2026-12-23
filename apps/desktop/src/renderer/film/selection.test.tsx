@@ -91,7 +91,6 @@ const pages: Record<Workspace, { choose(shown: Shown, id: string): Promise<void>
   },
   board: {
     choose: async (shown, id) => {
-      if (!id) return shown.click('关闭详情')
       await shown.click(`镜头 ${id.slice(1)} 更多操作`)
       await shown.click('编辑详情')
     },
@@ -155,7 +154,6 @@ it.each<[string, string[], string[][]]>([
     [['photo'], [], [], ['photo']],
   ],
   ['a shot let go of on the canvas is on every page', ['board:s2', 'canvas:', 'board', 'edit'], [['s2'], [], [], []]],
-  ['a shot let go of on 分镜 is on every page', ['canvas:c2', 'board:', 'edit', 'canvas'], [['c2'], [], [], []]],
   ['a shot let go of in 剪辑 is on every page', ['canvas:c2', 'edit:', 'canvas', 'board'], [['c2'], [], [], []]],
 ])('%s', async (_, steps, seen) => {
   const store = filmStore()
@@ -168,6 +166,23 @@ it.each<[string, string[], string[][]]>([
     selected.push(pages[workspace].selected(shown, store))
   }
   expect(selected).toEqual(seen)
+})
+
+it('× closes the details of a shot on 分镜, which stays selected, and the head opens them again', async () => {
+  const store = filmStore()
+  store.set({ workspace: 'board', focusShot: 's2' })
+  const shown = mount(<Page store={store} />)
+  const details = () => [shown.headings().includes('镜头 2'), ...pages.board.selected(shown, store)]
+  const seen = [details()]
+  for (const press of ['关闭镜头详情', '展开镜头详情']) {
+    await shown.click(press)
+    seen.push(details())
+  }
+  expect(seen).toEqual([
+    [true, 's2'],
+    [false, 's2'],
+    [true, 's2'],
+  ])
 })
 
 it.each<[string, Workspace, string]>([

@@ -5,6 +5,7 @@ import { api } from '../bridge'
 import { Header } from '../chrome/Header'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
+import { useFilm } from './project'
 import { ProjectTools } from './ProjectTools'
 
 vi.hoisted(() => {
@@ -58,7 +59,8 @@ it('使用 in 设定与素材 has the canvas show the card it adds, once the pag
 
 it('选片 has the canvas show the card asked for', async () => {
   const store = atShot()
-  const page = mount(<ProjectTools store={store} story={{ title: '潮汐来信', script: '', shots: [] }} onLocate={() => undefined} />)
+  const Head = () => <ProjectTools store={store} editor={useFilm(store)} story={{ title: '潮汐来信', script: '', shots: [] }} />
+  const page = mount(<Head />)
   await page.click('选片')
   await page.click('查看画布图')
   expect(store.state).toMatchObject({ workspace: 'canvas', showNode: 'held' })

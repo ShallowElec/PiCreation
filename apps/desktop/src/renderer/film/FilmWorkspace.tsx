@@ -4,6 +4,7 @@ import { activeCut, activeEpisode, filmId, replaceEpisode, reviewFrame, type Epi
 import { pictureLength, sourceSchema, type Cut, type FilmSource, type FilmClip, type SoundClip } from '@picreation/kernel/shared/timeline'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type PointerEvent, type DragEvent } from 'react'
 import { api, randomId } from '../bridge'
+import { SidePanel } from '../chrome/SidePanel'
 import * as icon from '../icons'
 import { covered } from '../modal'
 import { goTo } from '../pages'
@@ -25,6 +26,7 @@ import { Timeline } from './Timeline'
 import { Versions } from './Versions'
 import './workspace.css'
 
+/** What the panel at the right shows: what is selected, else one of the others until something is. */
 type Panel = 'inspector' | 'versions' | 'settings'
 const audioUrl = (s: FilmSource) => assetUrl(s.asset)
 const positions = new WeakMap<Store, Map<string, number>>()
@@ -80,7 +82,8 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const mayTranscribe = useStore(store, (s) => !s.server && holds(s, 'own') && holds(s, 'run') && holds(s, 'edit'))
   const readOnly = !mayEdit || editor.closed.has(filmId('cut', episode.id, cut.id))
-  const [panel, setPanel] = useState<Panel>()
+  const [asked, setAsked] = useState<Panel>('inspector')
+  const side = usePanel(store, 'right')
   const library = usePanel(store, 'left')
   const setLibrary = (open: boolean) => openPanel(store, 'left', open)
   const [dropTarget, setDropTarget] = useState<string>()
@@ -106,6 +109,8 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     ofShot?.clip ??
     cut.clips.find((c) => (focusShot === undefined ? c.id === begun : c.shotId === focusShot))
   )?.id
+  // With nothing selected it shows the settings of the cut itself.
+  const panel = side ? (asked === 'inspector' && !selected ? 'settings' : asked) : undefined
   const select = (id: string | undefined, shot = cut.clips.find((c) => c.id === id)?.shotId) => chooseShot(store, shot ?? null, id)
   const pause = useCallback(() => {
     setPlaying(false)
@@ -185,19 +190,25 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   }
   const jump = (id: string | undefined) => {
     select(id)
-    setPanel(id ? 'inspector' : undefined)
+    setAsked('inspector')
     if (!id) return
     const match = ranges.find((s) => s.clip.id === id) ?? [...cut.sounds, ...cut.captions].find((s) => s.id === id)
     if (match) seek(match.start)
   }
-  const toggle = (section: Panel) => {
-    setPanel(panel === section ? undefined : section)
+  const show = (section: Panel) => {
+    setAsked(section)
+    openPanel(store, 'right', true)
   }
+  const closeSide = () => {
+    setAsked('inspector')
+    openPanel(store, 'right', false)
+  }
+  const toggle = (section: Panel) => (panel === section ? closeSide() : show(section))
   const saveAs = () => {
     if (readOnly) return
     const copy = { ...cut, id: randomId(), name: '剪辑 ' + (episode.cuts.length + 1) }
     void changeEpisode({ ...episode, cuts: [...episode.cuts, copy], activeCut: copy.id })
-    setPanel('versions')
+    show('versions')
   }
   const assemble = () => {
     try {
@@ -250,7 +261,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
         setFrame(length)
       }
     }
-    setPanel('inspector')
+    setAsked('inspector')
   }
   const nextMissing = () => {
     const at = placeholders.findIndex((c) => c.id === selected)
@@ -323,7 +334,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     const caption = { id: randomId(), text: '', start, frames: end - start, review: true }
     update({ ...cut, captions: [...cut.captions, caption] })
     select(caption.id)
-    setPanel('inspector')
+    show('inspector')
   }
   const split = () => {
     if (!range || frame === range.start) {
@@ -369,7 +380,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
         if (key === 's' && e.shiftKey) saveAs()
         else return
       } else if (key === 'escape') {
-        if (panel) setPanel(undefined)
+        if (side) closeSide()
         else setLibrary(false)
         pause()
       } else if (key === ' ' && !(e.target instanceof HTMLButtonElement)) play()
@@ -388,7 +399,6 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       else if (key === 'c' && !readOnly) split()
       else if (key === 'b') setLibrary(!library)
       else if (key === 'r' && !readOnly) replace()
-      else if (key === 'v') setPanel(undefined)
       else if ((key === '[' || key === ']') && !readOnly && range && frame > range.start) {
         if (key === ']') edit({ type: 'rippleTrim', clip: range.clip.id, frames: frame - range.start })
         else {
@@ -469,6 +479,11 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
           版本与审阅{reviewCount > 0 && <b>{reviewCount}</b>}
         </button>
         {own && <ExportButton store={store} readOnly={readOnly} empty={!length} onOpen={() => void showExport()} />}
+        {!side && (
+          <icon.IconButton label="展开检视器" onClick={() => show('inspector')}>
+            <icon.SidePanel />
+          </icon.IconButton>
+        )}
       </div>
       <div className="film-upper">
         {library && (
@@ -563,21 +578,19 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
           </div>
         </section>
         {panel === 'inspector' && selected && (
-          <>
-            <Inspector
-              cut={cut}
-              selected={selected}
-              onChange={update}
-              onEdit={edit}
-              readOnly={readOnly}
-              onShot={() => showShot(selected)}
-              onClose={() => setPanel(undefined)}
-              takes={episode.takes}
-              soundSources={film.materials.map((material) => material.source)}
-              {...(own ? { onDetachAudio: detachAudio } : {})}
-              {...(mayTranscribe ? { onTranscribe: transcribe } : {})}
-            />
-          </>
+          <Inspector
+            cut={cut}
+            selected={selected}
+            onChange={update}
+            onEdit={edit}
+            readOnly={readOnly}
+            onShot={() => showShot(selected)}
+            onClose={closeSide}
+            takes={episode.takes}
+            soundSources={film.materials.map((material) => material.source)}
+            {...(own ? { onDetachAudio: detachAudio } : {})}
+            {...(mayTranscribe ? { onTranscribe: transcribe } : {})}
+          />
         )}
         {panel === 'versions' && (
           <Versions
@@ -593,80 +606,76 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
               void changeEpisode({ ...episode, activeCut: target.id })
               setFrame(Math.min(at, pictureLength(target)))
             }}
-            onClose={() => setPanel(undefined)}
+            onClose={closeSide}
           />
         )}
         {panel === 'settings' && (
-          <aside className="film-settings">
-            <header>
-              <b>剪辑设置</b>
-              <button type="button" className="film-tool" onClick={() => setPanel(undefined)}>
-                关闭
-              </button>
-            </header>
-            <label>
-              分辨率
-              <select
-                disabled={readOnly}
-                value={cut.width + 'x' + cut.height}
-                onChange={(e) => {
-                  const [width, height] = e.target.value.split('x').map(Number)
-                  update({ ...cut, width: width!, height: height! })
-                }}
-              >
-                {sizes.map(([w, h]) => (
-                  <option key={w + 'x' + h} value={w + 'x' + h}>
-                    {w} × {h}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              帧率
-              <select
-                aria-label="帧率"
-                value={cut.fps}
-                disabled={readOnly || cut.locked.length > 0}
-                onChange={(e) => {
-                  try {
-                    update(changeRate(cut, Number(e.target.value)))
-                  } catch (error) {
-                    message(error)
-                  }
-                }}
-              >
-                {[24, 25, 30, 48, 50, 60].map((f) => (
-                  <option key={f}>{f}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              字幕大小
-              <input
-                disabled={readOnly}
-                type="range"
-                min={1}
-                max={12}
-                step=".1"
-                value={cut.captionSize ?? 4.4}
-                onChange={(e) => update({ ...cut, captionSize: Number(e.target.value) })}
-              />
-            </label>
-            {!readOnly && <ImportCaptions key={cut.id} cut={cut} onChange={update} />}
-            {cut.clips
-              .filter((c) => c.excluded)
-              .map((c) => (
-                <button
-                  type="button"
-                  className="film-tool"
-                  key={c.id}
+          <SidePanel label="剪辑设置" name="剪辑设置" close={closeSide}>
+            <div className="film-settings">
+              <label>
+                分辨率
+                <select
                   disabled={readOnly}
-                  onClick={() => edit({ type: 'exclude', clip: c.id, excluded: false })}
+                  value={cut.width + 'x' + cut.height}
+                  onChange={(e) => {
+                    const [width, height] = e.target.value.split('x').map(Number)
+                    update({ ...cut, width: width!, height: height! })
+                  }}
                 >
-                  恢复「{c.name}」
-                </button>
-              ))}
-          </aside>
+                  {sizes.map(([w, h]) => (
+                    <option key={w + 'x' + h} value={w + 'x' + h}>
+                      {w} × {h}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                帧率
+                <select
+                  aria-label="帧率"
+                  value={cut.fps}
+                  disabled={readOnly || cut.locked.length > 0}
+                  onChange={(e) => {
+                    try {
+                      update(changeRate(cut, Number(e.target.value)))
+                    } catch (error) {
+                      message(error)
+                    }
+                  }}
+                >
+                  {[24, 25, 30, 48, 50, 60].map((f) => (
+                    <option key={f}>{f}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                字幕大小
+                <input
+                  disabled={readOnly}
+                  type="range"
+                  min={1}
+                  max={12}
+                  step=".1"
+                  value={cut.captionSize ?? 4.4}
+                  onChange={(e) => update({ ...cut, captionSize: Number(e.target.value) })}
+                />
+              </label>
+              {!readOnly && <ImportCaptions key={cut.id} cut={cut} onChange={update} />}
+              {cut.clips
+                .filter((c) => c.excluded)
+                .map((c) => (
+                  <button
+                    type="button"
+                    className="film-tool"
+                    key={c.id}
+                    disabled={readOnly}
+                    onClick={() => edit({ type: 'exclude', clip: c.id, excluded: false })}
+                  >
+                    恢复「{c.name}」
+                  </button>
+                ))}
+            </div>
+          </SidePanel>
         )}
       </div>
       <div

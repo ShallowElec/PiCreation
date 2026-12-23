@@ -260,3 +260,17 @@ it.each(['画布', '项目'])('hands the shot it was opened at on to %s while no
   await shown.click(way)
   expect(store.state).toMatchObject({ workspace: 'canvas', focusShot: 's9' })
 })
+
+it('has one panel at the right: the clip selected, the settings of the cut with none, or what its head opens', async () => {
+  const { shown } = cutPage('s3')
+  const panels = () => shown.tagged('aside').map((aside) => aside['aria-label'])
+  const seen = [panels()]
+  for (const press of ['版本与审阅', '关闭版本与审阅', '展开检视器', '剪辑设置']) {
+    await shown.click(press)
+    seen.push(panels())
+  }
+  await shown.click('关闭剪辑设置')
+  await shown.click('展开检视器')
+  await shown.fire('pointerdown', 'film-lane')
+  expect([...seen, panels()]).toEqual([['检视器'], ['版本与审阅'], [], ['检视器'], ['剪辑设置'], ['剪辑设置']])
+})

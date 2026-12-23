@@ -40,7 +40,6 @@
 }
 .film-commandbar,
 .film-transport,
-.film-settings header,
 .film-start > div,
 .film-edit-tools,
 .film-transport > div,
@@ -172,16 +171,9 @@
   color: var(--sr-star);
 }
 .film-settings {
-  display: flex;
-  flex-direction: column;
-  width: 260px;
-  background: var(--sr-s1);
-  padding: 12px 16px;
-  gap: 18px;
-  overflow: auto;
+  display: contents;
 }
-.film-settings label,
-.film-settings header {
+.film-settings label {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -231,14 +223,6 @@
 .film-workspace:has(.film-drop) [data-film-clip]:hover {
   outline: 2px solid var(--sr-star);
   outline-offset: -2px;
-}
-@media (max-width: 1170px) {
-  .film-upper:has(.film-library) .film-inspector {
-    position: absolute;
-    top: 0;
-    right: 0;
-    z-index: 6;
-  }
 }
 .film-upper > .film-library {
   border-left: none;

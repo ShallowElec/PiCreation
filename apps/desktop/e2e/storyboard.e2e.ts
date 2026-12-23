@@ -24,7 +24,7 @@ test('a scene script becomes editable text shots, then unrun canvas cards that o
     const detail = board.getByRole('complementary', { name: '镜头详情' })
     await expect(detail.getByLabel('人物')).toHaveValue('阿遥')
     await expect(detail.getByLabel('场景')).toHaveValue('海岛码头，黄昏')
-    await detail.getByRole('button', { name: '关闭详情' }).click()
+    await detail.getByRole('button', { name: '关闭镜头详情' }).click()
     await shots.first().getByLabel('画面').fill('阿遥沿海堤跑向灯塔。')
 
     await board.getByRole('button', { name: '添加到画布', exact: true }).click()

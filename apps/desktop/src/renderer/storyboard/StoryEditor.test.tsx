@@ -485,15 +485,19 @@ it.each<[string, { x: number; y: number } | null, string | undefined]>([
   expect(shown.focused()).toBe(focused)
 })
 
-it('selects the shot whose row is pressed, and lets go of it when its 详情 is pressed in', async () => {
+it('selects the shot whose row is pressed, whose 详情 then closes and opens the panel at the right', async () => {
   draftHarness.initial = { title: '', script: '', shots: ['s1', 's2'].map((id) => ({ ...makeShot({ action: id }), id })) }
   const store = storyStore()
   store.set({ workspace: 'board', focusShot: 's2' })
   const shown = mount(<StoryEditor store={store} mode="board" />)
   await shown.fire('click', 'board-row')
-  const pressed = store.state.focusShot
-  await shown.click('详情')
-  expect([pressed, store.state.focusShot]).toEqual(['s1', null])
+  const panel = () => [store.state.focusShot, ...shown.headings().filter((heading) => heading?.startsWith('镜头'))]
+  const seen = [panel()]
+  for (const press of ['详情', '详情']) {
+    await shown.click(press)
+    seen.push(panel())
+  }
+  expect(seen).toEqual([['s1', '镜头 1'], ['s1'], ['s1', '镜头 1']])
 })
 
 it('accepts custom framing and camera notes without requiring a preset or a value', async () => {
@@ -873,7 +877,7 @@ it.each([
   const store = storyStore({ document: { nodes: storedFilm({ ...emptyFilm, episodes, entities: [entity] }), edges: {} } })
   store.set({ workspace: 'board', focusShot })
   const shown = mount(headed(store, 'board'))
-  const open = shown.tagged('aside').some((aside) => aside['aria-label'] === '镜头详情')
+  const open = shown.headings().includes('镜头 1')
   await shown.click('设定与素材')
   await shown.click('设定')
   expect([open, shown.said().includes('用于此镜')]).toEqual([has, has])

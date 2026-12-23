@@ -13,11 +13,14 @@ import { send } from '../actions/commands'
 import { randomId } from '../bridge'
 import { toWorld } from '../canvas/camera'
 import type { View } from '../canvas/view'
-import { ProjectTools } from '../film/ProjectTools'
+import { useFilm } from '../film/project'
+import { ProjectTools, SaveProblem } from '../film/ProjectTools'
 import { agentAccessLabel, listAgentTokens } from '../chrome/settings/ExternalAgents'
 import { shotSettings } from '../film/shotMedia'
+import { StoryHistory } from '../film/StoryHistory'
 import * as icon from '../icons'
 import { goTo } from '../pages'
+import { openPanel, usePanel } from '../panels'
 import { chooseShot, holds, shotAmong, useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { referenceChoices } from './apply'
@@ -163,6 +166,9 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   const mayBrowseAgents = useStore(store, (s) => holds(s, onServer ? 'own' : 'admin'))
   const visible = useStore(store, (s) => s.place.place === 'canvas')
   const { film, plan, change, status, error, flush, reload, apply, linked } = useStory(store)
+  // The episode's versions, takes and drafts, which are records of their own.
+  const records = useFilm(store)
+  const side = usePanel(store, 'right')
 
   const [scriptFocus, setScriptFocus] = useState(false)
   const [showAnchors, setShowAnchors] = useState(false)
@@ -575,21 +581,31 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     })
   }
 
-  const tools = (
-    <ProjectTools
-      store={store}
-      story={plan}
-      {...(shotId ? { shotId } : {})}
-      onLocate={(start, end) => {
-        const textarea = document.querySelector<HTMLTextAreaElement>('.script-shell textarea[aria-label="剧本"]')
-        textarea?.focus()
-        textarea?.setSelectionRange(start, end)
-      }}
-    />
-  )
+  const drafts = episode.suggestions?.length ?? 0
+  const tools =
+    mode === 'script' ? (
+      <button
+        type="button"
+        className={side ? 'story-btn sm active' : 'story-btn sm'}
+        aria-expanded={side}
+        onClick={() => openPanel(store, 'right', !side)}
+      >
+        <icon.Clock />
+        <span>版本与建议</span>
+        {drafts > 0 && <b>{drafts}</b>}
+      </button>
+    ) : (
+      <ProjectTools store={store} editor={records} story={plan} {...(shotId ? { shotId } : {})} />
+    )
+  const selectInScript = (start: number, end: number) => {
+    const textarea = document.querySelector<HTMLTextAreaElement>('.script-shell textarea[aria-label="剧本"]')
+    textarea?.focus()
+    textarea?.setSelectionRange(start, end)
+  }
 
   return (
     <div className="story-workspace">
+      {records.status === 'conflict' && <SaveProblem editor={records} />}
       {status === 'conflict' && (
         <div className="story-banner warn" role="alert">
           <span>{error || '项目中的剧本和分镜已在别处更新，本地修改已保留'}</span>
@@ -699,6 +715,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             filter={boardFilter}
             tools={tools}
             detailShotId={shotId}
+            detailOpen={side}
             firstShotId={firstShot?.id}
             rulerOpen={rulerOpen}
             importOpen={importOpen}
@@ -709,6 +726,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             onToggleHideNotes={() => setHideNotes((v) => !v)}
             onChangeFilter={setBoardFilter}
             onSelectDetail={(id) => chooseShot(store, id)}
+            onDetail={(open) => openPanel(store, 'right', open)}
             onToggleRuler={() => setRulerOpen((v) => !v)}
             onToggleImport={() => setImportOpen((v) => !v)}
             onChangeImported={setImportedText}
@@ -725,6 +743,17 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             onLocateAllCanvas={locateAllOnCanvas}
             onLocateScript={locateShotInScript}
             onBackToScript={() => !busy && store.set({ workspace: 'script' })}
+          />
+        )}
+        {mode === 'script' && side && (
+          <StoryHistory
+            // What is being written there is of the episode it was opened at.
+            key={`versions ${film.activeEpisode}`}
+            editor={records}
+            story={plan}
+            readOnly={!mayEdit}
+            onClose={() => openPanel(store, 'right', false)}
+            onLocate={selectInScript}
           />
         )}
       </div>

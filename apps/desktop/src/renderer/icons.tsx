@@ -307,6 +307,14 @@ export const Fold = ({ folded }: { folded: boolean }) => (
   </Icon>
 )
 
+/** A page's right side, closed (chrome/SidePanel.tsx). */
+export const SidePanel = () => (
+  <Icon>
+    <rect x="4" y="5" width="16" height="14" rx="2.5" />
+    <path d="M14.5 5v14" />
+  </Icon>
+)
+
 /** The picture's detail layers. */
 export const Layers = () => (
   <Icon>

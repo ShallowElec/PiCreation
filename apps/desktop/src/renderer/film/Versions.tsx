@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { Cut, FilmClip, SoundClip } from '@picreation/kernel/shared/timeline'
 import { reviewFrame, type Episode, type Review } from '@picreation/kernel/shared/film'
 import { randomId } from '../bridge'
+import { SidePanel } from '../chrome/SidePanel'
 import { timecode } from './assemble'
 import './versions.css'
 
@@ -208,14 +209,8 @@ export function Versions({
     if (cut.id === active.id || (await switchCut(cut.id))) onSeek(reviewFrame(review, cut.fps))
   }
   return (
-    <aside className="film-versions" aria-label="版本与审阅">
-      <header>
-        <strong>版本与审阅</strong>
-        <button type="button" aria-label="关闭版本与审阅" onClick={onClose}>
-          ×
-        </button>
-      </header>
-      <div className="film-versions-body">
+    <SidePanel label="版本与审阅" name="版本与审阅" close={onClose}>
+      <div className="film-versions">
         <section className="film-versions-section">
           <label>
             当前版本
@@ -401,6 +396,6 @@ export function Versions({
           </p>
         )}
       </div>
-    </aside>
+    </SidePanel>
   )
 }

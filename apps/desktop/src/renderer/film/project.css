@@ -48,21 +48,6 @@ button.film-dismiss {
 .production-drawer > .film-dismiss {
   z-index: -1;
 }
-.film-history-drawer {
-  display: grid;
-  grid-template-rows: minmax(0, 1fr);
-  width: min(390px, calc(100vw - 28px));
-  min-width: 0;
-}
-.production-drawer .film-history-drawer .story-history {
-  position: relative;
-  right: 0;
-  top: 0;
-  bottom: 0;
-  width: auto;
-  border-radius: 0;
-  border-width: 0 0 0 1px;
-}
 .film-save-issue {
   position: fixed;
   top: 56px;
