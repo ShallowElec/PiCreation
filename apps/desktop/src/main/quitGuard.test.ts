@@ -321,3 +321,15 @@ it('asks once while the question is open, and lets the app quit once it was answ
   expect(q.answered()).toBe(true)
   expect(did.asked).toBe(1)
 })
+
+it('asks before a restart into an update for that once, and not beside a question still open', async () => {
+  let answer = (_: boolean) => {}
+  const { q, did } = question(new Promise((resolve) => (answer = resolve)))
+  const asking = q.ask()
+  expect([await q.ask(), q.answered()]).toEqual([false, false])
+  expect(did.asked).toBe(1)
+  answer(true)
+  expect(await asking).toBe(true)
+  expect(q.answered()).toBe(false)
+  expect(did.asked).toBe(2)
+})

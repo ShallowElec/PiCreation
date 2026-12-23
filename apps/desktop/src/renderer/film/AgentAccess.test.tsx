@@ -38,7 +38,7 @@ it('reads authorized agents only after opening and never presents them as online
   expect(page.text()).toContain('潮汐来信')
   expect(agents.list).not.toHaveBeenCalled()
 
-  await page.click('外部助手')
+  await page.click('外部 Agent')
   await vi.waitFor(() => expect(page.text()).toContain('Claude Code'))
   expect(agents.list).toHaveBeenCalledWith(false)
   expect(page.text()).toContain('仅查看')
@@ -54,7 +54,7 @@ it('reads authorized agents only after opening and never presents them as online
 
 it('does not expose another person’s Agent principals', () => {
   const page = mount(<AgentAccess store={store(['view'])} />)
-  expect(page.text()).not.toContain('外部助手')
+  expect(page.text()).not.toContain('外部 Agent')
   expect(agents.list).not.toHaveBeenCalled()
 })
 
@@ -62,7 +62,7 @@ it('refreshes the visible grants on return from external agent settings', async 
   agents.list.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'new', name: 'Codex', scopes: ['view'], expiresAt: null }])
   const current = store()
   const page = mount(<AgentAccess store={current} />)
-  await page.click('外部助手')
+  await page.click('外部 Agent')
   await page.click('管理外部 Agent')
   await page.settle(() => current.set({ place: { place: 'canvas' } }))
   expect(page.text()).toContain('Codex')
@@ -73,7 +73,7 @@ it('uses the current member account’s server list when that member has own acc
   const current = store(['view', 'own'])
   current.set({ server: { name: '创作服务器', role: 'member' } })
   const page = mount(<AgentAccess store={current} />)
-  await page.click('外部助手')
-  await vi.waitFor(() => expect(page.text()).toContain('没有已授权的外部助手'))
+  await page.click('外部 Agent')
+  await vi.waitFor(() => expect(page.text()).toContain('没有已授权的外部 Agent'))
   expect(agents.list).toHaveBeenCalledWith(true)
 })

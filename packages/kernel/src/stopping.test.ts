@@ -77,3 +77,27 @@ it.skipIf(process.platform === 'win32')(
     expect(await once(child, 'exit')).toEqual([null, 'SIGKILL'])
   },
 )
+
+it.skipIf(process.platform === 'win32')('a kernel gets through its stop although nobody is left to read what it says', async () => {
+  const program = `
+    import { setImmediate as turn } from 'node:timers/promises'
+    import { outliveReaders, stopAndExit } from ${JSON.stringify(new URL('./stopping.ts', import.meta.url).href)}
+    outliveReaders()
+    const stop = async () => {
+      for (const say of [console.log, console.log, console.error, console.error]) {
+        say('stopping')
+        await turn()
+      }
+    }
+    process.on('disconnect', () => stopAndExit(stop, console.error, async () => undefined))
+    process.send('started')
+  `
+  const child = spawn(process.execPath, ['--input-type=module', '--eval', program], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'] })
+  onTestFinished(() => void child.kill('SIGKILL'))
+  await once(child, 'message')
+  // As the death of whoever started it does.
+  child.stdout?.destroy()
+  child.stderr?.destroy()
+  child.disconnect()
+  expect(await once(child, 'exit')).toEqual([null, 'SIGKILL'])
+})

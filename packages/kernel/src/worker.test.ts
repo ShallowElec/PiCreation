@@ -1829,7 +1829,7 @@ it('logs a machine connecting as news, which leaves the count of unseen warnings
   }
 })
 
-it('runs a kernel on a server’s worker with nothing of its own machine: no machine but 服务器, no runtimes, no model scan', async () => {
+it('runs a kernel on a server’s worker with nothing of its own machine: no machine but 服务器, no runtimes, no model scan, no 素材库', async () => {
   const other = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   // A model the kernel would list from its own folder, were it to look through it.
   await mkdir(join(other, 'data', 'models'), { recursive: true })
@@ -1849,11 +1849,13 @@ it('runs a kernel on a server’s worker with nothing of its own machine: no mac
       ['machinesRename', ['server', '我的']],
       ['machinesAdd', [{ name: '机房', transport: { kind: 'direct', url: base, token: 't' }, billed: false }]],
       ['componentCheck', []],
+      ['openMaterials', []],
     ] as const)
       await expect(kernel.dispatch(name, args, {})).rejects.toMatchObject({ code: 'unavailable' })
     expect((await kernel.session()).models.models.map((m) => m.card.name)).not.toContain('here')
     expect((await kernel.session()).components).toEqual([])
-    await expect(stat(join(other, 'data', 'machines.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+    for (const name of ['machines.json', 'materials'])
+      await expect(stat(join(other, 'data', name))).rejects.toMatchObject({ code: 'ENOENT' })
   } finally {
     await kernel.close()
     await rm(other, { recursive: true, force: true })

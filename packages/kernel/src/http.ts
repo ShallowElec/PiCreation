@@ -8,10 +8,12 @@
  * on a server, to `POST /plugin-archive`, which answers `{ source }` for `installPlugin` (`Kernel.uploadPluginArchive`).
  *
  * Downloads readied by `prepareDownload` are `GET /export/<id>/<file name>`, and the small pictures of a project in the
- * library `GET /library/<key>/thumbs/<width>/<id>`, by the key `listProjects` gave it. A plugin's page module and the
+ * library `GET /library/<key>/thumbs/<width>/<id>`, by the key `listProjects` gave it. A file for 素材库 is posted to
+ * `POST /materials`, which answers `{ upload }` for `addMaterials`; its files are `GET /materials/<hash>/file`, with byte
+ * ranges, and small pictures of them `GET /materials/<hash>/thumbs/<width>`. A plugin's page module and the
  * files beside it are `GET /plugins/<id>[@<tag>]/ui/<path>`, the files `Kernel.pluginFile` allows. The skills
- * external agents are offered over MCP are also files, `GET /skills/<skill>/<path>`, for clients that install skills as
- * files.
+ * external agents are offered over MCP are also files, `GET /skills/<skill>/<path>`, and zips of a whole one,
+ * `GET /skills/<skill>.zip`, for clients that install skills as files.
  *
  * A page names its browser tab with the same id in the `x-picreation-client` header of its calls and in
  * `GET /events?client=<id>`; it counts as there while that stream is open. `POST /events` is the same stream, for a page
@@ -194,6 +196,7 @@ const TYPES: Record<string, string> = {
   ...ASSET_TYPES,
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
+  '.zip': 'application/zip',
 }
 
 const json = (res: ServerResponse, status: number, value: unknown) =>
@@ -765,10 +768,10 @@ export async function serve(
     }
   }
 
-  /** A thumbnail, or 404 when there is none; its address names its picture by hash, so it is kept for good. */
-  function thumb(res: ServerResponse, bytes: Uint8Array | null) {
-    if (!bytes) return fail(res, 404, 'no such picture')
-    res.writeHead(200, { 'content-type': TYPES['.webp'], 'cache-control': IMMUTABLE }).end(bytes)
+  /** A thumbnail, or 404 when there is none yet; its address names its picture by hash, so it is kept for good if it is `lasting`. */
+  function thumb(res: ServerResponse, bytes: Uint8Array | null | undefined, lasting = true) {
+    if (!bytes) return fail(res.setHeader('cache-control', 'no-store'), 404, 'no such picture')
+    res.writeHead(200, { 'content-type': TYPES['.webp'], 'cache-control': lasting ? IMMUTABLE : 'no-store' }).end(bytes)
   }
 
   async function picture(req: IncomingMessage, res: ServerResponse, kind: string, id: string) {
@@ -779,6 +782,21 @@ export async function serve(
     }
     const path = kernel.assetPath(id)
     if (!path || !(await sendFile(req, res, path, TYPES[extname(id)] ?? 'application/octet-stream'))) fail(res, 404, 'no such picture')
+  }
+
+  /** A file of 素材库, or a small picture of it. */
+  async function material(req: IncomingMessage, res: ServerResponse, rest: string) {
+    const [, hash = '', w] = rest.match(/^([0-9a-f]{64})\/(?:file|thumbs\/(\d+))$/) ?? []
+    if (w !== undefined) {
+      const width = Number(w)
+      const shown = isThumbWidth(width) ? await kernel.materialThumbnail(hash, width) : null
+      return thumb(res, shown?.bytes, shown?.lasting)
+    }
+    const file = await kernel.materialFile(hash)
+    // Files come from any web page, and an SVG opened by itself would run its scripts with this page's token.
+    res.setHeader('content-security-policy', "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox")
+    res.setHeader('x-content-type-options', 'nosniff')
+    if (!file || !(await sendFile(req, res, file.path, file.type))) fail(res, 404, 'no such material')
   }
 
   /** A share link's requests: the page, the share's data and pictures, and likes; all need the share's key. */
@@ -955,11 +973,13 @@ export async function serve(
       if (!allowed(res, principal, 'edit')) return
       return json(res, 200, { id: await kernel.importImage(new Uint8Array(await body(req))) })
     }
-    if (req.method === 'POST' && pathname === '/media') {
-      if (!allowed(res, principal, 'edit')) return
+    if (req.method === 'POST' && (pathname === '/media' || pathname === '/materials')) {
+      const forProject = pathname === '/media'
+      if (!allowed(res, principal, forProject ? 'edit' : 'own')) return
       if (Number(req.headers['content-length']) > BUNDLE_LIMIT) return failCall(res, 413, 'invalid', TOO_LARGE_MEDIA)
+      const file = limited(req, BUNDLE_LIMIT, TOO_LARGE_MEDIA)
       try {
-        return json(res, 200, { id: await kernel.importMedia(limited(req, BUNDLE_LIMIT, TOO_LARGE_MEDIA)) })
+        return json(res, 200, forProject ? { id: await kernel.importMedia(file) } : { upload: await kernel.uploadMaterial(file) })
       } catch (error) {
         if (error instanceof KernelError) return failCall(res, STATUS[error.code], error.code, error.message)
         if (error instanceof TooLarge) return failCall(res, 413, 'invalid', error.message)
@@ -983,9 +1003,9 @@ export async function serve(
     }
     const eventStream = pathname === '/events' && (get || req.method === 'POST')
     if (!get && !eventStream) return fail(res, 405, 'not allowed')
-    // The project library's thumbnails are by the keys `listProjects` gives, so they need what it needs.
+    // The project library's thumbnails are by the keys `listProjects` gives, so they need what it needs, as 素材库's do.
     const scope =
-      first === 'library'
+      first === 'library' || first === 'materials'
         ? 'own'
         : ['events', 'assets', 'thumbs', 'export', 'previews', 'plugins', 'skills'].includes(first ?? '')
           ? 'view'
@@ -1009,6 +1029,7 @@ export async function serve(
       const width = Number(w)
       return thumb(res, key && asset && isThumbWidth(width) ? await kernel.libraryThumbnail(key, asset, width) : null)
     }
+    if (first === 'materials' && rest) return material(req, res, rest)
     if (first === 'plugins' && rest) return pluginFile(res, rest)
     // The skills MCP offers, as files to install into an agent's client by hand.
     if (first === 'skills' && rest) {

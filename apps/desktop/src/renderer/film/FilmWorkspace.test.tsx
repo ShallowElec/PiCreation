@@ -62,7 +62,7 @@ const film = (exports: FilmExport[] = []): Film => {
     transitionFrames: 0,
     volume: 1,
   }
-  const cuts = [{ ...emptyCut('cut'), name: '初剪', clips: [clip] }]
+  const cuts = [{ ...emptyCut('cut'), name: '初剪', clips: [clip, { ...clip, id: 'ferry', name: '渡轮', source: record.video }] }]
   return { ...readFilm({}).film, episodes: [{ ...emptyEpisode('episode', '第 1 集'), cuts, activeCut: 'cut', exports }] }
 }
 const documentOf = (value: Film) => ({
@@ -94,15 +94,15 @@ const device = () => {
   return { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) }
 }
 
-/** A page of the owner's, loaded while the project's film job is `filmJob`: under way, unless it ended before. */
-function page(filmJob = job()) {
+/** A page of the owner's, loaded while the film job of the project in `dir` is `filmJob`: under way, unless it ended before. */
+function page(filmJob = job(), dir = '/projects/tide') {
   vi.spyOn(api, 'checkFilm').mockResolvedValue({ durationFrames: 48, errors: [], warnings: [] })
   vi.mocked(toast).mockClear()
   const session = {
     documentId: 'document',
     document: documentOf(film()),
     rev: 0,
-    project: { name: '潮汐来信', dir: '/projects/tide' },
+    project: { name: '潮汐来信', dir },
     runs: [],
     asks: [],
     plugins: { plugins: [] },
@@ -193,6 +193,16 @@ it('detaches the sound of a clip as soon as its video is known to have one', asy
   expect(shown.headings()).toContain('混音')
 })
 
+it('says of an export that waits for others that it is queued, with no measure of it, and lets it be cancelled', async () => {
+  const cancelFilm = vi.spyOn(api, 'cancelFilm').mockResolvedValue(undefined)
+  const shown = mount(<FilmWorkspace store={page(job({ state: 'queued', progress: 0 }))} />)
+  await shown.click('排队中')
+  expect(shown.tagged('section').map((section) => section['aria-label'])).toContain('排队中')
+  expect(shown.tagged('span').filter((span) => span.role === 'progressbar')).toEqual([])
+  await shown.click('取消')
+  expect(cancelFilm).toHaveBeenCalledWith('render')
+})
+
 it('says an export is done while its dialog is closed, and shows its record over what the window is at', async () => {
   const store = page()
   followExports(store, device())
@@ -245,6 +255,28 @@ it('tells of an export that failed while no page was open as the next one loads,
   expect([text, action?.label]).toEqual(['导出「初剪」失败：镜头「灯塔」无法读取', '重试'])
   followExports(page(failed), storage)
   expect(toast).not.toHaveBeenCalled()
+})
+
+it('offers whoever may edit a project on a server to detach a video’s sound', async () => {
+  const store = page(failed)
+  store.set({ server: { name: '书房', role: 'member' }, principal: { ...store.state.principal, scopes: ['view', 'edit'] } })
+  const shown = mount(<FilmWorkspace store={store} />)
+  await shown.click('渡轮，48 帧')
+  expect(shown.said()).toContain('分离音频')
+})
+
+it('does not tell again of the failures of two projects as the device goes from one to the other', () => {
+  const storage = device()
+  const tide = () => followExports(page(failed), storage)
+  const harbour = () => followExports(page({ ...failed, id: 'render-2' }, '/projects/harbour'), storage)
+  for (const opens of [tide, harbour]) {
+    opens()
+    expect(toast).toHaveBeenCalledOnce()
+  }
+  for (const opens of [tide, harbour]) {
+    opens()
+    expect(toast).not.toHaveBeenCalled()
+  }
 })
 
 it.each([

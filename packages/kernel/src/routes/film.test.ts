@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { Components } from '../components'
 import { fakeFfmpeg } from '../film/fakeFfmpeg'
 import { activeEpisode, emptyEpisode, filmEdit, openFilm, readFilm, replaceEpisode, type FilmExport, type OpenFilm } from '../shared/film'
@@ -29,6 +29,7 @@ const owner: Principal = {
   expiresAt: null,
 }
 const viewer: Principal = { ...owner, id: 'viewer', name: 'Viewer', kind: 'person', scopes: ['view'] }
+const editor: Principal = { ...viewer, id: 'editor', name: 'Editor', scopes: ['view', 'edit'] }
 
 const output = async () => ({
   documentId: (await kernel.session()).documentId,
@@ -218,6 +219,20 @@ it('rejects stale cut values, absent picture media and callers without the requi
   await expect(kernel.dispatch('checkFilm', [await output()], { principal: viewer })).rejects.toMatchObject({ code: 'forbidden' })
 })
 
+it('runs no FFmpeg for someone who may only look at a project on a server, though it is theirs to open', async () => {
+  const run = vi.spyOn(ProcessSupervisor.prototype, 'run')
+  const guest: Principal = { ...viewer, scopes: ['own', 'view'] }
+  await expect(kernel.dispatch('checkFilm', [await output()], { principal: guest })).rejects.toMatchObject({ code: 'forbidden' })
+  expect(run).not.toHaveBeenCalled()
+})
+
+it('says among the check’s problems that this computer has no FFmpeg', async () => {
+  vi.mocked(Components.prototype.found).mockRejectedValue(new Error('下载失败'))
+  await expect(kernel.dispatch('checkFilm', [await output()], { principal: owner })).resolves.toMatchObject({
+    errors: [{ code: 'uninstalled', message: '没有可用的 FFmpeg' }],
+  })
+})
+
 it('works on the cut it is sent, whichever episode and cut anyone has open', async () => {
   const other = { ...cut, id: 'cut-2', name: '预告片', clips: cut.clips.slice(1) }
   await save({ ...film, episodes: [...film.episodes, { ...emptyEpisode('two', '第 2 集'), cuts: [cut, other], activeCut: 'cut-2' }] })
@@ -276,7 +291,7 @@ it('has Whisper hear the part of a video that a sound at another speed plays', a
   expect(run.mock.lastCall![2].args.join(' ')).toContain(`-ss 1 -t 0.5 -i ${kernel.assetPath(asset)}`)
 })
 
-it('requires both project ownership and edit access to generate project media', async () => {
+it('requires both project ownership and edit access to export', async () => {
   const request = await output()
   for (const scope of ['own', 'edit'] as const) {
     const principal: Principal = { ...owner, scopes: ['view', scope] }
@@ -358,11 +373,11 @@ it('exports cropped video cuts with cross-cut sound and selected SRT captions fr
   expect(await stat(kernel.assetPath(record.video.asset)!)).toMatchObject({ size: expect.any(Number) })
 })
 
-it('says whether a video has a sound to detach, and when it cannot be read', async () => {
+it('tells whoever may edit whether a video has a sound to detach, and when it cannot be read', async () => {
   const asset = await media(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]))
   vi.spyOn(Components.prototype, 'found').mockResolvedValue({ path: 'ffmpeg', encoders })
   const run = vi.spyOn(ProcessSupervisor.prototype, 'run')
-  const ask = () => kernel.dispatch('filmHasSound', [asset], { principal: owner })
+  const ask = () => kernel.dispatch('filmHasSound', [asset], { principal: editor })
   const having = (...kinds: string[]) => {
     run.mockImplementation(async (_owner, _handle, _spec, onLine) => {
       onLine('stdout', JSON.stringify({ format: { duration: '5' }, streams: kinds.map((codec_type) => ({ codec_type })) }))
@@ -406,6 +421,17 @@ it('shows an export to every page, and lets only the person who started it cance
   await cancel({ ...owner, id: 'phone' })
   expect((await kernel.session()).filmJob).toMatchObject({ id: job.id, state: 'cancelled' })
   expect((await saved()).exports).toEqual([])
+})
+
+it('ends a cancelled export after 15 seconds when its FFmpeg does not stop', async () => {
+  const { job } = await exporting()
+  vi.mocked(ProcessSupervisor.prototype.stop).mockResolvedValue()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  onTestFinished(() => void vi.useRealTimers())
+  const cancelled = kernel.dispatch('cancelFilm', [job.id], { principal: owner })
+  await vi.advanceTimersByTimeAsync(15_000)
+  await cancelled
+  expect((await kernel.session()).filmJob).toMatchObject({ id: job.id, state: 'cancelled' })
 })
 
 it('does one film job at a time, and counts it as work until it ends', async () => {
@@ -461,17 +487,33 @@ it('cancels an export at once while the encoder being tried for it never answers
   expect((await kernel.session()).filmJob).toMatchObject({ id, state: 'cancelled' })
 })
 
-it('puts no film in the project of an export cancelled while its stills are copied', async () => {
+it.each([
+  ['its stills are copied', 'putFile'],
+  ['its film is taken in', 'takeFile'],
+] as const)('puts no film in the project of an export cancelled as %s', async (_, step) => {
   const { job, finish } = await exporting()
-  const { putFile } = Project.prototype
-  vi.spyOn(Project.prototype, 'putFile').mockImplementation(async function (this: Project, file) {
+  const take = Project.prototype[step] as Project['takeFile']
+  vi.spyOn(Project.prototype, step).mockImplementation(async function (this: Project, ...args: [string, AbortSignal]) {
     void kernel.dispatch('cancelFilm', [job.id], { principal: owner })
-    return putFile.call(this, file)
+    return take.apply(this, args)
   })
   finish()
   expect(await ended()).toMatchObject({ state: 'cancelled' })
   const assets = await readdir(dirname(kernel.assetPath(sources[0]!.asset)!))
   expect(assets.filter((name) => name.endsWith('.webm'))).toEqual([])
+})
+
+it('finishes an export that is cancelled once its film is in the project', async () => {
+  const { job, finish } = await exporting()
+  const { takeFile } = Project.prototype
+  vi.spyOn(Project.prototype, 'takeFile').mockImplementation(async function (this: Project, ...args) {
+    const asset = await takeFile.apply(this, args)
+    void kernel.dispatch('cancelFilm', [job.id], { principal: owner })
+    return asset
+  })
+  finish()
+  expect(await ended()).toMatchObject({ state: 'done' })
+  expect((await saved()).exports).toHaveLength(1)
 })
 
 it('says why an export failed, and leaves what the system said to the log', async () => {
