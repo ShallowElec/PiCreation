@@ -223,14 +223,15 @@ export function mount(first: ReactNode) {
       if (!target || !locked(target)) send({ type: 'click', target, timeStamp: 0 })
     })
   /**
-   * Sends event `type`, a pointer's for instance, with `init` to the element of class `at`, or else the one read out
-   * by `at`, as the page would; `own` is what the element has by then, as a video its length once its metadata loads.
+   * Sends event `type`, a pointer's for instance, with `init` to the element of class `at`, or else the one labelled
+   * `at` or the button that shows it, as the page would; `own` is what the element has by then, as a video its length once its metadata loads.
    */
   const fire = (type: string, at: string, init: object = {}, own: object = {}) =>
     act(async () => {
       const target =
         elements().find((n) => n.attrs.class?.split(' ').includes(at)) ??
-        elements().find((n) => (n.nodeName === 'BUTTON' ? name(n) : n.attrs['aria-label']) === at)
+        elements().find((n) => n.attrs['aria-label'] === at) ??
+        buttons().find((b) => name(b) === at)
       if (target) Object.assign(target, own)
       send({ type, target, timeStamp: 0, ...init })
     })
