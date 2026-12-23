@@ -5,6 +5,8 @@ import ts from 'typescript'
 import { expect, it } from 'vitest'
 
 const SOURCES = fileURLToPath(new URL('.', import.meta.url))
+/** The desktop app's main process, which tells failures in native dialogs and to the page. */
+const SHELL = fileURLToPath(new URL('../../../apps/desktop/src/main/', import.meta.url))
 /** Read by a program, an agent's model, or passing on a sentence the app made: a refused key's, a `KernelError`'s. */
 const APART = /^(mcp\/|tools\/|backend\.ts|told\.ts)/
 /** What a plugin or a program of its own said, which its card shows as it came. */
@@ -36,19 +38,27 @@ function madeOf(name: string, from: ts.Node): ts.Expression | undefined {
   return undefined
 }
 
-/** Whether `node` holds the words of a caught error as they came: its `message`, `String` of it, or `messageOf`. */
+/** Whether `node` is a caught error's `message`, or `String` of it. */
+function readsRaw(node: ts.Node): boolean {
+  if (ts.isPropertyAccessExpression(node)) {
+    let of: ts.Node = node.expression
+    while (ts.isParenthesizedExpression(of) || ts.isAsExpression(of)) of = of.expression
+    return node.name.text === 'message' && ts.isIdentifier(of) && isCaught(of.text, node)
+  }
+  if (!ts.isCallExpression(node) || node.expression.getText() !== 'String') return false
+  const [first] = node.arguments
+  return first !== undefined && ts.isIdentifier(first) && isCaught(first.text, node)
+}
+
+/** Whether `node` holds the words of a caught error as they came: read from it, or by `messageOf`. */
 const holdsRaw = (node: ts.Node, depth = 0): boolean =>
   some(node, (inner) => {
-    if (ts.isPropertyAccessExpression(inner)) {
-      let of: ts.Node = inner.expression
-      while (ts.isParenthesizedExpression(of) || ts.isAsExpression(of)) of = of.expression
-      return inner.name.text === 'message' && ts.isIdentifier(of) && isCaught(of.text, inner)
-    }
+    if (readsRaw(inner)) return true
+    if (ts.isPropertyAccessExpression(inner)) return false
     if (ts.isCallExpression(inner) && ts.isIdentifier(inner.expression)) {
-      const [first] = inner.arguments
       const { text } = inner.expression
       if (text === 'messageOf') return true
-      if (text === 'String') return first !== undefined && ts.isIdentifier(first) && isCaught(first.text, inner)
+      if (text === 'String') return false
       const called = depth > 0 ? undefined : madeOf(text, inner)
       return called !== undefined && ts.isArrowFunction(called) && !ts.isBlock(called.body) && holdsRaw(called.body, 1)
     }
@@ -57,22 +67,32 @@ const holdsRaw = (node: ts.Node, depth = 0): boolean =>
     return made !== undefined && !ts.isFunctionLike(made) && holdsRaw(made, 1)
   })
 
-/** Where `source` puts a caught error's own words into what a person reads: a sentence in Chinese, or a call's failure. */
-function rawSentences(path: string, source: string): string[] {
+/** Where in `source` a node is that `test` finds. */
+function placesOf(path: string, source: string, test: (node: ts.Node) => boolean): string[] {
   const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true)
   const found: string[] = []
   const visit = (node: ts.Node): void => {
-    const isSentence =
-      ts.isTemplateExpression(node) && [node.head, ...node.templateSpans.map((span) => span.literal)].some((part) => isChinese(part.text))
-    const text = ts.isNewExpression(node) && node.expression.getText() === 'KernelError' ? node.arguments?.[1] : undefined
-    if (
-      isSentence ? node.templateSpans.some((span) => holdsRaw(span.expression)) : text && !ts.isTemplateExpression(text) && holdsRaw(text)
-    )
-      found.push(`${path}:${file.getLineAndCharacterOfPosition(node.getStart()).line + 1}`)
+    if (test(node)) found.push(`${path}:${file.getLineAndCharacterOfPosition(node.getStart()).line + 1}`)
     ts.forEachChild(node, visit)
   }
   visit(file)
   return found
+}
+
+/** Where `source` puts a caught error's own words into what a person reads: a sentence in Chinese, or a call's failure. */
+const rawSentences = (path: string, source: string): string[] =>
+  placesOf(path, source, (node) => {
+    const isSentence =
+      ts.isTemplateExpression(node) && [node.head, ...node.templateSpans.map((span) => span.literal)].some((part) => isChinese(part.text))
+    const text = ts.isNewExpression(node) && node.expression.getText() === 'KernelError' ? node.arguments?.[1] : undefined
+    if (isSentence) return node.templateSpans.some((span) => holdsRaw(span.expression))
+    return text !== undefined && !ts.isTemplateExpression(text) && holdsRaw(text)
+  })
+
+/** Every source under `folder`, by its path there, but for tests. */
+async function* sourcesOf(folder: string): AsyncGenerator<[path: string, source: string]> {
+  for (const name of await readdir(folder, { recursive: true }))
+    if (/(?<!\.test)\.ts$/.test(name)) yield [name.replaceAll('\\', '/'), await readFile(join(folder, name), 'utf8')]
 }
 
 it.each([
@@ -90,10 +110,15 @@ it.each([
 
 it('puts no system’s own words, English and with paths in them, into a sentence for a person', async () => {
   const found: string[] = []
-  for (const name of await readdir(SOURCES, { recursive: true })) {
-    const path = name.replaceAll('\\', '/')
-    if (!/(?<!\.test)\.ts$/.test(path) || APART.test(path) || OF_PLUGINS.test(path)) continue
-    found.push(...rawSentences(path, await readFile(join(SOURCES, name), 'utf8')))
-  }
+  for await (const [path, source] of sourcesOf(SOURCES))
+    if (!APART.test(path) && !OF_PLUGINS.test(path)) found.push(...rawSentences(path, source))
+  for await (const [path, source] of sourcesOf(SHELL)) found.push(...rawSentences(path, source))
   expect(found, 'say these with `saying` or `because` (shared/reason.ts)').toEqual([])
+})
+
+// What it says goes into a dialog or a state as it is, in no sentence the rule above could find.
+it('has the shell read an error’s words only through the table', async () => {
+  const found: string[] = []
+  for await (const [path, source] of sourcesOf(SHELL)) found.push(...placesOf(path, source, readsRaw))
+  expect(found, 'tell these with `inFull` or `worded`, and log them with `messageOf`').toEqual([])
 })

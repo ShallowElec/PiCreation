@@ -428,7 +428,7 @@ export interface PluginProcess {
 export interface Plugins {
   plugins: PluginInfo[]
   /** Folders that look like plugins but cannot be used, or declarations of theirs that were left out, and why. */
-  problems: { dir: string; reason: string }[]
+  problems: { dir: string; reason: string; detail?: string }[]
   /** The kernel was started with `--allow-unlisted-plugins`, so `installPlugin` takes a folder or an archive. */
   allowsUnlisted: boolean
 }

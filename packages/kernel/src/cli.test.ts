@@ -1,4 +1,11 @@
-import { expect, expectTypeOf, it } from 'vitest'
+import { fork } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createServer, type AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { expect, expectTypeOf, it, onTestFinished } from 'vitest'
 import type { KernelReport, ShellMessage } from './cli'
 
 /** What survives the shell's IPC channel, which is JSON: no Buffer, Map, Date or other class instance. */
@@ -52,3 +59,39 @@ it('every message between the shell and the kernel is plain JSON', () => {
 it.each([...Object.values(REPORTS), ...Object.values(ANSWERS).flat()])('a $type message arrives over JSON as it was sent', (message) => {
   expect(JSON.parse(JSON.stringify(message))).toEqual(message)
 })
+
+it.each([
+  ['its data folder is inside a file', 0, 'notes.txt', '需要文件夹，不是文件', /^ENOTDIR: .*notes\.txt/],
+  ['its port is taken', 1, 'data', '端口已被其他程序占用', /^listen EADDRINUSE/],
+])(
+  'tells the shell why it cannot start as %s, in words with what the system said beside them',
+  { timeout: 30_000 },
+  async (_, ...given) => {
+    const [taken, data, message, detail] = given
+    const dir = await mkdtemp(join(tmpdir(), 'picreation-start-'))
+    const other = createServer().listen(0, '127.0.0.1')
+    await once(other, 'listening')
+    await writeFile(join(dir, 'notes.txt'), '')
+    const args = ['--port', String(taken && (other.address() as AddressInfo).port), '--data', join(dir, data, 'kernel')]
+    const kernel = fork(
+      fileURLToPath(new URL('../test/cli.mjs', import.meta.url)),
+      [...args, '--projects', join(dir, 'projects'), '--plugin-catalog', '/nowhere/catalog.json'],
+      { silent: true, env: { ...process.env, PICREATION_TOKEN: 'token' } },
+    )
+    const exited = once(kernel, 'exit')
+    onTestFinished(async () => {
+      kernel.kill('SIGKILL')
+      await exited
+      other.close()
+      await rm(dir, { recursive: true, force: true })
+    })
+    const reports: KernelReport[] = []
+    kernel.on('message', (report: KernelReport) => reports.push(report))
+    // Not before all it said was read, which its exit can come ahead of.
+    await once(kernel, 'disconnect')
+    expect((await exited)[0]).toBe(1)
+    expect(reports.filter((r) => r.type === 'failed' || r.type === 'ready')).toEqual([
+      { type: 'failed', message, detail: expect.stringMatching(detail) },
+    ])
+  },
+)

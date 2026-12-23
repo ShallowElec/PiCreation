@@ -2,11 +2,12 @@
  * Plugins the user installs: copied into the app's own plugins folder, one folder per plugin id, from a plugin folder
  * or an archive of one. What is copied is checked first, so a broken plugin never replaces a working one.
  */
-import { cp, mkdtemp, readdir, readFile, realpath, rm, stat } from 'node:fs/promises'
+import { cp, mkdtemp, readdir, realpath, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
-import { readManifest, type Manifest } from '@picreation/plugin-api'
+import type { Manifest } from '@picreation/plugin-api'
 import { extract } from './extract'
+import { manifestIn } from './plugins'
 import { KernelError } from './shared/rpc'
 
 /** The plugin folder inside what was unpacked: the top level, or its only folder. */
@@ -18,19 +19,11 @@ async function pluginRoot(dir: string): Promise<string> {
   throw new Error('里面没有找到 manifest.json')
 }
 
-/** The manifest of the plugin folder `root`; throws, saying why, when it cannot be used. */
-async function manifestOf(root: string): Promise<Manifest> {
-  const json: unknown = JSON.parse(await readFile(join(root, 'manifest.json'), 'utf8'))
-  const result = readManifest(json)
-  if (!result.ok) throw new Error(`这不是能用的插件：${result.reason}`)
-  return result.manifest
-}
-
 /** Unpacks the plugin archive at `archive` into `into`: the plugin folder inside, and its manifest, checked. */
 export async function unpackPlugin(archive: string, into: string): Promise<{ root: string; manifest: Manifest }> {
   await extract(archive, into)
   const root = await pluginRoot(into)
-  return { root, manifest: await manifestOf(root) }
+  return { root, manifest: await manifestIn(root) }
 }
 
 /** Whether `path` is `dir` or inside it, through any symlinks; nothing is inside a folder that is not there. */
@@ -61,7 +54,7 @@ export async function installPlugin(
   try {
     const { root, manifest } = (await stat(source)).isFile()
       ? await unpackPlugin(source, staging)
-      : { root: source, manifest: await manifestOf(source) }
+      : { root: source, manifest: await manifestIn(source) }
     if (taken.has(manifest.id)) throw new Error(`「${manifest.name}」和应用自带的插件同名（${manifest.id}），不能另外安装`)
     const target = join(into, manifest.id)
     await rm(target, { recursive: true, force: true })

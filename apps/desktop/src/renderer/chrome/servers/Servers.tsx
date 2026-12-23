@@ -7,6 +7,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { HostKeyInfo, SshTarget } from '@picreation/kernel/shared/calls/machines'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import {
   INVITE_LINK,
   type ServerAdded,
@@ -308,7 +309,12 @@ function Trouble({
   moving: boolean
 }) {
   const [typed, setTyped] = useState('')
-  if (problem.kind === 'unreachable') return <Problem text={`无法连接：${problem.message}`} />
+  if (problem.kind === 'unreachable')
+    return (
+      <div className="add-keys">
+        <Problem text={problem.message} detail={problem.detail} />
+      </div>
+    )
   if (problem.kind === 'protocol' || problem.kind === 'signed-out') return <Problem text={problem.message} />
   const trust = () =>
     void manage
@@ -438,12 +444,12 @@ function AddSshServer({ manage, choose }: { manage: Servers; choose: Choose }) {
   const [trusted, setTrusted] = useState(false)
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<Worded | null>(null)
   const run = (step: () => Promise<void>) => {
     setBusy(true)
     setError(null)
     step()
-      .catch((e: unknown) => setError(act.reason(e)))
+      .catch((e: unknown) => setError(act.wordsOf(e)))
       .finally(() => setBusy(false))
   }
   const type = (text: string) => {
@@ -522,7 +528,7 @@ function AddSshServer({ manage, choose }: { manage: Servers; choose: Choose }) {
           <InviteField text={text} busy={busy} onChange={setText} />
         </>
       ) : null}
-      <Problem text={error} />
+      <Problem text={error?.message} detail={error?.detail} />
       <div className="add-actions">
         {scan ? (
           <Go
@@ -548,7 +554,7 @@ function AddNetworkServer({ manage, choose }: { manage: Servers; choose: Choose 
   const [busy, setBusy] = useState(false)
   const [asked, setAsked] = useState<Exclude<ServerAdded, { state: 'added' }> | null>(null)
   const [same, setSame] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<Worded | null>(null)
   const add = (trust?: string) => {
     setBusy(true)
     setError(null)
@@ -559,7 +565,7 @@ function AddNetworkServer({ manage, choose }: { manage: Servers; choose: Choose 
         setAsked(added)
         setSame(false)
       })
-      .catch((e: unknown) => setError(act.reason(e)))
+      .catch((e: unknown) => setError(act.wordsOf(e)))
       .finally(() => setBusy(false))
   }
   return (
@@ -599,7 +605,7 @@ function AddNetworkServer({ manage, choose }: { manage: Servers; choose: Choose 
           </span>
         </>
       )}
-      <Problem text={error} />
+      <Problem text={error?.message} detail={error?.detail} />
       <div className="add-actions">
         {asked?.state === 'trust' ? (
           <Go why={same ? undefined : '先向所有者核对指纹，一致再打开上面的开关'} busy={busy} onClick={() => add(asked.presented)}>

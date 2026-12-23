@@ -26,6 +26,7 @@ import { jump, PLACE_NAMES, placeAt, type Where } from '../../places/places'
 import { Slide } from '../../places/Slide'
 import { useBackTo, useStepIn } from '../../places/stepIn'
 import { Reveal } from '../Reveal'
+import { Said } from '../../said'
 import { useStore, type State, type Store } from '../../store'
 import { toast } from '../../toast'
 import { SearchField, Switch, Tabs } from '../../ui/inputs'
@@ -339,6 +340,7 @@ function InstalledTab({ store, info, updates }: { store: Store; info: Plugins; u
                 <div className="library-text">
                   <span className="path">{p.dir}</span>
                   <small>{p.reason}</small>
+                  {p.detail && <Said text={p.detail} />}
                 </div>
               </li>
             ))}

@@ -915,7 +915,11 @@ export function activate(context) {
       })
 
       it.each([
-        ['lacks the host file its manifest names', (at: string) => rm(join(at, 'host.mjs')), 'host host.mjs does not exist'],
+        [
+          'lacks the host file its manifest names',
+          (at: string) => rm(join(at, 'host.mjs')),
+          '缺少 manifest.json 的 host 指定的文件：host.mjs',
+        ],
         [
           'fails to activate',
           (at: string) => writeFile(join(at, 'host.mjs'), `export function activate() { throw new Error('坏了') }`),

@@ -398,6 +398,46 @@ a.link {
   min-width: 0;
 }
 
+/* What the engine said opens on a line of its own, and the chips stay where they were as it does. */
+.run-status:has(> .said) {
+  flex-wrap: wrap;
+}
+
+.said {
+  display: contents;
+}
+
+.said-box {
+  flex: 1 0 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 6px 6px 6px 10px;
+  border-radius: 8px;
+  background: var(--sr-s2);
+}
+
+.said-text {
+  max-height: 120px;
+  margin: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--sr-t2);
+  font:
+    11.5px/1.5 ui-monospace,
+    Menlo,
+    Consolas,
+    'Noto Sans Mono CJK SC',
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  cursor: text;
+}
+
 /* A run under way: its progress bar takes the room its time left and its cost leave. */
 .run-status > .bar-status:has(> .ui-meter) {
   flex: 1;
@@ -4664,6 +4704,11 @@ input.number {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+/* Under a sentence in a column, 详情 is as wide as its word. */
+:is(.library-text, .pref-detail, .add-keys) > .said > .chip {
+  align-self: flex-start;
 }
 
 /* An error with a long path or a loader's message: it breaks anywhere and shows four lines, the rest in its tip. */

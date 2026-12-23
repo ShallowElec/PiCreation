@@ -19,13 +19,14 @@ import { MEDIA_ID } from '@picreation/kernel/shared/mediaId'
 import { NEW_TEXT_MODE, type TextMode } from '@picreation/kernel/shared/text'
 import type { Preferences, Settings } from '@picreation/kernel/shared/api'
 import { PAGE_LINE } from '@picreation/kernel/shared/calls/logs'
-import { inWords, UNKNOWN } from '@picreation/kernel/shared/reason'
+import { inWords, UNKNOWN, type Worded } from '@picreation/kernel/shared/reason'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import type { Declined, Unsaved, UndoOutcome } from '@picreation/kernel/shared/calls/document'
 import type { Step } from '@picreation/kernel/shared/steps'
 import { cellName } from '@picreation/kernel/shared/sweep'
 import { tidyGrowing, tidyMoves, type Move, type TidyTarget } from '@picreation/kernel/shared/tidy'
+import { takenApart } from '../../shared/failure'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import { assetsOf, namedHere, placed, settledIn, withoutSources, type Copied } from '../canvas/clipboard'
@@ -59,11 +60,18 @@ function explain(outcome: Extract<Outcome, { ok: false }>, travel: '撤销' | '�
   return '操作未生效，请重试'
 }
 
-/** Why a call to the kernel or the shell failed, without Electron's "Error invoking remote method" wrapping. */
-export function reason(error: unknown): string {
+/**
+ * Why a call to the kernel or the shell failed, with what the system said where the two are apart: the kernel sends them
+ * so, and the shell's are in one text (`inFull`), which Electron wraps in "Error invoking remote method".
+ */
+function told(error: unknown): Worded {
+  if (error instanceof KernelError) return { message: error.message, ...(error.detail !== undefined && { detail: error.detail }) }
   const text = error instanceof Error ? error.message : String(error)
-  return text.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+  return takenApart(text.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
 }
+
+/** Why a call to the kernel or the shell failed. */
+export const reason = (error: unknown): string => told(error).message
 
 /**
  * `reason` in words for the user: the kernel's and the plugins' words as they are, and in their place a system error in
@@ -73,7 +81,13 @@ export const reasonInWords = (error: unknown): string => inWords(reason(error)) 
 
 /** What 「详情」 opens beside `reasonInWords`: what the system said, as the kernel passed it on, or an error's own words left out there. */
 export const detailOf = (error: unknown): string | undefined =>
-  (error instanceof KernelError ? error.detail : undefined) ?? (reasonInWords(error) === reason(error) ? undefined : reason(error))
+  told(error).detail ?? (reasonInWords(error) === reason(error) ? undefined : reason(error))
+
+/** Both of them, for a failure told where it happened. */
+export function wordsOf(error: unknown): Worded {
+  const detail = detailOf(error)
+  return { message: reasonInWords(error), ...(detail !== undefined && { detail }) }
+}
 
 /** The page's store, once there is one (`logFrom`): what its person may do, and where a failure's toast leads. */
 let pageStore: Store | undefined

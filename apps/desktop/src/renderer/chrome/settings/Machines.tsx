@@ -31,6 +31,7 @@ import {
 } from '../../icons'
 import { isEnter } from '../../keys'
 import { OWN_MACHINE } from '../../labels'
+import { Said } from '../../said'
 import { holds, useStore, type Store } from '../../store'
 import { Card, Chip, CountBadge, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
@@ -107,24 +108,27 @@ export function GpuChips({ gpus, cuda }: { gpus: readonly { name: string; bytes:
 /**
  * An error in the kernel's words, which can hold a path or a loader's message with no place to break: it breaks anywhere
  * and shows a few lines, selectable to copy. Only when those lines cut it does its tip hold the whole of it, so a short
- * one is not said twice.
+ * one is not said twice. `detail` is what the system said of it, behind 「详情」.
  */
-export function Problem({ text }: { text: string | null | undefined }) {
+export function Problem({ text, detail }: { text: string | null | undefined; detail?: string | undefined }) {
   const [cut, setCut] = useState(false)
   if (!text) return null
   return (
-    <p
-      className="engine-problem bad machine-problem"
-      {...(cut ? { 'data-tip': text, 'aria-description': text } : {})}
-      // Measured as the pointer comes over it, at the width the tip is for. The window's tips find their control by its
-      // `data-tip` as this same event reaches the document (popover.tsx `Tips`), so the tip must be there by then.
-      onPointerOver={(e) => {
-        const over = e.currentTarget.scrollHeight > e.currentTarget.clientHeight
-        if (over !== cut) flushSync(() => setCut(over))
-      }}
-    >
-      {text}
-    </p>
+    <>
+      <p
+        className="engine-problem bad machine-problem"
+        {...(cut ? { 'data-tip': text, 'aria-description': text } : {})}
+        // Measured as the pointer comes over it, at the width the tip is for. The window's tips find their control by its
+        // `data-tip` as this same event reaches the document (popover.tsx `Tips`), so the tip must be there by then.
+        onPointerOver={(e) => {
+          const over = e.currentTarget.scrollHeight > e.currentTarget.clientHeight
+          if (over !== cut) flushSync(() => setCut(over))
+        }}
+      >
+        {text}
+      </p>
+      {detail && <Said text={detail} />}
+    </>
   )
 }
 

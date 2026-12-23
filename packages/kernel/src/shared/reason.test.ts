@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { because, DISK_FULL, inWords, messageOf, NO_ROOM } from './reason'
+import { because, DISK_FULL, inWords, messageOf, NO_ROOM, UNKNOWN, worded } from './reason'
 import { KernelError } from './rpc'
 
 const failed = (code: string, message = `${code}: it failed, open '/run/media/ming/灯塔/project.json'`) =>
@@ -30,6 +30,7 @@ it.each([
   ['ENAMETOOLONG', '名字太长'],
   ['EXDEV', '不能直接移到另一块磁盘'],
   ['EMFILE', '同时打开的文件太多，请稍后再试'],
+  ['EADDRINUSE', '端口已被其他程序占用'],
   ['ECONNREFUSED', '对方拒绝连接，服务可能没有运行'],
   ['ENETUNREACH', '网络不通，请检查网络'],
   ['EHOSTUNREACH', '网络不通，请检查网络'],
@@ -61,6 +62,27 @@ it.each([
     expect(inWords(said)).toBe(words)
 })
 
+it.each([
+  ['ERR_CONNECTION_REFUSED', '对方拒绝连接，服务可能没有运行'],
+  ['ERR_INTERNET_DISCONNECTED', '网络不通，请检查网络'],
+  ['ERR_ADDRESS_UNREACHABLE', '网络不通，请检查网络'],
+  ['ERR_CONNECTION_RESET', '连接已断开'],
+  ['ERR_CONNECTION_CLOSED', '连接已断开'],
+  ['ERR_CONNECTION_ABORTED', '连接已断开'],
+  ['ERR_EMPTY_RESPONSE', '连接已断开'],
+  ['ERR_NETWORK_CHANGED', '连接已断开'],
+  ['ERR_TIMED_OUT', '连接超时'],
+  ['ERR_CONNECTION_TIMED_OUT', '连接超时'],
+  ['ERR_NAME_NOT_RESOLVED', '找不到这个地址，请检查网络'],
+  ['ERR_PROXY_CONNECTION_FAILED', '无法连接代理，请检查代理设置'],
+  ['ERR_TUNNEL_CONNECTION_FAILED', '无法连接代理，请检查代理设置'],
+  ['ERR_CERT_AUTHORITY_INVALID', '证书无效，请检查系统时间或代理设置'],
+  ['ERR_CERT_COMMON_NAME_INVALID', '证书无效，请检查系统时间或代理设置'],
+  ['ERR_CERT_DATE_INVALID', '证书无效，请检查系统时间或代理设置'],
+])('says Chromium’s %s in words, which it tells in its message alone', (code, words) => {
+  for (const said of [new Error(`net::${code}`), `https://gpu.example.com/\n${code}`]) expect(inWords(said)).toBe(words)
+})
+
 it.each([13, 4874])('knows SQLite’s error %i for a full disk, a server’s for who only its owner can help', (errcode) => {
   const error = Object.assign(new Error('database or disk is full'), { code: 'ERR_SQLITE_ERROR', errcode })
   expect([inWords(error), inWords(error, true)]).toEqual([NO_ROOM, DISK_FULL])
@@ -89,6 +111,27 @@ it('says what failed and why, and leaves the system’s own words behind it', ()
   const error = because('无法打开项目「灯塔」', failed('EROFS'))
   expect([error.code, error.message]).toEqual(['unavailable', '无法打开项目「灯塔」：这个位置只能读，不能写入'])
   expect(messageOf(error)).toBe(`${error.message}: EROFS: it failed, open '/run/media/ming/灯塔/project.json'`)
+})
+
+const EROFS = "EROFS: it failed, open '/run/media/ming/灯塔/project.json'"
+it.each([
+  [
+    'a sentence, and what the system said behind it',
+    because('无法打开项目', failed('EROFS')),
+    '无法打开项目：这个位置只能读，不能写入',
+    EROFS,
+  ],
+  ['the words for a bare error, and all of it', failed('EROFS'), '这个位置只能读，不能写入', EROFS],
+  ['one nobody has words for, and all of it', new Error('404'), UNKNOWN, '404'],
+  ['a sentence alone', new Error('没有这台服务器'), '没有这台服务器', undefined],
+  [
+    'what a call answered, its detail and not what the process kept behind it',
+    new KernelError('unavailable', '无法打开项目', { detail: 'EROFS', cause: new Error('/srv/data') }),
+    '无法打开项目',
+    'EROFS',
+  ],
+])('tells a person %s', (_, error, message, detail) => {
+  expect(worded(error)).toEqual({ message, ...(detail && { detail }) })
 })
 
 it('says only what failed when there are no words for why, with the code of the error behind it', () => {

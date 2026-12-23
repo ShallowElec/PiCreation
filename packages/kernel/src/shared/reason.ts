@@ -15,11 +15,13 @@ const DENIED = '没有读写这个文件或文件夹的权限'
 const IN_USE = '文件正被其他程序占用'
 const CUT_OFF = '连接已断开'
 const TIMED_OUT = '连接超时'
+const REFUSED = '对方拒绝连接，服务可能没有运行'
 const NO_NETWORK = '网络不通，请检查网络'
 const NO_ADDRESS = '找不到这个地址，请检查网络'
 const BAD_CERTIFICATE = '证书无效，请检查系统时间或代理设置'
+const BAD_PROXY = '无法连接代理，请检查代理设置'
 
-/** By the code of Node, the system, OpenSSL or undici (Node's fetch). */
+/** By the code of Node, the system, OpenSSL, undici (Node's fetch) or Chromium, whose messages say `net::` before it. */
 const WORDS: Readonly<Record<string, string>> = {
   ENOENT: '找不到要用的文件或文件夹，它可能已被移走或删除',
   EACCES: DENIED,
@@ -37,7 +39,8 @@ const WORDS: Readonly<Record<string, string>> = {
   ENAMETOOLONG: '名字太长',
   EXDEV: '不能直接移到另一块磁盘',
   EMFILE: '同时打开的文件太多，请稍后再试',
-  ECONNREFUSED: '对方拒绝连接，服务可能没有运行',
+  EADDRINUSE: '端口已被其他程序占用',
+  ECONNREFUSED: REFUSED,
   ENETUNREACH: NO_NETWORK,
   EHOSTUNREACH: NO_NETWORK,
   ECONNRESET: CUT_OFF,
@@ -56,6 +59,22 @@ const WORDS: Readonly<Record<string, string>> = {
   SELF_SIGNED_CERT_IN_CHAIN: BAD_CERTIFICATE,
   UNABLE_TO_GET_ISSUER_CERT_LOCALLY: BAD_CERTIFICATE,
   UNABLE_TO_VERIFY_LEAF_SIGNATURE: BAD_CERTIFICATE,
+  ERR_CONNECTION_REFUSED: REFUSED,
+  ERR_INTERNET_DISCONNECTED: NO_NETWORK,
+  ERR_ADDRESS_UNREACHABLE: NO_NETWORK,
+  ERR_CONNECTION_RESET: CUT_OFF,
+  ERR_CONNECTION_CLOSED: CUT_OFF,
+  ERR_CONNECTION_ABORTED: CUT_OFF,
+  ERR_EMPTY_RESPONSE: CUT_OFF,
+  ERR_NETWORK_CHANGED: CUT_OFF,
+  ERR_TIMED_OUT: TIMED_OUT,
+  ERR_CONNECTION_TIMED_OUT: TIMED_OUT,
+  ERR_NAME_NOT_RESOLVED: NO_ADDRESS,
+  ERR_PROXY_CONNECTION_FAILED: BAD_PROXY,
+  ERR_TUNNEL_CONNECTION_FAILED: BAD_PROXY,
+  ERR_CERT_AUTHORITY_INVALID: BAD_CERTIFICATE,
+  ERR_CERT_COMMON_NAME_INVALID: BAD_CERTIFICATE,
+  ERR_CERT_DATE_INVALID: BAD_CERTIFICATE,
 }
 /** One of these codes in a text, as in "ENOENT: no such file or directory, copyfile …". */
 const CODE = new RegExp(String.raw`\b(?:${Object.keys(WORDS).join('|')})\b`)
@@ -108,13 +127,33 @@ export function inWords(error: unknown, server = false): string | undefined {
   return isFull(error) ? (server ? DISK_FULL : NO_ROOM) : undefined
 }
 
-/** Everything `error` says, with what lies behind it, in the system's words: for 日志 and 「详情」, never for a sentence. */
-export function messageOf(error: unknown): string {
+/** What `error` says, then what lies behind it, each thing once. */
+function saidBy(error: unknown): string[] {
   const said: string[] = []
   for (const e of behind(error))
     for (const text of [textOf(e), e instanceof KernelError ? e.detail : undefined])
       if (text && !said.some((before) => before.includes(text))) said.push(text)
-  return said.join(': ')
+  return said
+}
+
+/** Everything `error` says, with what lies behind it, in the system's words: for 日志 and 「详情」, never for a sentence. */
+export const messageOf = (error: unknown): string => saidBy(error).join(': ')
+
+/** A failure as a person is told it: a sentence, and behind 「详情」 what the system said that the sentence leaves out. */
+export interface Worded {
+  message: string
+  detail?: string
+}
+
+/** `error` as a person is told it; a full disk is the server's with `server`, as in `inWords`. */
+export function worded(error: unknown, server = false): Worded {
+  const known = error instanceof KernelError
+  const here = inWords(error)
+  // One in English is the kernel's for programs, which read it.
+  const message = inWords(error, server) ?? (known ? error.message : UNKNOWN)
+  const said = known && error.detail !== undefined ? [error.detail] : saidBy(error)
+  const detail = said.filter((text) => !message.includes(text) && !here?.includes(text)).join(': ')
+  return { message, ...(detail && { detail }) }
 }
 
 /** Why a run failed: whose disk is full, that of a server with `server`, or what the engine or platform said. */

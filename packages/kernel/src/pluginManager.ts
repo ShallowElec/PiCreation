@@ -587,7 +587,8 @@ export class PluginManager {
     )
     const { problems, shadowed, superseded } = discovered
     const plugins = discovered.plugins.filter(({ manifest, dir }) => !(withheld?.has(manifest.id) && this.#isBuiltIn(dir)))
-    for (const { dir, reason } of problems) logs.add('kernel', 'warn', `skipped plugin folder ${dir}: ${reason}`)
+    for (const { dir, reason, detail } of problems)
+      logs.add('kernel', 'warn', `skipped plugin folder ${dir}: ${reason}${detail ? ` (${detail})` : ''}`)
     // The worker's own it removes itself.
     for (const copy of superseded) if (dirname(copy.dir) === this.#installed) await this.#dropSuperseded(copy)
     this.#bundled = new Map(shadowed.map((p) => [p.manifest.id, p.manifest]))

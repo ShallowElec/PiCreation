@@ -10,6 +10,7 @@ import type { Work } from '@picreation/kernel/shared/admin'
 import type { Principal } from '@picreation/kernel/shared/auth'
 import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import { staysBilling, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
+import { messageOf } from '@picreation/kernel/shared/reason'
 
 /** What could rely on the kernel besides the window: who reaches it, and the work under way on it. */
 export interface Reliance extends Work {
@@ -88,9 +89,7 @@ export class LocalKernel {
         (reliance) => reliedOn(reliance, Date.now()),
         // Kept running: stopping a kernel that could not say what relies on it might cut off what does.
         (error: unknown) => {
-          this.#d.log(
-            `could not tell what relies on the kernel, so it keeps running: ${error instanceof Error ? error.message : String(error)}`,
-          )
+          this.#d.log(`could not tell what relies on the kernel, so it keeps running: ${messageOf(error)}`)
           return true
         },
       )
