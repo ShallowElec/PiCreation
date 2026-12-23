@@ -1,6 +1,7 @@
 /* What is selected in the cut, in the page's side panel, which spaces its sections. */
 .film-inspector {
   display: contents;
+  font-size: 12px;
 }
 
 .film-inspector-section {

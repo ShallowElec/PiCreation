@@ -1,6 +1,7 @@
 /* The cut's versions and comments, in the page's side panel, which spaces its sections. */
 .film-versions {
   display: contents;
+  font-size: 12px;
 }
 .film-versions-section {
   margin: 0;

@@ -1323,8 +1323,16 @@
 
 @container (max-width: 640px) {
   .board-row-main {
-    grid-template-columns: 1fr;
-    gap: 10px;
+    grid-template-columns: 24px minmax(110px, 30cqw) minmax(0, 1fr);
+    gap: 10px 14px;
+  }
+
+  .board-row-end {
+    grid-column: 2 / -1;
+  }
+
+  .board-row.no-still .board-row-main {
+    grid-template-columns: 24px minmax(0, 1fr);
   }
 
   .board-grid-view.cells-few,
