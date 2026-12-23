@@ -666,7 +666,7 @@ async function undone(store: Store, outcome: UndoOutcome | void): Promise<boolea
  * Saves what is still being typed, which is the newest step, before the person goes past it or elsewhere (`then`).
  * Whether all of it is saved: with something left, it says so, and that they did not go.
  */
-export async function allSaved(then: '撤销' | '重做' | '切换'): Promise<boolean> {
+export async function allSaved(then: '撤销' | '重做' | '切换' | '导出' | '清理'): Promise<boolean> {
   const [left] = await saveAll()
   if (left) toast(`${left}，未${then}`)
   return !left
