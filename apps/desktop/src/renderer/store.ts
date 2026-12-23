@@ -294,16 +294,18 @@ export interface State {
    */
   awaitingStart: AwaitedStart | null
   /**
-   * A new picture being written that is no picture yet and shows nowhere, for the canvas to go on with (`useDraft`): the
-   * page went before it was made, the kernel has yet to answer for the one before it (`askedDraft`), or something else
-   * shows over the canvas. Not saved in the project; this window keeps it (`keepStart`).
+   * The new pictures that are no pictures yet, but for the one the canvas shows as it is written, the oldest first: those
+   * the kernel is asked for, one after another, and those the canvas is still to go on with (`useDraft`), as it did not
+   * make them, or the page went or something else showed over the canvas while they were written. Not saved in the
+   * project; this window keeps them (`keepStart`), as a page that loads before the kernel answers never hears the answer
+   * (`hearDrafts`).
    */
-  keptDraft: Draft | null
+  drafts: readonly Draft[]
   /**
-   * The new picture the kernel was asked for last, until it is made or the canvas goes on with it, which this window
-   * keeps beside `keptDraft`: a page that loads before the kernel answers never hears the answer (`hearDraft`).
+   * The new pictures the kernel is asked for, each shown as it was written until its picture stands on the canvas, on
+   * whichever canvas shows meanwhile (`useDraft`). They go with the page, which hears no answer after.
    */
-  askedDraft: Draft | null
+  making: readonly Draft[]
   /**
    * The page opened the sample board the app came with and no card of it has been run yet: while nothing can run,
    * what its pictures lack waits to be told until the person runs one (`quietSample`).
@@ -516,8 +518,8 @@ export class Store {
       sweeping: null,
       needsAsked: null,
       awaitingStart: null,
-      keptDraft: null,
-      askedDraft: null,
+      drafts: [],
+      making: [],
       quietSample: false,
       writePrompt: null,
       promptDraft: null,
@@ -575,12 +577,17 @@ export class Store {
     if (this.#state.agent === before) this.set({ agent })
   }
 
+  /** This copy lacks a change the page's own commands made, or may: the session asked for again is not in yet. */
+  get #behind(): boolean {
+    return this.#held !== null || this.#state.rev < sent
+  }
+
   /**
    * Resolves once this copy shows every change the page's own commands made: the kernel answers a command and
    * broadcasts its change separately, so the answer can come first.
    */
   caughtUp(): Promise<void> {
-    return this.#until(() => this.#state.rev >= sent)
+    return this.#until(() => !this.#behind)
   }
 
   /**
@@ -588,7 +595,7 @@ export class Store {
    * already does. A command refused or failed counts as answered, and leaves the document as it is.
    */
   settled(): Promise<void> | null {
-    if (unanswered.size === 0 && this.#state.rev >= sent) return null
+    if (unanswered.size === 0 && !this.#behind) return null
     return Promise.allSettled([...unanswered]).then(() => this.caughtUp())
   }
 
@@ -633,7 +640,14 @@ export class Store {
       this.set({
         ...fromSession(session),
         ...(changedPerson
-          ? { background: { ...DEFAULT_BACKGROUND }, start: {}, awaitingStart: null, keptDraft: null, askedDraft: null, unsent: {} }
+          ? {
+              background: { ...DEFAULT_BACKGROUND },
+              start: {},
+              awaitingStart: null,
+              drafts: [],
+              making: [],
+              unsent: {},
+            }
           : {}),
         machines: null,
       })
@@ -646,6 +660,8 @@ export class Store {
       if (this.#held === held) {
         this.#held = null
         for (const update of held) this.update(update)
+        // What waits for this copy to catch up looks again.
+        this.set({})
       }
     }
   }
@@ -750,45 +766,40 @@ const startKey = (dir: string) => `picreation.start.${dir}`
 type VisitStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
 /** Whose what a window keeps is: on a server someone else may sign in here next. */
-const personOf = ({ principal }: State) => principal.account ?? principal.id
+export const personOf = ({ principal }: Pick<State, 'principal'>) => principal.account ?? principal.id
 
 /**
  * Takes what `storage` kept of how the person started the open project, then keeps it there as it changes: what they
  * wrote on its empty canvas (`State.start`), while that holds words, the start its picture waits on
- * (`State.awaitingStart`), and the new pictures that are not made yet (`State.keptDraft`, `State.askedDraft`). The page
- * loads anew with each project it opens, and all of it is there again when the person comes back to this one, as from
- * the sample. A project without words is cleared away then, and a new one may get its folder.
+ * (`State.awaitingStart`), and the new pictures that are not made yet (`State.drafts`). The page loads anew with each
+ * project it opens, and all of it is there again when the person comes back to this one, as from the sample. A project
+ * without words is cleared away then, and a new one may get its folder.
  */
 export function keepStart(store: Store, storage: VisitStorage): void {
   const key = startKey(store.state.project.dir)
-  const { by, recipe, picked, offer, awaited, draft, asked } = JSON.parse(storage.getItem(key) ?? '{}') as StartDraft & {
-    by?: string
-    awaited?: AwaitedStart
-    draft?: Draft
-    asked?: Draft
-  }
+  const kept = JSON.parse(storage.getItem(key) ?? '{}') as StartDraft & { by?: string; awaited?: AwaitedStart; drafts?: Draft[] }
+  const { by, recipe, picked, offer, awaited } = kept
   if (by === personOf(store.state)) {
     // One an older version of the app wrote may not fit this one.
     const read = recipeSchema.safeParse(recipe)
-    const [keptDraft, askedDraft] = [draft, asked].map((left) => {
-      const { success, data } = recipeSchema.safeParse(left?.recipe)
-      return left && success ? { ...left, recipe: data } : null
-    }) as [Draft | null, Draft | null]
-    store.set({ start: { ...(read.success && { recipe: read.data, picked }), offer }, keptDraft, askedDraft })
+    const drafts = (kept.drafts ?? []).flatMap((left) => {
+      const { success, data } = recipeSchema.safeParse(left.recipe)
+      return success ? [{ ...left, recipe: data }] : []
+    })
+    store.set({ start: { ...(read.success && { recipe: read.data, picked }), offer }, drafts })
     // The kernel answers an ask to the page that made it, which has gone. One a new picture waited on goes with that
     // picture, or the next one written would wait on it instead.
-    if (awaited && (awaited.picture || keptDraft || askedDraft))
+    if (awaited && (awaited.picture || drafts.length))
       store.set({ awaitingStart: { ...awaited, ask: 0, call: awaited.call === 'failed' ? 'failed' : 'taken' } })
   }
-  let { start, awaitingStart, keptDraft, askedDraft } = store.state
+  let { start, awaitingStart, drafts } = store.state
   store.subscribe(() => {
     const now = store.state
-    if (now.start === start && now.awaitingStart === awaitingStart && now.keptDraft === keptDraft && now.askedDraft === askedDraft) return
-    ;({ start, awaitingStart, keptDraft, askedDraft } = now)
+    if (now.start === start && now.awaitingStart === awaitingStart && now.drafts === drafts) return
+    ;({ start, awaitingStart, drafts } = now)
     const kept = {
       ...(startWritten(now) && start),
-      ...(keptDraft && { draft: keptDraft }),
-      ...(askedDraft && { asked: askedDraft }),
+      ...(drafts.length && { drafts }),
       ...(awaitingStart && { awaited: awaitingStart }),
     }
     if (Object.keys(kept).length) storage.setItem(key, JSON.stringify({ ...kept, by: personOf(store.state) }))
@@ -889,8 +900,8 @@ export function dropStart(state: State, dir: string): () => void {
 }
 
 /** Whether something is written for the project that only this page knows of: words on its empty canvas, or a new picture. */
-export const startWritten = (state: Pick<State, 'start' | 'keptDraft' | 'askedDraft'>): boolean =>
-  !!state.start.recipe?.prompt.trim() || state.keptDraft !== null || state.askedDraft !== null
+export const startWritten = (state: Pick<State, 'start' | 'drafts'>): boolean =>
+  !!state.start.recipe?.prompt.trim() || state.drafts.length > 0
 
 /**
  * Whether what the sample board's pictures lack waits to be told: on the page that opened it, until a card of it is

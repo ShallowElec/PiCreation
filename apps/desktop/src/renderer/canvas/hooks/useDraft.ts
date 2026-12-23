@@ -15,19 +15,20 @@ import {
   type Recipe,
   type Socket,
 } from '@picreation/kernel/shared/image'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import { composePrompt, readText, replacesOwn, TEXT_OUT } from '@picreation/kernel/shared/text'
-import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
 import * as act from '../../actions'
-import { api } from '../../bridge'
+import { api, randomId } from '../../bridge'
 import { mayContinue } from '../../chrome/queue'
 import { modelName } from '../../labels'
 import { covered } from '../../modal'
-import { startWritten, type Store } from '../../store'
+import { personOf, startWritten, useStore, type Store } from '../../store'
 import { toast } from '../../toast'
 import { register } from '../../unsaved'
 import { settle, type Awaiting } from '../awaiting'
 import type { Point, Rect } from '../camera'
-import { clearSpot } from '../geometry'
+import { clearSpot, draftRect, draftSize } from '../geometry'
 import type { Picture } from '../layers/NodesLayer'
 import { askNeeds, choosePlace, runOrFix } from '../CardControls'
 import { NEEDS_WORDS, othersOf } from '../RecipeBar'
@@ -69,14 +70,24 @@ export function withDraft(doc: ProjectDocument, d: act.Draft): ProjectDocument {
 const written = (d: act.Draft): boolean => !!d.recipe.prompt.trim() || d.inputs.length > 0 || d.feeds !== undefined
 
 /**
- * The new pictures the kernel is asked for, by its answer: the picture made, or null. One left while the one before it
- * is asked for (`State.askedDraft`) waits for that answer, in `State.keptDraft`, and is asked for after.
+ * The new pictures the kernel is asked for (`State.drafts`), by its answer: the picture made, or null. One left while
+ * others are asked for waits for the last of them, and is asked for after.
  */
 const asking = new WeakMap<act.Draft, Promise<string | null>>()
 
-/** The new picture a canvas is to go on with: the one written last, else the one the kernel did not make. */
-const unmade = ({ keptDraft, askedDraft }: Store['state']): act.Draft | null =>
-  [keptDraft, askedDraft].find((d) => d && !asking.has(d)) ?? null
+/** Why the kernel did not make a new picture, on its card until it is written otherwise or asked for again. */
+export interface NotMade extends Worded {
+  /** Asks for it again as it was asked for: run, or left as a picture not run. */
+  retry?(): void
+  /** Takes the lines of the deleted cards off it, which it cannot be made with (`goneInputs`). */
+  disconnect?(): void
+}
+
+/** The new pictures the kernel did not make, by why: which goes with what was asked, as a draft changed is another. */
+const refusals = new WeakMap<act.Draft, Worded & { start: boolean; others: act.ModelPick[] }>()
+
+/** The new picture a canvas is to go on with: the one written last of those the kernel is not asked for. */
+const unmade = ({ drafts }: Store['state']): act.Draft | null => drafts.findLast((d) => !asking.has(d)) ?? null
 
 /** The new picture being written on the canvas, for `keepDrafts`: a press away leaves it as `leave` does. */
 let writing: { draft(): act.Draft | null; leave(): Promise<void> } | undefined
@@ -86,10 +97,16 @@ let writing: { draft(): act.Draft | null; leave(): Promise<void> } | undefined
  * that is none yet, and the words on the empty canvas, as a picture not run. Until the function this returns is called.
  */
 export function keepDrafts(store: Store): () => void {
-  /** The next to make: one kept over the canvas or for it, else the words no picture was begun of. */
+  /**
+   * The next to make: the first that is none yet, else the words no picture was begun of. It is in the list under a name
+   * as it is asked for, so that asked for again as the window closes, its answer lost, it makes no second picture.
+   */
   const next = (): act.Draft | undefined => {
-    const { askedDraft, keptDraft, start } = store.state
-    if (askedDraft || keptDraft) return askedDraft ?? keptDraft ?? undefined
+    const {
+      drafts: [first],
+      start,
+    } = store.state
+    if (first) return first
     if (!start.recipe?.prompt.trim()) return undefined
     const at = clearSpot({ x: 0, y: 0 }, draftSize(start.recipe), act.allRects(store))
     return { at, recipe: start.recipe, inputs: [], fromStart: true }
@@ -105,17 +122,22 @@ export function keepDrafts(store: Store): () => void {
     save: async () => {
       if (writing?.draft()) await writing.leave()
       for (let d = next(); d && !writing?.draft(); d = next()) {
+        const named = d.ask ? d : { ...d, ask: randomId() }
         // The canvas goes on with none that is being made.
-        const making = asking.get(d) ?? act.createPicture(store, d, false)
-        asking.set(d, making)
+        const making = asking.get(d) ?? act.createPicture(store, named)
+        asking.set(named, making)
+        if (named !== d) store.set({ drafts: [named, ...store.state.drafts.filter((other) => other !== d)] })
         const id = await making
-        asking.delete(d)
-        if (!id) break
-        const { askedDraft, keptDraft, awaitingStart } = store.state
+        asking.delete(named)
+        if (!id) {
+          // The canvas goes on with it.
+          store.set({ drafts: [...store.state.drafts] })
+          break
+        }
+        const { drafts, awaitingStart } = store.state
         store.set({
-          ...(askedDraft === d && { askedDraft: null }),
-          ...(keptDraft === d && { keptDraft: null }),
-          ...(d.fromStart && { start: {} }),
+          drafts: drafts.filter((other) => other !== named),
+          ...(named.fromStart && { start: {} }),
           ...(awaitingStart?.picture === '' && { awaitingStart: { ...awaitingStart, picture: id } }),
         })
       }
@@ -124,19 +146,12 @@ export function keepDrafts(store: Store): () => void {
   })
 }
 
-/** Whether words are typed in the draft's field, which the draft itself has only once the field is left. */
-const typing = () => !!document.querySelector<HTMLTextAreaElement>('.draft-card .card2d-field')?.value.trim()
+/** What the draft's field says, which the draft itself has only once the field is left; undefined without one. */
+const typed = () => document.querySelector<HTMLTextAreaElement>('.draft-card .card2d-field')?.value
 
 /** Has the field one types in send what was typed, as leaving it does. */
 const leaveField = () => {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-}
-
-const draftSize = (recipe: act.Draft['recipe']) => ({ w: act.NODE_SIZE, h: (act.NODE_SIZE * recipe.height) / recipe.width })
-
-const draftRect = (d: act.Draft): Rect => {
-  const { w, h } = draftSize(d.recipe)
-  return { x: d.at.x - w / 2, y: d.at.y - h / 2, w, h }
 }
 
 /**
@@ -192,8 +207,16 @@ export interface DraftState {
   setSelection(ids: ReadonlySet<string>): void
   /** Where the draft is drawn in the world; null without one. */
   ghost: Rect | null
-  /** A draft is being made into a picture, which the page's copy of the project does not have yet. */
-  making: boolean
+  /**
+   * Why the kernel did not make the draft when it was asked last, as long as it is the same, or which cards that feed it
+   * are deleted: it does not run then, as it would without them.
+   */
+  notMade: NotMade | undefined
+  /**
+   * The drafts being made into pictures, which the page's copy of the project does not have yet, for their cards to stay
+   * until it does; none while something else shows over the canvas, as a draft waits there too.
+   */
+  making: readonly act.Draft[]
   changeDraft(update: (d: act.Draft) => act.Draft): void
   /**
    * Feeds the draft from picture or text `from` in `role`, as a line into a picture's port does, or says why it cannot.
@@ -234,8 +257,9 @@ export interface DraftState {
    * can; one with neither goes, and the start with it. Words typed for another model before one that takes none was
    * picked stay out of the picture and come back in the next draft, as a closed draft's do. One the kernel does not make,
    * as with the connection lost, is a draft again as it was, its start with it unless it was to run, in the place of one
-   * begun meanwhile with nothing in it yet; once that has something, it comes after that one. A page that loads before
-   * the kernel answers goes on with it too (`hearDraft`).
+   * begun meanwhile with nothing in it yet; once that has something, it comes after that one. Where it was made after
+   * all, its answer lost, it goes on as if answered once its picture shows. A page that loads before the kernel answers
+   * goes on with it too (`hearDrafts`).
    */
   finishDraft(start: boolean, others?: act.ModelPick[]): Promise<void>
   /**
@@ -273,7 +297,15 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
    */
   const kept = useRef('')
   const draftRun = useRef<(() => void) | null>(null)
-  const [making, setMaking] = useState(false)
+  /** The names of the cards that feed the draft, to say which one was deleted. */
+  const names = useRef(new Map<string, string>())
+  const doc = useStore(store, (s) => s.doc)
+  const backend = useStore(store, (s) => s.backend)
+  const sent = useStore(store, (s) => s.making)
+  const making = useMemo(
+    () => (elsewhere ? [] : sent.filter((d) => d !== draft && !act.draftPicture({ doc, backend }, d))),
+    [sent, doc, backend, draft, elsewhere],
+  )
   const setDraft = useCallback((next: act.Draft | null) => {
     draftRef.current = next
     setDraftState(next)
@@ -291,23 +323,23 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     if (elsewhere) {
       if (!draftRef.current) return
       leaveField()
-      store.set({ keptDraft: draftRef.current })
+      store.set({ drafts: [...store.state.drafts, draftRef.current] })
       setDraft(null)
       return
     }
     const take = () => {
       const left = unmade(store.state)
       if (!left) return
-      const { keptDraft, askedDraft, awaitingStart: asked } = store.state
+      const { drafts, awaitingStart: asked } = store.state
       const here = draftRef.current
-      const fits = !here || here === left || !(written(here) || typing())
+      const fits = !here || here === left || !(written(here) || typed()?.trim())
       // The start it waited on, no card's while the kernel was asked for its picture, is its own again. It goes where
       // this one waits on, or another does too, as either may have asked for it.
-      const own = fits && !(keptDraft && askedDraft)
-      const answered = !askedDraft || !asking.has(askedDraft)
+      const own = fits && drafts.length === 1
+      const answered = !drafts.some((d) => asking.has(d))
       const start = asked?.picture === '' && answered && { awaitingStart: own ? { ...asked, picture: undefined } : null }
       if (fits) setDraft(left)
-      if (fits || start) store.set({ ...(fits && (left === keptDraft ? { keptDraft: null } : { askedDraft: null })), ...start })
+      if (fits || start) store.set({ ...(fits && { drafts: drafts.filter((d) => d !== left) }), ...start })
     }
     take()
     return store.subscribe(() => {
@@ -322,7 +354,9 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
   }, [store])
   const changeDraft = useCallback(
     (update: (d: act.Draft) => act.Draft) => {
-      if (draftRef.current) setDraft(update(draftRef.current))
+      if (!draftRef.current) return
+      const { ask: _asked, ...rest } = update(draftRef.current)
+      setDraft(rest)
     },
     [setDraft],
   )
@@ -336,9 +370,9 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       // A port that takes one line has the new one in its place, as a picture's does, and a text's joins as drawn now.
       const inputs = [...d.inputs.filter((i) => role === 'reference' || i.role !== role), { from, role }]
       const { textMode: _kept, ...rest } = d
-      setDraft({ ...(role === PROMPT ? rest : d), inputs })
+      changeDraft(() => ({ ...(role === PROMPT ? rest : d), inputs }))
     },
-    [store, setDraft],
+    [store, changeDraft],
   )
   /** The pictures a recipe is being made into with several models, until they are compared or the user moves on. */
   const [awaiting, setAwaiting] = useState<Awaiting | null>(null)
@@ -355,10 +389,10 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     },
     [setSelection],
   )
-  /** Selects `ids` unless a draft has started or something was selected since `mark` was read from `moves`. */
+  /** Selects `ids` unless a draft is written on, or something was selected since `mark` was read from `moves`. */
   const selectUnmoved = useCallback(
     (mark: number, ids: string[]) => {
-      if (moves.current === mark) select(new Set(ids))
+      if (moves.current === mark && !draftRef.current) select(new Set(ids))
     },
     [select],
   )
@@ -431,29 +465,116 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       }),
     [byId],
   )
+  /**
+   * Asks the kernel for draft `draft`, after those it is asked for already, and goes on with its picture: run, with
+   * `others` too, or left as one not run.
+   */
+  const ask = useCallback(
+    async (draft: act.Draft, start: boolean, others: act.ModelPick[]) => {
+      // Not the canvas's draft but one kept in the list, whose picture had been made after all.
+      const listed = store.state.drafts.includes(draft)
+      const d = draft.ask ? draft : { ...draft, ask: randomId() }
+      /** What is written on where no picture is made of it. */
+      let left = d
+      const several = start && others.length > 0
+      const hidden = act.hiddenWords(store.state, d)
+      /** Still this person's to go on with: the drafts go as someone else signs in. */
+      const theirs = () => store.state.drafts.includes(d)
+      /** Its picture was on the canvas before the kernel answered and is gone again, as undo takes it away. */
+      const undone = (id: string) => !store.state.making.includes(d) && !store.state.doc.nodes[id]
+      const create = async () => {
+        const id = await act.createPicture(store, hidden ? { ...d, recipe: { ...d.recipe, prompt: '' } } : d, {
+          whole: start,
+          refused: (why) => refusals.set(d, { ...why, start, others }),
+        })
+        if (!id) return null
+        // Its answer may be that of the first time, or another person be signed in once the page has caught up, as after
+        // the connection was lost.
+        if (draft.ask || several) await store.caughtUp()
+        if (draft.ask && !store.state.doc.nodes[id] && !undone(id)) {
+          left = { ...d, ask: randomId() }
+          refusals.set(left, { message: '图片已被删除，请重试', start, others })
+          return null
+        }
+        // Not waited for: the kernel may ask the person first, for as long as they take, and the picture is there already.
+        if (start && !several && theirs() && !undone(id)) void act.started([id])
+        return id
+      }
+      refusals.delete(d)
+      const { drafts, making, awaitingStart: asked } = store.state
+      const before = drafts.map((other) => asking.get(other)).findLast((answer) => answer !== undefined)
+      const made = before ? before.then((id) => (id && theirs() ? create() : null)) : create()
+      asking.set(d, made)
+      // Run, it spends the start it waited on; kept as a picture not run, that picture waits on it in its place, shown
+      // on no card while it is being made.
+      const own = asked && asked.picture === (listed ? '' : undefined) ? asked : null
+      const carried = start ? null : own
+      if (!listed) {
+        kept.current = hidden
+        setDraft(null)
+      }
+      store.set({
+        drafts: [...drafts.filter((other) => other !== draft), d],
+        making: [...making, d],
+        ...(own && { awaitingStart: carried && { ...carried, picture: '' } }),
+      })
+      const mark = moves.current
+      const id = await made
+      const settled = () => store.set({ making: store.state.making.filter((other) => other !== d) })
+      if (id) void store.caughtUp().then(settled)
+      const answered = asking.get(d) === made
+      if (answered) asking.delete(d)
+      const now = store.state
+      const waiting = theirs()
+      if (id && waiting)
+        store.set({
+          drafts: now.drafts.filter((other) => other !== d),
+          // What was written on the empty canvas is used: emptied again, it begins anew.
+          ...(d.fromStart && !hidden && { start: {} }),
+          ...(carried && now.awaitingStart?.ask === carried.ask && { awaitingStart: { ...now.awaitingStart, picture: id } }),
+        })
+      else if (waiting && answered) {
+        // Not made, it is written on as it was, on this canvas or, gone by now as with its project, on the next. So are
+        // those that waited for this answer, the one written last first.
+        for (const other of now.drafts) asking.delete(other)
+        store.set({ drafts: now.drafts.map((other) => (other === d ? left : other)) })
+      }
+      if (!id) settled()
+      // Written on again, its card says why. A toast does while that is not seen: it waits for another, or for a canvas, or
+      // something is over the canvas.
+      const why = refusals.get(left)
+      if (why && waiting && (store.state.drafts.includes(left) || covered())) act.tell(why)
+      if (!id || !waiting || undone(id)) return
+      if (firstPicture) store.set({ inspectorFolded: true })
+      if (several) await withModels(id, others, mark)
+      else selectUnmoved(mark, [id])
+    },
+    [store, setDraft, withModels, selectUnmoved, firstPicture],
+  )
   const makeDraft = useCallback(
     async (start: boolean, others: act.ModelPick[] = []) => {
       const d = draftRef.current
       if (!d) return
-      // A text it takes words from joins them, as they are now, to its own (`draftTextMode`).
-      const text = d.inputs.find((i) => i.role === PROMPT)?.from
-      // A model that takes no prompt runs without one (`wordsTaken`), as a workflow that marks none does. Words typed for
-      // another model before it was picked are not its own, as nothing shows them: they go to the next draft whose model
-      // takes words, as a closed draft's do, and not into the picture, which they would name and go out with.
-      const prompted = text !== undefined || takes(store.state.backend, d.recipe).prompt
-      const own = act.draftPrompt(store.state.doc, d)
-      const words = text ? composePrompt(own, act.latestText(store, text), act.draftTextMode(d)) : prompted ? own : ''
-      const hidden = !prompted && d.recipe.prompt.trim() ? d.recipe.prompt : ''
+      const { doc, backend } = store.state
       if (start) {
         const inputs = d.inputs.map((input) => input.role)
-        const issue = [d.recipe, ...others.map((other) => fitChange(d.recipe, other, store.state.backend))]
-          .map((recipe) => inputIssue(store.state.backend, recipe.model, recipe.output, inputs))
-          .find((reason): reason is string => reason !== null)
+        const issue =
+          act.goneInputs(doc, d, names.current) ??
+          [d.recipe, ...others.map((other) => fitChange(d.recipe, other, backend))]
+            .map((recipe) => inputIssue(backend, recipe.model, recipe.output, inputs))
+            .find((reason): reason is string => reason !== null)
         if (issue) {
           toast(issue)
           return
         }
       }
+      // A text it takes words from joins them, as they are now, to its own (`draftTextMode`).
+      const text = d.inputs.find((i) => i.role === PROMPT)?.from
+      // A model that takes no prompt runs without one (`wordsTaken`), as a workflow that marks none does. Words hidden by
+      // it go to the next draft whose model takes words, as a closed draft's do.
+      const prompted = text !== undefined || takes(backend, d.recipe).prompt
+      const own = act.draftPrompt(doc, d)
+      const words = text ? composePrompt(own, act.latestText(store, text), act.draftTextMode(d)) : prompted ? own : ''
       if (!words.trim()) {
         if (start && prompted) {
           // Words a text puts in place of the draft's own are written in that text, which flashes, as for a picture.
@@ -466,6 +587,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
         // Left with nothing wired to it, it goes; one fed or feeding stays as a picture not run, keeping its lines, which
         // undo takes away.
         if (!start && !d.inputs.length && !d.feeds) {
+          const hidden = act.hiddenWords(store.state, d)
           if (hidden) kept.current = hidden
           setDraft(null)
           dropStart()
@@ -474,58 +596,42 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       }
       // Each copy for another model picked in 对比 gets the draft's recipe, its words included, and its lines.
       if (start && wantsWords(store, DRAFT, d.recipe, others, words)) return
-      const several = start && others.length > 0
-      const create = () => act.createPicture(store, hidden ? { ...d, recipe: { ...d.recipe, prompt: '' } } : d, start && !several)
-      const { keptDraft, askedDraft } = store.state
-      const before = askedDraft && asking.get(askedDraft)
-      // This window keeps the one asked for and one more, so a third stays here until the kernel answers.
-      if (before && keptDraft) return
-      setDraft(null)
-      if (before) {
-        const after = before.then((made) => {
-          if (!made) return null
-          store.set({ askedDraft: d, ...(store.state.keptDraft === d && { keptDraft: null }) })
-          return create()
-        })
-        asking.set(d, after)
-        store.set({ keptDraft: d })
-      } else {
-        asking.set(d, create())
-        // One the kernel did not make, which waited for this one to be done, goes on now.
-        store.set({ askedDraft: d, keptDraft: keptDraft ?? askedDraft })
-      }
-      kept.current = hidden
-      // Run, it spends the start it waited on; kept as a picture not run, that picture waits on it in its place, shown
-      // on no card while it is being made.
-      const asked = store.state.awaitingStart
-      const carried = !start && asked && asked.picture === undefined ? asked : null
-      if (carried) store.set({ awaitingStart: { ...carried, picture: '' } })
-      else if (start) dropStart()
-      const mark = moves.current
-      setMaking(true)
-      const id = await asking.get(d)
-      void store.caughtUp().then(() => setMaking(false))
-      asking.delete(d)
-      const now = store.state
-      if (id && now.askedDraft === d)
-        store.set({
-          askedDraft: null,
-          // What was written on the empty canvas is used: emptied again, it begins anew.
-          ...(d.fromStart && !hidden && { start: {} }),
-          ...(carried && now.awaitingStart?.ask === carried.ask && { awaitingStart: { ...now.awaitingStart, picture: id } }),
-        })
-      else if (now.askedDraft === d) {
-        // Not made, it is written on as it was, on this canvas or, gone by now as with its project, on the next. So is
-        // the one that waited for this answer, which comes first, as it was written last.
-        if (now.keptDraft) asking.delete(now.keptDraft)
-        store.set({ askedDraft: d })
-      }
-      if (firstPicture && id) store.set({ inspectorFolded: true })
-      if (id && several) await withModels(id, others, mark)
-      else if (id) selectUnmoved(mark, [id])
+      await ask(d, start, others)
     },
-    [store, setDraft, dropStart, withModels, selectUnmoved, firstPicture, pulse],
+    [store, setDraft, dropStart, ask, pulse],
   )
+  // One the kernel had made after all, its answer lost, goes on by itself once its picture shows, as if answered.
+  useEffect(() => {
+    let person = personOf(store.state)
+    const hear = () => {
+      if (personOf(store.state) !== person) {
+        // What the one before was writing goes with them: it is not the next one's to read, or to run.
+        person = personOf(store.state)
+        kept.current = ''
+        setDraft(null)
+        return
+      }
+      const { doc, drafts, making } = store.state
+      const stands = (d: act.Draft) => act.draftPicture(store.state, d) !== undefined
+      // Seen once, a picture gone again is not still being made, as one undone before the kernel answered.
+      if (making.some(stands)) {
+        store.set({ making: making.filter((d) => !stands(d)) })
+        return
+      }
+      const here = draftRef.current
+      const heard = [...drafts, ...(here ? [here] : [])].find((d) => d.ask && !asking.has(d) && stands(d))
+      const retyped = heard && heard === here && (typed() ?? act.draftPrompt(doc, heard)) !== act.draftPrompt(doc, heard)
+      if (heard && !retyped) {
+        const why = refusals.get(heard)
+        void ask(heard, why?.start ?? false, why?.others ?? [])
+      } else if (here && act.picturesAt(doc, here).length) {
+        // Written otherwise since, it is another picture, beside that one.
+        changeDraft((d) => ({ ...d, at: clearSpot(d.at, draftSize(d.recipe), act.allRects(store)) }))
+      }
+    }
+    hear()
+    return store.subscribe(hear)
+  }, [store, ask, changeDraft, setDraft])
   const finishDraft = useCallback(
     (start: boolean, others?: act.ModelPick[]) => {
       leaveField()
@@ -566,11 +672,11 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     const keep = () => {
       if (!draftRef.current) return
       leaveField()
-      if (written(draftRef.current)) store.set({ keptDraft: draftRef.current })
+      if (written(draftRef.current)) store.set({ drafts: [...store.state.drafts, draftRef.current] })
     }
     // Come back to with the browser's Back, the page is as it was, the draft on its canvas still.
     const back = ({ persisted }: PageTransitionEvent) => {
-      if (persisted && store.state.keptDraft === draftRef.current) store.set({ keptDraft: null })
+      if (persisted) store.set({ drafts: store.state.drafts.filter((d) => d !== draftRef.current) })
     }
     window.addEventListener('pagehide', keep)
     window.addEventListener('pageshow', back)
@@ -629,12 +735,23 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
   // As its run button would, so what still keeps the picture from running opens where that is fixed.
   useAwaitedStart(store, runPicture)
 
+  const why = draft && refusals.get(draft)
+  for (const { from } of draft?.inputs ?? []) {
+    const name = readImage(doc.nodes[from])?.name ?? readText(doc.nodes[from])?.name
+    if (name) names.current.set(from, name)
+  }
+  const gone = draft ? act.goneInputs(doc, draft, names.current) : undefined
   return {
     draft,
     draftRef,
     draftRun,
     setSelection: select,
     ghost: draft ? draftRect(draft) : null,
+    notMade: gone
+      ? { message: gone, disconnect: () => changeDraft((d) => ({ ...d, inputs: d.inputs.filter((i) => store.state.doc.nodes[i.from]) })) }
+      : why
+        ? { ...why, retry: () => void finishDraft(why.start, why.others) }
+        : undefined,
     making,
     changeDraft,
     feedDraft,

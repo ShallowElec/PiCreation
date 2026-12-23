@@ -117,10 +117,20 @@ export function failed(error: unknown): void {
     })
     return
   }
-  const detail = detailOf(error)
-  if (detail === undefined) return void toast(text)
-  toast(reasonInWords(error), 8000, undefined, detail)
-  logPage('toast', detail, 'warn')
+  tell(worded(error, 'toast'))
+}
+
+/** Says in a toast why something came to nothing, for what has no place of its own on the page to say it. */
+export function tell({ message, detail }: Worded): void {
+  if (detail === undefined) toast(message)
+  else toast(message, 8000, undefined, detail)
+}
+
+/** Why a call failed, told at `where` on the page: what 「详情」 opens goes in 日志 too. */
+function worded(error: unknown, where: string): Worded {
+  const why = wordsOf(error)
+  if (why.detail !== undefined) logPage(where, why.detail, 'warn')
+  return why
 }
 
 /** `text` cut to `most` characters, the cut marked with an ellipsis, so a long error still shows how it starts. */
@@ -173,7 +183,8 @@ export function runPluginCommand(id: string): void {
 /**
  * Runs a command as the person, or as plugin `plugin` for its page components, and says what went wrong. A person who
  * said no when asked first chose so, and a write sent with `baseRev` that is stale is its sender's to tell. One with an
- * `id` is sent once more when no answer comes: the project does it once all the same, and answers for it.
+ * `id` is sent once more when no answer comes: the project does it once all the same, and answers for it. What went wrong
+ * is a toast's to say, or `refused`'s, for a card that shows it itself.
  */
 export async function send(
   command: string,
@@ -182,6 +193,7 @@ export async function send(
   baseRev?: number,
   documentId?: string,
   id?: string,
+  refused?: (why: Worded) => void,
 ): Promise<Outcome | Declined | Unsaved> {
   const request = {
     command,
@@ -198,12 +210,15 @@ export async function send(
         return execute()
       })
       .catch((error: unknown) => {
-        failed(error)
+        if (refused) {
+          console.error(error)
+          refused(worded(error, 'canvas'))
+        } else failed(error)
         return { ok: false, code: 'failed', message: String(error), rev: -1 } as const
       }),
   )
   if (!outcome.ok && outcome.rev >= 0 && outcome.code !== 'declined' && !(outcome.code === 'stale' && baseRev !== undefined))
-    toast(outcome.code === 'unsaved' ? outcome.message : explain(outcome))
+    (refused ?? tell)({ message: outcome.code === 'unsaved' ? outcome.message : explain(outcome) })
   return outcome
 }
 
