@@ -402,6 +402,8 @@ export interface Kernel extends Api {
   log(level: LogLevel, message: string): void
   /** Resolves once the log's file has every line so far. */
   logged(): Promise<void>
+  /** Resolves once the open project is saved as it is, with its runs and what was spent, or could not be. */
+  saved(): Promise<void>
   /**
    * Answers a call of the admin channel (`ADMIN_CALLS`), by name, with its arguments as they arrived. Not a page call:
    * `serve` takes it only from this machine with the admin secret.
@@ -779,7 +781,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     },
     network,
   )
-  const indexer = new IndexerProcess((message) => logs.add('kernel', 'warn', message))
+  const indexer = new IndexerProcess((message, level) => logs.add('kernel', level ?? 'warn', message))
   const ffmpeg: FfmpegRuns = {
     need: (fits) => components.found('ffmpeg', fits),
     run: (spec, heard) =>
@@ -1670,6 +1672,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     skillFile: (path) => skills.file(path),
     log: (level, message) => logs.add('kernel', level, message),
     logged: () => logs.close(),
+    saved: () => session?.flush() ?? Promise.resolve(),
     admin: (name, args) => admin.dispatch(name, args, {}),
     async close(next = () => undefined) {
       const part = <T>(name: string, work: T): T => {

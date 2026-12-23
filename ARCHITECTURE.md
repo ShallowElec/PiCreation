@@ -23,6 +23,8 @@ A pnpm workspace with three kinds of package: `apps/*`, `packages/*` and `plugin
 
 Processes: a shell, the kernel, and one for each plugin with host code. The browser extension is a third kind of client beside the desktop app and a browser (see the end of the pairing paragraph below).
 
+A task that fails with nothing handling it ends none of them: it is logged as an error with its stack, once a minute for one place, under its plugin's name in a plugin's process (`packages/kernel/src/faults.ts`; the E2E tests fail for one). After an exception nothing caught, a process logs it, saves the open project, for 5 s at most, and ends.
+
 The kernel (`packages/kernel`) is the app. `createKernel(options)` (`src/kernel.ts`) opens the project and returns an object with the calls and events of `Api` (`src/shared/api.ts`); tests call it in-process. `serve` (`src/http.ts`) puts it on HTTP, the only way anything else reaches it:
 
 - Calls are `POST /rpc/<name>` with the arguments as a JSON array of at most 32 MiB; the reply is the result as JSON, or `{ error, code }`. The code says why and sets the status: `invalid` 400 (413 for a body over the limit), `forbidden` 403 (the token lacks the call's scope), `not-found` 404, `conflict` 409, `refused` 422, `unavailable` 503 (such as no open project), and `internal` 500 for anything the kernel did not expect, which it also logs. A page names its tab in the `x-picreation-client` header, and the handler gets it as `ctx.client`.

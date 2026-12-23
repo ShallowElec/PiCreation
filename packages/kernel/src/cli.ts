@@ -47,6 +47,7 @@ import { chineseIssues } from '@picreation/plugin-api/issues'
 import { version } from '../package.json'
 import { adminSecret, pairCommand, publishAdmin, tokensCommand } from './admin'
 import { fakeAgentModels } from './fakeAgent'
+import { catchFaults, type FaultSink } from './faults'
 import { GatewayLink, type GatewayAnswer, type GatewayAsk, type Refused } from './gatewayLink'
 import { serveCommand } from './gateway/serve'
 import { updateCommand } from './gateway/update'
@@ -135,6 +136,9 @@ HTTPS with Tailscale, either way:
 // Schema faults reach people through the pages, so zod words them in Chinese; the agent's tools ask for English.
 chineseIssues()
 outliveReaders()
+/** The terminal hears of the faults of this process until a kernel or a gateway with a log runs in it. */
+const faults: FaultSink = { log: (message) => console.error(message) }
+catchFaults(faults)
 
 const named = process.argv[2]
 if (named === 'mcp') {
@@ -158,7 +162,7 @@ const subcommands = {
   pair: pairCommand,
   'worker-client': workerClientCommand,
   // A server runs each project's kernel as this very file.
-  serve: (argv: string[], print: (line: string) => void) => serveCommand(argv, print, fileURLToPath(import.meta.url)),
+  serve: (argv: string[], print: (line: string) => void) => serveCommand(argv, print, fileURLToPath(import.meta.url), faults),
   update: updateCommand,
 }
 const subcommand = named !== undefined && Object.hasOwn(subcommands, named) ? subcommands[named as keyof typeof subcommands] : null
@@ -385,6 +389,8 @@ try {
     // file, both absolute, run the stdio proxy whatever started the kernel, a shell or a person at a terminal.
     mcpLaunch: () => ({ url: mcpUrl(server), command: process.execPath, args: [fileURLToPath(import.meta.url)], dataDir }),
   })
+  faults.log = (message) => kernel.log('error', message)
+  faults.last = () => kernel.saved().then(() => kernel.logged())
   server = await serve(kernel, {
     host: values.host,
     port: Number(values.port),

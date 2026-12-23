@@ -39,6 +39,7 @@ import { randomUUID } from 'node:crypto'
 import { createProvider } from '@picreation/provider-kit'
 import { useProxy } from '../download.ts'
 import { extract } from '../extract.ts'
+import { catchFaults } from '../faults.ts'
 import { libraryEnv } from '../processes.ts'
 import { activatePlugin } from './activate.ts'
 import { gpuClient } from './gpu.ts'
@@ -666,6 +667,20 @@ function init(plugin: HostedPlugin, shared: SharedState): void {
 
 // A plugin's faults, such as a provider file that does not fit, are shown to people on the plugin's page.
 chineseIssues()
+
+// One of the plugin's own faults too, which the kernel logs under the plugin's name. What the channel has not written yet as
+// the process ends is lost, so the last line is waited for.
+let said: Promise<unknown> = Promise.resolve()
+catchFaults(
+  {
+    log: (message) => {
+      said = new Promise((resolve) => process.send?.({ type: 'log', level: 'error', message } satisfies HostMessage, resolve))
+    },
+    last: () => said,
+  },
+  // The kernel's log names the code the plugin exited with.
+  (code) => process.exit(code),
+)
 
 // Without the kernel nobody can use the plugin, and a process left behind would keep its engines running.
 process.on('disconnect', () => process.exit())

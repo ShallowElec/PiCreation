@@ -319,6 +319,21 @@ process.send('ready')`
     expect(await indexer.read(await picture('is fine'))).toEqual({ width: 1, height: 1 })
   })
 
+  it('has what it did not handle told as an error of the app, and goes on', async () => {
+    const said = `import { catchFaults } from ${JSON.stringify(new URL('./faults.ts', import.meta.url).href)}
+catchFaults({ log: (fault) => process.send({ fault }) })
+process.on('message', ({ id }) => {
+  void Promise.reject(new Error('no such colour'))
+  setTimeout(() => process.send({ id, answer: { hash: 'whole' } }), 20)
+})
+process.send('ready')`
+    const told: unknown[][] = []
+    const indexer = new IndexerProcess((...warning) => told.push(warning), await file('fault.mjs', said))
+    expect(await indexer.hash('a', 1)).toBe('whole')
+    expect(told).toEqual([[expect.stringContaining('Error: no such colour'), 'error']])
+    await indexer.close()
+  })
+
   it('that cannot start leaves files waiting, as nothing is wrong with them', async () => {
     const broken = new IndexerProcess(() => {}, await file('broken.mjs', 'process.exit(1)'))
     const materials = await library(broken, (message) => warned.push(message))

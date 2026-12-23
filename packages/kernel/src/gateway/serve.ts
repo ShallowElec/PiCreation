@@ -49,6 +49,7 @@ import { version } from '../../package.json'
 import { BUNDLE_LIMIT } from '../bundle'
 import { refusal } from '../auth'
 import { DISK_FULL } from '../diskFloor'
+import type { FaultSink } from '../faults'
 import {
   attemptLimit,
   body,
@@ -1167,7 +1168,7 @@ function systemUser(): string {
  * `kernel`, the kernel's own `cli.js`, and answers 0; or until SIGUSR2 with `<root>/update.json` asks it to stop for
  * an update (`update.ts`), and answers `UPDATE_EXIT`.
  */
-export async function serveCommand(argv: string[], print: (line: string) => void, kernel: string): Promise<number> {
+export async function serveCommand(argv: string[], print: (line: string) => void, kernel: string, faults?: FaultSink): Promise<number> {
   const { values } = parseArgs({
     args: argv,
     options: {
@@ -1212,6 +1213,10 @@ export async function serveCommand(argv: string[], print: (line: string) => void
     logging = logging
       .then(() => appendFile(logFile, `${new Date().toISOString()} ${line}\n`, { mode: 0o600 }))
       .catch((error: unknown) => print(`could not write ${logFile}: ${String(error)}`))
+  }
+  if (faults) {
+    faults.log = log
+    faults.last = () => logging
   }
   // Before the gateway takes the root's lock, by which `update` finds it.
   const asks = new UpdateAsks()

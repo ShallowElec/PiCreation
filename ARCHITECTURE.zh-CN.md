@@ -23,6 +23,8 @@
 
 进程有：外壳、内核，以及每个带 host 代码的插件各一个进程。浏览器扩展是桌面应用和浏览器之外的第三种客户端（见下文配对一段的末尾）。
 
+某个任务失败而没有代码处理时，进程不会结束：它连同调用栈记为一条错误，同一处每分钟最多一条，插件进程里记在插件名下（`packages/kernel/src/faults.ts`；E2E 测试遇到时会失败）。出现没有代码捕获的异常时，进程记下它，保存打开的项目（最多 5 秒），然后结束。
+
 内核（`packages/kernel`）就是应用本身。`createKernel(options)`（`src/kernel.ts`）打开项目，返回一个对象，带有 `Api`（`src/shared/api.ts`）的调用和事件；测试在进程内直接调用它。`serve`（`src/http.ts`）把它放到 HTTP 上，这是其他一切访问它的唯一途径：
 
 - 调用是 `POST /rpc/<名字>`，参数以 JSON 数组传入，最大 32 MiB；返回结果的 JSON，或 `{ error, code }`。`code` 说明失败的原因，并决定状态码：`invalid` 400（请求体超限时是 413）、`forbidden` 403（令牌没有这个调用需要的作用域）、`not-found` 404、`conflict` 409、`refused` 422、`unavailable` 503（比如没有打开的项目），内核没料到的错误是 `internal` 500，同时写进日志。页面在 `x-picreation-client` 请求头里带上自己标签页的 id，处理函数从 `ctx.client` 拿到它。
