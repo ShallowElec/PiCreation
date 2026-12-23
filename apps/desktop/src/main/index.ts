@@ -45,6 +45,7 @@ import { asksToMove, mayMove, mayQuit, QUIT_CHOICES, QuitQuestion } from './quit
 import { agentTokenRequest, confirmAgentToken, ownAppImage, security, type AdminCalls } from './remote'
 import { AppWindow } from './appWindow'
 import { saveSkill } from './agentInstall'
+import { FolderInUse, startOrLeave } from './secondStart'
 import { serve, type Shown } from './senders'
 import { startMark, type StartMark } from './startMark'
 import type { Keychain, ServerEntry } from './serverList'
@@ -74,8 +75,12 @@ const deviceBackgrounds = new DeviceBackgrounds(join(app.getPath('userData'), 'c
 
 /** The kernel's log, which a user can send along with a problem; every message that the app failed names it. */
 const logFolder = () => join(app.getPath('userData'), 'logs')
-/** Says why the app cannot go on, and where its log is. */
-const showFailure = (title: string, problem: string) => dialog.showErrorBox(title, `${problem}\n\n日志在 ${logFolder()}`)
+/**
+ * Says why the app cannot go on, and where its log is, before it quits. Not with `showErrorBox`, whose title and button
+ * are English on Linux.
+ */
+const showFailure = (title: string, problem: string) =>
+  dialog.showMessageBoxSync({ type: 'error', title, message: title, detail: `${problem}\n\n日志在 ${logFolder()}`, buttons: ['退出'] })
 
 /**
  * Calls the kernel this shell started at `path` with `args`, as the HTTP API takes them; the answer or its error, with
@@ -221,9 +226,10 @@ const keychain: Keychain = {
  * Starts the kernel on a Node of its own, never on Electron's: sharp, which the kernel decodes pictures with, crashes
  * inside Electron on Linux (electron/electron#46323), and the kernel is meant to run the same without any shell. The
  * plugin host it forks runs on the same Node. Resolves with its port once it listens: `asked`, or the next free one
- * above it when that is taken.
+ * above it when that is taken. `over` is the pid the person said is no PiCreation's although the data folder's lock
+ * names it.
  */
-async function startKernel(token: string, asked: number): Promise<number> {
+async function startKernel(token: string, asked: number, over?: number): Promise<number> {
   const node = nodeBinary()
   await checkNode(node)
   const extra = process.env['PICREATION_PLUGIN_DIRS']?.split(delimiter).filter(Boolean) ?? []
@@ -249,6 +255,7 @@ async function startKernel(token: string, asked: number): Promise<number> {
     // and run the agent on a scripted model.
     ...(process.env['PICREATION_FAKE_AGENT'] === '1' ? ['--fake-agent'] : []),
     ...((await hasKeychain()) ? ['--keychain'] : []),
+    ...(over === undefined ? [] : ['--take-over', String(over)]),
     ...['--app-version', app.getVersion()],
   ]
   // The token goes in the environment, which only this user can read, not in the arguments, which anyone can list.
@@ -270,7 +277,7 @@ async function startKernel(token: string, asked: number): Promise<number> {
   return new Promise((resolve, reject) => {
     child.on('message', (report: KernelReport) => {
       if (report.type === 'ready') resolve(report.port)
-      else if (report.type === 'failed') reject(new Error(report.message))
+      else if (report.type === 'failed') reject(report.held ? new FolderInUse(report.message, report.held) : new Error(report.message))
       else if (report.type === 'keychain') void answerKeychain(child, report)
       else if (report.type === 'proxy')
         proxies.apply(report.proxy).catch((error: unknown) => console.error('[proxy] could not apply the proxy:', error))
@@ -806,7 +813,12 @@ if (proxying) {
         })
       }
       const asked = devServer ? Number(process.env['PICREATION_DEV_KERNEL_PORT'] ?? 0) : await readLocalPort(localPortFile())
-      port = await startKernel(token, asked)
+      const listening = await startOrLeave(
+        (over) => startKernel(token, asked, over),
+        async (question) => (await dialog.showMessageBox(question)).response,
+      )
+      if (listening === null) return app.quit()
+      port = listening
       local = { port: asked, asked, listening: port }
       servers = new Servers(join(app.getPath('userData'), 'servers.json'), keychain, app.getPath('temp'), proxies.leave, {
         open: (server, local) => rpc('sshTunnel', server, local),
