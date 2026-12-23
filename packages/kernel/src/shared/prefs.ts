@@ -5,6 +5,7 @@
 import { z } from 'zod'
 import type { Preferences, Settings, UpdatePolicy } from './api'
 import { modelQuerySchema, pathIn, type CurrentIds } from './models'
+import { listedSchema } from './steps'
 
 export const settingsSchema = z.object({
   model: z.string(),
@@ -13,7 +14,6 @@ export const settingsSchema = z.object({
   height: z.int().min(64).max(4096),
   count: z.int().min(1).max(4),
 })
-export const taskPlaceSchema = z.strictObject({ on: z.string().min(1), model: z.string().min(1) })
 export const preferencesSchema = z.object({
   wheel: z.enum(['zoom', 'pan']),
   sky: z.boolean(),
@@ -41,7 +41,7 @@ export const preferencesSchema = z.object({
   // Any section id: one a later version no longer has opens the place's first.
   modelsTab: z.string().min(1),
   recentAdds: z.array(z.string().min(1)),
-  taskModels: z.record(z.string(), taskPlaceSchema),
+  taskModels: z.record(z.string(), listedSchema),
   advanced: z.boolean(),
   exportFolder: z.string(),
   aiMark: z.boolean(),
@@ -50,7 +50,7 @@ export const preferencesSchema = z.object({
 
 /** A change of the preferences named, and of `taskModels` of the tasks named alone: null takes back the yes to one. */
 export const preferencesPatchSchema = preferencesSchema.partial().extend({
-  taskModels: z.record(z.string(), taskPlaceSchema.nullable()).optional(),
+  taskModels: z.record(z.string(), listedSchema.nullable()).optional(),
 })
 export type PreferencesPatch = z.infer<typeof preferencesPatchSchema>
 

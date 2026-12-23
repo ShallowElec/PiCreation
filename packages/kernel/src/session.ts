@@ -19,7 +19,7 @@ import {
   type ProjectDocument,
 } from '@picreation/core'
 import { aiLabel, APP } from './shared/aiLabel'
-import type { History, OpenRequest, PipelineInfo, Request, RunKind, RunState, SaveState, TaskPlace, Update } from './shared/api'
+import type { History, OpenRequest, PipelineInfo, Request, RunKind, RunState, SaveState, Update } from './shared/api'
 import type { Principal } from './shared/auth'
 import type { ObjectPoint } from './shared/calls/document'
 import {
@@ -212,8 +212,8 @@ export interface SessionBackends {
   task(call: TaskCall, dir: string, signal: AbortSignal, pay?: Paying): Promise<Made>
   /** Whether `task` would run `call`, what it would cost, and on which model and backend when that is this machine's. */
   checkTask(call: TaskCall): Promise<CallCheck>
-  /** Where each engine task goes now where nobody chose a model, and `own`, for a run being started to carry; see Backends.named. */
-  named(recipe: Recipe, account: string | undefined, own?: Pick<TaskCall, 'task' | 'model' | 'on'>): NamedPlaces
+  /** Where each engine task goes now where nobody chose a model, for a run being started to carry; see Backends.named. */
+  named(recipe: Recipe, account: string | undefined): NamedPlaces
   /** `named` with what each place asks for its task; see Backends.quoted. */
   quoted(named: NamedPlaces, recipe: Recipe, account: string | undefined): Promise<NamedPlaces>
   newRecipe(): Recipe
@@ -983,14 +983,15 @@ export class Session {
    * points again, and a backend whose model encodes the picture once keeps that itself. The model may be a cloud one
    * that charges for each click, so the task is handed to `pay`, which puts it through the budget gate. It runs for
    * `account` (`Call.account`), the one who clicked, with their keys. With no points the engine only looks at the
-   * picture (`#lookAt`), and there is no mask. `place` is what the person chose for it, else the app picks.
+   * picture (`#lookAt`), and there is no mask. `place` is what the person chose for it at the prices it listed then, and
+   * is refused once it asks more; else the app picks what is free.
    */
   async selectObject(
     asset: string,
     points: readonly ObjectPoint[],
     pay: (spend: Spend) => Promise<unknown>,
     account: Account | undefined,
-    place?: TaskPlace,
+    place?: Listed,
   ): Promise<string | null> {
     const path = this.project.assetPath(asset)
     if (!path) throw new KernelError('not-found', `no asset ${asset}`)
@@ -1000,6 +1001,7 @@ export class Session {
     const call: TaskCall = {
       task: 'segment',
       recipe,
+      named: {},
       ...place,
       media: [path],
       // The page points in shares of what it shows; the task takes the picture's pixels.
@@ -1025,14 +1027,14 @@ export class Session {
         // Only a place the person chose may cost anything.
         ...(place ? { priceable: (signal) => this.#backends.priceable(call, signal) } : {}),
         estimate: async () => {
-          checked = await this.#backends.checkTask(call)
-          return checked.ok && checked.cost ? [checked.cost] : []
+          const told = await this.#backends.checkTask(call)
+          // One that asks more than the person agreed to is refused as it is sent, which spends nothing.
+          checked = told.dearer ? undefined : told
+          return checked?.ok && checked.cost ? [checked.cost] : []
         },
         unpriced: () => (checked?.unpriced ? [checked.unpriced] : []),
         spend: async () => {
-          // The place chosen, at the price it was weighed at; one still starting tells none, and is then not paid.
-          const named = place ? placesShown(checked?.shown ?? this.#backends.named(recipe, account?.id, call)) : {}
-          const work = this.#backends.task({ ...call, named }, dir, signal, async (to, request, price) => {
+          const work = this.#backends.task(call, dir, signal, async (to, request, price) => {
             const followed = this.#paid.follow(about, to, request, signal, undefined, price)
             return {
               ...followed,

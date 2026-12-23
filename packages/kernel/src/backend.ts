@@ -67,7 +67,7 @@ import { NEED_KIND, readiness } from './shared/readiness'
 import { KernelError } from './shared/rpc'
 import { dearerWords, type EngineWait, type NamedPlace, type NamedPlaces, type Offer, type StepPlaces } from './shared/places'
 import { costsNothing, engineProblem, modelForTask, notApproved, ownMachine, pageElsewhere, SMALL_TOOLS, unfitWhy } from './shared/standing'
-import type { Box, Hourly, Lack, Listed, ModelOnBackend, Size, Unpriced } from './shared/steps'
+import { asksNoMore, type Box, type Hourly, type Lack, type Listed, type ModelOnBackend, type Size, type Unpriced } from './shared/steps'
 import { plainPicture } from './codec'
 import type { Bitmap, Codec } from './edits'
 import { byTheHour } from './estimate'
@@ -134,6 +134,8 @@ export interface TaskCall {
    * a check of the person's.
    */
   named?: NamedPlaces
+  /** The prices the chosen model listed as the person agreed to it, in place of what a check `named`. */
+  prices?: Listed['prices']
   /** What it makes; a picture unless said. */
   kind?: MediaKind
   media?: string[]
@@ -1883,17 +1885,15 @@ export class Backends {
 
   /**
    * Where each task goes now for `account` in a picture of `recipe` where nobody chose a model for it, for a run being
-   * started to carry (`TaskCall.named`), and where `own`, a task someone chose a model for, does; nowhere for a task that
-   * nothing can do yet. `quoted` adds what each asks.
+   * started to carry (`TaskCall.named`); nowhere for a task that nothing can do yet. `quoted` adds what each asks.
    */
-  named(asked: Recipe, account: string | undefined, own?: Pick<TaskCall, 'task' | 'model' | 'on'>): NamedPlaces {
+  named(asked: Recipe, account: string | undefined): NamedPlaces {
     const recipe = this.currentRecipe(asked)
     const tasks = new Set([...this.#catalogs.values()].flatMap((c) => c.models.flatMap((m) => capabilitiesOf(c, m.id))))
     return Object.fromEntries(
-      [...[...tasks].map((task) => ({ task })), ...(own ? [own] : [])].flatMap((of) => {
-        const call: TaskCall = { ...of, recipe, width: 0, height: 0, ...(account === undefined ? {} : { account }) }
-        const chosen = this.#choose(call)
-        return isChosen(chosen) ? [[this.#taskKey(call), this.#namedAt(recipe, chosen)]] : []
+      [...tasks].flatMap((task) => {
+        const chosen = this.#choose({ task, recipe, width: 0, height: 0, ...(account === undefined ? {} : { account }) })
+        return isChosen(chosen) ? [[task, this.#namedAt(recipe, chosen)]] : []
       }),
     )
   }
@@ -2465,6 +2465,7 @@ export class Backends {
    * (`EditSteps.check`). Where either is not known, only the same place, model and quality do.
    */
   async #asShown(call: TaskCall, chosen: Chosen): Promise<boolean> {
+    if (call.prices) return asksNoMore(call.prices, chosen.model.prices)
     const was = this.#was(call)
     if (!was?.paid) return false
     const same = this.#sameAsShown(call, chosen)
@@ -2500,6 +2501,7 @@ export class Backends {
       return { why: `图片的模型已改为「${this.#nameOf(recipe)}」`, ...(there ? {} : { to: place }) }
     if (same && own && was?.tier !== tier) return { why: `图片的质量已改为「${levelOf(tier, model) ?? tier}」` }
     if (same) return { why: `「${place}」已涨价` }
+    if (call.prices?.length) return { why: `「${place}」的价格已更改` }
     if (call.model) return { why: `运行前未显示「${place}」的价格` }
     if (there) return { why: `「${place}」原来的模型不能再${verb}`, to: model.name }
     // An engine that stopped may give its last lines after its reason.

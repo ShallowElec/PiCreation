@@ -20,7 +20,8 @@ import { Project } from './project'
 import { Projects } from './projects'
 import { Session } from './session'
 import { Shares } from './shares'
-import type { Channel, Session as SessionInfo, TaskPlace } from './shared/api'
+import type { Channel, Session as SessionInfo } from './shared/api'
+import type { Listed } from './shared/steps'
 import type { Principal } from './shared/auth'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
 import { currentValues, fieldPatch } from './shared/modelFields'
@@ -599,10 +600,11 @@ it('an agent uses a platform at a price nobody knows only where the person said 
     const params = { name: '灯塔', recipe, results: [], current: 0, size: 100, steps: [], outputs: {} }
     await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
     const [items] = /\bp\d+\b/.exec(await tool('find_items', { text: '灯塔' }))!
-    const yes = { on: 'cloud', model: 'cloud:cloud:c' }
+    const yes = { on: 'cloud', model: 'cloud:cloud:c', prices: [] }
     const answers = []
-    const said: Record<string, TaskPlace | null>[] = [
+    const said: Record<string, Listed | null>[] = [
       {},
+      { generate: { ...yes, prices: [{ amount: 1, currency: 'USD', tier: 'standard', per: 'run' }] } },
       { generate: { ...yes, model: 'cloud:cloud:d' } },
       { segment: yes, generate: null },
       { generate: yes },
@@ -612,7 +614,7 @@ it('an agent uses a platform at a price nobody knows only where the person said 
       answers.push(await tool('generate', { items: [items] }))
     }
     const refused = expect.stringContaining('需要确认花费，打开 PiCreation 后重试')
-    expect(answers).toEqual([refused, refused, refused, expect.stringContaining('Estimate: an unknown price on cloud.')])
+    expect(answers).toEqual([refused, refused, refused, refused, expect.stringContaining('Estimate: an unknown price on cloud.')])
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })

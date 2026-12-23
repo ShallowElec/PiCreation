@@ -1,13 +1,14 @@
 /**
  * Where a small tool runs when that costs: on a platform, which gets the picture too, or on an engine of a server whose
  * owner set a price. Only once the person named it in the tool's card (FirstUse.tsx). The press is theirs, in every
- * project, for that model there, and lasts until they take it back where the model is chosen: a step's 模型 field or,
- * as 选择对象 has none, the chip at the end of its row while the platform answers.
+ * project, for that model there at the price beside it, and lasts until it asks more or they take it back where the model
+ * is chosen: a step's 模型 field or, as 选择对象 has none, the chip at the end of its row while the platform answers.
  */
 import { useMemo } from 'react'
-import type { TaskPlace } from '@picreation/kernel/shared/api'
+import { equal } from '@picreation/core'
 import { placeOf } from '@picreation/kernel/shared/image'
 import { costsNothing, platformsFor } from '@picreation/kernel/shared/standing'
+import { asksNoMore, type Listed } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import { bytes } from '../chrome/settings/primitives'
 import { OWN_MACHINE, pricesText } from '../labels'
@@ -21,17 +22,17 @@ export const OBJECT_TASK = 'segment'
 export const OBJECT_TASKS = [OBJECT_TASK] as const
 
 interface TaskPlatform {
-  /** Its model for the task there, as a call names it. */
-  place: TaskPlace
+  /** Its model for the task there, as a call names it: with what the person agreed to, else with what it lists now. */
+  place: Listed
   name: string
   price: string
   /** An engine of the server itself, which does it for a price. */
   engine: boolean
-  /** The person named it; until then nothing goes there. */
+  /** The person named it, at no lower price than it has now; until then nothing goes there. */
   chosen: boolean
 }
 
-const isAt = (place: TaskPlace | undefined, m: { id: string; backend: string }) => place?.model === m.id && place.on === m.backend
+const isAt = (place: Listed | undefined, m: { id: string; backend: string }) => place?.model === m.id && place.on === m.backend
 
 /** What can do engine task `task` for its price now (`platformsFor`): the one the person named, else the first; undefined with none. */
 export function taskPlatform({ backend, preferences }: Pick<State, 'backend' | 'preferences'>, task: string): TaskPlatform | undefined {
@@ -41,12 +42,14 @@ export function taskPlatform({ backend, preferences }: Pick<State, 'backend' | '
   const model = named ?? able[0]
   const platform = platforms.find((b) => b.id === model?.backend)
   if (!model || !platform) return undefined
+  const yes = preferences.taskModels[task]
+  const chosen = !!yes && !!named && asksNoMore(yes.prices, named.prices)
   return {
-    place: { on: platform.id, model: model.id },
+    place: chosen ? yes : { on: platform.id, model: model.id, prices: model.prices ?? [] },
     name: platform.ownName ?? platform.name,
     price: pricesText(model.prices),
     engine: !platform.cloud,
-    chosen: named !== undefined,
+    chosen,
   }
 }
 
@@ -66,9 +69,8 @@ export function useTaskPlatform(store: Store, task: string): TaskPlatform | unde
 }
 
 /** Has small tool `task` run at `place` from now on, or with none nowhere that costs. */
-export function runTaskOn(store: Store, task: string, place?: TaskPlace): void {
-  const now = store.state.preferences.taskModels[task]
-  if (now?.on === place?.on && now?.model === place?.model) return
+export function runTaskOn(store: Store, task: string, place?: Listed): void {
+  if (equal(store.state.preferences.taskModels[task], place)) return
   act.savePreferences(store, { taskModels: { [task]: place ?? null } })
 }
 

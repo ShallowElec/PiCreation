@@ -110,7 +110,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
       // more, and neither reports progress.
       task: (call, dir, signal, pay) => backends.task(call, dir, signal, () => undefined, pay),
       checkTask: (call) => backends.checkTask(call),
-      named: (recipe, account, own) => backends.named(recipe, account, own),
+      named: (recipe, account) => backends.named(recipe, account),
       quoted: (named, recipe, account) => backends.quoted(named, recipe, account),
       // The bus's commands name no person, so a picture made without a recipe takes the owner's defaults.
       newRecipe: () => newPictureRecipe(parts.settings(OWNER), backends.info(OWNER)),

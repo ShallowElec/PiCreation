@@ -14,6 +14,7 @@ import type {
   ModelEntry,
   ModelRef,
   ModelSetting,
+  Price,
   StepMade,
 } from '@picreation/plugin-api'
 import type { Actor, ProjectDocument } from '@picreation/core'
@@ -3029,7 +3030,7 @@ describe('Session', () => {
       ],
       (spend) => spend.spend(),
       undefined,
-      { on: 'fal', model: 'cloud:fal:sam' },
+      { on: 'fal', model: 'cloud:fal:sam', prices: [] },
     )
     expect(asked).toEqual({
       on: 'fal',
@@ -3086,57 +3087,69 @@ describe('Session', () => {
     const spend = new SpendGate({ session: () => session, budget: () => null, ask, warn: (m) => expect.fail(m) })
     const pay = (s: Spend) => spend.run({ ...s, actor: 'external:a' })
     const point = { x: 0.5, y: 0.5, include: true }
-    const selected = session.selectObject(await photo(session), [point], pay, undefined, { on: 'fal', model: 'open' })
+    const selected = session.selectObject(await photo(session), [point], pay, undefined, { on: 'fal', model: 'open', prices: [] })
     await expect(selected).rejects.toMatchObject({ code: 'refused' })
     expect([ask.mock.calls.length, task.mock.calls.length]).toEqual([1, 0])
   })
 
-  it.each([
-    ['is not paid without a budget, as no price was shown', null, true, 0],
-    ['is weighed first with one', 1, undefined, 1],
-  ])('a selection on a platform that was still starting at the click %s', async (_, budget, refused, made) => {
-    const engines = await RequestFolders.create()
-    const real = new Backends(
-      () => ({ fields: [], values: {} }),
-      () => undefined,
-      engines,
-    )
-    const generate = vi.fn(async (_backend: string, { dir: out }: GenerateRequest) => {
-      const file = join(out, 'mask.png')
-      await sharp({ create: { width: 40, height: 30, channels: 3, background: '#fff' } })
-        .png()
-        .toFile(file)
-      return { outputs: [{ kind: 'image' as const, file, mime: 'image/png', width: 40, height: 30 }] }
+  const cents = (n: number): Price => ({ amount: n / 100, currency: 'USD', tier: 'standard', per: 'run' })
+  describe.each([
+    ['still starting at the click', true],
+    ['there already', false],
+  ])('a selection on a platform %s', (_, starting) => {
+    it.each<[string, Price[], number | null, string | undefined, Price[]?]>([
+      ['at the price the person agreed to is paid', [cents(4)], null, undefined],
+      ['at that price is weighed first with a budget', [cents(4)], 1, undefined],
+      ['at less than that is paid', [cents(9)], null, undefined],
+      ['that had no price then is refused with the one it has', [], null, '重试约 US$0.04。运行前未显示「fal」的价格'],
+      ['that asks more by now is refused with its price', [cents(3)], null, '重试约 US$0.04。「fal」的价格已更改'],
+      ['that asks more is refused with a budget too, which has room for it', [cents(3)], 1, '重试约 US$0.04。「fal」的价格已更改'],
+      ['that asks more is refused past the budget too, with no question first', [cents(3)], 0.01, '重试约 US$0.04。「fal」的价格已更改'],
+      ['that has no price any more is refused', [cents(3)], null, '重试约 US$0.04。「fal」的价格已更改', []],
+    ])('%s', async (_, agreed, budget, refused, prices = [cents(4)]) => {
+      const engines = await RequestFolders.create()
+      const real = new Backends(
+        () => ({ fields: [], values: {} }),
+        () => undefined,
+        engines,
+      )
+      const generate = vi.fn(async (_backend: string, { dir: out }: GenerateRequest) => {
+        const file = join(out, 'mask.png')
+        await sharp({ create: { width: 40, height: 30, channels: 3, background: '#fff' } })
+          .png()
+          .toFile(file)
+        return { outputs: [{ kind: 'image' as const, file, mime: 'image/png', width: 40, height: 30 }] }
+      })
+      const check = async () => ({ ok: true, cost: { amount: 0.04, currency: 'USD' } })
+      real.attach([{ id: 'fal', name: 'fal', plugin: 'f', version: '1.0.0' }], { check, generate } as unknown as BackendCalls)
+      const sam = { id: 'sam', name: 'SAM', tiers: ['standard'], capabilities: ['segment' as const], prices }
+      /** What `waits`, on which the platform says what it runs. */
+      const started = <T>(waits: Promise<T>): Promise<T> => {
+        real.catalog('fal', { ...nothing(''), ready: true, cloud: true, models: [sam] })
+        return waits
+      }
+      if (!starting) await started(Promise.resolve())
+      const { session } = await open(APP_NODE_TYPES, {
+        ...backends,
+        task: (call, out, signal, pay) => started(real.task(call, out, signal, () => {}, pay)),
+        checkTask: (call) => real.checkTask(call),
+        priceable: (asked, signal) => started(real.priceable(asked, signal)),
+      })
+      const spend = new SpendGate({
+        session: () => session,
+        budget: () => (budget === null ? null : { amount: budget, currency: 'USD' }),
+        ask: () => expect.fail('nothing was to be asked'),
+        warn: (m) => expect.fail(m),
+      })
+      const place = { on: 'fal', model: 'cloud:fal:sam', prices: agreed }
+      const pay = (s: Spend) => spend.run({ ...s, actor: 'user' })
+      const selected = session.selectObject(await photo(session), [{ x: 0.5, y: 0.5, include: true }], pay, undefined, place).then(
+        () => undefined,
+        (error: Error) => error.message,
+      )
+      expect([await selected, generate.mock.calls.length]).toEqual([refused, refused === undefined ? 1 : 0])
+      await engines.close()
     })
-    const check = async () => ({ ok: true, cost: { amount: 0.04, currency: 'USD' } })
-    real.attach([{ id: 'fal', name: 'fal', plugin: 'f', version: '1.0.0' }], { check, generate } as unknown as BackendCalls)
-    const sam = { id: 'sam', name: 'SAM', tiers: ['standard'], capabilities: ['segment' as const] }
-    /** What `waits`, on which the platform says what it runs. */
-    const started = <T>(waits: Promise<T>): Promise<T> => {
-      real.catalog('fal', { ...nothing(''), ready: true, cloud: true, models: [sam] })
-      return waits
-    }
-    const { session } = await open(APP_NODE_TYPES, {
-      ...backends,
-      task: (call, out, signal, pay) => started(real.task(call, out, signal, () => {}, pay)),
-      checkTask: (call) => real.checkTask(call),
-      named: (r, account, own) => real.named(r, account, own),
-      priceable: (asked, signal) => started(real.priceable(asked, signal)),
-    })
-    const spend = new SpendGate({
-      session: () => session,
-      budget: () => (budget === null ? null : { amount: budget, currency: 'USD' }),
-      ask: () => expect.fail('nothing was to be asked'),
-      warn: (m) => expect.fail(m),
-    })
-    const place = { on: 'fal', model: 'cloud:fal:sam' }
-    const pay = (s: Spend) => spend.run({ ...s, actor: 'user' })
-    const selected = session.selectObject(await photo(session), [{ x: 0.5, y: 0.5, include: true }], pay, undefined, place).then(
-      () => undefined,
-      (error: Error) => error.message,
-    )
-    expect([(await selected)?.includes('约 US$0.04'), generate.mock.calls.length]).toEqual([refused, made])
-    await engines.close()
   })
 
   /** The model that selects here, and its engine. */

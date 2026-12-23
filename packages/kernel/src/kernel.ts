@@ -1183,7 +1183,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     budget: (account) => preferences(account).budget,
     agreed: (account, { task, on, model }) => {
       const yes = preferences(account).taskModels[task]
-      return yes?.on === on && yes.model === model
+      return yes?.on === on && yes.model === model && !yes.prices.length
     },
     accountNeeded: options.principalHeader ?? false,
     ask: (request, signal, via) => asks.ask(request, signal, via),

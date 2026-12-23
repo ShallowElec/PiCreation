@@ -5,7 +5,7 @@
 import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { money, recipeSchema, type Recipe } from './image'
-import { costSchema, type Hourly } from './steps'
+import { costSchema, listedSchema, type Hourly } from './steps'
 
 /** Where an engine task goes, as a check or a run named it (`Backends.named`), and what it asks there. */
 export interface NamedPlace {
@@ -44,13 +44,7 @@ export interface ShownStep {
 }
 /** What a page showed of a picture's steps, by step: another step may do the same task on a dearer model. */
 export type ShownPlaces = Record<string, ShownStep>
-const hourlySchema = z.object({
-  on: z.string(),
-  model: z.string(),
-  prices: z.array(costSchema.extend({ tier: z.string(), per: z.enum(['run', 'second', 'megapixel', 'hour']) })),
-  requests: z.int().positive(),
-  each: costSchema,
-}) satisfies z.ZodType<Hourly>
+const hourlySchema = listedSchema.extend({ requests: z.int().positive(), each: costSchema }) satisfies z.ZodType<Hourly>
 export const shownSchema = z.record(
   z.string(),
   z.object({

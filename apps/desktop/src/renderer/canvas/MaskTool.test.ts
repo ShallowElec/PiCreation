@@ -297,8 +297,8 @@ it('a platform ready to select is offered in the card with its price, and gets t
   const { taskModels } = store.state.preferences
   expect({ before, taskModels, asked: asked(), card: page.text().includes('首次使用') }).toEqual({
     before: { asked: [], card: true },
-    taskModels: { segment: { on: 'fal', model: 'cloud:fal:sam' } },
-    asked: [[1, { on: 'fal', model: 'cloud:fal:sam' }]],
+    taskModels: { segment: { on: 'fal', model: 'cloud:fal:sam', prices: [] } },
+    asked: [[1, { on: 'fal', model: 'cloud:fal:sam', prices: [] }]],
     card: false,
   })
 })
@@ -347,9 +347,29 @@ it('an engine of the server with a price is offered with it as a platform is, an
   await page.click('自动')
   expect({ before, named, taken: store.state.preferences.taskModels }).toEqual({
     before: { asked: [], card: true },
-    named: [[1, { on: 'd', model: 'sam2' }]],
+    named: [[1, { on: 'd', model: 'sam2', prices }]],
     taken: {},
   })
+})
+
+it.each([
+  ['is asked for again once it asks more', 5, [1], true],
+  ['holds when it asks less', 1, [1, 2], false],
+])('a yes to a platform at its price %s', async (_, amount, clicks, card) => {
+  const { page, store, pointer, asked } = await objects(true)
+  const prices = (cents: number) => [{ tier: '', per: 'run' as const, amount: cents / 100, currency: 'USD' }]
+  const list = (cents: number) =>
+    page.settle(() => {
+      const { backend } = store.state
+      store.set({ backend: { ...backend, models: backend.models.map((m) => ({ ...m, prices: prices(cents) })) } })
+    })
+  await list(2)
+  await pointer('pointerdown', 1, 2)
+  await page.click('用 falUS$0.02/次')
+  await list(amount)
+  await pointer('pointerdown', 2, 2)
+  const agreed = { on: 'fal', model: 'cloud:fal:sam', prices: prices(2) }
+  expect({ asked: asked(), card: page.text().includes('用 falUS$0.05/次') }).toEqual({ asked: clicks.map((n) => [n, agreed]), card })
 })
 
 it('a yes to one platform is none to another that offers the same model', async () => {

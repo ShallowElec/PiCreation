@@ -16,8 +16,9 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
-import { assetUrl, type TaskPlace } from '@picreation/kernel/shared/api'
+import { assetUrl } from '@picreation/kernel/shared/api'
 import type { ObjectPoint } from '@picreation/kernel/shared/calls/document'
+import type { Listed } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import { reason } from '../actions/commands'
 import { api } from '../bridge'
@@ -204,7 +205,7 @@ export function MaskTool({
   height: number
   source: string
   waits: boolean
-  platform?: TaskPlace | undefined
+  platform?: Listed | undefined
   mask: string | null
   onMask(mask: string): void
 }) {

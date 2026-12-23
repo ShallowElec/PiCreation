@@ -91,6 +91,20 @@ export interface Unpriced extends TaskPlace {
 export interface Listed extends TaskPlace {
   prices: Price[]
 }
+export const listedSchema = z.object({
+  on: z.string().min(1),
+  model: z.string().min(1),
+  prices: z.array(costSchema.extend({ tier: z.string(), per: z.enum(['run', 'second', 'megapixel', 'hour']) })),
+}) satisfies z.ZodType<Listed>
+
+/**
+ * Whether a model that lists the prices `now` asks no more than it did when a person agreed to it at `agreed`. One that
+ * listed none then must list none now: its price was unknown, and they agreed to that.
+ */
+export const asksNoMore = (agreed: readonly Price[], now: readonly Price[] = []): boolean =>
+  now.length
+    ? now.every((p) => agreed.some((a) => a.tier === p.tier && a.per === p.per && a.currency === p.currency && p.amount <= a.amount))
+    : !agreed.length
 
 /**
  * Requests to a model that charges by the hour, about `each` for one of them: that goes by how long the model's last

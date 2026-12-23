@@ -15,7 +15,6 @@ import {
   type BackendSummary,
   type Contribution,
   type RunState,
-  type TaskPlace,
 } from '@picreation/kernel/shared/api'
 import {
   currentResult,
@@ -35,6 +34,7 @@ import {
   staleSteps,
   staleUpTo,
   type Link,
+  type Listed,
   type Output,
   type Size,
   type Step,
@@ -1424,7 +1424,7 @@ function StepPanel({
   const set = (patch: Record<string, unknown>) => {
     if (kind) sending.current = onChange({ version: kind.data.version, settings: { ...settings, ...patch } as Step['settings'] })
   }
-  const nameIn = (place: TaskPlace) => {
+  const nameIn = (place: Listed) => {
     runTaskOn(store, modelTask, place)
     set({ [modelKey]: place.model })
   }

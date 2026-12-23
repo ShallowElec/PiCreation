@@ -47,7 +47,7 @@ it.each([OWNER, 'a'])(
   'leaves a yes one person (%s) took back on one page taken back when another says yes for another tool',
   async (account) => {
     const persons = await load()
-    const yes = { on: 'fal', model: 'cloud:fal:sam' }
+    const yes = { on: 'fal', model: 'cloud:fal:sam', prices: [] }
     await persons.patch(account, { preferences: { taskModels: { segment: yes, erase: yes } } })
     await Promise.all([
       persons.patch(account, { preferences: { taskModels: { segment: null } } }),
