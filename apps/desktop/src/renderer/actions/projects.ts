@@ -110,30 +110,38 @@ interface Exporting {
   name: string
 }
 
-/** Where a window keeps those under way, for the page that loads as another project opens. */
+/** Where a window keeps those under way, for the page that loads next. */
 const EXPORTING = 'picreation.exporting'
 const underExport = () => JSON.parse(sessionStorage.getItem(EXPORTING) ?? '[]') as Exporting[]
 
-/** Has the kernel export as `asked`, or go on with it if a page asked before, and says how that ended. */
+/**
+ * Has the kernel export as `asked`, or go on with it if a page asked before, and says how that ended. A page that goes
+ * meanwhile, however it is loaded anew, says nothing, as its call fails then: the export is the next page's to hear.
+ */
 async function exported(asked: Exporting): Promise<void> {
   const keepWith = (...now: Exporting[]) =>
     sessionStorage.setItem(EXPORTING, JSON.stringify([...underExport().filter(({ job }) => job !== asked.job), ...now]))
   keepWith(asked)
+  const gone = new AbortController()
+  const leave = () => gone.abort()
+  window.addEventListener('pagehide', leave)
   const { name, ...given } = asked
   try {
     const { path } = await api.exportProject(given)
     if (path) toast(`已导出「${name}」`, ACTION_MS, { label: '在文件夹中显示', run: () => void shell?.reveal(path).catch(failed) })
   } catch (error) {
+    if (gone.signal.aborted) return
     console.error(error)
     const why = reasonInWords(error)
     // Stays until closed: who takes the project for exported may delete it.
     keepToast(toast(`导出「${name}」失败：${why}`, ACTION_MS, undefined, why === reason(error) ? undefined : reason(error)))
   } finally {
-    keepWith()
+    window.removeEventListener('pagehide', leave)
+    if (!gone.signal.aborted) keepWith()
   }
 }
 
-/** Hears out the exports the page before this one asked for, which went as another project opened. */
+/** Hears out the exports the page before this one asked for. */
 export function hearExports(): void {
   for (const asked of underExport()) void exported(asked)
 }

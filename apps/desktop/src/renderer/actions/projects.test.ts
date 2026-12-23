@@ -16,7 +16,7 @@ const { link, local, server } = vi.hoisted(() => {
     pickAndUpload: vi.fn((_target: string, _title: string, _extensions?: string[]) => Promise.resolve([{ upload: 'u-1' }])),
   }
   const link = { click: vi.fn() }
-  vi.stubGlobal('window', { HTMLIFrameElement: class {}, picreationShell: shell })
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { HTMLIFrameElement: class {}, picreationShell: shell }))
   vi.stubGlobal('document', { baseURI: 'https://gpu.example.com/p/0123456789abcdef/', createElement: () => link })
   vi.stubGlobal('location', { hostname: 'gpu.example.com', assign: () => undefined })
   const kept = new Map<string, string>()
@@ -135,13 +135,20 @@ it.each([
 })
 
 const harbor = { dir: '/projects/harbor', name: '雾港', open: true }
-/** Has the desktop app's window export the open project into /out, which the kernel goes on with for good. */
+/** Has the desktop app's window export the open project into /out, which goes on until `goes`, as the page does. */
 async function exportHarbor() {
   local.shell = { pickPath: () => Promise.resolve('/out') } as unknown as Shell
-  const exports = vi.mocked(api.exportProject).mockReturnValueOnce(new Promise(() => undefined))
-  void projects.export(harbor)
+  const answer = Promise.withResolvers<never>()
+  const exports = vi.mocked(api.exportProject).mockReturnValueOnce(answer.promise)
+  const exporting = projects.export(harbor)
   await vi.waitFor(() => expect(exports).toHaveBeenCalledOnce())
-  return exports
+  // A browser ends what a page asked for right after it told the page that it goes.
+  const goes = () => {
+    window.dispatchEvent(new Event('pagehide'))
+    answer.reject(new TypeError('Failed to fetch'))
+    return exporting
+  }
+  return { exports, goes }
 }
 
 it.each<[string, () => ReturnType<typeof api.exportProject>, string]>([
@@ -151,9 +158,10 @@ it.each<[string, () => ReturnType<typeof api.exportProject>, string]>([
     () => Promise.reject(new Error("ENOENT: no such file or directory, open '/projects/harbor/assets/a.png'")),
     '导出「雾港」失败：找不到要用的文件或文件夹，它可能已被移走或删除',
   ],
-])('an export goes on as another project opens, and the page that loads for it says once that it %s', async (_, end, said) => {
+])('an export goes on as the page is loaded anew, and the page that loads says once that it %s', async (_, end, said) => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
-  const exports = await exportHarbor()
+  const { exports, goes } = await exportHarbor()
+  await goes()
   exports.mockImplementationOnce(end)
   hearExports()
   await vi.waitFor(() => expect(vi.mocked(toast).mock.calls.map(([text]) => text)).toEqual([said]))
