@@ -700,6 +700,18 @@ it('says what updating the steps before costs beside it', async () => {
   expect(page.text()).toContain('更新前面的步骤US$0.50')
 })
 
+const BEHIND = [paint({ text: '金色' }, 'r'), paint({ text: '银色' })]
+it.each<[string, Setup, boolean]>([
+  ['with it in hand', { steps: BEHIND, hand: true }, true],
+  ['with it looked at', { steps: BEHIND }, true],
+  ['not where the picture it is on is there', { steps: [paint({ text: '银色' })] }, false],
+  ['not of one that is run by its button', { steps: BEHIND, data: { settings: { seed: { type: 'seed' } } } }, false],
+])('says why a change of a step that works at once does not show yet, and what helps: %s', async (_, setup, said) => {
+  const { page } = await open({ ...setup, checks: [{ ...check(PRICED), id: 'r' }, check()] })
+  expect(page.text().includes('先运行前面的步骤，才能预览更新前面的步骤US$0.50')).toBe(said)
+  expect(page.text().includes('才能预览')).toBe(said)
+})
+
 it('shows queued work and offers one stop action', async () => {
   const { page } = await open({ checks: [check()], run: { node: 'p', state: 'queued', kind: 'steps' } })
   expect(page.text()).toContain('排队中')

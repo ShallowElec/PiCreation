@@ -12,7 +12,7 @@ import { placeAt, jump } from '../places/places'
 import { holds, lostStep, useStore, type Store } from '../store'
 import { stateTip } from '../ui/labels'
 import { frames, staleBefore, taskBlocker, toolWaits, type StepKinds } from './EditLayer'
-import type { StepDef } from './editPage'
+import { atOnce, type StepDef } from './editPage'
 import type { EditPage } from './hooks/useEditPage'
 import { priceText, priceTip, statusOf, SwapModel, useStepsPrice, WaitAgain, type StepsPrice } from './RecipeBar'
 import { Away, RunStatus, useAway } from './RunStatus'
@@ -155,17 +155,20 @@ export function useStepReason(
       </Reason>
     )
   }
-  const waits = page.hand && toolWaits(p, link, kinds, checks)
   const last = stale.at(-1)
+  const update =
+    mayRun &&
+    last &&
+    (waited ? (
+      <WaitAgain lost={waited} look="link" />
+    ) : (
+      <Way label="更新前面的步骤" price={price} go={() => void act.runSteps(node, last.step.id)} />
+    ))
+  const waits = page.hand && toolWaits(p, link, kinds, checks)
   if (waits && last)
     return (
       <Reason store={store} text={waits}>
-        {mayRun &&
-          (waited ? (
-            <WaitAgain lost={waited} look="link" />
-          ) : (
-            <Way label="更新前面的步骤" price={price} go={() => void act.runSteps(node, last.step.id)} />
-          ))}
+        {update}
       </Reason>
     )
   if (ran)
@@ -187,6 +190,17 @@ export function useStepReason(
         </>
       )
   }
+  // A step that works at once shows each change as it is made, but not on a picture that has yet to be made.
+  if (update && mayEdit && atOnce(c))
+    return (
+      <>
+        <Reason store={store} text="先运行前面的步骤，才能预览">
+          {/* The bright button waits for the lost job itself. */}
+          {!waited && update}
+        </Reason>
+        {quiet}
+      </>
+    )
   return quiet
 }
 
