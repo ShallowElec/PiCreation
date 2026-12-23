@@ -596,6 +596,15 @@ describe('FFmpeg', () => {
     expect((await states(m, SHIPPED))['ffmpeg']).toEqual(expected)
   })
 
+  it.each([
+    ['to install the app again, when the one that came with it does not run', SHIPPED, '应用内置的 FFmpeg 无法运行：请重新安装 PiCreation'],
+    ['to install one, when the app came with none', undefined, 'brew install ffmpeg'],
+  ])('without an FFmpeg on macOS says %s', async (_, shipped, said) => {
+    const components = new Components(root, fakeNet(), () => {}, appOnly, machine([], {}, {}, 'darwin'), undefined, undefined, shipped)
+    await components.detect()
+    expect(components.list().find((c) => c.id === 'ffmpeg')?.problem).toContain(said)
+  })
+
   it('keeps the one that came with the app when asked to remove it', async () => {
     const m = machine(both, answersOf(`${SHIPPED}/ffmpeg`, '9.0.2'), {}, 'darwin')
     const components = new Components(root, fakeNet(), () => {}, appOnly, m, undefined, undefined, SHIPPED)

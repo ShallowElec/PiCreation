@@ -332,6 +332,7 @@ function ffmpeg(m: Machine, root: string, net: RuntimeNet, shipped?: string): Ru
     async unusable() {
       // Where the app has none to download, the machine's own is used.
       if (ffmpegAsset(m.platform, m.arch) || (await system())) return null
+      if (shipped) return { reason: '应用内置的 FFmpeg 无法运行：请重新安装 PiCreation' }
       return {
         reason:
           m.platform === 'darwin'
