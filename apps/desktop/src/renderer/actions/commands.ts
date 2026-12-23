@@ -21,7 +21,7 @@ import type { Preferences, Settings } from '@picreation/kernel/shared/api'
 import { PAGE_LINE } from '@picreation/kernel/shared/calls/logs'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import type { Presence } from '@picreation/kernel/shared/auth'
-import type { Declined, UndoOutcome } from '@picreation/kernel/shared/calls/document'
+import type { Declined, Unsaved, UndoOutcome } from '@picreation/kernel/shared/calls/document'
 import type { Step } from '@picreation/kernel/shared/steps'
 import { cellName } from '@picreation/kernel/shared/sweep'
 import { tidyGrowing, tidyMoves, type Move, type TidyTarget } from '@picreation/kernel/shared/tidy'
@@ -33,6 +33,7 @@ import { jump, placeAt } from '../places/places'
 import { stepFieldsOf } from '../registry'
 import { holds, noteSending, type Store } from '../store'
 import { dismiss, toast } from '../toast'
+import { saveAll } from '../unsaved'
 import { ASK_TO_EDIT } from '../ui/labels'
 
 /**
@@ -104,6 +105,9 @@ let pageStore: Store | undefined
 /** The newest toast saying the projects folder is gone, which the next takes the place of: both lead to one setting. */
 let folderToast: number | undefined
 
+/** Why no other project opened: the person went back to what is not saved here, which needs no message. */
+export class Stays extends Error {}
+
 /**
  * Says in a toast why a call to the kernel or the shell failed (`reasonInWords`), an error's own words it leaves out
  * behind 「详情」 and in 日志, under the page's lines as a warning: the toast has told the person, so the log keeps the
@@ -111,6 +115,7 @@ let folderToast: number | undefined
  * chooses another.
  */
 export function failed(error: unknown): void {
+  if (error instanceof Stays) return
   console.error(error)
   const text = reason(error)
   const store = pageStore
@@ -177,7 +182,8 @@ export function runPluginCommand(id: string): void {
 
 /**
  * Runs a command as the person, or as plugin `plugin` for its page components, and says what went wrong. A person who
- * said no when asked first chose so, and a write sent with `baseRev` that is stale is its sender's to tell.
+ * said no when asked first chose so, and a write sent with `baseRev` that is stale is its sender's to tell. One with an
+ * `id` is sent once more when no answer comes: the project does it once all the same, and answers for it.
  */
 export async function send(
   command: string,
@@ -185,16 +191,29 @@ export async function send(
   plugin?: string,
   baseRev?: number,
   documentId?: string,
-): Promise<Outcome | Declined> {
-  const request = { command, args, ...(baseRev === undefined ? {} : { baseRev }), ...(documentId === undefined ? {} : { documentId }) }
+  id?: string,
+): Promise<Outcome | Declined | Unsaved> {
+  const request = {
+    command,
+    args,
+    ...(baseRev !== undefined && { baseRev }),
+    ...(documentId !== undefined && { documentId }),
+    ...(id !== undefined && { id }),
+  }
+  const execute = () => (plugin ? api.pluginExecute(plugin, request) : api.execute(request))
   const outcome = await noteSending(
-    (plugin ? api.pluginExecute(plugin, request) : api.execute(request)).catch((error: unknown) => {
-      failed(error)
-      return { ok: false, code: 'failed', message: String(error), rev: -1 } as const
-    }),
+    execute()
+      .catch((error: unknown) => {
+        if (id === undefined || error instanceof KernelError) throw error
+        return execute()
+      })
+      .catch((error: unknown) => {
+        failed(error)
+        return { ok: false, code: 'failed', message: String(error), rev: -1 } as const
+      }),
   )
   if (!outcome.ok && outcome.rev >= 0 && outcome.code !== 'declined' && !(outcome.code === 'stale' && baseRev !== undefined))
-    toast(explain(outcome))
+    toast(outcome.code === 'unsaved' ? outcome.message : explain(outcome))
   return outcome
 }
 
@@ -235,7 +254,7 @@ function writerName(clients: readonly Presence[], actor: Actor): string {
   return person?.name ?? '别人'
 }
 
-export const createdId = (outcome: Outcome | Declined): string | null => {
+export const createdId = (outcome: Outcome | Declined | Unsaved): string | null => {
   if (!outcome.ok) return null
   const result = outcome.result as { id?: unknown }
   return typeof result.id === 'string' ? result.id : null
@@ -613,17 +632,30 @@ async function undone(store: Store, outcome: UndoOutcome | void): Promise<boolea
   return outcome.ok
 }
 
+/**
+ * Saves what is still being typed, which is the newest step, before the person goes past it or elsewhere (`then`).
+ * Whether all of it is saved: with something left, it says so, and that they did not go.
+ */
+export async function allSaved(then: '撤销' | '重做' | '切换'): Promise<boolean> {
+  const [left] = await saveAll()
+  if (left) toast(`${left}，未${then}`)
+  return !left
+}
+
 /** Undoes the newest step. */
 export async function undo(store: Store): Promise<void> {
+  if (!(await allSaved('撤销'))) return
   await undone(store, await noteSending(api.undo().catch(failed)))
 }
 
 /** Undoes the agent's turn `turn` wherever it is in history, leaving later steps; resolves with whether it did. */
 export async function undoTurn(store: Store, turn: string): Promise<boolean> {
+  if (!(await allSaved('撤销'))) return false
   return undone(store, await noteSending(api.undoTurn(turn).catch(failed)))
 }
 
 export async function redo(store: Store): Promise<void> {
+  if (!(await allSaved('重做'))) return
   const outcome = await noteSending(api.redo().catch(failed))
   if (outcome?.ok) await showChanged(store, outcome.result as Undone, outcome.rev)
   else if (outcome && outcome.code !== 'nothing_to_redo') toast(explain(outcome, '重做'))

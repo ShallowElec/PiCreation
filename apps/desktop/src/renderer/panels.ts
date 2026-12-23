@@ -52,28 +52,31 @@ interface Form<T> {
   typed: Partial<T>
 }
 
-const NO_FORMS = {}
-
 /**
  * The forms kept at `name`, by the ids of their items. The fields the person did not change are the project's, so they
- * show, and are saved, as it has them by then, whoever changed them since; a form with nothing changed is not kept.
+ * show, and are saved, as it has them by then, whoever changed them since; a form with nothing changed is not kept. Each
+ * has a place of its own in `unsent`, so two windows that change two items keep both.
  */
 export function useForms<T extends object>(store: Store, name: string) {
-  const [forms, setForms] = useUnsent<Readonly<Record<string, Form<T>>>>(store, name, NO_FORMS)
-  const keep = (next: typeof forms) => (Object.keys(next).length ? next : NO_FORMS)
+  const unsent = useStore(store, (s) => s.unsent)
+  const place = (id: string) => `${name} ${id}`
+  const formIn = (kept: State['unsent'], id: string) => kept[place(id)] as Form<T> | undefined
   return {
-    has: (id: string): boolean => id in forms,
+    has: (id: string): boolean => place(id) in unsent,
     /** The form of `id` at this moment, which is another one once something is typed in it. */
-    now: (id: string) => ((store.state.unsent[name] ?? NO_FORMS) as typeof forms)[id],
+    now: (id: string) => formIn(store.state.unsent, id),
     /** `item` with what was typed in its form. */
-    filled: (id: string, item: T): T => ({ ...item, ...forms[id]?.typed }),
+    filled: (id: string, item: T): T => ({ ...item, ...formIn(unsent, id)?.typed }),
     /** A field given as undefined is one `item` is to have no more. */
-    fill: (id: string, item: T, fields: { [K in keyof T]?: T[K] | undefined }) =>
-      setForms(({ [id]: { from, typed } = { from: item, typed: {} }, ...others }) => {
-        const changed = Object.entries({ ...typed, ...fields }).filter(([field, value]) => value !== from[field as keyof T])
-        return keep(changed.length ? { ...others, [id]: { from, typed: Object.fromEntries(changed) as Partial<T> } } : others)
-      }),
-    drop: (...ids: readonly string[]) =>
-      setForms((all) => keep(Object.fromEntries(Object.entries(all).filter(([id]) => !ids.includes(id))))),
+    fill: (id: string, item: T, fields: { [K in keyof T]?: T[K] | undefined }) => {
+      const { [place(id)]: _, ...others } = store.state.unsent
+      const { from, typed } = formIn(store.state.unsent, id) ?? { from: item, typed: {} }
+      const changed = Object.entries({ ...typed, ...fields }).filter(([field, value]) => value !== from[field as keyof T])
+      store.set({ unsent: changed.length ? { ...others, [place(id)]: { from, typed: Object.fromEntries(changed) } } : others })
+    },
+    drop: (...ids: readonly string[]) => {
+      const places = ids.map(place)
+      store.set({ unsent: Object.fromEntries(Object.entries(store.state.unsent).filter(([at]) => !places.includes(at))) })
+    },
   }
 }

@@ -37,8 +37,8 @@ export const quitDialog = (message: string): Electron.MessageBoxOptions => ({
   noLink: true,
 })
 
-/** What the questions about Google Colab come before, as their buttons say it: quitting, or a move to a server. */
-type Then = '退出' | '继续'
+/** What a question comes before, as its buttons say it: quitting, closing the window, or a move to a server or back. */
+export type Then = '退出' | '关闭' | '继续'
 
 const COLAB_TITLE = 'Google Colab 的 GPU 仍在占用'
 

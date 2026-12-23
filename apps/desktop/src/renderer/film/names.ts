@@ -1,0 +1,142 @@
+/** What the page calls the parts of a film's records and what is in them, for telling a person where two changed the same. */
+import { isItems, isPlainObject } from '@picreation/core'
+import { filmId, filmName, filmPlace, filmTypeNames, readFilm } from '@picreation/kernel/shared/film'
+import { paramsOf, type Asked, type Nodes } from './edits'
+
+const PARTS: Record<string, string> = {
+  script: '剧本',
+  title: '场景名称',
+  number: '镜号',
+  action: '画面',
+  source: '原文',
+  people: '人物',
+  scene: '场景',
+  sound: '声音',
+  duration: '时长',
+  references: '参考说明',
+  imageIds: '参考图',
+  size: '景别',
+  camera: '运镜',
+  name: '名称',
+  fps: '帧率',
+  width: '宽度',
+  height: '高度',
+  inFrame: '源入',
+  from: '源入',
+  trims: '源入',
+  frames: '时长',
+  start: '开始',
+  speed: '速度',
+  fit: '适配',
+  zoom: '缩放',
+  panX: '横移',
+  panY: '纵移',
+  volume: '音量',
+  transition: '转场',
+  transitionFrames: '转场帧',
+  fadeIn: '淡入',
+  fadeOut: '淡出',
+  track: '轨道',
+  linkedClip: '关联画面',
+  transcript: '转写',
+  text: '文字',
+  language: '语言',
+  captionSize: '字号',
+  locked: '轨道锁定',
+  muted: '轨道静音',
+  solo: '轨道独奏',
+  sync: '轨道同步',
+  notes: '说明',
+  avoid: '避免项',
+  tags: '标签',
+}
+const ITEMS: Record<string, string> = { shots: '镜头', clips: '片段', sounds: '声音', captions: '字幕', revisions: '版本' }
+const VALUES: Record<string, string> = {
+  contain: '适配',
+  cover: '裁切',
+  cut: '切',
+  fade: '淡入淡出',
+  dissolve: '叠化',
+  picture: '画面',
+  captions: '字幕',
+  dialogue: '对白',
+  ambience: '环境',
+  effects: '音效',
+  music: '音乐',
+}
+const FRAMES = new Set(['frames', 'start', 'inFrame', 'from', 'transitionFrames', 'fadeIn', 'fadeOut'])
+const SHARES = new Set(['volume', 'zoom'])
+
+/** A record as a message names it, with its episode only where there are several. */
+export function recordName(nodes: Nodes, id: string): string {
+  const name = filmName(nodes, id)
+  const { episode, type } = filmPlace(id)!
+  return episode && type !== 'episode' && readFilm(nodes).film.episodes.length === 1 ? name.replace(/^「[^」]*」的/, '') : name
+}
+
+const wordOf = (value: unknown): string => {
+  if (!isPlainObject(value)) return ''
+  const { name, text, action, source } = value
+  const word = [name, text, action].find((one): one is string => typeof one === 'string' && !!one.trim())
+  return word?.trim().slice(0, 20) ?? wordOf(source)
+}
+
+/** What an item is called: by its own words, or a clip of a shot of `episode`, which has none, as that shot. */
+const itemWord = (nodes: Nodes, episode: string, value: unknown): string => {
+  const shot = isPlainObject(value) ? value['shotId'] : undefined
+  if (typeof shot !== 'string') return wordOf(value)
+  return wordOf(value) || filmName(nodes, filmId('shot', episode, shot)).replace(/^(「[^」]*」)?的/, '')
+}
+
+const itemsOf = (nodes: Nodes, id: string, list: string) => {
+  const items = paramsOf(nodes, id)?.[list]
+  return isItems(items) ? items : []
+}
+
+/** The part of the film a clash is about, as a message names it: 镜头 3 的画面, 剪辑「预告片」的片段「海面」的时长. */
+export function clashName(nodes: Nodes, { id, clash }: Asked): string {
+  const { type, episode } = filmPlace(id)!
+  const record = recordName(nodes, id)
+  const [list = '', item, ...inner] = clash.path
+  if (!list) return type === 'story' ? record.replace('剧本', filmTypeNames.story) : record
+  // Where a clip begins in each video of its shot is kept by the video's file.
+  const part = PARTS[inner[0] === 'trims' ? 'trims' : (inner.at(-1) ?? item ?? list)] ?? '设置'
+  if (!(list in ITEMS)) return type === 'story' ? record.replace('剧本', part) : `${record}的${part}`
+  if (!item) return type === 'story' ? record.replace('剧本', '镜头顺序') : `${record}的${ITEMS[list]}顺序`
+  const word = itemWord(nodes, episode!, itemsOf(nodes, id, list).find((one) => one.id === item) ?? clash.mine ?? clash.theirs)
+  const whole = type === 'story' ? recordName(nodes, filmId('shot', episode!, item)) : `${record}的${ITEMS[list]}${word && `「${word}」`}`
+  return inner.length ? `${whole}${/\d$/.test(whole) ? ' ' : ''}的${part}` : whole
+}
+
+/** What one of the two has there, as a message says it. */
+export function clashValue(nodes: Nodes, { id, clash }: Asked, whose: 'mine' | 'theirs'): string {
+  const { path } = clash
+  const { episode } = filmPlace(id)!
+  const field = path.at(-1) ?? ''
+  const value = clash[whose]
+  if (value === undefined) return path.length % 2 === 0 ? '已删除' : '无'
+  if (path.length === 1 && field in ITEMS) {
+    const [was, items] = [clash.base as string[], itemsOf(nodes, id, field)]
+    return (value as string[])
+      .map((one) =>
+        field === 'shots'
+          ? was.indexOf(one) + 1
+          : itemWord(
+              nodes,
+              episode!,
+              items.find((item) => item.id === one),
+            ),
+      )
+      .join('、')
+  }
+  const say = (one: unknown): string => {
+    if (typeof one === 'string') return VALUES[one] ?? one.trim()
+    if (typeof one === 'number')
+      return FRAMES.has(field) || path.includes('trims') ? `${one} 帧` : SHARES.has(field) ? `${Math.round(one * 100)}%` : String(one)
+    return typeof one === 'boolean' ? (one ? '开' : '关') : wordOf(one)
+  }
+  if (field === 'imageIds') return `${(value as unknown[]).length} 张`
+  // A place on a clip is the clip and the frame of it.
+  if (field === 'start' && Array.isArray(value)) return say(value[1])
+  return (Array.isArray(value) ? value.map(say).filter(Boolean).join('、') : say(value)) || (isPlainObject(value) ? '已修改' : '空')
+}

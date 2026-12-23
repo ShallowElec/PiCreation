@@ -10,7 +10,7 @@ import { API_VERSION, type Manifest } from '@picreation/plugin-api'
 import type { NodeTypeDef } from './nodeTypes'
 import { MIN_FFMPEG, MIN_PYTHON } from './runtimes'
 import { APP_COMMANDS, APP_DETAIL_SECTIONS, APP_KEYBINDINGS, APP_MENUS } from './shared/appContributions'
-import { filmRecords, filmTypeNames, restateStarts, shownRecord } from './shared/film'
+import { filmProse, filmRecords, filmTypeNames, restateStarts, shownRecord } from './shared/film'
 import { FRAME, frameParamsSchema } from './shared/frame'
 import { IMAGE, imageParamsSchema, OUT, sockets } from './shared/image'
 import { APP, FILM_TYPES } from './shared/nodeTypes'
@@ -19,10 +19,17 @@ import { NOTE, TEXT, TEXT_OUT, textParamsSchema } from './shared/text'
 
 /** What the app's own node types hold and which lines they take; the kernel registers them before any plugin's. */
 export const APP_NODE_TYPES: NodeTypeDef[] = [
-  { type: IMAGE, name: '图片', version: 1, params: imageParamsSchema, sockets: { in: sockets, out: [OUT] } },
+  {
+    type: IMAGE,
+    name: '图片',
+    version: 1,
+    params: imageParamsSchema,
+    sockets: { in: sockets, out: [OUT] },
+    prose: ['recipe.prompt', 'recipe.negative'],
+  },
   { type: FRAME, name: '画框', version: 1, params: frameParamsSchema, sockets: { in: [], out: [] } },
-  { type: TEXT, name: '提示词片段', version: 1, params: textParamsSchema, sockets: { in: [], out: [TEXT_OUT] } },
-  { type: NOTE, name: '便签', version: 1, params: textParamsSchema, sockets: { in: [], out: [] } },
+  { type: TEXT, name: '提示词片段', version: 1, params: textParamsSchema, sockets: { in: [], out: [TEXT_OUT] }, prose: ['text'] },
+  { type: NOTE, name: '便签', version: 1, params: textParamsSchema, sockets: { in: [], out: [] }, prose: ['text'] },
   ...FILM_TYPES.map((type) => ({
     type,
     name: filmTypeNames[type],
@@ -30,6 +37,7 @@ export const APP_NODE_TYPES: NodeTypeDef[] = [
     params: filmRecords[type],
     sockets: { in: [], out: [] },
     ...(type === 'cut' ? { basis: 'fps', restate: restateStarts } : {}),
+    prose: filmProse[type],
     shown: shownRecord,
   })),
   { type: VIEW, name: '视图', version: 1, params: viewParamsSchema, sockets: { in: [], out: [] } },

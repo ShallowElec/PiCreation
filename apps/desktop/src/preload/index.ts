@@ -2,6 +2,20 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import { SHELL_VERSION, shellChannels, type Shell, type UpdateState } from '../shared/shell'
 
+/** Saves what the page holds, once the page said how. */
+let save = (): Promise<string[]> => Promise.resolve([])
+ipcRenderer.on(
+  shellChannels.save,
+  ({ ports: [answer] }) =>
+    void save().then(
+      (left) => answer?.postMessage(left),
+      (error: unknown) => {
+        console.error('[leave] could not save:', error)
+        answer?.postMessage(null)
+      },
+    ),
+)
+
 const shell: Shell = {
   version: SHELL_VERSION,
   kernel: 'local',
@@ -30,6 +44,9 @@ const shell: Shell = {
   setLocalPort: (port) => ipcRenderer.invoke(shellChannels.setLocalPort, port),
   deviceBackground: (account) => ipcRenderer.invoke(shellChannels.deviceBackground, account),
   saveDeviceBackground: (account, background) => ipcRenderer.invoke(shellChannels.saveDeviceBackground, account, background),
+  onLeave: (given) => {
+    save = given
+  },
   security: {
     remote: () => ipcRenderer.invoke(shellChannels.remote),
     setRemote: (change) => ipcRenderer.invoke(shellChannels.setRemote, change),

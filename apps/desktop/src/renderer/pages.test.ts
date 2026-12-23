@@ -2,6 +2,7 @@ import type { Session } from '@picreation/kernel/shared/api'
 import { afterEach, expect, it, vi } from 'vitest'
 import { goTo } from './pages'
 import { Store, type Workspace } from './store'
+import { toast } from './toast'
 import { register } from './unsaved'
 
 vi.hoisted(() => {
@@ -9,10 +10,12 @@ vi.hoisted(() => {
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
 })
 
+vi.mock(import('./toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
+
 const leave: (() => void)[] = []
 afterEach(() => leave.splice(0).forEach((unregister) => unregister()))
 /** Something of this page's that waits to be saved. */
-const waits = (name: string, save: () => Promise<boolean>) => leave.push(register({ name, save }))
+const waits = (name: string, save: () => Promise<boolean>) => leave.push(register({ left: () => `${name}：未连接`, save }))
 
 /** A window on `workspace`, begun from the canvas, which says where its cards go. */
 function windowOn(workspace: Workspace, scopes = ['view', 'edit']) {
@@ -35,7 +38,7 @@ it('saves one thing after another, and leaves the page once all of them are', as
   expect(store.state).toMatchObject({ workspace: 'edit', storyAt: null })
 })
 
-it('stays on the page while something cannot be saved, and saves the rest all the same', async () => {
+it('stays on the page while something cannot be saved, which it says, and saves the rest all the same', async () => {
   const store = windowOn('edit')
   waits('剧本', async () => false)
   const film = vi.fn(async () => true)
@@ -43,6 +46,7 @@ it('stays on the page while something cannot be saved, and saves the rest all th
   expect(await goTo(store, { home: true })).toBe(false)
   expect(film).toHaveBeenCalledOnce()
   expect(store.state).toMatchObject({ workspace: 'edit', home: false })
+  expect(toast).toHaveBeenCalledExactlyOnceWith('剧本：未连接，未切换')
 })
 
 it.each<[string, Workspace, Workspace, string[], { x: number; y: number } | null]>([

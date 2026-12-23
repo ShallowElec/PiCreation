@@ -36,6 +36,7 @@ const press = vi.hoisted(() => {
 })
 vi.mock('../chrome/Flyout', () => ({ Flyout: ({ children }: { children: ReactNode }) => <div>{children}</div> }))
 vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn(() => 1) }))
+vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
 afterEach(() => vi.restoreAllMocks())
 
 const asset = (digit: string, extension: string) => `${digit.repeat(64)}.${extension}`
