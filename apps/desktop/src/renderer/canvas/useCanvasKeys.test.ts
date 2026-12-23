@@ -301,6 +301,33 @@ it.each([false, true])('Escape cancels any gesture, puts away the tool and then 
   page.show(null)
 })
 
+it('Escape in a field with words in it on a picture’s page only leaves the field, and in an empty one goes on', () => {
+  const [dropTool, blur] = [vi.fn(() => true), vi.fn()]
+  const keys = {
+    keymap: [{ command: 'escape', plugin: APP, keys: ['Escape'], when: 'canvas', label: '退出或取消选择' }],
+    context: { canvas: true, edit: true },
+    editing: true,
+    dropTool,
+  } as unknown as CanvasKeys
+  function Keys() {
+    useCanvasKeys(keys, { current: null })
+    return null
+  }
+  const page = mount(createElement(Keys))
+  const modifiers = { metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, isComposing: false }
+  const seen = ['金色', ''].map((value) => {
+    const key = Object.assign(new Event('keydown'), { key: 'Escape', code: 'Escape', ...modifiers })
+    Object.defineProperty(key, 'target', { value: { value, selectionStart: value.length, blur } })
+    window.dispatchEvent(key)
+    return [blur.mock.calls.length, dropTool.mock.calls.length]
+  })
+  expect(seen).toEqual([
+    [1, 0],
+    [1, 1],
+  ])
+  page.show(null)
+})
+
 it('Ctrl+, opens 设置 at the section it showed last, as its icon in ✦ does', () => {
   // What a key's target is typing in is asked of the page's elements, which the fake window has none of.
   vi.stubGlobal('HTMLElement', class {})

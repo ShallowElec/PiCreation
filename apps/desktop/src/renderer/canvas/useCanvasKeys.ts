@@ -6,7 +6,7 @@ import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { savedViews } from '@picreation/kernel/shared/savedView'
 import * as act from '../actions'
 import { openDelivery } from '../chrome/ExportCard'
-import { isPressable, isSlider, isTyping } from '../keys'
+import { holdsWords, isPressable, isSlider, isTyping } from '../keys'
 import { matchKey, type KeyBinding } from '../keymap'
 import { covered } from '../modal'
 import { goTo } from '../pages'
@@ -97,7 +97,9 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
         if (k.reviewing) k.closeReview()
         else if (k.drafting) k.leaveDraft()
         else if (k.editing) {
-          if (!k.dropTool()) k.exitEdit()
+          // From a field with words in it, the first only leaves the field, as in the panels of the other pages (modal.ts).
+          if (holdsWords(e.target)) (e.target as HTMLElement).blur()
+          else if (!k.dropTool()) k.exitEdit()
         } else if (!k.closeLine()) k.deselect()
         return
       }
