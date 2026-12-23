@@ -3,7 +3,8 @@ import type { ModelField } from '@picreation/plugin-api'
 import { defaultRecipe, IMAGE, PROMPT, type Input, type Recipe, type Result } from '@picreation/kernel/shared/image'
 import { TEXT, TEXT_OUT } from '@picreation/kernel/shared/text'
 import { expect, it, vi } from 'vitest'
-import { diffChips, diffLine, differences, settingsPatch } from './differences'
+import { storyOf } from '../storyboard/fakeStory'
+import { diffChips, diffLine, differences, resultDifferences, settingsPatch } from './differences'
 
 // The page's modules read the window and location at import.
 vi.hoisted(() => {
@@ -67,6 +68,18 @@ it.each<[string, Result, string[]]>([
 ])('an older result: %s', (_, then, lines) => {
   const now = result()
   expect(differences(then, now, names).map(diffLine)).toEqual(lines)
+})
+
+it.each([
+  ['alike while its shot says the same', '船靠岸', []],
+  ['with another prompt once its shot says something else', '船离岸', ['提示词不同']],
+])('a result of a card that follows its shot was made %s', (_, action, lines) => {
+  const params = { name: '镜头 1', shotId: 's1', recipe: { ...base, prompt: '' }, results: [], current: 0, size: 256 }
+  const nodes = { ...storyOf('s1', action), p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }
+  const then = result({ prompt: '船靠岸' }, 7, [])
+  const made = { ...then.made!, followed: '船靠岸' }
+  const doc = { nodes, edges: {} } as unknown as ProjectDocument
+  expect(resultDifferences(doc, 'p', { ...then, made }, params.recipe, names).map(diffLine)).toEqual(lines)
 })
 
 it('a picture imported rather than made here has nothing to compare', () => {

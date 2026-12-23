@@ -19,6 +19,7 @@ import {
   type PlayedClip,
   type PlayedCut,
   type PlayedSound,
+  type SourceWindow,
 } from '../shared/timeline'
 import type { CaptionExport, ExportFormat, FilmIssue, FilmPreflight } from '../shared/filmExport'
 import { KernelError } from '../shared/rpc'
@@ -364,6 +365,13 @@ async function run(
   if (report.some((line) => line.includes('No space left on device'))) throw diskFull()
   throw new Error(`FFmpeg: ${ended.tail.at(-1) ?? `exit code ${ended.code}`}`)
 }
+
+/**
+ * Whether a clip or a sound of a cut at `fps` plays more than its file has. The length of a video may be when its last frame
+ * begins (mediaLength.ts), which shows for one more of its own frames, and so goes on the sound of its clip.
+ */
+const goesPast = (item: SourceWindow, file: Probe, fps: number): boolean =>
+  seconds(sourceEnd(item), fps) > file.duration + 1 / Math.min(fps, file.fps || fps)
 
 /** `5.04`, or `00:00:05.04` as WebM says it. */
 const secondsOf = (time: string): number => time.split(':').reduce((total, part) => total * 60 + Number(part), 0)
@@ -765,8 +773,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     const source = await probe(options.runtime, path, options.signal)
     if (!source) throw new KernelError('unavailable', `${clipNamed(clip)}无法读取`)
     if (!source.width || !source.height) throw new KernelError('invalid', `${clipNamed(clip)}没有画面`)
-    if (seconds(sourceEnd(clip), cut.fps) > source.duration + 1 / cut.fps)
-      throw new KernelError('invalid', `${clipNamed(clip)}超过源媒体时长`)
+    if (goesPast(clip, source, cut.fps)) throw new KernelError('invalid', `${clipNamed(clip)}超过源媒体时长`)
     const own = Math.floor(((source.pictureEnd - seconds(clip.inFrame, cut.fps)) / clip.speed) * cut.fps)
     // One more, for a rounding. A file that gives less than it says it holds is damaged.
     const hold = Math.max(0, clip.frames - own) + 1
@@ -781,8 +788,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     const source = await probe(options.runtime, path, options.signal)
     if (!source) throw new KernelError('unavailable', `${soundNamed(sound)}无法读取`)
     if (!source.audio) throw new KernelError('invalid', `${soundNamed(sound)}没有音频`)
-    if (seconds(sourceEnd(sound), cut.fps) > source.duration + 1 / cut.fps)
-      throw new KernelError('invalid', `${soundNamed(sound)}超过源媒体时长`)
+    if (goesPast(sound, source, cut.fps)) throw new KernelError('invalid', `${soundNamed(sound)}超过源媒体时长`)
     sounds.push({ sound, path, mono: source.mono })
   }
   const duration = seconds(check.durationFrames, cut.fps)

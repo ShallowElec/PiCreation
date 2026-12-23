@@ -32,7 +32,7 @@ import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
 import { cleanName } from '@picreation/kernel/shared/delivery'
 import { GATEWAY_CALLS } from '@picreation/kernel/shared/gateway'
-import { MEDIA_ID } from '@picreation/kernel/shared/image'
+import { MEDIA_ID } from '@picreation/kernel/shared/mediaId'
 import { opensExternally } from '../shared/external'
 import { shellChannels, type AgentTokenRequest, type LocalPort, type UpdatePreferences } from '../shared/shell'
 import { siteBrowser } from './browser'
@@ -45,6 +45,7 @@ import { asksToMove, mayMove, mayQuit, QUIT_CHOICES, QuitQuestion } from './quit
 import { agentTokenRequest, confirmAgentToken, ownAppImage, security, type AdminCalls } from './remote'
 import { AppWindow } from './appWindow'
 import { saveSkill } from './agentInstall'
+import { FolderInUse, startingNotice, startOrLeave, takeStarts, toldTheFirst } from './secondStart'
 import { serve, type Shown } from './senders'
 import { startMark, type StartMark } from './startMark'
 import type { Keychain, ServerEntry } from './serverList'
@@ -74,8 +75,12 @@ const deviceBackgrounds = new DeviceBackgrounds(join(app.getPath('userData'), 'c
 
 /** The kernel's log, which a user can send along with a problem; every message that the app failed names it. */
 const logFolder = () => join(app.getPath('userData'), 'logs')
-/** Says why the app cannot go on, and where its log is. */
-const showFailure = (title: string, problem: string) => dialog.showErrorBox(title, `${problem}\n\n日志在 ${logFolder()}`)
+/**
+ * Says why the app cannot go on, and where its log is, before it quits. Not with `showErrorBox`, whose title and button
+ * are English on Linux.
+ */
+const showFailure = (title: string, problem: string) =>
+  dialog.showMessageBoxSync({ type: 'error', title, message: title, detail: `${problem}\n\n日志在 ${logFolder()}`, buttons: ['退出'] })
 
 /**
  * Calls the kernel this shell started at `path` with `args`, as the HTTP API takes them; the answer or its error, with
@@ -136,7 +141,11 @@ const updates = new Updates(
       hideWindows()
       return localKernel.stop()
     },
-    reopen: () => void openWindow(null).catch(cannotStart),
+    makeWay: () => app.releaseSingleInstanceLock(),
+    reopen: () => {
+      app.requestSingleInstanceLock()
+      void openWindow(null).catch(cannotStart)
+    },
   },
 )
 const proxies = trackSessions(app, () => session.defaultSession)
@@ -221,9 +230,10 @@ const keychain: Keychain = {
  * Starts the kernel on a Node of its own, never on Electron's: sharp, which the kernel decodes pictures with, crashes
  * inside Electron on Linux (electron/electron#46323), and the kernel is meant to run the same without any shell. The
  * plugin host it forks runs on the same Node. Resolves with its port once it listens: `asked`, or the next free one
- * above it when that is taken.
+ * above it when that is taken. `over` is the pid the person said is no PiCreation's although the data folder's lock
+ * names it.
  */
-async function startKernel(token: string, asked: number): Promise<number> {
+async function startKernel(token: string, asked: number, over?: number): Promise<number> {
   const node = nodeBinary()
   await checkNode(node)
   const extra = process.env['PICREATION_PLUGIN_DIRS']?.split(delimiter).filter(Boolean) ?? []
@@ -251,6 +261,7 @@ async function startKernel(token: string, asked: number): Promise<number> {
     // and run the agent on a scripted model.
     ...(process.env['PICREATION_FAKE_AGENT'] === '1' ? ['--fake-agent'] : []),
     ...((await hasKeychain()) ? ['--keychain'] : []),
+    ...(over === undefined ? [] : ['--take-over', String(over)]),
     ...['--app-version', app.getVersion()],
   ]
   // The token goes in the environment, which only this user can read, not in the arguments, which anyone can list.
@@ -272,7 +283,7 @@ async function startKernel(token: string, asked: number): Promise<number> {
   return new Promise((resolve, reject) => {
     child.on('message', (report: KernelReport) => {
       if (report.type === 'ready') resolve(report.port)
-      else if (report.type === 'failed') reject(new Error(report.message))
+      else if (report.type === 'failed') reject(report.held ? new FolderInUse(report.message, report.held) : new Error(report.message))
       else if (report.type === 'keychain') void answerKeychain(child, report)
       else if (report.type === 'proxy')
         proxies.apply(report.proxy).catch((error: unknown) => console.error('[proxy] could not apply the proxy:', error))
@@ -693,6 +704,26 @@ app.on('activate', () => {
   if (BrowserWindow.getAllWindows().length === 0 && started && !quitting) void openWindow(servers.list.current ?? null)
 })
 
+/** Asks natively, on no window. */
+const askAlone = async (question: Electron.MessageBoxOptions) => (await dialog.showMessageBox(question)).response
+/** Aborted once the app is about to open its first window. */
+const starting = new AbortController()
+const openLogs = async () => {
+  const problem = await shell.openPath(logFolder())
+  if (problem) dialog.showErrorBox('无法打开日志文件夹', problem)
+}
+const sayStarting = startingNotice(askAlone, () => void openLogs(), starting.signal)
+
+// Someone started the app again. One without a window, as on macOS, opens one.
+app.on('second-instance', () => {
+  if (updates.installing) return
+  const { window } = theWindow
+  if (window?.isMinimized()) window.restore()
+  if (window) window.focus()
+  else if (started && !quitting) void openWindow(servers.list.current ?? null)
+  else if (!quitting) void sayStarting()
+})
+
 /** Asks natively, on the window if there is one: on macOS the app goes on with it closed. Answers which button was chosen. */
 async function choice(options: Electron.MessageBoxOptions): Promise<number> {
   // There a signal closes no question without a window, so one that has a signal gets the window back.
@@ -757,6 +788,8 @@ app.on('before-quit', (event) => {
   event.preventDefault()
   if (quitting || !quitQuestion.answered()) return
   quitting = true
+  // From now on a new start is not to come to this app's window, which is gone.
+  app.releaseSingleInstanceLock()
   hideWindows()
   kernel.once('exit', () => {
     app.quit()
@@ -782,6 +815,8 @@ if (proxying) {
     app.exit(1)
   })
   proxy.once('exit', (code) => app.exit(code ?? 1))
+} else if (toldTheFirst(() => app.requestSingleInstanceLock(), app.getPath('userData'))) {
+  app.exit()
 } else {
   const mark = startMark(join(app.getPath('userData'), 'start-pending'))
   launch = mark
@@ -793,7 +828,10 @@ if (proxying) {
   app.on('will-quit', () => mark.done())
   // Added only here, to come last: electron-updater installs an update in a `quit` listener of its own, which may take
   // longer than the bound.
-  app.on('will-quit', () => app.once('quit', () => boundQuit(nodeBinary())))
+  app.on('will-quit', () => {
+    app.releaseSingleInstanceLock()
+    app.once('quit', () => boundQuit(nodeBinary()))
+  })
   void app
     .whenReady()
     .then(async () => {
@@ -813,7 +851,10 @@ if (proxying) {
         })
       }
       const asked = devServer ? Number(process.env['PICREATION_DEV_KERNEL_PORT'] ?? 0) : await readLocalPort(localPortFile())
-      port = await startKernel(token, asked)
+      const listening = await startOrLeave((over) => startKernel(token, asked, over), askAlone, app.hasSingleInstanceLock())
+      if (listening === null) return app.quit()
+      if (!app.hasSingleInstanceLock()) takeStarts(() => app.requestSingleInstanceLock(), app.getPath('userData'))
+      port = listening
       local = { port: asked, asked, listening: port }
       servers = new Servers(join(app.getPath('userData'), 'servers.json'), keychain, app.getPath('temp'), proxies.leave, {
         open: (server, local) => rpc('sshTunnel', server, local),
@@ -822,6 +863,7 @@ if (proxying) {
       })
       await servers.list.load()
       started = true
+      starting.abort()
       const { current } = servers.list
       if (current && (await asksToMove(beforeMove))) {
         // As before any move there: asked over 本机, where 取消 stays and the page shows the GPU.
