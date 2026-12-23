@@ -9,6 +9,8 @@ on:
       - apps/desktop/scripts/**
       - apps/desktop/build/**
       - packages/kernel/package.json
+      # The smoke test imports it in plain Node, which takes less than the bundler does.
+      - packages/kernel/src/film/encoders.ts
       - pnpm-lock.yaml
       - .nvmrc
       - .github/workflows/build.yml
