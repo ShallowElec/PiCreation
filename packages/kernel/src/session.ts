@@ -84,7 +84,7 @@ import type { Ledger } from './ledger'
 import { unpaid, type Spend } from './spend'
 import type { NodeTypes } from './nodeTypes'
 import { PaidRequests, requestKey, unsure, type About, type Followed, type Paying } from './paid'
-import type { Project } from './project'
+import { folderThere, type Project } from './project'
 import type { Account } from './shared/calls/worker'
 import { LOCAL_LANE, laneAt, originAccount, RunFailure, RunQueue, Unwatched, type Lane, type Run, type RunOrigin } from './runs'
 import { saidOf } from './said'
@@ -449,6 +449,9 @@ export class Session {
     }
     if (this.#saved.state !== 'failed') return undefined
     const { reason } = this.#saved
+    const { dir } = this.project
+    // One that cannot be told of, as on a disk that does not answer, may be there.
+    if (!(await folderThere(dir).catch(() => true))) return `找不到文件夹「${basename(dir)}」，可能已删除或磁盘已断开`
     // The system's own words are English, and can name a file whose path is not.
     return /^\p{Script=Han}/u.test(reason) ? reason : '检查项目文件夹是否可以写入'
   }

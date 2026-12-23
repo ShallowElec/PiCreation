@@ -1325,6 +1325,28 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   }
 
   /**
+   * Asks the person at page `client` whether the last changes of the project that is open are given up, where its file
+   * cannot be written: that may never be possible again, as with its folder deleted. Answers the session they are given
+   * up of. After any other answer, 重试 among them, `openProject` tries once more to write them.
+   */
+  async function givesUp(client: string | undefined, account: string): Promise<Session | null> {
+    const leaving = session
+    const unsaved = await leaving?.unsaved()
+    if (unsaved === undefined) return null
+    const answer = await asks.ask({
+      title: '更改还没有保存',
+      message: unsaved,
+      accept: '放弃更改并打开',
+      decline: '重试',
+      danger: true,
+      origin: { kind: 'project', label: '切换项目' },
+      account,
+      ...(client === undefined ? {} : { client }),
+    })
+    return answer.action === 'accept' ? leaving : null
+  }
+
+  /**
    * Asks the person at page `client` before the project that is open closes on a request that a platform is still
    * answering, whose picture would be lost with the answer: whether it is to close without waiting for that. The question
    * ends by itself once the answer is there. With nobody to ask, the answer has as long as closing gives it.
@@ -1353,14 +1375,15 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     over.abort()
     if (answer.action === 'accept') return true
     if (!leaving.unanswered || answer.action === 'unavailable') return false
-    throw new KernelError('refused', '没有切换项目：还有任务在等结果')
+    throw new KernelError('unavailable', '没有切换项目：还有任务在等结果')
   }
 
   /**
    * Opens the project in `dir`, as the person `account` asked, whose last and recent projects it becomes. `now`, the one
-   * open before closes without waiting for a platform's answer. That one stays open while its file cannot be written.
+   * open before closes without waiting for a platform's answer. That one stays open while its file cannot be written,
+   * unless the person gave up what it lacks (`givenUp`).
    */
-  async function openProject(dir: string, name: string, account: string, now = false): Promise<void> {
+  async function openProject(dir: string, name: string, account: string, now = false, givenUp: Session | null = null): Promise<void> {
     const at = resolve(dir)
     if (options.project !== undefined && at !== resolve(options.project))
       throw new KernelError('refused', '在服务器上，每个项目在自己的页面里打开')
@@ -1377,8 +1400,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     try {
       const start = await openSession(parts, dir, name)
       const closing = session
-      const unsaved = await closing?.unsaved()
-      if (unsaved !== undefined) throw new KernelError('refused', `没有切换项目：更改还没有保存。${unsaved}`)
+      const unsaved = closing === givenUp ? undefined : await closing?.unsaved()
+      if (unsaved !== undefined) throw new KernelError('unavailable', `更改还没有保存：${unsaved}`)
       await closing?.close(false, now)
       // While the new session starts, no project is open, rather than one that no longer saves what is done to it.
       if (session === closing) session = null
@@ -1399,7 +1422,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     opened.fillRefs(backends.info(OWNER), library.list())
     void carried.ensure()
     await other?.close()
-    if (unlock) await before?.unlock()
+    // The lock of one whose disk went stays there with it.
+    if (unlock) await before?.unlock().catch((error: unknown) => logs.failed('could not let go of the project before', error))
     await projects.opened(dir, account)
     await projects.named({ [at]: opened.project.name }, account)
   }
@@ -1456,7 +1480,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     async openProject(dir, name, { principal, client }) {
       if (gateway) return gateway.ask('open', { account: accountOf(principal), dir: resolve(dir) })
       const account = accountOf(principal)
-      await openProject(dir, name, account, await leaves(client, account))
+      const givenUp = await givesUp(client, account)
+      await openProject(dir, name, account, await leaves(client, account), givenUp)
       emit('project', { by: (principal ?? principals.owner).name, ...(client === undefined ? {} : { client }) })
       return null
     },
