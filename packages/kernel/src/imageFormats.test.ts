@@ -3,8 +3,10 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { ExportMeta } from '@picreation/plugin-api'
+import sharp from 'sharp'
 import { ImageFormats } from './imageFormats'
 import { RequestFolders } from './requestFolders'
+import { aiLabel, labelledPicture, pictureLabel } from './shared/aiLabel'
 import type { Contribution } from './shared/api'
 
 let requests: RequestFolders
@@ -80,6 +82,20 @@ describe('ImageFormats', () => {
     const { f, calls } = formats(entries)
     expect(Buffer.from(await f.embed(Buffer.from('png'), 'image/png', meta)).toString()).toBe('png')
     expect(calls).toEqual([])
+  })
+
+  it('puts back the AI label an exporter lost', async () => {
+    const plain = await sharp({ create: { width: 4, height: 3, channels: 3, background: 'red' } })
+      .png()
+      .toBuffer()
+    const f = new ImageFormats({
+      contributions: { list: () => [exporter('a.png', 'png-text', ['image/png'])] as never },
+      invoke: (_plugin, _target, _method, [, to]) => writeFile(to as string, plain),
+      warn: () => {},
+      requests,
+    })
+    const label = aiLabel('PiCreation', '7')
+    expect(await pictureLabel(await f.embed(await labelledPicture(plain, label), 'image/png', meta))).toBe(label)
   })
 
   it('leaves the file as it was, and nothing beside it, when the exporter fails midway', async () => {

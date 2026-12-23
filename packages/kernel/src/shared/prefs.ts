@@ -42,6 +42,7 @@ export const preferencesSchema = z.object({
   recentAdds: z.array(z.string().min(1)),
   advanced: z.boolean(),
   exportFolder: z.string(),
+  aiMark: z.boolean(),
   formerProjects: z.string(),
 })
 
@@ -89,6 +90,7 @@ export function defaultPreferences(version: string): z.infer<typeof preferencesS
     recentAdds: [],
     advanced: false,
     exportFolder: '',
+    aiMark: false,
     formerProjects: '',
   }
 }

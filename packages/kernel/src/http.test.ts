@@ -1248,7 +1248,15 @@ describe('a gateway naming the person a request is for', () => {
       'exportPictures',
       'exportPictures',
       [
-        { pictures: [{ node: 'n' }], format: 'png', quality: 90, size: { kind: 'original' }, naming: '{name}', metadata: false },
+        {
+          pictures: [{ node: 'n' }],
+          format: 'png',
+          quality: 90,
+          size: { kind: 'original' },
+          naming: '{name}',
+          metadata: false,
+          mark: false,
+        },
         outside,
         'job',
       ],
@@ -1270,7 +1278,7 @@ describe('a gateway naming the person a request is for', () => {
     [
       'saveSheet',
       'saveSheet',
-      [{ pictures: [{ node: 'n' }], title: '', columns: 4, tile: 256, background: 'dark', format: 'png' }, outside],
+      [{ pictures: [{ node: 'n' }], title: '', columns: 4, tile: 256, background: 'dark', format: 'png', mark: false }, outside],
     ],
     ['saveRecipes', 'saveRecipes', [['n'], outside]],
     ['savePluginSetting of a file', 'savePluginSetting', ['acme.paths-only', 'workflow', join(outside, 'flow.json')]],
@@ -1750,7 +1758,15 @@ describe('a gateway naming the person a request is for', () => {
         'is refused writing into a project shared with them',
         'exportPictures',
         [
-          { pictures: [{ node: 'n' }], format: 'png', quality: 90, size: { kind: 'original' }, naming: '{name}', metadata: false },
+          {
+            pictures: [{ node: 'n' }],
+            format: 'png',
+            quality: 90,
+            size: { kind: 'original' },
+            naming: '{name}',
+            metadata: false,
+            mark: false,
+          },
           '../gateway-projects/海边',
           'job',
         ],

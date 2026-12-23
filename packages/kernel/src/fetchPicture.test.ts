@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { lies, photo, UPRIGHT } from './fakePhoto'
 import { fetchPicture } from './fetchPicture'
 import { createKernel, type Kernel } from './kernel'
+import { aiLabel, labelledPicture, pictureLabel } from './shared/aiLabel'
 
 let dir = ''
 let kernel: Kernel
@@ -17,6 +18,8 @@ let png: Buffer
 let gif: Buffer
 let tiff: Buffer
 let webp: Buffer
+let avif: Buffer
+const label = aiLabel('acme.cloud', 'theirs')
 
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-fetch-'))
@@ -24,8 +27,15 @@ beforeAll(async () => {
   const pixels = sharp({ create: { width: 40, height: 30, channels: 3, background: '#80a040' } })
   png = await pixels.clone().png().toBuffer()
   gif = await pixels.clone().gif().toBuffer()
-  tiff = await photo(6).tiff().toBuffer()
+  tiff = await sharp(await labelledPicture(await photo(6).png().toBuffer(), label))
+    .keepMetadata()
+    .tiff()
+    .toBuffer()
   webp = await photo(6).webp().toBuffer()
+  avif = await sharp(await labelledPicture(png, label))
+    .keepXmp()
+    .avif()
+    .toBuffer()
   server = createServer((req, res) => {
     // As a proxy, the server is asked for the whole address.
     if (req.url === '/cat.png' || req.url === 'http://pictures.invalid/cat.png')
@@ -34,6 +44,7 @@ beforeAll(async () => {
     else if (req.url === '/cat.gif') res.writeHead(200, { 'content-type': 'image/gif' }).end(gif)
     else if (req.url === '/photo.tiff') res.writeHead(200, { 'content-type': 'image/tiff' }).end(tiff)
     else if (req.url === '/photo.webp') res.writeHead(200, { 'content-type': 'image/webp' }).end(webp)
+    else if (req.url === '/cat.avif') res.writeHead(200, { 'content-type': 'image/avif' }).end(avif)
     else if (req.url === '/page') res.writeHead(200, { 'content-type': 'text/html' }).end('<html></html>')
     else if (req.url === '/huge') res.writeHead(200, { 'content-type': 'image/png', 'content-length': String(60 * 2 ** 20) }).end()
     else if (req.url === '/stream') {
@@ -78,6 +89,10 @@ describe('importing a picture from an address', () => {
 
   it('turns a TIFF into a PNG as it shows, not as the camera stored it', async () => {
     expect(await lies(await fetchPicture(`${base}/photo.tiff`))).toEqual(UPRIGHT)
+  })
+
+  it.each(['cat.avif', 'photo.tiff'])('keeps the AI label of %s, which it turns into a PNG', async (name) => {
+    expect(await pictureLabel(await fetchPicture(`${base}/${name}`))).toBe(label)
   })
 
   it.each([

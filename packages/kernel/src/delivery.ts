@@ -3,15 +3,17 @@
  * inside, and as one contact sheet. Everything is encoded by sharp from the project's own files; nothing here changes the project.
  *
  * With metadata, each picture's recipe is written into its file by the exporter for its type (`imageFormats.ts`); an
- * imported picture has no recipe and carries only its name. Without metadata a file has none at all: no EXIF, XMP, ICC
- * profile or text. A video or sound is copied as the backend made it, whatever the format, size and metadata asked
- * for; a contact sheet shows a video by its poster.
+ * imported picture has no recipe and carries only its name. Without metadata a file has none but the AI label, which
+ * what a model made always has: no EXIF, ICC profile or other text. A video or sound is copied as the project holds it,
+ * whatever the format, size and metadata asked for; a contact sheet shows a video by its poster.
  */
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import type { ExportMeta, MediaKind, RequestDescription } from '@picreation/plugin-api'
 import type { ProjectDocument } from '@picreation/core'
 import type { OverlayOptions, Sharp } from 'sharp'
+import { aiLabel, APP, labelledPicture } from './shared/aiLabel'
 import {
   cleanName,
   day,
@@ -22,6 +24,8 @@ import {
   type PicturePick,
   type SheetOptions,
 } from './shared/delivery'
+import { fileSays, labelFile } from './label/file'
+import { cornerMark, letters, MARK_HEIGHT } from './label/mark'
 import { loadSharp } from './loadSharp'
 import {
   ASSET_TYPES,
@@ -64,19 +68,29 @@ export interface Picture {
   provenance?: Provenance
   /** The ComfyUI graph its backend ran for it, with the seed it used and no path in it, when asked for. */
   request?: RequestDescription
+  /** The AI label its file gets, when a model made it. */
+  label?: string
 }
 
 /** How a result was made, as the document keeps it. */
 export type MadeRecord = NonNullable<Result['made']>
 
-/** Writes a picture's recipe into its encoded file, as `ImageFormats.embed` does. */
-export type Embed = (bytes: Uint8Array, mime: string, meta: ExportMeta) => Promise<Uint8Array>
+/** What making the files takes besides the options. */
+export interface Making {
+  /** Writes a picture's recipe into its encoded file, as `ImageFormats.embed` does. */
+  embed(bytes: Uint8Array, mime: string, meta: ExportMeta): Promise<Uint8Array>
+  /** A folder for the copy of a video or sound that gets its AI label only now. */
+  temp: string
+  /** Hears why a file goes without the AI label it should have. */
+  unlabelled(why: string): void
+}
 
 /**
  * The pictures picked, as files of the project. A pick whose picture is gone or shows nothing is skipped; a picture's
  * file that is missing from the project is an error, since the export would silently lack it. `fields` gives the
  * settings of each step kind: those that name a project's file, such as a painted mask, a picture's recipe leaves out.
- * With `describe`, a picture made by a backend that describes what it ran as a ComfyUI graph gets that graph.
+ * `labelOf` gives the AI label of a file a model made. With `describe`, a picture made by a backend that describes what
+ * it ran as a ComfyUI graph gets that graph.
  */
 export async function resolvePictures(
   doc: ProjectDocument,
@@ -84,6 +98,7 @@ export async function resolvePictures(
   assetPath: (asset: string) => string | null,
   modelName: (recipe: Recipe) => string,
   fields: StepFields,
+  labelOf: (asset: string) => Promise<string | undefined>,
   describe?: (made: MadeRecord, node: string) => Promise<RequestDescription | null>,
 ): Promise<Picture[]> {
   const found: Picture[] = []
@@ -107,6 +122,7 @@ export async function resolvePictures(
     const kind = kindOf(file)
     const made = result?.made
     const described = describe && made && kind === 'image' ? await describe(made, pick.node) : null
+    const label = await labelOf(file.asset)
     found.push({
       name: p.name,
       kind,
@@ -123,6 +139,7 @@ export async function resolvePictures(
       edits,
       // ComfyUI's graph is what another tool reopens from a picture; a platform's request body is of use to no reader of it.
       ...(described?.format === 'comfy-api' ? { request: described } : {}),
+      ...(label === undefined ? {} : { label }),
     })
   }
   return found
@@ -223,11 +240,26 @@ export function settingsMetas(
   )
 }
 
-/** One picture as a file, in the format, size and with the metadata asked for; a video or sound as it is. */
-async function encode(p: Picture, o: Pick<ExportOptions, 'format' | 'quality' | 'size' | 'metadata'>, embed: Embed): Promise<Uint8Array> {
-  if (p.kind !== 'image') return readFile(p.path)
-  // Turned as it shows, for the size is that one and a file without its metadata says no more how to turn it.
-  const image = sized((await loadSharp())(p.path).autoOrient(), p, o.size)
+/**
+ * `image`, in the size it is to have, with 「AI 生成」 over it. It is drawn first, since only that tells its size: the
+ * project may have a picture down at the size that was asked for, not at the one its engine made.
+ */
+async function marked(image: Sharp): Promise<Sharp> {
+  const { data, info } = await image.raw().toBuffer({ resolveWithObject: true })
+  const { width, height, channels } = info
+  const drawn = (await loadSharp())(data, { raw: { width, height, channels } })
+  drawn.composite([{ input: cornerMark(width, height, 'bottom'), gravity: 'southeast' }])
+  // Laying something over a picture gives it an alpha channel.
+  return channels % 2 ? drawn.removeAlpha() : drawn
+}
+
+/** One picture as a file, in the format, size and with the metadata and the mark asked for; a video or sound as it is. */
+async function encode(p: Picture, o: Omit<ExportOptions, 'pictures' | 'naming'>, by: Making): Promise<Uint8Array> {
+  if (p.kind !== 'image') return media(p, by)
+  // Turned as it shows, for its size and the corner of the mark are meant so, and a file without its metadata says no more
+  // how to turn it.
+  const plain = sized((await loadSharp())(p.path).autoOrient(), p, o.size)
+  const image = o.mark && p.label !== undefined ? await marked(plain) : plain
   const encoded =
     o.format === 'png'
       ? image.png()
@@ -235,7 +267,29 @@ async function encode(p: Picture, o: Pick<ExportOptions, 'format' | 'quality' | 
         ? image.flatten({ background: '#ffffff' }).jpeg({ quality: o.quality, mozjpeg: true })
         : image.webp({ quality: o.quality })
   const bytes = await encoded.toBuffer()
-  return o.metadata ? embed(bytes, `image/${o.format}`, metaOf(p)) : bytes
+  const labelled = p.label === undefined ? bytes : await labelledPicture(bytes, p.label)
+  return o.metadata ? by.embed(labelled, `image/${o.format}`, metaOf(p)) : labelled
+}
+
+/**
+ * A video's or sound's file. It has its AI label from when it was stored, unless that was before the app labelled what it
+ * stores or it carries content credentials, which storing must not break; a copy for others gets the label here.
+ */
+async function media(p: Picture, by: Making): Promise<Uint8Array> {
+  if (p.label === undefined || (await fileSays(p.path)).label !== undefined) return readFile(p.path)
+  const dir = await mkdtemp(join(by.temp, 'picreation-label-'))
+  const copy = join(dir, 'copy')
+  try {
+    await labelFile(p.path, copy, p.label)
+    return await readFile(copy)
+  } catch (error) {
+    // Such as a full disk, which says nothing of the file.
+    if ((error as NodeJS.ErrnoException).syscall) throw error
+    by.unlabelled(error instanceof Error ? error.message : String(error))
+    return await readFile(p.path)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 }
 
 /**
@@ -247,20 +301,28 @@ export async function exportToFolder(
   o: ExportOptions,
   folder: string,
   progress: (done: number) => void,
-  embed: Embed,
+  by: Making,
   date = new Date(),
 ): Promise<ExportResult> {
   await mkdir(folder, { recursive: true })
   const existing = new Set((await readdir(folder)).map((f) => f.toLowerCase()))
   let bytes = 0
+  let unlabelled = 0
+  const counting: Making = {
+    ...by,
+    unlabelled(why) {
+      unlabelled++
+      by.unlabelled(why)
+    },
+  }
   for (const [i, [p, name]] of named(pictures, o, date, existing).entries()) {
-    const data = await encode(p, o, embed)
+    const data = await encode(p, o, counting)
     // The name was free a moment ago; a file that appeared since is still not overwritten.
     await writeFile(join(folder, name), data, { flag: 'wx' })
     bytes += data.length
     progress(i + 1)
   }
-  return { files: pictures.length, bytes, folder }
+  return { files: pictures.length, bytes, folder, ...(unlabelled ? { unlabelled } : {}) }
 }
 
 /**
@@ -270,13 +332,13 @@ export async function exportToFolder(
 export function exportFile(
   p: Picture,
   o: ExportOptions,
-  embed: Embed,
+  by: Making,
   date = new Date(),
 ): { name: string; type: string; bytes(): Promise<Uint8Array> } {
   const name = named([p], o, date)[0]![1]
   // A video's or sound's asset id ends in one of the types an asset may have (ASSET_ID).
   const type = p.kind === 'image' ? `image/${o.format}` : ASSET_TYPES[extname(p.asset) as keyof typeof ASSET_TYPES]
-  return { name, type, bytes: () => encode(p, o, embed) }
+  return { name, type, bytes: () => encode(p, o, by) }
 }
 
 /** Writes the pictures as one zip, piece by piece, through `write`. */
@@ -284,11 +346,11 @@ export async function exportZip(
   pictures: Picture[],
   o: ExportOptions,
   write: (chunk: Uint8Array) => Promise<void>,
-  embed: Embed,
+  by: Making,
   date = new Date(),
 ): Promise<void> {
   const zip = new ZipWriter(write)
-  for (const [p, name] of named(pictures, o, date)) await zip.add(name, await encode(p, o, embed), false, date)
+  for (const [p, name] of named(pictures, o, date)) await zip.add(name, await encode(p, o, by), false, date)
   await zip.finish()
 }
 
@@ -338,9 +400,10 @@ const SHEET_MAX = 16000
 /**
  * One picture of the pictures side by side: a title and the date at the top, then a grid of frames `tile` wide, each
  * picture fitted into one with its name and its model, steps and seed under it. The text is SVG drawn by sharp with the system's
- * sans-serif, which fontconfig falls back from for Chinese.
+ * sans-serif, which fontconfig falls back from for Chinese. With a picture in it that a model made, the sheet has an AI
+ * label of its own, and shows 「AI 生成」 when asked to.
  */
-export async function contactSheet(pictures: Picture[], o: SheetOptions, date = new Date()): Promise<Buffer> {
+export async function contactSheet(pictures: Picture[], o: SheetOptions, date = new Date()): Promise<Uint8Array> {
   const sharp = await loadSharp()
   if (pictures.length === 0) throw new Error('所选项中没有图片')
   const theme = THEMES[o.background]
@@ -359,7 +422,11 @@ export async function contactSheet(pictures: Picture[], o: SheetOptions, date = 
   const frame = Math.round(t * Math.min(1.5, Math.max(0.5, ...pictures.map((p) => p.height / p.width))))
   const cell = frame + caption
   const width = margin * 2 + columns * t + (columns - 1) * gap
-  const height = Math.round(header + rows * cell + (rows - 1) * gap + margin * 0.8)
+  const body = Math.round(header + rows * cell + (rows - 1) * gap + margin * 0.8)
+  const generated = pictures.some((p) => p.label !== undefined)
+  // In a strip of its own at the bottom, where it covers no caption; its height goes by a sheet that has the strip.
+  const mark = o.mark && generated ? MARK_HEIGHT * Math.min(width, (body + margin) / (1 - MARK_HEIGHT)) : 0
+  const height = mark ? Math.ceil(body + mark + margin) : body
   if (width > SHEET_MAX || height > SHEET_MAX) throw new Error(`拼图尺寸 ${width}×${height} 过大，请减少列数、缩小格子或分批拼图`)
   const radius = Math.round(t * 0.025)
   const at = (i: number) => ({ x: margin + (i % columns) * (t + gap), y: Math.round(header + Math.floor(i / columns) * (cell + gap)) })
@@ -382,6 +449,7 @@ export async function contactSheet(pictures: Picture[], o: SheetOptions, date = 
         `<text x="${x}" y="${nameY + lineSize * 1.45}" ${font} font-size="${lineSize}" fill="${theme.quiet}">${xml(sheetLine(p, lineSize, t))}</text>`,
       ]
     }),
+    ...(mark ? [letters(width - margin, height - margin, mark, `fill="${theme.title}"`)] : []),
   ]
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${text.join('')}</svg>`
   // A video shows by its poster; one without, and sound, keep the empty frame.
@@ -409,6 +477,9 @@ export async function contactSheet(pictures: Picture[], o: SheetOptions, date = 
     { input: Buffer.from(svg) },
     ...tiles,
   ])
-  if (o.format === 'png') return sheet.png().toBuffer()
-  return o.format === 'jpeg' ? sheet.jpeg({ quality: 90, mozjpeg: true }).toBuffer() : sheet.webp({ quality: 90 }).toBuffer()
+  const encoded =
+    o.format === 'png' ? sheet.png() : o.format === 'jpeg' ? sheet.jpeg({ quality: 90, mozjpeg: true }) : sheet.webp({ quality: 90 })
+  const bytes = await encoded.toBuffer()
+  if (!generated) return bytes
+  return labelledPicture(bytes, aiLabel(APP, createHash('sha256').update(bytes).digest('hex').slice(0, 32)))
 }
