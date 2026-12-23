@@ -1543,11 +1543,12 @@ async function objectMode(window: Page) {
   await editPage(window).getByRole('button', { name: '选择对象' }).click()
   const panel = editPanel(window)
   const tool = window.locator('.mask-tool')
-  const box = await tool.boundingBox()
-  if (!box) throw new Error('the mask tool is not on screen')
-  /** Clicks the picture at a share of its width and height. */
-  const click = (x: number, y: number, alt = false) =>
-    tool.click({ position: { x: box.width * x, y: box.height * y }, modifiers: alt ? ['Alt'] : [] })
+  /** Clicks the picture at a share of its width and height, once the page has brought it to its place. */
+  const click = async (x: number, y: number, alt = false) => {
+    await stillCamera(window)
+    const box = (await tool.boundingBox())!
+    await tool.click({ position: { x: box.width * x, y: box.height * y }, modifiers: alt ? ['Alt'] : [] })
+  }
   /** The mask's red at a share of its width and height: 255 selected, 0 not. */
   const shade = (x: number, y: number) =>
     tool
@@ -1654,6 +1655,8 @@ test('the brush’s outline follows the pointer at the size it paints, and turns
     await objectMode(window)
     await editPage(window).getByRole('button', { name: '画笔' }).click()
     const tool = window.locator('.mask-tool')
+    // The page is still fitting the picture as it opens.
+    await stillCamera(window)
     const box = (await tool.boundingBox())!
     await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
     const outline = tool.locator('.mask-ring')
