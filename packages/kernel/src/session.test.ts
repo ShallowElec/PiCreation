@@ -3307,6 +3307,67 @@ describe('Session', () => {
     expect([ask.mock.calls.length, task.mock.calls.length]).toEqual([1, 0])
   })
 
+  it.each<[string, Actor, number | null, number, 'start' | 'crash', boolean, string]>([
+    ['an agent with nothing to spend at the app’s start', 'agent:a', null, 3, 'start', true, '预计花费 US$1.80。'],
+    ['an agent with nothing to spend at the app’s start', 'agent:a', null, 3, 'start', false, 'fal 启动中，请稍后再试'],
+    [
+      'the person right after it crashed, with a budget that has no room for it',
+      ...(['user', 0.5, 1, 'crash', true, '生成后，本项目的花费预计达到 US$0.60，超出预算 US$0.50。'] as const),
+    ],
+    ['the person right after it crashed, with a budget', 'user', 0.5, 1, 'crash', false, 'fal 启动中，请稍后再试'],
+  ])('orders nothing unweighed from a platform still starting: %s', async (_, actor, budget, pictures, since, comes, told) => {
+    const engines = await RequestFolders.create()
+    const real = new Backends(
+      () => ({ fields: [], values: {} }),
+      () => undefined,
+      engines,
+    )
+    const generate = vi.fn(() => Promise.reject(new Error('nothing was to be ordered')))
+    const cost = { amount: 0.6, currency: 'USD' }
+    const check = async () => ({ ok: true, cost })
+    real.attach([{ id: 'fal', name: 'fal', plugin: 'f', version: '1.0.0' }], { check, generate } as unknown as BackendCalls)
+    const paint = { id: 'paint', name: 'Paint', tiers: ['high'], capabilities: ['text-to-image' as const], prices: [perRun(cost)] }
+    const up = () => real.catalog('fal', { ...nothing(''), ready: true, cloud: true, models: [paint] })
+    if (since === 'crash') {
+      up()
+      real.restarting('fal')
+    }
+    const { session, create, idle } = await open(APP_NODE_TYPES, {
+      ...backends,
+      runner: (assetPath) => real.runner(assetPath),
+      check: (job, assetPath) => real.check(job, assetPath),
+      listed: (job) => real.listed(job),
+      unpriced: (job) => real.unpriced(job),
+      priceable: (asked, signal) => real.priceable(asked, signal),
+      blocked: (recipe, account) => real.blocked(recipe, account),
+    })
+    const asked: string[] = []
+    const spend = new SpendGate({
+      session: () => session,
+      budget: () => (budget === null ? null : { amount: budget, currency: 'USD' }),
+      ask: async ({ message }) => (asked.push(message ?? ''), { action: 'decline' }),
+      warn: (m) => expect.fail(m),
+    })
+    const nodes = Array.from({ length: pictures }, () => create(params({ model: 'cloud:fal:paint', count: 1 })))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const refused = spend.run({ actor, kind: 'generate', nodes }).then(
+      () => 'started',
+      (error: Error) => error.message,
+    )
+    await vi.advanceTimersByTimeAsync(1_000)
+    const early = asked.length + session.runs.states().length
+    if (comes) up()
+    else await vi.advanceTimersByTimeAsync(30_000)
+    const why = await refused
+    await idle()
+    expect({ early, asked, why, ordered: generate.mock.calls.length }).toEqual({
+      early: 0,
+      ...(comes ? { asked: [told], why: '未生成：没有同意这笔花费' } : { asked: [], why: told }),
+      ordered: 0,
+    })
+    await engines.close()
+  })
+
   const cents = (n: number): Price => ({ amount: n / 100, currency: 'USD', tier: 'standard', per: 'run' })
   describe.each([
     ['still starting at the click', true],

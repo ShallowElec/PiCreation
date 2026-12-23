@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Cost, EditStepContribution, Made, StepCall, StepMade } from '@picreation/plugin-api'
 import { APP_MANIFEST } from './appManifest'
-import { ModelMissing, Starting, type RunProgress } from './backend'
+import { Backends, ModelMissing, nothing, Starting, type BackendCalls, type RunProgress } from './backend'
 import { codec, writePicture } from './codec'
 import { Contributions } from './contributions'
 import { EditSteps, type ContributedStep, type EditStepsDeps, type StepHooks, type StepInput, type StepInvoke } from './editSteps'
@@ -1185,6 +1185,46 @@ describe('EditSteps.run', () => {
     await expect(steps.run(job([step('s')]), hooks)).rejects.toThrow(refused)
     expect(priceable.mock.calls[0]?.[0]).toMatchObject(asked)
     expect([questions.map((q) => q.message), work.mock.calls]).toEqual([['预计花费 US$0.50。'], []])
+  })
+
+  it.each([
+    ['is refused with its price once that is up', true, '重试约 US$0.60。运行前未显示「fal」的价格'],
+    ['is refused when that takes too long', false, 'fal 启动中，请稍后再试'],
+  ])('a step pressed with a budget while its platform is starting again %s', async (_, comes, why) => {
+    const real = new Backends(
+      () => ({ fields: [], values: {} }),
+      () => undefined,
+      requests,
+    )
+    const generate = vi.fn(() => Promise.reject(new Error('nothing was to be ordered')))
+    const check = async () => ({ ok: true, cost: usd(0.6) })
+    real.attach([{ id: 'fal', name: 'fal', plugin: 'f', version: '1.0.0' }], { check, generate } as unknown as BackendCalls)
+    const cutter = { id: 'cut', name: 'Cut', tiers: ['standard'], capabilities: ['remove-background' as const] }
+    const up = () => real.catalog('fal', { ...nothing(''), ready: true, cloud: true, models: [cutter] })
+    up()
+    real.restarting('fal')
+    const { gate, asked } = budgeted(0.5, 'decline')
+    const steps: EditSteps = editSteps(
+      { 'cut.run': (args) => steps.engine(PLUGIN, (args[1] as StepRunScope).run, 'remove-background', { model: 'cloud:fal:cut' }) },
+      {
+        checkTask: (call) => real.checkTask(call),
+        priceable: (...asked) => real.priceable(...asked),
+        task: (...asked) => real.task(...asked),
+      },
+      gate,
+    )
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const { signal } = new AbortController()
+    const progress = vi.fn()
+    const run = steps.run(job([step('s')]), { signal, pay, progress, store: storing(), named: {}, origin: PERSON }).then(
+      () => 'made',
+      (error: Error) => error.message,
+    )
+    // It says what it waits for.
+    await vi.waitFor(() => expect(progress).toHaveBeenCalled())
+    if (comes) up()
+    else await vi.advanceTimersByTimeAsync(30_000)
+    expect([await run, asked, generate.mock.calls]).toEqual([why, [], []])
   })
 
   it('does not make a call whose check refuses it, as what it costs is not known then', async () => {
