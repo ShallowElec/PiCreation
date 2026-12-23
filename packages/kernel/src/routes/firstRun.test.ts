@@ -103,7 +103,7 @@ function serve({
       network: { upstreamOf: async () => 'huggingface' },
       queue,
       projects: { isOpen: () => gateway !== undefined, removeEmpty: vi.fn() },
-      current: vi.fn(() => ({ project, bus: { document: { nodes: {}, edges: {} } } })) as never,
+      current: vi.fn(() => ({ project, bus: { document: { nodes: {}, edges: {} } }, openRequests: () => [] })) as never,
       gateway: gateway as GatewayLink | undefined,
       clients,
       sampleBoard,
