@@ -1,5 +1,13 @@
 /** Timeline-to-preview mapping: picture time never shrinks, including during a dissolve. */
-import { audible, fadeFrames, pictureLength, type PlayedClip, type PlayedCut, type PlayedSound } from '@picreation/kernel/shared/timeline'
+import {
+  audible,
+  fadeFrames,
+  pictureLength,
+  type FilmClip,
+  type PlayedClip,
+  type PlayedCut,
+  type PlayedSound,
+} from '@picreation/kernel/shared/timeline'
 
 export interface VisualSlice {
   clip: PlayedClip
