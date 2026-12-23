@@ -638,19 +638,26 @@ it.each<[string, RunState[], boolean]>([
   expect(page.tagged('span').some((s) => s.class === 'card2d-empty')).toBe(empty)
 })
 
-it('a card’s run button estimates its run with the other models its bar picked, as its run makes it with them too', async () => {
-  vi.useFakeTimers()
-  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: { amount: 0.1, currency: 'CNY' } })
-  const both = {
-    ...backend,
-    models: [...backend.models, { ...backend.models[0], id: 'm2', name: 'Flux' }],
-    backends: [{ ...backend.backends[0], offers: { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] } }],
-  }
-  const page = mount(soloCard(storeWith(picture(), [], undefined, both), { also: [{ model: 'm2', tier: '' }] }))
-  await page.settle(() => vi.advanceTimersByTime(400))
-  vi.useRealTimers()
-  expect(page.text()).toContain('¥0.20')
-})
+it.each([
+  ['adding up their prices', true, '¥0.20'],
+  ['saying 价格未知 for one that tells none', false, '¥0.10 + 价格未知'],
+])(
+  'a card’s run button estimates its run with the other models its bar picked, as its run makes it with them too, %s',
+  async (_, told, said) => {
+    vi.useFakeTimers()
+    const cost = { amount: 0.1, currency: 'CNY' }
+    vi.spyOn(api, 'check').mockImplementation(async (_id, other) => ({ ok: true, ...((told || !other) && { cost }) }))
+    const both = {
+      ...backend,
+      models: [...backend.models, { ...backend.models[0], id: 'm2', name: 'Flux' }],
+      backends: [{ ...backend.backends[0], cloud: true, offers: { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] } }],
+    }
+    const page = mount(soloCard(storeWith(picture(), [], undefined, both), { also: [{ model: 'm2', tier: '' }] }))
+    await page.settle(() => vi.advanceTimersByTime(400))
+    vi.useRealTimers()
+    expect(page.text()).toContain(said)
+  },
+)
 
 it('a card’s run button adds what its edit steps that are on cost up to the first that cannot run, as its run runs them after', async () => {
   vi.useFakeTimers()

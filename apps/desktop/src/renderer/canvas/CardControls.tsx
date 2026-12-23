@@ -95,6 +95,7 @@ import {
   SizeItems,
   SwapModel,
   TierItems,
+  unpricedRun,
   useServerRate,
   waiting,
   type Estimated,
@@ -1522,12 +1523,10 @@ function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance 
   const making = answered && (answered.seconds === undefined && usual !== undefined ? { ...answered, seconds: usual } : answered)
   // A run makes the picture and then runs its edit steps that are on, up to the first that cannot run, so it takes and
   // costs both.
-  const models = [recipe.model, ...others.map((o) => o.model)]
-  const rate = useServerRate(store, models)
   const estimated = making && {
     ...(making.seconds === undefined ? {} : { seconds: making.seconds + (steps.seconds ?? 0) }),
     costs: sumCosts([...making.costs, ...steps.costs]),
-    unpriced: !!steps.unpriced || (!making.costs.length && !runsFree(backend, models) && !rate),
+    unpriced: !!steps.unpriced || !!check?.some(({ pick, result }) => unpricedRun(backend, pick.model, result.cost)),
   }
   return { blocked, needs, input, refusal, estimated, unknownCost: !!estimated?.unpriced, stop: steps.stop }
 }

@@ -684,6 +684,37 @@ it.each<[string, Partial<StepCheck>, string]>([
   expect(page.text()).toContain(said)
 })
 
+it.each<[string, object, number | null, object, string]>([
+  ['at a price and one on a platform that tells none', { cloud: true }, 0.1, { cloud: true }, '预计花费¥0.10 + 价格未知'],
+  ['at a price and one made here for nothing', { cloud: true }, 0.1, {}, '预计花费¥0.10'],
+  [
+    'on a server at its owner’s rate and one on a platform that tells no price',
+    { machine: 'server' },
+    null,
+    { cloud: true },
+    '预计花费价格未知显卡费率¥2.00/显卡小时',
+  ],
+])('the foot of several pictures, one %s', async (_, first, amount, second, said) => {
+  const cost = amount === null ? {} : { cost: { amount, currency: 'CNY' } }
+  vi.spyOn(api, 'check').mockImplementation(async (id: string) => ({ ok: true, ...(id === 'a' && cost) }))
+  const [model] = offered.models
+  const [engine] = offered.backends
+  const info = {
+    models: [model, { ...model, id: 'n', name: 'Flux', backend: 'b' }],
+    backends: [
+      { ...engine, ...first },
+      { ...engine, id: 'b', ...second },
+    ],
+    runsOn: {},
+  } as unknown as BackendInfo
+  const store = storeWith([picture('a', made({ count: 1 })), picture('b', made({ count: 1, model: 'n' }))], [], info)
+  store.set({ server: { name: '机房', role: 'member' }, serverState: { online: true, view: null, rate: { amount: 2, currency: 'CNY' } } })
+  const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
+  await page.settle()
+  await page.settle(() => vi.advanceTimersByTime(400))
+  expect(/预计花费.*?(?=全部)/.exec(page.text())?.[0]).toBe(said)
+})
+
 const offers = { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] }
 /** What an engine on this machine offers: a sampler, so its models take CFG, steps and a sampler, as a grid sweeps them. */
 const engine = { ...offers, samplers: ['euler'] }

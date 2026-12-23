@@ -1079,6 +1079,9 @@ export function runsFree(info: BackendInfo, models: readonly string[]): boolean 
   })
 }
 
+/** Whether a run with `model`, whose check told `cost`, goes at a price nobody knows: none was told where it is not free. */
+export const unpricedRun = (info: BackendInfo, model: string, cost: Cost | undefined): boolean => !cost && !runsFree(info, [model])
+
 /**
  * The run button's word for the picture's state. One that matches its result is made again into more results beside
  * the ones it has, so it says it adds and how many of `recipe`'s pictures or clips (再生成 N 张, 再生成 N 段): 重新生成

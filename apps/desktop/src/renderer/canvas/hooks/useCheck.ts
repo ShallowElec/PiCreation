@@ -24,6 +24,7 @@ import { useEditSteps } from '../../registry'
 import { useStore, type Store } from '../../store'
 import { BLOCKED, stateTip } from '../../ui/labels'
 import { checkStepsOnce, useStepChecks } from '../EditLayer'
+import { unpricedRun } from '../RecipeBar'
 import { blockerWords, runStepOf, stepChecksKey, type RunStep } from '../stepState'
 
 /** What a backend says about running a picture's recipe with one model: `model` is how that model is named. */
@@ -147,14 +148,15 @@ export function useEstimate(store: Store, ids: readonly string[]): { seconds?: n
         return at === null ? Promise.resolve(NO_STEPS) : stepsCost(store, id, at, kinds).catch(() => NO_STEPS)
       })
       void Promise.all([Promise.allSettled(recipes.map(({ id }) => api.check(id))), Promise.all(steps)]).then(([settled, after]) => {
-        const fine = settled.flatMap((s, i) =>
-          s.status === 'fulfilled' && s.value.ok ? [{ ...s.value, count: recipes[i]?.recipe.count ?? 1, steps: after[i] ?? NO_STEPS }] : [],
-        )
+        const fine = settled.flatMap((s, i) => {
+          const { model = '', count = 1 } = recipes[i]?.recipe ?? {}
+          return s.status === 'fulfilled' && s.value.ok ? [{ ...s.value, model, count, steps: after[i] ?? NO_STEPS }] : []
+        })
         const timed = fine.flatMap(({ seconds, count, steps }) => (seconds === undefined ? [] : [seconds * count + (steps.seconds ?? 0)]))
         const costs = sumCosts(
           fine.flatMap(({ cost, count, steps }) => [...(cost ? [{ ...cost, amount: cost.amount * count }] : []), ...steps.costs]),
         )
-        const unpriced = fine.some(({ steps }) => steps.unpriced)
+        const unpriced = fine.some(({ steps, model, cost }) => steps.unpriced || unpricedRun(store.state.backend, model, cost))
         if (live) setResult({ ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}), costs, unpriced })
       })
     }, CHECK_AFTER_MS)
