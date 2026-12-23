@@ -17,6 +17,7 @@ import type { RunKind, RunState } from './shared/api'
 import type { AskAnswer, AskOrigin, AskRequest } from './shared/ask'
 import { onColab } from './shared/calls/colab'
 import { money, pastBudget, readImage, sumCosts, type Recipe } from './shared/image'
+import type { ShownPlaces } from './shared/places'
 import { KernelError } from './shared/rpc'
 
 /** A picture about to be added with the inputs of picture `on` and a recipe of its own. */
@@ -61,6 +62,8 @@ export interface SpendRequest extends Spender {
    * its steps once one calls an engine or costs anything (`Spending.runSteps`); so it is not weighed, and nobody is asked.
    */
   free?: true
+  /** Where the page that asks said the edit steps of each of `nodes` go, by node (`StepCheck.shown`). */
+  shown?: Record<string, ShownPlaces>
 }
 
 /**
@@ -117,14 +120,21 @@ export interface Spending {
   /**
    * Makes pictures `nodes` again for `origin`, each with its edit steps after it; `weighed` is what the gate weighed
    * each at, by node, which its steps' engine calls use up of what its pictures did not, and `jobs` the jobs it weighed
-   * (`job`), which are sent as they were.
+   * (`job`), which are sent as they were. `shown` is where the person was told the steps go, by node.
    */
-  generate(nodes: string[], origin: RunOrigin, weighed: Map<string, Cost[]>, jobs: Map<string, Job | string>): void
+  generate(
+    nodes: string[],
+    origin: RunOrigin,
+    weighed: Map<string, Cost[]>,
+    jobs: Map<string, Job | string>,
+    shown?: Record<string, ShownPlaces>,
+  ): void
   /**
    * Runs `node`'s edit steps for `origin`, up to step `until` when given; `weighed` is what the gate weighed them at,
-   * which their engine calls use up. A `free` run runs none of them once one calls an engine or costs anything.
+   * which their engine calls use up. A `free` run runs none of them once one calls an engine or costs anything. `shown`
+   * is where the person was told they go.
    */
-  runSteps(node: string, origin: RunOrigin, weighed: Cost[], until?: string, free?: boolean): void
+  runSteps(node: string, origin: RunOrigin, weighed: Cost[], until?: string, free?: boolean, shown?: ShownPlaces): void
 }
 
 export interface SpendOptions {
@@ -273,8 +283,9 @@ export class SpendGate {
       if (this.#options.session() !== session) throw new KernelError('refused', `未${verb}：询问期间打开了另一个项目`)
       // Not all of `request.nodes`: one queued or running was left out of the weighing, and may have ended since.
       if (request.kind === 'spend') outside = this.#spend(session, request, adds)
-      else if (request.kind === 'steps') for (const [node, cost] of each) session.runSteps(node, origin, cost, request.until, request.free)
-      else session.generate([...each.keys()], origin, each, jobs)
+      else if (request.kind === 'steps')
+        for (const [node, cost] of each) session.runSteps(node, origin, cost, request.until, request.free, request.shown?.[node])
+      else session.generate([...each.keys()], origin, each, jobs, request.shown)
     })
     if (!verdict.ok) throw new KernelError('refused', verdict.reason)
     await outside

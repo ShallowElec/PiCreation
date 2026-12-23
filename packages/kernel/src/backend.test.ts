@@ -22,6 +22,7 @@ import type { BackendInfo, KeyCheck, UpdatePolicy } from './shared/api'
 import { SERVER_MACHINE } from './shared/calls/machines'
 import { OWNER as OWNER_ACCOUNT } from './shared/calls/worker'
 import { levelOf, placeOf, placesOf, type Input, type Recipe } from './shared/image'
+import { offerWords, type NamedPlaces, type Offer } from './shared/places'
 import type { Bitmap, Codec } from './edits'
 import { lies, photo, UPRIGHT } from './fakePhoto'
 import {
@@ -1733,7 +1734,7 @@ describe('Backends', () => {
       ],
     ])('a task goes to %s', async (_, models, overrides, runs) => {
       const check = vi.fn(async (_backend: string, _request: GenerateRequest) => ({ ok: true }))
-      expect(await tasks(models, { check }).checkTask(call(overrides))).toEqual({ ok: true, runs })
+      expect(await tasks(models, { check }).checkTask(call(overrides))).toMatchObject({ ok: true, runs })
       expect(check.mock.calls[0]?.[1]).toMatchObject({ task: 'remove-background', model: runs.model.toLowerCase() })
     })
 
@@ -1761,7 +1762,6 @@ describe('Backends', () => {
         {},
         '「云端」能抠图：先在「引擎与平台」中填写「云端」的API 密钥',
       ],
-      ['a backend that may offer it is still starting', { active: [r], local: [] }, {}, '引擎启动中，稍后重试'],
       [
         'the only model that can lacks a part',
         { active: [r], local: [{ ...cut('l'), lacking: ['VAE'], note: '缺少 VAE：在「模型库」中下载或导入' }], cloud: [] },
@@ -1774,9 +1774,10 @@ describe('Backends', () => {
       expect(check).not.toHaveBeenCalled()
     })
 
-    describe('while the local engine that can do a task starts, with a cloud one ready', () => {
+    describe('while a local engine that may do a task starts, with a cloud one ready', () => {
       const starting = [
         ['has not reported yet', undefined],
+        ['lists no models yet', offers([], { ready: false, busy: '正在识别模型文件' })],
         ['lists its models already', offers([cut('l')], { ready: false, busy: '正在启动引擎' })],
       ] as const
       const run = (catalog: BackendCatalog | undefined) => {
@@ -1788,23 +1789,45 @@ describe('Backends', () => {
         const backends = tasks({ active: [r], cloud: [cut('c')] }, { generate, check })
         if (catalog) backends.catalog('local', catalog)
         const named = backends.named(call().recipe, undefined)
-        const running = () => backends.task(call({ named }), '/nowhere', new AbortController().signal, () => {})
-        return { backends, generate, named, running }
+        const said: unknown[] = []
+        const running = (to: NamedPlaces = named) =>
+          backends.task(call({ named: to }), '/nowhere', new AbortController().signal, (p) => said.push(p))
+        return { backends, generate, named, running, said }
       }
 
-      it.each(starting)('the task waits for one that %s, and is checked as waiting', async (_, catalog) => {
-        const { backends, running } = run(catalog)
-        expect(await backends.checkTask(call())).toEqual({ ok: false, reason: '引擎启动中，稍后重试' })
+      it.each(starting)('the task waits for one that %s, and says so, with what the cloud one would cost', async (_, catalog) => {
+        const { backends, running, said } = run(catalog)
+        const places = { 'remove-background': expect.objectContaining({ backend: 'cloud' }) as unknown }
+        const waits = { why: '正在等待本机启动', instead: { to: '云端', cost: { amount: 0.04, currency: 'USD' }, places } }
+        expect(await backends.checkTask(call())).toEqual({ ok: true, waits, shown: { 'remove-background': null } })
         const ran = expect(running()).rejects.toThrow('ran on local')
         backends.catalog('local', offers([cut('l')]))
         await ran
+        expect(said).toEqual([{ fraction: 0, waits }, { fraction: 0 }])
+      })
+
+      it('the task goes to the cloud one at once for a person who presses that', async () => {
+        const { backends, running } = run(undefined)
+        const { waits } = await backends.checkTask(call())
+        await expect(running(waits?.instead?.places)).rejects.toThrow('ran on cloud')
+      })
+
+      it('the task fails, saying what still starts, when that takes too long', async () => {
+        vi.useFakeTimers()
+        try {
+          const ran = expect(run(undefined).running()).rejects.toThrow('「本机」仍在启动：稍后重试')
+          await vi.advanceTimersByTimeAsync(20_000)
+          await ran
+        } finally {
+          vi.useRealTimers()
+        }
       })
 
       const PRICE = '重试将改用「云端」，约 US$0.04'
       const ready = offers([cut('l')])
       const [NONE, GONE] = ['没有能抠图的本机模型', '「本机」不能再抠图']
       it.each<[string, BackendCatalog | undefined, BackendCatalog | null, string]>([
-        ['does not start', starting[1][1], offers([cut('l')], { ready: false, problem: '引擎无法启动' }), '「本机」能抠图：引擎无法启动'],
+        ['does not start', starting[2][1], offers([cut('l')], { ready: false, problem: '引擎无法启动' }), '「本机」能抠图：引擎无法启动'],
         [
           'stops after the run was started',
           ready,
@@ -1813,9 +1836,9 @@ describe('Backends', () => {
         ],
         ['is given up, listing no model', ready, offers([], { ready: false, problem: '插件多次异常退出' }), GONE],
         ['starts with a model that lacks a part', undefined, offers([{ ...cut('l'), lacking: ['VAE'] }]), '「本机」能抠图：缺少 VAE'],
-        ['starts with no model that can do it', undefined, offers([{ ...r, id: 'l' }]), NONE],
+        ['starts with no model that can do it', starting[1][1], offers([{ ...r, id: 'l' }]), NONE],
         ['is turned off after the run was started', ready, null, GONE],
-        ['is turned off while the run waits for it', starting[1][1], null, NONE],
+        ['is turned off while the run waits for it', starting[2][1], null, NONE],
       ])('the task is not paid for instead when one that is to do it %s, but says what it would cost', async (_, first, then, why) => {
         const { backends, generate, running, named } = run(first)
         const waits = !first?.ready
@@ -1826,12 +1849,6 @@ describe('Backends', () => {
         expect(generate).not.toHaveBeenCalled()
         // As the budget gate checks a call of a run, so that nobody is asked to pay for what is then refused.
         expect(await backends.checkTask(call({ named }))).toEqual({ ok: false, reason: `${PRICE}。${why}` })
-      })
-
-      it('the task is checked on the cloud one, with its price, while the local one lists no models yet, and then goes there', async () => {
-        const { backends, running } = run(offers([], { ready: false, busy: '正在识别模型文件' }))
-        expect(await backends.checkTask(call())).toMatchObject({ ok: true, runs: { backend: '云端' }, cost: { amount: 0.04 } })
-        await expect(running()).rejects.toThrow('ran on cloud')
       })
 
       it('the task goes to the cloud one its check named, though another engine is starting again', async () => {
@@ -1889,8 +1906,8 @@ describe('Backends', () => {
         const { signal } = new AbortController()
         const failure = await backends
           .task(call({ named, recipe: { ...card, ...now.card } }), '/nowhere', signal, () => {})
-          .catch((error: Error & { retry?: string }) => error)
-        return failure instanceof Error ? [failure.message, failure.retry] : ['made', undefined]
+          .catch((error: Error & { retry?: Offer }) => error)
+        return failure instanceof Error ? [failure.message, failure.retry && offerWords(failure.retry)] : ['made', undefined]
       }
 
       const M = { fal: [both('m')], asks: { 'm high': 0.211, 'm turbo': 0.006, 'pro high': 0.134, 'pro turbo': 0.134 } }
@@ -2276,14 +2293,14 @@ describe('Backends', () => {
       expect(checked).toMatchObject({ ok: true, cost, runs: { model: '编辑器', backend: '云端' }, note: expect.any(String) as unknown })
     })
 
-    it('refuses an instruction edit on a platform the run’s check did not name, with the price of the call it would make', async () => {
+    it('refuses an instruction edit on a platform the run’s check did not name, with the price of the calls it would make', async () => {
       const generate = vi.fn()
       const check = async (_backend: string, r: GenerateRequest) => ({ ok: true, cost: { amount: r.width / 1000, currency: 'USD' } })
       const priced = {
         limits: { sizes: [{ width: 2000, height: 2000 }] },
         prices: [{ tier: 'high', per: 'run' as const, amount: 2, currency: 'USD' }],
       }
-      const spec = { input: square(64), mask: null, prompt: '把天空换成黄昏', seed: 7 }
+      const spec = { input: square(64), mask: null, prompt: '把天空换成黄昏', seed: 7, count: 4 }
       const { signal } = new AbortController()
       const edit = editing({ generate, check }, ['instruct-edit'], priced).instruct(
         recipe,
@@ -2295,7 +2312,7 @@ describe('Backends', () => {
         signal,
         () => {},
       )
-      await expect(edit).rejects.toThrow('重试将改用「云端」，约 US$2.00。没有能指令编辑的本机模型')
+      await expect(edit).rejects.toThrow('重试将改用「云端」，约 US$8.00。没有能指令编辑的本机模型')
       expect(generate).not.toHaveBeenCalled()
     })
 

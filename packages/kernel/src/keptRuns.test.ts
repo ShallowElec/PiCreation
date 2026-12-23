@@ -55,7 +55,7 @@ describe('KeptRuns.move', () => {
       kind: 'generate' as const,
       message: '显存不足',
       lane: { id: 'machine:m-aaaaaaaaaa', slots: 1 },
-      retry: '改用 fal · US$0.04',
+      retry: { to: 'fal', cost: { amount: 0.04, currency: 'USD' }, places: {} },
     }
     await mkdir(join(dir, 'runs'))
     const kept = await KeptRuns.open(KeptRuns.fileOf(dir, '/old/海报'), damaged)

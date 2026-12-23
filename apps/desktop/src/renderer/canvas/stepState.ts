@@ -4,6 +4,7 @@
  */
 import type { BackendInfo, Contribution, RunKind, RunState } from '@picreation/kernel/shared/api'
 import { currentResult, type ImageParams } from '@picreation/kernel/shared/image'
+import type { ShownPlaces } from '@picreation/kernel/shared/places'
 import { staleSteps, type Link, type StepCause, type StepCheck } from '@picreation/kernel/shared/steps'
 import { BLOCKED, stateTip } from '../ui/labels'
 
@@ -18,7 +19,7 @@ type Busy = 'running' | 'queued'
  */
 export function stepBadge(
   link: Link,
-  check: Pick<StepCheck, 'blocker' | 'cause'> | undefined,
+  check: Pick<StepCheck, 'blocker' | 'cause' | 'waits'> | undefined,
   running?: RunState,
   failed?: string,
   queued?: boolean,
@@ -34,6 +35,7 @@ export function stepBadge(
   if (blocked) return { text: blocked.word, tone: failingCause(check) || failed !== undefined ? 'danger' : 'neutral', tip: blocked.tip }
   if (failed !== undefined) return { text: '失败', tone: 'danger', tip: stateTip('失败', failed) }
   if (queued) return { text: '排队中', tone: 'neutral', busy: 'queued' }
+  if (check?.waits) return { text: '等待引擎', tone: 'neutral', tip: check.waits.why }
   return { text: stepWord(link, behind), tone: link.output ? 'warn' : 'neutral' }
 }
 
@@ -95,6 +97,10 @@ export function queuedSteps(links: Link[], run: RunState | undefined, same: bool
   )
 }
 
+/** The last step picture's run `run` goes to, by id, which a run that takes its place goes to as well. */
+export const lastStep = (links: Link[], run: RunState | undefined): string | undefined =>
+  [...queuedSteps(links, run, false)].at(-1) ?? runningStep(links, run)
+
 /** What a run of edit steps is on, as its progress says it in place of the engine's phase, and about how long it has left. */
 export interface RunStep {
   text: string
@@ -143,8 +149,8 @@ export function runStepOf(
 /**
  * What a check of picture `p`'s steps reads besides the plugins, as one string that changes when any of it does: the
  * steps, the picture they start from, its recipe (the model that redraws, the description), which backends can run
- * what and where each model runs, which say who runs a step, what it costs and whether it can run yet. Not the
- * backend's downloads, which change often and none of that.
+ * what and where each model runs, and whether any is still starting, which say who runs a step, what it costs and
+ * whether it can run yet. Not the backend's downloads, which change often and none of that.
  */
 export function stepChecksKey(p: ImageParams, backend: BackendInfo): string {
   const backends = backend.backends.map((b) => [b.id, b.ready, b.missing ?? null])
@@ -155,6 +161,7 @@ export function stepChecksKey(p: ImageParams, backend: BackendInfo): string {
     backends,
     backend.models.map((m) => m.id),
     backend.runsOn,
+    backend.starting ?? null,
   ])
 }
 
@@ -177,6 +184,16 @@ export function noteStepChecks(plugins: object, id: string, key: string, checks:
 export function knownStepChecks(plugins: object, id: string, key: string): ReadonlyMap<string, StepCheck> | undefined {
   const last = answered.get(plugins)?.get(id)
   return last?.key === key ? last.checks : undefined
+}
+
+/**
+ * Where the edit steps of picture `id` go and what they ask there, as the page last showed it with `plugins`, by task:
+ * what a run of them carries, so that it costs no more than the person saw. Undefined while no check has answered.
+ */
+export function shownPlaces(plugins: object, id: string): ShownPlaces | undefined {
+  const last = answered.get(plugins)?.get(id)
+  const shown = last && [...last.checks.values()].flatMap((c) => (c.shown ? [c.shown] : []))
+  return shown?.length ? Object.assign({}, ...shown) : undefined
 }
 
 /** How many step checks have answered so far, which changes whenever `knownStepChecks` may say more. */

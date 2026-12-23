@@ -855,11 +855,11 @@ export const overdue = (run: RunState & { state: 'running' }, left: number | und
 export const LATE = '比预计久'
 
 /**
- * What a running run is doing, in words: the edit step it is on (`useRunStep`), when given, as the engine's phase is of
+ * What a running run is doing, in words: what it waits for to begin (`RunState.waits`); else the edit step it is on (`useRunStep`), when given, as the engine's phase is of
  * that step alone; else the backend's phase, or when it reports none, making or editing the picture.
  */
 export const phaseOf = (run: RunState & { state: 'running' }, step?: RunStep): string =>
-  step?.text ?? run.phase ?? (run.kind === 'steps' ? '编辑中' : '生成中')
+  run.waits?.why ?? step?.text ?? run.phase ?? (run.kind === 'steps' ? '编辑中' : '生成中')
 
 /**
  * How many pictures run `run` of a recipe that makes `count` makes, as its ×N says: while it makes them too when edit
@@ -881,6 +881,7 @@ export function statusOf(
   step?: RunStep,
 ): StatusLine | null {
   if (run?.state === 'running' && waiting(run)) return { text: '排队中', bad: false, ...(run.cost && { cost: run.cost }) }
+  if (run?.state === 'running' && run.waits) return { text: run.waits.why, bad: false, ...(run.cost && { cost: run.cost }) }
   if (run?.state === 'running') {
     const left = (step ?? run).etaSeconds
     const eta = left !== undefined && left >= 1 ? { eta: Math.ceil(left) } : overdue(run, left) ? { late: true as const } : {}

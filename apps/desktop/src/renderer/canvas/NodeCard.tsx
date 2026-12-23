@@ -120,6 +120,7 @@ import {
 import type { NodeTypeView } from './nodeTypes'
 import { InputPorts } from './Ports'
 import { runLook } from './runLook'
+import { Instead } from './RunStatus'
 import { blockerWords, type RunStep } from './stepState'
 import { useRunStep } from './hooks/useCheck'
 import { DRAFT, ownWordsShown } from './hooks/useDraft'
@@ -286,6 +287,12 @@ function RunBadge({
       </span>
     )
   if (run?.state !== 'running') return null
+  if (run.waits)
+    return (
+      <span className="card2d-state running waits" data-tip={run.waits.why}>
+        <span>{run.waits.why}</span>
+      </span>
+    )
   const left = (step ?? run).etaSeconds
   const eta = left !== undefined && left >= 1 ? Math.ceil(left) : null
   const late = overdue(run, left)
@@ -321,14 +328,15 @@ function RunDot({ run, step, queue }: { run: RunState | undefined; step: RunStep
       : look === 'paused'
         ? PAUSED
         : run.state === 'running' && state !== 'queued'
-          ? `${phaseOf(run, step)} ${Math.round(run.progress * 100)}%`
+          ? (run.waits?.why ?? `${phaseOf(run, step)} ${Math.round(run.progress * 100)}%`)
           : `排队中${queue ? `：第 ${queue.position} 位` : ''}`
   return <span className={`card2d-state dot ${state}`} role="img" aria-label={said} data-tip={said} />
 }
 
 /**
  * The state of picture `id`'s run over its media, on its card and in its focus view alike, as design §3 keeps it always
- * visible: the live preview, the badge and the progress along the bottom. The badge is in words; a `dot` on a card at
+ * visible: the live preview, the badge, under it what the person may press instead of waiting for an engine to start
+ * (`Instead`), clear of the run's stop, and the progress along the bottom. The badge is in words; a `dot` on a card at
  * `compact`; and none on a card too narrow on screen for its title to read (`Drawn`), where the bar alone says it.
  */
 export function RunOverlay({
@@ -352,6 +360,12 @@ export function RunOverlay({
       )}
       {badge === 'words' && <RunBadge run={run} step={step} queue={queue} count={count} />}
       {badge === 'dot' && <RunDot run={run} step={step} queue={queue} />}
+      {badge === 'words' && run?.state === 'running' && run.waits && (
+        // On the picture's card, whose click chooses it.
+        <span className="card2d-instead" onClick={(e) => e.stopPropagation()}>
+          <Instead store={store} id={id} wait={run.waits} />
+        </span>
+      )}
       {(run?.state === 'running' || run?.state === 'queued') && (
         <span className="card2d-progress">
           <i style={{ width: `${run.state === 'running' && !waiting(run) ? Math.round(run.progress * 100) : 0}%` }} />
@@ -639,7 +653,7 @@ function PictureCardView(props: CardProps) {
     run?.state !== 'failed' || !mayRun || onColab(run)
       ? undefined
       : run.kind === 'steps'
-        ? () => void act.runSteps(id)
+        ? () => void act.runSteps(store, id, undefined, run.retry)
         : p.recipe && !ran
           ? go
           : undefined

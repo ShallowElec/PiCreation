@@ -1,6 +1,7 @@
 import type { Cost } from '@picreation/plugin-api'
 import { describe, expect, it, vi } from 'vitest'
 import type { RunState } from './shared/api'
+import type { NamedPlace } from './shared/places'
 import type { Fix } from './gpu/fixes'
 import { CLOUD_SLOTS, laneAt, LOCAL_LANE, RunFailure, RunQueue, type Lane, type Run } from './runs'
 import { callOf, chain, type Output, type Step } from './shared/steps'
@@ -8,6 +9,15 @@ import { callOf, chain, type Output, type Step } from './shared/steps'
 const cloudLane = laneAt({ plugin: 'acme.cloud', cloud: true })
 const machineLane = laneAt({ plugin: 'acme.engine', machine: 'm-1' })
 const yuan = (amount: number): Cost => ({ amount, currency: 'CNY' })
+/** Where a call goes on a platform, as a check names it. */
+const place: NamedPlace = {
+  backend: 'fal',
+  name: 'fal',
+  model: 'm',
+  tier: 'high',
+  card: { output: 'image', model: 'm', tier: 'high', width: 64, height: 64, duration: 5 },
+  paid: {},
+}
 
 /** Runs that finish or fail only when the test says so. */
 function controlled() {
@@ -177,12 +187,29 @@ describe('RunQueue', () => {
 
   it('lists what trying a failed run again does, where that is not the same once more, also after a restart', async () => {
     const { runs, states, settle } = queue()
-    runs.add('a', () => Promise.reject(new RunFailure('「fal」已涨价', [], undefined, '重试 · US$0.04')), LOCAL_LANE)
+    const retry = { cost: { amount: 0.04, currency: 'USD' }, places: {} }
+    runs.add('a', () => Promise.reject(new RunFailure('「fal」已涨价', [], undefined, retry)), LOCAL_LANE)
     await settle()
     const again = queue()
     for (const failure of runs.failures()) again.runs.restore(failure)
-    const listed = [{ node: 'a', state: 'failed', kind: 'generate', message: '「fal」已涨价', retry: '重试 · US$0.04' }]
+    const listed = [{ node: 'a', state: 'failed', kind: 'generate', message: '「fal」已涨价', retry }]
     expect([states(), again.states()]).toEqual([listed, listed])
+  })
+
+  it.each([
+    ['ends for the place it offers instead', { 'instruct-edit': place }, []],
+    ['goes on for any other press', { 'instruct-edit': null, upscale: place }, ['a']],
+  ])('a run that waits for an engine %s', async (_, shown, left) => {
+    const { runs, states } = queue()
+    const waits = { why: '正在等待引擎启动', instead: { to: 'fal', places: { 'instruct-edit': place } } }
+    const waiting: Run = (signal, progress) => {
+      progress({ fraction: 0, waits })
+      return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('cancelled'))))
+    }
+    runs.add('a', waiting, LOCAL_LANE)
+    expect(states()).toEqual([expect.objectContaining({ node: 'a', state: 'running', waits })])
+    await runs.giveWay('a', shown)
+    expect(states().map((s) => s.node)).toEqual(left)
   })
 
   it('lists the fixes a failure comes with by their labels, and keeps their actions until the node runs again', async () => {

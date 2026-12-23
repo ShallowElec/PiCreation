@@ -282,6 +282,15 @@ it('a failed run’s queue row offers 重试 and 移除 as icon buttons, each na
   expect(page.text()).not.toMatch(/重试|移除/)
 })
 
+it('a queue row whose failed steps would cost more offers that price, and runs the steps alone for it', async () => {
+  const [run, runSteps] = [vi.spyOn(api, 'run').mockResolvedValue({}), vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)]
+  const retry = { cost: { amount: 0.04, currency: 'USD' }, places: {} }
+  const page = queued(1, { node: 'n1', state: 'failed', kind: 'steps', message: '「fal」已涨价', retry })
+  await page.click('队列：1 项失败')
+  await page.click('重试 · US$0.04')
+  expect([run.mock.calls, runSteps.mock.calls]).toEqual([[], [['n1', null, { shown: {} }]]])
+})
+
 it('a failed task on Google Colab offers 移除 in its queue row but no 重试, which would run the card’s own recipe', async () => {
   const page = queued(1, { node: 'n1', state: 'failed', kind: 'generate', message: '网络已断开，请重试', lane: COLAB_LANE })
   await page.click('队列：1 项失败')

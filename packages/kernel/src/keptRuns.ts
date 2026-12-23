@@ -10,11 +10,11 @@ import { readFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { JobState } from '@picreation/plugin-api'
-import type { Job, NamedPlace, NamedPlaces } from './backend'
+import type { Job } from './backend'
 import { writeAtomic } from './project'
 import { originSchema, type FailedRun, type RunOrigin } from './runs'
 import { inputSchema, recipeSchema, resultSchema, type Result } from './shared/image'
-import { costSchema } from './shared/steps'
+import { offerSchema, placeSchema, type NamedPlaces } from './shared/places'
 import { failedStepSchema } from './shared/steps'
 
 export interface KeptRun {
@@ -29,15 +29,6 @@ export interface KeptRun {
   /** It started: the request it is on may have been sent, which without `state` nothing can find again. */
   sent?: true
 }
-
-const placeSchema = z.object({
-  backend: z.string(),
-  name: z.string(),
-  model: z.string(),
-  tier: z.string(),
-  card: recipeSchema.pick({ output: true, model: true, tier: true, width: true, height: true, duration: true }),
-  paid: z.object({ cost: costSchema.optional(), rate: costSchema.optional() }).optional(),
-}) satisfies z.ZodType<NamedPlace>
 
 const keptSchema = z.object({
   job: z.object({ node: z.string(), recipe: recipeSchema, ownPrompt: z.string().optional(), inputs: z.array(inputSchema) }),
@@ -54,7 +45,7 @@ const failedSchema = z.object({
   kind: z.enum(['generate', 'steps']),
   message: z.string(),
   step: failedStepSchema.optional(),
-  retry: z.string().optional(),
+  retry: offerSchema.optional(),
   lane: z.object({ id: z.string(), slots: z.int().min(1) }).optional(),
   from: z.json().optional(),
   interrupted: z.literal(true).optional(),

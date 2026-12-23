@@ -4,6 +4,7 @@ import type { CheckResult } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { PipelineInfo, Session } from '../api'
 import { recipeSchema } from '../image'
+import { shownSchema } from '../places'
 import type { StepCheck } from '../steps'
 import { call, nodeId, nodeIds, type CallTable } from '../rpc'
 
@@ -50,11 +51,20 @@ export const documentCalls = {
   /**
    * Starts the pictures, asking the person at this page first when they would take the project past its budget; a run
    * not agreed to is refused and nothing starts. `planned` pictures, about to be added, are weighed with them as one,
-   * so a set declined is never added; the grant returned starts those, once added, without asking again.
+   * so a set declined is never added; the grant returned starts those, once added, without asking again. `shown` is, by
+   * picture, where the page said its edit steps go, as `runSteps` takes it.
    */
-  run: call('run', nodeIds, z.strictObject({ planned: z.array(planned).optional(), grant: z.string().optional() }).optional()).returns<{
-    grant?: string
-  }>(),
+  run: call(
+    'run',
+    nodeIds,
+    z
+      .strictObject({
+        planned: z.array(planned).optional(),
+        grant: z.string().optional(),
+        shown: z.record(z.string(), shownSchema).optional(),
+      })
+      .optional(),
+  ).returns<{ grant?: string }>(),
   cancel: call('run', nodeId).returns(),
   /**
    * Lets the runs of these pictures go that were held after a restart (`RunState.paused`), those the caller started; on
@@ -62,12 +72,19 @@ export const documentCalls = {
    */
   continueRuns: call('run', nodeIds).returns(),
   /**
-   * Runs a picture's edit steps that are out of date, in order, up to the step id given or all of them, as one run of
+   * Runs a picture's edit steps that are out of date, in order, up to the step id given, all of them for null, as one run of
    * that picture; `cancel` stops it. It asks past the budget as `run` does. With `free`, as an instant run of a step that
    * takes a moment sends it, it spends nothing and asks nothing: it runs none of the steps once one of them calls an
-   * engine or costs anything.
+   * engine or costs anything. `shown` is where the page said the steps go and what they ask there (`StepCheck.shown`),
+   * which is all the person agreed to: a step that would go elsewhere for more fails, saying what it costs there. With
+   * the place a run waiting for an engine offers instead (`EngineWait`), that run gives way to this one.
    */
-  runSteps: call('run', nodeId, z.string().optional(), z.strictObject({ free: z.literal(true) }).optional()).returns(),
+  runSteps: call(
+    'run',
+    nodeId,
+    z.string().nullish(),
+    z.strictObject({ free: z.literal(true).optional(), shown: shownSchema.optional() }).optional(),
+  ).returns(),
   /**
    * Whether the node's picture would run as it is now, or with `recipe` instead of its own, and about how long it would
    * take and what it would cost.

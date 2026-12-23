@@ -49,9 +49,10 @@ import {
 import { choicesNamed, exportedMade } from './shared/exported'
 import { replacesOwn } from './shared/text'
 import { pathFree, pathFreeRecipe, refHash, renamedRecipe, type ChoiceKind, type CurrentIds } from './shared/models'
+import type { NamedPlaces, ShownPlaces } from './shared/places'
 import { callOf, shown, staleUpTo, type Link, type Output, type Step, type StepCallRecord, type StepCheck } from './shared/steps'
 import type { CheckResult, Cost, ExportMeta, Made, ModelEntry, StepMade } from '@picreation/plugin-api'
-import type { Job, NamedPlaces, Runner, TaskCall } from './backend'
+import type { Job, Runner, TaskCall } from './backend'
 import { grayMask, pictureSize } from './codec'
 import { stepsProblem, type EditSteps, type StepInput, type StepJob } from './editSteps'
 import { FilmJobs } from './film/jobs'
@@ -203,11 +204,14 @@ export class Session {
   /** What each run under way has put down in the ledger so far, by its node, which runs one thing at a time. */
   readonly #charged = new Map<string, Cost[]>()
   /**
-   * What the budget gate weighed a run at, for a generation the job it weighed (`job`), and for a run of edit steps the
-   * step it runs up to (all that are out of date when undefined) and whether it is free (`runSteps`), by its node, from
-   * when it is started until its job is made.
+   * What the budget gate weighed a run at, for a generation the job it weighed (`job`), for a run of edit steps the step
+   * it runs up to (all that are out of date when undefined) and whether it is free (`runSteps`), and where the person was
+   * told the steps go (`shown`), by its node, from when it is started until its job is made.
    */
-  readonly #weighed = new Map<string, { cost: Cost[]; until: string | undefined; free?: boolean; job?: Job | string }>()
+  readonly #weighed = new Map<
+    string,
+    { cost: Cost[]; until: string | undefined; free?: boolean; job?: Job | string; shown?: ShownPlaces | undefined }
+  >()
   /** How many results the runs each turn started have added, by turn: a free run puts nothing in the ledger. */
   readonly #generated = new Map<string, number>()
   readonly #unsubscribe: () => void
@@ -536,12 +540,23 @@ export class Session {
    * what the budget gate weighed each at, by node; what its generation does not spend of that is left for its steps.
    * `jobs` are the jobs it weighed (`job`), which are queued as they were: a line drawn while the person was asked about
    * the cost was not weighed, so it is not sent, and the picture comes out of date. A picture runs after those of
-   * `nodes` it uses (`upstreamFirst`).
+   * `nodes` it uses (`upstreamFirst`). `shown` is where the person was told the edit steps go, by node (`runSteps`).
    */
-  generate(nodes: string[], origin?: RunOrigin, weighed = new Map<string, Cost[]>(), jobs = new Map<string, Job | string>()): void {
+  generate(
+    nodes: string[],
+    origin?: RunOrigin,
+    weighed = new Map<string, Cost[]>(),
+    jobs = new Map<string, Job | string>(),
+    shown?: Record<string, ShownPlaces>,
+  ): void {
     for (const node of nodes) {
       const job = jobs.get(node)
-      this.#weighed.set(node, { cost: weighed.get(node) ?? [], until: undefined, ...(job === undefined ? {} : { job }) })
+      this.#weighed.set(node, {
+        cost: weighed.get(node) ?? [],
+        until: undefined,
+        ...(job === undefined ? {} : { job }),
+        shown: shown?.[node],
+      })
     }
     try {
       this.runs.start(upstreamFirst(this.bus.document, nodes), 'generate', origin)
@@ -554,13 +569,14 @@ export class Session {
    * Runs picture `node`'s edit steps that are out of date, up to step `until` when given, for `origin`; when none is,
    * there is nothing to do. `weighed` is what the budget gate weighed them at, which their engine calls use up; what
    * they cost past it is weighed again. A `free` run, as an instant one is, spends nothing: it runs none of the steps
-   * once one of them, as they are when it starts, calls an engine or costs anything.
+   * once one of them, as they are when it starts, calls an engine or costs anything. `shown` is where the person was
+   * told the steps go (`StepCheck.shown`), which the run holds to (`TaskCall.named`).
    */
-  runSteps(node: string, origin?: RunOrigin, weighed: Cost[] = [], until?: string, free = false): void {
+  runSteps(node: string, origin?: RunOrigin, weighed: Cost[] = [], until?: string, free = false, shown?: ShownPlaces): void {
     const p = readImage(this.bus.document.nodes[node])
     if (p && staleUpTo(stepChain(p), until).length === 0) return
     // The queue makes the run's job at once, which takes what it was weighed at and how far it goes from here.
-    this.#weighed.set(node, { cost: weighed, until, free })
+    this.#weighed.set(node, { cost: weighed, until, free, shown })
     try {
       this.runs.start([node], 'steps', origin)
     } finally {
@@ -1074,14 +1090,20 @@ export class Session {
 
   /**
    * Where picture `node`'s edit steps go as a run of it for `origin` is started (`TaskCall.named`), and what they ask
-   * there, which the places' checks take a moment to tell; none when no step is on.
+   * there: as the page that started it `shown` the person, and as the places' checks tell, which takes a moment, where it
+   * showed nothing. None when no step is on.
    */
   #namedFor(node: string, origin: RunOrigin | undefined): { named: NamedPlaces; quoted: Promise<NamedPlaces> } | undefined {
     const p = readImage(this.bus.document.nodes[node])
     if (!p?.steps.some((s) => s.on)) return undefined
     const { recipe } = this.#stepJob(node, p, null, [])
-    const named = this.#backends.named(recipe, origin?.account)
-    return { named, quoted: this.#backends.quoted(named, recipe, origin?.account) }
+    const shown = Object.entries(this.#weighed.get(node)?.shown ?? {})
+    const told = Object.fromEntries(shown.flatMap(([task, place]) => (place ? [[task, place]] : [])))
+    // A task the page said waits for an engine goes nowhere by itself that costs, though the engine may have come since.
+    const all = Object.entries(this.#backends.named(recipe, origin?.account))
+    const own = Object.fromEntries(all.filter(([task]) => !shown.some(([t]) => t === task)))
+    const quoted = this.#backends.quoted(own, recipe, origin?.account).then((named) => ({ ...named, ...told }))
+    return { named: { ...own, ...told }, quoted }
   }
 
   /**
@@ -1127,7 +1149,7 @@ export class Session {
       const runnable = stop < 0 ? steps : steps.slice(0, stop)
       // A free run ends here, running nothing and failing nothing, once a step it would run calls an engine or costs
       // anything: the page found them free, and they may have changed since. They stay out of date, for their run button.
-      if (free && checks.slice(0, runnable.length).some((c) => c.runs?.length || c.costs.length)) return
+      if (free && checks.slice(0, runnable.length).some((c) => c.runs?.length || c.costs.length || c.waits)) return
       if (runnable.length && runnable.length !== steps.length) progress({ fraction: 0, step: { index: 0, count: runnable.length } })
       await this.#backends.steps.run(
         { ...job, steps: runnable, input },

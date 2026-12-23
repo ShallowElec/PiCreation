@@ -35,6 +35,7 @@ import {
   type Role,
   type Socket,
 } from '@picreation/kernel/shared/image'
+import { offerWords } from '@picreation/kernel/shared/places'
 import { currentValues, fieldsProblem, listedModel } from '@picreation/kernel/shared/modelFields'
 import { readiness } from '@picreation/kernel/shared/readiness'
 import { roleHue } from '@picreation/kernel/shared/roles'
@@ -2198,7 +2199,7 @@ export function Failed({
       />
       {retry && !failure?.stuck && !failure?.checking && (
         <button className="chip card2d-retry" onClick={retry}>
-          {run.retry ?? '重试'}
+          {run.retry ? offerWords(run.retry) : '重试'}
         </button>
       )}
       {!shown && (

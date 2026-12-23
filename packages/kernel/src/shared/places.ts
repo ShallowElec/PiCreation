@@ -1,0 +1,63 @@
+/**
+ * Where the engine tasks of a picture's edit steps go when nobody chose a model for them, and what they ask there: what
+ * a check of the steps tells the person, and a run they start carries, so that it goes nowhere dearer than they saw.
+ */
+import type { Cost } from '@picreation/plugin-api'
+import { z } from 'zod'
+import { money, recipeSchema, type Recipe } from './image'
+import { costSchema } from './steps'
+
+/** Where an engine task goes, as a check or a run named it (`Backends.named`), and what it asks there. */
+export interface NamedPlace {
+  backend: string
+  /** The backend as the person reads it, who hears of it also once it is gone. */
+  name: string
+  model: string
+  /** The quality the task is asked at there. */
+  tier: string
+  /** What the picture was made with then: the size the task is priced at, and the model and quality the person may change since. */
+  card: Pick<Recipe, 'output' | 'model' | 'tier' | 'width' | 'height' | 'duration'>
+  /** Of a place that costs money: what its check asks for the task, where it tells, and its price by the hour, if it has one. */
+  paid?: { cost?: Cost; rate?: Cost }
+}
+
+/** By task, where it goes where nobody chose a model for it. */
+export type NamedPlaces = Record<string, NamedPlace>
+
+export const placeSchema = z.object({
+  backend: z.string(),
+  name: z.string(),
+  model: z.string(),
+  tier: z.string(),
+  card: recipeSchema.pick({ output: true, model: true, tier: true, width: true, height: true, duration: true }),
+  paid: z.object({ cost: costSchema.optional(), rate: costSchema.optional() }).optional(),
+}) satisfies z.ZodType<NamedPlace>
+
+/** What a page showed of a picture's steps, by task: where each goes, or null for one that waits for an engine to start. */
+export type ShownPlaces = Record<string, NamedPlace | null>
+export const shownSchema = z.record(z.string(), placeSchema.nullable()) satisfies z.ZodType<ShownPlaces>
+
+/**
+ * Something that costs money, for the person to press: the place to change to, left out where it is the same once more,
+ * what the step costs there, when known, and what the run they start by it carries.
+ */
+export interface Offer {
+  to?: string
+  cost?: Cost
+  places: NamedPlaces
+}
+export const offerSchema = z.object({
+  to: z.string().optional(),
+  cost: costSchema.optional(),
+  places: z.record(z.string(), placeSchema),
+}) satisfies z.ZodType<Offer>
+
+/** What the button of `offer` says: 改用 fal · US$0.04. */
+export const offerWords = ({ to, cost }: Offer): string =>
+  `${to === undefined ? '重试' : `改用 ${to}`} · ${cost ? money(cost) : '价格未知'}`
+
+/** That a step waits for an engine to start, in words for the person, and where it may go at once instead, for money. */
+export interface EngineWait {
+  why: string
+  instead?: Offer
+}

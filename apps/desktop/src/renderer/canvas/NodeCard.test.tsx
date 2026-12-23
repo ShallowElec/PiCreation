@@ -2,6 +2,7 @@ import { thumbUrl, type EnvInfo, type PluginInfo, type RunState, type Session } 
 import type { Scope } from '@picreation/kernel/shared/auth'
 import { COLAB_LANE } from '@picreation/kernel/shared/calls/colab'
 import { defaultRecipe, IMAGE, type Freshness, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
+import type { NamedPlace, Offer } from '@picreation/kernel/shared/places'
 import { callOf } from '@picreation/kernel/shared/steps'
 import { NOTE, TEXT, textBox, TEXT_WORDS, type TextMode } from '@picreation/kernel/shared/text'
 import { createRef, type ComponentProps } from 'react'
@@ -930,12 +931,43 @@ it.each<[string, 'generate' | 'steps', { steps: string[][]; run: string[][] }]>(
   expect({ steps: runSteps.mock.calls, run: actions.run.mock.calls }).toEqual(made)
 })
 
+const fal: NamedPlace = {
+  backend: 'fal',
+  name: 'fal',
+  model: 'm',
+  tier: 'high',
+  card: { output: 'image', model: 'm', tier: '', width: 512, height: 512, duration: 5 },
+  paid: { cost: { amount: 0.04, currency: 'USD' } },
+}
+/** An instruction edit on fal, for the person to press. */
+const onFal: Offer = { to: 'fal', cost: { amount: 0.04, currency: 'USD' }, places: { 'instruct-edit': fal } }
+
 it('a failed card whose steps would go on elsewhere says so and for how much on the button that does it', async () => {
   const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined as never)
-  const page = mount(card(storeWith(picture(), [{ ...failedAs('steps')[0]!, retry: '改用 fal · US$0.04' } as RunState])))
+  const page = mount(card(storeWith(picture(), [{ ...failedAs('steps')[0]!, retry: onFal } as RunState])))
   await page.settle()
   await page.click('改用 fal · US$0.04')
-  expect({ steps: runSteps.mock.calls, plain: page.said().includes('重试') }).toEqual({ steps: [['n1']], plain: false })
+  expect({ steps: runSteps.mock.calls, plain: page.said().includes('重试') }).toEqual({
+    steps: [['n1', null, { shown: onFal.places }]],
+    plain: false,
+  })
+})
+
+it.each<[string, Scope[], unknown[][]]>([
+  ['offers the paid place with its price, which runs the steps there', ['view', 'edit', 'run'], [['n1', 's1', { shown: onFal.places }]]],
+  ['offers nothing to press on a page that may not run', ['view', 'edit'], []],
+])('a card whose step waits for an engine says which, and %s', async (_, scopes, ran) => {
+  const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined as never)
+  const waits = { why: '正在等待 stable-diffusion.cpp 启动', instead: onFal }
+  const run: RunState = { node: 'n1', state: 'running', kind: 'steps', progress: 0, step: { index: 0, count: 1 }, waits }
+  const page = mount(card(storeWith(picture({ steps: [step('s1')] }), [run], scopes)))
+  await page.settle()
+  if (page.said().includes('改用 fal · US$0.04')) await page.click('改用 fal · US$0.04')
+  expect({ why: page.text().includes(waits.why), percent: page.text().includes('0%'), ran: runSteps.mock.calls }).toEqual({
+    why: true,
+    percent: false,
+    ran,
+  })
 })
 
 it.each<[string, Partial<ComponentProps<typeof PictureCard>>, Partial<ImageParams>, 'generate' | 'steps', number]>([

@@ -242,7 +242,7 @@ export function cardActions(
         about: '只运行待更新的编辑步骤',
         icon: <icon.Play playing={false} />,
         bar: true,
-        run: () => void act.runSteps(first),
+        run: () => void act.runSteps(store, first),
       },
     one &&
       mayEdit &&

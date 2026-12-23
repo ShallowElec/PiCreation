@@ -12,6 +12,7 @@ import { z } from 'zod'
 import type { RunProgress as Progress } from './backend'
 import type { Fix } from './gpu/fixes'
 import type { BackendSummary, RunKind, RunLane, RunState } from './shared/api'
+import type { Offer, ShownPlaces } from './shared/places'
 import { failedAt, type FailedStep, type Link } from './shared/steps'
 import type { Account } from './shared/calls/worker'
 import { KernelError } from './shared/rpc'
@@ -49,16 +50,16 @@ export function laneAt(backend: Pick<BackendSummary, 'plugin' | 'cloud' | 'machi
 
 /**
  * A run's failure with what the kernel can do about it (gpu/fixes.ts), for a run of edit steps the step it stopped on,
- * and what trying again does where that is not the same once more, such as what it costs; the queue offers the fixes
- * with the message, names the step and has the retry button say `retry`.
+ * and what trying again does where that is not the same once more, as it costs more than was shown; the queue offers the
+ * fixes with the message, names the step and has the retry button do `retry`.
  */
 export class RunFailure extends Error {
   override name = 'RunFailure'
   readonly fixes: Fix[]
   readonly step: FailedStep | undefined
-  readonly retry: string | undefined
+  readonly retry: Offer | undefined
 
-  constructor(message: string, fixes: Fix[], step?: FailedStep, retry?: string) {
+  constructor(message: string, fixes: Fix[], step?: FailedStep, retry?: Offer) {
     super(message)
     this.fixes = fixes
     this.step = step
@@ -146,15 +147,15 @@ interface Job {
 
 /**
  * A failed run as it is kept across a restart (`KeptRuns`): what it did, why, the step it stopped on, what its retry
- * button says when not 重试 (`RunFailure.retry`), the lane it was in as `shownLane` tells it, and for a generation, what its node was made from (`RunHooks.madeFrom`). `interrupted`
- * marks a run the app stopped rather than one that failed, as one it was closed on.
+ * button does when not the same once more (`RunFailure.retry`), the lane it was in as `shownLane` tells it, and for a
+ * generation, what its node was made from (`RunHooks.madeFrom`). `interrupted` marks a run the app stopped rather than one that failed, as one it was closed on.
  */
 export interface FailedRun {
   node: string
   kind: RunKind
   message: string
   step?: FailedStep
-  retry?: string
+  retry?: Offer
   lane?: Lane
   from?: unknown
   interrupted?: true
@@ -216,6 +217,7 @@ export class RunQueue {
         ...(job.cost ? { cost: job.cost.cost } : {}),
         ...(progress.vram ? { vram: progress.vram } : {}),
         ...(progress.machine ? { machine: progress.machine } : {}),
+        ...(progress.waits ? { waits: progress.waits } : {}),
         ...shownLane(job),
       })
     // A run waiting for the picture a run ahead of it makes starts when that run ends, not when its lane frees a slot,
@@ -471,6 +473,17 @@ export class RunQueue {
     // A run that waited for the picture of one taken out of the queue goes now, and those behind it in its lane; once the
     // caller's other cancels are done, so one it cancels with this, as a session that closes does, is never sent first.
     queueMicrotask(() => this.#pump())
+  }
+
+  /**
+   * Cancels the run of `node` while it waits for an engine, once `shown` has a place it offers instead
+   * (`EngineWait.instead`): the person pressed that, which starts a run of its own. Resolves once it is out of the way.
+   */
+  async giveWay(node: string, shown: ShownPlaces): Promise<void> {
+    const run = this.#runningOf(node)
+    if (!run || !Object.keys(run.progress.waits?.instead?.places ?? {}).some((task) => shown[task])) return
+    this.cancel(node)
+    await run.ended
   }
 
   #changed(): void {

@@ -6,18 +6,41 @@
 import type { RunState } from '@picreation/kernel/shared/api'
 import { AWAY, AWAY_SUBMITTING, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { gb } from '@picreation/kernel/shared/gpu'
-import { money } from '@picreation/kernel/shared/image'
+import { money, readImage, stepChain } from '@picreation/kernel/shared/image'
+import { offerWords, type EngineWait } from '@picreation/kernel/shared/places'
+import * as act from '../actions'
 import { machineCard } from '../chrome/settings/MachineBilling'
 import { MachineChip, useMachines, useNow } from '../chrome/settings/Machines'
 import { SettingsText } from '../chrome/settings/sections'
 import { jump } from '../places/places'
-import type { Store } from '../store'
+import { holds, useStore, type Store } from '../store'
 import { Chip, Stat, Status } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { LATE, startsInText, type StatusLine } from './RecipeBar'
+import { lastStep } from './stepState'
 
 /** From this share of the GPU's memory in use, a run is near running out, so its picture says how near. */
 const VRAM_SHOWN = 0.8
+
+/**
+ * What the steps of picture `id` may do at once, for money, while they wait for an engine to start (`wait`): the place
+ * and its price, which runs them there up to step `until`, or as far as the run that waits goes. Nothing where no other
+ * place can, or on a page that may not run.
+ */
+export function Instead({ store, id, wait, until }: { store: Store; id: string; wait: EngineWait; until?: string }) {
+  const mayRun = useStore(store, (s) => holds(s, 'run'))
+  const { instead } = wait
+  if (!instead || !mayRun) return null
+  const go = () => {
+    const p = readImage(store.state.doc.nodes[id])
+    void act.runSteps(store, id, until ?? (p ? lastStep(stepChain(p), store.state.runs.get(id)) : undefined), instead)
+  }
+  return (
+    <button className="chip" onClick={go}>
+      {offerWords(instead)}
+    </button>
+  )
+}
 
 /** What a running picture says of the GPU's memory, or null: only a local run reports it, and only near full is it news. */
 export function vramLine(run: RunState | undefined): string | null {

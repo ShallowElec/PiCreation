@@ -21,6 +21,7 @@ import {
   stepChain,
   stillOf,
 } from '@picreation/kernel/shared/image'
+import { offerWords } from '@picreation/kernel/shared/places'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { failedStep } from '@picreation/kernel/shared/steps'
 import { readText } from '@picreation/kernel/shared/text'
@@ -288,8 +289,8 @@ function FocusFailed({
         <span className="focus-reason-text">{why}</span>
       </span>
       {run.kind === 'steps' && mayRun && !failure?.stuck && !failure?.checking && (
-        <button className="chip" onClick={() => void act.runSteps(id)}>
-          {run.retry ?? '重试'}
+        <button className="chip" onClick={() => void act.runSteps(store, id, undefined, run.retry)}>
+          {run.retry ? offerWords(run.retry) : '重试'}
         </button>
       )}
       {failure?.stuck && mayEdit && (

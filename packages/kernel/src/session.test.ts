@@ -37,7 +37,8 @@ import { currentValues } from './shared/modelFields'
 import { readiness } from './shared/readiness'
 import { cellName } from './shared/sweep'
 import { callOf, type Step } from './shared/steps'
-import { Backends, nothing, type BackendCalls, type NamedPlaces } from './backend'
+import type { NamedPlaces } from './shared/places'
+import { Backends, nothing, type BackendCalls } from './backend'
 import type { StepHooks, StepInput, StepJob } from './editSteps'
 import type { SessionBackends } from './session'
 import { APP_NODE_TYPES } from './appManifest'
@@ -2098,6 +2099,37 @@ describe('Session', () => {
       },
     )
 
+    it.each(['steps', 'generate'] as const)(
+      'a run of kind %s holds its edit steps to what the page showed: where it said, and nowhere it said they wait',
+      async (kind) => {
+        const goes = { ...placed('cloud'), 'instruct-edit': placed('cloud')['upscale']!, inpaint: placed('cloud')['upscale']! }
+        const { session, id, idle } = await edited(
+          [step('t', FREE)],
+          {},
+          { ...backends, named: () => goes, quoted: async (at) => quotedAt(at, 0.04) },
+        )
+        const spend = new SpendGate({ session: () => session, budget: () => null, ask: () => expect.fail('asked'), warn: () => {} })
+        const shown = { [id]: { ...placed('local'), inpaint: null } }
+        await spend.run({ actor: 'user', kind, nodes: [id], shown })
+        await idle()
+        expect(named).toEqual({ ...placed('local'), 'instruct-edit': quotedAt(placed('cloud'), 0.04)['upscale'] })
+      },
+    )
+
+    it('runs nothing of a free run whose step would wait for an engine', async () => {
+      const waiting: SessionBackends = {
+        ...backends,
+        steps: {
+          ...stepsOf(),
+          check: async ({ steps }) => steps.map((s) => ({ id: s.id, costs: [], waits: { why: '正在等待引擎启动' } })),
+        },
+      }
+      const { session, id, idle, image } = await edited([step('t', FREE)], {}, waiting)
+      session.runSteps(id, undefined, [], undefined, true)
+      await idle()
+      expect(image()?.outputs).toEqual({})
+    })
+
     it('keeps what the places of a queued run’s steps ask over a restart', async () => {
       const stalled = (_: unknown, { signal }: { signal: AbortSignal }) =>
         new Promise<never>((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('cancelled'))))
@@ -2155,9 +2187,7 @@ describe('Session', () => {
       session.execute({ command: 'image.setRecipe', args: { id, recipe: { ...recipe, model: 'pro' } } }, undefined)
       await idle()
       await engines.close()
-      expect(runs()).toEqual([
-        expect.objectContaining({ kind: 'steps', message: '重试约 US$0.134。图片的模型已改为「pro」', retry: '重试 · US$0.134' }),
-      ])
+      expect(runs()).toEqual([expect.objectContaining({ kind: 'steps', message: '重试约 US$0.134。图片的模型已改为「pro」' })])
       expect(asked).not.toHaveBeenCalled()
     })
 

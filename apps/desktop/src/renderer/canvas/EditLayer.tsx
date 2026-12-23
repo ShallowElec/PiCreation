@@ -53,6 +53,7 @@ import { underWay } from './gesture'
 import { MissingStep } from './MissingNode'
 import { MaskTint, MaskTool, useMaskTool } from './MaskTool'
 import { phaseOf, SwapModel } from './RecipeBar'
+import { Instead } from './RunStatus'
 import { StepSettings, type Sides, type StepInputSize } from './StepForm'
 import {
   blockerWords,
@@ -807,7 +808,7 @@ export async function applyStep(store: Store, id: string, step: string): Promise
   const now = p && runTo(frames(p).links, checks, step, store.state.runs.get(id))
   if (!now) return
   if (now.blocked) toast(now.blocked.tip)
-  else await act.runSteps(id, step)
+  else await act.runSteps(store, id, step)
 }
 
 /** The most pixels a step that makes a picture larger than it reads may make and still run by itself (`instant`). */
@@ -815,7 +816,7 @@ const INSTANT_PIXELS = 16 * 1024 * 1024
 
 /**
  * Whether step `link` of `links` of a picture of `media` runs by itself as soon as it changes: its check names no engine
- * call, cost or blocker, so it is pixel work here, and it works on a picture, so it takes a moment, as a crop or a turn
+ * call or one it waits for, cost or blocker, so it is pixel work here, and it works on a picture, so it takes a moment, as a crop or a turn
  * does, where a video's clip is cut and encoded again; what it makes has no more pixels than what it reads, or at most
  * 16 MP, as a resize to 64 MP takes long enough to wait for its run button; and it is the only step out of date up to
  * it, so no step before it runs or costs with it.
@@ -824,6 +825,7 @@ const instant = (links: Link[], link: Link & { in: Size | undefined }, check: St
   media === 'image' &&
   !!check &&
   check.blocker === undefined &&
+  !check.waits &&
   !check.runs?.length &&
   !check.costs.length &&
   !!check.output &&
@@ -863,9 +865,9 @@ function useLiveStep(
     else if (live && seen.current.key !== key) {
       seen.current = { step: link.step.id, key }
       // The kernel, not this page, holds it to spending nothing.
-      void act.runSteps(id, link.step.id, { free: true })
+      void act.runSteps(store, id, link.step.id, { free: true })
     }
-  }, [id, live, key, link])
+  }, [store, id, live, key, link])
 }
 
 /** The order of a picture's steps, as one string. */
@@ -1150,7 +1152,7 @@ function Timeline({
             <RunButton
               label={runTip}
               {...(runnable.blocked === undefined ? {} : { blocked: runnable.blocked })}
-              onClick={() => void act.runSteps(id)}
+              onClick={() => void act.runSteps(store, id)}
             />
           ))}
       </div>
@@ -1292,7 +1294,7 @@ async function runUpTo(store: Store, id: string, step: string, blocked: boolean,
     const now = p && runTo(frames(p).links, checks, step, store.state.runs.get(id))
     if (!now || now.blocked !== undefined) return
   }
-  await act.runSteps(id, step)
+  await act.runSteps(store, id, step)
 }
 
 /** The chosen step's settings, above the timeline, with what it would make, who runs it and what that costs. */
@@ -1363,10 +1365,12 @@ function StepPanel({
   // model nothing offers is not the step's: the picture's model is changed for one that runs (SwapModel).
   const missing = check?.cause === 'missing'
   const bad = tool ? tool.bad : failed !== undefined || failingCause(check) || (!check?.blocker && !!problem)
+  const due = step.on && !(link.fresh && !behind)
   // Up to date or turned off, the step asks nothing of the person: its word is no warning.
-  const settled = !tool?.text && failed === undefined && blocker === undefined && !queued && ((link.fresh && !behind) || !step.on)
+  const settled = !tool?.text && failed === undefined && blocker === undefined && !queued && !due
   // Settings saved by an older version of the step show, and are changed, as its plugin brings them up to date.
   const settings = check?.settings ?? step.settings
+  const waits = running?.state === 'running' ? running.waits : due ? check?.waits : undefined
   const beforeTip = before && (before.blocked?.tip ?? (before.costs.length ? `预计花费 ${before.costs.map(money).join(' + ')}` : undefined))
   const variants = link.output?.variants ?? []
   // Content-addressed: two variants alike share a file, and the first of them counts as the one shown.
@@ -1460,6 +1464,8 @@ function StepPanel({
                 {check.costs.map(money).join(' + ')}
               </Stat>
             )}
+            {/* In the same place before the run and while it waits, never where a run button or its stop is: it costs. */}
+            {waits && <Instead store={store} id={id} wait={waits} until={step.id} />}
           </div>
         )}
         {check?.note && <p className="quiet">{check.note}</p>}
@@ -1488,7 +1494,10 @@ function StepPanel({
         ) : (
           <span className={`bar-status${bad ? ' bad' : settled ? ' settled' : ''}`}>
             {keepEnd(
-              tool?.text ?? failed ?? (missing ? blockerWords(check)?.tip : blocker) ?? (queued ? '排队中' : stepWord(link, behind)),
+              tool?.text ??
+                failed ??
+                (missing ? blockerWords(check)?.tip : blocker) ??
+                (queued ? '排队中' : (waits?.why ?? stepWord(link, behind))),
             )}
           </span>
         )}

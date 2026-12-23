@@ -19,6 +19,7 @@ import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { onColab } from '@picreation/kernel/shared/calls/colab'
 import { anyCanRun, money, readImage } from '@picreation/kernel/shared/image'
+import { offerWords } from '@picreation/kernel/shared/places'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import type { RunState } from '@picreation/kernel/shared/api'
 import { api, client } from '../bridge'
@@ -690,7 +691,7 @@ function QueueRow({
     r.state === 'failed'
       ? (failure?.line ?? r.message)
       : r.state === 'running' && !waiting(r)
-        ? `${phaseOf(r, step)} ${Math.round(r.progress * 100)}%`
+        ? (r.waits?.why ?? `${phaseOf(r, step)} ${Math.round(r.progress * 100)}%`)
         : isPaused(r)
           ? '已暂停'
           : '排队中'
@@ -720,7 +721,11 @@ function QueueRow({
             </icon.IconButton>
           )}
           {retry && (
-            <icon.IconButton label={bad ? (r.retry ?? '重试') : '重新生成'} small onClick={() => void act.run(store, [r.node])}>
+            <icon.IconButton
+              label={!bad ? '重新生成' : r.retry ? offerWords(r.retry) : '重试'}
+              small
+              onClick={() => void (r.retry ? act.runSteps(store, r.node, undefined, r.retry) : act.run(store, [r.node]))}
+            >
               <icon.Again />
             </icon.IconButton>
           )}

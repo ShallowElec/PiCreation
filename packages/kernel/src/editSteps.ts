@@ -29,7 +29,7 @@ import {
   type TaskRequest,
 } from '@picreation/plugin-api'
 import { explainIssues } from '@picreation/plugin-api/issues'
-import { ModelMissing, type Backends, type NamedPlaces, type RunProgress } from './backend'
+import { ModelMissing, type Backends, type CallCheck, type RunProgress } from './backend'
 import type { Contributions } from './contributions'
 import type { Bitmap, Codec } from './edits'
 import type { StepRunScope } from './plugin-host/protocol'
@@ -37,7 +37,8 @@ import { PluginError, type InvokeOptions } from './pluginHost'
 import type { RequestFolders } from './requestFolders'
 import { originAccount, type RunOrigin } from './runs'
 import { readImage, sumCosts, type Recipe } from './shared/image'
-import { costSchema, invalidSettings, sizeBlocker, type ModelOnBackend, type StepCause, type StepCheck } from './shared/steps'
+import type { EngineWait, NamedPlaces } from './shared/places'
+import { costSchema, invalidSettings, sizeBlocker, type StepCause, type StepCheck } from './shared/steps'
 import { unpaid, type SpendGate } from './spend'
 
 /** A step as a picture keeps it: which plugin's step it is, and its settings, at the version they were saved at. */
@@ -217,7 +218,8 @@ interface RunScope {
   recipe: Recipe
   /** Aborts when the run is cancelled or ends, so no engine call outlives it. */
   signal: AbortSignal
-  progress(progress: Progress): void
+  /** Of its engine calls, which may also say that they wait for an engine (`RunProgress.waits`). */
+  progress(progress: RunProgress): void
   /** What its engine calls cost so far. */
   spent: Cost[]
   /** Who made something new in it with a model so far, as an AI label names them. */
@@ -312,7 +314,7 @@ export class EditSteps implements StepRuns {
         assets: Object.values(prepared.call.assets),
         recipe: job.recipe,
         signal: AbortSignal.any([hooks.signal, ended.signal]),
-        progress,
+        progress: (p) => progress(p, p.waits),
         spent: [],
         name: prepared.contribution.name,
         room,
@@ -550,7 +552,9 @@ export class EditSteps implements StepRuns {
       const runs = results
         .flatMap((r) => (r.runs ? [r.runs] : []))
         .filter((r, i, all) => all.findIndex((o) => o.model === r.model && o.backend === r.backend) === i)
-      const note = [...new Set(results.flatMap((r) => ('note' in r && r.note ? [r.note] : [])))].join('；')
+      const note = [...new Set(results.flatMap((r) => (r.note ? [r.note] : [])))].join('；')
+      const waits = plan.calls.flatMap((c, i) => waitOf(c, results[i] ?? {}))
+      const shown = results.flatMap((r, i) => (plan.calls[i]?.model ? [] : Object.entries(r.shown ?? {})))
       return {
         check: {
           ...base,
@@ -559,6 +563,9 @@ export class EditSteps implements StepRuns {
           ...(refused ? { blocker: refused.reason ?? '当前模型不能运行这一步：换一个模型', cause: 'refused' as const } : {}),
           ...(runs.length ? { runs } : {}),
           ...(note ? { note } : {}),
+          // What one of several calls would cost elsewhere is not what the step would, so then nothing is offered.
+          ...(waits[0] ? { waits: waits.length === 1 ? waits[0] : { why: waits[0].why } } : {}),
+          ...(shown.length ? { shown: Object.fromEntries(shown) } : {}),
         },
         output,
       }
@@ -593,7 +600,7 @@ export class EditSteps implements StepRuns {
     files: { paths: string[]; dir?: string },
     kind: StepMedia['kind'],
     named?: NamedPlaces,
-  ): Promise<CheckResult & { runs?: ModelOnBackend; note?: string }> {
+  ): Promise<CallCheck> {
     if (REDRAWS.has(c.task) || c.task === INSTRUCT) {
       // A mask painted before a step ahead of it changed size is drawn through at this size, as a run's would be.
       let mask = c.mask ? await this.#d.codec.read(readable(files, c.mask)) : null
@@ -726,6 +733,13 @@ function splitKind(kind: string): [string, string] {
 const callCost = (c: PlannedCall, checked: Pick<CheckResult, 'cost'>): Cost[] =>
   checked.cost ? [{ ...checked.cost, amount: checked.cost.amount * (c.count ?? 1) }] : []
 
+/** What engine call `c` waits for by its check, with what all its variants cost at the place offered instead. */
+const waitOf = (c: PlannedCall, { waits }: Pick<CallCheck, 'waits'>): EngineWait[] => {
+  if (!waits?.instead?.cost) return waits ? [waits] : []
+  const [cost] = callCost(c, waits.instead)
+  return [{ ...waits, instead: { ...waits.instead, ...(cost ? { cost } : {}) } }]
+}
+
 /** How long engine call `c` takes by its check: a call's variants are drawn one after another, as a picture's count is. */
 const callSeconds = (c: PlannedCall, checked: Pick<CheckResult, 'seconds'>): number[] =>
   checked.seconds === undefined ? [] : [checked.seconds * (c.count ?? 1)]
@@ -764,13 +778,14 @@ function validMade(value: unknown, dir: string): StepMade {
 /**
  * Progress of step `index` of `count`, as the run's share done, which step it is and what its engine is doing: what the
  * plugin and the engine calls it makes report, which come from a process that is not trusted to keep to the types. The
- * step's name is left to the page, which shows it as the step's own; the phase is the engine's alone.
+ * step's name is left to the page, which shows it as the step's own; the phase is the engine's alone. That an engine call
+ * `waits` comes from the kernel, never from the plugin, as it offers something that costs.
  */
-function stepProgress(index: number, count: number, hooks: StepHooks): (p: Progress) => void {
+function stepProgress(index: number, count: number, hooks: StepHooks): (p: Progress, waits?: EngineWait) => void {
   let last = 0
   const step = { index, count }
   hooks.progress({ fraction: index / count, step })
-  return (value) => {
+  return (value, waits) => {
     const p: Partial<Progress> = typeof value === 'object' && value !== null ? value : {}
     if (typeof p.fraction === 'number' && Number.isFinite(p.fraction)) last = Math.max(0, Math.min(1, p.fraction))
     hooks.progress({
@@ -778,6 +793,7 @@ function stepProgress(index: number, count: number, hooks: StepHooks): (p: Progr
       fraction: (index + last) / count,
       step,
       ...(typeof p.etaSeconds === 'number' ? { etaSeconds: p.etaSeconds } : {}),
+      ...(waits ? { waits } : {}),
     })
   }
 }

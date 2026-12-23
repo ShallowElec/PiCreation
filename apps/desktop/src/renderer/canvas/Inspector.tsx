@@ -113,7 +113,7 @@ import {
   useQueuePlace,
   useRefusedPick,
 } from './RecipeBar'
-import { RunStatus } from './RunStatus'
+import { Instead, RunStatus } from './RunStatus'
 import { SweepFields } from './SweepFields'
 
 /**
@@ -392,6 +392,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
             model={model}
             {...(mayRun ? { onFix: (i: number) => actions.fix(id, i) } : {})}
           />
+          {run?.state === 'running' && run.waits && <Instead store={store} id={id} wait={run.waits} />}
         </Section>
       )}
       {recipe?.output === 'image' && <ColabRun key={id} store={store} id={id} run={run} />}
