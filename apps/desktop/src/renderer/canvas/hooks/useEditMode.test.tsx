@@ -1,6 +1,5 @@
 import type { EdgeRecord, NodeRecord, ProjectDocument } from '@picreation/core'
 import type { Contribution, Session } from '@picreation/kernel/shared/api'
-import { keptWords } from '@picreation/kernel/shared/shots'
 import type { Step } from '@picreation/kernel/shared/steps'
 import {
   defaultRecipe,
@@ -794,6 +793,8 @@ function making(doc: ProjectDocument, backend: object, settings = {}) {
     contributions: { entries: [] },
     downloads: { downloads: [] },
     principal: { scopes: [] },
+    plugins: { plugins: [], problems: [] },
+    envs: [],
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   const items = new Map<string, Picture>()
@@ -996,13 +997,14 @@ it.each<[string, (m: Making) => unknown, unknown]>([
   expect(vi.mocked(api.execute).mock.calls.flatMap(([{ args }]) => (args as { use?: unknown[] }).use ?? [])).toEqual(use)
 })
 
-const cell = (prompt: string) => (m: Making) =>
-  createSweep(m.store, 'p', [{ row: 0, col: 0, name: prompt, recipe: { ...shotRecipe, prompt } }], '网格', () => false)
 it.each<[string, (m: Making) => unknown, string]>([
   ['图生视频 follows it too', drafted((m) => m.edit.imageToVideo('p')), ''],
   ['变体 follows it too', (m) => m.edit.variant('p'), ''],
-  ['a cell of 参数网格 that says the same follows it too', cell('船靠岸'), ''],
-  ['a cell of 参数网格 for other words has them as its own', cell('船离岸'), '船离岸'],
+  [
+    'a cell of 参数网格 for other words has them as its own',
+    (m) => createSweep(m.store, 'p', [{ row: 0, col: 0, name: '1', recipe: { ...shotRecipe, prompt: '船离岸' } }], '网格', () => false),
+    '船离岸',
+  ],
   ['做同款, of no shot, has what the shot says as its own', drafted((m) => m.edit.sameAs('p')), '船靠岸'],
 ])('of a card that follows its shot, %s', async (_, make, prompt) => {
   expect((await madeBy(make, '')).map((p) => p.recipe?.prompt)).toEqual([prompt])
@@ -1013,27 +1015,33 @@ it('对比 weighs what another model would make of a card that follows its shot 
   expect(vi.mocked(api.run).mock.calls[0]).toMatchObject([['p'], { planned: [{ on: 'p', recipe: { model: 'n', prompt: '船靠岸' } }] }])
 })
 
-it.each<[string, (m: Making) => unknown]>([
-  ['变体', (m) => m.edit.variant('p')],
-  ['对比 with another model', (m) => m.drafting.runModels('p', [{ model: 'n', tier: 'high' }])],
-  ['参数网格', cell('船靠岸')],
-])('what %s makes of a card whose shot was taken out says what that said', async (_, make) => {
-  expect((await madeBy(make, '', true)).map((p) => p.recipe?.prompt)).toEqual(['船靠岸'])
+it.each<[string, ((m: Making) => unknown)[]]>([
+  ['变体', [(m) => m.edit.variant('p')]],
+  [
+    '生成 with a model picked in 对比',
+    [(m) => m.drafting.setPicks({ p: [{ model: 'n', tier: 'high' }] }), (m) => m.drafting.runPicture('p')],
+  ],
+])('what %s makes of a card whose shot was taken out says what that said last', async (_, steps) => {
+  expect((await madeBy(steps, '船靠岸', { story: storyOf('s4', ''), followed: '船离岸' })).map((p) => p.recipe?.prompt)).toEqual(['船靠岸'])
 })
 
 /**
- * The cards that `make` makes on a canvas with card `p` of 镜头 3, which says 船靠岸, whose own prompt is `prompt`; with
- * `out`, after that shot was taken out.
+ * The cards that `make`, one step after another, makes on a canvas with card `p` of 镜头 3, whose own prompt is `prompt`.
+ * The shot says 船靠岸 in the storyboard unless there is another `story`; `followed` is what it said when `p` was made.
  */
-async function madeBy(make: (m: Making) => unknown, prompt: string, out = false): Promise<ImageParams[]> {
+async function madeBy(
+  make: ((m: Making) => unknown) | ((m: Making) => unknown)[],
+  prompt: string,
+  { story = storyOf('s3', '船靠岸'), followed }: { story?: Record<string, NodeRecord>; followed?: string } = {},
+): Promise<ImageParams[]> {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'c', ids: ['c', 'd'] } })
   vi.spyOn(api, 'run').mockResolvedValue({})
   vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined as never)
-  const made = prompt ? { recipe: shotRecipe, inputs: [], seed: 1 } : undefined
+  const made = prompt ? { recipe: shotRecipe, inputs: [], seed: 1, ...(followed && { followed }) } : undefined
   const results = [{ ...picture.params.results[0], ...(made && { made }) }]
   const nodes: Record<string, NodeRecord> = {
     p: { ...picture, params: { ...picture.params, ...same, recipe: { ...shotRecipe, prompt }, results } },
-    ...storyOf('s3', '船靠岸'),
+    ...story,
     q: { ...picture, id: 'q', position: { x: 0, y: 900 }, params: { ...picture.params, ...same } },
     r: { ...picture, id: 'r', position: { x: 900, y: 900 }, params: { ...picture.params, name: '镜头 5', shotId: 's5' } },
   }
@@ -1044,13 +1052,8 @@ async function madeBy(make: (m: Making) => unknown, prompt: string, out = false)
     backends: [{ id: 'local', name: '本机', plugin: 'test', ready: true, offers }],
     runsOn: {},
   }
-  if (out) {
-    const left = { ...nodes, ...storyOf('s4', '') }
-    for (const card of keptWords({ nodes, edges: {} }, { nodes: left, edges: {} })) nodes[card.id] = card
-    Object.assign(nodes, storyOf('s4', ''))
-  }
   const page = making({ nodes, edges: {} }, backend, { model: 'm', tier: 'high', width: 512, height: 384, count: 1 })
-  await act(async () => make(page))
+  for (const step of [make].flat()) await act(async () => step(page))
   return execute.mock.calls.flatMap(([{ command, args }]) => {
     const { params, nodes } = args as { params: object; nodes: NodeRecord[] }
     if (command === 'node.create') return [params]
