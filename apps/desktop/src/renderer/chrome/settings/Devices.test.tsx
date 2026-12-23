@@ -59,18 +59,19 @@ it('signs a device out only once its removal is confirmed', async () => {
 })
 
 it.each([
-  ['this page’s own device goes to the server’s root, where it signs in again', { current: true as const }, [['/']]],
-  ['another device leaves the page where it is', {}, []],
-])('removing %s', async (_, which, went) => {
+  ['this page’s own device signs the page out and goes to the server’s root', { current: true as const }, [['/']], 'removed'],
+  ['another device leaves the page where it is', {}, [], null],
+])('removing %s', async (_, which, went, signedOut) => {
   vi.mocked(location.assign).mockClear()
   vi.spyOn(gateway, 'devices.list').mockResolvedValue([device('d1', '笔记本', which), device('d2', '平板')])
   vi.spyOn(gateway, 'devices.remove').mockResolvedValue(undefined)
-  const page = mount(<Devices store={pageStore()} />)
+  const store = pageStore()
+  const page = mount(<Devices store={store} />)
   await page.settle()
   await page.click('移除')
   await page.click('确认移除')
   await page.settle()
-  expect(vi.mocked(location.assign).mock.calls).toEqual(went)
+  expect([vi.mocked(location.assign).mock.calls, store.state.signedOut]).toEqual([went, signedOut])
 })
 
 const PIN = 'AB12-CD34-EF56-0789-AB12-CD34-EF56-0789'

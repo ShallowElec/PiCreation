@@ -47,8 +47,8 @@ export function Chip({
   )
 }
 
-/** A number on a tab or an icon: the active downloads in `accent`, failures in `danger`. */
-export const CountBadge = ({ count, tone = 'neutral' }: { count: number; tone?: 'neutral' | 'accent' | 'danger' }) => (
+/** A number on a tab or an icon: the active downloads in `accent`, what may cost money in `warn`, failures in `danger`. */
+export const CountBadge = ({ count, tone = 'neutral' }: { count: number; tone?: 'neutral' | 'accent' | 'warn' | 'danger' }) => (
   <span className={`ui-count ui-${tone}`}>{count}</span>
 )
 

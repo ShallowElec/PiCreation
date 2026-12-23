@@ -34,7 +34,6 @@ function bringing(scopes: string[], session: object = {}) {
       byId: new Map(),
       solo: null,
       rootRef: { current: null },
-      projectsRef: { current: { shown: false, bring: () => undefined } },
       editingRef: { current: null },
       comparingRef: { current: null },
       draftRef: { current: null },

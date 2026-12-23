@@ -4,10 +4,10 @@ import { TEXT } from '@picreation/kernel/shared/text'
 import { expect, it, vi } from 'vitest'
 import { PromptWith } from './canvas/CardControls'
 import { View } from './canvas/view'
+import { Header } from './chrome/Header'
 import { ImportNotice } from './chrome/ImportNotice'
 import { Problem } from './chrome/settings/Machines'
 import { ModelLine, ModelTile } from './chrome/settings/Models'
-import { ProjectCluster } from './chrome/TopClusters'
 import { mount } from './fakeDom'
 import { Store } from './store'
 
@@ -16,13 +16,6 @@ import { Store } from './store'
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
-  vi.stubGlobal(
-    'MutationObserver',
-    class {
-      observe() {}
-      disconnect() {}
-    },
-  )
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
@@ -32,6 +25,8 @@ const store = () =>
     {
       saved: { state: 'saved' },
       runs: [],
+      llmSpent: [],
+      spent: [],
       document: { nodes: { t: { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '海景', text: '一座灯塔' } } }, edges: {} },
       project: { name: '灯塔', dir: '/projects/lighthouse' },
       app: { projects: '/data/picreation/projects' },
@@ -91,7 +86,15 @@ it.each([
     () => mount(<PromptWith store={store()} from="t" mode="after" prompt="海边的灯塔" own={null} />),
     'prompt-snippet-name',
   ],
-  ['whether the project is saved', () => mount(<ProjectCluster store={store()} back={null} />), 'save-dot'],
+  [
+    'why the project could not be saved',
+    () => {
+      const failing = store()
+      failing.set({ saved: { state: 'failed', reason: '磁盘已满' } })
+      return mount(<Header store={failing} />)
+    },
+    'save-why',
+  ],
   [
     'a plugin an imported project lacks',
     () => mount(<ImportNotice store={store()} view={new View()} report={report} close={() => undefined} />),
