@@ -1995,8 +1995,12 @@ describe('Session', () => {
     expect(await Promise.all(left)).toEqual([{ cost: [yuan(0.5)], unpriced: [] }, NOTHING])
   })
 
-  it('what an edit step ordered in a run that lost it counts once while the step runs again and fetches it', async () => {
+  it.each([
+    ['its platform tells the prices', false],
+    ['nothing does, as its plugin stopped', true],
+  ])('what an edit step ordered in a run that lost it counts once while the step runs again, while %s', async (_, silent) => {
     const seen: number[] = []
+    let [running, runs] = [false, 0]
     const count = async () => {
       const amounts = [
         session.ledger.total(),
@@ -2007,7 +2011,9 @@ describe('Session', () => {
     }
     const steps: SessionBackends['steps'] = {
       ...stepsOf(),
+      check: (job) => (silent && running ? Promise.reject(new Error('插件已停止')) : stepsOf().check(job)),
       run: async (job, hooks) => {
+        running = true
         const [step] = job.steps
         const file = join(dir, 'edited.png')
         await writeFile(file, picture())
@@ -2017,13 +2023,14 @@ describe('Session', () => {
         const to = { backend: 'acme', plugin: 'acme.cloud', platform: 'ACME' }
         const call = await pay(to, { seed: 1 } as GenerateRequest, async () => undefined)
         if ('made' in call) throw new Error('nothing was made before')
-        const again = call.state !== undefined
-        if (!again) await call.sending(yuan(0.5))
+        if (call.state === undefined) await call.sending(yuan(0.5))
         call.submitted({ job: 1 })
         await count()
-        if (!again) throw call.failed(new Error('断开'), new Error('断开'))
-        await call.finished?.({ outputs: [{ kind: 'image', file, mime: 'image/png', ...size }], cost: yuan(0.5) })
+        const lost = ++runs < 3 && call.failed(new Error('断开'), new Error('断开'))
+        if (!lost) await call.finished?.({ outputs: [{ kind: 'image', file, mime: 'image/png', ...size }], cost: yuan(0.5) })
         await count()
+        running = false
+        if (lost) throw lost
         await hooks.store(step!, { outputs: [{ path: file, kind: 'image', ...size }] }, job.input.asset, [yuan(0.5)])
       },
     }
@@ -2034,12 +2041,12 @@ describe('Session', () => {
     // The second is still to run at the end, and what the first was charged is never taken off its price.
     const both = ['s', 't'].flatMap((of) => step(PAID).map((one) => ({ ...one, id: of })))
     session.execute({ command: 'node.setParams', args: { id, params: { steps: both } } }, undefined)
-    for (const _ of ['lost', 'fetched']) {
-      session.runSteps(id)
+    for (const _ of ['lost', 'lost again', 'fetched']) {
+      session.runSteps(id, undefined, await session.estimate(id, 'steps', undefined))
       await idle()
       await count()
     }
-    expect(seen).toEqual(Array(7).fill(1))
+    expect(seen).toEqual(Array(12).fill(1))
   })
 
   /** A session opened after a restart that kept picture `id`'s run of a priced model queued, not started, as `origin`'s. */

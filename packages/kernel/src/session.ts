@@ -894,27 +894,27 @@ export class Session {
   /**
    * What the run under way for `node` still costs by what it was weighed at, or by what the queue shows for one nobody
    * weighed, and what its request was noted to cost as it left, for a generation with what it has spent, as its estimate
-   * is.
+   * is; but for the requests of its step that ended without an answer, which count as open (`openCosts`).
    */
   #noted(node: string, kind: RunKind): Estimate {
     const spent = this.#charged.get(node) ?? []
     const { cost, unpriced } = this.#held.get(node)?.weighed ?? this.#weighedAt.get(node) ?? NOTHING
     const run = this.runs.states().find((r) => r.node === node)
     const shown = run && run.state !== 'failed' && run.cost
-    const left = { cost: unpaid(cost.length || !shown ? cost : [shown], spent), unpriced }
+    const { taken } = this.#bought.get(node) ?? {}
+    const lost = this.#paid.all().filter((r) => taken?.has(r.id) && !r.charged && (r.status === 'lost' || r.status === 'unknown'))
+    const { past: left } = beyond(askedFor(lost), { cost: unpaid(cost.length || !shown ? cost : [shown], spent), unpriced })
     const { past } = beyond(left, this.#onOrder(node))
     return {
       cost: [...(kind === 'steps' ? [] : spent), ...left.cost, ...past.cost].filter((c) => c.amount > 0),
-      unpriced: [...unpriced, ...past.unpriced],
+      unpriced: [...left.unpriced, ...past.unpriced],
     }
   }
 
   /** What the request that the run under way for `node` waits for may cost until that is spent, or that nobody knows it. */
   #onOrder(node: string): Estimate {
-    const waited = this.#paid
-      .all()
-      .filter((r) => r.node === node && !r.late && !r.charged && (r.status === 'sending' || r.status === 'sent'))
-    return { cost: waited.flatMap((r) => r.cost ?? []), unpriced: waited.filter((r) => !r.cost).map(unpricedOf) }
+    const waited = (r: PaidRequest) => r.node === node && !r.late && !r.charged && (r.status === 'sending' || r.status === 'sent')
+    return askedFor(this.#paid.all().filter(waited))
   }
 
   /** `estimate` by what the places say now, and whether one of them did not. */
@@ -2249,6 +2249,9 @@ export class Session {
       const about = { title, node, of: { kind: 'step' as const, step: step.id, key, from }, ...(origin ? { origin } : {}) }
       const call = this.#paid.follow(about, to, request, signal, known, price)
       taken.add(call.id)
+      // Weighed at nothing while it counted as open (`#ordered`), it is the run's from here.
+      const weighed = this.#weighedAt.get(node)
+      if (known && !known.charged && weighed) this.#weighedAt.set(node, together([weighed, askedFor([known])]))
       return {
         ...call,
         finished: async (answer) => {
@@ -2783,6 +2786,12 @@ const unpricedOf = ({ of, to, request }: PaidRequest): Unpriced => ({
   model: request?.model ?? '',
   task: request?.task ?? (of?.kind === 'step' ? 'image-to-image' : 'generate'),
   platform: to?.platform ?? '',
+})
+
+/** What `requests` were noted to cost, or that nobody knows it. */
+const askedFor = (requests: PaidRequest[]): Estimate => ({
+  cost: requests.flatMap((r) => r.cost ?? []),
+  unpriced: requests.filter((r) => !r.cost).map(unpricedOf),
 })
 
 /** The person whose request `r` is. */
