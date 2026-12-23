@@ -141,9 +141,11 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
       save: (state) => emit('save', state),
       error: (error) => {
         logs.failed('could not save the project', error)
-        // Each change is saved, and the mark at the project's name stays for as long as that fails.
-        once('save', (more) => {
-          if (more === 0) emit('error', `项目保存失败：${reasonOf(error)}`)
+        // It is tried again and again, and the mark at the project's name stays for as long as that fails.
+        const reason = reasonOf(error, parts.accountNeeded)
+        // By its code, as the system's words name the temporary file, another each time.
+        once((error as NodeJS.ErrnoException).code ?? reason, (more) => {
+          if (more === 0) emit('error', `项目保存失败：${reason}`)
         })
       },
     },

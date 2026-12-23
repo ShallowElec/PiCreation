@@ -1028,7 +1028,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     server.on('request', (req: IncomingMessage, res: ServerResponse) => {
       handle(req, res).catch((error: unknown) => {
         log(`${req.method} ${new URL(req.url ?? '/', 'http://gateway').pathname} failed: ${String(error)}`)
-        if (!res.headersSent) json(res, 500, { error: reasonOf(error), code: 'internal' })
+        if (!res.headersSent) json(res, 500, { error: reasonOf(error, true), code: 'internal' })
         else res.end()
       })
     })

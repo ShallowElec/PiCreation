@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { BackendCatalog, Cost, JobState, Made } from '@picreation/plugin-api'
-import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { APP_NODE_TYPES } from '../appManifest'
 import { OWNER } from '../auth'
 import { Backends, type BackendCalls, type GenerateHooks, type Job, type RunProgress } from '../backend'
@@ -435,6 +435,38 @@ it('runs a picture on 服务器 for the account of the run’s origin', async ()
   const { done } = generate(c, job(2), { account: { id: 'carol', name: '丙' } })
   await done
   expect(await usageOf('carol')).toBe(1)
+})
+
+describe.each<[string, () => Promise<Client>, string]>([
+  [
+    'a machine, which it names',
+    async () => {
+      relay = await startRelay(server.port)
+      const c = await client()
+      await added(c)
+      return c
+    },
+    '「机房」磁盘空间不足，腾出空间后重试',
+  ],
+  ['服务器, whose owner has to make room', () => onServer(['carol']), '服务器磁盘空间不足，请所有者腾出空间'],
+])('a full disk of %s', (_, connected, said) => {
+  const full = Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })
+
+  it('is told as the machine refuses a job for it', async () => {
+    const c = await connected()
+    const dispatch = worker.dispatch.bind(worker)
+    vi.spyOn(console, 'error').mockReturnValue()
+    vi.spyOn(worker, 'dispatch').mockImplementation((name, args, ctx) =>
+      name === 'jobsSubmit' ? Promise.reject(full) : dispatch(name, args, ctx),
+    )
+    await expect(generate(c, job(2), { account: { id: 'carol', name: '丙' } }).done).rejects.toThrow(said)
+  })
+
+  it('is told as a job fails for it', async () => {
+    const c = await connected()
+    vi.spyOn(worker.files!, 'keep').mockRejectedValue(full)
+    await expect(generate(c, job(2), { account: { id: 'carol', name: '丙' } }).done).rejects.toThrow(said)
+  })
 })
 
 it('runs a task on 服务器 for the account it names', async () => {

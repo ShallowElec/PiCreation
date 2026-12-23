@@ -1753,6 +1753,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       // The project's runs ended with it, so a Colab task under way is giving its GPU back by now.
       await part('Google Colab', colab.close())
       await part('the plugins and their programs', stopped)
+      // The jobs they ran have ended by now.
+      await part('the GPU time of the jobs', usage?.saved())
       await part('the machines', disconnected)
       await part('the downloads', queue.close())
       await part('the check for updates', updates.close())

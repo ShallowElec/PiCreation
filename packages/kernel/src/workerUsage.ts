@@ -73,9 +73,14 @@ export class WorkerUsage {
     this.#written.add(JSON.stringify(line)).catch((error: unknown) => this.#log('could not record the GPU time of a job', error))
   }
 
+  /** Settles once every line so far is written, or could not be when tried once more. */
+  saved(): Promise<void> {
+    return this.#written.settled()
+  }
+
   /** The GPU seconds and jobs of each account `counted` lets through, of jobs that ended at `since` or later. */
   async totals(since: number, counted: (account: string) => boolean): Promise<UsageTotal[]> {
-    await this.#written.settled()
+    await this.saved()
     const totals = new Map<string, UsageTotal>()
     for (const { account, gpuSeconds, ended } of await this.#lines()) {
       if (ended < since || !counted(account)) continue

@@ -78,6 +78,8 @@ import { KernelError } from './shared/rpc'
 
 /** Sound has no picture; it shows as a strip of this size. */
 const SOUND_STRIP = { width: 1024, height: 256 }
+/** How long after the project could not be saved it is saved again. */
+const SAVE_AGAIN_MS = 10_000
 /** What a run the app closed on in the middle of a request says after the next start (`Session.resume`). */
 const INTERRUPTED = '已中断：应用关闭时还在生成'
 
@@ -208,7 +210,7 @@ export class Session {
   /** How many results the runs each turn started have added, by turn: a free run puts nothing in the ledger. */
   readonly #generated = new Map<string, number>()
   readonly #unsubscribe: () => void
-  readonly #saveDocument: () => void
+  readonly #saveDocument: (again?: boolean) => void
   #lastWrite = Promise.resolve()
   readonly #backends: SessionBackends
   readonly #runner: Runner
@@ -323,14 +325,21 @@ export class Session {
     }
     // Saves run one after another, each writing the whole document, so the last to finish says how the file stands.
     let saving = 0
-    const settled = (state: SaveState) => --saving === 0 && saveState(state)
-    this.#saveDocument = () => {
-      if (saving++ === 0) saveState({ state: 'saving' })
+    let again: NodeJS.Timeout | undefined
+    const settled = (state: SaveState) => {
+      if (--saving > 0) return
+      saveState(state)
+      // Whoever made room on the disk need not change the project as well.
+      if (state.state === 'failed' && !this.#closed) again = setTimeout(() => this.#saveDocument(true), SAVE_AGAIN_MS).unref()
+    }
+    this.#saveDocument = (retrying = false) => {
+      clearTimeout(again)
+      if (saving++ === 0 && !retrying) saveState({ state: 'saving' })
       this.#lastWrite = this.project.save(this.bus.document)
       void this.#lastWrite.then(
         () => settled({ state: 'saved' }),
         (error: unknown) => {
-          settled({ state: 'failed', reason: reasonOf(error) })
+          settled({ state: 'failed', reason: reasonOf(error, accountNeeded) })
           events.error(error)
         },
       )

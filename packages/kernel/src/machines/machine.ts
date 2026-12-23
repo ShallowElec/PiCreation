@@ -24,6 +24,7 @@ import type {
 } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { BackendCalls, Backends, Call } from '../backend'
+import { DISK_FULL, NO_ROOM } from '../diskFloor'
 import type { RemoteImporter } from '../imageFormats'
 import type { HeldModel } from '../modelLibrary'
 import { RunFailure } from '../runs'
@@ -992,7 +993,7 @@ export class Machine {
     }
     const { baseUrl, token, managed } = await this.#transport.connect()
     this.#managed = managed === true
-    const client = new WorkerClient(baseUrl, token, signal)
+    const client = new WorkerClient(baseUrl, token, signal, this.#diskFull)
     const sent = Date.now()
     const hello = await client.call<WorkerHello>('workerHello', [])
     this.#hello(hello, sent)
@@ -1793,6 +1794,9 @@ export class Machine {
     }
   }
 
+  /** Whose disk is full, as the worker itself cannot tell: the person's own computer has nothing to do with it. */
+  readonly #diskFull = (): string => (this.#d.kernelClient ? DISK_FULL : `「${this.#record.name}」${NO_ROOM}`)
+
   /** Tells the worker `pending` now, or once the machine is connected again. */
   async #send(pending: Pending): Promise<void> {
     const client = this.#client
@@ -2020,7 +2024,8 @@ export class Machine {
               call.progress(progress)
             } else if (event.type === 'preview') await this.#preview(client, job, request, last, call)
             else if (event.type === 'done') return await this.#outputs(client, job, event, request, signal)
-            else if (event.type === 'failed' || event.type === 'interrupted') throw new Error(event.reason)
+            else if (event.type === 'failed' || event.type === 'interrupted')
+              throw new Error(event.reason === NO_ROOM ? this.#diskFull() : event.reason)
             // A job cancelled as the machine was taken away ends its run with the reason for that.
             else if (event.type === 'cancelled') throw new Error(this.#gone ?? '远程机器上的任务被取消了')
             // Only once it was handled: what was cut off in the middle is asked for again.

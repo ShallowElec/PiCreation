@@ -341,8 +341,8 @@ describe('the HTTP layer', () => {
     }
   })
 
-  it('answers a call that a full disk failed in words for the person, and leaves the path to the log', async () => {
-    const full = Object.assign(new Error("ENOSPC: no space left on device, open '/home/ming/prefs.json'"), { code: 'ENOSPC' })
+  it.each(['ENOSPC', 'EDQUOT'])('answers a call that %s failed in words for the person, and leaves the path to the log', async (code) => {
+    const full = Object.assign(new Error(`${code}: no room, open '/home/ming/prefs.json'`), { code })
     const failing = bindCalls({ fail: defineCall('view').returns() }, { fail: () => Promise.reject(full) })
     const own = await serve({ ...kernel, dispatch: failing.dispatch }, { host: '127.0.0.1', port: 0 })
     const logged = vi.spyOn(console, 'error').mockReturnValue()
@@ -1161,6 +1161,20 @@ describe('a gateway naming the person a request is for', () => {
     gated = await serve(kernel, { host: '127.0.0.1', port: 0, principalHeader: { people: dir } })
   })
   afterAll(() => gated.close())
+
+  it('tells a person that the server’s disk is full, which only its owner can make room on', async () => {
+    const full = Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })
+    const failing = bindCalls({ fail: defineCall('view').returns() }, { fail: () => Promise.reject(full) })
+    const own = await serve({ ...kernel, dispatch: failing.dispatch }, { host: '127.0.0.1', port: 0, principalHeader: { people: dir } })
+    const logged = vi.spyOn(console, 'error').mockReturnValue()
+    try {
+      const answer = await at(own.url, TOKEN, person('小明', [...ROLES.member]), 'fail')
+      expect(answer).toEqual({ status: 503, body: { error: '服务器磁盘空间不足，请所有者腾出空间', code: 'unavailable' } })
+    } finally {
+      logged.mockRestore()
+      await own.close()
+    }
+  })
 
   it.each([
     ['the launch token, to a kernel told to heed it: the person', true, 'launch', 200, '小明'],

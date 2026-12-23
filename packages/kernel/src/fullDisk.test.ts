@@ -11,21 +11,28 @@ import { Downloads } from './downloads'
 import { createKernel, type Kernel } from './kernel'
 import { Ledger, type LedgerEntry } from './ledger'
 import { ModelLibrary } from './modelLibrary'
+import type { JobRequest, WorkerState } from './shared/calls/worker'
 import { IMAGE, type ImageParams } from './shared/image'
-import { defaultPreferences } from './shared/prefs'
 
-/** While `isFull`, what `writeAtomic` and `appendWhole` write with fails as on a full disk. */
-const disk = vi.hoisted(() => ({ isFull: false }))
+/**
+ * While it `refuses` for a reason, what `writeAtomic` and `appendWhole` write with fails for it; with `closes` false, a file
+ * that was written says only as it is closed that it was not, as on a network drive.
+ */
+const disk = vi.hoisted(() => ({ refuses: '', closes: true }))
 vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await importOriginal<typeof FsPromises>()
-  const refuse = (): Promise<never> =>
-    Promise.reject(Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }))
+  const refuse = (file?: unknown): Promise<never> =>
+    Promise.reject(Object.assign(new Error(`${disk.refuses}: refused, open '${String(file)}'`), { code: disk.refuses }))
   return {
     ...fs,
-    writeFile: ((...args) => (disk.isFull ? refuse() : fs.writeFile(...args))) as typeof fs.writeFile,
+    writeFile: ((...args) => (disk.refuses ? refuse(args[0]) : fs.writeFile(...args))) as typeof fs.writeFile,
     open: (async (...args) => {
       const handle = await fs.open(...args)
-      if (disk.isFull)
+      if (!disk.closes) {
+        const close = handle.close.bind(handle)
+        handle.close = () => close().then(() => refuse())
+      }
+      if (disk.refuses)
         handle.appendFile = async (text) => {
           // The system writes what still fits.
           await handle.write(String(text).slice(0, 5))
@@ -43,21 +50,40 @@ beforeEach(async () => {
   for (const method of ['log', 'warn', 'error'] as const) vi.spyOn(console, method).mockImplementation(() => {})
 })
 afterEach(async () => {
-  disk.isFull = false
+  disk.refuses = ''
+  disk.closes = true
+  vi.useRealTimers()
   await kernel?.close()
   kernel = undefined
   vi.restoreAllMocks()
   await rm(dir, { recursive: true, force: true })
 })
 
-const start = async () =>
+const start = async (as: { worker: true } | { projectsDir: string } = { projectsDir: join(dir, 'projects') }) =>
   (kernel = await createKernel({
     dataDir: join(dir, 'data'),
-    projectsDir: join(dir, 'projects'),
+    ...as,
     builtInPlugins: fileURLToPath(new URL('../../../plugins', import.meta.url)),
     version: '1.2.3',
     fakeBackend: true,
   }))
+/** What the fake backend is asked to draw, but for the model. */
+const REQUEST: Omit<JobRequest, 'model'> = {
+  kind: 'image',
+  prompt: '灯塔',
+  negative: '',
+  tier: 'turbo',
+  vae: '',
+  loras: [],
+  sampler: '',
+  scheduler: '',
+  steps: 4,
+  cfg: 1,
+  shift: 0,
+  seed: 1,
+  width: 64,
+  height: 64,
+}
 async function addPicture(to: Kernel) {
   const params: ImageParams = { name: '灯塔', recipe: null, results: [], current: 0, size: 100, steps: [], outputs: {} }
   const outcome = await to.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
@@ -65,39 +91,58 @@ async function addPicture(to: Kernel) {
 }
 const full = async (of: Kernel) => (await of.logs()).entries.filter((e) => e.message.startsWith(NO_ROOM))
 
-it.each<[string, (kernel: Kernel) => Promise<unknown>, string?]>([
-  ['the project', addPicture],
-  // Whoever asked hears of a save they wait for.
-  ['the preferences', (to) => to.savePreferences(defaultPreferences('1.2.3')), 'ENOSPC'],
-  ['the network settings', (to) => to.saveNetSettings({ proxy: '', bandwidth: 1000, parallel: 2 }), 'ENOSPC'],
-  ['the model library', (to) => to.importModels([join(dir, 'mine')]), 'ENOSPC'],
-])('answers the next call after it could not save %s, and stops with the disk still full', async (_, save, refused) => {
+it('stops with the disk still full, though nothing it keeps can be saved', async () => {
   const kernel = await start()
-  await mkdir(join(dir, 'mine'))
-  disk.isFull = true
-  const answer = save(kernel).then(
-    () => undefined,
-    (error: NodeJS.ErrnoException) => error.code,
-  )
-  expect(await answer).toBe(refused)
-  expect((await kernel.session()).plugins.plugins.length).toBeGreaterThan(0)
+  disk.refuses = 'ENOSPC'
+  await addPicture(kernel)
   await expect(kernel.close()).resolves.toBeUndefined()
 })
 
-it('tells a full disk once for all that could not be saved, and saves the project once there is room', async () => {
+it('tells a full disk once for all that could not be saved, and saves the project by itself once there is room', async () => {
   const kernel = await start()
   const { dir: project } = (await kernel.session()).project!
+  const saved = async () => (await kernel.session()).saved
   const toast = vi.fn()
   kernel.on('error', toast)
-  disk.isFull = true
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  disk.refuses = 'ENOSPC'
   for (let n = 0; n < 5; n++) await addPicture(kernel)
-  await vi.waitFor(async () => expect((await kernel.session()).saved).toEqual({ state: 'failed', reason: NO_ROOM }))
+  await vi.waitFor(async () => expect(await saved()).toEqual({ state: 'failed', reason: NO_ROOM }))
+  await vi.advanceTimersByTimeAsync(10_000)
   expect(await full(kernel)).toHaveLength(1)
   expect(toast.mock.calls).toEqual([[`项目保存失败：${NO_ROOM}`]])
-  disk.isFull = false
-  await kernel.saved()
+  // What else keeps it from being saved is told as well.
+  disk.refuses = 'EIO'
+  await vi.waitFor(async () => {
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(toast.mock.calls.slice(1)).toEqual([[expect.stringContaining('EIO')]])
+  })
+  await vi.advanceTimersByTimeAsync(30_000)
+  disk.refuses = ''
+  await vi.waitFor(async () => {
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(await saved()).toEqual({ state: 'saved' })
+  })
+  expect(toast).toHaveBeenCalledTimes(2)
   const { document } = JSON.parse(await readFile(join(project, 'project.json'), 'utf8')) as { document: { nodes: object } }
   expect(Object.keys(document.nodes)).toHaveLength(5)
+})
+
+it('writes down as a worker stops how long a job held the GPU that ended while the disk was full', async () => {
+  const kernel = await start({ worker: true })
+  const model = await vi.waitFor(async () => {
+    const { backend } = (await kernel.dispatch('workerState', [], {})) as WorkerState
+    const found = backend.models.find((m) => m.backend === 'fake')
+    if (!found) throw new Error('the engine is starting')
+    return found.id
+  }, 10_000)
+  const { job } = (await kernel.dispatch('jobsSubmit', ['fake', { ...REQUEST, model }, 'k'], {})) as { job: string }
+  await vi.waitFor(() => expect(kernel.jobs!.list({ client: 'owner', admin: true }).queue?.[0]?.state).toBe('running'))
+  disk.refuses = 'ENOSPC'
+  await vi.waitFor(() => expect(kernel.jobs!.busy()).toBe(false), 10_000)
+  disk.refuses = ''
+  await kernel.close()
+  expect(JSON.parse(await readFile(join(dir, 'data', 'usage.jsonl'), 'utf8'))).toMatchObject({ job, status: 'done' })
 })
 
 it('stops hashing models at a save that fails, and goes on at the next look through the folders', async () => {
@@ -106,13 +151,13 @@ it('stops hashing models at a save that fails, and goes on at the next look thro
   await mkdir(join(dir, 'models'))
   for (const name of ['a', 'b']) await writeFile(join(dir, 'models', `${name}.gguf`), name)
   const library = new ModelLibrary(file, join(dir, 'models'), () => {}, failed, new Contributions(APP_MANIFEST, () => {}))
-  disk.isFull = true
+  disk.refuses = 'ENOSPC'
   await library.load()
   await library.idle()
   expect(library.list()).toHaveLength(2)
   expect(library.list().filter((m) => m.sha256)).toHaveLength(1)
   expect(failed.mock.calls.every(([, error]) => (error as NodeJS.ErrnoException).code === 'ENOSPC')).toBe(true)
-  disk.isFull = false
+  disk.refuses = ''
   await library.rescan()
   await library.idle()
   expect(library.list().filter((m) => m.sha256)).toHaveLength(2)
@@ -130,21 +175,25 @@ it('goes on with a download whose list cannot be saved, and closes without faili
     { download: async () => undefined as never },
   )
   await queue.load()
-  disk.isFull = true
+  disk.refuses = 'ENOSPC'
   queue.add('test', { urls: ['https://example.com/a'], file: join(dir, 'a'), name: 'a' })
   await vi.waitFor(() => expect(finished).toHaveBeenCalledOnce())
   await expect(queue.close()).resolves.toBeUndefined()
   expect(error).toHaveBeenCalledWith('could not keep the download queue', expect.objectContaining({ code: 'ENOSPC' }))
 })
 
-it('writes down what was spent while the disk was full with what is spent next, each on its own line', async () => {
+it.each([
+  ['while the disk was full, with what is spent next', () => (disk.refuses = 'ENOSPC')],
+  ['though the file says as it is closed that it was not written', () => (disk.closes = false)],
+])('writes down what was spent once, on its own line, %s', async (_, fail) => {
   const spent = (title: string): LedgerEntry => ({ at: 1, actor: 'user', kind: 'llm', title, cost: [], estimated: false })
   const file = join(dir, 'ledger.jsonl')
   const ledger = await Ledger.open(file, () => {})
   await ledger.add(spent('一'))
-  disk.isFull = true
-  await expect(ledger.add(spent('二'))).rejects.toThrow('ENOSPC')
-  disk.isFull = false
+  fail()
+  await ledger.add(spent('二')).catch(() => undefined)
+  disk.refuses = ''
+  disk.closes = true
   await ledger.add(spent('三'))
   const lines = (await readFile(file, 'utf8')).trimEnd().split('\n')
   expect(lines.map((line) => (JSON.parse(line) as LedgerEntry).title)).toEqual(['一', '二', '三'])

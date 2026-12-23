@@ -186,15 +186,17 @@ it('exports with the FFmpeg of the server’s worker', async () => {
 it('names a disk below its floor among the check’s problems, and exports nothing', async () => {
   free = () => 0
   const request = await output()
-  const errors = [{ code: 'room', message: '服务器磁盘空间不足' }]
+  const errors = [{ code: 'room', message: '服务器磁盘空间不足，请所有者腾出空间' }]
   expect(await kernel.dispatch('checkFilm', [request], { principal: ALICE })).toMatchObject({ errors })
-  await expect(kernel.dispatch('exportFilm', [{ ...request, mark: false }], { principal: ALICE })).rejects.toThrow('服务器磁盘空间不足')
+  await expect(kernel.dispatch('exportFilm', [{ ...request, mark: false }], { principal: ALICE })).rejects.toThrow(
+    '服务器磁盘空间不足，请所有者腾出空间',
+  )
 })
 
 it('does not put a film together that would leave the disk below its floor', async () => {
   // The part it is made of has eight bytes.
   free = () => 8
-  expect(await exported()).toMatchObject({ state: 'failed', error: '服务器磁盘空间不足' })
+  expect(await exported()).toMatchObject({ state: 'failed', error: '服务器磁盘空间不足，请所有者腾出空间' })
   const made = vi.mocked(ProcessSupervisor.prototype.run).mock.calls.map(([, , { args }]) => args.at(-1))
   expect(made.filter((file) => file !== '-')).toEqual(['part-0.mp4'])
 })
@@ -263,7 +265,7 @@ describe('an export on a server, where another project may be exporting', () => 
           free = () => 0
           await vi.advanceTimersByTimeAsync(5_000)
         },
-        { state: 'failed', error: '服务器磁盘空间不足' },
+        { state: 'failed', error: '服务器磁盘空间不足，请所有者腾出空间' },
       ],
       ['is cancelled', async ({ id }) => void kernel.dispatch('cancelFilm', [id], { principal: ALICE }), { state: 'cancelled' }],
     ]
@@ -312,7 +314,7 @@ describe('an export on a server, where another project may be exporting', () => 
       const next = await exporting(other)
       free = () => (existsSync(folder) ? 0 : 100)
       await vi.advanceTimersByTimeAsync(5_000)
-      expect(await first.ended).toMatchObject({ state: 'failed', error: '服务器磁盘空间不足' })
+      expect(await first.ended).toMatchObject({ state: 'failed', error: '服务器磁盘空间不足，请所有者腾出空间' })
       expect(await next.ended).toMatchObject({ state: 'done' })
     })
 
@@ -324,7 +326,7 @@ describe('an export on a server, where another project may be exporting', () => 
       await vi.waitFor(() => expect(looks).toEqual([]))
       await vi.advanceTimersByTimeAsync(5_000)
       slow.resolve(0)
-      expect(await ended).toMatchObject({ state: 'failed', error: '服务器磁盘空间不足' })
+      expect(await ended).toMatchObject({ state: 'failed', error: '服务器磁盘空间不足，请所有者腾出空间' })
     })
 
     it('is heard of no more once it was given up on', async () => {
