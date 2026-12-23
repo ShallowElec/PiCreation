@@ -14,7 +14,16 @@ import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'nod
 import type { ClassifierRule, ModelCard, ModelEntry, ModelFormat, ModelKind, ModelSource } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { Contributions } from './contributions'
-import { classifyFile, classifyFolder, configuredComponents, familyOrder, type Family, type FolderKinds, type Part } from './classify'
+import {
+  classifyFile,
+  classifyFolder,
+  configuredComponents,
+  familyOrder,
+  kindByFolder,
+  type Family,
+  type FolderKinds,
+  type Part,
+} from './classify'
 import { writeAtomic } from './project'
 import {
   cardSchema,
@@ -65,6 +74,8 @@ interface Known {
   lacks?: Part[]
   /** Of a GGUF or safetensors file: whether all of it is there (`Classified`); absent when kept before the library asked. */
   whole?: boolean
+  /** Could not be read when last looked at, as with its disk away or in use elsewhere, so the next scan opens it again. */
+  unread?: true
   /** When the library first listed the path, in ms since the epoch. */
   added?: number
 }
@@ -809,11 +820,11 @@ export class ModelLibrary {
         const same = kept && kept.size === s.size && kept.modified === s.modified
         // Kept by a version of the app that did not ask whether a file is whole, it is read once more.
         const unasked = kept?.whole === undefined && (kept?.format === 'gguf' || kept?.format === 'safetensors')
-        if (same && !unasked && !reread.has(s.path)) {
+        if (same && !unasked && !kept.unread && !reread.has(s.path)) {
           known[s.path] = kept
           continue
         }
-        const what = await this.#kindOf(s, order, folders)
+        const what = await this.#kindOf(s, order, folders, same ? kept : undefined)
         if (!what) continue
         // A downloaded folder's weights came with their hashes, so it is known without reading them.
         const sha256 = (same ? kept.sha256 : undefined) ?? (s.folder ? await this.#folderHash(s.path, false) : this.#hashes.get(s.path))
@@ -839,10 +850,15 @@ export class ModelLibrary {
   }
 
   /**
-   * What the file or folder `s` is; null when it is no model, or gone since it was listed. One that cannot be read counts
-   * as not whole, so the others are listed all the same, and the next scan reads it again.
+   * What the file or folder `s` is; null when it is no model, or gone since it was listed. One that cannot be read stays
+   * listed as what it was `kept` as, if it was, and nothing is concluded from it.
    */
-  async #kindOf(s: Seen, families: Family[], folders: FolderKinds): Promise<Omit<Known, keyof Hashed | 'added'> | null> {
+  async #kindOf(
+    s: Seen,
+    families: Family[],
+    folders: FolderKinds,
+    kept: Known | undefined,
+  ): Promise<Omit<Known, keyof Hashed | 'added'> | null> {
     const format = s.folder ? 'folder' : MODEL_FORMATS[extname(s.path).toLowerCase()]!
     try {
       if (!s.folder) return await classifyFile(s.path, this.#rules, families, folders)
@@ -851,8 +867,7 @@ export class ModelLibrary {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
       this.#log(`could not read ${s.path}: ${String(error)}`)
-      this.#reread.add(s.path)
-      return { kind: 'other', format, whole: false }
+      return { ...(kept ?? { kind: kindByFolder(s.path, folders) ?? 'other', format }), unread: true }
     }
   }
 

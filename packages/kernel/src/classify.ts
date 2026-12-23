@@ -138,7 +138,7 @@ const PARTS: { kind: ModelKind; any: string[]; architecture?: string }[] = [
 export type FolderKinds = ReadonlyMap<string, ModelKind>
 
 /** The kind the folders around `path` hold, nearest first, when one of them is a tool's folder for a kind. */
-function kindByFolder(path: string, folders: FolderKinds): ModelKind | undefined {
+export function kindByFolder(path: string, folders: FolderKinds): ModelKind | undefined {
   for (let dir = dirname(path), depth = 0; depth < 3 && dir !== dirname(dir); dir = dirname(dir), depth++) {
     const kind = folders.get(basename(dir).toLowerCase())
     if (kind) return kind

@@ -231,10 +231,11 @@ it('tells the start of its engine as what it is busy with, not as a problem, so 
   expect([...new Set(starting)]).toEqual(['false - 正在启动引擎'])
 })
 
-it('offers no model whose file cannot be read, whatever its name says it is', async () => {
-  const gone = entry(join(MODELS, 'gone', 'sdxl.safetensors'), { architecture: 'sdxl' })
-  const { backend } = await setUp('cpu', [SDXL, gone])
-  expect(backend.catalog().models.map((m) => m.id)).toEqual([SDXL.path])
+it('offers no model whose file has become something else, and one whose file cannot be read for now', async () => {
+  const page = entry(file('page.safetensors', Buffer.from('<!doctype html><title>Sign in</title>')), { architecture: 'sdxl' })
+  const away = entry(join(MODELS, 'away', 'sdxl.safetensors'), { architecture: 'sdxl' })
+  const { backend } = await setUp('cpu', [SDXL, page, away])
+  expect(backend.catalog().models.map((m) => m.id)).toEqual([SDXL.path, away.path])
 })
 
 it('leaves one sd-server running, of the build chosen last, when the build is changed twice in a row', async () => {

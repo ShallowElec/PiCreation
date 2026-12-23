@@ -132,14 +132,15 @@ class SdcppBackend implements Backend {
     this.#finding = (async () => {
       const listed = this.#context.models.list()
       const headers = new Map<string, ModelHeader>()
+      /** Files that have become something else since the library listed them, whose names would offer what cannot run. */
+      const none = new Set<string>()
       // One file after another: a scan of a large library would otherwise hold every file's first megabytes at once.
       for (const m of listed.filter(wantsHeader)) {
         const header = await this.#header(m.path, m.format, m.size, m.modified)
         if (header) headers.set(m.path, header)
+        else if (header === null) none.add(m.path)
       }
-      // The library lists only whole files, so one without a header is gone since or cannot be read, and its name would
-      // offer a model that fails when it runs.
-      const entries = listed.filter((m) => !wantsHeader(m) || headers.has(m.path))
+      const entries = listed.filter((m) => !none.has(m.path))
       const devices = await this.#devices
       for (const path of this.#headers.keys()) if (!listed.some((m) => m.path === path)) this.#headers.delete(path)
       if (seen !== this.#finds) return
@@ -149,8 +150,8 @@ class SdcppBackend implements Backend {
     return this.#finding
   }
 
-  /** The header of a library file; one that cannot be read is logged, and the file left out. */
-  async #header(path: string, format: 'gguf' | 'safetensors', size: number, modified: number): Promise<ModelHeader | null> {
+  /** The header of a library file; undefined for one that cannot be read, which is logged and told apart by its name. */
+  async #header(path: string, format: 'gguf' | 'safetensors', size: number, modified: number): Promise<ModelHeader | null | undefined> {
     const known = this.#headers.get(path)
     if (known?.size === size && known.modified === modified) return known.header
     try {
@@ -159,7 +160,7 @@ class SdcppBackend implements Backend {
       return header
     } catch (error) {
       this.#context.log(`无法读取模型文件头 ${path}：${(error as Error).message}`, 'warn')
-      return null
+      return undefined
     }
   }
 

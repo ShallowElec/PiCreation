@@ -617,11 +617,29 @@ describe('ModelLibrary', () => {
     })
 
     // Only another user than root is kept from reading a file by its mode, and only elsewhere than on Windows.
-    it.skipIf(!process.getuid?.())('lists the other files beside one that cannot be read', async () => {
-      const grain = await safetensors(join(dir, 'data/models/grain.safetensors'), LORA)
-      await safetensors(film(), LORA, 'locked')
-      await chmod(film(), 0)
-      expect((await open()).list().map((m) => m.path)).toEqual([grain])
+    describe.skipIf(!process.getuid?.())('or that cannot be read', () => {
+      it('lists the file and the others all the same, and says what it is once the app is opened again', async () => {
+        const grain = await safetensors(join(dir, 'data/models/grain.safetensors'), LORA)
+        await safetensors(film(), LORA, 'locked')
+        await chmod(film(), 0)
+        const library = await open()
+        expect(library.list().map((m) => [m.path, m.kind])).toEqual([
+          [film(), 'other'],
+          [grain, 'lora'],
+        ])
+        expect(library.state().models.filter((m) => library.about(m.id).incomplete)).toEqual([])
+        await library.close()
+        await chmod(film(), 0o644)
+        expect((await open()).list().map((m) => m.kind)).toEqual(['lora', 'lora'])
+      })
+
+      it('keeps what it knew of the file', async () => {
+        await safetensors(film(), LORA)
+        const library = await open()
+        await chmod(film(), 0)
+        await library.refresh([library.list()[0]!.id])
+        expect(library.list()).toMatchObject([{ path: film(), kind: 'lora' }])
+      })
     })
   })
 
