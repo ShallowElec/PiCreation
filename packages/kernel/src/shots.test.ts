@@ -7,7 +7,7 @@ import { NodeTypes } from './nodeTypes'
 import { emptyEpisode, filmEdit, filmId, readFilm, replaceEpisode, type Episode } from './shared/film'
 import { defaultRecipe, IMAGE, OUT, readImage, runRecipe, type Recipe, type Result } from './shared/image'
 import { shotLength } from './shared/shotLength'
-import { shotShows, shotVersions, takesOver } from './shared/shots'
+import { cardOfShot, shotShows, shotVersions, takesOver } from './shared/shots'
 import type { StoryShot } from './shared/story'
 
 const types = new NodeTypes(APP_NODE_TYPES)
@@ -113,6 +113,41 @@ describe('what a shot shows', () => {
     const { edit, shows } = setup(cards, { edges })
     if (named) edit({ shots: [{ id: 's1', references: [], card: named }] })
     expect(shows()?.card).toBe(shown)
+  })
+
+  it.each([
+    ['picture', [card('voice', [file('4', 'wav')]), waiting, picture]],
+    ['waiting', [card('voice', [file('4', 'wav')]), waiting]],
+    [undefined, [card('voice', [file('4', 'wav')])]],
+  ])('is found on the canvas at the card that shows it, else at one that waits to be made: %s', (id, cards) => {
+    expect(cardOfShot(setup(cards).bus.document, 's1')).toBe(id)
+  })
+
+  it('stays what it was, its versions in their order, when a card of it is deleted and brought back', () => {
+    const at = (node: NodeRecord, ...times: number[]) => {
+      const results = times.map((at, i) => ({
+        ...result(file(node.id, 'mp4')),
+        asset: file(String(i + times[0]!), 'mp4'),
+        made: { recipe, inputs: [], at },
+      }))
+      return { ...node, params: { ...node.params, results } }
+    }
+    const { bus, run, shows, undo } = setup([waiting, at(card('one'), 1, 7), at(card('two'), 4), card('brought', [file('9', 'mp4')])])
+    const versions = () => shotVersions(bus.document, 's1').map(({ card, result }) => [card, result.asset])
+    const before = [shows()?.card, versions()]
+    expect(before).toEqual([
+      'one',
+      [
+        ['one', file('1', 'mp4')],
+        ['one', file('2', 'mp4')],
+        ['two', file('4', 'mp4')],
+        ['brought', file('9', 'mp4')],
+      ],
+    ])
+    expect(run('node.delete', { ids: ['one'] })).toMatchObject({ ok: true })
+    expect(shows()?.card).toBe('two')
+    undo()
+    expect([shows()?.card, versions()]).toEqual(before)
   })
 
   it('is what a film plays: the file, how long it runs and the card to find it on', () => {

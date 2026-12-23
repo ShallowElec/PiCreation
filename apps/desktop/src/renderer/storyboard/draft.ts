@@ -1,6 +1,6 @@
 import { equal, type ProjectDocument } from '@picreation/core'
-import { IMAGE } from '@picreation/kernel/shared/image'
 import { filmId, openFilm, readFilm } from '@picreation/kernel/shared/film'
+import { cardOfShot } from '@picreation/kernel/shared/shots'
 import { storySchema, type StoryDraft, type StoryShot } from '@picreation/kernel/shared/story'
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { send } from '../actions/commands'
@@ -30,15 +30,6 @@ function read(doc: ProjectDocument, id: string): DraftState {
   return node.type === 'story' && result.success
     ? { plan: result.data, status: 'saved', error: '' }
     : { plan, status: 'conflict', error: '无法读取剧本' }
-}
-
-function links(doc: ProjectDocument): Map<string, string> {
-  const map = new Map<string, string>()
-  for (const node of Object.values(doc.nodes)) {
-    const id = node.params['shotId']
-    if (node.type === IMAGE && typeof id === 'string' && !map.has(id)) map.set(id, node.id)
-  }
-  return map
 }
 
 /** An episode's script and board share a single writer. Keep edits made during a save until their own write has settled. */
@@ -171,8 +162,10 @@ class Writer {
     if (!(await this.flush())) throw new Error(this.state.error)
     if (this.documentId !== this.store.state.documentId) throw new Error('项目已切换')
     const { plan } = this.state
-    const existing = links(this.store.state.doc)
-    const shots = plan.shots.flatMap((shot, i) => (existing.has(shot.id) ? [] : [{ ...shot, number: shot.number.trim() || String(i + 1) }]))
+    const { doc } = this.store.state
+    const shots = plan.shots.flatMap((shot, i) =>
+      cardOfShot(doc, shot.id) ? [] : [{ ...shot, number: shot.number.trim() || String(i + 1) }],
+    )
     if (!shots.length && plan.shots.length) throw new Error('镜头已在画布上')
     return applyShots(this.store, { ...plan, script: shots.length === plan.shots.length ? plan.script : '', shots }, at)
   }
@@ -189,7 +182,6 @@ export function useStory(store: Store) {
   // An undo can open another episode, or take this one away: what was typed here stays on screen until it is saved.
   if (writer.episode !== open && writer.settled) setWriter(new Writer(store, open))
   const film = useMemo(() => openFilm(stored, { ...opened, episode: writer.episode }), [stored, opened, writer])
-  const byShot = useMemo(() => links(doc), [doc])
   useEffect(() => {
     const guard = (event: BeforeUnloadEvent) => {
       if (writer.settled) return
@@ -207,6 +199,6 @@ export function useStory(store: Store) {
     flush: writer.flush,
     reload: writer.reload,
     apply: writer.apply,
-    linked: (id: string) => byShot.get(id),
+    linked: (id: string) => cardOfShot(doc, id),
   }
 }

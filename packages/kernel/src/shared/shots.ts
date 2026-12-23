@@ -74,7 +74,13 @@ function shotCard(node: NodeRecord): ShotCard | null {
 const read = new WeakMap<NodeRecord, ShotCard | null>()
 const sorted = new WeakMap<Nodes, ReadonlyMap<string, ShotCard[]>>()
 
-/** The cards of shot `shot`, in the order the document has them. */
+/** When the first result of a card was made; past any time for one with none, or one brought in. */
+const madeAt = ({ p }: ShotCard) => p.results[0]?.made?.at ?? Number.MAX_VALUE
+
+/**
+ * The cards of shot `shot`, by when their first results were made and then in the order the document has them, which puts
+ * a card last that an undo brings back.
+ */
 export function cardsOf(nodes: Nodes, shot: string): readonly ShotCard[] {
   let byShot = sorted.get(nodes)
   if (!byShot) {
@@ -83,7 +89,10 @@ export function cardsOf(nodes: Nodes, shot: string): readonly ShotCard[] {
       if (card === undefined) read.set(node, (card = shotCard(node)))
       return card ?? []
     })
-    byShot = Map.groupBy(cards, ({ p }) => p.shotId!)
+    byShot = Map.groupBy(
+      cards.sort((a, b) => madeAt(a) - madeAt(b)),
+      ({ p }) => p.shotId!,
+    )
     sorted.set(nodes, byShot)
   }
   return byShot.get(shot) ?? []
@@ -107,6 +116,10 @@ export function shotShows(doc: ProjectDocument, shot: string): Shown | undefined
     shows(cards.find(({ source }) => source))
   )
 }
+
+/** The card of shot `shot` to go to on the canvas: the one that shows it, else the first that has yet to be made. */
+export const cardOfShot = (doc: ProjectDocument, shot: string): string | undefined =>
+  shotShows(doc, shot)?.card ?? cardsOf(doc.nodes, shot)[0]?.id
 
 /**
  * Whether a new card that sets a picture in motion (`setInMotion`) is what its shot shows from then on: when that picture
@@ -136,7 +149,7 @@ export function keptWords(before: ProjectDocument, after: ProjectDocument): Node
   })
 }
 
-/** Every version of shot `shot`: the results of its cards, in the order the document has them. */
+/** Every version of shot `shot`: the results of its cards, a card's together, in the order of `cardsOf`. */
 export function shotVersions(doc: ProjectDocument, shot: string): Version[] {
   const shown = shotShows(doc, shot)?.card
   return cardsOf(doc.nodes, shot).flatMap(({ id, p, source }) =>

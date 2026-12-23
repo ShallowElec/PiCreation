@@ -160,7 +160,8 @@ it('adds only missing cards, keeps their board numbers and leaves a previous pro
   const { store, broadcast, read } = open()
   const first = newShot({ action: '风起' })
   const second = newShot({ action: '雨停' })
-  const picture = { id: 'a', type: 'image', position: { x: 0, y: 0 }, params: { shotId: first.id } }
+  const waits = { name: '镜头 1', shotId: first.id, recipe: null, results: [], current: 0, size: 256 }
+  const picture = { id: 'a', type: 'image', position: { x: 0, y: 0 }, params: waits }
   act(() => {
     store.set({ doc: { nodes: { a: picture }, edges: {} } })
     broadcast({ title: '天气', script: '风起，雨停。', shots: [first, second] })
