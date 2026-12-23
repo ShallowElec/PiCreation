@@ -1093,8 +1093,9 @@ export function runsFree(info: BackendInfo, models: readonly string[]): boolean 
 export const againLabel = (run: Extract<RunState, { state: 'failed' }>): string => (run.code === 'expired' ? '重新生成' : '重试')
 
 /** The word for having `lost`, a job its platform still has: waited for again, or fetched once it is done and paid for. */
-export const waitLabel = (lost: OpenRequest): string => (lost.unfetched ? '取回结果' : '重新连接')
-export const waitTip = (lost: OpenRequest): string => (lost.unfetched ? FETCHES_AGAIN : WAITS_AGAIN)
+export const waitLabel = (lost: Pick<OpenRequest, 'unfetched'>): string => (lost.unfetched ? '取回结果' : '重新连接')
+export const waitTip = (lost: Pick<OpenRequest, 'unfetched' | 'outdated'>): string =>
+  `${lost.unfetched ? FETCHES_AGAIN : WAITS_AGAIN}${lost.outdated ? '，结果按提交时的提示词生成' : ''}`
 /** Why neither can be done while its platform's plugin is off. */
 export const awayTip = ({ platform }: OpenRequest): string => `「${platform ?? '平台'}」插件没有在运行`
 

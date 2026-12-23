@@ -37,7 +37,7 @@ import { BLOCKED, blockedTip, ORDERS_AGAIN } from '../ui/labels'
 import { stepFieldsOf } from '../registry'
 import { copy, transfer } from './clipboard'
 import { openSweep } from './Inspector'
-import { declared } from './RecipeBar'
+import { awayTip, declared, waitLabel, waitTip } from './RecipeBar'
 
 /** How the hidden drag out is held: with ⌥ on a Mac, as the shortcuts page says, else with Alt. */
 const ALT = navigator.platform.startsWith('Mac') ? '⌥' : 'Alt'
@@ -218,6 +218,7 @@ export function cardActions(
   const making = p?.recipe && { ...p.recipe, count: leftOf(first === undefined ? undefined : store.state.runs.get(first), p.recipe.count) }
   const cost = making ? (declared(store.state.backend, doc, making)?.costs ?? []) : []
   const price = cost.length ? ` 约 ${cost.map(money).join(' + ')}` : ''
+  const lostSteps = first !== undefined && holds(store.state, 'run') ? lostJob(store.state, first, 'steps') : undefined
   const all: (CardAction | false | null | undefined)[] = [
     compared && { id: 'compare', label: '对比', group: 'make', icon: <icon.Compare />, hint: key('compare'), run: compared.compare },
     many && mayEdit && { id: 'group', label: '编组', group: 'make', icon: <icon.Frame />, hint: key('group'), run: many.group },
@@ -246,10 +247,23 @@ export function cardActions(
         icon: <icon.Again />,
         run: () => void act.runAnew(first),
       },
+    // A job of its edit steps that was lost is waited for alone, as the edit view's button does.
+    one &&
+      lostSteps && {
+        id: 'continueSteps',
+        label: waitLabel(lostSteps),
+        group: 'make',
+        about: waitTip(lostSteps),
+        icon: <icon.Again />,
+        bar: true,
+        ...(lostSteps.away && { disabled: blockedTip('off', awayTip(lostSteps)), badge: BLOCKED.off }),
+        run: () => void api.reconnect(lostSteps.id).catch(act.failed),
+      },
     // The picture is current and only its edit steps are not: they run alone, without making the picture again.
     one &&
       first !== undefined &&
       holds(store.state, 'run') &&
+      !lostSteps &&
       freshness(doc, first) === 'fresh' &&
       !busyRun(store.state.runs.get(first)) &&
       staleSteps(stepChain(one.p)).length > 0 && {

@@ -234,8 +234,12 @@ export interface OpenRequest {
   cost?: Cost
   /** Its platform made it, and `cost` is spent, but what it made is not in the project yet: `reconnect` fetches it. */
   unfetched?: true
+  /** The platform took it and does not know it any more, so whether it was done, and what it cost, cannot be learnt. */
+  missing?: true
   /** `reconnect` can go on waiting for it: its card, or its edit step as it is now, takes what it makes. */
   reconnects?: true
+  /** Its picture was changed since, and what it makes is of what the picture was made from as it was sent. */
+  outdated?: true
   /** Its platform's plugin is not running, so nothing can ask the platform about it now. */
   away?: true
   /** `checkRequest` can ask the platform about it. */

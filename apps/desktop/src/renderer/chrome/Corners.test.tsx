@@ -454,6 +454,17 @@ it('a failed run’s queue row offers 重试 and 移除 as icon buttons, each na
   expect(page.text()).not.toMatch(/重试|移除/)
 })
 
+it('a failed run’s queue row waits for a job its picture lost before, in place of 重试, which would only do that', async () => {
+  const reconnect = vi.spyOn(api, 'reconnect').mockResolvedValue(undefined as never)
+  const openRequests: OpenRequest[] = [{ id: 'r1', title: '生成', node: 'n1', kind: 'generate', at: 1, status: 'lost', reconnects: true }]
+  const page = queued(1, { node: 'n1', state: 'failed', kind: 'generate', message: '余额不足' }, (store) => store.set({ openRequests }))
+  await page.settle()
+  await page.click(page.said().find((name) => name.startsWith('队列'))!)
+  expect(page.said()).not.toContain('重试')
+  await page.click('重新连接')
+  expect(reconnect.mock.calls).toEqual([['r1']])
+})
+
 it('a failed task on Google Colab offers 移除 in its queue row but no 重试, which would run the card’s own recipe', async () => {
   const page = queued(1, { node: 'n1', state: 'failed', kind: 'generate', message: '网络已断开，请重试', lane: COLAB_LANE })
   await page.click('队列：1 项失败')

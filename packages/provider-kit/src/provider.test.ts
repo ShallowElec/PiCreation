@@ -59,6 +59,7 @@ const definition = {
         status: 'status',
         done: ['done'],
         failed: ['failed', 'cancelled'],
+        unknown: ['no such job'],
         queued: ['waiting'],
         every: 2,
         max: 3,
@@ -141,6 +142,7 @@ describe('a provider definition', () => {
     ['cancelled', 'failed'],
     ['done', 'completed'],
     ['running', 'running'],
+    ['no such job', 'unknown'],
   ])('tells where a job stands, %s, by asking once and changing nothing', async (status, expected) => {
     const backend = await provider({ 'GET api.demo.test/v1/videos/job-1': { json: { status } } })
     await expect(backend.query!({ operation: 'video', job: { id: 'job-1' } }, { apiKey: 'k' })).resolves.toBe(expected)
@@ -172,7 +174,7 @@ describe('a provider definition', () => {
     ['given up on by the platform', { [POST]: { status: 408, json: {} } }, ['sending']],
     ['not taken by a platform in trouble', { [POST]: { status: 500, json: {} } }, ['sending', 'ended']],
     ['taken, then failed', { [POST]: submitted, [GET]: { json: { status: 'failed' } } }, ['sending', 'submitted', 'ended']],
-    ['taken, then not known', { [POST]: submitted, [GET]: { status: 404, json: {} } }, ['sending', 'submitted', 'ended']],
+    ['taken, then not known', { [POST]: submitted, [GET]: { status: 404, json: {} } }, ['sending', 'submitted']],
     ['taken, then the key refused', { [POST]: submitted, [GET]: { status: 401, json: {} } }, ['sending', 'submitted']],
   ])('tells the app what is known of a paid request: %s', async (_, routes, expected) => {
     const backend = await provider(routes)
@@ -239,6 +241,50 @@ describe('a provider definition', () => {
     expect(fake.received.filter((r) => r.method === 'POST')).toHaveLength(1)
   })
 
+  /** The demo provider, whose finished job is asked for what it made by a request of its own. */
+  const withResult = async (routes: Routes) => {
+    fake = await fakeProvider({ ...finished, ...routes })
+    const { operations } = definition
+    const video = { ...operations.video, result: { url: '/results/{{job.id}}' } }
+    return createProvider({ ...definition, operations: { ...operations, video } }, {}, fake)
+  }
+  const RESULT = 'GET api.demo.test/v1/results/job-1'
+  const missing = { status: 404, json: {} }
+  const moved = { json: { video: { url: 'https://files.demo.test/moved.mp4' } } }
+
+  it.each<[string, Routes]>([
+    ['the platform answers that there is no such job', { [GET]: [missing, { json: { status: 'no such job' } }, done], [RESULT]: done }],
+    ['the platform does not have what it made yet', { [RESULT]: [missing, done] }],
+    [
+      'its file is gone from the first address',
+      { [RESULT]: [done, moved], [FILE]: { status: 403 }, 'GET files.demo.test/moved.mp4': { bytes: mp4() } },
+    ],
+  ])('fetches what a job made though %s', async (_, routes) => {
+    const heard: string[] = []
+    const { made } = await runOn(await withResult(routes), video, { heard })
+    expect(made.outputs).toHaveLength(1)
+    expect(heard).toEqual(['sending', 'submitted'])
+  })
+
+  it.each<[string, Routes, string, number]>([
+    ['it does not know the job any more', { [GET]: missing }, 'missing', 32],
+    ['what the job made is gone', { [RESULT]: { status: 410, json: {} } }, 'expired', 32],
+    ['the file is gone from its new address too', { [RESULT]: done, [FILE]: { status: 404 } }, 'expired', 2],
+  ])('believes a platform only after a while that %s', async (_, routes, code, seconds) => {
+    const heard: string[] = []
+    await expect(runOn(await withResult(routes), video, { heard })).rejects.toMatchObject({ code })
+    expect(heard).toEqual(['sending', 'submitted'])
+    expect(fake.waits.reduce((a, b) => a + b, 0) / 1000).toBe(seconds)
+  })
+
+  it('says of a picture that came as an address, which is gone, that it was paid for', async () => {
+    fake = await fakeProvider({ 'POST api.demo.test/v1/images': { json: { data: [{ url: 'https://files.demo.test/p.png' }] } } })
+    const { operations } = definition
+    const image = { ...operations.image, outputs: { list: 'data[]', url: 'url' } }
+    const backend = createProvider({ ...definition, operations: { ...operations, image } }, {}, fake)
+    await expect(runOn(backend, { model: 'pic' })).rejects.toMatchObject({ code: 'expired' })
+  })
+
   it('stops waiting for a platform that has not answered for ten minutes, whose job can be picked up later', async () => {
     fake = await fakeProvider(finished)
     let offline = false
@@ -276,6 +322,7 @@ describe('a provider definition', () => {
     ['only takes the cancel', running, ['GET', 'DELETE', 'GET', 'GET', 'GET'], []],
     ['had failed it', { json: { status: 'failed' } }, ['GET'], ['ended']],
     ['cannot be asked', { status: 503, json: {} }, ['GET', 'GET', 'GET', 'GET'], []],
+    ['does not know it', { status: 404, json: {} }, ['GET', 'GET', 'GET', 'GET'], []],
   ])('says a cancelled job costs nothing only once the platform does: the platform %s', async (_, state, asked, end) => {
     const abort = new AbortController()
     fake = await fakeProvider({ [POST]: submitted, [GET]: state, [DELETE]: { json: {} } })

@@ -329,6 +329,11 @@ export class PaidRequests {
           now({ status: 'stopped' })
           return shown
         }
+        if (error instanceof PluginError && error.code === 'missing') {
+          // Kept with its job, which the platform can be asked about once more.
+          now({ status: 'unknown' })
+          return new RunFailure(`「${to.platform}」已找不到这个任务，可能已经计费`, { request: id })
+        }
         if (record.state !== undefined) return this.#lost(record, to, shown, error)
         now({ status: 'unknown' })
         return new RunFailure(unsure(to), { request: id })

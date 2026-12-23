@@ -36,6 +36,8 @@ const platform = {
   stuck: 0,
   /** The status it answers with when asked for what a job made. */
   made: 200,
+  /** It knows the jobs it took. */
+  knows: true,
   /** What it waits for before it answers an order. */
   held: Promise.resolve(),
 }
@@ -113,6 +115,7 @@ beforeEach(async () => {
       answer({})
     } else if (of === 'made' && platform.made !== 200) answer({ error: 'no' }, platform.made)
     else if (of === 'made') answer(made(id === 'video'))
+    else if (!platform.knows) answer({ error: 'no such job' }, 404)
     else {
       const crashes = platform.crashes > 0
       if (crashes) platform.crashes--
@@ -398,6 +401,23 @@ it.each(things)(
   60_000,
 )
 
+it.each(things)(
+  'a %s whose job its platform does not know any more stays listed as one that may be charged for, and arrives if it does again',
+  async (thing) => {
+    const id = await ordered(thing)
+    platform.knows = false
+    await soon(async () => expect((await failure())?.message).toBe('「云平台」已找不到这个任务，可能已经计费'))
+    const [request] = await open()
+    expect(request).toMatchObject({ status: 'unknown', missing: true, checkable: true, cost: { amount: 0.6, currency: 'USD' } })
+    expect(await kernel.checkRequest(request!.id)).toBe('unknown')
+    expect(await open()).toEqual([request])
+    Object.assign(platform, { knows: true, says: 'completed' })
+    expect(await kernel.checkRequest(request!.id)).toBe('completed')
+    await arrived(thing, id)
+  },
+  60_000,
+)
+
 describe('a job one person of a server lost at the platform', () => {
   /** A page of member `id`, by the name 小`id`. */
   const as = (id: string) => {
@@ -640,6 +660,17 @@ it('a step changed since its job was lost orders what it asks for now, and waits
   await kernel.runSteps(id)
   await soon(async () => expect((await card(id)).outputs['s']).toBeDefined())
   expect({ open: await open(), orders: platform.orders }).toEqual({ open: [], orders: 2 })
+}, 60_000)
+
+it('a picture changed since its job was lost says that what the job makes is of what it asked for then', async () => {
+  const id = await ordered('picture')
+  platform.drops = Infinity
+  await lost(id)
+  const outdated = async () => (await open()).map((r) => r.outdated)
+  const before = await outdated()
+  const { recipe } = await card(id)
+  await kernel.execute({ command: 'node.setParams', args: { id, params: { recipe: { ...recipe!, prompt: '森林' } } } })
+  expect({ before, after: await outdated() }).toEqual({ before: [undefined], after: [true] })
 }, 60_000)
 
 it('an edit step the app was killed on as its request left says so on its card once the app starts again', async () => {

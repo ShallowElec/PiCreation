@@ -95,6 +95,7 @@ import {
   SwapModel,
   TierItems,
   useServerRate,
+  WaitAgain,
   waiting,
   waitLabel,
   waitTip,
@@ -455,7 +456,10 @@ export function runOrFix(
 ): void {
   if (store.state.quietSample) store.set({ quietSample: false })
   const stop = stopOf(store, id)
+  const lost = lostJob(store.state, id)
   if (stop) openFix(store, stop, { ...fix, model: () => chooseModel(store, id), prompt: () => actions.askPrompt(id) })
+  // Its own job and nothing beside it: the models picked to compare are ordered from once the button says so again.
+  else if (lost) void api.reconnect(lost.id).catch(act.failed)
   else actions.run(id)
 }
 
@@ -1745,11 +1749,16 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
       const p = readImage(doc.nodes[id])
       return p?.results[p.current] !== undefined
     })
-  const label = mixed
-    ? `${again ? '全部重新生成' : '生成'} ${runnable.length}/${runnable.length + blocked.length} ${unit}`
-    : again
-      ? '全部重新生成'
-      : '全部生成'
+  // While each it runs has a job that was lost, it only waits for those, as the one picture's button does.
+  const requests = useStore(store, (s) => s.openRequests)
+  const lost = runs.flatMap((id) => lostJob({ openRequests: requests }, id) ?? [])
+  const waits = runs.length > 0 && lost.length === runs.length
+  const waited = {
+    ...(lost.every((r) => r.unfetched) && { unfetched: true as const }),
+    ...(lost.some((r) => r.outdated) && { outdated: true as const }),
+  }
+  const verb = waits ? waitLabel(waited) : again ? '全部重新生成' : undefined
+  const label = mixed ? `${verb ?? '生成'} ${runnable.length}/${runnable.length + blocked.length} ${unit}` : (verb ?? '全部生成')
   // With none that can run, the tip says what keeps the first from running, which a click goes to fix.
   const first = runnable.length ? undefined : blocked[0]
   const stop = first === undefined ? null : stopOf(store, first)
@@ -1775,7 +1784,7 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
           : 'input' in stop
             ? stop.input
             : stop.reason
-      : `${label}${blocked.length ? `，跳过 ${blocked.length} ${unit}无法生成的` : ''} ${key('run')}`
+      : `${label}${waits ? `：${waitTip(waited)}` : ''}${blocked.length ? `，跳过 ${blocked.length} ${unit}无法生成的` : ''} ${key('run')}`
   return (
     <>
       <span className="inspector-summary">
@@ -1798,7 +1807,7 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
           data-tip={tip}
           onClick={() => runAll(store, ids, { select: actions.select, lacking: () => needing[1](true), prompt: actions.askPrompt })}
         >
-          {again ? <Again /> : <Generate />}
+          {again || waits ? <Again /> : <Generate />}
           <span className="card2d-value">{label}</span>
         </button>
         {declined && <DeclinedMenu store={store} anchor={at} shown={needing} rows={rows} />}
@@ -2145,7 +2154,10 @@ export function Failed({
   mayRun: boolean
   mayEdit: boolean
   actions: CardActions
-  /** Runs again what failed; none where the card's run button already says 重试, or nothing can be made again. */
+  /**
+   * Runs again what failed; none where the card's run button already says 重试, or nothing can be made again. A job of an
+   * earlier run that was lost is waited for instead.
+   */
   retry: (() => void) | undefined
   /** The inspector is on this card: the card is the one selected. */
   inspected: boolean
@@ -2154,6 +2166,7 @@ export function Failed({
 }) {
   const model = useStore(store, (s) => modelNameOf(s, id))
   const failure = useFailure(store, id, run)
+  const lost = useStore(store, (s) => (retry ? lostJob(s, id, run.kind) : undefined))
   // 详情 opens what is already on screen while the inspector shows this card's 状态, so it would do nothing.
   const shown = useStore(store, (s) => inspected && !s.inspectorFolded && !s.foldedSections.includes('状态'))
   const details = () => {
@@ -2171,7 +2184,8 @@ export function Failed({
         model={model}
         {...(mayRun ? { onFix: (i: number) => actions.fix(id, i) } : {})}
       />
-      {retry && !failure?.stuck && !failure?.checking && (
+      {lost && <WaitAgain lost={lost} look="chip card2d-retry" />}
+      {retry && !lost && !failure?.stuck && !failure?.checking && (
         <button className="chip card2d-retry" data-tip={run.code === 'expired' ? ORDERS_AGAIN : undefined} onClick={retry}>
           {againLabel(run)}
         </button>

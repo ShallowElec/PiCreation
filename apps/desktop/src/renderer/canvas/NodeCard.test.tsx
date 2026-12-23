@@ -641,11 +641,24 @@ it.each<[string, string, { warned: boolean; tip: string }]>([
   expect({ warned: page.text().includes('无法生成'), tip: String(run?.['data-tip']).split('，')[0]?.trim() }).toEqual(said)
 })
 
-it.each<[string, Partial<OpenRequest>, string, unknown[][]]>([
-  ['lost waits for that again, whatever keeps it from running now', { status: 'lost', reconnects: true }, '重新连接', [['n1']]],
-  ['may never have got orders another, once it can run', { status: 'unknown' }, '重新生成', []],
-])('the run button of a picture whose last run ended on a job its platform %s', async (_, request, label, ran) => {
+it.each<[string, Partial<OpenRequest>, string, string[]]>([
+  [
+    'lost waits for that again, whatever keeps it from running now',
+    { status: 'lost', reconnects: true },
+    '重新连接：继续等待已提交的任务，不会再次计费 ',
+    ['r1'],
+  ],
+  [
+    'lost says that it makes what the picture asked for then, once that changed',
+    { status: 'lost', reconnects: true, outdated: true },
+    '重新连接：继续等待已提交的任务，不会再次计费，结果按提交时的提示词生成 ',
+    ['r1'],
+  ],
+  ['may never have got orders another, once it can run', { status: 'unknown' }, '', []],
+])('the run button of a picture whose last run ended on a job its platform %s', async (_, request, tip, waited) => {
   actions.run.mockClear()
+  const reconnect = vi.spyOn(api, 'reconnect').mockResolvedValue(undefined as never)
+  reconnect.mockClear()
   const ended: RunState = { node: 'n1', state: 'failed', kind: 'generate', message: '连接中断', interrupted: true, request: 'r1' }
   const store = storeWith(picture({ recipe: { ...recipe, model: 'gone' } }), [ended])
   store.set({ openRequests: [{ id: 'r1', title: '生成', node: 'n1', kind: 'generate', at: 1, status: 'lost', ...request }] })
@@ -653,11 +666,9 @@ it.each<[string, Partial<OpenRequest>, string, unknown[][]]>([
   await page.settle()
   const run = page.tagged('button').find((a) => a.class === 'card2d-run')
   await page.fire('click', 'card2d-run')
-  expect({ label: page.text().includes(label), tip: String(run?.['data-tip']).startsWith(label), ran: actions.run.mock.calls }).toEqual({
-    label: true,
-    tip: ran.length > 0,
-    ran,
-  })
+  expect(page.text()).toContain(waited.length ? '重新连接' : '重新生成')
+  expect(run?.['data-tip']).toContain(tip)
+  expect({ waited: reconnect.mock.calls.flat(), ran: actions.run.mock.calls }).toEqual({ waited, ran: [] })
 })
 
 it('the run button of a picture whose last run made three of its four makes the one left, at the price of one', async () => {
@@ -987,6 +998,21 @@ it.each<[string, 'generate' | 'steps', { steps: string[][]; run: string[][] }]>(
   await page.click('重试')
   expect({ steps: runSteps.mock.calls, run: actions.run.mock.calls }).toEqual(made)
 })
+
+it.each<'generate' | 'steps'>(['generate', 'steps'])(
+  'a failed card with an earlier job lost waits for that in place of 重试: %s',
+  async (kind) => {
+    const reconnect = vi.spyOn(api, 'reconnect').mockResolvedValue(undefined as never)
+    reconnect.mockClear()
+    const store = storeWith(picture(), failedAs(kind))
+    store.set({ openRequests: [{ id: 'r1', title: '生成', node: 'n1', kind, at: 1, status: 'lost', reconnects: true }] })
+    const page = mount(card(store))
+    await page.settle()
+    expect(page.said()).not.toContain('重试')
+    await page.click('重新连接')
+    expect(reconnect.mock.calls).toEqual([['r1']])
+  },
+)
 
 it.each<[string, Partial<ComponentProps<typeof PictureCard>>, Partial<ImageParams>, 'generate' | 'steps', number]>([
   ['the one selected whose generation failed, on its run button only', { selected: true, solo: true }, {}, 'generate', 1],

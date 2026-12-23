@@ -389,7 +389,7 @@ export class Session {
     const placed = () =>
       this.#paid
         .all()
-        .flatMap((r) => [r.id, this.#placeFor(r), this.#reconnects(r)])
+        .flatMap((r) => [r.id, this.#placeFor(r), this.#reconnects(r), this.#outdated(r)])
         .join()
     let told = ''
     this.#unsubscribe = this.bus.subscribe((broadcast) => {
@@ -904,7 +904,9 @@ export class Session {
           ...(to && state !== undefined && !this.#backends.platforms.holds(to) ? { away: true as const } : {}),
           ...(r.charged && status === 'lost' ? { unfetched: true as const } : {}),
           ...(own && this.#reconnects(r) ? { reconnects: true as const } : {}),
-          ...(own && state !== undefined && (status === 'lost' || status === 'stopped') ? { checkable: true as const } : {}),
+          ...(this.#outdated(r) ? { outdated: true as const } : {}),
+          ...(status === 'unknown' && state !== undefined ? { missing: true as const } : {}),
+          ...(own && state !== undefined && ['lost', 'stopped', 'unknown'].includes(status) ? { checkable: true as const } : {}),
           ...(this.#kept.unsaved ? { unsaved: true as const } : {}),
         },
       ]
@@ -954,6 +956,12 @@ export class Session {
     return of?.kind === 'step' ? this.#asksStill(request) : this.#placeFor(request)
   }
 
+  /** Whether the picture `request` was sent for is made from something else by now, its words, settings or inputs. */
+  #outdated({ of, node = '' }: PaidRequest): boolean {
+    if (of?.kind !== 'generate' || !readImage(this.bus.document.nodes[node])?.recipe) return false
+    return !equal(madeFrom(of.job.recipe, of.job.inputs), madeNow(this.bus.document, node))
+  }
+
   /** Whether the edit step `request` was sent for is still to run, reading and drawing with what it did then (`StepFrom`). */
   #asksStill({ of, node }: PaidRequest): boolean {
     const p = node === undefined ? null : readImage(this.bus.document.nodes[node])
@@ -1000,7 +1008,8 @@ export class Session {
 
   /**
    * Asks the platform where the job of request `id` stands. One that is done is fetched, as it was paid for: in the place
-   * of its run when that lost it, and as a result its picture has but does not show when the person had called it off.
+   * of its run when that ended without it, and as a result its picture has but does not show when the person had called
+   * it off.
    */
   checkRequest(account: string, id: string): Promise<JobStatus> {
     const request = this.#openRequest(account, id)
@@ -1015,7 +1024,7 @@ export class Session {
         // Dismissed or fetched while it was asked about, it is not to come back.
         if (this.#closed || this.#paid.find(id) !== request) return status
         if (status === 'failed') this.#paid.keep({ ...request, status: 'failed', at: Date.now() })
-        if (status === 'completed' && (request.status !== 'lost' || this.#goOn(request))) this.#take(request)
+        if (status === 'completed' && (request.status === 'stopped' || this.#goOn(request))) this.#take(request)
         return status
       })
       .finally(() => this.#asking.delete(id))
@@ -1339,7 +1348,7 @@ export class Session {
         // Listed until the picture runs again, whatever changed since: it tells what became of the run that was sent.
         const cut = this.#paid
           .all()
-          .find((r) => r.status === 'unknown' && r.node === node && r.of?.kind === 'generate' && r.of.index === kept.index)
+          .findLast((r) => r.status === 'unknown' && r.node === node && r.of?.kind === 'generate' && r.of.index === kept.index)
         const message = cut ? unsure(cut.to) : INTERRUPTED
         if (this.bus.document.nodes[node])
           this.runs.restore({

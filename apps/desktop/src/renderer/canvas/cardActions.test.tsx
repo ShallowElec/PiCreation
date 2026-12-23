@@ -136,6 +136,15 @@ it('a picture whose run button waits for a job it lost can still be made anew fr
   expect(calls).toEqual(['run p anew'])
 })
 
+it('a picture whose edit steps lost a job offers to wait for that alone', async () => {
+  const reconnect = vi.spyOn(api, 'reconnect').mockResolvedValue(undefined as never)
+  const store = page(['view', 'edit', 'run'], false)
+  store.set({ openRequests: [{ id: 'r1', title: '放大', node: 'p', kind: 'steps', at: 1, status: 'lost', reconnects: true }] })
+  const toolbar = mount(<CardTools store={store} id="p" verbs={{ variant: none, same: none, reference: none }} />)
+  await toolbar.click(toolbar.said().find((name) => name.startsWith('重新连接'))!)
+  expect(reconnect.mock.calls).toEqual([['r1']])
+})
+
 function withInputs() {
   const store = page(['view', 'edit', 'run'], true)
   store.set({

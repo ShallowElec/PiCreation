@@ -40,7 +40,7 @@ import { backToLocal, servers, shell } from '../shell'
 import * as icon from '../icons'
 import { EditTools } from './EditTools'
 import { useKeyOf, useMenu } from '../registry'
-import { holds, quietSample, useProjectSpent, useStore, type Store } from '../store'
+import { holds, lostJob, quietSample, useProjectSpent, useStore, type Store } from '../store'
 import { dismiss, hold, keep, useToasts } from '../toast'
 import { Chip, ORDERS_AGAIN, Stat, Status, Unavailable, type Tone } from '../ui/labels'
 import { Meter } from '../ui/meters'
@@ -686,12 +686,13 @@ const requestTime = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'n
 
 /** What is known of `request`: its state, and what that means for its money; `picture` is the name of its card, if there. */
 function requestText(
-  { status, platform, title, unfetched }: OpenRequest,
+  { status, platform, title, unfetched, missing }: OpenRequest,
   picture: string | undefined,
 ): { state: string; tone: Tone; text: string } {
   const at = platform ? `「${platform}」` : '平台'
   switch (status) {
     case 'unknown':
+      if (missing) return { state: '找不到任务', tone: 'warn', text: `${at}已找不到这个任务，可能已经计费` }
       return { state: '状态未知', tone: 'warn', text: `不确定${at}是否收到了这次请求，可能会计费` }
     case 'lost':
       if (unfetched) return { state: '结果未保存', tone: 'warn', text: '任务已完成并计费，结果还没有保存到项目' }
@@ -828,7 +829,8 @@ const UNNAMED = '未命名'
  * One run in the queue: its picture, what it does, as its card says it (`phaseOf`), how many pictures it makes, what it
  * costs, where it runs and its place in that place's queue, and the action that ends it. A failure says it as the card
  * does, naming the edit step it stopped on (`useFailure`); one on a step that still cannot run offers 编辑 on that step
- * in place of 重试, which would stop on it again. One on Google Colab offers none, as it was not of the card's recipe.
+ * in place of 重试, which would stop on it again. With a job of its picture lost, 重新连接 waits for that. One on Google
+ * Colab offers none, as it was not of the card's recipe.
  */
 function QueueRow({
   store,
@@ -864,7 +866,8 @@ function QueueRow({
           ? '已暂停'
           : '排队中'
   const stopped = r.state === 'failed' && r.kind === 'steps' ? failure?.step : undefined
-  const retry = r.state === 'failed' && !onColab(r) && !(stopped !== undefined && (failure?.stuck || failure?.checking))
+  const lost = useStore(store, (s) => (r.state === 'failed' && !onColab(r) ? lostJob(s, r.node, r.kind) : undefined))
+  const retry = r.state === 'failed' && !lost && !onColab(r) && !(stopped !== undefined && (failure?.stuck || failure?.checking))
   // A run the app was closed on did not fail: no failure's colour or badge, and making it again is no retry.
   const bad = r.state === 'failed' && !r.interrupted
   return (
@@ -889,6 +892,7 @@ function QueueRow({
               <icon.Pencil />
             </icon.IconButton>
           )}
+          {lost && <WaitAgain lost={lost} look="link" />}
           {retry && (
             <icon.IconButton
               label={r.state === 'failed' && (bad || r.partial) ? againLabel(r) : '重新生成'}

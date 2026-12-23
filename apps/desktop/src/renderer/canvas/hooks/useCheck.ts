@@ -8,7 +8,7 @@ import { reason } from '../../actions/commands'
 import { api } from '../../bridge'
 import { modelName } from '../../labels'
 import { useEditSteps } from '../../registry'
-import { useStore, type Store } from '../../store'
+import { lostJob, useStore, type Store } from '../../store'
 import { BLOCKED, stateTip } from '../../ui/labels'
 import { checkStepsOnce, useStepChecks } from '../EditLayer'
 import { blockerWords, runStepOf, stepChecksKey, type RunStep } from '../stepState'
@@ -84,17 +84,19 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
 
 /**
  * What running each of pictures `ids` once, as it is, would take and cost all together, as their 全部生成 does: the
- * backends' checks summed, a picture's time and cost times how many it is still to make (`leftOf`), with what its edit steps that the run
- * comes to after take and cost (`stepsCost`). Null until they have answered; a picture without a
- * recipe, or one its backend would not run, adds nothing, as its own run reports what keeps it from running.
+ * backends' checks summed, a picture's time and cost times how many it is still to make (`leftOf`), with what its edit
+ * steps that the run comes to after take and cost (`stepsCost`). Null until they have answered, and when none is to be
+ * made; a picture without a recipe, or one its backend would not run, adds nothing, as its own run reports what keeps it
+ * from running, and nor does one whose run only waits for a job that was lost (`lostJob`).
  */
 export function useEstimate(store: Store, ids: readonly string[]): { seconds?: number; costs: Cost[] } | null {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const kinds = useEditSteps(store)
+  const requests = useStore(store, (s) => s.openRequests)
   const recipes = ids.flatMap((id) => {
     const recipe = readImage(doc.nodes[id])?.recipe
-    return recipe ? [{ id, recipe }] : []
+    return recipe && !lostJob({ openRequests: requests }, id) ? [{ id, recipe }] : []
   })
   const stepsKeys = useStore(store, (s) => JSON.stringify(recipes.map(({ id }) => stepsCostKey(s, id))))
   const left = useStore(store, (s) => recipes.map(({ id, recipe }) => leftOf(s.runs.get(id), recipe.count)).join())
@@ -135,7 +137,7 @@ export function useEstimate(store: Store, ids: readonly string[]): { seconds?: n
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` holds what the checks depend on
   }, [key])
-  return result
+  return recipes.length ? result : null
 }
 
 /**

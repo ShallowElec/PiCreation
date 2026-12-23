@@ -113,6 +113,8 @@ const poll = z.strictObject({
   status: path,
   done: z.array(scalar),
   failed: z.array(scalar).default([]),
+  /** The provider has no such job, which it may also say with a 404. Said of a job it took, this may pass. */
+  unknown: z.array(scalar).default([]),
   /** The provider's safety check refused the job. */
   refused: z.array(scalar).default([]),
   /** Waiting for its turn, shown as 排队中 rather than 生成中. */

@@ -888,6 +888,22 @@ it.each([
   expect(page.said()).toContain(label)
 })
 
+it.each<[string, string[], string, string | null]>([
+  ['only waits for the jobs each of them lost, at no price', ['a', 'b'], '重新连接', null],
+  ['makes the ones that lost none, at the price of those alone', ['a'], '全部重新生成', '¥0.10'],
+])('the run button of several pictures %s', async (_, lost, label, price) => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: { amount: 0.1, currency: 'CNY' } })
+  const store = storeWith([picture('a'), picture('b')], [], offered)
+  store.set({
+    openRequests: lost.map((node) => ({ id: `r-${node}`, title: '生成', node, kind: 'generate', at: 1, status: 'lost', reconnects: true })),
+  })
+  const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect({ label: page.said().includes(label), price: /¥[\d.]+/.exec(page.text())?.[0] ?? null }).toEqual({ label: true, price })
+})
+
 it.each<[string, Inspected]>([
   ['a grid’s frame', { kind: 'frame', id: 'f', name: '网格', members: ['a', 'b', 'c'] }],
   ['several pictures selected', { kind: 'pictures', ids: ['a', 'b', 'c'], label: '已选 3 张' }],

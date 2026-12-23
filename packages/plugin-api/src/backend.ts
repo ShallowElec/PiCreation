@@ -414,8 +414,9 @@ export interface PluginFix {
  * What a run may reject with to say more than its message: `code` names what went wrong, and for `out_of_memory` the
  * app adds fixes of its own (freeing what another of its runtimes holds on the GPU, a smaller size, a shorter video)
  * after the backend's `fixes`. `expired` is for a job the provider did, and charges for, but whose result it no longer
- * has: the app writes the cost down and waits for it no more. Host code has no runtime import of this package, so a backend assigns the fields to an
- * Error: `Object.assign(new Error('显存不足'), { code: 'out_of_memory', fixes })`.
+ * has: the app writes the cost down and waits for it no more. `missing` is for a job the provider took and does not know
+ * any more: the app keeps it, as one that may be charged for. Host code has no runtime import of this package, so a
+ * backend assigns the fields to an Error: `Object.assign(new Error('显存不足'), { code: 'out_of_memory', fixes })`.
  */
 export interface RunError extends Error {
   code: string

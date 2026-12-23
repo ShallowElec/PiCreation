@@ -52,6 +52,7 @@ export const MESSAGES = {
   // in place of 平台 where it shows a run's failure.
   stalled: '平台长时间没有回应：检查网络或代理后重试',
   expired: '任务已完成并计费，但结果已过期，无法取回',
+  missing: '平台已找不到这个任务，可能已经计费',
 }
 
 /** A call that failed: what the platform answered, or that it did not, which says what is known of a job it was about. */
