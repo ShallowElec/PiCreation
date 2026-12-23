@@ -15,6 +15,7 @@ export async function wav(file: FileHandle, size: number): Promise<Carrier> {
   let generated = false
   let sound: { at: number; end: number; open: boolean } | undefined
   let format: number | undefined
+  let sizes: number | undefined
   let at = 12
   // Where the last chunk ends, before the byte that pads one of an odd length.
   let end = at
@@ -33,6 +34,7 @@ export async function wav(file: FileHandle, size: number): Promise<Carrier> {
     }
     if (type === 'data') sound ??= { at, end, open }
     if (type === 'fmt ') format ??= at + 8
+    if (type === 'ds64') sizes ??= at + 8
     at = end + ((end - at) % 2)
   }
   const riff = await read(file, 0, 12)
@@ -44,8 +46,12 @@ export async function wav(file: FileHandle, size: number): Promise<Carrier> {
     async seconds() {
       if (!sound || format === undefined) return undefined
       const bytesPerSecond = (await read(file, format + 8, 4)).readUInt32LE(0)
+      const from = sound.at + 8
+      // An RF64 has the length of its sound, which may be over 4 GB, in a chunk of sizes (EBU Tech 3306).
+      const long = sound.open && sizes !== undefined ? Number((await read(file, sizes + 8, 8)).readBigUInt64LE(0)) : 0
+      const end = long ? from + long : sound.end
       // One cut short lasts as long as what is there.
-      return (Math.min(sound.end, size) - sound.at - 8) / bytesPerSecond
+      return (Math.min(end, size) - from) / bytesPerSecond
     },
     media() {
       // With the length of the sound not known, that of the whole says nothing: some write it as if there were none.

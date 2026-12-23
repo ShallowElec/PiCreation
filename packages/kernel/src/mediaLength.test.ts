@@ -46,9 +46,11 @@ const webm = (...info: Buffer[]) =>
     element('18538067', element('1549a966', element('2ad7b1', hex('0f4240')), ...info), element('1f43b675', zeros(40))),
   ])
 
-const wav = (size: number) =>
+/** An RF64 has the size of its sound in the chunk `ds64`, and none before the sound. */
+const ds64 = Buffer.concat([Buffer.from('ds64'), u32le(28), zeros(8), u32le(2500), zeros(16)])
+const wav = (size: number, more = zeros(0)) =>
   Buffer.concat([
-    ...[Buffer.from('RIFF'), u32le(size), Buffer.from('WAVE')],
+    ...[Buffer.from(more.length ? 'RF64' : 'RIFF'), u32le(size), Buffer.from('WAVE'), more],
     ...[Buffer.from('LIST'), u32le(3), zeros(4), Buffer.from('fmt '), u32le(16), zeros(8), u32le(1000), zeros(4)],
     ...[Buffer.from('data'), u32le(size), zeros(2500)],
   ])
@@ -62,6 +64,8 @@ const mp3 = (count: number) => {
   const first = Buffer.concat([hex('fffb9000'), zeros(32), ...says])
   return Buffer.concat([Buffer.from('ID3'), zeros(3), hex('00000148'), zeros(200), first, zeros(417 - first.length), frames(count)])
 }
+/** A frame of one channel that counts the others as Fraunhofer's encoder does. */
+const counted = Buffer.concat([hex('fffb90c0'), zeros(32), Buffer.from('VBRI'), zeros(377)])
 const FRAME = 1152 / 44_100
 
 it.each<[string, Buffer, number | undefined]>([
@@ -91,8 +95,10 @@ it.each<[string, Buffer, number | undefined]>([
   ['a WAV', wav(2500), 2.5],
   ['a WAV written as it streams, by what is there', wav(0xffffffff), 2.5],
   ['a WAV cut short, by what is there', wav(9000), 2.5],
+  ['an RF64 by its chunk of sizes, not what follows its sound', Buffer.concat([wav(0xffffffff, ds64), zeros(900)]), 2.5],
   ['an MP3 whose frames differ in size', Buffer.concat([frames(30), frames(10, true)]), 40 * FRAME],
   ['two MP3s joined, less what their encoder put round each', Buffer.concat([mp3(20), mp3(31)]), 49 * FRAME],
+  ['an MP3 of Fraunhofer’s encoder without the frame that counts the others', Buffer.concat([counted, frames(20)]), 20 * FRAME],
   ['an MP3 cut short, by the frames it has whole', frames(20).subarray(0, -9), 19 * FRAME],
   ['an MP3 with something else between its frames, by nothing', Buffer.concat([frames(5), zeros(9), frames(5)]), undefined],
   ['a file cut short, by nothing', mp4(track('vide', lasts(5063))).subarray(0, -30), undefined],

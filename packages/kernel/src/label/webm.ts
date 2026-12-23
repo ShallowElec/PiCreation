@@ -131,11 +131,10 @@ export async function webm(file: FileHandle, size: number): Promise<Carrier> {
       // A part whose length is not known, as a recorder leaves its clusters, ends past the file too.
       if (at !== size || (segment.end !== size && segment.end !== Infinity)) throw new Error('a WebM that does not end where its parts do')
       // Every place in the file counts from where the segment's data starts, so all of them hold when these do.
+      const places = new Map(parts.map((x) => [x.at - segment.data, x.id]))
       const part = (seek: Buffer, id: number) => numberIn(of(seek, id)[0]?.held ?? Buffer.alloc(0))
-      for (const { held } of of(seeks, ID.seek)) {
-        const named = parts.find((x) => x.at === segment.data + part(held, ID.seekPosition))
-        if (named?.id !== part(held, ID.seekId)) throw new Error('a WebM whose index leads elsewhere')
-      }
+      for (const { held } of of(seeks, ID.seek))
+        if (places.get(part(held, ID.seekPosition)) !== part(held, ID.seekId)) throw new Error('a WebM whose index leads elsewhere')
       // The first and the last cluster: each holds chunks of every track.
       return parts
         .filter((x) => x.id === ID.cluster)

@@ -74,7 +74,8 @@ function soundSeconds(data: Buffer): number | undefined {
       if (!frame || (hertz && hertz !== frame.hertz)) return undefined
       hertz = frame.hertz
       if (at + frame.size > data.length) break
-      const off = toldOff(data, frame.about)
+      // Fraunhofer's encoder tells of the others at a place of its own, and of nothing to take off.
+      const off = data.toString('latin1', at + 36, at + 40) === 'VBRI' ? 0 : toldOff(data, frame.about)
       samples += off === undefined ? frame.samples : -off
       at += frame.size
     }
