@@ -80,17 +80,22 @@
   height: 15px;
 }
 
+/* Room is kept for its scrollbar, so the head stays where it is as a search or a filter leaves fewer projects. */
 .home-scroll {
   flex: 1;
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 
 /* It ends above ✦ and the row that unfolds from it, so scrolled to its end no card's foot stands under them. */
 .home-inner {
   box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
   width: min(2160px, 100%);
+  min-height: 100%;
   margin: 0 auto;
   padding: 0 64px calc(16px + var(--corner-height, 40px) + 32px);
 }
@@ -202,6 +207,21 @@
   font-size: 14px;
 }
 
+.home-no-match {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  color: var(--sr-t2);
+  font-size: 15px;
+}
+
+.home-no-match p {
+  margin: 0;
+}
+
 /* ---- The covers: two in the first row, then three to a row, one alone as wide as half of it ---- */
 
 .home-grid {
@@ -225,6 +245,22 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
+}
+
+.home-card:not(.missing) {
+  cursor: pointer;
+}
+
+/*
+ * A press that closes a menu, ends a rename or slides off a button does no more than that: until it has, the cards leave
+ * the pointer to the page behind them, all but their controls.
+ */
+.projects-home:has(:is([aria-expanded='true'], input.rename, button:active)) .home-card {
+  pointer-events: none;
+}
+
+.home-card :is(button, input) {
+  pointer-events: auto;
 }
 
 .home-card-open,
@@ -332,27 +368,31 @@
 
 .home-card-foot {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
   min-width: 0;
   margin-top: 11px;
 }
 
-.home-card-row {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  min-width: 0;
+/* One box in the list alone: here the name shares its line with the facts, and its notes go under them all. */
+.home-card-title {
+  display: contents;
 }
 
 /* What is wrong with it and the ways out, or whose it is. */
-.home-card-row.notes {
+.home-card-notes {
+  display: flex;
+  flex-basis: 100%;
   flex-wrap: wrap;
+  order: 1;
+  align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 
 /* What is wrong may be a system's own long words: they go on in the next line, not past the card. */
-.home-card-row.notes > .ui-status {
+.home-card-notes > .ui-status {
   flex: initial;
   align-items: flex-start;
   border-radius: 10px;
@@ -360,7 +400,7 @@
   overflow-wrap: anywhere;
 }
 
-.home-card-row.notes > .ui-status > .ui-dot {
+.home-card-notes > .ui-status > .ui-dot {
   margin-top: 5px;
 }
 
@@ -380,7 +420,7 @@
 }
 
 /* As tall as the name it stands in for, so the row stays as it was. */
-.home-card-row input.rename {
+.home-card-title input.rename {
   flex: 1;
   min-width: 0;
   box-sizing: border-box;
@@ -407,10 +447,17 @@
   height: 14px;
 }
 
+/* Its rows are as high, and as close, as those of the page's other menus. */
 .flyout.home-card-menu {
   position: fixed;
   z-index: 80;
   box-sizing: border-box;
+  gap: 1px;
+  font-size: 12.5px;
+}
+
+.home-card-menu .item {
+  padding: 6px 10px;
 }
 
 /* The menu's one list or the other, whose first row takes the keys as it comes. */
@@ -431,12 +478,10 @@
 
 .home-card-menu .menu-item {
   flex: 1;
-  padding: 7px 10px;
-  font-size: inherit;
 }
 
 .home-card-menu > .home-menu-rows > input.rename {
-  padding: 7px 10px;
+  padding: 6px 10px;
   border-radius: 8px;
   font-size: inherit;
 }
@@ -483,24 +528,31 @@
   background: oklch(0.13 0.007 62 / 0.72);
 }
 
-/* ---- As a list ---- */
+/* ---- As a list: a row for each, its columns the page's, so that what they hold stands under each other ---- */
 
 .home-grid.list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-width: 1120px;
+  grid-template-columns: 96px minmax(0, 1fr) repeat(5, auto);
+  gap: 0;
 }
 
+/*
+ * It starts and ends where the head does; its ground, there while a click would open it or it has the keys, a little
+ * further out.
+ */
 .home-grid.list > .home-card {
+  grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: 176px minmax(0, 1fr) auto;
-  gap: 18px;
+  grid-template-columns: subgrid;
+  grid-auto-flow: dense;
   align-items: center;
-  padding: 8px 16px 8px 8px;
+  margin: 0 -8px;
+  padding: 7px 8px;
   border-radius: 12px;
-  background: var(--sr-s1);
   --cover: 16 / 9;
+}
+
+.home-grid.list > .home-card:is(:hover:not(.missing), :focus-within) {
+  background: var(--sr-s1);
 }
 
 .home-grid.list .home-card-open {
@@ -509,14 +561,15 @@
 }
 
 .home-grid.list .home-cover-words {
-  padding: 10px 12px;
+  padding: 6px 8px;
   font-size: 11px;
-  line-height: 18px;
+  line-height: 16px;
 }
 
 .home-grid.list .home-card-tools {
   position: static;
-  order: 1;
+  grid-column: 7;
+  margin-left: 24px;
 }
 
 .home-grid.list .home-round {
@@ -524,7 +577,60 @@
 }
 
 .home-grid.list .home-card-foot {
-  margin: 0;
+  grid-column: 2 / 7;
+  margin: 0 0 0 18px;
+  row-gap: 4px;
+}
+
+/* Its notes end the line of its name, or go under that where both do not fit. */
+.home-grid.list .home-card-title {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  min-width: 0;
+}
+
+.home-grid.list .home-card-name {
+  flex: 1 1 auto;
+}
+
+.home-grid.list .home-card-notes {
+  flex-basis: auto;
+}
+
+@media (min-width: 981px) {
+  .home-grid.list .home-card-foot {
+    display: contents;
+  }
+
+  .home-grid.list .home-card-title {
+    grid-column: 2;
+    margin-left: 18px;
+  }
+
+  /* One whose folder is gone has no more to tell, and no tools: its notes end the row. */
+  .home-grid.list .home-card-open + .home-card-foot > .home-card-title {
+    grid-column: 2 / -1;
+  }
+
+  .home-grid.list .home-fact {
+    grid-column: 4;
+    margin-left: 24px;
+  }
+
+  .home-grid.list .home-fact.episodes {
+    grid-column: 3;
+  }
+
+  .home-grid.list .home-fact.videos {
+    grid-column: 5;
+  }
+
+  .home-grid.list time.home-fact {
+    grid-column: 6;
+  }
 }
 
 /* ---- Narrower windows ---- */
@@ -575,10 +681,6 @@
 
   .home-grid > :nth-child(n) {
     grid-column: span 6;
-  }
-
-  .home-grid.list > .home-card {
-    grid-template-columns: 112px minmax(0, 1fr) auto;
   }
 }
 

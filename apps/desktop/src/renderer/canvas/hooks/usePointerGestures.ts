@@ -501,7 +501,9 @@ export function usePointerGestures(input: Gestures) {
     if (!holds(store.state, 'edit')) toast(ASK_TO_EDIT)
     else if (renamed) store.set({ renameNode: renamed })
     else if (id) enterEdit(id)
-    else startDraft(toWorld(view.camera, local(e)))
+    // A press leaves the new picture being written. One still there, as the kernel did not make it, stays as it is:
+    // another would take its place.
+    else if (!draftRef.current) startDraft(toWorld(view.camera, local(e)))
   }
 
   return {

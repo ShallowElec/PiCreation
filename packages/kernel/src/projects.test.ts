@@ -320,6 +320,12 @@ it('refuses to trash a project while it is copied to another disk, saying it mov
   expect(said).toBe(MOVING_NOW)
 })
 
+it('refuses to trash a project while an export reads it, and trashes it after', async () => {
+  const a = await project(join(folder, 'A'))
+  const said = await library.exporting(a, () => library.trash(a, OWNER).catch((error: unknown) => (error as Error).message))
+  expect([said, await library.trash(a, OWNER)]).toEqual(['请等待导出完成', { batch: expect.stringMatching(/^A-/) }])
+})
+
 it.each([
   ['a project outside the projects folder', () => join(root, 'elsewhere', 'C')],
   ['the trash', () => join(folder, '.trash')],
@@ -463,6 +469,14 @@ const ELSEWHERE_LOCK = '4242\nanother-machine\n0\n工作室\n'
 it.each([
   ['the open one', async () => (open = await project(join(folder, 'A')))],
   ['one no longer there', () => Promise.resolve(join(folder, 'Gone'))],
+  [
+    'one an export reads',
+    async () => {
+      const a = await project(join(folder, 'A'))
+      void library.exporting(a, () => new Promise(() => undefined))
+      return a
+    },
+  ],
   [
     'one another computer has open',
     async () => {

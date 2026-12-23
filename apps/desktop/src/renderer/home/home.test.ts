@@ -1,4 +1,4 @@
-import type { ProjectSummary } from '@picreation/kernel/shared/api'
+import { libraryThumbUrl, thumbUrl, type ProjectSummary } from '@picreation/kernel/shared/api'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { State } from '../store'
 import {
@@ -26,13 +26,15 @@ afterEach(() => vi.unstubAllGlobals())
 
 const emptyDoc = { nodes: {}, edges: {} }
 
-type HomeState = Pick<State, 'principal' | 'server'>
+type HomeState = Pick<State, 'principal' | 'server' | 'toRemove'>
 type StartOptions = Parameters<typeof shouldStartOnHome>[1]
 
 const baseState = (): HomeState => ({
   principal: { id: 'owner', name: '本机', kind: 'person', scopes: ['view', 'edit', 'run', 'own'] },
   server: undefined,
+  toRemove: null,
 })
+const toRemove = { key: 'b', dir: '/projects/b', name: '旧稿', forget: false, keyed: false }
 
 const baseOptions: StartOptions = { pathname: '/', imported: false, switched: false }
 
@@ -54,6 +56,13 @@ it.each<[string, Partial<HomeState>, Partial<StartOptions>, boolean]>([
   ['explicit server project URL goes straight to canvas', {}, { pathname: '/p/0123456789abcdef/' }, false],
   ['freshly imported project or sample board goes straight to canvas', {}, { imported: true }, false],
   ['reload triggered by switching or creating a project goes straight to canvas', {}, { switched: true }, false],
+  ['switch made to delete the project before lands on home', { toRemove }, { switched: true }, true],
+  [
+    'server project opened to delete the one before lands on home',
+    { toRemove, server: { name: '机房', role: 'member' } },
+    { pathname: '/p/0123456789abcdef/' },
+    true,
+  ],
 ])('startup landing: %s', (_, statePatch, optPatch, expected) => {
   expect(shouldStartOnHome({ ...baseState(), ...statePatch }, { ...baseOptions, ...optPatch })).toBe(expected)
 })
@@ -87,8 +96,8 @@ it('shows the open project by the name another window gave it, while this page h
 
 it('picks the open project thumbUrl or libraryThumbUrl for closed projects and null when missing', () => {
   const cover = 'abc.png'
-  expect(coverThumbUrl(summary({ open: true, cover }), 1024)).toBe('thumbs/1024/abc.png')
-  expect(coverThumbUrl(summary({ open: false, key: 'k9', cover }), 512)).toBe('library/k9/thumbs/512/abc.png')
+  expect(coverThumbUrl(summary({ open: true, cover }), 1024)).toBe(thumbUrl(cover, 1024))
+  expect(coverThumbUrl(summary({ open: false, key: 'k9', cover }), 512)).toBe(libraryThumbUrl('k9', cover, 512))
   expect(coverThumbUrl(summary({ missing: true, cover }), 512)).toBeNull()
   expect(coverThumbUrl(summary(), 512)).toBeNull()
 })
@@ -126,6 +135,21 @@ it('sorts by name as it is read, by when each was made, or leaves them as last o
   expect(named('name')).toEqual(['八月列车', '第 2 集', '第 10 集'])
   expect(named('created')).toEqual(['第 2 集', '八月列车', '第 10 集'])
   expect(named('opened')).toEqual(['第 10 集', '第 2 集', '八月列车'])
+})
+
+it.each([
+  ['opened', ['雾港', '八月列车', '旧稿 2', '旧稿 1', '旧稿 3']],
+  ['name', ['八月列车', '雾港', '旧稿 1', '旧稿 2', '旧稿 3']],
+  ['created', ['雾港', '八月列车', '旧稿 3', '旧稿 1', '旧稿 2']],
+] as const)('puts the projects whose folder is gone after the others, in the order chosen: %s', (sort, names) => {
+  const projects = [
+    summary({ name: '旧稿 2', created: 4, missing: true }),
+    summary({ name: '雾港', created: 3 }),
+    summary({ name: '旧稿 1', created: 5, missing: true }),
+    summary({ name: '八月列车', created: 1 }),
+    summary({ name: '旧稿 3', created: 6, missing: true }),
+  ]
+  expect(sortProjects(projects, sort).map((p) => p.name)).toEqual(names)
 })
 
 it.each([

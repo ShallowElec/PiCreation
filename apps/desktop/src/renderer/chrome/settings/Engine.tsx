@@ -464,10 +464,11 @@ function CardAction({ label, expanded, onClick, children }: { label: string; exp
 /**
  * A backend that runs on this machine: what it is for, as its plugin says, where it stands, what it runs on, and what
  * to do with it. Opened for its plugin (`wanted`), as from 插件 to fill in where its engine runs, its settings show
- * unfolded. Its 安装 is the bright one only for the `lead` engine to install; the engine the machine's start runs on
- * is marked 推荐 (`recommended`). An engine the person may run themselves, as its plugin takes its address, offers 连接
- * while it is not reached, beside 安装 where the app can install it too; once they gave its address, 连接 is the bright
- * one, as reaching the engine they run is the next step, not installing another.
+ * unfolded, or its runtimes when it is opened for one of them (`runtimeAt`). Its 安装 is the bright one only for the
+ * `lead` engine to install; the engine the machine's start runs on is marked 推荐 (`recommended`). An engine the person
+ * may run themselves, as its plugin takes its address, offers 连接 while it is not reached, beside 安装 where the app can
+ * install it too; once they gave its address, 连接 is the bright one, as reaching the engine they run is the next step,
+ * not installing another.
  */
 function EngineCard({
   store,
@@ -487,7 +488,10 @@ function EngineCard({
   recommended: boolean
 }) {
   const configurable = (plugin?.settings.length ?? 0) + (plugin?.credentials.length ?? 0) > 0
-  const [open, setOpen] = useState<'logs' | 'runtimes' | 'more' | null>(wanted && configurable ? 'more' : null)
+  const entries = useStore(store, (s) => s.contributions.entries)
+  const runtimes = useStore(store, (s) => s.components).filter((c) => uses(entries, b, c))
+  const forRuntime = useStore(store, (s) => wanted && runtimes.some((c) => c.id === s.place.setting))
+  const [open, setOpen] = useState<'logs' | 'runtimes' | 'more' | null>(forRuntime ? 'runtimes' : wanted && configurable ? 'more' : null)
   const toggle = (part: 'logs' | 'runtimes' | 'more') => setOpen(open === part ? null : part)
   // Why an engine of the person's own cannot be reached is news only once they set it up or ask it to connect.
   const [connecting, setConnecting] = useState(plugin?.credentials.some((c) => c.saved) ?? false)
@@ -504,8 +508,6 @@ function EngineCard({
   const addressed = plugin?.credentials.some((c) => c.type === 'text') ?? false
   const reaches = plugin?.credentials.some((c) => c.type === 'text' && c.saved) ?? false
   const connects = state === 'unset' || (state === 'absent' && addressed)
-  const entries = useStore(store, (s) => s.contributions.entries)
-  const runtimes = useStore(store, (s) => s.components).filter((c) => uses(entries, b, c))
   const components = runtimes.filter((c) => c.owner === b.plugin)
   const sections = useSections(store)
   // It installs builds it could not list, as when the releases did not come: the card says why and offers to list them

@@ -2,7 +2,7 @@
  * Where the camera is and where it can go: the view menu (zoom, fitting, the groups in turn, back and forward, the saved
  * views, tidying), which the zoom pill in the bottom-right corner opens, and the pill itself.
  */
-import { useCallback, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
+import { useCallback, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { readFrame } from '@picreation/kernel/shared/frame'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { savedViews } from '@picreation/kernel/shared/savedView'
@@ -192,7 +192,10 @@ function SavedViews({
   )
 }
 
-/** A name being edited: Enter or leaving the field keeps it, Esc puts the old one back and keeps the panel open. */
+/**
+ * A name being edited: Enter or leaving the field keeps it, Esc puts the old one back and keeps the panel open. `done`
+ * also hears whether one of these keys ended it: the keyboard's focus is then nowhere until someone puts it somewhere.
+ */
 export function RenameField({
   name,
   label,
@@ -202,8 +205,13 @@ export function RenameField({
   name: string
   label: string
   maxLength?: number
-  done: (name: string) => void
+  done: (name: string, keyed: boolean) => void
 }) {
+  const keyed = useRef(false)
+  const end = (field: HTMLInputElement) => {
+    keyed.current = true
+    field.blur()
+  }
   return (
     <input
       className="rename"
@@ -212,14 +220,18 @@ export function RenameField({
       maxLength={maxLength}
       autoFocus
       onFocus={(e) => e.currentTarget.select()}
-      onBlur={(e) => done(e.currentTarget.value.trim())}
+      onBlur={(e) => done(e.currentTarget.value.trim(), keyed.current)}
       onKeyDown={(e) => {
-        if (isEnter(e)) e.currentTarget.blur()
+        if (isEnter(e)) {
+          // The rest of the key press goes to what has the focus by then, and would press it.
+          e.preventDefault()
+          end(e.currentTarget)
+        }
         if (e.key === 'Escape') {
           // Esc here only ends the edit: the panel and the canvas, which take it from the window too, must not see it.
           e.stopPropagation()
           e.currentTarget.value = name
-          e.currentTarget.blur()
+          end(e.currentTarget)
         }
       }}
     />

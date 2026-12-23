@@ -1,6 +1,6 @@
 /**
- * One project on the project page: its picture, which opens it, its name, what it holds and when it was last changed,
- * and its menu.
+ * One project on the project page: its picture, its name, what it holds and when it was last changed, and its menu. A
+ * click anywhere on it but on a control of its own opens it.
  */
 import type { ProjectSummary } from '@picreation/kernel/shared/api'
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
@@ -61,9 +61,9 @@ function Cover({ project: p }: { project: ProjectSummary }) {
   )
 }
 
-/** A number by its icon, which its tip and what is read out put in words. */
-const Fact = ({ mark, tip, children }: { mark: ReactNode; tip: string; children: ReactNode }) => (
-  <span className="home-fact" role="img" aria-label={tip} data-tip={tip}>
+/** A number by its icon, which its tip and what is read out put in words. `kind` has the list keep each in its column. */
+const Fact = ({ kind, mark, tip, children }: { kind: string; mark: ReactNode; tip: string; children: ReactNode }) => (
+  <span className={`home-fact ${kind}`} role="img" aria-label={tip} data-tip={tip}>
     {mark}
     {children}
   </span>
@@ -91,23 +91,27 @@ function Facts({ project: p }: { project: ProjectSummary }) {
   return (
     <>
       {p.episodes !== undefined && (
-        <Fact mark={<icon.Layers />} tip={`${p.episodes} 集`}>
+        <Fact kind="episodes" mark={<icon.Layers />} tip={`${p.episodes} 集`}>
           {p.episodes} 集
         </Fact>
       )}
       {p.shots ? (
-        <Fact mark={<icon.Shots />} tip={`${p.shots} 个镜头${p.duration === undefined ? '' : `，时长 ${timeLeft(p.duration)}`}`}>
+        <Fact
+          kind="shots"
+          mark={<icon.Shots />}
+          tip={`${p.shots} 个镜头${p.duration === undefined ? '' : `，时长 ${timeLeft(p.duration)}`}`}
+        >
           {p.shots}
         </Fact>
       ) : (
         <>
           {pictures > 0 && (
-            <Fact mark={<icon.Picture />} tip={`${pictures} 张图片`}>
+            <Fact kind="pictures" mark={<icon.Picture />} tip={`${pictures} 张图片`}>
               {pictures}
             </Fact>
           )}
           {p.videos > 0 && (
-            <Fact mark={<icon.Film />} tip={`${p.videos} 段视频`}>
+            <Fact kind="videos" mark={<icon.Film />} tip={`${p.videos} 段视频`}>
               {p.videos}
             </Fact>
           )}
@@ -124,8 +128,10 @@ interface CardProps {
   organize(change: (current: HomeOrganization) => HomeOrganization): void
   open(): void
   removeGroup(name: string): void
-  /** Takes the project off the list, its folder left as it is. */
-  forget(): void
+  /** Deletes the project, or takes it off the list when its folder is elsewhere or gone. */
+  remove(): void
+  /** Why it cannot go now: what the person is to do first. */
+  held: string | undefined
   /** Lists the projects again. */
   refresh(): void
 }
@@ -254,11 +260,7 @@ function CardMenu({ card, rename, close, button }: { card: CardProps; rename(): 
               删除
             </Unavailable>
           ) : (
-            <Item
-              disabled={p.open}
-              tip={p.open ? '先打开其他项目' : undefined}
-              onClick={pick(() => (p.elsewhere ? card.forget() : void act.projects.trash(p, card.refresh).catch(act.failed)))}
-            >
+            <Item disabled={card.held !== undefined} tip={card.held} onClick={pick(card.remove)}>
               {p.elsewhere ? '从列表移除' : '删除'}
             </Item>
           )}
@@ -289,6 +291,7 @@ export function ProjectCard({
   const { store, project: p, organization, organize } = card
   const [renaming, setRenaming] = useState(false)
   const root = useRef<HTMLElement>(null)
+  const opener = useRef<HTMLButtonElement>(null)
   // A card that leaves the list with the keyboard's focus in it, as when its project is deleted, passes it to the card
   // beside it, or it would be nowhere. Not as the whole page goes, when each card would pass it on to the next.
   useLayoutEffect(() => {
@@ -303,23 +306,21 @@ export function ProjectCard({
   }, [store, loseKeys])
   const key = homeProjectKey(p)
   const favorite = organization.favorites.includes(key)
-  const rename = (name: string) => {
+  const wholeName = p.elsewhere ? `${p.name}（外部）` : p.name
+  const rename = (name: string, keyed: boolean) => {
     setRenaming(false)
+    if (keyed) opener.current?.focus()
     if (name && name !== p.name) void act.projects.rename(store, p, name).then(card.refresh, act.failed)
   }
   return (
-    <article className="home-card" ref={root}>
-      <button
-        type="button"
-        className="home-card-open"
-        aria-label={`打开「${p.name}」`}
-        disabled={busy || Boolean(p.missing)}
-        onClick={card.open}
-      >
+    <article className={p.missing ? 'home-card missing' : 'home-card'} ref={root} onClick={renaming ? undefined : card.open}>
+      {/* What the keys open it by. A click on it is the card's, as one beside it is. */}
+      <button ref={opener} type="button" className="home-card-open" aria-label={`打开「${p.name}」`} disabled={busy || Boolean(p.missing)}>
         <Cover project={p} />
       </button>
       {!p.missing && (
-        <div className="home-card-tools">
+        // A click on one of these is not the card's, nor is one in the menu, which React hears here too.
+        <div className="home-card-tools" onClick={(e) => e.stopPropagation()}>
           <MenuButton
             look="home-round"
             label={`更多操作：${p.name}`}
@@ -341,37 +342,37 @@ export function ProjectCard({
         </div>
       )}
       <div className="home-card-foot">
-        <div className="home-card-row">
+        <div className="home-card-title">
           {renaming ? (
             <RenameField name={p.name} label="项目名称" done={rename} />
           ) : (
-            <h2 className="home-card-name" data-tip={p.elsewhere ? `${p.name}（外部）` : p.name}>
+            <h2 className="home-card-name" data-tip={wholeName} aria-description={wholeName}>
               {p.name}
             </h2>
           )}
-          {!p.missing && !p.problem && <Facts project={p} />}
-          {!p.missing && p.modified > 0 && (
-            <time className="home-fact" dateTime={new Date(p.modified).toISOString()} data-tip={`修改于 ${dateTime(p.modified)}`}>
-              {changedText(p.modified)}
-            </time>
+          {(p.missing || p.problem || p.owner) && (
+            <div className="home-card-notes">
+              {(p.missing || p.problem) && <Status tone="danger">{p.missing ? '找不到文件夹' : p.problem}</Status>}
+              {/* Another person's is theirs to find again or to take off the list. */}
+              {p.missing && !p.owner && (
+                <>
+                  <button type="button" className="btn small" onClick={locate}>
+                    重新定位
+                  </button>
+                  <button type="button" className="btn small" disabled={card.held !== undefined} data-tip={card.held} onClick={card.remove}>
+                    从列表移除
+                  </button>
+                </>
+              )}
+              <Shared project={p} />
+            </div>
           )}
         </div>
-        {(p.missing || p.problem || p.owner) && (
-          <div className="home-card-row notes">
-            {(p.missing || p.problem) && <Status tone="danger">{p.missing ? '找不到文件夹' : p.problem}</Status>}
-            {/* Another person's is theirs to find again or to take off the list. */}
-            {p.missing && !p.owner && (
-              <>
-                <button type="button" className="btn small" onClick={locate}>
-                  重新定位
-                </button>
-                <button type="button" className="btn small" onClick={card.forget}>
-                  从列表移除
-                </button>
-              </>
-            )}
-            <Shared project={p} />
-          </div>
+        {!p.missing && !p.problem && <Facts project={p} />}
+        {!p.missing && p.modified > 0 && (
+          <time className="home-fact" dateTime={new Date(p.modified).toISOString()} data-tip={`修改于 ${dateTime(p.modified)}`}>
+            {changedText(p.modified)}
+          </time>
         )}
       </div>
     </article>

@@ -8,8 +8,10 @@ import { chineseIssues } from '@picreation/plugin-api/issues'
 import { StrictMode, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { logFrom } from './actions/commands'
-import { importedReport } from './actions/projects'
+import { hearDraft } from './actions/image'
+import { hearExports, importedReport } from './actions/projects'
 import { Canvas } from './canvas/Canvas'
+import { AwaitedPicture } from './canvas/hooks/useAwaitedStart'
 import { Navigation } from './canvas/navigation'
 import { View } from './canvas/view'
 import { useViewReport } from './canvas/viewReport'
@@ -73,6 +75,7 @@ function App({ store }: { store: Store }) {
         </Stage>
         <Corners store={store} view={view} navigation={navigation} />
       </CollaborationProvider>
+      {(home || workspace !== 'canvas') && <AwaitedPicture store={store} />}
       <ExportRecord store={store} />
       <FileBrowser root={root} />
       <ConnectionNotice online={online} paused={paused} reconnect={reconnect} />
@@ -98,6 +101,8 @@ store.set({ quietSample: imported?.sample === true })
 // leads to opens on it.
 logFrom(store)
 followExports(store, localStorage)
+hearExports()
+hearDraft(store)
 let updating = ''
 // Motion preferences reach every animation through one module; CSS reads whether anything moves from the page. The
 // shell hears the update preferences only when they change, since telling it starts a check.

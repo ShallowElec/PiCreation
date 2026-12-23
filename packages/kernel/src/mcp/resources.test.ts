@@ -51,7 +51,7 @@ function setup() {
       call: async (): Promise<ToolResult> => ({ text: 'p1', images: [{ asset: open.id, ...(await downscale(path(open.id))) }] }),
       taskTurn: () => 'turn',
     },
-    assetPath: (id) => (ASSET_ID.test(id) ? path(id) : null),
+    assetPath: async (id) => (ASSET_ID.test(id) ? path(id) : null),
   })
 }
 

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { lies, photo, UPRIGHT } from '../fakePhoto'
 import { IMAGE, type ImageParams } from '../shared/image'
 import { TEXT } from '../shared/text'
 import type { ClientView } from '../shared/view'
@@ -108,5 +109,11 @@ describe('downscale', () => {
       width: outWidth,
       height: outHeight,
     })
+  })
+
+  it('shows a photo as the page does, not as the camera stored it', async () => {
+    const file = join(dir, 'photo.jpg')
+    await photo(6).jpeg().toFile(file)
+    expect(await lies(Buffer.from((await downscale(file)).data, 'base64'))).toEqual(UPRIGHT)
   })
 })

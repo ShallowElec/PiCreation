@@ -34,6 +34,7 @@ import type { DiskInfo, JoinInfo, SignedOutWhy } from '@picreation/kernel/shared
 import { recipeSchema, runnableModels, type Recipe } from '@picreation/kernel/shared/image'
 import type { DownloadsState, ModelsState } from '@picreation/kernel/shared/models'
 import type { UpdateState } from '../shared/shell'
+import type { Draft } from './actions/image'
 import { backgroundKey, DEFAULT_BACKGROUND, restoreBackground, type CanvasBackground } from './background'
 import { api, client, onConnection, start } from './bridge'
 import { followGateway } from './gateway'
@@ -45,7 +46,7 @@ import { toast } from './toast'
 
 /** A start asked for while nothing could run, which a new picture waits on to run (`State.awaitingStart`). */
 export interface AwaitedStart {
-  /** Which ask it is, so the kernel's answer to an earlier one marks no later one. */
+  /** Which ask it is, so the kernel's answer to an earlier one marks no later one; 0 for one of the page before this. */
   ask: number
   /** The kernel's answer to the ask: none yet, taken, or refused before anything was queued. */
   call: 'asking' | 'taken' | 'failed'
@@ -70,6 +71,17 @@ export interface StartDraft {
   picked?: boolean | undefined
   /** The model they picked for this computer to start with under 其他模型, by the id of what it is offered. */
   offer?: string | undefined
+}
+
+/** A project deleted while it was the open one, or only taken off the list with `forget` (`State.toRemove`). */
+export interface ToRemove {
+  /** As it was listed, for what the project page keeps of it (`homeProjectKey`). */
+  key: string
+  dir: string
+  name: string
+  forget: boolean
+  /** It was done by the keyboard, whose focus goes on among the cards left. */
+  keyed: boolean
 }
 
 export interface State {
@@ -145,8 +157,8 @@ export interface State {
   /** The empty canvas shows the ways to start, as nothing can make a picture yet (canvas/Starters.tsx). */
   firstRun: boolean
   /**
-   * What was written and chosen on the empty canvas, so another page shown in between loses none of it. Not saved in the
-   * project; this window keeps words for when it is opened again (`keepStart`).
+   * What was written and chosen on the empty canvas, so another page shown in between loses none of it, until a picture
+   * is made of it. Not saved in the project; this window keeps words for when it is opened again (`keepStart`).
    */
   start: StartDraft
   /**
@@ -158,6 +170,11 @@ export interface State {
   openSearch: boolean
   /** The independent Projects Home page is shown in place of the canvas. */
   home: boolean
+  /**
+   * The project this window had open as the person deleted it on the project page. Only one that is not open can go, so
+   * that page, loaded anew with another open, takes it from here and deletes it.
+   */
+  toRemove: ToRemove | null
   /** The active project workspace. */
   workspace: Workspace
   /**
@@ -265,10 +282,22 @@ export interface State {
   /**
    * A way to start asked for while nothing could run (`StartWays`), which the new picture being written waits on, or the
    * picture it became as a press away kept it: its card shows the start coming along, and it runs once, as the person
-   * asked, once something can run. Cleared once it has, as 关闭 closes the new picture, or as the new picture goes without
-   * becoming one.
+   * asked, once something can run, whichever page shows then (`useAwaitedStart`). This window keeps a picture's for when
+   * the project is opened again (`keepStart`). Cleared once it has run, as 关闭 closes the new picture, or as the new
+   * picture goes without becoming one.
    */
   awaitingStart: AwaitedStart | null
+  /**
+   * A new picture being written that is no picture yet and shows nowhere, for the canvas to go on with (`useDraft`): the
+   * page went before it was made, the kernel has yet to answer for the one before it (`askedDraft`), or something else
+   * shows over the canvas. Not saved in the project; this window keeps it (`keepStart`).
+   */
+  keptDraft: Draft | null
+  /**
+   * The new picture the kernel was asked for last, until it is made or the canvas goes on with it, which this window
+   * keeps beside `keptDraft`: a page that loads before the kernel answers never hears the answer (`hearDraft`).
+   */
+  askedDraft: Draft | null
   /**
    * The page opened the sample board the app came with and no card of it has been run yet: while nothing can run,
    * what its pictures lack waits to be told until the person runs one (`quietSample`).
@@ -438,6 +467,7 @@ export class Store {
       search: '',
       openSearch: false,
       home: false,
+      toRemove: null,
       workspace: 'canvas',
       panels: {},
       unsent: {},
@@ -474,6 +504,8 @@ export class Store {
       sweeping: null,
       needsAsked: null,
       awaitingStart: null,
+      keptDraft: null,
+      askedDraft: null,
       quietSample: false,
       writePrompt: null,
       promptDraft: null,
@@ -570,19 +602,26 @@ export class Store {
     })
   }
 
-  /** Takes the whole session again, after the page may have missed changes; changes made meanwhile still count. */
+  /**
+   * Takes the whole session again, after the page may have missed changes; changes made meanwhile still count. With
+   * another project open by now, the page loads anew with that one instead.
+   */
   async reload(): Promise<void> {
-    this.#held = []
+    const held: Update[] = []
+    this.#held = held
     // The kernel may have restarted, its revisions counting from 0 again; the session taken now has whatever the page's
     // commands made before, and commands from here on count anew.
     sent = 0
     try {
       // The machines too may have changed while the connection was lost: a page that shows them asks again.
       const session = await api.session()
+      if (session.project.dir !== this.#state.project.dir) return loadNext('', this.#state.home)
       const changedPerson = backgroundKey(session.principal) !== backgroundKey(this.#state.principal)
       this.set({
         ...fromSession(session),
-        ...(changedPerson ? { background: { ...DEFAULT_BACKGROUND }, start: {}, unsent: {} } : {}),
+        ...(changedPerson
+          ? { background: { ...DEFAULT_BACKGROUND }, start: {}, awaitingStart: null, keptDraft: null, askedDraft: null, unsent: {} }
+          : {}),
         machines: null,
       })
       if (changedPerson)
@@ -590,9 +629,11 @@ export class Store {
       // Missed with the rest while the connection was lost.
       void this.takeAgent().catch((error: unknown) => console.error('[agent] could not read its state:', error))
     } finally {
-      const held = this.#held
-      this.#held = null
-      for (const update of held) this.update(update)
+      // Taken again meanwhile, as where the connection came back before this one's call failed, the later one holds them.
+      if (this.#held === held) {
+        this.#held = null
+        for (const update of held) this.update(update)
+      }
     }
   }
 }
@@ -648,17 +689,17 @@ export const keepPanels = (store: Store, storage: DeviceStorage): void =>
       : undefined,
   )
 
-/** What a page's own copy of something is kept by for each project: its folder, or its name at a page not told that. */
-const projectKey = ({ dir, owner, name }: State['project']): string => dir || JSON.stringify([owner, name])
+/** Under which name a device keeps `what` of the open project: by its folder, or by its name at a page not told that. */
+export const projectKey = (what: string, { project: { dir, owner, name } }: Pick<State, 'project'>): string =>
+  `picreation.${what}:${dir || JSON.stringify([owner, name])}`
 
 /** Keeps the episode and cuts open on this device for each project. */
-export function keepOpened(store: Store, storage: DeviceStorage): void {
-  keep(store, storage, `picreation.opened:${projectKey(store.state.project)}`, 'opened', (kept) => openedSchema.safeParse(kept).data)
-}
+export const keepOpened = (store: Store, storage: DeviceStorage): void =>
+  keep(store, storage, projectKey('opened', store.state), 'opened', (kept) => openedSchema.safeParse(kept).data)
 
 /** Keeps the shot selected for this visit to each project, as the page loads anew with every project it opens. */
 export function keepShot(store: Store, storage: DeviceStorage): void {
-  const key = `picreation.shot.${projectKey(store.state.project)}`
+  const key = projectKey('shot', store.state)
   // Empty once the person let go of it, which is not the same as never having chosen one.
   const kept = storage.getItem(key)
   if (kept !== null) store.set({ focusShot: kept || null })
@@ -690,11 +731,8 @@ export function shotAmong<T extends { id: string }>({ focusShot, workspace }: St
   return shots.find(({ id }) => id === at)
 }
 
-/** Where a window keeps what was written on the empty canvas of the project in `dir`. */
+/** Where a window keeps how the person started the project in `dir` (`keepStart`). */
 const startKey = (dir: string) => `picreation.start.${dir}`
-
-/** Where a window keeps what was typed and not sent beside the pages of `project`, by its `projectKey`. */
-const unsentKey = (project: string) => `picreation.unsent.${project}`
 
 type VisitStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
@@ -702,31 +740,52 @@ type VisitStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 const personOf = ({ principal }: State) => principal.account ?? principal.id
 
 /**
- * Takes what `storage` kept of what the person wrote on the open project's empty canvas (`State.start`), then keeps it
- * there as it changes, while it holds words: the page loads anew with each project it opens, and they are there again
- * when the person comes back to this one, as from the sample. A project without words is cleared away then, and a new
- * one may get its folder.
+ * Takes what `storage` kept of how the person started the open project, then keeps it there as it changes: what they
+ * wrote on its empty canvas (`State.start`), while that holds words, the start its picture waits on
+ * (`State.awaitingStart`), and the new pictures that are not made yet (`State.keptDraft`, `State.askedDraft`). The page
+ * loads anew with each project it opens, and all of it is there again when the person comes back to this one, as from
+ * the sample. A project without words is cleared away then, and a new one may get its folder.
  */
 export function keepStart(store: Store, storage: VisitStorage): void {
   const key = startKey(store.state.project.dir)
-  const { by, recipe, picked, offer } = JSON.parse(storage.getItem(key) ?? '{}') as StartDraft & { by?: string }
+  const { by, recipe, picked, offer, awaited, draft, asked } = JSON.parse(storage.getItem(key) ?? '{}') as StartDraft & {
+    by?: string
+    awaited?: AwaitedStart
+    draft?: Draft
+    asked?: Draft
+  }
   if (by === personOf(store.state)) {
     // One an older version of the app wrote may not fit this one.
     const read = recipeSchema.safeParse(recipe)
-    store.set({ start: { ...(read.success && { recipe: read.data, picked }), offer } })
+    const [keptDraft, askedDraft] = [draft, asked].map((left) => {
+      const { success, data } = recipeSchema.safeParse(left?.recipe)
+      return left && success ? { ...left, recipe: data } : null
+    }) as [Draft | null, Draft | null]
+    store.set({ start: { ...(read.success && { recipe: read.data, picked }), offer }, keptDraft, askedDraft })
+    // The kernel answers an ask to the page that made it, which has gone. One a new picture waited on goes with that
+    // picture, or the next one written would wait on it instead.
+    if (awaited && (awaited.picture || keptDraft || askedDraft))
+      store.set({ awaitingStart: { ...awaited, ask: 0, call: awaited.call === 'failed' ? 'failed' : 'taken' } })
   }
-  let last = store.state.start
+  let { start, awaitingStart, keptDraft, askedDraft } = store.state
   store.subscribe(() => {
-    if (store.state.start === last) return
-    last = store.state.start
-    if (startWritten(store.state)) storage.setItem(key, JSON.stringify({ ...last, by: personOf(store.state) }))
+    const now = store.state
+    if (now.start === start && now.awaitingStart === awaitingStart && now.keptDraft === keptDraft && now.askedDraft === askedDraft) return
+    ;({ start, awaitingStart, keptDraft, askedDraft } = now)
+    const kept = {
+      ...(startWritten(now) && start),
+      ...(keptDraft && { draft: keptDraft }),
+      ...(askedDraft && { asked: askedDraft }),
+      ...(awaitingStart && { awaited: awaitingStart }),
+    }
+    if (Object.keys(kept).length) storage.setItem(key, JSON.stringify({ ...kept, by: personOf(store.state) }))
     else storage.removeItem(key)
   })
 }
 
 /** Takes what `storage` kept of what the person typed beside the open project's pages, then keeps it there as it changes. */
 export function keepUnsent(store: Store, storage: VisitStorage): void {
-  const key = unsentKey(projectKey(store.state.project))
+  const key = projectKey('unsent', store.state)
   const { by, unsent } = JSON.parse(storage.getItem(key) ?? '{}') as { by?: string; unsent?: State['unsent'] }
   if (by === personOf(store.state) && unsent) store.set({ unsent })
   let last = store.state.unsent
@@ -739,19 +798,22 @@ export function keepUnsent(store: Store, storage: VisitStorage): void {
 }
 
 /**
- * Drops the words this window keeps of the project in `dir`, deleted since: a new one may get its folder. What it returns
- * puts them back, for 撤销.
+ * Drops what this window keeps of the project in `dir`, deleted since: how it was started, and what was typed beside its
+ * pages. A new one may get its folder. What it returns puts it back, for 撤销.
  */
 export function dropStart(dir: string): () => void {
-  const kept = [startKey(dir), unsentKey(dir)].map((key) => [key, sessionStorage.getItem(key)] as const)
+  const kept = [startKey(dir), projectKey('unsent', { project: { name: '', dir } })].map(
+    (key) => [key, sessionStorage.getItem(key)] as const,
+  )
   for (const [key] of kept) sessionStorage.removeItem(key)
   return () => {
     for (const [key, words] of kept) if (words !== null) sessionStorage.setItem(key, words)
   }
 }
 
-/** Whether the empty canvas's field holds words, which only this page knows of. */
-export const startWritten = (state: Pick<State, 'start'>): boolean => !!state.start.recipe?.prompt.trim()
+/** Whether something is written for the project that only this page knows of: words on its empty canvas, or a new picture. */
+export const startWritten = (state: Pick<State, 'start' | 'keptDraft' | 'askedDraft'>): boolean =>
+  !!state.start.recipe?.prompt.trim() || state.keptDraft !== null || state.askedDraft !== null
 
 /**
  * Whether what the sample board's pictures lack waits to be told: on the page that opened it, until a card of it is
@@ -765,6 +827,13 @@ export const holds = (state: Pick<State, 'principal'>, scope: Scope): boolean =>
 
 /** Where a page keeps, over the reload, who opened the project it reloads into; per tab, as the reload is. */
 const SWITCHED_BY = 'picreation.switchedBy'
+/** Where it keeps with that whether the page it reloads into starts on the project page. */
+const ON_HOME = 'picreation.onHome'
+/** Where a page keeps, over the reload, what the next one is to remove (`State.toRemove`). */
+const TO_REMOVE = 'picreation.toRemove'
+
+/** Has the page that loads next, with another project open, remove `project`. */
+export const removeNext = (project: ToRemove): void => sessionStorage.setItem(TO_REMOVE, JSON.stringify(project))
 
 /** What this page asked for that opens a project and answers what the next page needs; reloading waits for it. */
 let opening: Promise<unknown> = Promise.resolve()
@@ -782,9 +851,21 @@ let reloading = false
 export const isReloading = () => reloading
 
 /**
+ * Loads the page anew with the project the kernel has open now, which then says that `by` opened it, if anyone, and shows
+ * its canvas, or the project page if `home`.
+ */
+function loadNext(by: string, home: boolean): void {
+  // An empty mark still tells the next load it switched projects.
+  sessionStorage.setItem(SWITCHED_BY, by)
+  sessionStorage.setItem(ON_HOME, String(home))
+  reloading = true
+  location.reload()
+}
+
+/**
  * Connects to the kernel: listens first and asks for the session second, so no change made in between is lost; changes
  * the session already contains are skipped by revision. When the connection comes back after a loss, the session is
- * taken again; when another project opens, the page loads anew.
+ * taken again; when another project opens, or was opened meanwhile, the page loads anew.
  */
 export async function connect(options: { imported?: boolean } = {}): Promise<Store> {
   const early: Update[] = []
@@ -804,15 +885,11 @@ export async function connect(options: { imported?: boolean } = {}): Promise<Sto
       },
     }),
   )
+  // Someone else's switch is told once the page has loaded, and leaves the project page showing: only a project opened
+  // from there goes to its canvas.
   api.on(
     'project',
-    ({ by, client: from }) =>
-      void opening.then(() => {
-        // Someone else's switch is told after the reload; an empty mark still tells the next load it switched projects.
-        sessionStorage.setItem(SWITCHED_BY, from !== client ? by : '')
-        reloading = true
-        location.reload()
-      }),
+    ({ by, client: from }) => void opening.then(() => (from === client ? loadNext('', false) : loadNext(by, store?.state.home === true))),
   )
   let earlyUpdates: UpdateState | null = null
   shell?.onUpdates((updates) => (store ? store.set({ updates }) : (earlyUpdates = updates)))
@@ -830,6 +907,8 @@ export async function connect(options: { imported?: boolean } = {}): Promise<Sto
     if (switchedBy) toast(`${switchedBy} 打开了另一个项目`)
   }
   const ready = new Store(session, updates)
+  ready.set({ toRemove: JSON.parse(sessionStorage.getItem(TO_REMOVE) ?? 'null') as ToRemove | null })
+  sessionStorage.removeItem(TO_REMOVE)
   keepFolds(ready, localStorage)
   keepPanels(ready, localStorage)
   keepOpened(ready, localStorage)
@@ -844,7 +923,7 @@ export async function connect(options: { imported?: boolean } = {}): Promise<Sto
     shouldStartOnHome(ready.state, {
       pathname: location.pathname ?? '',
       imported: options.imported === true,
-      switched: switchedBy !== null,
+      switched: switchedBy !== null && sessionStorage.getItem(ON_HOME) !== 'true',
     })
   )
     ready.set({ home: true })

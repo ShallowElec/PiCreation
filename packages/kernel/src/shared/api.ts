@@ -34,6 +34,7 @@ import { downloadsCalls } from './calls/downloads'
 import { filesCalls } from './calls/files'
 import { firstRunCalls } from './calls/firstRun'
 import { logsCalls } from './calls/logs'
+import { materialsCalls } from './calls/materials'
 import { modelsCalls } from './calls/models'
 import { pluginsCalls } from './calls/plugins'
 import { projectCalls } from './calls/project'
@@ -47,6 +48,7 @@ import type { ExportProgress, ShareInfo } from './delivery'
 import type { FilmJob } from './filmExport'
 import type { ProjectRole } from './gateway'
 import type { Input, Provenance, Recipe } from './image'
+import type { MaterialsState } from './materials'
 import type { DownloadsState, ModelSearch, ModelsState } from './models'
 import type { CallTable, ClientCalls } from './rpc'
 import type { FailedStep, Step } from './steps'
@@ -345,6 +347,8 @@ export interface Preferences {
   advanced: boolean
   /** The folder an export card saved to last, which its 保存到上次的文件夹 saves to again; empty until one has. */
   exportFolder: string
+  /** Exports show 「AI 生成」 on what a model made, as their AI 标识 was last left. */
+  aiMark: boolean
   /**
    * The projects folder before the person last changed it, whose projects 设置 offers to bring along until it holds none
    * or the person dismisses it; empty when there is none.
@@ -861,6 +865,7 @@ export const CALLS = {
   ...backendsCalls,
   ...pluginsCalls,
   ...modelsCalls,
+  ...materialsCalls,
   ...downloadsCalls,
   ...componentsCalls,
   ...filesCalls,
@@ -950,6 +955,8 @@ export const EVENTS = {
   /** New log lines, a few times a second at most. */
   log: machine<LogBatch>('admin'),
   models: machine<ModelsState>('view'),
+  /** How 素材库 stands, once a second at most while its files are read. */
+  materials: person<MaterialsState>('own'),
   /** The queue, a few times a second at most while something downloads. */
   downloads: machine<DownloadsState>('admin'),
   /** The remote machines, as `machinesList` answers, after any of them changed; none while `remoteMachines` is off. */
@@ -1022,10 +1029,17 @@ export interface Hello {
  */
 /** A picture, video or sound, served by the kernel with ranges for seeking; ids are hashes of the bytes, so the URL never changes what it shows. */
 export const assetUrl = (asset: string): string => `assets/${asset}`
-/** A WebP of an asset `width` pixels wide at most, for pictures shown small; made on first use and kept. */
-export const thumbUrl = (asset: string, width: ThumbWidth = 256): string => `thumbs/${width}/${asset}`
+/**
+ * A WebP of an asset `width` pixels wide at most, for pictures shown small; made on first use and kept. A browser keeps
+ * what an address showed for good, so `v` goes up when they are made otherwise: from 2 on, photos stand upright.
+ */
+export const thumbUrl = (asset: string, width: ThumbWidth = 256): string => `thumbs/${width}/${asset}?v=2`
 /** `thumbUrl` of a picture in another project of the last `listProjects`, which names that project by its `key`. */
-export const libraryThumbUrl = (key: string, asset: string, width: ThumbWidth): string => `library/${key}/thumbs/${width}/${asset}`
+export const libraryThumbUrl = (key: string, asset: string, width: ThumbWidth): string => `library/${key}/${thumbUrl(asset, width)}`
+/** The file `hash` of 素材库 (`MaterialTile.hash`), served as `assetUrl` serves an asset. */
+export const materialUrl = (hash: string): string => `materials/${hash}/file`
+/** A WebP of a picture of 素材库, as `thumbUrl` of an asset. */
+export const materialThumbUrl = (hash: string, width: ThumbWidth): string => `materials/${hash}/thumbs/${width}`
 /** An icon file of plugin `plugin` that its manifest or a site of it names, by its path in the plugin folder. */
 export const pluginIconUrl = (plugin: string, path: string): string =>
   `plugins/${encodeURIComponent(plugin)}/icons/${path.split('/').map(encodeURIComponent).join('/')}`

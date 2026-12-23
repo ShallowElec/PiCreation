@@ -1,4 +1,4 @@
-import type { EnvInfo, PluginInfo, RunState, Session } from '@picreation/kernel/shared/api'
+import { thumbUrl, type EnvInfo, type PluginInfo, type RunState, type Session } from '@picreation/kernel/shared/api'
 import type { Scope } from '@picreation/kernel/shared/auth'
 import { COLAB_LANE } from '@picreation/kernel/shared/calls/colab'
 import { defaultRecipe, IMAGE, type Freshness, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
@@ -234,9 +234,9 @@ it('a card keeps showing its thumbnail until the larger one it steps up to has d
   const page = mount(card(store))
   await page.settle()
   await page.settle(() => page.show(card(store, { thumb: 512 })))
-  expect(page.tagged('img').map((a) => a.src)).toEqual([`thumbs/256/${ASSET}`])
+  expect(page.tagged('img').map((a) => a.src)).toEqual([thumbUrl(ASSET, 256)])
   await page.settle(() => decoded.resolve())
-  expect(page.tagged('img').map((a) => a.src)).toEqual([`thumbs/512/${ASSET}`])
+  expect(page.tagged('img').map((a) => a.src)).toEqual([thumbUrl(ASSET, 512)])
 })
 
 /** Each connected input anchor of a card: its class, edge end, optional port-in and aria-label. */
@@ -2216,6 +2216,22 @@ it('a draft card mirrors formal input controls, drop zones, required blocking, a
     free: true,
     unknown: false,
   })
+})
+
+it('a draft that comes back with its words has the caret after them', async () => {
+  const page = mount(
+    <DraftCard
+      store={storeWith(picture({ recipe }))}
+      draft={{ at: { x: 0, y: 0 }, recipe: { ...recipe, prompt: '雾中灯塔' }, inputs: [] }}
+      rect={{ x: 0, y: 0, w: 360, h: 240 }}
+      change={() => undefined}
+      create={() => undefined}
+      cancel={() => undefined}
+      leave={() => undefined}
+    />,
+  )
+  await page.settle()
+  expect(page.caret()).toBe('雾中灯塔'.length)
 })
 
 it('a draft card folds its submission preview inside 更多设置 without repeating unlinked prompts on the card face', async () => {

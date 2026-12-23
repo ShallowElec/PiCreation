@@ -34,7 +34,12 @@ import { NOTHING } from './useScene'
 // commit, and `act` warns unless told it runs in a test. Finishing a draft blurs the focused element, which it tells
 // from other things on the page by `HTMLElement`.
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {}, innerWidth: 1600 })
+  vi.stubGlobal('window', {
+    HTMLIFrameElement: class {},
+    innerWidth: 1600,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('HTMLElement', class {})

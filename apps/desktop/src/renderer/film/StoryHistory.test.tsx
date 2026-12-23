@@ -51,7 +51,7 @@ const story: StoryDraft = {
 const suggestion = {
   id: 'idea',
   created: 1,
-  by: '外部助手',
+  by: '外部 Agent',
   title: '保留录音',
   source: '父亲的录音',
   anchor: { start: 8, end: 13 },
@@ -188,7 +188,7 @@ it('names external suggestions without exposing their token and keeps their sour
   proposed.episodes[0]!.suggestions = [external]
   const { page, Panel } = render({ film: proposed })
 
-  expect(page.text()).toContain('外部助手')
+  expect(page.text()).toContain('外部 Agent')
   expect(page.text()).not.toContain('secret-token')
   expect(page.said()).toContain('定位')
   expect(page.said()).not.toContain('重新解析')

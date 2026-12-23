@@ -377,7 +377,7 @@ export function ScriptWorkspace({
             {requestSelection && (
               <section className="script-request-panel" aria-label="请求分镜">
                 <p>选中 {requestSelection.text.length} 字和关联参考 · 仅返回建议</p>
-                {requestLoading && <small>正在读取已授权外部助手…</small>}
+                {requestLoading && <small>正在读取已授权的外部 Agent…</small>}
                 {requestError && (
                   <span role="alert">
                     {requestError}
@@ -388,7 +388,7 @@ export function ScriptWorkspace({
                 )}
                 {!requestLoading && !requestError && requestAgents?.length === 0 && (
                   <span>
-                    没有可用的外部助手
+                    没有可用的外部 Agent
                     <button type="button" className="story-btn xs quiet" onClick={onManageAgents}>
                       管理外部 Agent
                     </button>

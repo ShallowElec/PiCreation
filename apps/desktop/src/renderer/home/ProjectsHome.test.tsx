@@ -1,4 +1,6 @@
-import type { ProjectSummary, Session } from '@picreation/kernel/shared/api'
+import type { AgentState } from '@picreation/kernel/shared/agent'
+import { libraryThumbUrl, thumbUrl, type ProjectSummary, type RunState, type Session } from '@picreation/kernel/shared/api'
+import type { FilmJob } from '@picreation/kernel/shared/filmExport'
 import type { FirstRunInfo } from '@picreation/kernel/shared/firstRun'
 import type { Recipe } from '@picreation/kernel/shared/image'
 import type { ReactNode } from 'react'
@@ -11,9 +13,10 @@ import * as shell from '../shell'
 import { Store } from '../store'
 import { useToasts, type Toast } from '../toast'
 import { OnServer } from '../ui/labels'
+import { homeOrganizationKey, type HomeOrganization } from './home'
 import { ProjectsHome } from './ProjectsHome'
 
-const { storages, heard } = vi.hoisted(() => {
+const { storages } = vi.hoisted(() => {
   const storage = () => {
     const items = new Map<string, string>()
     return {
@@ -24,18 +27,12 @@ const { storages, heard } = vi.hoisted(() => {
     }
   }
   const [session, local] = [storage(), storage()]
-  /** What listens on the window, by the type of event. */
-  const heard: Record<string, Set<() => void>> = {}
-  vi.stubGlobal('window', {
-    HTMLIFrameElement: class {},
-    addEventListener: (type: string, listener: () => void) => void (heard[type] ??= new Set()).add(listener),
-    removeEventListener: (type: string, listener: () => void) => void heard[type]?.delete(listener),
-  })
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { HTMLIFrameElement: class {} }))
   vi.stubGlobal('location', { hostname: '127.0.0.1', pathname: '/' })
   vi.stubGlobal('sessionStorage', session)
   vi.stubGlobal('localStorage', local)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  return { storages: [session, local], heard }
+  return { storages: [session, local] }
 })
 
 vi.mock(import('../collaboration/Collaboration'), async (original) => ({ ...(await original()), useHosting: vi.fn(() => false) }))
@@ -90,6 +87,13 @@ function homeStore(over: object = {}) {
   return store
 }
 
+let toasts: Toast[] = []
+/** Reads the page's toasts, which the page itself does not show. */
+function Toasts() {
+  toasts = useToasts()
+  return null
+}
+
 it('shows each project by its cover, and goes back into the open one as it is', async () => {
   vi.spyOn(api, 'listProjects').mockResolvedValue([
     item({ dir: '/projects/lighthouse', name: '海边灯塔', open: true }),
@@ -101,7 +105,7 @@ it('shows each project by its cover, and goes back into the open one as it is', 
   await page.settle()
 
   expect(page.tagged('main')).toEqual([expect.objectContaining({ 'aria-label': '项目' })])
-  expect(page.tagged('img').map((img) => img.src)).toEqual(['library/k2/thumbs/512/a.png'])
+  expect(page.tagged('img').map((img) => img.src)).toEqual([libraryThumbUrl('k2', 'a.png', 512)])
 
   await page.click('打开「海边灯塔」')
   expect([store.state.home, open.mock.calls.length]).toEqual([false, 0])
@@ -132,6 +136,51 @@ it('opens another project, creates a new project, opens a folder and imports a b
   await fresh.settle()
   await fresh.click('新建项目')
   expect(create).toHaveBeenCalledOnce()
+})
+
+it.each([
+  ['its picture', 'home-card-open'],
+  ['its name', 'home-card-name'],
+  ['what it holds', 'home-fact'],
+  ['the room around them', 'home-card'],
+])('goes into a project by a click on %s', async (_, part) => {
+  vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true })])
+  const store = homeStore()
+  const page = mount(<ProjectsHome store={store} />)
+  await page.settle()
+
+  await page.fire('click', part)
+  expect(store.state.home).toBe(false)
+})
+
+it('does not go into a project by a click on its star, in its menu or in its name being changed', async () => {
+  vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true })])
+  const store = homeStore()
+  const page = mount(<ProjectsHome store={store} />)
+  await page.settle()
+
+  await page.click('收藏「海边灯塔」')
+  await page.click('更多操作：海边灯塔')
+  await page.fire('click', 'home-menu-facts')
+  await page.click('重命名')
+  await page.fire('click', 'rename')
+  expect(store.state.home).toBe(true)
+})
+
+it.each([
+  ['keeps the second click of a double-click from the canvas there by then', ['click 2', 'dblclick 2', 'click 1'], ['click 1']],
+  ['leaves the canvas a double-click of its own', ['click 1', 'click 2', 'dblclick 2'], ['click 1', 'click 2', 'dblclick 2']],
+])('going into the open project %s', async (_, clicks, reaching) => {
+  vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true })])
+  const page = mount(<ProjectsHome store={homeStore()} />)
+  await page.settle()
+
+  await page.fire('click', 'home-card')
+  const reached = clicks.filter((click) => {
+    const [type = '', count] = click.split(' ')
+    return window.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { detail: Number(count) }))
+  })
+  expect(reached).toEqual(reaching)
 })
 
 it('filters projects by search query and lets the user clear an empty search', async () => {
@@ -172,6 +221,8 @@ it('lists the open project once it holds something or has a name, and until then
 it.each<[string, (store: Store) => void]>([
   ['people are let into it', () => vi.mocked(useHosting).mockReturnValue(true)],
   ['its empty canvas holds words', (store) => store.set({ start: { recipe: { prompt: '海边的灯塔' } as Recipe } })],
+  ['a new picture is still being written in it', (store) => store.set({ keptDraft: { recipe: { prompt: '海边的灯塔' } } as act.Draft })],
+  ['the kernel has yet to make a picture in it', (store) => store.set({ askedDraft: { recipe: { prompt: '海边的灯塔' } } as act.Draft })],
 ])('lists the open project though it is empty, and makes another, while %s', async (_, holding) => {
   const empty = { name: '未命名项目', dir: '/projects/empty' }
   vi.spyOn(api, 'listProjects').mockResolvedValue([item({ ...empty, open: true, pictures: 0, bytes: 0, cover: undefined })])
@@ -219,7 +270,7 @@ it.each<[string, Partial<ProjectSummary>, string[]]>([
   const page = mount(<ProjectsHome store={homeStore()} />)
   await page.settle()
 
-  const facts = page.tagged('span').filter((span) => span.class === 'home-fact')
+  const facts = page.tagged('span').filter((span) => span.class?.startsWith('home-fact'))
   expect(facts.map((fact) => fact['aria-label'])).toEqual(told)
 })
 
@@ -252,17 +303,17 @@ it('leaves out a cover that fails to load, and shows a new image when the cover 
   const page = mount(<ProjectsHome store={store} />)
   await page.settle()
 
-  expect(page.tagged('img').map((img) => img.src)).toEqual([`thumbs/512/${a}`, `library/k2/thumbs/512/${b}`])
+  expect(page.tagged('img').map((img) => img.src)).toEqual([thumbUrl(a, 512), libraryThumbUrl('k2', b, 512)])
 
   // Trigger error on the first cover image; it goes while the second stays intact.
   await page.fire('error', 'home-cover-img')
-  expect(page.tagged('img').map((img) => img.src)).toEqual([`library/k2/thumbs/512/${b}`])
+  expect(page.tagged('img').map((img) => img.src)).toEqual([libraryThumbUrl('k2', b, 512)])
 
   // Updating the open project's cover replaces the broken fallback with the new thumbnail.
   await page.settle(() => {
     store.set({ doc: { nodes: { n2: imageNode('n2', c) }, edges: {} } })
   })
-  expect(page.tagged('img').map((img) => img.src)).toEqual([`thumbs/512/${c}`, `library/k2/thumbs/512/${b}`])
+  expect(page.tagged('img').map((img) => img.src)).toEqual([thumbUrl(c, 512), libraryThumbUrl('k2', b, 512)])
 
   // Break the current cover again, then switch to another project; both projects get fresh URLs and recover.
   await page.fire('error', 'home-cover-img')
@@ -272,7 +323,7 @@ it('leaves out a cover that fails to load, and shows a new image when the cover 
       doc: { nodes: { n3: imageNode('n3', d) }, edges: {} },
     })
   })
-  expect(page.tagged('img').map((img) => img.src)).toEqual([`thumbs/512/${d}`, `library/k1/thumbs/512/${a}`])
+  expect(page.tagged('img').map((img) => img.src)).toEqual([thumbUrl(d, 512), libraryThumbUrl('k1', a, 512)])
 })
 
 it('lets a project whose folder is gone leave the list', async () => {
@@ -330,7 +381,7 @@ const gone = { ...harbor, missing: true as const }
 it.each<[string, ProjectSummary, ProjectSummary, (page: ReturnType<typeof mount>) => Promise<void>]>([
   ['a project does not open', harbor, gone, (page) => page.click('打开「雾港」')],
   ['one whose folder is gone does not open from the folder picked', gone, harbor, (page) => page.click('重新定位')],
-  ['the person comes back to the window', harbor, gone, (page) => page.settle(() => heard['focus']?.forEach((listener) => listener()))],
+  ['the person comes back to the window', harbor, gone, (page) => page.settle(() => window.dispatchEvent(new Event('focus')))],
 ])('lists the projects again when %s', async (_, before, after, happen) => {
   const list = vi.spyOn(api, 'listProjects').mockResolvedValue([before])
   vi.spyOn(shell, 'pickPath').mockResolvedValue('/found/harbor')
@@ -345,14 +396,139 @@ it.each<[string, ProjectSummary, ProjectSummary, (page: ReturnType<typeof mount>
   expect(page.said().includes('重新定位')).toBe(after === gone)
 })
 
+it('has the next project of its own that can be opened take the place of the open one, to delete that', async () => {
+  vi.spyOn(api, 'listProjects').mockResolvedValue([
+    item({ open: true }),
+    item({ key: 'k4', dir: '/usb/film', name: '外盘的', missing: true, opened: 1 }),
+    item({ key: 'k5', dir: '/projects/broken', name: '坏稿', problem: '无法读取', opened: 2 }),
+    item({ key: 'k6', dir: '/srv/shared', name: '合作片', owner: '阿明', role: 'view', opened: 3 }),
+    { ...harbor, opened: 5 },
+    { ...old, opened: 4 },
+  ])
+  const open = vi.spyOn(api, 'openProject').mockResolvedValue(null)
+  const trash = vi.spyOn(api, 'trashProject')
+  // Held since the app was closed, a run is not under way.
+  const paused: RunState = { node: 'p', state: 'queued', kind: 'generate', paused: true }
+  const page = mount(<ProjectsHome store={homeStore({ runs: [paused] })} />)
+  await page.settle()
+
+  await page.click('更多操作：海边灯塔')
+  await page.click('删除')
+  await page.settle()
+  // Still this page's, the project is the next page's to delete.
+  expect([open.mock.calls, trash.mock.calls]).toEqual([[[old.dir]], []])
+})
+
+it.each<[string, (store: Store) => void, string]>([
+  ['people are let into it', () => vi.mocked(useHosting).mockReturnValue(true), '先结束协作'],
+  [
+    'a picture of it is being made',
+    (store) => store.set({ runs: new Map([['p', { node: 'p', state: 'running', kind: 'generate', progress: 0 }]]) }),
+    '先停止进行中的任务',
+  ],
+  ['the agent works on it', (store) => store.set({ agent: { running: [{}] } as AgentState }), '先停止进行中的任务'],
+  ['its film is being exported', (store) => store.set({ filmJob: { state: 'running' } as FilmJob }), '先停止进行中的任务'],
+  ['its film waits for others on its server', (store) => store.set({ filmJob: { state: 'queued' } as FilmJob }), '先停止进行中的任务'],
+])('keeps the open project, and says what to do first, while %s', async (_, holding, why) => {
+  vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true }), harbor])
+  const open = vi.spyOn(api, 'openProject').mockResolvedValue(null)
+  const store = homeStore()
+  holding(store)
+  const page = mount(<ProjectsHome store={store} />)
+  await page.settle()
+
+  await page.click('更多操作：海边灯塔')
+  await page.click('删除')
+  expect([page.tagged('button').some((b) => b['data-tip'] === why), open.mock.calls]).toEqual([true, []])
+})
+
+it.each([
+  ['deletes', false],
+  ['takes off the list', true],
+])('%s the project this window had open until now, whose card never shows, and brings it back with 撤销', async (_, forget) => {
+  let there = true
+  const list = vi.spyOn(api, 'listProjects').mockImplementation(() => Promise.resolve(there ? [harbor, old] : [harbor]))
+  const trash = vi.spyOn(api, 'trashProject').mockImplementation(() => {
+    there = false
+    return Promise.resolve({ batch: '旧稿-1' })
+  })
+  vi.spyOn(api, 'restoreProject').mockImplementation(() => {
+    there = true
+    return Promise.resolve()
+  })
+  const store = homeStore({ project: { name: harbor.name, dir: harbor.dir } })
+  store.set({ toRemove: { key: old.key, dir: old.dir, name: old.name, forget, keyed: false } })
+  const page = mount(
+    <>
+      <ProjectsHome store={store} />
+      <Toasts />
+    </>,
+  )
+  await page.settle()
+  expect([page.headings(), trash.mock.calls.length, list.mock.calls.length]).toEqual([['项目', '雾港'], forget ? 0 : 1, 1])
+
+  await page.settle(() => toasts.findLast((toast) => toast.text.includes('旧稿'))?.action?.run())
+  expect(page.headings()).toEqual(['项目', '雾港', '旧稿'])
+  // Shown again later, as after a look at the canvas, the page has nothing left to remove.
+  page.show(null)
+  page.show(<ProjectsHome store={store} />)
+  await page.settle()
+  expect(page.headings()).toEqual(['项目', '雾港', '旧稿'])
+})
+
+it.each<[string, Partial<HomeOrganization>]>([
+  ['收藏', { favorites: ['key:k3'] }],
+  ['归档', { archived: ['key:k3'] }],
+  ['短片', { groups: { 短片: ['key:k3'] } }],
+])('leaves a new project in the folder of one deleted out of its %s, which 撤销 brings back', async (filter, kept) => {
+  // The new one is there by the time the page lists the projects again.
+  let there = harbor
+  vi.spyOn(api, 'listProjects').mockImplementation(() => Promise.resolve([there]))
+  vi.spyOn(api, 'trashProject').mockImplementation(() => {
+    there = { ...harbor, name: '夜航' }
+    return Promise.resolve({ batch: '雾港-1' })
+  })
+  vi.spyOn(api, 'restoreProject').mockImplementation(() => {
+    there = harbor
+    return Promise.resolve()
+  })
+  const store = homeStore()
+  localStorage.setItem(homeOrganizationKey(store.state.principal), JSON.stringify(kept))
+  const page = mount(
+    <>
+      <ProjectsHome store={store} />
+      <Toasts />
+    </>,
+  )
+  await page.settle()
+  await page.click(filter)
+  await page.click('更多操作：雾港')
+  await page.click('删除')
+  await page.settle()
+  const deleted = [page.headings().includes('夜航'), page.said().includes(filter)]
+  await page.settle(() => toasts.findLast((toast) => toast.text === '已删除「雾港」')?.action?.run())
+  expect([deleted, page.said().includes(filter)]).toEqual([[true, false], true])
+})
+
+it('says in Chinese why the projects cannot be read, as with the kernel gone', async () => {
+  vi.spyOn(console, 'warn').mockImplementationOnce(() => undefined)
+  vi.spyOn(api, 'listProjects').mockRejectedValue(new TypeError('Failed to fetch'))
+  const page = mount(<ProjectsHome store={homeStore()} />)
+  await page.settle()
+
+  expect(page.text()).toContain('无法读取项目列表操作未完成，请重试')
+  expect(page.text()).not.toContain('Failed to fetch')
+})
+
 it('keeps its list when that cannot be read again, and reads it as the connection comes back', async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined)
   const list = vi.spyOn(api, 'listProjects').mockResolvedValue([harbor])
   const store = homeStore()
   const page = mount(<ProjectsHome store={store} />)
   await page.settle()
 
   list.mockRejectedValue(new Error('Failed to fetch'))
-  await page.settle(() => heard['focus']?.forEach((listener) => listener()))
+  await page.settle(() => window.dispatchEvent(new Event('focus')))
   await page.settle(() => store.set({ online: false }))
   expect(page.headings()).toEqual(['项目', '海边灯塔', '雾港'])
 
@@ -419,11 +595,6 @@ it.each([
     item({ dir: '/projects/lighthouse', name: '海边灯塔', open: true }),
     item({ key: 'k2', dir: '/projects/harbor', name: '雾港' }),
   ])
-  let toasts: Toast[] = []
-  function Toasts() {
-    toasts = useToasts()
-    return null
-  }
   const page = mount(
     <>
       <ProjectsHome store={homeStore()} />
@@ -446,6 +617,24 @@ it.each([
   await page.settle(() => toasts.findLast((toast) => toast.text === '已删除分组「短片」')?.action?.run())
   expect(page.said()).toContain('短片')
   expect(page.headings()).toEqual(headings)
+})
+
+it.each<[string, (page: ReturnType<typeof mount>) => Promise<unknown>, object]>([
+  ['Enter keeps the name and', (page) => page.press('项目名称', 'Enter'), { named: ['海边'], pressed: true, keys: '打开「雾港」' }],
+  ['Esc keeps the old one and', (page) => page.press('项目名称', 'Escape'), { named: [], pressed: false, keys: '打开「雾港」' }],
+  ['a press elsewhere keeps the name but never', (page) => page.fire('focusout', '项目名称'), { named: ['海边'], keys: undefined }],
+])('renaming a project, %s gives the keys back to its card', async (_, end, expected) => {
+  vi.spyOn(api, 'listProjects').mockResolvedValue([item({ dir: '/projects/harbor', name: '雾港' })])
+  const rename = vi.spyOn(api, 'renameProject').mockResolvedValue(undefined)
+  const page = mount(<ProjectsHome store={homeStore()} />)
+  await page.settle()
+
+  await page.click('更多操作：雾港')
+  await page.click('重命名')
+  await page.fire('input', '项目名称', {}, { value: '海边' })
+  // Whether the key goes no further than the field: the rest of Enter would press the card and open its project.
+  const pressed = await end(page)
+  expect({ named: rename.mock.calls.map(([name]) => name), pressed, keys: page.focused() }).toEqual(expected)
 })
 
 it('stars a project on its cover, and shows the starred ones by a filter, over once none is left', async () => {

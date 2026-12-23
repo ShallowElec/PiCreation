@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { ModelEntry } from '@picreation/plugin-api'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OWNER } from './auth'
 import { Backends, type BackendCalls } from './backend'
 import { hasModel, neededModels } from './bundle'
@@ -24,6 +24,7 @@ import { emptyEpisode, filmEdit, readFilm } from './shared/film'
 import { ZipWriter } from './zip'
 
 const TOKEN = 'test-token'
+const busyChanged = vi.fn()
 let dir = ''
 let kernel: Kernel
 beforeEach(async () => {
@@ -34,6 +35,7 @@ beforeEach(async () => {
     version: '1.2.3',
     fakeBackend: true,
     token: TOKEN,
+    busyChanged,
   })
 })
 afterEach(async () => {
@@ -255,6 +257,42 @@ describe('a project bundle', () => {
     const report = await kernel.importProject({ path: path! })
     expect(await savedDocument(report.dir)).toEqual(await savedDocument(first))
     expect(report.pictures).toBe(1)
+  })
+
+  it('keeps a project where it is until the last of its download is sent, though another opened meanwhile', async () => {
+    const asset = await kernel.importImage(png(1))
+    await picture({ results: [{ asset: asset!, width: 1, height: 1 }] })
+    const first = await openDir()
+    const { download } = await kernel.exportProject({})
+    const going = Promise.withResolvers<void>()
+    const pieces: Uint8Array[] = []
+    const sent = kernel.download(download!.split('/').at(-2)!)!.send((piece) => {
+      pieces.push(piece)
+      return going.promise
+    })
+    await kernel.newProject()
+    await expect(kernel.trashProject(first)).rejects.toThrow('请等待导出完成')
+    going.resolve()
+    await sent
+    await kernel.trashProject(first)
+    await writeFile(join(dir, 'sent.picreation'), Buffer.concat(pieces))
+    expect(await kernel.importProject({ path: join(dir, 'sent.picreation') })).toMatchObject({ pictures: 1 })
+  })
+
+  it('answers for the same export when asked again under its job, as by the page that loads as another project opens', async () => {
+    const out = join(dir, 'out')
+    await mkdir(out)
+    const asked = { folder: out, dir: await openDir(), job: 'one' }
+    const first = kernel.exportProject(asked)
+    await kernel.newProject()
+    expect(await kernel.exportProject(asked)).toEqual(await first)
+    expect(await readdir(out)).toHaveLength(1)
+  })
+
+  it('tells a server which project it exports, until that is done', async () => {
+    const idle = { runs: 0, turns: 0, films: 0, exports: [] }
+    await exported()
+    expect(busyChanged.mock.calls).toEqual([[{ ...idle, exports: [await openDir()] }], [idle]])
   })
 
   it.each([

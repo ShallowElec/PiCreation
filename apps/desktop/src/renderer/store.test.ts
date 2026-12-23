@@ -1,10 +1,22 @@
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import type { Actor } from '@picreation/core'
 import type { AgentState, AgentTurn } from '@picreation/kernel/shared/agent'
 import { PROTOCOL, type Session } from '@picreation/kernel/shared/api'
-import { defaultRecipe } from '@picreation/kernel/shared/image'
+import { defaultRecipe, type Recipe } from '@picreation/kernel/shared/image'
+import type { Draft } from './actions/image'
 import { api, client, start } from './bridge'
-import { chooseShot, connect, keepShot, keepStart, keepUnsent, onPluginEvent, Store, type StartDraft } from './store'
+import {
+  chooseShot,
+  connect,
+  keepShot,
+  keepStart,
+  keepUnsent,
+  onPluginEvent,
+  removeNext,
+  Store,
+  type AwaitedStart,
+  type StartDraft,
+} from './store'
 import { toast } from './toast'
 
 vi.mock(import('./toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
@@ -53,7 +65,10 @@ it('a plugin’s event reaches only the listeners of that plugin and topic', asy
 /** A store for a page whose holder has `account`, as a server's person does, and a write to it by `actor`. */
 function page(account?: string) {
   const principal = { name: '小林', kind: 'person', scopes: ['view', 'edit'], ...(account === undefined ? {} : { account }) }
-  const store = new Store({ document: { nodes: {}, edges: {} }, rev: 0, runs: [], principal } as unknown as Session, { state: 'idle' })
+  const store = new Store(
+    { document: { nodes: {}, edges: {} }, rev: 0, runs: [], project: { dir: '/a' }, principal } as unknown as Session,
+    { state: 'idle' },
+  )
   const write = (rev: number, actor: Actor, id: string) =>
     store.update({
       broadcast: {
@@ -93,6 +108,22 @@ const offered = { capabilities: [], models: [], samplers: [], schedulers: [], co
 /** What was written on an empty canvas: `prompt`, and the models picked for it and to start with. */
 const written = (prompt: string): StartDraft => ({ recipe: defaultRecipe(settings, offered, prompt), picked: true, offer: 'sd' })
 
+/** A window, by how a page loads in it with the project in `dir` for the person of `account`. */
+function windowed() {
+  const kept = new Map<string, string>()
+  const storage = {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+    removeItem: (key: string) => void kept.delete(key),
+  }
+  return (dir: string, account: string) => {
+    const session = { document: { nodes: {}, edges: {} }, rev: 0, runs: [], project: { name: '未命名项目', dir }, principal: { account } }
+    const store = new Store(session as unknown as Session, { state: 'idle' })
+    keepStart(store, storage)
+    return store
+  }
+}
+
 it.each<[string, StartDraft, [dir: string, account: string], StartDraft]>([
   ['the words and the choices of this project', written('海边的灯塔'), ['/a', 'ann'], written('海边的灯塔')],
   ['none of another project', written('海边的灯塔'), ['/b', 'ann'], {}],
@@ -100,19 +131,7 @@ it.each<[string, StartDraft, [dir: string, account: string], StartDraft]>([
   // The sample clears a project without words away, and the next one gets its folder.
   ['no choices made without words', written(' '), ['/a', 'ann'], {}],
 ])('an empty canvas opened again in this window has %s', (_, start, [dir, account], shown) => {
-  const kept = new Map<string, string>()
-  const storage = {
-    getItem: (key: string) => kept.get(key) ?? null,
-    setItem: (key: string, value: string) => void kept.set(key, value),
-    removeItem: (key: string) => void kept.delete(key),
-  }
-  /** The page as it loads with the project in `dir` for the person of `account`. */
-  const load = (dir: string, account: string) => {
-    const session = { document: { nodes: {}, edges: {} }, rev: 0, runs: [], project: { name: '未命名项目', dir }, principal: { account } }
-    const store = new Store(session as unknown as Session, { state: 'idle' })
-    keepStart(store, storage)
-    return store
-  }
+  const load = windowed()
   load('/a', 'ann').set({ start })
   expect(load(dir, account).state.start).toEqual(shown)
 })
@@ -158,18 +177,70 @@ it.each<[string, [dir: string, account: string], object]>([
   expect(load(dir, account).state.unsent).toEqual(shown)
 })
 
-it('a page someone else signs in to shows nothing of what was written on its empty canvas', async () => {
+/** A start asked for in this window, which picture `p` waits on. */
+const awaited: AwaitedStart = { ask: 3, call: 'asking', plan: 'sdxl', picture: 'p' }
+
+/** A new picture still being written as the page goes. */
+const unmade: Draft = { at: { x: 3, y: 4 }, recipe: defaultRecipe(settings, offered, '海边的灯塔'), inputs: [] }
+/** The start it waits on. */
+const asked: AwaitedStart = { ask: 3, call: 'asking', plan: 'sdxl' }
+
+it.each<[string, Draft | null, [dir: string, account: string], Draft | null, AwaitedStart | null]>([
+  ['is there once this project is opened again, with its wait', unmade, ['/a', 'ann'], unmade, { ...asked, ask: 0, call: 'taken' }],
+  ['is no other project’s', unmade, ['/b', 'ann'], null, null],
+  ['is no other person’s', unmade, ['/a', 'bob'], null, null],
+  // The next new picture would run by itself for a start it never asked for.
+  ['that went takes its wait along', null, ['/a', 'ann'], null, null],
+  ['an older version wrote takes its wait along', { ...unmade, recipe: {} as Recipe }, ['/a', 'ann'], null, null],
+])('a new picture still being written as the page went %s', (_, keptDraft, [dir, account], shown, waits) => {
+  const load = windowed()
+  load('/a', 'ann').set({ keptDraft, awaitingStart: asked })
+  const { state } = load(dir, account)
+  expect([state.keptDraft, state.awaitingStart]).toEqual([shown, waits])
+})
+
+it.each<[string, [dir: string, account: string], AwaitedStart | null]>([
+  // Nothing answers this page whether the start was taken, so it goes by what comes of it.
+  ['waits on once this project is opened again', ['/a', 'ann'], { ...awaited, ask: 0, call: 'taken' }],
+  ['is no other project’s', ['/b', 'ann'], null],
+  ['is no other person’s', ['/a', 'bob'], null],
+])('a picture that waited on a start in this window %s', (_, [dir, account], shown) => {
+  const load = windowed()
+  load('/a', 'ann').set({ awaitingStart: awaited })
+  expect(load(dir, account).state.awaitingStart).toEqual(shown)
+})
+
+it('a page someone else signs in to has nothing of how the first person started the project', async () => {
   const { store } = page('ann')
-  store.set({ start: written('海边的灯塔') })
+  store.set({ start: written('海边的灯塔'), awaitingStart: awaited, keptDraft: unmade, askedDraft: unmade })
   const principal = { account: 'bob', scopes: ['view', 'edit'] }
-  const session = { document: { nodes: {}, edges: {} }, rev: 0, runs: [], principal } as unknown as Session
+  const session = { document: { nodes: {}, edges: {} }, rev: 0, runs: [], project: { dir: '/a' }, principal } as unknown as Session
   vi.spyOn(api, 'session').mockResolvedValueOnce(session)
   vi.spyOn(console, 'warn').mockImplementationOnce(() => undefined)
   await store.reload()
-  expect(store.state.start).toEqual({})
+  const { start, awaitingStart, keptDraft, askedDraft } = store.state
+  expect([start, awaitingStart, keptDraft, askedDraft]).toEqual([{}, null, null, null])
 })
 
-it('lands on home on fresh launch and enters canvas after project switch, toasting only for another tab', async () => {
+it('misses no change where the connection comes back before the last ask for the session has failed', async () => {
+  vi.useFakeTimers()
+  onTestFinished(() => void vi.useRealTimers())
+  const { store, write } = page()
+  const again = Promise.withResolvers<Response>()
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValueOnce(new TypeError('Failed to fetch')).mockReturnValue(again.promise))
+  store.reload().catch(() => undefined)
+  await vi.advanceTimersByTimeAsync(500)
+  const back = store.reload()
+  await vi.advanceTimersByTimeAsync(500)
+  write(2, 'user', 'made since')
+  const nodes = { missed: { id: 'missed', type: 'image', position: { x: 0, y: 0 }, params: {} } }
+  again.resolve(Response.json({ document: { nodes, edges: {} }, rev: 1, runs: [], project: { dir: '/a' }, principal: { scopes: [] } }))
+  await back
+  expect(Object.keys(store.state.doc.nodes)).toEqual(['missed', 'made since'])
+})
+
+/** The page in one tab of a browser, loaded as often as `openOnce` is called. */
+function tab() {
   const sessionStorageMap = new Map<string, string>()
   const localStorageMap = new Map<string, string>()
   const reload = vi.fn()
@@ -224,7 +295,11 @@ it('lands on home on fresh launch and enters canvas after project switch, toasti
     lastSource()?.fire('open')
     return pending
   }
+  return { session, sessionStorageMap, reload, lastSource, openOnce }
+}
 
+it('lands on home on fresh launch and enters canvas after project switch, toasting only for another tab', async () => {
+  const { sessionStorageMap, reload, lastSource, openOnce } = tab()
   const fresh = await openOnce()
   expect(fresh.state.home).toBe(true)
   expect(toast).not.toHaveBeenCalled()
@@ -248,4 +323,51 @@ it('lands on home on fresh launch and enters canvas after project switch, toasti
   expect(otherSwitched.state.home).toBe(false)
   expect(sessionStorageMap.has('picreation.switchedBy')).toBe(false)
   expect(toast).toHaveBeenCalledWith('小林 打开了另一个项目')
+})
+
+it('loads anew where the connection comes back with another project open, which shows nothing written in the one before', async () => {
+  const { session, reload, openOnce } = tab()
+  const before = await openOnce()
+  before.set({ home: false, start: written('海边的灯塔') })
+  session.project = { name: '夜航', dir: '/projects/b' }
+  await before.reload()
+  expect([reload.mock.calls.length, before.state.project.dir]).toEqual([1, '/projects/a'])
+
+  const next = await openOnce()
+  expect([next.state.home, next.state.start]).toEqual([false, {}])
+})
+
+it.each<[string, (window: ReturnType<typeof tab>, page: Store) => unknown]>([
+  ['another window opens a project', ({ lastSource }) => lastSource()?.fire('project', { by: '小林', client: 'other-tab' })],
+  [
+    'the connection comes back with another project open',
+    ({ session }, page) => {
+      session.project = { name: '夜航', dir: '/projects/b' }
+      return page.reload()
+    },
+  ],
+])('lands on home again where %s while it shows, and on the canvas of a project then opened from it', async (_, switched) => {
+  const window = tab()
+  const { reload, lastSource, openOnce } = window
+  await switched(window, await openOnce())
+  await vi.waitFor(() => expect(reload).toHaveBeenCalled())
+  const again = await openOnce()
+
+  reload.mockClear()
+  lastSource()?.fire('project', { by: '本机', client })
+  await vi.waitFor(() => expect(reload).toHaveBeenCalled())
+  expect([again.state.home, (await openOnce()).state.home]).toEqual([true, false])
+})
+
+it('lands on home after a switch made to delete the project before, which that page is to do and no later one', async () => {
+  const { reload, lastSource, openOnce } = tab()
+  await openOnce()
+  const before = { key: 'b', dir: '/projects/b', name: '旧稿', forget: false, keyed: false }
+  removeNext(before)
+  lastSource()?.fire('project', { by: '本机', client })
+  await vi.waitFor(() => expect(reload).toHaveBeenCalled())
+
+  const next = await openOnce()
+  expect([next.state.home, next.state.toRemove]).toEqual([true, before])
+  expect((await openOnce()).state.toRemove).toBeNull()
 })

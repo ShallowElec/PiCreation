@@ -16,6 +16,7 @@ import type { PersonStore } from './person'
 import { ASSETS, EMPTY_FOLDERS, parseProjectFile, Project, readProjectFile, refuseFolderGone, refuseMissing, writeAtomic } from './project'
 import type { MovedProject, ProjectModels, ProjectSummary } from './shared/api'
 import type { ChoiceKind, CurrentIds } from './shared/models'
+import { EXPORTING_NOW } from './shared/calls/bundle'
 import { NEW_PROJECT, TRASH_BATCH } from './shared/calls/project'
 import { ASSET_ID, isPictureAsset } from './shared/image'
 import { filmSummary, picturesIn } from './shared/miniature'
@@ -42,6 +43,9 @@ const MOVING_NAME = /^\.picreation-moving-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0
  */
 const LEFT_MS = 7 * 24 * 60 * 60 * 1000
 const RECENT_LIMIT = 50
+
+/** What the project in the folder `dir` is known by where its path is nobody's business. Moved, it has another. */
+export const projectKey = (dir: string): string => createHash('sha256').update(dir).digest('hex').slice(0, 16)
 
 type FileIdentity = { dev: string; ino: string }
 type MoveRecord = {
@@ -281,6 +285,9 @@ export class Projects {
   #refs = new Map<string, { mtime: number; refs: { kind: ChoiceKind; ref: string }[] }>()
   /** The folders of the projects `relocate` is moving, and of where each goes, which nothing is to open meanwhile. */
   readonly #moving = new Set<string>()
+  /** The folder of the project each export under way reads. */
+  #exports: string[] = []
+  #exportsHeard: (dirs: string[]) => void = () => undefined
 
   constructor(options: ProjectsOptions) {
     this.#o = options
@@ -513,7 +520,7 @@ export class Projects {
       [...dirs].map(async (dir): Promise<ProjectSummary | null> => {
         const opened = recent.indexOf(dir)
         const about = {
-          key: createHash('sha256').update(dir).digest('hex').slice(0, 16),
+          key: projectKey(dir),
           dir,
           open: dir === open,
           ...(elsewhere(dir) ? { elsewhere: true as const } : {}),
@@ -611,9 +618,9 @@ export class Projects {
   /**
    * Moves the projects in `dirs` into `into`, each under its own folder name or one free there, and answers where each
    * went; the person's recent projects follow them, and `moved` hears of each. The open project, one another kernel has
-   * open, one already there, one already moving and one no longer where it was are left out of the answer. Each is
-   * locked from before it moves until it is gone from where it was, so no kernel opens it meanwhile: across disks a
-   * folder is copied and then deleted, which takes a while, and this kernel says why it does not open it
+   * open, one an export reads, one already there, one already moving and one no longer where it was are left out of the
+   * answer. Each is locked from before it moves until it is gone from where it was, so no kernel opens it meanwhile:
+   * across disks a folder is copied and then deleted, which takes a while, and this kernel says why it does not open it
    * (`refuseMoving`). Not on a server, whose gateway knows each person's projects by their folders.
    */
   async relocate(dirs: readonly string[], into: string, account: string): Promise<MovedProject[]> {
@@ -622,7 +629,7 @@ export class Projects {
     const moved: MovedProject[] = []
     for (const dir of dirs) {
       const from = resolve(dir)
-      if (this.isOpen(from) || dirname(from) === folder || this.#moving.has(from)) continue
+      if (this.isOpen(from) || dirname(from) === folder || this.#moving.has(from) || this.#exports.includes(from)) continue
       this.#moving.add(from)
       let to: string | undefined
       try {
@@ -818,6 +825,30 @@ export class Projects {
   }
 
   /**
+   * Has an export `read` the project in `dir`, open or not, which stays where it is until that ends: its pictures are
+   * read one after the other, up to the last.
+   */
+  async exporting<T>(dir: string, read: () => Promise<T>): Promise<T> {
+    const at = resolve(dir)
+    const now = (exports: string[]) => {
+      this.#exports = exports
+      this.#exportsHeard(exports)
+    }
+    now([...this.#exports, at])
+    try {
+      return await read()
+    } finally {
+      const own = this.#exports.indexOf(at)
+      now(this.#exports.filter((_, i) => i !== own))
+    }
+  }
+
+  /** Has `heard` told the folder of the project each export under way reads, whenever one begins or ends. */
+  onExports(heard: (dirs: string[]) => void): void {
+    this.#exportsHeard = heard
+  }
+
+  /**
    * The project in `dir`, not the open one, opened on its own to rename or export it: only the open project's session
    * writes that one's file. An older file is brought up to date, as opening it in the app would.
    */
@@ -837,13 +868,14 @@ export class Projects {
   }
 
   /**
-   * Moves a project in the projects folder to its trash. The open project stays, and so do one `relocate` is moving and
-   * a project elsewhere: that folder is the user's own, so it is only ever forgotten.
+   * Moves a project in the projects folder to its trash. The open project stays, and so do one `relocate` is moving, one
+   * an export reads and a project elsewhere: that folder is the user's own, so it is only ever forgotten.
    */
   async trash(dir: string, account: string): Promise<{ batch: string }> {
     const at = resolve(dir)
     if (this.isOpen(at)) throw new KernelError('refused', '先打开其他项目')
     this.refuseMoving(at)
+    if (this.#exports.includes(at)) throw new KernelError('refused', EXPORTING_NOW)
     if (this.#o.gateway) return this.#o.gateway.ask('trash', { account, dir: at })
     if (!this.#inProjectsFolder(at)) throw new KernelError('refused', ONLY_IN_FOLDER)
     await holdsProject(at)

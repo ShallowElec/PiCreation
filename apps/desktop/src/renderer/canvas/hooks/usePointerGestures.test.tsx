@@ -341,6 +341,15 @@ it.each([
   expect(done).toEqual(after)
 })
 
+it.each([
+  ['starts a new picture', null, 1],
+  ['leaves the new picture still there, which the kernel did not make, as it is', {}, 0],
+])('a double-click on empty canvas %s', (_, draft, started) => {
+  const startDraft = vi.fn()
+  canvas(() => [], 'select', { draftRef: { current: draft as Input['draftRef']['current'] }, startDraft }).doubleClick(40, 10, {})
+  expect(startDraft).toHaveBeenCalledTimes(started)
+})
+
 /** A note on the canvas, whose name a double-click renames as a picture's. */
 const note = { id: 'n', type: NOTE, position: { x: 0, y: 0 }, params: { name: '便签 1', text: '' } }
 

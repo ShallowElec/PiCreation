@@ -28,10 +28,16 @@ interface StartOptions {
  *
  * Goes straight to the canvas for: restricted/view-only tokens (`!own` or `!edit`), server pages or explicit `/p/<id>/`
  * routes, freshly imported bundles or sample boards, and reloads triggered by switching, opening or creating a project.
+ * Not where that was to delete the one before (`State.toRemove`), which the home page does, nor where another window did
+ * it while this one showed the home page.
  * First-run setup is left to the canvas once an empty project is opened or created.
  */
-export function shouldStartOnHome(state: Pick<State, 'principal' | 'server'>, { pathname, imported, switched }: StartOptions): boolean {
+export function shouldStartOnHome(
+  state: Pick<State, 'principal' | 'server' | 'toRemove'>,
+  { pathname, imported, switched }: StartOptions,
+): boolean {
   if (!hasScope(state, 'own') || !hasScope(state, 'edit')) return false
+  if (state.toRemove) return true
   if (state.server !== undefined || isExplicitProjectPath(pathname)) return false
   if (imported || switched) return false
   return true
@@ -211,6 +217,30 @@ export function moveHomeProject(organization: HomeOrganization, from: string, to
   return { ...grouped, favorites: follow(organization.favorites), archived: follow(organization.archived) }
 }
 
+/**
+ * Takes the star, archive and group of `project`, deleted, off what is kept under `key`: a new project may get its
+ * folder, which they go by. What it returns puts them back, for 撤销.
+ */
+export function dropHomeProject(key: string, project: Pick<ProjectSummary, 'key' | 'dir'>): () => void {
+  const id = homeProjectKey(project)
+  const had = readHomeOrganization(key)
+  const group = homeGroups(had).find((name) => includes(had.groups[name] ?? [], id))
+  writeHomeOrganization(key, {
+    ...setHomeGroup(had, id),
+    favorites: without(had.favorites, id),
+    archived: without(had.archived, id),
+  })
+  return () => {
+    const now = readHomeOrganization(key)
+    const back = (before: readonly string[], after: string[]) => (includes(before, id) ? [...after, id] : after)
+    writeHomeOrganization(key, {
+      ...setHomeGroup(now, id, group),
+      favorites: back(had.favorites, now.favorites),
+      archived: back(had.archived, now.archived),
+    })
+  }
+}
+
 /** Filters ordinary project scope first, then this person's local favorite, archive or named-group view. */
 export function filterOrganizedProjects(
   summaries: readonly ProjectSummary[],
@@ -258,11 +288,17 @@ export const HOME_SORTS = [
 ] as const
 export type HomeSort = (typeof HOME_SORTS)[number]['sort']
 
-/** `projects`, which come in the order they were last opened, in the order of `sort`: by name, or the newest first. */
+/**
+ * `projects`, which come in the order they were last opened, in the order of `sort`: by name, or the newest first. In
+ * each, those whose folder is gone come after the ones that can be opened.
+ */
 export function sortProjects(projects: readonly ProjectSummary[], sort: HomeSort): ProjectSummary[] {
-  if (sort === 'name') return projects.toSorted((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }))
-  if (sort === 'created') return projects.toSorted((a, b) => (b.created ?? 0) - (a.created ?? 0))
-  return [...projects]
+  return projects.toSorted((a, b) => {
+    const gone = Number(!!a.missing) - Number(!!b.missing)
+    if (gone) return gone
+    if (sort === 'name') return a.name.localeCompare(b.name, 'zh-CN', { numeric: true })
+    return sort === 'created' ? (b.created ?? 0) - (a.created ?? 0) : 0
+  })
 }
 
 /** Filters projects by scope and trimmed case-insensitive query against the project name or owner name. */

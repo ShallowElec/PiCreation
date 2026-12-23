@@ -1,15 +1,18 @@
 /**
  * A project is a folder: `project.json` holds the name and the document, `assets/` holds every picture, video and
  * sound under the hash of its bytes, so a file used twice is stored once and a file name can never point at the wrong
- * one. `trash/` holds the files cleaned out of `assets/` as unused, in batches, for 30 days.
+ * one. What a model made gets its AI label as it is stored, so every way a file leaves by has it. `trash/` holds the
+ * files cleaned out of `assets/` as unused, in batches, for 30 days.
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, renameSync } from 'node:fs'
-import { copyFile, mkdir, open, readdir, readFile, rename, rmdir, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, open, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { emptyDocument, type ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
 import { referencedAssets, type AssetFile } from './assetUsage'
+import { sha256Of } from './download'
+import { fileSays, labelFile } from './label/file'
 import { SOURCE_BYTES, SOURCE_TOO_LARGE, UNUSED_BATCH } from './shared/calls/assets'
 import { ASSET_ID } from './shared/image'
 import { KernelError } from './shared/rpc'
@@ -87,17 +90,41 @@ function mediaExtension(bytes: Uint8Array): string | null {
   return extension(bytes)
 }
 
+/** An AI label, or what makes one of what tells a file apart (`aiLabel`). */
+type Label = string | ((id: string) => string)
+
+/** The type of the picture, video or sound `file` by how it starts, which its asset id ends in. */
+async function typeOf(file: string): Promise<string> {
+  const handle = await open(file)
+  const head = new Uint8Array(12)
+  try {
+    await handle.read(head, 0, head.length, 0)
+  } finally {
+    await handle.close()
+  }
+  const ext = mediaExtension(head)
+  if (!ext) throw new Error('引擎返回的文件格式无法打开')
+  return ext
+}
+
 /** The asset id a workflow's JSON `text` is kept under (`Project.putSource`): the SHA-256 of its UTF-8 bytes. */
 export const sourceId = (text: string): string => `${createHash('sha256').update(text).digest('hex')}.json`
 
 /**
- * Writes through a temporary file, so a crash mid-write leaves the old file whole. The temporary name is unique, so two
- * writes of the same file at once cannot trip over each other's temporary file.
+ * Writes through a temporary file, so a crash mid-write leaves the old file whole, and so does a power cut: the data is on
+ * the disk before it takes the file's name. The temporary name is unique, so two writes of the same file at once cannot
+ * trip over each other's temporary file.
  */
 export async function writeAtomic(path: string, data: string | Uint8Array, mode?: number): Promise<void> {
   const temp = `${path}.${randomUUID()}.tmp`
-  await writeFile(temp, data, mode === undefined ? {} : { mode })
-  await rename(temp, path)
+  try {
+    await writeFile(temp, data, { flush: true, ...(mode === undefined ? {} : { mode }) })
+    await rename(temp, path)
+  } catch (error) {
+    // On a full disk it would take the room that the next save needs.
+    await rm(temp, { force: true })
+    throw error
+  }
 }
 
 /**
@@ -157,7 +184,7 @@ export async function refuseFolderGone(folder: string, own: string): Promise<voi
 }
 
 /** The names in a folder; none when it is not there. */
-const namesIn = (dir: string) =>
+export const namesIn = (dir: string) =>
   readdir(dir).catch((error: unknown) => {
     if (gone(error)) return []
     throw error
@@ -180,21 +207,23 @@ export class Project {
   /** The app version written into the file with every save. */
   readonly #app: string
   #saving: Promise<void> = Promise.resolve()
+  readonly #warn: (message: string) => void
   /** The batch of the trash that holds each asset there, by id. Only this object moves files in and out while it is open. */
   #trashed = new Map<string, string>()
 
-  private constructor(dir: string, name: string, document: ProjectDocument, app: string) {
+  private constructor(dir: string, name: string, document: ProjectDocument, app: string, warn: (message: string) => void) {
     this.dir = dir
     this.name = name
     this.document = document
     this.#app = app
+    this.#warn = warn
   }
 
   /**
    * Opens the project in `dir`, creating it with `name` when the folder has no project yet. A file of an older format
    * is brought up to date and saved, with the original kept beside it as project.v<old>.json; `app` is this app's
    * version, written into the file so a later reader can say who saved it. `warn` hears what could not be removed of
-   * the trash.
+   * the trash, and why a file was kept without its AI label.
    */
   static async open(
     dir: string,
@@ -208,18 +237,18 @@ export class Project {
       text = await readProjectFile(dir)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-      const project = new Project(dir, name, emptyDocument(), app)
+      const project = new Project(dir, name, emptyDocument(), app, warn)
       await project.save(project.document)
       return project
     }
     const raw = JSON.parse(text) as RawProject
     const file = parseProjectFile(raw)
-    const project = new Project(dir, file.name, file.document, app)
+    const project = new Project(dir, file.name, file.document, app, warn)
     if (raw.version !== FORMAT) {
       await copyFile(join(dir, PROJECT_FILE), join(dir, `project.v${raw.version}.json`))
       await project.save(project.document)
     }
-    await project.#openTrash(warn)
+    await project.#openTrash()
     return project
   }
 
@@ -236,12 +265,12 @@ export class Project {
    * file left is. A file the document uses can be in the trash when an undo brought its picture back and nothing read
    * the file before the project closed, such as a video that plays only when hovered; it must not go with its batch.
    */
-  async #openTrash(warn: (message: string) => void): Promise<void> {
+  async #openTrash(): Promise<void> {
     const used = referencedAssets([this.document])
     for (const [id, batch] of await trashedIn(this.dir)) {
       if (used.has(id)) await rename(join(this.dir, TRASH, batch, id), join(this.dir, ASSETS, id))
     }
-    await emptyTrash(join(this.dir, TRASH), (batch) => UNUSED_BATCH.exec(batch)?.[1], warn)
+    await emptyTrash(join(this.dir, TRASH), (batch) => UNUSED_BATCH.exec(batch)?.[1], this.#warn)
     this.#trashed = await trashedIn(this.dir)
   }
 
@@ -301,26 +330,64 @@ export class Project {
     return id
   }
 
-  /** Stores a copy of a picture, video or sound file a run made, read in pieces since a video can be large; returns its asset id. */
-  async putFile(file: string): Promise<string> {
-    const handle = await open(file)
-    const head = new Uint8Array(12)
-    try {
-      await handle.read(head, 0, head.length, 0)
-    } finally {
-      await handle.close()
-    }
-    const ext = mediaExtension(head)
-    if (!ext) throw new Error('引擎返回的文件格式无法打开')
-    const hash = createHash('sha256')
-    for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer)
-    const id = `${hash.digest('hex')}.${ext}`
+  /**
+   * Stores a copy of a picture, video or sound file a run made, read in pieces since a video can be large; returns its
+   * asset id. The copy carries `label` when the file has no AI label: the one of what it was made from, or what makes a
+   * new one of the start of the file's hash.
+   */
+  async putFile(file: string, label?: Label): Promise<string> {
+    const ext = await typeOf(file)
+    const temp = join(this.dir, ASSETS, `${randomUUID()}.tmp`)
+    const labelled = label !== undefined && (await this.#labelled(file, temp, label))
+    const id = `${await sha256Of(labelled ? temp : file)}.${ext}`
     const path = join(this.dir, ASSETS, id)
-    if (!(await exists(path))) {
-      const temp = `${path}.${randomUUID()}.tmp`
-      await copyFile(file, temp)
+    if (await exists(path)) await rm(temp, { force: true })
+    else {
+      if (!labelled) await copyFile(file, temp)
       await rename(temp, path)
     }
+    return id
+  }
+
+  /**
+   * Whether `to` is now a copy of `file` with `label` in it. A file that has a label keeps that one, as its platform
+   * wrote it, and a video or sound with content credentials stays as it came: they say as much, and any change breaks
+   * their signature for good. One that takes no label was made all the same, and maybe paid for, so it is kept without;
+   * the log says why.
+   */
+  async #labelled(file: string, to: string, label: Label): Promise<boolean> {
+    const said = await fileSays(file)
+    if (said.label !== undefined || said.credentials) return false
+    try {
+      await labelFile(file, to, typeof label === 'string' ? label : label((await sha256Of(file)).slice(0, 32)))
+      return true
+    } catch (error) {
+      this.#warn(`kept a file without its AI label: ${error instanceof Error ? error.message : String(error)}`)
+      return false
+    }
+  }
+
+  /**
+   * Moves `file` in, a film that may be too large for the disk to hold twice; returns its asset id. When `signal` stops it
+   * before, nothing of it is here.
+   */
+  async takeFile(file: string, signal: AbortSignal): Promise<string> {
+    const ext = await typeOf(file)
+    const id = `${await sha256Of(file, signal)}.${ext}`
+    signal.throwIfAborted()
+    const path = join(this.dir, ASSETS, id)
+    if (await exists(path)) return id
+    await rename(file, path).catch(async (error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
+      // It is on another disk.
+      const temp = `${path}.${randomUUID()}.tmp`
+      try {
+        await writeFile(temp, createReadStream(file), { signal })
+        await rename(temp, path)
+      } finally {
+        await rm(temp, { force: true })
+      }
+    })
     return id
   }
 

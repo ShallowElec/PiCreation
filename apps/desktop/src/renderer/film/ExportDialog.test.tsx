@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '@picreation/kernel/shared/api'
 import { emptyEpisode, type Episode, type FilmExport } from '@picreation/kernel/shared/film'
-import type { FilmJob } from '@picreation/kernel/shared/filmExport'
+import type { FilmIssue, FilmJob } from '@picreation/kernel/shared/filmExport'
 import { Store } from '../store'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
+import { CANVAS } from '../places/places'
 import { ExportDialog } from './ExportDialog'
 
 /** What listens for keys on the window. */
@@ -60,6 +61,7 @@ beforeEach(() => {
     documentId: 'document',
     document: { nodes: {}, edges: {} },
     runs: [],
+    preferences: { aiMark: false },
     filmJob: null,
     principal: { scopes: ['view', 'own', 'edit'] },
   }
@@ -73,7 +75,7 @@ const job = (over: Partial<FilmJob> = {}): FilmJob => ({
   by: { id: 'owner', name: '所有者' },
   state: 'running',
   progress: 0,
-  output: { episodeId: 'episode', cutId: 'cut', format: 'mp4', captions: 'none' },
+  output: { episodeId: 'episode', cutId: 'cut', format: 'mp4', captions: 'none', mark: false },
   ...over,
 })
 const exportRecord = (): FilmExport => ({
@@ -93,6 +95,20 @@ const exportRecord = (): FilmExport => ({
   })),
   subtitles: '1\n00:00:00,000 --> 00:00:01,000\n潮水正在上涨\n',
   warnings: [{ code: 'silence', message: '检测到无声片段', start: 1, end: 1.3 }],
+})
+
+/** The tips of what the dialog greys. */
+const greyed = (page: ReturnType<typeof mount>) =>
+  page.tagged('button').flatMap((button) => (button['aria-disabled'] === 'true' ? [button['data-tip']] : []))
+
+it('checks nothing for someone who may only look, and has them ask the owner', async () => {
+  store.set({ principal: { ...store.state.principal, scopes: ['view', 'own'] } })
+  const checkFilm = vi.spyOn(api, 'checkFilm')
+  const page = mount(<ExportDialog store={store} episode={episode()} onClose={vi.fn()} onSelect={vi.fn()} />)
+  await page.settle()
+  expect(checkFilm).not.toHaveBeenCalled()
+  expect(page.text()).not.toMatch(/正在检查|预检通过/)
+  expect(greyed(page)).toEqual(['仅查看：向所有者申请编辑'])
 })
 
 it('blocks export on kernel preflight errors and closes only to locate the real offending item', async () => {
@@ -116,6 +132,51 @@ it('blocks export on kernel preflight errors and closes only to locate the real 
   expect(onSelect).toHaveBeenCalledWith('shot')
 })
 
+describe('a check that fails for the machine, not the cut', () => {
+  const onClose = vi.fn()
+  /** The dialog, whose first check finds `code` and every later one nothing. */
+  async function finds(code: FilmIssue['code'], message: string) {
+    const checked = { durationFrames: 48, errors: [], warnings: [] }
+    vi.spyOn(api, 'checkFilm')
+      .mockResolvedValue(checked)
+      .mockResolvedValueOnce({ ...checked, errors: [{ code, message }] })
+    const page = mount(<ExportDialog store={store} episode={episode()} onClose={onClose} onSelect={vi.fn()} />)
+    await page.settle()
+    return page
+  }
+  it('leaves 导出 on offer for a full disk, which is looked at again as it is pressed', async () => {
+    const exportFilm = vi.spyOn(api, 'exportFilm').mockResolvedValue(job())
+    const page = await finds('room', '服务器磁盘空间不足')
+    expect(page.text()).toContain('服务器磁盘空间不足')
+    await page.click('导出')
+    expect(exportFilm).toHaveBeenCalledOnce()
+  })
+
+  it('greys 导出 while the server is away, and checks again once it is back', async () => {
+    store.set({ serverState: { online: false, view: null } })
+    const page = await finds('disconnected', '连不上服务器')
+    expect(greyed(page)).toEqual(['未连接：连不上服务器'])
+    await page.settle(() => store.set({ serverState: { online: true, view: null } }))
+    expect(greyed(page)).toEqual([])
+    expect(page.text()).toContain('预检通过')
+  })
+
+  it('leads the machine’s owner to FFmpeg’s row when there is none', async () => {
+    store.set({ principal: { ...store.state.principal, scopes: ['view', 'own', 'edit', 'admin'] } })
+    store.set({ backend: { backends: [], models: [], runsOn: {} }, components: [], contributions: { entries: [] } })
+    const page = await finds('uninstalled', '没有可用的 FFmpeg')
+    expect(greyed(page)).toEqual(['未安装：没有可用的 FFmpeg'])
+    await page.click('去引擎与平台')
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(store.state.place).toEqual({ place: 'engines', section: 'engine', setting: 'ffmpeg', from: CANVAS })
+  })
+
+  it('has anyone else ask the owner to install FFmpeg', async () => {
+    const page = await finds('uninstalled', '没有可用的 FFmpeg')
+    expect(greyed(page)).toEqual(['仅所有者：请所有者安装 FFmpeg', '未安装：没有可用的 FFmpeg'])
+  })
+})
+
 it('fills the preflight side with current cut media and output details before a file exists', async () => {
   vi.spyOn(api, 'checkFilm').mockResolvedValue({ durationFrames: 48, errors: [], warnings: [] })
   const page = mount(<ExportDialog store={store} episode={episode()} onClose={vi.fn()} onSelect={vi.fn()} />)
@@ -130,7 +191,7 @@ it('fills the preflight side with current cut media and output details before a 
 })
 
 it('names the codec beside the format, and warns when old devices may not play it', async () => {
-  const warning = '本机没有可用的 H.264 编码器，将使用 AV1，旧设备可能无法播放'
+  const warning = '没有可用的 H.264 编码器，将使用 AV1，旧设备可能无法播放'
   vi.spyOn(api, 'checkFilm').mockResolvedValue({
     durationFrames: 48,
     codec: 'AV1',
@@ -212,6 +273,30 @@ it('keeps export records with their own cut until the user chooses one to review
   expect(page.tagged('video')).toEqual([])
   await page.fire('change', '导出记录', {}, { value: second.id })
   expect(page.tagged('video').map((video) => video.src)).toEqual([`assets/${asset('w', 'mp4')}`])
+})
+
+/** The dialog's AI 标识. */
+const mark = (page: ReturnType<typeof mount>) => page.tagged('button').find((button) => button['aria-label'] === 'AI 标识')
+
+it('exports with 「AI 生成」 once AI 标识 is on, which needs no new check of the cut', async () => {
+  const check = vi.spyOn(api, 'checkFilm').mockResolvedValue({ durationFrames: 48, errors: [], warnings: [] })
+  const save = vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined)
+  const exportFilm = vi.spyOn(api, 'exportFilm').mockResolvedValue(job())
+  const page = mount(<ExportDialog store={store} episode={episode()} onClose={vi.fn()} onSelect={vi.fn()} />)
+  await page.settle()
+  const checked = check.mock.calls.length
+  await page.click('AI 标识')
+  expect([mark(page)?.['aria-checked'], save.mock.calls, check.mock.calls.length]).toEqual([true, [[{ aiMark: true }]], checked])
+  await page.click('导出')
+  expect(exportFilm).toHaveBeenCalledWith(expect.objectContaining({ mark: true }))
+})
+
+it('shows of an export under way whether it has 「AI 生成」, whatever the next one will have', async () => {
+  vi.spyOn(api, 'checkFilm').mockResolvedValue({ durationFrames: 48, errors: [], warnings: [] })
+  store.set({ filmJob: job({ output: { ...job().output!, mark: true } }) })
+  const page = mount(<ExportDialog store={store} episode={episode()} onClose={vi.fn()} onSelect={vi.fn()} />)
+  await page.settle()
+  expect(mark(page)).toMatchObject({ 'aria-checked': true, disabled: '' })
 })
 
 it('returns from a completed file to the current preflight when export options change', async () => {

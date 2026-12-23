@@ -615,8 +615,8 @@ test.describe('on a touch screen', () => {
     const { close } = await open(page)
     try {
       await page.locator('.canvas').waitFor()
-      await page.touchscreen.tap(1200, 300)
-      await page.touchscreen.tap(1200, 300)
+      // Chrome takes two taps for a double tap within 300 ms, and a page just opened may answer the first later than that.
+      await Promise.all([page.touchscreen.tap(1200, 300), page.touchscreen.tap(1200, 300)])
       await expect(page.locator('.draft-card .card2d-field')).toBeFocused()
       await page.keyboard.type('雾中灯塔')
       await page.keyboard.press('Enter')

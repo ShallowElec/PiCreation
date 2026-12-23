@@ -46,6 +46,7 @@
 .film-export-button {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
 }
 .film-commandbar,
@@ -116,12 +117,15 @@
   height: 19px;
 }
 .film-export-button {
+  /* As wide with 导出 as with a percentage or 排队中. */
+  min-width: 76px;
   height: 31px;
   padding: 0 15px;
   color: var(--sr-star-ink);
   background: var(--sr-star);
   border-radius: 7px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
 .film-export-button:hover:not(:disabled) {
@@ -130,12 +134,6 @@
 .film-export-button svg {
   width: 15px;
   height: 15px;
-}
-/* As wide as 导出, whatever the percentage reads. */
-.film-export-button:has(.ui-ring) {
-  justify-content: center;
-  min-width: 76px;
-  font-variant-numeric: tabular-nums;
 }
 .film-export-button .ui-ring {
   width: 18px;

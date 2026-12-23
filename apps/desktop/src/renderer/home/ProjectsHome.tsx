@@ -6,6 +6,7 @@
  */
 import type { ProjectSummary } from '@picreation/kernel/shared/api'
 import { BUNDLE_EXTENSION } from '@picreation/kernel/shared/calls/bundle'
+import { filmUnderWay } from '@picreation/kernel/shared/filmExport'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import * as act from '../actions'
 import { ACTION_MS } from '../actions/projects'
@@ -19,10 +20,10 @@ import { CollaborationButton, useHosting } from '../collaboration/Collaboration'
 import { useOpenSample, useSample } from '../firstRun/sample'
 import * as icon from '../icons'
 import { pickPath } from '../shell'
-import { holds, startWritten, useStore, type Store } from '../store'
+import { holds, startWritten, useStore, type Store, type ToRemove } from '../store'
 import { toast } from '../toast'
 import { SearchField } from '../ui/inputs'
-import { Card, Chip, Empty } from '../ui/labels'
+import { Chip, Empty } from '../ui/labels'
 import {
   filterOrganizedProjects,
   HOME_SORTS,
@@ -165,19 +166,66 @@ export function ProjectsHome({ store }: { store: Store }) {
     setError(null)
     void api.listProjects().then(
       (list) => setSummaries(list),
-      (err: unknown) => setError(err instanceof Error ? err.message : String(err)),
+      (err: unknown) => {
+        console.warn('[home] could not list the projects:', err)
+        setError(act.reasonInWords(err))
+      },
     )
   }, [])
 
+  /** Says why something of the list did not go through, and lists it again: what its card tells is out of date. */
+  const notDone = useCallback(
+    (err: unknown) => {
+      act.failed(err)
+      refresh()
+    },
+    [refresh],
+  )
+
+  /** Deletes a project that is not open, or takes it off the list. */
+  const remove = useCallback(
+    (p: Omit<ToRemove, 'keyed'>) => {
+      if (!p.forget) {
+        const again = () => {
+          // Its star, archive and group went with it, or came back.
+          setOrganization(readHomeOrganization(organizationKey))
+          refresh()
+        }
+        return void act.projects.trash(store, p, again).catch(notDone)
+      }
+      act.projects.forget(
+        p,
+        (on) =>
+          setHidden((was) => {
+            const next = new Set(was)
+            if (on) next.add(p.dir)
+            else next.delete(p.dir)
+            return next
+          }),
+        refresh,
+      )
+    },
+    [store, organizationKey, refresh, notDone],
+  )
+
+  // The last card left with the keyboard's focus in it: that goes on at what shows now, a card or else 新建项目.
+  const keysLost = useRef(false)
   // Read anew as the connection comes back, for want of which it may not have been read.
   const online = useStore(store, (s) => s.online)
   useEffect(() => {
     if (!online) return
-    refresh()
+    const { toRemove } = store.state
+    if (toRemove) {
+      store.set({ toRemove: null })
+      keysLost.current = toRemove.keyed
+      remove(toRemove)
+    }
+    // Deleted, it goes before the projects are read, which `remove` then does, so its card never shows.
+    if (!toRemove || toRemove.forget) refresh()
     // A disk plugged in or another window may have changed it by the time the person comes back to this one.
     window.addEventListener('focus', refresh)
     return () => window.removeEventListener('focus', refresh)
-  }, [refresh, online])
+  }, [store, refresh, remove, online])
 
   const merged = useMemo(() => (summaries ? mergeCurrentProject(summaries, project, doc) : []), [summaries, project, doc])
   // By what the list says of it, as another window may have named it since; not while someone else is in it, or its
@@ -196,13 +244,11 @@ export function ProjectsHome({ store }: { store: Store }) {
   useEffect(() => {
     if (summaries && scope !== view.scope) updateView({ scope })
   }, [summaries, scope, view.scope, updateView])
-  // The last card left with the keyboard's focus in it: that goes on at what shows now, a card or else 新建项目.
-  const keysLost = useRef(false)
   const loseKeys = useCallback(() => {
     keysLost.current = true
   }, [])
   useLayoutEffect(() => {
-    if (!keysLost.current) return
+    if (!keysLost.current || !summaries) return
     keysLost.current = false
     const card = scroll.current?.querySelector<HTMLElement>('.home-card button:not(:disabled)')
     const create = scroll.current?.querySelector<HTMLElement>('.btn.primary, .home-start')
@@ -214,31 +260,38 @@ export function ProjectsHome({ store }: { store: Store }) {
   const none = summaries !== null && !query.trim() && visible.length === 0
   const sample = useSample(mayOwn && none)
 
-  /** Says why a listed project did not open, and lists them again: what its card tells of it is out of date. */
-  const notOpened = (err: unknown) => {
-    act.failed(err)
-    refresh()
+  /**
+   * Shows the canvas, which is under the pointer by the second click of a double-click. That one is meant for nothing
+   * there, where it could start a picture or press a button, so it ends here.
+   */
+  const enter = () => {
+    store.set({ home: false })
+    const next = { capture: true, once: true }
+    const end = (e: MouseEvent) => {
+      e.preventDefault()
+      e.stopPropagation()
+    }
+    const second = (e: MouseEvent) => {
+      if (e.detail < 2) return
+      end(e)
+      window.addEventListener('dblclick', end, next)
+    }
+    window.addEventListener('click', second, next)
   }
 
   const openCard = (p: ProjectSummary) => {
     if (p.missing || busy) return
-    if (p.open) {
-      store.set({ home: false })
-      return
-    }
+    if (p.open) return enter()
     setBusy(true)
     void act.projects.open(p.dir).catch((err: unknown) => {
       setBusy(false)
-      notOpened(err)
+      notDone(err)
     })
   }
 
   const createProject = () => {
     if (busy) return
-    if (blank !== undefined) {
-      store.set({ home: false })
-      return
-    }
+    if (blank !== undefined) return enter()
     setBusy(true)
     void act.projects.create().catch((err: unknown) => {
       setBusy(false)
@@ -254,7 +307,7 @@ export function ProjectsHome({ store }: { store: Store }) {
       writeHomeOrganization(organizationKey, moveHomeProject(readHomeOrganization(organizationKey), homeProjectKey(p), homeProjectKey(now)))
     void pickPath('folder', `重新定位「${p.name}」`)
       .then((dir) => (dir ? act.projects.locate(p.dir, dir, followed) : undefined))
-      .catch(notOpened)
+      .catch(notDone)
   }
 
   const onScroll = () => {
@@ -262,18 +315,31 @@ export function ProjectsHome({ store }: { store: Store }) {
     writeView(organizationKey, { ...view, scrollTop: scroll.current.scrollTop })
   }
 
-  const forgetProject = (p: ProjectSummary) => {
-    act.projects.forget(
-      p,
-      (on) =>
-        setHidden((was) => {
-          const next = new Set(was)
-          if (on) next.add(p.dir)
-          else next.delete(p.dir)
-          return next
-        }),
-      refresh,
-    )
+  // What the open project's going would cut off is the person's to end first.
+  const atWork = useStore(
+    store,
+    (s) =>
+      [...s.runs.values()].some((run) => run.state === 'running' || (run.state === 'queued' && !run.paused)) ||
+      !!s.agent?.running.length ||
+      filmUnderWay(s.filmJob),
+  )
+  const held = hosting ? '先结束协作' : atWork ? '先停止进行中的任务' : undefined
+
+  const removeCard = (p: ProjectSummary) => {
+    const project = { key: p.key, dir: p.dir, name: p.name, forget: Boolean(p.elsewhere || p.missing) }
+    if (!p.open) return remove(project)
+    setBusy(true)
+    const others = listed.filter((other) => !other.open && !other.missing && other.problem === undefined && !other.owner)
+    const keyed = Boolean(scroll.current?.querySelector(':focus-visible'))
+    void act.projects
+      .removeOpen(
+        { ...project, keyed },
+        others.map(({ dir }) => dir),
+      )
+      .catch((err: unknown) => {
+        setBusy(false)
+        notDone(err)
+      })
   }
 
   const removeGroup = (name: string) => {
@@ -450,14 +516,12 @@ export function ProjectsHome({ store }: { store: Store }) {
               )}
             </div>
           ) : visible.length === 0 ? (
-            <Card className="ui-empty">
-              <h3>没有匹配的项目</h3>
-              <div className="ui-empty-ways">
-                <button type="button" className="pill" onClick={() => updateView({ query: '', scrollTop: 0 })}>
-                  清除搜索
-                </button>
-              </div>
-            </Card>
+            <div className="home-no-match">
+              <p>没有匹配的项目</p>
+              <button type="button" className="btn" onClick={() => updateView({ query: '', scrollTop: 0 })}>
+                清除搜索
+              </button>
+            </div>
           ) : (
             <div className={layout === 'list' ? 'home-grid list' : 'home-grid'}>
               {visible.map((p) => (
@@ -471,7 +535,8 @@ export function ProjectsHome({ store }: { store: Store }) {
                   removeGroup={removeGroup}
                   open={() => openCard(p)}
                   locate={() => locateMissing(p)}
-                  forget={() => forgetProject(p)}
+                  remove={() => removeCard(p)}
+                  held={p.open ? held : undefined}
                   loseKeys={loseKeys}
                   refresh={refresh}
                 />
