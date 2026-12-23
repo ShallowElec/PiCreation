@@ -1,4 +1,4 @@
-import type { Socket } from '@picreation/kernel/shared/image'
+import type { Recipe, Socket } from '@picreation/kernel/shared/image'
 import { afterEach, expect, it, vi } from 'vitest'
 import { toScreen, type Camera, type Rect } from './camera'
 import { intersects } from './geometry'
@@ -8,6 +8,7 @@ import {
   inputsByNode,
   labelSpot,
   landOn,
+  lines,
   outputPort,
   readInputs,
   wireBetween,
@@ -23,6 +24,16 @@ import {
 const b: PortTarget = { id: 'b', rect: { x: 400, y: 0, w: 320, h: 240 }, ports: ['reference', 'init', 'control', 'prompt'] }
 const portOf = (role: Socket) => inputPort(b.rect, role)
 const every = () => true
+
+it('a line into each new picture, being written or being made, ends where that picture will be', () => {
+  const recipe = { width: 512, height: 512 } as Recipe
+  const into = (x: number) => ({ at: { x, y: 160 }, recipe, inputs: [{ from: 'b', role: 'reference' as const }] })
+  const drawn = lines({ nodes: {}, edges: {} }, new Map(), () => b.rect, [into(1160), into(2160)])
+  expect(drawn.map((l) => [l.from, l.a, l.b])).toEqual([
+    ['b', b.rect, { x: 1000, y: 0, w: 320, h: 320 }],
+    ['b', b.rect, { x: 2000, y: 0, w: 320, h: 320 }],
+  ])
+})
 
 it.each<
   [string, { x: number; y: number }, number, (id: string, role: Socket) => boolean, string | null, { target: string | null; zone: Socket }]
