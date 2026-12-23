@@ -1,9 +1,9 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import os, { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { localProcesses } from '@picreation/kernel/testing'
 import type { Backend, GenerateRequest, ModelEntry, PluginContext } from '@picreation/plugin-api'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { activate } from './index.ts'
 import { MODELS } from './models.ts'
 
@@ -102,6 +102,28 @@ const select = (b: Backend, say?: string, signal = new AbortController().signal)
   )
 const noted = async () => (await readFile(join(dir, 'notes.txt'), 'utf8')).trim().split('\n')
 const starts = async () => (await noted()).filter((line) => line.startsWith('start'))
+
+describe('on a system', () => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', platform)
+    vi.restoreAllMocks()
+  })
+
+  it.each<[string, NodeJS.Platform, { release?: string; glibc?: string }, string | undefined]>([
+    ['macOS 13 needs a newer one', 'darwin', { release: '22.6.0' }, '需要 macOS 14'],
+    ['macOS 14 has a build', 'darwin', { release: '23.0.0' }, undefined],
+    ['Linux with musl has none', 'linux', {}, '不支持此系统'],
+    ['Linux with glibc has a build', 'linux', { glibc: '2.39' }, undefined],
+    ['Windows has a build', 'win32', {}, undefined],
+  ])('%s, and one without is never offered its download', async (_, on, { release = '6.8.0', glibc }, why) => {
+    Object.defineProperty(process, 'platform', { value: on })
+    vi.spyOn(os, 'release').mockReturnValue(release)
+    vi.spyOn(process.report, 'getReport').mockReturnValue({ header: { glibcVersionRuntime: glibc } })
+    const { b } = await backend({ python: new Error('未安装运行环境'), change: () => {} })
+    expect([b.library!.state().unsupported, b.catalog().problem]).toEqual([why, why ?? '未安装运行环境'])
+  })
+})
 
 it('has the server do a task with the files of its model by part, and answers with the picture it wrote', async () => {
   const { b } = await backend(installed())

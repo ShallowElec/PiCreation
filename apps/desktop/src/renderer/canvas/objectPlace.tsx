@@ -10,7 +10,7 @@ import { bytes } from '../chrome/settings/primitives'
 import { pricesText } from '../labels'
 import { useStore, type State, type Store } from '../store'
 import { Chip, MenuItem } from './controls'
-import { useTaskSetup } from './FirstUse'
+import { setupSize, useTaskSetup } from './FirstUse'
 
 /** The engine tasks 选择对象 needs. */
 export const OBJECT_TASKS = ['segment'] as const
@@ -59,7 +59,7 @@ export function ObjectPlace({ store, platform }: { store: Store; platform: Objec
               close()
             }}
           >
-            本机{!!setup?.ask && <span className="quiet-inline">需下载 {bytes(setup.ask)}</span>}
+            本机{!!setup?.ask && <span className="quiet-inline">需下载约 {bytes(setupSize(setup.ask))}</span>}
           </MenuItem>
         </>
       )}

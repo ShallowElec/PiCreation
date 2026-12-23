@@ -489,6 +489,7 @@ export class PythonEnvs {
       name: spec.name,
       ...(spec.note ? { note: spec.note } : {}),
       ...(spec.bytes ? { bytes: spec.bytes } : {}),
+      python: spec.python,
       previous: this.#usable(env, env.pointer.previous),
     }
     if (job) return { ...base, state: 'installing', progress: { fraction: job.fraction, phase: job.phase } }

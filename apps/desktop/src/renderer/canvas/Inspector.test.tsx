@@ -739,7 +739,7 @@ it('a layout input that is a photo offers what reading its depth needs while no 
   vi.spyOn(api, 'depthMap').mockRejectedValue(new Error('没有能生成深度图的模型'))
   const { page } = photoLayout(false)
   await page.settle()
-  expect(page.text()).toContain('生成深度图首次使用需下载 99 MB下载')
+  expect(page.text()).toContain('生成深度图首次使用需下载约 100 MB下载')
   expect(page.text()).not.toContain('没有能生成深度图的模型')
 })
 

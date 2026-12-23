@@ -522,8 +522,10 @@ export interface EnvInfo {
   id: string
   name: string
   note?: string
-  /** About how many bytes installing it downloads, when its plugin tells. */
+  /** About how many bytes installing it downloads, when its plugin tells; without `python`, which it may bring too. */
   bytes?: number
+  /** The major and minor version of the Python it is built from, e.g. '3.12'. */
+  python?: string
   /**
    * `ready`: the plugin gets its Python. `outdated`: made from an older lock than the plugin has now and not rolled back
    * to by the user, or the Python it was made from is gone.

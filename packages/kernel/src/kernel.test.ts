@@ -443,7 +443,7 @@ function sessionOnce(kernel: Kernel, channel: Channel, ok: (session: SessionInfo
 it('lists the Python environments a plugin declares, built from its lock', () =>
   withEnvs(async (kernel) => {
     expect((await sessionOnce(kernel, 'envs', ({ envs }) => envs.length > 0)).envs).toEqual([
-      { plugin: 'test.envs', id: 'torch', name: 'Torch 运行环境', state: 'absent', previous: false },
+      { plugin: 'test.envs', id: 'torch', name: 'Torch 运行环境', python: '3.12', state: 'absent', previous: false },
     ])
   }))
 

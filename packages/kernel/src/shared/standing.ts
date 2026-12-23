@@ -312,6 +312,9 @@ export function localStart(backends: readonly BackendSummary[], envs: Envs, mach
  */
 export const SMALL_TOOLS: ReadonlySet<string> = new Set(['segment', 'remove-background', 'erase', 'depth'])
 
+/** Whether `c`, the machine's Python, is of version `minor`, e.g. '3.12': an environment is built from no other. */
+const isPython = (c: ComponentInfo, minor: string) => !!c.path && !!c.version?.startsWith(`${minor}.`)
+
 const downloaded = (i: LibraryItem) => i.state === 'installed' || i.state === 'update'
 
 /**
@@ -345,6 +348,9 @@ export function backendsFor(info: Pick<BackendInfo, 'models' | 'backends'>, task
   return info.backends.filter((b) => offering.has(b.id) && b.ready && !b.billed && !keyReason(b))
 }
 
+/** About what uv downloads for a Python, which nothing tells before it does: 20 to 35 MB by the system. */
+const PYTHON_BYTES = 30e6
+
 /** What an engine of this machine still has to fetch before it can do a task (`taskSetup`), with sizes in bytes. */
 export interface TaskSetup {
   /**
@@ -367,10 +373,10 @@ export interface TaskSetup {
 /**
  * What the page's own machine lacks to do engine tasks `tasks`: for each that nothing ready does, the model of the
  * engine that can be set up for it (`engineForTask`), the Python environment it runs on and, for one still to be
- * built, uv. A platform ready for a small tool (`SMALL_TOOLS`) does not count where that engine is there. Undefined when
- * each can be done, when one can be neither done nor set up here, and until every backend has reported, as the one that
- * does it may be missing. Sizes are those known by now: uv's comes with the look for
- * newer versions, and nothing tells Python's, which an environment brings where the machine has no suitable one.
+ * built, uv and a Python of its version where the machine has none. A platform ready for a small tool (`SMALL_TOOLS`)
+ * does not count where that engine is there. Undefined when each can be done, when one can be neither done nor set up
+ * here, and until every backend has reported, as the one that does it may be missing. Sizes are those known by now, as
+ * uv's comes with the look for newer versions.
  */
 export function taskSetup(
   tasks: readonly string[],
@@ -389,21 +395,17 @@ export function taskSetup(
     .filter(({ model }, i) => !downloaded(model) && engines.findIndex((e) => e.model === model) === i)
     .map(({ backend, model }) => ({ backend: backend.id, item: model }))
   const lacking = envs.filter((e) => e.state !== 'ready' && engines.some(({ backend }) => backend.plugin === e.plugin))
-  const uv = lacking.length ? components.find((c) => c.id === 'uv' && !c.path) : undefined
+  // What building an environment brings first, where the machine has none that does.
+  const tools = components.filter((c) =>
+    c.id === 'uv' ? lacking.length > 0 && !c.path : c.id === 'python' && lacking.some((e) => e.python && !isPython(c, e.python)),
+  )
+  const building = lacking.some((e) => e.state === 'installing')
   const part = (coming: boolean, size = 0, fraction = 0) => ({ coming, size, left: coming ? size * (1 - fraction) : size })
   const parts = [
     ...lacking.map((e) => part(e.state === 'installing', e.bytes, e.progress?.fraction)),
     ...models.map(({ item }) => part(item.state === 'downloading', item.size, item.progress?.fraction)),
-    // An environment being built fetches it first, and says why where that fails.
-    ...(uv
-      ? [
-          part(
-            lacking.some((e) => e.state === 'installing'),
-            uv.size,
-            uv.progress?.fraction,
-          ),
-        ]
-      : []),
+    // The environment being built says why where one of these fails.
+    ...tools.map((c) => part(building, c.id === 'python' ? PYTHON_BYTES : c.size, c.progress?.fraction)),
   ]
   const sum = (of: (p: (typeof parts)[number]) => number) => parts.reduce((total, p) => total + of(p), 0)
   const failed = [...lacking, ...models.map((m) => m.item)].find((x) => x.state === 'failed')

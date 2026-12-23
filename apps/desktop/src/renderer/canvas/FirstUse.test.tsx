@@ -69,9 +69,9 @@ it('one press fetches the environment and the model, and one figure counts up th
   expect({ asked: [install.mock.calls, library.mock.calls], shown }).toEqual({
     asked: [[['p', 'onnx']], [['download', ['sam'], 'onnx']]],
     shown: [
-      '选择对象首次使用需下载 235 MB下载',
+      '选择对象首次使用需下载约 235 MB下载',
       '选择对象下载中0 / 235 MB',
-      '选择对象下载中26 / 235 MB',
+      '选择对象下载中25 / 235 MB',
       '选择对象下载中118 / 235 MB',
       '选择对象下载中143 / 235 MB',
       '选择对象下载中235 / 235 MB',
@@ -86,7 +86,7 @@ it('the number is corrected in place once the look for newer versions says how l
   await page.settle(() => store.set({ components: [uv] }))
   const before = page.text()
   await page.settle(() => store.set({ components: [{ ...uv, size: 20e6 }] }))
-  expect([before, page.text()]).toEqual(['选择对象首次使用需下载 235 MB下载', '选择对象首次使用需下载 255 MB下载'])
+  expect([before, page.text()]).toEqual(['选择对象首次使用需下载约 235 MB下载', '选择对象首次使用需下载约 255 MB下载'])
 })
 
 it('× stops what is on its way, and 取消 puts the tool down', async () => {
@@ -109,7 +109,7 @@ it('a download that stopped says why, and 重试 fetches only what is not there'
   expect({ said, asked: [install.mock.calls, library.mock.calls], then: page.text() }).toEqual({
     said: '选择对象连接中断重试',
     asked: [[], [['download', ['sam'], 'onnx']]],
-    then: '选择对象下载中0 / 184 MB',
+    then: '选择对象下载中0 / 185 MB',
   })
 })
 
@@ -120,13 +120,13 @@ it('a press the kernel refuses says why, until a later one is taken', async () =
   const refused = page.text()
   await stand({ state: 'installing' }, { state: 'downloading' })
   await stand({}, {})
-  expect([refused, page.text()]).toEqual(['选择对象磁盘空间不足重试', '选择对象首次使用需下载 235 MB下载'])
+  expect([refused, page.text()]).toEqual(['选择对象磁盘空间不足重试', '选择对象首次使用需下载约 235 MB下载'])
 })
 
 it('an environment made for an older version is an update, not a first use', async () => {
   const { page, stand } = card()
   await stand({ state: 'outdated' }, { state: 'installed' })
-  expect(page.text()).toBe('选择对象更新需下载 51 MB更新')
+  expect(page.text()).toBe('选择对象更新需下载约 50 MB更新')
 })
 
 it('shows a server’s member nothing, as only its owner installs there', () => {

@@ -357,6 +357,7 @@ describe('taskSetup', () => {
     id: 'onnx',
     name: 'ONNX Runtime',
     bytes: 51 * MB,
+    python: '3.12',
     state,
     previous: false,
     ...how,
@@ -369,6 +370,7 @@ describe('taskSetup', () => {
     state: 'missing',
     ...how,
   })
+  const python3 = (version: string) => uv({ id: 'python', name: 'Python', state: 'system', path: '/usr/bin/python3', version })
   const half = { progress: { fraction: 0.5, phase: '正在下载' } }
   /** An engine not ready that offers to download `items`, standing as `how` says. */
   const engine = (items: LibraryItem[], how: Partial<BackendSummary> = {}): Omit<BackendInfo, 'runsOn'> => ({
@@ -386,6 +388,9 @@ describe('taskSetup', () => {
     ],
     ['uv too, once its size is known', [selects()], [python('absent')], [uv({ size: 20 * MB })], { state: 'missing', ask: 255 * MB }],
     ['uv without a size, until then', [selects()], [python('absent')], [uv()], { state: 'missing', ask: 235 * MB }],
+    ['a Python too, where there is none', [selects()], [python('absent')], [uv({ id: 'python' })], { ask: 265 * MB }],
+    ['a Python too, where there is only one of another version', [selects()], [python('absent')], [python3('3.13.1')], { ask: 265 * MB }],
+    ['no Python, where there is one of its version', [selects()], [python('absent')], [python3('3.12.9')], { ask: 235 * MB }],
     ['its own model alone, once another tool is fetching the environment', [selects()], [python('installing')], [uv()], { ask: 184 * MB }],
     ['its own model alone, once the environment is there', [selects()], [python('ready')], [uv()], { state: 'missing', ask: 184 * MB }],
     [

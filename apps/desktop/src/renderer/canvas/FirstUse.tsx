@@ -28,6 +28,12 @@ export function useTaskSetup(store: Store, tasks: readonly string[]): TaskSetup 
 }
 
 /**
+ * The size of a setup as the card says it, to 5 MB: an environment's differs from one system to another, and its plugin
+ * tells the largest.
+ */
+export const setupSize = (n: number): number => Math.max(1, Math.round(n / 5e6)) * 5e6
+
+/**
  * The card for the tool that needs `tasks`; nothing once it needs no setup. `name` is the tool's, where the place does
  * not say it; `onCancel` puts the tool down, where it can be. `elsewhere` is a platform that could do it instead, where
  * the place has no 模型 field to choose it in. Nothing here stops with the card: a download goes on when the place it
@@ -76,6 +82,8 @@ export function FirstUse({
     for (const e of setup.envs) if (e.state === 'installing') void act.envs.cancel(e)
     for (const { backend, item } of setup.models) if (item.state === 'downloading') void act.library.cancel(item.id, backend)
   }
+  const size = setupSize(whole.current)
+  const come = whole.current && size * (1 - setup.left / whole.current)
   const problem = setup.state === 'failed' ? (setup.problem ?? '下载失败') : press?.refused
   const [title, verb] = setup.update ? ['更新需下载', '更新'] : ['首次使用需下载', '下载']
   return (
@@ -86,9 +94,9 @@ export function FirstUse({
           <Meter
             progress
             label="下载中"
-            max={whole.current || 1}
-            value={whole.current ? whole.current - setup.left : 1}
-            valueText={whole.current ? amount(whole.current - setup.left, whole.current) : undefined}
+            max={size}
+            value={whole.current ? come : size}
+            valueText={whole.current ? amount(come, size) : undefined}
           />
           <IconButton small label="取消" disabled={setup.state !== 'coming'} onClick={stop}>
             <Close size={16} />
@@ -99,7 +107,11 @@ export function FirstUse({
           {problem === undefined ? (
             <span>
               {title}
-              {setup.ask > 0 && <span className="ui-mono"> {bytes(setup.ask)}</span>}
+              {setup.ask > 0 && (
+                <>
+                  约<span className="ui-mono"> {bytes(setupSize(setup.ask))}</span>
+                </>
+              )}
             </span>
           ) : (
             <span className="bad" role="alert">

@@ -14,18 +14,24 @@ const folderOf = (model: Model) => model.repo.replace('/', '--')
 
 export class Offers implements Library {
   readonly #app: Pick<PluginContext, 'downloads' | 'models' | 'log'>
+  /** Why the engine does not run on this system, which leaves its models with nothing to run them. */
+  readonly #unsupported: string | undefined
   readonly #listeners = new Set<() => void>()
   /** Why a model's download could not be queued, by the model's id. */
   readonly #refused = new Map<string, string>()
 
-  constructor(app: Pick<PluginContext, 'downloads' | 'models' | 'log'>) {
+  constructor(app: Pick<PluginContext, 'downloads' | 'models' | 'log'>, unsupported?: string) {
     this.#app = app
+    this.#unsupported = unsupported
     app.downloads.onProgress(() => this.#changed())
     app.models.onChange(() => this.#changed())
   }
 
   state(): LibraryState {
-    return { items: MODELS.map((model) => this.#item(model)) }
+    return {
+      items: MODELS.map((model) => this.#item(model)),
+      ...(this.#unsupported ? { unsupported: this.#unsupported } : {}),
+    }
   }
 
   #item(model: Model): LibraryItem {

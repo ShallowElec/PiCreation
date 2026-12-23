@@ -5,6 +5,7 @@
  * kernel builds from python/uv.lock; the models come from the app's model library, which offers.ts downloads them into.
  * The server (python/server.py) starts with the first task and stops when it has had none for a while.
  */
+import os from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type {
@@ -30,6 +31,19 @@ const PICTURE = 'picture.png'
 const IDLE_MS = 5 * 60_000
 const NO_MODELS = '未找到模型：在「模型库」中下载'
 
+/**
+ * Why this system has no build of ONNX Runtime, undefined where it has one: PyPI's are for macOS 14, which is Darwin 23,
+ * and later, for Windows and for Linux with glibc. Elsewhere the environment would fail to install every time.
+ */
+function unsupported(): string | undefined {
+  if (process.platform === 'darwin') return parseInt(os.release()) < 23 ? '需要 macOS 14' : undefined
+  if (process.platform !== 'linux') return undefined
+  // Else the report looks up the name of every connection's other end. Node's types do not have the option yet.
+  Object.assign(process.report, { excludeNetwork: true })
+  const { header } = process.report.getReport() as { header: { glibcVersionRuntime?: string } }
+  return header.glibcVersionRuntime ? undefined : '不支持此系统'
+}
+
 export function activate(context: PluginContext): void {
   const backend = new OnnxBackend(context)
   context.backends.register(backend)
@@ -43,6 +57,8 @@ export function activate(context: PluginContext): void {
 class OnnxBackend implements Backend {
   readonly id = 'onnx'
   readonly library: Offers
+  /** Why it runs on no model here, whatever is installed. */
+  readonly #unsupported = unsupported()
   readonly #context: PluginContext
   readonly #listeners = new Set<() => void>()
   /** The models of the app's library this plugin runs, each with its row. */
@@ -60,7 +76,7 @@ class OnnxBackend implements Backend {
 
   constructor(context: PluginContext) {
     this.#context = context
-    this.library = new Offers(context)
+    this.library = new Offers(context, this.#unsupported)
   }
 
   /** The environment was installed, removed, repaired or rolled back, or is looked at for the first time. */
@@ -98,8 +114,9 @@ class OnnxBackend implements Backend {
   }
 
   catalog(): BackendCatalog {
-    const noModels = !this.#unready && !this.#found.length
-    const problem = this.#unready ?? (noModels ? NO_MODELS : undefined)
+    const cannot = this.#unsupported ?? this.#unready
+    const noModels = !cannot && !this.#found.length
+    const problem = cannot ?? (noModels ? NO_MODELS : undefined)
     return {
       ready: !problem,
       ...(problem ? { problem } : {}),

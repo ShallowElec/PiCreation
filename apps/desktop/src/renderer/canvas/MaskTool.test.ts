@@ -287,7 +287,7 @@ it('an object clicked while what finds it is still being fetched is looked for o
 it('a platform ready to select is offered in the card with its price, and looks for objects only once it is chosen there', async () => {
   const { page, store, pointer, asked } = await objects(true)
   await pointer('pointerdown', 1, 2)
-  const before = { asked: asked(), card: page.text().includes('首次使用需下载 184 MB下载用 fal价格未知') }
+  const before = { asked: asked(), card: page.text().includes('首次使用需下载约 185 MB下载用 fal价格未知') }
   await page.click('用 fal价格未知')
   const { objectModel } = store.state.preferences
   expect({ before, objectModel, asked: asked(), card: page.text().includes('首次使用') }).toEqual({
@@ -302,10 +302,10 @@ it('while a platform selects, the end of the row says so and leads back to this 
   const { page, pointer, asked, stand } = await objects(true)
   await page.click('用 fal价格未知')
   await page.click('运行于：fal')
-  const list = page.text().includes('本机需下载 184 MB')
-  await page.click('本机需下载 184 MB')
+  const list = page.text().includes('本机需下载约 185 MB')
+  await page.click('本机需下载约 185 MB')
   await pointer('pointerdown', 1, 2)
-  const back = { asked: asked(), card: page.text().includes('首次使用需下载 184 MB') }
+  const back = { asked: asked(), card: page.text().includes('首次使用需下载约 185 MB') }
   await stand(true)
   expect({ list, back, then: asked() }).toEqual({ list: true, back: { asked: [], card: true }, then: [[1]] })
 })

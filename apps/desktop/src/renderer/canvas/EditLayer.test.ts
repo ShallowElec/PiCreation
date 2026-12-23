@@ -898,7 +898,7 @@ it.each<[string, Scope[], string, object]>([
   )
   const status = page.tagged('span').find((a) => a.class?.startsWith('bar-status'))
   expect({
-    offered: page.text().includes('首次使用需下载 181 MB'),
+    offered: page.text().includes('首次使用需下载约 180 MB'),
     said: page.text().split('没有能抠图的模型').length - 1,
     colour: status?.class,
   }).toEqual({ ...shown, colour: 'bar-status' })
