@@ -1,8 +1,13 @@
 import type { KeyboardEvent } from 'react'
 
+/** Focus is on a slider. Its arrows move it; every other key is the page's, as nothing is typed there. */
+export const isSlider = (target: EventTarget | null): boolean => target instanceof HTMLElement && target.matches('input[type="range"]')
+
 /** Focus is in something the user types into, which keeps its keys. */
 export const isTyping = (target: EventTarget | null): boolean =>
-  target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+  target instanceof HTMLElement &&
+  !isSlider(target) &&
+  (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
 
 /**
  * Focus is on a control whose own action Enter is, which keeps the key. Not an element that is only `role="button"`, such

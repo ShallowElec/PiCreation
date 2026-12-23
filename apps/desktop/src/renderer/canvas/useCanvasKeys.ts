@@ -6,7 +6,7 @@ import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { savedViews } from '@picreation/kernel/shared/savedView'
 import * as act from '../actions'
 import { openDelivery } from '../chrome/ExportCard'
-import { isPressable, isTyping } from '../keys'
+import { isPressable, isSlider, isTyping } from '../keys'
 import { matchKey, type KeyBinding } from '../keymap'
 import { covered } from '../modal'
 import { openPlace } from '../places/places'
@@ -23,7 +23,7 @@ import { NOTHING, type Scene } from './hooks/useScene'
 import { cancelGesture } from './gesture'
 import { incoming } from './incoming'
 import { openSweep } from './Inspector'
-import { resizeBrush } from './MaskTool'
+import { resizeBrush, type MaskMode } from './MaskTool'
 import type { LibraryState } from './library/Library'
 import { mapShown } from './minimapModel'
 import type { Navigation } from './navigation'
@@ -36,6 +36,8 @@ export interface CanvasKeys {
   comparing: boolean
   drafting: boolean
   editing: boolean
+  /** The tool in hand on the picture's page works at once: Enter ends it, whichever button was pressed last. */
+  instant: boolean
   /** The library stands in for the canvas: only its own keys work there, so none reaches the project unseen. */
   library: boolean
   /** A stack is reviewed over the canvas, which steps back: only review's keys work. */
@@ -104,9 +106,12 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
       }
       const submit = app && k.editing && binding.command === 'run'
       if (isTyping(e.target) && !settings && !submit) return
+      if (isSlider(e.target) && /^(Arrow|Page|Home|End)/.test(e.key)) return
       // Enter presses the button that has the focus, a chip opening its menu, say; flying into the picture selected as
-      // well would do two things at once.
-      if (e.key === 'Enter' && !(e.metaKey || e.ctrlKey || e.altKey) && isPressable(e.target)) return
+      // well would do two things at once. In a tool that works at once that would do the last thing again, as turning the
+      // picture once more: there Enter is 完成, as that button says.
+      const ends = app && k.instant && binding.command === 'putToolAway'
+      if (e.key === 'Enter' && !(e.metaKey || e.ctrlKey || e.altKey) && isPressable(e.target) && !ends) return
       if (e.code === 'Space') {
         space.current = true
         root.current?.classList.add('panning')
@@ -211,7 +216,7 @@ interface KeyTargets {
   bring: Pick<BringIn, 'bringIn' | 'busyElsewhere'>
 }
 
-type KeyHandler = 'handlers' | 'runCommand' | 'dropTool' | 'leaveLibrary' | 'closeLine' | 'deselect' | 'copy' | 'paste'
+type KeyHandler = 'instant' | 'handlers' | 'runCommand' | 'dropTool' | 'leaveLibrary' | 'closeLine' | 'deselect' | 'copy' | 'paste'
 
 /** What each key command does on the canvas, and what copy, cut and paste do there. */
 export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
@@ -224,7 +229,14 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
     const next = p.current + by
     if (next >= 0 && next < p.results.length) void act.setCurrent(solo, next)
   }
+  /** Kept from the words of the tool it takes in hand, which take the keys and would otherwise get the letter. */
+  const mark = (e: KeyboardEvent, mode: MaskMode) => {
+    e.preventDefault()
+    t.page?.do.markWith(mode)
+  }
+  const instant = !!t.page?.instant && t.page.hand !== null
   return {
+    instant,
     handlers: {
       undo: () => void act.undo(store),
       redo: () => void act.redo(store),
@@ -234,7 +246,12 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       previousStep: () => t.chooseStepBy(-1),
       nextStep: () => t.chooseStepBy(1),
       // Enter only ends what costs nothing: a run is asked for by ⌘/Ctrl+Enter or its button.
-      putToolAway: () => t.page?.instant && t.page.do.putAway(),
+      putToolAway: (e) => {
+        if (!instant || !t.page?.do.putAway()) return
+        // Kept from the button that has the focus, which would be pressed as well.
+        e.preventDefault()
+        toPicture()
+      },
       stepEarlier: () => t.moveStep(-1),
       stepLater: () => t.moveStep(1),
       compareStep: (e) => {
@@ -251,9 +268,9 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
         window.addEventListener('keyup', end)
         window.addEventListener('blur', end)
       },
-      maskBrush: () => t.page?.do.markWith('brush'),
-      maskLasso: () => t.page?.do.markWith('lasso'),
-      maskObject: () => t.page?.do.markWith('object'),
+      maskBrush: (e) => mark(e, 'brush'),
+      maskLasso: (e) => mark(e, 'lasso'),
+      maskObject: (e) => mark(e, 'object'),
       brushSmaller: () => resizeBrush(-1),
       brushLarger: () => resizeBrush(1),
       remove: () => {
