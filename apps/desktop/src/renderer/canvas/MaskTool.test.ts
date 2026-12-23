@@ -237,7 +237,7 @@ async function objects(platform = false) {
   const { page, pointer } = brush()
   const { store, picture, tool } = masking()
   const model = (backend: string, id: string) => ({ id, name: id, backend, tiers: [], capabilities: ['segment'] })
-  const stand = (ready: boolean) => {
+  const stand = (ready: boolean, starting = false) => {
     const item = { id: 'sam', kind: 'model', name: 'SAM', size: 184e6, state: ready ? 'installed' : 'available', capabilities: ['segment'] }
     const engine = { id: 'onnx', name: 'ONNX Runtime', plugin: 'p', ready, library: { items: [item] } }
     const fal = { id: 'fal', name: 'fal', plugin: 'f', ready: true, cloud: true }
@@ -245,6 +245,7 @@ async function objects(platform = false) {
       models: [...(ready ? [model('onnx', 'sam')] : []), ...(platform ? [model('fal', 'cloud:fal:sam')] : [])],
       backends: [engine, ...(platform ? [fal] : [])],
       runsOn: {},
+      starting,
     }
     store.set({ backend: backend as unknown as BackendInfo })
   }
@@ -266,7 +267,7 @@ async function objects(platform = false) {
   })
   page.show(createElement(Fragment, null, panel, tool(true)))
   await page.click('选择对象')
-  return { page, store, pointer, asked, stand: (ready: boolean) => page.settle(() => stand(ready)) }
+  return { page, store, pointer, asked, stand: (...now: Parameters<typeof stand>) => page.settle(() => stand(...now)) }
 }
 
 it('the picture is looked at before the first click, once 选择对象 is in hand and what it needs is there', async () => {
@@ -279,6 +280,8 @@ it('the picture is looked at before the first click, once 选择对象 is in han
 it('an object clicked while what finds it is still being fetched is looked for once that is there', async () => {
   const { pointer, asked, stand } = await objects()
   await pointer('pointerdown', 1, 2)
+  // Another engine starts meanwhile, during which none can be told to lack anything.
+  await stand(false, true)
   const early = asked()
   await stand(true)
   expect({ early, then: asked() }).toEqual({ early: [], then: [[1]] })

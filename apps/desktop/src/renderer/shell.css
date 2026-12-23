@@ -6411,9 +6411,18 @@ input.frame-name {
   line-height: 1.5;
 }
 
-/* The tool's name and why a download stopped each take a line of their own; the rest shares one where it fits. */
-.first-use :is(strong, .bad) {
+/*
+ * The tool's name, why a download stopped and how far it is each take a line of their own; the rest shares one where it
+ * fits.
+ */
+.first-use :is(strong, .bad, .first-use-bar) {
   flex-basis: 100%;
+}
+
+.first-use-bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
 }
 
 .first-use strong {

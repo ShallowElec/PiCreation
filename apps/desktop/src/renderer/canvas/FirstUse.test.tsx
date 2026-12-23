@@ -74,7 +74,7 @@ it('one press fetches the environment and the model, and one figure counts up th
       '选择对象下载中25 / 235 MB',
       '选择对象下载中118 / 235 MB',
       '选择对象下载中143 / 235 MB',
-      '选择对象下载中235 / 235 MB',
+      '选择对象准备中',
       '',
     ],
   })
@@ -99,6 +99,44 @@ it('× stops what is on its way, and 取消 puts the tool down', async () => {
   await stand({}, {})
   await page.click('取消')
   expect(putDown).toHaveBeenCalledOnce()
+})
+
+it('the environment that failed leaves how far the model is in sight, with × that stops it', async () => {
+  const { page, stand, library } = card()
+  await stand({ state: 'failed', problem: '磁盘空间不足，腾出空间后重试' }, { state: 'downloading', ...half })
+  const said = page.text()
+  await page.click('取消')
+  expect({ said, asked: library.mock.calls }).toEqual({
+    said: '选择对象磁盘空间不足，腾出空间后重试下载中92 / 235 MB重试',
+    asked: [['cancel', ['sam'], 'onnx']],
+  })
+})
+
+it('a download the person paused says so, and 继续 goes on with it', async () => {
+  const { page, stand, install, library } = card()
+  await stand({ state: 'ready' }, { state: 'downloading', paused: true, ...half })
+  const said = page.text()
+  await page.click('继续')
+  expect({ said, asked: [install.mock.calls, library.mock.calls] }).toEqual({
+    said: '选择对象已暂停93 / 185 MB继续',
+    asked: [[], [['download', ['sam'], 'onnx']]],
+  })
+})
+
+it('once all of it is here, × puts the tool down', async () => {
+  const putDown = vi.fn()
+  const { page, stand } = card(['admin'], putDown)
+  await stand({ state: 'ready' }, { state: 'installed' })
+  await page.click('取消')
+  expect(putDown).toHaveBeenCalledOnce()
+})
+
+it('another engine that starts meanwhile takes the card away from nobody', async () => {
+  const { page, store, stand } = card()
+  await stand({ state: 'installing', ...half }, { state: 'downloading', ...half })
+  const before = page.text()
+  await page.settle(() => store.set({ backend: { ...store.state.backend, starting: true } }))
+  expect([before, page.text()]).toEqual(['选择对象下载中118 / 235 MB', '选择对象下载中118 / 235 MB'])
 })
 
 it('a download that stopped says why, and 重试 fetches only what is not there', async () => {

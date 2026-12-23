@@ -19,13 +19,19 @@ import { Meter } from '../ui/meters'
 export const setupOf = (s: Pick<State, 'principal' | 'backend' | 'envs' | 'components'>, tasks: readonly string[]) =>
   holds(s, 'admin') ? taskSetup(tasks, s.backend, s.envs, s.components) : undefined
 
-/** `setupOf` as it changes; `tasks` stays the same array from one render to the next. */
+/**
+ * `setupOf` as it changes; `tasks` stays the same array from one render to the next. While a backend starts nobody can
+ * tell what lacks, so what was lacking before stays: another engine that starts takes no card away.
+ */
 export function useTaskSetup(store: Store, tasks: readonly string[]): TaskSetup | undefined {
   const principal = useStore(store, (s) => s.principal)
   const backend = useStore(store, (s) => s.backend)
   const envs = useStore(store, (s) => s.envs)
   const components = useStore(store, (s) => s.components)
-  return useMemo(() => setupOf({ principal, backend, envs, components }, tasks), [principal, backend, envs, components, tasks])
+  const setup = useMemo(() => setupOf({ principal, backend, envs, components }, tasks), [principal, backend, envs, components, tasks])
+  const last = useRef(setup)
+  if (!backend.starting) last.current = setup
+  return last.current
 }
 
 /**
@@ -59,14 +65,18 @@ export function FirstUse({
    * did. One not refused counts as under way, as the kernel takes up one part after another.
    */
   const [press, setPress] = useState<{ at: TaskSetup; refused?: string }>()
-  const coming = setup?.state === 'coming' || (!!press && press.refused === undefined && (press.at === setup || setup?.state === 'missing'))
+  const pressed = !!press && press.refused === undefined && (press.at === setup || setup?.state === 'missing')
+  const working = pressed || setup?.state === 'coming'
+  const paused = !working && setup?.state === 'paused'
+  // How far it is stays in sight while any of it comes, though the rest failed.
+  const bar = working || paused || (setup?.state === 'failed' && setup.moving)
   useEffect(() => {
     if (press && press.at !== setup && setup?.state !== 'missing') setPress(undefined)
   }, [setup, press])
   // What has come in full is lacking no more, as the environment while the model still comes; it stays in the whole, or
   // the figures would go back.
   const whole = useRef(0)
-  whole.current = coming ? Math.max(whole.current, setup?.whole ?? 0) : 0
+  whole.current = bar ? Math.max(whole.current, setup?.whole ?? 0) : 0
   if (!setup) return null
 
   const start = () => {
@@ -74,38 +84,53 @@ export function FirstUse({
     const calls = [
       ...setup.envs.filter((e) => e.state !== 'installing').map((e) => api.envInstall(e.plugin, e.id)),
       ...setup.models
-        .filter(({ item }) => item.state !== 'downloading')
+        .filter(({ item }) => item.state !== 'downloading' || item.paused)
         .map(({ backend, item }) => api.libraryCall('download', [item.id], backend)),
     ]
     for (const call of calls) call.catch((error: unknown) => setPress({ at: setup, refused: reason(error) }))
   }
+  const installing = setup.envs.filter((e) => e.state === 'installing')
+  const downloading = setup.models.filter(({ item }) => item.state === 'downloading')
+  const stoppable = installing.length + downloading.length > 0
   const stop = () => {
-    for (const e of setup.envs) if (e.state === 'installing') void act.envs.cancel(e)
-    for (const { backend, item } of setup.models) if (item.state === 'downloading') void act.library.cancel(item.id, backend)
+    for (const e of installing) void act.envs.cancel(e)
+    for (const { backend, item } of downloading) void act.library.cancel(item.id, backend)
   }
+  // All of it is here, and the engine has yet to take it up.
+  const ready = !pressed && !setup.envs.length && !setup.models.length
   const size = setupSize(whole.current)
   const come = whole.current && size * (1 - setup.left / whole.current)
   const problem = setup.state === 'failed' ? (setup.problem ?? '下载失败') : press?.refused
   const [title, verb] = setup.update ? ['更新需下载', '更新'] : ['首次使用需下载', '下载']
+  // × stops what is on its way; with nothing to stop it puts the tool down, where that can be.
+  const cross = stoppable ? stop : pressed ? undefined : onCancel
   return (
     <div className="first-use" role="group" aria-label={name ?? title}>
       {name && <strong>{name}</strong>}
-      {coming ? (
-        <>
+      {!working && problem !== undefined && (
+        <span className="bad" role="alert">
+          {problem}
+        </span>
+      )}
+      {bar && (
+        <span className="first-use-bar">
           <Meter
             progress
-            label="下载中"
+            label={ready ? '准备中' : paused ? '已暂停' : '下载中'}
             max={size}
             value={whole.current ? come : size}
-            valueText={whole.current ? amount(come, size) : undefined}
+            valueText={whole.current && !ready ? amount(come, size) : undefined}
           />
-          <IconButton small label="取消" disabled={setup.state !== 'coming'} onClick={stop}>
-            <Close size={16} />
-          </IconButton>
-        </>
-      ) : (
+          {(cross || pressed) && (
+            <IconButton small label="取消" disabled={!cross} onClick={() => cross?.()}>
+              <Close size={16} />
+            </IconButton>
+          )}
+        </span>
+      )}
+      {!working && (
         <>
-          {problem === undefined ? (
+          {!bar && problem === undefined && (
             <span>
               {title}
               {setup.ask > 0 && (
@@ -114,13 +139,9 @@ export function FirstUse({
                 </>
               )}
             </span>
-          ) : (
-            <span className="bad" role="alert">
-              {problem}
-            </span>
           )}
           <button className="pill primary" onClick={start}>
-            {problem === undefined ? verb : '重试'}
+            {problem !== undefined ? '重试' : paused ? '继续' : verb}
           </button>
           {setup.details !== undefined && <FailureDetails text={setup.details} />}
           {elsewhere && (
@@ -129,7 +150,7 @@ export function FirstUse({
               <span className="quiet-inline">{elsewhere.price}</span>
             </button>
           )}
-          {onCancel && (
+          {!bar && onCancel && (
             <IconButton small label="取消" onClick={onCancel}>
               <Close size={16} />
             </IconButton>

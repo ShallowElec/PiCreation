@@ -26,6 +26,8 @@ export interface LibraryItem {
    */
   state: 'available' | 'downloading' | 'installed' | 'update' | 'failed'
   progress?: { fraction: number; bytesPerSecond?: number; etaSeconds?: number }
+  /** While `downloading`: the person paused it, and `download` goes on with it. */
+  paused?: boolean
   problem?: string
   /** For an engine: the one in use. */
   active?: boolean

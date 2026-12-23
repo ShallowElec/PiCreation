@@ -38,8 +38,13 @@ export class Offers implements Library {
     const size = sum(model.files.map((f) => f.size))
     const files = this.#queued(model)
     const problem = this.#refused.get(model.id) ?? files.find((d) => d.state === 'failed')?.problem
-    const status: Pick<LibraryItem, 'state' | 'progress' | 'problem'> = files.some(active)
-      ? { state: 'downloading', progress: { fraction: Math.min(1, sum(files.map((d) => d.bytes)) / size) } }
+    const coming = files.filter(active)
+    const status: Pick<LibraryItem, 'state' | 'progress' | 'paused' | 'problem'> = coming.length
+      ? {
+          state: 'downloading',
+          ...(coming.every((d) => d.state === 'paused') ? { paused: true } : {}),
+          progress: { fraction: Math.min(1, sum(files.map((d) => d.bytes)) / size) },
+        }
       : this.#app.models.list().some((m) => m.architecture === model.id)
         ? { state: 'installed' }
         : problem

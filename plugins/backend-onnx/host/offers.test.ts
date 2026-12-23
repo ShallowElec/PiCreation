@@ -70,6 +70,17 @@ it('says how far the download of all its files is, and calls it off as one', () 
   expect(cancel.mock.calls).toEqual([['d2']])
 })
 
+it('says that a download is paused only while none of its files comes in, and still how far it is', () => {
+  const { offers, item, queue } = library()
+  offers.download(sam!.id)
+  const pause = (from: number) => {
+    for (const [i, d] of queue.entries()) if (i >= from) queue[i] = { ...d, state: 'paused', bytes: 1_000_000 }
+    return item()
+  }
+  expect(pause(1)).not.toHaveProperty('paused')
+  expect(pause(0)).toMatchObject({ state: 'downloading', paused: true, progress: { fraction: 4_000_000 / SIZE } })
+})
+
 it('says why a download failed, and asks again for the same files, by which the queue knows what went wrong with each', () => {
   const { offers, item, queue, asked } = library()
   offers.download(sam!.id)

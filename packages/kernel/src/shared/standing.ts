@@ -355,9 +355,12 @@ const PYTHON_BYTES = 30e6
 export interface TaskSetup {
   /**
    * `missing`, some of it is neither here nor on its way; `coming`, all of it is on its way, or here and the engine has
-   * yet to take it up; `failed`, some of it stopped, and `problem` says why.
+   * yet to take it up; `paused`, it would be but for a download the person paused; `failed`, some of it stopped, and
+   * `problem` says why.
    */
-  state: 'missing' | 'coming' | 'failed'
+  state: 'missing' | 'coming' | 'paused' | 'failed'
+  /** Some of it is on its way, however the rest stands. */
+  moving: boolean
   problem?: string
   /** What uv or the system said of it, which `problem` puts into a sentence. */
   details?: string
@@ -402,21 +405,24 @@ export function taskSetup(
     c.id === 'uv' ? lacking.length > 0 && !c.path : c.id === 'python' && lacking.some((e) => e.python && !isPython(c, e.python)),
   )
   const building = lacking.some((e) => e.state === 'installing')
-  const part = (coming: boolean, size = 0, fraction = 0) => ({ coming, size, left: coming ? size * (1 - fraction) : size })
+  const part = (coming: boolean, size = 0, fraction = 0) => ({ coming, size, left: size * (1 - fraction) })
   const parts = [
     ...lacking.map((e) => part(e.state === 'installing', e.bytes, e.progress?.fraction)),
-    ...models.map(({ item }) => part(item.state === 'downloading', item.size, item.progress?.fraction)),
+    ...models.map(({ item }) => part(item.state === 'downloading' && !item.paused, item.size, item.progress?.fraction)),
     // The environment being built says why where one of these fails.
     ...tools.map((c) => part(building, c.id === 'python' ? PYTHON_BYTES : c.size, c.progress?.fraction)),
   ]
   const sum = (of: (p: (typeof parts)[number]) => number) => parts.reduce((total, p) => total + of(p), 0)
   const failed = [...lacking, ...models.map((m) => m.item)].find((x) => x.state === 'failed')
+  const paused = models.filter(({ item }) => item.paused).length
+  const still = parts.filter((p) => !p.coming).length
   return {
-    state: failed ? 'failed' : parts.every((p) => p.coming) ? 'coming' : 'missing',
+    state: failed ? 'failed' : !still ? 'coming' : still === paused ? 'paused' : 'missing',
+    moving: still < parts.length,
     ...(failed?.problem === undefined ? {} : { problem: failed.problem }),
     ...(failed && 'details' in failed && failed.details !== undefined ? { details: failed.details } : {}),
     update: !models.length && lacking.length > 0 && lacking.every((e) => e.state === 'outdated'),
-    ask: sum((p) => (p.coming ? 0 : p.size)),
+    ask: sum((p) => (p.coming ? 0 : p.left)),
     whole: sum((p) => p.size),
     left: sum((p) => p.left),
     envs: lacking,

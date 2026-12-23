@@ -412,7 +412,21 @@ describe('taskSetup', () => {
       [selects({ state: 'failed', problem: '连接中断' })],
       [python('installing', half)],
       [],
-      { state: 'failed', problem: '连接中断', ask: 184 * MB },
+      { state: 'failed', moving: true, problem: '连接中断', ask: 184 * MB },
+    ],
+    [
+      'what is left of a download the person paused, while the environment still comes',
+      [selects({ state: 'downloading', paused: true, ...half })],
+      [python('installing', half)],
+      [],
+      { state: 'paused', moving: true, ask: 92 * MB, left: 117.5 * MB },
+    ],
+    [
+      'the environment too, where a download is paused and the environment is not on its way',
+      [selects({ state: 'downloading', paused: true, ...half })],
+      [python('absent')],
+      [],
+      { state: 'missing', moving: false, ask: 143 * MB },
     ],
     [
       'an update, where all it lacks is a newer environment',
