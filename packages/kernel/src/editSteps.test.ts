@@ -150,7 +150,7 @@ function editSteps(
   return new EditSteps({
     contributions,
     invoke: invoker({ 'cut.plan': plan, ...handlers }),
-    backends: { checkTask: async () => ({ ok: true }), ...backends } as EditStepsDeps['backends'],
+    backends: { checkTask: async () => ({ ok: true }), producer: () => 'PiCreation', ...backends } as EditStepsDeps['backends'],
     codec,
     assetPath,
     requests,
@@ -178,7 +178,7 @@ const doubles: Handler = ([call, scope]) => {
 }
 /** Stores each step's output as the asset `<step id>.png`. */
 const storing = () =>
-  vi.fn(async (s: ContributedStep, made: { outputs: { width: number; height: number }[] }, _input: string, _spent: Cost[]) => ({
+  vi.fn(async (s: ContributedStep, made: Pick<StepMade, 'outputs'>, _input: string, _spent: Cost[], _producer?: string) => ({
     asset: `${s.id}.png`,
     kind: 'image' as const,
     width: made.outputs[0]?.width ?? 0,
@@ -635,6 +635,40 @@ describe('EditSteps.run', () => {
       ),
     ).toBe(outcome)
     expect([asked.length, entries.flatMap((e) => (e.actor === actor ? e.cost : []))]).toEqual([1, cost])
+  })
+
+  const ask = { input: join(ROOT, 'base.png'), prompt: '', strength: 0.5, seed: null }
+  const dub = { kind: 'spend', title: '生成配音', estimate: async () => [], spend: async () => [] } as const
+  it.each<[string, (steps: EditSteps, run: string, options?: InvokeOptions) => unknown, string | undefined]>([
+    ['a redraw by the picture’s model', (steps, run) => steps.redraw(PLUGIN, run, ask), 'image-to-image on m'],
+    [
+      'an instruction followed by whichever model can',
+      (steps, run) => steps.redraw(PLUGIN, run, { ...ask, mode: 'instruct' }),
+      'instruct-edit on any',
+    ],
+    ['an engine task', (steps, run) => steps.engine(PLUGIN, run, 'upscale', { model: 'x4' }), 'upscale on x4'],
+    ['its plugin’s own platform', (_, __, options) => options?.spend?.(dub), PLUGIN],
+    ['a cut-out, which makes nothing new', (steps, run) => steps.engine(PLUGIN, run, 'remove-background', {}), undefined],
+    ['a selection, which makes nothing new', (steps, run) => steps.engine(PLUGIN, run, 'segment', {}), undefined],
+    ['no model', () => undefined, undefined],
+  ])('says with a step’s output who made something new in it: %s', async (_, asks, producer) => {
+    const store = storing()
+    const steps: EditSteps = editSteps(
+      {
+        'cut.run': async (args, options) => {
+          await asks(steps, (args[1] as StepRunScope).run, options)
+          return doubles(args)
+        },
+      },
+      {
+        redraw: async () => [],
+        instruct: async () => [],
+        task: async () => ({ outputs: [] }),
+        producer: ({ task, model }) => `${task} on ${model ?? 'any'}`,
+      },
+    )
+    await steps.run(job([step('s')]), { signal: new AbortController().signal, progress: () => {}, store, origin: PERSON })
+    expect(store.mock.calls.map((call) => call[4])).toEqual([producer])
   })
 
   it.each([

@@ -7,6 +7,7 @@
  * the projects down before the older one is installed, and says what the older format cannot hold.
  */
 import { equal } from '@picreation/core'
+import { APP } from './shared/aiLabel'
 import { filmTypeNames } from './shared/film'
 import { FILM_TYPES, type FilmType } from './shared/nodeTypes'
 import { migrateOutput, migrateStep, oldSteps } from './shared/stepMigration'
@@ -85,7 +86,33 @@ const steps: Record<number, (file: Json) => Json> = {
   4: (file) => ({ ...file, version: 5 }),
   // Format 6 adds a film's records (shared/film.ts): scripts, storyboards, cuts and what they are made of. The new number
   // keeps an older app, which knows none of them, from opening the project and showing each as a card it cannot read.
-  5: (file) => ({ ...file, version: 6 }),
+  // An output says since format 6 who made something new in it (`made.producer`), and those before are given it here.
+  5: (file) => ({ ...mapParams(file, (params) => mapOutputs(params, producedTo6)), version: 6 }),
+}
+
+/** Applies `change` to each of a picture's outputs that says what it was made from, and to that. */
+function mapOutputs(params: Json, change: (made: Json) => Json): Json {
+  const { outputs } = params
+  if (!isObject(outputs)) return params
+  const changed = Object.entries(outputs).map(([id, o]) => [id, isObject(o) && isObject(o['made']) ? { ...o, made: change(o['made']) } : o])
+  return { ...params, outputs: Object.fromEntries(changed) }
+}
+
+/**
+ * The steps of format 5 that make nothing new: they crop, turn, cut out or shorten what is there. For any other the app
+ * counts as who made it, since its output does not tell whether a platform did: a file a model made must not go out as if
+ * none had, and a step of a plugin not known here may well have used one. An upscale at strength 0 only enlarges.
+ */
+const NOTHING_NEW = new Set([
+  'picreation.steps-basic:adjust',
+  'picreation.steps-video:trim',
+  'picreation.step-background:remove-background',
+])
+
+function producedTo6(made: Json): Json {
+  const step = isObject(made['step']) ? made['step'] : {}
+  const enlarged = step['kind'] === 'picreation.steps-basic:upscale' && isObject(step['settings']) && step['settings']['strength'] === 0
+  return enlarged || NOTHING_NEW.has(step['kind'] as string) ? made : { ...made, producer: APP }
 }
 
 /** A picture's steps and outputs as format 4 holds them (see shared/stepMigration.ts). */
@@ -232,7 +259,10 @@ function to4(file: Json): { file: Json; lost: string[] } {
 /** The measure words of the film records that do not take 个. */
 const MEASURE: Partial<Record<FilmType, string>> = { story: '份', review: '条', export: '条' }
 
-/** Format 6 → 5: the canvas stays; every record of the film goes, as no older app knows one. */
+/**
+ * Format 6 → 5: the canvas stays; every record of the film goes, as no older app knows one, and so does who made an
+ * output, which its file says itself since format 6.
+ */
 function to5(file: Json): { file: Json; lost: string[] } {
   const document = file['document']
   if (!isObject(document) || !isObject(document['nodes'])) return { file: { ...file, version: 5 }, lost: [] }
@@ -242,7 +272,10 @@ function to5(file: Json): { file: Json; lost: string[] } {
   for (const type of FILM_TYPES)
     for (const [, node] of entries) if (typeOf(node) === type) lose((MEASURE[type] ?? '个') + filmTypeNames[type])
   const nodes = Object.fromEntries(entries.filter(([, node]) => !typeOf(node)))
-  return { file: { ...file, version: 5, document: { ...document, nodes } }, lost: lost() }
+  const canvas = mapParams({ ...file, document: { ...document, nodes } }, (params) =>
+    mapOutputs(params, ({ producer: _producer, ...made }) => made),
+  )
+  return { file: { ...canvas, version: 5 }, lost: lost() }
 }
 
 /** `down[n]` turns format n + 1 into n and says what format n cannot hold. A format without one cannot be gone back from. */
