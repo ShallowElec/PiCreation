@@ -764,14 +764,25 @@ it.each<[string, Setup, string[], boolean]>([
 })
 
 it.each<[string, Setup, string, string[]]>([
-  ['an engine for it', { ...ERASING, data: { ...MARKED, needs: ['inpaint'] }, models: [] }, '没有能局部重绘的模型', ['引擎与平台']],
   [
-    'a model for the picture',
+    'that there is no engine for it',
+    { ...ERASING, data: { ...MARKED, needs: ['inpaint'] }, models: [] },
+    '没有能局部重绘的模型',
+    ['引擎与平台'],
+  ],
+  [
+    'that there is no model for the picture',
     { steps: [paint({ mask: null })], data: MARKED, hand: true, made: true, models: [], checks: [NO_MODEL] },
     '未安装：还没有能生成的模型',
     ['去引擎与平台'],
   ],
-])('says that there is not %s before what is still to be marked, with the one way on', async (_, setup, why, ways) => {
+  [
+    'that its check failed',
+    { steps: [paint({ mask: null })], data: MARKED, hand: true, checks: new Error('磁盘已满') },
+    '无法检查这一步：磁盘已满',
+    ['重试'],
+  ],
+])('says %s before what is still to be marked, with the one way on', async (_, setup, why, ways) => {
   const { page, button } = await open(setup)
   expect(page.text()).toContain(why)
   expect(button()?.['data-tip']).toContain(why)

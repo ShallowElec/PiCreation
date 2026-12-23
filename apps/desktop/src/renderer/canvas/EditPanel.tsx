@@ -101,10 +101,10 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
     if (!step.on) return blockedTip('off', '启用后才能运行')
     const needed = c.data.needs.map((task) => taskBlocker(task, backend, mayInstall)).find((word) => word !== undefined)
     if (needed !== undefined) return needed
+    if (checks.problem !== undefined) return `无法检查这一步：${checks.problem.message}`
     const required = fieldBlocker(c.data, storing ? { ...settings, [field!]: settings[field!] ?? true } : settings)
     // Something besides that keeps it from running, which the person mends first: nothing filled in would help.
     if (required) return (check?.cause === 'starting' ? undefined : check?.cause && blockerWords(check)?.tip) ?? asMarked(required)
-    if (checks.problem !== undefined) return `无法检查这一步：${checks.problem.message}`
     // What was checked before the last change says nothing of what is set now.
     if (pending) return undefined
     const same = link.fresh ? sameResult(c, settings) : undefined
