@@ -1008,6 +1008,11 @@ it.each<[string, (m: Making) => unknown, string]>([
   expect((await madeBy(make, '')).map((p) => p.recipe?.prompt)).toEqual([prompt])
 })
 
+it('对比 weighs what another model would make of a card that follows its shot with the words of the shot', async () => {
+  await madeBy((m) => m.drafting.runModels('p', [{ model: 'n', tier: 'high' }]), '')
+  expect(vi.mocked(api.run).mock.calls[0]).toMatchObject([['p'], { planned: [{ on: 'p', recipe: { model: 'n', prompt: '船靠岸' } }] }])
+})
+
 it.each<[string, (m: Making) => unknown]>([
   ['变体', (m) => m.edit.variant('p')],
   ['对比 with another model', (m) => m.drafting.runModels('p', [{ model: 'n', tier: 'high' }])],

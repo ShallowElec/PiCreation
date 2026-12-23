@@ -51,6 +51,7 @@ export {
   modelRecipe,
   newRecipe,
   NODE_SIZE,
+  patchDraft,
   pictureEdit,
   run,
   runSteps,

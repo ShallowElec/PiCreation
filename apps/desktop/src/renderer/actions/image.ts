@@ -32,6 +32,7 @@ import {
 import { FRAME, frameBox, readFrame } from '@picreation/kernel/shared/frame'
 import { NODE_SIZE, pictureFootprint } from '@picreation/kernel/shared/layout'
 import { frameAroundCards } from '@picreation/kernel/shared/tidy'
+import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
 import { takesOver } from '@picreation/kernel/shared/shots'
 import { newPictureRecipe } from '@picreation/kernel/shared/standing'
 import { applyRefs } from '@picreation/kernel/shared/refs'
@@ -129,6 +130,16 @@ const draftShows = (doc: ProjectDocument, d: Draft) => (d.moves === undefined ? 
 /** What draft `d` says before a text's words join it: its own prompt, or without one the words of the shot it is for. */
 export const draftPrompt = (doc: ProjectDocument, d: Draft): string =>
   d.recipe.prompt.trim() ? d.recipe.prompt : (shotPrompt(doc, draftShows(doc, d).shotId, d.recipe.output) ?? d.recipe.prompt)
+
+/**
+ * Draft `d` with `patch` over its recipe. A video of a shot on another model starts from the shot again, as that model may
+ * make another length or shape of it than the one before.
+ */
+export function patchDraft({ state: { doc, backend } }: Store, d: Draft, patch: Partial<Recipe>): Draft {
+  const next = { ...d, recipe: { ...d.recipe, ...patch } }
+  if (next.recipe.model === d.recipe.model) return next
+  return { ...next, recipe: shotRecipe(doc, draftShows(doc, next).shotId, next.recipe, backend) }
+}
 
 /** How the text feeding draft `d` joins its own prompt (`Draft.textMode`); none for a line drawn before lines chose. */
 export const draftTextMode = (d: Draft): TextMode | undefined => (d.textMode === undefined ? NEW_TEXT_MODE : (d.textMode ?? undefined))
@@ -364,7 +375,7 @@ export async function runWithModels(store: Store, id: string, others: ModelPick[
   const planned: { on: string; recipe: Recipe }[] = []
   const nodes = others.map((pick, i) => {
     const fitted = fitChange(recipe, pick, store.state.backend)
-    planned.push({ on: id, recipe: fitted })
+    planned.push({ on: id, recipe: runRecipe(doc, id, fitted) })
     const size = { w: p.size, h: (p.size * fitted.height) / fitted.width }
     const position = besides(source, size, taken)
     taken.push({ ...position, ...size })

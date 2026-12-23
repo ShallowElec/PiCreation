@@ -14,6 +14,7 @@ import { mount } from '../fakeDom'
 import { awaitStart } from '../firstRun/start'
 import type { StartAsk } from '../firstRun/paths'
 import { Store, type State } from '../store'
+import { storyOf } from '../storyboard/fakeStory'
 import { CANVAS, placeAt } from '../places/places'
 import { useDraft, type DraftState } from './hooks/useDraft'
 import { NOTHING } from './hooks/useScene'
@@ -86,6 +87,7 @@ function drafting(
   {
     recipe,
     inputs = [],
+    moves,
     also,
     create = () => undefined,
     cancel = () => undefined,
@@ -94,6 +96,7 @@ function drafting(
   }: {
     recipe?: act.Draft['recipe']
     inputs?: act.Draft['inputs']
+    moves?: string
     also?: act.ModelPick[]
     create?: () => void
     cancel?: () => void
@@ -108,6 +111,7 @@ function drafting(
       recipe: recipe ?? act.newRecipe(store),
       inputs,
       ...(also && { also }),
+      ...(moves && { moves }),
     }))
     seen.draft = draft
     seen.change = setDraft
@@ -543,6 +547,28 @@ it('picking another model drops the ref of a model dragged from the 模型库', 
   await page.click('sdxl-base')
   await page.fire('click', 'sketch')
   expect(seen.draft?.recipe).toMatchObject({ model: 'sketch', refs: [] })
+})
+
+it.each([
+  ['makes only 5 or 10 s', { limits: { durations: [5, 10] } }, 10],
+  ['makes any length', {}, 6],
+])('a new video of a shot of 6 s given another model, which %s, covers the shot', async (_, limits, seconds) => {
+  noFavourites()
+  const store = firstRun()
+  const film = (id: string) => ({ ...model(id, 'local'), capabilities: ['image-to-video'] })
+  const backend = { ...reported(true), models: [film('sketch'), { ...film('other'), ...limits }] } as unknown as BackendInfo
+  const params = { name: '镜头 1', shotId: 's1', recipe: null, results: [], current: 0, size: 320 }
+  const nodes = {
+    p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params },
+    ...storyOf('s1', '船靠岸', { duration: '6s', held: true }),
+  }
+  store.set({ backend, doc: { nodes, edges: {} } })
+  const recipe = { ...act.newRecipe(store), model: 'sketch', output: 'video' as const, duration: 6 }
+  const { page, seen } = drafting(store, { recipe, inputs: [{ from: 'p', role: 'first' }], moves: 'p' })
+  await page.settle()
+  await page.click('sketch')
+  await page.fire('click', 'other')
+  expect(seen.draft?.recipe).toMatchObject({ model: 'other', duration: seconds })
 })
 
 const HELD = 'c'.repeat(64)

@@ -1025,14 +1025,14 @@ export function DraftCard({
     if (!refill) return
     const { model, tier } = act.newRecipe(store)
     given.current = model
-    change((d) => ({ ...d, recipe: fitChange(d.recipe, { model, tier }, store.state.backend) }))
+    change((d) => act.patchDraft(store, d, fitChange(d.recipe, { model, tier }, store.state.backend)))
   }, [refill, store, change])
   // A text the draft was drawn from joins its words to the draft's own, as on the picture it becomes.
   const fromText = draft.inputs.find((i) => i.role === PROMPT)?.from
   const pictures = draft.inputs.flatMap(({ from, role }) => (role === PROMPT ? [] : [{ from, role }]))
   const roles = pictures.map((i) => i.role)
   const edit: act.RecipeEdit = {
-    set: (patch) => change((d) => ({ ...d, recipe: { ...d.recipe, ...patch } })),
+    set: (patch) => change((d) => act.patchDraft(store, d, patch)),
     roles: () => roles,
     inputs: () => draft.inputs.map((i) => i.role),
   }
