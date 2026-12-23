@@ -69,7 +69,7 @@ import {
 import { KernelError } from '../shared/rpc'
 import type { Spend, Spender } from '../spend'
 import { WORKER_PROTOCOL } from '../worker'
-import { checkCap, costOf, INCREMENT_MS, MachineBilling, type Session as BillingSession } from './billing'
+import { checkCap, costOf, INCREMENT_MS, MachineBilling, type Owed, type Session as BillingSession } from './billing'
 import { SILENT_MS, Unreachable, WorkerClient } from './client'
 import { lacking } from './models'
 import { serverAddress } from './sshTransport'
@@ -117,6 +117,8 @@ export interface MachineRecord
    * session continues; its GPU time counts once it ends, which makes that up only out of standing time charged later.
    */
   session?: SavedSession
+  /** What of its standing time could not be charged yet; it outlives the session it is of. */
+  owed?: readonly Owed[]
 }
 
 /** A billing session as the kernel left it: what it had, when the machine was last known up, and which start it was of. */
@@ -602,7 +604,7 @@ export class Machine {
   #lookAgain = false
 
   constructor(record: MachineRecord, deps: MachineDeps) {
-    const { session } = record
+    const { session, owed } = record
     // Kept in the record until it ends, so a save before the machine is reached again does not lose it.
     this.#record = record
     this.#d = deps
@@ -621,6 +623,7 @@ export class Machine {
       },
       record.lastProject,
       session,
+      owed,
     )
   }
 
@@ -641,6 +644,7 @@ export class Machine {
       upload: _upload,
       lastProject: _project,
       session: _saved,
+      owed: _owed,
       transport: t,
       ...shown
     } = this.#record
@@ -840,12 +844,17 @@ export class Machine {
     await this.stop()
   }
 
-  /** Keeps the session as it is now in the saved record, or none once it ended. */
+  /** Keeps the session as it is now in the saved record, or none once it ended, and what is owed. */
   #saveSession(): void {
     const session = this.#billing.snapshot()
-    const { session: saved, ...record } = this.#record
-    if (!session && !saved) return
-    this.#record = session ? { ...record, session: { ...session, heardAt: this.#upTo(), bootedAt: this.#bootedAt } } : record
+    const { owed } = this.#billing
+    const { session: saved, owed: before, ...record } = this.#record
+    if (!session && !saved && !owed.length && !before) return
+    this.#record = {
+      ...record,
+      ...(session ? { session: { ...session, heardAt: this.#upTo(), bootedAt: this.#bootedAt } } : {}),
+      ...(owed.length ? { owed } : {}),
+    }
     this.#d.changed()
   }
 
@@ -1252,7 +1261,7 @@ export class Machine {
     this.#billing.begin()
     // Saved once charged, so a crash after it neither loses the gap nor charges it again.
     const settled = () => void this.#billing.settle().then(() => this.#saveSession())
-    if (resumed) settled()
+    if (resumed || this.#billing.owed.length) settled()
     else this.#saveSession()
     this.#capCheck()
     this.#increments = setInterval(() => {
@@ -1459,7 +1468,8 @@ export class Machine {
     const ended = this.#billing.end(at)
     // Dropped before its last charge is done: a crash meanwhile loses that charge rather than make it twice.
     this.#saveSession()
-    return ended
+    // Unless it could not be made: then it is owed.
+    return ended.then(() => this.#saveSession())
   }
 
   /**

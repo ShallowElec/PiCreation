@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 import type { LedgerEntry } from '../ledger'
 import type { MachineCap } from '../shared/calls/machines'
 import type { Spend } from '../spend'
-import { INCREMENT_MS, MachineBilling, projectCharge } from './billing'
+import { INCREMENT_MS, MachineBilling, projectCharge, type Owed } from './billing'
 
 const MINUTE = 60_000
 const yuan = (amount: number): Cost => ({ amount, currency: 'CNY' })
@@ -118,4 +118,43 @@ it.each<[string, (bill: MachineBilling) => Promise<void>, number]>([
   await bill.settle()
   await bill.settle()
   expect(charged).toEqual([[yuan(owed)]])
+})
+
+it.each<[string, (bill: MachineBilling) => Promise<void>]>([
+  ['during a session', (bill) => bill.settle()],
+  ['at its end', (bill) => bill.end()],
+])('charges what it could not %s to the project of then, at the price of then, also once the kernel started again', async (_, refused) => {
+  const clock = { now: 0 }
+  let rate = yuan(3)
+  let full = true
+  const charged: [string | undefined, Cost[]][] = []
+  const deps = {
+    now: () => clock.now,
+    upTo: () => clock.now,
+    machine: () => ({ name: '机房', rate }),
+    charge: async (project: string | undefined, spend: Spend) => {
+      if (full) throw new Error('ENOSPC')
+      charged.push([project, (await spend.spend()) ?? []])
+    },
+    log: () => undefined,
+  }
+  const before = new MachineBilling(deps, '/projects/甲')
+  before.begin()
+  clock.now = 60 * MINUTE
+  await refused(before)
+  // As the machine's record keeps it, which is JSON.
+  const owed = JSON.parse(JSON.stringify(before.owed)) as Owed[]
+  const bill = new MachineBilling(deps, before.project, before.snapshot() ?? undefined, owed)
+  full = false
+  rate = yuan(6)
+  bill.begin()
+  bill.runStarted()
+  bill.runEnded(0, '/projects/乙')
+  clock.now += 30 * MINUTE
+  await bill.settle()
+  await bill.settle()
+  expect(charged).toEqual([
+    ['/projects/甲', [yuan(3)]],
+    ['/projects/乙', [yuan(3)]],
+  ])
 })
