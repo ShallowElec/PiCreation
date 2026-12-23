@@ -974,6 +974,22 @@ it('on a server, goes on with a member’s kept run where they chose to run its 
   }
 })
 
+it('on a server, opens a project whose lock was left by a kernel in a container since made anew', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const project = join(dir, 'projects', '海边')
+  await withProject(project)
+  await writeFile(join(project, LOCK), '1\nold-container\n0\nold-container\n')
+  const { link } = gatewayOf(new Map())
+  const options = { dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), project, version: '1.2.3', principalHeader: true }
+  const kernel = await createKernel({ ...options, gateway: link })
+  try {
+    expect(await readFile(join(project, LOCK), 'utf8')).toMatch(new RegExp(`^${process.pid}\n`))
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it('on a server, places a member’s models as they last chose at another of the server’s kernels', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const { link, push } = gatewayOf(new Map([['m', { runsOn: { m: 'a' } }]]))

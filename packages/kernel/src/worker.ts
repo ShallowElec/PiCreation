@@ -890,8 +890,10 @@ export class WorkerRunning extends Error {}
  */
 export async function lockWorker(dataDir: string): Promise<() => Promise<void>> {
   return takeLock(join(dataDir, LOCK_FILE)).catch((error: unknown) => {
-    if (error instanceof Held) throw new WorkerRunning(`another worker (pid ${error.holder.pid}) is running on ${dataDir}`)
-    throw error
+    if (!(error instanceof Held)) throw error
+    const { sure, holder } = error
+    const remedy = sure ? '' : `; if none is, delete ${join(dataDir, LOCK_FILE)}`
+    throw new WorkerRunning(`another worker (pid ${holder.pid}) ${sure ? 'is' : 'may be'} running on ${dataDir}${remedy}`)
   })
 }
 

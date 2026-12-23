@@ -1324,7 +1324,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     else await refuseMissing(at)
     // The open project's lock is this kernel's already. Another's is taken before the project is read, so a second
     // kernel never writes it too, and let go when it does not open.
-    const unlock = locked?.dir === at ? null : await lockProject(at)
+    const unlock = locked?.dir === at ? null : await lockProject(at, gateway ? 'machine' : 'shared')
     let opened: Session
     try {
       const start = await openSession(parts, dir, name)

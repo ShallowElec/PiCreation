@@ -17,6 +17,11 @@ export interface Processes {
   mark(pid: number): Promise<string>
   /** Whether process `pid` is the one marked `mark`; null when that cannot be told. */
   is(pid: number, mark: string): Promise<boolean | null>
+  /**
+   * Whether the process marked `mark` was started since this computer last was, on this computer: true also of one out of
+   * sight from here, as in a container; null when that cannot be told.
+   */
+  sameStart(mark: string): Promise<boolean | null>
 }
 
 /** Whether process `pid` runs; one of another user's is still running. */
@@ -32,12 +37,15 @@ export function alive(pid: number): boolean {
 /** The mark of a process that ended and only waits for its parent to hear of it: no lock says this. */
 const ENDED = 'ended'
 
+/** The boot, which containers share with the computer they run on. */
+const linuxBoot = async () => (await readFile('/proc/sys/kernel/random/boot_id', 'utf8')).trim()
+
 /** The boot, which the clock does not change, and the tick after it at which the process started. */
 async function linuxMark(pid: number): Promise<string> {
-  const [boot, stat] = await Promise.all([readFile('/proc/sys/kernel/random/boot_id', 'utf8'), readFile(`/proc/${pid}/stat`, 'utf8')])
+  const [boot, stat] = await Promise.all([linuxBoot(), readFile(`/proc/${pid}/stat`, 'utf8')])
   // From the third field on: the second, the name, stands in brackets and may hold spaces and brackets of its own.
   const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
-  return fields[0] === 'Z' || fields[0] === 'X' ? ENDED : `${boot.trim()}-${fields[19]}`
+  return fields[0] === 'Z' || fields[0] === 'X' ? ENDED : `${boot}-${fields[19]}`
 }
 
 /** When the process started, to the second: the system notes it once, so a clock set later does not change it. */
@@ -48,8 +56,16 @@ async function macMark(pid: number): Promise<string> {
   return state.startsWith('Z') ? ENDED : started.join(' ')
 }
 
+const linuxSameStart = (mark: string) =>
+  linuxBoot().then(
+    (boot) => mark.startsWith(`${boot}-`),
+    () => null,
+  )
+/** Neither a mark of macOS nor one of Windows names the start of the computer. */
+const unknownStart = () => Promise.resolve(null)
+
 /** By the start of processes, which the system tells of any. */
-function byStart(read: (pid: number) => Promise<string>): Processes {
+function byStart(read: (pid: number) => Promise<string>, sameStart: Processes['sameStart']): Processes {
   // A process that is gone, or one the system tells nothing of, has no mark, and its lock is judged by the pid alone.
   const mark = (pid: number) => read(pid).catch(() => '')
   return {
@@ -59,6 +75,7 @@ function byStart(read: (pid: number) => Promise<string>): Processes {
       const now = await mark(pid)
       return now === '' ? null : now === marked
     },
+    sameStart,
   }
 }
 
@@ -92,7 +109,13 @@ export function byPipe(address = (mark: string) => `\\\\.\\pipe\\picreation-${ma
       socket.setTimeout(ANSWER_MS, () => resolve(null))
       return promise.finally(() => socket.destroy())
     },
+    sameStart: unknownStart,
   }
 }
 
-export const system: Processes = process.platform === 'win32' ? byPipe() : byStart(process.platform === 'darwin' ? macMark : linuxMark)
+export const system: Processes =
+  process.platform === 'win32'
+    ? byPipe()
+    : process.platform === 'darwin'
+      ? byStart(macMark, unknownStart)
+      : byStart(linuxMark, linuxSameStart)

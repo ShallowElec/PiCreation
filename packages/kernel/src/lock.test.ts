@@ -1,5 +1,4 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import type * as FsPromises from 'node:fs/promises'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
@@ -9,10 +8,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createKernel } from './kernel'
 import { LOCK, lockDataFolder, lockProject } from './lock'
 import { ModelLibrary } from './modelLibrary'
-import { byPipe, system, type Processes } from './processMark'
+import { system, type Processes } from './processMark'
 
-// Lets a test put the folder on a file system with no hard links, as a FAT or exFAT drive is.
+// Lets a test put the folder on a file system with no hard links, as a FAT or exFAT drive is,
 const links = vi.hoisted(() => ({ failWith: undefined as string | undefined, tried: 0 }))
+// and run in a container, which has no id of its own.
+const container = vi.hoisted(() => ({ is: false }))
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof FsPromises>()
   return {
@@ -22,6 +23,10 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       links.tried++
       throw Object.assign(new Error(`link: ${links.failWith}`), { code: links.failWith })
     },
+    readFile: (async (...args: Parameters<typeof actual.readFile>) => {
+      if (container.is && String(args[0]).endsWith('/machine-id')) throw Object.assign(new Error('no id'), { code: 'ENOENT' })
+      return actual.readFile(...args)
+    }) as typeof actual.readFile,
   }
 })
 
@@ -107,11 +112,12 @@ describe('the lock on a data folder', () => {
   })
 })
 
-/** Processes by pid, each with its mark, empty where the system does not say. */
-const made = (running: Record<number, string>): Processes => ({
+/** Processes by pid, each with its mark, empty where the system does not say; `sameStart` is what it says of any mark. */
+const made = (running: Record<number, string>, sameStart: boolean | null = null): Processes => ({
   alive: (pid) => pid in running,
   mark: (pid) => Promise.resolve(running[pid] ?? ''),
   is: (pid, mark) => Promise.resolve(running[pid] ? running[pid] === mark : null),
+  sameStart: () => Promise.resolve(sameStart),
 })
 
 describe('the process a lock on a data folder names by pid and mark', () => {
@@ -133,11 +139,19 @@ describe('the process a lock on a data folder names by pid and mark', () => {
     await expect(lockDataFolder(data, 'home', { processes: made({ [PID]: 'kernel' }), over: PID })).rejects.toMatchObject({ sure: true })
   })
 
+  it('no longer holds it when it ran before the computer last started, whatever has its pid', async () => {
+    const data = await lockedBy(join(dir, 'earlier start'), PID, here, `${booted()} kernel`)
+    await (
+      await lockDataFolder(data, 'home', { processes: made({ [PID]: '' }, false) })
+    )()
+  })
+
   it.each([
-    ['a lock from before the marks', '', 'browser'],
-    ['a system that says nothing of it', ' kernel', ''],
-  ])('may hold it with %s, until the person says that this very process does not', async (name, mark, now) => {
-    const data = await lockedBy(join(dir, name), PID, here, `${booted()}${mark}`)
+    ['a lock from before the marks', booted(), '', 'browser'],
+    ['a system that says nothing of it', booted(), ' kernel', ''],
+    ['a system that says nothing of it, though the clock was set since', booted() - HOUR, ' kernel', ''],
+  ])('may hold it with %s, until the person says that this very process does not', async (name, since, mark, now) => {
+    const data = await lockedBy(join(dir, name), PID, here, `${since}${mark}`)
     const processes = made({ [PID]: now })
     await expect(lockDataFolder(data, 'home', { processes })).rejects.toMatchObject({ sure: false })
     await expect(lockDataFolder(data, 'home', { processes, over: PID + 1 })).rejects.toMatchObject({ sure: false })
@@ -157,6 +171,37 @@ describe('the process a lock on a data folder names by pid and mark', () => {
     await (
       await lockDataFolder(await write(), 'machine', { processes: made({}) })
     )()
+  })
+
+  it.each([
+    ['a container', 'sandbox', 'sandbox', 'home'],
+    ['a container', 'sandbox', 'sandbox', 'machine'],
+    ['a container given an id', 'its-own-id', 'sandbox', 'machine'],
+  ] as const)('may hold it in %s on this very computer, out of sight from here (%s, %s, %s)', async (_, id, name, folder) => {
+    const data = await lockedBy(join(dir, `${id} ${folder}`), 1, id, `${booted()} kernel`, name)
+    await expect(lockDataFolder(data, folder, { processes: made({ 1: 'init' }, true) })).rejects.toMatchObject({ sure: false })
+  })
+
+  it.runIf(process.platform === 'linux')('no longer holds it once its container was made anew, as neither has an id', async () => {
+    const data = await lockedBy(join(dir, 'made anew'), 1, 'sandbox', `${booted()} kernel`, 'sandbox')
+    container.is = true
+    vi.resetModules()
+    try {
+      const { lockDataFolder: lockInContainer } = await import('./lock')
+      await (
+        await lockInContainer(data, 'machine', { processes: made({ 1: 'init' }, true) })
+      )()
+    } finally {
+      container.is = false
+    }
+  })
+
+  it('is asked about once where another computer went while taking over the lock of a third', async () => {
+    const data = await lockedBy(join(dir, 'two computers'), PID, 'first-id', booted(), 'studio-mac')
+    await writeFile(join(data, `${LOCK}.takeover-${PID}`), `${PID + 1}\nsecond-id\n${booted()}\nlaptop\n`)
+    const unlock = await lockDataFolder(data, 'home', { processes: made({}), over: PID })
+    expect(await holder(data)).toBe(String(process.pid))
+    await unlock()
   })
 })
 
@@ -197,14 +242,6 @@ describe('the mark of a process', () => {
       }
     },
   )
-
-  it('is on Windows a pipe that answers only while it runs, and never an address a lock made up', async () => {
-    const pipes = byPipe(process.platform === 'win32' ? undefined : (mark) => join(dir, mark))
-    const mark = await pipes.mark(process.pid)
-    expect(await pipes.is(process.pid, mark)).toBe(true)
-    expect(await pipes.is(process.pid, randomUUID())).toBe(false)
-    expect(await pipes.is(process.pid, `../${mark}`)).toBeNull()
-  })
 })
 
 describe('the lock on a project', () => {
@@ -236,6 +273,29 @@ describe('the lock on a project', () => {
       expect((await kernel.session()).project.name).toBe('未命名项目')
     } finally {
       await kernel.close()
+    }
+  })
+
+  it('is the person’s to discount with the one on the data folder, where a kernel that crashed left both', async () => {
+    const options = { dataDir: join(dir, 'crashed'), projectsDir: join(dir, 'crashed projects'), version: '1.0.0' }
+    const project = join(options.projectsDir, '海边')
+    await mkdir(project, { recursive: true })
+    const before = await createKernel(options)
+    await before.openProject(project)
+    await before.close()
+    // Both as the version before the marks wrote them, whose pid another program has by now. No other test's lock says
+    // the same, as what the person said of a process counts for as long as this one runs.
+    const since = booted() - 5000
+    for (const folder of [options.dataDir, project]) await lockedBy(folder, process.ppid, here, since)
+    await expect(lockDataFolder(options.dataDir)).rejects.toMatchObject({ sure: false })
+    const unlock = await lockDataFolder(options.dataDir, 'home', { over: process.ppid })
+    const kernel = await createKernel(options)
+    try {
+      expect((await kernel.session()).project.dir).toBe(project)
+      expect(await holder(project)).toBe(String(process.pid))
+    } finally {
+      await kernel.close()
+      await unlock()
     }
   })
 

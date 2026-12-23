@@ -7,11 +7,16 @@
  * running process of that pid holds unless the machine started since.
  *
  * The processes of another machine cannot be looked at from here. A project may sit in a folder machines share over a
- * network, so a lock on it from another machine is never taken over. A server's or worker's data folder is the machine's
- * own, so a lock on it naming another machine is one from before the container it runs in was made anew, or its disk
- * moved, and is judged as this machine's: nobody is there to be asked. A person's data folder is in their home, which a
- * network may share too, so there a lock from another machine holds until they say otherwise, unless it names a
- * container, which has no id but its name.
+ * network, so a lock on it from another machine is never taken over. What a server or worker keeps, a server's projects
+ * included, is the machine's own, so a lock there naming another machine is one from before the container it runs in was
+ * made anew, or its disk moved, and is judged as this machine's: nobody is there to be asked. A person's data folder is
+ * in their home, which a network may share too, so there a lock from another machine holds until they say otherwise,
+ * unless it names a container, which has no id but its name.
+ *
+ * A container and the computer it runs on, or two containers one of which was given an id, see nothing of each other's
+ * processes, though both can have the folder. Their marks tell that they run since the same start of one computer, so
+ * such a lock may hold wherever it is. Only between two without ids, the one made anew cannot be told from the other,
+ * and the lock is taken over.
  */
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -26,12 +31,12 @@ import { KernelError } from './shared/rpc'
 /** Who holds a lock. */
 export interface Holder {
   pid: number
-  /** The name of the machine it runs on, for people. */
+  /** The id of the machine it runs on: its name where it has none of its own, as a container mostly has not. */
+  id: string
+  /** The name of that machine, for people. */
   host: string
   /** Whether that machine is another than this one. */
   elsewhere: boolean
-  /** Whether that machine has an id of its own, as a container mostly has not. */
-  identified: boolean
   /** When that machine started, in ms. */
   booted: number
   /** What tells it from another process of its pid; empty when unknown. */
@@ -45,7 +50,10 @@ type Judged = 'gone' | 'holds' | 'may hold'
 type Folder = 'machine' | 'home' | 'shared'
 
 interface LockOptions {
-  /** A pid the person says is no PiCreation's, whose lock is taken over unless it holds for certain. */
+  /**
+   * A pid the person says is no PiCreation's: its lock is taken over unless it holds for certain, and so is any other it
+   * left, as a kernel that crashed leaves one on the project it had open too.
+   */
   over?: number | undefined
   processes?: Processes | undefined
 }
@@ -105,6 +113,9 @@ const mine = async (processes: Processes) =>
 /** The locks this process holds, the second locks of takeovers under way included. */
 const held = new Set<string>()
 
+/** The process the person said is no PiCreation's (`LockOptions.over`), for as long as this one runs. */
+let discounted: Holder | undefined
+
 /** Refused because a process holds the lock, for certain or, without `sure`, for all that can be told from here. */
 export class Held extends Error {
   readonly holder: Holder
@@ -135,29 +146,47 @@ async function read(lock: string): Promise<{ text: string; holder: Holder | null
   const n = Number(pid)
   if (lines.length !== 5 || lines[4] !== '' || !Number.isSafeInteger(n) || n <= 0) return { text, holder: null }
   const elsewhere = id !== (await thisMachine())
-  return { text, holder: { pid: n, host: host || id!, elsewhere, identified: id !== host, booted: Number(booted), mark: mark.join(' ') } }
+  return { text, holder: { pid: n, id: id!, host: host || id!, elsewhere, booted: Number(booted), mark: mark.join(' ') } }
 }
 
 /** What has become of the process `holder` names, which holds `lock` in a folder of kind `folder`. */
 async function judge(lock: string, holder: Holder | null, folder: Folder, processes = system): Promise<Judged> {
   if (holder === null) return 'gone'
-  const { pid, elsewhere, identified, booted, mark } = holder
-  if (elsewhere && (folder === 'shared' || (folder === 'home' && identified))) return 'may hold'
+  const judged = await judgeBySystem(lock, holder, folder, processes)
+  const said = (['pid', 'id', 'booted', 'mark'] as const).every((key) => holder[key] === discounted?.[key])
+  return said && judged === 'may hold' ? 'gone' : judged
+}
+
+/** `judge` by what the system says alone. */
+async function judgeBySystem(lock: string, holder: Holder, folder: Folder, processes: Processes): Promise<Judged> {
+  const { pid, id, host, elsewhere, booted, mark } = holder
+  const sameStart = mark ? await processes.sameStart(mark) : null
+  if (elsewhere) {
+    const named = id !== host
+    if (folder === 'shared' || (folder === 'home' && named)) return 'may hold'
+    if (sameStart && (named || (await thisMachine()) !== hostname())) return 'may hold'
+  }
+  if (sameStart === false) return 'gone'
   if (pid === process.pid) return held.has(lock) ? 'holds' : 'gone'
   // Asked first, so that a process that ends meanwhile is found gone.
   const same = mark ? await processes.is(pid, mark) : null
   if (!processes.alive(pid)) return 'gone'
   if (same !== null) return same ? 'holds' : 'gone'
-  return Math.abs(booted - BOOTED) > BOOT_SLACK_MS ? 'gone' : 'may hold'
+  // The clock may have been set since, so it counts only where there is no mark.
+  return !mark && Math.abs(booted - BOOTED) > BOOT_SLACK_MS ? 'gone' : 'may hold'
 }
 
 /**
  * Makes this process the holder of lock file `lock` until the function returned is called; throws `Held` while
- * another holds it. A `shared` folder, a project's, has to be there: where it is gone, its disk not mounted say, one
- * made here would stand in its place.
+ * another holds it. Makes the folder it is in when that is not there.
  */
 export async function takeLock(lock: string, folder: Folder = 'machine', options: LockOptions = {}): Promise<() => Promise<void>> {
-  if (folder !== 'shared') await mkdir(dirname(lock), { recursive: true })
+  await mkdir(dirname(lock), { recursive: true })
+  return take(lock, folder, options)
+}
+
+/** `takeLock` in a folder that has to be there. */
+async function take(lock: string, folder: Folder, options: LockOptions = {}): Promise<() => Promise<void>> {
   const text = await mine(options.processes ?? system)
   const finished = `${lock}.${randomUUID()}`
   await writeFile(finished, text, { mode: 0o600 })
@@ -195,7 +224,9 @@ export async function createWhole(lock: string, finished: string, text: string |
 /**
  * Makes `lock` this process's. A lock whose holder is gone is removed only under a second lock named after its pid,
  * and only while it still says what it said: of several processes taking it over at once, one removes it and makes its
- * own, and the others find that one. The second lock is taken over the same way if its holder went meanwhile.
+ * own, and the others find that one. The second lock is taken over the same way if its holder went meanwhile. One of
+ * another machine counts as gone: it is held for a moment only, and two left behind, each asked about in turn, would
+ * keep everyone out for good.
  */
 async function hold(lock: string, finished: string, text: string, folder: Folder, { over, processes }: LockOptions): Promise<void> {
   let waited = 0
@@ -212,9 +243,10 @@ async function hold(lock: string, finished: string, text: string, folder: Folder
     }
     const { holder } = found
     const judged = await judge(lock, holder, folder, processes)
-    if (holder && (judged === 'holds' || (judged === 'may hold' && holder.pid !== over))) throw new Held(holder, judged === 'holds')
+    if (holder && judged === 'may hold' && holder.pid === over) discounted = holder
+    else if (holder && judged !== 'gone') throw new Held(holder, judged === 'holds')
     const takeover = `${lock}.takeover-${holder?.pid ?? 0}`
-    await hold(takeover, finished, text, folder, { processes })
+    await hold(takeover, finished, text, 'machine', { processes })
     try {
       if ((await read(lock))?.text === found.text) await rm(lock, { force: true })
     } finally {
@@ -263,13 +295,18 @@ export async function lockDataFolder(
 }
 
 /**
- * Whether a live process holds the lock on data folder `dataDir`, judged as `lockDataFolder` judges it, so a server
- * can wait for a kernel it stopped to let go before starting another on the folder.
+ * What keeps the lock on data folder `dataDir`, one a server keeps, as `lockDataFolder` would throw it; null when
+ * nothing does. So a server can wait for a kernel it stopped to let go before starting another on the folder.
  */
-export async function dataFolderHeld(dataDir: string): Promise<boolean> {
-  const lock = join(dataDir, LOCK)
-  const found = await read(lock)
-  return found !== null && (await judge(lock, found.holder, 'machine')) !== 'gone'
+export async function dataFolderHeld(dataDir: string): Promise<Held | null> {
+  return heldBy(join(dataDir, LOCK), 'machine')
+}
+
+async function heldBy(lock: string, folder: Folder): Promise<Held | null> {
+  const holder = (await read(lock))?.holder
+  if (!holder) return null
+  const judged = await judge(lock, holder, folder)
+  return judged === 'gone' ? null : new Held(holder, judged === 'holds')
 }
 
 /**
@@ -279,10 +316,16 @@ export async function dataFolderHeld(dataDir: string): Promise<boolean> {
 const inUse = (holder: Holder, lock: string) =>
   holder.elsewhere ? `「${holder.host}」正在使用这个项目。确认它已经关闭这个项目后，删除 ${lock}` : '另一个 PiCreation 正在使用这个项目'
 
-/** Takes the lock on the project in `dir`, refusing while another kernel has it open. */
-export async function lockProject(dir: string): Promise<() => Promise<void>> {
+/** Whose folder a project is in: `machine` for one a server keeps, else `shared`. */
+export type ProjectFolder = Exclude<Folder, 'home'>
+
+/**
+ * Takes the lock on the project in `dir`, refusing while another kernel has it open. The folder has to be there: where
+ * it is gone, its disk not mounted say, one made here would stand in its place.
+ */
+export async function lockProject(dir: string, folder: ProjectFolder = 'shared'): Promise<() => Promise<void>> {
   const lock = join(dir, LOCK)
-  return takeLock(lock, 'shared').catch((error: unknown) => {
+  return take(lock, folder).catch((error: unknown) => {
     if (error instanceof Held) throw new KernelError('refused', inUse(error.holder, lock))
     throw error
   })
@@ -292,8 +335,8 @@ export async function lockProject(dir: string): Promise<() => Promise<void>> {
  * Refuses while another kernel has the project in `dir` open: its session writes the file, and the folder is not to
  * move under it.
  */
-export async function refuseInUse(dir: string): Promise<void> {
+export async function refuseInUse(dir: string, folder: ProjectFolder = 'shared'): Promise<void> {
   const lock = join(dir, LOCK)
-  const found = await read(lock)
-  if (found?.holder && (await judge(lock, found.holder, 'shared')) !== 'gone') throw new KernelError('refused', inUse(found.holder, lock))
+  const held = await heldBy(lock, folder)
+  if (held) throw new KernelError('refused', inUse(held.holder, lock))
 }

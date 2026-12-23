@@ -311,7 +311,8 @@ async function rootLock(root: string): Promise<{ unlock: () => Promise<void> } |
     if (!(error instanceof Held)) throw error
     const { pid } = error.holder
     // The signal that asks a gateway to update ends any other program.
-    if (!error.sure) throw new Error(`无法确认进程 ${pid} 是不是服务器：停止服务器后重试`, { cause: error })
+    if (!error.sure)
+      throw new Error(`无法确认进程 ${pid} 是不是服务器：停止服务器后重试，仍然不行时删除 ${join(root, LOCK)}`, { cause: error })
     return { gateway: pid }
   }
 }

@@ -10,7 +10,7 @@ import type { ProjectDocument } from '@picreation/core'
 import { OWNER } from './auth'
 import { refsOf } from './bundle'
 import { migrate, type RawProject } from './formats'
-import { LOCK, lockProject, refuseInUse } from './lock'
+import { LOCK, lockProject, refuseInUse, type ProjectFolder } from './lock'
 import type { GatewayLink } from './gatewayLink'
 import type { PersonStore } from './person'
 import { ASSETS, EMPTY_FOLDERS, parseProjectFile, Project, readProjectFile, refuseFolderGone, refuseMissing, writeAtomic } from './project'
@@ -267,9 +267,9 @@ export interface ProjectsOptions {
  * and never recursively, so a file that turns up meanwhile, or a link to a folder elsewhere, stops it rather than going
  * too.
  */
-export async function deleteEmpty(at: string): Promise<boolean> {
+export async function deleteEmpty(at: string, folder: ProjectFolder = 'shared'): Promise<boolean> {
   if (!(await lstat(at)).isDirectory()) return false
-  await refuseInUse(at)
+  await refuseInUse(at, folder)
   const entries = await readdir(at, { withFileTypes: true })
   const empty = async (name: string) => (await readdir(join(at, name))).length === 0
   for (const e of entries) {
@@ -873,7 +873,7 @@ export class Projects {
     if (this.isOpen(at)) throw new KernelError('refused', '这是当前打开的项目')
     this.refuseMoving(at)
     await holdsProject(at)
-    await refuseInUse(at)
+    await refuseInUse(at, this.#o.gateway ? 'machine' : 'shared')
     return Project.open(at, basename(at), app, (message) => this.#o.warn(message))
   }
 
