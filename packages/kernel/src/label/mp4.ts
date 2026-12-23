@@ -48,6 +48,9 @@ function insert(b: Buffer, at: number, added: Buffer, within: number[]): Buffer 
   return grown
 }
 
+/** What comes before the label where a platform keeps it in another item, such as the comment. */
+const NAMED = /^\s*\{\s*"AIGC"\s*:\s*(?=\{)/
+
 const KEY = Buffer.concat([u32(12), Buffer.from('mdtaAIGC')])
 /** The label as the item of the key numbered `index`. */
 const item = (index: number, label: string) =>
@@ -126,9 +129,12 @@ export async function mp4(file: FileHandle, size: number): Promise<Carrier> {
   const labels = metas.flatMap(({ keys, ilst }) => {
     // Some platforms write the item without a key.
     const names = keys && boxes(moov, keys.data + 8, keys.end).map((key) => moov.toString('utf8', key.data, key.end))
-    return (ilst ? held(moov, ilst) : [])
-      .filter((x) => !names || names[moov.readUInt32BE(x.at + 4) - 1] === 'AIGC')
-      .flatMap((x) => labelAt(moov.toString('utf8', x.data + 16, x.end)) ?? [])
+    return (ilst ? held(moov, ilst) : []).flatMap((x) => {
+      const text = moov.toString('utf8', x.data + 16, x.end)
+      const value = text.replace(NAMED, '')
+      const own = !names || names[moov.readUInt32BE(x.at + 4) - 1] === 'AIGC'
+      return (own || value !== text ? labelAt(value) : undefined) ?? []
+    })
   })
   return {
     ...(labels[0] === undefined ? {} : { label: labels[0] }),

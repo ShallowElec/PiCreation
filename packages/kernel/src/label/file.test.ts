@@ -209,6 +209,9 @@ describe('fileSays', () => {
   it.each<[string, Buffer, object]>([
     ['the label a platform wrote as QuickTime does', meta(keys('AIGC'), box('ilst', item(FIRST_KEY, THEIRS))), { label: THEIRS }],
     ['the label a platform wrote without a key', box('udta', meta(box('ilst', item('\0\0\0\0', THEIRS)))), { label: THEIRS }],
+    ['the label a platform wrote into its comment', box('udta', meta(box('ilst', item('©cmt', `{"AIGC":${THEIRS}}`)))), { label: THEIRS }],
+    ['the same where the comment has a key', meta(keys('comment'), box('ilst', item(FIRST_KEY, `{"AIGC": ${THEIRS}}`))), { label: THEIRS }],
+    ['nothing of what another key holds', meta(keys('comment'), box('ilst', item(FIRST_KEY, THEIRS))), {}],
     ['nothing of a workflow in a comment', box('udta', meta(box('ilst', item('©cmt', '{"1":{"Label":"2"}}')))), {}],
   ])('tells of an MP4 %s', async (_, inside, says) => {
     expect(await fileSays(await fileOf(mp4({ inside: [inside] })))).toEqual(says)

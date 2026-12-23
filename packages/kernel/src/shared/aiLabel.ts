@@ -53,6 +53,9 @@ const utf8 = new TextDecoder()
 
 /** The most of a file read as one label. */
 const LONGEST = 64 * 1024
+/** How soon after the word `AIGC` a value begins, past the attributes of an XML element, and how many such places are read. */
+const NEAR = 512
+const TRIES = 64
 
 const unescaped = (xml: string) =>
   xml
@@ -64,22 +67,43 @@ const unescaped = (xml: string) =>
 /** What may stand between the word `AIGC` and its value: a sign or two, after the attributes of an XML element. */
 const BETWEEN = /^(?:\s[^<>{]*(?=>))?[>\0"'=:\s]*/
 
+/** The places right after `word` in `bytes`. */
+function* after(bytes: Uint8Array, word: string): Generator<number> {
+  const letters = encoder.encode(word)
+  for (let at = bytes.indexOf(letters[0]!); at >= 0; at = bytes.indexOf(letters[0]!, at + 1))
+    if (letters.every((letter, i) => bytes[at + i] === letter)) yield at + letters.length
+}
+
 /** The label in `bytes`, as JSON after the word `AIGC`. */
 function labelIn(bytes: Uint8Array): string | undefined {
-  for (let at = bytes.indexOf(0x41); at >= 0; at = bytes.indexOf(0x41, at + 1)) {
-    if (bytes[at + 1] !== 0x49 || bytes[at + 2] !== 0x47 || bytes[at + 3] !== 0x43) continue
-    const label = labelAt(unescaped(utf8.decode(bytes.subarray(at + 4, at + 4 + LONGEST))).replace(BETWEEN, ''))
+  let tries = 0
+  for (const at of after(bytes, 'AIGC')) {
+    if (!bytes.subarray(at, at + NEAR).includes(0x7b)) continue
+    const label = labelAt(unescaped(utf8.decode(bytes.subarray(at, at + LONGEST))).replace(BETWEEN, ''))
     if (label !== undefined) return label
+    // A file of nothing but this word would keep the app busy for seconds.
+    if (++tries === TRIES) return undefined
   }
   return undefined
 }
 
 /**
+ * The comment in a picture's EXIF, as UTF-8, when it is in UTF-16. How it begins tells the byte order: with a mark, or
+ * with a sign such as `{`, which has its zero before or after it.
+ */
+function exifComment(bytes: Uint8Array): Uint8Array {
+  const { value: at } = after(bytes, 'UNICODE\0').next()
+  if (at === undefined) return new Uint8Array()
+  const text = bytes.subarray(at, at + LONGEST)
+  return encoder.encode(new TextDecoder(text[0] === 0 || text[0] === 0xfe ? 'utf-16be' : 'utf-16le').decode(text))
+}
+
+/**
  * The label the picture file `bytes` carries, of any format, wherever its platform put it: platforms write it into XMP,
- * as a property or an attribute, into a PNG's text and into EXIF. A PNG may have the text compressed.
+ * as a property or an attribute, into a PNG's text and into EXIF. A PNG may have the text compressed, EXIF in UTF-16.
  */
 export async function pictureLabel(bytes: Uint8Array): Promise<string | undefined> {
-  const label = labelIn(bytes)
+  const label = labelIn(bytes) ?? labelIn(exifComment(bytes))
   if (label !== undefined || bytes[0] !== 0x89) return label
   for (const { keyword, text, packed } of pngTexts(bytes)) {
     // Text that does not unpack says nothing, and the picture is still fine.

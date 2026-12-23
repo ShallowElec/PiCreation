@@ -73,6 +73,13 @@ describe('labelledPicture', () => {
   })
 })
 
+/** `jpeg` with `text` as the comment of its EXIF, in UTF-16 of either byte order, for reading that alone. */
+function withComment(jpeg: Buffer, text: string, bigEndian: boolean): Buffer {
+  const wide = Buffer.from(text, 'utf16le')
+  const data = Buffer.concat([Buffer.from('Exif\0\0UNICODE\0'), bigEndian ? wide.swap16() : wide])
+  return Buffer.concat([jpeg.subarray(0, 2), Buffer.of(0xff, 0xe1, 0, data.length + 2), data, jpeg.subarray(2)])
+}
+
 describe('pictureLabel', () => {
   const property = packet(`<a:AIGC xmlns:a="urn:a">${quoted}</a:AIGC>`)
   it.each<[string, () => Promise<Buffer>]>([
@@ -97,6 +104,19 @@ describe('pictureLabel', () => {
     ],
   ])('reads the label a platform put into %s, as it wrote it', async (_, bytes) => {
     expect(await pictureLabel(await bytes())).toBe(THEIRS)
+  })
+
+  it.each([
+    ['with the first byte of each letter first', true],
+    ['with it last', false],
+  ])('reads the label out of EXIF in UTF-16 %s', async (_, bigEndian) => {
+    const theirs = '{"Label":"1","ContentProducer":"某平台","ProduceID":"7f"}'
+    expect(await pictureLabel(withComment(await picture().flatten().jpeg().toBuffer(), `{"AIGC":${theirs}}`, bigEndian))).toBe(theirs)
+  })
+
+  // Reading each place to the end took seconds.
+  it.each(['AIGC{"', 'AIGC{{{{'])('is soon done with a picture that says nothing but %s', { timeout: 1_000 }, async (word) => {
+    expect(await pictureLabel(Buffer.from(word.repeat(65_536 / word.length)))).toBeUndefined()
   })
 
   it.each([
