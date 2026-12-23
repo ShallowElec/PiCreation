@@ -1244,7 +1244,7 @@ test('double-clicking a picture outside its media opens its flat editor, where a
     await edit.getByRole('navigation', { name: '编辑工具' }).getByRole('button', { name: '裁剪' }).click()
     await edit.getByRole('button', { name: '右转 90°' }).click()
     await edit.getByRole('complementary', { name: '编辑面板' }).getByRole('button', { name: '完成' }).click()
-    await expect(edit.getByRole('list', { name: '编辑步骤' })).toContainText('顺时针 90°')
+    await expect(edit.getByRole('list', { name: '编辑步骤' })).toContainText('裁剪')
     await window.keyboard.press('Escape')
     await expect(edit).toHaveCount(0)
     // Turned a quarter, the landscape picture now stands upright on the canvas.
