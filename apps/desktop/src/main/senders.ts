@@ -12,7 +12,8 @@ import { shellChannels } from '../shared/shell'
 
 export type Page = 'local' | 'server'
 
-type Channel = Exclude<keyof typeof shellChannels, 'updateState'>
+/** Without those the app calls the page on. */
+type Channel = Exclude<keyof typeof shellChannels, 'updateState' | 'save'>
 
 const AUDIENCE: Record<Channel, Page | 'both'> = {
   pickPath: 'local',

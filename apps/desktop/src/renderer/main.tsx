@@ -30,6 +30,7 @@ import { shell } from './shell'
 import { connect, useStore, type Store } from './store'
 import { StoryEditor } from './storyboard/StoryEditor'
 import { OnServer } from './ui/labels'
+import { saveBeforeLeaving } from './unsaved'
 
 /** A workspace beside the canvas, which reports what is open in it as the canvas reports its own view. */
 function Beside({ store, view, children }: { store: Store; view: View; children: ReactNode }) {
@@ -90,6 +91,7 @@ const store = await connect({ imported: imported !== null }).catch((error: unkno
 store.set({ quietSample: imported?.sample === true })
 // The page's own lines go to the log only from a page that may write it, which its store tells.
 logFrom(store)
+saveBeforeLeaving(store)
 followExports(store, localStorage)
 let updating = ''
 // Motion preferences reach every animation through one module; CSS reads whether anything moves from the page. The

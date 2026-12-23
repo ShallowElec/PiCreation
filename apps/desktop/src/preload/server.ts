@@ -21,8 +21,13 @@ const channels = {
   backToLocal: 'server:back-to-local',
   signOut: 'server:sign-out',
   createServerToken: 'server:create-token',
+  save: 'page:save',
 } as const satisfies Partial<typeof shellChannels>
-const version = 4 satisfies typeof SHELL_VERSION
+const version = 5 satisfies typeof SHELL_VERSION
+
+/** Saves what the page holds, once the page said how. */
+let save = (): Promise<string[]> => Promise.resolve([])
+ipcRenderer.on(channels.save, ({ ports: [answer] }) => void save().then((left) => answer?.postMessage(left)))
 
 const shell: ServerShell = {
   version,
@@ -39,6 +44,9 @@ const shell: ServerShell = {
   backToLocal: () => ipcRenderer.invoke(channels.backToLocal),
   signOut: () => ipcRenderer.invoke(channels.signOut),
   createToken: (request) => ipcRenderer.invoke(channels.createServerToken, request),
+  onLeave: (given) => {
+    save = given
+  },
 }
 
 contextBridge.exposeInMainWorld('picreationShell', shell)

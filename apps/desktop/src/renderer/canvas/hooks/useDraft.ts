@@ -25,6 +25,7 @@ import { modelName } from '../../labels'
 import { covered } from '../../modal'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
+import { register } from '../../unsaved'
 import { settle, type Awaiting } from '../awaiting'
 import type { Point, Rect } from '../camera'
 import { clearSpot } from '../geometry'
@@ -385,6 +386,20 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     },
     [store, setDraft, dropStart, withModels, selectUnmoved, firstPicture, pulse],
   )
+  // The page goes with the draft, which is left as a press away leaves it. Not made then, its words are in no project.
+  useEffect(() => {
+    let refused = false
+    const written = (d: act.Draft | null) => !!d && (!!d.recipe.prompt.trim() || d.inputs.length > 0 || !!d.feeds)
+    const isLeft = () => written(draftRef.current) || (refused && !!kept.current)
+    return register({
+      left: () => (isLeft() ? `新图片：${store.state.online ? '未保存' : '未连接'}` : undefined),
+      save: async (leaving) => {
+        if (!leaving || !draftRef.current) return
+        await finishDraft(false)
+        refused = true
+      },
+    })
+  }, [store, finishDraft])
   const startDraft = useCallback(
     (
       at: Point,

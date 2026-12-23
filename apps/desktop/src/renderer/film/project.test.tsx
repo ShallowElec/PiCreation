@@ -18,7 +18,7 @@ import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { keepOpened, Store } from '../store'
 import { toast } from '../toast'
-import { saveAll } from '../unsaved'
+import { saveToLeave } from '../unsaved'
 import { useFilm, type FilmEditor } from './project'
 
 /** What the page listens for on the window. */
@@ -280,7 +280,9 @@ it.each([
   await page.edit(named('粗剪'))
   await page.pass(5000)
   expect(page.read()).toMatchObject({ status: 'offline', error: '未连接，改动已保留' })
-  expect(await act(saveAll)).toContain('「第 1 集」的剧本、剪辑「粗剪」：未连接')
+  const left = saveToLeave(page.store)
+  await page.pass(4000)
+  expect(await left).toContain('「第 1 集」的剧本、剪辑「粗剪」：未连接')
   meanwhile(page)
   page.others(pictured('s2', '起雾了'))
   page.connect()

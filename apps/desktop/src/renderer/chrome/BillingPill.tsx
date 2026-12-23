@@ -16,8 +16,9 @@ import { api } from '../bridge'
 import { Clock, IconButton, Power } from '../icons'
 import { jump, placeAt } from '../places/places'
 import { shell } from '../shell'
-import { isReloading, useStore, type Store } from '../store'
+import { useStore, type Store } from '../store'
 import { Chip, CountBadge, Stat, StatusDot } from '../ui/labels'
+import { register } from '../unsaved'
 import { idleLook, IdleCountdown, machineCard, sessionNow } from './settings/MachineBilling'
 import { machineLook, NextTry, REMOTE_MACHINES, useColab, useMachines, useNow } from './settings/Machines'
 import { timeLeft } from './settings/primitives'
@@ -137,16 +138,8 @@ function ColabPill({ colab, gpu, now, store }: { colab: ColabStatus; gpu?: Colab
 
 /**
  * Has a browser ask before the page is closed or left while `billing`: a browser shows its own words and buttons, and
- * none at all for a page that never had a click. The desktop app's window has its quit asked natively instead, and
- * Electron would quietly keep a window open that asked here.
+ * none at all for a page that never had a click. The desktop app asks natively as it quits instead (`quitGuard.ts`).
  */
 function useLeaveWarning(billing: boolean) {
-  useEffect(() => {
-    if (shell || !billing) return
-    const warn = (e: BeforeUnloadEvent) => {
-      if (!isReloading()) e.preventDefault()
-    }
-    window.addEventListener('beforeunload', warn)
-    return () => window.removeEventListener('beforeunload', warn)
-  }, [billing])
+  useEffect(() => (shell || !billing ? undefined : register({ left: () => '仍有机器在计费', save: () => Promise.resolve() })), [billing])
 }

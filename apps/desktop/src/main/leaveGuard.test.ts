@@ -1,0 +1,71 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { mayLeave, SAVE_MS, type LeaveDeps } from './leaveGuard'
+
+beforeEach(() => void vi.useFakeTimers())
+afterEach(() => vi.useRealTimers())
+
+const OFFLINE = ['剧本、剪辑「粗剪」：未连接']
+
+/**
+ * A window whose page answers each time it is to save with the next of `left`, never with null, and a person who picks
+ * the next of `picks`; `machines` is what they answer about machines left on. What happened, in order.
+ */
+async function leave({ left, picks = [], machines }: { left: (unknown | null)[]; picks?: boolean[]; machines?: boolean }) {
+  const did: string[] = []
+  const d: LeaveDeps = {
+    save: () => {
+      const said = left.shift()
+      did.push('saves')
+      return said === null ? new Promise(() => {}) : Promise.resolve(said)
+    },
+    confirm: ({ message, detail, buttons, defaultId, cancelId }) => {
+      did.push(`${message} ${detail} ${buttons![1]!}`)
+      expect([buttons![0], defaultId, cancelId]).toEqual(['取消', 0, 0])
+      return Promise.resolve(picks.shift()!)
+    },
+    log: () => undefined,
+  }
+  const others = async () => {
+    did.push('machines')
+    return machines!
+  }
+  const going = mayLeave(d, '退出', machines === undefined ? undefined : others)
+  await vi.advanceTimersByTimeAsync(2 * SAVE_MS)
+  return { goes: await going, did }
+}
+
+const ASKED = `还有未保存的改动 ${OFFLINE[0]} 仍然退出`
+
+it.each<[string, Parameters<typeof leave>[0], boolean, string[]]>([
+  ['goes at once when everything was saved', { left: [[]] }, true, ['saves']],
+  ['stays on 取消 with what could not be saved', { left: [OFFLINE], picks: [false] }, false, ['saves', ASKED]],
+  ['goes on 仍然退出 without it', { left: [OFFLINE], picks: [true] }, true, ['saves', ASKED]],
+  ['goes when the page never answers', { left: [null] }, true, ['saves']],
+  [
+    'asks about machines after what is not saved, and saves again',
+    { left: [[], []], machines: true },
+    true,
+    ['saves', 'machines', 'saves'],
+  ],
+  ['asks nothing about machines when it stays', { left: [OFFLINE], picks: [false], machines: true }, false, ['saves', ASKED]],
+  ['stays when the machines keep it', { left: [[]], machines: false }, false, ['saves', 'machines']],
+  [
+    'waits for the page no more once the person gave up what it could not save',
+    { left: [OFFLINE, null], picks: [true], machines: true },
+    true,
+    ['saves', ASKED, 'machines'],
+  ],
+  [
+    'asks about what was typed while the machines were asked about',
+    { left: [[], OFFLINE], picks: [false], machines: true },
+    false,
+    ['saves', 'machines', 'saves', ASKED],
+  ],
+])('a page that is to go %s', async (_, given, goes, did) => {
+  expect(await leave(given)).toEqual({ goes, did })
+})
+
+it('shows no more than a few short lines of what a server’s page says', async () => {
+  const { did } = await leave({ left: [[{ not: 'text' }, 'x'.repeat(5000), ...Array.from({ length: 50 }, () => 'y')]], picks: [false] })
+  expect(did[1]).toBe(`还有未保存的改动 ${['x'.repeat(200), 'y', 'y', 'y', 'y'].join('\n')} 仍然退出`)
+})

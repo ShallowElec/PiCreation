@@ -76,7 +76,6 @@ class Writer {
   private trouble?: 'failed' | 'offline'
   /** Why the last edit was not taken. */
   private refused = ''
-  private forget?: () => void
 
   constructor(store: Store) {
     this.store = store
@@ -90,12 +89,7 @@ class Writer {
       // What was composed can come after this event.
       setTimeout(() => this.composition === ended && this.composed())
     })
-    window.addEventListener('beforeunload', (event) => {
-      if (this.edits.length === 0 || isReloading()) return
-      void this.flush()
-      event.preventDefault()
-      event.returnValue = true
-    })
+    register({ left: this.left, save: async () => void (await this.flush()) })
   }
 
   subscribe = (notify: () => void) => {
@@ -131,10 +125,6 @@ class Writer {
 
   private publish() {
     delete this.value
-    if (!this.edits.length) {
-      this.forget?.()
-      delete this.forget
-    } else this.forget ??= register({ save: this.leftover })
     for (const notify of [...this.listeners]) notify()
     this.keepOpen()
   }
@@ -252,9 +242,9 @@ class Writer {
     return this.edits.length === 0 && sameProject(project, this.seen.project)
   }
 
-  /** `flush` for whoever is about to leave this behind: resolves with what is left and why, as a message says it. */
-  private readonly leftover = async (): Promise<string | undefined> => {
-    if (await this.flush()) return undefined
+  /** What waits and why, as a message says it. */
+  private readonly left = (): string | undefined => {
+    if (!this.edits.length) return undefined
     const { nodes, status } = this.snapshot()
     const why = { offline: '未连接', conflict: '两边都改了', failed: '保存失败', saving: '正在保存', saved: '' }[status]
     return `${listed(nodes, [...new Set(this.edits.flatMap(({ writes }) => [...writes.keys()]))])}：${why}`

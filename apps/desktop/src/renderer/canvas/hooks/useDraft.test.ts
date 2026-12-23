@@ -9,6 +9,7 @@ import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
 import { toast } from '../../toast'
+import { saveToLeave } from '../../unsaved'
 import { cardRect, intersects } from '../geometry'
 import type { Picture } from '../layers/NodesLayer'
 import { DRAFT, useDraft, withDraft, type DraftState } from './useDraft'
@@ -412,6 +413,21 @@ it('a draft with words left by Escape stays as a picture not run, with nothing s
     draft: null,
     selected: [],
   })
+})
+
+it.each<[string, Outcome, string[]]>([
+  ['stays as a picture not run', { ok: true, rev: 1, result: { id: 'a' } }, []],
+  ['is told as not saved when it cannot be made', { ok: false, code: 'failed', rev: -1, message: '' }, ['新图片：未保存']],
+])('a draft with words %s as the page goes', async (_, outcome, left) => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue(outcome)
+  execute.mockClear()
+  const store = storeOf({})
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  expect(await react(() => saveToLeave(store))).toEqual([])
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], act.newRecipe(store, '雾中灯塔')))
+  expect(await react(() => saveToLeave(store))).toEqual(left)
+  expect({ sent: execute.mock.calls.map(([r]) => r.command), draft: seen.drafting.draft }).toEqual({ sent: ['node.create'], draft: null })
 })
 
 it('a draft with nothing typed, its words a text’s, left by Escape goes with its line', async () => {

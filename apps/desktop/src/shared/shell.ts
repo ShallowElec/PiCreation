@@ -59,7 +59,7 @@ export type AgentInstallResult =
   { state: 'installed' } | { state: 'cancelled' } | { state: 'conflict'; kind: 'mcp' | 'skill' | 'config'; name?: string }
 
 /** What the shell's API is at, which a page compares before it calls what a later shell added. */
-export const SHELL_VERSION = 4
+export const SHELL_VERSION = 5
 
 /** The largest raster file a device-only canvas background may keep. */
 export const DEVICE_BACKGROUND_IMAGE_LIMIT = 10 * 1024 * 1024
@@ -69,6 +69,16 @@ export const SERVER_TOKENS_VERSION = 2
 
 /** The shell version that added `ServerShell.saveDownload` and `hasSaveFolder`. */
 export const SERVER_SAVES_VERSION = 3
+
+/** The shell version that added `onLeave`. */
+export const LEAVE_VERSION = 5
+
+/**
+ * Has the app call `save` before the page goes, as the app quits or its window closes or moves. It saves what the page
+ * holds and resolves with what it could not, each with why, which the person is then asked about natively. A page that
+ * does not answer within 5 s goes as if it had saved everything (`main/leaveGuard.ts`).
+ */
+type OnLeave = (save: () => Promise<string[]>) => void
 
 /**
  * Why the window is on 本机 although a server was chosen: its certificate changed, it could not be reached, it speaks
@@ -208,6 +218,7 @@ export interface ServerShell {
    * projects; null when the user cancels.
    */
   createToken(request: AgentTokenRequest): Promise<{ token: string; info: AgentTokenInfo; mcp: AgentMcp } | null>
+  onLeave: OnLeave
 }
 
 export interface Shell {
@@ -257,6 +268,7 @@ export interface Shell {
   deviceBackground(account: string): Promise<DeviceBackground | null>
   /** Replaces this device's per-account canvas background; an omitted image keeps its remembered file. */
   saveDeviceBackground(account: string, background: DeviceBackground): Promise<void>
+  onLeave: OnLeave
   /**
    * Who may reach the kernel and which installed plugins run, through its admin channel, which no page can call. Each
    * call that lets more in first asks the user in a native dialog, which no script can answer; cancelled, it changes
@@ -336,4 +348,5 @@ export const shellChannels = {
   backToLocal: 'server:back-to-local',
   signOut: 'server:sign-out',
   createServerToken: 'server:create-token',
+  save: 'page:save',
 } as const
