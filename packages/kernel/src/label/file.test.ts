@@ -1,7 +1,9 @@
+import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as AiLabel from '../shared/aiLabel'
@@ -200,6 +202,60 @@ describe('labelFile', () => {
     })
     await expect(labelFile(made, copy, LABEL)).rejects.toThrow('its media would be lost')
     expect(existsSync(copy)).toBe(false)
+  })
+})
+
+describe('a file FFmpeg wrote', () => {
+  const run = promisify(execFile)
+  /** A second of picture and sound with a title and a chapter, in a file of the kind `extension` says, written with `args`. */
+  async function written(extension: string, args: string[]): Promise<string> {
+    const [about, path] = [join(dir, 'about'), join(dir, `made.${extension}`)]
+    await writeFile(about, ';FFMETADATA1\ntitle=灯塔\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=500\ntitle=海边\n')
+    const inputs = ['-f', 'lavfi', '-i', 'testsrc2=s=64x36:r=24:d=1', '-f', 'lavfi', '-i', 'sine=d=1', '-f', 'ffmetadata', '-i', about]
+    await run('ffmpeg', ['-v', 'error', ...inputs, '-map_metadata', '2', ...args, path])
+    return path
+  }
+  /** What ffprobe tells of a file, but for its size and places in it: each packet by its hash, each stream, chapter and tag. */
+  async function probed(path: string) {
+    const show = ['-show_packets', '-show_data_hash', 'sha256', '-show_streams', '-show_chapters', '-show_format']
+    const { stdout } = await run('ffprobe', ['-v', 'error', ...show, '-of', 'json', path], { maxBuffer: 2 ** 26 })
+    const { format, packets, ...rest } = JSON.parse(stdout) as {
+      format: { duration: string; tags?: Record<string, string> }
+      packets: Record<string, unknown>[]
+      streams: object[]
+      chapters: object[]
+    }
+    const { AIGC, ...tags } = format.tags ?? {}
+    return { label: AIGC, plays: { ...rest, tags, duration: format.duration, packets: packets.map(({ pos: _, ...packet }) => packet) } }
+  }
+
+  const VIDEO = ['-c:v', 'mpeg4', '-c:a', 'aac']
+  it.each<[string, string, string[], string?]>([
+    ['an MP4', 'mp4', VIDEO, LABEL],
+    ['an MP4 that starts with its tables', 'mp4', [...VIDEO, '-movflags', 'faststart'], LABEL],
+    ['an MP4 with keys of its own', 'mp4', [...VIDEO, '-metadata', 'scene=海边', '-movflags', 'use_metadata_tags'], LABEL],
+    ['a WebM', 'webm', ['-c:v', 'libvpx-vp9', '-c:a', 'libopus'], LABEL],
+    ['an MP3', 'mp3', ['-vn', '-c:a', 'libmp3lame'], LABEL],
+    ['an MP3 with an older tag', 'mp3', ['-vn', '-c:a', 'libmp3lame', '-id3v2_version', '3'], LABEL],
+    // Of a chunk it does not know it says nothing.
+    ['a WAV', 'wav', ['-vn']],
+  ])('keeps all that ffprobe reads of %s, and has the label beside it', async (_, extension, args, told) => {
+    const [made, copy] = [await written(extension, args), join(dir, 'copy')]
+    await labelFile(made, copy, LABEL)
+    const before = await probed(made)
+    expect(before.plays.packets.length).toBeGreaterThan(10)
+    expect(await probed(copy)).toEqual({ label: told, plays: before.plays })
+    expect(await fileSays(copy)).toEqual({ label: LABEL })
+  })
+
+  const THEIRS = '{"Label":"1","ContentProducer":"某平台"}'
+  it.each([
+    ['an MP4', 'mp4', [...VIDEO, '-movflags', 'use_metadata_tags']],
+    ['a WebM', 'webm', ['-vn', '-c:a', 'libopus']],
+    ['an MP3', 'mp3', ['-vn', '-c:a', 'libmp3lame']],
+    ['an MP3 with an older tag, in UTF-16', 'mp3', ['-vn', '-c:a', 'libmp3lame', '-id3v2_version', '3']],
+  ])('tells the label it put into %s', async (_, extension, args) => {
+    expect(await fileSays(await written(extension, [...args, '-metadata', `AIGC=${THEIRS}`]))).toEqual({ label: THEIRS })
   })
 })
 
