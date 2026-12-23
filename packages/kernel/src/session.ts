@@ -2025,10 +2025,22 @@ export class Session {
   /** Has `step` of picture `node`, which is `p` now, keep the results `output` has: of a step that works at once, the newest. */
   #keepResults(node: string, p: ImageParams, step: Pick<Step, 'id' | 'kind'>, output: Output): void {
     const c = this.#backends.steps.contribution(step.kind)
-    const next = c && worksAtOnce(c) ? newestOnly(output) : { output, left: [] }
+    const next = c && worksAtOnce(c) ? newestOnly(output, this.#goneBefore(node, p, step.id)) : { output, left: [] }
     const key = `${node} ${step.id}`
     if (next.left.length) this.#left.set(key, [...next.left, ...(this.#left.get(key) ?? [])])
     this.#system(node, { outputs: { ...p.outputs, [step.id]: next.output } })
+  }
+
+  /** The pictures the steps before `step` of picture `node`, which is `p` now, made and let go of. */
+  #goneBefore(node: string, p: ImageParams, step: string): Set<string> {
+    const steps = stepsOf(p)
+    const before = steps.slice(
+      0,
+      steps.findIndex((s) => s.id === step),
+    )
+    const gone = new Set(before.flatMap(({ id }) => (this.#left.get(`${node} ${id}`) ?? []).map((r) => r.asset)))
+    for (const { id } of before) for (const { asset } of resultsOf(p.outputs[id])) gone.delete(asset)
+    return gone
   }
 
   /** Gives each step of picture `node` back the result its settings made, where the document let it go (`#left`). */

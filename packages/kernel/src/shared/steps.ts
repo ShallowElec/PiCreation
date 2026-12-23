@@ -125,12 +125,16 @@ export const worksAtOnce = ({ needs, settings }: Pick<EditStepContribution, 'nee
   !needs.length && !Object.values(settings).some((f) => f.type === 'model' || f.type === 'seed')
 
 /**
- * `output` with the results of the newest run on each input alone, and those that go (`left`). A step that works at once
- * makes a file with every move of a slider, and makes it again for nothing; one that cost something stays.
+ * `output` with the results of the newest run on each input alone, and those that go (`left`), as do those made from a
+ * picture the steps before it let go of (`gone`), but for what it read last. A step that works at once makes a file with
+ * every move of a slider, and makes it again for nothing; one that cost something stays.
  */
-export function newestOnly(output: Output): { output: Output; left: StepResult[] } {
+export function newestOnly(output: Output, gone: ReadonlySet<string> = new Set()): { output: Output; left: StepResult[] } {
   const all = resultsOf(output)
-  const stays = (r: StepResult) => r.made.cost !== undefined || all.find((o) => o.made.input === r.made.input)?.made.at === r.made.at
+  const stays = ({ made }: StepResult) => {
+    if (made.cost !== undefined) return true
+    return all.find((o) => o.made.input === made.input)?.made.at === made.at && (made.input === output.made.input || !gone.has(made.input))
+  }
   const kept = all.filter(stays)
   const { variants: _variants, ...chosen } = output
   return { output: { ...chosen, ...(kept.length > 1 ? { variants: kept } : {}) }, left: all.filter((r) => !stays(r)) }

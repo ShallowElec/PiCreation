@@ -2429,6 +2429,22 @@ describe('Session', () => {
         expect(stands()).toEqual(second)
       })
 
+      it('keep none made from a picture the one before let go of, and undo finds both again with nothing to run', async () => {
+        const { session, image, tone, stands, done } = await toned([step('a'), step('b')])
+        const both = () => ['a', 'b'].map((id) => resultsOf(image()?.outputs[id]).map((r) => r.asset))
+        const seen = [both()]
+        for (const brightness of [1, 2, 3]) {
+          tone(brightness)
+          await done()
+          seen.push(both())
+        }
+        expect(seen.map((made) => made.map((of) => of.length))).toEqual(seen.map(() => [1, 1]))
+        for (const before of seen.slice(0, -1).reverse()) {
+          session.bus.undo({ actor: 'user' })
+          expect([both(), stands().run]).toEqual([before, []])
+        }
+      })
+
       it('keep the result of the settings they have when a change is undone while it runs', async () => {
         const { session, tone, stands, done } = await toned()
         const first = stands()
