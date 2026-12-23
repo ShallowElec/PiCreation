@@ -66,24 +66,27 @@ export class PaidRequests {
   readonly #changed: () => void
   /** Hears that a record could not be written. */
   readonly #error: (error: unknown) => void
+  /** Puts down as spent what a request cost that made nothing to show for it. */
+  readonly #charge: (request: PaidRequest) => void
   /** Set as the app quits or the project closes: no request leaves any more, and none under way ends for its run. */
   #held = false
   #settle: (() => void) | undefined
 
-  constructor(kept: KeptRuns, changed: () => void, error: (error: unknown) => void) {
+  constructor(kept: KeptRuns, changed: () => void, error: (error: unknown) => void, charge: (request: PaidRequest) => void) {
     this.#kept = kept
     this.#changed = () => {
       this.#settle?.()
       changed()
     }
     this.#error = error
+    this.#charge = charge
   }
 
   all(): PaidRequest[] {
     return this.#kept.paid()
   }
 
-  /** Has the pages look again, once what could not be written was. */
+  /** Has the pages look again, once what could not be written was, or the write that kept what a request made let go of it. */
   told(): void {
     this.#changed()
   }
@@ -109,6 +112,13 @@ export class PaidRequests {
     if (!ids.length) return
     this.#kept.releasePaid(...ids).catch(this.#error)
     this.#changed()
+  }
+
+  /** `request` was done at its platform, and what it made is not to be had: it is paid for, which the person has yet to hear. */
+  expire(request: PaidRequest): void {
+    this.#charge(request)
+    const { state: _, request: __, of: ___, ...rest } = request
+    this.keep({ ...rest, status: 'expired', at: Date.now() })
   }
 
   /**
@@ -260,6 +270,15 @@ export class PaidRequests {
         over()
         // Not over, but no longer watched: it goes on once the project is opened again.
         if (!record || this.#held || signal.reason instanceof Unwatched) return shown
+        if (error instanceof PluginError && error.code === 'expired') {
+          // Its run says so on the card, and one the person had called off says nothing any more.
+          if (calledOff() || record.late) this.expire(record)
+          else {
+            this.#charge(record)
+            release()
+          }
+          return new RunFailure(shown instanceof Error ? shown.message : String(shown), { code: error.code })
+        }
         if (calledOff()) {
           now({ status: 'stopped' })
           return shown

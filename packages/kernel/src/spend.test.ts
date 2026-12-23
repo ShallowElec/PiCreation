@@ -87,6 +87,7 @@ function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Rec
     estimate: async (node: string, kind: RunKind, _account: string | undefined, planned?: Recipe) =>
       planned ? [yuan(planned.count)] : (costs[`${kind}:${node}`] ?? []),
     charged: (node) => charged[node] ?? [],
+    lostJob: () => undefined,
     openCosts: () => open,
     runSteps: (node, _origin, cost) => {
       queued.push(`steps:${node}`)

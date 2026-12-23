@@ -638,11 +638,12 @@ export const quietSample = (state: Pick<State, 'quietSample' | 'backend'>): bool
 /** Whether the page's token holds `scope`; what it does not hold, the page does not offer. */
 export const holds = (state: Pick<State, 'principal'>, scope: Scope): boolean => state.principal.scopes.includes(scope)
 
-/** Whether the last run of picture `id`, a `kind`, lost a job that can be waited for again: such a run does so, at no cost. */
-export const lostJob = (state: Pick<State, 'runs' | 'openRequests'>, id: string, kind: RunKind = 'generate'): boolean => {
-  const run = state.runs.get(id)
-  return run?.state === 'failed' && run.kind === kind && state.openRequests.some((r) => r.reconnects && r.id === run.request)
-}
+/**
+ * The person's newest request for picture `id`, of a `kind`, whose job was lost and can be waited for again, at no cost:
+ * a run of the picture does so (`Session.lostJob`), whatever its last run came to.
+ */
+export const lostJob = (state: Pick<State, 'openRequests'>, id: string, kind: RunKind = 'generate'): string | undefined =>
+  state.openRequests.findLast((r) => r.node === id && r.kind === kind && r.reconnects)?.id
 
 /** Where a page keeps, over the reload, who opened the project it reloads into; per tab, as the reload is. */
 const SWITCHED_BY = 'picreation.switchedBy'

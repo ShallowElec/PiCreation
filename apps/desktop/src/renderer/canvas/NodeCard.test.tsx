@@ -648,7 +648,7 @@ it.each<[string, Partial<OpenRequest>, string, unknown[][]]>([
   actions.run.mockClear()
   const ended: RunState = { node: 'n1', state: 'failed', kind: 'generate', message: '连接中断', interrupted: true, request: 'r1' }
   const store = storeWith(picture({ recipe: { ...recipe, model: 'gone' } }), [ended])
-  store.set({ openRequests: [{ id: 'r1', title: '生成', at: 1, status: 'lost', ...request }] })
+  store.set({ openRequests: [{ id: 'r1', title: '生成', node: 'n1', kind: 'generate', at: 1, status: 'lost', ...request }] })
   const page = mount(soloCard(store))
   await page.settle()
   const run = page.tagged('button').find((a) => a.class === 'card2d-run')
@@ -658,6 +658,14 @@ it.each<[string, Partial<OpenRequest>, string, unknown[][]]>([
     tip: ran.length > 0,
     ran,
   })
+})
+
+it('the run button of a picture whose platform charged for a result it no longer has makes it anew, and says that costs again', async () => {
+  const message = '任务已完成并计费，但结果已过期，无法取回'
+  const page = mount(soloCard(storeWith(picture(), [{ node: 'n1', state: 'failed', kind: 'generate', code: 'expired', message }])))
+  await page.settle()
+  const run = page.tagged('button').find((a) => a.class === 'card2d-run')
+  expect(run?.['data-tip']).toMatch(/^重新生成：提交新的任务，会再次计费/)
 })
 
 it.each<[string, RunState[], boolean]>([

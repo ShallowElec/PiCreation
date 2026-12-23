@@ -230,7 +230,7 @@ interface RunScope {
   origin: RunOrigin
   pay: Paying
   collects: boolean
-  /** How an engine call ended that left its paid request open: the plugin hears its words only. */
+  /** How an engine call ended that left its paid request open, or paid for nothing: the plugin hears its words only. */
   open?: RunFailure
 }
 
@@ -446,7 +446,7 @@ export class EditSteps implements StepRuns {
     let done: { value: T } | undefined
     const made = () =>
       work().catch((error: unknown) => {
-        if (error instanceof RunFailure && error.request) scope.open = error
+        if (error instanceof RunFailure && (error.request ?? error.code === 'expired')) scope.open = error
         throw error
       })
     if (scope.collects) return made()

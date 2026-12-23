@@ -72,7 +72,7 @@ import { useKeyOf } from '../registry'
 import { awaitStart, StartMenu } from '../firstRun/start'
 import { lostJob, quietSample, useProjectSpent, useStore, type State, type Store } from '../store'
 import { toast } from '../toast'
-import { BLOCKED, blockedTip, Stat, Unavailable } from '../ui/labels'
+import { BLOCKED, blockedTip, ORDERS_AGAIN, Stat, Unavailable, WAITS_AGAIN } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { Chip, RunMenu, Text } from './controls'
 import { JoinItems } from './EdgeChip'
@@ -80,6 +80,7 @@ import { useCheck, useEstimate, useFailure, useStepsCost } from './hooks/useChec
 import type { NodeActions } from './ImageNode'
 import { engineBlocker, ModelMenu, PlaceChooser, placeName, recipeRows, runBlocker, taskRows, type PlaceBlocker } from './ModelPicker'
 import {
+  againLabel,
   checked,
   declared,
   DurationItems,
@@ -375,7 +376,7 @@ type Stop = PlaceBlocker | 'lacking' | 'prompt' | { input: string }
 /**
  * What keeps picture `id` from running here (`recipeStop`), then input conflicts or missing required inputs, then
  * whether it has no words (`wordless`), which its run button does not show as a stop, so a click on it asks for them;
- * null when nothing does or it has no recipe, or while running it only waits for a job it lost (`lostJob`).
+ * null when nothing does or it has no recipe, or while running it only waits for a job that was lost (`lostJob`).
  */
 function stopOf(store: Store, id: string): Stop | null {
   const p = readImage(store.state.doc.nodes[id])
@@ -1850,7 +1851,9 @@ function useRunGo(
     : inputLabel
       ? { word: inputLabel, estimate: null }
       : { word: label, estimate, ...(badge && { badge }) }
-  const about = lost ? '：继续等待已提交的任务，不会再次计费' : estimateTip(estimated, unknownCost)
+  // What a request of the last run was, or may have been, charged for is charged for again.
+  const again = run?.state === 'failed' && run.kind === 'generate' && (run.code === 'expired' || run.request !== undefined)
+  const about = lost ? `：${WAITS_AGAIN}` : `${again ? `：${ORDERS_AGAIN}` : ''}${estimateTip(estimated, unknownCost)}`
   return { ...check, label, about, estimate, inputLabel, text }
 }
 
@@ -2154,8 +2157,8 @@ export function Failed({
         {...(mayRun ? { onFix: (i: number) => actions.fix(id, i) } : {})}
       />
       {retry && !failure?.stuck && !failure?.checking && (
-        <button className="chip card2d-retry" onClick={retry}>
-          重试
+        <button className="chip card2d-retry" data-tip={run.code === 'expired' ? ORDERS_AGAIN : undefined} onClick={retry}>
+          {againLabel(run)}
         </button>
       )}
       {!shown && (

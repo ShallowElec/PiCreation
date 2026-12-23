@@ -239,15 +239,9 @@ export async function run(store: Store, ids: string[]): Promise<void> {
   if (runnable.length) await started(runnable)
 }
 
-/**
- * Makes picture `id` anew though the job its last run lost may be done: with that run forgotten, the kernel orders
- * another, and the lost one stays in the queue's list.
- */
+/** Makes picture `id` anew though a job of it that was lost may be done, which stays in the queue's list. */
 export async function runAnew(id: string): Promise<void> {
-  await api
-    .cancel(id)
-    .then(() => api.run([id]))
-    .catch(failed)
+  await started([id], { anew: true })
 }
 
 /**

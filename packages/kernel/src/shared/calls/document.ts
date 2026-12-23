@@ -50,11 +50,14 @@ export const documentCalls = {
   /**
    * Starts the pictures, asking the person at this page first when they would take the project past its budget; a run
    * not agreed to is refused and nothing starts. `planned` pictures, about to be added, are weighed with them as one,
-   * so a set declined is never added; the grant returned starts those, once added, without asking again.
+   * so a set declined is never added; the grant returned starts those, once added, without asking again. A picture with
+   * a job that was lost (`OpenRequest.reconnects`) waits for that, at no cost, unless `anew` orders another.
    */
-  run: call('run', nodeIds, z.strictObject({ planned: z.array(planned).optional(), grant: z.string().optional() }).optional()).returns<{
-    grant?: string
-  }>(),
+  run: call(
+    'run',
+    nodeIds,
+    z.strictObject({ planned: z.array(planned).optional(), grant: z.string().optional(), anew: z.literal(true).optional() }).optional(),
+  ).returns<{ grant?: string }>(),
   cancel: call('run', nodeId).returns(),
   /**
    * Lets the runs of these pictures go that were held after a restart (`RunState.paused`), those the caller started; on

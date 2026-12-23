@@ -1081,6 +1081,9 @@ export function runsFree(info: BackendInfo, models: readonly string[]): boolean 
   })
 }
 
+/** The word for running again what failed as `run`; what its platform made and charged for already is no retry. */
+export const againLabel = (run: Extract<RunState, { state: 'failed' }>): string => (run.code === 'expired' ? '重新生成' : '重试')
+
 /**
  * The run button's word for the picture's state. One that matches its result is made again into more results beside
  * the ones it has, so it says it adds and how many of `recipe`'s pictures or clips (再生成 N 张, 再生成 N 段): 重新生成
@@ -1090,7 +1093,7 @@ export function runLabel(run: RunState | undefined, fresh: Freshness, recipe: Pi
   // A failure of the edit steps is retried on its own (Failed); this button makes the picture again. A run the app was
   // closed on did not fail, so making it again is no retry, and nor is it of a task on Google Colab (`onColab`).
   if (run?.state === 'failed' && run.kind === 'generate' && run.interrupted) return '重新生成'
-  if (run?.state === 'failed' && run.kind === 'generate' && !onColab(run)) return '重试'
+  if (run?.state === 'failed' && run.kind === 'generate' && !onColab(run)) return againLabel(run)
   if (fresh === 'empty') return '生成'
   if (isStale(fresh)) return '重新生成'
   return `再生成 ${recipe.count} ${recipe.output === 'video' ? '段' : '张'}`

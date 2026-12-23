@@ -19,7 +19,7 @@ import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { onColab } from '@picreation/kernel/shared/calls/colab'
 import { anyCanRun, money, readImage } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
-import type { OpenRequest, RunState } from '@picreation/kernel/shared/api'
+import { SETTLED, type OpenRequest, type RunState } from '@picreation/kernel/shared/api'
 import type { JobStatus } from '@picreation/plugin-api'
 import { api, client } from '../bridge'
 import * as act from '../actions'
@@ -28,7 +28,7 @@ import { visibleAsks } from '../ask/asks'
 import { AskCard } from '../ask/AskCard'
 import { toWorld } from '../canvas/camera'
 import { Mount } from '../canvas/Mount'
-import { madeCount, phaseOf, useQueuePlace, waiting } from '../canvas/RecipeBar'
+import { againLabel, madeCount, phaseOf, useQueuePlace, waiting } from '../canvas/RecipeBar'
 import { useFailure, useRunStep } from '../canvas/hooks/useCheck'
 import { type Navigation } from '../canvas/navigation'
 import { useView, type View } from '../canvas/view'
@@ -41,7 +41,7 @@ import { EditTools } from './EditTools'
 import { useKeyOf, useMenu } from '../registry'
 import { holds, quietSample, useProjectSpent, useStore, type Store } from '../store'
 import { dismiss, hold, keep, useToasts } from '../toast'
-import { Chip, Stat, Status, type Tone } from '../ui/labels'
+import { Chip, ORDERS_AGAIN, Stat, Status, WAITS_AGAIN, type Tone } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { BillingPills } from './BillingPill'
 import { comingText, isPaused, laneName, mayContinue, queueText } from './queue'
@@ -681,9 +681,6 @@ function QueuePanel({ store, close, corner }: { store: Store; close: () => void;
   )
 }
 
-/** The open requests whose end is known: only the person has yet to hear of it. */
-const SETTLED: ReadonlySet<OpenRequest['status']> = new Set(['completed', 'made', 'failed'])
-
 const requestTime = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 
 /** What is known of `request`: its state, and what that means for its money; `picture` is the name of its card, if there. */
@@ -704,8 +701,10 @@ function requestText({ status, platform, title }: OpenRequest, picture: string |
       return {
         state: '已完成',
         tone: 'info',
-        text: picture === undefined ? `任务已完成并计费，原来的卡片已删除，结果没有保存` : `任务已完成并计费，结果已保存到「${picture}」`,
+        text: picture === undefined ? '任务已完成并计费，结果在已删除的卡片上' : `任务已完成并计费，结果已保存到「${picture}」`,
       }
+    case 'expired':
+      return { state: '结果已过期', tone: 'warn', text: '任务已完成并计费，但结果已无法取回' }
     case 'failed':
       return { state: '任务失败', tone: 'neutral', text: `${at}上的任务失败，没有生成结果` }
   }
@@ -758,11 +757,7 @@ function RequestRow({ store, request: r, mayRun, show }: { store: Store; request
             </button>
           )}
           {r.reconnects ? (
-            <button
-              className="link"
-              data-tip="继续等待已提交的任务，不会再次计费"
-              onClick={() => void api.reconnect(r.id).catch(act.failed)}
-            >
+            <button className="link" data-tip={WAITS_AGAIN} onClick={() => void api.reconnect(r.id).catch(act.failed)}>
               重新连接
             </button>
           ) : r.checkable ? (
@@ -780,8 +775,8 @@ function RequestRow({ store, request: r, mayRun, show }: { store: Store; request
           {r.status === 'unknown' && ended && (
             <button
               className="link"
-              data-tip="提交新的任务，会再次计费"
-              onClick={() => void (ended.kind === 'steps' ? act.runSteps(ended.node) : act.run(store, [ended.node]))}
+              data-tip={ORDERS_AGAIN}
+              onClick={() => void (ended.kind === 'steps' ? act.runSteps(ended.node) : act.runAnew(ended.node))}
             >
               重新生成
             </button>
@@ -808,6 +803,7 @@ function RequestRow({ store, request: r, mayRun, show }: { store: Store; request
           r.unsaved && '这条记录还没有保存，重新保存后再关闭项目',
           asked === 'asking' && '正在查询平台',
           asked === 'running' && r.checkable && '刚刚查询，平台仍在运行这个任务',
+          asked === 'completed' && r.homeless && '任务已完成并计费，撤销删除后可以取回结果',
           asked === 'unknown' && r.checkable && '刚刚查询，平台没有给出任务状态',
         ]
           .filter(Boolean)
@@ -885,7 +881,11 @@ function QueueRow({
             </icon.IconButton>
           )}
           {retry && (
-            <icon.IconButton label={bad ? '重试' : '重新生成'} small onClick={() => void act.run(store, [r.node])}>
+            <icon.IconButton
+              label={bad ? againLabel(r) : '重新生成'}
+              small
+              onClick={() => void (r.kind === 'steps' ? act.runSteps(r.node) : act.run(store, [r.node]))}
+            >
               <icon.Again />
             </icon.IconButton>
           )}

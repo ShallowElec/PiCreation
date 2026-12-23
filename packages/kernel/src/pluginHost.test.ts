@@ -486,6 +486,7 @@ export function activate(context) {
       job: () => 'nothing runs',
       estimate: async () => [],
       charged: () => [],
+      lostJob: () => undefined,
       openCosts: () => [],
       generate: () => {},
       runSteps: () => {},

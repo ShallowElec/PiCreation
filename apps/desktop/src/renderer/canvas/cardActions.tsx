@@ -33,7 +33,7 @@ import { MOD } from '../labels'
 import { canDragOut, dragOut, serverShell, shell } from '../shell'
 import { holds, lostJob, type Store } from '../store'
 import { toast } from '../toast'
-import { BLOCKED, blockedTip } from '../ui/labels'
+import { BLOCKED, blockedTip, ORDERS_AGAIN } from '../ui/labels'
 import { stepFieldsOf } from '../registry'
 import { copy, transfer } from './clipboard'
 import { openSweep } from './Inspector'
@@ -233,15 +233,15 @@ export function cardActions(
         bar: true,
         run: one.verbs.variant,
       },
-    // Its run button waits for the job its last run lost, so ordering another is picked here, at its price.
+    // Its run button waits for a job of it that was lost, so ordering another is picked here, at its price.
     one &&
       first !== undefined &&
       holds(store.state, 'run') &&
-      lostJob(store.state, first) && {
+      lostJob(store.state, first) !== undefined && {
         id: 'anew',
         label: `重新生成${price}`,
         group: 'make',
-        about: '提交新的任务，会再次计费',
+        about: ORDERS_AGAIN,
         icon: <icon.Again />,
         run: () => void act.runAnew(first),
       },

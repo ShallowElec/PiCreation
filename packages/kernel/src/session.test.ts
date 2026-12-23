@@ -530,6 +530,7 @@ describe('Session', () => {
       id: expect.any(String),
       title: '生成',
       node,
+      kind: 'generate',
       platform: '云平台',
       ...(says ? { cost: yuan(0.6) } : {}),
       at: expect.any(Number),

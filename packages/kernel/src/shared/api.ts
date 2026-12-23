@@ -212,21 +212,25 @@ export type RunKind = 'generate' | 'steps'
  * A request that cost money, or may, and whose run is over: only the account that sent it sees it. `unknown`: whether the
  * platform got it is not known. `lost`: the platform has it, and no run waits for it. `cancelling` and `stopped`: the
  * person called it off, and the platform has yet to say that it is cancelled, or did not. `completed`: it was done all
- * the same, and is on its card; `made`: the same of an edit step, which uses it as it runs again. `failed`: the platform
- * says it made nothing.
+ * the same, and is on its card; `made`: the same of an edit step, which uses it as it runs again. `expired`: it was done
+ * and is paid for, and what it made cannot be had any more. `failed`: the platform says it made nothing.
  */
 export interface OpenRequest {
   id: string
   /** What it was for: 生成, or its edit step's name. */
   title: string
   node?: string
+  /** What it makes of its card; absent for one that is over, and for one beside the runs. */
+  kind?: RunKind
+  /** Its card or its edit step was deleted, so what it makes has no place until an undo brings that back. */
+  homeless?: true
   platform?: string
   /** The platform's own page of what the account asked for. */
   page?: string
   at: number
-  status: 'unknown' | 'lost' | 'cancelling' | 'stopped' | 'completed' | 'made' | 'failed'
+  status: 'unknown' | 'lost' | 'cancelling' | 'stopped' | 'completed' | 'made' | 'expired' | 'failed'
   cost?: Cost
-  /** `reconnect` can go on waiting for it. */
+  /** `reconnect` can go on waiting for it: its card, or its edit step as it is now, takes what it makes. */
   reconnects?: true
   /** `checkRequest` can ask the platform about it. */
   checkable?: true
@@ -234,8 +238,15 @@ export interface OpenRequest {
   unsaved?: true
 }
 
-/** Categories safe to keep with a failed run. A plugin's own diagnostic codes stay in its process logs. */
+/** Where a request's end is known: only the person has yet to hear of it. */
+export const SETTLED: ReadonlySet<OpenRequest['status']> = new Set(['completed', 'made', 'expired', 'failed'])
+
+/**
+ * Categories safe to keep with a failed run. A plugin's own diagnostic codes stay in its process logs. `expired`: the
+ * platform made it, and charged for it, but no longer has the result.
+ */
 export const RUN_FAILURE_CODES = [
+  'expired',
   'out_of_memory',
   'incompatible_tier',
   'cuda',

@@ -111,8 +111,7 @@ it.each([
 
 it('a picture whose run button waits for a job it lost can still be made anew from ⋯, at its price', async () => {
   const calls: string[] = []
-  vi.spyOn(api, 'cancel').mockImplementation(async (id) => void calls.push(`forget ${id}`))
-  vi.spyOn(api, 'run').mockImplementation(async ([id]) => (calls.push(`run ${id}`), {}))
+  vi.spyOn(api, 'run').mockImplementation(async ([id], how) => (calls.push(`run ${id}${how?.anew ? ' anew' : ''}`), {}))
   const store = page(['view', 'edit', 'run'], true)
   const m = {
     id: 'm',
@@ -130,11 +129,11 @@ it('a picture whose run button waits for a job it lost can still be made anew fr
   await toolbar.click('更多')
   const anew = () => toolbar.said().find((name) => name.startsWith('重新生成'))
   expect(anew()).toBeUndefined()
-  store.set({ openRequests: [{ id: 'r1', title: '生成', at: 1, status: 'lost', reconnects: true }] })
+  store.set({ openRequests: [{ id: 'r1', title: '生成', node: 'p', kind: 'generate', at: 1, status: 'lost', reconnects: true }] })
   await toolbar.settle()
   expect(anew()).toMatch(/^重新生成 约 .*0\.60/)
   await toolbar.click(anew()!)
-  expect(calls).toEqual(['forget p', 'run p'])
+  expect(calls).toEqual(['run p anew'])
 })
 
 function withInputs() {

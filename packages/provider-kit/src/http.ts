@@ -50,6 +50,7 @@ export const MESSAGES = {
   // No number of seconds, as the call that makes a picture of a slow model is given longer; the kernel names the platform
   // in place of 平台 where it shows a run's failure.
   stalled: '平台长时间没有回应：检查网络或代理后重试',
+  expired: '任务已完成并计费，但结果已过期，无法取回',
 }
 
 /** A call that failed: what the platform answered, or that it did not, which says what is known of a job it was about. */
@@ -97,10 +98,11 @@ function neverConnected(error: unknown): boolean {
 
 /**
  * Whether `message`, the error of a request a provider made, tells of the content, the account or the network rather
- * than of the definition: no change to it fixes a refusal, an empty balance, too many requests or no connection.
+ * than of the definition: no change to it fixes a refusal, an empty balance, too many requests, no connection or a
+ * result fetched too late.
  */
 export function outsideDefinition(message: string): boolean {
-  return [MESSAGES.refused, MESSAGES.quota, MESSAGES.busy, MESSAGES.unreachable, MESSAGES.stalled].includes(message)
+  return [MESSAGES.refused, MESSAGES.quota, MESSAGES.busy, MESSAGES.unreachable, MESSAGES.stalled, MESSAGES.expired].includes(message)
 }
 
 /** Whether `message`, the error of a request a provider made, says the request never reached the platform. */

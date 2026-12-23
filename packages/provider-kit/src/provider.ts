@@ -433,6 +433,8 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     try {
       return await persist(job, signal, () => call(name, result, vars, signal, job))
     } catch (error) {
+      // It was done, and is paid for: a platform keeps what it made for a while only.
+      if (unknownJob(error)) throw Object.assign(new CallFailed(MESSAGES.expired, { cause: error }), { code: 'expired' })
       // A platform may tell only here that the job failed. A refused key says nothing of the job.
       if (error instanceof CallFailed && !error.passing && error.message !== MESSAGES.auth) job.ended?.()
       throw error

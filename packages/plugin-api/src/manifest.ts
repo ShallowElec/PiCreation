@@ -14,7 +14,8 @@ import { explainIssues } from './issues'
  * a model takes and keeps fixed and whether its engine opens it, an imported model's name and what an import left
  * unread, an exporter's recipe as text other tools read, and for what a request to a platform costs: the platform's page
  * of jobs, a note before the request leaves and once it is over, how its job stands, and a run that is no longer watched
- * though not cancelled. 0.7.3 adds whether an importer keeps what it reads.
+ * though not cancelled. 0.7.3 adds whether an importer keeps what it reads, and a failure's code for a job whose result
+ * came too late.
  */
 export const API_VERSION = '0.7.3'
 

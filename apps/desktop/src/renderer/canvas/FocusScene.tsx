@@ -26,6 +26,7 @@ import { failedStep } from '@picreation/kernel/shared/steps'
 import { readText } from '@picreation/kernel/shared/text'
 import { steppedWidth } from '@picreation/kernel/shared/thumbs'
 import * as act from '../actions'
+import { api } from '../bridge'
 import type { ModelPick } from '../actions'
 import { motionOff } from '../motion'
 import { PluginMount } from '../plugins/PluginMount'
@@ -33,14 +34,14 @@ import { useWhenContext, visible } from '../registry'
 import { holds, lostJob, useStore, type Store } from '../store'
 import * as icon from '../icons'
 import { toast } from '../toast'
-import { ASK_TO_EDIT, BLOCKED, CountBadge } from '../ui/labels'
+import { ASK_TO_EDIT, BLOCKED, CountBadge, ORDERS_AGAIN, WAITS_AGAIN } from '../ui/labels'
 import { PERSPECTIVE, type Rect } from './camera'
 import { BusyRun, choosePlace, RunGo, runOrFix, useNeeding, type CardActions } from './CardControls'
 import { DiffChips } from './DiffChips'
 import { useStepChecks, type StepKinds } from './EditLayer'
 import { Clip, useDecodedSrc } from './ImageNode'
 import { RunOverlay } from './NodeCard'
-import { othersOf } from './RecipeBar'
+import { againLabel, othersOf } from './RecipeBar'
 import {
   cardKey,
   chooseGroup,
@@ -260,8 +261,8 @@ function FocusRun({
  * Why picture `id`'s run failed, over the foot of its picture in the focus view as on its card, as wide as the picture
  * and on two lines at most, the whole of it in the tip; the inspector's 状态 says it at length. Beside the run button it
  * had a third of the picture's width, which cut a step's reason to its name. A failed generation's 重试 is the run
- * button under the picture (runLabel); a failure of the edit steps is retried here, by running the steps alone, on a page
- * that may run. The why names the step it stopped on, as the card does (`useFailure`), and a step that still cannot run
+ * button under the picture (runLabel); a failure of the edit steps is retried here, by running the steps alone, or by
+ * waiting again for the job one of them lost, on a page that may run. The why names the step it stopped on, as the card does (`useFailure`), and a step that still cannot run
  * as it is gets 编辑 in place of 重试, opening the editor on that step, on a page that may edit. Over a clip it stands
  * above the clip's play button, length and scrubber (canvas2d.css), as a card's band does.
  */
@@ -288,9 +289,14 @@ function FocusFailed({
       <span className="focus-reason-why" data-tip={why} aria-description={why}>
         <span className="focus-reason-text">{why}</span>
       </span>
-      {run.kind === 'steps' && mayRun && !failure?.stuck && !failure?.checking && (
-        <button className="chip" onClick={() => void act.runSteps(id)}>
-          {lost ? '重新连接' : '重试'}
+      {/* Whatever keeps the step from running now, waiting for a job that is at its platform takes nothing of it. */}
+      {run.kind === 'steps' && mayRun && (lost !== undefined || (!failure?.stuck && !failure?.checking)) && (
+        <button
+          className="chip"
+          data-tip={lost === undefined ? (run.code === 'expired' ? ORDERS_AGAIN : undefined) : WAITS_AGAIN}
+          onClick={() => void (lost === undefined ? act.runSteps(id) : api.reconnect(lost).catch(act.failed))}
+        >
+          {lost === undefined ? againLabel(run) : '重新连接'}
         </button>
       )}
       {failure?.stuck && mayEdit && (

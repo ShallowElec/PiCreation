@@ -54,6 +54,11 @@ export interface SpendRequest extends Spender {
   planned?: Planned[]
   /** A grant an approval of planned pictures gave, for `nodes` that are those pictures now. */
   grant?: string
+  /**
+   * For a generation: orders new pictures though a job of theirs that was lost may be done (`Spending.lostJob`), as the
+   * person asked for at a new picture's price.
+   */
+  anew?: true
   /** For a run of edit steps: the step it runs up to, of the ones out of date; all of them when absent. */
   until?: string
   /**
@@ -110,6 +115,8 @@ export interface Spending {
   readonly ledger: Pick<Ledger, 'add' | 'spentBy' | 'total' | 'outsideRuns'>
   /** What a generation of `node` would be sent as now, or why it would not run, as the backends are for `account`. */
   job(node: string, account: string | undefined): Job | string
+  /** The request a generation of `node` for `account` would wait for in place of ordering another, at no cost. */
+  lostJob(node: string, account: string | undefined): string | undefined
   /** What a run of `node` for `account` would cost, with `recipe` in place of its own when given. */
   estimate(node: string, kind: RunKind, account: string | undefined, recipe?: Recipe, until?: string): Promise<Cost[]>
   /** What the run under way for `node` has put down in the ledger so far. */
@@ -122,9 +129,16 @@ export interface Spending {
   /**
    * Makes pictures `nodes` again for `origin`, each with its edit steps after it; `weighed` is what the gate weighed
    * each at, by node, which its steps' engine calls use up of what its pictures did not, and `jobs` the jobs it weighed
-   * (`job`), which are sent as they were.
+   * (`job`), which are sent as they were. Those of `waiting` it weighed at nothing, as they wait for a job that was lost:
+   * with that gone, nothing is ordered in its place. `anew` orders pictures whatever was lost.
    */
-  generate(nodes: string[], origin: RunOrigin, weighed: Map<string, Cost[]>, jobs: Map<string, Job | string>): void
+  generate(
+    nodes: string[],
+    origin: RunOrigin,
+    weighed: Map<string, Cost[]>,
+    jobs: Map<string, Job | string>,
+    how: { waiting: ReadonlySet<string>; anew?: boolean },
+  ): void
   /**
    * Runs `node`'s edit steps for `origin`, up to step `until` when given; `weighed` is what the gate weighed them at,
    * which their engine calls use up. A `free` run runs none of them once one calls an engine or costs anything.
@@ -199,23 +213,29 @@ interface Hold {
 
 /**
  * What a request would cost: its own pictures, each of them by its id, and its planned pictures; for a generation, the
- * jobs of its own pictures that were priced, by id.
+ * jobs of its own pictures that were priced, by id, and those that wait for a job that was lost.
  */
 interface Estimated {
   own: Cost[]
   each: Map<string, Cost[]>
   more: Cost[]
   jobs: Map<string, Job | string>
+  waiting: ReadonlySet<string>
 }
 
 /** What a weighing priced besides its total; `each` has every picture it lets start. */
-type Priced = Pick<Estimated, 'each' | 'more' | 'jobs'>
+type Priced = Omit<Estimated, 'own'>
 /** Of a request that is not weighed, which may start all its `nodes`. */
-const unpriced = (nodes: string[] = []): Priced => ({ each: new Map(nodes.map((node) => [node, []])), more: [], jobs: new Map() })
+const unpriced = (nodes: string[] = []): Priced => ({
+  each: new Map(nodes.map((node) => [node, []])),
+  more: [],
+  jobs: new Map(),
+  waiting: new Set(),
+})
 
 /**
  * A request weighed: it may start, or the person is asked first. `adds` is what it was weighed at, none when it was not
- * weighed, `each` that by picture, `more` what its planned pictures cost, and `jobs` the jobs priced.
+ * weighed, `each` that by picture, `more` what its planned pictures cost, and `jobs` and `waiting` how it was priced.
  */
 type Weighed = ({ ask: null; adds: Cost[] } | { ask: AskRequest; hold: Hold }) & Priced
 
@@ -273,13 +293,13 @@ export class SpendGate {
       ...(accountName === undefined ? {} : { accountName }),
     }
     let outside: Promise<void> | undefined
-    const verdict = await this.#approve(session, request, allowance, (adds, { each, jobs }) => {
+    const verdict = await this.#approve(session, request, allowance, (adds, { each, jobs, waiting }) => {
       // The person agreed to spend on the project they were shown, not on one opened while they were asked.
       if (this.#options.session() !== session) throw new KernelError('refused', `未${verb}：询问期间打开了另一个项目`)
       // Not all of `request.nodes`: one queued or running was left out of the weighing, and may have ended since.
       if (request.kind === 'spend') outside = this.#spend(session, request, adds)
       else if (request.kind === 'steps') for (const [node, cost] of each) session.runSteps(node, origin, cost, request.until, request.free)
-      else session.generate([...each.keys()], origin, each, jobs)
+      else session.generate([...each.keys()], origin, each, jobs, { waiting, ...(request.anew ? { anew: true } : {}) })
     })
     if (!verdict.ok) throw new KernelError('refused', verdict.reason)
     await outside
@@ -326,11 +346,15 @@ export class SpendGate {
     const fresh = [...new Set(nodes)].filter((node) => !going.includes(node))
     // Taken in the same step as the estimates below read the document, so the jobs queued are the ones priced.
     const jobs = new Map(kind === 'generate' ? fresh.map((node) => [node, session.job(node, request.account)]) : [])
+    const waits = kind === 'generate' && !request.anew
+    const waiting = new Set(waits ? fresh.filter((node) => session.lostJob(node, request.account) !== undefined) : [])
     const [own, more] = await Promise.all([
-      Promise.all(fresh.map((node) => session.estimate(node, kind, request.account, undefined, request.until))),
+      Promise.all(
+        fresh.map(async (node) => (waiting.has(node) ? [] : session.estimate(node, kind, request.account, undefined, request.until))),
+      ),
       Promise.all(planned.map(({ on, recipe }) => session.estimate(on, 'generate', request.account, recipe))),
     ])
-    return { own: own.flat(), each: new Map(fresh.map((node, i) => [node, own[i] ?? []])), more: more.flat(), jobs }
+    return { own: own.flat(), each: new Map(fresh.map((node, i) => [node, own[i] ?? []])), more: more.flat(), jobs, waiting }
   }
 
   /**
@@ -385,12 +409,12 @@ export class SpendGate {
     const budget = this.#options.budget(account)
     // With no budget the person is held to nothing, so nothing is checked: a check can take seconds.
     if (user && !budget) return { ask: null, adds: [], ...unpriced(request.kind === 'spend' ? [] : request.nodes) }
-    const { own, each, more, jobs } = await this.#estimate(session, request)
+    const { own, each, more, jobs, waiting } = await this.#estimate(session, request)
     const adds = [...own, ...more]
     // A free run needs no grant either: weighed again once added, its pictures are still free.
-    if (!adds.length) return { ask: null, adds, each, more: [], jobs }
+    if (!adds.length) return { ask: null, adds, each, more: [], jobs, waiting }
     if (request.kind !== 'spend' && request.grant !== undefined && this.#use(request.grant, request.actor, adds))
-      return { ask: null, adds, each, more: [], jobs }
+      return { ask: null, adds, each, more: [], jobs, waiting }
     // What runs under way will cost is as good as spent, though it is in no result yet; so is what is held for runs
     // approved but not added yet, or waiting on the person, and what a request whose end is not known may cost, such as
     // one called off that its platform never said it cancelled. All are read in one step, before the estimates are awaited:
@@ -429,7 +453,7 @@ export class SpendGate {
     const doubt = !past && budget && unknown.length > 0
     const allowed = allowance && within(left(allowance), [...mine, ...adds])
     const unsure = allowed && unknown.some((o) => o.origin?.actor === request.actor)
-    if (!past && !doubt && (user || (allowed && !unsure))) return { ask: null, adds, each, more, jobs }
+    if (!past && !doubt && (user || (allowed && !unsure))) return { ask: null, adds, each, more, jobs, waiting }
     const verb = verbOf(request)
     const node = request.kind === 'spend' ? request.targets?.[0] : (request.nodes[0] ?? request.planned?.[0]?.on)
     const asker = origin(request.actor, node)
@@ -464,7 +488,7 @@ export class SpendGate {
       client: request.client,
       ...(request.account === undefined ? {} : { account: request.account }),
     }
-    return { ask, hold: { actor: request.actor, account, cost: adds }, each, more, jobs }
+    return { ask, hold: { actor: request.actor, account, cost: adds }, each, more, jobs, waiting }
   }
 
   /**

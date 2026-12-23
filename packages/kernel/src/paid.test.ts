@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -7,9 +7,10 @@ import { fileURLToPath } from 'node:url'
 import { API_VERSION } from '@picreation/plugin-api'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mp4, png } from '../../provider-kit/test/fake.ts'
-import { createKernel, type Kernel } from './kernel'
+import { createKernel, type Kernel, type KernelOptions } from './kernel'
 import { KeptRuns } from './keptRuns'
-import type { OpenRequest } from './shared/api'
+import type { Principal } from './shared/auth'
+import type { OpenRequest, Session } from './shared/api'
 import { IMAGE, readImage, type ImageParams, type Recipe } from './shared/image'
 import { defaultSettings } from './shared/prefs'
 import { newPictureRecipe } from './shared/standing'
@@ -28,6 +29,8 @@ const platform = {
   drops: 0,
   /** The order it refuses, counting from 1. */
   refuses: 0,
+  /** The status it answers with when asked for what a job made. */
+  made: 200,
   /** What it waits for before it answers an order. */
   held: Promise.resolve(),
 }
@@ -66,8 +69,9 @@ let dir: string
 let server: Server
 let kernel: Kernel
 
-const start = async () => {
+const start = async (options: Pick<KernelOptions, 'principalHeader' | 'people'> = {}) => {
   kernel = await createKernel({
+    ...options,
     dataDir: join(dir, 'data'),
     projectsDir: join(dir, 'projects'),
     pluginDirs: [join(dir, 'plugins')],
@@ -96,7 +100,8 @@ beforeEach(async () => {
       platform.cancels++
       if (platform.takesCancel) cancelled.add(id)
       answer({})
-    } else if (of === 'made') answer({ outputs: [{ data: Buffer.from(id === 'video' ? mp4() : png(64, 64)).toString('base64') }] })
+    } else if (of === 'made' && platform.made !== 200) answer({ error: 'no' }, platform.made)
+    else if (of === 'made') answer({ outputs: [{ data: Buffer.from(id === 'video' ? mp4() : png(64, 64)).toString('base64') }] })
     else {
       const crashes = platform.crashes > 0
       if (crashes) platform.crashes--
@@ -105,6 +110,7 @@ beforeEach(async () => {
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   dir = await mkdtemp(join(tmpdir(), 'picreation-paid-'))
+  vi.stubEnv('TMPDIR', dir)
   await mkdir(join(dir, 'plugins', 'cloud'), { recursive: true })
   await symlink(fileURLToPath(new URL('../../../plugins/step-instruct', import.meta.url)), join(dir, 'plugins', 'step-instruct'))
   const manifest = {
@@ -124,6 +130,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await kernel.close()
+  vi.unstubAllEnvs()
   server.closeAllConnections()
   await new Promise((resolve) => server.close(resolve))
   await rm(dir, { recursive: true, force: true })
@@ -136,13 +143,17 @@ const card = async (id: string) => readImage((await kernel.session()).document.n
 /** What the platform makes: a card's picture or video, or the picture of its edit step. */
 type Thing = 'picture' | 'video' | 'step'
 
-/** Adds a card for `thing`, of `count` pictures by model `by`, once the platform's plugin runs; answers its id. */
-async function add(thing: Thing, count = 1, by = thing === 'video' ? 'V' : 'P'): Promise<string> {
-  await soon(async () => {
+/** Resolves once the platform's plugin runs. */
+const ready = () =>
+  soon(async () => {
     const { backend, plugins } = await kernel.session()
     expect(backend.models).toHaveLength(4)
     expect(plugins.plugins.map((p) => p.state)).toEqual(['active', 'active'])
   })
+
+/** Adds a card for `thing`, of `count` pictures by model `by`, once the platform's plugin runs; answers its id. */
+async function add(thing: Thing, count = 1, by = thing === 'video' ? 'V' : 'P'): Promise<string> {
+  await ready()
   const { backend } = await kernel.session()
   const model = (name: string) => backend.models.find((m) => m.name === name)!.id
   const recipe: Recipe = { ...newPictureRecipe(defaultSettings([]), backend, '灯塔'), width: 64, height: 64, count }
@@ -201,6 +212,10 @@ async function offline(id: string): Promise<void> {
   platform.says = 'completed'
   await kernel.reconnect(request)
 }
+
+/** The file that keeps the requests of the project that is open. */
+const runsFile = async () => KeptRuns.fileOf(join(dir, 'data'), (await kernel.session()).project.dir)
+const failure = async () => (await kernel.session()).runs.find((r) => r.state === 'failed')
 
 const things: Thing[] = ['picture', 'video', 'step']
 
@@ -287,6 +302,41 @@ describe.each(things)('a %s ordered from a platform is ordered once and arrives'
         await kernel.reconnect(request)
       },
     ],
+    [
+      'when waiting for it again fails before the platform is asked, once the person runs it again',
+      async (id) => {
+        platform.drops = Infinity
+        const { id: request } = await lost(id)
+        Object.assign(platform, { drops: 0, says: 'completed' })
+        const folder = join(
+          dir,
+          (await readdir(dir)).find((name) => name.startsWith('picreation-requests-'))!,
+          'test.cloud',
+        )
+        await rm(folder, { recursive: true })
+        await writeFile(folder, '')
+        await kernel.reconnect(request)
+        await soon(async () => expect(await failure()).toMatchObject({ message: '无法创建临时文件夹：检查磁盘空间后重试', request }))
+        await rm(folder)
+        await run(thing, id)
+      },
+    ],
+    [
+      'when the project cannot be saved as it arrives and the app then ends, once that starts again',
+      async (id) => {
+        const file = join((await kernel.session()).project.dir, 'project.json')
+        await rename(file, `${file}-away`)
+        await mkdir(join(file, 'in-the-way'), { recursive: true })
+        platform.says = 'completed'
+        await soon(async () => expect((await kernel.session()).saved).toMatchObject({ state: 'failed' }))
+        await rm(file, { recursive: true })
+        await rename(`${file}-away`, file)
+        await kernel.close()
+        await start()
+        await ready()
+        if (thing === 'step') await run(thing, id)
+      },
+    ],
   ])(
     '%s',
     async (_, cut) => {
@@ -297,6 +347,92 @@ describe.each(things)('a %s ordered from a platform is ordered once and arrives'
     60_000,
   )
 })
+
+it.each(things)(
+  'a %s whose result its platform no longer has is paid for, and is made anew only as the person asks',
+  async (thing) => {
+    platform.made = 410
+    const id = await ordered(thing)
+    platform.says = 'completed'
+    await soon(async () => expect(await failure()).toMatchObject({ code: 'expired', message: '任务已完成并计费，但结果已过期，无法取回' }))
+    expect({ open: await open(), orders: platform.orders }).toEqual({ open: [], orders: 1 })
+    platform.made = 200
+    await run(thing, id)
+    await arrived(thing, id, 2)
+  },
+  60_000,
+)
+
+it.each(['picture', 'step'] as const)(
+  'a %s one person lost at the platform stays theirs when another runs the card',
+  async (thing) => {
+    await kernel.close()
+    await start({ principalHeader: true, people: join(dir, 'people') })
+    const as = (id: string) => {
+      const scopes = ['view', 'edit', 'run'] as const
+      const device = { id: `d-${id}`, name: id, kind: 'browser' as const }
+      const own = { id, account: id, root: join(dir, 'people', id), device }
+      const principal = { ...own, name: id, kind: 'person' as const, scopes: [...scopes], createdAt: 0, expiresAt: null }
+      const call = (name: string, args: unknown[] = []) => kernel.dispatch(name, args, { principal, client: id })
+      return { call, seen: () => call('session') as Promise<Session> }
+    }
+    const [ann, bob] = [as('ann'), as('bob')]
+    const id = await add(thing)
+    const run = thing === 'step' ? (['runSteps', [id]] as const) : (['run', [[id]]] as const)
+    await ann.call(run[0], [...run[1]])
+    await soon(async () => expect((await ann.seen()).runs[0]).toMatchObject({ phase: '生成中' }))
+    platform.drops = Infinity
+    await soon(async () => expect((await ann.seen()).openRequests).toMatchObject([{ status: 'lost', reconnects: true }]))
+    Object.assign(platform, { drops: 0, says: 'completed' })
+    await bob.call(run[0], [...run[1]])
+    await soon(async () => expect((await bob.seen()).spent).toHaveLength(1))
+    expect({ hers: (await ann.seen()).openRequests, orders: platform.orders }).toMatchObject({ hers: [{ status: 'lost' }], orders: 2 })
+  },
+  60_000,
+)
+
+it('a step changed since its job was lost orders what it asks for now, and waits for that job once it is as it was', async () => {
+  const id = await ordered('step')
+  platform.drops = Infinity
+  const { id: request } = await lost(id)
+  platform.drops = 0
+  const told = async (instruction: string) => {
+    const { steps } = await card(id)
+    const [step] = steps
+    const params = { steps: [{ ...step!, settings: { ...step!.settings, instruction } }] }
+    expect(await kernel.execute({ command: 'node.setParams', args: { id, params } })).toMatchObject({ ok: true })
+  }
+  await told('清晨')
+  await expect(kernel.reconnect(request)).rejects.toThrow('这个编辑步骤已更改或删除')
+  await kernel.runSteps(id)
+  await soon(async () => expect(platform.orders).toBe(2))
+  await kernel.cancel(id)
+  await soon(async () => expect((await kernel.session()).runs).toEqual([]))
+  expect((await open()).map((r) => [r.id, r.reconnects])).toEqual([[request, undefined]])
+  await told('黄昏')
+  platform.says = 'completed'
+  await kernel.runSteps(id)
+  await soon(async () => expect((await card(id)).outputs['s']).toBeDefined())
+  expect({ open: await open(), orders: platform.orders }).toEqual({ open: [], orders: 2 })
+}, 60_000)
+
+it('an edit step the app was killed on as its request left says so on its card once the app starts again', async () => {
+  const id = await add('step')
+  const answer = Promise.withResolvers<void>()
+  platform.held = answer.promise
+  await kernel.runSteps(id)
+  await soon(async () => expect(platform.orders).toBe(1))
+  const file = await runsFile()
+  await copyFile(file, `${file}-killed`)
+  server.closeAllConnections()
+  await kernel.close()
+  await rename(`${file}-killed`, file)
+  await start()
+  const [request] = await open()
+  expect(request).toMatchObject({ status: 'unknown', node: id })
+  expect(await failure()).toMatchObject({ node: id, kind: 'steps', step: { id: 's' }, interrupted: true, request: request!.id })
+  answer.resolve()
+}, 60_000)
 
 describe('a run the person cancels', () => {
   /** What is left of it: how many results its card has, what is said of its request, and what was spent. */
@@ -363,6 +499,31 @@ describe('a run the person cancels', () => {
     answer.resolve()
   }, 60_000)
 
+  it('whose card was deleted keeps its job at the platform, and gets the result once the deletion is undone', async () => {
+    platform.takesCancel = false
+    const id = await ordered('picture')
+    expect(await kernel.execute({ command: 'node.delete', args: { ids: [id] } })).toMatchObject({ ok: true })
+    await soon(async () => expect(await open()).toMatchObject([{ status: 'stopped', homeless: true }]))
+    platform.says = 'completed'
+    const [request] = await open()
+    expect(await kernel.checkRequest(request!.id)).toBe('completed')
+    expect(await open()).toMatchObject([{ status: 'stopped', homeless: true }])
+    await kernel.undo()
+    expect(await kernel.checkRequest(request!.id)).toBe('completed')
+    await soon(async () => expect(await open()).toMatchObject([{ status: 'completed' }]))
+    expect(await left(id)).toMatchObject({ results: 1, spent: [0.6] })
+  }, 60_000)
+
+  it('whose result the platform no longer has is paid for, as the list says', async () => {
+    Object.assign(platform, { takesCancel: false, made: 404 })
+    const id = await ordered('picture')
+    await kernel.cancel(id)
+    await soon(async () => expect(await open()).toMatchObject([{ status: 'stopped' }]))
+    platform.says = 'completed'
+    await kernel.checkRequest((await open())[0]!.id)
+    await soon(async () => expect(await left(id)).toEqual({ results: 0, open: [['expired', false]], spent: [0.6] }))
+  }, 60_000)
+
   it('whose job the platform finished all the same gets its result when the person asks the platform, not shown in place of another', async () => {
     const id = await add('picture')
     platform.says = 'completed'
@@ -420,7 +581,7 @@ it('waits again for the job an edit step lost with no room left in the budget, a
   expect(platform.orders).toBe(1)
 }, 60_000)
 
-it('running a picture again waits for the job its last run lost, and orders another once that run is forgotten', async () => {
+it('running a picture again waits for the job it lost, whatever its last run came to, and orders another only as asked', async () => {
   const id = await ordered('picture')
   platform.drops = Infinity
   await lost(id)
@@ -434,10 +595,30 @@ it('running a picture again waits for the job its last run lost, and orders anot
   await lost(id)
   Object.assign(platform, { drops: 0, says: 'completed' })
   await kernel.cancel(id)
-  await kernel.run([id])
+  await kernel.run([id], { anew: true })
   // The platform draws the same picture each time, which the card lists once, so what was paid tells of the third.
   await soon(async () => expect((await kernel.session()).spent).toEqual([{ amount: expect.closeTo(1.2), currency: 'USD' }]))
   expect({ orders: platform.orders, open: (await open()).map((r) => r.status) }).toEqual({ orders: 3, open: ['lost'] })
+}, 60_000)
+
+it('a run weighed at nothing, as it waits for a lost job, orders none when that job arrives before the person allows the rest', async () => {
+  const id = await ordered('picture')
+  platform.drops = Infinity
+  const { id: request } = await lost(id)
+  Object.assign(platform, { drops: 0, says: 'completed' })
+  const other = await add('picture')
+  await kernel.savePreferences({ ...(await kernel.session()).preferences, budget: { amount: 1, currency: 'USD' } })
+  const scopes: Principal['scopes'] = ['view', 'edit', 'run', 'own']
+  const principal: Principal = { id: 'owner', name: '我', kind: 'owner', scopes, createdAt: 0, expiresAt: null }
+  const page = { principal, client: 'tab' }
+  kernel.connect('tab', principal)
+  const pressed = kernel.dispatch('run', [[id, other]], page)
+  await soon(async () => expect((await kernel.session()).asks).toHaveLength(1))
+  await kernel.reconnect(request)
+  await arrived('picture', id)
+  await kernel.dispatch('answerAsk', [(await kernel.session()).asks[0]!.id, { action: 'accept', values: {} }], page)
+  await pressed
+  await arrived('picture', other, 2)
 }, 60_000)
 
 it('says that a request whose answer never came may cost money, and orders it again only as the person asks', async () => {
@@ -452,7 +633,7 @@ it('says that a request whose answer never came may cost money, and orders it ag
 
 it('orders nothing while it cannot be written down', async () => {
   const id = await add('picture')
-  const file = KeptRuns.fileOf(join(dir, 'data'), (await kernel.session()).project.dir)
+  const file = await runsFile()
   await rm(file, { force: true })
   await mkdir(join(file, 'in-the-way'), { recursive: true })
   await kernel.run([id])

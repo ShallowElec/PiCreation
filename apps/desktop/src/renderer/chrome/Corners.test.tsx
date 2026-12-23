@@ -5,6 +5,7 @@ import { APP_COMMANDS, APP_MENUS } from '@picreation/kernel/shared/appContributi
 import { COLAB_LANE } from '@picreation/kernel/shared/calls/colab'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
+import type { JobStatus } from '@picreation/plugin-api'
 import { afterEach, expect, it, vi } from 'vitest'
 import { importedReport } from '../actions'
 import { api } from '../bridge'
@@ -154,6 +155,13 @@ it.each<[string, Partial<OpenRequest>, string, string, string[]]>([
     '任务已完成并计费，再次运行「指令编辑」时直接使用结果',
     ['移出列表'],
   ],
+  [
+    'done, whose result its platform no longer has',
+    { status: 'expired' },
+    '1 项有结果',
+    '任务已完成并计费，但结果已无法取回',
+    ['移出列表'],
+  ],
   ['that made nothing', { status: 'failed' }, '1 项有结果', '「云平台」上的任务失败，没有生成结果', ['移出列表']],
   ['not on disk', { unsaved: true }, '1 项待确认', '这条记录还没有保存', ['重新保存', '移出列表']],
 ])('the queue tells of a request %s, with the one way on', async (_, request, rail, text, ways) => {
@@ -177,7 +185,7 @@ it.each<[string, Partial<OpenRequest>]>([
 it('the queue tells of a request whose card is deleted', async () => {
   const page = openRequest({ status: 'completed' }, undefined, 'deleted')
   await page.click('队列：1 项有结果')
-  expect(page.text()).toContain('任务已完成并计费，原来的卡片已删除，结果没有保存')
+  expect(page.text()).toContain('任务已完成并计费，结果在已删除的卡片上')
 })
 
 it('a run that ended on an open request shows once, in its own words, and is made anew only as the person asks', async () => {
@@ -189,20 +197,23 @@ it('a run that ended on an open request shows once, in its own words, and is mad
   expect(page.text()).toContain(message)
   expect(run).not.toHaveBeenCalled()
   await page.click('重新生成')
-  expect(run.mock.calls).toEqual([[['n1'], undefined]])
+  expect(run.mock.calls).toEqual([[['n1'], { anew: true }]])
 })
 
-it('asks the platform about a request once, and says what it answered', async () => {
-  const answer = Promise.withResolvers<'running'>()
+it.each<[string, Partial<OpenRequest>, JobStatus, string]>([
+  ['still runs', {}, 'running', '刚刚查询，平台仍在运行这个任务'],
+  ['is done though its card was deleted', { homeless: true }, 'completed', '任务已完成并计费，撤销删除后可以取回结果'],
+])('asks the platform once about a request that %s, and says what it answered', async (_, request, says, text) => {
+  const answer = Promise.withResolvers<JobStatus>()
   const check = vi.spyOn(api, 'checkRequest').mockReturnValue(answer.promise)
-  const page = openRequest({ checkable: true })
+  const page = openRequest({ checkable: true, ...request })
   await page.click('队列：1 项待确认')
   await page.click('查询平台')
   await page.click('查询平台')
   expect(check.mock.calls).toEqual([['r1']])
-  answer.resolve('running')
+  answer.resolve(says)
   await page.settle()
-  expect(page.text()).toContain('刚刚查询，平台仍在运行这个任务')
+  expect(page.text()).toContain(text)
 })
 
 it.each([
