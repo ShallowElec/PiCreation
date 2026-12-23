@@ -115,9 +115,9 @@ describe('a page shows of', () => {
     [
       'MOSS that the system killed',
       moss('exited', 'moss-server 意外退出，可能是内存不足（信号 SIGKILL）\nloaded in 8.1 s'),
-      'MOSS 本地引擎意外退出，可能是内存不足',
-      'out_of_memory',
-      [SMALLER],
+      'MOSS 本地引擎意外退出，可能是内存不足，请关闭占用内存的程序后重试',
+      'exited',
+      [],
       'moss-server 意外退出，可能是内存不足（信号 SIGKILL）\nloaded in 8.1 s',
     ],
     [
@@ -222,9 +222,9 @@ describe('a page shows of', () => {
     [
       'its own ComfyUI that the system killed as it started',
       startFailure(new Error('ComfyUI 意外退出，可能是内存不足（信号 SIGKILL）')) as RunError,
-      'ComfyUI 意外退出，可能是内存不足',
-      'out_of_memory',
-      [SMALLER],
+      'ComfyUI 意外退出，可能是内存不足，请关闭占用内存的程序后重试',
+      'exited',
+      [],
       'ComfyUI 意外退出，可能是内存不足（信号 SIGKILL）',
     ],
     [
@@ -289,6 +289,14 @@ describe('a page shows of', () => {
       'out_of_memory',
       [SMALLER],
       'RuntimeError: cuBLASLt: CUDA_ERROR_OUT_OF_MEMORY',
+    ],
+    [
+      'Diffusers that the system killed',
+      diffusers('exited', 'diffusers 意外退出，可能是内存不足（信号 SIGKILL）'),
+      'Diffusers 本地引擎意外退出，可能是内存不足，请关闭占用内存的程序后重试',
+      'exited',
+      [],
+      'diffusers 意外退出，可能是内存不足（信号 SIGKILL）',
     ],
     [
       'Diffusers without enough system memory',

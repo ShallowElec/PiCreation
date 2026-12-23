@@ -105,7 +105,8 @@ export function explain(
   otherwise = '「MOSS 本地引擎」没有完成这次生成',
 ): { code: string; message: string } {
   // The app's own first line says how the engine ended; the lines below it may be of an earlier run.
-  if (/^.*可能是内存不足/.test(said)) return { code: 'out_of_memory', message: 'MOSS 本地引擎意外退出，可能是内存不足' }
+  if (/^.*可能是内存不足/.test(said))
+    return { code: 'exited', message: 'MOSS 本地引擎意外退出，可能是内存不足，请关闭占用内存的程序后重试' }
   if (code === 'exited') return { code, message: BY_CODE['exited']! }
   // CUDA running out while it makes the picture is a `cuda` error like any other.
   if (code === 'out_of_memory' || /out of memory|OUT_OF_MEMORY|OutOfMemory/.test(said)) return memory(said)

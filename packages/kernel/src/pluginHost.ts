@@ -525,9 +525,9 @@ export class PluginHost {
     // What a run says stays with its picture, so it has to hold once the plugin is back.
     this.#drop((name, cloud) => {
       if (cloud) return new Error(`「${name}」意外退出，正在重新启动。${MAYBE_SENT}`)
-      // With the code, a run gets the app's fixes for one that ran out of memory.
+      // The computer's memory, not the GPU's, which `out_of_memory` would offer to free.
       if (!ended && lacksMemory(code))
-        return new PluginError(`「${name}」意外退出，可能是内存不足，会自动重新启动`, id, 'out_of_memory', [])
+        return new PluginError(`「${name}」意外退出，可能是内存不足，会自动重新启动，请关闭占用内存的程序后重试`, id, 'exited', [])
       return new Error(`「${name}」意外退出，会自动重新启动，可以再试一次`)
     }, 'restarts')
     const restartIn = Math.min(BACKOFF_MS * 2 ** (this.#crashes.length - 1), MAX_BACKOFF_MS)

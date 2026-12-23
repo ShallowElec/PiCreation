@@ -186,7 +186,7 @@ describe('PluginHost', () => {
     await expect(crash()).rejects.toThrow(STRUCK_REASON)
   })
 
-  it('ends a call as out of memory when the system killed the plugin, as Linux does when its memory runs out', async () => {
+  it('says that memory may have run out when the system killed the plugin, as Linux does then', async () => {
     const source = `export function activate(context) {
   const killed = () => process.kill(process.pid, 'SIGKILL')
   context.backends.register({ id: 'b', catalog: () => ({ ready: true, models: [] }), onCatalog: () => {}, generate: killed })
@@ -194,8 +194,8 @@ describe('PluginHost', () => {
     const host = await start(source, events(), { backends: [{ id: 'b', name: '引擎甲' }] })
     await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
     await expect(host.invoke('backend:b', 'generate', [{}, {}])).rejects.toMatchObject({
-      message: '「引擎甲」意外退出，可能是内存不足，会自动重新启动',
-      code: 'out_of_memory',
+      message: '「引擎甲」意外退出，可能是内存不足，会自动重新启动，请关闭占用内存的程序后重试',
+      code: 'exited',
     })
   })
 

@@ -729,7 +729,7 @@ describe('the ComfyUI backend', () => {
   })
 
   it.each([
-    ['ComfyUI 意外退出，可能是内存不足', 'out_of_memory', 'ComfyUI 意外退出，可能是内存不足（信号 SIGKILL）'],
+    ['ComfyUI 意外退出，可能是内存不足，请关闭占用内存的程序后重试', 'exited', 'ComfyUI 意外退出，可能是内存不足（信号 SIGKILL）'],
     ['ComfyUI 在生成途中停止了，请重试', 'comfy_stopped', 'ComfyUI 已退出（代码 1）\nFatal Python error: Segmentation fault'],
   ])('says 「%s」 of its own ComfyUI that ends in a run, with how it ended', async (message, code, said) => {
     fake.play = () => fake.close()

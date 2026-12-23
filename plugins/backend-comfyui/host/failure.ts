@@ -137,17 +137,21 @@ export function nodeFailure({ node_id, node_type, exception_type = '', exception
   return fail(node_type ? `ComfyUI 的节点「${node_type}」出错，没有完成这次生成` : '「ComfyUI」没有完成这次生成')
 }
 
-/** What the app says of a program the system took the memory from, in the first line of why it ended. */
-const lackedMemory = (said: string) => /^.*可能是内存不足/.test(said)
+/**
+ * A ComfyUI the system took the memory from, as the app says in the first line of `said`, why it ended; undefined for
+ * one that ended otherwise. That was the computer's memory, which none of the app's fixes for the GPU's would free.
+ */
+const killed = (said: string) =>
+  /^.*可能是内存不足/.test(said) ? failure('ComfyUI 意外退出，可能是内存不足，请关闭占用内存的程序后重试', 'exited', said) : undefined
 
 /** `error`, which a run of the plugin's own ComfyUI ended with as that stopped, by `said`, why the app says it did. */
-export const stopFailure = (error: Error, said: string): Error =>
-  lackedMemory(said) ? failure('ComfyUI 意外退出，可能是内存不足', 'out_of_memory', said) : Object.assign(error, { said })
+export const stopFailure = (error: Error, said: string): Error => killed(said) ?? Object.assign(error, { said })
 
 /** Why the plugin's own ComfyUI did not start: the app says how it ended, and below that its last lines. */
 export function startFailure(error: unknown): unknown {
   const said = error instanceof Error ? error.message : String(error)
-  if (lackedMemory(said)) return failure('ComfyUI 意外退出，可能是内存不足', 'out_of_memory', said)
+  const taken = killed(said)
+  if (taken) return taken
   if (!said.includes('\n')) return error
   return failure(oldDriver(said) ? DRIVER : 'ComfyUI 无法启动，请在「引擎与平台」中检查', 'comfy_start', said)
 }
