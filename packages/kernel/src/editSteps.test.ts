@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Cost, EditStepContribution, Made, StepCall, StepMade } from '@picreation/plugin-api'
 import { APP_MANIFEST } from './appManifest'
-import { ModelMissing } from './backend'
+import { EngineStarting, ModelMissing } from './backend'
 import { codec, writePicture } from './codec'
 import { Contributions } from './contributions'
 import { EditSteps, type ContributedStep, type EditStepsDeps, type StepInput, type StepInvoke } from './editSteps'
@@ -246,6 +246,24 @@ describe('EditSteps.check', () => {
         },
       },
       'missing',
+    ],
+    [
+      'the engine of its model is starting: neither',
+      step('s'),
+      planned,
+      {
+        checkRedraw: async () => {
+          throw new EngineStarting()
+        },
+      },
+      'starting',
+    ],
+    [
+      'the engine that can do its task is starting: neither',
+      step('s'),
+      () => ({ output: { width: 1024, height: 768 }, calls: [{ task: 'remove-background', width: 1024, height: 768 }] }),
+      { checkTask: async () => ({ ok: false, reason: '正在启动引擎', starting: true }) },
+      'starting',
     ],
     ['its plan says what it lacks', step('s'), () => ({ blocker: '区域太小', output: { width: 1, height: 1 }, calls: [] }), {}, undefined],
     ['a setting is not valid', step('s', { strength: 2 }), planned, {}, undefined],

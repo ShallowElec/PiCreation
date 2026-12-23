@@ -29,7 +29,7 @@ import {
   type TaskRequest,
 } from '@picreation/plugin-api'
 import { explainIssues } from '@picreation/plugin-api/issues'
-import { ModelMissing, type Backends, type RunProgress } from './backend'
+import { EngineStarting, ModelMissing, type Backends, type RunProgress } from './backend'
 import type { Contributions } from './contributions'
 import type { Bitmap, Codec } from './edits'
 import type { StepRunScope } from './plugin-host/protocol'
@@ -507,17 +507,20 @@ export class EditSteps implements StepRuns {
           ...base,
           costs,
           ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
-          ...(refused ? { blocker: refused.reason ?? '当前模型不能运行这一步：换一个模型', cause: 'refused' as const } : {}),
+          ...(refused
+            ? {
+                blocker: refused.reason ?? '当前模型不能运行这一步：换一个模型',
+                cause: refused.starting ? ('starting' as const) : ('refused' as const),
+              }
+            : {}),
           ...(runs.length ? { runs } : {}),
           ...(note ? { note } : {}),
         },
         output,
       }
     } catch (error) {
-      return {
-        check: { ...base, blocker: messageOf(error), cause: error instanceof ModelMissing ? 'missing' : 'fault', costs: [] },
-        output,
-      }
+      const cause = error instanceof ModelMissing ? 'missing' : error instanceof EngineStarting ? 'starting' : 'fault'
+      return { check: { ...base, blocker: messageOf(error), cause, costs: [] }, output }
     }
   }
 
@@ -543,7 +546,7 @@ export class EditSteps implements StepRuns {
     account: string | undefined,
     files: { paths: string[]; dir?: string },
     kind: StepMedia['kind'],
-  ): Promise<CheckResult & { runs?: ModelOnBackend; note?: string }> {
+  ): Promise<CheckResult & { runs?: ModelOnBackend; note?: string; starting?: true }> {
     if (REDRAWS.has(c.task) || c.task === INSTRUCT) {
       // A mask painted before a step ahead of it changed size is drawn through at this size, as a run's would be.
       let mask = c.mask ? await this.#d.codec.read(readable(files, c.mask)) : null

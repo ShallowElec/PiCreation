@@ -1071,7 +1071,7 @@ describe('Backends', () => {
         '「B」现在没有模型「M」',
       ],
       ['the backend chosen for it, though that one is not ready', [{ a: ['m'], b: ['m'], bReady: false }, { m: 'b' }], '引擎没有安装'],
-      ['the backend chosen for it, though that one has not reported yet', [{ a: ['m'], b: null }, { m: 'b' }], '引擎启动中'],
+      ['the backend chosen for it, though that one has not reported yet', [{ a: ['m'], b: null }, { m: 'b' }], '正在启动引擎'],
       ['nowhere while several offer it and none is chosen', [{ a: ['m'], b: ['m'] }], '「M」可以在A、B运行：先在「运行于」中选择'],
       ['nowhere when none offers it, naming it while another model can run', [{ a: ['n'], b: [] }], '没有能运行「m」的引擎或平台'],
       ['nowhere when none offers it and no model can run', [{ a: [], b: [] }], '还没有能生成的模型'],
@@ -1736,11 +1736,25 @@ describe('Backends', () => {
         {},
         '「云端」能抠图：先在「引擎与平台」中填写「云端」的API 密钥',
       ],
-      ['a backend that may offer it is still starting', { active: [r], local: [] }, {}, '引擎启动中，稍后重试'],
-    ])('a task is refused with a reason when %s', async (_, models, overrides, reason) => {
+      ['a backend that may offer it is still starting', { active: [r], local: [] }, {}, '正在启动引擎', true],
+    ])('a task is refused with a reason when %s', async (_, models, overrides, reason, starting = false) => {
       const check = vi.fn()
-      expect(await tasks(models, { check }, 'c').checkTask(call(overrides))).toEqual({ ok: false, reason })
+      const refused = { ok: false, reason, ...(starting ? { starting } : {}) }
+      expect(await tasks(models, { check }, 'c').checkTask(call(overrides))).toEqual(refused)
       expect(check).not.toHaveBeenCalled()
+    })
+
+    it('a task waits for the engine that can do it while that one is busy starting, and is told so rather than refused', async () => {
+      const backends = tasks({ active: [r], local: [], cloud: [] }, { check: vi.fn() })
+      const listed = { models: [cut('l')], capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+      backends.catalog('local', { ...listed, ready: false, busy: '正在识别模型文件（1/2）' })
+      expect(await backends.checkTask(call())).toEqual({ ok: false, reason: '正在识别模型文件（1/2）', starting: true })
+    })
+
+    it('an engine whose plugin stopped for good is not said to be starting', async () => {
+      const backends = tasks({ active: [r], local: [], cloud: [] }, { check: vi.fn() })
+      backends.catalog('local', null)
+      expect(backends.info(OWNER).backends.find((b) => b.id === 'local')?.problem).toBe('引擎没有启动')
     })
 
     it('a task is refused as offered by none, not as still to come, once a backend that never reported has dropped out', async () => {

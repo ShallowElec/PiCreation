@@ -27,7 +27,9 @@ export function stepBadge(
   // one on a picture `behind` its recipe or inputs, which the next run makes anew.
   if (link.fresh && !queued && !behind) return null
   const blocked = blockerWords(check)
-  if (blocked) return { text: blocked.word, tone: failingCause(check) || failed !== undefined ? 'danger' : 'neutral', tip: blocked.tip }
+  // An engine that stopped under a run is starting again meanwhile; that the run failed is what there is to know.
+  if (blocked && !(check?.cause === 'starting' && failed !== undefined))
+    return { text: blocked.word, tone: failingCause(check) || failed !== undefined ? 'danger' : 'neutral', tip: blocked.tip }
   if (failed !== undefined) return { text: '失败', tone: 'danger', tip: stateTip('失败', failed) }
   if (queued) return { text: '排队中', tone: 'neutral' }
   const word = stepWord(link, behind)
@@ -43,10 +45,9 @@ const WHY_STALE: Record<string, string | undefined> = {
 
 /**
  * Whether a check's blocker is the step's own fault, which reads in the error colour at once: not a missing model, the
- * picture's to mend, nor a wait on a step before it.
+ * picture's to mend, nor a wait on a step before it or on an engine that is starting.
  */
-const failingCause = (check: Pick<StepCheck, 'cause'> | undefined): boolean =>
-  check?.cause !== undefined && check.cause !== 'missing' && check.cause !== 'waiting'
+const failingCause = (check: Pick<StepCheck, 'cause'> | undefined): boolean => check?.cause === 'refused' || check?.cause === 'fault'
 
 /** A step blocker's state word by its cause (`StepCheck.cause`); one it lacks, with no cause, is 待设置. */
 const CAUSE_WORDS: Record<StepCause, string> = {
@@ -54,6 +55,7 @@ const CAUSE_WORDS: Record<StepCause, string> = {
   fault: '异常',
   missing: BLOCKED.uninstalled,
   waiting: '等待上一步',
+  starting: BLOCKED.stopped,
 }
 
 /** Step check `check`'s blocker as a state word and its 「状态：原因」 tip. */
