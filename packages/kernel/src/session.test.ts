@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
@@ -60,8 +60,9 @@ import { runtimesCalls } from './shared/calls/runtimes'
 import { fileSays } from './label/file'
 import { aiLabel, labelledPicture } from './shared/aiLabel'
 import { undoAsking } from './undo'
+import { PluginError } from './pluginHost'
 import { ROLES, type Principal } from './shared/auth'
-import { laneAt, LOCAL_LANE } from './runs'
+import { laneAt, LOCAL_LANE, RunFailure } from './runs'
 import { RequestFolders } from './requestFolders'
 
 /** Each edit step that ran, as `step<input asset`. */
@@ -149,6 +150,7 @@ const backends: SessionBackends = {
       const { width, height, count, seed } = job.recipe
       if (width * height > 4e6) throw new Error('显存不足')
       for (let i = hooks.from?.index ?? 0; i < count; i++) {
+        hooks.signal.throwIfAborted()
         const file = join(dir, `made-${i}.png`)
         await writeFile(file, picture())
         await hooks.made(i, {
@@ -164,6 +166,8 @@ const backends: SessionBackends = {
   blocked: () => null,
   offering: () => ({ models: [], backends: [] }),
   laneOf: () => LOCAL_LANE,
+  platforms: { platformOf: () => null, holds: () => false, query: async () => 'unknown' },
+  running: () => true,
   steps: stepsOf(),
   task: () => Promise.reject(new Error('no session test runs a task but the one that says so')),
   checkTask: () => Promise.reject(new Error('no session test checks a task but the one that says so')),
@@ -283,6 +287,7 @@ async function open(
       llmSpent: () => llm.push(session.ledger.outsideRuns()),
       spent: () => spent.count++,
       save: (state) => saves.push(state),
+      openRequests: () => undefined,
       error,
     },
     () => `id${++ids}`,
@@ -486,6 +491,149 @@ describe('Session', () => {
     session.generate([a, b])
     expect(session.runs.states().map((r) => r.state)).toEqual(['running', state])
     await idle()
+  })
+
+  it.each([
+    ['fails', ['已生成 2 张，第 3 张失败：余额不足']],
+    ['is cancelled', []],
+  ])('leaves on the picture the two results paid for when the third of four %s', async (what, says) => {
+    const third = Promise.withResolvers<void>()
+    const { session, create, idle } = await open(APP_NODE_TYPES, {
+      ...backends,
+      runner: () => ({
+        generate: async (job, hooks) => {
+          await backends.runner(() => null).generate({ ...job, recipe: { ...job.recipe, count: 2 } }, hooks)
+          third.resolve()
+          if (what === 'fails') throw new Error('余额不足')
+          await new Promise((_, reject) => hooks.signal.addEventListener('abort', () => reject(new Error('cancelled'))))
+        },
+      }),
+    })
+    const id = create(params({ model: 'cloud', count: 4 }))
+    session.runs.start([id])
+    await third.promise
+    if (what === 'is cancelled') session.runs.cancel(id)
+    await idle()
+    expect(readImage(session.bus.document.nodes[id])?.results).toHaveLength(2)
+    expect(session.ledger.total()).toEqual([yuan(0.4)])
+    expect(session.runs.states().map((r) => r.state === 'failed' && r.message)).toEqual(says)
+  })
+
+  /** A run of ann's on a platform that has its job, which she called off and the platform never confirms; its plugin `says` when it sends. */
+  async function cancelledCloud(full = false, says = true) {
+    const end = Promise.withResolvers<void>()
+    const sent = Promise.withResolvers<void>()
+    const states: unknown[] = []
+    const using: SessionBackends = {
+      ...backends,
+      laneOf: () => laneAt({ plugin: 'acme.cloud', cloud: true }),
+      runner: () => ({
+        generate: async (_, hooks) => {
+          const call = hooks.paid!(0, { backend: 'cloud', plugin: 'acme.cloud', platform: '云平台' })
+          states.push(call.state)
+          if (call.state === undefined && says) await call.sending(yuan(0.6))
+          call.submitted({ id: 'private-job-token' })
+          sent.resolve()
+          await end.promise
+          throw call.failed(hooks.signal.reason, hooks.signal.reason)
+        },
+      }),
+    }
+    const { session, create, idle } = await open(APP_NODE_TYPES, using, false, () => undefined)
+    const node = create(params({ model: 'cloud', count: 1 }))
+    session.runs.start([node], 'generate', { actor: 'user:ann', account: 'ann' })
+    await sent.promise
+    await session.flush()
+    // A disk that is full from here on.
+    const file = join(dir, 'runs.json')
+    if (full) {
+      await rename(file, join(dir, 'original'))
+      await mkdir(join(file, 'in-the-way'), { recursive: true })
+    }
+    session.runs.cancel(node)
+    end.resolve()
+    const roomAgain = async () => {
+      await rm(file, { recursive: true })
+      await rename(join(dir, 'original'), file)
+    }
+    return { session, create, node, idle, using, states, roomAgain }
+  }
+
+  it.each([
+    ['', true],
+    [', of a plugin made before those said when they send', false],
+  ])('shows a cancelled request nobody confirmed%s only to whoever sent it, without its job, until they dismiss it', async (_, says) => {
+    const { session, node, idle, using, states } = await cancelledCloud(false, says)
+    await idle()
+    await session.close(true)
+    const next = await open(APP_NODE_TYPES, using)
+    next.session.resume()
+    const shown = {
+      id: expect.any(String),
+      title: '生成',
+      node,
+      kind: 'generate',
+      platform: '云平台',
+      ...(says ? { cost: yuan(0.6) } : {}),
+      at: expect.any(Number),
+    }
+    const [request, ...others] = next.session.openRequests('ann')
+    expect([request, others, next.session.openRequests('bob')]).toEqual([
+      { ...shown, status: 'stopped', away: true, checkable: true },
+      [],
+      [],
+    ])
+    expect(() => next.session.dismissRequest('bob', request!.id)).toThrow(expect.objectContaining({ code: 'not-found' }))
+    next.session.dismissRequest('ann', request!.id)
+    expect(next.session.openRequests('ann')).toEqual([])
+    // Sent once, and not taken up again.
+    expect(states).toEqual([undefined])
+  })
+
+  it('says what kind of failure left a job at its platform open, apart from the words for it', async () => {
+    const using: SessionBackends = {
+      ...backends,
+      laneOf: () => laneAt({ plugin: 'acme.cloud', cloud: true }),
+      runner: () => ({
+        generate: async (_, hooks) => {
+          const call = hooks.paid!(0, { backend: 'cloud', plugin: 'acme.cloud', platform: '云平台' })
+          await call.sending(yuan(0.6))
+          call.submitted({ id: 'job' })
+          const error = new PluginError('结果无法写入', 'acme.cloud', 'io', [], 'EACCES')
+          throw call.failed(error, error)
+        },
+      }),
+    }
+    const { session, create, idle } = await open(APP_NODE_TYPES, using, false, () => undefined)
+    session.runs.start([create(params({ model: 'cloud', count: 1 }))], 'generate')
+    await idle()
+    const [request] = session.openRequests(OWNER)
+    expect(request).toMatchObject({ status: 'lost' })
+    expect(session.runs.states()).toMatchObject([
+      { state: 'failed', code: 'io', message: '结果无法写入', said: 'EACCES', request: request!.id },
+    ])
+  })
+
+  it('goes on as before when it cannot close, as what became of a cancelled request cannot be written, until it can', async () => {
+    const { session, create, node, using, roomAgain } = await cancelledCloud(true)
+    await expect(session.close()).rejects.toThrow('任务记录还未保存')
+    const later = create(params())
+    await session.flush()
+    expect(Object.keys(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8')).document.nodes)).toEqual([node, later])
+    await roomAgain()
+    await session.close()
+    const next = await open(APP_NODE_TYPES, using)
+    expect(next.session.openRequests('ann')).toEqual([expect.objectContaining({ status: 'stopped', checkable: true })])
+  })
+
+  it('quits with a cancelled request it cannot write down, whose job the next start follows from what the file still has', async () => {
+    const { session, using, states, roomAgain } = await cancelledCloud(true)
+    await session.close(true)
+    await roomAgain()
+    const next = await open(APP_NODE_TYPES, using)
+    next.session.resume()
+    await next.idle()
+    expect(states).toEqual([undefined, { id: 'private-job-token' }])
   })
 
   it('starts no run as it closes, not even a cloud one that waited for a picture of a run it cancels', async () => {
@@ -1189,6 +1337,29 @@ describe('Session', () => {
     expect([p?.results.length, p?.current]).toEqual([1, 0])
   })
 
+  it('keeps with each result what its run did not follow, and nothing with one that followed all', async () => {
+    const notes = ['ControlNet 没有生效', undefined]
+    const noted: SessionBackends = {
+      ...backends,
+      runner: (...at) => {
+        const runner = backends.runner(...at)
+        return {
+          generate: (job, hooks) => {
+            const note = notes.shift()
+            return runner.generate(job, { ...hooks, made: (i, made) => hooks.made(i, { ...made, ...(note ? { note } : {}) }) })
+          },
+        }
+      },
+    }
+    const { session, create, idle } = await open(APP_NODE_TYPES, noted)
+    const id = create(params({ count: 1 }))
+    for (let i = 0; i < 2; i++) {
+      session.generate([id])
+      await idle()
+    }
+    expect(readImage(session.bus.document.nodes[id])?.results.map((r) => r.made?.note)).toEqual(['ControlNet 没有生效', undefined])
+  })
+
   it('shows about what a priced run will cost once it is queued, then what it has spent as each picture comes', async () => {
     const { session, create, idle, reported } = await open()
     session.runs.start([create(params({ model: 'cloud' }))])
@@ -1488,7 +1659,7 @@ describe('Session', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     progress?.({ fraction: 0.5 })
     const before = reported.length
-    const closed = session.close()
+    const closed = session.close(true)
     vi.advanceTimersByTime(1000)
     vi.useRealTimers()
     expect(reported).toHaveLength(before)
@@ -1502,8 +1673,8 @@ describe('Session', () => {
     session.runs.start([b], 'generate', { actor: 'user:b', account: 'b' })
     session.cancelAccount('a')
     await idle()
-    expect(readImage(session.bus.document.nodes[b])?.results).toHaveLength(2)
-    expect([a1, a2].map((node) => readImage(session.bus.document.nodes[node])?.results)).toEqual([[], []])
+    // The one under way had made the first of its two.
+    expect([a1, a2, b].map((node) => readImage(session.bus.document.nodes[node])?.results.length)).toEqual([1, 0, 2])
   })
 
   it('tells the backends a job’s models were used once for each request whose results it kept, and not for a failed one', async () => {
@@ -1555,7 +1726,7 @@ describe('Session', () => {
       [5600, 600, provenance],
       [6000, 400, provenance],
     ])
-    expect(made).toHaveBeenCalledWith(expect.objectContaining({ node: id, recipe: params().recipe }))
+    expect(made).toHaveBeenCalledWith(expect.objectContaining({ node: id, recipe: params().recipe }), undefined)
   })
 
   it('stores a picture a run made as its file with the recipe written in, named by those bytes', async () => {
@@ -2335,6 +2506,13 @@ describe('Session', () => {
       await run()
       const read = image()?.outputs['a']?.asset
       expect(runs()).toEqual([expect.objectContaining({ state: 'failed', step: { id: 'b', input: read, call: callOf(blocked) } })])
+    })
+
+    it('keeps on a failed run what the platform said and the request its step ended on', async () => {
+      const lost = new RunFailure('连接中断', { said: 'EOF occurred', request: 'r1' })
+      const { run, runs } = await edited([step('a')], {}, { ...backends, steps: stepsOf(() => Promise.reject(lost)) })
+      await run()
+      expect(runs()).toMatchObject([{ message: '连接中断', said: 'EOF occurred', request: 'r1', step: { id: 'a' } }])
     })
 
     it('still names the step a failed run stopped on after a restart', async () => {

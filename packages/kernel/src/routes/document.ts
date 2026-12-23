@@ -61,6 +61,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         saved: s.saved,
         backend: personal('backend', backends.info(OWNER, true), hearer),
         runs: s.runs.states(),
+        openRequests: s.openRequests(account),
         llmSpent: personal('llmSpent', parts.spend.outsideRuns(OWNER, s), hearer),
         spent: personal('spent', parts.spend.spent(OWNER, s), hearer),
         filmJob: s.films.job,
@@ -141,6 +142,10 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
     // whoever starts one is the person, who spends of their own budget.
     run: (nodes, options, ctx) => spend.run({ ...options, ...originOf(ctx.principal), kind: 'generate', nodes, client: ctx.client }),
     cancel: (node) => current().runs.cancel(node),
+    reconnect: (id, ctx) => current().reconnect(accountOf(ctx.principal), id),
+    checkRequest: (id, ctx) => current().checkRequest(accountOf(ctx.principal), id),
+    dismissRequest: (id, ctx) => current().dismissRequest(accountOf(ctx.principal), id),
+    saveRequests: () => current().saveRequests(),
     continueRuns: (nodes, ctx) => current().continueRuns(nodes, accountOf(ctx.principal)),
     runSteps: async (node, until, options, ctx) => {
       await spend.run({

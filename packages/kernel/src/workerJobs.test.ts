@@ -54,7 +54,7 @@ interface Asked {
   signal: AbortSignal
   progress(progress: Progress): void
   /** Writes a file into a folder of its own and hands it over as an image the run made. */
-  make(bytes: string): Promise<void>
+  make(bytes: string, more?: Partial<Made>): Promise<void>
   fail(error: Error): void
 }
 
@@ -105,10 +105,10 @@ async function start(): Promise<WorkerJobs> {
           folder,
           signal,
           progress,
-          async make(bytes) {
+          async make(bytes, more) {
             const file = join(await mkdtemp(join(dir, 'out-')), 'picture.png')
             await writeFile(file, bytes)
-            const made: Made = { outputs: [{ kind: 'image', file, mime: 'image/png', width: 64, height: 64 }], seed: 7 }
+            const made: Made = { outputs: [{ kind: 'image', file, mime: 'image/png', width: 64, height: 64 }], seed: 7, ...more }
             take(made).then(resolve, reject)
           },
           fail: reject,
@@ -542,6 +542,25 @@ it.each<[string, (running: Asked, jobs: WorkerJobs, id: string) => Promise<void>
   expect(used).toEqual([{ account: 'alice', job: id, gpuSeconds: 2, model: 'm', ended: clock, status }])
 })
 
+it('keeps a known backend failure category with its worker job', async () => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  const running = await run(0)
+  const ended = events(jobs, id)
+  running.fail(Object.assign(new Error('显存不够'), { code: 'out_of_memory' }))
+  await expect(ended).resolves.toContainEqual(expect.objectContaining({ type: 'failed', reason: '显存不够', code: 'out_of_memory' }))
+})
+
+it('does not send a plugin-specific backend failure category to a client', async () => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  const running = await run(0)
+  const ended = events(jobs, id)
+  running.fail(Object.assign(new Error('引擎失败'), { code: 'internal_engine_detail' }))
+  await expect(ended).resolves.toContainEqual(expect.objectContaining({ type: 'failed', reason: '引擎失败' }))
+  expect((await ended).find((event) => event.type === 'failed')).not.toHaveProperty('code')
+})
+
 it('stops a running job that is cancelled, which ends as cancelled', async () => {
   const jobs = await start()
   const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
@@ -577,8 +596,9 @@ it('hands out what a job made by the job and its index only', async () => {
   const jobs = await start()
   const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
   const ended = events(jobs, id)
-  await (await run(0)).make('picture')
-  expect((await ended).at(-1)).toMatchObject({ type: 'done', outputs: [{ index: 0, sha256: sha('picture'), size: 7 }] })
+  await (await run(0)).make('picture', { note: 'ControlNet 没有生效' })
+  const done = { type: 'done', outputs: [{ index: 0, sha256: sha('picture'), size: 7 }], seed: 7, note: 'ControlNet 没有生效' }
+  expect((await ended).at(-1)).toMatchObject(done)
   expect(jobs.output(id, 0, C)).toBe(sha('picture'))
   expect(jobs.output(id, 1, C)).toBeNull()
   expect(jobs.output('j-0000000000000000', 0, C)).toBeNull()

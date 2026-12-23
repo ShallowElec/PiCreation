@@ -317,6 +317,11 @@ export async function run(store: Store, ids: string[]): Promise<void> {
   if (runnable.length) await started(store, runnable)
 }
 
+/** Makes picture `id` anew though a job of it that was lost may be done, which stays in the queue's list. */
+export async function runAnew(store: Store, id: string): Promise<void> {
+  await started(store, [id], { anew: true })
+}
+
 /**
  * Runs picture `id`'s edit steps that are out of date, in order, up to step `until` when given; it shows in the runs
  * like making a picture. It carries where the page showed they go and what they ask there, or `places`, what the person

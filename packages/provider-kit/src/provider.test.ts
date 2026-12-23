@@ -1,7 +1,10 @@
 import { truncate } from 'node:fs/promises'
+import { setGlobalProxyFromEnv } from 'node:http'
+import { createServer, type AddressInfo, type Server, type Socket } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createProvider } from './provider'
-import { fakeProvider, inputPicture, mp4, png, runOn, type FakeProvider, type Routes } from '../test/fake'
+import type { JobState, Json } from '@picreation/plugin-api'
+import { fakeProvider, inputPicture, mp4, png, requestFor, runOn, type FakeProvider, type Routes } from '../test/fake'
 
 /** A small provider: a sync image call and an async video job, with every template form in its bodies. */
 const definition = {
@@ -51,7 +54,16 @@ const definition = {
     video: {
       submit: { url: '/videos', json: { prompt: '{{prompt}}', seconds: '{{duration|string}}' } },
       job: { id: 'id' },
-      poll: { call: { url: '/videos/{{job.id}}' }, status: 'status', done: ['done'], queued: ['waiting'], every: 2, max: 3 },
+      poll: {
+        call: { url: '/videos/{{job.id}}' },
+        status: 'status',
+        done: ['done'],
+        failed: ['failed', 'cancelled'],
+        unknown: ['no such job'],
+        queued: ['waiting'],
+        every: 2,
+        max: 3,
+      },
       cancel: { method: 'DELETE', url: '/videos/{{job.id}}' },
       outputs: { list: 'video', url: 'url' },
     },
@@ -62,11 +74,15 @@ const definition = {
 const picture = { json: { data: [{ b64: Buffer.from(png(8, 4)).toString('base64') }] } }
 
 let fake: FakeProvider
+const servers: Server[] = []
 const provider = async (routes: Routes) => {
   fake = await fakeProvider(routes)
   return createProvider(definition, {}, fake)
 }
-afterEach(() => fake?.close())
+afterEach(async () => {
+  await fake?.close()
+  for (const server of servers.splice(0)) server.close()
+})
 
 describe('a provider definition', () => {
   it('writes a request from its templates, leaving out what the request does not set', async () => {
@@ -122,18 +138,240 @@ describe('a provider definition', () => {
     expect(again.made.outputs).toHaveLength(1)
   })
 
-  it('cancels a job at the provider when the run is called off', async () => {
-    const abort = new AbortController()
-    const backend = await provider({
-      'POST api.demo.test/v1/videos': { json: { id: 'job-2' } },
-      'GET api.demo.test/v1/videos/job-2': () => {
-        abort.abort(new Error('cancelled'))
-        return { json: { status: 'running' } }
+  it.each([
+    ['cancelled', 'failed'],
+    ['done', 'completed'],
+    ['running', 'running'],
+    ['no such job', 'unknown'],
+  ])('tells where a job stands, %s, by asking once and changing nothing', async (status, expected) => {
+    const backend = await provider({ 'GET api.demo.test/v1/videos/job-1': { json: { status } } })
+    await expect(backend.query!({ operation: 'video', job: { id: 'job-1' } }, { apiKey: 'k' })).resolves.toBe(expected)
+    expect(fake.received.map((request) => request.method)).toEqual(['GET'])
+  })
+
+  it('never resubmits a saved job when an updated provider now uses a synchronous operation', async () => {
+    const backend = await provider({ 'POST api.demo.test/v1/images': picture })
+    const state = { operation: 'image', job: { id: 'old-job' } }
+    await expect(runOn(backend, { model: 'pic' }, { state })).rejects.toThrow('避免重复计费')
+    expect(fake.received).toEqual([])
+  })
+
+  const video = { kind: 'video' as const, model: 'clip', duration: 5 }
+  const POST = 'POST api.demo.test/v1/videos'
+  const GET = 'GET api.demo.test/v1/videos/job-1'
+  const DELETE = 'DELETE api.demo.test/v1/videos/job-1'
+  const FILE = 'GET files.demo.test/clip.mp4'
+  const submitted = { json: { id: 'job-1' } }
+  const running = { json: { status: 'running' } }
+  const done = { json: { status: 'done', video: { url: 'https://files.demo.test/clip.mp4' } } }
+  const finished: Routes = { [POST]: submitted, [GET]: done, [FILE]: { bytes: mp4() } }
+
+  it.each<[string, Routes, string[]]>([
+    ['made', finished, ['sending', 'submitted']],
+    ['refused', { [POST]: { status: 400, json: {} } }, ['sending', 'ended']],
+    ['put off, then taken', { ...finished, [POST]: [{ status: 429, json: {} }, submitted] }, ['sending', 'ended', 'sending', 'submitted']],
+    ['lost behind a gateway', { [POST]: { status: 504, json: {} } }, ['sending']],
+    ['given up on by the platform', { [POST]: { status: 408, json: {} } }, ['sending']],
+    ['not taken by a platform in trouble', { [POST]: { status: 500, json: {} } }, ['sending', 'ended']],
+    ['taken, then failed', { [POST]: submitted, [GET]: { json: { status: 'failed' } } }, ['sending', 'submitted', 'ended']],
+    ['taken, then not known', { [POST]: submitted, [GET]: { status: 404, json: {} } }, ['sending', 'submitted']],
+    ['taken, then the key refused', { [POST]: submitted, [GET]: { status: 401, json: {} } }, ['sending', 'submitted']],
+  ])('tells the app what is known of a paid request: %s', async (_, routes, expected) => {
+    const backend = await provider(routes)
+    const heard: string[] = []
+    await runOn(backend, video, { heard }).catch(() => undefined)
+    expect(heard).toEqual(expected)
+  })
+
+  /** What a server on this computer does with a connection once it hears something. */
+  const listening = async (hears: (socket: Socket) => void) => {
+    const server = createServer((socket) => socket.on('error', () => undefined).once('data', () => hears(socket)))
+    servers.push(server)
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    return `127.0.0.1:${(server.address() as AddressInfo).port}`
+  }
+  const reset = (socket: Socket) => socket.resetAndDestroy()
+  const drop = (socket: Socket) => socket.destroy()
+  const reply = (status: string) => (socket: Socket) => socket.end(`HTTP/1.1 ${status}\r\n\r\n`)
+
+  it.each<[string, { to?: (socket: Socket) => void; scheme?: string; proxy?: (socket: Socket) => void }, string[]]>([
+    ['nobody listens', {}, ['sending', 'ended']],
+    ['the connection is reset before it is safe', { to: reset, scheme: 'https' }, ['sending', 'ended']],
+    ['the connection cannot be made safe', { to: reply('200 OK'), scheme: 'https' }, ['sending', 'ended']],
+    ['the proxy cannot reach the platform', { proxy: reply('502 Bad Gateway') }, ['sending', 'ended']],
+    ['the proxy drops the connection', { proxy: drop }, ['sending', 'ended']],
+    ['the platform resets the connection after the request', { to: reset }, ['sending']],
+    ['the platform drops the connection after the request', { to: drop }, ['sending']],
+  ])('knows whether a request without an answer left: %s', async (_, { to, scheme = 'http', proxy }, expected) => {
+    const at = await listening(to ?? drop)
+    if (!to) await new Promise((closed) => servers.pop()?.close(closed))
+    const platform = proxy ? 'https://platform.example' : `${scheme}://${at}`
+    const direct = proxy && setGlobalProxyFromEnv({ HTTPS_PROXY: `http://${await listening(proxy)}` })
+    const backend = createProvider(definition, {}, { fetch: (_url, init) => fetch(platform, init), wait: async () => {} })
+    const heard: string[] = []
+    await expect(runOn(backend, video, { heard })).rejects.toThrow('无法连接平台')
+    direct?.()
+    expect(heard).toEqual(expected)
+  })
+
+  it.each<[string, Json, string[]]>([
+    ['nothing', {}, ['sending']],
+    ['that the content is refused', { error: { code: 'unsafe' } }, ['sending', 'ended']],
+  ])('does not take a platform in trouble to have made no picture when it says %s', async (_, json, expected) => {
+    const backend = await provider({ 'POST api.demo.test/v1/images': { status: 500, json } })
+    const heard: string[] = []
+    await expect(runOn(backend, { model: 'pic' }, { heard })).rejects.toThrow()
+    expect(heard).toEqual(expected)
+  })
+
+  it('sends nothing the app could not write down', async () => {
+    const backend = await provider(finished)
+    await expect(runOn(backend, video, { sending: () => Promise.reject(new Error('disk full')) })).rejects.toThrow('disk full')
+    expect(fake.received).toEqual([])
+  })
+
+  it.each<[string, Routes]>([
+    ['a poll', { [GET]: [{ status: 503, json: {} }, { status: 429, json: {}, headers: { 'retry-after': '90' } }, done] }],
+    ['the download', { [FILE]: [{ status: 502 }, { bytes: mp4() }] }],
+  ])('goes on with a submitted job when %s fails for a while', async (_, routes) => {
+    const backend = await provider({ ...finished, ...routes })
+    const { made, phases } = await runOn(backend, video)
+    expect(made.outputs).toHaveLength(1)
+    expect(phases).toContain('连接中断，正在重连')
+    expect(fake.received.filter((r) => r.method === 'POST')).toHaveLength(1)
+  })
+
+  /** The demo provider, whose finished job is asked for what it made by a request of its own. */
+  const withResult = async (routes: Routes) => {
+    fake = await fakeProvider({ ...finished, ...routes })
+    const { operations } = definition
+    const video = { ...operations.video, result: { url: '/results/{{job.id}}' } }
+    return createProvider({ ...definition, operations: { ...operations, video } }, {}, fake)
+  }
+  const RESULT = 'GET api.demo.test/v1/results/job-1'
+  const missing = { status: 404, json: {} }
+  const moved = { json: { video: { url: 'https://files.demo.test/moved.mp4' } } }
+
+  it.each<[string, Routes]>([
+    ['the platform answers that there is no such job', { [GET]: [missing, { json: { status: 'no such job' } }, done], [RESULT]: done }],
+    ['the platform does not have what it made yet', { [RESULT]: [missing, done] }],
+    [
+      'its file is gone from the first address',
+      { [RESULT]: [done, moved], [FILE]: { status: 403 }, 'GET files.demo.test/moved.mp4': { bytes: mp4() } },
+    ],
+  ])('fetches what a job made though %s', async (_, routes) => {
+    const heard: string[] = []
+    const { made } = await runOn(await withResult(routes), video, { heard })
+    expect(made.outputs).toHaveLength(1)
+    expect(heard).toEqual(['sending', 'submitted'])
+  })
+
+  it.each<[string, Routes, string, number]>([
+    ['it does not know the job any more', { [GET]: missing }, 'missing', 32],
+    ['what the job made is gone', { [RESULT]: { status: 410, json: {} } }, 'expired', 32],
+    ['the file is gone from its new address too', { [RESULT]: done, [FILE]: { status: 404 } }, 'expired', 2],
+  ])('believes a platform only after a while that %s', async (_, routes, code, seconds) => {
+    const heard: string[] = []
+    await expect(runOn(await withResult(routes), video, { heard })).rejects.toMatchObject({ code })
+    expect(heard).toEqual(['sending', 'submitted'])
+    expect(fake.waits.reduce((a, b) => a + b, 0) / 1000).toBe(seconds)
+  })
+
+  it('says of a picture that came as an address, which is gone, that it was paid for', async () => {
+    fake = await fakeProvider({ 'POST api.demo.test/v1/images': { json: { data: [{ url: 'https://files.demo.test/p.png' }] } } })
+    const { operations } = definition
+    const image = { ...operations.image, outputs: { list: 'data[]', url: 'url' } }
+    const backend = createProvider({ ...definition, operations: { ...operations, image } }, {}, fake)
+    await expect(runOn(backend, { model: 'pic' })).rejects.toMatchObject({ code: 'expired' })
+  })
+
+  it('stops waiting for a platform that has not answered for ten minutes, whose job can be picked up later', async () => {
+    fake = await fakeProvider(finished)
+    let offline = false
+    const backend = createProvider(
+      definition,
+      {},
+      {
+        ...fake,
+        fetch: (input, init) => (offline ? Promise.reject(new TypeError('fetch failed')) : fake.fetch(input, init)),
       },
-      'DELETE api.demo.test/v1/videos/job-2': { json: {} },
+    )
+    const heard: string[] = []
+    const states: unknown[] = []
+    const job = { signal: new AbortController().signal, credentials: { apiKey: 'k' }, progress: () => {}, ended: () => heard.push('ended') }
+    const lost = backend.generate(await requestFor(video), {
+      ...job,
+      submitted: (state) => {
+        states.push(state)
+        offline = true
+      },
     })
-    await expect(runOn(backend, { kind: 'video', model: 'clip', duration: 5 }, { signal: abort.signal })).rejects.toThrow('cancelled')
-    expect(fake.received.at(-1)?.method).toBe('DELETE')
+    await expect(lost).rejects.toThrow('无法连接平台')
+    expect(heard).toEqual([])
+    const waited = fake.waits.reduce((a, b) => a + b, 0) / 60_000
+    expect(waited).toBeGreaterThan(9)
+    expect(waited).toBeLessThan(11)
+    offline = false
+    const { made } = await runOn(backend, video, { state: states[0] as JobState })
+    expect(made.outputs).toHaveLength(1)
+    expect(fake.received.filter((r) => r.method === 'POST')).toHaveLength(1)
+  })
+
+  it.each<[string, Routes[string], string[], string[]]>([
+    ['stops it', [running, { json: { status: 'cancelled' } }], ['GET', 'DELETE', 'GET'], ['ended']],
+    ['only takes the cancel', running, ['GET', 'DELETE', 'GET', 'GET', 'GET'], []],
+    ['had failed it', { json: { status: 'failed' } }, ['GET'], ['ended']],
+    ['cannot be asked', { status: 503, json: {} }, ['GET', 'GET', 'GET', 'GET'], []],
+    ['does not know it', { status: 404, json: {} }, ['GET', 'GET', 'GET', 'GET'], []],
+  ])('says a cancelled job costs nothing only once the platform does: the platform %s', async (_, state, asked, end) => {
+    const abort = new AbortController()
+    fake = await fakeProvider({ [POST]: submitted, [GET]: state, [DELETE]: { json: {} } })
+    const wait = async () => abort.abort(new Error('cancelled'))
+    const backend = createProvider(definition, {}, { ...fake, wait })
+    const heard: string[] = []
+    await expect(runOn(backend, video, { signal: abort.signal, heard })).rejects.toThrow('cancelled')
+    expect(fake.received.slice(1).map((r) => r.method)).toEqual(asked)
+    expect(heard).toEqual(['sending', 'submitted', ...end])
+  })
+
+  it('fetches what a job had made by the time it was called off, without cancelling it', async () => {
+    const abort = new AbortController()
+    fake = await fakeProvider(finished)
+    const backend = createProvider(definition, {}, { ...fake, wait: async () => abort.abort(new Error('cancelled')) })
+    const { made } = await runOn(backend, video, { signal: abort.signal })
+    expect(made.outputs).toHaveLength(1)
+    expect(fake.received.map((r) => r.method)).toEqual(['POST', 'GET', 'GET'])
+  })
+
+  it.each([
+    ['is called off end, and then cancels its job', 'Error', ['sending', 'submitted', 'ended'], ['POST', 'GET', 'DELETE', 'GET']],
+    ['is no longer watched end, and leaves its job running', 'Unwatched', ['sending', 'submitted'], ['POST']],
+  ])('lets a request half sent as the run %s', async (_, name, says, asked) => {
+    const abort = new AbortController()
+    fake = await fakeProvider({
+      [POST]: () => {
+        abort.abort(Object.assign(new Error('cancelled'), { name }))
+        return submitted
+      },
+      [GET]: [running, { json: { status: 'cancelled' } }],
+      [DELETE]: { json: {} },
+    })
+    const backend = createProvider(definition, {}, fake)
+    const heard: string[] = []
+    await expect(runOn(backend, video, { signal: abort.signal, heard })).rejects.toThrow('cancelled')
+    expect(heard).toEqual(says)
+    expect(fake.received.map((r) => r.method)).toEqual(asked)
+  })
+
+  it.each([
+    ['the text it gives', { error: 'model crashed, see https://logs.demo.test/x?key=1' }, '平台任务失败：model crashed, see 链接[已隐藏]'],
+    ['its status, given nothing else', { status: 'failed' }, '平台任务失败：failed'],
+  ])('says why a job failed by %s', async (_, answer, message) => {
+    const { operations } = definition
+    const poll = { ...operations.video.poll, error: 'error' }
+    fake = await fakeProvider({ [POST]: submitted, [GET]: { json: answer } })
+    const backend = createProvider({ ...definition, operations: { ...operations, video: { ...operations.video, poll } } }, {}, fake)
+    await expect(runOn(backend, video)).rejects.toThrow(message)
   })
 
   it('waits as long as a 429 asks, then tries again', async () => {
@@ -158,6 +396,23 @@ describe('a provider definition', () => {
   ])('turns an error answer into words for the user: %j', async (reply, message) => {
     const backend = await provider({ 'POST api.demo.test/v1/images': reply })
     await expect(runOn(backend, { model: 'pic' })).rejects.toThrow(message)
+  })
+
+  it('keeps a provider error useful without exposing credentials or signed URLs', async () => {
+    const backend = await provider({
+      'POST api.demo.test/v1/images': {
+        status: 400,
+        json: {
+          error: {
+            message: 'Bad request with Authorization: Bearer secret-token. See https://files.demo.test/result?signature=secret-signature',
+          },
+        },
+      },
+    })
+    const failure = runOn(backend, { model: 'pic' })
+    await expect(failure).rejects.toThrow('平台拒绝了请求（状态码 400）：Bad request with Authorization: [已隐藏] See 链接[已隐藏]')
+    await expect(failure).rejects.not.toThrow('secret-token')
+    await expect(failure).rejects.not.toThrow('secret-signature')
   })
 
   it('a request that cannot reach the platform says so in Chinese, without what the system said', async () => {
@@ -357,6 +612,11 @@ describe('a provider definition', () => {
     expect(made.outputs).toEqual([
       { kind: 'audio', file: expect.stringMatching(/output-1\.wav$/) as unknown, mime: 'audio/wav', duration: 3 },
     ])
+  })
+
+  it.each(['', 'not-base64!'])('rejects a malformed result instead of saving a corrupt output file: %s', async (b64) => {
+    const backend = await provider({ 'POST api.demo.test/v1/images': { json: { data: [{ b64 }] } } })
+    await expect(runOn(backend, { model: 'pic' })).rejects.toThrow('平台返回的结果文件无效，请重试')
   })
 
   it.each([

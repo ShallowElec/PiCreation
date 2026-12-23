@@ -1,6 +1,6 @@
 /** Calls on the open project's document and its runs. */
 import type { Outcome } from '@picreation/core'
-import type { CheckResult } from '@picreation/plugin-api'
+import type { CheckResult, JobStatus } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { PipelineInfo, Session } from '../api'
 import { recipeSchema } from '../image'
@@ -51,8 +51,9 @@ export const documentCalls = {
   /**
    * Starts the pictures, asking the person at this page first when they would take the project past its budget; a run
    * not agreed to is refused and nothing starts. `planned` pictures, about to be added, are weighed with them as one,
-   * so a set declined is never added; the grant returned starts those, once added, without asking again. `shown` is, by
-   * picture, where the page said its edit steps go, as `runSteps` takes it.
+   * so a set declined is never added; the grant returned starts those, once added, without asking again. A picture with
+   * a job that was lost (`OpenRequest.reconnects`) waits for that, at no cost, unless `anew` orders another. `shown` is,
+   * by picture, where the page said its edit steps go, as `runSteps` takes it.
    */
   run: call(
     'run',
@@ -61,6 +62,7 @@ export const documentCalls = {
       .strictObject({
         planned: z.array(planned).optional(),
         grant: z.string().optional(),
+        anew: z.literal(true).optional(),
         shown: z.record(z.string(), shownSchema).optional(),
       })
       .optional(),
@@ -71,6 +73,13 @@ export const documentCalls = {
    * a server, someone else's stays held, as it spends their money.
    */
   continueRuns: call('run', nodeIds).returns(),
+  /** Goes on waiting for the job of one of the caller's open requests (`OpenRequest.reconnects`), at no cost. */
+  reconnect: call('run', z.uuid()).returns(),
+  /** Asks the platform where the job of an open request stands, and fetches what it made when it is done. */
+  checkRequest: call('run', z.uuid()).returns<JobStatus>(),
+  dismissRequest: call('run', z.uuid()).returns(),
+  /** Writes the open requests down again, once that failed (`OpenRequest.unsaved`). */
+  saveRequests: call('run').returns(),
   /**
    * Runs a picture's edit steps that are out of date, in order, up to the step id given, all of them for null, as one run of
    * that picture; `cancel` stops it. It asks past the budget as `run` does. With `free`, as an instant run of a step that

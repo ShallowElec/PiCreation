@@ -285,6 +285,8 @@ const inUse = (runner: Managed) =>
     .state()
     .items.filter((i) => i.active)
     .map((i) => i.id)
+/** What the kernel says of a ComfyUI killed as the system does when its memory runs out, which only Linux tells. */
+const KILLED = process.platform === 'linux' ? 'ComfyUI 意外退出，可能是内存不足（信号 SIGKILL）' : 'ComfyUI 已退出（信号 SIGKILL）'
 const ADDRESS = /^http:\/\/127\.0\.0\.1:\d+$/
 
 /** A checkpoint file in a folder of its own, as the library lists it. */
@@ -419,9 +421,9 @@ describe.skipIf(process.platform === 'win32')('a managed ComfyUI', () => {
     expect(backend.catalog().ready).toBe(true)
     process.kill(await pid(work), 'SIGKILL')
     await until(managed, () => managed.state().items[0]?.state === 'failed')
-    expect(managed.state().items[0]).toMatchObject({ problem: 'ComfyUI 已退出（信号 SIGKILL）' })
+    expect(managed.state().items[0]).toMatchObject({ problem: KILLED })
     await backend.refresh()
-    expect(backend.catalog()).toMatchObject({ ready: false, problem: expect.stringContaining('ComfyUI 已退出（信号 SIGKILL）') as unknown })
+    expect(backend.catalog()).toMatchObject({ ready: false, problem: expect.stringContaining(KILLED) as unknown })
     // It lists no model only because it is down, which the card must not take for an engine without models.
     expect(backend.catalog().noModels).toBeUndefined()
     later(30_000)
@@ -429,6 +431,35 @@ describe.skipIf(process.platform === 'win32')('a managed ComfyUI', () => {
     expect(backend.catalog().ready).toBe(true)
     expect(await starts(work)).toBe(2)
     expect(managed.state().items[0]).toMatchObject({ state: 'installed', active: true })
+  })
+
+  it('tells why it went down as soon as its port closed, and nothing of one stopped on request', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const { managed, work } = await installed()
+    await managed.url(true)
+    process.kill(await pid(work), 'SIGKILL')
+    expect(await managed.ended()).toBe(KILLED)
+    later(30_000)
+    await managed.url(true)
+    await managed.stop()
+    expect(await managed.ended()).toBeUndefined()
+  })
+
+  it('tells nothing of another release that went down before', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const { managed, data, work } = await prepared()
+    await unpacked(data, 'v0.1.0')
+    await managed.start()
+    await install(managed)
+    await mkdir(work, { recursive: true })
+    await managed.url(true)
+    process.kill(await pid(work), 'SIGKILL')
+    expect(await managed.ended()).toBe(KILLED)
+    await managed.use('comfyui:v0.1.0')
+    await managed.url(true)
+    const ended = managed.ended()
+    await managed.stop()
+    expect(await ended).toBeUndefined()
   })
 
   it('shows why an earlier release in use failed to start while the pinned one is not installed, not that ComfyUI is missing', async () => {

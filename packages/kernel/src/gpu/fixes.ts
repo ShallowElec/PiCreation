@@ -8,7 +8,7 @@
 import type { Limits, PluginFix } from '@picreation/plugin-api'
 import type { Runner } from '../backend'
 import { PluginError } from '../pluginHost'
-import { RunFailure } from '../runs'
+import { PluginGone, RunFailure } from '../runs'
 import type { GpuState, PluginSetting } from '../shared/api'
 import { gb } from '../shared/gpu'
 import type { Recipe } from '../shared/image'
@@ -57,7 +57,7 @@ export interface FixContext {
   recipe?: Recipe
   limits?: Limits
   settings: PluginSetting[]
-  gpu: GpuState
+  gpu?: GpuState
 }
 
 /** The message to show for `failure`, and the fixes for it in the order they are offered. */
@@ -67,7 +67,7 @@ export function fixesFor(failure: Failure, context: FixContext): { message: stri
   const { limits, gpu } = context
   // What does not start in the memory that is free does not start for a smaller picture either.
   const recipe = failure.code === 'memory_taken' ? undefined : context.recipe
-  const free = gpu.holders
+  const free = (gpu?.holders ?? [])
     .filter((h) => h.plugin !== failure.plugin && h.bytes >= FREEABLE)
     .map((h): Fix => ({ label: `释放「${h.name}」占用的 ${gb(h.bytes)} 并重试`, action: { kind: 'free', plugin: h.plugin } }))
   const size = recipe && smallerSize(recipe, limits)
@@ -78,7 +78,7 @@ export function fixesFor(failure: Failure, context: FixContext): { message: stri
     ...(size ? [{ label: `改为 ${size.width}×${size.height} 后重试`, action: { kind: 'recipe', recipe: size } } satisfies Fix] : []),
     ...(duration ? [{ label: `缩短到 ${duration} 秒后重试`, action: { kind: 'recipe', recipe: { duration } } } satisfies Fix] : []),
   ]
-  const others = gpu.others.filter((o) => o.bytes !== undefined && o.bytes >= NAMED)
+  const others = (gpu?.others ?? []).filter((o) => o.bytes !== undefined && o.bytes >= NAMED)
   if (!others.length) return { message: failure.message, fixes }
   const held = others.reduce((sum, o) => sum + (o.bytes ?? 0), 0)
   const names = others.map((o) => o.name).join('、')
@@ -88,7 +88,7 @@ export function fixesFor(failure: Failure, context: FixContext): { message: stri
 /** `error`, with which a plugin said why its run failed, as the run's failure: its message and the fixes for it. */
 export function runFailure(error: PluginError, context: FixContext): RunFailure {
   const { message, fixes } = fixesFor(error, context)
-  return new RunFailure(message, fixes)
+  return new RunFailure(message, { fixes, code: error.code, said: error.said })
 }
 
 /** A fix the plugin offers, kept only when it sets one of its own `choice` settings to another of its options. */
@@ -116,6 +116,8 @@ function smallerSize({ width, height }: Recipe, limits: Limits | undefined): { w
   const size = { width: snap(width), height: snap(height) }
   return Math.min(size.width, size.height) >= MIN_SIDE ? size : undefined
 }
+
+const onThisMachine = (place: ReturnType<GpuRunDeps['model']>) => place?.cloud === false && place.machine === undefined
 
 /** The next shorter length: the longest of the model's own below `duration`, else 60 % of it in whole seconds. */
 function shorterDuration(duration: number, limits: Limits | undefined): number | undefined {
@@ -148,7 +150,7 @@ export function gpuRunner(runner: Runner, deps: GpuRunDeps): Runner {
     generate: async (job, hooks) => {
       const place = deps.model(job.recipe.model, job.account)
       const machine = place?.machine
-      const local = place?.cloud === false && machine === undefined
+      const local = onThisMachine(place)
       const progress: typeof hooks.progress = (p) => {
         if (machine !== undefined) return hooks.progress({ ...p, machine })
         const device = local ? deps.gpu().devices[0] : undefined
@@ -158,13 +160,17 @@ export function gpuRunner(runner: Runner, deps: GpuRunDeps): Runner {
       try {
         await runner.generate(job, { ...hooks, progress })
       } catch (error) {
+        // Its process went, which no setting mends; why is for the card to know.
+        if (error instanceof PluginGone && error.code) throw new RunFailure(error.message, { code: error.code })
         if (!(error instanceof PluginError)) throw error
-        const limits = deps.model(job.recipe.model, job.account)?.limits
+        // An engine still starting as the run began has listed its models since.
+        const now = deps.model(job.recipe.model, job.account) ?? place
+        const limits = now?.limits
         throw runFailure(error, {
           recipe: job.recipe,
           ...(limits ? { limits } : {}),
           settings: deps.settings(error.plugin),
-          gpu: deps.gpu(),
+          ...(onThisMachine(now) ? { gpu: deps.gpu() } : {}),
         })
       }
     },

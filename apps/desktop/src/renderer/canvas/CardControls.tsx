@@ -6,7 +6,16 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { Cost, MediaKind } from '@picreation/plugin-api'
-import { thumbUrl, type BackendInfo, type BackendModel, type EnvInfo, type RunState } from '@picreation/kernel/shared/api'
+import {
+  leftOf,
+  thumbUrl,
+  type BackendInfo,
+  type BackendModel,
+  type EnvInfo,
+  type OpenRequest,
+  type PluginInfo,
+  type RunState,
+} from '@picreation/kernel/shared/api'
 import {
   connectedSockets,
   fitBlocker,
@@ -28,6 +37,7 @@ import {
   stillOf,
   sumCosts,
   takes,
+  unfitWords,
   wordsTaken,
   type Freshness,
   type ImageParams,
@@ -69,20 +79,32 @@ import {
 } from '../icons'
 import { mayContinue } from '../chrome/queue'
 import { machineCard } from '../chrome/settings/MachineBilling'
-import { modelTitle, tierName } from '../labels'
+import { bestTier, lacksTier, modelTitle, tierName, toTier } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { useKeyOf } from '../registry'
 import { awaitStart, StartMenu } from '../firstRun/start'
-import { quietSample, useProjectSpent, useStore, type State, type Store } from '../store'
+import { lostJob, quietSample, useProjectSpent, useStore, type State, type Store } from '../store'
 import { toast } from '../toast'
-import { BLOCKED, blockedTip, Stat, Unavailable } from '../ui/labels'
+import { BLOCKED, blockedTip, ORDERS_AGAIN, Stat, Unavailable } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { Chip, RunMenu, Text } from './controls'
 import { JoinItems } from './EdgeChip'
 import { useCheck, useEstimate, useFailure, useStepsCost } from './hooks/useCheck'
 import type { NodeActions } from './ImageNode'
-import { engineBlocker, ModelMenu, PlaceChooser, placeName, recipeRows, runBlocker, taskRows, type PlaceBlocker } from './ModelPicker'
 import {
+  engineAt,
+  engineBlocker,
+  ModelMenu,
+  PlaceChooser,
+  placeName,
+  recipeRows,
+  runBlocker,
+  taskRows,
+  type PlaceBlocker,
+} from './ModelPicker'
+import {
+  againLabel,
+  awayTip,
   checked,
   declared,
   DurationItems,
@@ -96,7 +118,10 @@ import {
   SwapModel,
   TierItems,
   useServerRate,
+  WaitAgain,
   waiting,
+  waitLabel,
+  waitTip,
   type Estimated,
 } from './RecipeBar'
 import { RunStatus } from './RunStatus'
@@ -166,15 +191,17 @@ function runWidth(t: RunText, tight = false): number {
 /**
  * What a row too narrow for all its parts gives up, in turn, so that the run button's word is never cut: the button's
  * estimate, which its tip and the inspector's foot still say, as its gaps close (tight); then ⚙, whose panel the I key
- * still opens; then 比例 or 时长, then 质量, which the inspector holds. From ⚙ on (BARE), a row of two also moves the run
+ * still opens; then 比例 or 时长, then the word 不支持 of a 质量 the model has none of, whose colour and tip still say it,
+ * then 质量, which the inspector holds. From ⚙ on (BARE), a row of two also moves the run
  * button's 缺 N 项 to the first row.
  */
 const GIVING = [
-  { tight: false, gear: true, shape: true, tier: true },
-  { tight: true, gear: true, shape: true, tier: true },
-  { tight: true, gear: false, shape: true, tier: true },
-  { tight: true, gear: false, shape: false, tier: true },
-  { tight: true, gear: false, shape: false, tier: false },
+  { tight: false, gear: true, shape: true, off: true, tier: true },
+  { tight: true, gear: true, shape: true, off: true, tier: true },
+  { tight: true, gear: false, shape: true, off: true, tier: true },
+  { tight: true, gear: false, shape: false, off: true, tier: true },
+  { tight: true, gear: false, shape: false, off: false, tier: true },
+  { tight: true, gear: false, shape: false, off: false, tier: false },
 ]
 const BARE = 2
 
@@ -289,6 +316,12 @@ function declinedOf(state: Pick<State, 'backend' | 'doc'>, id: string): boolean 
   return model !== undefined && runBlocker(state.backend, model)?.fix === 'swap'
 }
 
+/** Whether picture `id` is at a 质量 its model has none of (`lacksTier`), whose way out its run button's menu holds. */
+function offTierOf(state: Pick<State, 'backend' | 'doc'>, id: string): boolean {
+  const recipe = readImage(state.doc.nodes[id])?.recipe
+  return !!recipe && unsupported(state.backend, recipe)?.fix === 'tier'
+}
+
 /**
  * What a run button whose word is `word` shows while `stop` keeps its run from going: a state, as 未安装 or 需密钥, is
  * a badge beside the word, which stays the verb the button is pressed for; 选择位置, which says what the press does,
@@ -318,15 +351,18 @@ function startsOf(state: Pick<State, 'backend' | 'doc'>, id: string): boolean {
 
 /**
  * Why the model `recipe` runs on cannot make it as it stands (`fitBlocker`), or take its values for the model's own
- * fields (`fieldsProblem`), as a run button says it: 不支持, which another model or value fixes; null when it can, and
- * while the backends are starting, as the kernel then waits to tell.
+ * fields (`fieldsProblem`), as a run button says it: 不支持, which another 质量 fixes where the model has none of its own,
+ * else another model or value; null when it can, and while the backends are starting, as the kernel then waits to tell.
  */
 export function unsupported(info: BackendInfo, recipe: Recipe): PlaceBlocker | null {
   const listed = listedModel(info, recipe.model)
   const why = info.starting
     ? null
     : (fitBlocker(info, recipe) ?? fieldsProblem(listed?.model, listed && currentValues(recipe)?.[listed.plugin]))
-  return why === null ? null : { reason: blockedTip('unsupported', why), label: BLOCKED.unsupported, fix: 'model' }
+  if (why === null) return null
+  const model = info.models.find((m) => m.id === recipe.model)
+  const fix = lacksTier(model, recipe.tier) ? 'tier' : 'model'
+  return { reason: blockedTip('unsupported', why), label: BLOCKED.unsupported, fix }
 }
 
 /**
@@ -375,14 +411,20 @@ function inputShortLabel(issue: string): string {
 /** What keeps a picture from running here: where it runs, what it lacks, invalid/missing inputs, or no words. */
 type Stop = PlaceBlocker | 'lacking' | 'prompt' | { input: string }
 
+/** What keeps a run from having `lost`, a job its platform still has: the platform's plugin, which alone can ask for it, is off. */
+const awayStop = (lost: OpenRequest): PlaceBlocker | null =>
+  lost.away ? { reason: blockedTip('off', awayTip(lost)), label: BLOCKED.off, fix: 'engine' } : null
+
 /**
  * What keeps picture `id` from running here (`recipeStop`), then input conflicts or missing required inputs, then
  * whether it has no words (`wordless`), which its run button does not show as a stop, so a click on it asks for them;
- * null when nothing does or it has no recipe.
+ * null when nothing does or it has no recipe, or while running it only waits for a job that was lost (`lostJob`).
  */
 export function stopOf(store: Store, id: string): Stop | null {
   const p = readImage(store.state.doc.nodes[id])
   if (!p?.recipe) return null
+  const lost = lostJob(store.state, id)
+  if (lost) return awayStop(lost)
   const recipe = recipeStop(store.state, p.recipe, p.results[p.current]?.made?.provenance)
   if (recipe) return recipe
   const input = cardInputIssue(store.state.backend, p.recipe, connectedSockets(store.state.doc, id))
@@ -392,7 +434,7 @@ export function stopOf(store: Store, id: string): Stop | null {
 
 /**
  * How a stop is fixed where it shows: the 运行于 chooser opened, the model chooser opened, the run button's menu opened,
- * its 缺 N 项 or the way out of a declined workflow, the words asked for.
+ * its 缺 N 项 or the way out of a declined workflow or a 质量 the model has none of, the words asked for.
  */
 interface Fix {
   choose(): void
@@ -415,23 +457,23 @@ function openFix(store: Store, stop: Stop, fix: Fix): void {
 
 /**
  * Goes to what fixes `stop`: the 运行于 chooser, which `choose` opens, the model chooser, which `model` opens, the run
- * button's menu, which `lacking` opens, with the way out of a workflow its server's owner declined (DeclinedMenu) or,
- * while nothing at all can run, the ways to start (StartMenu), or the settings of the platform or engine, or the card of
- * the remote machine a workflow's engine is on; nowhere for a workflow that waits for its owner, as only the owner's
- * approval fixes it, or whose engine only the owner sees to. Nothing here changes the recipe: that is only ever a way
- * the person picks.
+ * button's menu, which `lacking` opens, with the way out of a workflow its server's owner declined (DeclinedMenu) or of
+ * a 质量 the model has none of (TierMenu) or, while nothing at all can run, the ways to start (StartMenu), or the
+ * settings of the platform or engine, or the card of the remote machine a workflow's engine is on; nowhere for a
+ * workflow that waits for its owner, as only the owner's approval fixes it, or whose engine only the owner sees to.
+ * Nothing here changes the recipe: that is only ever a way the person picks.
  */
 function openPlaceFix(store: Store, stop: PlaceBlocker, open: Pick<Fix, 'choose' | 'model' | 'lacking'>): void {
   if (stop.fix === 'wait') return
   if (stop.fix === 'choose') open.choose()
   else if (stop.fix === 'model') open.model()
-  else if (stop.fix === 'swap' || startsFrom(store.state.backend, stop)) open.lacking()
-  else jump(store, engineWay(stop))
+  else if (stop.fix === 'swap' || stop.fix === 'tier' || startsFrom(store.state.backend, stop)) open.lacking()
+  else jump(store, engineWay(store.state.plugins.plugins, stop).at)
 }
 
-/** The place that can fix an engine on this machine or one on a remote machine. */
-export function engineWay(stop: Pick<PlaceBlocker, 'machine' | 'plugin'> | null | undefined) {
-  return stop?.machine === undefined ? placeAt('engine', stop?.plugin) : machineCard(stop.machine)
+/** The place that can fix an engine on this machine (`engineAt`) or one on a remote machine, and what a link there says. */
+export function engineWay(plugins: readonly PluginInfo[], stop: Pick<PlaceBlocker, 'machine' | 'plugin'> | null | undefined) {
+  return stop?.machine === undefined ? engineAt(plugins, stop?.plugin) : { label: '去引擎与平台', at: machineCard(stop.machine) }
 }
 
 /**
@@ -448,7 +490,10 @@ export function runOrFix(
 ): void {
   if (store.state.quietSample) store.set({ quietSample: false })
   const stop = stopOf(store, id)
+  const lost = lostJob(store.state, id)
   if (stop) openFix(store, stop, { ...fix, model: () => chooseModel(store, id), prompt: () => actions.askPrompt(id) })
+  // Its own job and nothing beside it: the models picked to compare are ordered from once the button says so again.
+  else if (lost) void api.reconnect(lost.id).catch(act.failed)
   else actions.run(id)
 }
 
@@ -509,15 +554,18 @@ export function askNeeds(store: Store, id: string): void {
 
 /**
  * Whether the menu of the run button of pictures `ids` (one, or several selected) is open, its 缺 N 项, the way out of
- * a declined workflow (DeclinedMenu) or the ways to start (StartMenu), and how to open or close it. `holds` says this is
- * the run button the selection shows, which alone opens as the run key asks (`askNeeds`); every one hears the ask, so
- * none is left over for a button shown later. The menu closes once nothing lacks, none is declined and something can
- * run, so undoing what met the last need does not open it again by itself.
+ * a declined workflow (DeclinedMenu) or of a 质量 the model has none of (TierMenu), or the ways to start (StartMenu), and
+ * how to open or close it. `holds` says this is the run button the selection shows, which alone opens as the run key
+ * asks (`askNeeds`); every one hears the ask, so none is left over for a button shown later. The menu closes once
+ * nothing keeps them from running that it mends, so undoing what met the last need does not open it again by itself.
  */
 export function useNeeding(store: Store, ids: readonly string[], holds: boolean): readonly [boolean, (open: boolean) => void] {
   const [open, setOpen] = useState(false)
   const asked = useStore(store, (s) => s.needsAsked !== null && ids.includes(s.needsAsked))
-  const lacks = useStore(store, (s) => open && ids.some((id) => lacksOf(s, id) > 0 || declinedOf(s, id) || startsOf(s, id)))
+  const lacks = useStore(
+    store,
+    (s) => open && ids.some((id) => lacksOf(s, id) > 0 || declinedOf(s, id) || offTierOf(s, id) || startsOf(s, id)),
+  )
   useEffect(() => {
     if (!asked) return
     store.set({ needsAsked: null })
@@ -1092,6 +1140,47 @@ export const Value = ({ icon, children }: { icon?: ReactNode; children: ReactNod
   </>
 )
 
+/** The world px the word 不支持 adds to a chip, with the gap before it (canvas2d.css). */
+const OFF = 5 + textWidth(BLOCKED.unsupported, 12)
+
+/**
+ * A recipe's 质量 chip, on its card and in the inspector alike, `mixed` in its place where several pictures differ in
+ * it. One the model has none of (`lacksTier`) says 不支持 and why, so the setting that keeps the recipe from running is
+ * seen where it is changed; `bare`, on a card too narrow for that word, its colour and tip alone say it.
+ */
+export function TierChip({
+  model,
+  recipe,
+  mixed,
+  title = '质量',
+  bare = false,
+  set,
+}: {
+  model: BackendModel
+  recipe: Recipe
+  mixed?: string | undefined
+  title?: string
+  bare?: boolean
+  set(patch: Partial<Recipe>): void
+}) {
+  const word = mixed ?? tierName(recipe.tier, model)
+  const off = mixed === undefined && lacksTier(model, recipe.tier)
+  return (
+    <Chip
+      label={
+        <>
+          <Value>{word}</Value>
+          {off && !bare && <span className="card2d-warn">{BLOCKED.unsupported}</span>}
+        </>
+      }
+      title={off ? blockedTip('unsupported', unfitWords.tier(model.name, word)) : title}
+      warn={off}
+    >
+      {(close) => <TierItems model={model} recipe={recipe} mixed={mixed !== undefined} set={set} close={close} />}
+    </Chip>
+  )
+}
+
 /**
  * A recipe's 模型 chip, on its card and in the inspector alike: its model by name, opening the model picker. `shown`
  * opens and closes it from elsewhere too.
@@ -1170,24 +1259,19 @@ function ShapeChip({ edit, recipe, model }: { edit: RecipeEdit; recipe: Recipe; 
   )
 }
 
-/** A recipe's 质量 chip. */
-function TierChip({ edit, recipe, model }: { edit: RecipeEdit; recipe: Recipe; model: BackendModel | undefined }) {
-  const word = tierName(recipe.tier, model)
-  return (
-    <Chip label={<Value>{word}</Value>} title={`质量：${word}`}>
-      {(close) => <TierItems model={model} recipe={recipe} set={edit.set} close={close} />}
-    </Chip>
-  )
-}
-
-/** The model of `recipe`, and which of its chips have something to choose: 运行于, 质量 and its shape. */
+/**
+ * The model of `recipe`, and which of its chips have something to choose: 运行于, 质量, also where the recipe is at one
+ * the model has none of (`off`), and its shape.
+ */
 function choicesOf(backend: BackendInfo, recipe: Recipe) {
   const model = backend.models.find((m) => m.id === recipe.model)
   const taken = takes(backend, recipe)
+  const off = lacksTier(model, recipe.tier)
   return {
     model,
     placed: hasPlace(backend, recipe.model),
-    tiered: !!model && model.tiers.length > 1,
+    off,
+    tiered: !!model && (model.tiers.length > 1 || off),
     sized: recipe.output === 'video' ? taken.duration : taken.size,
   }
 }
@@ -1216,7 +1300,7 @@ export function RecipeChips({
       <ModelChip store={store} edit={edit} recipe={recipe} />
       {placed && <PlaceChip store={store} recipe={recipe} choosing={choosing} />}
       {sized && <ShapeChip edit={edit} recipe={recipe} model={model} />}
-      {tiered && <TierChip edit={edit} recipe={recipe} model={model} />}
+      {model && tiered && <TierChip model={model} recipe={recipe} title={`质量：${tierName(recipe.tier, model)}`} set={edit.set} />}
     </>
   )
 }
@@ -1242,6 +1326,7 @@ export function NoPlace({ store, recipe }: { store: Store; recipe: Recipe }) {
   const principal = useStore(store, (s) => s.principal)
   const stop = engineBlocker({ backend, plugins, envs, principal }, recipe)
   const engine = stop?.engine
+  const way = engineWay(plugins.plugins, stop)
   const told: NonNullable<PlaceBlocker['engine']> =
     engine ??
     (backend.starting ? { state: 'stopped', why: '引擎与平台正在启动' } : { state: 'uninstalled', why: '没有能运行这个模型的引擎或平台' })
@@ -1251,8 +1336,8 @@ export function NoPlace({ store, recipe }: { store: Store; recipe: Recipe }) {
         <Value icon={<Monitor />}>选择位置</Value>
       </Unavailable>
       {stop?.fix !== 'wait' && (
-        <button className="link" onClick={() => jump(store, engineWay(stop))}>
-          去引擎与平台
+        <button className="link" onClick={() => jump(store, way.at)}>
+          {way.label}
         </button>
       )}
     </span>
@@ -1285,7 +1370,7 @@ export function PanelButton({ store, id, solo, select }: { store: Store; id: str
 }
 
 /**
- * The control row: 张数, 模型, 运行于, 档位 (for a model that has tiers), 比例 or, for a video, 时长 (for a model that
+ * The control row: 张数, 模型, 运行于, 质量 (for a model that has several, or not the recipe's), 比例 or, for a video, 时长 (for a model that
  * takes it, `takes`), `settings`, and `run` at the end, which says `runText`. On a card too narrow for all of them in
  * one row, each part measured by what it says, it is two: 模型 and 运行于, then the rest. A row too narrow still gives
  * up parts in the order GIVING says.
@@ -1334,8 +1419,9 @@ export function ControlRow({
   node?: string
 }) {
   const backend = useStore(store, (s) => s.backend)
-  const { model, placed, tiered, sized } = choicesOf(backend, recipe)
+  const { model, placed, off, tiered, sized } = choicesOf(backend, recipe)
   const { set } = edit
+  const tierWord = tierName(recipe.tier, model)
   const unit = recipe.output === 'video' ? '段' : '张'
   const shared = (
     <span className="card2d-shared">
@@ -1368,13 +1454,14 @@ export function ControlRow({
   const longest: RunText = { word: runLabel(undefined, 'fresh', recipe), estimate: null }
   const shown = runText ?? longest
   const first = [PART.shared, placed && PART.shared]
-  const tierWidth = tiered && chipWidth(tierName(recipe.tier, model))
+  const tierWidth = tiered && chipWidth(tierWord)
+  const offWidth = off ? OFF : 0
   // A video's length takes its shape's place on the card; ⚙ still changes its shape.
   const shapeWidth = sized && chipWidth(shapeWord(recipe))
   const menu = typeof settings === 'function'
   const gearWidth = settingsText ? ICON + chipWidth(settingsText) : menu ? PART.menu : PART.more
   // The first row is laid out apart from the rest, so the second never borrows its leftover width.
-  const one = fits([...first, PART.count, tierWidth, shapeWidth, gearWidth, runWidth(longest)], w)
+  const one = fits([...first, PART.count, tierWidth && tierWidth + offWidth, shapeWidth, gearWidth, runWidth(longest)], w)
   const ways = GIVING.map((g, i) => ({ ...g, gear: g.gear || menu, apart: !one && !!apart && i >= BARE }))
   const room =
     ways.find((g) =>
@@ -1382,7 +1469,7 @@ export function ControlRow({
         [
           ...(one ? first : []),
           PART.count,
-          g.tier && tierWidth,
+          g.tier && tierWidth && tierWidth + (g.off ? offWidth : 0),
           g.shape && shapeWidth,
           g.gear && gearWidth,
           runWidth(g.apart ? { ...shown, badge: undefined } : shown, g.tight),
@@ -1398,7 +1485,9 @@ export function ControlRow({
         <>
           {count}
           {one && shared}
-          {tiered && room.tier && <TierChip edit={edit} recipe={recipe} model={model} />}
+          {model && tiered && room.tier && (
+            <TierChip model={model} recipe={recipe} title={`质量：${tierWord}`} bare={!room.off} set={set} />
+          )}
           {sized && room.shape && <ShapeChip edit={edit} recipe={recipe} model={model} />}
         </>,
       )}
@@ -1512,11 +1601,24 @@ function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance 
   const needs = placed ? null : lacks
   const blocked = placed ?? (needs ? null : unsupported(backend, recipe))
   const input = quiet ? null : cardInputIssue(backend, recipe, connectedSockets(doc, id))
-  const why = input || silent || quiet ? undefined : check?.find((c) => !c.result.ok)?.result.reason
-  const refusal = why === undefined ? undefined : `无法生成：${why}`
+  const answers = input || silent || quiet ? null : check
+  const refused = answers?.find((c) => !c.unavailable && !c.result.ok)
+  const unasked = answers?.find((c) => c.unavailable)
+  const refusal = refused
+    ? { label: '无法生成', tip: `无法生成：${refused.result.reason || '引擎不支持当前参数，请检查模型设置。'}` }
+    : unasked
+      ? // A run asked for meanwhile waits for the engine, so the button stays one to press.
+        backend.starting
+        ? { label: BLOCKED.stopped, tip: blockedTip('stopped', '正在启动引擎') }
+        : {
+            label: '未能预检',
+            tip: unasked.result.reason ? `未能预检：${unasked.result.reason}` : '未能完成生成前检查，请检查引擎或平台连接。仍可尝试生成。',
+          }
+      : undefined
   // Until the backends answer there is no estimate at all: a part of one, the cost a place is known to charge without
   // the time its check tells, would read as the whole.
-  const answered = blocked || needs || silent || input || refusal || !check ? null : checked(check, recipe.count)
+  const left = useStore(store, (s) => leftOf(s.runs.get(id), recipe.count))
+  const answered = blocked || needs || silent || input || refusal || !check ? null : checked(check, left)
   // A platform whose check tells no time still has the time its model's runs here took, as a new picture's button says.
   const usual = useStore(store, (s) => declared(s.backend, s.doc, recipe)?.seconds)
   const making = answered && (answered.seconds === undefined && usual !== undefined ? { ...answered, seconds: usual } : answered)
@@ -1529,7 +1631,12 @@ function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance 
   const models = [recipe.model, ...others.map((o) => o.model)]
   const rate = useServerRate(store, models)
   const unknownCost = !!estimated && !estimated.costs.length && !runsFree(backend, models) && !rate
-  return { blocked, needs, input, refusal, estimated, unknownCost, stop: steps.stop }
+  // Whatever keeps the recipe from running now, a job lost is at its platform already, and waiting for it costs nothing.
+  const lost = useStore(store, (s) => lostJob(s, id))
+  if (lost) {
+    return { lost, blocked: awayStop(lost), needs: null, input: null, refusal: undefined, estimated: null, unknownCost: false }
+  }
+  return { lost, blocked, needs, input, refusal, estimated, unknownCost, stop: steps.stop }
 }
 
 /**
@@ -1622,6 +1729,7 @@ export function RunSummary({
           {blocked.fix === 'swap' && (
             <DeclinedMenu store={store} anchor={warning} shown={needing} rows={[{ model: recipe.model, ids: [id] }]} />
           )}
+          {blocked.fix === 'tier' && <TierMenu store={store} anchor={warning} shown={needing} ids={[id]} />}
           {startsFrom(backend, blocked) && <StartMenu store={store} anchor={warning} shown={needing} />}
         </span>
       ) : input ? (
@@ -1630,8 +1738,8 @@ export function RunSummary({
         </span>
       ) : (
         refusal && (
-          <span className="card2d-warn" data-tip={refusal}>
-            无法生成
+          <span className="card2d-warn" data-tip={refusal.tip}>
+            {refusal.label}
           </span>
         )
       )}
@@ -1787,18 +1895,26 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
       const p = readImage(doc.nodes[id])
       return p?.results[p.current] !== undefined
     })
-  const label = mixed
-    ? `${again ? '全部重新生成' : '生成'} ${runnable.length}/${runnable.length + blocked.length} ${unit}`
-    : again
-      ? '全部重新生成'
-      : '全部生成'
+  // While each it runs has a job that was lost, it only waits for those, as the one picture's button does.
+  const requests = useStore(store, (s) => s.openRequests)
+  const lost = runs.flatMap((id) => lostJob({ openRequests: requests }, id) ?? [])
+  const waits = runs.length > 0 && lost.length === runs.length
+  const waited = {
+    ...(lost.every((r) => r.unfetched) && { unfetched: true as const }),
+    ...(lost.some((r) => r.outdated) && { outdated: true as const }),
+  }
+  const verb = waits ? waitLabel(waited) : again ? '全部重新生成' : undefined
+  const label = mixed ? `${verb ?? '生成'} ${runnable.length}/${runnable.length + blocked.length} ${unit}` : (verb ?? '全部生成')
   // With none that can run, the tip says what keeps the first from running, which a click goes to fix.
   const first = runnable.length ? undefined : blocked[0]
   const stop = first === undefined ? null : stopOf(store, first)
   // A first one whose workflow its server's owner declined opens the way out of each declined one in place of 缺 N 项,
-  // and one that waits for an engine or a key while nothing can run, the ways to start.
-  const declined = stop !== null && stop !== 'lacking' && stop !== 'prompt' && !('input' in stop) && stop.fix === 'swap'
-  const starts = stop !== null && stop !== 'lacking' && stop !== 'prompt' && !('input' in stop) && startsFrom(backend, stop)
+  // one at a 质量 its model has none of, the highest in each such one, and one that waits for an engine or a key while
+  // nothing can run, the ways to start.
+  const place = stop !== null && stop !== 'lacking' && stop !== 'prompt' && !('input' in stop) ? stop : null
+  const declined = place?.fix === 'swap'
+  const offTier = place?.fix === 'tier'
+  const starts = startsFrom(backend, place)
   const at = useRef<HTMLSpanElement>(null)
   const rows = declined
     ? [
@@ -1817,7 +1933,7 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
           : 'input' in stop
             ? stop.input
             : stop.reason
-      : `${label}${blocked.length ? `，跳过 ${blocked.length} ${unit}无法生成的` : ''} ${key('run')}`
+      : `${label}${waits ? `：${waitTip(waited)}` : ''}${blocked.length ? `，跳过 ${blocked.length} ${unit}无法生成的` : ''} ${key('run')}`
   return (
     <>
       <span className="inspector-summary">
@@ -1826,7 +1942,7 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
           <ReadinessChip
             store={store}
             state={{ needs }}
-            shown={[needing[0] && !declined && !starts, needing[1]]}
+            shown={[needing[0] && !declined && !offTier && !starts, needing[1]]}
             pictures={(need) => lacking.filter((l) => l.needs.some((n) => JSON.stringify(n) === JSON.stringify(need))).map((l) => l.id)}
             onUse={() => void act.setRecipes(store, fills)}
           />
@@ -1840,10 +1956,11 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
           data-tip={tip}
           onClick={() => runAll(store, ids, { select: actions.select, lacking: () => needing[1](true), prompt: actions.askPrompt })}
         >
-          {again ? <Again /> : <Generate />}
+          {again || waits ? <Again /> : <Generate />}
           <span className="card2d-value">{label}</span>
         </button>
         {declined && <DeclinedMenu store={store} anchor={at} shown={needing} rows={rows} />}
+        {offTier && <TierMenu store={store} anchor={at} shown={needing} ids={blocked.filter((id) => offTierOf(store.state, id))} />}
         {starts && <StartMenu store={store} anchor={at} shown={needing} />}
       </span>
     </>
@@ -1895,17 +2012,23 @@ function useRunGo(
   others: ModelPick[],
 ) {
   const check = useRunCheck(store, id, recipe, made, others)
-  const { blocked, needs, input, refusal, estimated, unknownCost } = check
-  const label = runLabel(run, freshness, recipe)
+  const { lost, blocked, needs, input, refusal, estimated, unknownCost } = check
+  const label = lost ? waitLabel(lost) : runLabel(run, freshness, recipe)
   const estimate = estimateText(estimated, unknownCost)
   const inputLabel = !blocked && !needs && input ? inputShortLabel(input) : null
-  const badge = needs ? `缺 ${needs.needs.length} 项` : refusal ? '无法生成' : undefined
+  const badge = needs ? `缺 ${needs.needs.length} 项` : refusal?.label
   const text: RunText = blocked
     ? blockedText(label, blocked)
     : inputLabel
       ? { word: inputLabel, estimate: null }
       : { word: label, estimate, ...(badge && { badge }) }
-  return { ...check, label, estimate, inputLabel, text }
+  // What a request of the last run was, or may have been, charged for is charged for again.
+  const again = run?.state === 'failed' && run.kind === 'generate' && (run.code === 'expired' || run.request !== undefined)
+  const left = leftOf(run, recipe.count)
+  const rest = left < recipe.count && `只生成剩余的 ${left} ${recipe.output === 'image' ? '张' : '段'}`
+  const does = [rest, again && ORDERS_AGAIN].filter(Boolean).join('，')
+  const about = lost ? `：${waitTip(lost)}` : `${does && `：${does}`}${estimateTip(estimated, unknownCost)}`
+  return { ...check, label, about, estimate, inputLabel, text }
 }
 
 /** RunGo's button, from what `said` of it (`useRunGo`); `lacksApart`, without its 缺 N 项, which a bare row shows apart. */
@@ -1926,7 +2049,7 @@ function RunButton({
   said: ReturnType<typeof useRunGo>
   lacksApart?: boolean
 }) {
-  const { blocked, needs, input, inputLabel, refusal, estimated, unknownCost, stop, label, estimate } = said
+  const { blocked, needs, input, inputLabel, refusal, stop, label, about, estimate } = said
   const own = useState(false)
   const shown = needing ?? own
   const key = useKeyOf(store)
@@ -1937,9 +2060,10 @@ function RunButton({
   const stopped = useStopped(store, id)
   const lacking = needs && `缺 ${needs.needs.length} 项：补齐后才能生成`
   const declined = blocked?.fix === 'swap'
+  const offTier = blocked?.fix === 'tier'
   // A run that stops at a step says where, as the edit view's 运行 N 个步骤 does, so its time is not taken for all of them.
   const stops = stop ? `；「${stop.name}」${stop.tip}` : ''
-  const tip = blocked?.reason ?? lacking ?? input ?? refusal ?? `${label}${estimateTip(estimated, unknownCost)}${stops} ${key('run')}`
+  const tip = blocked?.reason ?? lacking ?? input ?? refusal?.tip ?? `${label}${about}${stops} ${key('run')}`
   if (busy) return null
   if (stopped) return <Stopped said={stopped} />
   return (
@@ -1948,12 +2072,14 @@ function RunButton({
         className="card2d-run"
         aria-description={tip}
         data-tip={tip}
-        onClick={needs || declined || starts ? () => shown[1](true) : go}
+        onClick={needs || declined || offTier || starts ? () => shown[1](true) : go}
       >
         {label === '生成' ? <Generate /> : <Again />}
         {blocked?.fix !== 'choose' && !inputLabel && <span className="card2d-value">{label}</span>}
         {estimate && <span className="card2d-estimate">{estimate}</span>}
-        {(blocked || inputLabel || refusal) && <span className="card2d-warn">{blocked ? blocked.label : (inputLabel ?? '无法生成')}</span>}
+        {(blocked || inputLabel || refusal) && (
+          <span className="card2d-warn">{blocked ? blocked.label : (inputLabel ?? refusal?.label)}</span>
+        )}
       </button>
       {needs && !lacksApart && (
         <ReadinessChip
@@ -1965,6 +2091,7 @@ function RunButton({
         />
       )}
       {declined && model !== undefined && <DeclinedMenu store={store} anchor={at} shown={shown} rows={[{ model, ids: [id] }]} />}
+      {offTier && <TierMenu store={store} anchor={at} shown={shown} ids={[id]} />}
       {starts && <StartMenu store={store} anchor={at} shown={shown} />}
     </span>
   )
@@ -1999,6 +2126,61 @@ function DeclinedMenu({
             <SwapModel store={store} ids={ids} close={close} {...(put ? { put } : {})} />
           </div>
         ))
+      }
+    </RunMenu>
+  )
+}
+
+/**
+ * What the run button of pictures `ids` at a 质量 their model has none of opens: each model that lacks one, with the one
+ * way out, the highest 质量 it has in every such picture of it, as one step to undo. The recipes change only once that
+ * is picked.
+ */
+function TierMenu({
+  store,
+  anchor,
+  shown,
+  ids,
+}: {
+  store: Store
+  anchor: RefObject<HTMLElement | null>
+  shown: readonly [boolean, (open: boolean) => void]
+  ids: readonly string[]
+}) {
+  const doc = useStore(store, (s) => s.doc)
+  const backend = useStore(store, (s) => s.backend)
+  const recipes = ids.flatMap((id) => {
+    const recipe = readImage(doc.nodes[id])?.recipe
+    return recipe ? [{ id, recipe }] : []
+  })
+  return (
+    <RunMenu anchor={anchor} shown={shown}>
+      {(close) =>
+        // Several backends may list a model, each with tiers of its own: it runs on the first (`unsupported`).
+        [...new Set(recipes.map(({ recipe }) => recipe.model))].flatMap((id) => {
+          const model = backend.models.find((m) => m.id === id)
+          const best = model && bestTier(model)
+          if (!model || best === undefined) return []
+          const off = recipes.filter(({ recipe }) => recipe.model === id)
+          const words = new Set(off.map(({ recipe }) => tierName(recipe.tier, model)))
+          return [
+            <div key={model.id} className="need-row">
+              <span>{unfitWords.tier(model.name, [...words].join('」「'))}</span>
+              <button
+                className="link"
+                onClick={() => {
+                  close()
+                  void act.setRecipes(
+                    store,
+                    off.map(({ id, recipe }) => ({ id, recipe: { ...recipe, tier: best } })),
+                  )
+                }}
+              >
+                {toTier(best, model)}
+              </button>
+            </div>,
+          ]
+        })
       }
     </RunMenu>
   )
@@ -2168,10 +2350,11 @@ export function LikeButton({ store, id, liked }: { store: Store; id: string; lik
 }
 
 /**
- * A failed run: why, in a sentence that names the edit step it stopped on, then 重试 where given, 详情, which opens the
- * inspector at the run's 状态, and what the kernel offers to fix it, for a page that may run; a failure of the edit
- * steps also offers 编辑, which opens the editor on that step. A step that still cannot run as it is is not offered
- * 重试, which would stop on it at once.
+ * A failed run: why, in a sentence that names the edit step it stopped on, which a click opens the inspector at the
+ * run's 状态 for, where the whole of it is; then 重试 where given, 详情, which opens what the engine said in place
+ * (RunStatus), or where it said nothing, the inspector as the sentence does, and what the kernel offers to fix it, for a
+ * page that may run; a failure of the edit steps also offers 编辑, which opens the editor on that step. A step that still
+ * cannot run as it is is not offered 重试, which would stop on it at once.
  */
 export function Failed({
   store,
@@ -2190,7 +2373,10 @@ export function Failed({
   mayRun: boolean
   mayEdit: boolean
   actions: CardActions
-  /** Runs again what failed; none where the card's run button already says 重试, or nothing can be made again. */
+  /**
+   * Runs again what failed; none where the card's run button already says 重试, or nothing can be made again. A job of an
+   * earlier run that was lost is waited for instead.
+   */
   retry: (() => void) | undefined
   /** The inspector is on this card: the card is the one selected. */
   inspected: boolean
@@ -2199,7 +2385,8 @@ export function Failed({
 }) {
   const model = useStore(store, (s) => modelNameOf(s, id))
   const failure = useFailure(store, id, run)
-  // 详情 opens what is already on screen while the inspector shows this card's 状态, so it would do nothing.
+  const lost = useStore(store, (s) => (retry ? lostJob(s, id, run.kind) : undefined))
+  // Neither opens what is already on screen: while the inspector shows this card's 状态, it would do nothing.
   const shown = useStore(store, (s) => inspected && !s.inspectorFolded && !s.foldedSections.includes('状态'))
   const details = () => {
     actions.select(id)
@@ -2214,14 +2401,16 @@ export function Failed({
         run={run}
         className="card2d-reason"
         model={model}
+        {...(shown ? {} : { onWhole: details })}
         {...(mayRun ? { onFix: (i: number) => actions.fix(id, i) } : {})}
+        first={lost && <WaitAgain lost={lost} look="chip card2d-retry" />}
       />
-      {retry && !failure?.stuck && !failure?.checking && (
-        <button className="chip card2d-retry" onClick={retry}>
-          {run.retry ? offerWords(run.retry) : '重试'}
+      {retry && !lost && !failure?.stuck && !failure?.checking && (
+        <button className="chip card2d-retry" data-tip={run.code === 'expired' ? ORDERS_AGAIN : undefined} onClick={retry}>
+          {run.retry ? offerWords(run.retry) : againLabel(run)}
         </button>
       )}
-      {!shown && (
+      {!shown && !run.said && (
         <button className="chip" onClick={details}>
           详情
         </button>

@@ -1,4 +1,4 @@
-import type { BackendInfo, Contribution, RunState, Session } from '@picreation/kernel/shared/api'
+import type { BackendInfo, Contribution, PluginInfo, RunState, Session } from '@picreation/kernel/shared/api'
 import type { Scope } from '@picreation/kernel/shared/auth'
 import { defaultRecipe, IMAGE, readImage, type ImageParams } from '@picreation/kernel/shared/image'
 import type { NamedPlace } from '@picreation/kernel/shared/places'
@@ -7,7 +7,7 @@ import { createElement } from 'react'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
-import { Store } from '../store'
+import { Store, type State } from '../store'
 import * as toasts from '../toast'
 import {
   applyStep,
@@ -48,22 +48,35 @@ const picture = (model: string): ImageParams => {
   return p
 }
 
-/** The one backend, with only what a step's check reads of it and its downloads. */
+/** The one backend, with only what a step's check reads of it and its downloads, and where the step's plugin stands. */
 const backend = (
-  change: { ready?: boolean; missing?: string; downloading?: number; runsOn?: Record<string, string>; starting?: true } = {},
-): BackendInfo => {
-  const { ready = true, missing, downloading = 0, runsOn = {}, starting } = change
+  change: {
+    ready?: boolean
+    starting?: boolean
+    missing?: string
+    downloading?: number
+    runsOn?: Record<string, string>
+    plugin?: PluginInfo['state']
+  } = {},
+) => {
+  const { ready = true, starting, missing, downloading = 0, runsOn = {}, plugin = 'active' } = change
   const library = { items: [{ id: 'engine', progress: downloading }] }
-  return {
+  const info = {
     models: ready ? [{ id: 'm', backend: 'moss' }] : [],
-    backends: [{ id: 'moss', name: 'Moss', plugin: 'moss', ready, offers: {}, library, ...(missing ? { missing } : {}) }],
+    backends: [
+      { id: 'moss', name: 'Moss', plugin: 'moss', ready, offers: {}, library, ...(starting && { starting }), ...(missing && { missing }) },
+    ],
     runsOn,
-    ...(starting && { starting }),
-  } as unknown as BackendInfo
+  }
+  return { backend: info, plugins: { plugins: [{ id: 'test.steps', state: plugin }] } } as unknown as Pick<State, 'backend' | 'plugins'>
 }
+
+const stepped: ImageParams = { ...picture('m'), steps: [{ id: 's', on: true, kind: 'test.steps:x', version: 1, settings: {} }] }
 
 it.each([
   ['the backend becomes ready', [picture('m'), backend({ ready: false })], [picture('m'), backend()]],
+  ['the backend gives up starting', [picture('m'), backend({ ready: false, starting: true })], [picture('m'), backend({ ready: false })]],
+  ['the plugin of one of them is back after a crash', [stepped, backend({ plugin: 'crashed' })], [stepped, backend()]],
   ['a credential the backend needs is filled in', [picture('m'), backend({ missing: 'API 密钥' })], [picture('m'), backend()]],
   ['the picture’s model changes', [picture('m'), backend()], [picture('x'), backend()]],
   [
@@ -358,7 +371,8 @@ async function timeline(
       : {}
   const params = { name: 'p', recipe: null, results, current: 0, size: 260, steps, outputs, ...over }
   const document = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
-  const session = { document, rev: 0, runs, backend: { models: [], backends: [] }, principal: { scopes: ['view', 'edit', 'run'] } }
+  const principal = { scopes: ['view', 'edit', 'run'] }
+  const session = { document, rev: 0, runs, backend: { models: [], backends: [] }, plugins: { plugins: [] }, principal }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   // A kind of step for what the picture is, as a video's steps are for videos.
   const media = [mediaOf(params as ImageParams)]
@@ -561,7 +575,8 @@ it('the edit view’s 生成 card leads back to the parameter panel, which holds
     outputs: {},
   }
   const document = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
-  const session = { document, rev: 0, runs: [], backend: { models: [], backends: [] }, principal: { scopes: ['view', 'edit', 'run'] } }
+  const principal = { scopes: ['view', 'edit', 'run'] }
+  const session = { document, rev: 0, runs: [], backend: { models: [], backends: [] }, plugins: { plugins: [] }, principal }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   store.set({ inspectorFolded: true, contributions: { entries: [] } })
   vi.spyOn(api, 'checkSteps').mockResolvedValue([])
@@ -626,6 +641,13 @@ it.each<[string, Partial<StepCheck>, RunState[], string, string]>([
     [],
     'step-state bad',
     '不支持：显存不足，2304×1792 超过 4 MP',
+  ],
+  [
+    'waits for its engine to start reads 未启动, not as an error',
+    { blocker: '正在启动引擎', cause: 'starting' },
+    [],
+    'step-state',
+    '未启动：正在启动引擎',
   ],
   ['whose plugin failed reads 异常 in red', { blocker: '插件出错：boom', cause: 'fault' }, [], 'step-state bad', '异常：插件出错，boom'],
 ])('a step that %s on its card, and names why on its card’s face and the run button', async (_, check, runs, badge, tip) => {

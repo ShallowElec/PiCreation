@@ -6,7 +6,15 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { Cost, ModelRef } from '@picreation/plugin-api'
 import { useState } from 'react'
-import type { BackendInfo, BackendModel, Contribution, EnvInfo, RunState } from '@picreation/kernel/shared/api'
+import {
+  leftOf,
+  type BackendInfo,
+  type BackendModel,
+  type Contribution,
+  type EnvInfo,
+  type OpenRequest,
+  type RunState,
+} from '@picreation/kernel/shared/api'
 import { onColab } from '@picreation/kernel/shared/calls/colab'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
@@ -44,11 +52,11 @@ import { Engine, Text } from '../icons'
 import { modelName, pickTier, priceText, runSeconds, tierName } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { holds, useStore, type State, type Store } from '../store'
-import { blockedTip, Stat, StateBadge, Unavailable } from '../ui/labels'
+import { blockedTip, FETCHES_AGAIN, Stat, StateBadge, Unavailable, WAITS_AGAIN } from '../ui/labels'
 import { Chip, MenuItem, NameChip, NumberField } from './controls'
 import { type ModelCheck } from './hooks/useCheck'
 import { CatalogInstall } from './MissingNode'
-import { placeName, runBlocker } from './ModelPicker'
+import { engineAt, placeName, runBlocker } from './ModelPicker'
 import { knownStepChecks, runStepOf, stepCheckAnswers, stepChecksKey, stepsSeconds, type RunStep } from './stepState'
 
 /** Lengths and frame rates offered for a video model that does not say which it takes. */
@@ -600,10 +608,9 @@ export function ModelWays({
 /**
  * The one way forward for a model that backend `backend` here names but does not list, such as a workflow brought in
  * while its engine, node packs or their model files are not set up, or lists as still lacking some: that engine in
- * the 引擎与平台, unfolded where its
- * node packs are. Never a download from the card, nor another model in its place, as the workflow is what the picture
- * is. What a model that is a `file` lacks is another file, had in the 获取模型 of the 模型库. It first closes the menu it
- * is in (`close`), for the reasons SwapModel's ways do.
+ * the 引擎与平台, unfolded where its node packs are, or its plugin's page (`engineAt`). Never a download from the card,
+ * nor another model in its place, as the workflow is what the picture is. What a model that is a `file` lacks is another
+ * file, had in the 获取模型 of the 模型库. It first closes the menu it is in (`close`), for the reasons SwapModel's ways do.
  */
 function EngineWay({
   store,
@@ -617,15 +624,17 @@ function EngineWay({
   close: () => void
 }) {
   const plugin = useStore(store, (s) => s.backend.backends.find((b) => b.id === backend)?.plugin)
+  const plugins = useStore(store, (s) => s.plugins.plugins)
+  const { label, at } = engineAt(plugins, plugin)
   return (
     <button
       className="link"
       onClick={() => {
         close()
-        jump(store, file ? OFFERED : placeAt('engine', plugin))
+        jump(store, file ? OFFERED : at)
       }}
     >
-      {file ? '去模型库' : '去引擎与平台'}
+      {file ? '去模型库' : label}
     </button>
   )
 }
@@ -955,8 +964,9 @@ let placed: {
   places: Map<string, QueuePlace>
 } | null = null
 
-function placesIn({ runs, doc, backend, contributions }: State): Map<string, QueuePlace> {
-  const plugins = contributions.entries
+function placesIn(state: State): Map<string, QueuePlace> {
+  const { runs, doc, backend } = state
+  const plugins = state.contributions.entries
   const answers = stepCheckAnswers()
   if (
     placed?.runs !== runs ||
@@ -971,7 +981,7 @@ function placesIn({ runs, doc, backend, contributions }: State): Map<string, Que
       const p = readImage(doc.nodes[r.node])
       const picture = p?.recipe ? time(p.recipe) : undefined
       const links = p ? stepChain(p) : []
-      const checks = p && links.length ? knownStepChecks(plugins, r.node, stepChecksKey(p, backend)) : undefined
+      const checks = p && links.length ? knownStepChecks(plugins, r.node, stepChecksKey(p, state)) : undefined
       const same = !!p && remakesSame(doc, r.node)
       if (r.state === 'running')
         return (
@@ -1087,6 +1097,28 @@ export function runsFree(info: BackendInfo, models: readonly string[]): boolean 
   })
 }
 
+/** The word for running again what failed as `run`; what its platform made and charged for already is no retry. */
+export const againLabel = (run: Extract<RunState, { state: 'failed' }>): string => (run.code === 'expired' ? '重新生成' : '重试')
+
+/** The word for having `lost`, a job its platform still has: waited for again, or fetched once it is done and paid for. */
+export const waitLabel = (lost: Pick<OpenRequest, 'unfetched'>): string => (lost.unfetched ? '取回结果' : '重新连接')
+export const waitTip = (lost: Pick<OpenRequest, 'unfetched' | 'outdated'>): string =>
+  `${lost.unfetched ? FETCHES_AGAIN : WAITS_AGAIN}${lost.outdated ? '，结果按提交时的提示词生成' : ''}`
+/** Why neither can be done while its platform's plugin is off. */
+export const awayTip = ({ platform }: OpenRequest): string => `「${platform ?? '平台'}」插件没有在运行`
+
+/** The button that does it, of class `look`. */
+export const WaitAgain = ({ lost, look }: { lost: OpenRequest; look: string }) =>
+  lost.away ? (
+    <Unavailable look={look} reason="off" why={awayTip(lost)}>
+      {waitLabel(lost)}
+    </Unavailable>
+  ) : (
+    <button className={look} data-tip={waitTip(lost)} onClick={() => void api.reconnect(lost.id).catch(act.failed)}>
+      {waitLabel(lost)}
+    </button>
+  )
+
 /**
  * The run button's word for the picture's state. One that matches its result is made again into more results beside
  * the ones it has, so it says it adds and how many of `recipe`'s pictures or clips (再生成 N 张, 再生成 N 段): 重新生成
@@ -1094,9 +1126,10 @@ export function runsFree(info: BackendInfo, models: readonly string[]): boolean 
  */
 export function runLabel(run: RunState | undefined, fresh: Freshness, recipe: Pick<Recipe, 'count' | 'output'>): string {
   // A failure of the edit steps is retried on its own (Failed); this button makes the picture again. A run the app was
-  // closed on did not fail, so making it again is no retry, and nor is it of a task on Google Colab (`onColab`).
-  if (run?.state === 'failed' && run.interrupted) return '重新生成'
-  if (run?.state === 'failed' && run.kind === 'generate' && !onColab(run)) return '重试'
+  // closed on did not fail, so making it again is no retry, unless some of its pictures are there and the button makes
+  // the others (`leftOf`); nor is it one of a task on Google Colab (`onColab`).
+  if (run?.state === 'failed' && run.kind === 'generate' && run.interrupted && leftOf(run, recipe.count) === recipe.count) return '重新生成'
+  if (run?.state === 'failed' && run.kind === 'generate' && !onColab(run)) return againLabel(run)
   if (fresh === 'empty') return '生成'
   if (isStale(fresh)) return '重新生成'
   return `再生成 ${recipe.count} ${recipe.output === 'video' ? '段' : '张'}`

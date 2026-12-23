@@ -2,6 +2,7 @@
  * One call to a provider: written from its template, signed in, sent, and its answer read; an error answer becomes a
  * message for the user, and a "too many requests" is waited out and tried again a few times.
  */
+import { subscribe } from 'node:diagnostics_channel'
 import type { CancelSignal, Json, Progress } from '@picreation/plugin-api'
 import type { ProviderCall, ProviderDefinition } from './definition.ts'
 import { render, select } from './template.ts'
@@ -50,14 +51,55 @@ export const MESSAGES = {
   // No number of seconds, as the call that makes a picture of a slow model is given longer; the kernel names the platform
   // in place of 平台 where it shows a run's failure.
   stalled: '平台长时间没有回应：检查网络或代理后重试',
+  expired: '任务已完成并计费，但结果已过期，无法取回',
+  missing: '平台已找不到这个任务，可能已经计费',
 }
+
+/** A call that failed: what the platform answered, or that it did not, which says what is known of a job it was about. */
+export class CallFailed extends Error {
+  override name = 'CallFailed'
+  /** The HTTP status of the answer; undefined when none came. */
+  readonly status: number | undefined
+  /** The platform never got the request, as no connection was made. */
+  readonly unsent: boolean
+
+  constructor(message: string, { status, cause, unsent = false }: { status?: number; cause?: unknown; unsent?: boolean } = {}) {
+    super(message, cause === undefined ? undefined : { cause })
+    this.status = status
+    this.unsent = unsent
+  }
+
+  /** Asked again later the platform may answer: it could not be reached, had trouble of its own or was asked too often. */
+  get passing(): boolean {
+    if ([MESSAGES.refused, MESSAGES.quota, MESSAGES.auth].includes(this.message)) return false
+    return this.status === undefined || this.status === 429 || this.status >= 500
+  }
+
+  /**
+   * The request makes nothing and costs nothing: the platform never got it, or said no. A platform that timed out (408),
+   * and a proxy or gateway that gave up on it (502, 504, Cloudflare's 52x), do not say whether it took the request.
+   */
+  get over(): boolean {
+    const { status } = this
+    return status === undefined ? this.unsent : ![408, 502, 504].includes(status) && (status < 520 || status > 530)
+  }
+}
+
+/** The errors connections were not made for: no address, nobody there, no proxy to go through, no safe connection. */
+const NOT_CONNECTED = new WeakSet<object>()
+// A reset says the same, as `fetch` reports it, before the request left and after; only undici tells here which it was.
+subscribe('undici:client:connectError', (message) => NOT_CONNECTED.add((message as { error: Error }).error))
+
+/** Whether `error`, a fetch's, says that the request never left, as no connection was made for it. */
+const neverConnected = (error: unknown): boolean => error instanceof Error && (NOT_CONNECTED.has(error) || neverConnected(error.cause))
 
 /**
  * Whether `message`, the error of a request a provider made, tells of the content, the account or the network rather
- * than of the definition: no change to it fixes a refusal, an empty balance, too many requests or no connection.
+ * than of the definition: no change to it fixes a refusal, an empty balance, too many requests, no connection or a
+ * result fetched too late.
  */
 export function outsideDefinition(message: string): boolean {
-  return [MESSAGES.refused, MESSAGES.quota, MESSAGES.busy, MESSAGES.unreachable, MESSAGES.stalled].includes(message)
+  return [MESSAGES.refused, MESSAGES.quota, MESSAGES.busy, MESSAGES.unreachable, MESSAGES.stalled, MESSAGES.expired].includes(message)
 }
 
 /** Whether `message`, the error of a request a provider made, says the request never reached the platform. */
@@ -89,9 +131,9 @@ export async function answered(
     return await transport.fetch(url, { ...init, signal: AbortSignal.any([signal as AbortSignal, late.signal]) })
   } catch (error) {
     if (signal.aborted) throw signal.reason
-    if (late.signal.aborted) throw new Error(MESSAGES.stalled, { cause: error })
+    if (late.signal.aborted) throw new CallFailed(MESSAGES.stalled, { cause: error })
     // What the system said, such as `connect ECONNREFUSED 127.0.0.1:9`, stays in the cause, which the plugin host logs.
-    throw new Error(MESSAGES.unreachable, { cause: error })
+    throw new CallFailed(MESSAGES.unreachable, { cause: error, unsent: neverConnected(error) })
   } finally {
     clearTimeout(timer)
   }
@@ -156,9 +198,12 @@ export async function build(
   return { url, init: { method: call.method ?? (body === undefined ? 'GET' : 'POST'), headers, ...(body === undefined ? {} : { body }) } }
 }
 
-/** An answer's body: JSON when it is, else its text, else null. */
-async function answerOf(response: Response): Promise<Json> {
-  const text = await response.text()
+/** An answer's body: JSON when it is, else its text, else null. One cut off on its way is no answer. */
+async function answerOf(response: Response, signal: CancelSignal): Promise<Json> {
+  const text = await response.text().catch((error: unknown) => {
+    if (signal.aborted) throw signal.reason
+    throw new CallFailed(MESSAGES.unreachable, { cause: error })
+  })
   if (!text) return null
   try {
     return JSON.parse(text) as Json
@@ -171,10 +216,22 @@ async function answerOf(response: Response): Promise<Json> {
 /** The provider's codes and message in an error answer. */
 export function said(definition: ProviderDefinition, answer: Json): { codes: string[]; message: string } {
   const codes = definition.errors.code.flatMap((p) => select(answer, p)).map(String)
-  const message =
+  const message = redact(
     definition.errors.message.flatMap((p) => select(answer, p)).find((v): v is string => typeof v === 'string' && v.length > 0) ??
-    (typeof answer === 'string' ? answer.slice(0, 300) : '')
+      (typeof answer === 'string' ? answer.slice(0, 300) : ''),
+  )
   return { codes, message }
+}
+
+/** Keep a provider's explanation without displaying credentials or signed result links it may have echoed. */
+export function redact(message: string): string {
+  return message
+    .replace(
+      /(["']?(?:api[_ -]?key|access[_ -]?token|token|authorization|password|secret)["']?\s*[:=]\s*)(?:(?:Bearer|Basic)\s+)?("[^"]*"|'[^']*'|[^\s,;]+)/gi,
+      '$1[已隐藏]',
+    )
+    .replace(/\b(Bearer|Basic)\s+[^\s,;]+/gi, '$1 [已隐藏]')
+    .replace(/https?:\/\/[^\s)\]}]+/gi, '链接[已隐藏]')
 }
 
 /** The message for a failure the provider reports with these codes, when they say what kind it is. */
@@ -196,9 +253,19 @@ function retryAfter(response: Response): number | undefined {
   return Number.isNaN(date) ? undefined : Math.max(0, (date - Date.now()) / 1000)
 }
 
+/** What a request that may cost money tells the app (`JobContext`), for each time it is sent. */
+export interface Paid {
+  sending(): Promise<void>
+  ended(): void
+  /** What the request makes comes with its answer alone: there is no job to ask the platform about after. */
+  once: boolean
+  /** The run's own signal, which ends the wait between two tries at once, where one half sent is let finish. */
+  signal: CancelSignal
+}
+
 /**
- * Sends a request and answers its JSON, or throws what went wrong in words for the user. A call `aboutKey` holds
- * nothing but the key, such as the balance: only the statuses the definition lists in `keyRefused` say the key was
+ * Sends a request and answers its JSON, or throws what went wrong in words for the user (`CallFailed`). A call `aboutKey`
+ * holds nothing but the key, such as the balance: only the statuses the definition lists in `keyRefused` say the key was
  * refused there, so that another refusal, such as a key without a scope or a wrong address, does not count as one.
  */
 export async function send(
@@ -206,30 +273,49 @@ export async function send(
   transport: Transport,
   request: { url: URL; init: RequestInit },
   signal: CancelSignal,
-  { progress, aboutKey = false, answerMs }: { progress?: (progress: Progress) => void; aboutKey?: boolean; answerMs?: number } = {},
+  {
+    progress,
+    aboutKey = false,
+    answerMs,
+    paid,
+  }: { progress?: (progress: Progress) => void; aboutKey?: boolean; answerMs?: number; paid?: Paid } = {},
 ): Promise<Json> {
   for (let attempt = 1; ; attempt++) {
-    const response = await answered(transport, request.url, request.init, signal, answerMs)
-    const answer = await answerOf(response)
-    if (response.ok) return answer
-    const { codes, message } = said(definition, answer)
-    const kind = known(definition, codes)
-    if (kind) throw new Error(kind)
-    const { status } = response
-    if (status === 402) throw new Error(MESSAGES.quota)
-    if ((aboutKey ? definition.keyRefused : [401, 403]).includes(status)) throw new Error(MESSAGES.auth)
-    const asked = retryAfter(response)
-    if (status === 429 || (status === 503 && asked !== undefined)) {
-      // Without a Retry-After, back off exponentially, as the providers' guides ask.
-      const seconds = asked ?? 2 ** (attempt - 1)
-      if (attempt >= ATTEMPTS || seconds > LONGEST_WAIT) throw new Error(MESSAGES.busy)
-      progress?.({ phase: `请求过多，${Math.ceil(seconds)} 秒后重试` })
-      await transport.wait(seconds * 1000, signal)
-      continue
+    await paid?.sending()
+    let failure: CallFailed
+    let asked: number | undefined
+    try {
+      const response = await answered(transport, request.url, request.init, signal, answerMs)
+      const answer = await answerOf(response, signal)
+      if (response.ok) return answer
+      asked = retryAfter(response)
+      failure = new CallFailed(refusal(definition, response.status, answer, aboutKey), { status: response.status })
+    } catch (error) {
+      if (!(error instanceof CallFailed)) throw error
+      failure = error
     }
-    const detail = message ? `：${message}` : ''
-    throw new Error(
-      status >= 500 ? `平台暂时无法处理请求，稍后重试（状态码 ${status}）${detail}` : `平台拒绝了请求（状态码 ${status}）${detail}`,
-    )
+    const { status } = failure
+    // A platform that broke down over the picture itself, giving no reason, may have made it and charged for it.
+    const unclear = paid?.once === true && status === 500 && failure.passing
+    if (failure.over && !unclear) paid?.ended()
+    const later = failure.message === MESSAGES.busy || (status === 503 && asked !== undefined)
+    if (!later) throw failure
+    // Without a Retry-After, back off exponentially, as the providers' guides ask.
+    const seconds = asked ?? 2 ** (attempt - 1)
+    if (attempt >= ATTEMPTS || seconds > LONGEST_WAIT) throw new CallFailed(MESSAGES.busy, status === undefined ? {} : { status })
+    progress?.({ phase: `请求过多，${Math.ceil(seconds)} 秒后重试` })
+    await transport.wait(seconds * 1000, paid?.signal ?? signal)
   }
+}
+
+/** What an answer with an error `status` says, in words for the user. */
+function refusal(definition: ProviderDefinition, status: number, answer: Json, aboutKey: boolean): string {
+  const { codes, message } = said(definition, answer)
+  const kind = known(definition, codes)
+  if (kind) return kind
+  if (status === 402) return MESSAGES.quota
+  if ((aboutKey ? definition.keyRefused : [401, 403]).includes(status)) return MESSAGES.auth
+  if (status === 429) return MESSAGES.busy
+  const detail = message ? `：${message}` : ''
+  return status >= 500 ? `平台暂时无法处理请求，稍后重试（状态码 ${status}）${detail}` : `平台拒绝了请求（状态码 ${status}）${detail}`
 }

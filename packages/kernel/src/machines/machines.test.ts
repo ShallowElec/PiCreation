@@ -38,7 +38,7 @@ import type { MachineCaller, MachineRecord } from './machine'
 import { Machines } from './machines'
 import { MachineModels } from './models'
 import { SshHome } from './ssh'
-import { LOCAL_LANE } from '../runs'
+import { LOCAL_LANE, RunFailure } from '../runs'
 
 const TOKEN = 'client-token'
 const MODEL = 'moss-image-sft'
@@ -564,6 +564,8 @@ it.each([
           blocked: (recipe, account) => c.backends.blocked(recipe, account),
           offering: (account) => c.backends.info(account),
           laneOf: () => LOCAL_LANE,
+          platforms: { platformOf: () => null, holds: () => false, query: async () => 'unknown' },
+          running: () => true,
           steps: { contribution: () => null, settingsProblem: () => null, check: async () => [], run: async () => undefined },
           task: () => Promise.reject(new Error('no task here')),
           checkTask: () => Promise.reject(new Error('no task here')),
@@ -581,6 +583,7 @@ it.each([
           llmSpent: () => undefined,
           spent: () => undefined,
           save: () => undefined,
+          openRequests: () => undefined,
           error: (e) => expect.fail(String(e)),
         },
         () => 'n1',
@@ -1701,6 +1704,7 @@ type Liar = Awaited<ReturnType<typeof lyingWorker>>
 async function lyingWorker(
   outputs: unknown[],
   gpuSeconds = 1,
+  terminal?: Record<string, unknown>,
 ): Promise<{
   url: string
   fetched: string[]
@@ -1762,6 +1766,7 @@ async function lyingWorker(
         type: 'done',
         outputs: outputs.map((o) => ({ ...(o as object), sha256, size: bytes.length })),
         gpuSeconds,
+        ...terminal,
       }
       return res.writeHead(200, { 'content-type': 'text/event-stream' }).end(`event: job\ndata: ${JSON.stringify(done)}\n\n`)
     }
@@ -1785,6 +1790,39 @@ async function lyingWorker(
     },
   }
 }
+
+it.each([
+  ['out_of_memory', 'out_of_memory'],
+  ['new_worker_code', 'engine_error'],
+])('keeps a worker failure with category %s readable without local GPU fixes', async (code, expected) => {
+  const c = await client()
+  const liar = await lyingWorker([], 1, { seq: 0, at: 0, type: 'failed', reason: '显存不足', code, said: 'CUDA oom', gpuSeconds: 1 })
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    await added(c)
+    const error = await generate(c, job(1)).done.catch((error: unknown) => error)
+    expect(error).toBeInstanceOf(RunFailure)
+    expect(error).toMatchObject({ message: '显存不足', code: expected, said: 'CUDA oom', fixes: [] })
+  } finally {
+    await liar.close()
+  }
+})
+
+it('hands on what a picture made on a machine did not follow of its request', async () => {
+  const c = await client()
+  const liar = await lyingWorker([{ kind: 'image', mime: 'image/png', width: 64, height: 64, index: 0 }], 1, {
+    note: 'ControlNet 没有生效',
+  })
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    await added(c)
+    const { ran, done } = generate(c, job(1))
+    await done
+    expect(ran.made).toMatchObject([{ note: 'ControlNet 没有生效' }])
+  } finally {
+    await liar.close()
+  }
+})
 
 it('refuses what a worker made under a path of its own, writing nothing anywhere', async () => {
   const c = await client()

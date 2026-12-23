@@ -38,7 +38,7 @@ export function takesForms(capabilities: ClientCapabilities | undefined): boolea
   return elicitation !== undefined && (elicitation.form !== undefined || elicitation.url === undefined)
 }
 
-const list = (costs: Cost[]) => sumCosts(costs).map(money).join(' + ')
+const list = (costs: Cost[], unpriced = false) => [...sumCosts(costs).map(money), ...(unpriced ? ['价格未知'] : [])].join(' + ')
 
 /** `detail` as lines of the form's message, which is plain text. */
 function lines(detail: AskDetail): string[] {
@@ -52,7 +52,13 @@ function lines(detail: AskDetail): string[] {
     case 'steps':
       return detail.steps.map((step) => `· ${step.text}${step.cost?.length ? `（${list(step.cost)}）` : ''}`)
     case 'costs':
-      return [...detail.rows.map((row) => `${row.label}：${list(row.cost)}`), `合计：${list(detail.total)}`]
+      return [
+        ...detail.rows.map((row) => `${row.label}：${list(row.cost, row.unpriced)}`),
+        `合计：${list(
+          detail.total,
+          detail.rows.some((row) => row.unpriced),
+        )}`,
+      ]
     case 'image':
       // A project picture is a file on this machine, which the client has no way to show.
       return ['（附有一张图，打开 PiCreation 可以看到）']

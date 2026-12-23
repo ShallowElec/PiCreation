@@ -15,7 +15,10 @@ import { explainIssues } from './issues'
  * unread, an exporter's recipe as text other tools read, the failure of a run too little GPU memory was free for,
  * models of several files offered as one download, a model file's header, the grid of a model's sizes, why a model
  * cannot run on the machine, an engine that wants its pictures upright and opaque, the task `camera-angle`, which way a
- * program failed to start, and the most memory a card may have whose driver does not say. 0.7.3 adds whether an importer keeps what it reads.
+ * program failed to start, the most memory a card may have whose driver does not say, what a result did not follow of its
+ * request (`Made.note`), and for what a request to a platform costs: the platform's page of jobs, a note before the
+ * request leaves and once it is over, how its job stands, and a run that is no longer watched though not cancelled. 0.7.3
+ * adds whether an importer keeps what it reads, and a failure's code for a job whose result came too late.
  */
 export const API_VERSION = '0.7.3'
 

@@ -7,6 +7,7 @@ import {
   levelOf,
   money,
   offersFor,
+  QUALITY_LEVELS,
   readImage,
   sameFamily,
   type Provenance,
@@ -19,6 +20,20 @@ import type { Names } from '@picreation/kernel/shared/sweep'
 
 /** Tier `tier` of `model` by its 质量 level's name, as its model maps it; the id itself for one that is no level. */
 export const tierName = (tier: string, model?: Pick<ModelChoice, 'levels'>): string => levelOf(tier, model) ?? tier
+
+/**
+ * Whether `model` has no 质量 `tier`, as of a recipe made where it did: on another graphics card, or with an older
+ * catalog. The kernel refuses such a run (`fitBlocker`).
+ */
+export const lacksTier = (model: Pick<ModelChoice, 'tiers'> | undefined, tier: string): boolean =>
+  !!model?.tiers.length && !model.tiers.includes(tier)
+
+/** The highest 质量 `model` has, by its tier id; undefined for a model without any. */
+export const bestTier = (model: Pick<ModelChoice, 'tiers' | 'levels'>): string | undefined =>
+  QUALITY_LEVELS.flatMap(({ name }) => model.tiers.find((t) => levelOf(t, model) === name) ?? []).at(-1)
+
+/** What a click that puts a recipe at `tier` of `model` says. */
+export const toTier = (tier: string, model: Pick<ModelChoice, 'levels'>): string => `改为${tierName(tier, model)}质量`
 
 /** The 质量 a pick of a model is at, as its chip says it; none for a model with one tier, or one no backend offers. */
 export function pickTier(backend: Pick<BackendInfo, 'models'>, pick: Pick<Recipe, 'model' | 'tier'>): string | undefined {

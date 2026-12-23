@@ -385,6 +385,23 @@ describe('ProcessSupervisor', () => {
     expect(out).toEqual(heard)
   })
 
+  it.each([
+    ['linux', 'lines 意外退出，可能是内存不足（信号 SIGKILL）'],
+    ['darwin', 'lines 已退出（信号 SIGKILL）'],
+  ])('a program killed on %s by something else ends as 「%s」', async (platform, why) => {
+    const own = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { value: platform })
+    try {
+      const program = start().supervise(A, 'h', lines())
+      await program.ready()
+      const ended = new Promise<Error>((resolve) => program.onExit(resolve))
+      process.kill(program.info().pid!, 'SIGKILL')
+      expect((await ended).message).toBe(why)
+    } finally {
+      Object.defineProperty(process, 'platform', own)
+    }
+  })
+
   it('a failure keeps only the start of each long stderr line', async () => {
     await writeFile(join(dir, 'long.mjs'), "console.error('x'.repeat(100_000)); process.exit(1)")
     const program = start().supervise(A, 'h', {

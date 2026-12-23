@@ -12,6 +12,7 @@ import {
   type Cost,
   type DownloadInfo,
   type JobState,
+  type JobStatus,
   type Json,
   type Kind,
   type Made,
@@ -42,7 +43,9 @@ import { READY_TIMEOUT_MS, type ProcessSupervisor } from './processes'
 import type { PythonEnvs } from './pythonEnvs'
 import { discoverPlugins, fileInside, type FoundPlugin, type PluginProblem } from './plugins'
 import type { PrefsStore } from './prefs'
+import { PluginGone } from './runs'
 import { newer } from './runtimes'
+import { shownSaid } from './said'
 import { OWNER } from './auth'
 import { KeychainNeeded, type SecretStore, type Secrets, type Vault } from './secrets'
 import type { KeyVault } from './ssh/keys'
@@ -63,6 +66,7 @@ import { APP } from './shared/nodeTypes'
 import type { PersonPlugin } from './shared/calls/worker'
 import type { NetSettings } from './shared/models'
 import { KernelError } from './shared/rpc'
+import { costSchema } from './shared/steps'
 import { MACHINE_KINDS } from './worker'
 
 /** A plugin event's payload as JSON, at most: an event says where the plugin stands, and pictures belong in assets. */
@@ -73,6 +77,8 @@ const EVENT_GAP_MS = 50
 const MAX_WAITING_BYTES = 1024 * 1024
 /** A topic names what an event is about, such as `job`, not one per item: that is what the payload is for. */
 const MAX_TOPIC_LENGTH = 128
+/** The most of a run's note that is kept: a card shows one line of it. */
+const MAX_NOTE_LENGTH = 200
 
 /** A local backend's check may first start its engine, which has READY_TIMEOUT_MS to come up, then check as usual. */
 const CHECK_TIMEOUT_MS = READY_TIMEOUT_MS + INVOKE_TIMEOUT_MS
@@ -95,6 +101,82 @@ const HINT_MIN_LENGTH = 12
 const RESTARTS_ENGINE = new Set<LibraryMethod>(['use', 'remove'])
 
 const JSON_VALUE = z.json()
+const STATUS = z.enum(['running', 'completed', 'failed', 'unknown']) satisfies z.ZodType<JobStatus>
+
+/** Values returned by a plugin cross a process boundary, so their TypeScript declarations cannot make them safe here. */
+const COST = costSchema.passthrough()
+/** A field a result can do without: one that is not what it should be is left out, as what was made is paid for. */
+const spared = <T extends z.ZodType>(type: T) => type.optional().catch(undefined)
+const OUTPUT = z.discriminatedUnion('kind', [
+  z
+    .object({ kind: z.literal('image'), file: z.string(), mime: z.string(), width: z.number().finite(), height: z.number().finite() })
+    .passthrough(),
+  z
+    .object({
+      kind: z.literal('video'),
+      file: z.string(),
+      mime: z.string(),
+      width: z.number().finite(),
+      height: z.number().finite(),
+      duration: z.number().finite(),
+      fps: z.number().finite(),
+      poster: spared(z.string()),
+    })
+    .passthrough(),
+  z.object({ kind: z.literal('audio'), file: z.string(), mime: z.string(), duration: z.number().finite() }).passthrough(),
+])
+const CHECK_RESULT = z
+  .object({ ok: z.boolean(), reason: z.string().optional(), seconds: z.number().nonnegative().optional(), cost: COST.optional() })
+  .passthrough()
+const MADE = z
+  .object({
+    outputs: z.array(OUTPUT),
+    seed: spared(z.int()),
+    cost: spared(COST),
+    gpuSeconds: spared(z.number().nonnegative()),
+    note: spared(z.string().trim()),
+  })
+  .passthrough()
+const PROGRESS = z
+  .object({
+    fraction: z.number().min(0).max(1).optional(),
+    phase: z.string().optional(),
+    etaSeconds: z.number().nonnegative().optional(),
+    preview: z.boolean().optional(),
+  })
+  .passthrough()
+
+function invalidBackendReply(part: string): Error {
+  return new Error(`引擎${part}返回的数据无效`)
+}
+
+function checkedCheckResult(value: unknown): CheckResult {
+  const parsed = CHECK_RESULT.safeParse(value)
+  if (!parsed.success) throw invalidBackendReply('检查')
+  return parsed.data
+}
+
+function checkedMade(value: unknown, part: string): Made {
+  const parsed = MADE.safeParse(value)
+  if (!parsed.success) throw invalidBackendReply(part)
+  return parsed.data
+}
+
+function checkedProgress(value: unknown): Progress | undefined {
+  const parsed = PROGRESS.safeParse(value)
+  return parsed.success ? parsed.data : undefined
+}
+
+/** `value` as the JSON a job's state is kept as, which leaves out what JSON has no word for; undefined when it is none. */
+function jobState(value: unknown): JobState | undefined {
+  try {
+    const text = JSON.stringify(value) as string | undefined
+    return text === undefined ? undefined : (JSON.parse(text) as JobState)
+  } catch {
+    // A cycle, a BigInt or nesting too deep, as in `jsonBytes`: not JSON, which is the answer.
+    return undefined
+  }
+}
 
 /**
  * Whether plugin `plugin`'s credentials are a person's: it declares backends and each is turned on and has said it
@@ -188,6 +270,8 @@ export interface PluginManagerOptions {
   served?: boolean
   /** The open project's folder, whose pictures go to plugins by path; null while none is open. */
   project(): string | null
+  /** The folders whose names say whose they are, which no page reads in an engine's words (`HostEvents.ownFolders`). */
+  ownFolders(): string[]
   /** Which plugins an agent wrote need repair, which their settings show. */
   health?: Pick<ProviderHealth, 'failing' | 'forget'>
   /** Where the kernel makes the folders of the calls it hands to plugins. */
@@ -312,6 +396,7 @@ export class PluginManager {
       library: (backend, state) => backends.library(backend, state),
       status: () => options.changed(this.info()),
       log: (source, level, message) => logs.add(source, level, message),
+      ownFolders: options.ownFolders,
       shared: () => ({ models: { dir: library.dir, models: library.list() }, downloads: queue.list(), proxy: options.net().proxy }),
       api: async (plugin, method, args, call, during) => api.call({ ...this.#caller(plugin, call), ...during }, method, args),
       emit: (plugin, topic, payload) => this.#emit(plugin, topic, payload),
@@ -331,26 +416,61 @@ export class PluginManager {
       const waking = plugin === undefined ? undefined : this.#wake(plugin)
       if (waking) await waking
       const host = plugin === undefined ? undefined : this.#hosts.get(plugin)
-      if (!host) throw new Error(`引擎「${declared?.name ?? backend}」的插件没有运行`)
+      if (!host) throw new PluginGone(`引擎「${declared?.name ?? backend}」的插件没有运行`)
       return use(host)
     }
     // The targets a backend's plugin registers for it in its process: `backend:<id>` and, with a library, `library:<id>`.
     this.#calls = {
       check: async (backend, request, credentials) =>
-        (await onHost(backend, (host) =>
-          host.invoke(`backend:${backend}`, 'check', [request, credentials], { timeoutMs: CHECK_TIMEOUT_MS }),
-        )) as CheckResult,
-      generate: async (backend, request, { credentials, signal, progress, submitted, state }) => {
-        const [method, args] = state === undefined ? ['generate', [request, credentials]] : ['resume', [request, credentials, state]]
+        checkedCheckResult(
+          await onHost(backend, (host) =>
+            host.invoke(`backend:${backend}`, 'check', [request, credentials], { timeoutMs: CHECK_TIMEOUT_MS }),
+          ),
+        ),
+      query: async (backend, state, credentials) => {
+        const answer = await onHost(backend, (host) => host.invoke(`backend:${backend}`, 'query', [state, credentials]))
+        const result = STATUS.safeParse(answer)
+        if (!result.success) throw invalidBackendReply('任务状态')
+        return result.data
+      },
+      generate: async (backend, request, { credentials, signal, progress, submitted, state, paid }) => {
+        const resuming = state !== undefined
+        const [method, args] = resuming ? ['resume', [request, credentials, state]] : ['generate', [request, credentials]]
+        let progressError: Error | undefined
         const made = await onHost(backend, (host) =>
           host.invoke(`backend:${backend}`, method, args, {
             // A run may take as long as it takes; the user sees its progress and can cancel it.
             timeoutMs: null,
             signal,
-            progress: (kind, value) => (kind === 'submitted' ? submitted(value as JobState) : progress(value as Progress)),
+            cloud: !!paid,
+            progress: (kind, value) => {
+              if (kind === 'ended') return paid?.ended()
+              if (kind === 'sending') {
+                const cost = COST.safeParse(value)
+                return paid?.sending(cost.success ? cost.data : undefined)
+              }
+              if (kind === 'submitted') {
+                const state = jobState(value)
+                if (state !== undefined) submitted(state)
+                else progressError = invalidBackendReply('提交状态')
+                return undefined
+              }
+              if (signal.aborted) return undefined
+              const checked = checkedProgress(value)
+              if (checked) progress(checked)
+              else progressError = invalidBackendReply('进度')
+              return undefined
+            },
           }),
         )
-        return made as Made
+        const result = checkedMade(made, resuming ? '恢复任务' : '生成结果')
+        if (progressError) {
+          // A bad progress event must not discard a finished picture the person already paid for.
+          if (!result.outputs.length) throw progressError
+          this.#o.logs.add('kernel', 'warn', `${backend} ${progressError.message}`)
+        }
+        // It is kept with the result, so it goes wherever the project does. One too long is no reason to lose the picture.
+        return result.note ? { ...result, note: shownSaid(result.note, this.#o.ownFolders()).slice(0, MAX_NOTE_LENGTH) } : result
       },
       describe: async (backend, request) =>
         (await onHost(backend, (host) => host.invoke(`backend:${backend}`, 'describe', [request]))) as RequestDescription | null,

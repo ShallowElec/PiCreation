@@ -149,6 +149,14 @@ export const NO_VIDEO = blockedTip('uninstalled', '没有能生成视频的模�
 export const ASK_TO_EDIT = blockedTip('viewer', '向所有者申请编辑')
 
 /**
+ * What running again does while a platform still has a job that was lost, or that is done and could not be stored, and
+ * what ordering another in its place does.
+ */
+export const WAITS_AGAIN = '继续等待已提交的任务，不会再次计费'
+export const FETCHES_AGAIN = '取回已完成的结果，不会再次计费'
+export const ORDERS_AGAIN = '提交新的任务，会再次计费'
+
+/**
  * A state of the set on something that is no control of its own, such as an option to pick: its icon and word, with
  * the tip of the word and why.
  */

@@ -296,10 +296,17 @@ async function end(l: Launched, stop: ProcessSpec['stop'], log: (message: string
   await within(l.ended, GONE_MS)
 }
 
-/** Why `name` ended, for the user. */
+/**
+ * Whether a program that ended with `signal`, which the app did not send, probably ran out of the computer's memory: on
+ * Linux a SIGKILL is nearly always the system taking it back. Windows and macOS do not tell.
+ */
+export const lacksMemory = (signal: unknown): boolean => signal === 'SIGKILL' && process.platform === 'linux'
+
+/** Why `name` ended by itself, for the user. */
 function endedText(name: string, { code, signal, error }: Outcome): string {
   if (error) return `${name} 无法启动：${error.message}`
-  return `${name} 已退出（${signal ? `信号 ${signal}` : `代码 ${code}`}）`
+  const why = signal ? `信号 ${signal}` : `代码 ${code}`
+  return lacksMemory(signal) ? `${name} 意外退出，可能是内存不足（${why}）` : `${name} 已退出（${why}）`
 }
 
 /** `message` with the lines that say why, as a failure carries them. */

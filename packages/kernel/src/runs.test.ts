@@ -189,7 +189,7 @@ describe('RunQueue', () => {
     const { runs, states, settle } = queue()
     const retry = { cost: { amount: 0.04, currency: 'USD' }, places: {} }
     const instead = { to: 'fal', places: {} }
-    runs.add('a', () => Promise.reject(new RunFailure('「fal」已涨价', [], undefined, { retry, instead })), LOCAL_LANE)
+    runs.add('a', () => Promise.reject(new RunFailure('「fal」已涨价', { retry, instead })), LOCAL_LANE)
     await settle()
     const again = queue()
     for (const failure of runs.failures()) again.runs.restore(failure)
@@ -230,10 +230,37 @@ describe('RunQueue', () => {
     expect(began).toEqual(order)
   })
 
+  it('keeps the category of a failed run and what its engine said on screen and across a restart without replaying its fixes', async () => {
+    const { runs, states, settle } = queue()
+    const free: Fix = { label: '释放显存', action: { kind: 'free', plugin: 'other' } }
+    runs.add('a', () => Promise.reject(new RunFailure('显存不足', { fixes: [free], code: 'out_of_memory', said: 'CUDA oom' })), LOCAL_LANE)
+    await settle()
+    expect(states()[0]).toMatchObject({ code: 'out_of_memory', said: 'CUDA oom', fixes: [{ label: free.label }] })
+    const next = queue()
+    for (const failure of runs.failures()) next.runs.restore(failure)
+    expect(next.states()).toEqual([
+      { node: 'a', state: 'failed', kind: 'generate', message: '显存不足', code: 'out_of_memory', said: 'CUDA oom' },
+    ])
+  })
+
+  it.each([
+    ['', false, '磁盘空间不足，腾出空间后重试'],
+    [' of a server, whose owner is to make room', true, '服务器磁盘空间不足，请所有者腾出空间'],
+  ])(
+    'says that the disk%s is full where a run fails on that, not the system’s words, which name a file',
+    async (_, accountNeeded, message) => {
+      const full = Object.assign(new Error("ENOSPC: no space left on device, write '/home/me/x.png'"), { code: 'ENOSPC' })
+      const runs = new RunQueue({ job: () => () => Promise.reject(full), changed: () => undefined, accountNeeded })
+      runs.start(['a'], 'generate', { actor: 'user', account: 'bob' })
+      await vi.waitUntil(() => runs.states()[0]?.state === 'failed')
+      expect(runs.states()).toMatchObject([{ message }])
+    },
+  )
+
   it('lists the fixes a failure comes with by their labels, and keeps their actions until the node runs again', async () => {
     const { runs, states, settle } = queue()
     const free: Fix = { label: '释放「ComfyUI」占用的 3.0 GB 并重试', action: { kind: 'free', plugin: 'picreation.backend-comfyui' } }
-    runs.add('a', () => Promise.reject(new RunFailure('显存不足', [free])), LOCAL_LANE)
+    runs.add('a', () => Promise.reject(new RunFailure('显存不足', { fixes: [free] })), LOCAL_LANE)
     await settle()
     expect(states()).toEqual([{ node: 'a', state: 'failed', kind: 'generate', message: '显存不足', fixes: [{ label: free.label }] }])
     expect(runs.fix('a', 0)).toEqual({ kind: 'generate', fix: free })
@@ -377,7 +404,10 @@ describe('RunQueue', () => {
         job: () =>
           refused
             ? '编辑步骤不能用于声音'
-            : () => Promise.reject(new RunFailure('演示引擎只能读取 PNG 图片', [], { id: 's', input: picture, call: callOf(before.now) })),
+            : () =>
+                Promise.reject(
+                  new RunFailure('演示引擎只能读取 PNG 图片', { step: { id: 's', input: picture, call: callOf(before.now) } }),
+                ),
         changed: (s) => lists.push(s.some((r) => r.state === 'failed')),
         steps: () => chain(picture, [doc.now], doc.outputs),
       })
