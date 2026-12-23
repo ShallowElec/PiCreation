@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
+import { encodeMp4 } from '../../../plugins/fake-backend/host/mp4.ts'
 import type {
   Cost,
   EditStepContribution,
@@ -17,6 +18,7 @@ import type {
 } from '@picreation/plugin-api'
 import type { Actor, ProjectDocument } from '@picreation/core'
 import type { RunState, SaveState } from './shared/api'
+import { filmId } from './shared/film'
 import { VIEW } from './shared/savedView'
 import { TEXT, TEXT_OUT, type TextMode } from './shared/text'
 import {
@@ -82,7 +84,17 @@ const llmCall = (amount: number): LedgerEntry => ({
 })
 /** What a PNG starts with, its signature and its header chunk, which is as much of one as is looked at here. */
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, ...new Uint8Array(17)]
-const picture = () => Uint8Array.of(...PNG, Math.random() * 255, Math.random() * 255)
+let pictures = 0
+/** A different file each time: the session counts two equal ones as one result. */
+const picture = () => Uint8Array.of(...PNG, ++pictures, pictures >> 8)
+
+/** A video file of `frames` pictures, 24 a second, by its path. */
+async function mp4(name: string, frames: number): Promise<string> {
+  const path = join(dir, name)
+  const frame = new Uint8Array(16 * 16 * 4)
+  await writeFile(path, encodeMp4(Array<Uint8Array>(frames).fill(frame), 16, 16, 24))
+  return path
+}
 
 /** Edit step kinds: one that costs ¥0.5 a run, as on a cloud model, one that cannot run, and one that is free. */
 const PAID = 'test.steps:upscale'
@@ -138,7 +150,7 @@ const backends: SessionBackends = {
       if (width * height > 4e6) throw new Error('显存不足')
       for (let i = hooks.from?.index ?? 0; i < count; i++) {
         const file = join(dir, `made-${i}.png`)
-        await writeFile(file, Uint8Array.of(...PNG, i, Math.random() * 255))
+        await writeFile(file, picture())
         await hooks.made(i, {
           outputs: [{ kind: 'image', file, mime: 'image/png', width, height }],
           seed: (seed ?? 0) + i,
@@ -319,6 +331,18 @@ describe('Session', () => {
     const saved = JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))
     expect(saved.document.nodes['story/episode-1'].params.script).toBe('潮声')
   })
+
+  it('has a card of a shot keep its words when undoing what added the shot takes that away', async () => {
+    const { session, create } = await open()
+    const words = { source: '', people: '', scene: '', sound: '', duration: '', references: '', imageIds: [] }
+    const shots = [{ id: 's1', number: '1', action: '渡轮靠岸', ...words }]
+    const args = { put: [{ id: 'story/episode-1', params: { title: '', script: '', shots } }], remove: [] }
+    session.execute({ command: 'film.save', args }, pageOf('a'))
+    const id = create({ ...params({ prompt: '' }), shotId: 's1' })
+    session.bus.undoByActor('user:a', { actor: 'user:a' })
+    expect(readImage(session.bus.document.nodes[id])?.recipe?.prompt).toBe('渡轮靠岸')
+  })
+
   it('tells the pages a burst of changes is being saved, then once that the file has them all', async () => {
     const { session, create, saves } = await open()
     create(params())
@@ -570,6 +594,25 @@ describe('Session', () => {
     expect({ runs: session.runs.states(), seeded: result && 'seed' in result }).toEqual({ runs: [], seeded: false })
   })
 
+  it.each([
+    ['by its file, not by what the engine tells', 2, 49 / 24],
+    ['as the engine tells where that is a frame more', 50 / 24, 50 / 24],
+  ])('keeps how long a video a run made lasts %s', async (_, duration, seconds) => {
+    const made = async () => {
+      const file = await mp4('made.mp4', 49)
+      return { kind: 'video' as const, file, mime: 'video/mp4', width: 16, height: 16, duration, fps: 24 }
+    }
+    const filming: SessionBackends = {
+      ...backends,
+      runner: () => ({ generate: async (_, hooks) => hooks.made(0, { outputs: [await made()] }) }),
+    }
+    const { session, create, idle } = await open(APP_NODE_TYPES, filming)
+    const id = create(params({ output: 'video', count: 1 }))
+    session.generate([id])
+    await idle()
+    expect(readImage(session.bus.document.nodes[id])?.results[0]?.duration).toBeCloseTo(seconds, 2)
+  })
+
   /** Picture `海报`, whose second result is a video, wired into `b` as 构图 while it shows its first, a picture. */
   async function posterInto(session: Session, create: (p: ImageParams) => string, b: string) {
     const video = { kind: 'video' as const, asset: `${'1'.repeat(64)}.mp4`, width: 40, height: 30, duration: 5, fps: 24 }
@@ -730,6 +773,14 @@ describe('Session', () => {
     expect(prompts).toEqual([['雾中灯塔，水彩，柔和的光'], ['海边的小屋，水彩，柔和的光'], ['山间小路，水彩，柔和的光']])
   })
 
+  /** Has the storyboard's shot s1 say `action`. */
+  const writeShot = (session: Session, action: string) => {
+    const empty = { number: '', source: '', people: '', scene: '', sound: '', duration: '', references: '', imageIds: [] }
+    const story = { title: '', script: '', shots: [{ id: 's1', action, ...empty }] }
+    const args = { put: [{ id: filmId('story', 'episode-1'), params: story }], remove: [] }
+    const written = session.execute({ command: 'film.save', args }, undefined)
+    if (!written.ok) throw new Error(written.message)
+  }
   /** Text `words` made in `session`'s project, by its id. */
   const textIn = (session: Session, words: string) => {
     const made = session.execute(
@@ -781,6 +832,39 @@ describe('Session', () => {
       expect(readImage(session.bus.document.nodes[id])?.results.map((r) => r.made?.ownPrompt)).toEqual([kept])
     },
   )
+
+  it('runs a card of a shot with the shot’s words, and again with the new ones, which marked it out of date', async () => {
+    const { session, create, idle } = await open()
+    const id = create({ ...params({ prompt: '', count: 1 }), shotId: 's1' })
+    const run = async () => {
+      session.runs.start([id])
+      await idle()
+      return readImage(session.bus.document.nodes[id])?.results.at(-1)?.made?.recipe.prompt
+    }
+    writeShot(session, '海鸥掠过水面')
+    expect([await run(), freshness(session.bus.document, id)]).toEqual(['海鸥掠过水面', 'fresh'])
+    writeShot(session, '渡轮靠岸')
+    expect(freshness(session.bus.document, id)).toBe('stale-recipe')
+    expect([await run(), freshness(session.bus.document, id)]).toEqual(['渡轮靠岸', 'fresh'])
+  })
+
+  it.each([
+    ['follows the shot again while it still says the same', '海鸥掠过水面', false, ''],
+    ['follows the shot again under a text that joined its words', '海鸥掠过水面', true, ''],
+    ['has them as its own once the shot says something else', '渡轮靠岸', false, '海鸥掠过水面'],
+    ['has them as its own, without those of a text that joined them, once the shot says something else', '渡轮靠岸', true, '海鸥掠过水面'],
+  ])('a card given back what a result was made with by the words of its shot %s', async (_, says, fed, prompt) => {
+    const { session, create, idle } = await open()
+    const id = create({ ...params({ prompt: '', count: 1 }), shotId: 's1' })
+    writeShot(session, '海鸥掠过水面')
+    if (fed) session.execute({ command: 'edge.connectText', args: { from: textIn(session, '水彩'), to: id, mode: 'after' } }, undefined)
+    session.runs.start([id])
+    await idle()
+    writeShot(session, says)
+    session.execute({ command: 'image.setRecipe', args: { id, recipe: { prompt: '狗' } } }, undefined)
+    const [result] = readImage(session.bus.document.nodes[id])!.results
+    expect(ownRecipe(session.bus.document, id, result!.made!).prompt).toBe(prompt)
+  })
 
   it.each<[string, TextMode | undefined, string, string]>([
     ['joining before its prompt joins the next one before its own', 'before', '水彩', '水彩，狗'],
@@ -2385,24 +2469,18 @@ describe('Session', () => {
     })
 
     it('runs a video’s steps on the video and shows the video a step makes, with its length, rate and poster', async () => {
-      /** A file the project takes for an MP4: an `ftyp` box first. */
-      const mp4 = async (name: string) => {
-        const path = join(dir, name)
-        await writeFile(path, Uint8Array.of(0, 0, 0, 24, ...new TextEncoder().encode(`ftypisom${name}`)))
-        return path
-      }
       const read: StepInput[] = []
       const trim: MakeStep = async (s, input) => {
         read.push(input)
         const poster = join(dir, 'poster.png')
         await writeFile(poster, picture())
         return {
-          made: { outputs: [{ path: await mp4('cut.mp4'), kind: 'video', width: 96, height: 64, duration: 2, fps: 24, poster }] },
+          made: { outputs: [{ path: await mp4('cut.mp4', 48), kind: 'video', width: 96, height: 64, duration: 4, fps: 24, poster }] },
           spent: [],
         }
       }
       const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, steps: stepsOf(trim) })
-      const clip = await session.project.putFile(await mp4('clip.mp4'))
+      const clip = await session.project.putFile(await mp4('clip.mp4', 96))
       const video = { kind: 'video' as const, asset: clip, width: 96, height: 64, duration: 4, fps: 24 }
       const id = create({ ...params({ output: 'video' }), results: [video] })
       session.execute({ command: 'image.setSteps', args: { id, steps: [step('a')] } }, undefined)

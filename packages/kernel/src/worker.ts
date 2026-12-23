@@ -596,7 +596,7 @@ export function workerRoutes({
   version: string
   dataDir: string
   gpu: Pick<Gpu, 'devices'>
-  components: Pick<Components, 'found'>
+  components: Pick<Components, 'found' | 'present'>
   files: Pick<FileStore, 'has' | 'path'>
   jobs: Pick<WorkerJobs, 'submit' | 'cancel' | 'ack' | 'list' | 'cancelAccount' | 'pause' | 'closing' | 'resume'>
   backends: Pick<Backends, 'checkOn' | 'describeOn' | 'libraryCall' | 'pluginOf'>
@@ -688,7 +688,8 @@ export function workerRoutes({
       }
     },
     personPlugins: persons,
-    async filmTools() {
+    async filmTools(fetch) {
+      if (fetch === false) return components.present('ffmpeg')
       const late = Promise.withResolvers<null>()
       const timer = setTimeout(late.resolve, FETCHED_MS, null)
       try {
@@ -889,9 +890,11 @@ export class WorkerRunning extends Error {}
  * naming its pid, while another worker runs there; a lock left by one that is gone is taken over (see `lock.ts`).
  */
 export async function lockWorker(dataDir: string): Promise<() => Promise<void>> {
-  return takeLock(join(dataDir, LOCK_FILE), false).catch((error: unknown) => {
-    if (error instanceof Held) throw new WorkerRunning(`another worker (pid ${error.holder.pid}) is running on ${dataDir}`)
-    throw error
+  return takeLock(join(dataDir, LOCK_FILE)).catch((error: unknown) => {
+    if (!(error instanceof Held)) throw error
+    const { sure, holder } = error
+    const remedy = sure ? '' : `; if none is, delete ${join(dataDir, LOCK_FILE)}`
+    throw new WorkerRunning(`another worker (pid ${holder.pid}) ${sure ? 'is' : 'may be'} running on ${dataDir}${remedy}`)
   })
 }
 

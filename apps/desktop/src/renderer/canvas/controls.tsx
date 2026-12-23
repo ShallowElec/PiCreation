@@ -43,6 +43,7 @@ function useCommitOnLeave<T>(draft: T, value: T, onCommit: (v: T) => void): void
  */
 export function Text({
   value,
+  blank,
   name,
   placeholder,
   autoFocus,
@@ -54,6 +55,8 @@ export function Text({
   onEscape,
 }: {
   value: string
+  /** What it says once left blank, as a prompt cleared is its shot's words again; without it, it stays blank. */
+  blank?: string | undefined
   /** What it is read out as, where the example it shows while empty does not name it. */
   name?: string
   placeholder?: string
@@ -83,6 +86,11 @@ export function Text({
     el.style.height = '0'
     el.style.height = `${el.scrollHeight}px`
   }, [draft])
+  const commit = () => {
+    if (draft === value) return
+    onCommit(draft)
+    if (blank && !draft.trim()) setDraft(blank)
+  }
   return (
     <textarea
       ref={ref}
@@ -98,11 +106,11 @@ export function Text({
         setDraft(e.target.value)
         onDraft?.(e.target.value)
       }}
-      onBlur={() => draft !== value && onCommit(draft)}
+      onBlur={commit}
       onKeyDown={(e) => {
         if (onSubmit && isEnter(e) && !e.shiftKey) {
           e.preventDefault()
-          if (draft !== value) onCommit(draft)
+          commit()
           onSubmit(draft)
         } else if (e.key === 'Escape' && onEscape) {
           e.stopPropagation()

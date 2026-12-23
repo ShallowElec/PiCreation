@@ -16,6 +16,7 @@ import {
   offersFor,
   placeOf,
   PROMPT,
+  promptOf,
   readImage,
   shownResult,
   stepChain,
@@ -516,6 +517,8 @@ function PictureCardView(props: CardProps) {
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const renaming = useStore(store, (s) => s.renameNode === id)
   const p = useMemo(() => readImage(node), [node])
+  // Its own prompt or the words of the shot it follows, which change without the card.
+  const words = useStore(store, (s) => (p ? promptOf(s.doc, id, p.recipe).text : ''))
   const result = p && shownResult(p)
   const clip = result?.kind === 'video' ? result : undefined
   const still = clip ? clip.poster : result?.asset
@@ -643,7 +646,7 @@ function PictureCardView(props: CardProps) {
         <PromptField store={store} id={id} recipe={recipe} line {...(mayRun ? { run: go } : {})} />
       </fieldset>
     ) : (
-      <Prompt p={p} fed={!!fromText} />
+      <Prompt p={p} words={words.trim()} fed={!!fromText} />
     )
   // The selection shows one 重试: the card's run button says it for a failed generation where it shows. A failure of
   // the edit steps is retried by running the steps alone, never by making the picture again, which the run button does;
@@ -768,7 +771,7 @@ function PictureCardView(props: CardProps) {
                     onMode={mayEdit ? (mode) => void act.joinText(id, mode) : undefined}
                     from={fromText}
                     mode={storedTextMode(node)}
-                    prompt={recipe.prompt}
+                    prompt={words}
                     own={own}
                     invalid={!prompted(backend, p) ? '当前工作流不接收提示词' : undefined}
                     {...(mayEdit ? { unlink: () => void act.disconnect(store, from) } : {})}
@@ -965,12 +968,11 @@ function StaleSteps({ store, id, p, stale, compact }: { store: Store; id: string
 const prompted = (backend: Offering, p: ImageParams): boolean => !p.recipe || modelInputs(backend, p.recipe.model, p.recipe.output).prompt
 
 /**
- * The prompt, one line; an imported picture, which has none, says its size instead. One a text feeds says nothing of a
- * blank prompt, the text's words beside it being what it is made from.
+ * The prompt `words`, one line; an imported picture, which has none, says its size instead. One a text feeds says
+ * nothing of a blank prompt, the text's words beside it being what it is made from.
  */
-function Prompt({ p, fed }: { p: ImageParams; fed: boolean }) {
+function Prompt({ p, words, fed }: { p: ImageParams; words: string; fed: boolean }) {
   const result = p.results[p.current]
-  const words = p.recipe?.prompt.trim()
   if (p.recipe) return words || !fed ? <span className={`card2d-prompt${words ? '' : ' none'}`}>{words || '无提示词'}</span> : null
   return result && <span className="card2d-tag">{`${result.width} × ${result.height}`}</span>
 }
@@ -1024,7 +1026,7 @@ export function DraftCard({
   const pictures = draft.inputs.flatMap(({ from, role }) => (role === PROMPT ? [] : [{ from, role }]))
   const roles = pictures.map((i) => i.role)
   const edit: act.RecipeEdit = {
-    set: (patch) => change((d) => ({ ...d, recipe: { ...d.recipe, ...patch } })),
+    set: (patch) => change((d) => act.patchDraft(store, d, patch)),
     roles: () => roles,
     inputs: () => draft.inputs.map((i) => i.role),
   }
@@ -1034,7 +1036,7 @@ export function DraftCard({
     store,
     recipe,
     inputs: draft.inputs.map((i) => i.role),
-    change: (update) => change((d) => ({ ...d, recipe: update(d.recipe) })),
+    change: (update) => change((d) => act.patchDraft(store, d, update(d.recipe))),
     create: () => create(true, others),
     runKey,
   })
@@ -1066,10 +1068,12 @@ export function DraftCard({
   const video = recipe.output === 'video'
   const model = backend.models.find((m) => m.id === recipe.model)
   const setPrompt = (prompt: string) => edit.set({ prompt })
+  const words = act.draftPrompt(doc, draft)
   const field = (
     <Text
       className="card2d-field"
-      value={recipe.prompt}
+      value={words}
+      blank={act.draftPrompt(doc, { ...draft, recipe: { ...recipe, prompt: '' } })}
       placeholder="描述你想要的画面，回车生成"
       focus
       onCommit={setPrompt}
@@ -1191,8 +1195,8 @@ export function DraftCard({
             prompt={
               takesPrompt
                 ? fromText
-                  ? composePrompt(recipe.prompt, readText(doc.nodes[fromText])?.text ?? '', act.draftTextMode(draft))
-                  : recipe.prompt
+                  ? composePrompt(words, readText(doc.nodes[fromText])?.text ?? '', act.draftTextMode(draft))
+                  : words
                 : null
             }
             negative={taken.negative && recipe.negative.trim() ? recipe.negative.trim() : null}
@@ -1258,7 +1262,7 @@ export function DraftCard({
                   onMode={(textMode) => change((d) => ({ ...d, textMode }))}
                   from={fromText}
                   mode={act.draftTextMode(draft)}
-                  prompt={recipe.prompt}
+                  prompt={words}
                   own={field}
                   invalid={!takesPrompt ? '当前工作流不接收提示词' : undefined}
                   unlink={() => change(({ textMode: _kept, ...d }) => ({ ...d, inputs: d.inputs.filter((i) => i.role !== PROMPT) }))}
@@ -1283,8 +1287,8 @@ export function DraftCard({
             {takesPrompt && ownWordsShown(store, draft) && (
               <Triggers
                 words={recipeTriggers(offersFor(backend, recipe.model).loras, library, recipe.loras)}
-                prompt={recipe.prompt}
-                latestPrompt={() => recipe.prompt}
+                prompt={words}
+                latestPrompt={() => words}
                 setPrompt={setPrompt}
               />
             )}

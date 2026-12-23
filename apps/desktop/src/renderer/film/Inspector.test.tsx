@@ -1,8 +1,9 @@
 import { expect, it, vi } from 'vitest'
 import type { ComponentProps } from 'react'
+import { editCut } from '@picreation/kernel/shared/editCut'
+import { inPointAfter, playedCut, type Cut } from '@picreation/kernel/shared/timeline'
 import { mount } from '../fakeDom'
 import { Inspector } from './Inspector'
-import type { Cut } from '@picreation/kernel/shared/timeline'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {} })
@@ -62,35 +63,101 @@ const render = (over: Partial<ComponentProps<typeof Inspector>> = {}) => {
     readOnly: false,
     onShot: vi.fn(),
     onClose: vi.fn(),
-    takes: [
-      {
-        id: 'take-2',
-        shotId: 'shot-1',
-        source: { asset: `${'b'.repeat(64)}.png`, kind: 'image' as const, name: '防波堤·版本 2' },
-        created: 1,
-        references: [],
-        notes: '',
-        by: '我',
-      },
-    ],
     ...over,
   }
-  return { props, page: mount(<Inspector {...props} />) }
+  const page = mount(<Inspector {...props} />)
+  /** Types into a number's field and leaves it. */
+  const set = async (label: string, value: string) => {
+    await page.type(label, value)
+    await page.fire('change', label)
+  }
+  return { props, page, set }
 }
 
 it('shows only picture controls for a selected clip and links back to its storyboard shot', async () => {
   const { props, page } = render()
   expect(page.text()).toContain('画面')
-  expect(page.text()).toContain('镜头版本')
   expect(page.text()).not.toContain('转写与字幕')
   await page.click('回到分镜')
   expect(props.onShot).toHaveBeenCalledWith('shot-1')
 })
 
+it('puts another version of its shot in the selected clip', async () => {
+  const other = { asset: `${'b'.repeat(64)}.png`, kind: 'image' as const, name: '防波堤', nodeId: 'card' }
+  const { props, page } = render({ versions: [cut.clips[0]!.source!, other] })
+  await page.fire('change', '版本', {}, { value: '1' })
+  expect(props.onEdit).toHaveBeenCalledWith({ type: 'replaceTake', clip: 'picture', source: other })
+})
+
 it('uses a frame-accurate edit action for a clip trim', async () => {
-  const { props, page } = render()
-  await page.type('时长', '24')
+  const { props, set } = render()
+  await set('时长', '24')
   expect(props.onEdit).toHaveBeenCalledWith({ type: 'rippleTrim', clip: 'picture', frames: 24 })
+})
+
+it('counts a typed number once it is entered, not digit by digit', async () => {
+  const { props, page, set } = render()
+  await page.type('时长', '9')
+  expect(page.valueOf('时长')).toBe('9')
+  await set('时长', '96')
+  expect(props.onEdit).toHaveBeenCalledExactlyOnceWith({ type: 'rippleTrim', clip: 'picture', frames: 96 })
+})
+
+it('puts the number back on Escape and for an empty field', async () => {
+  const { props, page, set } = render()
+  await page.type('时长', '9')
+  await page.press('时长', 'Escape')
+  expect(page.valueOf('时长')).toBe('48')
+  await set('时长', '')
+  expect(props.onEdit).not.toHaveBeenCalled()
+})
+
+it('counts what is typed for the clip it was typed for when another item is selected', async () => {
+  const { props, page } = render()
+  await page.type('时长', '96')
+  page.show(<Inspector {...props} selected="voice" />)
+  expect(props.onEdit).toHaveBeenCalledExactlyOnceWith({ type: 'rippleTrim', clip: 'picture', frames: 96 })
+  expect(page.valueOf('时长')).toBe('36')
+})
+
+it('trims a video and changes its speed by the edits that take along what is linked to it, one arrow at a time at any speed', async () => {
+  const source = { asset: `${'c'.repeat(64)}.mp4`, kind: 'video' as const, duration: 9, name: '渡轮' }
+  const at = (speed: number) => render({ cut: { ...cut, clips: [{ ...cut.clips[0]!, source, inFrame: 24, speed }] } })
+  const fast = at(3)
+  expect(fast.page.valueOf('源出')).toBe('168')
+  await fast.set('源出', '169')
+  expect(fast.props.onEdit).toHaveBeenLastCalledWith({ type: 'rippleTrim', clip: 'picture', frames: 49 })
+  await fast.set('源入', '23')
+  expect(fast.props.onEdit).toHaveBeenLastCalledWith({ type: 'trimStart', clip: 'picture', frames: 49 })
+  await fast.set('速度', '2')
+  expect(fast.props.onEdit).toHaveBeenLastCalledWith({ type: 'setSpeed', clip: 'picture', speed: 2 })
+  const slow = at(0.5)
+  await slow.set('源入', '30')
+  expect(slow.props.onEdit).toHaveBeenLastCalledWith({ type: 'trimStart', clip: 'picture', frames: 36 })
+})
+
+it.each([
+  ['源入', 'picture', 20, '0', [1, 92]],
+  ['源入', 'picture', 19, '0', [0, 91]],
+  ['源出', 'picture', 25, '216', [25, 215]],
+  ['源出', 'voice', 25, '216', [25, 215]],
+] as const)('takes as much of the file as fits at 1.5 times its speed when %s of the %s from %i is set to %s', async (...given) => {
+  const [label, selected, inFrame, value, window] = given
+  const part = { inFrame, frames: 48, speed: 1.5 }
+  const source = { asset: `${'c'.repeat(64)}.mp4`, kind: 'video' as const, duration: 9, name: '渡轮' }
+  const [clips, sounds] = [[{ ...cut.clips[0]!, ...part, source }], [{ ...cut.sounds[0]!, ...part, source }]]
+  let next: Cut = { ...cut, clips, sounds }
+  const { set } = render({ cut: next, selected, onEdit: (action) => (next = editCut(next, action)) })
+  await set(label, value)
+  const played = playedCut(next)
+  const edited = (selected === 'picture' ? played.clips : played.sounds)[0]!
+  expect([edited.inFrame, inPointAfter(edited, edited.frames)]).toEqual(window)
+})
+
+it('offers no part of its file and no speed for a still', () => {
+  const inputs = render().page.tagged('input')
+  const disabled = (label: string) => inputs.find((input) => input['aria-label'] === label)?.disabled
+  expect(['源入', '源出', '速度', '时长'].map(disabled)).toEqual(['', '', '', undefined])
 })
 
 it('changes crop magnification only on the selected clip', async () => {
@@ -111,7 +178,7 @@ it('detaches audio only from an editable selected video clip', async () => {
   const video = { ...cut, clips: [{ ...cut.clips[0]!, source: { asset: `${'v'.repeat(64)}.mp4`, kind: 'video' as const, name: '渡轮' } }] }
   const { page } = render({ cut: video, onDetachAudio })
   await page.click('分离音频')
-  expect(onDetachAudio).toHaveBeenCalledWith(video.clips[0])
+  expect(onDetachAudio).toHaveBeenCalledWith(expect.objectContaining(video.clips[0]!))
 
   const locked = render({ cut: { ...video, locked: ['picture'] }, onDetachAudio })
   await locked.page.click('分离音频')
@@ -158,12 +225,18 @@ it('imports source-timed subtitles as linked review cues in one change', async (
     '字幕文件',
     {},
     {
-      files: [{ text: async () => '1\n00:00:00,000 --> 00:00:00,500\n潮声\n\n2\n00:00:02,000 --> 00:00:02,500\n太晚' }],
+      files: [
+        {
+          text: async () =>
+            '1\n00:00:00,000 --> 00:00:00,500\n潮声\n\n2\n00:00:02,000 --> 00:00:02,500\n太晚\n\n3\n00:00:00,500 --> 00:00:00,900\n',
+        },
+      ],
     },
   )
   await page.settle()
   expect(page.text()).toContain('SRT · 1 条')
   expect(page.text()).toContain('超范围 1 条，未导入')
+  expect(page.text()).toContain('无效 1 条，未导入')
   expect(props.onChange).not.toHaveBeenCalled()
   await page.click('导入 1 条')
   expect(props.onChange).toHaveBeenCalledTimes(1)
@@ -180,7 +253,7 @@ it('previews fragment-relative local transcription before importing it as subtit
   const { props, page } = render({ cut: trimmed, selected: 'voice', onTranscribe })
   await page.click('本机转写')
   await page.settle()
-  expect(onTranscribe).toHaveBeenCalledWith(trimmed.sounds[0], 'auto', expect.any(AbortSignal))
+  expect(onTranscribe).toHaveBeenCalledWith({ ...trimmed.sounds[0], speed: 1 }, 'auto', expect.any(AbortSignal))
   expect(page.text()).toContain('SRT · 1 条')
   expect(props.onChange).not.toHaveBeenCalled()
   await page.click('导入 1 条')
@@ -259,6 +332,18 @@ it('requires confirmation before replacing a voice with a project audio source',
   expect(props.onEdit).toHaveBeenCalledWith({ type: 'replaceSound', sound: 'voice', source: replacement })
 })
 
+it('shows the video a detached sound plays as its source, and where in it the sound ends at its speed', async () => {
+  const source = { asset: `${'c'.repeat(64)}.mp4`, kind: 'video' as const, duration: 5, name: '渡轮' }
+  const { props, page, set } = render({
+    cut: { ...cut, sounds: [{ ...cut.sounds[0]!, source, inFrame: 24, speed: 1.5 }] },
+    selected: 'voice',
+  })
+  expect(page.tagged('option').map((option) => option.value)).toContain(source.asset)
+  expect(page.valueOf('源出')).toBe('78')
+  await set('源出', '51')
+  expect(props.onEdit).toHaveBeenCalledWith({ type: 'trimSound', sound: 'voice', frames: 18 })
+})
+
 it('keeps the current voice selected when a pending library replacement disappears', async () => {
   const replacement = { asset: `${'b'.repeat(64)}.wav`, kind: 'audio' as const, duration: 2, name: '新配音' }
   const { props, page } = render({ selected: 'voice', soundSources: [replacement] })
@@ -276,9 +361,9 @@ it('does not offer a replacement action when a linked caption is locked', () => 
 })
 
 it('copies the selected sound into the first free gap on the same track without its picture link', async () => {
-  const original = { ...cut.sounds[0]!, linkedClip: 'picture', volume: 0.75, fadeOut: 8 }
-  const sounds = [
-    original,
+  const original = { ...cut.sounds[0]!, volume: 0.75, fadeOut: 8 }
+  const sounds: Cut['sounds'] = [
+    { ...original, start: ['picture', 10, 'picture'] },
     { ...original, id: 'later', start: 121 },
     { ...original, id: 'next', start: 48 },
     { ...original, id: 'other', start: 84, track: 'music' as const },
@@ -289,8 +374,57 @@ it('copies the selected sound into the first free gap on the same track without 
   expect(copy).toMatchObject({ type: 'addSound', sound: { track: 'dialogue', start: 84, volume: 0.75, fadeOut: 8 } })
   if (copy?.type !== 'addSound') throw new Error('missing sound')
   expect(copy.sound.id).not.toEqual(original.id)
-  expect(copy.sound.linkedClip).toBeUndefined()
-  expect(original.linkedClip).toEqual('picture')
+  expect(copy.sound).not.toHaveProperty('cutEnd')
+})
+
+it('offers to tie a sound only to a picture that is played', () => {
+  const clips = [cut.clips[0]!, { ...cut.clips[0]!, id: 'out', name: '灯塔', excluded: true }]
+  const { page } = render({ selected: 'voice', cut: { ...cut, clips } })
+  expect(page.tagged('option').map(({ value }) => value)).toEqual(expect.arrayContaining(['picture']))
+  expect(page.tagged('option').map(({ value }) => value)).not.toContain('out')
+})
+
+it('ties a sound to a picture, lets go of it and deletes it', async () => {
+  const { props, page } = render({ selected: 'voice' })
+  await page.fire('change', '关联画面', {}, { value: 'picture' })
+  expect(props.onEdit).toHaveBeenLastCalledWith({ type: 'linkSound', sound: 'voice', clip: 'picture' })
+  page.show(<Inspector {...props} selected="voice" cut={{ ...cut, sounds: [{ ...cut.sounds[0]!, start: ['picture', 10, 'picture'] }] }} />)
+  await page.fire('change', '关联画面', {}, { value: '' })
+  expect(props.onEdit).toHaveBeenLastCalledWith({ type: 'unlinkSound', sound: 'voice' })
+  await page.click('删除声音')
+  expect(props.onEdit).toHaveBeenLastCalledWith({ type: 'deleteSound', sound: 'voice' })
+})
+
+it('shows a clip’s own sound without a file while the clip is a still, and copies nothing of it', async () => {
+  const own = { id: 'own', track: 'dialogue' as const, frames: 48, volume: 1, fadeIn: 0, fadeOut: 0 }
+  const { props, page } = render({ cut: { ...cut, sounds: [{ ...own, start: ['picture', 0, 'cut', 'own'] }] }, selected: 'own' })
+  expect(page.text()).toContain('原声')
+  expect(page.text()).toContain('无素材')
+  await page.click('复制片段')
+  expect(page.text()).toContain('声音缺少素材')
+  expect(props.onEdit).not.toHaveBeenCalled()
+})
+
+it('writes a caption as it is shown, as far as its words are heard', async () => {
+  const captions: Cut['captions'] = [{ ...cut.captions[0]!, start: ['voice', 30] }]
+  const { props, page } = render({ cut: { ...cut, captions }, selected: 'caption' })
+  expect(page.valueOf('时长')).toBe('6')
+  await page.type('字幕文字', '潮退了。')
+  expect(props.onEdit).toHaveBeenLastCalledWith({ type: 'writeCaption', caption: 'caption', text: '潮退了。' })
+})
+
+it.each([
+  ['', 0, '声音在自己的轨道上，在那里调音量'],
+  [', also when edits have left nothing of it', 60, '原声已被剪掉，点「分离音频」恢复'],
+])('offers no volume of a clip whose own sound is on a track%s', (_, start, tip) => {
+  const own = { id: 'own', track: 'dialogue' as const, frames: 48, volume: 1, fadeIn: 0, fadeOut: 0 }
+  const { page } = render({ cut: { ...cut, sounds: [{ ...own, start: ['picture', start, 'cut', 'own'] }] } })
+  expect(page.valueOf('音量')).toBe('0')
+  expect(page.tagged('input').find((input) => input['aria-label'] === '音量')).toMatchObject({
+    'aria-disabled': 'true',
+    readOnly: '',
+    'data-tip': tip,
+  })
 })
 
 it('uses Chinese sound track names and shows seconds beside sound and caption timing', () => {

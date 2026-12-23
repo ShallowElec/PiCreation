@@ -23,7 +23,6 @@ export interface LibraryProps {
   onUse(source: FilmSource): void
   onClose(): void
   shotId?: string
-  showSettings?: boolean
   useLabel?: string
 }
 
@@ -151,8 +150,8 @@ const compatibleReference = (entity: Entity, source: FilmSource) =>
 const wrongReference = (entity: Entity, revision: EntityRevision) =>
   revision.references.some((source) => (entity.kind === 'voice' ? source.kind !== 'audio' : source.kind !== 'image'))
 
-export function Library({ store, film, onChange, readOnly, onUse, onClose, shotId, useLabel, showSettings }: LibraryProps) {
-  const [tab, setTab] = useState<Tab>(showSettings ? 'entities' : 'materials')
+export function Library({ store, film, onChange, readOnly, onUse, onClose, shotId, useLabel }: LibraryProps) {
+  const [tab, setTab] = useState<Tab>('materials')
   const [expanded, setExpanded] = useState(false)
   const [query, setQuery] = useState('')
   const [tag, setTag] = useState('')
@@ -626,10 +625,7 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                   return [(film.episodes.length > 1 ? item.name + ' · ' : '') + '镜头 ' + number]
                 })
               })
-              const inTake = film.episodes.some((item) =>
-                item.takes.some((take) => take.references.some((ref) => ref.entityId === entity.id && ref.revisionId === current.id)),
-              )
-              const frozen = used.length || Number(inTake)
+              const frozen = used.length > 0
               const assigned = shot?.references.find((reference) => reference.entityId === entity.id)
               const usableMaterials = film.materials.filter(
                 ({ source }) => compatibleReference(entity, source) && !current.references.some((ref) => ref.asset === source.asset),
@@ -661,7 +657,7 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                     value={current.notes}
                     placeholder="说明"
                     aria-label={`${entity.name} 说明`}
-                    disabled={readOnly || frozen > 0}
+                    disabled={readOnly || frozen}
                     onChange={(event) =>
                       save({
                         ...film,
@@ -678,10 +674,10 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                       })
                     }
                   />
-                  {frozen > 0 && (
+                  {frozen && (
                     <div className="film-library-frozen">
-                      <small data-tip={used.join('、') || '已选片'}>
-                        {used.length ? used.join('、') : '已选片'} · 版本 {entity.revisions.indexOf(current) + 1}
+                      <small data-tip={used.join('、')}>
+                        {used.join('、')} · 版本 {entity.revisions.indexOf(current) + 1}
                       </small>
                       {!readOnly && (
                         <button type="button" onClick={() => revise(entity)}>
@@ -716,7 +712,7 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                         value={current.avoid}
                         placeholder="避免项"
                         aria-label={`${entity.name} 避免项`}
-                        disabled={readOnly || frozen > 0}
+                        disabled={readOnly || frozen}
                         onChange={(event) =>
                           save({
                             ...film,
@@ -737,7 +733,7 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                         value={current.variant}
                         placeholder="变体"
                         aria-label={`${entity.name} 变体`}
-                        disabled={readOnly || frozen > 0}
+                        disabled={readOnly || frozen}
                         onChange={(event) =>
                           save({
                             ...film,

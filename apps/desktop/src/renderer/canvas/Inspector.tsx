@@ -25,6 +25,7 @@ import {
   olderMade,
   placesOf,
   PROMPT,
+  promptOf,
   promptSource,
   runRecipe,
   shownAsset,
@@ -673,12 +674,13 @@ function RecipeSections({
   const prompted = taken.prompt || !!source
   const lackedLoras = recipe.refs.some((r) => r.kind === 'lora')
   const advanced = useStore(store, (s) => s.preferences.advanced)
+  const { text } = promptOf(doc, id, recipe)
   const own = (
     <>
       <PromptField store={store} id={id} recipe={recipe} asked {...(go ? { run: go } : {})} />
       <Triggers
         words={recipeTriggers(offers.loras, library, recipe.loras)}
-        prompt={recipe.prompt}
+        prompt={text}
         latestPrompt={() => act.latestPrompt(store, id)}
         setPrompt={(prompt) => set({ prompt })}
       />
@@ -696,7 +698,7 @@ function RecipeSections({
                 onMode={locked ? undefined : (mode) => void act.joinText(id, mode)}
                 from={source.edge.from.node}
                 mode={source.mode}
-                prompt={recipe.prompt}
+                prompt={text}
                 own={own}
                 stacked
                 invalid={taken.prompt ? undefined : '当前工作流不接收提示词'}

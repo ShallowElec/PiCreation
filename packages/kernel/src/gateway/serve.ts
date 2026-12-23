@@ -279,9 +279,13 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   const now = options.now ?? Date.now
   const run = options.run ?? execRun
   await mkdir(root, { recursive: true, mode: 0o700 })
-  const unlock = await takeLock(join(root, '.lock'), false).catch((error: unknown) => {
-    if (error instanceof Held) throw new Error(`另一个 PiCreation 服务器（pid ${error.holder.pid}）正在使用 ${root}`)
-    throw error
+  const lock = join(root, '.lock')
+  const unlock = await takeLock(lock, 'home').catch((error: unknown) => {
+    if (!(error instanceof Held)) throw error
+    const { sure, holder } = error
+    const who = holder.elsewhere ? `「${holder.host}」上的 PiCreation 服务器` : `另一个 PiCreation 服务器（pid ${holder.pid}）`
+    const using = `${who}${sure ? '正在' : '可能正在'}使用 ${root}`
+    throw new Error(sure ? using : `${using}。确认没有别的服务器在运行后，删除 ${lock}，再启动`, { cause: error })
   })
   try {
     const accounts = new Accounts(join(root, 'accounts.json'))
@@ -861,7 +865,10 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
           kernels.retry(id)
           return res.writeHead(303, { location: base }).end()
         }
-        if (page) return failedPage(res, project.name, state.message, base)
+        if (page) {
+          const remedy = who.account.role === 'owner' ? state.remedy : undefined
+          return failedPage(res, project.name, remedy ? `${state.message}。${remedy}` : state.message, base)
+        }
         return json(res, 503, { error: state.message, code: 'unavailable' })
       }
       if (state.phase === 'starting') {

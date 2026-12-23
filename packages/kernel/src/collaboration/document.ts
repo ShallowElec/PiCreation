@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { equal } from '@picreation/core'
 import type { Session } from '../session'
 import { peerDocument, type PeerItem } from '../shared/calls/collaboration'
 import {
@@ -15,35 +16,28 @@ import {
   type Opened,
 } from '../shared/film'
 import { peerCut } from '../shared/peerFilm'
-import { IMAGE, kindOf, readImage, shownResult } from '../shared/image'
+import { IMAGE, readImage, shownResult } from '../shared/image'
+import { mediaOf } from '../shared/shots'
 import type { FilmSource } from '../shared/timeline'
 import { readWords } from '../shared/text'
 
 export const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 
-const unique = (sources: readonly FilmSource[]) => [...new Map(sources.map((source) => [JSON.stringify(source), source])).values()]
-const sourceOf = (node: ReturnType<typeof readImage>): FilmSource | undefined => {
-  if (!node) return
-  const shown = shownResult(node)
-  if (!shown) return
-  return {
-    asset: shown.asset,
-    kind: kindOf(shown),
-    name: node.name,
-    width: shown.width,
-    height: shown.height,
-    ...(shown.duration ? { duration: shown.duration } : {}),
-    ...('poster' in shown && shown.poster ? { poster: shown.poster } : {}),
-  }
+const unique = (sources: readonly FilmSource[]) =>
+  [...Map.groupBy(sources, ({ asset }) => asset).values()].flatMap((same) =>
+    same.filter((source, i) => same.findIndex((other) => equal(other, source)) === i),
+  )
+const sourceOf = (image: ReturnType<typeof readImage>): FilmSource | undefined => {
+  const shown = image && shownResult(image)
+  return shown ? mediaOf(image.name, shown) : undefined
 }
 /** Media addresses only. The transfer channel resolves and verifies the content locally. */
 export function peerMedia(session: Session, opened: Opened): FilmSource[] {
   const episode = activeEpisode(openFilm(readFilm(session.bus.document.nodes).film, opened))
   return unique([
-    ...episode.takes.map((take) => take.source),
     ...episode.cuts.flatMap((cut) => [
       ...cut.clips.flatMap((clip) => (clip.source ? [clip.source] : [])),
-      ...cut.sounds.map((sound) => sound.source),
+      ...cut.sounds.flatMap((sound) => (sound.source ? [sound.source] : [])),
     ]),
     ...episode.exports.flatMap((item) => [item.video, ...item.stills]),
     ...Object.values(session.bus.document.nodes).flatMap((node) => {

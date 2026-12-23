@@ -4,7 +4,7 @@
  */
 import type { FileHandle } from 'node:fs/promises'
 import { labelAt } from '../shared/aiLabel'
-import { endOf, read, saysGenerated, startOf, type Carrier } from './bytes'
+import { endOf, heads, read, saysGenerated, startOf, type Carrier } from './bytes'
 
 /** Whether nobody knew a length as it was written, ahead of a sound that was still being made. */
 const unknown = (length: number) => length === 0 || length === 0xffffffff
@@ -14,11 +14,14 @@ export async function wav(file: FileHandle, size: number): Promise<Carrier> {
   let credentials = false
   let generated = false
   let sound: { at: number; end: number; open: boolean } | undefined
+  let format: number | undefined
+  let sizes: number | undefined
   let at = 12
   // Where the last chunk ends, before the byte that pads one of an odd length.
   let end = at
+  const headAt = heads(file, 8)
   while (at + 8 <= size) {
-    const head = await read(file, at, 8)
+    const head = await headAt(at)
     const type = head.toString('latin1', 0, 4)
     const length = head.readUInt32LE(4)
     // A sound of a length not known goes on to the end of the file.
@@ -30,6 +33,8 @@ export async function wav(file: FileHandle, size: number): Promise<Carrier> {
       generated ||= saysGenerated(await read(file, at + 8, length))
     }
     if (type === 'data') sound ??= { at, end, open }
+    if (type === 'fmt ') format ??= at + 8
+    if (type === 'ds64') sizes ??= at + 8
     at = end + ((end - at) % 2)
   }
   const riff = await read(file, 0, 12)
@@ -38,6 +43,16 @@ export async function wav(file: FileHandle, size: number): Promise<Carrier> {
     ...(label === undefined ? {} : { label }),
     credentials,
     generated,
+    async seconds() {
+      if (!sound || format === undefined) return undefined
+      const bytesPerSecond = (await read(file, format + 8, 4)).readUInt32LE(0)
+      const from = sound.at + 8
+      // An RF64 has the length of its sound, which may be over 4 GB, in a chunk of sizes (EBU Tech 3306).
+      const long = sound.open && sizes !== undefined ? Number((await read(file, sizes + 8, 8)).readBigUInt64LE(0)) : 0
+      const end = long ? from + long : sound.end
+      // One cut short lasts as long as what is there.
+      return (Math.min(end, size) - from) / bytesPerSecond
+    },
     media() {
       // With the length of the sound not known, that of the whole says nothing: some write it as if there were none.
       const told = !unknown(whole) && !sound?.open

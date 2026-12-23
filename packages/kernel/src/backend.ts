@@ -101,6 +101,8 @@ export interface Job {
    * from an app older than that.
    */
   ownPrompt?: string
+  /** In place of `ownPrompt`, the words of the node's shot, which it runs with as it has none of its own (`made.followed`). */
+  followed?: string
   inputs: Input[]
   /** The account it runs for: whose keys it signs in with and where they chose its model to run. */
   account?: string

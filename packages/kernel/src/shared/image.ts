@@ -12,7 +12,10 @@ import { z } from 'zod'
 import type { BackendInfo, BackendSummary, Offers } from './api'
 import { readFrame } from './frame'
 import { cardRoom } from './layout'
+import { MEDIA_ID } from './mediaId'
 import { onCanvas } from './nodeTypes'
+import { shotAt } from './shotPlaces'
+import { shotWords } from './shotWords'
 import { chain, costSchema, outputSchema, shown, stepSchema, type Link, type Output } from './steps'
 import { composePrompt, readText, replacesOwn, TEXT_MODES, type TextMode, type TextParams } from './text'
 
@@ -108,11 +111,6 @@ export const modelRefSchema = z.object({
 }) satisfies z.ZodType<ModelRef>
 export type RecipeRef = z.infer<typeof modelRefSchema>
 
-/**
- * A picture, video or sound in the project's assets/ folder: the SHA-256 of its bytes and its format. What a card shows,
- * takes as an input or hands out, as on a share link, is one of these and never another file of the folder.
- */
-export const MEDIA_ID = /^[0-9a-f]{64}\.(png|jpg|webp|mp4|webm|wav|mp3)$/
 /**
  * Any file in the project's assets/ folder: a `MEDIA_ID`, or a workflow's JSON a recipe came from (`Recipe.source`).
  * Checked here too, so an id from a damaged project file can never become a path outside that folder.
@@ -321,6 +319,8 @@ export const resultSchema = z.object({
        * made before format 5.
        */
       ownPrompt: z.string().optional(),
+      /** In place of `ownPrompt`, the words of the picture's shot, which it ran with as it had none of its own (`promptOf`). */
+      followed: z.string().optional(),
       inputs: z.array(inputSchema),
       /** Absent when the backend told none and none was sent, as a platform that draws its own. */
       seed: z.int().optional(),
@@ -346,6 +346,13 @@ export const imageParamsSchema = z.object({
   name: z.string(),
   /** The source shot keeps its identity when its number or place in the draft changes. */
   shotId: z.string().min(1).optional(),
+  /** When it came to that shot, in ms since the epoch: by it the shot's cards keep their order (`shots.ts` `cardsOf`). */
+  shotSince: z.int().nonnegative().optional(),
+  /**
+   * Its own prompt is what its shot said last, put there as the shot left the storyboards (`shots.ts` `keptWords`): the
+   * picture follows the shot again once that is back, unless somebody has written a prompt since.
+   */
+  lastWords: z.literal(true).optional(),
   /** `null` for an imported picture, which is never run. */
   recipe: recipeSchema.nullable(),
   results: z.array(resultSchema),
@@ -397,26 +404,33 @@ export function readImage(node: NodeRecord | undefined): ImageParams | null {
  * What a new card that shows the same shot as card `p` takes of it: its name, and its shot when it has one. A variant, a
  * copy on another model, a grid's cell and a video made of it (`videoOf`) show it; one made with it as a reference or
  * with its settings (做同款) shows something else. The storyboard, the cut and the export find a shot's pictures by
- * `shotId` alone, so a card that may show something else goes without.
+ * `shotId` alone, so a card that may show something else goes without. With the `prompt` of card `p`, which may be the
+ * last its shot said, the new card follows that shot again when `p` does.
  */
-export const sameShot = (p: ImageParams): Pick<ImageParams, 'name' | 'shotId'> => ({
+export const sameShot = (p: ImageParams, prompt?: string): Pick<ImageParams, 'name' | 'shotId' | 'lastWords'> => ({
   name: p.name,
   ...(p.shotId !== undefined && { shotId: p.shotId }),
+  ...(p.lastWords && prompt === p.recipe?.prompt && { lastWords: p.lastWords }),
 })
 
+type Inputs = readonly { from: string; role: Socket }[]
+
 /**
- * What a new card making `output` from `inputs` takes of the picture it sets in motion (`sameShot`): the one it starts
- * on, the last given as its 首帧 as that port keeps, else `asked`, the one 图生视频 was asked of. Nothing when it makes a
- * still or has neither.
+ * The picture a new card making `output` from `inputs` sets in motion: the one it starts on, the last given as its 首帧 as
+ * that port keeps, else `asked`, the one 图生视频 was asked of. None when it makes a still or has neither.
  */
+export const setInMotion = (output: MediaKind, inputs: Inputs, asked?: string): string | undefined =>
+  output === 'video' ? (inputs.findLast(({ role }) => role === 'first')?.from ?? asked) : undefined
+
+/** What a new card takes of the picture it sets in motion (`setInMotion`), as one of the same shot (`sameShot`). */
 export function videoOf(
   doc: ProjectDocument,
   output: MediaKind,
-  inputs: readonly { from: string; role: Socket }[],
+  inputs: Inputs,
   asked?: string,
 ): Partial<Pick<ImageParams, 'name' | 'shotId'>> {
-  const source = inputs.findLast(({ role }) => role === 'first')?.from ?? asked
-  const p = output === 'video' && source !== undefined ? readImage(doc.nodes[source]) : null
+  const source = setInMotion(output, inputs, asked)
+  const p = source === undefined ? null : readImage(doc.nodes[source])
   return p ? sameShot(p) : {}
 }
 
@@ -516,12 +530,51 @@ export function feedsOf(doc: ProjectDocument, text: string): string[] {
 }
 
 /**
- * The recipe picture `node` runs with: `recipe`, its own, with the words of the text that feeds it, if one does, joined
- * to its prompt (`composePrompt`). The picture's own prompt stays as it is, so taking the line away leaves it alone.
+ * The prompt picture `node`, of recipe `recipe`, has before a text's words join it: its own, or, for a card of a film's
+ * shot without one, the shot's words as they stand now, which it then `follows`: a change of the storyboard is one of its
+ * cards. A shot that leaves the storyboards leaves its words to them as their own (`shots.ts` `keptWords`). A sound has
+ * none but its own, as its shot's words are of the picture.
+ */
+export function promptOf(
+  doc: ProjectDocument,
+  node: string,
+  recipe: Recipe | null | undefined = readImage(doc.nodes[node])?.recipe,
+): { text: string; follows: boolean } {
+  // Read without checking the rest, as cards ask on every change of the page.
+  const shot = doc.nodes[node]?.params['shotId']
+  const says = recipe && !recipe.prompt.trim() && typeof shot === 'string' ? shotPrompt(doc, shot, recipe.output) : undefined
+  return says === undefined ? { text: recipe?.prompt ?? '', follows: false } : { text: says, follows: true }
+}
+
+/** The words of shot `id` as the prompt of an `output` for it; undefined for a sound and for a shot no storyboard has. */
+export function shotPrompt(doc: ProjectDocument, id: string | undefined, output: MediaKind): string | undefined {
+  const place = id === undefined || output === 'audio' ? undefined : shotAt(doc.nodes, id)
+  return place && shotWords(place.shot, place.settings, output)
+}
+
+/** `recipe` of picture `node` with what it says before a text's words join it as its prompt (`promptOf`). */
+export const wordedRecipe = (doc: ProjectDocument, node: string, recipe: Recipe): Recipe => ({
+  ...recipe,
+  prompt: promptOf(doc, node, recipe).text,
+})
+
+/**
+ * `recipe` as picture `node` keeps it: with no prompt of its own when that says just what its shot does, so it goes on
+ * following the shot (`promptOf`).
+ */
+export const keptRecipe = (doc: ProjectDocument, node: string, recipe: Recipe): Recipe =>
+  recipe.prompt && promptOf(doc, node, { ...recipe, prompt: '' }).text === recipe.prompt ? { ...recipe, prompt: '' } : recipe
+
+/**
+ * The recipe picture `node` runs with: `recipe`, its own, with the prompt it has or follows (`promptOf`), joined with the
+ * words of the text that feeds it, if one does (`composePrompt`). The picture's own prompt stays as it is, so taking the
+ * line away leaves it alone.
  */
 export function runRecipe(doc: ProjectDocument, node: string, recipe: Recipe): Recipe {
+  const { text } = promptOf(doc, node, recipe)
   const source = promptSource(doc, node)
-  return source ? { ...recipe, prompt: composePrompt(recipe.prompt, source.text.text, source.mode) } : recipe
+  const prompt = source ? composePrompt(text, source.text.text, source.mode) : text
+  return prompt === recipe.prompt ? recipe : { ...recipe, prompt }
 }
 
 /**
@@ -530,14 +583,15 @@ export function runRecipe(doc: ProjectDocument, node: string, recipe: Recipe): R
  * result kept (`made.ownPrompt`), which the text's words join again, or, from a result that kept none, as it was made
  * while a text's words took the place of the picture's own or before format 5, the picture's own prompt as it is; with
  * none feeding it, the prompt the run was made from. While the text's words take the place of the picture's own
- * (`replacesOwn`), its own prompt is out of sight and of what it runs with, and stays as it is.
+ * (`replacesOwn`), its own prompt is out of sight and of what it runs with, and stays as it is. A picture that followed
+ * its shot goes back to following it while the shot still says the same, and else has those words as its own.
  */
 export function ownRecipe(doc: ProjectDocument, node: string, made: NonNullable<Result['made']>): Recipe {
   const source = promptSource(doc, node)
-  if (!source) return made.recipe
   const own = readImage(doc.nodes[node])?.recipe?.prompt
-  const prompt = replacesOwn(source.text.text, source.mode) ? own : (made.ownPrompt ?? own)
-  return { ...made.recipe, prompt: prompt ?? made.recipe.prompt }
+  if (source && replacesOwn(source.text.text, source.mode)) return { ...made.recipe, prompt: own ?? made.recipe.prompt }
+  const prompt = (source && (made.followed ?? made.ownPrompt ?? own)) ?? made.recipe.prompt
+  return keptRecipe(doc, node, { ...made.recipe, prompt })
 }
 
 /**
@@ -990,6 +1044,15 @@ function tierAtLevel(model: Pick<ModelChoice, 'tiers' | 'levels'>, tier: string,
   const [nearest] = leveled.sort((a, b) => Math.abs(a.i - want) - Math.abs(b.i - want) || a.i - b.i)
   return nearest?.t ?? first
 }
+
+/** The sizes offered for a model that does not say which it makes; 16:9 is SDXL's bucket, 1344×768, as platforms declare it. */
+export const USUAL_SIZES = [
+  { width: 1024, height: 1024 },
+  { width: 1024, height: 768 },
+  { width: 768, height: 1024 },
+  { width: 1344, height: 768 },
+  { width: 768, height: 1344 },
+]
 
 /**
  * A recipe brought within what its model can do, after the user changed what it makes or which model makes it: a

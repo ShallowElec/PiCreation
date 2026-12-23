@@ -216,6 +216,32 @@ it.each([
   expect(made.map(({ params }) => params.textMode)).toEqual(['after'])
 })
 
+it.each<[string, (store: Store) => Promise<unknown>, (true | undefined)[]]>([
+  ['a variant', (store) => createVariant(store, 'p'), [true]],
+  ['a picture on another model', (store) => runWithModels(store, 'p', [{ model: 'b', tier: 'high' }]), [true]],
+  [
+    'a cell of a grid, but for one with other words,',
+    (store) => {
+      const cell = (col: number, prompt: string) => ({ row: 0, col, name: prompt, recipe: { ...lighthouse, prompt } })
+      return createSweep(store, 'p', [cell(0, '灯塔'), cell(1, '雪中灯塔')], '提示词', () => true)
+    },
+    [true, undefined],
+  ],
+])('%s made of a card whose shot is gone follows the shot again once that is back', async (_, make, follows) => {
+  vi.spyOn(api, 'run').mockResolvedValue({})
+  const execute = vi
+    .spyOn(api, 'execute')
+    .mockClear()
+    .mockResolvedValue({ ok: true, result: { ids: ['v', 'w'] }, rev: 1 })
+  const store = addedTo()
+  const { t: _text, p } = store.state.doc.nodes
+  const gone = { ...p!, params: { ...p!.params, recipe: lighthouse, shotId: 's1', lastWords: true as const } }
+  store.set({ doc: { nodes: { p: gone }, edges: {} } })
+  await make(store)
+  const made = execute.mock.calls.flatMap(([r]) => (r.args as { nodes: { type: string; params: ImageParams }[] }).nodes)
+  expect(made.filter(({ type }) => type === IMAGE).map(({ params }) => params.lastWords)).toEqual(follows)
+})
+
 it('a sweep of a picture a text adds to keeps its own prompt and the text on the cells whose prompt it did not change', async () => {
   vi.spyOn(api, 'run').mockResolvedValue({})
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { ids: ['f', 'c0', 'c1'] }, rev: 1 })
