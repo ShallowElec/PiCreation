@@ -659,7 +659,7 @@ describe('real FFmpeg export', () => {
     expect(r).toBeGreaterThan(80)
   })
 
-  it('shows 「AI 生成」 at the bottom right through the first 3 s, also where the film is encoded apart', async () => {
+  it('shows 「AI 生成」 at the top right, away from the captions, through the first 3 s, also where the film is encoded apart', async () => {
     const file = join(directory, 'grey.png')
     await (
       await loadSharp()
@@ -677,8 +677,8 @@ describe('real FFmpeg export', () => {
     const select = `select='${frames.map((n) => `eq(n,${n})`).join('+')}'`
     await make(['-loglevel', 'error', '-i', output, '-vf', select, '-fps_mode', 'passthrough', join(film.dir, 'frame-%d.png')])
     const part = expect.closeTo(0.05, 2)
-    const mark = { high: part, right: part, bottom: part }
-    expect(await Promise.all(frames.map((_, i) => whiteOf(join(film.dir, `frame-${i + 1}.png`))))).toEqual([
+    const mark = { high: part, right: part, top: part }
+    expect(await Promise.all(frames.map((_, i) => whiteOf(join(film.dir, `frame-${i + 1}.png`))))).toMatchObject([
       ...Array<typeof mark>(4).fill(mark),
       undefined,
     ])

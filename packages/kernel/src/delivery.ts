@@ -244,21 +244,24 @@ export function settingsMetas(
   )
 }
 
-/** Lays 「AI 生成」 over `image`, picture `p` in the size asked for. */
-async function marked(image: Sharp, p: Picture, size: ExportOptions['size']): Promise<Sharp> {
-  const long = Math.max(p.width, p.height)
-  const scale = size.kind === 'scale' ? size.factor : size.kind === 'long' ? Math.min(1, size.px / long) : 1
-  const { hasAlpha } = await image.metadata()
-  image.composite([{ input: cornerMark(p.width * scale, p.height * scale), gravity: 'southeast' }])
+/**
+ * `image`, in the size it is to have, with 「AI 生成」 over it. It is drawn first, since only that tells its size: the
+ * project may have a picture down at the size that was asked for, not at the one its engine made.
+ */
+async function marked(image: Sharp): Promise<Sharp> {
+  const { data, info } = await image.raw().toBuffer({ resolveWithObject: true })
+  const { width, height, channels } = info
+  const drawn = (await loadSharp())(data, { raw: { width, height, channels } })
+  drawn.composite([{ input: cornerMark(width, height, 'bottom'), gravity: 'southeast' }])
   // Laying something over a picture gives it an alpha channel.
-  return hasAlpha ? image : image.removeAlpha()
+  return channels % 2 ? drawn.removeAlpha() : drawn
 }
 
 /** One picture as a file, in the format, size and with the metadata and the mark asked for; a video or sound as it is. */
 async function encode(p: Picture, o: Omit<ExportOptions, 'pictures' | 'naming'>, by: Making): Promise<Uint8Array> {
   if (p.kind !== 'image') return media(p, by)
   const plain = sized((await loadSharp())(p.path), p, o.size)
-  const image = o.mark && p.label !== undefined ? await marked(plain, p, o.size) : plain
+  const image = o.mark && p.label !== undefined ? await marked(plain) : plain
   const encoded =
     o.format === 'png'
       ? image.png()

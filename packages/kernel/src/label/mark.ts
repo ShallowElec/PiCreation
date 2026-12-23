@@ -31,15 +31,16 @@ export const MARK_HEIGHT = 0.05
 const SAFE = 0.05
 
 /**
- * The label for a picture of `width` by `height`, as an SVG to lay right into its bottom right corner. The letters are
- * white over a soft shadow, a wide one and a close one, so that they can be read on white as well.
+ * The label for a picture of `width` by `height`, as an SVG to lay right into its corner at the `top` or `bottom` right.
+ * The letters are white over a soft shadow, a wide one and a close one, so that they can be read on white as well.
  */
-export function cornerMark(width: number, height: number): Buffer {
+export function cornerMark(width: number, height: number, edge: 'top' | 'bottom'): Buffer {
   const high = Math.min(width, height) * MARK_HEIGHT
-  // Half their height is left for the shadow at their left and above them; the edges leave it more.
+  // Half their height is left for the shadow on the sides away from the corner; the edges leave it more.
   const w = Math.ceil(high * (INK.width / INK.height + 0.5) + width * SAFE)
   const h = Math.ceil(high * 1.5 + height * SAFE)
-  const drawn = (look: string) => letters(w - width * SAFE, h - height * SAFE, high, look)
+  const foot = edge === 'top' ? height * SAFE + high : h - height * SAFE
+  const drawn = (look: string) => letters(w - width * SAFE, foot, high, look)
   const shadow = (blur: number) =>
     `<filter id="blur${blur}" x="-20%" y="-60%" width="140%" height="220%"><feGaussianBlur stdDeviation="${blur}"/></filter>${drawn(`fill-opacity="0.8" filter="url(#blur${blur})"`)}`
   return Buffer.from(

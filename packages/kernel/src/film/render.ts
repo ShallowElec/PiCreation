@@ -603,7 +603,8 @@ function pictureOf(
   }
   const marked = mark ? Math.round(MARK_SECONDS * cut.fps) - part.start : 0
   if (marked > 0) {
-    graph.push(`movie=mark.png[mark]`, `[${label}][mark]overlay=W-w:H-h:enable='lt(n,${marked + (lead ? 1 : 0)})'[marked]`)
+    // At the top right, as captions stand at the bottom.
+    graph.push(`movie=mark.png[mark]`, `[${label}][mark]overlay=W-w:0:enable='lt(n,${marked + (lead ? 1 : 0)})'[marked]`)
     label = 'marked'
   }
   const finish = [
@@ -818,7 +819,12 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
       if (read < frames) return new KernelError('unavailable', `${what}无法读取`)
     }
   }
-  if (options.mark) await (await loadSharp())(cornerMark(cut.width, cut.height)).png().toFile(join(options.dir, 'mark.png'))
+  if (options.mark)
+    await (
+      await loadSharp()
+    )(cornerMark(cut.width, cut.height, 'top'))
+      .png()
+      .toFile(join(options.dir, 'mark.png'))
   const parts = partsOf(clips)
   /** Encodes the film's picture with `by`; answers what to say when that failed although every clip can be read. */
   const encode = async (by: VideoEncoder): Promise<string | undefined> => {

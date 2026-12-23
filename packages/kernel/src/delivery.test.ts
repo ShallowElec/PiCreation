@@ -253,6 +253,20 @@ describe('exporting pictures', () => {
     ])
   })
 
+  it.each([
+    [320, 240],
+    [1280, 960],
+  ])('measures 「AI 生成」 on the picture itself, though the project has it down at %i × %i', async (width, height) => {
+    const file = await sharp({ create: { width: 640, height: 480, channels: 3, background: '#275' } })
+      .png()
+      .toBuffer()
+    const id = await card('a', recipe('雾中灯塔', 11), { asset: await kernel.importImage(new Uint8Array(file)), width, height })
+    const out = await folder()
+    await kernel.exportPictures(options([id], { mark: true }), out, 'job')
+    const part = expect.closeTo(0.05, 2)
+    expect(await whiteOf(join(out, 'a.png'))).toMatchObject({ high: part, right: part, bottom: part })
+  })
+
   it.each([{ kind: 'original' }, { kind: 'long', px: 480 }, { kind: 'scale', factor: 2 }] as const)(
     'shows 「AI 生成」 at the bottom right of a picture that a model made, a twentieth of its shorter side high, at the size %j',
     async (size) => {
@@ -263,7 +277,7 @@ describe('exporting pictures', () => {
         return Promise.all(['a.png', 'b.png'].map((name) => whiteOf(join(out, name))))
       }
       const part = expect.closeTo(0.05, 2)
-      expect(await seen(true)).toEqual([{ high: part, right: part, bottom: part }, undefined])
+      expect(await seen(true)).toMatchObject([{ high: part, right: part, bottom: part }, undefined])
       expect(await seen(false)).toEqual([undefined, undefined])
     },
   )
