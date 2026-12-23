@@ -290,10 +290,9 @@ process.send('ready')`
       'failed',
       'ready',
     ])
-    expect([(await readdir(join(dir, 'library', 'derived', '512'))).length, await readdir(join(dir, 'library', 'incoming'))]).toEqual([
-      2,
-      [],
-    ])
+    expect(await readdir(join(dir, 'library', 'derived', '512'))).toHaveLength(2)
+    // What it left is deleted right after its file was told of.
+    await vi.waitFor(async () => expect(await readdir(join(dir, 'library', 'incoming'))).toEqual([]))
     await materials.close()
   })
 
