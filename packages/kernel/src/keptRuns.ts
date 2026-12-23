@@ -10,7 +10,7 @@ import { readFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { JobState } from '@picreation/plugin-api'
-import type { Job } from './backend'
+import type { Job, NamedPlaces } from './backend'
 import { writeAtomic } from './project'
 import { originSchema, type FailedRun, type RunOrigin } from './runs'
 import { inputSchema, recipeSchema, resultSchema, type Result } from './shared/image'
@@ -23,6 +23,8 @@ export interface KeptRun {
   index: number
   state?: JobState
   origin?: RunOrigin
+  /** Where the engine tasks of its edit steps go, as its checks named when it was started (`TaskCall.named`). */
+  named?: NamedPlaces
   /** It started: the request it is on may have been sent, which without `state` nothing can find again. */
   sent?: true
 }
@@ -33,6 +35,7 @@ const keptSchema = z.object({
   index: z.int().min(0),
   state: z.json().optional(),
   origin: originSchema.optional(),
+  named: z.record(z.string(), z.string()).optional(),
   sent: z.literal(true).optional(),
 })
 

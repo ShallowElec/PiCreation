@@ -28,6 +28,7 @@ import { currentValues } from './shared/modelFields'
 import { readiness } from './shared/readiness'
 import { cellName } from './shared/sweep'
 import { callOf, type Step } from './shared/steps'
+import type { NamedPlaces } from './backend'
 import type { StepHooks, StepInput, StepJob } from './editSteps'
 import type { SessionBackends } from './session'
 import { APP_NODE_TYPES } from './appManifest'
@@ -52,6 +53,8 @@ import { laneAt, LOCAL_LANE } from './runs'
 let edits: string[] = []
 /** What the last run of edit steps was weighed at, as it was handed it. */
 let weighed: Cost[] | undefined
+/** Where the last run of edit steps was told its engine tasks go. */
+let named: NamedPlaces | undefined
 const yuan = (amount: number) => ({ amount, currency: 'CNY' })
 const usd = (amount: number) => ({ amount, currency: 'USD' })
 /** A call to a language model an agent made in turn `t`. */
@@ -97,6 +100,7 @@ function stepsOf(make: MakeStep = makeOne): SessionBackends['steps'] {
     },
     run: async (job: StepJob & { input: StepInput }, hooks: StepHooks) => {
       weighed = hooks.weighed
+      named = hooks.named
       let input = job.input
       for (const step of job.steps.filter((s) => s.on)) {
         if (step.kind === BLOCKED) throw new Error('尚未涂抹需要重绘的区域')
@@ -136,6 +140,7 @@ const backends: SessionBackends = {
   steps: stepsOf(),
   task: () => Promise.reject(new Error('no session test runs a task but the one that says so')),
   checkTask: () => Promise.reject(new Error('no session test checks a task but the one that says so')),
+  named: () => ({}),
   newRecipe: () => params().recipe!,
   current: () => undefined,
   starting: () => false,
@@ -150,6 +155,7 @@ const sessions: Session[] = []
 beforeEach(async () => {
   edits = []
   weighed = undefined
+  named = undefined
   dir = await mkdtemp(join(tmpdir(), 'picreation-session-'))
 })
 afterEach(async () => {
@@ -1944,6 +1950,19 @@ describe('Session', () => {
       await idle()
       expect(weighed).toEqual([yuan(0.5)])
     })
+
+    it.each(['steps', 'generate'] as const)(
+      'a run of kind %s keeps its edit steps to where its checks named as it was started',
+      async (kind) => {
+        let place = 'local'
+        const { session, id, idle } = await edited([step('t', FREE)], {}, { ...backends, named: () => ({ upscale: place }) })
+        if (kind === 'steps') session.runSteps(id)
+        else session.generate([id])
+        place = 'cloud'
+        await idle()
+        expect(named).toEqual({ upscale: 'local' })
+      },
+    )
 
     it('stops at a step that cannot run, with its reason, keeping the outputs made before it', async () => {
       const { run, runs, image } = await edited([step('a'), step('b', BLOCKED)])

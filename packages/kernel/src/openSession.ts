@@ -93,6 +93,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
       // A selection answers the page's call; nothing cancels it, and it reports no progress.
       task: (call, dir) => backends.task(call, dir, new AbortController().signal, () => undefined),
       checkTask: (call) => backends.checkTask(call),
+      named: (recipe, account) => backends.named(recipe, account),
       // The bus's commands name no person, so a picture made without a recipe takes the owner's defaults.
       newRecipe: () => newPictureRecipe(parts.settings(OWNER), backends.info(OWNER)),
       provenance: (job) => {

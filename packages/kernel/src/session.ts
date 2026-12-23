@@ -50,7 +50,7 @@ import { replacesOwn } from './shared/text'
 import { pathFree, pathFreeRecipe, refHash, renamedRecipe, type ChoiceKind, type CurrentIds } from './shared/models'
 import { callOf, shown, staleUpTo, type Link, type Output, type Step, type StepCallRecord, type StepCheck } from './shared/steps'
 import type { CheckResult, Cost, ExportMeta, Made, ModelEntry, StepMade } from '@picreation/plugin-api'
-import type { Job, Runner, TaskCall } from './backend'
+import type { Job, NamedPlaces, Runner, TaskCall } from './backend'
 import { grayMask, pictureSize } from './codec'
 import { stepsProblem, type EditSteps, type StepInput, type StepJob } from './editSteps'
 import { FilmJobs } from './film/jobs'
@@ -151,6 +151,8 @@ export interface SessionBackends {
   task(call: TaskCall, dir: string): Promise<Made>
   /** Whether `task` would run `call`, and what it would cost. */
   checkTask(call: TaskCall): Promise<CheckResult>
+  /** Where each engine task goes now where nobody chose a model, for a run being started to carry; see Backends.named. */
+  named(recipe: Recipe, account: string | undefined): NamedPlaces
   newRecipe(): Recipe
   provenance(job: Job): Provenance | undefined
   /** A request of `job` made results the session kept, so the models it ran with were used now. */
@@ -666,10 +668,12 @@ export class Session {
     const path = this.project.assetPath(asset)
     if (!path) throw new KernelError('not-found', `no asset ${asset}`)
     const { width, height } = await pictureSize(path)
+    // No picture's recipe: the model that selects is the one the app picks for the task.
+    const recipe = this.#backends.newRecipe()
     const call: TaskCall = {
       task: 'segment',
-      // No picture's recipe: the model that selects is the one the app picks for the task.
-      recipe: this.#backends.newRecipe(),
+      recipe,
+      named: this.#backends.named(recipe, account?.id),
       media: [path],
       // The page points in shares of what it shows; the task takes the picture's pixels.
       params: { points: points.map((p) => ({ x: p.x * width, y: p.y * height, include: p.include })) },
@@ -848,7 +852,8 @@ export class Session {
     if (typeof job === 'string') return job
     const blocked = this.#backends.blocked(job.recipe, origin?.account)
     if (blocked) return blocked
-    const kept: KeptRun = { job, results: [], index: 0, ...(origin ? { origin } : {}) }
+    const named = this.#namedFor(node, origin)
+    const kept: KeptRun = { job, results: [], index: 0, ...(origin ? { origin } : {}), ...(named ? { named } : {}) }
     this.#keep(kept)
     const run = this.#generate(kept, this.#weighed.get(node)?.cost, true)
     this.#price(kept, run)
@@ -915,8 +920,15 @@ export class Session {
         made: async (index, made) => {
           const results = await this.#store(forRun(kept), made, Date.now(), Math.round(performance.now() - since))
           since = performance.now()
-          const { job, origin } = kept
-          kept = { job, results: [...kept.results, ...results], index: index + 1, ...(origin ? { origin } : {}), sent: true }
+          const { job, origin, named } = kept
+          kept = {
+            job,
+            results: [...kept.results, ...results],
+            index: index + 1,
+            ...(origin ? { origin } : {}),
+            ...(named ? { named } : {}),
+            sent: true,
+          }
           this.#keep(kept)
           // Charged as it is kept, so a restart that picks the run up neither charges these results again nor misses them.
           this.#charge(origin, '生成', job.node, made.cost ? [made.cost] : [])
@@ -931,7 +943,7 @@ export class Session {
       const paid = kept.results.flatMap((r) => r.made?.cost ?? [])
       // The picture it made was the run's first pass, which its progress through the steps counts.
       const counted: typeof progress = (p) => progress(p.step ? { ...p, step: { ...p.step, base: true } } : p)
-      await this.#runChain(kept.job.node, kept.origin, chain, unpaid(weighed, paid), false, signal, counted)
+      await this.#runChain(kept.job.node, kept.origin, chain, unpaid(weighed, paid), kept.named ?? {}, false, signal, counted)
     }
     return run
   }
@@ -1012,7 +1024,14 @@ export class Session {
     const { cost: weighed = [], until, free = false } = this.#weighed.get(node) ?? {}
     const chain = this.#staleChain(node, until)
     if (typeof chain === 'string') return chain
-    return (signal, progress) => this.#runChain(node, origin, chain, weighed, free, signal, progress)
+    const named = this.#namedFor(node, origin) ?? {}
+    return (signal, progress) => this.#runChain(node, origin, chain, weighed, named, free, signal, progress)
+  }
+
+  /** Where picture `node`'s edit steps go as a run of it for `origin` is started (`TaskCall.named`), if any are on. */
+  #namedFor(node: string, origin: RunOrigin | undefined): NamedPlaces | undefined {
+    const p = readImage(this.bus.document.nodes[node])
+    return p?.steps.some((s) => s.on) ? this.#backends.named(this.#stepJob(node, p, null, []).recipe, origin?.account) : undefined
   }
 
   /**
@@ -1030,12 +1049,13 @@ export class Session {
     return { p, input, steps: staleUpTo(links, until).map((l) => l.step) }
   }
 
-  /** Runs `chain` of picture `node` for `origin`, weighed at `weighed`, and `free` or not, as `#stepsRun` says. */
+  /** Runs `chain` of picture `node` for `origin`, weighed at `weighed` and going to `named`, and `free` or not, as `#stepsRun` says. */
   async #runChain(
     node: string,
     origin: RunOrigin | undefined,
     { p, input, steps }: StaleChain,
     weighed: Cost[],
+    named: NamedPlaces,
     free: boolean,
     signal: AbortSignal,
     progress: Parameters<Run>[1],
@@ -1067,6 +1087,7 @@ export class Session {
           // Only a single-user session runs steps nobody named, as the kernel's own calls do; those are the owner's.
           origin: origin ?? { actor: 'user' },
           weighed,
+          named,
           store: async (step, made, from, spent) => {
             // A step the engine made spent its cost, even one whose output comes too late to be kept.
             this.#charge(origin, this.#backends.steps.contribution(step.kind)?.name ?? step.kind, node, spent)

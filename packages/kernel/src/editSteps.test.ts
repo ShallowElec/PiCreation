@@ -399,6 +399,7 @@ describe('EditSteps.run', () => {
     await editSteps({ 'cut.run': run }).run(job([step('one'), step('two')]), {
       signal: new AbortController().signal,
       origin: PERSON,
+      named: {},
       progress: () => {},
       store,
     })
@@ -422,6 +423,7 @@ describe('EditSteps.run', () => {
     await editSteps({ 'cut.run': run }).run(job([step('one'), step('two')]), {
       signal: new AbortController().signal,
       origin: PERSON,
+      named: {},
       progress: (p) => reported.push(p),
       store: storing(),
     })
@@ -441,6 +443,7 @@ describe('EditSteps.run', () => {
     const running = editSteps({ 'cut.plan': () => answer, 'cut.run': run }).run(job([step('one')]), {
       signal: new AbortController().signal,
       origin: PERSON,
+      named: {},
       progress: () => {},
       store: storing(),
     })
@@ -454,6 +457,7 @@ describe('EditSteps.run', () => {
     const running = editSteps({ 'cut.run': run }).run(job([step('one'), step('two')]), {
       signal: new AbortController().signal,
       origin: PERSON,
+      named: {},
       progress: () => {},
       store,
     })
@@ -477,6 +481,7 @@ describe('EditSteps.run', () => {
     const running = editSteps({ 'cut.run': run }).run(job([step('one')]), {
       signal: new AbortController().signal,
       origin: PERSON,
+      named: {},
       progress: () => {},
       store,
     })
@@ -501,7 +506,7 @@ describe('EditSteps.run', () => {
       { 'cut.run': ([, scope]) => steps.engine(PLUGIN, (scope as StepRunScope).run, 'remove-background', {}) },
       { task },
     )
-    const running = steps.run(job([step('s')]), { signal: abort.signal, progress: () => {}, store: storing(), origin: PERSON })
+    const running = steps.run(job([step('s')]), { signal: abort.signal, progress: () => {}, store: storing(), origin: PERSON, named: {} })
     await vi.waitFor(() => expect(task).toHaveBeenCalled())
     abort.abort(new Error('已取消'))
     await expect(running).rejects.toThrow('已取消')
@@ -528,7 +533,13 @@ describe('EditSteps.run', () => {
       },
       { task },
     )
-    await steps.run(job([step('s')]), { signal: new AbortController().signal, progress: () => {}, store: storing(), origin: PERSON })
+    await steps.run(job([step('s')]), {
+      signal: new AbortController().signal,
+      progress: () => {},
+      store: storing(),
+      origin: PERSON,
+      named: {},
+    })
     expect(engineSignal?.aborted).toBe(true)
   })
 
@@ -556,6 +567,7 @@ describe('EditSteps.run', () => {
       progress: () => {},
       store: storing(),
       origin: PERSON,
+      named: {},
     })
     await expect(running).rejects.toMatchObject(failure)
   })
@@ -578,7 +590,7 @@ describe('EditSteps.run', () => {
       },
       { task },
     )
-    await steps.run(job([step('s')]), { signal: new AbortController().signal, progress: () => {}, store, origin: PERSON })
+    await steps.run(job([step('s')]), { signal: new AbortController().signal, progress: () => {}, store, origin: PERSON, named: {} })
     expect(store.mock.calls[0]?.[3]).toEqual([usd(amount)])
   })
 
@@ -618,7 +630,7 @@ describe('EditSteps.run', () => {
       { task, checkTask },
       gate,
     )
-    const hooks = { signal: new AbortController().signal, progress: () => {}, store, origin: { actor }, weighed: [...weighed] }
+    const hooks = { signal: new AbortController().signal, progress: () => {}, store, origin: { actor }, named: {}, weighed: [...weighed] }
     expect(
       await steps.run(job([step('s')]), hooks).then(
         () => 'done',
@@ -652,6 +664,7 @@ describe('EditSteps.run', () => {
       progress: () => {},
       store: storing(),
       origin: { actor },
+      named: {},
     })
     expect(
       await ran.then(
@@ -695,7 +708,13 @@ describe('EditSteps.run', () => {
       },
       { redraw, task },
     )
-    await steps.run(job([step('s')]), { signal: new AbortController().signal, progress: () => {}, store: storing(), origin: PERSON })
+    await steps.run(job([step('s')]), {
+      signal: new AbortController().signal,
+      progress: () => {},
+      store: storing(),
+      origin: PERSON,
+      named: {},
+    })
     const refused = '编辑步骤只能使用它的输入、它设置里的文件和它自己文件夹里的文件'
     expect(outcomes).toEqual(Array(3).fill(allowed ? 'taken' : refused))
     expect([redraw.mock.calls.length, task.mock.calls.length]).toEqual(allowed ? [1, 1] : [0, 0])
@@ -716,7 +735,13 @@ describe('EditSteps.run', () => {
       },
       { redraw },
     )
-    await steps.run(job([step('s')]), { signal: new AbortController().signal, progress: () => {}, store: storing(), origin: PERSON })
+    await steps.run(job([step('s')]), {
+      signal: new AbortController().signal,
+      progress: () => {},
+      store: storing(),
+      origin: PERSON,
+      named: {},
+    })
     const [recipeUsed, , spec] = redraw.mock.calls[0] ?? []
     expect([recipeUsed?.model, spec?.input.width, spec?.mask?.width, spec?.prompt, spec?.seed]).toEqual(['x', 8, 8, '海', 3])
     expect(found).toEqual({ inFolder: true, width: 8, read: 8 })
@@ -755,8 +780,29 @@ describe('EditSteps.run', () => {
       },
     )
     const origin: RunOrigin = { actor: 'user:carol', account: 'carol', accountName: '丙' }
-    await steps.run(job([step('s')]), { signal: new AbortController().signal, progress: () => {}, store: storing(), origin })
+    await steps.run(job([step('s')]), { signal: new AbortController().signal, progress: () => {}, store: storing(), origin, named: {} })
     expect(accounts).toEqual([{ id: 'carol', name: '丙' }])
+  })
+
+  it('makes its engine tasks and instruction edits where the checks of the run named as it was started', async () => {
+    const named = { 'remove-background': 'local', 'instruct-edit': 'cloud' }
+    const went: unknown[] = []
+    const steps: EditSteps = editSteps(
+      {
+        'cut.run': async (args) => {
+          const [call, { run }] = args as [StepCall, StepRunScope]
+          await steps.engine(PLUGIN, run, 'remove-background', {})
+          await steps.redraw(PLUGIN, run, { input: call.input.path, prompt: '海', strength: 0.5, seed: 3, mode: 'instruct' })
+          return doubles(args)
+        },
+      },
+      {
+        task: async (call) => (went.push(call.named), { outputs: [] }),
+        instruct: async (...args) => (went.push(args[3]), []),
+      },
+    )
+    await steps.run(job([step('s')]), { signal: new AbortController().signal, progress: () => {}, store: storing(), origin: PERSON, named })
+    expect(went).toEqual([named, named])
   })
 
   it.each([
@@ -774,7 +820,13 @@ describe('EditSteps.run', () => {
         return doubles(args)
       },
     })
-    await steps.run(job([step('s')]), { signal: new AbortController().signal, progress: () => {}, store: storing(), origin: PERSON })
+    await steps.run(job([step('s')]), {
+      signal: new AbortController().signal,
+      progress: () => {},
+      store: storing(),
+      origin: PERSON,
+      named: {},
+    })
     expect(said).toBe(outcome)
   })
 
@@ -784,6 +836,7 @@ describe('EditSteps.run', () => {
     const running = editSteps({ 'cut.run': outside }).run(job([step('s')]), {
       signal: new AbortController().signal,
       origin: PERSON,
+      named: {},
       progress: () => {},
       store,
     })
@@ -802,7 +855,7 @@ describe('EditSteps.run', () => {
     const clip = { asset: 'clip.mp4', kind: 'video' as const, ...video, duration: 4 }
     await editSteps({ 'clip.plan': () => ({ output: { ...video, duration: 2 }, calls: [] }), 'clip.run': run }).run(
       { ...job([{ id: 'c', on: true, kind: `${PLUGIN}:clip`, version: 2, settings: {} }]), input: clip },
-      { signal: new AbortController().signal, progress: () => {}, store, origin: PERSON },
+      { signal: new AbortController().signal, progress: () => {}, store, origin: PERSON, named: {} },
     )
     expect((run.mock.calls[0]?.[0][0] as StepCall).input).toEqual({ path: join(ROOT, 'clip.mp4'), kind: 'video', ...video, duration: 4 })
     expect(store.mock.calls[0]?.[1].outputs).toEqual([
