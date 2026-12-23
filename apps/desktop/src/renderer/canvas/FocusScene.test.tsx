@@ -493,13 +493,16 @@ it.each([
   ['may have charged for it', 'unknown', true],
   ['made nothing of it', 'failed', false],
 ] as const)('重试 of an edit step whose platform %s says whether it is paid for again', async (_, status, warns) => {
+  vi.useFakeTimers()
   vi.spyOn(api, 'checkSteps').mockResolvedValue([])
   const page = scene(docOf(1, 0, ['s1']), {
     runs: [{ node: 'p', state: 'failed', kind: 'steps', message: '连接中断', request: 'r1' }],
     openRequests: [{ id: 'r1', title: '裁剪', node: 'p', kind: 'steps', at: 1, status }],
     backend: { models: [], backends: [], runsOn: {} },
   } as unknown as Partial<Session>)
-  await page.settle()
+  // Until its check is back, the step may be one that cannot run.
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
   const warned = page.tagged('button').some((b) => b['data-tip'] === ORDERS_AGAIN)
   expect({ retry: page.said().includes('重试'), warned }).toEqual({ retry: true, warned: warns })
 })

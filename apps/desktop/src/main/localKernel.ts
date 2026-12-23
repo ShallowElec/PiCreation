@@ -22,12 +22,13 @@ export interface Reliance extends Work {
 }
 
 /** Whether something besides the window relies on the kernel at `now`, so it must keep running. */
-function reliedOn({ tokens, remote, machines, colab, runs, turns, film, downloads }: Reliance, now: number): boolean {
+function reliedOn({ tokens, remote, machines, colab, unsaved, runs, turns, film, downloads }: Reliance, now: number): boolean {
   const paired = tokens.some(
     (t) => (t.expiresAt === null || t.expiresAt > now) && (t.kind === 'agent' || (t.kind === 'device' && t.scopes.includes('sites'))),
   )
-  // A run or a turn cut short loses what was paid for it, and a download left queued waits until the window is back.
+  // Changes not saved are lost with it, a run or a turn cut short loses what was paid for it, and a download left queued waits until the window is back.
   const working =
+    unsaved !== null ||
     runs.some((r) => r.state !== 'failed') ||
     turns > 0 ||
     film !== null ||

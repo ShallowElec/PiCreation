@@ -104,8 +104,34 @@ it('leaves the notice of a project that would not open for the page, after the s
   await writeFile(join(dir, 'data', 'prefs.json'), JSON.stringify({ lastProject: last }))
   const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
   try {
-    expect(await kernel.admin('work', [])).toEqual({ runs: [], turns: 0, film: null, downloads: [] })
+    expect(await kernel.admin('work', [])).toEqual({ unsaved: null, runs: [], turns: 0, film: null, downloads: [] })
     expect((await kernel.session()).notice).toContain('无法打开上次的项目「damaged」')
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('opens no other project while the changes to the open one cannot be saved, and saves them once they can be', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
+  try {
+    const { project } = await kernel.session()
+    const other = join(dir, 'projects', '海边')
+    await withProject(other)
+    const file = join(project.dir, 'project.json')
+    await rm(file)
+    await mkdir(join(file, 'in-the-way'), { recursive: true })
+    const text = { type: 'text', position: { x: 0, y: 0 }, params: { name: '提示词片段 1', text: '森林' } }
+    expect(await kernel.execute({ command: 'node.create', args: text })).toMatchObject({ ok: true })
+    const why = '检查项目文件夹是否可以写入'
+    await expect(kernel.openProject(other)).rejects.toMatchObject({ code: 'refused', message: `没有切换项目：更改还没有保存。${why}` })
+    await expect(kernel.newProject()).rejects.toThrow(why)
+    expect([(await kernel.session()).project, await kernel.admin('work', [])]).toMatchObject([project, { unsaved: why }])
+    expect((await readdir(join(dir, 'projects'))).sort()).toEqual([project.name, '海边'].sort())
+    await rm(file, { recursive: true })
+    await kernel.openProject(other)
+    expect(await readFile(file, 'utf8')).toContain('森林')
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })

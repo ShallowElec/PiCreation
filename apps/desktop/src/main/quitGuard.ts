@@ -1,5 +1,6 @@
 /**
- * Quitting while a film is being exported, which ends with the kernel, or while a remote machine would go on billing
+ * Quitting while the project's file could not be written, whose last changes are then lost, while a film is being
+ * exported, which ends with the kernel, or while a remote machine would go on billing
  * without the app: one paid for by the time, in a session, with idle shutdown off, which nothing turns off once the app
  * is gone. The shell asks once about each, natively, before the kernel stops; a machine with idle shutdown on is left to
  * its worker, which turns it off by itself. Shutting down a machine opened to several people asks again first, naming
@@ -98,6 +99,18 @@ export const busyDialog = (message: string): Electron.MessageBoxOptions => ({
   noLink: true,
 })
 
+/** The question before changes are lost that could not be saved, and `why`: staying first, which Enter and Escape pick. */
+export const unsavedDialog = (why: string): Electron.MessageBoxOptions => ({
+  type: 'warning',
+  title: '更改没有保存',
+  message: '更改没有保存',
+  detail: `${why}\n退出后，没有保存的更改会丢失`,
+  buttons: ['取消', '仍然退出'],
+  defaultId: 0,
+  cancelId: 0,
+  noLink: true,
+})
+
 /** The question before the export of `cut` is cut short: going on with it first, which Enter and Escape pick. */
 export const exportDialog = (cut: string): Electron.MessageBoxOptions => ({
   type: 'warning',
@@ -120,6 +133,8 @@ export interface ServerLoad {
 type ColabLeft = Pick<ColabStatus, 'held' | 'pending' | 'unread'>
 
 export interface QuitDeps {
+  /** Why the project's last changes are not on disk; null when they are. */
+  unsaved(): Promise<string | null>
   /** The name of the cut being exported; null while none is. */
   exporting(): Promise<string | null>
   /** The machines, none while remote machines are off. */
@@ -148,8 +163,10 @@ type ColabDeps = Pick<QuitDeps, 'colab' | 'ask' | 'confirm' | 'release' | 'faile
 
 const reason = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
-/** Whether the app may quit now, having asked about an export under way and what would go on billing, and done what was chosen. */
+/** Whether the app may quit now, having asked about changes that are not saved, an export under way and what would go on billing, and done what was chosen. */
 export async function mayQuit(d: QuitDeps): Promise<boolean> {
+  const unsaved = await d.unsaved().catch(cannotSay<string | null>(d, 'whether the project is saved', null))
+  if (unsaved !== null && !(await d.confirm(unsavedDialog(unsaved)))) return false
   const cut = await d.exporting().catch(cannotSay<string | null>(d, 'the export', null))
   if (cut !== null && !(await d.confirm(exportDialog(cut)))) return false
   const staying = (await d.machines().catch(cannotSay<MachineInfo[]>(d, 'the machines', []))).filter(staysBilling)

@@ -41,7 +41,7 @@ const platform = {
   file: 0,
   /** It knows the jobs it took. */
   knows: true,
-  /** What it waits for before it answers an order. */
+  /** What it waits for before it answers an order, or gives a file. */
   held: Promise.resolve(),
 }
 const FRESH = { ...platform }
@@ -49,7 +49,7 @@ const FRESH = { ...platform }
 /**
  * The plugin of that platform. Its waits take a thousandth of their time, but for those of 15 s, which bound an answer:
  * no look at a job (`max`) waits that long. It sends for model S without a word, as a plugin made before `sending` was,
- * model U has no price, and model Q answers with the picture itself, with no job to ask about.
+ * model U has no price, and model Q answers with the picture itself, or its address, with no job to ask about.
  */
 const plugin = (url: string) => `
 const { setTimeout } = globalThis
@@ -66,7 +66,7 @@ export const activate = (context) => context.backends.register(silent(context.pr
     { id: 'u', name: 'U', tiers: ['standard'], unpriced: true, uses: { 'text-to-image': make('picture') } },
     { id: 'q', name: 'Q', tiers: ['standard'], price, uses: { 'text-to-image': make('once') } },
   ],
-  operations: { once: { submit: { url: 'once', json: { prompt: '{{prompt}}' } }, outputs: { list: 'outputs[]', base64: 'data' } }, ...Object.fromEntries(['picture', 'video'].map((kind) => [kind, {
+  operations: { once: { submit: { url: 'once', json: { prompt: '{{prompt}}' } }, outputs: { list: 'outputs[]', base64: 'data', url: 'url' } }, ...Object.fromEntries(['picture', 'video'].map((kind) => [kind, {
     submit: { url: 'jobs', json: { prompt: '{{prompt}}' } },
     job: { id: 'id' },
     poll: { call: { url: 'jobs/{{job.id}}' }, max: 10, status: 'status', done: ['completed'], failed: ['cancelled'] },
@@ -120,8 +120,10 @@ beforeEach(async () => {
       if (platform.takesCancel) cancelled.add(id)
       answer({})
     } else if (of === 'file') {
-      res.writeHead(platform.file)
-      res.end(bytes(id === 'video'))
+      void platform.held.then(() => {
+        res.writeHead(platform.file)
+        res.end(bytes(id === 'video'))
+      })
     } else if (of === 'made' && platform.made !== 200) answer({ error: 'no' }, platform.made)
     else if (of === 'made') answer(made(id === 'video'))
     else if (!platform.knows) answer({ error: 'no such job' }, 404)
@@ -207,12 +209,12 @@ async function ordered(thing: Thing, by?: string): Promise<string> {
 }
 
 /** Resolves once what `thing` ordered is on card `id`, ordered and paid for `times` in all, with nothing left open. */
-const arrived = (thing: Thing, id: string, times = 1) =>
+const arrived = (thing: Thing, id: string, times = 1, seen = () => kernel.session()) =>
   soon(async () => {
-    const p = await card(id)
-    const { runs, spent } = await kernel.session()
+    const { document, runs, spent, openRequests = [] } = await seen()
+    const p = readImage(document.nodes[id])!
     const there = thing === 'step' ? !!p.outputs['s'] : p.results.length > 0
-    expect({ there, runs, open: await open(), orders: platform.orders }).toEqual({ there: true, runs: [], open: [], orders: times })
+    expect({ there, runs, openRequests, orders: platform.orders }).toEqual({ there: true, runs: [], openRequests: [], orders: times })
     expect(spent).toEqual([{ amount: expect.closeTo(0.6 * times), currency: 'USD' }])
   })
 
@@ -524,7 +526,7 @@ describe('a job one person of a server lost at the platform', () => {
       })
       stored.mockRestore()
       await ann.call('reconnect', [request!.id])
-      await arrived(thing, id)
+      await arrived(thing, id, 1, ann.seen)
     },
     60_000,
   )
@@ -577,6 +579,46 @@ it('a picture that came with the answer to its request and cannot be stored is p
   await back()
 }, 60_000)
 
+it('a picture that came as an address its platform refuses, with no job, is fetched later at no other cost', async () => {
+  platform.file = 403
+  const id = await add('picture', 1, 'Q')
+  await kernel.run([id])
+  const { id: request, unfetched } = await lost(id)
+  expect({ unfetched, spent: (await kernel.session()).spent }).toEqual({ unfetched: true, spent: [{ amount: 0.6, currency: 'USD' }] })
+  platform.file = 200
+  await kernel.reconnect(request)
+  await arrived('picture', id)
+}, 60_000)
+
+it('a picture that came as an address, with no job, arrives though the project is closed before its file is there', async () => {
+  const { id, answer } = await asked('Q')
+  const { project } = await kernel.session()
+  const { promise, resolve } = Promise.withResolvers<void>()
+  Object.assign(platform, { file: 200, held: promise })
+  answer()
+  await soon(async () => expect((await kernel.session()).runs[0]).toMatchObject({ phase: '下载结果' }))
+  await kernel.newProject()
+  resolve()
+  await kernel.openProject(project.dir)
+  await arrived('picture', id)
+}, 60_000)
+
+it.each(things)(
+  'a %s fetched once its platform asks another price is put down at the price it was sent at',
+  async (thing) => {
+    const id = await ordered(thing)
+    await kernel.close()
+    const host = join(dir, 'plugins', 'cloud', 'host.mjs')
+    const before = await readFile(host, 'utf8')
+    expect(before).toContain('amount: 0.6')
+    await writeFile(host, before.replace('amount: 0.6', 'amount: 0.9'))
+    platform.says = 'completed'
+    await start()
+    await arrived(thing, id)
+  },
+  60_000,
+)
+
 it('keeps a job the platform took while the list of requests could not be written, once that can be as the app quits', async () => {
   const { id, answer } = await asked()
   const file = await runsFile()
@@ -591,6 +633,24 @@ it('keeps a job the platform took while the list of requests could not be writte
   await start()
   await arrived('picture', id)
 }, 60_000)
+
+it.each(things)(
+  'a %s that was paid for as the app was killed, before its request was written down as paid, is put down once',
+  async (thing) => {
+    const id = await ordered(thing)
+    const files = [await runsFile(), join((await kernel.session()).project.dir, 'project.json')]
+    for (const file of files) await copyFile(file, `${file}-killed`)
+    expect(await readFile(files[0]!, 'utf8')).not.toContain('charged')
+    platform.says = 'completed'
+    await arrived(thing, id)
+    await kernel.close()
+    for (const file of files) await rename(`${file}-killed`, file)
+    await start()
+    if (thing === 'step') await run(thing, id)
+    await arrived(thing, id)
+  },
+  60_000,
+)
 
 it('quits as soon as a picture asked for just before has come, which its card shows when the app starts again', async () => {
   const { id, answer } = await asked('Q')
@@ -719,7 +779,7 @@ it('a step changed since its job was lost orders what it asks for now, and waits
 
 it.each<[string, Partial<Recipe>, boolean]>([
   ['whose words it did not send', { prompt: '森林' }, true],
-  ['whose guidance it sent', { cfg: 3 }, false],
+  ['whose guidance it sent', { cfg: 9 }, false],
 ])(
   'a lost job of an edit step, with the recipe of its card changed since, %s, is waited for: %#',
   async (_, change, waits) => {
@@ -819,15 +879,15 @@ it('an agent runs the edit steps of a card whose picture may have been ordered, 
   const mcp = { fetch: (request: Request, by: Principal) => kernel.mcp(request, by) }
   const by = agent(['view', 'edit', 'run'], { allowance: { amount: 5, currency: 'USD' } })
   const tool = async (name: string, args: object) => (await modern(mcp, by, 'tools/call', { name, arguments: args })).body.result
-  const steps = () => tool('generate', { items: ['p1'], what: 'steps' })
+  const steps = () => tool('generate', { items, what: 'steps' })
   const id = await add('step')
   const { recipe } = await card(await add('picture'))
-  await kernel.execute({ command: 'node.setParams', args: { id, params: { recipe } } })
+  await kernel.execute({ command: 'node.setParams', args: { id, params: { name: '黄昏', recipe } } })
   platform.drops = 1
   await kernel.run([id])
   await soon(async () => expect(await open()).toMatchObject([{ status: 'unknown', kind: 'generate' }]))
   await soon(async () => expect(await failure()).toBeDefined())
-  await tool('find_items', { query: id })
+  const items = /p\d+(?= 「黄昏」)/.exec(JSON.stringify(await tool('find_items', {})))
   platform.drops = 1
   expect(await steps()).not.toMatchObject({ isError: true })
   await soon(async () => expect(await open()).toMatchObject([{ kind: 'generate' }, { status: 'unknown', kind: 'steps', step: 's' }]))

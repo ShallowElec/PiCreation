@@ -323,7 +323,7 @@ export class Session {
       kept,
       open(events.openRequests),
       events.error,
-      ({ origin, title, node, cost, late }) => this.#charge(origin, title, node, cost ? [cost] : [], late),
+      ({ id, origin, title, node, cost, late }) => this.#charge(origin, title, node, cost ? [cost] : [], late, id),
       accountNeeded,
     )
     const report = throttleRuns(open(events.runs))
@@ -430,6 +430,22 @@ export class Session {
   /** Whether the project's file has the changes, as the pages were last told on `save`. */
   get saved(): SaveState {
     return this.#saved
+  }
+
+  /**
+   * Why the project's file lacks the last changes, in words, once one more try to write them failed as well; undefined
+   * when it has them. A project closed without them loses them.
+   */
+  async unsaved(): Promise<string | undefined> {
+    await this.project.saved()
+    if (this.#saved.state === 'failed') {
+      this.#saveDocument(true)
+      await this.project.saved()
+    }
+    if (this.#saved.state !== 'failed') return undefined
+    const { reason } = this.#saved
+    // The system's own words are English, and can name a file whose path is not.
+    return /^\p{Script=Han}/u.test(reason) ? reason : '检查项目文件夹是否可以写入'
   }
 
   /** Capture the write at dispatch time. A later successful save must not turn this write's failure into an acknowledgement. */
@@ -1236,7 +1252,7 @@ export class Session {
         // The project closed meanwhile takes nothing more: the job is fetched again once it is open. Nor does a card or a
         // step deleted meanwhile, until an undo brings it back.
         if (!followed || this.#closed) return
-        this.#charge(origin, title, job.node, followed.owed(made), late)
+        this.#charge(origin, title, job.node, followed.owed(made), late, followed.id)
         if (!this.#placeFor(request)) return
         if (of?.kind === 'step') {
           await this.#buy(followed, made, request, late || signal.aborted)
@@ -1590,7 +1606,7 @@ export class Session {
           made: async (index, made) => {
             const { job } = kept
             // Before it is stored, which may fail, and before the run goes on, which a restart may cut off.
-            this.#charge(origin, '生成', job.node, call ? call.owed(made) : made.cost ? [made.cost] : [])
+            this.#charge(origin, '生成', job.node, call ? call.owed(made) : made.cost ? [made.cost] : [], false, call?.id)
             const asked = call && this.#paid.find(call.id)
             if (asked && !this.#placeFor(asked)) {
               // Its card was deleted meanwhile. An undo brings that back, so a job stays at its platform to be fetched
@@ -1660,7 +1676,7 @@ export class Session {
    * writes down what it cost: a step whose later request fails pays for this one all the same, and only once.
    */
   async #buy(call: Followed, made: Made, { origin, title, node }: About, late: boolean): Promise<void> {
-    this.#charge(origin, title, node, call.owed(made), late)
+    this.#charge(origin, title, node, call.owed(made), late, call.id)
     try {
       const outputs = made.outputs.map(async (o): Promise<MadeFile> => {
         const file = await this.project.putFile(o.file)
@@ -2004,9 +2020,9 @@ export class Session {
    * Puts what a run of `node` just spent down to `origin` in the ledger, whoever that is: the budget weighs the ledger,
    * so what a picture's results record and lose when it is deleted, or gain again when it is pasted, does not count. A
    * run nobody named, as the kernel's own on a single-user kernel, is the owner's. What was spent `beside` the queue is
-   * no part of a run `node` may have under way.
+   * no part of a run `node` may have under way. What paid `request` cost is put down once, however often it is fetched.
    */
-  #charge(origin: RunOrigin | undefined, verb: string, node: string | undefined, cost: Cost[], beside = false): void {
+  #charge(origin: RunOrigin | undefined, verb: string, node: string | undefined, cost: Cost[], beside = false, request?: string): void {
     if (!cost.length) return
     if (node !== undefined && !beside) this.#charged.set(node, [...(this.#charged.get(node) ?? []), ...cost])
     const name = node === undefined ? undefined : readImage(this.bus.document.nodes[node])?.name
@@ -2020,6 +2036,7 @@ export class Session {
         ...(node === undefined ? {} : { targets: [node] }),
         cost: sumCosts(cost),
         estimated: false,
+        ...(request === undefined ? {} : { request }),
       })
       .catch(this.#keepError)
   }

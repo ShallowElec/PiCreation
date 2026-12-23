@@ -749,15 +749,19 @@ const beforeMove = {
   log: (message: string) => console.error(`[window] ${message}`),
 }
 
+/** What the kernel is at, as it says itself. */
+const underWay = async () => callKernel<Work>('admin/work', await adminSecret(), [], AbortSignal.timeout(ANSWER_MS))
+
 /**
- * Asks, before the kernel stops, about a film being exported, then about each remote machine and Colab GPU that would go
+ * Asks, before the kernel stops, about changes that are not saved and a film being exported, then about each remote machine and Colab GPU that would go
  * on billing without it.
  */
 const askQuit = () =>
   mayQuit({
     ...colabAsks,
+    unsaved: async () => (await underWay()).unsaved,
     exporting: async () => {
-      const { film } = await callKernel<Work>('admin/work', await adminSecret(), [], AbortSignal.timeout(ANSWER_MS))
+      const { film } = await underWay()
       return film?.kind === 'export' ? film.cut : null
     },
     machines: listMachines,

@@ -12,6 +12,7 @@ import {
   QuitQuestion,
   releasingDialog,
   unreadDialog,
+  unsavedDialog,
   type QuitAnswer,
   type ServerLoad,
 } from './quitGuard'
@@ -36,7 +37,7 @@ const SERVER: MachineInfo = {
 
 /**
  * Quitting with `machines`, the person answering `answer`, and `confirmed` when asked again about the servers in use
- * (`load`), or first about the cut `exporting`; what was asked, shut down and said. With `gpu`, the answer about them, one
+ * (`load`), or first about the project, `unsaved` for that reason, or the cut `exporting`; what was asked, shut down and said. With `gpu`, the answer about them, one
  * task of Google Colab holds the GPU `held` and another left one held, `late` only once the person was asked something;
  * `release` gives one back, which the person waits for unless `confirmed` is given, and `unread` is why none can be told
  * of. `may` asks: `mayMove` before the window goes to a server instead.
@@ -48,6 +49,7 @@ async function quit(
   {
     load = { online: [], running: 0, queued: 0 },
     confirmed,
+    unsaved = null,
     exporting = null,
     gpu,
     held = { id: 'job-1', releasing: true },
@@ -58,6 +60,7 @@ async function quit(
   }: {
     load?: ServerLoad | Error
     confirmed?: boolean
+    unsaved?: string | null
     exporting?: string | null | Error
     gpu?: QuitAnswer
     held?: ColabHeld
@@ -73,6 +76,7 @@ async function quit(
   const freed: string[] = []
   const failed: string[] = []
   const quits = await may({
+    unsaved: async () => unsaved,
     exporting: async () => {
       if (exporting instanceof Error) throw exporting
       return exporting
@@ -131,6 +135,19 @@ it.each<[string, string | Error, boolean, { quits: boolean; confirms: string[]; 
 ])('%s', async (_, exporting, confirmed, done) => {
   const { quits, confirms, asked } = await quit([BILLING], 'quit', undefined, { exporting, confirmed, gpu: 'quit' })
   expect({ quits, confirms, asked: asked.length }).toEqual(done)
+})
+
+it.each([
+  ['stays while the project is not saved, asking of nothing else', false, 0],
+  ['quits though the project is not saved when the person says so', true, 2],
+])('%s', async (_, confirmed, others) => {
+  const { quits, confirms, asked } = await quit([BILLING], 'quit', undefined, {
+    unsaved: '磁盘空间不足，腾出空间后重试',
+    confirmed,
+    gpu: 'quit',
+  })
+  const said = '磁盘空间不足，腾出空间后重试\n退出后，没有保存的更改会丢失'
+  expect({ quits, confirms, asked: asked.length }).toEqual({ quits: confirmed, confirms: [said], asked: others })
 })
 
 it('asks once about every machine that would go on billing, naming them', async () => {
@@ -260,6 +277,7 @@ it('shuts a server down when the person confirms, and one nobody uses without as
 })
 
 it.each([
+  ['changes that are not saved', unsavedDialog('磁盘空间不足，腾出空间后重试'), '仍然退出'],
   ['a server in use', busyDialog('小林 在线'), '关闭机器并退出'],
   ['GPUs there is no telling of', unreadDialog('无法读取任务记录', '继续'), '仍然继续'],
   ['GPUs being given back', releasingDialog('退出'), '仍然退出'],

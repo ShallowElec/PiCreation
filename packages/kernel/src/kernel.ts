@@ -1359,7 +1359,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
 
   /**
    * Opens the project in `dir`, as the person `account` asked, whose last and recent projects it becomes. `now`, the one
-   * open before closes without waiting for a platform's answer.
+   * open before closes without waiting for a platform's answer. That one stays open while its file cannot be written.
    */
   async function openProject(dir: string, name: string, account: string, now = false): Promise<void> {
     const at = resolve(dir)
@@ -1378,6 +1378,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     try {
       const start = await openSession(parts, dir, name)
       const closing = session
+      const unsaved = await closing?.unsaved()
+      if (unsaved !== undefined) throw new KernelError('refused', `没有切换项目：更改还没有保存。${unsaved}`)
       await closing?.close(false, now)
       // While the new session starts, no project is open, rather than one that no longer saves what is done to it.
       if (session === closing) session = null
@@ -1682,6 +1684,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       parts,
       async () => session?.project.saved(),
       async () => ({
+        unsaved: (await session?.unsaved()) ?? null,
         runs: (session?.runs.states() ?? []).map(({ state }) => ({ state })),
         turns: (await agent.state(OWNER)).running.length,
         film: session?.films.job?.state === 'running' ? { kind: session.films.job.kind, cut: session.films.job.cut } : null,
