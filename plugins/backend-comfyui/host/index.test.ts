@@ -152,6 +152,7 @@ const ownComfy = (nodes = packsOn().nodes, address = () => fake.url) => {
     },
     nodes,
     file: (folder, name) => (folder === 'checkpoints' && name.startsWith('SD15/') ? `/library/${name}` : undefined),
+    ended: async () => undefined,
     onChange: () => () => {},
     download: () => {},
     cancel: () => {},
@@ -722,6 +723,17 @@ describe('the ComfyUI backend', () => {
     const backend = await backendOn(undefined, [], managed)
     const run = backend.generate(await requestFor({ model: 'sd_xl_base_1.0.safetensors' }), { ...job().context, credentials: {} })
     await expect(run).rejects.toMatchObject({ message, code: 'comfy_start', said })
+  })
+
+  it.each([
+    ['ComfyUI 意外退出，可能是内存不足', 'out_of_memory', 'ComfyUI 意外退出，可能是内存不足（信号 SIGKILL）'],
+    ['ComfyUI 在生成途中停止了，请重试', 'comfy_stopped', 'ComfyUI 已退出（代码 1）\nFatal Python error: Segmentation fault'],
+  ])('says 「%s」 of its own ComfyUI that ends in a run, with how it ended', async (message, code, said) => {
+    fake.play = () => fake.close()
+    const { managed } = ownComfy()
+    const backend = await backendOn(undefined, [], { ...managed, ended: async () => said })
+    const run = backend.generate(await requestFor({ model: 'sd_xl_base_1.0.safetensors' }), { ...job().context, credentials: {} })
+    await expect(run).rejects.toMatchObject({ message, code, said })
   })
 
   it.each([

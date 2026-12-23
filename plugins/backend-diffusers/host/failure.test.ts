@@ -174,14 +174,7 @@ describe('a failure of the server', () => {
       '「Diffusers 运行环境」的 PyTorch 版本不支持这张显卡',
       'engine_error',
     ],
-    [
-      'no GPU',
-      'no_gpu',
-      'PyTorch cannot reach a CUDA GPU',
-      FLUX_CALL,
-      'PyTorch 无法使用显卡：检查 NVIDIA 驱动，或在「引擎与平台」中修复「Diffusers 运行环境」',
-      'cuda',
-    ],
+    ['no GPU', 'no_gpu', 'PyTorch cannot reach a CUDA GPU', FLUX_CALL, '没有可用的 NVIDIA 显卡，或驱动过旧', 'cuda'],
     ['a video it cannot encode', 'encode', 'FFmpeg could not encode the video (exit code 1)', WAN_CALL, '无法编码视频，请重试', 'io'],
     [
       'what is not known here',

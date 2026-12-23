@@ -47,6 +47,8 @@ const ENGINE = 'comfyui'
 const INSTALLED = '.picreation-installed'
 /** How long a starting ComfyUI may take to answer: loading PyTorch and the custom nodes takes a while on a cold disk. */
 const START_TIMEOUT_MS = 180_000
+/** How long after its port closes the app may take to say that a ComfyUI ended. */
+const ENDED_MS = 2_000
 /**
  * After a start failed, or ComfyUI ended on its own, it is not started again for 30 s, twice as long after each failure
  * in a row up to 10 min; one that stayed up 2 min ends the row. A start costs a PyTorch import and a CUDA context.
@@ -618,6 +620,21 @@ export class Managed implements Library {
     }
     if (server.tag === this.#active) await this.#prune()
     return `http://127.0.0.1:${port}`
+  }
+
+  /**
+   * Why the ComfyUI that just stopped answering went down, waited for a moment, as its port closes before the app says
+   * that it ended; undefined for one that still runs or was stopped on request.
+   */
+  async ended(): Promise<string | undefined> {
+    const program = this.#server?.program
+    if (program?.state() === 'ready')
+      await new Promise<void>((resolve) => {
+        const done = () => (clearTimeout(timer), off(), resolve())
+        const timer = setTimeout(done, ENDED_MS)
+        const off = program.onExit(done)
+      })
+    return this.#down?.message
   }
 
   #wentDown(tag: string, message: string): void {

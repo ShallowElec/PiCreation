@@ -50,8 +50,10 @@ function tierRefusal(said: string, tier: unknown): string {
 function memory(said: string): { code: string; message: string } {
   const [needed, available] = [/needs (?:a )?([\d.]+) GiB/, /(?:only|over the) ([\d.]+) GiB/].map((r) => r.exec(said)?.[1])
   const amounts = needed && available ? `：至少需要 ${needed} GB，可用 ${available} GB` : ''
-  // The computer's own memory, which none of the app's fixes for the GPU's would free: it is no `out_of_memory`.
-  if (/host memory|host budget/.test(said)) return { code: 'engine_error', message: `系统内存不足${amounts}，请关闭占用内存的程序后重试` }
+  // The computer's own memory, pinned by CUDA or not, which none of the app's fixes for the GPU's would free: it is no
+  // `out_of_memory`.
+  if (/host memory|host budget|cudaHost/.test(said))
+    return { code: 'engine_error', message: `系统内存不足${amounts}，请关闭占用内存的程序后重试` }
   return { code: 'out_of_memory', message: `显存不足${amounts}` }
 }
 
@@ -102,7 +104,11 @@ export function explain(
   asked: EngineParams,
   otherwise = '「MOSS 本地引擎」没有完成这次生成',
 ): { code: string; message: string } {
-  if (code === 'out_of_memory') return memory(said)
+  // The app's own first line says how the engine ended; the lines below it may be of an earlier run.
+  if (/^.*可能是内存不足/.test(said)) return { code: 'out_of_memory', message: 'MOSS 本地引擎意外退出，可能是内存不足' }
+  if (code === 'exited') return { code, message: BY_CODE['exited']! }
+  // CUDA running out while it makes the picture is a `cuda` error like any other.
+  if (code === 'out_of_memory' || /out of memory|OUT_OF_MEMORY|OutOfMemory/.test(said)) return memory(said)
   const rule = sizeRule(said)
   if (rule) return { code, message: `MOSS 不支持 ${String(asked.generate['width'])}×${String(asked.generate['height'])}：${rule}` }
   const known = unsupportedCard(said) ?? fileProblem(said, asked)

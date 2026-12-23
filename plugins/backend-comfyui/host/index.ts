@@ -42,7 +42,7 @@ import type {
 } from '@picreation/plugin-api'
 import { Comfy, type Image, type Queued, type SavedFile } from './client.ts'
 import { isEditor, onlyInPage, toApi, UNREADABLE, type Editor, type ObjectInfo } from './editor.ts'
-import { startFailure } from './failure.ts'
+import { startFailure, stopFailure, type Failure } from './failure.ts'
 import { carried, Dropped, refsIn, rough, type Stored } from './importer.ts'
 import { ENV, Managed } from './managed.ts'
 import { imageInputsOf, marksOf, picturesLacking, type Marks } from './marks.ts'
@@ -183,6 +183,8 @@ type Kept = Queued & { server: string; managed: boolean; seed: number }
 export type Runner = Library & {
   url(idle: boolean): Promise<string | null>
   file(folder: string, name: string): string | undefined
+  /** Why it went down, once it stopped answering; undefined when it was stopped on request. */
+  ended(): Promise<string | undefined>
   nodes: Pick<Nodes, 'state' | 'add' | 'remove' | 'find' | 'listing'>
 }
 
@@ -1135,6 +1137,10 @@ export class ComfyBackend implements Backend {
     this.#runs++
     try {
       return await this.#make(r, job, kept)
+    } catch (error) {
+      const gone = ['comfy_stopped', 'comfy_unreachable'].includes((error as Partial<Failure>).code ?? '')
+      const ended = gone && !job.credentials['url'] ? await this.#runner?.ended() : undefined
+      throw ended === undefined ? error : stopFailure(error as Error, ended)
     } finally {
       this.#runs--
     }

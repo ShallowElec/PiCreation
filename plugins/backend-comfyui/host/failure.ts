@@ -118,10 +118,10 @@ export function nodeFailure({ node_id, node_type, exception_type = '', exception
     .reduce((said, words) => said.replaceAll(words, '…'), exception_message.trim())
   const said = [node_type && `${node_type}${node_id ? ` (${node_id})` : ''}`, exception_type, text].filter(Boolean).join(': ')
   const fail = (message: string, code = 'comfy_execution') => failure(message, code, said)
-  if (/OutOfMemoryError$/.test(exception_type) || /ran out of memory on your GPU|(?:CUDA|HIP|MPS backend) out of memory/.test(text))
-    return fail('ComfyUI 显存不足，请减小图片尺寸后重试', 'out_of_memory')
-  if (/MemoryError$/.test(exception_type) || /DefaultCPUAllocator|Unable to allocate .+ for an array/.test(text))
+  if (/(?<!OutOf)MemoryError$/.test(exception_type) || /DefaultCPUAllocator|Unable to allocate .+ for an array/.test(text))
     return fail('运行 ComfyUI 的电脑系统内存不足，请关闭占用内存的程序后重试')
+  if (/out of memory|OUT_OF_MEMORY|OutOfMemory/.test(`${exception_type} ${text}`))
+    return fail('ComfyUI 显存不足，请减小图片尺寸后重试', 'out_of_memory')
   if (oldDriver(text)) return fail(DRIVER)
   if (text.includes('no kernel image is available')) return fail('ComfyUI 的 PyTorch 版本不支持这张显卡')
   const file = WEIGHTS.exec(text)?.[0] ?? givenFile(current_inputs)
@@ -136,9 +136,17 @@ export function nodeFailure({ node_id, node_type, exception_type = '', exception
   return fail(node_type ? `ComfyUI 的节点「${node_type}」出错，没有完成这次生成` : '「ComfyUI」没有完成这次生成')
 }
 
+/** What the app says of a program the system took the memory from, in the first line of why it ended. */
+const lackedMemory = (said: string) => /^.*可能是内存不足/.test(said)
+
+/** `error`, which a run of the plugin's own ComfyUI ended with as that stopped, by `said`, why the app says it did. */
+export const stopFailure = (error: Error, said: string): Error =>
+  lackedMemory(said) ? failure('ComfyUI 意外退出，可能是内存不足', 'out_of_memory', said) : Object.assign(error, { said })
+
 /** Why the plugin's own ComfyUI did not start: the app says how it ended, and below that its last lines. */
 export function startFailure(error: unknown): unknown {
   const said = error instanceof Error ? error.message : String(error)
+  if (lackedMemory(said)) return failure('ComfyUI 意外退出，可能是内存不足', 'out_of_memory', said)
   if (!said.includes('\n')) return error
   return failure(oldDriver(said) ? DRIVER : 'ComfyUI 无法启动，请在「引擎与平台」中检查', 'comfy_start', said)
 }

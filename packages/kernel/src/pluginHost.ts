@@ -5,7 +5,7 @@ import type { BackendCatalog, Credentials, LibraryState, LogLevel, PluginFix } f
 import { nothing, Starting } from './backend'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, TopicEvent, Topics } from './plugin-host/protocol'
 import { PluginApiError, type Payer, type PluginCaller } from './pluginApi'
-import { pluginEnvironment } from './processes'
+import { lacksMemory, pluginEnvironment } from './processes'
 import { saidBy, saidOf, shownSaid } from './said'
 import { STRUCK_REASON } from './shared/api'
 import { KernelError } from './shared/rpc'
@@ -215,7 +215,7 @@ export class PluginHost {
     this.#quitting = true
     clearTimeout(this.#restart)
     for (const done of [...this.#settled]) done(this.#status)
-    this.#drop(() => reason, restarts ? 'restarts' : null)
+    this.#drop(() => new Error(reason), restarts ? 'restarts' : null)
     return this.#halt()
   }
 
@@ -454,12 +454,12 @@ export class PluginHost {
   }
 
   /**
-   * Rejects the calls under way, each with what `why` says of the engine it was made to, or of the plugin, and takes the
+   * Rejects the calls under way, each with what `why` makes of the engine it was made to, or of the plugin, and takes the
    * plugin's backends away: for good, or until it has started again if it `restarts`, or leaves them not ready with the
    * reason a `catalog` of nothing gives.
    */
-  #drop(why: (name: string, call: Pick<Pending, 'engine' | 'cloud'>) => string, then: 'restarts' | BackendCatalog | null = null): void {
-    for (const pending of this.#pending.values()) pending.reject(new Error(why(pending.engine ?? this.#name, pending)))
+  #drop(why: (name: string, cloud: boolean) => Error, then: 'restarts' | BackendCatalog | null = null): void {
+    for (const pending of this.#pending.values()) pending.reject(why(pending.engine ?? this.#name, !!pending.cloud))
     this.#pending.clear()
     for (const { id } of this.#plugin.backends) {
       if (then === 'restarts') this.#events.restarting(id)
@@ -476,7 +476,7 @@ export class PluginHost {
     if (this.#crashes.length >= STRIKE_CRASHES) {
       // In the words of its row on the plugins page, rather than as gone, which reads as still starting.
       this.#drop(
-        (name, { cloud }) => (cloud ? `「${name}」多次意外退出，已停止运行。${MAYBE_SENT}` : STRUCK_REASON),
+        (name, cloud) => new Error(cloud ? `「${name}」多次意外退出，已停止运行。${MAYBE_SENT}` : STRUCK_REASON),
         nothing(STRUCK_REASON),
       )
       this.#events.log('kernel', 'error', `plugin ${id} exited with code ${code}; ${STRIKE_CRASHES} crashes in 10 min, so it stays off`)
@@ -484,10 +484,12 @@ export class PluginHost {
       return
     }
     // What a run says stays with its picture, so it has to hold once the plugin is back.
-    this.#drop(
-      (name, { cloud }) => `「${name}」意外退出，${cloud ? `正在重新启动。${MAYBE_SENT}` : '会自动重新启动，可以再试一次'}`,
-      'restarts',
-    )
+    this.#drop((name, cloud) => {
+      if (cloud) return new Error(`「${name}」意外退出，正在重新启动。${MAYBE_SENT}`)
+      // With the code, a run gets the app's fixes for one that ran out of memory.
+      if (lacksMemory(code)) return new PluginError(`「${name}」意外退出，可能是内存不足，会自动重新启动`, id, 'out_of_memory', [])
+      return new Error(`「${name}」意外退出，会自动重新启动，可以再试一次`)
+    }, 'restarts')
     const restartIn = Math.min(BACKOFF_MS * 2 ** (this.#crashes.length - 1), MAX_BACKOFF_MS)
     this.#events.log('kernel', 'warn', `plugin ${id} exited with code ${code}; restarting in ${restartIn / 1000} s`)
     this.#setStatus({ state: 'crashed', restartIn })

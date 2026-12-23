@@ -37,10 +37,9 @@ const weightsIn = (said: string) => /(?:^|[\\/'"])([^\\/'"\n]+\.(?:safetensors|s
 /** What ended a run on `model`, the checkpoint's file; `vae` when it loads a VAE of its own too. */
 export function explain({ type, said }: Answer, model: string, vae: boolean): { code: string; message: string } {
   const engine = (message: string) => ({ code: 'engine_error', message })
-  if (type === 'OutOfMemoryError' || /(?:CUDA|HIP|MPS backend) out of memory/.test(said))
-    return { code: 'out_of_memory', message: '显存不足' }
   if (type === 'MemoryError' || /DefaultCPUAllocator|Unable to allocate .+ for an array/.test(said))
     return engine('运行 WebUI 的电脑系统内存不足，请关闭占用内存的程序后重试')
+  if (/out of memory|OUT_OF_MEMORY|OutOfMemory/.test(`${type} ${said}`)) return { code: 'out_of_memory', message: '显存不足' }
   if (/NVIDIA driver on your system is too old/.test(said)) return engine('显卡驱动版本过低，请更新驱动后重启 WebUI')
   if (/no kernel image is available/.test(said)) return engine('WebUI 的 PyTorch 版本不支持这张显卡')
   if (/deserializing header|not a safetensors file|PytorchStreamReader failed|invalid load key/.test(said)) {

@@ -76,7 +76,7 @@ const BY_CODE: Record<string, Known> = {
   cancelled: engine('Diffusers 本地引擎取消了这次生成'),
   encode: { code: 'io', message: '无法编码视频，请重试' },
   exited: { code: 'exited', message: 'Diffusers 本地引擎意外退出，请重试' },
-  no_gpu: { code: 'cuda', message: 'PyTorch 无法使用显卡：检查 NVIDIA 驱动，或在「引擎与平台」中修复「Diffusers 运行环境」' },
+  no_gpu: { code: 'cuda', message: '没有可用的 NVIDIA 显卡，或驱动过旧' },
   start: engine('Diffusers 本地引擎无法启动，请在「引擎与平台」中检查'),
 }
 
@@ -89,10 +89,12 @@ function explain(code: string, said: string, data: Record<string, unknown>, para
     const message = `这个模型在 ${run}时需要约 ${gb(data['needed'])} GB 显存，这块显卡只有 ${gb(data['total'])} GB`
     return { code: 'out_of_memory', message }
   }
-  // Its last lines may be of an earlier run, so they say nothing certain of why it ended.
+  // The app's own first line says how it ended; its last lines below may be of an earlier run, so they say nothing certain.
+  if (/^.*可能是内存不足/.test(said)) return { code: 'out_of_memory', message: 'Diffusers 本地引擎意外退出，可能是内存不足' }
   if (code === 'exited') return BY_CODE['exited']!
-  if (code === 'out_of_memory' || /CUDA error: out of memory/.test(said)) return { code: 'out_of_memory', message: '显存不足' }
   if (SYSTEM_MEMORY.test(said)) return engine('系统内存不足，请关闭占用内存的程序后重试')
+  if (code === 'out_of_memory' || /out of memory|OUT_OF_MEMORY|OutOfMemory/.test(said))
+    return { code: 'out_of_memory', message: '显存不足' }
   if (said.includes('no kernel image is available')) return engine('「Diffusers 运行环境」的 PyTorch 版本不支持这张显卡')
   // The server names the LoRA first.
   if (code === 'lora') return { code: 'model', message: loraProblem(said, said.slice(0, said.indexOf(': '))) }

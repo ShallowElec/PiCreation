@@ -9,8 +9,8 @@ import { activate } from './index.ts'
 /**
  * The environment's Python, as a fake diffusers server: it notes each start, with its environment's folder, and each
  * shutdown and unload in notes.txt beside the environments (the kernel passes it none of the test's variables). It
- * makes a picture after one step, keeping 5 bytes of GPU memory, exits when the description says `crash`, samples
- * until cancelled when it says `wait`, and runs out of memory, noting the vram mode it had and placing the model with
+ * makes a picture after one step, keeping 5 bytes of GPU memory, exits when the description says `crash`, is killed as
+ * by the system when it says `killed`, samples until cancelled when it says `wait`, and runs out of memory, noting the vram mode it had and placing the model with
  * model offload, when it says `oom`.
  */
 const FAKE_PYTHON = `#!/usr/bin/env node
@@ -28,6 +28,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
       console.error('Fatal Python error: Segmentation fault')
       process.exit(1)
     }
+    if (params.prompt === 'killed') process.kill(process.pid, 'SIGKILL')
     if (params.prompt === 'oom') {
       note('oom ' + params.vram)
       return send({ id, error: { code: 'out_of_memory', message: 'CUDA out of memory', data: { placed: 'model' } } })
@@ -211,6 +212,15 @@ describe('the diffusers backend', () => {
     })
     await b.generate(request('a fox'), job())
     expect(await noted()).toEqual(['start env-a', 'start env-a'])
+  })
+
+  it('says that memory may have run out when the system killed the server', async () => {
+    const b = await backend(installed())
+    await expect(b.generate(request('killed'), job())).rejects.toMatchObject({
+      message: 'Diffusers 本地引擎意外退出，可能是内存不足',
+      code: 'out_of_memory',
+      said: 'diffusers 意外退出，可能是内存不足（信号 SIGKILL）',
+    })
   })
 
   it("is not ready while the environment gives no Python, and says why in the kernel's words", async () => {

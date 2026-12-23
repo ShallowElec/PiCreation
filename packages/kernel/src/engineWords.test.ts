@@ -41,6 +41,7 @@ const NO_KERNEL = 'CUDA error: no kernel image is available for execution on the
 const CPU_ALLOCATOR =
   "[enforce fail at alloc_cpu.cpp:125] err == 0. DefaultCPUAllocator: can't allocate memory: you tried to allocate 536870912 bytes. Error code 12 (Cannot allocate memory)"
 const OOM = 'CUDA out of memory. Tried to allocate 4.50 GiB. GPU 0 has a total capacity of 8.00 GiB of which 1.02 GiB is free.'
+const CUDA_OOM = 'CUDA error: out of memory'
 
 /** `error` as a page hears of it: through the plugin host, which cuts its words, and the kernel's fixes. */
 async function shown(error: RunError & { said?: string }): Promise<RunFailure> {
@@ -94,6 +95,38 @@ describe('a page shows of', () => {
       'engine_error',
       [],
       'not enough host memory for 1024x1024 in any mode: the leanest plan that fits the GPU needs 14.20 GiB of private host memory, over the 9.50 GiB limit. Close other applications or raise the host budget.',
+    ],
+    [
+      'MOSS whose GPU memory runs out while it makes the picture',
+      moss('cuda', 'CUDA error cudaErrorMemoryAllocation (out of memory) in cudaMalloc(&ptr_, bytes) at cuda_check.cpp:35'),
+      '显存不足',
+      'out_of_memory',
+      [SMALLER],
+      'CUDA error cudaErrorMemoryAllocation (out of memory) in cudaMalloc(&ptr_, bytes) at cuda_check.cpp:35',
+    ],
+    [
+      'MOSS whose system memory runs out while it loads a model',
+      moss('cuda', 'CUDA error cudaErrorMemoryAllocation (out of memory) in cudaHostAlloc(&raw, total) at upload.cpp:265'),
+      '系统内存不足，请关闭占用内存的程序后重试',
+      'engine_error',
+      [],
+      'CUDA error cudaErrorMemoryAllocation (out of memory) in cudaHostAlloc(&raw, total) at upload.cpp:265',
+    ],
+    [
+      'MOSS that the system killed',
+      moss('exited', 'moss-server 意外退出，可能是内存不足（信号 SIGKILL）\nloaded in 8.1 s'),
+      'MOSS 本地引擎意外退出，可能是内存不足',
+      'out_of_memory',
+      [SMALLER],
+      'moss-server 意外退出，可能是内存不足（信号 SIGKILL）\nloaded in 8.1 s',
+    ],
+    [
+      'MOSS that ended after a run it had no memory for',
+      moss('exited', 'moss-server 已退出（代码 1）\nCUDA error cudaErrorMemoryAllocation (out of memory)'),
+      'MOSS 本地引擎意外退出，请重试',
+      'exited',
+      [],
+      'moss-server 已退出（代码 1）\nCUDA error cudaErrorMemoryAllocation (out of memory)',
     ],
     [
       'MOSS on an old driver',
@@ -154,6 +187,14 @@ describe('a page shows of', () => {
       'HTTP 500 AssertionError juggernaut.safetensors is not a safetensors file',
     ],
     [
+      'the WebUI whose GPU memory runs out in a CUDA call',
+      webui('RuntimeError', CUDA_OOM),
+      '显存不足',
+      'out_of_memory',
+      [SMALLER],
+      `HTTP 500 RuntimeError ${CUDA_OOM}`,
+    ],
+    [
       'the WebUI for a reason not known here',
       webui('HTTPError', '403 Client Error: Forbidden for url: https://cdn.example.com/vae.pt?X-Amz-Signature=0f3c'),
       '「AUTOMATIC1111 / Forge」没有完成这次生成',
@@ -169,6 +210,22 @@ describe('a page shows of', () => {
       'out_of_memory',
       [SMALLER],
       `KSampler (3): torch.OutOfMemoryError: ${OOM}`,
+    ],
+    [
+      'ComfyUI whose GPU memory runs out in a CUDA call',
+      comfy('torch.AcceleratorError', CUDA_OOM),
+      'ComfyUI 显存不足，请减小图片尺寸后重试',
+      'out_of_memory',
+      [SMALLER],
+      `KSampler (3): torch.AcceleratorError: ${CUDA_OOM}`,
+    ],
+    [
+      'its own ComfyUI that the system killed as it started',
+      startFailure(new Error('ComfyUI 意外退出，可能是内存不足（信号 SIGKILL）')) as RunError,
+      'ComfyUI 意外退出，可能是内存不足',
+      'out_of_memory',
+      [SMALLER],
+      'ComfyUI 意外退出，可能是内存不足（信号 SIGKILL）',
     ],
     [
       'ComfyUI without enough system memory',
@@ -224,6 +281,14 @@ describe('a page shows of', () => {
       'out_of_memory',
       ['改用省显存模式（较慢）后重试', SMALLER],
       OOM,
+    ],
+    [
+      'Diffusers whose GPU memory runs out in a library',
+      diffusers('error', 'RuntimeError: cuBLASLt: CUDA_ERROR_OUT_OF_MEMORY'),
+      '显存不足',
+      'out_of_memory',
+      [SMALLER],
+      'RuntimeError: cuBLASLt: CUDA_ERROR_OUT_OF_MEMORY',
     ],
     [
       'Diffusers without enough system memory',

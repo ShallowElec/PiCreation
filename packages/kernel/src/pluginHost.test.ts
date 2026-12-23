@@ -186,6 +186,19 @@ describe('PluginHost', () => {
     await expect(crash()).rejects.toThrow(STRUCK_REASON)
   })
 
+  it('ends a call as out of memory when the system killed the plugin, as Linux does when its memory runs out', async () => {
+    const source = `export function activate(context) {
+  const killed = () => process.kill(process.pid, 'SIGKILL')
+  context.backends.register({ id: 'b', catalog: () => ({ ready: true, models: [] }), onCatalog: () => {}, generate: killed })
+}`
+    const host = await start(source, events(), { backends: [{ id: 'b', name: '引擎甲' }] })
+    await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
+    await expect(host.invoke('backend:b', 'generate', [{}, {}])).rejects.toMatchObject({
+      message: '「引擎甲」意外退出，可能是内存不足，会自动重新启动',
+      code: 'out_of_memory',
+    })
+  })
+
   it('does not ask to try again what a platform may already charge for, when a crash ends it', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     const source = `export function activate(context) {
