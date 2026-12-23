@@ -94,6 +94,10 @@ export interface StepHooks {
    * weighed, as a run of the person's with no budget is not.
    */
   weighed?: Estimate
+  /** What its checks said each step costs, by its id: an engine call past its step's plan leaves the later ones theirs. */
+  planned?: Record<string, Estimate>
+  /** Hears what an engine call may cost past what the run was weighed at, as the gate lets it go: the run costs that too now. */
+  exceeds?(past: Estimate): void
   /** How the run asks the person, so that its question holds up no other run; left out where none waits behind it. */
   aside?: Aside
   /** What its checks named as it was started, which each step's engine calls go to (`TaskCall.named`), by the step's id. */
@@ -299,6 +303,9 @@ interface RunScope {
   name: string
   /** What is left of what the run was weighed at, shared by its steps: what its engine calls cost past it is weighed again. */
   room: Estimate
+  /** What of it the steps after this one are planned to cost. */
+  later: Estimate
+  exceeds: (past: Estimate) => void
   /** The picture whose run it is, and each call at a price nobody knows that the run was let make so far, made or not. */
   node: string
   unpriced: Unpriced[]
@@ -422,6 +429,8 @@ export class EditSteps implements StepRuns {
         spent: [],
         name: prepared.contribution.name,
         room,
+        later: together(steps.slice(i + 1).map((s) => hooks.planned?.[s.id] ?? NOTHING)),
+        exceeds: (past) => hooks.exceeds?.(past),
         node: job.node,
         unpriced,
         named: hooks.named[step.id] ?? {},
@@ -617,15 +626,16 @@ export class EditSteps implements StepRuns {
   /**
    * Makes engine call `call` of a run by `work`, through the budget gate as the run's starter's. The call is checked as
    * it is made, not as its plan said, since the plugin is not trusted to keep to the plan; what it costs is taken out of
-   * what the run was weighed at, and only what is past that is weighed on its own: past the budget or what the starter
-   * may spend, the person is asked, and a no fails the run with why. So is one at a price nobody knows that the run was
-   * not weighed with, and one whose check refuses it is not made. It is checked only when the gate weighs it, as the
-   * person with no budget is held to nothing, and then only once who would run it has started, which it waits for before
-   * its turn at the gate, where the wait would hold up every other request. A yes adds the call to what the run was weighed at, and it is checked again,
-   * as its price may have changed until the run had its place back. What it cost the run records, as for any of its calls.
+   * what the run was weighed at, but for what the steps after it are planned to cost, and only what is past that is
+   * weighed on its own: past the budget or what the starter may spend, the person is asked, and a no fails the run with
+   * why. So is one at a price nobody knows that the run was not weighed with, and one whose check refuses it is not made.
+   * It is checked only when the gate weighs it, as the person with no budget is held to nothing, and then only once who
+   * would run it has started, which it waits for before its turn at the gate, where the wait would hold up every other
+   * request. A yes adds the call to what the run was weighed at, and it is checked again, as its price may have changed
+   * until the run had its place back. It is made once the gate is done with it, as the run counts what it may cost from
+   * there on, and records what it did.
    */
   async #pay<T>(scope: RunScope, call: PlannedCall, work: (pay: Paying) => Promise<T>): Promise<T> {
-    let done: { value: T } | undefined
     const { recipe, input, origin, signal, named } = scope
     const made = async () => {
       const { promise, resolve } = Promise.withResolvers<void>()
@@ -649,8 +659,7 @@ export class EditSteps implements StepRuns {
     let stood: boolean
     do {
       stood = false
-      let costs = NOTHING
-      let unknown: Unpriced[] = []
+      let [costs, past] = [NOTHING, NOTHING]
       await this.#d.spend.run({
         ...origin,
         kind: 'spend',
@@ -667,22 +676,22 @@ export class EditSteps implements StepRuns {
           if (!checked.ok) throw new Error(checked.reason ?? CANNOT_RUN)
           // One that costs more than was shown is refused as it is made, which spends nothing.
           costs = checked.dearer ? NOTHING : callEstimate(call, checked)
-          const { past, left } = beyond(scope.room, costs)
-          Object.assign(scope.room, left)
-          unknown = past.unpriced
-          scope.unpriced.push(...unknown)
+          const { past: over, left } = beyond(scope.room, costs)
+          const theirs = beyond(beyond(scope.room, scope.later).past, beyond(left, scope.later).past).past
+          Object.assign(scope.room, together([left, theirs]))
+          past = together([over, theirs])
+          scope.unpriced.push(...past.unpriced)
           return past.cost
         },
-        unpriced: () => unknown,
+        unpriced: () => past.unpriced,
         spend: async () => {
+          scope.exceeds(past)
           if (stood) Object.assign(scope.room, together([scope.room, costs]))
-          else done = { value: await made() }
           return []
         },
       })
     } while (stood)
-    if (!done) throw new Error('这次编辑已经结束')
-    return done.value
+    return made()
   }
 
   async read(plugin: string, run: string, path: string): Promise<Bitmap> {

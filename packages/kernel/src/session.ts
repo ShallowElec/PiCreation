@@ -928,10 +928,10 @@ export class Session {
   ): Promise<Told> {
     if (kind === 'steps') {
       // Read before the check is awaited, in one step with what the gate reads: each cost is in one place at any moment.
-      const { charged = [], taken } = this.#bought.get(node) ?? {}
+      const { charged = [], taken, past = NOTHING } = this.#bought.get(node) ?? {}
       const paid = together([{ cost: charged, unpriced: [] }, this.#ordered(node, how, account, taken)])
       const steps = await this.#stepsCost(node, account, (links) => stepsToRun(links, how), shown)
-      return { ...steps, ...beyond(paid, { cost: steps.cost, unpriced: steps.unpriced }).past }
+      return { ...steps, ...beyond(paid, together([{ cost: steps.cost, unpriced: steps.unpriced }, past])).past }
     }
     const going = !recipe && this.runs.has(node)
     const kept = going && this.#kept.list().find((k) => k.job.node === node)
@@ -2452,6 +2452,7 @@ export class Session {
     // The step a failure stops on: the first not stored yet, reading what the one before it made.
     let at = 0
     let read = input.asset
+    const taken = new Set<string>()
     const job = this.#stepJob(node, p, input, steps)
     try {
       // A run of steps from here, before its check, which may wait on an engine or the network: the budget gate weighs a
@@ -2487,11 +2488,17 @@ export class Session {
           // Only a single-user session runs steps nobody named, as the kernel's own calls do; those are the owner's.
           origin: origin ?? { actor: 'user' },
           weighed: together([weighed, ordered]),
+          planned: Object.fromEntries(checks.map((c) => [c.id, { cost: c.costs, unpriced: c.unpriced ?? [], hourly: c.hourly ?? [] }])),
+          exceeds: (past) => {
+            const [bought, at] = [this.#bought.get(node), this.#weighedAt.get(node)]
+            if (bought) bought.past = together([bought.past, past])
+            if (at) this.#weighedAt.set(node, together([at, past]))
+          },
           aside,
           named: Object.fromEntries(checks.map((c) => [c.id, placesOf(c, named)])),
           collects,
           pay: (step) => {
-            const bought = { charged: [], taken: new Set<string>() }
+            const bought = { charged: [], taken, past: NOTHING }
             this.#bought.set(node, bought)
             const from = { input: read, call: callOf(saved(step.id)), recipe: p.recipe && drawn(job.recipe) }
             return this.#payStep(node, step, from, origin, signal, collects, bought)
@@ -2757,10 +2764,14 @@ interface Told extends Estimate {
   untold: boolean
 }
 
-/** What the edit step under way was charged so far, and the paid requests that is for or it waits for (`Session.#bought`). */
+/**
+ * What the edit step under way was charged so far, the paid requests its run ordered or took up, and what the step was
+ * let order past what the run was weighed at (`Session.#bought`).
+ */
 interface Bought {
   charged: Cost[]
   taken: Set<string>
+  past: Estimate
 }
 
 /** The steps of a picture a run goes through, and what the first of them reads (`Session.#chainToRun`). */

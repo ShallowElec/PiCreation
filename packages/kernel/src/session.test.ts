@@ -43,9 +43,11 @@ import { cellName } from './shared/sweep'
 import { callOf, perRun, resultsOf, stepsToRun, type Listed, type Step, type Unpriced } from './shared/steps'
 import type { NamedPlaces } from './shared/places'
 import { Backends, nothing, type BackendCalls, type Job } from './backend'
-import type { StepHooks, StepInput, StepJob } from './editSteps'
+import { codec } from './codec'
+import { Contributions } from './contributions'
+import { EditSteps, type EditStepsDeps, type StepHooks, type StepInput, type StepJob } from './editSteps'
 import type { SessionBackends } from './session'
-import { APP_NODE_TYPES } from './appManifest'
+import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
 import { KeptRuns } from './keptRuns'
 import { Ledger, type LedgerEntry } from './ledger'
 import { NodeTypes, type NodeTypeDef } from './nodeTypes'
@@ -65,6 +67,7 @@ import { undoAsking } from './undo'
 import { PluginError } from './pluginHost'
 import { ROLES, type Principal } from './shared/auth'
 import { laneAt, LOCAL_LANE, RunFailure } from './runs'
+import type { StepRunScope } from './plugin-host/protocol'
 import { RequestFolders } from './requestFolders'
 
 /** Each edit step that ran, as `step<input asset`. */
@@ -2047,6 +2050,91 @@ describe('Session', () => {
       await count()
     }
     expect(seen).toEqual(Array(12).fill(1))
+  })
+
+  // Two steps planned at one call of ¥0.5 each, the first of which makes two: another picture, at ¥0.25, is weighed as
+  // each is made, whose question tells what it all comes to.
+  describe.each([
+    ['while its platform tells the prices', false],
+    ['while nothing does', true],
+  ])('a call past the plan of an edit step counts once until it is paid, %s,', (_, silent) => {
+    it.each<[string, 'made' | 'lost', string | undefined, number]>([
+      ['which the person agreed to', 'made', undefined, 0.01],
+      ['which the person agreed to after the one before was lost', 'lost', undefined, 0.01],
+      ['at a price nobody knows, which the person agreed to', 'made', 'open', 0.01],
+      ['which fitted the budget', 'made', undefined, 10],
+    ])('%s', async (_, first, model, budget) => {
+      let [away, most, calls] = [false, budget, 0]
+      const ask = vi.fn(async ({ title }: AskRequest): Promise<AskAnswer> => {
+        return title.startsWith('生成') ? { action: 'decline' } : { action: 'accept', values: {} }
+      })
+      const spend = new SpendGate({ session: () => session, budget: () => yuan(most), ask, warn: () => {} })
+      const contributions = new Contributions(APP_MANIFEST, () => {})
+      const cut = { id: 'cut', name: '抠图', hue: 10, version: 1, media: ['image' as const], needs: [], settings: {}, defaults: {} }
+      const engines = { '@picreation/plugin-api': '^0.7.0' }
+      const manifest = {
+        schemaVersion: 2 as const,
+        id: 'acme.steps',
+        version: '1.0.0',
+        name: 'Acme',
+        engines,
+        contributes: { editSteps: [cut] },
+      }
+      contributions.rebuild([{ manifest, builtIn: false, enabled: true }])
+      const requests = await RequestFolders.create()
+      const size = { width: 96, height: 64 }
+      const steps: EditSteps = new EditSteps({
+        contributions,
+        invoke: async (_plugin, _step, method, args) => {
+          if (method === 'plan') return { output: size, calls: [{ task: 'remove-background', ...size }] }
+          const { run, dir: folder } = args[1] as StepRunScope
+          const more = calls === 0
+          await steps.engine('acme.steps', run, 'remove-background', {}).catch(() => undefined)
+          if (more) await steps.engine('acme.steps', run, 'remove-background', model ? { model } : {})
+          await writeFile(join(folder, 'out.png'), picture())
+          return { outputs: [{ path: join(folder, 'out.png'), kind: 'image', ...size }] }
+        },
+        backends: {
+          checkTask: async (call) => {
+            if (away) throw new Error('插件已停止')
+            const unpriced = [{ on: 'acme', model: 'open', task: 'remove-background', platform: 'ACME' }]
+            return { ok: true, ...(call.model ? { unpriced } : { cost: yuan(0.5) }) }
+          },
+          priceable: async () => undefined,
+          producer: () => 'Acme',
+          task: async (call, _dir, _signal, _progress, pay) => {
+            const paid = await pay!(ACME, { seed: ++calls } as GenerateRequest, async () => undefined)
+            if ('made' in paid) throw new Error('nothing was made before')
+            await paid.sending(call.model ? undefined : yuan(0.5))
+            paid.submitted({ job: calls })
+            ;[away, most] = [silent, 0.01]
+            await expect(spend.run({ actor: 'user', kind: 'generate', nodes: [other] })).rejects.toThrow('未生成')
+            ;[away, most] = [false, budget]
+            if (first === 'lost' && calls === 1) throw paid.failed(new Error('断开'), new Error('断开'))
+            return paid.finished!({ outputs: [], cost: yuan(0.5) })
+          },
+        } as Partial<EditStepsDeps['backends']> as EditStepsDeps['backends'],
+        codec,
+        assetPath: async (asset) => session.project.assetPath(asset),
+        requests,
+        spend,
+        failure: (error) => error,
+      })
+      const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, steps })
+      const chain = ['s', 't'].map((id) => ({ id, on: true, kind: 'acme.steps:cut', version: 1, settings: {} }))
+      const id = create({ ...params(), results: [{ asset: await photo(session), ...size }], steps: chain })
+      const other = create(params({ model: 'cloud', count: 1 }))
+      const shown = Object.fromEntries(chain.map((s) => [s.id, { places: {}, cost: [yuan(0.5)] }]))
+      await spend.run({ actor: 'user', kind: 'steps', nodes: [id], shown: { [id]: shown } })
+      await idle()
+      const totals = ask.mock.calls.flatMap(([{ title, details }]) => {
+        const costs = title.startsWith('生成') && details?.find((d) => d.type === 'costs')
+        return costs ? [`${costs.total[0]?.amount}${costs.rows.some((r) => r.label === '进行中' && r.unpriced) ? '?' : ''}`] : []
+      })
+      // What nobody knew the price of may count until its run ends.
+      expect(totals).toEqual(['1.25', model ? '1.25?' : '1.75', expect.stringMatching(model ? /^1\.75/ : /^1\.75$/)])
+      await requests.close()
+    })
   })
 
   /** A session opened after a restart that kept picture `id`'s run of a priced model queued, not started, as `origin`'s. */
