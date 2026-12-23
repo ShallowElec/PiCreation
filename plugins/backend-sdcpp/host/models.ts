@@ -103,6 +103,8 @@ const FLUX_VAE: Part = {
   told: latents(16, 4),
   named: (m) => m.architecture === 'flux' || named(m, /flux|^ae\./i),
 }
+/** Models trained on from a language model to compare texts, which have its shapes and give other numbers for a word. */
+const NO_WRITER = /embedding|reranker/i
 /**
  * What FLUX.2 klein 4B reads its words with. Qwen3-VL 4B's language half has the same shape, and sd.cpp does not read the
  * weights ComfyUI packs to 4 and 8 bits its own way (`.comfy_quant`).
@@ -111,12 +113,14 @@ const QWEN3_4B: Part = {
   name: 'Qwen3 4B',
   option: '--llm',
   kind: 'text-encoder',
-  told: (header) =>
+  told: (header, m) =>
     knows(151936, 2560)(header) &&
     (architectureOf(header) ?? 'qwen3') === 'qwen3' &&
+    !named(m, NO_WRITER) &&
+    !NO_WRITER.test(titleOf(header)) &&
     !has(header.tensors, 'visual.') &&
     !has(header.tensors, '.comfy_quant'),
-  named: (m) => named(m, /qwen[-_ ]?3[-_ ]?4b/i),
+  named: (m) => named(m, /qwen[-_ ]?3[-_ ]?4b/i) && !named(m, NO_WRITER),
 }
 /**
  * The only VAE that keeps the mean of its latents, whichever size its decoder is. One published without the encoder
@@ -183,19 +187,31 @@ const WAN_VAE: Part = {
   named: (m) => (m.architecture === 'wan' || named(m, /wan/i)) && !named(m, /2[._]?2/),
 }
 
+/** The bits a weight takes in a file from which on it does as well as a larger one, near enough: GGUF's Q4 types take 4.5. */
+const ENOUGH_BITS = 4
+
+/** The bits a weight of `m` takes; undefined when its header was not read. */
+function bitsOf(m: ModelEntry, header: ModelHeader | undefined): number | undefined {
+  if (!header?.tensors.size) return undefined
+  let weights = 0
+  for (const shape of header.tensors.values()) weights += shape.reduce((n, d) => n * d, 1)
+  return (8 * m.size) / weights
+}
+
 /**
  * The file among `entries` that is `part`, with what `headers` say: of several the smallest, which leaves the most of a
- * card to the model. One the library has no kind for, as a GGUF file outside a tool's folders, is one only when its
- * header says so.
+ * card to the model, but one packed so tightly that it reads words poorly only where there is no other, and then the
+ * largest. One the library has no kind for, as a GGUF file outside a tool's folders, is one only when its header says so.
  */
 function partOf(part: Part, entries: ModelEntry[], headers: ReadonlyMap<string, ModelHeader>): ModelEntry | undefined {
   const told = (m: ModelEntry) => {
     const header = headers.get(m.path)
     return header && part.told(header, m)
   }
-  return entries
+  const files = entries
     .filter((m) => m.format !== 'folder' && (m.kind === part.kind ? (told(m) ?? part.named(m)) : m.kind === 'other' && told(m)))
-    .reduce<ModelEntry | undefined>((least, m) => (least && least.size <= m.size ? least : m), undefined)
+    .sort((a, b) => a.size - b.size)
+  return files.find((m) => (bitsOf(m, headers.get(m.path)) ?? ENOUGH_BITS) >= ENOUGH_BITS) ?? files.at(-1)
 }
 
 /** The input channels of the weight `name`, its second dimension, when the header was read. */
@@ -465,6 +481,7 @@ export function choicesFrom(entries: ModelEntry[], headers: ReadonlyMap<string, 
     const args = [family.option, m.path, ...(unsupported ? [] : (family.options ?? []))]
     const loras: Lora[] = []
     const missing: string[] = []
+    const reads: string[] = []
     let bytes = m.size
     for (const part of unsupported ? [] : family.parts) {
       const file = parts.get(part)
@@ -472,6 +489,7 @@ export function choicesFrom(entries: ModelEntry[], headers: ReadonlyMap<string, 
       else {
         if (part.option) args.push(part.option, file.path)
         if (part.lora) loras.push({ name: part.name, file: file.path, ...part.lora })
+        if (part.option === '--llm') reads.push(`文本编码器 ${file.card.name}`)
         bytes += file.size
       }
     }
@@ -485,7 +503,7 @@ export function choicesFrom(entries: ModelEntry[], headers: ReadonlyMap<string, 
       id: m.path,
       name: m.card.name,
       tiers: ['standard'],
-      note: lacking ? lacks(missing) : [family.name, gib(m.size), ...(taken ? [taken] : [])].join(' · '),
+      note: lacking ? lacks(missing) : [family.name, gib(m.size), ...(taken ? [taken] : []), ...reads].join(' · '),
       ...(lacking ? { lacking: missing } : {}),
       file: m.path,
       ...(id ? { family: id } : {}),

@@ -132,6 +132,25 @@ describe('the models sd-server runs', () => {
     expect(run!.args.filter((arg) => arg.startsWith('/'))).toEqual([model.path, ...parts])
   })
 
+  it.each<[string, Record<string, number>, string]>([
+    ['the smallest of at least 4 bits a weight', { Q8_0: 8.5, Q2_K: 3.2, Q4_K_M: 4.9 }, 'Qwen3-4B-Q4_K_M.gguf'],
+    ['the largest when all have less', { IQ1_S: 2.1, Q2_K: 3.2 }, 'Qwen3-4B-Q2_K.gguf'],
+    ['none trained on to compare texts', { 'embedding-Q4_K_M': 4.7, 'Reranker-Q4_K_M': 4.7, Q8_0: 8.5 }, 'Qwen3-4B-Q8_0.gguf'],
+  ])('reads the words for FLUX.2 klein 4B with %s, and names the file', (_, bits, name) => {
+    const shape = [151936, 2560]
+    const files = Object.entries(bits).map(([type, each]) =>
+      entry(`/m/Qwen3-4B-${type}.gguf`, { ...ofNoKind, size: (each * shape[0]! * shape[1]!) / 8 }),
+    )
+    const vae = entry('/m/flux2-vae.safetensors', { kind: 'vae' })
+    const headers = new Map([
+      ...ALL,
+      ...files.map((m): [string, ModelHeader] => [m.path, tensors({ 'token_embd.weight': shape }, 'qwen3')]),
+    ])
+    const found = choicesFrom([KLEIN, vae, ...files], headers)
+    expect(found.runs.get(KLEIN.path)!.args).toContain(`/m/${name}`)
+    expect(found.models[0]!.note).toContain(`文本编码器 ${name}`)
+  })
+
   it('runs Qwen-Image-Edit-2511 with the LoRAs made for it, none for its other versions, the second for angles alone', () => {
     const lora = (name: string) => entry(`/m/${name}.safetensors`, { kind: 'lora', architecture: 'qwen-image' })
     const loras = [
@@ -189,13 +208,13 @@ describe('the models sd-server runs', () => {
   })
 
   it.each<[string, Partial<ModelEntry>, Record<string, string>, string]>([
-    ['nothing says which klein it is', {}, {}, 'Flux.2 · 1.0 GB · 按 klein 4B 运行'],
-    ['its header says so', {}, { 'general.name': 'FLUX.2 klein 4B' }, 'Flux.2 · 1.0 GB'],
-    ['it came from its page', { source: { page: 'https://huggingface.co/x/FLUX.2-klein-4B-GGUF' } }, {}, 'Flux.2 · 1.0 GB'],
+    ['nothing says which klein it is', {}, {}, 'Flux.2 · 1.0 GB · 按 klein 4B 运行 · '],
+    ['its header says so', {}, { 'general.name': 'FLUX.2 klein 4B' }, 'Flux.2 · 1.0 GB · '],
+    ['it came from its page', { source: { page: 'https://huggingface.co/x/FLUX.2-klein-4B-GGUF' } }, {}, 'Flux.2 · 1.0 GB · '],
   ])('notes on a model of the shapes klein 4B and Base share what it is run as, where %s', (_, rest, metadata, note) => {
     const headers = new Map(ALL).set(KLEIN.path, flux2(7680, undefined, metadata))
     const library = [{ ...KLEIN, ...rest }, ...LIBRARY.slice(1).map(([m]) => m)]
-    expect(choicesFrom(library, headers).models.find((m) => m.id === KLEIN.path)?.note).toBe(note)
+    expect(choicesFrom(library, headers).models.find((m) => m.id === KLEIN.path)?.note).toBe(`${note}文本编码器 qwen_3_4b.safetensors`)
   })
 
   it.each<[string, ModelEntry, GpuDevice[], string]>([
