@@ -114,7 +114,7 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
  * comes to after take and cost (`stepsCost`). Null until they have answered; a picture without a
  * recipe, or one its backend would not run, adds nothing, as its own run reports what keeps it from running.
  */
-export function useEstimate(store: Store, ids: readonly string[]): { seconds?: number; costs: Cost[] } | null {
+export function useEstimate(store: Store, ids: readonly string[]): { seconds?: number; costs: Cost[]; unpriced?: boolean } | null {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const kinds = useEditSteps(store)
@@ -133,7 +133,7 @@ export function useEstimate(store: Store, ids: readonly string[]): { seconds?: n
     ]),
     stepsKeys,
   ])
-  const [result, setResult] = useState<{ seconds?: number; costs: Cost[] } | null>(null)
+  const [result, setResult] = useState<{ seconds?: number; costs: Cost[]; unpriced?: boolean } | null>(null)
   useEffect(() => {
     if (!recipes.length) return
     let live = true
@@ -151,7 +151,8 @@ export function useEstimate(store: Store, ids: readonly string[]): { seconds?: n
         const costs = sumCosts(
           fine.flatMap(({ cost, count, steps }) => [...(cost ? [{ ...cost, amount: cost.amount * count }] : []), ...steps.costs]),
         )
-        if (live) setResult({ ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}), costs })
+        const unpriced = fine.some(({ steps }) => steps.unpriced)
+        if (live) setResult({ ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}), costs, unpriced })
       })
     }, CHECK_AFTER_MS)
     return () => {
@@ -188,6 +189,8 @@ export function useQueuedStepChecks(store: Store): void {
 /** What a picture's run button runs of its edit steps after making it: what they take and cost, and where they stop. */
 export interface StepsEstimate {
   costs: Cost[]
+  /** One of them goes to a platform at a price nobody knows, which `costs` leaves out. */
+  unpriced?: boolean
   seconds?: number
   /** The first step that cannot run, by its name, and why, as its card says it: the run stops there. */
   stop?: { name: string; tip: string }
@@ -254,6 +257,7 @@ async function stepsCost(store: Store, id: string, key: string, kinds: ReturnTyp
   const kind = on.find((step) => step.id === blocked?.id)?.kind ?? ''
   return {
     costs: sumCosts(ran.flatMap((c) => c.costs)),
+    unpriced: ran.some((c) => c.unpriced),
     ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
     ...(words ? { stop: { name: kinds.get(kind)?.data.name ?? BLOCKED.uninstalled, tip: words.tip } } : {}),
   }

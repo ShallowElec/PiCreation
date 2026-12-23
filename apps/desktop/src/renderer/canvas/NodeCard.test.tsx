@@ -2,7 +2,7 @@ import type { EnvInfo, PluginInfo, RunState, Session } from '@picreation/kernel/
 import type { Scope } from '@picreation/kernel/shared/auth'
 import { COLAB_LANE } from '@picreation/kernel/shared/calls/colab'
 import { defaultRecipe, IMAGE, type Freshness, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
-import { callOf } from '@picreation/kernel/shared/steps'
+import { callOf, type StepCheck } from '@picreation/kernel/shared/steps'
 import { NOTE, TEXT, textBox, TEXT_WORDS, type TextMode } from '@picreation/kernel/shared/text'
 import { createRef, type ComponentProps } from 'react'
 import { expect, it, vi } from 'vitest'
@@ -666,6 +666,25 @@ it('a card’s run button adds what its edit steps that are on cost up to the fi
   await page.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
   expect(page.text()).toContain('¥0.60')
+})
+
+it.each<[string, StepCheck['costs'][number] | undefined, boolean, string]>([
+  ['alone beside a picture made for nothing', undefined, true, '价格未知'],
+  ['beside what the picture costs', { amount: 0.1, currency: 'CNY' }, true, '¥0.10 + 价格未知'],
+  ['not at all when the step is off', { amount: 0.1, currency: 'CNY' }, false, '¥0.10'],
+])('a card’s run button says 价格未知 for an edit step on a platform that tells no price, %s', async (_, cost, on, said) => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 20, ...(cost && { cost }) })
+  const unpriced = [{ task: 'remove-background', on: 'fal', model: 'birefnet', platform: 'fal' }]
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [], unpriced }])
+  const page = mount(soloCard(storeWith(picture({ steps: [{ ...step('s1'), on }] }))))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  const run = page.tagged('button').find((a) => a.class === 'card2d-run')
+  expect({
+    face: page.tagged('span').some((a) => a.class === 'card2d-estimate') && page.text().includes(said),
+    tip: String(run?.['data-tip']).trim(),
+  }).toEqual({ face: true, tip: `再生成 1 张，预计约 20 秒，${said}` })
 })
 
 it.each<[string, object, string]>([

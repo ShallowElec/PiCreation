@@ -3,6 +3,7 @@ import { defaultRecipe, IMAGE, nodeRect, PROMPT, readImage, runRecipe, type Inpu
 import { composePrompt, replacesOwn, TEXT, TEXT_OUT, type TextMode } from '@picreation/kernel/shared/text'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import type { LibraryEntry } from '@picreation/kernel/shared/models'
+import type { StepCheck } from '@picreation/kernel/shared/steps'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
@@ -662,16 +663,23 @@ it.each<[string, Inspected, Record<string, { seconds: number; cost?: { amount: n
   expect(page.tagged('span').some((a) => a.class === 'inspector-summary') && page.text().includes(estimate)).toBe(true)
 })
 
-it('the foot of several pictures adds the time of the edit steps each one’s run goes on to', async () => {
+it.each<[string, Partial<StepCheck>, string]>([
+  ['adds the time of the edit steps each one’s run goes on to', { seconds: 20 }, '约 36 秒'],
+  [
+    'says 价格未知 for one that goes to a platform that tells no price',
+    { unpriced: [{ task: 'remove-background', on: 'fal', model: 'birefnet', platform: 'fal' }] },
+    '预计花费价格未知',
+  ],
+])('the foot of several pictures %s', async (_, step, said) => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 8 })
-  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [], seconds: 20 }])
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [], ...step }])
   const upscaled = picture('a', made({ count: 1 }))
   Object.assign(upscaled.params, { steps: [{ id: 's1', on: true, kind: 'test.steps:upscale', version: 1, settings: {} }] })
   const store = storeWith([upscaled, picture('b', made({ count: 1 }))], [], offered)
   const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
   await page.settle()
   await page.settle(() => vi.advanceTimersByTime(400))
-  expect(page.text()).toContain('约 36 秒')
+  expect(page.text()).toContain(said)
 })
 
 const offers = { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] }

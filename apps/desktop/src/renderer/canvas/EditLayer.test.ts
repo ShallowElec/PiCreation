@@ -420,6 +420,9 @@ async function timeline(
   return Object.assign(page, { store })
 }
 
+/** A call on a platform that tells no price, as a step's check names it. */
+const FAL = { task: 'remove-background', on: 'fal', model: 'birefnet', platform: 'fal' }
+
 /** Picture `p` with a crop step `c` it has not run yet, whose check is `check`, as the kernel answers it. */
 function cropping(check: Partial<StepCheck>) {
   vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 'c', costs: [], ...check }])
@@ -667,6 +670,20 @@ it.each<[string, Partial<StepCheck>, RunState[], string, string]>([
   expect({ badge: state?.class, tip: face?.['data-tip'], run: page.said().includes(tip) }).toEqual({ badge, tip, run: true })
 })
 
+it('what runs a step on a platform that tells no price says 价格未知, and so does the step', async () => {
+  const page = await timeline([{ id: 's', costs: [], unpriced: [FAL] }], [], 's')
+  const upTo = page.tagged('button').find((b) => b['aria-label'] === '运行到这一步')
+  expect({
+    all: page.said().includes('运行 1 个步骤，价格未知'),
+    upTo: upTo?.['data-tip'],
+    step: page.text().includes('花费价格未知'),
+  }).toEqual({
+    all: true,
+    upTo: '价格未知',
+    step: true,
+  })
+})
+
 it('the run button of steps that stop at one not ready names that step and why', async () => {
   const page = await timeline(
     [
@@ -748,6 +765,13 @@ it.each<[string, StepCheck, RunState[], { look?: string; tip?: string; disabled:
     { id: 'pad', costs: [{ amount: 0.04, currency: 'USD' }] },
     [],
     { look: 'chip', tip: '预计花费 US$0.04', disabled: false },
+    [['p', 'pad']],
+  ],
+  [
+    'says 价格未知 beside it for a step before on a platform that tells no price',
+    { id: 'pad', costs: [{ amount: 0.04, currency: 'USD' }], unpriced: [FAL] },
+    [],
+    { look: 'chip', tip: '预计花费 US$0.04 + 价格未知', disabled: false },
     [['p', 'pad']],
   ],
   [

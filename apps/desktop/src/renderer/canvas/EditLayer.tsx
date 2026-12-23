@@ -22,7 +22,6 @@ import {
   freshness,
   isStale,
   kindOf,
-  money,
   readImage,
   remakesSame,
   shownResult,
@@ -63,7 +62,7 @@ import { underWay } from './gesture'
 import { MissingStep } from './MissingNode'
 import { MaskTint, MaskTool, useMaskTool } from './MaskTool'
 import { isPaid, OBJECT_TASK, OBJECT_TASKS, runTaskOn, taskPlatform, useTaskPlatform } from './objectPlace'
-import { phaseOf, SwapModel } from './RecipeBar'
+import { amounts, phaseOf, SwapModel } from './RecipeBar'
 import { StepSettings, type Sides, type StepInputSize } from './StepForm'
 import {
   blockerWords,
@@ -809,17 +808,29 @@ function runnableSteps(
   return first > 0 ? { count: first, stop: { kind: stop.kind, tip } } : { count: 0, blocked: tip }
 }
 
+/** What running steps `stale` costs, as the tip of the button that runs them says it; undefined while it is nothing. */
+function costTip(stale: readonly Link[], checks: ReadonlyMap<string, StepCheck>): string | undefined {
+  const all = stale.flatMap((l) => checks.get(l.step.id) ?? [])
+  const costs = sumCosts(all.flatMap((c) => c.costs))
+  const said = amounts(
+    costs,
+    all.some((c) => c.unpriced),
+  )
+  return costs.length ? `预计花费 ${said}` : said || undefined
+}
+
 /**
  * Whether 运行到这一步 on step `step` is offered, and why it cannot run (`blocked`): it promises that step's result, so a
  * step up to it that cannot run yet blocks it, though a run would get as far as the steps before that one. The step's
- * own reason comes first, as its card says it, naming the step before it that it waits on. Undefined while the step is
- * current or off, or while run `run` is under way.
+ * own reason comes first, as its card says it, naming the step before it that it waits on. Its `tip` is that reason, or
+ * else what it costs. Undefined while the step is current or off, or while run `run` is under way.
  */
 function runTo(links: Link[], checks: ReadonlyMap<string, StepCheck>, step: string, run: RunState | undefined) {
   const link = links.find((l) => l.step.id === step)
   if (!link || link.fresh || !link.step.on || isBusy(run)) return undefined
-  const blocked = blockerWords(checks.get(step)) ?? blockedBy(staleUpTo(links, step), checks)
-  return blocked === undefined ? {} : { blocked }
+  const stale = staleUpTo(links, step)
+  const blocked = blockerWords(checks.get(step)) ?? blockedBy(stale, checks)
+  return { tip: blocked?.tip ?? costTip(stale, checks), ...(blocked === undefined ? {} : { blocked }) }
 }
 
 /**
@@ -831,8 +842,8 @@ function runBefore(links: Link[], checks: ReadonlyMap<string, StepCheck>, step: 
   const at = links.findIndex((l) => l.step.id === step)
   const last = links.slice(0, at).findLast((l) => l.step.on)
   if (!last) return undefined
-  const costs = sumCosts(staleUpTo(links, last.step.id).flatMap((l) => checks.get(l.step.id)?.costs ?? []))
-  return { step: last.step.id, busy: isBusy(run), costs, blocked: runTo(links, checks, last.step.id, run)?.blocked }
+  const now = runTo(links, checks, last.step.id, run)
+  return { step: last.step.id, busy: isBusy(run), blocked: now?.blocked, tip: now?.tip }
 }
 
 /**
@@ -990,7 +1001,8 @@ function Timeline({
   const failed = failedStep(links, run)
   const stopped = useStopped(store, id)
   const runnable = runnableSteps(stale, checks)
-  const runLabel = `运行 ${runnable.count} 个步骤`
+  const cost = costTip(stale.slice(0, runnable.count), checks)
+  const runLabel = `运行 ${runnable.count} 个步骤${cost ? `，${cost}` : ''}`
   // A run that stops short of the steps that wait says where, so that what it makes is not taken for all of them.
   const runTip = runnable.stop ? `${runLabel}；「${kinds.get(runnable.stop.kind)?.data.name ?? MISSING}」${runnable.stop.tip}` : runLabel
   const chosen = links.find((l) => l.step.id === step)
@@ -1366,8 +1378,8 @@ function StepPanel({
   link: Link
   /** The size of the picture the step reads (`inputSize`). */
   input: StepInputSize | null
-  /** Why 运行到这一步 cannot run, when it is offered (`runTo`). */
-  runTo: { blocked?: { word: string; tip: string } } | undefined
+  /** Why 运行到这一步 cannot run, when it is offered, and what its tip says (`runTo`). */
+  runTo: { tip: string | undefined; blocked?: { word: string; tip: string } } | undefined
   /** The picture's run, while it is on this step. */
   running: RunState | undefined
   /** The picture's run comes to this step after the one it is on (`queuedSteps`). */
@@ -1431,7 +1443,6 @@ function StepPanel({
     runTaskOn(store, modelTask, place)
     set({ [modelKey]: place.model })
   }
-  const beforeTip = before && (before.blocked?.tip ?? (before.costs.length ? `预计花费 ${before.costs.map(money).join(' + ')}` : undefined))
   const variants = link.output?.variants ?? []
   // Content-addressed: two variants alike share a file, and the first of them counts as the one shown.
   const shownVariant = variants.findIndex((v) => v.asset === link.output?.asset)
@@ -1475,7 +1486,7 @@ function StepPanel({
                 aria-label="运行前面的步骤"
                 disabled={before.busy}
                 aria-disabled={before.blocked === undefined ? undefined : 'true'}
-                {...(beforeTip === undefined ? {} : { 'data-tip': beforeTip, 'aria-description': beforeTip })}
+                {...(before.tip === undefined ? {} : { 'data-tip': before.tip, 'aria-description': before.tip })}
                 onClick={() => void runUpTo(store, id, before.step, before.blocked !== undefined, sending.current).catch(act.failed)}
               >
                 运行前面的步骤
@@ -1524,9 +1535,9 @@ function StepPanel({
                 <Stat label="运行于">{r.backend}</Stat>
               </Fragment>
             ))}
-            {!!check?.costs.length && (
+            {check && amounts(check.costs, !!check.unpriced) && (
               <Stat label="花费" mono>
-                {check.costs.map(money).join(' + ')}
+                {amounts(check.costs, !!check.unpriced)}
               </Stat>
             )}
           </div>
@@ -1576,7 +1587,7 @@ function StepPanel({
             className={`chip${runTo.blocked ? ' unavailable' : ''}`}
             aria-label="运行到这一步"
             aria-disabled={runTo.blocked === undefined ? undefined : 'true'}
-            {...(runTo.blocked === undefined ? {} : { 'data-tip': runTo.blocked.tip, 'aria-description': runTo.blocked.tip })}
+            {...(runTo.tip === undefined ? {} : { 'data-tip': runTo.tip, 'aria-description': runTo.tip })}
             onClick={() => void runUpTo(store, id, step.id, runTo.blocked !== undefined, sending.current).catch(act.failed)}
           >
             运行到这一步

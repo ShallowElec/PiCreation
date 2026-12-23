@@ -1010,6 +1010,8 @@ export function staleWhy(fresh: Freshness): string | null {
 export interface Estimated {
   seconds?: number
   costs: Cost[]
+  /** Part of it is at a price nobody knows, which `costs` leaves out. */
+  unpriced?: boolean
 }
 
 /**
@@ -1026,6 +1028,10 @@ export function checked(checks: ModelCheck[] | null, count: number): Estimated |
   }
 }
 
+/** `costs`, with 价格未知 beside them for what they leave out as nobody knows its price; empty for nothing. */
+export const amounts = (costs: readonly Cost[], unpriced: boolean): string =>
+  [...costs.map(money), ...(unpriced ? ['价格未知'] : [])].join(' + ')
+
 /**
  * What a run takes and costs, in the inspector's foot: the time, when known, and the cost, 免费 when the run is `free`,
  * or 价格未知 when it is neither priced nor free, as at a platform that names no price, each a label over its value. The
@@ -1033,7 +1039,7 @@ export function checked(checks: ModelCheck[] | null, count: number): Estimated |
  */
 export function Estimate({ estimate, free, rate = null }: { estimate: Estimated | null; free: boolean; rate?: Cost | null }) {
   if (!estimate) return null
-  const { seconds, costs } = estimate
+  const { seconds, costs, unpriced = false } = estimate
   return (
     <span className="run-estimate">
       {seconds !== undefined && (
@@ -1043,11 +1049,11 @@ export function Estimate({ estimate, free, rate = null }: { estimate: Estimated 
       )}
       {costs.length > 0 ? (
         <Stat label="预计花费" mono>
-          {costs.map(money).join(' + ')}
+          {amounts(costs, unpriced)}
         </Stat>
       ) : (
         // A run charged by the hour has its rate told, without a time to weigh it by.
-        !rate && <Stat label="预计花费">{free ? '免费' : '价格未知'}</Stat>
+        (unpriced || !rate) && <Stat label="预计花费">{free && !unpriced ? '免费' : '价格未知'}</Stat>
       )}
       {rate && (
         <Stat label="显卡费率" mono>
