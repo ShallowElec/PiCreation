@@ -317,7 +317,8 @@ export interface Made {
   gpuSeconds?: number
   /**
    * What the result did not follow of the request, for a run that worked all the same: one sentence for the user, such as
-   * 「ControlNet 没有生效：它可能不适用于这个模型」. It shows with the result, not as a failure.
+   * 「ControlNet 没有生效：它可能不适用于这个模型」. It shows with the result, not as a failure, and only its first 200
+   * characters are kept.
    */
   note?: string
 }

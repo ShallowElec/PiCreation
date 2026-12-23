@@ -446,15 +446,17 @@ describe('PluginManager', () => {
     ).rejects.toThrow(`引擎${part}返回的数据无效`)
   })
 
-  it('hands on what a result did not follow without the paths it names, as the result keeps it', async () => {
+  it('hands on what a result did not follow without the paths it names and cut short, as the result keeps it', async () => {
     const source = `export function activate(context) {
   context.backends.register({ id: 'a', catalog: () => ${CATALOG}, onCatalog: () => {},
-    generate: async () => ({ outputs: [], note: '没有用上 /home/ann/secret/pose.png ' }),
+    generate: async () => ({ outputs: [], note: '没有用上 /home/ann/secret/pose.png '.repeat(100) }),
   })
 }`
     const { calls } = await start({ a: source })
     const context = { credentials: {}, signal: new AbortController().signal, progress: () => {}, submitted: () => {} }
-    await expect(calls.generate('a', REQUEST, context)).resolves.toMatchObject({ note: '没有用上 pose.png' })
+    await expect(calls.generate('a', REQUEST, context)).resolves.toMatchObject({
+      note: '没有用上 pose.png '.repeat(100).slice(0, 200),
+    })
   })
 
   it('does not discard a valid paid output or its job state over a broken progress update', async () => {

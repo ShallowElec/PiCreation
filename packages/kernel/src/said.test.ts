@@ -30,6 +30,7 @@ it.each([
   // Headers, whole.
   ['Authorization: Basic dXNlcjpwYXNzd29yZA==\nHost: a.example.com', 'Authorization: ••••\nHost: a.example.com'],
   ['Authorization: Bearer hf_abcDEF123', 'Authorization: ••••'],
+  ['Authorization: ApiKey abcdef0123456789, Authorization: Api-Key abc', 'Authorization: ••••'],
   [
     "{'authorization': 'Key 1234:abcd', 'Cookie': 'sid=a b; t=1', 'Accept': '*/*'}",
     "{'authorization': '••••', 'Cookie': '••••', 'Accept': '*/*'}",
@@ -51,6 +52,7 @@ it.each([
   ['USER=ann LOGNAME=ann python main.py', 'USER=•••• LOGNAME=•••• python main.py'],
   ['ann@gpu01: Permission denied, ann@10.0.0.5:/x', '••••@gpu01: Permission denied, ••••@10.0.0.5:/x'],
   ['npm warn deprecated glob@7.2.3: use 9, sd@sha256:0f3c', 'npm warn deprecated glob@7.2.3: use 9, sd@sha256:0f3c'],
+  ['numpy@latest: use 2, flux@main: not found, sd@v1.2: old', 'numpy@latest: use 2, flux@main: not found, sd@v1.2: old'],
   // Keys on their own, by how they start.
   ['Invalid token hf_AbCdEfGhIjKlMnOpQr passed', 'Invalid token •••• passed'],
   ['Incorrect API key provided: sk-proj-abc123. See', 'Incorrect API key provided: ••••. See'],

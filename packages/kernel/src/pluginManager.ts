@@ -75,6 +75,8 @@ const EVENT_GAP_MS = 50
 const MAX_WAITING_BYTES = 1024 * 1024
 /** A topic names what an event is about, such as `job`, not one per item: that is what the payload is for. */
 const MAX_TOPIC_LENGTH = 128
+/** The most of a run's note that is kept: a card shows one line of it. */
+const MAX_NOTE_LENGTH = 200
 
 /** A local backend's check may first start its engine, which has READY_TIMEOUT_MS to come up, then check as usual. */
 const CHECK_TIMEOUT_MS = READY_TIMEOUT_MS + INVOKE_TIMEOUT_MS
@@ -467,8 +469,8 @@ export class PluginManager {
           if (!result.outputs.length) throw progressError
           this.#o.logs.add('kernel', 'warn', `${backend} ${progressError.message}`)
         }
-        // It is kept with the result, so it goes wherever the project does.
-        return result.note ? { ...result, note: shownSaid(result.note, this.#o.ownFolders()) } : result
+        // It is kept with the result, so it goes wherever the project does. One too long is no reason to lose the picture.
+        return result.note ? { ...result, note: shownSaid(result.note, this.#o.ownFolders()).slice(0, MAX_NOTE_LENGTH) } : result
       },
       describe: async (backend, request) =>
         (await onHost(backend, (host) => host.invoke(`backend:${backend}`, 'describe', [request]))) as RequestDescription | null,

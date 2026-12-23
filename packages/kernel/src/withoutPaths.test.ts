@@ -91,6 +91,15 @@ it.each([
   ['"C:/Users/Li Wei/AI/a b.png" is broken', '"a b.png" is broken'],
   ['C:/Users/Li Wei/AI/a.png is broken', 'a.png is broken'],
   ['read C:/a/x.png and sd15/y.png', 'read x.png and sd15/y.png'],
+  // A `/` in the sentence after it is none of the path's.
+  [
+    'C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.4\\bin not found, reinstall CUDA/cuDNN',
+    'bin not found, reinstall CUDA/cuDNN',
+  ],
+  ['E:\\AI\\models is full, 12/20 files written and/or moved', 'models is full, 12/20 files written and/or moved'],
+  ['C:/Program Files (x86)/ComfyUI/nodes.py is old', 'nodes.py is old'],
+  ["cannot list 'D:/Li Wei/AI models' and/or b", "cannot list 'AI models' and/or b"],
+  ['cannot read C:/Users/Li Wei/AI/sd xl.gguf', 'cannot read sd xl.gguf'],
   ['at 12:30:05, 2026-12-23T12:30:05Z', 'at 12:30:05, 2026-12-23T12:30:05Z'],
   ['比例 16:9，约 00:05<00:12', '比例 16:9，约 00:05<00:12'],
   ['sd15/model.safetensors, sd15\\model.safetensors', 'sd15/model.safetensors, sd15\\model.safetensors'],

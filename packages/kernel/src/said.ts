@@ -46,7 +46,7 @@ const SECRETS: readonly (readonly [RegExp, string])[] = [
   [/\b([a-z][a-z\d+.-]{0,15}:\/\/)[^\s/"'<>]*@/gi, `$1${HIDDEN}@`],
   // The rest of these headers, once it starts as theirs do: to the quote before the name, as in `-H 'Cookie: a=b'`, or the line's end.
   [
-    /(["'])?\b((?:proxy-)?authorization\s*[:=]\s*(?=(?:Basic|Bearer|Digest|Key|Token|AWS4-[\w-]+)\s)|(?:set-)?cookie\s*[:=]\s*(?=[\w.%+-]{1,100}=))(?:(?:(?!\1).)+|.+)/gi,
+    /(["'])?\b((?:proxy-)?authorization\s*[:=]\s*(?=(?:Basic|Bearer|Digest|Key|Token|Api-?Key|AWS4-[\w-]+)\s)|(?:set-)?cookie\s*[:=]\s*(?=[\w.%+-]{1,100}=))(?:(?:(?!\1).)+|.+)/gi,
     `$1$2${HIDDEN}`,
   ],
   [/\bBearer\s+[^\s"']+/gi, `Bearer ${HIDDEN}`],
@@ -58,9 +58,9 @@ const SECRETS: readonly (readonly [RegExp, string])[] = [
     ),
     `$1$2$3${HIDDEN}`,
   ],
-  // Who is at the computer: in its environment, and before its name, as in a shell's prompt. An image's digest is no computer.
+  // Who is at the computer: in its environment, and before its name, as in a shell's prompt. An image's digest or tag is no computer.
   [new RegExp(String.raw`(?<![\w-])(USER|USERNAME|LOGNAME)${IS}${VALUE}`, 'g'), `$1$2$3${HIDDEN}`],
-  [/(?<![\w./@-])[\w.-]{1,64}(?=@(?!sha\d+:)(?:[a-z][\w.-]{0,253}|\d+(?:\.\d+){3}):)/gi, HIDDEN],
+  [/(?<![\w./@-])[\w.-]{1,64}(?=@(?!(?:sha\d+|latest|main|v\d[\w.]*):)(?:[a-z][\w.-]{0,253}|\d+(?:\.\d+){3}):)/gi, HIDDEN],
   // Keys known by how they start: Hugging Face, OpenAI and others, GitHub, Replicate, Google, AWS, a JWT; and fal's form.
   [
     /(?<![\w-])(?:hf_[A-Za-z\d]{16,}|sk[-_](?=[\w-]*\d)[\w-]{8,}|(?:gh[opsu]|github_pat|r8)_\w{16,}|AIza[\w-]{30,}|A[KS]IA[A-Z\d]{12,}|eyJ[\w-]{8,}\.[\w-]+\.[\w-]+|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}:[\da-f]{16,})/g,

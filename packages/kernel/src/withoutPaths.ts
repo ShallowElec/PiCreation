@@ -44,12 +44,19 @@ const OTHER_HOME = String.raw`${PATH_START}(?:file://)?${HOMES}/(?=[^\x00-\x7F])
 const HOME = new RegExp(`${QUOTED_HOME}|${WINDOWS_HOME}|${OTHER_HOME}`, 'g')
 /** A whole path that is a home folder or a share itself. */
 const HOME_OR_SHARE = new RegExp(`^(?:${HOMES}|//[^/]+)/+[^/]+$`)
+/** Where a Windows path starts: a drive or a share, `C:\\…` in Python's quotes too. */
+const WINDOWS_START = String.raw`(?:(?<![A-Za-z0-9])(?:file:/{2,3})?[A-Za-z]:|(?<![^\s"'(=：])\\{2,4}[^\\/:*?"'<>|\s]+)[\\/]+`
+/** A character of a Windows folder's name, which may hold spaces. */
+const WINDOWS_NAMED = String.raw`[^\\/:*?"'<>|\r\n]`
+/** One in a word of it, where a sentence may have begun, and up to four of these words, as `WORD` is. */
+const IN_WORD = String.raw`[^\\/:*?"'<>|,;\s${WIDE_PUNCTUATION}]`
+const WORDS = String.raw`(?:(?!\.\w+\s)${IN_WORD})+(?: (?:(?!\.\w+\s)${IN_WORD})+){0,3}`
 /**
- * The folders of a Windows path, up to its last part: a drive's or a share's, `C:\\…` in Python's quotes too. A `:` or a
- * quote ends them, so a folder's name may hold spaces, as `C:\Users\Li Wei\` does; before a `/`, which stands between
- * words as well, not after what reads as a file's ending, as in `C:/a/x.png and/or`.
+ * The folders of a Windows path, up to its last part: in quotes all of them. Without quotes a name with spaces in it is
+ * one before a `\`, as in `C:\Users\Li Wei\`; before a `/`, which stands between words as well, it is one only when a
+ * file follows, as `SPACED` has it, or when it is a person's.
  */
-const WINDOWS_FOLDERS = String.raw`(?:(?<![A-Za-z0-9])(?:file:/{2,3})?[A-Za-z]:|(?<![^\s"'(=：])\\{2,4}[^\\/:*?"'<>|\s]+)[\\/]+(?:[^\\/:*?"'<>|\r\n]+\\+|(?:(?!\.\w+\s)[^\\/:*?"'<>|\r\n])+/+)*`
+const WINDOWS_FOLDERS = String.raw`(?<=["'])${WINDOWS_START}(?:${WINDOWS_NAMED}+[\\/]+)*(?=${WINDOWS_NAMED}*["'])|${WINDOWS_START}(?:Users[\\/]+${WORDS}/+)?(?:${WINDOWS_NAMED}+\\+|[^\\/:*?"'<>|\s]+/+)*(?:(?:${WORDS}[\\/]+)+(?=${IN_WORD}*\.[A-Za-z]))?`
 /** A path with a space in it, which only its quotes mark as one: its folders, then its last part. No ` /` or ` -`, as in a command. */
 const QUOTED = String.raw`(["'])(?=[^"'\n]*\s)~?/(?:[^"'\s/]|/| (?![-/]))*/((?:[^"'\s/]| (?![-/]))+)\1`
 /** Text in another script than ASCII, short of punctuation: a name, such as the last part of a path that ends before it. */
