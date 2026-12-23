@@ -1,0 +1,285 @@
+/**
+ * The requests of a project that cost money at a platform. Each is on disk before it leaves (`KeptRuns`) and goes only
+ * with its platform's final answer or as the person removes it, so what was paid for is neither forgotten nor ordered
+ * twice, whatever becomes of its run, its plugin or the app meanwhile.
+ */
+import { createHash, randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import type { Cost, GenerateRequest, JobState, Made } from '@picreation/plugin-api'
+import { unreachable } from '@picreation/provider-kit'
+import { CLOUD_GRACE_MS } from './pluginHost'
+import { PluginGone, RunFailure, Unwatched } from './runs'
+import { KernelError } from './shared/rpc'
+import { inputsOf, mapInputs } from './shared/calls/worker'
+import type { KeptRuns, PaidRequest, Platform } from './keptRuns'
+
+/** Follows one request to platform `to`, from before it leaves; asked for as `request` is ready to go. */
+export type Paying = (to: Platform, request: GenerateRequest) => Promise<PaidCall | Bought>
+
+/** What a request made before, its files in the request's folder by now: it is not sent again. */
+interface Bought {
+  made: Made
+}
+
+/** What follows a request that costs money, as the backends tell of it. */
+export interface PaidCall {
+  /** The job it was sent as before: that is collected, and nothing is sent. */
+  state?: JobState
+  /** See JobContext.sending. */
+  sending(cost?: Cost): Promise<void>
+  submitted(state: JobState): void
+  /** See JobContext.ended. */
+  ended(): void
+  /** Takes what it made, unless its run does, and answers that for whoever asked for it. */
+  finished?(made: Made): Promise<Made>
+  /** It came to `error`, which its run would show as `shown`; answers what the run ends with. */
+  failed(shown: unknown, error: unknown): unknown
+}
+
+/** A request `PaidRequests.follow` follows, for the run that takes what it made. */
+export interface Followed extends PaidCall {
+  readonly id: string
+  /**
+   * What it made is in the project: answers its id when nothing is left to say, for the write that keeps the results to
+   * let go of it (`KeptRuns.set`). One the person had called off stays, for them to hear of it.
+   */
+  stored(late?: boolean): string | undefined
+  /** What it made is in the project as assets, `made`, for the rest of its edit step to use, now or as it runs again. */
+  bought(made: Made, late: boolean): void
+  /**
+   * What it made could not be kept, for `error`: a job can be fetched again, so it stays, and what came with the answer
+   * to its request is lost, though paid for. Answers what the run ends with.
+   */
+  unstored(error: unknown): unknown
+}
+
+/** What a request is for, as its run knows it. */
+export type About = Omit<PaidRequest, 'id' | 'status' | 'at' | 'to' | 'request' | 'cost' | 'state' | 'made' | 'gone' | 'late'>
+
+export class PaidRequests {
+  readonly #kept: KeptRuns
+  readonly #changed: () => void
+  /** Hears that a record could not be written. */
+  readonly #error: (error: unknown) => void
+  /** Set as the app quits or the project closes: no request leaves any more, and none under way ends for its run. */
+  #held = false
+  #settle: (() => void) | undefined
+
+  constructor(kept: KeptRuns, changed: () => void, error: (error: unknown) => void) {
+    this.#kept = kept
+    this.#changed = () => {
+      this.#settle?.()
+      changed()
+    }
+    this.#error = error
+  }
+
+  all(): PaidRequest[] {
+    return this.#kept.paid()
+  }
+
+  /** Has the pages look again, once what could not be written was. */
+  told(): void {
+    this.#changed()
+  }
+
+  find(id: string): PaidRequest | undefined {
+    return this.all().find((r) => r.id === id)
+  }
+
+  /** Keeps `request` as it is now; one that cannot be written is kept until the app ends, and told of. */
+  keep(request: PaidRequest): void {
+    const { unsaved } = this.#kept
+    this.#kept.keepPaid(request).then(
+      () => unsaved && this.#changed(),
+      (error: unknown) => {
+        this.#error(error)
+        this.#changed()
+      },
+    )
+    this.#changed()
+  }
+
+  release(...ids: string[]): void {
+    if (!ids.length) return
+    this.#kept.releasePaid(...ids).catch(this.#error)
+    this.#changed()
+  }
+
+  /**
+   * What waited for job `id` ended on `error` without the job's end, as an edit step whose plugin did not start: it is
+   * left to be asked about again. Answers what its run ends with, which names a job that can be waited for again.
+   */
+  unfollowed(id: string, error?: unknown): unknown {
+    const request = this.find(id)
+    if (this.#held || !request) return error
+    if (request.status === 'cancelling') this.keep({ ...request, status: 'stopped', at: Date.now() })
+    if (request.status !== 'sent') return error
+    return request.to && error !== undefined
+      ? this.#lost(request, request.to, error, error)
+      : this.keep({ ...request, status: 'lost', at: Date.now() })
+  }
+
+  /** Lets no request leave any more, and those at their platforms run on for the project's next opening. */
+  end(): void {
+    this.#held = true
+  }
+
+  /**
+   * As `end`, and waits for the requests that left to be answered, at most as long as a platform is given for that:
+   * killed with its plugin, one would be neither known to be sent nor known not to be.
+   */
+  async hold(): Promise<void> {
+    this.end()
+    await new Promise<void>((resolve) => {
+      const late = setTimeout(resolve, CLOUD_GRACE_MS)
+      this.#settle = () => {
+        if (this.all().some((r) => r.status === 'sending')) return
+        clearTimeout(late)
+        resolve()
+      }
+      this.#settle()
+    })
+  }
+
+  /**
+   * Follows `request` to platform `to` for the run `signal` cancels; with `known`, one that was sent before and whose job
+   * is collected. The record is written before the request leaves, and each change of it as it happens.
+   */
+  follow(about: About, to: Platform, request: GenerateRequest | undefined, signal: AbortSignal, known?: PaidRequest): Followed {
+    const id = known?.id ?? randomUUID()
+    let record: PaidRequest | undefined
+    // Unwatched, it runs on for the next opening; without the plugin of its edit step, for the step's next run.
+    const calledOff = () => signal.aborted && !(signal.reason instanceof Unwatched || signal.reason instanceof PluginGone)
+    const now = (change: Partial<PaidRequest>) => {
+      if (!record) return
+      record = { ...record, ...change, at: Date.now() }
+      this.keep(record)
+    }
+    const cancelling = () => {
+      if (calledOff()) now({ status: 'cancelling' })
+    }
+    const over = () => signal.removeEventListener('abort', cancelling)
+    const release = () => {
+      if (record) this.release(record.id)
+      record = undefined
+    }
+    const start = (cost?: Cost): PaidRequest => {
+      const { dir: _, preview: __, ...sent } = request ?? { dir: '' }
+      return {
+        id,
+        status: 'sending',
+        at: Date.now(),
+        to,
+        ...about,
+        ...(request ? { request: sent as PaidRequest['request'] & object } : {}),
+        ...(cost ? { cost } : {}),
+      }
+    }
+    if (known) {
+      const { gone: _, ...rest } = known
+      record = { ...rest, to: { ...known.to, ...to } }
+      now({ status: calledOff() ? 'cancelling' : 'sent' })
+    }
+    signal.addEventListener('abort', cancelling, { once: true })
+    return {
+      id,
+      ...(known?.state === undefined ? {} : { state: known.state }),
+      sending: async (cost) => {
+        // A plugin that would order the job again where it was to collect it.
+        if (known) throw new KernelError('refused', '平台已不支持恢复此任务。请先到平台查看原任务，避免重复计费。')
+        if (this.#held) throw new Unwatched()
+        signal.throwIfAborted()
+        record = start(cost)
+        try {
+          await this.#kept.keepPaid(record)
+        } catch (error) {
+          this.#error(error)
+          release()
+          throw new KernelError('unavailable', '任务记录无法保存，请求没有发出：检查磁盘空间后重试')
+        }
+        this.#changed()
+        if (!signal.aborted && !this.#held) return
+        release()
+        throw signal.aborted ? (signal.reason as Error) : new Unwatched()
+      },
+      submitted: (state) => {
+        // A plugin made before `sending` was says only now that it sent something.
+        record ??= start()
+        now({ status: calledOff() ? 'cancelling' : 'sent', state })
+      },
+      ended: release,
+      stored: (late = calledOff()) => {
+        over()
+        if (!record || !late) return record?.id
+        const { state: _, request: __, of: ___, ...rest } = record
+        record = { ...rest, status: 'completed' }
+        now({})
+        return undefined
+      },
+      bought: (made, late) => {
+        over()
+        now({ status: 'made', made, ...(late ? { late } : {}) })
+      },
+      unstored: (error) => {
+        over()
+        if (record?.state !== undefined) return this.#lost(record, to, error, error)
+        release()
+        return error
+      },
+      failed: (shown, error) => {
+        over()
+        // Not over, but no longer watched: it goes on once the project is opened again.
+        if (!record || this.#held || signal.reason instanceof Unwatched) return shown
+        if (calledOff()) {
+          now({ status: 'stopped' })
+          return shown
+        }
+        if (record.state !== undefined) return this.#lost(record, to, shown, error)
+        now({ status: 'unknown' })
+        return new RunFailure(unsure(to), [], undefined, undefined, id)
+      },
+    }
+  }
+
+  /** The run of `record` ended on `error` without its platform's final answer; what it shows says so. */
+  #lost(record: PaidRequest, { platform }: Platform, shown: unknown, error: unknown): RunFailure {
+    const gone = error instanceof PluginGone
+    this.keep({ ...record, status: 'lost', at: Date.now(), ...(gone ? { gone } : {}) })
+    const message = error instanceof Error ? error.message : String(error)
+    const why = gone
+      ? `「${platform}」插件已停止，任务可能已经完成`
+      : unreachable(message)
+        ? `与「${platform}」的连接中断，任务可能已经完成`
+        : shown instanceof Error
+          ? shown.message
+          : String(shown)
+    return new RunFailure(why, [], undefined, undefined, record.id)
+  }
+}
+
+/** What is said of a request whose answer never came. */
+export const unsure = (to: Pick<Platform, 'platform'> | undefined): string =>
+  `不确定${to ? `「${to.platform}」` : '平台'}是否收到了这次请求，可能会计费`
+
+/**
+ * What tells a request of an edit step from the step's others, and finds it again when the step runs again: all it asks
+ * for but the seed, which may be drawn anew each time, with its files by what is in them, as their folder is not the same.
+ */
+export async function requestKey(request: GenerateRequest): Promise<string> {
+  const files = new Map(
+    await Promise.all(
+      inputsOf(request).map(
+        async (file) =>
+          [
+            file,
+            createHash('sha256')
+              .update(await readFile(file))
+              .digest('hex'),
+          ] as const,
+      ),
+    ),
+  )
+  const { dir: _, preview: __, seed: ___, ...asked } = mapInputs(request, (file) => files.get(file) ?? file)
+  return createHash('sha256').update(JSON.stringify(asked)).digest('hex')
+}

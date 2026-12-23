@@ -34,8 +34,9 @@ import type { Contributions } from './contributions'
 import type { Bitmap, Codec } from './edits'
 import type { StepRunScope } from './plugin-host/protocol'
 import type { InvokeOptions } from './pluginHost'
+import type { Paying } from './paid'
 import type { RequestFolders } from './requestFolders'
-import { originAccount, type RunOrigin } from './runs'
+import { originAccount, PluginGone, RunFailure, type RunOrigin } from './runs'
 import { readImage, sumCosts, type Recipe } from './shared/image'
 import { costSchema, invalidSettings, sizeBlocker, type ModelOnBackend, type StepCause, type StepCheck } from './shared/steps'
 import { unpaid, type SpendGate } from './spend'
@@ -91,6 +92,10 @@ export interface StepHooks {
    * for its engine calls, or what the plugin says its outputs cost where that is more.
    */
   store(step: ContributedStep, made: StepMade, input: string, spent: Cost[]): Promise<StepInput>
+  /** What follows the requests `step` makes to platforms, which cost money (paid.ts). */
+  pay(step: ContributedStep): Paying
+  /** The run only fetches what its steps were sent before, which costs nothing more, so nothing of it is weighed. */
+  collects?: boolean
 }
 
 /** Calls `method` of edit step `step` in plugin `plugin`'s process. */
@@ -218,6 +223,10 @@ interface RunScope {
   /** What is left of what the run was weighed at, shared by its steps: what its engine calls cost past it is weighed again. */
   room: { left: Cost[] }
   origin: RunOrigin
+  pay: Paying
+  collects: boolean
+  /** How an engine call ended that left its paid request open: the plugin hears its words only. */
+  open?: RunFailure
 }
 
 export class EditSteps implements StepRuns {
@@ -301,6 +310,8 @@ export class EditSteps implements StepRuns {
         name: prepared.contribution.name,
         room,
         origin: hooks.origin,
+        pay: hooks.pay(step),
+        collects: !!hooks.collects,
       }
       this.#runs.set(run, scope)
       try {
@@ -318,6 +329,10 @@ export class EditSteps implements StepRuns {
         const valid = validMade(made, dir)
         const ran = { ...step, version: prepared.version, settings: prepared.settings }
         input = await hooks.store(ran, valid, input.asset, charged(scope.spent, valid))
+      } catch (error) {
+        // Before the end below: a job at a platform is not called off because the step's own plugin went.
+        if (error instanceof PluginGone) ended.abort(error)
+        throw scope.open ?? error
       } finally {
         // A call the plugin left running would go on spending, and writing into a folder that is about to go.
         ended.abort(new Error('这次编辑已经结束'))
@@ -349,7 +364,7 @@ export class EditSteps implements StepRuns {
     const account = originAccount(scope.origin)
     const drawn = await this.#paid(scope, call, () =>
       r.mode === 'instruct'
-        ? this.#d.backends.instruct(scope.recipe, account, r.model, ask, codec, scope.signal, scope.progress)
+        ? this.#d.backends.instruct(scope.recipe, account, r.model, ask, codec, scope.signal, scope.progress, scope.pay)
         : this.#d.backends.redraw(
             r.model ? { ...scope.recipe, model: r.model } : scope.recipe,
             account,
@@ -357,6 +372,7 @@ export class EditSteps implements StepRuns {
             codec,
             scope.signal,
             scope.progress,
+            scope.pay,
           ),
     )
     scope.spent.push(...drawn.flatMap((d) => (d.cost ? [d.cost] : [])))
@@ -398,7 +414,7 @@ export class EditSteps implements StepRuns {
       ...(call.duration === undefined ? {} : { duration: call.duration }),
       ...(r.model ? { model: r.model } : {}),
     }
-    const made = await this.#paid(scope, planned, () => this.#d.backends.task(call, dir, scope.signal, scope.progress))
+    const made = await this.#paid(scope, planned, () => this.#d.backends.task(call, dir, scope.signal, scope.progress, scope.pay))
     if (made.cost) scope.spent.push(made.cost)
     return made
   }
@@ -412,6 +428,12 @@ export class EditSteps implements StepRuns {
    */
   async #paid<T>(scope: RunScope, call: PlannedCall, work: () => Promise<T>): Promise<T> {
     let done: { value: T } | undefined
+    const made = () =>
+      work().catch((error: unknown) => {
+        if (error instanceof RunFailure && error.request) scope.open = error
+        throw error
+      })
+    if (scope.collects) return made()
     await this.#d.spend.run({
       ...scope.origin,
       kind: 'spend',
@@ -424,7 +446,7 @@ export class EditSteps implements StepRuns {
         return past
       },
       spend: async () => {
-        done = { value: await work() }
+        done = { value: await made() }
         return []
       },
     })

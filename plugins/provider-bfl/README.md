@@ -15,6 +15,8 @@ Read on 2026-11-24:
 - Read on 2026-11-26: https://help.bfl.ai/articles/7986977817-what-are-the-costs-associated-with-using-your-models (FLUX.2 [pro] editing from $0.045 per megapixel, against $0.03 for text to image: the input picture is billed by its megapixels too, and an instruct edit sends it at the output's size, so the estimate adds $0.015 for each megapixel of the output)
 - Read on 2026-11-26: https://docs.bfl.ai/api-reference/models/generate-or-edit-an-image-with-flux2-%5Bpro%5D and https://github.com/black-forest-labs/skills/blob/HEAD/skills/bfl-api/references/endpoints.md (FLUX.2 edits from `input_image`, a URL or base64, at the `width` and `height` given)
 
+What becomes of a request that is lost, read on 2026-12-23 in https://docs.bfl.ai/api-reference/utility/get-result, https://docs.bfl.ml/api_integration/errors and https://docs.bfl.ml/account_management/credits_billing: only a `Ready` result is charged. The docs have no cancel, so a request called off runs on and counts as open until it is done. `Task not found` is an id that does not exist or has expired. `jobsUrl` is the dashboard, which shows usage in all and lists no requests.
+
 Not settled by the docs:
 
 - Whether a wrong key is answered with 401 or 403; both are reported as a key problem. `/credits` answers a malformed key with 422, which counts as a refused key there too.

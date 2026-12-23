@@ -121,18 +121,23 @@ describe('Volcengine Ark', () => {
     await expect(runOn(backend, seedance)).rejects.toThrow(message)
   })
 
-  it('cancels a task at Ark when the run is called off', async () => {
+  // Ark takes a DELETE of a finished task as the wish to delete its video.
+  it.each([
+    ['cancels a task still in Ark’s queue', { ...queued, status: 'cancelled' }, ['POST', 'GET', 'GET', 'DELETE', 'GET']],
+    ['fetches a video finished by then rather than delete it', succeeded, ['POST', 'GET', 'GET', 'GET']],
+  ])('%s when the run is called off', async (_, now, methods) => {
     const abort = new AbortController()
+    const looks = now === succeeded ? [queued, now] : [queued, queued, now]
     const backend = await ark({
       ...tasks,
       [task]: () => {
         abort.abort(new Error('cancelled'))
-        return { json: queued }
+        return { json: looks.length > 1 ? looks.shift() : looks[0] }
       },
       [`DELETE ${api}/contents/generations/tasks/${created.id}`]: { json: {} },
     })
-    await expect(runOn(backend, seedance, { signal: abort.signal })).rejects.toThrow('cancelled')
-    expect(fake.received.at(-1)?.method).toBe('DELETE')
+    await runOn(backend, seedance, { signal: abort.signal }).catch(() => undefined)
+    expect(fake.received.map((r) => r.method)).toEqual(methods)
   })
 
   it('asks the model list of Ark, which spends nothing, whether it takes a key, and hears a refusal', async () => {

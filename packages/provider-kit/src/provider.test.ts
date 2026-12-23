@@ -1,7 +1,8 @@
 import { truncate } from 'node:fs/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createProvider } from './provider'
-import { fakeProvider, inputPicture, mp4, png, runOn, type FakeProvider, type Routes } from '../test/fake'
+import type { JobState } from '@picreation/plugin-api'
+import { fakeProvider, inputPicture, mp4, png, requestFor, runOn, type FakeProvider, type Routes } from '../test/fake'
 
 /** A small provider: a sync image call and an async video job, with every template form in its bodies. */
 const definition = {
@@ -106,23 +107,6 @@ describe('a provider definition', () => {
     expect(fake.received[0]?.url.host).toBe('cn.demo.test')
   })
 
-  it('marks a synchronous request as sending only when it is about to submit', async () => {
-    const sending = vi.fn()
-    const backend = await provider({ 'POST api.demo.test/v1/images': picture })
-    await runOn(backend, { model: 'pic' }, { sending })
-    expect(sending).toHaveBeenCalledOnce()
-  })
-
-  it('does not mark an already cancelled request as sending', async () => {
-    const abort = new AbortController()
-    abort.abort(new Error('cancelled'))
-    const sending = vi.fn()
-    const backend = await provider({})
-    await expect(runOn(backend, { model: 'pic' }, { signal: abort.signal, sending })).rejects.toThrow('cancelled')
-    expect(sending).not.toHaveBeenCalled()
-    expect(fake.received).toEqual([])
-  })
-
   it('polls a submitted job with a growing wait, and picks it up from its state after a restart', async () => {
     const backend = await provider({
       'POST api.demo.test/v1/videos': { json: { id: 'job-1' } },
@@ -133,32 +117,27 @@ describe('a provider definition', () => {
       ],
       'GET files.demo.test/v.mp4': { bytes: Buffer.from('000000186674797069736f6d0000020069736f6d', 'hex') },
     })
-    const sending = vi.fn()
-    const first = await runOn(backend, { kind: 'video', model: 'clip', duration: 5, fps: 24 }, { sending })
+    const first = await runOn(backend, { kind: 'video', model: 'clip', duration: 5, fps: 24 })
     expect(fake.received[0]?.json).toEqual({ prompt: 'a lighthouse at dusk', seconds: '5' })
     expect(first.submitted).toEqual([{ operation: 'video', job: { id: 'job-1' } }])
-    expect(first.references).toEqual([{ operation: 'video', id: 'job-1' }])
-    expect(sending).toHaveBeenCalledOnce()
     expect(fake.waits).toEqual([2000, 3000, 3000])
     expect(first.phases).toEqual(['提交中', '排队中', '生成中', '下载结果'])
     expect(first.made.outputs[0]).toMatchObject({ kind: 'video', mime: 'video/mp4', duration: 5, fps: 24 })
     expect(first.made.cost).toEqual({ amount: 0.5, currency: 'USD' })
 
-    const again = await runOn(backend, { kind: 'video', model: 'clip', duration: 5 }, { state: first.submitted[0], sending })
+    const again = await runOn(backend, { kind: 'video', model: 'clip', duration: 5 }, { state: first.submitted[0] })
     expect(again.submitted).toEqual([])
     expect(fake.received.filter((r) => r.method === 'POST')).toHaveLength(1)
     expect(again.made.outputs).toHaveLength(1)
-    expect(sending).toHaveBeenCalledOnce()
   })
 
   it.each([
-    ['cancelled', 'cancelled'],
+    ['cancelled', 'failed'],
     ['done', 'completed'],
-    ['failed', 'failed'],
-    ['running', 'unknown'],
-  ])('reads one safe job status without submitting again: %s', async (status, expected) => {
-    const backend = await provider({ 'GET api.demo.test/v1/videos/job-check': { json: { status } } })
-    await expect(backend.queryCancellation!({ operation: 'video', id: 'job-check' }, { apiKey: 'k' })).resolves.toBe(expected)
+    ['running', 'running'],
+  ])('tells where a job stands, %s, by asking once and changing nothing', async (status, expected) => {
+    const backend = await provider({ 'GET api.demo.test/v1/videos/job-1': { json: { status } } })
+    await expect(backend.query!({ operation: 'video', job: { id: 'job-1' } }, { apiKey: 'k' })).resolves.toBe(expected)
     expect(fake.received.map((request) => request.method)).toEqual(['GET'])
   })
 
@@ -169,107 +148,145 @@ describe('a provider definition', () => {
     expect(fake.received).toEqual([])
   })
 
-  it.each(['https://elsewhere.test/{{job.id}}', '//elsewhere.test/{{job.id}}', '/{{job.region}}/{{job.id}}', '/\\host/{{job.id}}'])(
-    'does not expose cancellation lookup for unsafe URL %s',
-    (url) => {
-      const unsafe = createProvider({
-        ...definition,
-        operations: {
-          ...definition.operations,
-          video: {
-            ...definition.operations.video,
-            poll: { ...definition.operations.video.poll, call: { url } },
-          },
-        },
-      })
-      expect(unsafe.queryCancellation).toBeUndefined()
-    },
-  )
+  const video = { kind: 'video' as const, model: 'clip', duration: 5 }
+  const POST = 'POST api.demo.test/v1/videos'
+  const GET = 'GET api.demo.test/v1/videos/job-1'
+  const DELETE = 'DELETE api.demo.test/v1/videos/job-1'
+  const FILE = 'GET files.demo.test/clip.mp4'
+  const submitted = { json: { id: 'job-1' } }
+  const running = { json: { status: 'running' } }
+  const done = { json: { status: 'done', video: { url: 'https://files.demo.test/clip.mp4' } } }
+  const finished: Routes = { [POST]: submitted, [GET]: done, [FILE]: { bytes: mp4() } }
 
-  it('does not expose cancellation lookup for synchronous operations', () => {
-    const pictures = createProvider({ ...definition, models: [definition.models[0]], operations: { image: definition.operations.image } })
-    expect(pictures.queryCancellation).toBeUndefined()
+  it.each<[string, Routes, string[]]>([
+    ['made', finished, ['sending', 'submitted']],
+    ['refused', { [POST]: { status: 400, json: {} } }, ['sending', 'ended']],
+    ['put off, then taken', { ...finished, [POST]: [{ status: 429, json: {} }, submitted] }, ['sending', 'ended', 'sending', 'submitted']],
+    ['lost behind a gateway', { [POST]: { status: 504, json: {} } }, ['sending']],
+    ['taken, then failed', { [POST]: submitted, [GET]: { json: { status: 'failed' } } }, ['sending', 'submitted', 'ended']],
+    ['taken, then not known', { [POST]: submitted, [GET]: { status: 404, json: {} } }, ['sending', 'submitted', 'ended']],
+    ['taken, then the key refused', { [POST]: submitted, [GET]: { status: 401, json: {} } }, ['sending', 'submitted']],
+  ])('tells the app what is known of a paid request: %s', async (_, routes, expected) => {
+    const backend = await provider(routes)
+    const heard: string[] = []
+    await runOn(backend, video, { heard }).catch(() => undefined)
+    expect(heard).toEqual(expected)
   })
 
-  it('does not send a cancellation lookup for an invalid reference', async () => {
-    const backend = await provider({})
-    await expect(backend.queryCancellation!({ operation: 'video', id: 'https://elsewhere.test/task' }, { apiKey: 'k' })).resolves.toBe(
-      'unknown',
-    )
+  it.each([
+    ['ECONNREFUSED', ['sending', 'ended']],
+    ['ECONNRESET', ['sending']],
+  ])('knows by %s whether a request without an answer reached the platform', async (code, expected) => {
+    const lost = new TypeError('fetch failed', { cause: Object.assign(new Error(code), { code }) })
+    const backend = createProvider(definition, {}, { fetch: () => Promise.reject(lost), wait: async () => {} })
+    const heard: string[] = []
+    await expect(runOn(backend, video, { heard })).rejects.toThrow('无法连接平台')
+    expect(heard).toEqual(expected)
+  })
+
+  it('sends nothing the app could not write down', async () => {
+    const backend = await provider(finished)
+    await expect(runOn(backend, video, { sending: () => Promise.reject(new Error('disk full')) })).rejects.toThrow('disk full')
     expect(fake.received).toEqual([])
   })
 
-  it('cancels a job at the provider when the run is called off', async () => {
-    const abort = new AbortController()
-    const backend = await provider({
-      'POST api.demo.test/v1/videos': { json: { id: 'job-2' } },
-      'GET api.demo.test/v1/videos/job-2': () => {
-        abort.abort(new Error('cancelled'))
-        return { json: { status: 'running' } }
+  it.each<[string, Routes]>([
+    ['a poll', { [GET]: [{ status: 503, json: {} }, { status: 429, json: {}, headers: { 'retry-after': '90' } }, done] }],
+    ['the download', { [FILE]: [{ status: 502 }, { bytes: mp4() }] }],
+  ])('goes on with a submitted job when %s fails for a while', async (_, routes) => {
+    const backend = await provider({ ...finished, ...routes })
+    const { made, phases } = await runOn(backend, video)
+    expect(made.outputs).toHaveLength(1)
+    expect(phases).toContain('连接中断，正在重连')
+    expect(fake.received.filter((r) => r.method === 'POST')).toHaveLength(1)
+  })
+
+  it('stops waiting for a platform that has not answered for ten minutes, whose job can be picked up later', async () => {
+    fake = await fakeProvider(finished)
+    let offline = false
+    const backend = createProvider(
+      definition,
+      {},
+      {
+        ...fake,
+        fetch: (input, init) => (offline ? Promise.reject(new TypeError('fetch failed')) : fake.fetch(input, init)),
       },
-      'DELETE api.demo.test/v1/videos/job-2': { json: {} },
+    )
+    const heard: string[] = []
+    const states: unknown[] = []
+    const job = { signal: new AbortController().signal, credentials: { apiKey: 'k' }, progress: () => {}, ended: () => heard.push('ended') }
+    const lost = backend.generate(await requestFor(video), {
+      ...job,
+      submitted: (state) => {
+        states.push(state)
+        offline = true
+      },
     })
-    await expect(runOn(backend, { kind: 'video', model: 'clip', duration: 5 }, { signal: abort.signal })).rejects.toThrow('cancelled')
-    expect(fake.received.at(-1)?.method).toBe('DELETE')
+    await expect(lost).rejects.toThrow('无法连接平台')
+    expect(heard).toEqual([])
+    const waited = fake.waits.reduce((a, b) => a + b, 0) / 60_000
+    expect(waited).toBeGreaterThan(9)
+    expect(waited).toBeLessThan(11)
+    offline = false
+    const { made } = await runOn(backend, video, { state: states[0] as JobState })
+    expect(made.outputs).toHaveLength(1)
+    expect(fake.received.filter((r) => r.method === 'POST')).toHaveLength(1)
   })
 
-  it('reports a cancellation only after its poll status confirms it', async () => {
+  it.each<[string, Routes[string], string[], string[]]>([
+    ['stops it', [running, { json: { status: 'cancelled' } }], ['GET', 'DELETE', 'GET'], ['ended']],
+    ['only takes the cancel', running, ['GET', 'DELETE', 'GET', 'GET', 'GET'], []],
+    ['had failed it', { json: { status: 'failed' } }, ['GET'], ['ended']],
+    ['cannot be asked', { status: 503, json: {} }, ['GET', 'GET', 'GET', 'GET'], []],
+  ])('says a cancelled job costs nothing only once the platform does: the platform %s', async (_, state, asked, end) => {
     const abort = new AbortController()
-    const cancelled = vi.fn()
-    fake = await fakeProvider({
-      'POST api.demo.test/v1/videos': { json: { id: 'job-3' } },
-      'GET api.demo.test/v1/videos/job-3': { json: { status: 'cancelled' } },
-      'DELETE api.demo.test/v1/videos/job-3': { json: {} },
-    })
-    const backend = createProvider(definition, {}, { ...fake, wait: async () => abort.abort(new Error('cancelled')) })
-    await expect(runOn(backend, { kind: 'video', model: 'clip', duration: 5 }, { signal: abort.signal, cancelled })).rejects.toThrow(
-      'cancelled',
-    )
-    expect(cancelled).toHaveBeenCalledOnce()
-    expect(fake.received.slice(-2).map((request) => request.method)).toEqual(['DELETE', 'GET'])
+    fake = await fakeProvider({ [POST]: submitted, [GET]: state, [DELETE]: { json: {} } })
+    const wait = async () => abort.abort(new Error('cancelled'))
+    const backend = createProvider(definition, {}, { ...fake, wait })
+    const heard: string[] = []
+    await expect(runOn(backend, video, { signal: abort.signal, heard })).rejects.toThrow('cancelled')
+    expect(fake.received.slice(1).map((r) => r.method)).toEqual(asked)
+    expect(heard).toEqual(['sending', 'submitted', ...end])
   })
 
-  it('does not report cancellation when the provider only accepts the request', async () => {
+  it('fetches what a job had made by the time it was called off, without cancelling it', async () => {
     const abort = new AbortController()
-    const cancelled = vi.fn()
-    fake = await fakeProvider({
-      'POST api.demo.test/v1/videos': { json: { id: 'job-4' } },
-      'GET api.demo.test/v1/videos/job-4': { json: { status: 'running' } },
-      'DELETE api.demo.test/v1/videos/job-4': { json: {} },
-    })
+    fake = await fakeProvider(finished)
     const backend = createProvider(definition, {}, { ...fake, wait: async () => abort.abort(new Error('cancelled')) })
-    await expect(runOn(backend, { kind: 'video', model: 'clip', duration: 5 }, { signal: abort.signal, cancelled })).rejects.toThrow(
-      'cancelled',
-    )
-    expect(cancelled).not.toHaveBeenCalled()
+    const { made } = await runOn(backend, video, { signal: abort.signal })
+    expect(made.outputs).toHaveLength(1)
+    expect(fake.received.map((r) => r.method)).toEqual(['POST', 'GET', 'GET'])
   })
 
-  it('does not report cancellation when the cancel request fails', async () => {
+  it.each([
+    ['is called off end, and then cancels its job', 'Error', ['sending', 'submitted', 'ended'], ['POST', 'GET', 'DELETE', 'GET']],
+    ['is no longer watched end, and leaves its job running', 'Unwatched', ['sending', 'submitted'], ['POST']],
+  ])('lets a request half sent as the run %s', async (_, name, says, asked) => {
     const abort = new AbortController()
-    const cancelled = vi.fn()
     fake = await fakeProvider({
-      'POST api.demo.test/v1/videos': { json: { id: 'job-5' } },
-      'DELETE api.demo.test/v1/videos/job-5': { status: 500, json: {} },
+      [POST]: () => {
+        abort.abort(Object.assign(new Error('cancelled'), { name }))
+        return submitted
+      },
+      [GET]: [running, { json: { status: 'cancelled' } }],
+      [DELETE]: { json: {} },
     })
-    const backend = createProvider(definition, {}, { ...fake, wait: async () => abort.abort(new Error('cancelled')) })
-    await expect(runOn(backend, { kind: 'video', model: 'clip', duration: 5 }, { signal: abort.signal, cancelled })).rejects.toThrow(
-      '已取消，但平台上的任务可能仍在计费',
-    )
-    expect(cancelled).not.toHaveBeenCalled()
+    const backend = createProvider(definition, {}, fake)
+    const heard: string[] = []
+    await expect(runOn(backend, video, { signal: abort.signal, heard })).rejects.toThrow('cancelled')
+    expect(heard).toEqual(says)
+    expect(fake.received.map((r) => r.method)).toEqual(asked)
   })
 
-  it('does not report cancellation when the confirmation response is missing', async () => {
-    const abort = new AbortController()
-    const cancelled = vi.fn()
-    fake = await fakeProvider({
-      'POST api.demo.test/v1/videos': { json: { id: 'job-6' } },
-      'DELETE api.demo.test/v1/videos/job-6': { json: {} },
-    })
-    const backend = createProvider(definition, {}, { ...fake, wait: async () => abort.abort(new Error('cancelled')) })
-    await expect(runOn(backend, { kind: 'video', model: 'clip', duration: 5 }, { signal: abort.signal, cancelled })).rejects.toThrow(
-      'cancelled',
-    )
-    expect(cancelled).not.toHaveBeenCalled()
+  it.each([
+    ['the text it gives', { error: 'model crashed, see https://logs.demo.test/x?key=1' }, '平台任务失败：model crashed, see 链接[已隐藏]'],
+    ['its status, given nothing else', { status: 'failed' }, '平台任务失败：failed'],
+  ])('says why a job failed by %s', async (_, answer, message) => {
+    const { operations } = definition
+    const poll = { ...operations.video.poll, error: 'error' }
+    fake = await fakeProvider({ [POST]: submitted, [GET]: { json: answer } })
+    const backend = createProvider({ ...definition, operations: { ...operations, video: { ...operations.video, poll } } }, {}, fake)
+    await expect(runOn(backend, video)).rejects.toThrow(message)
   })
 
   it('waits as long as a 429 asks, then tries again', async () => {

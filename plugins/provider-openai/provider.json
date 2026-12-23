@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "openai",
   "note": "OpenAI 云端：GPT Image 生成与编辑图片，可按蒙版局部重绘，按用量计费。",
+  "jobsUrl": "https://platform.openai.com/usage",
   "baseUrl": "https://api.openai.com/v1",
   "auth": { "header": "Authorization", "value": "Bearer {{credentials.apiKey}}" },
   "currency": "USD",

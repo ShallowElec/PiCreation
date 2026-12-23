@@ -19,15 +19,30 @@ const recipe = defaultRecipe(
 )
 
 describe('KeptRuns.open', () => {
-  it('turns a cancellation interrupted by a crash into a warning without creating a runnable job', async () => {
+  const to = { backend: 'cloud', plugin: 'acme.cloud', platform: '云平台' }
+  const job = { node: 'a', recipe, inputs: [] }
+  const paid = { id: 'r1', at: 10, to, title: '生成', node: 'a', of: { kind: 'generate', job, index: 0 } }
+  /** What an unreleased build kept of a job beside its run, and of one called off. */
+  const lookup = { ...to, reference: { operation: 'video', id: 'remote-1' } }
+  const run = { job, results: [], index: 0, sent: true, state: { id: 'token' } }
+  const cancellation = { version: 1, id: 'r1', node: 'a', account: 'ann', index: 0, platform: '云平台', at: 10, lookup }
+
+  it.each<[string, object, object]>([
+    ['the app was killed on as it left as one nobody knows arrived', { paid: { ...paid, status: 'sending' } }, { status: 'unknown' }],
+    ['was being called off as one still to be asked about', { paid: { ...paid, status: 'cancelling' } }, { status: 'stopped' }],
+    ['an unreleased build kept with its run as one the platform has', { ...run, lookup }, { status: 'sent', state: run.state, to }],
+    [
+      'an unreleased build was calling off as one still to be asked about',
+      { cancellation: { ...cancellation, status: 'cancelling' } },
+      { status: 'stopped', to },
+    ],
+  ])('reads a request that %s', async (_, entry, read) => {
     const file = join(dir, 'runs.json')
-    const record = { version: 1, id: 'local', node: 'a', account: 'ann', index: 0, platform: '云平台', at: 10, status: 'cancelling' }
-    await writeFile(file, JSON.stringify([{ cancellation: record }]))
+    await writeFile(file, JSON.stringify([entry]))
     const kept = await KeptRuns.open(file, (error) => {
       throw error
     })
-    expect(kept.list()).toEqual([])
-    expect(kept.cancellations('ann')).toEqual([{ id: 'local', node: 'a', platform: '云平台', at: 10, status: 'unknown' }])
+    expect(kept.paid()).toEqual([expect.objectContaining({ node: 'a', title: '生成', ...read })])
   })
 
   it('reads failures with and without a category from the same project', async () => {

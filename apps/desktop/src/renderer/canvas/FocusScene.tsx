@@ -30,7 +30,7 @@ import type { ModelPick } from '../actions'
 import { motionOff } from '../motion'
 import { PluginMount } from '../plugins/PluginMount'
 import { useWhenContext, visible } from '../registry'
-import { holds, useStore, type Store } from '../store'
+import { holds, lostJob, useStore, type Store } from '../store'
 import * as icon from '../icons'
 import { toast } from '../toast'
 import { ASK_TO_EDIT, BLOCKED, CountBadge } from '../ui/labels'
@@ -279,6 +279,7 @@ function FocusFailed({
   const failure = useFailure(store, id, run)
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const lost = useStore(store, (s) => lostJob(s, id, 'steps'))
   const why = failure?.line ?? run.message
   return (
     // On the picture's card, whose click chooses the picture: a click on its words or buttons keeps a step chosen.
@@ -289,7 +290,7 @@ function FocusFailed({
       </span>
       {run.kind === 'steps' && mayRun && !failure?.stuck && !failure?.checking && (
         <button className="chip" onClick={() => void act.runSteps(id)}>
-          重试
+          {lost ? '重新连接' : '重试'}
         </button>
       )}
       {failure?.stuck && mayEdit && (

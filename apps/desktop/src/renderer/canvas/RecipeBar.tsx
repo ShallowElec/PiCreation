@@ -1089,7 +1089,7 @@ export function runsFree(info: BackendInfo, models: readonly string[]): boolean 
 export function runLabel(run: RunState | undefined, fresh: Freshness, recipe: Pick<Recipe, 'count' | 'output'>): string {
   // A failure of the edit steps is retried on its own (Failed); this button makes the picture again. A run the app was
   // closed on did not fail, so making it again is no retry, and nor is it of a task on Google Colab (`onColab`).
-  if (run?.state === 'failed' && run.interrupted) return '重新生成'
+  if (run?.state === 'failed' && run.kind === 'generate' && run.interrupted) return '重新生成'
   if (run?.state === 'failed' && run.kind === 'generate' && !onColab(run)) return '重试'
   if (fresh === 'empty') return '生成'
   if (isStale(fresh)) return '重新生成'

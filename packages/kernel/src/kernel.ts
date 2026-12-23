@@ -609,6 +609,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       tellPersons()
       // A model's id follows its file once the library knows the file, as each backend reports it or the file is hashed.
       session?.renameModels()
+      session?.pluginsChanged()
       renameDefaultModel()
       // A download that finished shows here once the library has its file and a backend offers it.
       session?.fillRefs(info, library.list())
@@ -903,6 +904,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       pluginTools.sync()
       pictureEdits.sync()
       emit('plugins', info)
+      session?.pluginsChanged()
       tellPersons()
     },
     event: (event) => emit('plugin', event),
@@ -1053,7 +1055,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     personal: (plugin) => !machineCredentials(plugin),
     agent: (account) => agent.shown(account),
     spent: (account) => spend.spent(account),
-    cancellations: (account) => session?.cancellations(account) ?? [],
+    openRequests: (account) => session?.openRequests(account) ?? [],
     llmSpent: (account) => spend.outsideRuns(account),
   })
   const asks = new Ask({
@@ -1207,7 +1209,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...(gateway ? { gateway } : {}),
     open: () => session?.project.dir ?? null,
     async close() {
-      // The plugins still run, so the backends hear its runs cancelled: they are forgotten, not kept for a next start.
+      // The plugins still run, so the engines hear its runs cancelled; what runs at a platform is kept for a next opening.
       const closing = session
       await closing?.close()
       // Only now, as one that could not close goes on, with what it could not write still to save.
@@ -1254,6 +1256,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     if (unlock) locked = { dir: at, unlock }
     // Projects made before a model's id followed its file, and files that finished downloading while another was open.
     opened.renameModels()
+    opened.pluginsChanged()
     opened.fillRefs(backends.info(OWNER), library.list())
     void carried.ensure()
     await other?.close()
@@ -1634,6 +1637,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       // Nobody is left to answer, and a waiting timer would hold the process open for minutes.
       asks.cancel(() => true)
       await part('the agents', mcp.close())
+      // While the plugins still run, for what a platform answers to a request just sent.
+      await part('the requests just sent', session?.hold())
       // The plugins and the machines stop first, so no backend hears its runs cancelled: they are kept and picked up at
       // the next start. The session closes in the same tick, before its runs hear their requests fail, so it keeps them
       // rather than forgetting them as failed.

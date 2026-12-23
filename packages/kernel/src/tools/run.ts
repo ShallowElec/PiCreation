@@ -159,6 +159,7 @@ export async function startRuns(ctx: ToolContext, nodes: string[], what: RunKind
   const before = new Map(nodes.map((node) => [node, session.runs.latest(node)]))
   const under = new Set(session.runs.states().flatMap((r) => (r.state === 'failed' ? [] : [r.node])))
   const since = Date.now()
+  const lost = new Set(what === 'generate' ? nodes.filter((node) => session.lostJob(node, ctx.account) !== undefined) : [])
   await ctx.spend({ kind: what, nodes })
   const runs = startedIn(session)
   const lines: string[] = []
@@ -175,7 +176,8 @@ export async function startRuns(ctx: ToolContext, nodes: string[], what: RunKind
     const place = session.runs.where(node, seq)
     lines.push(
       `${handles.of('r', id)} for ${picture}: ${placeText(place, 0, session.runs, node)}` +
-        `${under.has(node) && !(place.state === 'queued' && place.paused) ? ', already under way, so not started again' : ''}.`,
+        `${under.has(node) && !(place.state === 'queued' && place.paused) ? ', already under way, so not started again' : ''}` +
+        `${lost.has(node) ? '. It waits for the job its last run lost, at no cost; only the person can order a new one' : ''}.`,
     )
   }
   return lines

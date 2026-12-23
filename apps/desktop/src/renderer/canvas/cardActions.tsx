@@ -13,6 +13,7 @@ import {
   freshness,
   isVideo,
   kindOf,
+  money,
   olderMade,
   placeOf,
   readImage,
@@ -30,12 +31,13 @@ import { loopback } from '../chrome/LanShare'
 import * as icon from '../icons'
 import { MOD } from '../labels'
 import { canDragOut, dragOut, serverShell, shell } from '../shell'
-import { holds, type Store } from '../store'
+import { holds, lostJob, type Store } from '../store'
 import { toast } from '../toast'
 import { BLOCKED, blockedTip } from '../ui/labels'
 import { stepFieldsOf } from '../registry'
 import { copy, transfer } from './clipboard'
 import { openSweep } from './Inspector'
+import { declared } from './RecipeBar'
 
 /** How the hidden drag out is held: with ⌥ on a Mac, as the shortcuts page says, else with Alt. */
 const ALT = navigator.platform.startsWith('Mac') ? '⌥' : 'Alt'
@@ -176,7 +178,7 @@ function toClipboard(store: Store, copied: NonNullable<ReturnType<typeof copy>>)
 
 /**
  * The actions on the cards of `ids`, in order, as far as the page's token allows: those of the one picture, with
- * `verbs`, first and on the toolbar, then 对比 of its results, 做同款, 用作参考 and 参数网格…; for several cards, with
+ * `verbs`, first and on the toolbar, with 重新生成 while its run button waits for a job it lost, then 对比 of its results, 做同款, 用作参考 and 参数网格…; for several cards, with
  * `several`, 对比 of their pictures and 编组 of them all; then 复制, 复制参数, what the selection bar's 导出 holds for the
  * pictures among them (导出图片, 拼图, 分享链接, 导出参数, and in the desktop app, once it saved into a folder,
  * 保存参数到上次的文件夹), 在 {engine} 中打开 for one picture whose engine opens its model, while it shows no older result
@@ -213,6 +215,8 @@ export function cardActions(
   }).length
   const exported = !videos ? '导出图片' : videos === pictures.length ? '导出视频' : '导出'
   const { exportFolder } = store.state.preferences
+  const cost = p?.recipe ? (declared(store.state.backend, doc, p.recipe)?.costs ?? []) : []
+  const price = cost.length ? ` 约 ${cost.map(money).join(' + ')}` : ''
   const all: (CardAction | false | null | undefined)[] = [
     compared && { id: 'compare', label: '对比', group: 'make', icon: <icon.Compare />, hint: key('compare'), run: compared.compare },
     many && mayEdit && { id: 'group', label: '编组', group: 'make', icon: <icon.Frame />, hint: key('group'), run: many.group },
@@ -228,6 +232,18 @@ export function cardActions(
         hint: key('variant'),
         bar: true,
         run: one.verbs.variant,
+      },
+    // Its run button waits for the job its last run lost, so ordering another is picked here, at its price.
+    one &&
+      first !== undefined &&
+      holds(store.state, 'run') &&
+      lostJob(store.state, first) && {
+        id: 'anew',
+        label: `重新生成${price}`,
+        group: 'make',
+        about: '提交新的任务，会再次计费',
+        icon: <icon.Again />,
+        run: () => void act.runAnew(first),
       },
     // The picture is current and only its edit steps are not: they run alone, without making the picture again.
     one &&

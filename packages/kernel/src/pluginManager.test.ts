@@ -385,31 +385,34 @@ describe('PluginManager', () => {
     ).rejects.toThrow('请先到平台查看原任务')
   })
 
-  it('forwards a private job reference and uses only the plugin’s status call to check it', async () => {
+  it('lets a paid request leave once the app kept it, and asks the plugin where its job stands by the state it gave', async () => {
     const source = `export function activate(context) {
   context.backends.register({ id: 'a', catalog: () => ${CATALOG}, onCatalog: () => {},
     generate: async (_, job) => {
-      job.sending()
-      job.submitted({ resume: 'token' }, { id: 'r1', operation: 'video' })
-      return {outputs: []}
+      await job.sending({ amount: 0.6, currency: 'USD' })
+      job.submitted({ resume: 'token' })
+      return { outputs: [] }
     },
-    queryCancellation: async (ref, credentials) => ref.id === 'r1' && credentials.key === 'key1' ? 'cancelled' : 'unknown',
+    query: async (state, credentials) => state.resume === 'token' && credentials.key === 'key1' ? 'completed' : 'unknown',
   })
 }`
     const { calls } = await start({ a: source })
-    const sending = vi.fn()
-    const submitted = vi.fn()
-    const reference = { id: 'r1', operation: 'video' }
+    const told: unknown[] = []
     await calls.generate('a', REQUEST, {
       credentials: {},
       signal: new AbortController().signal,
       progress: () => {},
-      sending,
-      submitted,
+      paid: {
+        sending: async (cost) => {
+          await Promise.resolve()
+          told.push(cost)
+        },
+        ended: () => {},
+      },
+      submitted: (state) => told.push(state),
     })
-    expect(sending).toHaveBeenCalledOnce()
-    expect(submitted).toHaveBeenCalledWith({ resume: 'token' }, reference)
-    await expect(calls.queryCancellation?.('a', reference, { key: 'key1' })).resolves.toBe('cancelled')
+    expect(told).toEqual([{ amount: 0.6, currency: 'USD' }, { resume: 'token' }])
+    await expect(calls.query?.('a', { resume: 'token' }, { key: 'key1' })).resolves.toBe('completed')
   })
 
   it('refuses a malformed backend check reply before it reaches scheduling', async () => {

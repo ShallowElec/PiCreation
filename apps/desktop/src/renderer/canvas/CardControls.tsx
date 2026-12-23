@@ -70,7 +70,7 @@ import { modelTitle, tierName } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { useKeyOf } from '../registry'
 import { awaitStart, StartMenu } from '../firstRun/start'
-import { quietSample, useProjectSpent, useStore, type State, type Store } from '../store'
+import { lostJob, quietSample, useProjectSpent, useStore, type State, type Store } from '../store'
 import { toast } from '../toast'
 import { BLOCKED, blockedTip, Stat, Unavailable } from '../ui/labels'
 import { Meter } from '../ui/meters'
@@ -375,11 +375,11 @@ type Stop = PlaceBlocker | 'lacking' | 'prompt' | { input: string }
 /**
  * What keeps picture `id` from running here (`recipeStop`), then input conflicts or missing required inputs, then
  * whether it has no words (`wordless`), which its run button does not show as a stop, so a click on it asks for them;
- * null when nothing does or it has no recipe.
+ * null when nothing does or it has no recipe, or while running it only waits for a job it lost (`lostJob`).
  */
 function stopOf(store: Store, id: string): Stop | null {
   const p = readImage(store.state.doc.nodes[id])
-  if (!p?.recipe) return null
+  if (!p?.recipe || lostJob(store.state, id)) return null
   const recipe = recipeStop(store.state, p.recipe, p.results[p.current]?.made?.provenance)
   if (recipe) return recipe
   const input = cardInputIssue(store.state.backend, p.recipe, connectedSockets(store.state.doc, id))
@@ -1467,7 +1467,10 @@ function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance 
   const models = [recipe.model, ...others.map((o) => o.model)]
   const rate = useServerRate(store, models)
   const unknownCost = !!estimated && !estimated.costs.length && !runsFree(backend, models) && !rate
-  return { blocked, needs, input, refusal, estimated, unknownCost, stop: steps.stop }
+  // Whatever keeps the recipe from running now, a job lost is at its platform already, and waiting for it costs nothing.
+  const lost = useStore(store, (s) => lostJob(s, id))
+  if (lost) return { lost, blocked: null, needs: null, input: null, refusal: undefined, estimated: null, unknownCost: false }
+  return { lost, blocked, needs, input, refusal, estimated, unknownCost, stop: steps.stop }
 }
 
 /**
@@ -1833,8 +1836,8 @@ function useRunGo(
   others: ModelPick[],
 ) {
   const check = useRunCheck(store, id, recipe, made, others)
-  const { blocked, needs, input, refusal, estimated, unknownCost } = check
-  const label = runLabel(run, freshness, recipe)
+  const { lost, blocked, needs, input, refusal, estimated, unknownCost } = check
+  const label = lost ? '重新连接' : runLabel(run, freshness, recipe)
   const estimate = estimateText(estimated, unknownCost)
   const inputLabel = !blocked && !needs && input ? inputShortLabel(input) : null
   const badge = needs ? `缺 ${needs.needs.length} 项` : refusal?.label
@@ -1843,7 +1846,8 @@ function useRunGo(
     : inputLabel
       ? { word: inputLabel, estimate: null }
       : { word: label, estimate, ...(badge && { badge }) }
-  return { ...check, label, estimate, inputLabel, text }
+  const about = lost ? '：继续等待已提交的任务，不会再次计费' : estimateTip(estimated, unknownCost)
+  return { ...check, label, about, estimate, inputLabel, text }
 }
 
 /** RunGo's button, from what `said` of it (`useRunGo`); `lacksApart`, without its 缺 N 项, which a bare row shows apart. */
@@ -1864,7 +1868,7 @@ function RunButton({
   said: ReturnType<typeof useRunGo>
   lacksApart?: boolean
 }) {
-  const { blocked, needs, input, inputLabel, refusal, estimated, unknownCost, stop, label, estimate } = said
+  const { blocked, needs, input, inputLabel, refusal, stop, label, about, estimate } = said
   const own = useState(false)
   const shown = needing ?? own
   const key = useKeyOf(store)
@@ -1877,7 +1881,7 @@ function RunButton({
   const declined = blocked?.fix === 'swap'
   // A run that stops at a step says where, as the edit view's 运行 N 个步骤 does, so its time is not taken for all of them.
   const stops = stop ? `；「${stop.name}」${stop.tip}` : ''
-  const tip = blocked?.reason ?? lacking ?? input ?? refusal?.tip ?? `${label}${estimateTip(estimated, unknownCost)}${stops} ${key('run')}`
+  const tip = blocked?.reason ?? lacking ?? input ?? refusal?.tip ?? `${label}${about}${stops} ${key('run')}`
   if (busy) return null
   if (stopped) return <Stopped said={stopped} />
   return (

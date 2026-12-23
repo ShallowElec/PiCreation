@@ -1,4 +1,4 @@
-import type { EnvInfo, PluginInfo, RunState, Session } from '@picreation/kernel/shared/api'
+import type { EnvInfo, OpenRequest, PluginInfo, RunState, Session } from '@picreation/kernel/shared/api'
 import type { Scope } from '@picreation/kernel/shared/auth'
 import { COLAB_LANE } from '@picreation/kernel/shared/calls/colab'
 import { defaultRecipe, IMAGE, type Freshness, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
@@ -635,6 +635,25 @@ it.each<[string, string, { warned: boolean; tip: string }]>([
   vi.useRealTimers()
   const run = page.tagged('button').find((a) => a.class === 'card2d-run')
   expect({ warned: page.text().includes('无法生成'), tip: String(run?.['data-tip']).split('，')[0]?.trim() }).toEqual(said)
+})
+
+it.each<[string, Partial<OpenRequest>, string, unknown[][]]>([
+  ['lost waits for that again, whatever keeps it from running now', { status: 'lost', reconnects: true }, '重新连接', [['n1']]],
+  ['may never have got orders another, once it can run', { status: 'unknown' }, '重新生成', []],
+])('the run button of a picture whose last run ended on a job its platform %s', async (_, request, label, ran) => {
+  actions.run.mockClear()
+  const ended: RunState = { node: 'n1', state: 'failed', kind: 'generate', message: '连接中断', interrupted: true, request: 'r1' }
+  const store = storeWith(picture({ recipe: { ...recipe, model: 'gone' } }), [ended])
+  store.set({ openRequests: [{ id: 'r1', title: '生成', at: 1, status: 'lost', ...request }] })
+  const page = mount(soloCard(store))
+  await page.settle()
+  const run = page.tagged('button').find((a) => a.class === 'card2d-run')
+  await page.fire('click', 'card2d-run')
+  expect({ label: page.text().includes(label), tip: String(run?.['data-tip']).startsWith(label), ran: actions.run.mock.calls }).toEqual({
+    label: true,
+    tip: ran.length > 0,
+    ran,
+  })
 })
 
 it.each<[string, RunState[], boolean]>([

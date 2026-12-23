@@ -30,7 +30,7 @@ const personal = personalViews({
   agent: agentOf,
   spent: spentOf,
   llmSpent: llmOf,
-  cancellations: (account) => [{ id: account, node: 'pic', platform: '云平台', at: 1, status: 'unknown' }],
+  openRequests: (account) => [{ id: account, title: '生成', at: 1, status: 'unknown' }],
 })
 
 const plugins = { plugins: [{ id: 'acme.cloud', credentials: [] }], problems: [], allowsUnlisted: false } as unknown as Events['plugins']
@@ -74,7 +74,7 @@ it.each<[PersonChannel, Events[PersonChannel], unknown]>([
   ['agent', agentOf('owner'), agentOf('b')],
   ['plugins', plugins, { ...plugins, plugins: [{ id: 'acme.cloud', credentials: credentialsOf('acme.cloud', 'b') }] }],
   ['llmSpent', llmOf('owner'), llmOf('b')],
-  ['cancellations', [], [{ id: 'b', node: 'pic', platform: '云平台', at: 1, status: 'unknown' }]],
+  ['openRequests', [], [{ id: 'b', title: '生成', at: 1, status: 'unknown' }]],
   ['spent', spentOf('owner'), spentOf('b')],
   ['server', serverOf(['a', 'b']), serverOf(['b'])],
 ])('gives the owner the %s the kernel made, and another account their own', (channel, payload, theirs) => {

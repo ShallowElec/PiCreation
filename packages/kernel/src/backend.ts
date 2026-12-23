@@ -10,7 +10,6 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import {
   type BackendCatalog,
-  type CancellationStatus,
   type Capability,
   type CheckResult,
   type Choice,
@@ -18,7 +17,7 @@ import {
   type Credentials,
   type GenerateRequest,
   type JobState,
-  type JobReference,
+  type JobStatus,
   type LibraryState,
   type Made,
   type MediaKind,
@@ -66,8 +65,11 @@ import { notApproved, pageElsewhere } from './shared/standing'
 import type { Box, ModelOnBackend, Size } from './shared/steps'
 import type { Bitmap, Codec } from './edits'
 import { masked } from './masked'
+import type { PaidRequest, Platform } from './keptRuns'
+import type { PaidCall, Paying } from './paid'
 import type { ProviderHealth } from './providerHealth'
 import type { RequestFolders } from './requestFolders'
+import { PluginGone } from './runs'
 import {
   engineLimits,
   redraw,
@@ -153,12 +155,15 @@ export interface GenerateHooks {
   progress(progress: RunProgress): void
   /** Each preview PNG as it comes. */
   preview(png: Uint8Array): void
-  /** Where to start after a restart: the first request not finished, and the state its backend handed over, if any. */
-  from?: { index: number; state?: JobState; provider?: { backend: string; plugin: string } }
-  /** Request `index` was handed to a provider; `state` finds it again. */
-  submitted(index: number, state: JobState, lookup?: { backend: string; plugin: string; platform: string; reference?: JobReference }): void
-  /** A cloud request is about to leave. The return value receives a confirmed cancellation of that request. */
-  cloud?(index: number, platform: string): () => void
+  /**
+   * Where to start after a restart: the first request not finished, with the state its backend handed over, or the paid
+   * request it was `sent` as, which is collected where it went.
+   */
+  from?: { index: number; state?: JobState; sent?: Pick<PaidRequest, 'request'> & { to: Platform } }
+  /** Request `index` was handed to a machine or an engine that keeps its jobs; `state` finds it again. */
+  submitted(index: number, state: JobState): void
+  /** Follows request `index`, which may cost money at platform `to`; `request` is absent for the one `from` names. */
+  paid?(index: number, to: Platform, request?: GenerateRequest): PaidCall
   /**
    * Takes what request `index` made, with the seed it used, before its files are deleted. A platform that tells no seed,
    * when none was sent, leaves it out: a made-up one would not make the picture again.
@@ -178,9 +183,9 @@ export interface Call {
   credentials: Credentials
   signal: AbortSignal
   progress(progress: Progress): void
-  submitted(state: JobState, reference?: JobReference): void
-  sending?(): void
-  cancelled?(): void
+  submitted(state: JobState): void
+  /** What keeps a request that may cost money; a call without it is not one. */
+  paid?: Pick<PaidCall, 'sending' | 'ended'>
   state?: JobState
   /**
    * The kernel keeps what `submitted` hands over and picks the request up after a restart, so the kernel stopping leaves
@@ -205,8 +210,8 @@ export interface BackendCalls {
   balance(backend: string, credentials: Credentials): Promise<Cost | null>
   /** Whether the backend could ask its provider about `credentials` and was told they are taken; see Backend.checkKey. */
   checkKey?(backend: string, credentials: Credentials): Promise<boolean>
-  /** Reads the terminal state of a cloud request without submitting or resuming one. */
-  queryCancellation?(backend: string, reference: JobReference, credentials: Credentials): Promise<CancellationStatus>
+  /** Asks where the job a cloud backend handed over as `state` stands; see Backend.query. */
+  query?(backend: string, state: JobState, credentials: Credentials): Promise<JobStatus>
   libraryCall(backend: string, method: LibraryMethod, args: unknown[]): Promise<void>
   /**
    * The kernel has kept what the request it handed over as `state` made, so whoever ran it may let its files go: a
@@ -606,8 +611,6 @@ export class Backends {
     generate: (backend, request, call) => this.#to(backend).generate(backend, this.#inOwnIds(backend, request), call),
     balance: (backend, credentials) => this.#to(backend).balance(backend, credentials),
     checkKey: async (backend, credentials) => (await this.#to(backend).checkKey?.(backend, credentials)) ?? false,
-    queryCancellation: async (backend, reference, credentials) =>
-      (await this.#to(backend).queryCancellation?.(backend, reference, credentials)) ?? 'unknown',
     libraryCall: (backend, method, args) => this.#to(backend).libraryCall(backend, method, args),
     taken: async (backend, state) => this.#to(backend).taken?.(backend, state),
   }
@@ -1209,11 +1212,12 @@ export class Backends {
 
   /**
    * What `job` is run by: the backend its model runs on, its plugin and engine, and the files of the backend's catalog
-   * its recipe uses, hashed when the library has them. Undefined when that backend is not known or gone.
+   * its recipe uses, hashed when the library has them; `sentTo` when it was sent there before, and the model may run
+   * elsewhere now. Undefined when that backend is not known or gone.
    */
-  provenance(job: Job): Omit<Provenance, 'app'> | undefined {
+  provenance(job: Job, sentTo?: string): Omit<Provenance, 'app'> | undefined {
     const r = this.currentRecipe(job.recipe)
-    const backend = this.#placeOf(r.model, job.account)
+    const backend = sentTo ?? this.#placeOf(r.model, job.account)
     const declared = this.#declared.find((d) => d.id === backend)
     const catalog = backend === undefined ? undefined : this.#catalogs.get(backend)
     if (!declared || !catalog) return undefined
@@ -1319,15 +1323,34 @@ export class Backends {
     return check
   }
 
-  /** Reads a cancelled cloud request's terminal state only from the platform that owns it. */
-  async queryCancellation(backend: string, plugin: string, reference: JobReference, account: string): Promise<CancellationStatus> {
-    const declared = this.#declared.find(
-      (candidate) => candidate.id === backend && candidate.plugin === plugin && candidate.machine === undefined,
+  /** Asks platform `to` where the job it has as `state` stands, with `account`'s keys; `unknown` when it cannot be asked. */
+  async query({ backend, plugin }: Platform, state: JobState, account: string): Promise<JobStatus> {
+    if (!this.holds({ backend, plugin })) return 'unknown'
+    const { missing, values } = this.#credentialsOf(
+      this.#declared.find((d) => d.id === backend),
+      account,
     )
-    if (!declared || !this.#catalogs.get(backend)?.cloud) return 'unknown'
-    const { missing, values } = this.#credentialsOf(declared, account)
-    if (missing || !this.#plugins?.queryCancellation) return 'unknown'
-    return this.#plugins.queryCancellation(backend, reference, values)
+    if (missing || !this.#plugins?.query) return 'unknown'
+    return this.#plugins.query(backend, state, values)
+  }
+
+  /**
+   * The platform `model` runs at for `account`; null when it runs on a machine, and undefined when neither is known, as
+   * while its plugin is off.
+   */
+  platformOf(model: string, account: string | undefined): Platform | null | undefined {
+    const backend = this.#placeOf(this.#now('model', model), account)
+    const catalog = backend === undefined ? undefined : this.#catalogs.get(backend)
+    const declared = this.#declared.find((d) => d.id === backend)
+    if (!catalog || !declared) return undefined
+    return catalog.cloud ? platform(declared, catalog) : null
+  }
+
+  /** Whether the plugin that sent a request to platform `to` runs, so what became of the request can be asked and fetched. */
+  holds({ backend, plugin }: Pick<Platform, 'backend' | 'plugin'>): boolean {
+    const declared = this.#declared.some((d) => d.id === backend && d.plugin === plugin && d.machine === undefined)
+    const catalog = this.#catalogs.get(backend)
+    return declared && !!catalog?.ready && !!catalog.cloud
   }
 
   async #checkKey(backend: string, account: string, values: Credentials, of: string): Promise<KeyCheck> {
@@ -1382,10 +1405,11 @@ export class Backends {
     codec: Codec,
     signal: AbortSignal,
     progress: (progress: RunProgress) => void,
+    pay?: Paying,
   ): Promise<Redrawn[]> {
     // The limits are the model's, known once its backend has started.
     await this.#started(signal, recipe, account?.id)
-    const engine: Engine = (init, mask, o, report) => this.#draw(recipe, account, codec, init, mask, o, signal, report)
+    const engine: Engine = (init, mask, o, report) => this.#draw(recipe, account, codec, init, mask, o, signal, report, pay)
     return redraw(spec, { codec, engine, limits: this.#limits(recipe.model, account?.id), progress })
   }
 
@@ -1516,6 +1540,7 @@ export class Backends {
     codec: Codec,
     signal: AbortSignal,
     progress: (progress: RunProgress) => void,
+    pay?: Paying,
   ): Promise<Redrawn[]> {
     const call: TaskCall = {
       task: 'instruct-edit',
@@ -1539,7 +1564,7 @@ export class Backends {
         await mkdir(out)
         // Every call goes to the model chosen above, whose sizes the plan was made for.
         const task = { ...call, model: on.id, references: [file], prompt: ask.prompt, seed: ask.seed, ...size }
-        const made = await this.task(task, out, signal, report)
+        const made = await this.task(task, out, signal, report, pay)
         const picture = made.outputs.find((output) => output.kind === 'image')
         if (!picture) throw new Error('引擎没有返回图片')
         const seed = made.seed ?? ask.seed
@@ -1588,9 +1613,10 @@ export class Backends {
   /**
    * Runs a task on the model `checkTask` names, into `dir`, an empty folder the caller owns and later removes. The
    * backend works in a folder of its plugin's own, with copies of the files the task names, since those may be in a
-   * folder only another plugin or the kernel reaches, such as an edit step's; what it makes is moved into `dir`.
+   * folder only another plugin or the kernel reaches, such as an edit step's; what it makes is moved into `dir`. On a
+   * cloud model `pay` keeps its request.
    */
-  async task(call: TaskCall, dir: string, signal: AbortSignal, progress: (progress: RunProgress) => void): Promise<Made> {
+  async task(call: TaskCall, dir: string, signal: AbortSignal, progress: (progress: RunProgress) => void, pay?: Paying): Promise<Made> {
     await this.#settled(signal, () => typeof this.#choose(call) !== 'string')
     const chosen = this.#choose(call)
     if (typeof chosen === 'string') throw new Error(chosen)
@@ -1619,21 +1645,22 @@ export class Backends {
         out,
       )
       let handed: JobState | undefined
-      const made = validOutputs(
-        await this.#request(ready.backend, ready.calls, request, {
-          credentials: ready.credentials,
+      const made = await this.#request(
+        ready,
+        request,
+        {
           signal,
           ...(call.account ? { account: { id: call.account, name: call.accountName ?? call.account } } : {}),
-          // A task runs again after a restart rather than being picked up, as an edit step does: nothing is kept but what
-          // lets its files go once they are moved, and the request is cancelled as the kernel stops.
+          // On a machine a task runs again after a restart rather than being picked up, as an edit step does: nothing is
+          // kept but what lets its files go once they are moved, and the request is cancelled as the kernel stops.
           submitted: (state) => (handed = state),
           progress: (p) => {
             const now = estimated(p, (Date.now() - started) / 1000, model.seconds, last)
             last = now.fraction
             progress(now)
           },
-        }),
-        out,
+        },
+        pay,
       )
       const moved = async (file: string) => {
         const to = join(dir, relative(out, file))
@@ -1668,14 +1695,13 @@ export class Backends {
     const { signal } = call
     await this.#settled(signal, () => this.#catalogOf(backend).ready)
     // A worker is no one's server: what it signs in with is its owner's (`unnamed`).
-    const { calls, credentials } = this.#reach(backend, undefined)
+    const ready = this.#reach(backend, undefined)
     const dir = await this.#folder(backend, 'job')
     try {
       const out = join(dir, 'out')
       await mkdir(out)
       const asked: GenerateRequest = { ...(await request(dir)), dir: out, preview: join(dir, 'preview') }
-      const made = await this.#request(backend, calls, asked, {
-        credentials,
+      const made = await this.#request(ready, asked, {
         signal,
         // A job a worker's restart stopped is reported interrupted rather than picked up, so there is nothing to keep.
         submitted: () => undefined,
@@ -1688,7 +1714,7 @@ export class Backends {
             )
         },
       })
-      return await take(validOutputs(made, out))
+      return await take(made)
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
@@ -1976,30 +2002,43 @@ export class Backends {
     if (signal.aborted) throw signal.reason as Error
   }
 
+  /**
+   * The backend of platform `to`, which has a job sent before, as `account` reaches it, once it is there: its model may
+   * run elsewhere by now, or be gone. A job called off meanwhile is still to be cancelled, so that is no end of the wait.
+   */
+  async #holder(to: Platform, account: string | undefined, signal: AbortSignal): Promise<Ready> {
+    await this.#settled(signal.aborted ? new AbortController().signal : signal, () => this.holds(to))
+    if (!this.holds(to)) throw new PluginGone(`「${to.platform}」插件没有在运行`)
+    return this.#reach(to.backend, account)
+  }
+
   async #generate(asked: Job, assetPath: (asset: string) => string | null, hooks: GenerateHooks): Promise<void> {
-    const { signal } = hooks
-    const handed = hooks.from?.state !== undefined
-    const { backend, catalog, calls, credentials } = await this.#started(signal, asked.recipe, asked.account, handed)
-    const provider = catalog.cloud ? this.#declared.find((d) => d.id === backend) : undefined
-    const original = hooks.from?.provider
-    if (original && (!provider || original.backend !== backend || original.plugin !== provider.plugin))
-      throw new Error('此任务的运行平台已更换。请到原平台查看任务，避免重复计费。')
-    const job = { ...asked, recipe: this.currentRecipe(asked.recipe) }
-    // Here too, as a run asked for while the backends started, or kept over a restart, was never refused before it was
-    // queued (`blocked`). One handed over was sent already: what it made is fetched, whatever its recipe.
-    const unfit = handed ? null : this.#unfitOn(backend, catalog, job.recipe)
-    if (unfit) throw new Error(unfit)
-    const issue = handed ? null : this.#inputIssue(catalog, job)
-    if (issue) throw new Error(issue)
-    const count = job.recipe.count
-    const typical = catalog.models.find((m) => m.id === job.recipe.model)?.seconds
-    for (let i = hooks.from?.index ?? 0; i < count; i++) {
+    const { signal, from } = hooks
+    const { count } = asked.recipe
+    let place: { on: Ready; job: Job } | undefined
+    for (let i = from?.index ?? 0; i < count; i++) {
+      const state = i === from?.index ? from.state : undefined
+      const sent = i === from?.index ? from.sent : undefined
+      // Followed before its backend is there, so that a wait in vain leaves the job kept as well.
+      const collected = sent && hooks.paid?.(i, sent.to)
+      let on: Ready
+      let job: Job
+      try {
+        if (sent) {
+          on = await this.#holder(sent.to, asked.account, signal)
+          // What it reads was sent with it.
+          job = { ...asked, inputs: [] }
+        } else ({ on, job } = place ??= await this.#placed(asked, signal, state !== undefined))
+      } catch (error) {
+        throw collected ? collected.failed(error, error) : error
+      }
+      const { backend, catalog, calls } = on
+      const typical = catalog.models.find((m) => m.id === job.recipe.model)?.seconds
       const dir = await this.#folder(backend, 'run')
       try {
-        const request = { ...requestFor(job, i, catalog, assetPath, dir), preview: join(dir, 'preview.png') }
+        const request = { ...(sent?.request ?? requestFor(job, i, catalog, assetPath, dir)), dir, preview: join(dir, 'preview.png') }
         const started = Date.now()
         let last = 0
-        const state = i === hooks.from?.index ? hooks.from.state : undefined
         let kept = state
         let said: Progress = {}
         const show = (p: Progress) => {
@@ -2013,51 +2052,54 @@ export class Backends {
         const ticking = typical === undefined ? undefined : setInterval(() => said.fraction === undefined && show(said), TICK_MS).unref()
         let made: Made
         try {
-          signal.throwIfAborted()
-          let receipt: (() => void) | undefined
-          const sending = () => {
-            if (provider) receipt ??= hooks.cloud?.(i, provider.name)
-          }
-          if (state !== undefined) sending()
-          made = await this.#request(backend, calls, request, {
-            ...(provider ? { sending, cancelled: () => receipt?.() } : {}),
-            credentials,
-            signal,
-            ...(state === undefined ? {} : { state }),
-            resumes: true,
-            ...(hooks.account ? { account: hooks.account } : {}),
-            submitted: (s, reference) => {
-              sending()
-              kept = s
-              hooks.submitted(
-                i,
-                s,
-                provider ? { backend, plugin: provider.plugin, platform: provider.name, ...(reference ? { reference } : {}) } : undefined,
-              )
+          if (!collected) signal.throwIfAborted()
+          made = await this.#request(
+            on,
+            request,
+            {
+              signal,
+              ...(state === undefined ? {} : { state }),
+              resumes: true,
+              ...(hooks.account ? { account: hooks.account } : {}),
+              submitted: (s) => {
+                kept = s
+                hooks.submitted(i, s)
+              },
+              progress: ({ preview: rewritten, ...p }) => {
+                said = p
+                show(p)
+                // Read at once, before the next preview replaces the file. A preview that cannot be read is only a missed
+                // look at the picture so far; the run goes on.
+                if (rewritten)
+                  readFile(request.preview).then(hooks.preview, (error: unknown) =>
+                    console.warn(`[runs] could not read a preview: ${String(error)}`),
+                  )
+              },
             },
-            progress: ({ preview: rewritten, ...p }) => {
-              said = p
-              show(p)
-              // Read at once, before the next preview replaces the file. A preview that cannot be read is only a missed
-              // look at the picture so far; the run goes on.
-              if (rewritten)
-                readFile(request.preview).then(hooks.preview, (error: unknown) =>
-                  console.warn(`[runs] could not read a preview: ${String(error)}`),
-                )
-            },
-          })
+            collected ? () => collected : hooks.paid && ((to, r) => hooks.paid?.(i, to, r)),
+          )
         } finally {
           clearInterval(ticking)
         }
-        if (catalog.cloud) signal.throwIfAborted()
         const seed = made.seed ?? request.seed ?? undefined
-        await hooks.made(i, { ...validOutputs(made, dir), ...(seed === undefined ? {} : { seed }) })
+        await hooks.made(i, { ...made, ...(seed === undefined ? {} : { seed }) })
         // Only once the project has it: a store that fails leaves the request to be picked up again.
         if (kept !== undefined) await calls.taken?.(backend, kept)
       } finally {
         await rm(dir, { recursive: true, force: true })
       }
     }
+  }
+
+  /** Where `asked` runs, once that is ready, with the job as it is sent there. */
+  async #placed(asked: Job, signal: AbortSignal, handed: boolean): Promise<{ on: Ready; job: Job }> {
+    const on = await this.#started(signal, asked.recipe, asked.account, handed)
+    const job = { ...asked, recipe: this.currentRecipe(asked.recipe) }
+    // Here too, as a run asked for while the backends started, or kept over a restart, was never refused before it was
+    // queued (`blocked`). One handed over was sent already: what it made is fetched, whatever its recipe.
+    const refused = handed ? null : (this.#unfitOn(on.backend, on.catalog, job.recipe) ?? this.#inputIssue(on.catalog, job))
+    if (refused) throw new Error(refused)
+    return { on, job }
   }
 
   /** One engine call of an edit step, with its pictures as files in a folder of its own. */
@@ -2070,8 +2112,10 @@ export class Backends {
     o: EngineAsk,
     signal: AbortSignal,
     progress: (progress: Progress) => void,
+    pay: Paying | undefined,
   ): Promise<Redrawn> {
-    const { backend, catalog, calls, credentials } = await this.#started(signal, recipe, account?.id)
+    const ready = await this.#started(signal, recipe, account?.id)
+    const { backend, catalog, calls } = ready
     const blocker = redrawBlocker(catalog, this.#now('model', recipe.model), !!mask)
     if (blocker) throw new Error(blocker)
     const dir = await this.#folder(backend, 'edit')
@@ -2083,17 +2127,18 @@ export class Backends {
       if (mask) await writeFile(join(dir, 'mask.png'), await codec.encode(mask))
       await mkdir(request.dir)
       let handed: JobState | undefined
-      const made = validOutputs(
-        await this.#request(backend, calls, request, {
-          credentials,
+      const made = await this.#request(
+        ready,
+        request,
+        {
           signal,
           ...(account ? { account } : {}),
-          // An edit step runs again after a restart rather than being picked up: nothing is kept but what lets its files
-          // go once they are read, and the request is cancelled as the kernel stops.
+          // On a machine an edit step runs again after a restart rather than being picked up: nothing is kept but what lets
+          // its files go once they are read, and the request is cancelled as the kernel stops.
           submitted: (state) => (handed = state),
           progress,
-        }),
-        request.dir,
+        },
+        pay,
       )
       const picture = made.outputs.find((output) => output.kind === 'image')
       if (!picture) throw new Error('引擎没有返回图片')
@@ -2109,24 +2154,44 @@ export class Backends {
    * One request to `backend`, counted towards a repair when an agent wrote its plugin. A request cancelled, refused for
    * its content, short of money or of a connection, or sent too often says nothing about the definition, so it counts
    * neither way. What the platform said is kept with the plugin's credentials masked: the page shows it, and a repair
-   * hands it to the agent's model.
+   * hands it to the agent's model. One to a platform, which may cost money, is followed by what `pay` gives for it.
    */
-  async #request(backend: string, calls: BackendCalls, request: GenerateRequest, call: Call): Promise<Made> {
+  async #request(
+    { backend, catalog, calls, credentials }: Ready,
+    request: GenerateRequest,
+    call: Omit<Call, 'credentials' | 'paid'>,
+    pay?: (to: Platform, request: GenerateRequest) => PaidCall | undefined | ReturnType<Paying>,
+  ): Promise<Made> {
     const declared = this.#declared.find((d) => d.id === backend)
     const record = declared?.generated ? this.#health?.record.bind(this.#health, declared.plugin, declared.version) : undefined
+    const paid = catalog.cloud && declared ? await pay?.(platform(declared, catalog), request) : undefined
+    if (paid && 'made' in paid) return paid.made
     try {
-      const made = await calls.generate(backend, request, call)
+      const state = paid?.state ?? call.state
+      const made = await calls.generate(backend, request, {
+        ...call,
+        credentials,
+        ...(state === undefined ? {} : { state }),
+        ...(paid ? { paid, submitted: paid.submitted } : {}),
+      })
       record?.()
-      return made
+      const valid = validOutputs(made, request.dir)
+      return paid?.finished ? await paid.finished(valid) : valid
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      if (record && !call.signal.aborted && !outsideDefinition(message)) record(masked(message, Object.values(call.credentials)))
-      // The run's failure shows on the canvas, away from where the key is: the page links the place it names.
-      if (refusedKey(message)) throw new Error(`${message}：在「引擎与平台」中检查`, { cause: error })
-      // Which platform did not answer, as a run on one of several platforms may be on any of them.
-      if (stalled(message) && declared) throw new Error(message.replace(/^平台/, `「${declared.name}」`), { cause: error })
-      throw error
+      if (record && !call.signal.aborted && !outsideDefinition(message)) record(masked(message, Object.values(credentials)))
+      const shown = this.#shownFailure(error, message, declared)
+      throw paid ? paid.failed(shown, error) : shown
     }
+  }
+
+  /** `error` of a request to `declared`, saying `message`, as its run's failure shows on the canvas. */
+  #shownFailure(error: unknown, message: string, declared: DeclaredBackend | undefined): unknown {
+    // Away from where the key is: the page links the place it names.
+    if (refusedKey(message)) return new Error(`${message}：在「引擎与平台」中检查`, { cause: error })
+    // Which platform did not answer, as a run on one of several platforms may be on any of them.
+    if (stalled(message) && declared) return new Error(message.replace(/^平台/, `「${declared.name}」`), { cause: error })
+    return error
   }
 
   /** Tells of a change, as the owner sees it; every other person's page gets theirs (`personal.ts`). */
@@ -2137,6 +2202,14 @@ export class Backends {
 
 /** A key check under way in `#checking`, by account, backend and the fingerprint of the key. */
 const checkingKey = (account: string, backend: string, of: string) => `${account}\n${backend}\n${of}`
+
+/** The platform `declared` offers, as what it is sent is kept with. */
+const platform = ({ id, plugin, name }: DeclaredBackend, { jobsUrl }: BackendCatalog): Platform => ({
+  backend: id,
+  plugin,
+  platform: name,
+  ...(jobsUrl ? { page: jobsUrl } : {}),
+})
 
 /** Tells sets of credentials apart without keeping them: a key check holds on to this, not to the key. */
 const fingerprint = (values: Credentials): string =>

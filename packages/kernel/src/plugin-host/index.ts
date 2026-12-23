@@ -18,7 +18,6 @@ import type {
   GenerateRequest,
   Importer,
   JobState,
-  JobReference,
   Json,
   Library,
   ModelEntry,
@@ -60,7 +59,12 @@ const LIBRARY_EVERY_MS = 250
 type TargetHandler = (
   method: string,
   args: unknown[],
-  job: { signal: AbortSignal; progress(kind: ProgressKind, value: unknown): void },
+  job: {
+    signal: AbortSignal
+    progress(kind: ProgressKind, value: unknown): void
+    /** As `progress`, resolving once the kernel took note, or rejecting with why it could not. */
+    asked(kind: ProgressKind, value: unknown): Promise<unknown>
+  },
 ) => Promise<unknown>
 
 const send = (message: HostMessage) => process.send?.(message)
@@ -162,14 +166,18 @@ const during = () => {
   return call === undefined ? {} : { call }
 }
 
-/** Calls the kernel's facade and settles with its reply. */
-function request(method: string, ...args: unknown[]): Promise<unknown> {
+/** Sends the message `of` makes of a new request number, and settles with the kernel's reply to it. */
+function replied(of: (request: number) => HostMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const request = nextRequest++
     requests.set(request, { resolve, reject })
-    send({ type: 'api', request, ...during(), method, args })
+    send(of(request))
   })
 }
+
+/** Calls the kernel's facade and settles with its reply. */
+const request = (method: string, ...args: unknown[]): Promise<unknown> =>
+  replied((request) => ({ type: 'api', request, ...during(), method, args }))
 
 /** Tells the kernel's facade something that needs no answer; the kernel logs it if it fails. */
 const notify = (method: string, ...args: unknown[]) => send({ type: 'api', ...during(), method, args })
@@ -291,14 +299,15 @@ const componentsEnv = async (ids: ComponentId[]) => libraryEnv(await Promise.all
 
 /**
  * Target `backend:<id>`: `check(request, credentials)`, `describe(request)`, `edit(request)`, `balance(credentials)`,
- * `checkKey(credentials)`, `generate(request, credentials)` and `resume(request, credentials, state)`. `describe` answers
- * null for a backend without it, `checkKey` false; `edit` is refused, as the kernel offers it only where it is.
+ * `checkKey(credentials)`, `query(state, credentials)`, `generate(request, credentials)` and `resume(request,
+ * credentials, state)`. For a backend without it `describe` answers null, `checkKey` false and `query` `unknown`; `edit`
+ * is refused, as the kernel offers it only where it is.
  */
 function backendTarget(target: string, backend: Backend): TargetHandler {
-  return async (method, args, { signal, progress }) => {
-    if (method === 'queryCancellation') {
-      const [reference, credentials] = args as [JobReference, Credentials]
-      return backend.queryCancellation ? backend.queryCancellation(reference, credentials) : 'unknown'
+  return async (method, args, { signal, progress, asked }) => {
+    if (method === 'query') {
+      const [state, given] = args as [JobState, Credentials]
+      return backend.query ? backend.query(state, given) : 'unknown'
     }
     if (method === 'balance') {
       const [given] = args as [Credentials]
@@ -321,10 +330,9 @@ function backendTarget(target: string, backend: Backend): TargetHandler {
       signal,
       credentials: given,
       progress: (value: Progress) => progress('progress', value),
-      sending: () => progress('sending', null),
-      submitted: (state: JobState, reference?: JobReference) =>
-        reference ? progress('tracked', { state, reference }) : progress('submitted', state),
-      cancelled: () => progress('cancelled', null),
+      submitted: (state: JobState) => progress('submitted', state),
+      sending: async (cost?: Cost) => void (await asked('sending', cost)),
+      ended: () => progress('ended', null),
     }
     if (method === 'generate') return backend.generate(request, job)
     if (method === 'resume') {
@@ -616,7 +624,8 @@ async function invoke({ call, target, method, args }: Extract<KernelMessage, { t
       return
     }
     const progress = (kind: ProgressKind, value: unknown) => send({ type: 'progress', call, kind, value })
-    const value = await answering.run(call, () => handler(method, args, { signal: abort.signal, progress }))
+    const asked = (kind: ProgressKind, value: unknown) => replied((request) => ({ type: 'progress', call, kind, value, request }))
+    const value = await answering.run(call, () => handler(method, args, { signal: abort.signal, progress, asked }))
     send({ type: 'result', call, ok: true, value })
   } catch (error) {
     // The result carries only the message, which is for the person; the system's words under it are for the log.
@@ -698,7 +707,9 @@ process.on('message', (data: KernelMessage) => {
       void invoke(data)
       break
     case 'cancel':
-      calls.get(data.call)?.abort(new Error('cancelled'))
+      calls
+        .get(data.call)
+        ?.abort(data.unwatched ? Object.assign(new Error('the app stopped watching'), { name: 'Unwatched' }) : new Error('cancelled'))
       break
     case 'reply': {
       const asked = requests.get(data.request)

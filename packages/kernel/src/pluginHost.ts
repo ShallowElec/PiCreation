@@ -6,6 +6,7 @@ import { nothing } from './backend'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, TopicEvent, Topics } from './plugin-host/protocol'
 import { PluginApiError, type Payer, type PluginCaller } from './pluginApi'
 import { pluginEnvironment } from './processes'
+import { PluginGone, Unwatched } from './runs'
 import { STRUCK_REASON } from './shared/api'
 import { KernelError } from './shared/rpc'
 
@@ -23,6 +24,8 @@ const STOP_GRACE_MS = 10_000
  * activation 10 s (plugin-host's ACTIVATE_TIMEOUT_MS), on top of starting Node and loading the plugin.
  */
 export const SETTLE_MS = 30_000
+/** How long a cloud call goes on after it was called off (`InvokeOptions.cloud`): what provider-kit takes at most. */
+export const CLOUD_GRACE_MS = 15_000
 /** How long a call may go unanswered when its caller does not say, so a plugin that hangs cannot stall what waits on it. */
 export const INVOKE_TIMEOUT_MS = 60_000
 /**
@@ -104,10 +107,14 @@ export class PluginError extends Error {
 
 /** How a caller of `invoke` hears of the call while it runs, and calls it off. */
 export interface InvokeOptions {
-  /** A cloud request can stop waiting on cancellation without releasing a local GPU lease. */
+  /**
+   * It may cost money at a platform. Called off, it has CLOUD_GRACE_MS to cancel its job there and to say what became of
+   * it, and what it made by then still settles it. An engine's own cancel is not timed, as its GPU stays taken meanwhile.
+   */
   cloud?: boolean
   signal?: AbortSignal
-  progress?(kind: ProgressKind, value: unknown): void
+  /** What it answers settles what the plugin waits on, for a report it waits on (`sending`). */
+  progress?(kind: ProgressKind, value: unknown): unknown
   /** How long the plugin has to answer before the call is cancelled and rejected: 60 s when left out, never when null. */
   timeoutMs?: number | null
   /**
@@ -203,7 +210,7 @@ export class PluginHost {
     this.#quitting = true
     clearTimeout(this.#restart)
     for (const done of [...this.#settled]) done(this.#status)
-    this.#drop(new Error(reason), restarts ? 'restarts' : null)
+    this.#drop(new PluginGone(reason), restarts ? 'restarts' : null)
     return this.#halt()
   }
 
@@ -256,24 +263,24 @@ export class PluginHost {
   ): Promise<unknown> {
     const call = nextCall++
     return new Promise((resolve, reject) => {
-      if (signal?.aborted) {
+      // A job at a platform is still sent to the plugin when it was called off before that, for the plugin to cancel.
+      if (signal?.aborted && !cloud) {
         reject(signal.reason as Error)
         return
       }
       // A call sent nowhere would never be answered, nor rejected by the next crash or stop; nor would one sent to a
       // process being stopped.
       if (this.#quitting || !this.#child?.connected) {
-        reject(new Error('插件没有在运行'))
+        reject(new PluginGone('插件没有在运行'))
         return
       }
       // Ends what the plugin asks while answering, such as a question about a spend, once nobody waits for the answer.
       const over = new AbortController()
       let cancellation: ReturnType<typeof setTimeout> | undefined
       const abort = () => {
-        // The same grace period as provider-kit, starting at the first cancel, never on a long-running generation.
-        if (cloud) cancellation = setTimeout(() => this.#pending.get(call)?.reject(signal?.reason as Error), 15_000)
+        if (cloud) cancellation = setTimeout(() => this.#pending.get(call)?.reject(signal?.reason as Error), CLOUD_GRACE_MS)
         over.abort()
-        this.#send({ type: 'cancel', call })
+        this.#send({ type: 'cancel', call, ...(cloud && signal?.reason instanceof Unwatched ? { unwatched: true } : {}) })
       }
       signal?.addEventListener('abort', abort, { once: true })
       const late =
@@ -286,7 +293,7 @@ export class PluginHost {
               this.#pending.get(call)?.reject(new KernelError('unavailable', `插件「${this.#name}」没有在 ${seconds} 秒内回应`))
             }, timeoutMs)
       const done =
-        <T>(settle: (v: T) => void) =>
+        <T>(settle: (v: T) => void, stands = false) =>
         (v: T) => {
           clearTimeout(cancellation)
           clearTimeout(late)
@@ -294,11 +301,12 @@ export class PluginHost {
           over.abort()
           this.#pending.delete(call)
           // A cancelled call ends as cancelled, whatever the plugin said on its way out.
-          if (signal?.aborted) reject(signal.reason as Error)
+          if (signal?.aborted && !stands) reject(signal.reason as Error)
           else settle(v)
         }
       this.#pending.set(call, {
-        resolve: done(resolve),
+        // What a platform made was paid for, so it counts even when it comes after the cancel.
+        resolve: done(resolve, cloud),
         reject: done(reject),
         ...(progress ? { progress } : {}),
         ...(spend ? { spend } : {}),
@@ -306,6 +314,7 @@ export class PluginHost {
         over: over.signal,
       })
       this.#send({ type: 'invoke', call, target, method, args })
+      if (signal?.aborted) abort()
     })
   }
 
@@ -359,7 +368,7 @@ export class PluginHost {
         this.#events.log(id, message.level, message.message)
         break
       case 'progress':
-        this.#pending.get(message.call)?.progress?.(message.kind, message.value)
+        this.#reported(from, message)
         break
       case 'api':
         this.#api(from, message)
@@ -381,6 +390,23 @@ export class PluginHost {
         break
       }
     }
+  }
+
+  /** Hands on what a call reports, and once whoever made the call has dealt with it, lets a plugin that waits on that go on. */
+  #reported(from: ChildProcess, { call, kind, value, request }: Extract<HostMessage, { type: 'progress' }>): void {
+    const pending = this.#pending.get(call)
+    if (request === undefined) {
+      pending?.progress?.(kind, value)
+      return
+    }
+    const answer = (reply: KernelMessage) => from.connected && from.send(reply)
+    void (async () => {
+      if (!pending) throw new Error('这次调用已经结束')
+      await pending.progress?.(kind, value)
+    })().then(
+      () => answer({ type: 'reply', request, ok: true }),
+      (error: unknown) => answer({ type: 'reply', request, ok: false, error: error instanceof Error ? error.message : String(error) }),
+    )
   }
 
   /**
@@ -437,12 +463,12 @@ export class PluginHost {
     const { id } = this.#plugin
     if (this.#crashes.length >= STRIKE_CRASHES) {
       // In the words of its row on the plugins page, rather than as gone, which reads as still starting.
-      this.#drop(new Error(STRUCK_REASON), nothing(STRUCK_REASON))
+      this.#drop(new PluginGone(STRUCK_REASON), nothing(STRUCK_REASON))
       this.#events.log('kernel', 'error', `plugin ${id} exited with code ${code}; ${STRIKE_CRASHES} crashes in 10 min, so it stays off`)
       this.#setStatus({ state: 'struck' })
       return
     }
-    this.#drop(new Error('插件进程意外退出，正在重启'), 'restarts')
+    this.#drop(new PluginGone('插件进程意外退出，正在重启'), 'restarts')
     const restartIn = Math.min(BACKOFF_MS * 2 ** (this.#crashes.length - 1), MAX_BACKOFF_MS)
     this.#events.log('kernel', 'warn', `plugin ${id} exited with code ${code}; restarting in ${restartIn / 1000} s`)
     this.#setStatus({ state: 'crashed', restartIn })

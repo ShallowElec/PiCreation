@@ -52,6 +52,7 @@ export {
   NODE_SIZE,
   pictureEdit,
   run,
+  runAnew,
   runSteps,
   runWithModels,
   stopRun,

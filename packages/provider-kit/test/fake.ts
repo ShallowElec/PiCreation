@@ -8,7 +8,7 @@ import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Backend, CancelSignal, Credentials, GenerateRequest, JobReference, JobState, Made } from '@picreation/plugin-api'
+import type { Backend, CancelSignal, Credentials, GenerateRequest, JobState, Made } from '@picreation/plugin-api'
 import { decodePng, encodePng } from '../src/png.ts'
 
 export { decodePng, encodePng }
@@ -125,7 +125,6 @@ export async function inputPicture(width = 64, height = 64, bytes = png(width, h
 export interface Ran {
   made: Made
   submitted: JobState[]
-  references: JobReference[]
   phases: string[]
 }
 
@@ -153,28 +152,31 @@ export async function requestFor(request: Partial<GenerateRequest> & Pick<Genera
 
 /**
  * Runs a request on a backend as the app would, into a new folder: with `state`, as a job picked up after a restart.
+ * `heard` gets what the run tells the app of its paid requests, in order.
  */
 export async function runOn(
   backend: Backend,
   request: Partial<GenerateRequest> & Pick<GenerateRequest, 'model'>,
-  options: { credentials?: Credentials; state?: JobState; signal?: AbortSignal; sending?: () => void; cancelled?: () => void } = {},
+  options: { credentials?: Credentials; state?: JobState; signal?: AbortSignal; sending?: () => Promise<void>; heard?: string[] } = {},
 ): Promise<Ran> {
   const r = await requestFor(request)
   const submitted: JobState[] = []
-  const references: JobReference[] = []
   const phases: string[] = []
   const job = {
     signal: options.signal ?? new AbortController().signal,
     credentials: options.credentials ?? { apiKey: 'test-key' },
     progress: (p: { phase?: string }) => void (p.phase && phases.push(p.phase)),
-    submitted: (state: JobState, reference?: JobReference) => {
+    submitted: (state: JobState) => {
       submitted.push(state)
-      if (reference) references.push(reference)
+      options.heard?.push('submitted')
     },
-    ...(options.sending ? { sending: options.sending } : {}),
-    ...(options.cancelled ? { cancelled: options.cancelled } : {}),
+    sending: async () => {
+      await options.sending?.()
+      options.heard?.push('sending')
+    },
+    ended: () => void options.heard?.push('ended'),
   }
   if (options.state !== undefined && !backend.resume) throw new Error(`backend ${backend.id} cannot resume a job`)
   const made = options.state === undefined ? await backend.generate(r, job) : await backend.resume!(r, options.state, job)
-  return { made, submitted, references, phases }
+  return { made, submitted, phases }
 }

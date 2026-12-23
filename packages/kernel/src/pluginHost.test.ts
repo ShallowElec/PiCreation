@@ -260,7 +260,7 @@ export function activate(context) {
       job.progress({ fraction: 0.5 })
       if (request.prompt === 'leak') throw new Error('平台返回 ' + job.credentials.key, { cause: new Error(encodeURIComponent(job.credentials.key)) })
       if (request.prompt === 'hang') return
-      if (request.prompt === 'confirm') return job.signal.addEventListener('abort', () => { job.cancelled(); resolve({ outputs: [] }) })
+      if (request.prompt === 'confirm') return job.signal.addEventListener('abort', () => { job.ended(); resolve({ outputs: [] }) })
       if (request.prompt !== 'wait') resolve({ outputs: [] })
       else job.signal.addEventListener('abort', () => { context.log('aborted'); resolve({ outputs: [] }) })
     }),
@@ -357,7 +357,7 @@ export function activate(context) {
       expect(said.join(' ')).not.toContain('private')
     })
 
-    it('delivers a terminal cancellation receipt before ending the aborted call', async () => {
+    it('hears that a job called off is over before its call ends', async () => {
       const host = await active()
       const abort = new AbortController()
       const seen: string[] = []
@@ -369,7 +369,7 @@ export function activate(context) {
         },
       })
       await expect(running).rejects.toThrow()
-      expect(seen).toContain('cancelled')
+      expect(seen).toContain('ended')
     })
 
     it('bounds the wait for a silent cloud plugin only after cancellation', async () => {

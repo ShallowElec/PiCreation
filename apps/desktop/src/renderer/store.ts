@@ -15,8 +15,10 @@ import type {
   Events,
   GpuState,
   History,
+  OpenRequest,
   Plugins,
   Preferences,
+  RunKind,
   RunState,
   SaveState,
   ServerInfo,
@@ -70,8 +72,8 @@ export interface State {
   history: History
   backend: BackendInfo
   runs: ReadonlyMap<string, RunState>
-  /** Platform jobs whose cancellation still needs the person's attention. */
-  cancellations: NonNullable<Session['cancellations']>
+  /** The requests that may have cost money and whose end is not known, or not yet heard of. */
+  openRequests: OpenRequest[]
   /** What the project's calls to language models have cost, which no picture records. */
   llmSpent: Cost[]
   /** What the project has spent, as the budget weighs it (`Events['spent']`). */
@@ -320,7 +322,7 @@ const runMap = (runs: RunState[]): ReadonlyMap<string, RunState> => new Map(runs
 /** The channels whose payload replaces part of the page's copy, and the part. A channel the page keeps is a row here. */
 const SLICES: { [C in Channel]?: (payload: Events[C]) => Partial<State> } = {
   runs: (runs) => ({ runs: runMap(runs) }),
-  cancellations: (cancellations) => ({ cancellations }),
+  openRequests: (openRequests) => ({ openRequests }),
   llmSpent: (llmSpent) => ({ llmSpent }),
   spent: (spent) => ({ spent }),
   filmJob: (filmJob) => ({ filmJob }),
@@ -372,7 +374,7 @@ const fromSession = (session: Session) => ({
   ...session,
   doc: session.document,
   runs: runMap(session.runs),
-  cancellations: session.cancellations ?? [],
+  openRequests: session.openRequests ?? [],
 })
 
 /** The newest revision the page's own commands brought the document to, since the session was last taken. */
@@ -633,6 +635,12 @@ export const quietSample = (state: Pick<State, 'quietSample' | 'backend'>): bool
 
 /** Whether the page's token holds `scope`; what it does not hold, the page does not offer. */
 export const holds = (state: Pick<State, 'principal'>, scope: Scope): boolean => state.principal.scopes.includes(scope)
+
+/** Whether the last run of picture `id`, a `kind`, lost a job that can be waited for again: such a run does so, at no cost. */
+export const lostJob = (state: Pick<State, 'runs' | 'openRequests'>, id: string, kind: RunKind = 'generate'): boolean => {
+  const run = state.runs.get(id)
+  return run?.state === 'failed' && run.kind === kind && state.openRequests.some((r) => r.reconnects && r.id === run.request)
+}
 
 /** Where a page keeps, over the reload, who opened the project it reloads into; per tab, as the reload is. */
 const SWITCHED_BY = 'picreation.switchedBy'

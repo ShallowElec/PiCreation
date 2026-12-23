@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "bfl",
   "note": "Black Forest Labs 云端：FLUX 官方 API，可生成、按参考图修改和局部重绘图片，按张计费。",
+  "jobsUrl": "https://dashboard.bfl.ai/",
   "baseUrl": {
     "global": "https://api.bfl.ai/v1",
     "eu": "https://api.eu.bfl.ai/v1",
