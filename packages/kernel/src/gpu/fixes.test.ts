@@ -5,7 +5,7 @@ import { PluginError } from '../pluginHost'
 import { PluginGone, RunFailure } from '../runs'
 import type { GpuState, PluginSetting } from '../shared/api'
 import type { Recipe } from '../shared/image'
-import { fixesFor, gpuRunner, type Fix, type GpuRunDeps } from './fixes'
+import { fixesFor, gpuRunner, runFailure, type Fix, type GpuRunDeps } from './fixes'
 
 const GiB = 2 ** 30
 const DIFFUSERS = 'picreation.backend-diffusers'
@@ -210,6 +210,10 @@ describe('gpuRunner', () => {
         hooks(() => undefined),
       ),
     ).rejects.toMatchObject({ code: expected, message: error.message })
+  })
+
+  it('keeps that a run did not start for want of free memory as its category', () => {
+    expect(runFailure(new PluginError('显存不足', DIFFUSERS, 'memory_taken', []), { settings: [], gpu: GPU }).code).toBe('memory_taken')
   })
 
   it('fails a run whose plugin said why with the fixes for it, and passes any other failure on as it is', async () => {

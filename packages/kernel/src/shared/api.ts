@@ -260,6 +260,7 @@ export const SETTLED: ReadonlySet<OpenRequest['status']> = new Set(['completed',
 export const RUN_FAILURE_CODES = [
   'expired',
   'out_of_memory',
+  'memory_taken',
   'incompatible_tier',
   'cuda',
   'no_gpu',
