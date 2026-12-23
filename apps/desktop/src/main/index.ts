@@ -130,6 +130,14 @@ const updates = new Updates(
   },
   rollbackKernel,
   () => theWindow.window,
+  {
+    ask: () => quitQuestion.ask(),
+    stop: () => {
+      hideWindows()
+      return localKernel.stop()
+    },
+    reopen: () => void openWindow(null).catch(cannotStart),
+  },
 )
 const proxies = trackSessions(app, () => session.defaultSession)
 
@@ -290,6 +298,20 @@ function stopKernel(): Promise<void> {
   const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
   if (child.connected) child.send({ type: 'shutdown' } satisfies ShellMessage)
   return exited
+}
+
+/** Hides the windows while the kernel stops, as its last save can take a while and they would still send it edits. */
+function hideWindows(): void {
+  for (const open of BrowserWindow.getAllWindows()) open.hide()
+}
+
+/**
+ * Says why there is no kernel, and quits: without one there is nothing to show, and a window whose page did not load
+ * stays black.
+ */
+function cannotStart(error: unknown): void {
+  showFailure('PiCreation 无法启动', error instanceof Error ? error.message : String(error))
+  app.quit()
 }
 
 /** How long quitting, or a window moved to a server, waits for the kernel to say what goes on. */
@@ -733,8 +755,7 @@ app.on('before-quit', (event) => {
   event.preventDefault()
   if (quitting || !quitQuestion.answered()) return
   quitting = true
-  // The save can take a while; a window left open would send edits to a kernel that is stopping.
-  for (const open of BrowserWindow.getAllWindows()) open.hide()
+  hideWindows()
   kernel.once('exit', () => app.quit())
   // A kernel that already lost its channel is on its way out by itself.
   if (kernel.connected) kernel.send({ type: 'shutdown' } satisfies ShellMessage)
@@ -802,10 +823,5 @@ if (proxying) {
         await choose(current.id)
       } else await openWindow(current ?? null)
     })
-    .catch((error: unknown) => {
-      // Without a kernel there is nothing to show, and a window whose page did not load stays black: say why instead
-      // of running on like that.
-      showFailure('PiCreation 无法启动', error instanceof Error ? error.message : String(error))
-      app.quit()
-    })
+    .catch(cannotStart)
 }
