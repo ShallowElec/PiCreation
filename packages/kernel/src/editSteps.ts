@@ -36,7 +36,7 @@ import type { StepRunScope } from './plugin-host/protocol'
 import type { InvokeOptions } from './pluginHost'
 import type { Paying } from './paid'
 import type { RequestFolders } from './requestFolders'
-import { originAccount, PluginGone, RunFailure, type RunOrigin } from './runs'
+import { originAccount, PluginGone, RunFailure, Unwatched, type RunOrigin } from './runs'
 import { STRUCK_REASON } from './shared/api'
 import { because, worded } from './shared/reason'
 import { readImage, sumCosts, type Recipe } from './shared/image'
@@ -224,6 +224,16 @@ function faulty(error: unknown): Unready {
   return { blocker, ...rest, cause: 'fault' }
 }
 
+/** Resolves once `signal` ends a run that is to wait for no platform's answer (`Unwatched.now`). */
+const goneOn = (signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const heard = () => {
+      if (signal.reason instanceof Unwatched && signal.reason.now) resolve()
+    }
+    if (signal.aborted) heard()
+    else signal.addEventListener('abort', heard, { once: true })
+  })
+
 /** A run under way: what its plugin may read, where it writes, and where its engine calls' progress and cancel go. */
 interface RunScope {
   plugin: string
@@ -324,6 +334,7 @@ export class EditSteps implements StepRuns {
       const dir = await this.#d.requests.folder(prepared.plugin, 'step')
       const run = randomUUID()
       const ended = new AbortController()
+      const pay = hooks.pay(step)
       const scope: RunScope = {
         plugin: prepared.plugin,
         dir,
@@ -336,7 +347,11 @@ export class EditSteps implements StepRuns {
         name: prepared.contribution.name,
         room,
         origin: hooks.origin,
-        pay: hooks.pay(step),
+        pay: async (...asked) => {
+          // A step that is over orders nothing more, but one the person cancelled may have a job to call off.
+          if (!hooks.signal.aborted) ended.signal.throwIfAborted()
+          return pay(...asked)
+        },
         collects: !!hooks.collects,
         paying: [],
       }
@@ -363,7 +378,7 @@ export class EditSteps implements StepRuns {
           // Before the end below: a job at a platform is not called off because the step's own plugin went.
           ended.abort(error)
           // What that job may cost is known as its call ends, within the time a platform is given for that.
-          await Promise.all(scope.paying)
+          await Promise.race([Promise.all(scope.paying), goneOn(hooks.signal)])
         }
         throw scope.open ?? error
       } finally {

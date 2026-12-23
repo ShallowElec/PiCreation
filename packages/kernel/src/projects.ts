@@ -480,7 +480,14 @@ export class Projects {
     await refuseFolderGone(this.#projects, this.#o.workspace.own)
     const name = await this.freeName(NEW_PROJECT, this.#projects, account)
     const dir = join(this.#projects, name)
-    await Project.open(dir, name, version, (message) => this.#o.warn(message))
+    try {
+      await Project.open(dir, name, version, (message) => this.#o.warn(message))
+    } catch (error) {
+      // As on a full disk, which still takes folders: without its file they are no project, and keep the name taken.
+      for (const at of [join(dir, ASSETS), dir])
+        await rmdir(at).catch((left: unknown) => this.#o.warn(`could not remove ${at}: ${String(left)}`))
+      throw error
+    }
     return dir
   }
 

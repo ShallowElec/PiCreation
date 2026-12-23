@@ -13,7 +13,7 @@ import type { Session } from '../session'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import { money, readImage, stepChain, stillOf, sumCosts, type ImageParams } from '../shared/image'
 import { KernelError } from '../shared/rpc'
-import { costSchema } from '../shared/steps'
+import { costSchema, staleSteps } from '../shared/steps'
 import type { SpendGate } from '../spend'
 import type { Plans } from './dispatcher'
 import { handle } from './handles'
@@ -173,14 +173,17 @@ const openOf = ({ session, account }: ToolContext, node: string): OpenRequest[] 
 
 /**
  * Why no `what` run of `nodes` is to start for an agent, in words for the model; undefined when they may. A picture with
- * a paid request whose end is not known may be paid for twice, unless the run waits for that request's job itself.
+ * a paid request whose end is not known may be paid for twice, unless the run waits for that request's job itself, or
+ * is of edit steps and the request was for something else.
  */
 function openBlocker(ctx: ToolContext, nodes: string[], what: RunKind): string | undefined {
   const open = nodes.flatMap((node) => {
     if (ctx.session.runs.has(node)) return []
     const all = openOf(ctx, node)
     const waits = all.some((r) => r.kind === 'generate' && r.reconnects)
-    const left = what === 'generate' ? (waits ? [] : all) : all.filter((r) => !(r.kind === 'steps' && r.reconnects))
+    const p = readImage(ctx.session.bus.document.nodes[node])
+    const runs = new Set(p ? staleSteps(stepChain(p)).map(({ step }) => step.id) : [])
+    const left = what === 'generate' ? (waits ? [] : all) : all.filter((r) => !r.reconnects && r.step !== undefined && runs.has(r.step))
     return left.slice(-1).map((r) => ({ picture: ctx.handles.of('p', node), at: r.platform ?? 'its platform' }))
   })
   if (!open.length) return undefined

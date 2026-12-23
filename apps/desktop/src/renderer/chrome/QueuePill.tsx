@@ -19,7 +19,7 @@ import * as icon from '../icons'
 import { goTo } from '../pages'
 import { place, Popover } from '../popover'
 import { Said } from '../said'
-import { chooseShot, holds, lostJob, useProjectSpent, useStore, type Store } from '../store'
+import { chooseShot, holds, lostJob, ordersAgain, useProjectSpent, useStore, type Store } from '../store'
 import { Chip, CountBadge, ORDERS_AGAIN, Stat, Status, StatusDot, Unavailable, type Tone } from '../ui/labels'
 import { Meter, Ring } from '../ui/meters'
 import { comingText, countRuns, isPaused, laneName, mayContinue, queueText } from './queue'
@@ -186,12 +186,12 @@ function requestText(
   picture: string | undefined,
 ): { state: string; tone: Tone; text: string } {
   const at = platform ? `「${platform}」` : '平台'
+  if (unfetched) return { state: '结果未保存', tone: 'warn', text: '任务已完成并计费，结果还没有保存到项目' }
   switch (status) {
     case 'unknown':
       if (missing) return { state: '找不到任务', tone: 'warn', text: `${at}已找不到这个任务，可能已经计费` }
       return { state: '状态未知', tone: 'warn', text: `不确定${at}是否收到了这次请求，可能会计费` }
     case 'lost':
-      if (unfetched) return { state: '结果未保存', tone: 'warn', text: '任务已完成并计费，结果还没有保存到项目' }
       return { state: '连接中断', tone: 'warn', text: `与${at}的连接中断，任务可能已经完成并计费` }
     case 'cancelling':
       return { state: '正在取消', tone: 'warn', text: `正在等待${at}确认取消` }
@@ -364,6 +364,7 @@ function QueueRow({
   const stopped = r.state === 'failed' && r.kind === 'steps' ? failure?.step : undefined
   const lost = useStore(store, (s) => (r.state === 'failed' && !onColab(r) ? lostJob(s, r.node, r.kind) : undefined))
   const retry = r.state === 'failed' && !lost && !onColab(r) && !(stopped !== undefined && (failure?.stuck || failure?.checking))
+  const again = useStore(store, (s) => ordersAgain(s, r))
   /** The step's editor is on the canvas. */
   const edit = async (step: string) => {
     if (await goTo(store, {})) store.set({ editNode: { node: r.node, step } })
@@ -395,7 +396,7 @@ function QueueRow({
           {lost && <WaitAgain lost={lost} look="link" />}
           {retry && (
             <icon.IconButton
-              label={r.state === 'failed' && (bad || r.partial) ? againLabel(r) : '重新生成'}
+              label={`${r.state === 'failed' && (bad || r.partial) ? againLabel(r) : '重新生成'}${again ? `：${ORDERS_AGAIN}` : ''}`}
               small
               onClick={() => void (r.kind === 'steps' ? act.runSteps(r.node) : act.run(store, [r.node]))}
             >

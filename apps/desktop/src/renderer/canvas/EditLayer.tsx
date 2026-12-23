@@ -41,10 +41,10 @@ import { Back, BeforeAfter, CancelButton, ChevronDown, Eye, IconButton, Models, 
 import { motionOff } from '../motion'
 import { useEditSteps } from '../registry'
 import { Said } from '../said'
-import { holds, lostJob, useStore, type RailTool, type Store } from '../store'
+import { holds, lostJob, ordersAgain, useStore, type RailTool, type Store } from '../store'
 import { toast } from '../toast'
 import { Switch } from '../ui/inputs'
-import { BLOCKED, blockedTip, Chip as Badge, Stat } from '../ui/labels'
+import { BLOCKED, blockedTip, Chip as Badge, ORDERS_AGAIN, Stat } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import type { Rect } from './camera'
 import { cancelLabel, Stopped, useStopped } from './CardControls'
@@ -953,6 +953,7 @@ function Timeline({
   const runTip = runnable.stop ? `${runLabel}；「${kinds.get(runnable.stop.kind)?.data.name ?? MISSING}」${runnable.stop.tip}` : runLabel
   // A job one of them lost is waited for alone; those after it run once it is there, at the price the button then says.
   const lost = useStore(store, (s) => lostJob(s, id, 'steps'))
+  const again = useStore(store, (s) => ordersAgain(s, run)) && run?.kind === 'steps'
   const chosen = links.find((l) => l.step.id === step)
   const media = mediaOf(p)
   // A video's card shows its poster; a thumbnail is of a picture only.
@@ -1157,7 +1158,7 @@ function Timeline({
             />
           ) : (
             <RunButton
-              label={runTip}
+              label={again ? `${runTip}；${ORDERS_AGAIN}` : runTip}
               {...(runnable.blocked === undefined ? {} : { blocked: runnable.blocked })}
               onClick={() => void act.runSteps(id)}
             />

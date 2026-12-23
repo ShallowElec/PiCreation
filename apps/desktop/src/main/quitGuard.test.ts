@@ -34,12 +34,15 @@ const SERVER: MachineInfo = {
   transport: { kind: 'ssh', host: 'gpu.example', port: 22, user: 'root', dataDir: '/data', server: { port: 47610, tls: { mode: 'ssh' } } },
 }
 
+/** What a call given up after its time ends with. */
+const LATE = new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+
 /**
  * Quitting with `machines`, the person answering `answer`, and `confirmed` when asked again about the servers in use
- * (`load`), or first about the cut `exporting`; what was asked, shut down and said. With `gpu`, the answer about them, one
- * task of Google Colab holds the GPU `held` and another left one held, `late` only once the person was asked something;
- * `release` gives one back, which the person waits for unless `confirmed` is given, and `unread` is why none can be told
- * of. `may` asks: `mayMove` before the window goes to a server instead.
+ * (`load`), or first about the project, `unsaved` for that reason, or the cut `exporting`; what was asked, shut down
+ * and said. The kernel has `answered` before. With `gpu`, the answer about them, one task of Google Colab holds the GPU `held` and another left one held,
+ * `late` only once the person was asked something; `release` gives one back, which the person waits for unless `confirmed`
+ * is given, and `unread` is why none can be told of. `may` asks: `mayMove` before the window goes to a server instead.
  */
 async function quit(
   machines: MachineInfo[] | Error,
@@ -48,6 +51,8 @@ async function quit(
   {
     load = { online: [], running: 0, queued: 0 },
     confirmed,
+    unsaved = null,
+    answered = true,
     exporting = null,
     gpu,
     held = { id: 'job-1', releasing: true },
@@ -58,6 +63,8 @@ async function quit(
   }: {
     load?: ServerLoad | Error
     confirmed?: boolean
+    unsaved?: string | null | Error
+    answered?: boolean
     exporting?: string | null | Error
     gpu?: QuitAnswer
     held?: ColabHeld
@@ -73,6 +80,11 @@ async function quit(
   const freed: string[] = []
   const failed: string[] = []
   const quits = await may({
+    unsaved: async () => {
+      if (unsaved instanceof Error) throw unsaved
+      return unsaved
+    },
+    answered: () => answered,
     exporting: async () => {
       if (exporting instanceof Error) throw exporting
       return exporting
@@ -131,6 +143,43 @@ it.each<[string, string | Error, boolean, { quits: boolean; confirms: string[]; 
 ])('%s', async (_, exporting, confirmed, done) => {
   const { quits, confirms, asked } = await quit([BILLING], 'quit', undefined, { exporting, confirmed, gpu: 'quit' })
   expect({ quits, confirms, asked: asked.length }).toEqual(done)
+})
+
+it.each([
+  ['stays while the project is not saved, asking of nothing else', false, 0],
+  ['quits though the project is not saved when the person says so', true, 2],
+])('%s', async (_, confirmed, others) => {
+  const { quits, confirms, asked } = await quit([BILLING], 'quit', undefined, {
+    unsaved: '磁盘空间不足，腾出空间后重试',
+    confirmed,
+    gpu: 'quit',
+  })
+  const said = '项目：磁盘空间不足，腾出空间后重试'
+  expect({ quits, confirms, asked: asked.length }).toEqual({ quits: confirmed, confirms: [said], asked: others })
+})
+
+it.each([
+  ['stays', false],
+  ['quits', true],
+])(
+  'asks whether changes may be lost when a kernel that answered before does not in time, and %s as the person says',
+  async (_, confirmed) => {
+    expect(await quit(LATE, 'cancel', undefined, { unsaved: LATE, exporting: LATE, confirmed })).toMatchObject({
+      quits: confirmed,
+      confirms: ['有修改可能没有保存'],
+    })
+  },
+)
+
+it.each<[string, Error, boolean]>([
+  ['is being started again, where nobody listens', new Error('connect ECONNREFUSED 127.0.0.1:47620'), true],
+  ['was started, but has not answered since', LATE, false],
+])('asks nothing about the project of a kernel that %s', async (_, error, answered) => {
+  expect(await quit(error, 'cancel', undefined, { unsaved: error, exporting: error, answered })).toMatchObject({
+    quits: true,
+    confirms: [],
+    asked: [],
+  })
 })
 
 it('asks once about every machine that would go on billing, naming them', async () => {

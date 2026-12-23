@@ -920,6 +920,11 @@ export const holds = (state: Pick<State, 'principal'>, scope: Scope): boolean =>
 export const lostJob = (state: Pick<State, 'openRequests'>, id: string, kind: RunKind = 'generate'): OpenRequest | undefined =>
   state.openRequests.findLast((r) => r.node === id && r.kind === kind && r.reconnects)
 
+/** Whether running again what failed as `run` orders anew what its platform charged for already, or may have. */
+export const ordersAgain = (state: Pick<State, 'openRequests'>, run: RunState | undefined): boolean =>
+  run?.state === 'failed' &&
+  (run.code === 'expired' || (run.request !== undefined && !state.openRequests.some((r) => r.id === run.request && r.status === 'failed')))
+
 /** Who sent the job at a platform that `run` ended on, when that is someone else: only they can fetch what it made. */
 export function orderedBy(state: Pick<State, 'doc' | 'principal' | 'server'>, run: RunState | undefined): string | undefined {
   if (state.server === undefined || run?.state !== 'failed' || run.request === undefined) return undefined

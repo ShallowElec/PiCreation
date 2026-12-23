@@ -1,16 +1,18 @@
 /**
- * Quitting while a film is being exported, which ends with the kernel, or while a remote machine would go on billing
- * without the app: one paid for by the time, in a session, with idle shutdown off, which nothing turns off once the app
- * is gone. The shell asks once about each, natively, before the kernel stops; a machine with idle shutdown on is left to
- * its worker, which turns it off by itself. Shutting down a machine opened to several people asks again first, naming
- * who is online there and how many jobs run and wait, as they lose their work with it. A GPU of Google Colab that a task
- * holds, or that was not seen to be given back, is asked about too, and so is a kernel that cannot tell of any, also
- * before the window goes to a server, whose pages show none of it, or the app starts on one.
+ * Quitting while the kernel cannot write the project's file, whose last changes are then lost, while a film is being
+ * exported, which ends with the kernel, or while a remote machine would go on billing without the app: one paid for by
+ * the time, in a session, with idle shutdown off, which nothing turns off once the app is gone. The shell asks once about
+ * each, natively, before the kernel stops; a machine with idle shutdown on is left to its worker, which turns it off by
+ * itself. Shutting down a machine opened to several people asks again first, naming who is online there and how many jobs
+ * run and wait, as they lose their work with it. A GPU of Google Colab that a task holds, or that was not seen to be given
+ * back, is asked about too, and so is a kernel that cannot tell of any, also before the window goes to a server, whose
+ * pages show none of it, or the app starts on one.
  */
 import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import { staysBilling, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { because, messageOf, saying } from '@picreation/kernel/shared/reason'
 import { inFull } from '../shared/failure'
+import { unsavedDialog } from './leaveGuard'
 
 /** The person's answer: shut the machines down, or give the GPU back, and quit; quit leaving them on; or stay. */
 export type QuitAnswer = 'shutdown' | 'quit' | 'cancel'
@@ -122,6 +124,10 @@ export interface ServerLoad {
 type ColabLeft = Pick<ColabStatus, 'held' | 'pending' | 'unread'>
 
 export interface QuitDeps {
+  /** Why the project's last changes are not on disk; null when they are. */
+  unsaved(): Promise<string | null>
+  /** Whether the kernel has answered since it was started: one that never did holds nothing anyone typed. */
+  answered(): boolean
   /** The name of the cut being exported; null while none is. */
   exporting(): Promise<string | null>
   /** The machines, none while remote machines are off. */
@@ -148,8 +154,17 @@ export interface QuitDeps {
 /** What asking about the GPUs of Google Colab alone takes. */
 type ColabDeps = Pick<QuitDeps, 'colab' | 'ask' | 'confirm' | 'release' | 'failed' | 'log'>
 
-/** Whether the app may quit now, having asked about an export under way and what would go on billing, and done what was chosen. */
+/**
+ * Whether the app may quit now, having asked about changes that are not saved, an export under way and what would go on
+ * billing, and done what was chosen. A kernel that cannot say, as one being started again, is asked about nothing, but
+ * one that answered before and does not in time now, as while its disk hangs, may have changes that are not saved.
+ */
 export async function mayQuit(d: QuitDeps): Promise<boolean> {
+  const unsaved = await d.unsaved().then(
+    (why) => why && `项目：${why}`,
+    (error: unknown) => cannotSay(d, 'whether the project is saved', isLate(error) && d.answered() ? undefined : null)(error),
+  )
+  if (unsaved !== null && !(await d.confirm(unsavedDialog(unsaved, '退出')))) return false
   const cut = await d.exporting().catch(cannotSay<string | null>(d, 'the export', null))
   if (cut !== null && !(await d.confirm(exportDialog(cut)))) return false
   const staying = (await d.machines().catch(cannotSay<MachineInfo[]>(d, 'the machines', []))).filter(staysBilling)
@@ -189,6 +204,9 @@ const cannotSay =
     d.log(`could not read ${what}: ${messageOf(error)}`)
     return nothing
   }
+
+/** Whether `error` says that no answer came in time (`AbortSignal.timeout`). */
+const isLate = (error: unknown): boolean => error instanceof Error && error.name === 'TimeoutError'
 
 const colabLeft = (d: ColabDeps) => d.colab().catch(cannotSay<ColabLeft>(d, 'Google Colab’s GPUs', { held: [], pending: [] }))
 

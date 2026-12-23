@@ -12,7 +12,7 @@ import { EditSteps, type ContributedStep, type EditStepsDeps, type StepHooks, ty
 import type { StepRunScope } from './plugin-host/protocol'
 import type { InvokeOptions } from './pluginHost'
 import { RequestFolders } from './requestFolders'
-import { PluginGone, RunFailure, type RunOrigin } from './runs'
+import { PluginGone, RunFailure, Unwatched, type RunOrigin } from './runs'
 import type { LedgerEntry } from './ledger'
 import { STRUCK_REASON } from './shared/api'
 import type { AskAnswer, AskRequest } from './shared/ask'
@@ -620,6 +620,62 @@ describe('EditSteps.run', () => {
       origin: PERSON,
     }
     await expect(steps.run(job([step('s')]), hooks)).rejects.toThrow(message)
+  })
+
+  it.each([
+    ['orders nothing for a step whose plugin is gone', new PluginGone('插件已停止'), false, 0],
+    ['calls off the job of a run the person cancels', new Error('已取消'), true, 1],
+  ])('%s while its picture is being written', async (_, why, cancelled, times) => {
+    const abort = new AbortController()
+    const writing = Promise.withResolvers<void>()
+    const written = Promise.withResolvers<void>()
+    const task: EditStepsDeps['backends']['task'] = async (_call, _dir, signal, _progress, pay) => {
+      writing.resolve()
+      await new Promise((stopped) => signal.addEventListener('abort', stopped))
+      await pay!({ backend: 'cloud', plugin: 'acme.cloud', platform: '云平台' }, {} as never, async () => undefined).finally(
+        written.resolve,
+      )
+      throw why
+    }
+    const steps: EditSteps = editSteps(
+      {
+        'cut.run': async ([, scope]) => {
+          steps.engine(PLUGIN, (scope as StepRunScope).run, 'remove-background', {}).catch(() => {})
+          await writing.promise
+          if (cancelled) abort.abort(why)
+          throw why
+        },
+      },
+      { task },
+    )
+    const follow = vi.fn(async () => ({}) as never)
+    const hooks = { signal: abort.signal, pay: () => follow, progress: () => {}, store: storing(), origin: PERSON }
+    await expect(steps.run(job([step('s')]), hooks)).rejects.toThrow(why)
+    await written.promise
+    expect(follow).toHaveBeenCalledTimes(times)
+  })
+
+  it('ends a run whose plugin is gone without the answer of its platform, once the person goes on without that', async () => {
+    const abort = new AbortController()
+    const ordered = Promise.withResolvers<void>()
+    const task: EditStepsDeps['backends']['task'] = async (_call, _dir, signal, _progress, pay) => {
+      await pay!({ backend: 'cloud', plugin: 'acme.cloud', platform: '云平台' }, {} as never, async () => undefined)
+      signal.addEventListener('abort', () => setImmediate(() => abort.abort(new Unwatched(true))))
+      ordered.resolve()
+      return new Promise<never>(() => {})
+    }
+    const steps: EditSteps = editSteps(
+      {
+        'cut.run': async ([, scope]) => {
+          steps.engine(PLUGIN, (scope as StepRunScope).run, 'remove-background', {}).catch(() => {})
+          await ordered.promise
+          throw new PluginGone('插件已停止')
+        },
+      },
+      { task },
+    )
+    const hooks = { signal: abort.signal, pay: () => async () => ({}) as never, progress: () => {}, store: storing(), origin: PERSON }
+    await expect(steps.run(job([step('s')]), hooks)).rejects.toThrow('插件已停止')
   })
 
   const usd = (amount: number) => ({ amount, currency: 'USD' })

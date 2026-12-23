@@ -400,14 +400,14 @@ const localKernel = new LocalKernel({
   quitting: () => quitting,
   // A server reached over SSH is reached through this kernel's tunnel.
   onServer: () => theWindow.shown.page === 'server' && !servers.list.current?.ssh,
-  // Settled within `listMachines`' timeout, which fails them all: a kernel that does not answer is kept running.
+  // Settled within ANSWER_MS, which fails them all: a kernel that does not answer is kept running.
   reliance: async () => {
     const [tokens, remote, machines, colab, work] = await Promise.all([
       admin('tokens.list'),
       admin('remote.get'),
       listMachines(),
       colabStatus(),
-      admin('work'),
+      underWay(),
     ])
     return { tokens, remote: remote.enabled, machines, colab, ...work }
   },
@@ -867,16 +867,22 @@ const beforeMove = {
   log: (message: string) => console.error(`[window] ${message}`),
 }
 
+/** What the kernel is at, as it says itself. */
+const underWay = async () => callKernel<Work>('admin/work', await adminSecret(), [], AbortSignal.timeout(ANSWER_MS))
+
 /**
- * Asks, before the kernel stops, about a film being exported, then about each remote machine and Colab GPU that would go
- * on billing without it. One stopped already, as a server's window needs none, has nothing to ask about.
+ * Asks, before the kernel stops, about changes that are not saved, a film being exported, then each remote machine and
+ * Colab GPU that would go on billing without it. One stopped already, as a server's window needs none, has nothing to
+ * ask about.
  */
 const askKernel = async () =>
   !kernel ||
   mayQuit({
     ...colabAsks,
+    unsaved: async () => (await underWay()).unsaved,
+    answered: () => kernel !== null && listened.has(kernel),
     exporting: async () => {
-      const { film } = await callKernel<Work>('admin/work', await adminSecret(), [], AbortSignal.timeout(ANSWER_MS))
+      const { film } = await underWay()
       return film?.kind === 'export' ? film.cut : null
     },
     machines: listMachines,
