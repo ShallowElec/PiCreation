@@ -51,7 +51,8 @@ export const projectCalls = {
   forgetProject: call('own', absolutePath('项目文件夹')).returns(),
   /** The app version run before this one, with the project format it wrote; null when no other ran here. */
   installs: call('view').returns<Install | null>(),
-  saveSettings: call('own', settingsSchema).returns(),
+  /** Changes the defaults for new pictures named and leaves the others as they are, as `savePreferences` does. */
+  saveSettings: call('own', settingsSchema.partial()).returns(),
   /**
    * Changes the preferences named and leaves the others as they are, of `taskModels` the tasks named, null for one taken
    * back; the person's pages hear all of them on `person`, and again as they were when they could not be kept.

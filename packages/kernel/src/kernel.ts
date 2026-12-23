@@ -142,7 +142,7 @@ import type { DownloadsState, NetSettings } from './shared/models'
 import type { FirstRunInfo } from './shared/firstRun'
 import { onHosts } from './shared/sites'
 import { newPictureRecipe } from './shared/standing'
-import { DEFAULT_NET, defaultPreferences, defaultSettings, renamedSettings } from './shared/prefs'
+import { DEFAULT_NET, defaultPreferences, defaultSettings, renamedDefault } from './shared/prefs'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import { THUMB_WIDTHS, type ThumbWidth } from './shared/thumbs'
 import { thumbnails } from './thumbs'
@@ -655,20 +655,23 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     // A worker may run where sharp does not load, and its clients hand it pictures that are upright.
     options.worker ? undefined : upright,
   )
-  const settings = (account: string): Settings => persons.get(account).settings ?? defaultSettings(runnableModels(backends.info(account)))
+  const settings = (account: string): Settings => ({
+    ...defaultSettings(runnableModels(backends.info(account))),
+    ...persons.get(account).settings,
+  })
   /**
    * Each person's default model for new pictures follows its id as the backends' choices of where models run do
-   * (`Backends.current`), or is dropped on a server's kernel when it holds a path (`renamedSettings`), once every backend
+   * (`Backends.current`), or is dropped on a server's kernel when it holds a path (`renamedDefault`), once every backend
    * has reported, as one still starting may offer it.
    */
   const renameDefaultModel = () => {
     const server = !!options.principalHeader && !backends.starting()
     for (const account of persons.accounts()) {
-      const chosen = persons.get(account).settings
-      const renamed = chosen && renamedSettings(chosen, (kind, id) => backends.current(kind, id), server)
-      if (renamed === chosen) continue
+      const chosen = persons.get(account).settings?.model
+      const model = chosen && renamedDefault(chosen, (kind, id) => backends.current(kind, id), server)
+      if (model === undefined || model === chosen) continue
       persons
-        .patch(account, { settings: renamed })
+        .patch(account, { settings: { model } })
         .catch((error: unknown) => logs.add('kernel', 'warn', `could not save the default model's id now: ${String(error)}`))
     }
   }

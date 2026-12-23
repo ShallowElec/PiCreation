@@ -3,7 +3,7 @@ import type { Actor } from '@picreation/core'
 import type { AgentState, AgentTurn } from '@picreation/kernel/shared/agent'
 import { PROTOCOL, type Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, type Recipe } from '@picreation/kernel/shared/image'
-import { savePreferences } from './actions/commands'
+import { savePreferences, saveSettings } from './actions/commands'
 import type { Draft } from './actions/image'
 import { api, client, start } from './bridge'
 import { connect, keepStart, onPluginEvent, removeNext, Store, type AwaitedStart, type StartDraft } from './store'
@@ -264,6 +264,20 @@ it('keeps a preference the page changed while the kernel tells of the ones befor
     during: { keys: {}, remoteMachines: true, budget: { amount: 5, currency: 'CNY' } },
     after: null,
   })
+})
+
+it('sends only the default for new pictures it changed, and shows it with another another page changed meanwhile', async () => {
+  const { lastSource, openOnce } = tab()
+  const store = await openOnce()
+  const answer = Promise.withResolvers<void>()
+  const save = vi.spyOn(api, 'saveSettings').mockReturnValue(answer.promise)
+  const told = (width: number) => lastSource()?.fire('person', { account: 'owner', settings: { count: 1, width }, preferences: {} })
+  told(1024)
+  saveSettings(store, { count: 4 })
+  told(512)
+  expect([save.mock.calls, store.state.settings]).toEqual([[[{ count: 4 }]], { count: 4, width: 512 }])
+  answer.resolve()
+  await vi.waitFor(() => expect(save).toHaveResolved())
 })
 
 it('shows what the kernel keeps again, and says why, when a change of the page cannot be saved', async () => {

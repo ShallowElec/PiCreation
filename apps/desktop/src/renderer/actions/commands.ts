@@ -165,9 +165,8 @@ export function setAiMark(store: Store, aiMark: boolean): void {
 
 /** Changes some of the defaults for new pictures, as `savePreferences` does the preferences. */
 export function saveSettings(store: Store, patch: Partial<Settings>): void {
-  const next = { ...store.state.settings, ...patch }
-  store.set({ settings: next })
-  void noteSaving(store, { settings: next }, api.saveSettings(next)).catch(failed)
+  store.set({ settings: { ...store.state.settings, ...patch } })
+  void noteSaving(store, { settings: patch }, api.saveSettings(patch)).catch(failed)
 }
 
 /** Runs a plugin's command by its global id; what it changes in the document arrives as every change does. */

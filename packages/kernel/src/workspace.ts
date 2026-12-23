@@ -16,7 +16,8 @@ export const personSchema = z.object({
   recentProjects: z.array(z.string()).optional(),
   /** What each of `recentProjects` is called, by folder, as last read: one that is gone can no longer say. */
   projectNames: z.record(z.string(), z.string()).optional(),
-  settings: settingsSchema.optional(),
+  /** The defaults for new pictures the person chose; those not chosen are the app's (`defaultSettings`). */
+  settings: settingsSchema.partial().optional(),
   /** The backend each model runs on, as the person chose it, by model id. */
   runsOn: z.record(z.string(), z.string()).optional(),
   // Partial, so preferences saved before a new one existed still load; the defaults fill the rest. A minimap saved as
@@ -37,10 +38,14 @@ export const personSchema = z.object({
 export type Person = z.infer<typeof personSchema>
 export type PersonPatch = Omit<Partial<Person>, 'preferences'> & { preferences?: PreferencesPatch }
 
-/** `person` with what `patch` names, of the preferences only the keys it has, as another page may have changed the rest. */
-export const patched = (person: Person, { preferences, ...patch }: PersonPatch): Person => ({
+/**
+ * `person` with what `patch` names, of the preferences and the defaults for new pictures only the keys it has, as another
+ * page may have changed the rest.
+ */
+export const patched = (person: Person, { preferences, settings, ...patch }: PersonPatch): Person => ({
   ...person,
   ...patch,
+  ...(settings ? { settings: { ...person.settings, ...settings } } : {}),
   ...(preferences ? { preferences: withPreferences(person.preferences ?? {}, preferences) } : {}),
 })
 

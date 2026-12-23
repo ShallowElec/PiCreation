@@ -1361,6 +1361,15 @@ describe('a gateway naming the person a request is for', () => {
     expect([await sky(a), await sky(b), await sky(null)]).toEqual([!mine.sky, mine.sky, mine.sky])
   })
 
+  it('keeps both of two defaults for new pictures one person changed on two pages, and leaves the others', async () => {
+    const member = person('a', [...ROLES.member])
+    const settings = async () => ((await at(gated.url, TOKEN, member, 'session')).body as Session).settings
+    const before = await settings()
+    const changes = [{ count: 4 }, { width: 512 }]
+    const saved = await Promise.all(changes.map((change) => at(gated.url, TOKEN, member, 'saveSettings', change)))
+    expect([saved.map((s) => s.status), await settings()]).toEqual([[200, 200], { ...before, count: 4, width: 512 }])
+  })
+
   it('saves a member’s own preferences and leaves the machine’s as they are, however old the page’s copy', async () => {
     const member = person('a', [...ROLES.member])
     const mine = ((await at(gated.url, TOKEN, member, 'session')).body as Session).preferences

@@ -127,15 +127,13 @@ export function defaultSettings(models: { id: string; tiers: string[] }[]): Sett
 }
 
 /**
- * `settings` with the default model named by its id now (`current`), as a project's recipes are once a backend names a
- * file its own way no more or the library hashes it; `settings` itself when it already is, or no backend knows it. On a
- * `server`, whose pages are sent no path, a default model no backend knows whose id holds one is dropped instead, so new
- * pictures take the first model.
+ * The default model `model` by its id now (`current`), as a project's recipes name theirs once a backend names a file its
+ * own way no more or the library hashes it; as it is when no backend knows it. On a `server`, whose pages are sent no
+ * path, one no backend knows whose id holds one is dropped instead, so new pictures take the first model.
  */
-export function renamedSettings(settings: Settings, current: CurrentIds, server = false): Settings {
-  const model = settings.model && current('model', settings.model)
-  if (model && model !== settings.model) return { ...settings, model }
-  return server && !model && pathIn(settings.model) ? { ...settings, model: '' } : settings
+export function renamedDefault(model: string, current: CurrentIds, server = false): string {
+  const now = model && current('model', model)
+  return now || (server && pathIn(model) ? '' : model)
 }
 
 export const updatePolicySchema = z.enum(['notify', 'auto', 'pinned'] as const satisfies readonly UpdatePolicy[])
