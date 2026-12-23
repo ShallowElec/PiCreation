@@ -149,7 +149,7 @@ Undo is one timeline for every actor, and `undo` and `redo` take a base revision
 
 ## Projects, pictures and runs
 
-Local dialogue transcription uses the optional [Whisper filter in FFmpeg](https://ffmpeg.org/ffmpeg-filters.html#whisper) and a multilingual `whisper/ggml-base.bin` in the local models folder. The kernel transcribes only the saved audio trim on CPU. The editor previews the timed text, checks for changed cuts, and adds accepted subtitles in a single undoable operation. The same review accepts source-relative SRT or WebVTT files. No model is downloaded by this action.
+Local dialogue transcription uses the optional [Whisper filter in FFmpeg](https://ffmpeg.org/ffmpeg-filters.html#whisper) and a multilingual `whisper/ggml-base.bin` in the local models folder. The FFmpeg the Mac app comes with has no such filter, so nothing is transcribed there. The kernel transcribes only the saved audio trim on CPU. The editor previews the timed text, checks for changed cuts, and adds accepted subtitles in a single undoable operation. The same review accepts source-relative SRT or WebVTT files. No model is downloaded by this action.
 
 Film cuts are non-destructive records over source assets: clip trims, speed, fit/crop, transitions, sound, gains, fades and captions leave their sources unchanged. Detaching audio extracts the trimmed, retimed portion into a WAV, mutes its video clip and links the two. Linked subtitles follow edits to the audio unless sync is disabled.
 

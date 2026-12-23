@@ -149,7 +149,7 @@ Agent 的令牌在「外部 Agent」分区（`src/renderer/chrome/settings/Exter
 
 ## 项目、图和生成
 
-本机对白转写使用 [FFmpeg 的 Whisper 滤镜](https://ffmpeg.org/ffmpeg-filters.html#whisper)。请将多语言模型放在本机模型库的 `whisper/ggml-base.bin`，转写时不会下载模型。内核用 CPU 识别已保存片段的裁切范围。剪辑页按时码预览字幕，核对剪辑是否已更改，确认后一次添加，可以撤销。也可以导入以音源起点为零的 SRT 或 WebVTT 字幕进行核对。
+本机对白转写使用 [FFmpeg 的 Whisper 滤镜](https://ffmpeg.org/ffmpeg-filters.html#whisper)。Mac 版应用内置的 FFmpeg 没有这个滤镜，所以在那里不能转写。请将多语言模型放在本机模型库的 `whisper/ggml-base.bin`，转写时不会下载模型。内核用 CPU 识别已保存片段的裁切范围。剪辑页按时码预览字幕，核对剪辑是否已更改，确认后一次添加，可以撤销。也可以导入以音源起点为零的 SRT 或 WebVTT 字幕进行核对。
 
 剪辑采用非破坏性编辑，支持裁切、变速、构图、转场、音量、淡化和字幕。分离原声时，按画面裁点和速度提取 WAV，原片段静音并关联新音轨。字幕默认跟随关联声音的移动和修剪，可关闭同步。
 
