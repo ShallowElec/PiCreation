@@ -6,7 +6,7 @@ import { basename, join } from 'node:path'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { lies, photo, UPRIGHT } from './fakePhoto'
-import { liesTurned, uprightCopies } from './upright'
+import { asBroughtIn, liesTurned, uprightCopies } from './upright'
 
 const disk = vi.hoisted(() => ({ isFull: false }))
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -131,5 +131,35 @@ describe('uprightCopies', () => {
     const files = [await asset(await photo(1).png().toBuffer(), 'png'), await asset(Buffer.from('video'), 'mp4'), turned]
     expect(await Promise.all(files.map(upright))).toEqual(files)
     expect(await readdir(dir)).toEqual(['assets', 'turned.png'])
+  })
+})
+
+/** A frame of 20×40 of its own. */
+const frame = (shade: number) =>
+  sharp({ create: { width: 20, height: 40, channels: 3, background: { r: shade * 40, g: 0, b: 0 } } })
+    .png()
+    .toBuffer()
+
+describe('asBroughtIn', () => {
+  it('turns a lossless WebP without a loss', async () => {
+    const stored = await photo(6).webp({ lossless: true }).toBuffer()
+    const kept = await asBroughtIn(stored)
+    expect(await lies(kept)).toEqual(UPRIGHT)
+    expect(Buffer.from(kept).includes('VP8L')).toBe(true)
+  })
+
+  it.each([
+    ['an upright WebP', () => photo(1).webp()],
+    [
+      'an animated WebP',
+      async () =>
+        sharp(await Promise.all([1, 6].map(frame)), { join: { animated: true } })
+          .withMetadata({ orientation: 6 })
+          .webp(),
+    ],
+    ['a photo of a format that pages turn', () => photo(6).jpeg()],
+  ])('leaves %s as it came', async (_, stored) => {
+    const bytes = await (await stored()).toBuffer()
+    expect(await asBroughtIn(bytes)).toBe(bytes)
   })
 })

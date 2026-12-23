@@ -1,7 +1,8 @@
 /**
  * Which file a picture is handed on as. A camera stores a photo as its sensor lay and tags it with how to turn it. A page
- * turns it, and its card has the size it shows at, but many an engine reads the pixels alone and would work on another
- * picture than the person sees. So whatever hands a picture to an engine, a plugin or an agent takes the file from here.
+ * turns a JPEG or a PNG by that, and its card has the size it shows at, but many an engine reads the pixels alone and
+ * would work on another picture than the person sees. So whatever hands a picture to an engine, a plugin or an agent takes
+ * the file from here. A WebP no page turns, so one is stored upright when it is brought in.
  */
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, stat } from 'node:fs/promises'
@@ -42,17 +43,29 @@ async function turned(bytes: Uint8Array): Promise<Uint8Array> {
   const image = (await loadSharp())(bytes, { failOn: 'none' })
   const { format, space, xmpAsString: xmp } = await image.metadata()
   image.autoOrient().keepMetadata()
-  // In its own colour space, as sharp would make 16 bits eight and gray three colours. One made for print is turned as RGB
-  // whatever it is told, and is not taken back to its inks as they were.
+  // In its own colour space, as sharp would make 16 bits eight and gray three colours. One made for print it takes to RGB
+  // first in any case, and from there not back to the inks it had.
   if (space === 'cmyk') image.withIccProfile('srgb')
   else image.toColourspace(space)
   // sharp sets the tag in the EXIF to upright, not the one an editor may have put into the XMP.
   if (xmp) image.withXmp(xmp.replace(/(?<=tiff:Orientation(?:=["']|>))\d/g, '1'))
   if (format === 'jpeg') image.jpeg({ quality: 95, chromaSubsampling: '4:4:4' })
-  if (format === 'webp') image.webp({ quality: 95 })
+  if (format === 'webp') image.webp(Buffer.from(bytes).includes('VP8L') ? { lossless: true } : { quality: 95 })
   return image.toBuffer().catch((error: unknown) => {
     throw new KernelError('refused', '图片已损坏，无法读取', { cause: error })
   })
+}
+
+/**
+ * The bytes to store for a picture that a person brings into a project: as they came, or, for a WebP that lies otherwise
+ * than it shows, turned. An animated one stays as it is, for only its first frame would be left.
+ */
+export async function asBroughtIn(bytes: Uint8Array): Promise<Uint8Array> {
+  if (Buffer.from(bytes.subarray(8, 12)).toString('latin1') !== 'WEBP') return bytes
+  // One that cannot be read is for whoever shows it to say so.
+  const image = (await loadSharp())(bytes)
+  const meta = await image.metadata().catch(() => null)
+  return (meta?.orientation ?? 1) > 1 && (meta?.pages ?? 1) === 1 ? turned(bytes) : bytes
 }
 
 /**

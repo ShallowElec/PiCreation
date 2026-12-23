@@ -15,6 +15,7 @@ import type { assetsCalls } from '../shared/calls/assets'
 import { defaultRecipe, kindOf, readImage, type Recipe } from '../shared/image'
 import { applyRefs } from '../shared/refs'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
+import { asBroughtIn } from '../upright'
 
 /** The file type of a stored picture, by its extension. */
 const PICTURE_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' }
@@ -66,7 +67,7 @@ export function assetsRoutes({
   }
 
   return {
-    importUrl: async (url) => current().project.putAsset(await fetchPicture(url)),
+    importUrl: async (url) => current().project.putAsset(await asBroughtIn(await fetchPicture(url))),
     async pictureInfo(asset, ctx) {
       const path = current().project.assetPath(asset)
       if (!path) throw new KernelError('not-found', `no asset ${asset}`)
@@ -190,7 +191,7 @@ export function assetsRoutes({
 export function importImage({ current }: KernelParts): (bytes: Uint8Array) => Promise<string> {
   return async (bytes) => {
     if (!(bytes instanceof Uint8Array)) throw new KernelError('invalid', 'expected the picture as bytes')
-    return current().project.putAsset(bytes)
+    return current().project.putAsset(await asBroughtIn(bytes))
   }
 }
 
