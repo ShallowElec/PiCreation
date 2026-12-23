@@ -13,7 +13,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type Mou
 import { api } from '../bridge'
 import { focusOpener } from '../chrome/PanelButton'
 import { closesOnEscape, useEscapeBack } from '../modal'
-import { useUnsent } from '../panels'
+import { useForms, useUnsent } from '../panels'
 import type { Store } from '../store'
 import './library.css'
 
@@ -156,8 +156,6 @@ const compatibleReference = (entity: Entity, source: FilmSource) =>
 const wrongReference = (entity: Entity, revision: EntityRevision) =>
   revision.references.some((source) => (entity.kind === 'voice' ? source.kind !== 'audio' : source.kind !== 'image'))
 
-const NO_FORMS: Readonly<Record<string, MaterialDraft>> = {}
-
 export function Library({ store, film, onChange, readOnly, onUse, onClose, shotId, useLabel, showSettings }: LibraryProps) {
   const [tab, setTab] = useState<Tab>(showSettings ? 'entities' : 'materials')
   const [expanded, setExpanded] = useState(false)
@@ -176,9 +174,14 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
   const [importReport, setImportReport] = useState('')
   const [saving, setSaving] = useState(false)
   const [focusMaterial, setFocusMaterial] = useState<string | null>(null)
-  /** The materials being edited, by id, as typed. */
-  const [forms, setForms] = useUnsent(store, 'materials', NO_FORMS)
-  const setForm = (id: string, form?: MaterialDraft) => setForms(({ [id]: _, ...others }) => (form ? { ...others, [id]: form } : others))
+  const forms = useForms<MaterialDraft>(store, 'materials')
+  /** The materials whose form was opened here; one with something typed in it shows as well. */
+  const [editing, setEditing] = useState<readonly string[]>([])
+  const openForm = (id: string) => setEditing((now) => (now.includes(id) ? now : [...now, id]))
+  const closeForm = (id: string) => {
+    setEditing((now) => now.filter((other) => other !== id))
+    forms.drop(id)
+  }
   const [removing, setRemoving] = useState<string | null>(null)
   const materialRefs = useRef(new Map<string, HTMLElement>())
   const episode = activeEpisode(film)
@@ -353,22 +356,22 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
     if (missing.length) return
     await addMaterials([{ ...materialOf(source), origin: '其他项目' }])
   }
-  const saveMaterial = async (id: string, draft: MaterialDraft) => {
+  const saveMaterial = async (id: string) => {
     const done = await commit((current) => ({
       ...current,
-      materials: current.materials.map((material) =>
-        material.id === id
-          ? {
-              ...material,
-              source: { ...material.source, name: draft.name.trim() || material.source.name },
-              tags: tags(draft.tags),
-              collection: draft.collection.trim(),
-              origin: draft.origin.trim(),
-            }
-          : material,
-      ),
+      materials: current.materials.map((material) => {
+        if (material.id !== id) return material
+        const draft = forms.filled(id, materialDraft(material))
+        return {
+          ...material,
+          source: { ...material.source, name: draft.name.trim() || material.source.name },
+          tags: tags(draft.tags),
+          collection: draft.collection.trim(),
+          origin: draft.origin.trim(),
+        }
+      }),
     }))
-    if (done) setForm(id)
+    if (done) closeForm(id)
   }
   const removeMaterial = async () => {
     if (!removing) return
@@ -376,7 +379,7 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
     const done = await commit((current) => ({ ...current, materials: current.materials.filter((material) => material.id !== id) }))
     if (!done) return
     setRemoving(null)
-    setForm(id)
+    closeForm(id)
   }
   const drag = (event: DragEvent<HTMLElement>, source: FilmSource) => {
     event.dataTransfer.setData('application/x-picreation-media', JSON.stringify(source))
@@ -510,8 +513,11 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
           )}
           <div className="film-library-list film-library-materials">
             {visible.map((material) => {
-              const form = forms[material.id]
-              const edit = (patch: Partial<MaterialDraft>) => form && setForm(material.id, { ...form, ...patch })
+              const form = (editing.includes(material.id) || forms.has(material.id)) && forms.filled(material.id, materialDraft(material))
+              const edit = (fields: Partial<MaterialDraft>) => {
+                openForm(material.id)
+                forms.fill(material.id, materialDraft(material), fields)
+              }
               return (
                 <article
                   key={material.id}
@@ -534,11 +540,7 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                     </button>
                   )}
                   {expanded && !readOnly && (
-                    <button
-                      type="button"
-                      aria-label={`编辑 ${material.source.name}`}
-                      onClick={() => setForm(material.id, form ?? materialDraft(material))}
-                    >
+                    <button type="button" aria-label={`编辑 ${material.source.name}`} onClick={() => openForm(material.id)}>
                       编辑
                     </button>
                   )}
@@ -547,38 +549,42 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                       className="film-library-material-edit"
                       onSubmit={(event) => {
                         event.preventDefault()
-                        void saveMaterial(material.id, form)
+                        void saveMaterial(material.id)
                       }}
                     >
                       <input
                         value={form.name}
+                        readOnly={saving}
                         onChange={(event) => edit({ name: event.target.value })}
                         aria-label={`${material.source.name} 名称`}
                         placeholder="名称"
                       />
                       <input
                         value={form.tags}
+                        readOnly={saving}
                         onChange={(event) => edit({ tags: event.target.value })}
                         aria-label={`${material.source.name} 标签`}
                         placeholder="标签"
                       />
                       <input
                         value={form.collection}
+                        readOnly={saving}
                         onChange={(event) => edit({ collection: event.target.value })}
                         aria-label={`${material.source.name} 合集`}
                         placeholder="合集"
                       />
                       <input
                         value={form.origin}
+                        readOnly={saving}
                         onChange={(event) => edit({ origin: event.target.value })}
                         aria-label={`${material.source.name} 来源`}
                         placeholder="来源"
                       />
                       <span className="film-library-material-actions">
-                        <button type="button" disabled={saving} onClick={() => void saveMaterial(material.id, form)}>
+                        <button type="button" disabled={saving} onClick={() => void saveMaterial(material.id)}>
                           保存
                         </button>
-                        <button type="button" disabled={saving} onClick={() => setForm(material.id)}>
+                        <button type="button" disabled={saving} onClick={() => closeForm(material.id)}>
                           取消
                         </button>
                         <button type="button" disabled={saving} onClick={() => setRemoving(material.id)}>

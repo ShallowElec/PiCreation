@@ -69,7 +69,6 @@
 }
 .film-versions-actions button,
 .film-versions-switch button,
-.film-versions-request,
 .film-versions-reviews li > div button {
   min-height: 25px;
   padding: 0 7px;
@@ -81,14 +80,12 @@
 }
 .film-versions-actions button:hover:not(:disabled),
 .film-versions-switch button:hover:not(:disabled),
-.film-versions-request:hover:not(:disabled),
 .film-versions-reviews li > div button:hover:not(:disabled) {
   color: var(--sr-t1, #f2ede5);
   background: var(--sr-s3, #302925);
 }
 .film-versions-actions button:disabled,
 .film-versions-switch button:disabled,
-.film-versions-request:disabled,
 .film-versions-reviews li > div button:disabled {
   opacity: 0.4;
 }

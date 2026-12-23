@@ -45,3 +45,32 @@ export function useUnsent<T>(store: Store, name: string, none: T): [T, (next: T 
   }
   return [typed, set]
 }
+
+/** What the person changed of an item in a form and did not save: the item as they began, and the fields that differ. */
+interface Form<T> {
+  from: T
+  typed: Partial<T>
+}
+
+const NO_FORMS = {}
+
+/**
+ * The forms kept at `name`, by the ids of their items. The fields the person did not change are the project's, so they
+ * show, and are saved, as it has them by then, whoever changed them since; a form with nothing changed is not kept.
+ */
+export function useForms<T extends object>(store: Store, name: string) {
+  const [forms, setForms] = useUnsent<Readonly<Record<string, Form<T>>>>(store, name, NO_FORMS)
+  const keep = (next: typeof forms) => (Object.keys(next).length ? next : NO_FORMS)
+  return {
+    has: (id: string): boolean => id in forms,
+    /** `item` with what was typed in its form. */
+    filled: (id: string, item: T): T => ({ ...item, ...forms[id]?.typed }),
+    fill: (id: string, item: T, fields: Partial<T>) =>
+      setForms(({ [id]: { from, typed } = { from: item, typed: {} }, ...others }) => {
+        const changed = Object.entries({ ...typed, ...fields }).filter(([field, value]) => value !== from[field as keyof T])
+        return keep(changed.length ? { ...others, [id]: { from, typed: Object.fromEntries(changed) as Partial<T> } } : others)
+      }),
+    drop: (...ids: readonly string[]) =>
+      setForms((all) => keep(Object.fromEntries(Object.entries(all).filter(([id]) => !ids.includes(id))))),
+  }
+}

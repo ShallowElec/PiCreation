@@ -3,7 +3,7 @@ import type { Cut, FilmClip, SoundClip } from '@picreation/kernel/shared/timelin
 import { reviewFrame, type Episode, type Review } from '@picreation/kernel/shared/film'
 import { randomId } from '../bridge'
 import { SidePanel } from '../chrome/SidePanel'
-import { useUnsent } from '../panels'
+import { useForms, useUnsent } from '../panels'
 import type { Store } from '../store'
 import { timecode } from './assemble'
 import './versions.css'
@@ -98,7 +98,7 @@ const formatDate = (value: number) =>
   new Date(value).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 const reviewLabel: Record<Review['status'], string> = { open: '待修改', changed: '待复核', approved: '已通过' }
 
-const NO_NAMES: Readonly<Record<string, { name: string; language: string }>> = {}
+const NO_COMMENT = { text: '', time: 0 }
 
 export function Versions({
   store,
@@ -123,27 +123,24 @@ export function Versions({
   onClose(): void
 }) {
   const active = episode.cuts.find((cut) => cut.id === episode.activeCut)!
-  /** The names typed for the cuts, by their ids. */
-  const [drafts, setDrafts] = useUnsent(store, `cut names ${episode.id}`, NO_NAMES)
+  const names = useForms<{ name: string; language: string }>(store, `cut names ${episode.id}`)
   const [compareId, setCompareId] = useState(() => episode.cuts.find((cut) => cut.id !== active.id)?.id ?? active.id)
   const [scope, setScope] = useState<ReviewScope>('current')
-  const [comment, setComment] = useUnsent(store, `comment ${episode.id}`, '')
+  /** A comment stays at the time its words were begun, wherever the playhead goes while they are written. */
+  const [comment, setComment] = useUnsent(store, `comment ${episode.id}`, NO_COMMENT)
   const [assignee, setAssignee] = useUnsent(store, `assignee ${episode.id}`, '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const draft = drafts[active.id] ?? { name: active.name, language: active.language ?? '' }
+  const named = { name: active.name, language: active.language ?? '' }
+  const draft = names.filled(active.id, named)
+  const here = frame / active.fps
+  const at = comment.text ? reviewFrame(comment, active.fps) : frame
 
   useEffect(() => {
     if (!episode.cuts.some((cut) => cut.id === compareId)) setCompareId(episode.cuts.find((cut) => cut.id !== active.id)?.id ?? active.id)
   }, [active.id, compareId, episode.cuts])
 
-  const changeDraft = (next: Partial<{ name: string; language: string }>) =>
-    setDrafts((all) => ({ ...all, [active.id]: { ...draft, ...next } }))
-  const clearDraft = (id: string) =>
-    setDrafts((all) => {
-      const { [id]: _, ...rest } = all
-      return rest
-    })
+  const changeDraft = (next: Partial<typeof named>) => names.fill(active.id, named, next)
 
   const save = async (next: Episode) => {
     if (readOnly || saving) return false
@@ -172,7 +169,7 @@ export function Versions({
     if (!trimmed) return setError('请输入版本名称')
     const copy: Cut = { ...active, id: randomId(), name: trimmed, ...(draft.language.trim() ? { language: draft.language.trim() } : {}) }
     if (await save({ ...episode, cuts: [...episode.cuts, copy], activeCut: copy.id })) {
-      clearDraft(active.id)
+      names.drop(active.id)
       setCompareId(active.id)
     }
   }
@@ -189,25 +186,25 @@ export function Versions({
         ),
       })
     )
-      clearDraft(active.id)
+      names.drop(active.id)
   }
   const compare = episode.cuts.find((cut) => cut.id === compareId) ?? active
   const differences = useMemo(() => compareCuts(active, compare), [active, compare])
   const reviews = episode.reviews.filter((review) => scope === 'all' || review.cutId === active.id)
   const addReview = async () => {
-    const text = comment.trim()
+    const text = comment.text.trim()
     if (!text) return setError('请输入审阅意见')
     const review: Review = {
       id: randomId(),
       cutId: active.id,
       created: Date.now(),
-      time: frame / active.fps,
+      time: comment.time,
       text,
       author,
       assignee: assignee.trim(),
       status: 'open',
     }
-    if (await save({ ...episode, reviews: [...episode.reviews, review] })) setComment('')
+    if (await save({ ...episode, reviews: [...episode.reviews, review] })) setComment(NO_COMMENT)
   }
   const updateReview = async (review: Review, status: Review['status']) => {
     await save({ ...episode, reviews: episode.reviews.map((item) => (item.id === review.id ? { ...item, status } : item)) })
@@ -325,10 +322,13 @@ export function Versions({
           </div>
           <textarea
             aria-label="审阅意见"
-            value={comment}
+            value={comment.text}
             disabled={readOnly || saving}
             placeholder={`在 ${timecode(frame, active.fps)} 添加意见`}
-            onChange={(event) => setComment(event.currentTarget.value)}
+            onChange={(event) => {
+              const text = event.currentTarget.value
+              setComment(text ? { text, time: comment.text ? comment.time : here } : NO_COMMENT)
+            }}
           />
           <label>
             指派
@@ -340,14 +340,16 @@ export function Versions({
               onChange={(event) => setAssignee(event.currentTarget.value)}
             />
           </label>
-          <button
-            type="button"
-            className="film-versions-request"
-            disabled={readOnly || saving || !comment.trim()}
-            onClick={() => void addReview()}
-          >
-            请求修改
-          </button>
+          <div className="film-versions-actions">
+            <button type="button" disabled={readOnly || saving || !comment.text.trim()} onClick={() => void addReview()}>
+              在 {timecode(at, active.fps)} 请求修改
+            </button>
+            {at !== frame && (
+              <button type="button" disabled={readOnly || saving} onClick={() => setComment({ ...comment, time: here })}>
+                改到 {timecode(frame, active.fps)}
+              </button>
+            )}
+          </div>
           {reviews.length === 0 ? (
             <p className="film-versions-empty">还没有审阅意见</p>
           ) : (

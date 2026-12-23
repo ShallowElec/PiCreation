@@ -127,6 +127,46 @@ it('a material changed and not saved is as it was typed when the panel is opened
   expect(page.valueOf('防波堤 名称')).toBe('防波堤')
 })
 
+it('saves of a material only what was changed, over what someone else changed since', async () => {
+  const { props, onChange, page } = render()
+  await page.click('展开管理器')
+  await page.click('编辑 防波堤')
+  await page.type('防波堤 合集', '开场')
+  const [material] = film.materials
+  const theirs = { ...material!, source: { ...material!.source, name: '退潮' }, tags: ['海边', '夜景'] }
+  page.show(<Library {...props} film={{ ...film, materials: [theirs] }} />)
+  const shown = ['名称', '标签', '合集'].map((field) => page.valueOf(`退潮 ${field}`))
+  await page.click('保存')
+  const change = onChange.mock.lastCall![0] as (film: OpenFilm) => OpenFilm
+  expect([shown, change({ ...film, materials: [theirs] }).materials]).toEqual([
+    ['退潮', '海边，夜景', '开场'],
+    [{ ...theirs, collection: '开场' }],
+  ])
+})
+
+it('keeps no form in which nothing is changed, though it stays open', async () => {
+  const { props, page } = render()
+  await page.click('展开管理器')
+  await page.click('编辑 防波堤')
+  await page.type('防波堤 名称', '夜晚防波堤')
+  await page.type('防波堤 名称', '防波堤')
+  expect([props.store.state.unsent, page.valueOf('防波堤 名称')]).toEqual([{}, '防波堤'])
+})
+
+it('takes no words in a material’s form while it is saved, which would be lost', async () => {
+  const { promise, resolve } = Promise.withResolvers<boolean>()
+  const { page } = render({ onChange: () => promise })
+  await page.click('展开管理器')
+  await page.click('编辑 防波堤')
+  const names = ['名称', '标签', '合集', '来源'].map((field) => `防波堤 ${field}`)
+  const open = () => page.tagged('input').filter((field) => names.includes(field['aria-label']!) && !('readOnly' in field)).length
+  const before = open()
+  await page.click('保存')
+  const saving = open()
+  await page.settle(() => resolve(false))
+  expect([before, saving, open()]).toEqual([4, 0, 4])
+})
+
 it('shows each unfiled canvas result once with its name, preview and canvas origin', async () => {
   const canvas = `${'b'.repeat(64)}.png`
   const video = `${'c'.repeat(64)}.mp4`

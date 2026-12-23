@@ -402,7 +402,7 @@ export function openFilm(film: Film, opened: Opened): OpenFilm {
 }
 
 /** The frame a comment is on in its cut, which runs at `fps`. */
-export const reviewFrame = ({ time }: Review, fps: number): number => Math.round(time * fps)
+export const reviewFrame = ({ time }: Pick<Review, 'time'>, fps: number): number => Math.round(time * fps)
 
 export const activeEpisode = (film: OpenFilm) => film.episodes.find((e) => e.id === film.activeEpisode)!
 export const activeCut = (episode: Episode) => episode.cuts.find((c) => c.id === episode.activeCut)!

@@ -247,15 +247,15 @@ it('allows ignoring the selected proposal shot and disables actions when none ar
   expect(onChange).toHaveBeenCalledTimes(1)
 })
 
-/** 剧本 of an episode with one version and one draft kept, whose kernel stores what it is sent once it is let (`answer`). */
-function scriptPage() {
+/** 剧本 of an episode with one version and one draft of `shots` kept, whose kernel stores what it is sent once it is let (`answer`). */
+function scriptPage(shots = suggestion.shots) {
   const told = (script: string) => ({ title: '', script, shots: [] })
   const kept = { id: 'v1', name: '第一版', created: 1, story: told('灯塔。') }
   const one = {
     ...emptyEpisode('one', '第 1 集'),
     story: told('灯塔亮了。'),
     history: [kept],
-    suggestions: [{ ...suggestion, source: '灯塔' }],
+    suggestions: [{ ...suggestion, source: '灯塔', shots }],
   }
   const film: Film = { ...readFilm({}).film, episodes: [one] }
   const session = {
@@ -283,7 +283,14 @@ function scriptPage() {
     await answered
     return write(args as FilmEdit)
   })
-  return { store, answer, stored: () => readFilm(store.state.doc.nodes).film.episodes[0]! }
+  const stored = () => readFilm(store.state.doc.nodes).film.episodes[0]!
+  /** Someone else changes the draft. */
+  const theirs = (draft: Partial<typeof suggestion>) => {
+    const { film } = readFilm(store.state.doc.nodes)
+    const suggestions = [{ ...stored().suggestions![0]!, ...draft }]
+    write(filmEdit(film, { ...film, episodes: [{ ...stored(), suggestions }] }, store.state.doc.nodes, 2))
+  }
+  return { store, answer, stored, theirs }
 }
 
 it.each<[string, string, string[], [script: string, shots: number]]>([
@@ -308,4 +315,22 @@ it.each<[string, string, string[], [script: string, shots: number]]>([
   expect([story.script, story.shots.length, history.at(-1)?.story.script]).toEqual([...left, typed])
   expect([page.valueOf('剧本'), readOnly(), page.said().includes('正在保存')]).toEqual([left[0], false, false])
   expect(page.tagged('div').filter((div) => div.role === 'alert')).toEqual([])
+})
+
+it.each<[string, string, (shots: number) => string, [candidate: object[], shots: string[]]]>([
+  ['保存修改', '海上的录音', () => '保存修改', [[{ title: '海上的录音', notes: '只留最后一镜。', shots: [{ id: 'c' }] }], []]],
+  ['追加', '海上的录音', (shots) => `追加 ${shots} 镜`, [[], ['船来了。']]],
+])('%s goes by what someone else left of a draft being changed here', async (_, title, button, left) => {
+  const shots = ['a', 'b', 'c'].map((id) => ({ ...suggestion.shots[0]!, id, source: '' }))
+  const { store, answer, stored, theirs } = scriptPage(shots)
+  answer()
+  const page = mount(<StoryEditor store={store} mode="script" />)
+  await page.click('版本与建议1')
+  await page.type('候选名称', title)
+  await page.type('候选镜头 3 画面', '船来了。')
+  await page.settle(() => theirs({ notes: '只留最后一镜。', shots: [shots[2]!] }))
+  await page.click(button(1))
+  await page.settle()
+  const { suggestions = [], story } = stored()
+  expect([suggestions, story.shots.map(({ action }) => action)]).toMatchObject(left)
 })
