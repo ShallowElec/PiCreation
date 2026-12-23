@@ -576,6 +576,21 @@ it('neither sends text that is being composed nor shows what others wrote until 
   expect(storyIn(page.read().film).shots[1]!.action).toBe('起雾了')
 })
 
+it('shows a text as it is composed, also where that ends a question, and what others wrote in it once it is done', async () => {
+  const page = open()
+  page.disconnect()
+  await page.edit(written('灯塔灭了。'))
+  page.others(written('灯塔闪着。'))
+  page.connect()
+  const asked = page.read().asked.length
+  heard.get('compositionstart')!({ target: { isConnected: true } })
+  await page.edit(written('灯塔亮了。'))
+  expect([asked, page.read().asked.length, storyIn(page.read().film).script]).toEqual([1, 0, '灯塔亮了。'])
+  heard.get('compositionend')!({})
+  await page.pass()
+  expect([storyIn(page.read().film).script, page.read().status]).toEqual(['灯塔闪着。', 'saved'])
+})
+
 it('saves what was typed after its page was left', async () => {
   const page = open()
   await page.edit(written('灯塔灭了。'))

@@ -280,7 +280,11 @@ class Writer {
     delete this.composition
     // An answer that waited is taken in ahead of what others wrote: it tells what that was made of.
     if (this.goOn) this.goOn()
-    else this.sync()
+    else {
+      this.lay()
+      this.publish()
+      this.sync()
+    }
   }
 
   /** Resolves once no text is being composed. */
@@ -358,6 +362,8 @@ class Writer {
       else this.edits.push(edit)
     }
     this.lay()
+    // A key can end a question, which lets the others' words in: not under text that is being composed.
+    if (this.composing) this.over = new Map([...this.over, ...[...writes].map(([id, { mine }]) => [id, mine] as const)])
     this.publish()
     void this.save()
     return true
