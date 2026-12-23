@@ -27,6 +27,8 @@ const platform = {
   cancels: 0,
   /** Where every job stands. */
   says: 'running' as 'running' | 'completed',
+  /** How often it was asked where a job stands. */
+  looks: 0,
   /** How many of the next looks at a job end the plugin's process. */
   crashes: 0,
   /** It ends a job it is asked to. */
@@ -128,6 +130,7 @@ beforeEach(async () => {
     else if (of === 'made') answer(made(id === 'video'))
     else if (!platform.knows) answer({ error: 'no such job' }, 404)
     else {
+      platform.looks++
       const crashes = platform.crashes > 0
       if (crashes) platform.crashes--
       answer({ status: crashes ? 'crash' : cancelled.has(id) ? 'cancelled' : id === `j${platform.stuck}` ? 'running' : platform.says })
@@ -961,15 +964,27 @@ it('a run weighed at nothing, as it waits for a lost job, orders none when that 
   await arrived('picture', other, 2)
 }, 60_000)
 
-it('a job at a platform runs on when the plugin of its edit step stops, and the step takes what it made once that is back', async () => {
-  const id = await ordered('step')
-  await kernel.enablePlugin('picreation.step-instruct', false)
-  await lost(id)
-  platform.says = 'completed'
-  await kernel.enablePlugin('picreation.step-instruct', true)
-  await arrived('step', id)
-  expect(platform.cancels).toBe(0)
-}, 60_000)
+it.each([
+  ['its order is on its way', true],
+  ['the platform makes it', false],
+])(
+  'a job runs on when the plugin of its edit step stops while %s, and the step takes what it made once that is back',
+  async (_, early) => {
+    const { promise, resolve } = Promise.withResolvers<void>()
+    if (early) platform.held = promise
+    const id = await add('step')
+    await kernel.runSteps(id)
+    await soon(async () => expect(early ? platform.orders : platform.looks).toBeGreaterThan(0))
+    await kernel.enablePlugin('picreation.step-instruct', false)
+    resolve()
+    await soon(async () => expect((await open())[0]).toMatchObject({ status: 'lost', reconnects: true }))
+    platform.says = 'completed'
+    await kernel.enablePlugin('picreation.step-instruct', true)
+    await arrived('step', id)
+    expect(platform.cancels).toBe(0)
+  },
+  60_000,
+)
 
 it.each([
   ['stopped', new PluginGone('「云平台」意外退出，正在重新启动')],
