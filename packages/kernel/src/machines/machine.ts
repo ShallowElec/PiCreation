@@ -839,9 +839,27 @@ export class Machine {
    */
   async close(): Promise<void> {
     this.#closing = true
-    await this.#billing.settle()
-    this.#saveSession()
+    await this.#settle()
     await this.stop()
+  }
+
+  /** Charges what is owed, connected or not: the machine may have been given back, and never connect again. */
+  async settleOwed(): Promise<void> {
+    if (this.#billing.owed.length) await this.#settle()
+  }
+
+  /** Charges the standing time not yet charged and what is owed. */
+  #settle(): Promise<void> {
+    return this.#savedAround(this.#billing.settle())
+  }
+
+  /**
+   * Saves the session without what `charging` charges, then what of that could not be charged, as owed. Not only once it
+   * is done: a crash meanwhile loses the charge rather than make it twice.
+   */
+  #savedAround(charging: Promise<void>): Promise<void> {
+    this.#saveSession()
+    return charging.then(() => this.#saveSession())
   }
 
   /** Keeps the session as it is now in the saved record, or none once it ended, and what is owed. */
@@ -1259,13 +1277,11 @@ export class Machine {
     // One the kernel left open was up through the gap, which is standing time charged now.
     const resumed = this.#billing.info() !== undefined
     this.#billing.begin()
-    // Saved once charged, so a crash after it neither loses the gap nor charges it again.
-    const settled = () => void this.#billing.settle().then(() => this.#saveSession())
-    if (resumed || this.#billing.owed.length) settled()
+    if (resumed || this.#billing.owed.length) void this.#settle()
     else this.#saveSession()
     this.#capCheck()
     this.#increments = setInterval(() => {
-      settled()
+      void this.#settle()
       this.#capCheck()
     }, INCREMENT_MS)
     this.#increments.unref()
@@ -1465,11 +1481,7 @@ export class Machine {
   /** Ends the session at `at`, charging what is left of it. */
   #endSession(at: number): Promise<void> {
     clearInterval(this.#increments)
-    const ended = this.#billing.end(at)
-    // Dropped before its last charge is done: a crash meanwhile loses that charge rather than make it twice.
-    this.#saveSession()
-    // Unless it could not be made: then it is owed.
-    return ended.then(() => this.#saveSession())
+    return this.#savedAround(this.#billing.end(at))
   }
 
   /**

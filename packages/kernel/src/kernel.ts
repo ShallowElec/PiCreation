@@ -1353,6 +1353,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     opened.renameModels()
     opened.fillRefs(backends.info(OWNER), library.list())
     void carried.ensure()
+    void machines.settleOwed()
     await other?.close()
     if (unlock) await before?.unlock()
     await projects.opened(dir, account)

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { BackendCatalog, Cost, JobState, Made } from '@picreation/plugin-api'
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { APP_NODE_TYPES } from '../appManifest'
 import { OWNER } from '../auth'
 import { Backends, type BackendCalls, type GenerateHooks, type Job, type RunProgress } from '../backend'
@@ -161,6 +161,8 @@ interface Client {
   refuse: boolean
   /** Holds each answer of the spend gate until it settles, and how many it let through. */
   hold: Promise<void> | undefined
+  /** What each of its charges waits for before it is in the ledger. */
+  slow: Promise<void> | undefined
   approved: number
   /** The standing time charged, to which project. */
   charged: { project: string | undefined; title: string; cost: Cost[] }[]
@@ -234,6 +236,7 @@ async function client(data?: string, enabled = () => true, server?: { url: strin
     mirrors: () => made.mirrors,
     project: () => made.project,
     charge: async (project, spend) => {
+      await made.slow
       if (made.full) throw new Error('ENOSPC')
       made.charged.push({ project, title: spend.title, cost: (await spend.spend()) ?? [] })
     },
@@ -285,6 +288,7 @@ async function client(data?: string, enabled = () => true, server?: { url: strin
     parts: [],
     refuse: false,
     hold: undefined,
+    slow: undefined,
     approved: 0,
     charged: [],
     full: false,
@@ -1088,6 +1092,53 @@ it('charges what a session ended owing once the next kernel connects the machine
     vi.useRealTimers()
     await liar.close()
   }
+})
+
+/** A client with a machine it owes an hour's standing time of, ¥6, on a disk full as it was disconnected. */
+async function owing(): Promise<{ first: Client; id: string }> {
+  const HOUR = 60 * 60_000
+  vi.useFakeTimers({ toFake: ['Date'], now: 0 })
+  const liar = await lyingWorker([])
+  onTestFinished(async () => {
+    vi.useRealTimers()
+    await liar.close()
+  })
+  relay = await startRelay(Number(new URL(liar.url).port))
+  const first = await client()
+  const { id } = await billedMachine(first)
+  await reaches(first, id, 'connected')
+  vi.setSystemTime(HOUR)
+  liar.send('idle', { since: 1, shutdownAt: null })
+  await vi.waitFor(() => expect(first.machines.list()[0]?.idle?.since).toBe(1), WAIT)
+  first.full = true
+  await first.machines.disconnect(id)
+  return { first, id }
+}
+
+/** What the file of `c` says it owes for its first machine. */
+const owedIn = async (c: Client) =>
+  (JSON.parse(await readFile(join(c.folder, 'machines.json'), 'utf8')) as { machines: MachineRecord[] }).machines[0]?.owed?.map(
+    ({ cost }) => cost.amount,
+  )
+
+it('no longer has what a machine owes in its file while that is charged, as a crash then would charge it again', async () => {
+  const { first } = await owing()
+  await vi.waitFor(async () => expect(await owedIn(first)).toEqual([expect.closeTo(6, 1)]), WAIT)
+  const { promise, resolve } = Promise.withResolvers<void>()
+  Object.assign(first, { full: false, slow: promise })
+  const charged = first.machines.settleOwed()
+  await vi.waitFor(async () => expect(await owedIn(first)).toBeUndefined(), WAIT)
+  expect(first.charged).toEqual([])
+  resolve()
+  await charged
+  expect(first.charged.map((charge) => charge.cost[0]?.amount)).toEqual([expect.closeTo(6, 1)])
+})
+
+it('charges what a machine that was given back owes as it is removed', async () => {
+  const { first, id } = await owing()
+  first.full = false
+  await first.machines.remove(id)
+  expect(first.charged.map((charge) => charge.cost[0]?.amount)).toEqual([expect.closeTo(6, 1)])
 })
 
 it('continues the session of a machine after the kernel crashed, charging only the time since its last increment', async () => {
