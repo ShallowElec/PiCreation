@@ -14,11 +14,12 @@
  * (`captureDownload`).
  */
 import { join } from 'node:path'
-import { BaseWindow, dialog, ipcMain, session, shell, WebContentsView, type Session, type WebContents } from 'electron'
+import { BaseWindow, dialog, ipcMain, session, WebContentsView, type Session, type WebContents } from 'electron'
 import type { Calls } from '@picreation/kernel/shared/api'
 import { downloadSaid, onHosts, type SiteAnswer, type SiteOffer, type SiteShellRule } from '@picreation/kernel/shared/sites'
 import { siteChannels, type SiteNote } from '../shared/site'
 import { siteBarChannels, type SiteBarState, type SiteNavigation } from '../shared/siteBar'
+import { openOutside } from './outside'
 import { menuOf, navKey, pickOf, typedAddress, windowTitle } from './siteControls'
 import { capturedDownload, cookieHeader, listedFile, mayNavigate, mayRedirect, windowAnswer } from './siteGuard'
 
@@ -253,7 +254,7 @@ export function siteBrowser(kernel: SiteKernel) {
     const leave = (url: string) => {
       if (!url.startsWith('https://') || Date.now() - left < 1000) return
       left = Date.now()
-      void shell.openExternal(url)
+      openOutside(url, window)
     }
     /** Where the page is and where it can go, for the bar. */
     const tell = () => {

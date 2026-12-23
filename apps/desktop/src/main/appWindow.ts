@@ -15,6 +15,7 @@ interface Replaceable {
 export class AppWindow<W extends Replaceable> {
   #window: W | null = null
   #shown: Shown = { page: 'local', origin: '' }
+  #blank: W | null = null
   #latest = 0
 
   /** The window, unless it is gone. */
@@ -25,6 +26,16 @@ export class AppWindow<W extends Replaceable> {
   /** What the window shows, whose page alone its calls are taken from. */
   get shown(): Shown {
     return this.#shown
+  }
+
+  /** Notes that the page of `window` did not load, as when its kernel ended meanwhile. */
+  notLoaded(window: W): void {
+    this.#blank = window
+  }
+
+  /** Whether the window stands there without its page. */
+  get blank(): boolean {
+    return this.#blank !== null && this.#blank === this.window
   }
 
   /** Whether `window` is the app's window still, not one a move replaced. */
