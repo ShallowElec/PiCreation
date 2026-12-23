@@ -5,100 +5,148 @@ import {
   emptyEpisode,
   filmEdit,
   filmId,
-  filmName,
   filmPlace,
   filmRecords,
   openFilm,
   readFilm,
   type OpenFilm,
 } from '@picreation/kernel/shared/film'
-import type { FilmType } from '@picreation/kernel/shared/nodeTypes'
-import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
-import { send } from '../actions/commands'
-import { holds, type State, type Store } from '../store'
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
+import { api } from '../bridge'
+import { holds, isReloading, noteSending, type State, type Store } from '../store'
+import { toast } from '../toast'
+import { register } from '../unsaved'
+import { keepCaret } from './caret'
+import { canGo, isTyping, join, lay, madeOn, paramsOf, settle, shownIn, withRecords } from './edits'
+import type { Asked, Edit, Held, Nodes } from './edits'
+import { clashName, recordName } from './names'
 
-type Params = Record<string, unknown>
-type Nodes = Readonly<Record<string, unknown>>
-const paramsOf = (nodes: Nodes, id: string) => (nodes[id] as { params: Params } | undefined)?.params
-const namesOf = (nodes: Nodes, ids: readonly string[]) => filmName(nodes, ids[0]!) + (ids.length > 1 ? `等 ${ids.length} 项` : '')
-
-interface Write {
-  /** The record as the edit leaves it; undefined when the edit removes it. */
-  node: { id: string; type: FilmType; params: Params } | undefined
-  /** What the record may hold without anyone else having changed it: what the edit was made on, and what it was sent as. */
-  on: (Params | undefined)[]
-}
-
-/** The records an edit changed, which are saved or refused as one. */
-interface Edit {
-  writes: Map<string, Write>
-  /** Why the project refused it. It then stays over the project's version until the person lets it go. */
-  refused?: string
-}
+/** How long typing waits for the next key, and at most, before it is saved, in ms. */
+const [PAUSE, LONGEST_PAUSE] = [350, 2000]
+/** How long a save that failed waits to be tried again, at first and at most, in ms: each time twice as long. */
+const [RETRY, LONGEST_RETRY] = [1000, 60_000]
+/** How long the toast that offers what was given up shows, in ms. */
+const GIVEN_UP_MS = 10_000
 
 interface Work {
-  /** The project's film, with the edits not saved yet over it and what this page has open. */
+  /** The project's film with the edits not saved yet made on it, and what this page has open. */
   film: OpenFilm
   /** The records it was read from, so what an edit of it was made on is known. */
   nodes: Nodes
-  status: 'saved' | 'saving' | 'failed' | 'conflict'
+  status: 'saved' | 'saving' | 'offline' | 'failed' | 'conflict'
   error: string
-  /** The records that take no edit now: those of a refused edit, and those the page cannot read. */
+  /** Where someone else changed the same as an edit that waits: the person is to say what stands there. */
+  asked: readonly Asked[]
+  /** The records that take no edit, as the page cannot read them. */
   closed: ReadonlySet<string>
 }
 
+/** The names of records in a message, the first few of many. */
+const listed = (nodes: Nodes, ids: readonly string[]): string =>
+  ids
+    .slice(0, 3)
+    .map((id) => recordName(nodes, id))
+    .join('、') + (ids.length > 3 ? `等 ${ids.length} 项` : '')
+
+/** Whether two sessions are of one project: its kernel names it by a folder, or a server's by its owner and its name. */
+const sameProject = (a: State['project'], b: State['project']) =>
+  a.dir || b.dir ? a.dir === b.dir : a.owner === b.owner && a.name === b.name
+
 /**
- * The page's edits of the film on their way to the project. They show at once, over the project's own records, while the
- * rest of the film goes on following the project; they are sent one after another. One that someone else was quicker to
- * change a record of is refused and kept, and holds back only what else changes the same records.
+ * The page's one writer of the film, script and shots among it, which outlives the page's parts. What a person does
+ * shows at once and is kept as a change (`edits.ts`): it is made on whatever the project holds by now, and saved as such.
+ * So nothing others do, no lost answer and no kernel that starts again is a reason to refuse it. Only where someone else
+ * changed the same, that part of it waits for the person.
  */
-class Editor {
+class Writer {
   private readonly store: Store
-  private edits: Edit[] = []
-  /** The edit being sent, which later ones no longer join. */
-  private sending?: Edit
+  private readonly listeners = new Set<() => void>()
+  /** What is not known to be in the project, the oldest first. */
+  private readonly edits: Edit[] = []
+  /** The records those write, with them made on them. */
+  private over: ReadonlyMap<string, Held> = new Map()
+  /** The page's copy of the project as far as it is taken in: not while text is being composed, which it would tear apart. */
+  private seen: State
+  private value?: Work
+  private composition?: { field: Node }
   private saving?: Promise<void>
-  private error = ''
-  private documentId = ''
-  private seen!: State
-  private value: Work
-  private notify?: () => void
+  private timer?: ReturnType<typeof setTimeout>
+  /** How often in a row a save failed, and whether the project said so or nothing was heard of it. */
+  private failed = 0
+  private trouble?: 'failed' | 'offline'
+  /** Why the last edit was not taken. */
+  private refused = ''
+  private forget?: () => void
 
   constructor(store: Store) {
     this.store = store
-    this.value = this.read()
+    this.seen = store.state
+    store.subscribe(this.sync)
+    window.addEventListener('compositionstart', ({ target }) => {
+      this.composition = { field: target as Node }
+    })
+    window.addEventListener('compositionend', () => {
+      const ended = this.composition
+      // What was composed can come after this event.
+      setTimeout(() => this.composition === ended && this.composed())
+    })
+    window.addEventListener('beforeunload', (event) => {
+      if (this.edits.length === 0 || isReloading()) return
+      void this.flush()
+      event.preventDefault()
+      event.returnValue = true
+    })
   }
 
-  snapshot = () => this.value
+  subscribe = (notify: () => void) => {
+    this.listeners.add(notify)
+    this.keepOpen()
+    return () => void this.listeners.delete(notify)
+  }
+
+  snapshot = (): Work => (this.value ??= this.read())
 
   private read(): Work {
-    const { doc, opened, documentId } = (this.seen = this.store.state)
-    if (this.edits.length === 0) this.documentId = documentId
-    const nodes: Record<string, unknown> = { ...doc.nodes }
-    for (const { writes } of this.edits)
-      for (const [id, { node }] of writes) {
-        if (node) nodes[id] = node
-        else delete nodes[id]
-      }
+    const { doc, opened, online } = this.seen
+    const nodes = withRecords(doc.nodes, this.over)
     const { film, unreadable } = readFilm(nodes)
-    const refused = this.edits.filter((edit) => edit.refused)
+    const asked = this.edits.flatMap(({ clashes }) => clashes ?? [])
+    const status = asked.length ? 'conflict' : !this.edits.length ? 'saved' : !online ? 'offline' : (this.trouble ?? 'saving')
+    const says = {
+      conflict: () => (asked.length > 1 ? `${asked.length} 处两边都改了` : `${clashName(nodes, asked[0]!)} 两边都改了`),
+      offline: () => '未连接，改动已保留',
+      failed: () => '保存失败，请重试',
+      saving: () => '',
+      saved: () => '',
+    }
     return {
       film: openFilm(film, opened),
       nodes,
-      status: refused.length ? 'conflict' : this.error ? 'failed' : this.edits.length ? 'saving' : 'saved',
-      error: refused[0]?.refused ?? (this.error || (unreadable.length ? `无法读取${namesOf(nodes, unreadable)}` : '')),
-      closed: new Set([...refused.flatMap((edit) => [...edit.writes.keys()]), ...unreadable]),
+      status,
+      error: says[status]() || this.refused || (unreadable.length ? `无法读取${listed(nodes, unreadable)}` : ''),
+      asked,
+      closed: new Set(unreadable),
     }
   }
 
   private publish() {
-    this.value = this.read()
-    if (!this.notify) return
-    this.notify()
-    const { opened } = this.store.state
-    const { id, activeCut } = activeEpisode(this.value.film)
-    // Someone's undo can take away what is open. The first is what is open from then on, so that bringing the other back
-    // does not turn the page under the person's hands.
+    delete this.value
+    if (!this.edits.length) {
+      this.forget?.()
+      delete this.forget
+    } else this.forget ??= register({ save: this.leftover })
+    for (const notify of [...this.listeners]) notify()
+    this.keepOpen()
+  }
+
+  /**
+   * Someone's undo can take away what is open. The first is what is open from then on, so that bringing the other back
+   * does not turn the page under the person's hands.
+   */
+  private keepOpen() {
+    if (!this.listeners.size) return
+    const { opened } = this.seen
+    const { id, activeCut } = activeEpisode(this.snapshot().film)
     if ((opened.episode ?? id) !== id || (opened.cuts[id] ?? activeCut) !== activeCut) this.show(id, activeCut)
   }
 
@@ -106,119 +154,178 @@ class Editor {
     this.store.set({ opened: { episode, cuts: { ...this.store.state.opened.cuts, [episode]: cut } } })
   }
 
-  subscribe = (notify: () => void) => {
-    this.notify = notify
-    const sync = () => {
-      const { doc, opened } = this.store.state
-      if (doc !== this.seen.doc || opened !== this.seen.opened) this.publish()
+  /** Goes on with what the page's copy of the project holds by now. */
+  private readonly sync = () => {
+    if (!this.composing) this.takeIn()
+    if (this.edits.length > 0) void this.save()
+  }
+
+  private takeIn() {
+    const [before, now] = [this.seen, this.store.state]
+    this.seen = now
+    const anew = now.documentId !== before.documentId
+    if (anew && !sameProject(now.project, before.project) && this.edits.length) {
+      this.edits.length = 0
+      toast('项目已切换，未保存的改动已丢弃')
     }
-    const off = this.store.subscribe(sync)
-    this.publish()
-    return () => {
-      off()
-      delete this.notify
-    }
+    // A kernel that started again counts its revisions anew.
+    if (anew) for (const edit of this.edits) delete edit.landed
+    if (anew || (now.online && !before.online)) this.hurry()
+    if (anew || now.doc !== before.doc) {
+      this.lay()
+      keepCaret(() => this.publish())
+    } else if (now.opened !== before.opened || now.online !== before.online) this.publish()
+  }
+
+  private lay() {
+    this.over = lay(this.edits, this.seen.doc.nodes, this.seen.rev)
+  }
+
+  /** Whether text is being composed. A field that left the page meanwhile says no end to it. */
+  private get composing(): boolean {
+    return !!this.composition?.field.isConnected
+  }
+
+  private composed() {
+    delete this.composition
+    this.sync()
+  }
+
+  /** Has everything that waits go now. */
+  private hurry() {
+    this.failed = 0
+    for (const edit of this.edits) edit.due = 0
   }
 
   /**
    * Takes an edit: the film made of the one `from` shows, or what to make of the film as it is now. What it opens, anyone
-   * may; what it changes needs `edit`. Resolves with whether the project has it.
+   * may; what it changes needs `edit`. Resolves with whether it was taken: then it shows, and is saved as soon as it can be.
    */
-  change = async (next: OpenFilm | ((film: OpenFilm) => OpenFilm), from = this.value): Promise<boolean> => {
-    if (typeof next === 'function') return this.change(next(this.value.film))
+  change = async (next: OpenFilm | ((film: OpenFilm) => OpenFilm), from = this.snapshot()): Promise<boolean> => {
+    if (typeof next === 'function') return this.change(next(this.snapshot().film))
     const { put, remove } = filmEdit(from.film, next, from.nodes, Date.now())
-    const writes = new Map<string, Write>()
-    for (const { id, params } of put) writes.set(id, { node: { id, type: filmPlace(id)!.type, params }, on: [paramsOf(from.nodes, id)] })
-    for (const id of remove) writes.set(id, { node: undefined, on: [paramsOf(from.nodes, id)] })
-    const ids = [...writes.keys()]
-    if (ids.length) {
-      if (!holds(this.store.state, 'edit') || ids.some((id) => this.value.closed.has(id))) return false
-      for (const { node } of writes.values()) {
-        const issues = node && filmRecords[node.type].safeParse(node.params).error?.issues
-        if (issues) return this.fail(issues[0]?.message ?? '请检查影片设置')
-      }
-      this.join(writes)
-      this.publish()
-    }
+    const made = [...put, ...remove.map((id) => ({ id, params: undefined }))]
+    if (made.length && !this.take(made, from.nodes)) return false
     const { id, activeCut } = activeEpisode(next)
     if (id !== from.film.activeEpisode || activeCut !== from.film.episodes.find((e) => e.id === id)?.activeCut) this.show(id, activeCut)
-    if (!ids.length) return true
-    await this.save()
-    return !this.edits.some((edit) => ids.some((id) => edit.writes.has(id)))
+    return true
   }
 
-  /** Adds an edit to those that wait. The ones among them that write its records too become part of it, as one step. */
-  private join(writes: Map<string, Write>) {
-    const waiting = this.edits.filter((edit) => edit !== this.sending && [...writes.keys()].some((id) => edit.writes.has(id)))
-    const joined = new Map<string, Write>()
-    for (const [id, { node, on }] of [...waiting.flatMap((edit) => [...edit.writes]), ...writes])
-      joined.set(id, { node, on: joined.get(id)?.on ?? on })
-    this.edits = [...this.edits.filter((edit) => !waiting.includes(edit)), { writes: joined }]
+  /** Takes the records an edit made of those in `from`; whether it may. */
+  private take(made: { id: string; params: Held }[], from: Nodes): boolean {
+    const { nodes, closed } = this.snapshot()
+    if (!holds(this.store.state, 'edit') || made.some(({ id }) => closed.has(id))) return false
+    this.refused = ''
+    const writes: Edit['writes'] = new Map()
+    for (const { id, params } of made) {
+      const issues = params && filmRecords[filmPlace(id)!.type].safeParse(params).error?.issues
+      if (issues) {
+        this.refused = issues[0]?.message ?? '请检查影片设置'
+        this.publish()
+        return false
+      }
+      const base = shownIn(nodes, id, params)
+      // What came in since the page showed `from` stays.
+      const mine = nodes === from ? params : madeOn(id, shownIn(from, id, params), params, base)
+      writes.set(id, { base, mine, sent: [] })
+    }
+    const now = Date.now()
+    const edit: Edit = { writes, due: now }
+    if (isTyping(edit)) Object.assign(edit, { since: now, due: now + PAUSE })
+    const last = join(this.edits, edit)
+    if (last) last.due = last.since === undefined ? now : Math.min(edit.due, last.since + LONGEST_PAUSE)
+    else this.edits.push(edit)
+    this.lay()
+    this.publish()
+    void this.save()
+    return true
   }
 
-  /** Whether every edit made is in the project. */
+  /** Saves what waits; whether the project has every edit by then. */
   flush = async (): Promise<boolean> => {
+    const { project } = this.seen
+    this.refused = ''
+    this.hurry()
+    // Who asks for this has left the field it was composed in.
+    this.composed()
     await this.save()
-    return this.edits.length === 0
+    return this.edits.length === 0 && sameProject(project, this.seen.project)
+  }
+
+  /** `flush` for whoever is about to leave this behind: resolves with what is left and why, as a message says it. */
+  private readonly leftover = async (): Promise<string | undefined> => {
+    if (await this.flush()) return undefined
+    const { nodes, status } = this.snapshot()
+    const why = { offline: '未连接', conflict: '两边都改了', failed: '保存失败', saving: '正在保存', saved: '' }[status]
+    return `${listed(nodes, [...new Set(this.edits.flatMap(({ writes }) => [...writes.keys()]))])}：${why}`
   }
 
   private save(): Promise<void> {
     return (this.saving ??= this.send())
   }
 
-  private fail(error: string) {
-    this.error = error
-    this.publish()
-    return false
+  /** The edit to send now: the oldest that can go, once one of them is due. */
+  private next(): Edit | undefined {
+    if (!this.store.state.online || this.composing || isReloading() || this.edits.some(({ landed }) => landed !== undefined)) return
+    const ready = this.edits.filter(canGo)
+    return ready.some(({ due }) => due <= Date.now()) ? ready[0] : undefined
   }
 
-  /** Sends the edits that wait until none is left, or until one cannot be saved now. */
+  /** Sends what is due, one edit after another. Whatever is due only later, or could not be saved, goes by itself then. */
   private async send(): Promise<void> {
-    // This ends, and clears `saving`, in the very step that finds nothing left to send: an edit made after it starts anew.
+    clearTimeout(this.timer)
+    // This ends, and clears `saving`, in the very step that finds nothing to send: an edit made after it starts anew.
     await Promise.resolve()
-    this.error = ''
     try {
-      for (;;) {
-        this.publish()
-        const edit = this.edits.find((edit) => !edit.refused)
-        if (!edit) return
-        const { online, documentId, doc, rev } = this.store.state
-        if (documentId !== this.documentId) {
-          for (const edit of this.edits) edit.refused = '项目已切换'
-          continue
-        }
-        if (!online) return void this.fail('未连接，已保留改动')
-        // A change the page has seen since, it would write over unasked.
-        const theirs = [...edit.writes].flatMap(([id, { node, on }]) =>
-          [...on, node?.params].some((params) => equal(paramsOf(doc.nodes, id), params)) ? [] : id,
-        )
-        if (theirs.length) {
-          edit.refused = `${namesOf(doc.nodes, theirs)}已在其他窗口修改`
-          continue
-        }
-        this.sending = edit
-        const put = [...edit.writes.values()].flatMap(({ node }) => (node ? { id: node.id, params: node.params } : []))
-        const remove = [...edit.writes].flatMap(([id, { node }]) => (node ? [] : id))
-        const result = await send('film.save', { put, remove }, undefined, rev, documentId)
-        // It may be stored though the answer says it failed, as when the disk is full or the answer is lost.
-        for (const { node, on } of edit.writes.values()) on.push(node?.params)
-        const received = await this.store.received(documentId, result.rev)
-        delete this.sending
-        if (!result.ok && result.code !== 'stale') return void this.fail('保存失败，请重试')
-        if (!received) return void this.fail('未连接，已保留改动')
-        if (result.ok) this.edits = this.edits.filter((other) => other !== edit)
-        // Refused with nothing newer to look at: the revision was of a project open before this one.
-        else if (this.store.state.rev === rev) edit.refused = '项目已切换'
-      }
+      for (let edit = this.next(); edit; edit = this.next()) await this.sendOne(edit)
     } finally {
       delete this.saving
+      const due = Math.min(...this.edits.filter(canGo).map((edit) => edit.due))
+      const wait = due - Date.now()
+      // What is due and cannot go yet, as while text is being composed, is looked at again.
+      if (this.store.state.online && due < Infinity) this.timer = setTimeout(this.sync, wait > 0 ? wait : PAUSE)
     }
   }
 
-  /** Lets the refused edits go for the project's version. */
-  reload = () => {
-    this.edits = this.edits.filter((edit) => !edit.refused)
+  private async sendOne(edit: Edit): Promise<void> {
+    const { documentId, rev } = this.seen
+    for (const write of edit.writes.values()) write.sent.push(write.next)
+    const answer = await noteSending(
+      api.execute({ command: 'film.save', args: { ...edit.goes! }, baseRev: rev, documentId }).catch((error: unknown) => {
+        console.warn('[film] no answer to a save:', error)
+        return { ok: false, code: 'lost', rev: -1 } as const
+      }),
+    )
+    if (answer.ok) {
+      this.failed = 0
+      delete this.trouble
+      if (this.seen.documentId === documentId) edit.landed = answer.rev
+      await this.store.received(documentId, answer.rev)
+      // A save that changed nothing brings no document that would tell.
+      if (edit.landed !== undefined) this.lay()
+    } else {
+      // The project has nothing of an edit it refused as behind, and is ahead of this page; else it may have it.
+      if (answer.code === 'stale') for (const write of edit.writes.values()) write.sent.pop()
+      if (answer.code === 'stale' && answer.rev > rev) await this.store.received(documentId, answer.rev)
+      else {
+        const pause = Math.min(RETRY * 2 ** this.failed++, LONGEST_RETRY)
+        for (const edit of this.edits) edit.due = Date.now() + pause
+        if (answer.code !== 'stale') this.trouble = answer.code === 'lost' ? 'offline' : 'failed'
+      }
+    }
     this.publish()
+  }
+
+  /** Has one's own or the others' value stand at `asked`. What one gives up so can be brought back for a while. */
+  answer = (whose: 'mine' | 'theirs', asked: readonly Asked[]) => {
+    const { nodes: before } = this.snapshot()
+    const ids = [...this.over.keys()]
+    this.over = settle(this.edits, this.seen.doc.nodes, this.seen.rev, asked, whose)
+    this.publish()
+    void this.save()
+    const { nodes } = this.snapshot()
+    const given = ids.map((id) => ({ id, params: paramsOf(before, id) })).filter(({ id, params }) => !equal(params, paramsOf(nodes, id)))
+    if (whose === 'theirs' && given.length) toast('已改用对方的', GIVEN_UP_MS, { label: '撤销', run: () => void this.take(given, nodes) })
   }
 
   /** Opens the episode `id` on this page, making it first when it is given a name; resolves with whether it is open. */
@@ -230,26 +337,33 @@ class Editor {
 
   /** Whether the cut open in `film` still is the one open, and the project has it as it is. */
   isCurrent = (film: OpenFilm): boolean => {
-    const [now, then] = [activeEpisode(this.value.film), activeEpisode(film)]
+    const [now, then] = [activeEpisode(this.snapshot().film), activeEpisode(film)]
     const cut = activeCut(now)
     const id = filmId('cut', now.id, cut.id)
-    return !!this.notify && now.id === then.id && equal(cut, activeCut(then)) && !this.edits.some((edit) => edit.writes.has(id))
+    return now.id === then.id && equal(cut, activeCut(then)) && !this.edits.some((edit) => edit.writes.has(id))
   }
 }
 
+const writers = new WeakMap<Store, Writer>()
+function writerOf(store: Store): Writer {
+  const writer = writers.get(store) ?? new Writer(store)
+  writers.set(store, writer)
+  return writer
+}
+
 export function useFilm(store: Store) {
-  const editor = useMemo(() => new Editor(store), [store])
-  const value = useSyncExternalStore(editor.subscribe, editor.snapshot)
-  const change = useCallback((next: Parameters<Editor['change']>[0]) => editor.change(next, value), [editor, value])
+  const writer = writerOf(store)
+  const value = useSyncExternalStore(writer.subscribe, writer.snapshot)
+  const change = useCallback((next: Parameters<Writer['change']>[0]) => writer.change(next, value), [writer, value])
+  /** Whether what uses this is still on the page, which `isCurrent` answers for. */
+  const here = useRef(false)
   useEffect(() => {
-    const protect = (event: BeforeUnloadEvent) => {
-      if (editor.snapshot().status === 'saved') return
-      event.preventDefault()
-      event.returnValue = true
+    here.current = true
+    return () => {
+      here.current = false
     }
-    window.addEventListener('beforeunload', protect)
-    return () => window.removeEventListener('beforeunload', protect)
-  }, [editor])
-  return { ...value, change, open: editor.open, flush: editor.flush, reload: editor.reload, isCurrent: editor.isCurrent }
+  }, [])
+  const isCurrent = useCallback((film: OpenFilm) => here.current && writer.isCurrent(film), [writer])
+  return { ...value, change, open: writer.open, flush: writer.flush, answer: writer.answer, isCurrent }
 }
 export type FilmEditor = ReturnType<typeof useFilm>

@@ -30,6 +30,7 @@ import { gridNames, howMany } from '../labels'
 import { stepFieldsOf } from '../registry'
 import { holds, noteSending, type Store } from '../store'
 import { dismiss, toast } from '../toast'
+import { saveAll } from '../unsaved'
 import { ASK_TO_EDIT } from '../ui/labels'
 
 /**
@@ -576,17 +577,20 @@ async function undone(store: Store, outcome: UndoOutcome | void): Promise<boolea
   return outcome.ok
 }
 
-/** Undoes the newest step. */
+/** Undoes the newest step, which what is still being typed is until it is saved. */
 export async function undo(store: Store): Promise<void> {
+  await saveAll()
   await undone(store, await noteSending(api.undo().catch(failed)))
 }
 
 /** Undoes the agent's turn `turn` wherever it is in history, leaving later steps; resolves with whether it did. */
 export async function undoTurn(store: Store, turn: string): Promise<boolean> {
+  await saveAll()
   return undone(store, await noteSending(api.undoTurn(turn).catch(failed)))
 }
 
 export async function redo(store: Store): Promise<void> {
+  await saveAll()
   const outcome = await noteSending(api.redo().catch(failed))
   if (outcome?.ok) await showChanged(store, outcome.result as Undone, outcome.rev)
   else if (outcome && outcome.code !== 'nothing_to_redo') toast(explain(outcome, '重做'))

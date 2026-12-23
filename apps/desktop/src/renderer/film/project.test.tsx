@@ -1,4 +1,5 @@
-import type { Session } from '@picreation/kernel/shared/api'
+import { CommandBus, defineCommand, type CommandDef, type ProjectDocument } from '@picreation/core'
+import type { Session, Update } from '@picreation/kernel/shared/api'
 import {
   activeEpisode,
   emptyEpisode,
@@ -12,39 +13,67 @@ import {
 } from '@picreation/kernel/shared/film'
 import { emptyCut } from '@picreation/kernel/shared/timeline'
 import { act } from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { keepOpened, Store } from '../store'
+import { toast } from '../toast'
+import { saveAll } from '../unsaved'
 import { useFilm, type FilmEditor } from './project'
 
-vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: vi.fn(), removeEventListener: vi.fn() })
+/** What the page listens for on the window. */
+const heard = vi.hoisted(() => {
+  const heard = new Map<string, (event: object) => void>()
+  const addEventListener = (type: string, listener: (event: object) => void) => void heard.set(type, listener)
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener, removeEventListener: vi.fn() })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  return heard
 })
-afterEach(() => vi.restoreAllMocks())
+vi.mock('../toast', () => ({ toast: vi.fn() }))
+beforeEach(() => void vi.useFakeTimers())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
 
+const shot = (id: string, action = '') => {
+  return { id, action, number: '', source: '', people: '', scene: '', sound: '', duration: '', references: '', imageIds: [] }
+}
 const twoEpisodes: Film = {
   ...readFilm({}).film,
   episodes: [
-    { ...emptyEpisode('episode-1', '第 1 集'), story: { title: '', script: '灯塔亮了。', shots: [] } },
+    { ...emptyEpisode('episode-1', '第 1 集'), story: { title: '', script: '灯塔亮了。', shots: [shot('s1', '灯亮着'), shot('s2')] } },
     { ...emptyEpisode('two', '第 2 集'), cuts: [emptyCut('cut-1'), emptyCut('cut-2', '预告片')] },
   ],
 }
 const inEpisode = (at: number, change: Partial<Episode>) => (film: Film) => replaceEpisode(film, { ...film.episodes[at]!, ...change })
-/** Names the first cut of the first episode. */
-const named = (name: string) =>
-  function <F extends Film>(film: F): F {
-    const [episode] = film.episodes
-    return replaceEpisode(film, { ...episode!, cuts: [{ ...episode!.cuts[0]!, name }] })
-  }
+const storyIn = (film: Film) => film.episodes[0]!.story
 const nameIn = (film: Film) => film.episodes[0]!.cuts[0]!.name
+/** Names the first cut of the first episode. */
+const named = (name: string) => (film: Film) => inEpisode(0, { cuts: [{ ...film.episodes[0]!.cuts[0]!, name }] })(film)
+const written = (script: string) => (film: Film) => inEpisode(0, { story: { ...storyIn(film), script } })(film)
+/** Has the first episode's shot `id` show `action`. */
+const pictured = (id: string, action: string) => (film: Film) =>
+  inEpisode(0, { story: { ...storyIn(film), shots: storyIn(film).shots.map((shot) => (shot.id === id ? { ...shot, action } : shot)) } })(
+    film,
+  )
 
-/** A page on a project others work in too, whose kernel stores a film record by record and refuses what is behind. */
+const saveFilm = defineCommand({
+  id: 'film.save',
+  title: '编辑影片',
+  effect: 'edit',
+  args: { safeParse: (data: unknown) => ({ success: true, data }) } as unknown as CommandDef<FilmEdit>['args'],
+  run(tx, { put, remove }) {
+    for (const { id, params } of put) tx.put('nodes', { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params })
+    for (const id of remove) tx.remove('nodes', id)
+  },
+})
+
+/** A page on a project others work in too, and the project's kernel. */
 function open({ scopes = ['view', 'edit'], dir = '/projects/tide' } = {}) {
   const session = {
-    documentId: 'opening',
+    documentId: 'start 1',
     document: { nodes: {}, edges: {} },
     rev: 0,
     runs: [],
@@ -52,31 +81,54 @@ function open({ scopes = ['view', 'edit'], dir = '/projects/tide' } = {}) {
     project: { dir, name: '潮汐' },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
-  const written = new Map<string, number>()
-  const write = ({ put, remove }: FilmEdit) => {
-    const rev = store.state.rev + 1
-    const nodes = { ...store.state.doc.nodes }
-    for (const { id, params } of put) nodes[id] = { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params }
-    for (const id of remove) delete nodes[id]
-    for (const id of [...put.map((record) => record.id), ...remove]) written.set(id, rev)
-    store.set({ doc: { ...store.state.doc, nodes }, rev })
-    return { ok: true as const, rev, result: null }
+  let [bus, starts] = [undefined as unknown as CommandBus, 0]
+  /** Starts the kernel, with revisions of its own; the page hears of what changes while it is connected. */
+  const start = (document?: ProjectDocument) => {
+    starts++
+    const onListenerError = (error: unknown) => {
+      throw error
+    }
+    bus = new CommandBus([saveFilm], { newId: () => '', onListenerError, ...(document ? { document } : {}) })
+    bus.subscribe((broadcast) => store.state.online && store.update({ broadcast, history: {} } satisfies Update))
   }
-  const stored = () => readFilm(store.state.doc.nodes).film
+  start()
+  const stored = () => readFilm(bus.document.nodes).film
+  const write = (args: FilmEdit) => act(() => void bus.execute({ command: 'film.save', args, actor: 'user:other' }))
   /** Stores what someone else changes. */
-  const others = (change: (film: Film) => Film) => act(() => void write(filmEdit(stored(), change(stored()), store.state.doc.nodes, 1)))
-  let answered = Promise.resolve()
-  /** Holds back the kernel's answers until the function it returns is called. */
+  const others = (change: (film: Film) => Film) => write(filmEdit(stored(), change(stored()), bus.document.nodes, 1))
+  const pass = (ms = 0) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+  const disconnect = () => act(() => store.set({ online: false }))
+  /** Connects the page again, by now to the project in the folder `dir`. */
+  const connect = (dir = store.state.project.dir) =>
+    act(() => {
+      store.set({ online: true })
+      store.set({ doc: bus.document, rev: bus.rev, documentId: `start ${starts}`, project: { ...store.state.project, dir } })
+    })
+
+  let reached = Promise.resolve()
+  /** Holds back what the page sends until the function it returns is called. */
   const hold = () => {
     let release!: () => void
-    answered = new Promise((resolve) => (release = resolve))
-    return release
+    reached = new Promise((resolve) => (release = resolve))
+    return async () => {
+      release()
+      await pass()
+    }
   }
-  const saves = vi.spyOn(api, 'execute').mockImplementation(async ({ args, baseRev }) => {
-    await answered
-    const edit = args as FilmEdit
-    const behind = [...edit.put.map((record) => record.id), ...edit.remove].some((id) => (written.get(id) ?? 0) > baseRev!)
-    return behind ? { ok: false, code: 'stale', rev: store.state.rev, message: '' } : write(edit)
+  /** What goes wrong with the next saves the kernel takes, one each. */
+  const troubles: ('no answer' | 'no news' | 'disk full')[] = []
+  /** When the page sent each save. */
+  const times: number[] = []
+  const saves = vi.spyOn(api, 'execute').mockImplementation(async ({ command, args, baseRev, documentId }) => {
+    times.push(Date.now())
+    await reached
+    if (!store.state.online) throw new Error('not connected')
+    if (documentId !== `start ${starts}`) return { ok: false, code: 'stale', rev: bus.rev, message: '' }
+    const trouble = troubles.shift()
+    if (trouble === 'no answer' || trouble === 'no news') store.set({ online: false })
+    const outcome = bus.execute({ command, args, actor: 'user', baseRev: baseRev! })
+    if (trouble === 'no answer') throw new Error('connection lost')
+    return trouble === 'disk full' ? { ok: false, code: 'failed', rev: bus.rev, message: '' } : outcome
   })
   others(() => twoEpisodes)
   let editor!: FilmEditor
@@ -84,14 +136,34 @@ function open({ scopes = ['view', 'edit'], dir = '/projects/tide' } = {}) {
     editor = useFilm(store)
     return null
   }
-  mount(<Page />)
-  /** Edits the film and sends the edit; the function it resolves with waits for the answer: whether the project has it. */
+  const { show } = mount(<Page />)
+  /** Edits the film; whether the edit was taken. */
   const edit = async (change: (film: Film) => Film) => {
-    let saved!: Promise<boolean>
-    await act(async () => void (saved = editor.change((open) => ({ ...open, ...change(open) }))))
-    return () => act(async () => saved)
+    let taken = false
+    await act(async () => void (taken = await editor.change((open) => ({ ...open, ...change(open) }))))
+    return taken
   }
-  return { store, write, others, stored, hold, saves, edit, read: () => editor }
+  const restart = () => start(bus.document)
+  const close = () => show(null)
+  const node = (id: string) => bus.document.nodes[id]
+  return {
+    store,
+    write,
+    others,
+    stored,
+    node,
+    hold,
+    troubles,
+    times,
+    saves,
+    edit,
+    pass,
+    disconnect,
+    connect,
+    restart,
+    close,
+    read: () => editor,
+  }
 }
 
 const source = { asset: `${'a'.repeat(64)}.png`, kind: 'image' as const, name: '海面' }
@@ -100,77 +172,193 @@ const proposal = { id: 'g1', created: 1, by: 'external:claude', title: '', sourc
 
 it.each<[string, (film: Film) => Film, (film: Film) => unknown, unknown]>([
   [
-    'someone writes another episode',
+    'writes another episode',
     inEpisode(1, { story: { title: '', script: '起雾了。', shots: [] } }),
     (film) => film.episodes[1]!.story.script,
     '起雾了。',
   ],
   [
-    'an export finishes',
+    'adds another cut to the episode',
+    (film) => inEpisode(0, { cuts: [...film.episodes[0]!.cuts, emptyCut('cut-2')] })(film),
+    (film) => film.episodes[0]!.cuts.length,
+    2,
+  ],
+  [
+    'exports the cut',
     inEpisode(0, { exports: [{ id: 'x1', ...made, audio: false, black: [] }] }),
     (film) => film.episodes[0]!.exports.map((item) => item.id),
     ['x1'],
   ],
   [
-    'an agent proposes a storyboard',
+    'proposes a storyboard',
     inEpisode(0, { suggestions: [proposal] }),
     (film) => film.episodes[0]!.suggestions?.map((item) => item.id),
     ['g1'],
   ],
-])('an edit on its way stays and is saved while %s, which shows at once', async (_, change, read, theirs) => {
+])('an edit on its way stays and is saved while someone %s, which shows at once', async (_, change, read, theirs) => {
   const page = open()
   const release = page.hold()
-  const saved = await page.edit(named('粗剪'))
+  await page.edit(named('粗剪'))
+  await page.pass(400)
   page.others(change)
   expect([nameIn(page.read().film), read(page.read().film), page.read().status]).toEqual(['粗剪', theirs, 'saving'])
-  release()
-  expect(await saved()).toBe(true)
+  await release()
   expect([nameIn(page.stored()), read(page.stored()), page.read().status]).toEqual(['粗剪', theirs, 'saved'])
 })
 
-it('keeps an edit of what someone else has changed on screen, unsaved, and saves edits of anything else', async () => {
+/** A page where someone else changed the words of the first shot that wait there, and put words into the second one. */
+async function asked() {
   const page = open()
   const release = page.hold()
-  const saved = await page.edit(named('我的粗剪'))
-  page.others(named('别人的粗剪'))
-  release()
-  expect(await saved()).toBe(false)
-  expect(page.read()).toMatchObject({ status: 'conflict', error: '剪辑「别人的粗剪」已在其他窗口修改' })
-  expect(await (await page.edit(named('再改')))()).toBe(false)
-  expect(await (await page.edit(inEpisode(0, { name: '启航' })))()).toBe(true)
-  expect([nameIn(page.read().film), nameIn(page.stored()), page.stored().episodes[0]!.name]).toEqual(['我的粗剪', '别人的粗剪', '启航'])
-  act(() => page.read().reload())
-  expect([nameIn(page.read().film), page.read().status]).toEqual(['别人的粗剪', 'saved'])
+  await page.edit(pictured('s1', '灯灭着'))
+  await page.pass(400)
+  page.others(pictured('s1', '灯闪着'))
+  page.others(pictured('s2', '起雾了'))
+  await release()
+  const actions = (film: Film) => storyIn(film).shots.map(({ action }) => action)
+  return { ...page, shown: () => actions(page.read().film), kept: () => actions(page.stored()) }
+}
+
+it('asks where both changed the same words, one’s own on the screen, and saves everything else', async () => {
+  const page = await asked()
+  expect(page.read()).toMatchObject({ status: 'conflict', error: '「第 1 集」的镜头 1 的画面 两边都改了' })
+  expect([page.shown(), page.kept()]).toEqual([
+    ['灯灭着', '起雾了'],
+    ['灯闪着', '起雾了'],
+  ])
+  await page.edit(pictured('s2', '起雾了。'))
+  await page.edit(inEpisode(0, { name: '启航' }))
+  await page.pass(400)
+  expect([page.kept(), page.stored().episodes[0]!.name]).toEqual([['灯闪着', '起雾了。'], '启航'])
 })
 
-it('saves what is changed again during a save after it, all at once', async () => {
-  const page = open()
-  const release = page.hold()
-  const edits = [await page.edit(named('一')), await page.edit(named('二')), await page.edit(named('三'))]
-  release()
-  for (const saved of edits) expect(await saved()).toBe(true)
-  expect([page.saves.mock.calls.length, nameIn(page.stored())]).toEqual([2, '三'])
+it.each([
+  ['mine', '灯灭着'],
+  ['theirs', '灯闪着'],
+] as const)('has %s stand once the person says so', async (whose, words) => {
+  const page = await asked()
+  act(() => page.read().answer(whose, page.read().asked))
+  await page.pass()
+  expect([page.shown()[0], page.kept()[0], page.read().status]).toEqual([words, words, 'saved'])
 })
 
-it.each<[string, (page: ReturnType<typeof open>) => void, string]>([
-  ['the connection is lost', ({ store }) => store.set({ online: false }), '未连接，已保留改动'],
-  [
-    // The kernel's document then has the edit all the same.
-    'the disk is full',
-    ({ saves, write }) =>
-      void saves.mockImplementationOnce(async ({ args }) => ({ ...write(args as FilmEdit), ok: false, code: 'failed', message: '' })),
-    '保存失败，请重试',
-  ],
-])('keeps an edit when %s, and saves it when asked again', async (_, trouble, error) => {
+it('brings back what was given up for the others’', async () => {
+  const page = await asked()
+  act(() => page.read().answer('theirs', page.read().asked))
+  const [text, , action] = vi.mocked(toast).mock.lastCall!
+  expect([text, action?.label]).toEqual(['已改用对方的', '撤销'])
+  act(() => action!.run())
+  await page.pass(400)
+  expect([page.kept(), page.read().status]).toEqual([['灯灭着', '起雾了'], 'saved'])
+})
+
+it.each(['no answer', 'no news'] as const)(
+  'takes no words of one’s own for another’s when %s comes of two saves in a row',
+  async (trouble) => {
+    const page = open()
+    page.troubles.push(trouble, trouble)
+    await page.edit(written('灯塔亮了。船'))
+    await page.pass(400)
+    expect(page.read().status).toBe('offline')
+    await page.edit(written('灯塔亮了。渡船'))
+    page.connect()
+    await page.pass()
+    page.connect()
+    await page.edit(written('灯塔亮了。渡轮'))
+    await page.pass(400)
+    expect([storyIn(page.stored()).script, page.read().status, page.troubles]).toEqual(['灯塔亮了。渡轮', 'saved', []])
+  },
+)
+
+it.each([
+  ['the project', () => undefined],
+  ['a kernel that started again', (page: ReturnType<typeof open>) => page.restart()],
+])('keeps what is done without a connection, and saves it by itself once %s is back', async (_, meanwhile) => {
   const page = open()
-  act(() => trouble(page))
-  expect(await (await page.edit(named('粗剪')))()).toBe(false)
-  expect([nameIn(page.read().film), page.read().status, page.read().error]).toEqual(['粗剪', 'failed', error])
-  await act(async () => {
-    page.store.set({ online: true })
-    expect(await page.read().flush()).toBe(true)
-  })
-  expect([nameIn(page.stored()), page.read().status, page.read().error]).toEqual(['粗剪', 'saved', ''])
+  page.disconnect()
+  await page.edit(written('灯塔灭了。'))
+  await page.edit(named('粗剪'))
+  await page.pass(5000)
+  expect(page.read()).toMatchObject({ status: 'offline', error: '未连接，改动已保留' })
+  expect(await act(saveAll)).toContain('「第 1 集」的剧本、剪辑「粗剪」：未连接')
+  meanwhile(page)
+  page.others(pictured('s2', '起雾了'))
+  page.connect()
+  await page.pass()
+  expect([storyIn(page.stored()), nameIn(page.stored())]).toMatchObject([
+    { script: '灯塔灭了。', shots: [{}, { action: '起雾了' }] },
+    '粗剪',
+  ])
+  expect(page.read()).toMatchObject({ status: 'saved', error: '' })
+})
+
+it('saves nothing of one project in another, and says so', async () => {
+  const page = open()
+  page.disconnect()
+  await page.edit(named('粗剪'))
+  page.restart()
+  page.connect('/projects/other')
+  await page.pass(400)
+  expect([page.saves.mock.calls, nameIn(page.read().film)]).toEqual([[], '剪辑 1'])
+  expect(toast).toHaveBeenCalledWith('项目已切换，未保存的改动已丢弃')
+})
+
+it('tries a save that failed again after longer and longer pauses, and at once when asked', async () => {
+  const page = open()
+  page.troubles.push('disk full', 'disk full', 'disk full', 'disk full')
+  await page.edit(named('粗剪'))
+  await page.pass(400 + 7000)
+  expect(page.times.map((time) => time - page.times[0]!)).toEqual([0, 1000, 3000, 7000])
+  expect(page.read()).toMatchObject({ status: 'failed', error: '保存失败，请重试' })
+  expect(await act(page.read().flush)).toBe(true)
+  expect([nameIn(page.stored()), page.read().status]).toEqual(['粗剪', 'saved'])
+})
+
+it('saves within two seconds what someone types without a pause, while another changes the next shot every second', async () => {
+  const page = open()
+  for (let keys = 1; keys <= 60; keys++) {
+    await page.edit(written('灯塔亮了。' + '船'.repeat(keys)))
+    if (keys % 10 === 0) page.others(pictured('s2', `雾 ${keys}`))
+    await page.pass(100)
+  }
+  expect(storyIn(page.stored()).script.length).toBeGreaterThan(40)
+  await page.pass(400)
+  expect(storyIn(page.stored())).toMatchObject({ script: '灯塔亮了。' + '船'.repeat(60), shots: [{}, { action: '雾 60' }] })
+  expect(page.read().status).toBe('saved')
+})
+
+it('neither sends text that is being composed nor shows what others wrote until it is done', async () => {
+  const page = open()
+  heard.get('compositionstart')!({ target: { isConnected: true } })
+  await page.edit(written('灯塔亮了。chuan'))
+  page.others(pictured('s2', '起雾了'))
+  await page.pass(5000)
+  expect([page.saves.mock.calls.length, storyIn(page.read().film).shots[1]!.action]).toEqual([0, ''])
+  heard.get('compositionend')!({})
+  await page.edit(written('灯塔亮了。船'))
+  await page.pass(400)
+  expect(storyIn(page.stored())).toMatchObject({ script: '灯塔亮了。船', shots: [{}, { action: '起雾了' }] })
+  expect(storyIn(page.read().film).shots[1]!.action).toBe('起雾了')
+})
+
+it('saves what was typed after its page was left', async () => {
+  const page = open()
+  await page.edit(written('灯塔灭了。'))
+  page.close()
+  await page.pass(400)
+  expect(storyIn(page.stored()).script).toBe('灯塔灭了。')
+})
+
+it('sends a command at once, after what was typed before it', async () => {
+  const page = open()
+  await page.edit(written('灯塔灭了。'))
+  await page.edit((film) => inEpisode(0, { story: { ...storyIn(film), shots: storyIn(film).shots.slice(1) } })(film))
+  await page.pass()
+  const stories = page.saves.mock.calls.map(([{ args }]) => (args as FilmEdit).put[0]!.params)
+  expect(stories).toMatchObject([
+    { script: '灯塔灭了。', shots: [{ id: 's1' }, { id: 's2' }] },
+    { script: '灯塔灭了。', shots: [{ id: 's2' }] },
+  ])
 })
 
 it('takes the cut as unchanged while others change the rest of the film, as a transcription that lands asks', () => {
@@ -185,11 +373,12 @@ it('takes the cut as unchanged while others change the rest of the film, as a tr
 it('names a record it cannot read, saves nothing in its place, and saves the rest', async () => {
   const page = open()
   const damaged = { id: 'cut/episode-1/cut-1', params: { name: '预告片' } }
-  act(() => void page.write({ put: [damaged], remove: [] }))
+  page.write({ put: [damaged], remove: [] })
   expect(page.read().error).toBe('无法读取剪辑「预告片」')
-  expect(await (await page.edit(named('粗剪')))()).toBe(false)
-  expect(await (await page.edit(inEpisode(0, { name: '启航' })))()).toBe(true)
-  expect([page.store.state.doc.nodes[damaged.id]?.params, page.stored().episodes[0]!.name]).toEqual([damaged.params, '启航'])
+  expect(await page.edit(named('粗剪'))).toBe(false)
+  expect(await page.edit(inEpisode(0, { name: '启航' }))).toBe(true)
+  await page.pass(400)
+  expect([page.node(damaged.id)?.params, page.stored().episodes[0]!.name]).toEqual([damaged.params, '启航'])
 })
 
 it('opens an episode and a cut without touching the project, and again after a restart, in this project', async () => {
@@ -217,7 +406,7 @@ it('lets a person who may only view open another episode, and change nothing', a
   await act(async () => {
     expect(await page.read().open('two')).toBe(true)
   })
-  expect(await (await page.edit(named('粗剪')))()).toBe(false)
+  expect(await page.edit(named('粗剪'))).toBe(false)
   expect([page.read().film.activeEpisode, nameIn(page.read().film), page.saves.mock.calls]).toEqual(['two', '剪辑 1', []])
 })
 

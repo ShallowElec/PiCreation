@@ -38,10 +38,7 @@ const makeShot = (fields: Partial<Shot> = {}): StoryShot => ({
 
 const draftHarness = vi.hoisted(() => ({
   initial: { title: '', script: '', shots: [] as StoryShot[] },
-  status: 'saved' as 'saved' | 'saving' | 'error' | 'conflict',
-  error: '',
   flush: vi.fn(async () => true),
-  reload: vi.fn(),
   apply: vi.fn(async () => ['img-1']),
   linked: vi.fn((_shotId: string): string | undefined => undefined),
   latest: null as StoryDraft | null,
@@ -62,10 +59,7 @@ vi.mock('./draft', () => ({
           draftHarness.latest = updated
           return updated
         }),
-      status: draftHarness.status,
-      error: draftHarness.error,
       flush: () => draftHarness.flush(),
-      reload: () => draftHarness.reload(),
       apply: () => draftHarness.apply(),
       linked: (shotId: string) => draftHarness.linked(shotId),
     }
@@ -76,10 +70,7 @@ afterEach(() => {
   vi.restoreAllMocks()
   nextMockId = 1
   draftHarness.initial = { title: '', script: '', shots: [] }
-  draftHarness.status = 'saved'
-  draftHarness.error = ''
   draftHarness.flush = vi.fn(async () => true)
-  draftHarness.reload = vi.fn()
   draftHarness.apply = vi.fn(async () => ['img-1'])
   draftHarness.linked = vi.fn(() => undefined)
   draftHarness.latest = null
@@ -519,36 +510,19 @@ it('shows real linked canvas thumbnails with error fallback and turns primary CT
   expect(shown.said()).toContain('定位到画布')
   store.set(leftAt)
   await shown.click('定位到画布')
-  expect(draftHarness.flush).toHaveBeenCalledOnce()
   expect(store.state).toMatchObject({ workspace: 'canvas', selected: new Set(['node-1', 'node-2']), focusShot: null })
 })
 
-it('blocks leaving when flush fails, offers retry, and requires confirmation before reload on conflict', async () => {
-  draftHarness.initial = { title: '潮声', script: '保留本地文字', shots: [] }
-  draftHarness.status = 'error'
-  draftHarness.error = '保存失败：磁盘已满'
-  draftHarness.flush = vi.fn(async () => false)
-
+it.each([
+  ['画布', { workspace: 'canvas' }],
+  ['剪辑', { workspace: 'edit' }],
+  ['项目', { workspace: 'canvas', home: true }],
+])('leaves for %s without waiting for a save', async (name, place) => {
+  draftHarness.flush = vi.fn(() => new Promise<boolean>(() => undefined))
   const store = storyStore()
   const shown = mount(<StoryEditor store={store} mode="script" />)
-
-  await shown.click('画布')
-  expect(draftHarness.flush).toHaveBeenCalledOnce()
-  expect(store.state.workspace).toBe('script')
-  expect(shown.text()).toContain('保存失败：磁盘已满')
-  await shown.click('重试')
-  expect(draftHarness.flush).toHaveBeenCalledTimes(2)
-
-  // Conflict keeps local script readable and asks before reload replaces it.
-  draftHarness.status = 'conflict'
-  draftHarness.error = '项目已被其他窗口更新'
-  shown.show(<StoryEditor store={store} mode="script" />)
-  expect(shown.valueOf('剧本')).toBe('保留本地文字')
-  await shown.click('加载项目版本')
-  expect(draftHarness.reload).not.toHaveBeenCalled()
-  expect(shown.text()).toContain('替换本地未保存改动')
-  await shown.click('确认加载')
-  expect(draftHarness.reload).toHaveBeenCalledOnce()
+  await shown.click(name)
+  expect(store.state).toMatchObject(place)
 })
 
 it('renders read-only in view-only mode without offering edit or add controls', async () => {
@@ -701,7 +675,7 @@ it('checks every matching visual setting without treating another entity referen
   expect(script.text()).toContain('缺林遥参考 · 林遥旧版')
 })
 
-it('locks the workspace content with inert during apply/leaving and unlocks for retry on failure', async () => {
+it('locks the workspace content with inert while cards are added and unlocks for retry on failure', async () => {
   draftHarness.initial = {
     title: '潮声',
     script: '原文',
@@ -733,21 +707,6 @@ it('locks the workspace content with inert during apply/leaving and unlocks for 
   const unlockedDiv = shown.tagged('div').find((d) => d.class === 'story-content')
   expect(unlockedDiv?.['aria-busy']).toBeUndefined()
   expect('inert' in (unlockedDiv ?? {})).toBe(false)
-
-  // Leaving while flush is pending also locks content until flush settles.
-  let finishFlush!: (ok: boolean) => void
-  draftHarness.flush = vi.fn(
-    () =>
-      new Promise<boolean>((resolve) => {
-        finishFlush = resolve
-      }),
-  )
-  await shown.click('画布')
-  expect('inert' in (shown.tagged('div').find((d) => d.class === 'story-content') ?? {})).toBe(true)
-  await shown.type('画面', '离开期间的误改')
-  expect(draftHarness.latest?.shots[0]?.action).toBe('第一镜')
-  await shown.settle(() => finishFlush(false))
-  expect('inert' in (shown.tagged('div').find((d) => d.class === 'story-content') ?? {})).toBe(false)
 
   draftHarness.apply = vi.fn(async () => ['node-1'])
   store.set(leftAt)

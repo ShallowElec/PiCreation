@@ -57,7 +57,6 @@ test('exports a two-shot episode with inspected previews after switching episode
     await views.getByRole('button', { name: '剧本', exact: true }).click()
     const secondScript = page.getByRole('main', { name: '剧本' })
     await secondScript.getByLabel('剧本', { exact: true }).fill('第二集独立剧本。')
-    await expect(page.locator('.story-topbar').getByText('已保存', { exact: true })).toBeVisible()
     await expect(secondScript.getByLabel('剧本', { exact: true })).toHaveValue('第二集独立剧本。')
     await views.getByRole('button', { name: '剪辑', exact: true }).click()
     await editor.getByRole('button', { name: '第 2 集', exact: true }).click()

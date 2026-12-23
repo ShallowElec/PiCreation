@@ -14,10 +14,11 @@ import { Library } from './Library'
 import { AgentAccess } from './AgentAccess'
 import { ShotPanel } from './ShotPanel'
 import { StoryHistory } from './StoryHistory'
+import { clashName, clashValue } from './names'
 import { useFilm, type FilmEditor } from './project'
 import './project.css'
 
-export function Episodes({ editor, readonly, before }: { editor: FilmEditor; readonly: boolean; before?: () => Promise<boolean> }) {
+export function Episodes({ editor, readonly }: { editor: FilmEditor; readonly: boolean }) {
   const { film } = editor
   const episode = activeEpisode(film)
   const [open, setOpen] = useState(false)
@@ -33,7 +34,6 @@ export function Episodes({ editor, readonly, before }: { editor: FilmEditor; rea
   const choose = async (id: string, title?: string) => {
     setPending(true)
     try {
-      if (before && !(await before())) return
       if (await editor.open(id, title)) close()
       else setError('无法切换剧集')
     } finally {
@@ -110,38 +110,44 @@ export function Episodes({ editor, readonly, before }: { editor: FilmEditor; rea
   )
 }
 
+/** What keeps an edit from being saved, over whatever shows; where someone else changed the same, both to choose from. */
 export function SaveProblem({ editor }: { editor: FilmEditor }) {
-  const [confirm, setConfirm] = useState(false)
-  if (!editor.error) return null
+  const { error, status, nodes, asked, answer, flush } = editor
+  if (!error) return null
   return (
-    <div className="film-save-issue" role="alert">
-      {editor.error}
-      {editor.status === 'conflict' ? (
-        <>
-          <button
-            type="button"
-            onClick={() => {
-              const url = URL.createObjectURL(new Blob([JSON.stringify(editor.film)], { type: 'application/json' }))
-              const a = document.createElement('a')
-              a.href = url
-              a.download = '影片草稿.json'
-              a.click()
-              URL.revokeObjectURL(url)
-            }}
-          >
-            保存副本
-          </button>
-          <button type="button" onClick={() => (confirm ? editor.reload() : setConfirm(true))}>
-            {confirm ? '确认放弃本地修改' : '加载项目版本'}
-          </button>
-        </>
-      ) : (
-        editor.status === 'failed' && (
-          <button type="button" onClick={() => void editor.flush()}>
+    <div className="film-save-issue">
+      <div className="film-save-says">
+        <span role="alert">{error}</span>
+        {status === 'failed' && (
+          <button type="button" onClick={() => void flush()}>
             重试
           </button>
+        )}
+        {asked.length > 1 && (
+          <>
+            <button type="button" onClick={() => answer('mine', asked)}>
+              全部用我的
+            </button>
+            <button type="button" onClick={() => answer('theirs', asked)}>
+              全部用对方的
+            </button>
+          </>
+        )}
+      </div>
+      {asked.map((one, i) => {
+        const place = clashName(nodes, one)
+        return (
+          <div className="film-save-choice" role="group" aria-label={place} key={`${one.id} ${one.clash.path.join(' ')} ${i}`}>
+            {asked.length > 1 && <span>{place}</span>}
+            {(['mine', 'theirs'] as const).map((whose) => (
+              <button type="button" key={whose} onClick={() => answer(whose, [one])}>
+                <small>{whose === 'mine' ? '我的' : '对方的'}</small>
+                <span>{clashValue(nodes, one, whose)}</span>
+              </button>
+            ))}
+          </div>
         )
-      )}
+      })}
     </div>
   )
 }
@@ -179,13 +185,11 @@ async function addCard(store: Store, source: FilmSource) {
 export function ProjectTools({
   store,
   story,
-  before,
   shotId,
   onLocate,
 }: {
   store: Store
   story?: StoryDraft
-  before?: () => Promise<boolean>
   shotId?: string
   onLocate?: (start: number, end: number) => void
 }) {
@@ -200,33 +204,30 @@ export function ProjectTools({
   const count = activeEpisode(editor.film).suggestions?.length ?? 0
   const failed = [...runs.values()].filter((run) => run.state === 'failed' && doc.nodes[run.node]?.params['shotId']).length
   const close = () => setPanel(undefined)
-  const open = async (next: typeof panel) => {
-    if (before && !(await before())) return
-    if (!(await editor.flush())) return
+  const open = (next: typeof panel) => {
     setFocus(shotId)
     setPanel(next === panel ? undefined : next)
   }
-  const showCard = async (id: string) => {
-    if (before && !(await before())) return
+  const showCard = (id: string) => {
     close()
     store.set({ workspace: 'canvas', storyAt: null, focusShot: null, showNode: id })
   }
   return (
     <>
-      <Episodes editor={editor} readonly={readonly} {...(before ? { before } : {})} />
+      <Episodes editor={editor} readonly={readonly} />
       {story && mode === 'script' && (
-        <button type="button" className="film-tool" onClick={() => void open('history')}>
+        <button type="button" className="film-tool" onClick={() => open('history')}>
           <icon.Clock />
           版本与建议{count > 0 && <b>{count}</b>}
         </button>
       )}
       {story && mode === 'board' && (
-        <button type="button" className="film-tool" onClick={() => void open('shots')}>
+        <button type="button" className="film-tool" onClick={() => open('shots')}>
           <icon.Film />
           选片{failed > 0 && <b>{failed} 失败</b>}
         </button>
       )}
-      <button type="button" className="film-tool" aria-label="设定与素材" data-tip="设定与素材" onClick={() => void open('library')}>
+      <button type="button" className="film-tool" aria-label="设定与素材" data-tip="设定与素材" onClick={() => open('library')}>
         <icon.Folder />
         <span>素材</span>
       </button>
@@ -269,7 +270,7 @@ export function ProjectTools({
                 readOnly={readonly}
                 onChange={editor.change}
                 onClose={close}
-                onCanvas={(id) => void showCard(id)}
+                onCanvas={showCard}
                 onReferences={(id) => {
                   setFocus(id)
                   setPanel('references')

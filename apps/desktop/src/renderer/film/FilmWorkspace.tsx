@@ -324,13 +324,13 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     edit({ type: 'split', clip: range.clip.id, at: frame - range.start, nextId })
     setSelected(nextId)
   }
-  const go = async (next: Workspace, shot?: string | null, home = false) => {
+  const go = (next: Workspace, shot?: string | null, home = false) => {
     pause()
-    if (await editor.flush()) store.set({ workspace: next, storyAt: null, focusShot: shot ?? null, home, exportDialog: null })
+    store.set({ workspace: next, storyAt: null, focusShot: shot ?? null, home, exportDialog: null })
   }
   const travel = async (direction: 'undo' | 'redo') => {
     pause()
-    if (await editor.flush()) await (direction === 'undo' ? undo(store) : redo(store))
+    await (direction === 'undo' ? undo(store) : redo(store))
   }
   const cutPoint = (forward: boolean) => {
     const points = ranges.map((s) => s.start)
@@ -411,7 +411,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       <header className="story-topbar">
         <div className="story-topbar-left">
           {own && (
-            <button type="button" className="project-home" onClick={() => void go('canvas', shot, true)}>
+            <button type="button" className="project-home" onClick={() => go('canvas', shot, true)}>
               <icon.Back />
               项目
             </button>
@@ -425,7 +425,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
         <WorkspaceTabs
           active="edit"
           onSelect={(next) => {
-            if (next !== 'edit') void go(next, shot)
+            if (next !== 'edit') go(next, shot)
           }}
         />
         <div className="story-topbar-right">
@@ -525,7 +525,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
                   选择画面
                 </button>
                 {range.clip.shotId && (
-                  <button type="button" className="film-tool" onClick={() => void go('board', range.clip.shotId)}>
+                  <button type="button" className="film-tool" onClick={() => go('board', range.clip.shotId)}>
                     查看分镜
                   </button>
                 )}
@@ -548,7 +548,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
                         导入素材
                       </button>
                     )}
-                    <button type="button" className="film-tool" onClick={() => void go('board')}>
+                    <button type="button" className="film-tool" onClick={() => go('board')}>
                       查看分镜
                     </button>
                   </div>
@@ -594,7 +594,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
               onChange={update}
               onEdit={edit}
               readOnly={readOnly}
-              onShot={(id) => void go('board', id)}
+              onShot={(id) => go('board', id)}
               onClose={() => setPanel(undefined)}
               takes={episode.takes}
               soundSources={film.materials.map((material) => material.source)}

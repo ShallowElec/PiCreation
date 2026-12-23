@@ -4,7 +4,8 @@ import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
-import { ProjectTools } from './ProjectTools'
+import type { FilmEditor } from './project'
+import { ProjectTools, SaveProblem } from './ProjectTools'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
@@ -53,4 +54,36 @@ it('选片 has the canvas show the card asked for, and not the shot the page was
   await page.click('选片')
   await page.click('查看画布图')
   expect(store.state).toMatchObject({ workspace: 'canvas', showNode: 'held', focusShot: null })
+})
+
+/** What the page shows of an editor whose edits are held up at `fields` of the script; `answer` hears what is chosen. */
+function heldUp(...fields: string[]) {
+  const asked = fields.map((field) => {
+    const values = { base: '', mine: `我写的${field}`, theirs: `别人的${field}` }
+    return { id: 'story/episode-1', clash: { path: [field], field, ...values } }
+  })
+  const answer = vi.fn()
+  const editor = { error: '两边都改了', status: 'conflict', nodes: {}, asked, answer } as unknown as FilmEditor
+  return { asked, answer, page: mount(<SaveProblem editor={editor} />) }
+}
+
+it('shows what each has where both changed the same, and takes the one that is clicked', async () => {
+  const { asked, answer, page } = heldUp('title', 'script')
+  expect(page.text()).toContain('场景名称我的我写的title对方的别人的title')
+  await page.click('我的我写的script')
+  await page.click('对方的别人的title')
+  expect(answer.mock.calls).toEqual([
+    ['mine', [asked[1]]],
+    ['theirs', [asked[0]]],
+  ])
+})
+
+it.each([
+  ['全部用我的', 'mine'],
+  ['全部用对方的', 'theirs'],
+])('%s answers all at once, and is there only where there are several', async (all, whose) => {
+  const { asked, answer, page } = heldUp('title', 'script')
+  await page.click(all)
+  expect(answer.mock.calls).toEqual([[whose, asked]])
+  expect(heldUp('title').page.said()).toEqual(['我的我写的title', '对方的别人的title'])
 })
