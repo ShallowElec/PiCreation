@@ -7,7 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { localGpu, localProcesses } from '@picreation/kernel/testing'
 import type { DownloadInfo, DownloadRequest, JobContext, JobState, ModelEntry, PluginContext, Progress } from '@picreation/plugin-api'
 import { inputPicture, mp4, png, requestFor } from '@picreation/provider-kit/testing'
-import { fakeComfy, playsOut, type FakeComfy } from '../test/fakeComfy.ts'
+import { fakeComfy, playsOut, type FakeComfy, type Queued } from '../test/fakeComfy.ts'
 import { ComfyBackend, type Runner } from './index.ts'
 import type { Listed, NodePack, PackRef } from './nodes.ts'
 import type { Graph } from './workflows.ts'
@@ -664,19 +664,50 @@ describe('the ComfyUI backend', () => {
     expect(made.outputs).toMatchObject([{ width: 40, height: 30 }])
   })
 
-  it('reports an actionable reason when ComfyUI runs out of memory', async () => {
-    fake.play = playsOut(
-      fake,
-      {},
-      {
-        status_str: 'error',
-        messages: [['execution_error', { node_type: 'CheckpointLoaderSimple', exception_message: 'out of memory\n' }]],
-      },
-    )
+  it('names the node that failed, with its words beside it and nothing of what it was given', async () => {
+    // An `execution_error` as handle_execution_error of ComfyUI 0.45.0's execution.py keeps it in the history.
+    const failed = {
+      node_id: '3',
+      node_type: 'KSampler',
+      executed: ['4'],
+      exception_message: 'mat1 and mat2 shapes cannot be multiplied (77x2048 and 768x320)\n',
+      exception_type: 'RuntimeError',
+      traceback: ['  File "/comfy/execution.py", line 525, in execute\n'],
+      current_inputs: { text: ['a lighthouse at dusk'] },
+      current_outputs: ['4'],
+    }
+    fake.play = playsOut(fake, {}, { status_str: 'error', messages: [['execution_error', failed]] })
     const backend = await backendOn(fake.url)
-    const request = await requestFor({ model: 'sd_xl_base_1.0.safetensors' })
-    await expect(backend.generate(request, job().context)).rejects.toThrow('ComfyUI 显存不足：减小图片尺寸或步数后重试')
-    await expect(backend.generate(request, job().context)).rejects.toMatchObject({ code: 'out_of_memory' })
+    await expect(backend.generate(await requestFor({ model: 'sd_xl_base_1.0.safetensors' }), job().context)).rejects.toMatchObject({
+      message: 'ComfyUI 的节点「KSampler」出错，没有完成这次生成',
+      said: 'KSampler (3): RuntimeError: mat1 and mat2 shapes cannot be multiplied (77x2048 and 768x320)',
+    })
+  })
+
+  it('goes on with a workflow after the connection dropped', async () => {
+    const ends = playsOut(fake, OUTPUT)
+    fake.play = (queued) => {
+      fake.queue.queue_running = [[1, queued.prompt]]
+      fake.drop(queued.client)
+    }
+    // It ends once it is listened to again: by then the queue has been asked for the second time.
+    let asked = 0
+    fake.before = (r) => {
+      if (r.path === '/queue' && ++asked === 2) setImmediate(() => ends(fake.queued[0]!))
+    }
+    const backend = await backendOn(fake.url)
+    const run = backend.generate(await requestFor({ model: 'sd_xl_base_1.0.safetensors' }), job().context)
+    await expect(run).resolves.toMatchObject({ outputs: [{ width: 96, height: 64 }] })
+    expect(fake.queued).toHaveLength(1)
+  })
+
+  it.each([
+    ['stopped', 'ComfyUI 在生成途中停止了，请重试', () => fake.close()],
+    ['started again without it', 'ComfyUI 重新启动过，没有保留这次生成，请重试', ({ client }: Queued) => fake.drop(client)],
+  ])('says so when the ComfyUI running a workflow has %s', async (_, reason, ends) => {
+    fake.play = ends
+    const backend = await backendOn(fake.url)
+    await expect(backend.generate(await requestFor({ model: 'sd_xl_base_1.0.safetensors' }), job().context)).rejects.toThrow(reason)
   })
 
   it('takes a cancelled run off the queue and interrupts it, and no one else’s', async () => {
@@ -737,7 +768,7 @@ describe('the ComfyUI backend', () => {
 
   it.each([
     ['makes its picture', 'success', 'made'],
-    ['fails', 'error', 'ComfyUI 运行失败'],
+    ['fails', 'error', '没有完成这次生成'],
   ])('has its turn on the GPU only while a workflow runs, also when it %s', async (_, status, outcome) => {
     fake.play = playsOut(fake, OUTPUT, { status_str: status, messages: [] })
     const backend = await backendOn(fake.url)
@@ -1181,7 +1212,7 @@ describe('the templates ComfyUI serves', () => {
         .map((m) => m.id),
     ).toEqual([MODEL])
     expect(logs.find((l) => l.includes('image_broken'))).toMatch(
-      /^left out 1 ComfyUI templates \(image_broken\): 读取失败：ComfyUI 执行失败：请检查模型、节点输入和 ComfyUI 日志/,
+      /^left out 1 ComfyUI templates \(image_broken\): 读取失败：ComfyUI 出错，没有完成请求/,
     )
   })
 

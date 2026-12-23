@@ -27,25 +27,15 @@ class Socket {
 }
 
 describe('the ComfyUI client', () => {
-  it('turns a server error with local paths and a traceback into an actionable safe message', async () => {
+  it('keeps what a server that fails said beside its own sentence', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(
-        async () =>
-          new Response(
-            JSON.stringify({
-              error: {
-                message: 'Prompt execution failed',
-                details: 'File "/home/alice/models/private.safetensors", line 3\\nTraceback (most recent call last):',
-              },
-            }),
-            { status: 500 },
-          ),
-      ),
+      vi.fn(async () => new Response('500 Internal Server Error\n\nServer got itself in trouble', { status: 500 })),
     )
-    await expect(new Comfy('http://name:secret@comfy.test', () => {}).json('/prompt')).rejects.toThrow(
-      'ComfyUI 执行失败：请检查模型、节点输入和 ComfyUI 日志',
-    )
+    await expect(new Comfy('http://name:secret@comfy.test', () => {}).json('/object_info')).rejects.toMatchObject({
+      message: 'ComfyUI 出错，没有完成请求',
+      said: 'HTTP 500 500 Internal Server Error\n\nServer got itself in trouble',
+    })
     vi.unstubAllGlobals()
   })
 
@@ -127,23 +117,90 @@ describe('the ComfyUI client', () => {
     vi.unstubAllGlobals()
   })
 
-  it('reports ComfyUI workflow validation errors instead of waiting for a prompt id that was never accepted', async () => {
-    class Opens {
-      binaryType = ''
-      addEventListener(type: string, listener: () => void): void {
-        if (type === 'open') queueMicrotask(listener)
-      }
-      removeEventListener(): void {}
-      close(): void {}
-    }
-    vi.stubGlobal('WebSocket', Opens)
+  // What `/prompt` of ComfyUI 0.45.0 answers with 400 (validate_prompt and validate_inputs in its execution.py).
+  const failed = { type: 'prompt_outputs_failed_validation', message: 'Prompt outputs failed validation', details: '', extra_info: {} }
+  it.each([
+    [
+      'a model file it does not have',
+      failed,
+      {
+        '4': {
+          errors: [
+            {
+              type: 'value_not_in_list',
+              message: 'Value not in list',
+              details: "ckpt_name: 'sdxl/juggernaut.safetensors' not in ['flux.safetensors']",
+              extra_info: { input_name: 'ckpt_name', received_value: 'sdxl/juggernaut.safetensors' },
+            },
+          ],
+          dependent_outputs: ['9'],
+          class_type: 'CheckpointLoaderSimple',
+        },
+      },
+      '未安装：ComfyUI 中没有 juggernaut.safetensors',
+      "Prompt outputs failed validation\nCheckpointLoaderSimple (4): Value not in list: ckpt_name: 'sdxl/juggernaut.safetensors' not in ['flux.safetensors']",
+    ],
+    [
+      'a picture too wide for it',
+      failed,
+      {
+        '5': {
+          errors: [
+            {
+              type: 'value_bigger_than_max',
+              message: 'Value 20000 bigger than max of 16384',
+              details: 'width',
+              extra_info: { input_name: 'width', received_value: 20000 },
+            },
+          ],
+          dependent_outputs: ['9'],
+          class_type: 'EmptyLatentImage',
+        },
+      },
+      'ComfyUI 不支持宽度 20000：最大 16384',
+      'Prompt outputs failed validation\nEmptyLatentImage (5): Value 20000 bigger than max of 16384: width',
+    ],
+    [
+      'an input nothing is connected to',
+      failed,
+      {
+        '3': {
+          errors: [
+            {
+              type: 'required_input_missing',
+              message: 'Required input is missing',
+              details: 'positive',
+              extra_info: { input_name: 'positive' },
+            },
+          ],
+          dependent_outputs: ['9'],
+          class_type: 'KSampler',
+        },
+      },
+      '节点「KSampler」缺少输入「positive」',
+      'Prompt outputs failed validation\nKSampler (3): Required input is missing: positive',
+    ],
+    [
+      'a node it does not have',
+      {
+        type: 'missing_node_type',
+        message: "Node 'My upscaler' not found. The custom node may not be installed.",
+        details: "Node ID '#12'",
+        extra_info: { node_id: '12', class_type: 'UltimateSDUpscale', node_title: 'My upscaler' },
+      },
+      {},
+      '缺少节点：UltimateSDUpscale',
+      "Node 'My upscaler' not found. The custom node may not be installed.: Node ID '#12'",
+    ],
+  ])('names the node or file of a workflow refused for %s', async (_, error, node_errors, message, said) => {
+    vi.stubGlobal('WebSocket', Socket)
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response(JSON.stringify({ node_errors: { '1': {} } }))),
+      vi.fn(async () => Response.json({ error, node_errors }, { status: 400 })),
     )
-    await expect(
-      new Comfy('http://comfy.test', () => {}).run({}, { signal: new AbortController().signal, progress: () => {} }, () => {}),
-    ).rejects.toThrow('ComfyUI 拒绝了工作流：检查缺少的节点、模型和输入后重试')
+    const run = new Comfy('http://comfy.test', () => {}).run({}, { signal: new AbortController().signal, progress: () => {} }, () => {})
+    Socket.latest!.send('open')
+    await expect(run).rejects.toMatchObject({ message, code: 'comfy_workflow_invalid', said })
     vi.unstubAllGlobals()
   })
 })

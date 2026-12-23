@@ -42,6 +42,7 @@ import type {
 } from '@picreation/plugin-api'
 import { Comfy, type Image, type Queued, type SavedFile } from './client.ts'
 import { isEditor, onlyInPage, toApi, UNREADABLE, type Editor, type ObjectInfo } from './editor.ts'
+import { startFailure } from './failure.ts'
 import { carried, Dropped, refsIn, rough, type Stored } from './importer.ts'
 import { ENV, Managed } from './managed.ts'
 import { imageInputsOf, marksOf, picturesLacking, type Marks } from './marks.ts'
@@ -1140,7 +1141,9 @@ export class ComfyBackend implements Backend {
   }
 
   async #make(r: GenerateRequest, job: JobContext, kept: Kept | null): Promise<Made> {
-    const address = await this.#address(job.credentials['url'], this.#runs === 1)
+    const address = await this.#address(job.credentials['url'], this.#runs === 1).catch((error: unknown) => {
+      throw startFailure(error)
+    })
     const follow = { signal: job.signal, progress: job.progress, ...(r.preview ? { preview: r.preview } : {}) }
     const seed = kept?.seed ?? r.seed ?? randomInt(2 ** 32)
     let comfy = this.#comfy(kept?.server ?? address.url)

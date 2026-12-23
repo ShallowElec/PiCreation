@@ -7,8 +7,9 @@
 import { randomUUID } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { basename } from 'node:path'
-import type { CancelSignal, Progress, RunError } from '@picreation/plugin-api'
+import type { CancelSignal, Progress } from '@picreation/plugin-api'
 import { choicesOf, type NodeInfo, type ObjectInfo } from './editor.ts'
+import { answerFailure, failure, nodeFailure, type Failure, type NodeFailure } from './failure.ts'
 import type { Graph } from './workflows.ts'
 
 /** A workflow the user saved in ComfyUI: its path inside the `workflows` folder, its size and when it last changed. */
@@ -48,8 +49,19 @@ interface History {
 const PREVIEW = 1
 /** A server that has not opened a local WebSocket by then will not receive this run. */
 const SOCKET_OPEN_MS = 10_000
+/** How long a dropped connection is tried again, and how often: a network comes back, or a sleeping computer wakes. */
+const RECONNECT_MS = 60_000
+const RECONNECT_EVERY_MS = 2_000
 
-const runError = (message: string, code: string): RunError => Object.assign(new Error(message), { code })
+/** Whether `error` says the server could not be reached, rather than what it answered. */
+const dropped = (error: unknown) =>
+  ['comfy_connection_lost', 'comfy_unreachable'].includes((error as Partial<Failure>).code ?? '') ||
+  (error as Error).name === 'TimeoutError'
+/** Whether nothing listens at the server's address any more: `fetch` keeps the system's reason under its own error. */
+const refused = (error: unknown) => {
+  const { cause } = error as { cause?: { cause?: { code?: unknown } } }
+  return cause?.cause?.code === 'ECONNREFUSED'
+}
 
 /** Credentials and local paths never belong in a message shown outside this backend. */
 function serverName(base: string): string {
@@ -73,11 +85,11 @@ export class Comfy {
   async json<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     const response = await this.#fetch(path, body, signal)
     const text = await response.text()
-    if (!response.ok) throw failure(response.status, text)
+    if (!response.ok) throw answerFailure(response.status, text)
     try {
       return (text ? JSON.parse(text) : null) as T
     } catch {
-      throw runError('ComfyUI 返回的数据格式无效：请更新 ComfyUI 或检查反向代理', 'comfy_invalid_response')
+      throw failure('ComfyUI 返回的数据格式无效：请更新 ComfyUI 或检查反向代理', 'comfy_invalid_response')
     }
   }
 
@@ -90,7 +102,11 @@ export class Comfy {
       ...(signal ? { signal } : {}),
     }).catch((error: unknown) => {
       if (signal?.aborted) throw error
-      throw runError(`无法连接到 ${serverName(this.base)} 上的 ComfyUI：请确认它在运行，或在插件设置中填写它的地址`, 'comfy_unreachable')
+      const unreachable = failure(
+        `无法连接到 ${serverName(this.base)} 上的 ComfyUI：请确认它在运行，或在插件设置中填写它的地址`,
+        'comfy_unreachable',
+      )
+      throw Object.assign(unreachable, { cause: error })
     })
   }
 
@@ -117,7 +133,7 @@ export class Comfy {
     const response = await this.#fetch(`/templates/${file}`, undefined, signal)
     if (response.status === 404) return null
     const text = await response.text()
-    if (!response.ok) throw failure(response.status, text)
+    if (!response.ok) throw answerFailure(response.status, text)
     return JSON.parse(text) as unknown
   }
 
@@ -127,7 +143,7 @@ export class Comfy {
     // The folder is made by the first workflow saved.
     if (response.status === 404) return []
     const text = await response.text()
-    if (!response.ok) throw failure(response.status, text)
+    if (!response.ok) throw answerFailure(response.status, text)
     return JSON.parse(text) as SavedFile[]
   }
 
@@ -156,37 +172,75 @@ export class Comfy {
    * at any point after can pick it up.
    */
   async run(graph: Graph, follow: Follow, submitted: (queued: Queued) => void): Promise<Image[]> {
-    const queued = { prompt: randomUUID(), client: randomUUID() }
+    const queued: Queued = { prompt: randomUUID(), client: randomUUID() }
     // Listening starts before the workflow is sent: a quick one can end before the server has answered.
     const watch = await this.#watch(queued, follow)
     try {
       submitted(queued)
       if (follow.signal.aborted) throw follow.signal.reason
-      const sent = await this.json<{ prompt_id?: unknown; node_errors?: unknown }>('/prompt', {
+      const sent = await this.json<{ prompt_id?: unknown }>('/prompt', {
         prompt: graph,
         client_id: queued.client,
         prompt_id: queued.prompt,
         extra_data: { preview_method: 'auto' },
       })
-      if (typeof sent.prompt_id !== 'string' || !sent.prompt_id) {
-        throw runError(
-          sent.node_errors && typeof sent.node_errors === 'object'
-            ? 'ComfyUI 拒绝了工作流：检查缺少的节点、模型和输入后重试'
-            : 'ComfyUI 没有确认工作流：请检查 ComfyUI 是否仍在运行后重试',
-          sent.node_errors && typeof sent.node_errors === 'object' ? 'comfy_workflow_invalid' : 'comfy_invalid_response',
-        )
-      }
+      if (typeof sent.prompt_id !== 'string' || !sent.prompt_id)
+        throw failure('ComfyUI 没有确认工作流：请检查 ComfyUI 是否仍在运行后重试', 'comfy_invalid_response')
       // A server older than client-chosen ids makes up its own.
       if (sent.prompt_id !== queued.prompt) {
-        watch.prompt = sent.prompt_id
-        submitted({ ...queued, prompt: sent.prompt_id })
+        watch.prompt = queued.prompt = sent.prompt_id
+        submitted(queued)
       }
       // Called off while it was being sent: the first try may have reached the server before the workflow did.
-      if (follow.signal.aborted) watch.cancel()
+      if (follow.signal.aborted) this.#callOff(queued.prompt)
       return await watch.images()
+    } catch (error) {
+      if ((error as Partial<Failure>).code !== 'comfy_connection_lost') throw error
     } finally {
       watch.stop()
     }
+    const images = await this.#goOn(queued, follow)
+    if (images) return images
+    throw failure('ComfyUI 重新启动过，没有保留这次生成，请重试', 'comfy_connection_lost')
+  }
+
+  /**
+   * Goes on with a workflow after the connection dropped: ComfyUI runs it whether or not anyone listens. A server that
+   * refuses connections has stopped, and the workflow with it.
+   */
+  async #goOn(queued: Queued, follow: Follow): Promise<Image[] | null> {
+    const until = Date.now() + RECONNECT_MS
+    for (;;) {
+      try {
+        if (follow.signal.aborted) throw follow.signal.reason
+        follow.progress({ phase: '正在重新连接 ComfyUI' })
+        await this.json('/queue', undefined, AbortSignal.timeout(SOCKET_OPEN_MS))
+        return await this.#pickUp(queued, follow)
+      } catch (error) {
+        if (follow.signal.aborted) {
+          this.#callOff(queued.prompt)
+          throw follow.signal.reason
+        }
+        if (!dropped(error)) throw error
+        if (refused(error)) throw failure('ComfyUI 在生成途中停止了，请重试', 'comfy_stopped')
+        if (Date.now() >= until)
+          throw failure(`与 ComfyUI 的连接断开，${RECONNECT_MS / 1000} 秒内没有恢复，请检查网络后重试`, 'comfy_connection_lost')
+      }
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, RECONNECT_EVERY_MS)
+        const stop = () => (clearTimeout(timer), resolve())
+        follow.signal.addEventListener('abort', stop, { once: true })
+      })
+    }
+  }
+
+  /** Takes `prompt` off the queue if it is still waiting and stops it if it runs; neither touches anyone else's work. */
+  #callOff(prompt: string): void {
+    for (const [path, body] of [
+      ['/queue', { delete: [prompt] }],
+      ['/interrupt', { prompt_id: prompt }],
+    ] as const)
+      this.json(path, body).catch((error: unknown) => this.#log(`could not call off ${prompt}: ${String(error)}`))
   }
 
   /**
@@ -194,6 +248,15 @@ export class Comfy {
    * it, e.g. because it restarted too.
    */
   async resume(queued: Queued, follow: Follow): Promise<Image[] | null> {
+    try {
+      return await this.#pickUp(queued, follow)
+    } catch (error) {
+      if ((error as Partial<Failure>).code !== 'comfy_connection_lost') throw error
+      return this.#goOn(queued, follow)
+    }
+  }
+
+  async #pickUp(queued: Queued, follow: Follow): Promise<Image[] | null> {
     // Listening starts first, so the end cannot slip by between looking at the history and at the queue.
     const watch = await this.#watch(queued, follow)
     try {
@@ -214,7 +277,7 @@ export class Comfy {
     const query = new URLSearchParams({ filename: image.filename, subfolder: image.subfolder, type: image.type })
     const response = await fetch(`${this.base}/view?${query}`)
     if (!response.ok)
-      throw runError(`无法从 ComfyUI 取回文件 ${basename(image.filename)}：请确认输出仍保留在 ComfyUI 中`, 'comfy_output_missing')
+      throw failure(`无法从 ComfyUI 取回文件 ${basename(image.filename)}：请确认输出仍保留在 ComfyUI 中`, 'comfy_output_missing')
     await writeFile(file, Buffer.from(await response.arrayBuffer()))
   }
 
@@ -240,7 +303,7 @@ export class Comfy {
       const failed = () => {
         finish(() =>
           reject(
-            runError(`无法连接到 ${serverName(this.base)} 上的 ComfyUI：请确认它在运行，或在插件设置中填写它的地址`, 'comfy_unreachable'),
+            failure(`无法连接到 ${serverName(this.base)} 上的 ComfyUI：请确认它在运行，或在插件设置中填写它的地址`, 'comfy_unreachable'),
           ),
         )
       }
@@ -254,7 +317,7 @@ export class Comfy {
       const timeout = setTimeout(() => {
         finish(() => {
           socket.close()
-          reject(runError('连接 ComfyUI 超时：请确认 ComfyUI 正在运行且地址可访问', 'comfy_unreachable'))
+          reject(failure('连接 ComfyUI 超时：请确认 ComfyUI 正在运行且地址可访问', 'comfy_unreachable'))
         })
       }, SOCKET_OPEN_MS)
       signal.addEventListener('abort', stopped, { once: true })
@@ -275,20 +338,11 @@ export class Comfy {
     progress(last)
     // Previews are written one after another, so an older one never lands over a newer one.
     let writing = Promise.resolve()
-    const cancel = () => {
-      // Taken off the queue if it is still waiting, stopped if it runs; neither touches anyone else's work.
-      for (const [path, body] of [
-        ['/queue', { delete: [prompt] }],
-        ['/interrupt', { prompt_id: prompt }],
-      ] as const)
-        this.json(path, body).catch((error: unknown) => this.#log(`could not call off ${prompt}: ${String(error)}`))
-    }
+    const cancel = () => this.#callOff(prompt)
     signal.addEventListener('abort', cancel, { once: true })
     const ended = new Promise<void>((resolve, reject) => {
       signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true })
-      socket.addEventListener('close', () =>
-        reject(runError('与 ComfyUI 的连接断开了：请确认 ComfyUI 没有重启后重试', 'comfy_connection_lost')),
-      )
+      socket.addEventListener('close', () => reject(failure('与 ComfyUI 的连接断开', 'comfy_connection_lost')))
       socket.addEventListener('message', (event: MessageEvent) => {
         if (event.data instanceof ArrayBuffer) {
           const bytes = Buffer.from(event.data)
@@ -323,7 +377,6 @@ export class Comfy {
     // `images` awaits it; until then an end that comes first, such as a cancel, must not count as unhandled.
     ended.catch(() => undefined)
     return {
-      cancel,
       set prompt(id: string) {
         prompt = id
       },
@@ -345,29 +398,12 @@ function imagesOf(entry: History): Image[] {
   if (entry.status?.status_str === 'error') {
     const messages = entry.status.messages ?? []
     const failed = messages.find(([type]) => type === 'execution_error')?.[1]
-    if (failed) {
-      const reason = String(failed['exception_message'] ?? '')
-      if (/out of memory|cuda.*memory|显存不足/i.test(reason)) throw runError('ComfyUI 显存不足：减小图片尺寸或步数后重试', 'out_of_memory')
-      throw runError('ComfyUI 节点执行失败：检查模型、节点输入和 ComfyUI 日志', 'comfy_execution')
-    }
-    throw runError(
-      messages.some(([type]) => type === 'execution_interrupted')
-        ? 'ComfyUI 中断了这次运行'
-        : 'ComfyUI 运行失败：检查模型、节点输入和 ComfyUI 日志',
-      'comfy_execution',
-    )
+    if (failed) throw nodeFailure(failed as NodeFailure)
+    const interrupted = messages.some(([type]) => type === 'execution_interrupted')
+    throw failure(interrupted ? 'ComfyUI 中断了这次运行' : '「ComfyUI」没有完成这次生成', 'comfy_execution')
   }
   const images = Object.values(entry.outputs ?? {}).flatMap((o) => [...(o.images ?? []), ...(o.gifs ?? [])])
   // A workflow that saves its pictures may preview steps on the way; what it saved is what it made.
   const saved = images.filter((i) => i.type === 'output')
   return saved.length ? saved : images
-}
-
-/** A failed answer in words for the user: what ComfyUI said, then its status. */
-function failure(status: number, _text: string): RunError {
-  if (status === 401 || status === 403) return runError('ComfyUI 拒绝访问：检查反向代理的登录设置', 'comfy_auth')
-  if (status === 404) return runError('没有找到 ComfyUI API：检查地址和 ComfyUI 版本', 'comfy_api_missing')
-  if (status === 400 || status === 422) return runError('ComfyUI 拒绝了请求：检查工作流、模型和节点输入后重试', 'comfy_invalid_request')
-  if (status >= 500) return runError('ComfyUI 执行失败：请检查模型、节点输入和 ComfyUI 日志', 'comfy_execution')
-  return runError(`ComfyUI 请求失败（状态码 ${status}）：请检查 ComfyUI 是否可用`, 'comfy_request_failed')
 }
