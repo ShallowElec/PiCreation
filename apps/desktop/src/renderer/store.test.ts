@@ -236,18 +236,24 @@ const unmade: Draft = { at: { x: 3, y: 4 }, recipe: defaultRecipe(settings, offe
 /** The start it waits on. */
 const asked: AwaitedStart = { ask: 3, call: 'asking', plan: 'sdxl' }
 
-it.each<[string, Draft | null, [dir: string, account: string], Draft | null, AwaitedStart | null]>([
-  ['is there once this project is opened again, with its wait', unmade, ['/a', 'ann'], unmade, { ...asked, ask: 0, call: 'taken' }],
-  ['is no other project’s', unmade, ['/b', 'ann'], null, null],
-  ['is no other person’s', unmade, ['/a', 'bob'], null, null],
+it.each<[string, Draft[], [dir: string, account: string], Draft[], AwaitedStart | null]>([
+  [
+    'is there once this project is opened again, every one of them, with its wait',
+    [unmade, { ...unmade, at: { x: 900, y: 4 }, ask: 'second' }, { ...unmade, at: { x: 1800, y: 4 } }],
+    ['/a', 'ann'],
+    [unmade, { ...unmade, at: { x: 900, y: 4 }, ask: 'second' }, { ...unmade, at: { x: 1800, y: 4 } }],
+    { ...asked, ask: 0, call: 'taken' },
+  ],
+  ['is no other project’s', [unmade], ['/b', 'ann'], [], null],
+  ['is no other person’s', [unmade], ['/a', 'bob'], [], null],
   // The next new picture would run by itself for a start it never asked for.
-  ['that went takes its wait along', null, ['/a', 'ann'], null, null],
-  ['an older version wrote takes its wait along', { ...unmade, recipe: {} as Recipe }, ['/a', 'ann'], null, null],
-])('a new picture still being written as the page went %s', (_, keptDraft, [dir, account], shown, waits) => {
+  ['that went takes its wait along', [], ['/a', 'ann'], [], null],
+  ['an older version wrote takes its wait along', [{ ...unmade, recipe: {} as Recipe }], ['/a', 'ann'], [], null],
+])('a new picture still being written as the page went %s', (_, drafts, [dir, account], shown, waits) => {
   const load = windowed()
-  load('/a', 'ann').set({ keptDraft, awaitingStart: asked })
+  load('/a', 'ann').set({ drafts, awaitingStart: asked })
   const { state } = load(dir, account)
-  expect([state.keptDraft, state.awaitingStart]).toEqual([shown, waits])
+  expect([state.drafts, state.awaitingStart]).toEqual([shown, waits])
 })
 
 it.each<[string, [dir: string, account: string], AwaitedStart | null]>([
@@ -263,14 +269,14 @@ it.each<[string, [dir: string, account: string], AwaitedStart | null]>([
 
 it('a page someone else signs in to has nothing of how the first person started the project', async () => {
   const { store } = page('ann')
-  store.set({ start: written('海边的灯塔'), awaitingStart: awaited, keptDraft: unmade, askedDraft: unmade })
+  store.set({ start: written('海边的灯塔'), awaitingStart: awaited, drafts: [unmade] })
   const principal = { account: 'bob', scopes: ['view', 'edit'] }
   const session = { document: { nodes: {}, edges: {} }, rev: 0, runs: [], project: { dir: '/a' }, principal } as unknown as Session
   vi.spyOn(api, 'session').mockResolvedValueOnce(session)
   vi.spyOn(console, 'warn').mockImplementationOnce(() => undefined)
   await store.reload()
-  const { start, awaitingStart, keptDraft, askedDraft } = store.state
-  expect([start, awaitingStart, keptDraft, askedDraft]).toEqual([{}, null, null, null])
+  const { start, awaitingStart, drafts } = store.state
+  expect([start, awaitingStart, drafts]).toEqual([{}, null, []])
 })
 
 it('a page that takes the session again has caught up with its own commands only once that is in', async () => {

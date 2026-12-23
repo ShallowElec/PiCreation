@@ -2385,6 +2385,14 @@ it('a new picture being made leaves the start asked for to the one written besid
   expect(store.state.awaitingStart).not.toBeNull()
 })
 
+it('a new picture whose source is deleted says so on its card, with 断开', async () => {
+  const disconnect = vi.fn()
+  const page = mount(drafted(storeWith(picture({ recipe })), { notMade: { said: '参考「海边」已删除', disconnect } }))
+  await page.settle()
+  await page.click('断开')
+  expect(disconnect).toHaveBeenCalledOnce()
+})
+
 it('a new picture the kernel did not make says why on its card, with 重试', async () => {
   const retry = vi.fn()
   const page = mount(drafted(storeWith(picture({ recipe })), { notMade: { said: '操作未完成，请重试', detail: 'Failed to fetch', retry } }))

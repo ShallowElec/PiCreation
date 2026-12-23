@@ -1252,8 +1252,12 @@ export function DraftCard({
                     {notMade.said}
                   </span>
                   {/* Pressed while the words are typed on, it leaves them their field until it sends them with the rest. */}
-                  <button className="chip card2d-retry" onMouseDown={(e) => e.preventDefault()} onClick={notMade.retry}>
-                    重试
+                  <button
+                    className="chip card2d-retry"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={notMade.disconnect ?? notMade.retry}
+                  >
+                    {notMade.disconnect ? '断开' : '重试'}
                   </button>
                 </div>
               </div>
