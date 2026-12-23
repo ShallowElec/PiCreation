@@ -8,7 +8,9 @@ import type { OpenFilm } from '@picreation/kernel/shared/film'
 import { lengthText, type ShotLength } from '@picreation/kernel/shared/shotLength'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import * as icon from '../icons'
+import type { Store } from '../store'
 import type { StoryDraft, StoryShot } from './draft'
+import { ShotState } from './ShotState'
 import { findSourceRange, isSourceChanged, resolveShotMedia, shotDisplayNumber, shotRefStatus, ShotThumbImage } from './StoryEditor'
 
 export interface SelectionSpan {
@@ -27,6 +29,7 @@ export interface StoryRequestAgent {
 const EMPTY_SELECTION: SelectionSpan = { start: 0, end: 0, text: '' }
 
 export function ScriptWorkspace({
+  store,
   doc,
   plan,
   film,
@@ -68,6 +71,7 @@ export function ScriptWorkspace({
   onMissingSource,
   onOpenBoard,
 }: {
+  store: Store
   doc: ProjectDocument
   plan: StoryDraft
   film: OpenFilm
@@ -466,8 +470,6 @@ export function ScriptWorkspace({
                           alt={`镜头 ${shotDisplayNumber(shot, index)}`}
                           fallback="暂无封面"
                         />
-                      ) : media.kind === 'linked-pending' ? (
-                        <span className="story-thumb-empty">画布待生成</span>
                       ) : refStatus.needsAttention ? (
                         <icon.Alert />
                       ) : (
@@ -480,14 +482,8 @@ export function ScriptWorkspace({
                         <span className="mono story-num">{shotDisplayNumber(shot, index)}</span>
                         {refStatus.needsAttention ? (
                           <span className="story-shot-state warn">{refStatus.label}</span>
-                        ) : media.kind === 'linked' ? (
-                          <span className="story-shot-state ok">已上画布</span>
-                        ) : linkedId ? (
-                          <span className="story-shot-state">画布待生成</span>
-                        ) : refStatus.needsAttention ? (
-                          <span className="story-shot-state warn">{refStatus.label}</span>
                         ) : (
-                          <span className="story-shot-state">{lengthText(lengthOf(shot).seconds)}</span>
+                          <ShotState store={store} shot={shot.id} className="story-shot-state" rest={lengthText(lengthOf(shot).seconds)} />
                         )}
                       </div>
                       <p>{shot.action.trim() || shot.sound.trim() || '空白镜头'}</p>

@@ -741,6 +741,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
           <ScriptWorkspace
             // Someone's undo can turn the page to another episode while a person types: the rest must not go into its script.
             key={film.activeEpisode}
+            store={store}
             doc={doc}
             plan={plan}
             film={film}
@@ -784,6 +785,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
           />
         ) : (
           <BoardWorkspace
+            store={store}
             doc={doc}
             plan={plan}
             film={film}

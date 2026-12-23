@@ -1,5 +1,6 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import { filmEdit, filmPlace, openFilm, readFilm, type Episode, type Film, type FilmEdit } from '@picreation/kernel/shared/film'
+import { defaultRecipe } from '@picreation/kernel/shared/image'
 import { useState, type ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
@@ -789,11 +790,13 @@ it('locks the workspace content with inert during apply/leaving and unlocks for 
 it('prefers generated canvas output over reference preview, keeps reference preview for ungenerated linked cards, and labels references distinctly in both board and script', async () => {
   const refFile = asset('e')
   const genFile = asset('f')
+  const none = { models: [], capabilities: [], samplers: [], schedulers: [], controls: [] }
+  const waits = defaultRecipe({ model: '', tier: '', width: 1344, height: 768, count: 1 }, none)
   const pendingNode = {
     id: 'pending-1',
     type: 'image',
     position: { x: 0, y: 0 },
-    params: { name: '镜头 1', recipe: null, results: [], current: 0, size: 512 },
+    params: { name: '镜头 1', shotId: 's1', recipe: waits, results: [], current: 0, size: 512 },
   }
   const refNode = pictureNode('ref-1', '人物参考', refFile)
   const generated = pictureNode('gen-1', '镜头 1 成片', genFile)
@@ -819,7 +822,7 @@ it('prefers generated canvas output over reference preview, keeps reference prev
   })
   expect(resolveShotMedia({ nodes: {}, edges: {} }, shotWithoutRef, undefined)).toEqual({ kind: 'none', url: null })
 
-  // Board shows reference preview tagged 「参考图」 while the shot's versions still say 「画布待生成」 (never the reference image).
+  // Board shows reference preview tagged 「参考图」 while the shot's versions say 「未生成」 (never the reference image).
   draftHarness.initial = { title: '潮声', script: '码头近景', shots: [shotWithRef] }
   draftHarness.linked = vi.fn(() => 'pending-1')
   const store = storyStore({ document: { nodes: { 'pending-1': pendingNode, 'ref-1': refNode }, edges: {} } })
@@ -828,18 +831,17 @@ it('prefers generated canvas output over reference preview, keeps reference prev
 
   expect(shown.tagged('img').map((img) => img.src)).toEqual([`thumbs/512/${refFile}`])
   expect(shown.text()).toContain('参考图')
-  expect(shown.text()).toContain('画布待生成')
+  expect(shown.text().split('未生成')).toHaveLength(2)
   await shown.click('详情')
   // Only the row's reference preview renders an <img>; the shot has no version to show.
   expect(shown.tagged('img').map((img) => img.src)).toEqual([`thumbs/512/${refFile}`])
   expect(shown.tagged('section').map((section) => section['aria-label'])).toContain('版本')
 
-  // Script shot column also marks the preview as 「参考图」 (not finished 「已上画布」).
+  // The script's column of shots marks the preview as 「参考图」 too, and says the same of the shot, once.
   shown.show(<StoryEditor store={store} mode="script" />)
   expect(shown.tagged('img').map((img) => img.src)).toEqual([`thumbs/512/${refFile}`])
   expect(shown.text()).toContain('参考图')
-  expect(shown.text()).toContain('画布待生成')
-  expect(shown.text()).not.toContain('已上画布')
+  expect(shown.text().split('未生成')).toHaveLength(2)
 
   // Clicking the reference preview in board still locates the linked pending card on canvas.
   shown.show(<StoryEditor store={store} mode="board" />)

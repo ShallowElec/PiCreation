@@ -11,10 +11,12 @@ import { useCallback, useId, useState, type DragEvent } from 'react'
 import { Flyout } from '../chrome/Flyout'
 import { Item } from '../chrome/ViewMenu'
 import * as icon from '../icons'
+import type { Store } from '../store'
 import { Card, Chip, Status } from '../ui/labels'
 import type { StoryDraft, StoryShot } from './draft'
 import { resolveShotMedia, shotDisplayNumber, shotRefStatus, ShotThumbImage, stillUrl } from './StoryEditor'
 import { canMergeShots } from './shotEditing'
+import { ShotState } from './ShotState'
 
 export type BoardLayout = 'read' | 'grid' | 'strip'
 export type BoardFilter = 'all' | 'missing' | 'linked'
@@ -24,6 +26,7 @@ const SHOT_SIZES = ['大远景', '远景', '全景', '中远景', '中景', '中
 const CAM_MOVES = ['固定', '缓慢推镜', '拉镜', '缓慢摇镜', '跟拍', '手持']
 
 export function BoardWorkspace({
+  store,
   doc,
   plan,
   film,
@@ -66,6 +69,7 @@ export function BoardWorkspace({
   onLocateScript,
   onBackToScript,
 }: {
+  store: Store
   doc: ProjectDocument
   plan: StoryDraft
   film: OpenFilm
@@ -157,7 +161,7 @@ export function BoardWorkspace({
           {media.url ? (
             <ShotThumbImage key={media.url} src={media.url} alt={`镜头 ${num}`} fallback="暂无画面" />
           ) : media.kind === 'linked-pending' ? (
-            <span className="story-thumb-empty">画布待生成</span>
+            <ShotState store={store} shot={shot.id} className="story-thumb-empty" rest="暂无画面" />
           ) : refStatus.needsAttention ? (
             <span className="story-thumb-empty warn">
               <icon.Alert />
@@ -167,7 +171,7 @@ export function BoardWorkspace({
             <span className="story-thumb-empty">暂无画面</span>
           )}
           {media.kind === 'ref' && <span className="still-top-tag">参考图</span>}
-          {linkedId && <span className="still-corner-tag">{media.kind === 'linked' ? '已上画布' : '画布待生成'}</span>}
+          {media.url && <ShotState store={store} shot={shot.id} className="still-corner-tag" />}
         </button>
       </div>
     )
@@ -817,7 +821,7 @@ export function BoardWorkspace({
                 </div>
               ) : (
                 <div className="detail-linked-card">
-                  <span className="story-thumb-empty">画布待生成</span>
+                  <ShotState store={store} shot={detailShot.id} className="story-thumb-empty" rest="暂无画面" />
                 </div>
               )}
             </section>

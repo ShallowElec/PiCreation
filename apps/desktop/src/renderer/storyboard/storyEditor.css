@@ -604,10 +604,6 @@
   color: var(--sr-star);
 }
 
-.story-shot-state.ok {
-  color: var(--sr-ok);
-}
-
 .script-shot-copy p {
   margin: 0;
   font-size: 13.5px;
@@ -916,7 +912,10 @@
 .still-corner-tag {
   right: 8px;
   bottom: 8px;
-  color: var(--sr-ok);
+}
+
+:is(.still-corner-tag, .story-shot-state, .story-thumb-empty).failed {
+  color: var(--sr-err);
 }
 
 .board-words {
