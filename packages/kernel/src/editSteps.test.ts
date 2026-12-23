@@ -107,6 +107,7 @@ function budgeted(budget: number | null, answer: AskAnswer['action']) {
     job: () => 'nothing runs',
     estimate: async () => [],
     charged: () => [],
+    openCosts: () => [],
     generate: () => {},
     runSteps: () => {},
   }

@@ -364,6 +364,32 @@ describe('a run the person cancels', () => {
   }, 60_000)
 })
 
+it('a job called off that its platform goes on with holds the budget until the person dismisses it', async () => {
+  const budget = { amount: 1, currency: 'USD' }
+  await kernel.savePreferences({ ...(await kernel.session()).preferences, budget })
+  platform.takesCancel = false
+  const id = await ordered('picture')
+  await kernel.cancel(id)
+  await soon(async () => expect(await open()).toMatchObject([{ status: 'stopped' }]))
+  // Nobody is at a page to say yes to going past it.
+  await expect(kernel.run([await add('picture')])).rejects.toThrow('未生成：需要确认花费')
+  await kernel.dismissRequest((await open())[0]!.id)
+  await ordered('picture')
+  expect(platform.orders).toBe(2)
+}, 60_000)
+
+it('waits again for the job an edit step lost with no room left in the budget, as it costs nothing more', async () => {
+  const id = await ordered('step')
+  platform.drops = Infinity
+  await lost(id)
+  Object.assign(platform, { drops: 0, says: 'completed' })
+  const budget = { amount: 0.6, currency: 'USD' }
+  await kernel.savePreferences({ ...(await kernel.session()).preferences, budget })
+  await kernel.runSteps(id)
+  await arrived('step', id)
+  expect(platform.orders).toBe(1)
+}, 60_000)
+
 it('running a picture again waits for the job its last run lost, and orders another once that run is forgotten', async () => {
   const id = await ordered('picture')
   platform.drops = Infinity

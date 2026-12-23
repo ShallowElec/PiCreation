@@ -114,6 +114,8 @@ export interface Spending {
   estimate(node: string, kind: RunKind, account: string | undefined, recipe?: Recipe, until?: string): Promise<Cost[]>
   /** What the run under way for `node` has put down in the ledger so far. */
   charged(node: string): Cost[]
+  /** What each request still open at its platform may cost that no run under way waits for, and who sent it. */
+  openCosts(): { origin?: RunOrigin; cost: Cost }[]
   /**
    * Makes pictures `nodes` again for `origin`, each with its edit steps after it; `weighed` is what the gate weighed
    * each at, by node, which its steps' engine calls use up of what its pictures did not, and `jobs` the jobs it weighed
@@ -387,7 +389,8 @@ export class SpendGate {
     if (request.kind !== 'spend' && request.grant !== undefined && this.#use(request.grant, request.actor, adds))
       return { ask: null, adds, each, more: [], jobs }
     // What runs under way will cost is as good as spent, though it is in no result yet; so is what is held for runs
-    // approved but not added yet, or waiting on the person. Both are read in one step, before the estimates are awaited:
+    // approved but not added yet, or waiting on the person, and what a request whose end is not known may cost, such as
+    // one called off that its platform never said it cancelled. All are read in one step, before the estimates are awaited:
     // a question answered meanwhile moves its cost from held to under way, and read apart it would be in neither.
     // On a server, another person's runs and holds weigh on their budget, not this one's.
     const theirs = (of: string | undefined) => !this.#options.accountNeeded || of === account
@@ -396,6 +399,8 @@ export class SpendGate {
     const goingNow = goingRuns.map((r) => r.node)
     const ours = goingNow.map((node) => session.runs.origin(node)?.actor === request.actor)
     const held = this.#held().filter((h) => theirs(h.account))
+    const open = session.openCosts().filter((o) => theirs(o.origin?.account))
+    const unsettled = open.map((o) => o.cost)
     // Each run is weighed as the kind it is now: a generation that has stored its pictures and gone on to its edit steps
     // has only the steps still out of date to come, its pictures and the steps stored being spent already.
     const going =
@@ -408,12 +413,13 @@ export class SpendGate {
       goingRuns[i]?.kind === 'steps' ? (going[i] ?? []) : unpaid(going[i] ?? [], session.charged(goingNow[i] ?? ''))
     const under = [...goingNow.flatMap((_, i) => toCome(i)), ...held.flatMap((h) => h.cost)]
     const spent = this.spent(account)
-    const past = budget && pastBudget(budget, [...spent, ...under], adds)
+    const past = budget && pastBudget(budget, [...spent, ...under, ...unsettled], adds)
     // The actor's runs under way are as good as spent of its allowance, as they are of the budget. What they have spent
     // so far is in the ledger, which `used` reads, so only the rest of their estimates is added to it.
     const mine = [
       ...goingNow.flatMap((_, i) => (ours[i] ? toCome(i) : [])),
       ...held.flatMap((h) => (h.actor === request.actor ? h.cost : [])),
+      ...open.flatMap((o) => (o.origin?.actor === request.actor ? [o.cost] : [])),
     ]
     if (!past && (user || (allowance && within(left(allowance), [...mine, ...adds])))) return { ask: null, adds, each, more, jobs }
     const verb = verbOf(request)
@@ -432,9 +438,10 @@ export class SpendGate {
           rows: [
             ...(spent.length ? [{ label: '已花费', cost: sumCosts(spent) }] : []),
             ...(under.length ? [{ label: '进行中', cost: sumCosts(under) }] : []),
+            ...(open.length ? [{ label: '待确认', cost: sumCosts(unsettled) }] : []),
             ...(request.kind === 'spend' && request.parts ? request.parts : [{ label: `这次${verb}`, cost: sumCosts(adds) }]),
           ],
-          total: sumCosts([...spent, ...under, ...adds]),
+          total: sumCosts([...spent, ...under, ...unsettled, ...adds]),
         },
       ],
       accept: user ? `仍要${verb}` : `允许${verb}`,

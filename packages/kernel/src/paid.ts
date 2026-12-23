@@ -30,7 +30,7 @@ export interface PaidCall {
   submitted(state: JobState): void
   /** See JobContext.ended. */
   ended(): void
-  /** Takes what it made, unless its run does, and answers that for whoever asked for it. */
+  /** Hears what it made, and answers that for whoever asked for it. */
   finished?(made: Made): Promise<Made>
   /** It came to `error`, which its run would show as `shown`; answers what the run ends with. */
   failed(shown: unknown, error: unknown): unknown
@@ -39,6 +39,8 @@ export interface PaidCall {
 /** A request `PaidRequests.follow` follows, for the run that takes what it made. */
 export interface Followed extends PaidCall {
   readonly id: string
+  /** What it made, at its estimate when the plugin does not say what it cost. */
+  finished(made: Made): Promise<Made>
   /**
    * What it made is in the project: answers its id when nothing is left to say, for the write that keeps the results to
    * let go of it (`KeptRuns.set`). One the person had called off stays, for them to hear of it.
@@ -209,6 +211,7 @@ export class PaidRequests {
         now({ status: calledOff() ? 'cancelling' : 'sent', state })
       },
       ended: release,
+      finished: async (made) => (made.cost || !record?.cost ? made : { ...made, cost: record.cost }),
       stored: (late = calledOff()) => {
         over()
         if (!record || !late) return record?.id

@@ -443,6 +443,7 @@ export function activate(context) {
       job: () => 'nothing runs',
       estimate: async () => [],
       charged: () => [],
+      openCosts: () => [],
       generate: () => {},
       runSteps: () => {},
     }
