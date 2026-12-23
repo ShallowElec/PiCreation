@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
+import { storyOf } from '../../storyboard/fakeStory'
 import { useStepChecks } from '../EditLayer'
 import { useCheck } from './useCheck'
 
@@ -103,6 +104,25 @@ it('checks a picture whose layout is a photo again once an engine that reads its
   )
   await shown.settle(() => vi.advanceTimersByTime(400))
   expect([before, shown.text()]).toEqual(['没有能生成深度图的模型', '可以生成'])
+})
+
+it('checks what another model would make of a shot’s card with the words of the shot, again once they change', async () => {
+  vi.useFakeTimers()
+  const store = page(offering({}))
+  const node = store.state.doc.nodes['p']!
+  const says = (action: string) => {
+    const nodes = { p: { ...node, params: { ...node.params, shotId: 's1' } }, ...storyOf('s1', action) }
+    store.set({ doc: { nodes, edges: {} } })
+  }
+  says('船靠岸')
+  const check = vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const others = [{ model: 'other', tier: 'high' }]
+  const Checked = () => <p>{useCheck(store, 'p', others)?.length}</p>
+  const shown = mount(<Checked />)
+  await shown.settle(() => vi.advanceTimersByTime(400))
+  await shown.settle(() => says('船离岸'))
+  await shown.settle(() => vi.advanceTimersByTime(400))
+  expect(check.mock.calls.flatMap(([, recipe]) => (recipe ? [recipe.prompt] : []))).toEqual(['船靠岸', '船离岸'])
 })
 
 /** Picture `p` of `page`'s store with an edit step `s`, as `useStepChecks` reads it, and what it says of the step. */

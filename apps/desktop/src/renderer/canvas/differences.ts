@@ -14,6 +14,7 @@ import {
   RECIPE_TITLES,
   roleName,
   runRecipe,
+  wordedRecipe,
   type Recipe,
   type Result,
 } from '@picreation/kernel/shared/image'
@@ -224,13 +225,13 @@ export function resultDifferences(doc: ProjectDocument, id: string, result: Resu
 
 /**
  * Picture `id`'s own recipe, with the inputs it would use, as a result made from it: what the older result it shows is
- * marked against (`resultDifferences`). Its prompt is the picture's own, not joined with the words of a text that feeds
- * it, as 用这张的参数 sets the picture's own.
+ * marked against (`resultDifferences`). Its prompt is the picture's own, or its shot's words it follows, not joined with
+ * the words of a text that feeds it, as 用这张的参数 sets the picture's own.
  */
 export function asRun(doc: ProjectDocument, id: string, recipe: Recipe): Result {
   // `differences` tells inputs apart by their picture and role, not by the file each shows, which a source may lack yet.
   const inputs = inputEdges(doc, id).map(({ edge, role }) => ({ role, node: edge.from.node, asset: '' }))
-  const made = { recipe, inputs, seed: recipe.seed ?? undefined }
+  const made = { recipe: wordedRecipe(doc, id, recipe), inputs, seed: recipe.seed ?? undefined }
   return { asset: '', width: recipe.width, height: recipe.height, made }
 }
 
@@ -241,7 +242,8 @@ export function asRun(doc: ProjectDocument, id: string, recipe: Recipe): Result 
  */
 function asSet(doc: ProjectDocument, id: string, result: Result): Result {
   const { made } = result
-  return made ? { ...result, made: { ...made, recipe: ownRecipe(doc, id, made), seed: made.recipe.seed ?? undefined } } : result
+  if (!made) return result
+  return { ...result, made: { ...made, recipe: wordedRecipe(doc, id, ownRecipe(doc, id, made)), seed: made.recipe.seed ?? undefined } }
 }
 
 /** The chips for `diffs`: one per kind that differs, in order, at most three, the third saying how many more when they are more. */

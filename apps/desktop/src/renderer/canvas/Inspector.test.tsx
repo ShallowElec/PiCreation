@@ -1,15 +1,17 @@
-import type { BackendInfo, Contribution, Session } from '@picreation/kernel/shared/api'
+import { thumbUrl, type BackendInfo, type Contribution, type Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, nodeRect, PROMPT, readImage, runRecipe, type Input, type Recipe } from '@picreation/kernel/shared/image'
 import { composePrompt, replacesOwn, TEXT, TEXT_OUT, type TextMode } from '@picreation/kernel/shared/text'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import type { LibraryEntry } from '@picreation/kernel/shared/models'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { createSweep } from '../actions/image'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { machineCard } from '../chrome/settings/MachineBilling'
 import { CANVAS, placeAt } from '../places/places'
 import { keepFolds, Store } from '../store'
+import { storyOf } from '../storyboard/fakeStory'
 import { chooseModel, runAll } from './CardControls'
 import { FocusBar, FocusScene, useFocusView } from './FocusScene'
 import { Inspector, type Inspected } from './Inspector'
@@ -724,7 +726,7 @@ it('an input shows what its line carries, its source as the edit steps leave it'
   const store = storeWith([source, picture('a', made({ count: 1 }))], [], three, edges)
   const page = mount(inspector(store, { kind: 'picture', id: 'a' }))
   await page.settle()
-  expect(page.tagged('img').at(-1)?.src).toBe(`thumbs/256/${cut}`)
+  expect(page.tagged('img').at(-1)?.src).toBe(thumbUrl(cut!, 256))
 })
 
 /**
@@ -772,7 +774,7 @@ it('a layout input that is a photo shows the depth map runs follow, until it is 
   const { page, recipe } = photoLayout(true)
   await page.settle()
   expect(read.mock.calls).toEqual([[asset]])
-  expect(page.tagged('img').at(-1)?.src).toBe(`thumbs/256/${map}`)
+  expect(page.tagged('img').at(-1)?.src).toBe(thumbUrl(map!, 256))
   await page.click('深度图')
   expect(execute.mock.calls.map(([call]) => call.args)).toEqual([{ id: 'a', recipe: { control: recipe.control } }])
 })
@@ -2143,6 +2145,40 @@ it('the 参数网格… command on the one picture selected unfolds 对比与网
     after: true,
     scrolled: 1,
   })
+})
+
+it.each<[string, ReturnType<typeof storyOf>, string]>([
+  ['that says what its shot does follow it too', storyOf('s3', '船靠岸'), ''],
+  ['whose shot was taken out say what that said last', storyOf('s4', ''), '船靠岸'],
+])('the cells 生成网格 makes of a card %s', async (_, story, prompt) => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 5 })
+  const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+  const execute = vi
+    .spyOn(api, 'execute')
+    .mockClear()
+    .mockResolvedValue({ ok: true, rev: 1, result: { ids: ['f', 'a', 'b'] } })
+  const card = picture('n1', made({ prompt }))
+  const followed = { recipe: made({ prompt: '船离岸' }), inputs: [], seed: 1, followed: '船离岸' }
+  const params = { ...card.params, shotId: 's3', results: card.params.results.map((r) => ({ ...r, made: followed })) }
+  const store = storeWith([{ ...card, params }], [], three)
+  // At the revision the tests before left the kernel at, so the grid, which waits to be caught up, does not wait.
+  store.set({ doc: { ...store.state.doc, nodes: { ...store.state.doc.nodes, ...story } }, rev: 1, sweeping: 'n1' })
+  const page = mount(
+    <Inspector
+      {...{ store, tiers: new CardTiers(), actions, picks: {}, setPicks: none, deselect: none }}
+      inspected={{ kind: 'picture', id: 'n1' }}
+      sweep={(id, cells, title) => void createSweep(store, id, cells, title, () => true)}
+    />,
+  )
+  await page.settle()
+  await page.click('对比与网格')
+  await page.type('横轴的值', '3, 5')
+  await page.click('生成网格')
+  const { nodes } = execute.mock.calls[0]?.[0].args as { nodes: ReturnType<typeof picture>[] }
+  expect({
+    weighed: run.mock.calls[0]?.[1]?.planned?.map(({ recipe }) => recipe.prompt),
+    kept: nodes.filter((n) => n.type === IMAGE).map((n) => n.params.recipe.prompt),
+  }).toEqual({ weighed: ['船靠岸', '船靠岸'], kept: [prompt, prompt] })
 })
 
 /** An element of the fake page, as a ref hands it over. */

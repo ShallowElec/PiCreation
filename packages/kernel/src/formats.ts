@@ -6,9 +6,10 @@
  * Each step up has one back down, for going back to an older app: only the newer app knows both formats, so it takes
  * the projects down before the older one is installed, and says what the older format cannot hold.
  */
-import { equal } from '@picreation/core'
+import { equal, type ProjectDocument } from '@picreation/core'
 import { APP } from './shared/aiLabel'
 import { filmTypeNames } from './shared/film'
+import { promptOf } from './shared/image'
 import { FILM_TYPES, type FilmType } from './shared/nodeTypes'
 import { migrateOutput, migrateStep, oldSteps } from './shared/stepMigration'
 import { composePrompt, NOTE, replacesOwn, TEXT, TEXT_MODES, type TextMode } from './shared/text'
@@ -261,8 +262,9 @@ const MEASURE: Partial<Record<FilmType, string>> = { story: '份', review: '条'
 
 /**
  * Format 6 → 5: the canvas stays; every record of the film goes, as no older app knows one, and so does who made an
- * output, which its file says itself since format 6. A layout input is a control map there, so one that is a picture
- * would be followed as it is.
+ * output, which its file says itself since format 6. A picture that followed a shot has the shot's words as its own
+ * prompt then, which keeps it what it would be made from, and none says when it came to its shot or that its prompt was
+ * once the shot's. A layout input is a control map there, so one that is a picture would be followed as it is.
  */
 function to5(file: Json): { file: Json; lost: string[] } {
   const { lose, lost } = tally()
@@ -279,11 +281,15 @@ function to5(file: Json): { file: Json; lost: string[] } {
   const entries = Object.entries(document['nodes'] as Json)
   for (const type of FILM_TYPES)
     for (const [, node] of entries) if (typeOf(node) === type) lose((MEASURE[type] ?? '个') + filmTypeNames[type])
-  const nodes = Object.fromEntries(entries.filter(([, node]) => !typeOf(node)))
-  const canvas = mapParams({ ...maps, document: { ...document, nodes } }, (params) =>
-    mapOutputs(params, ({ producer: _producer, ...made }) => made),
-  )
-  return { file: { ...canvas, version: 5 }, lost: lost() }
+  const film = { nodes: document['nodes'], edges: {} } as ProjectDocument
+  const written = mapParams(maps, ({ shotSince: _since, lastWords: _last, ...params }, id) => {
+    const { text, follows } = promptOf(film, id)
+    const own = follows ? { ...params, recipe: { ...(params['recipe'] as Json), prompt: text } } : params
+    return mapOutputs(own, ({ producer: _producer, ...made }) => made)
+  })
+  const { nodes, ...rest } = written['document'] as Json
+  const kept = Object.fromEntries(Object.entries(nodes as Json).filter(([, node]) => !typeOf(node)))
+  return { file: { ...maps, version: 5, document: { ...rest, nodes: kept } }, lost: lost() }
 }
 
 /** `down[n]` turns format n + 1 into n and says what format n cannot hold. A format without one cannot be gone back from. */

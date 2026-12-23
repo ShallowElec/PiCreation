@@ -49,6 +49,7 @@ let views: Views
 let registry: ToolRegistry
 let dispatcher: Dispatcher
 
+const nothing = { models: [], capabilities: [], loras: [], vaes: [], samplers: [], schedulers: [], controls: [] }
 const script = 'The lantern is lit.\nA gust puts it out.\nMina listens.'
 const start = script.indexOf('A gust')
 const source = 'A gust puts it out.'
@@ -110,7 +111,7 @@ beforeEach(async () => {
   views = new Views({ present: (client, account = client) => client === account, emit: unused })
   open({ cuts: {} })
   registry = new ToolRegistry()
-  registerStoryTools(registry, { newId: (() => 'suggestion-1') as never, now: () => 10, views })
+  registerStoryTools(registry, { newId: (() => 'suggestion-1') as never, now: () => 10, views, catalog: () => nothing })
   dispatcher = new Dispatcher({
     registry,
     session: () => session,
@@ -249,6 +250,21 @@ describe('story MCP tools', () => {
     expect(JSON.parse(text).shots[0].action).toBe(action)
     saveStory(live)
     expect((await call('read_story', { ...selected, rev: first.rev, offset: first.nextOffset })).isError).toBe(true)
+  })
+
+  it('tells how long each shot of the range is, its lines included', async () => {
+    saveStory({ ...live, shots: [{ ...live.shots[0]!, sound: 'Mina：灯灭了，谁在那边？快把门关上。' }] })
+    const { text } = await call('read_story', { episodeId: 'episode-1', scene: live.title, anchor: range }, 'read')
+    expect(JSON.parse(text).shots).toEqual([expect.objectContaining({ length_s: 4.5 })])
+  })
+
+  it('takes the shots it has read back as they are, holding none to a length the agent says', async () => {
+    saveStory({ ...live, shots: [{ ...live.shots[0]!, duration: '4s', held: true }] })
+    const { text } = await call('read_story', { episodeId: 'episode-1', scene: live.title, anchor: range }, 'read')
+    const { shots } = JSON.parse(text)
+    expect(shots).toEqual([expect.objectContaining({ duration: '4s', held: true, length_s: 4 })])
+    expect((await call('suggest_storyboard', { ...proposal(), shots })).isError).toBeUndefined()
+    expect(first().suggestions?.[0]?.shots).toEqual([{ ...live.shots[0], imageIds: [], duration: '4s' }])
   })
 
   it('offers the story tools only through MCP, with an explicit episode, scene and source range for source text', () => {

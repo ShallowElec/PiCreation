@@ -10,6 +10,7 @@ import {
   readImage,
   readsDepth,
   remakesSame,
+  runRecipe,
   stepChain,
   sumCosts,
   type Recipe,
@@ -70,7 +71,9 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const library = useStore(store, (s) => s.models.models)
-  const recipe = readImage(doc.nodes[id])?.recipe
+  const own = readImage(doc.nodes[id])?.recipe
+  // As it runs, with the words of its shot or of a text: a check of another model is sent the whole recipe.
+  const recipe = own && runRecipe(doc, id, own)
   const key = recipe
     ? JSON.stringify([
         recipe,

@@ -12,6 +12,7 @@ import { machineCard } from '../chrome/settings/MachineBilling'
 import { mount } from '../fakeDom'
 import { CANVAS, placeAt } from '../places/places'
 import { Store } from '../store'
+import { storyOf } from '../storyboard/fakeStory'
 import { DraftCard, OtherCard, PictureCard, TextCard } from './NodeCard'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
@@ -2088,6 +2089,31 @@ it('a refused edit leaves the next run’s full prompt at the saved wording', as
   expect(page.text()).toContain('江上的渡轮，阴天')
   await page.fire('focusout', 'card2d-field')
   expect(page.text()).toContain('海边的灯塔，阴天')
+})
+
+it('a card of a shot says what the shot does, until it is written in, and again once 恢复为分镜文字 or an empty field takes that back', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  execute.mockClear()
+  const field = '描述你想要的画面，回车生成'
+  const saying = (prompt: string) => {
+    const store = storeWith()
+    const n2 = { ...picture({ shotId: 's1', recipe: { ...recipe, prompt } }), id: 'n2' }
+    store.set({ doc: { nodes: { n2, ...storyOf('s1', '船靠岸') }, edges: {} } })
+    return mount(soloCard(store, { id: 'n2' }))
+  }
+  const follows = saying('')
+  expect([follows.text().includes('船靠岸'), follows.said().includes('恢复为分镜文字')]).toEqual([true, false])
+  await follows.type(field, '')
+  await follows.fire('focusout', 'card2d-field')
+  expect([follows.valueOf(field), execute.mock.calls]).toEqual(['船靠岸', []])
+  await follows.type(field, '雾中的码头')
+  await follows.fire('focusout', 'card2d-field')
+  const own = saying('雾中的码头')
+  await own.click('恢复为分镜文字')
+  expect(execute.mock.calls.map(([{ args }]) => args)).toEqual([
+    { id: 'n2', recipe: { prompt: '雾中的码头' } },
+    { id: 'n2', recipe: { prompt: '' } },
+  ])
 })
 
 it('copying a long prompt includes the original lines and the entire snippet', async () => {

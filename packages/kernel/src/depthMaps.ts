@@ -7,7 +7,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { writeAtomic, type Project } from './project'
-import { MEDIA_ID } from './shared/image'
+import { MEDIA_ID } from './shared/mediaId'
 import { KernelError } from './shared/rpc'
 
 const asset = z.string().regex(MEDIA_ID)

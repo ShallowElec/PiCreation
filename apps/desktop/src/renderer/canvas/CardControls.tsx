@@ -20,6 +20,7 @@ import {
   placeOf,
   placesOf,
   PROMPT,
+  promptOf,
   promptSource,
   readImage,
   runnableModels,
@@ -62,6 +63,7 @@ import {
   Settings,
   Stop,
   Text as TextGlyph,
+  Undo,
   Unlink,
 } from '../icons'
 import { mayContinue } from '../chrome/queue'
@@ -536,7 +538,8 @@ export const modelNameOf = (state: State, id: string): string | undefined => {
 /**
  * The prompt of the one picture selected, to edit: Enter makes it, Shift+Enter breaks the line, Esc leaves the field.
  * With `asked`, the inspector's, it takes the keys as a run with no prompt asks (`writePrompt`). With `line`, the card's,
- * it shows one line cut short with an ellipsis until it is written in.
+ * it shows one line cut short with an ellipsis until it is written in. A card that follows its shot shows the shot's
+ * words (`promptOf`), which a change makes its own; left blank, or by 恢复为分镜文字, it follows them again.
  */
 export function PromptField({
   store,
@@ -557,20 +560,23 @@ export function PromptField({
   useEffect(() => {
     if (asking) store.set({ writePrompt: null })
   }, [asking, store])
+  const text = useStore(store, (s) => promptOf(s.doc, id, recipe).text)
+  const shot = useStore(store, (s) => promptOf(s.doc, id, { ...recipe, prompt: '' }).text)
   // What was typed last, so the line shows it in the moment between leaving the field and the document having it.
-  const [typed, setTyped] = useState(recipe.prompt)
-  useEffect(() => setTyped(recipe.prompt), [recipe.prompt])
+  const [typed, setTyped] = useState(text)
+  useEffect(() => setTyped(text), [text])
   const editing = useRef<State['promptDraft']>(null)
   useEffect(
     () => () => {
       if (editing.current && editing.current === store.state.promptDraft) store.set({ promptDraft: null })
     },
-    [store, id, recipe.prompt],
+    [store, id, text],
   )
-  const change = (text: string) => {
-    if (line) setTyped(text)
+  const change = (written: string) => {
+    const next = written.trim() ? written : shot
+    if (line) setTyped(next)
     if (!promptSource(store.state.doc, id)) return
-    editing.current = text === recipe.prompt ? null : { id, text }
+    editing.current = next === text ? null : { id, text: next }
     store.set({ promptDraft: editing.current })
   }
   const commit = async (prompt: string) => {
@@ -578,7 +584,7 @@ export function PromptField({
     await act.setRecipe(store, id, { prompt })
     if (draft) {
       await store.caughtUp()
-      // A rejected edit never changes recipe.prompt. Do not present it as the next run's prompt.
+      // A rejected edit never changes the prompt. Do not present it as the next run's.
       if (draft === store.state.promptDraft) store.set({ promptDraft: null })
     }
   }
@@ -588,7 +594,8 @@ export function PromptField({
     <div className={`prompt-field${line ? ' one-line' : ''}`}>
       <Text
         className="card2d-field"
-        value={recipe.prompt}
+        value={text}
+        blank={shot}
         focus={asking}
         placeholder="描述你想要的画面，回车生成"
         onCommit={(prompt) => void commit(prompt)}
@@ -601,6 +608,18 @@ export function PromptField({
         <span className="prompt-rest" aria-hidden>
           {typed}
         </span>
+      )}
+      {shot && text !== shot && (
+        <button
+          type="button"
+          className="prompt-restore"
+          aria-label="恢复为分镜文字"
+          data-tip={line ? '恢复为分镜文字' : undefined}
+          onClick={() => void act.setRecipe(store, id, { prompt: '' })}
+        >
+          <Undo />
+          {!line && '恢复为分镜文字'}
+        </button>
       )}
     </div>
   )

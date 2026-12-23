@@ -1011,6 +1011,44 @@ it('on a server, goes on with a member’s kept run where they chose to run its 
   }
 })
 
+it('on a server, opens a project whose lock was left by a kernel in a container since made anew', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const project = join(dir, 'projects', '海边')
+  await withProject(project)
+  await writeFile(join(project, LOCK), '1\nold-container\n0\nold-container\n')
+  const { link } = gatewayOf(new Map())
+  const options = { dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), project, version: '1.2.3', principalHeader: true }
+  const kernel = await createKernel({ ...options, gateway: link })
+  try {
+    expect(await readFile(join(project, LOCK), 'utf8')).toMatch(new RegExp(`^${process.pid}\n`))
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('on a server, neither opens nor exports a project a laptop may have open on a folder both share', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const [free, taken] = [join(dir, 'projects', '海边'), join(dir, 'projects', '山里')]
+  for (const project of [free, taken]) await withProject(project)
+  await writeFile(join(taken, LOCK), '104\nlaptop-id\n0 kernel\n笔记本\n')
+  const options = { projectsDir: join(dir, 'projects'), version: '1.2.3', principalHeader: true, gateway: gatewayOf(new Map()).link }
+  const refused = {
+    code: 'refused',
+    message: '「笔记本」可能正在使用这个项目',
+    remedy: expect.stringContaining(join(taken, LOCK)) as string,
+  }
+  await expect(createKernel({ ...options, dataDir: join(dir, 'taken'), project: taken })).rejects.toMatchObject(refused)
+  const kernel = await createKernel({ ...options, dataDir: join(dir, 'free'), project: free })
+  try {
+    await expect(kernel.exportProject({ dir: taken, folder: dir })).rejects.toMatchObject(refused)
+    expect(await readFile(join(taken, LOCK), 'utf8')).toContain('笔记本')
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it('on a server, places a member’s models as they last chose at another of the server’s kernels', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const { link, push } = gatewayOf(new Map([['m', { runsOn: { m: 'a' } }]]))

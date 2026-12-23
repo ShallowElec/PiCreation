@@ -43,7 +43,14 @@ it('splits prose at the caret while retaining the existing card linkage on the f
       duration: '',
     }),
   })
-  expect(result?.after.anchor).toBeUndefined()
+})
+
+// Saved, an empty field is gone, and the page would take that for a change somebody else made.
+it('leaves the length and the place in the script with the first half, and no empty field for them in the second', () => {
+  const { before, after } = splitShot(shot({ held: true }), 5, 'two')!
+  expect(before).toMatchObject({ duration: '3s', held: true, anchor: { start: 5, end: 16 } })
+  expect(after).not.toHaveProperty('held')
+  expect(after).not.toHaveProperty('anchor')
 })
 
 it.each([[-1], [0], [99]])('refuses an invalid caret position %i without dropping text', (at) => {
@@ -57,13 +64,13 @@ it('retains whitespace exactly across a split', () => {
 })
 
 it('refuses a merge that would discard a generated card or a conflicting value', () => {
-  expect(canMergeShots(shot(), shot({ id: 'two' }), true, true)).toEqual({ ok: false, reason: '两镜均已上画布，不能合并' })
-  expect(canMergeShots(shot(), shot({ id: 'two' }), false, true)).toEqual({ ok: false, reason: '下一镜已上画布，不能合并' })
-  expect(canMergeShots(shot(), shot({ id: 'two', anchor: { start: 20, end: 30 } }), false, false)).toEqual({
+  expect(canMergeShots(shot(), shot({ id: 'two' }), new Set(['one', 'two']))).toEqual({ ok: false, reason: '两镜均已上画布，不能合并' })
+  expect(canMergeShots(shot(), shot({ id: 'two' }), new Set(['two']))).toEqual({ ok: false, reason: '下一镜已上画布，不能合并' })
+  expect(canMergeShots(shot(), shot({ id: 'two', anchor: { start: 20, end: 30 } }), new Set())).toEqual({
     ok: false,
     reason: '原文位置不同，不能合并',
   })
-  expect(canMergeShots(shot(), shot({ id: 'two', source: '', duration: '', size: '特写' }), false, false)).toEqual({
+  expect(canMergeShots(shot(), shot({ id: 'two', source: '', duration: '', size: '特写' }), new Set())).toEqual({
     ok: false,
     reason: '景别不同，不能合并',
   })
@@ -78,6 +85,7 @@ it('merges compatible shots without losing references or text', () => {
     scene: '码头',
     sound: '按键声',
     duration: '2s',
+    held: true,
     source: '渡轮靠岸。',
     anchor: { start: 20, end: 26 },
     imageIds: ['ref-1', 'ref-2'],
@@ -90,6 +98,7 @@ it('merges compatible shots without losing references or text', () => {
       scene: '防波堤\n码头',
       sound: '按键声',
       duration: '2s',
+      held: true,
       source: '渡轮靠岸。',
       anchor: { start: 20, end: 26 },
       imageIds: ['ref-1', 'ref-2'],

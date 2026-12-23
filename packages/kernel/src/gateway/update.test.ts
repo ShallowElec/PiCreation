@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { LOCK, takeLock } from '../lock'
+import { system } from '../processMark'
 import type { JobList } from '../shared/calls/worker'
 import { DEFAULT_NET } from '../shared/prefs'
 import { answerRequest, finishJobs, serverNet, serveUntil, updateCommand, UpdateAsks, type UpdateRequest } from './update'
@@ -266,9 +267,9 @@ it('a gateway stopped while it waits for the jobs does not update', async () => 
 
 /**
  * A gateway holding `root`'s lock that, on SIGUSR2, exits without answering (`gone`) or answers that it could not put
- * the release in place (`error`).
+ * the release in place (`error`). Without `marked`, its lock is one from before locks told a process from another.
  */
-async function fakeGateway(answer: 'gone' | 'error'): Promise<void> {
+async function fakeGateway(answer: 'gone' | 'error', marked = true): Promise<void> {
   const script = `
     const { readFileSync, renameSync, writeFileSync } = process.getBuiltinModule('node:fs')
     const [file, answer] = process.argv.slice(1)
@@ -285,13 +286,28 @@ async function fakeGateway(answer: 'gone' | 'error'): Promise<void> {
   const child = spawn(process.execPath, ['-e', script, join(root, 'update.json'), answer], { stdio: ['ignore', 'pipe', 'inherit'] })
   gateway = child
   await new Promise((resolve) => child.stdout.once('data', resolve))
-  // The lock as the gateway's start leaves it: as this process's, with the gateway's pid.
+  // The lock as the gateway's start leaves it: as this process's, with the gateway's pid and mark.
   const lock = join(root, LOCK)
-  const unlock = await takeLock(lock, false)
+  const unlock = await takeLock(lock)
   const held = await readFile(lock, 'utf8')
   await unlock()
-  await writeFile(lock, held.replace(/^\d+/, String(child.pid)))
+  const mark = marked ? ` ${await system.mark(child.pid!)}` : ''
+  await writeFile(lock, held.replace(/^\d+/, String(child.pid)).replace(/^(\d+) .*$/m, `$1${mark}`))
 }
+
+it('update asks nothing of a process that may be another program than the gateway, which its signal would end', async () => {
+  await fakeGateway('gone', false)
+
+  await expect(update(await tarball('v2'), '--now')).rejects.toThrow(`无法确认进程 ${gateway!.pid} 是不是服务器`)
+  await expect(readFile(join(root, 'update.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it('update leaves an install whose server another computer may run, as its disk may be shared', async () => {
+  await writeFile(join(root, LOCK), '104\nstudio-id\n0 server\nstudio\n')
+
+  await expect(update(await tarball('v2'), '--now')).rejects.toThrow(/无法确认「studio」上的服务器是否还在运行.*\.lock/)
+  expect(await versionIn('app')).toBe('// v1\n')
+})
 
 it.each([
   ['exits without answering', 'gone' as const, /没有换版本就退出了/],

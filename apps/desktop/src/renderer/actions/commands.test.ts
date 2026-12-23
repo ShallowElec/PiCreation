@@ -193,12 +193,13 @@ it('connects a text into a picture’s prompt with its words going after the pic
 })
 
 it.each([
-  ['a picture whose params do not fit', invalidParams('图片', '「size」要填数字')],
-  ['a plugin node whose params do not fit', invalidParams('盒子', '「count」要填数字')],
-  ['steps whose settings do not fit', invalidSettings('「强度」不能大于 1')],
-])('says why the kernel refused %s, in its words', async (_, message) => {
+  ['a picture whose params do not fit', 'invalid_args', invalidParams('图片', '「size」要填数字')],
+  ['a plugin node whose params do not fit', 'invalid_args', invalidParams('盒子', '「count」要填数字')],
+  ['steps whose settings do not fit', 'invalid_args', invalidSettings('「强度」不能大于 1')],
+  ['what is no longer there', 'failed', '找不到这个版本'],
+] as const)('says why the kernel refused %s, in its words', async (_, code, message) => {
   const { store } = stepsPage()
-  vi.spyOn(api, 'execute').mockResolvedValue({ ok: false, code: 'invalid_args', message, rev: 1 })
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: false, code, message, rev: 1 })
   await setSteps(store, 'p', [step('bad')])
   expect(toast).toHaveBeenCalledWith(message)
 })
