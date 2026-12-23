@@ -105,7 +105,8 @@ describe('the ComfyUI client', () => {
     vi.stubGlobal('fetch', (url: string, init: RequestInit = {}) => {
       const { pathname } = new URL(url)
       asked.push(pathname)
-      return pathname === silent && !cancelled.signal.aborted ? unanswered(url, init) : Promise.resolve(Response.json({}))
+      const answer = pathname === '/queue' ? { queue_running: [], queue_pending: [] } : {}
+      return pathname === silent && !cancelled.signal.aborted ? unanswered(url, init) : Promise.resolve(Response.json(answer))
     })
     const cancelled = new AbortController()
     const reason = new Error('cancelled')
@@ -114,6 +115,8 @@ describe('the ComfyUI client', () => {
     await vi.waitFor(() => expect(asked).toContain(silent))
     cancelled.abort(reason)
     await expect(ended).rejects.toBe(reason)
+    // What it is called off by goes on behind it, and would ask the next test's server, or a real one.
+    await new Promise((over) => setImmediate(over))
     vi.unstubAllGlobals()
   })
 
@@ -270,6 +273,19 @@ describe('the ComfyUI client', () => {
       cancel.abort(reason)
       await vi.advanceTimersByTimeAsync(0)
       expect(ended()).toBe(reason)
+      expect(posted).toEqual([
+        ['/queue', { delete: ['p-1'] }],
+        ['/interrupt', { prompt_id: 'p-1' }],
+      ])
+    })
+
+    it('calls a workflow it follows again off once, and leaves it to end when a node of it takes long to stop', async () => {
+      const cancel = new AbortController()
+      const { posted, network } = await lost(cancel.signal)
+      network.get = running
+      await reconnect()
+      cancel.abort(new Error('cancelled'))
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
       expect(posted).toEqual([
         ['/queue', { delete: ['p-1'] }],
         ['/interrupt', { prompt_id: 'p-1' }],
