@@ -9,7 +9,7 @@
 import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { RunState } from './api'
-import type { EngineWait, ShownPlaces } from './places'
+import type { EngineWait, StepPlaces } from './places'
 
 const picture = z.string().regex(/^[0-9a-f]{64}\.(png|jpg|webp)$/)
 /** What a step reads or makes: a picture or a video. */
@@ -108,8 +108,8 @@ export interface StepCheck {
   note?: string
   /** A run of it waits for an engine to start before it goes anywhere, and what the person may press instead. */
   waits?: EngineWait
-  /** Where its engine calls go that no model was chosen for, by task, which a run the person starts carries (`runSteps`). */
-  shown?: ShownPlaces
+  /** Where its engine calls go and what they ask there, which a run the person starts carries (`runSteps`). */
+  shown?: StepPlaces
   /** Its settings brought to the contribution's version, when they were saved at an older one: what the panel shows. */
   settings?: Record<string, unknown>
 }

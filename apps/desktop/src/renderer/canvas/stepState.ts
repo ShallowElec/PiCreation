@@ -4,9 +4,11 @@
  */
 import type { Contribution, RunKind, RunState } from '@picreation/kernel/shared/api'
 import { currentResult, sumCosts, type ImageParams } from '@picreation/kernel/shared/image'
-import { placesShown, type Offer, type ShownPlaces } from '@picreation/kernel/shared/places'
+import type { Offer, ShownPlaces } from '@picreation/kernel/shared/places'
 import { staleSteps, staleUpTo, type Link, type StepCause, type StepCheck } from '@picreation/kernel/shared/steps'
-import type { State } from '../store'
+import type { Cost } from '@picreation/plugin-api'
+import { api } from '../bridge'
+import type { State, Store } from '../store'
 import { BLOCKED, stateTip } from '../ui/labels'
 
 /** The badge of a step that a run is on (`running`) or comes to later (`queued`), which the focus view draws as a dot. */
@@ -98,37 +100,61 @@ export function queuedSteps(links: Link[], run: RunState | undefined, same: bool
   )
 }
 
+/** What a run of edit steps may do for money, as `Offer` says it of one: all they cost, none where that is not known, and where each goes. */
+export interface StepsOffer {
+  to?: string
+  cost: Cost[]
+  places: ShownPlaces
+}
+
+/** The kernel's `offer` of step `step` alone. */
+export const offerOf = ({ to, cost, places }: Offer, step: string): StepsOffer => ({
+  ...(to === undefined ? {} : { to }),
+  cost: cost ? [cost] : [],
+  places: { [step]: places },
+})
+
 /**
  * What the steps up to step `step` may do at once, for money, while it waits for an engine to start: for the one run
  * `run` is on, what that offers; else what its check says, with what the steps out of date before it, which run first,
- * cost by theirs. Its price is not known once one of theirs is not. Undefined where one of them could not go on, or
- * where they cost money of two currencies, for which there is no one price.
+ * cost by theirs. Its price is not known once one of theirs is not. Undefined where one of them could not go on.
  */
 export function insteadUpTo(
   links: Link[],
   checks: ReadonlyMap<string, StepCheck>,
   step: string,
   run: RunState | undefined,
-): Offer | undefined {
-  if (run?.state === 'running' && run.waits && runningStep(links, run) === step) return run.waits.instead
+): StepsOffer | undefined {
+  if (run?.state === 'running' && run.waits && runningStep(links, run) === step)
+    return run.waits.instead && offerOf(run.waits.instead, step)
   if (isBusy(run) && !waiting(run)) return undefined
   const due = staleUpTo(links, step).map((l) => checks.get(l.step.id))
   if (staleUpTo(links, step).at(-1)?.step.id !== step || !due.at(-1)?.waits) return undefined
-  const offers: Offer[] = []
+  const offers: StepsOffer[] = []
   for (const check of due) {
     if (!check || check.blocker !== undefined || (check.waits && !check.waits.instead)) return undefined
-    const places = placesShown(check.shown ?? {})
-    if (check.waits?.instead) offers.push(check.waits.instead)
-    else if (check.costs.length) offers.push(...check.costs.map((cost) => ({ cost, places })))
-    else if (Object.values(places).some((p) => p.paid)) offers.push({ places })
+    if (check.waits?.instead) offers.push(offerOf(check.waits.instead, check.id))
+    else if (isPaid(check)) offers.push({ cost: check.costs, places: placesOf([check]) })
   }
-  const [cost, other] = sumCosts(offers.flatMap((o) => (o.cost ? [o.cost] : [])))
-  if (other) return undefined
   return {
     to: [...new Set(offers.flatMap((o) => (o.to === undefined ? [] : [o.to])))].join('、'),
-    ...(cost && offers.every((o) => o.cost) ? { cost } : {}),
-    places: Object.assign({}, ...offers.map((o) => o.places)) as Offer['places'],
+    cost: offers.every((o) => o.cost.length) ? sumCosts(offers.flatMap((o) => o.cost)) : [],
+    places: Object.assign({}, ...offers.map((o) => o.places)) as ShownPlaces,
   }
+}
+
+/** Whether a step checked so costs money, though its price may not be known. */
+const isPaid = ({ costs, shown = {} }: StepCheck): boolean => costs.length > 0 || Object.values(shown).some((place) => place?.paid)
+
+/** Where the steps of `checks` go and what they ask there, by step, as a run of them carries it. */
+export const placesOf = (checks: Iterable<StepCheck>): ShownPlaces =>
+  Object.fromEntries([...checks].flatMap((c) => (c.shown ? [[c.id, c.shown]] : [])))
+
+/** What the steps of `links` that are out of date cost, as `checks` say, up to the first that cannot run, where a run of them stops. */
+export function staleCosts(links: Link[], checks: ReadonlyMap<string, StepCheck>): Cost[] {
+  const due = staleSteps(links).map((l) => checks.get(l.step.id))
+  const stop = due.findIndex((check) => check?.blocker !== undefined)
+  return sumCosts((stop < 0 ? due : due.slice(0, stop)).flatMap((check) => check?.costs ?? []))
 }
 
 /** Whether run `run` waits for an engine to start (`RunState.waits`). */
@@ -210,35 +236,60 @@ export function stepChecksKey(p: ImageParams, { backend, plugins }: Pick<State, 
   ])
 }
 
-/** The last answer of each picture's step check, by the plugins' contributions it was made with, with its `stepChecksKey`. */
-const answered = new WeakMap<object, Map<string, { key: string; checks: ReadonlyMap<string, StepCheck> }>>()
+/** A picture's step check: the steps it was of, as `stepChecksKey` says them, and what it said, by step id. */
+export interface StepAnswer {
+  key: string
+  checks: ReadonlyMap<string, StepCheck>
+}
+/** The last answer of each picture's step check, by the plugins' contributions it was made with. */
+const answered = new WeakMap<object, Map<string, StepAnswer>>()
 /** How many step checks have answered, so what is worked out from them at once knows to work it out again. */
 let answers = 0
 
 /** Keeps what the check of picture `id`'s steps as `key` says it is answered, with `plugins`, for `knownStepChecks`. */
 export function noteStepChecks(plugins: object, id: string, key: string, checks: readonly StepCheck[]): void {
-  const last = answered.get(plugins) ?? new Map<string, { key: string; checks: ReadonlyMap<string, StepCheck> }>()
+  const last = answered.get(plugins) ?? new Map<string, StepAnswer>()
   answered.set(plugins, last.set(id, { key, checks: new Map(checks.map((c) => [c.id, c])) }))
   answers++
 }
+
+/** The last answer to a check of picture `id`'s steps with `plugins`, though they were changed since. */
+export const lastStepChecks = (plugins: object, id: string): StepAnswer | undefined => answered.get(plugins)?.get(id)
 
 /**
  * What the last check of picture `id`'s steps with `plugins` said, by step id, while it was of the picture as `key` says
  * it is now; undefined until one answers. For what is worked out at once, such as a wait in the queue.
  */
-export function knownStepChecks(plugins: object, id: string, key: string): ReadonlyMap<string, StepCheck> | undefined {
-  const last = answered.get(plugins)?.get(id)
+export function knownStepChecks(plugins: object, id: string, key: string): StepAnswer['checks'] | undefined {
+  const last = lastStepChecks(plugins, id)
   return last?.key === key ? last.checks : undefined
 }
 
+/** The checks of steps under way, by the plugins' contributions they are made with, then picture and `stepChecksKey`. */
+const checking = new WeakMap<object, Map<string, Promise<StepCheck[]>>>()
+
 /**
- * Where the edit steps of picture `id` go and what they ask there, as the page last showed it with `plugins`, by task:
- * what a run of them carries, so that it costs no more than the person saw. Undefined while no check has answered.
+ * `checkSteps` of picture `id` as `key` (`stepChecksKey`) says it is, shared while under way: the card, the timeline,
+ * the focus view and the run button of one picture each check its steps, and as their timers end together, the first
+ * one's call answers them all. Once plugins change, the check is made anew. Its answer is kept for what is worked out at
+ * once (`knownStepChecks`).
  */
-export function shownPlaces(plugins: object, id: string): ShownPlaces | undefined {
-  const last = answered.get(plugins)?.get(id)
-  const shown = last && [...last.checks.values()].flatMap((c) => (c.shown ? [c.shown] : []))
-  return shown?.length ? Object.assign({}, ...shown) : undefined
+export function checkStepsOnce(store: Store, id: string, key: string): Promise<StepCheck[]> {
+  const plugins = store.state.contributions.entries
+  const open = checking.get(plugins) ?? new Map<string, Promise<StepCheck[]>>()
+  checking.set(plugins, open)
+  const at = `${id}\n${key}`
+  const asked =
+    open.get(at) ??
+    api
+      .checkSteps(id)
+      .then((checks) => {
+        noteStepChecks(plugins, id, key, checks)
+        return checks
+      })
+      .finally(() => open.delete(at))
+  open.set(at, asked)
+  return asked
 }
 
 /** How many step checks have answered so far, which changes whenever `knownStepChecks` may say more. */

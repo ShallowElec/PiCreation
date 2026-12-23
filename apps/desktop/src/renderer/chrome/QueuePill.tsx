@@ -282,7 +282,7 @@ function RequestRow({ store, request: r, mayRun, show }: { store: Store; request
             <button
               className="link"
               data-tip={ORDERS_AGAIN}
-              onClick={() => void (ended.kind === 'steps' ? act.runSteps(store, ended.node) : act.runAnew(store, ended.node))}
+              onClick={() => void (ended.kind === 'steps' ? act.retrySteps(store, ended) : act.runAnew(store, ended.node))}
             >
               重新生成
             </button>
@@ -398,9 +398,7 @@ function QueueRow({
             <icon.IconButton
               label={!(r.state === 'failed' && (bad || r.partial)) ? '重新生成' : r.retry ? offerWords(r.retry) : againLabel(r)}
               small
-              onClick={() =>
-                void (r.kind === 'steps' ? act.runSteps(store, r.node, r.retry && r.step?.id, r.retry) : act.run(store, [r.node]))
-              }
+              onClick={() => void (r.state === 'failed' && r.kind === 'steps' ? act.retrySteps(store, r) : act.run(store, [r.node]))}
             >
               <icon.Again />
             </icon.IconButton>

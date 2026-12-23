@@ -20,8 +20,8 @@ import { modelName } from '../../labels'
 import { useEditSteps } from '../../registry'
 import { lostJob, useStore, type Store } from '../../store'
 import { BLOCKED, stateTip } from '../../ui/labels'
-import { checkStepsOnce, useStepChecks } from '../EditLayer'
-import { blockerWords, runStepOf, stepChecksKey, type RunStep } from '../stepState'
+import { useStepChecks } from '../EditLayer'
+import { blockerWords, checkStepsOnce, runStepOf, stepChecksKey, type RunStep } from '../stepState'
 
 /** What a backend says about running a picture's recipe with one model: `model` is how that model is named. */
 export interface ModelCheck {

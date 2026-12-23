@@ -22,7 +22,6 @@ import {
   sumCosts,
   type ImageParams,
 } from '@picreation/kernel/shared/image'
-import type { Offer } from '@picreation/kernel/shared/places'
 import {
   chain,
   failedStep,
@@ -58,15 +57,18 @@ import { OfferButton } from './RunStatus'
 import { StepSettings, type Sides, type StepInputSize } from './StepForm'
 import {
   blockerWords,
+  checkStepsOnce,
   failingCause,
   insteadUpTo,
   isBusy,
-  noteStepChecks,
+  knownStepChecks,
   queuedSteps,
   runningStep,
+  staleCosts,
   stepBadge,
   stepChecksKey,
   stepWord,
+  type StepsOffer,
 } from './stepState'
 import { TrimBar, type Trim } from './TrimBar'
 
@@ -431,33 +433,6 @@ const UNCHECKED: StepChecks = { checks: new Map(), checked: false }
 /** Nothing asked: one object, so setting it again draws nothing again. */
 const NOT_ASKED: { checks: ReadonlyMap<string, StepCheck>; problem?: string; key: string | null } = { checks: UNCHECKED.checks, key: null }
 
-/** The checks of steps under way, by the plugins' contributions they are made with, then picture and `stepChecksKey`. */
-const checking = new WeakMap<object, Map<string, Promise<StepCheck[]>>>()
-
-/**
- * `checkSteps` of picture `id` as `key` (`stepChecksKey`) says it is, shared while under way: the card, the timeline,
- * the focus view and the run button of one picture each check its steps, and as their timers end together, the first
- * one's call answers them all. Once plugins change, the check is made anew. Its answer is kept for what is worked out at
- * once (`knownStepChecks`).
- */
-export function checkStepsOnce(store: Store, id: string, key: string): Promise<StepCheck[]> {
-  const plugins = store.state.contributions.entries
-  const open = checking.get(plugins) ?? new Map<string, Promise<StepCheck[]>>()
-  checking.set(plugins, open)
-  const at = `${id}\n${key}`
-  const asked =
-    open.get(at) ??
-    api
-      .checkSteps(id)
-      .then((checks) => {
-        noteStepChecks(plugins, id, key, checks)
-        return checks
-      })
-      .finally(() => open.delete(at))
-  open.set(at, asked)
-  return asked
-}
-
 /**
  * What `checkSteps` says of picture `id`'s steps, by step id, checked again whenever what `stepChecksKey` covers or the
  * plugins change. Nothing is checked while `p` is null, for a caller that needs the checks only at times, such as a
@@ -803,20 +778,29 @@ const runTipOf = (run: { blocked?: { tip: string } | undefined; costs?: Cost[] }
   run?.blocked?.tip ?? (run?.costs?.length ? `预计花费 ${run.costs.map(money).join(' + ')}` : undefined)
 
 /**
- * Runs picture `id`'s steps up to step `step`, as Enter in the edit view asks, which is what that step's 运行到这一步
- * does: checked again first, once the page's own changes are in, as the last of them may be what the steps lacked;
- * when a step up to it still cannot run, it says why instead. Nothing while the step is current or off, or a run is
- * under way.
+ * Runs picture `id`'s steps up to step `step`, as 运行到这一步 does, once the page's own changes are in, as the last of
+ * them may be what the steps lacked. Steps not checked as they are now, or that could not run then, are checked first,
+ * which shows the person nothing: the run carries what they saw before it (`shownSteps`). Answers why the steps still
+ * cannot run, if so. Nothing while the step is current or off, or a run is under way.
  */
-export async function applyStep(store: Store, id: string, step: string): Promise<void> {
-  if (!holds(store.state, 'run')) return
-  await store.settled()
-  const checks = new Map((await api.checkSteps(id)).map((c) => [c.id, c]))
+async function runUpTo(store: Store, id: string, step: string): Promise<{ tip: string } | undefined> {
+  if (!holds(store.state, 'run')) return undefined
+  const shown = await act.shownSteps(store, id)
   const p = readImage(store.state.doc.nodes[id])
-  const now = p && runTo(frames(p).links, checks, step, store.state.runs.get(id))
-  if (!now) return
-  if (now.blocked) toast(now.blocked.tip)
-  else await act.runSteps(store, id, step)
+  if (!p) return undefined
+  const key = stepChecksKey(p, store.state)
+  const to = (checks: ReadonlyMap<string, StepCheck>) => runTo(frames(p).links, checks, step, store.state.runs.get(id))
+  const known = knownStepChecks(store.state.contributions.entries, id, key)
+  let now = known && to(known)
+  if (!known || now?.blocked) now = to(new Map((await checkStepsOnce(store, id, key)).map((c) => [c.id, c])))
+  if (now && !now.blocked) await act.runSteps(store, id, step, { shown })
+  return now?.blocked
+}
+
+/** Runs picture `id`'s steps up to step `step`, as Enter in the edit view asks; when they cannot run, it says why. */
+export async function applyStep(store: Store, id: string, step: string): Promise<void> {
+  const blocked = await runUpTo(store, id, step)
+  if (blocked) toast(blocked.tip)
 }
 
 /** The most pixels a step that makes a picture larger than it reads may make and still run by itself (`instant`). */
@@ -960,8 +944,7 @@ function Timeline({
   const runLabel = `运行 ${runnable.count} 个步骤`
   // A run that stops short of the steps that wait says where, so that what it makes is not taken for all of them.
   const stops = runnable.stop && `「${kinds.get(runnable.stop.kind)?.data.name ?? MISSING}」${runnable.stop.tip}`
-  const costs = sumCosts(stale.slice(0, runnable.count).flatMap((l) => checks.get(l.step.id)?.costs ?? []))
-  const runTip = [runLabel, stops, runTipOf({ costs })].filter(Boolean).join('；')
+  const runTip = [runLabel, stops, runTipOf({ costs: staleCosts(links, checks) })].filter(Boolean).join('；')
   // A job one of them lost is waited for alone; those after it run once it is there, at the price the button then says.
   const lost = useStore(store, (s) => lostJob(s, id, 'steps'))
   const chosen = links.find((l) => l.step.id === step)
@@ -1298,24 +1281,6 @@ function StepCard({
   )
 }
 
-/**
- * Runs picture `id`'s steps up to step `step`, as 运行到这一步 does, once `sending` is in: the change last sent from the
- * panel, such as the text of a field the press on the button took the focus from, which the run has to read. Greyed
- * (`blocked`) as the page last checked the steps, they are checked again first, as that change may be what they lacked.
- */
-async function runUpTo(store: Store, id: string, step: string, blocked: boolean, sending: Promise<void>): Promise<void> {
-  if (!holds(store.state, 'run')) return
-  await sending
-  if (blocked) {
-    await store.caughtUp()
-    const checks = new Map((await api.checkSteps(id)).map((c) => [c.id, c]))
-    const p = readImage(store.state.doc.nodes[id])
-    const now = p && runTo(frames(p).links, checks, step, store.state.runs.get(id))
-    if (!now || now.blocked !== undefined) return
-  }
-  await act.runSteps(store, id, step)
-}
-
 /** The chosen step's settings, above the timeline, with what it would make, who runs it and what that costs. */
 function StepPanel({
   store,
@@ -1348,7 +1313,7 @@ function StepPanel({
   /** Why 运行到这一步 cannot run, when it is offered, or what it costs with the steps before it (`runTo`). */
   runTo: { blocked?: { word: string; tip: string }; costs?: Cost[] } | undefined
   /** What the steps up to it may do at once, for money, instead of waiting for an engine (`insteadUpTo`). */
-  instead: Offer | undefined
+  instead: StepsOffer | undefined
   /** The picture's run, while it is on this step. */
   running: RunState | undefined
   /** The picture's run comes to this step after the one it is on (`queuedSteps`). */
@@ -1375,7 +1340,9 @@ function StepPanel({
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const step = link.step
   const blocker = check?.blocker ?? problem
+  /** The change last sent from here, such as the text of a field a press on a run button took the focus from. */
   const sending = useRef<Promise<void>>(Promise.resolve())
+  const runTill = (last: string) => void sending.current.then(() => runUpTo(store, id, last)).catch(act.failed)
   // The model field's chooser names the model the step runs on, so the facts do not name it again.
   const chooser = !!kind && Object.values(kind.data.settings).some((f) => f.type === 'model')
   // What the mask tool is doing on the picture, such as looking for an object, comes before the step's own status.
@@ -1425,7 +1392,7 @@ function StepPanel({
         {unmade && (
           <p className="step-unmade">
             {unmade === 'waits' && waitsTo && <span className="quiet">先运行前面的步骤，才能{TOOL_DOES[waitsTo]}</span>}
-            {/* Checked as 运行到这一步 is, and greyed as it is while the steps cannot run (`runUpTo`). */}
+            {/* Greyed as 运行到这一步 is while the steps cannot run, and checked again as it is (`runUpTo`). */}
             {mayRun && before && (
               <button
                 className={`chip${before.blocked ? ' unavailable' : ''}`}
@@ -1433,7 +1400,7 @@ function StepPanel({
                 disabled={before.busy}
                 aria-disabled={before.blocked === undefined ? undefined : 'true'}
                 {...(beforeTip === undefined ? {} : { 'data-tip': beforeTip, 'aria-description': beforeTip })}
-                onClick={() => void runUpTo(store, id, before.step, before.blocked !== undefined, sending.current).catch(act.failed)}
+                onClick={() => runTill(before.step)}
               >
                 运行前面的步骤
                 {before.blocked && (
@@ -1537,7 +1504,7 @@ function StepPanel({
             aria-label="运行到这一步"
             aria-disabled={runTo.blocked === undefined ? undefined : 'true'}
             {...(toTip === undefined ? {} : { 'data-tip': toTip, 'aria-description': toTip })}
-            onClick={() => void runUpTo(store, id, step.id, runTo.blocked !== undefined, sending.current).catch(act.failed)}
+            onClick={() => runTill(step.id)}
           >
             运行到这一步
             {runTo.blocked && (

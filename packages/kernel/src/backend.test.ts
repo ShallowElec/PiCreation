@@ -2185,7 +2185,7 @@ describe('Backends', () => {
       const on = { ...recipe, model: 'm' }
       const checked = await backends.checkRedraw(on, OWNER, { width: side, height: side }, mask)
       const spec = { input: square(side), mask, prompt: '灯塔', strength: 0.3, seed: 7 }
-      const made = await backends.redraw(on, OWNER_ACCOUNT, undefined, spec, codec, new AbortController().signal, () => {})
+      const made = await backends.redraw(on, OWNER_ACCOUNT, {}, spec, codec, new AbortController().signal, () => {})
       return { checked, made, requests: generate.mock.calls.map((c) => c[1]) }
     }
 
@@ -2379,7 +2379,7 @@ describe('Backends', () => {
       const named = await backends.quoted(backends.named(card, OWNER), card, OWNER)
       const spec = { input: square(64), mask: painted(64), prompt: '灯塔', strength: 0.3, seed: 7 }
       const { signal } = new AbortController()
-      const redraw = backends.redraw({ ...card, tier: 'high' }, OWNER_ACCOUNT, named, spec, {} as Codec, signal, () => {})
+      const redraw = backends.redraw({ ...card, tier: 'high' }, OWNER_ACCOUNT, { named }, spec, {} as Codec, signal, () => {})
       await expect(redraw).rejects.toThrow('重试约 US$0.20。图片的质量已改为「高」')
       expect(generate).not.toHaveBeenCalled()
     })
@@ -2426,7 +2426,7 @@ describe('Backends', () => {
               () => {},
             ),
         ],
-        ['a step redraws', (b) => b.redraw(m, OWNER_ACCOUNT, undefined, spec(), codec, hooks.signal, () => {})],
+        ['a step redraws', (b) => b.redraw(m, OWNER_ACCOUNT, {}, spec(), codec, hooks.signal, () => {})],
         [
           'a remote machine sent',
           (b) =>
@@ -2489,7 +2489,7 @@ describe('Backends', () => {
         const spec = { input, mask, prompt: '改成红色', strength: 1, seed: 7 }
         const [made] =
           how === 'redraw'
-            ? await backends.redraw(m, OWNER_ACCOUNT, undefined, spec, codec, hooks.signal, () => {})
+            ? await backends.redraw(m, OWNER_ACCOUNT, {}, spec, codec, hooks.signal, () => {})
             : await backends.instruct(m, OWNER_ACCOUNT, 'm', {}, spec, codec, hooks.signal, () => {})
         const colours = [72, 96, 120].map((y) => [...made!.bitmap.data.subarray((y * side + 128) * 4, (y * side + 128) * 4 + 4)])
         const off = colours.flatMap((c) => c.map((v, i) => Math.abs(v - [200, 40, 40, 255][i]!)))

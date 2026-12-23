@@ -503,6 +503,8 @@ async function failedOnCrop(
   const page = scene(
     docOf(1, 0, ['s1']),
     {
+      // With the changes in that the tests before it sent, which a press on edit steps waits for.
+      rev: 1,
       runs: [{ node: 'p', state: 'failed', kind: 'steps', message: '显存不足', step: { id: 's1', input: asset(0), call }, ...offers }],
       contributions: { entries: [{ kind: 'editSteps', plugin: 'test.edit', id: 'crop', enabled: true, data: { name: '裁剪' } }] },
       backend: { models: [], backends: [], runsOn: {} },
@@ -528,15 +530,35 @@ it('a picture in its focus view whose edit step still cannot run offers 编辑 o
 })
 
 it.each([
-  ['its retry costs more than was shown', 'retry', ['改用 fal · US$0.04']],
-  ['the engine it waited for did not start', 'instead', ['重试', '改用 fal · US$0.04']],
-])('a picture in its focus view whose step stopped as %s offers the paid place for that step alone', async (_, field, buttons) => {
+  [
+    'its retry costs more than was shown offers the paid place for that step alone',
+    'retry',
+    ['改用 fal · US$0.04'],
+    '改用 fal · US$0.04',
+    's1',
+  ],
+  [
+    'the engine it waited for did not start offers the paid place for that step alone',
+    'instead',
+    ['重试', '改用 fal · US$0.04'],
+    '改用 fal · US$0.04',
+    's1',
+  ],
+  [
+    'the engine it waited for did not start tries the steps again up to the one it was asked for',
+    'instead',
+    ['重试', '改用 fal · US$0.04'],
+    '重试',
+    's2',
+  ],
+])('a picture in its focus view whose step stopped as %s', async (_, field, buttons, press, until) => {
   const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
   const offer = { to: 'fal', cost: { amount: 0.04, currency: 'USD' }, places: {} }
-  const page = await failedOnCrop(undefined, { [field]: offer }, [{ id: 's1', costs: [] }])
+  const page = await failedOnCrop(undefined, { [field]: offer, until: 's2' }, [{ id: 's1', costs: [] }])
   expect(page.said().filter((b) => b === '重试' || b.startsWith('改用'))).toEqual(buttons)
-  await page.click('改用 fal · US$0.04')
-  expect(runSteps.mock.calls.map(([id, until]) => [id, until])).toEqual([['p', 's1']])
+  await page.click(press)
+  await page.settle()
+  expect(runSteps.mock.calls.map(([id, last]) => [id, last])).toEqual([['p', until]])
 })
 
 it('a step card chosen in a focus view stays chosen as its failure’s 编辑 is clicked over the picture', async () => {

@@ -15,7 +15,7 @@ import type { Job } from './backend'
 import { writeAtomic } from './project'
 import { failureCode, originSchema, type FailedRun, type RunOrigin } from './runs'
 import { inputSchema, recipeSchema, resultSchema, type Result } from './shared/image'
-import { offerSchema, placeSchema, type NamedPlaces } from './shared/places'
+import { offerSchema, runPlacesSchema, type RunPlaces } from './shared/places'
 import { costSchema, failedStepSchema } from './shared/steps'
 
 export interface KeptRun {
@@ -29,8 +29,8 @@ export interface KeptRun {
    */
   state?: JobState
   origin?: RunOrigin
-  /** Where the engine tasks of its edit steps go and what they ask, as its checks said when it was started (`TaskCall.named`). */
-  named?: NamedPlaces
+  /** Where its edit steps may go and what they ask, as it was started (`TaskCall.named`). */
+  named?: RunPlaces
   /** It started: the request it is on may have been sent, which without `state` nothing can find again. */
   sent?: true
 }
@@ -60,7 +60,7 @@ const keptSchema = z.object({
   index: z.int().min(0),
   state: z.json().optional(),
   origin: originSchema.optional(),
-  named: z.record(z.string(), placeSchema).optional(),
+  named: runPlacesSchema.optional(),
   sent: z.literal(true).optional(),
 })
 

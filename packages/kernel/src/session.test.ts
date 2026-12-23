@@ -70,7 +70,7 @@ let edits: string[] = []
 /** What the last run of edit steps was weighed at, as it was handed it. */
 let weighed: Cost[] | undefined
 /** Where the last run of edit steps was told its engine tasks go. */
-let named: NamedPlaces | undefined
+let named: Record<string, NamedPlaces> | undefined
 const yuan = (amount: number) => ({ amount, currency: 'CNY' })
 const usd = (amount: number) => ({ amount, currency: 'USD' })
 /** A call to a language model an agent made in turn `t`. */
@@ -2351,7 +2351,7 @@ describe('Session', () => {
         else session.generate([id])
         place = 'cloud'
         await idle()
-        expect(named).toEqual(quotedAt(placed('local'), 0.04))
+        expect(named).toEqual({ t: quotedAt(placed('local'), 0.04) })
       },
     )
 
@@ -2371,11 +2371,11 @@ describe('Session', () => {
         { ...backends, named: () => own, quoted: async (at) => quotedAt(at, 0.04) },
       )
       const spend = new SpendGate({ session: () => session, budget: () => null, ask: () => expect.fail('asked'), warn: () => {} })
-      const shown = { [id]: { ...placed('local'), inpaint: null } }
+      const shown = { [id]: { t: { ...placed('local'), inpaint: null }, other: placed('cloud') } }
       await spend.run({ actor, kind, nodes: [id], ...(said ? { shown } : {}) })
       await idle()
       const nothing = { 'remove-background': free }
-      expect(named).toEqual({ shown: { ...placed('local'), ...nothing }, free: nothing, all: quotedAt(own, 0.04) }[goes])
+      expect(named).toEqual({ t: { shown: { ...placed('local'), ...nothing }, free: nothing, all: quotedAt(own, 0.04) }[goes] })
     })
 
     it.each([
@@ -2388,9 +2388,10 @@ describe('Session', () => {
         steps: {
           ...stepsOf(),
           // Priced as it is asked: where it was shown, else nothing, as it waits.
-          check: async ({ steps, named: to }) => steps.map((s) => ({ id: s.id, costs: to?.['upscale'] ? [yuan(0.5)] : [] })),
+          check: async ({ steps, named: to }) => steps.map((s) => ({ id: s.id, costs: to?.['t']?.['upscale'] ? [yuan(0.5)] : [] })),
           run: ({ recipe: _recipe }, { named: to, signal, progress }) => {
-            if (to['upscale']) return Promise.resolve(void at.push(to['upscale'].backend))
+            const place = to['t']?.['upscale']
+            if (place) return Promise.resolve(void at.push(place.backend))
             progress({
               fraction: 0,
               step: { index: 0, count: 1 },
@@ -2407,9 +2408,9 @@ describe('Session', () => {
         return action === 'accept' ? { action, values: {} } : { action }
       }
       const spend = new SpendGate({ session: () => session, budget: () => yuan(0.4), ask, warn: () => {} })
-      await spend.run({ actor: 'user', kind: 'steps', nodes: [id], shown: { [id]: { upscale: null } } })
+      await spend.run({ actor: 'user', kind: 'steps', nodes: [id], shown: { [id]: { t: { upscale: null } } } })
       await vi.waitFor(() => expect(runs()).toMatchObject([{ state: 'running', waits: {} }]))
-      await spend.run({ actor: 'user', kind: 'steps', nodes: [id], shown: { [id]: placed('cloud') } }).catch(() => undefined)
+      await spend.run({ actor: 'user', kind: 'steps', nodes: [id], shown: { [id]: { t: placed('cloud') } } }).catch(() => undefined)
       if (action === 'accept') await idle()
       expect({ during, at, left: runs().map((r) => r.state) }).toEqual({
         during: ['running'],
@@ -2450,7 +2451,7 @@ describe('Session', () => {
       session.resume()
       session.runs.unpause([id])
       await idle()
-      expect(named).toEqual(quotedAt(placed('cloud'), 0.04))
+      expect(named).toEqual({ t: quotedAt(placed('cloud'), 0.04) })
     })
 
     it('stops at a step that asks more since the card was given another model while its picture was made', async () => {
@@ -2480,7 +2481,7 @@ describe('Session', () => {
           steps: {
             ...stepsOf(),
             run: async ({ recipe }, { named, signal }) => {
-              await real.task({ task: 'upscale', recipe, named, width: 64, height: 64 }, dir, signal, () => {})
+              await real.task({ task: 'upscale', recipe, named: named['t'] ?? {}, width: 64, height: 64 }, dir, signal, () => {})
             },
           },
         },

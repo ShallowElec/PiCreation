@@ -1027,17 +1027,27 @@ it('a failed card, selected or not, says why with 重试 and the kernel’s fixe
   })
 })
 
-const failedAs = (kind: 'generate' | 'steps'): RunState[] => [{ node: 'n1', state: 'failed', kind, message: '显存不足' }]
+/** `store` with the changes in that the tests before it sent, which a press on edit steps waits for. */
+const caughtUp = (store: Store): Store => {
+  store.set({ rev: 1 })
+  return store
+}
 
-it.each<[string, 'generate' | 'steps', { steps: string[][]; run: string[][] }]>([
-  ['the edit steps alone, never a new picture', 'steps', { steps: [['n1']], run: [] }],
-  ['the picture, as its run button does', 'generate', { steps: [], run: [['n1']] }],
-])('重试 of a failed run makes again what failed: %s', async (_, kind, made) => {
+const failedAs = (kind: 'generate' | 'steps', until?: string): RunState[] => [
+  { node: 'n1', state: 'failed', kind, message: '显存不足', ...(until && { until }) },
+]
+
+it.each<[string, RunState[], { steps: string[][]; run: string[][] }]>([
+  ['the edit steps alone, never a new picture', failedAs('steps'), { steps: [['n1']], run: [] }],
+  ['the edit steps up to the one it was asked to go up to', failedAs('steps', 's1'), { steps: [['n1', 's1']], run: [] }],
+  ['the picture, as its run button does', failedAs('generate'), { steps: [], run: [['n1']] }],
+])('重试 of a failed run makes again what failed: %s', async (_, failed, made) => {
   actions.run.mockClear()
   const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined as never)
-  const page = mount(card(storeWith(picture(), failedAs(kind))))
+  const page = mount(card(caughtUp(storeWith(picture(), failed))))
   await page.settle()
   await page.click('重试')
+  await page.settle()
   expect({ steps: runSteps.mock.calls, run: actions.run.mock.calls }).toEqual(made)
 })
 
@@ -1058,11 +1068,12 @@ it.each<[string, { retry: Offer } | { instead: Offer }, boolean]>([
 ])('a failed card offers the paid place of the step it stopped on, for that step alone, %s', async (_, offers, plain) => {
   const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined as never)
   const failed = { ...failedAs('steps')[0]!, step: { id: 's1', input: 'a', call: callOf(step('s1')) }, ...offers } as RunState
-  const page = mount(card(storeWith(picture({ steps: [step('s1'), step('s2')] }), [failed])))
+  const page = mount(card(caughtUp(storeWith(picture({ steps: [step('s1'), step('s2')] }), [failed]))))
   await page.settle()
   await page.click('改用 fal · US$0.04')
+  await page.settle()
   expect({ steps: runSteps.mock.calls, plain: page.said().includes('重试') }).toEqual({
-    steps: [['n1', 's1', { shown: onFal.places }]],
+    steps: [['n1', 's1', { shown: { s1: onFal.places } }]],
     plain,
   })
 })
@@ -1071,16 +1082,17 @@ it.each<[string, Scope[], unknown[][]]>([
   [
     'offers the paid place with its price, which runs that step there and none after it',
     ['view', 'edit', 'run'],
-    [['n1', 's1', { shown: onFal.places }]],
+    [['n1', 's1', { shown: { s1: onFal.places } }]],
   ],
   ['offers nothing to press on a page that may not run', ['view', 'edit'], []],
 ])('a card whose step waits for an engine says which, and %s', async (_, scopes, ran) => {
   const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined as never)
   const waits = { why: '正在等待 stable-diffusion.cpp 启动', instead: onFal }
   const run: RunState = { node: 'n1', state: 'running', kind: 'steps', progress: 0, step: { index: 0, count: 2 }, waits }
-  const page = mount(card(storeWith(picture({ steps: [step('s1'), step('s2')] }), [run], scopes)))
+  const page = mount(card(caughtUp(storeWith(picture({ steps: [step('s1'), step('s2')] }), [run], scopes))))
   await page.settle()
   if (page.said().includes('改用 fal · US$0.04')) await page.click('改用 fal · US$0.04')
+  await page.settle()
   expect({ why: page.text().includes(waits.why), percent: page.text().includes('0%'), ran: runSteps.mock.calls }).toEqual({
     why: true,
     percent: false,

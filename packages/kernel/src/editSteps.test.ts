@@ -393,8 +393,8 @@ describe('EditSteps.check', () => {
     const checkRedraw = vi.fn(async (..._: Parameters<EditStepsDeps['backends']['checkRedraw']>) => ({ ok: true }))
     const plan = () => ({ output: { width: 8, height: 6 }, calls: [{ ...call, width: 8, height: 6 }] })
     await editSteps({ 'cut.plan': plan }, { checkRedraw }).check(job([step('s')]))
-    const [recipeUsed, , size, mask, maskedUsed] = checkRedraw.mock.calls[0] ?? []
-    expect([recipeUsed?.model, size?.width, mask?.width ?? null, maskedUsed]).toEqual([model, 8, maskWidth, masked])
+    const [recipeUsed, , size, mask, maskedUsed, going] = checkRedraw.mock.calls[0] ?? []
+    expect([going?.model ?? recipeUsed?.model, size?.width, mask?.width ?? null, maskedUsed]).toEqual([model, 8, maskWidth, masked])
   })
 
   it('checks a plan’s redraw through a mask painted at another size as drawn at the size of the call', async () => {
@@ -889,8 +889,8 @@ describe('EditSteps.run', () => {
       origin: PERSON,
       named: {},
     })
-    const [recipeUsed, , , spec] = redraw.mock.calls[0] ?? []
-    expect([recipeUsed?.model, spec?.input.width, spec?.mask?.width, spec?.prompt, spec?.seed]).toEqual(['x', 8, 8, '海', 3])
+    const [, , going, spec] = redraw.mock.calls[0] ?? []
+    expect([going?.model, spec?.input.width, spec?.mask?.width, spec?.prompt, spec?.seed]).toEqual(['x', 8, 8, '海', 3])
     expect(found).toEqual({ inFolder: true, width: 8, read: 8 })
   })
 
@@ -941,7 +941,7 @@ describe('EditSteps.run', () => {
   it('makes its engine tasks, redraws and instruction edits where the checks of the run named as it was started', async () => {
     const { output, model, tier, width, height, duration } = recipe
     const card = { output, model, tier, width, height, duration }
-    const named = { 'remove-background': { backend: 'local', name: '本机', model: 'l', tier: 'high', card } }
+    const places = { 'remove-background': { backend: 'local', name: '本机', model: 'l', tier: 'high', card } }
     const went: unknown[] = []
     const steps: EditSteps = editSteps(
       {
@@ -956,7 +956,7 @@ describe('EditSteps.run', () => {
       {
         task: async (call) => (went.push(call.named), { outputs: [] }),
         redraw: async (...args) => (went.push(args[2]), []),
-        instruct: async (...args) => (went.push(args[3]), []),
+        instruct: async (...args) => (went.push({ model: args[2], named: args[3] }), []),
       },
     )
     await steps.run(job([step('s')]), {
@@ -965,10 +965,10 @@ describe('EditSteps.run', () => {
       progress: () => {},
       store: storing(),
       origin: PERSON,
-      named,
+      named: { s: places, other: {} },
     })
     // The last is on a model its step names, which the person chose.
-    expect(went).toEqual([named, named, named, undefined])
+    expect(went).toEqual([places, { named: places }, { named: places }, { model: 'x', named: places }])
   })
 
   it.each([

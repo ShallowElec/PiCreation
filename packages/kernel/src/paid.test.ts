@@ -18,8 +18,10 @@ import { PluginGone } from './runs'
 import type { Principal } from './shared/auth'
 import type { OpenRequest, Session } from './shared/api'
 import { IMAGE, readImage, type ImageParams, type Recipe } from './shared/image'
+import type { ShownPlaces } from './shared/places'
 import { defaultSettings } from './shared/prefs'
 import { newPictureRecipe } from './shared/standing'
+import type { StepCheck } from './shared/steps'
 
 /** A platform that keeps jobs: it counts what it is ordered and how often it is told to cancel, and answers as a test sets it. */
 const platform = {
@@ -200,7 +202,11 @@ async function add(thing: Thing, count = 1, by = thing === 'video' ? 'V' : 'P'):
   return (outcome.result as { id: string }).id
 }
 
-const run = (thing: Thing, id: string) => (thing === 'step' ? kernel.runSteps(id) : kernel.run([id]))
+/** Where the page says edit steps go, and what they ask there, once `checks` answered. */
+const shownOf = (checks: StepCheck[]): ShownPlaces => Object.fromEntries(checks.flatMap((c) => (c.shown ? [[c.id, c.shown]] : [])))
+/** Runs the edit steps of card `id` as its page does, which shows their price first. */
+const runSteps = async (id: string) => kernel.runSteps(id, undefined, { shown: shownOf(await kernel.checkSteps(id)) })
+const run = (thing: Thing, id: string) => (thing === 'step' ? runSteps(id) : kernel.run([id]))
 /** Orders `thing` by model `by` on a card of its own, and answers the card's id once the platform has the order. */
 async function ordered(thing: Thing, by?: string): Promise<string> {
   const id = await add(thing, 1, by)
@@ -483,7 +489,10 @@ describe('a job one person of a server lost at the platform', () => {
     await start({ principalHeader: true, people: join(dir, 'people'), gateway })
     const id = await add(thing)
     const [ann, bob] = [as('ann'), as('bob')]
-    const run = (page: typeof ann) => (thing === 'step' ? page.call('runSteps', [id]) : page.call('run', [[id]]))
+    const run = async (page: typeof ann) =>
+      thing === 'step'
+        ? page.call('runSteps', [id, null, { shown: shownOf((await page.call('checkSteps', [id])) as StepCheck[]) }])
+        : page.call('run', [[id]])
     await run(ann)
     await soon(async () => expect((await ann.seen()).runs[0]).toMatchObject({ phase: '生成中' }))
     platform.drops = Infinity
@@ -693,14 +702,14 @@ it('a step changed since its job was lost orders what it asks for now, and waits
   }
   await told('清晨')
   await expect(kernel.reconnect(request)).rejects.toThrow('这个编辑步骤已更改或删除')
-  await kernel.runSteps(id)
+  await runSteps(id)
   await soon(async () => expect(platform.orders).toBe(2))
   await kernel.cancel(id)
   await soon(async () => expect((await kernel.session()).runs).toEqual([]))
   expect((await open()).map((r) => [r.id, r.reconnects])).toEqual([[request, undefined]])
   await told('黄昏')
   platform.says = 'completed'
-  await kernel.runSteps(id)
+  await runSteps(id)
   await soon(async () => expect((await card(id)).outputs['s']).toBeDefined())
   expect({ open: await open(), orders: platform.orders }).toEqual({ open: [], orders: 2 })
 }, 60_000)
@@ -720,7 +729,7 @@ it('an edit step the app was killed on as its request left says so on its card o
   const id = await add('step')
   const answer = Promise.withResolvers<void>()
   platform.held = answer.promise
-  await kernel.runSteps(id)
+  await runSteps(id)
   await soon(async () => expect(platform.orders).toBe(1))
   const file = await runsFile()
   await copyFile(file, `${file}-killed`)
@@ -919,7 +928,7 @@ it('waits again for the job an edit step lost with no room left in the budget, a
   Object.assign(platform, { drops: 0, says: 'completed' })
   const budget = { amount: 0.6, currency: 'USD' }
   await kernel.savePreferences({ ...(await kernel.session()).preferences, budget })
-  await kernel.runSteps(id)
+  await runSteps(id)
   await arrived('step', id)
   expect(platform.orders).toBe(1)
 }, 60_000)
@@ -988,7 +997,7 @@ it.each([
     const { promise, resolve } = Promise.withResolvers<void>()
     if (early) platform.held = promise
     const id = await add('step')
-    await kernel.runSteps(id)
+    await runSteps(id)
     await soon(async () => expect(early ? platform.orders : platform.looks).toBeGreaterThan(0))
     await kernel.enablePlugin('picreation.step-instruct', false)
     resolve()
@@ -1039,10 +1048,10 @@ it('an edit step whose second picture was refused orders only that one when it r
   const id = await add('step', 2)
   platform.says = 'completed'
   platform.refuses = 2
-  await kernel.runSteps(id)
+  await runSteps(id)
   await soon(async () => expect((await kernel.session()).runs[0]).toMatchObject({ state: 'failed' }))
   expect((await kernel.session()).spent).toEqual([{ amount: 0.6, currency: 'USD' }])
-  await kernel.runSteps(id)
+  await runSteps(id)
   await soon(async () => expect((await card(id)).outputs['s']?.variants).toHaveLength(2))
   expect({ orders: platform.orders, spent: (await kernel.session()).spent }).toEqual({
     orders: 3,
@@ -1072,6 +1081,44 @@ it.each([
       expect((await card(id)).results).toHaveLength(cancelled ? 0 : 1)
     })
     expect(platform.orders).toBe(0)
+  },
+  60_000,
+)
+
+/** The ways a page starts edit steps: 继续, 运行到这一步, Enter, 重试 and 改用 … run them, 生成 and 全部更新 after making the picture. */
+const presses: Record<string, (id: string, shown: ShownPlaces | undefined) => Promise<unknown>> = {
+  'the steps alone': (id, shown) => kernel.runSteps(id, null, shown && { shown }),
+  'the steps up to one': (id, shown) => kernel.runSteps(id, 's', shown && { shown }),
+  'the picture with its steps': (id, shown) => kernel.run([id], shown && { shown: { [id]: shown } }),
+}
+it.each(Object.keys(presses).flatMap((press) => ['chosen for the step', 'the app takes for it'].map((model) => [press, model])))(
+  'a press that runs %s, on a model %s, pays for a step only where its price was shown',
+  async (press, model) => {
+    platform.says = 'completed'
+    const id = await add('picture')
+    const { recipe } = await card(id)
+    const settings = { instruction: '黄昏', mask: null, model: model === 'chosen for the step' ? recipe!.model : '', seed: null, count: 1 }
+    const steps = [{ id: 's', on: true, kind: 'picreation.step-instruct:instruct', version: 1, settings }]
+    const results = [{ asset: await kernel.importImage(png(64, 64)), width: 64, height: 64 }]
+    expect(await kernel.execute({ command: 'node.setParams', args: { id, params: { results, steps } } })).toMatchObject({ ok: true })
+    const shown = shownOf(await kernel.checkSteps(id))
+    const lower = structuredClone(shown)
+    for (const place of Object.values(lower['s']!)) place!.paid!.cost!.amount = 0.3
+    // Making the picture is paid each time, as the person pressed that at its own price.
+    const picture = press === 'the picture with its steps' ? 1 : 0
+    const orders: number[] = []
+    for (const places of [undefined, lower]) {
+      await presses[press]!(id, places)
+      await soon(async () => {
+        const retry = { cost: { amount: 0.6, currency: 'USD' } }
+        expect((await kernel.session()).runs).toMatchObject([{ state: 'failed', kind: 'steps', step: { id: 's' }, retry }])
+        expect(platform.orders).toBe(picture * (orders.length + 1))
+      })
+      orders.push(platform.orders)
+    }
+    await presses[press]!(id, shown)
+    await soon(async () => expect((await card(id)).outputs['s']).toBeDefined())
+    expect([...orders, platform.orders]).toEqual([picture, 2 * picture, 3 * picture + 1])
   },
   60_000,
 )

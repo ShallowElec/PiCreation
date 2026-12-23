@@ -71,9 +71,11 @@ function page(scopes: string[], recipe: boolean) {
     {
       project: { name: '海', dir: '/projects/sea' },
       document: { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} },
+      rev: 0,
       runs: [],
       backend,
       contributions: { entries: [] },
+      plugins: { plugins: [] },
       downloads: { downloads: [] },
       preferences: { keys: {} },
       principal: { scopes },
@@ -288,13 +290,34 @@ it.each([
   ['a picture made from another prompt does not, as its run makes the picture again first', '海', false, null],
   ['a picture whose steps are all current does not', '灯塔', true, null],
 ])('%s', async (_, made, ran, runs) => {
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's', costs: [] }])
   const sent = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
   sent.mockClear()
   const toolbar = mount(<CardTools store={stepped(made, ran)} id="p" verbs={{ variant: none, same: none, reference: none }} />)
   // The toolbar names an action first, then what it does.
   const offered = toolbar.said().find((name) => name.startsWith('继续'))
   if (offered) await toolbar.click(offered)
+  await toolbar.settle()
   expect(offered ? sent.mock.calls : null).toEqual(runs)
+})
+
+it('继续 says what the steps it runs cost together, up to the first that cannot run', async () => {
+  vi.useFakeTimers()
+  const store = stepped('灯塔', false)
+  const { p } = store.state.doc.nodes as unknown as Record<'p', { params: { steps: { id: string }[] } }>
+  const steps = ['a', 'b', 'c', 'd'].map((id) => ({ ...p.params.steps[0], id }))
+  store.set({ doc: { nodes: { p: { ...p, params: { ...p.params, steps } } }, edges: {} } as never })
+  const costs = [{ amount: 0.04, currency: 'USD' }]
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([
+    { id: 'a', costs },
+    { id: 'b', costs },
+    { id: 'c', costs, blocker: '还没有填写指令' },
+    { id: 'd', costs },
+  ])
+  const toolbar = mount(<CardTools store={store} id="p" verbs={{ variant: none, same: none, reference: none }} />)
+  await toolbar.settle(() => vi.advanceTimersByTime(1000))
+  vi.useRealTimers()
+  expect(toolbar.said().find((name) => name.startsWith('继续'))).toMatch(/^继续 约 US\$0\.08/)
 })
 
 it.each<[string, () => Promise<string | null>, 'given' | 'file']>([
@@ -630,6 +653,7 @@ async function workflowMenu(
       backend: info,
       envs,
       contributions: { entries: [] },
+      plugins: { plugins: [] },
       downloads: { downloads: [] },
       preferences: { keys: {} },
       principal: { scopes: ['view', 'edit', 'run'] },

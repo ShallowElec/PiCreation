@@ -74,8 +74,8 @@ export interface StepJob {
   recipe: Recipe
   /** The account a check is for: whose keys its engine calls would sign in with and where they run its models. */
   account?: string
-  /** For a check of what a run would do: where it goes (`TaskCall.named`). */
-  named?: NamedPlaces
+  /** For a check of what a run would do: where each step goes, by its id (`TaskCall.named`). */
+  named?: Record<string, NamedPlaces>
 }
 
 /** What a run of steps reports and where their outputs go. */
@@ -88,8 +88,8 @@ export interface StepHooks {
    * weighed, as a run of the person's with no budget is not.
    */
   weighed?: Cost[]
-  /** What its checks named as it was started, which its engine calls go to (`TaskCall.named`). */
-  named: NamedPlaces
+  /** What its checks named as it was started, which each step's engine calls go to (`TaskCall.named`), by the step's id. */
+  named: Record<string, NamedPlaces>
   progress(progress: RunProgress): void
   /**
    * Keeps what `step` made from the asset `input`, before its files are deleted, and answers what the next step reads.
@@ -341,7 +341,7 @@ export class EditSteps implements StepRuns {
         spent: [],
         name: prepared.contribution.name,
         room,
-        named: hooks.named,
+        named: hooks.named[step.id] ?? {},
         origin: hooks.origin,
         pay: hooks.pay(step),
         collects: !!hooks.collects,
@@ -415,9 +415,9 @@ export class EditSteps implements StepRuns {
       r.mode === 'instruct'
         ? this.#d.backends.instruct(scope.recipe, account, r.model, scope.named, ask, codec, scope.signal, scope.progress, scope.pay)
         : this.#d.backends.redraw(
-            r.model ? { ...scope.recipe, model: r.model } : scope.recipe,
+            scope.recipe,
             account,
-            r.model ? undefined : scope.named,
+            { model: r.model, named: scope.named },
             { ...ask, strength: r.strength },
             codec,
             scope.signal,
@@ -581,7 +581,8 @@ export class EditSteps implements StepRuns {
     // What a plan's redraw may read, as a run may: its input, when it has run, and the files its settings name.
     const files = { paths: [prepared.call.input.path, ...Object.values(prepared.call.assets)].filter(Boolean) }
     try {
-      const results = await Promise.all(plan.calls.map((c) => this.#price(c, job.recipe, job.account, files, kind, job.named)))
+      const named = job.named && (job.named[step.id] ?? {})
+      const results = await Promise.all(plan.calls.map((c) => this.#price(c, job.recipe, job.account, files, kind, named)))
       const refused = results.find((r) => !r.ok)
       const costs = sumCosts(plan.calls.flatMap((c, i) => callCost(c, results[i] ?? {})))
       const timed = plan.calls.flatMap((c, i) => callSeconds(c, results[i] ?? {}))
@@ -590,7 +591,7 @@ export class EditSteps implements StepRuns {
         .filter((r, i, all) => all.findIndex((o) => o.model === r.model && o.backend === r.backend) === i)
       const note = [...new Set(results.flatMap((r) => (r.note ? [r.note] : [])))].join('；')
       const waits = plan.calls.flatMap((c, i) => waitOf(c, results[i] ?? {}))
-      const shown = results.flatMap((r, i) => (plan.calls[i]?.model ? [] : Object.entries(r.shown ?? {})))
+      const places = results.flatMap((r) => Object.entries(r.shown ?? {}))
       return {
         check: {
           ...base,
@@ -606,7 +607,7 @@ export class EditSteps implements StepRuns {
           ...(note ? { note } : {}),
           // What one of several calls would cost elsewhere is not what the step would, so then nothing is offered.
           ...(waits[0] ? { waits: waits.length === 1 ? waits[0] : { why: waits[0].why } } : {}),
-          ...(shown.length ? { shown: Object.fromEntries(shown) } : {}),
+          ...(places.length ? { shown: Object.fromEntries(places) } : {}),
         },
         output,
       }
@@ -649,9 +650,10 @@ export class EditSteps implements StepRuns {
       // As `redraw` runs it: an instruction edit at the size its model draws, any other on the call's model or else the
       // recipe's, with the tiles it would draw.
       if (c.task === INSTRUCT) return this.#d.backends.checkInstruct(recipe, account, c.model, c, region, named)
-      const on = c.model ? { ...recipe, model: c.model } : recipe
-      const masked = !!region || !!c.masked || c.task === 'inpaint'
-      return this.#d.backends.checkRedraw(on, account, c, region, masked, c.model ? undefined : named)
+      return this.#d.backends.checkRedraw(recipe, account, c, region, !!region || !!c.masked || c.task === 'inpaint', {
+        model: c.model,
+        named,
+      })
     }
     return this.#d.backends.checkTask({
       task: c.task,

@@ -93,9 +93,9 @@ export const documentCalls = {
    * Runs a picture's edit steps that are out of date, in order, up to the step id given, all of them for null, as one run of
    * that picture; `cancel` stops it. It asks past the budget as `run` does. With `free`, as an instant run of a step that
    * takes a moment sends it, it spends nothing and asks nothing: it runs none of the steps once one of them calls an
-   * engine or costs anything. `shown` is where the page said the steps go and what they ask there (`StepCheck.shown`),
-   * which is all the person agreed to, nothing when left out: a step that would go elsewhere for more fails, saying what
-   * it costs there. With the place a run waiting for an engine offers instead (`EngineWait`), that run gives way to this
+   * engine or costs anything. `shown` is where the page said each step goes and what it asks there (`StepCheck.shown`), by
+   * its id, which is all the person agreed to, nothing when left out: a step that would go elsewhere for more fails, saying
+   * what it costs there. With the place a run waiting for an engine offers instead (`EngineWait`), that run gives way to this
    * one once it may start.
    */
   runSteps: call(

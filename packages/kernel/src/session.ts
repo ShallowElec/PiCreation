@@ -62,7 +62,7 @@ import {
   type StepCallRecord,
   type StepCheck,
 } from './shared/steps'
-import { placesShown, type NamedPlaces, type ShownPlaces } from './shared/places'
+import { placesShown, type NamedPlaces, type RunPlaces, type ShownPlaces } from './shared/places'
 import type { CheckResult, Cost, ExportMeta, JobStatus, Made, ModelEntry, Output as MadeFile, StepMade } from '@picreation/plugin-api'
 import type { Backends, Job, Runner, TaskCall } from './backend'
 import type { ProjectPeople } from './gatewayLink'
@@ -217,6 +217,13 @@ export interface SessionEvents {
   /** A save or a subscriber failed; the change itself stands. */
   error(error: unknown): void
 }
+
+/** Where the edit steps go of a run that nobody was shown a price for: only where it costs nothing. */
+const NOWHERE: RunPlaces = { tasks: {}, shown: {} }
+
+/** Where the step of `check`, made as a run of it starts, goes in a run that goes to `places`. */
+const placesOf = ({ id, shown }: StepCheck, places: RunPlaces): NamedPlaces =>
+  places.shown ? { ...places.tasks, ...placesShown(places.shown[id]) } : { ...placesShown(shown), ...places.tasks }
 
 /**
  * Where `request`, of an edit step of a picture made with `recipe`, was sent, for a run that fetches what it made there
@@ -844,7 +851,7 @@ export class Session {
     return this.#backends.steps.check({
       ...job,
       ...(account === undefined ? {} : { account }),
-      ...(shown ? { named: placesShown(shown) } : {}),
+      ...(shown ? { named: Object.fromEntries(Object.entries(shown).map(([step, places]) => [step, placesShown(places)])) } : {}),
     })
   }
 
@@ -1200,7 +1207,8 @@ export class Session {
       this.runs.add(node, (...run) => this.#collect(rest, of, ended, ...run), lane, origin, madeFrom(recipe, inputs))
       return undefined
     }
-    this.#weighed.set(node, { cost: [], until: of.step, collects: true, shown: sentTo(request, this.#stepJob(node, p, null, []).recipe) })
+    const { recipe } = this.#stepJob(node, p, null, [])
+    this.#weighed.set(node, { cost: [], until: of.step, collects: true, shown: { [of.step]: sentTo(request, recipe) } })
     try {
       this.runs.start([node], 'steps', origin, undefined, of.step)
     } finally {
@@ -1235,7 +1243,7 @@ export class Session {
     if (signal.aborted) return
     const chain = this.#staleChain(node)
     if (typeof chain !== 'string' && chain.steps.length)
-      await this.#runChain(node, request.origin, chain, { weighed: [], named: {}, free: true }, signal, progress)
+      await this.#runChain(node, request.origin, chain, { weighed: [], named: NOWHERE, free: true }, signal, progress)
     const { count } = of.job.recipe
     const made = of.index + 1
     // Going on by itself would spend what nobody weighed.
@@ -1606,7 +1614,7 @@ export class Session {
    * (`RunQueue.madeFrom`), failing when one whose source is still there is no longer a picture; one picked up after a
    * restart keeps its job. What the places of its edit steps ask comes as `quoted`.
    */
-  #generate(start: KeptRun, weighed: Cost[] = [], fresh = false, quoted?: Promise<NamedPlaces>): Run {
+  #generate(start: KeptRun, weighed: Cost[] = [], fresh = false, quoted?: Promise<RunPlaces>): Run {
     let kept = start
     const known = quoted?.then((named) => {
       // One cancelled meanwhile is kept no more.
@@ -1716,7 +1724,14 @@ export class Session {
       const paid = kept.results.flatMap((r) => r.made?.cost ?? [])
       // The picture it made was the run's first pass, which its progress through the steps counts.
       const counted: typeof progress = (p) => progress(p.step ? { ...p, step: { ...p.step, base: true } } : p)
-      await this.#runChain(kept.job.node, kept.origin, chain, { weighed: unpaid(weighed, paid), named: kept.named ?? {} }, signal, counted)
+      await this.#runChain(
+        kept.job.node,
+        kept.origin,
+        chain,
+        { weighed: unpaid(weighed, paid), named: kept.named ?? NOWHERE },
+        signal,
+        counted,
+      )
     }
     return run
   }
@@ -1929,7 +1944,7 @@ export class Session {
     const how = { weighed, ...(free ? { free } : {}), ...(collects ? { collects } : {}) }
     return async (signal, progress) => {
       try {
-        await this.#runChain(node, origin, chain, { ...how, named: (await quoted) ?? {} }, signal, progress)
+        await this.#runChain(node, origin, chain, { ...how, named: (await quoted) ?? NOWHERE }, signal, progress)
       } finally {
         for (const r of this.#paid.all()) if (r.node === node && r.of?.kind === 'step') this.#paid.unfollowed(r.id)
       }
@@ -1942,15 +1957,14 @@ export class Session {
    * run no page started, as an agent's, goes where it would by itself, at what the places' checks tell, which takes a
    * moment. None when no step is on.
    */
-  #namedFor(node: string, origin: RunOrigin | undefined): { named: NamedPlaces; quoted: Promise<NamedPlaces> } | undefined {
+  #namedFor(node: string, origin: RunOrigin | undefined): { named: RunPlaces; quoted: Promise<RunPlaces> } | undefined {
     const p = readImage(this.bus.document.nodes[node])
     if (!p?.steps.some((s) => s.on)) return undefined
     const { recipe } = this.#stepJob(node, p, null, [])
     const own = this.#backends.named(recipe, origin?.account)
     const shown = this.#weighed.get(node)?.shown
-    if (!shown) return { named: own, quoted: this.#backends.quoted(own, recipe, origin?.account) }
-    const free = Object.fromEntries(Object.entries(own).filter(([, place]) => !place.paid))
-    const named = { ...free, ...placesShown(shown) }
+    if (!shown) return { named: { tasks: own }, quoted: this.#backends.quoted(own, recipe, origin?.account).then((tasks) => ({ tasks })) }
+    const named = { tasks: Object.fromEntries(Object.entries(own).filter(([, place]) => !place.paid)), shown }
     return { named, quoted: Promise.resolve(named) }
   }
 
@@ -1977,7 +1991,7 @@ export class Session {
     node: string,
     origin: RunOrigin | undefined,
     { p, input, steps }: StaleChain,
-    { weighed, named, free = false, collects = false }: { weighed: Cost[]; named: NamedPlaces; free?: boolean; collects?: boolean },
+    { weighed, named, free = false, collects = false }: { weighed: Cost[]; named: RunPlaces; free?: boolean; collects?: boolean },
     signal: AbortSignal,
     progress: Parameters<Run>[1],
   ): Promise<void> {
@@ -2012,7 +2026,7 @@ export class Session {
           // Only a single-user session runs steps nobody named, as the kernel's own calls do; those are the owner's.
           origin: origin ?? { actor: 'user' },
           weighed,
-          named,
+          named: Object.fromEntries(checks.map((c) => [c.id, placesOf(c, named)])),
           collects,
           pay: (step) => {
             const charged: Cost[] = []

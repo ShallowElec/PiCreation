@@ -63,13 +63,19 @@ describe('KeptRuns.open', () => {
       index: 0,
       origin: { actor: 'user:tok', account: 'ann', accountName: 'Ann' },
       named: {
-        'remove-background': {
-          backend: 'cloud',
-          name: '云端',
-          model: 'c',
-          tier: 'high',
-          card: { output: 'image', model: 'm', tier: 'high', width: 64, height: 64, duration: 5 },
-          paid: { cost: { amount: 0.04, currency: 'USD' } },
+        tasks: {},
+        shown: {
+          s: {
+            upscale: null,
+            'remove-background': {
+              backend: 'cloud',
+              name: '云端',
+              model: 'c',
+              tier: 'high',
+              card: { output: 'image', model: 'm', tier: 'high', width: 64, height: 64, duration: 5 },
+              paid: { cost: { amount: 0.04, currency: 'USD' } },
+            },
+          },
         },
       },
     }

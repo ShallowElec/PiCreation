@@ -656,7 +656,7 @@ function PictureCardView(props: CardProps) {
     run?.state !== 'failed' || !mayRun || onColab(run)
       ? undefined
       : run.kind === 'steps'
-        ? () => void act.runSteps(store, id, run.retry && run.step?.id, run.retry)
+        ? () => void act.retrySteps(store, run)
         : p.recipe && !ran
           ? go
           : undefined

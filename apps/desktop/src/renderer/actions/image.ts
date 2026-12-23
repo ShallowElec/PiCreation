@@ -23,13 +23,15 @@ import {
   runRecipe,
   sameShot,
   shotPrompt,
+  sumCosts,
   videoOf,
   type ImageParams,
   type Recipe,
   type Role,
   type Socket,
 } from '@picreation/kernel/shared/image'
-import type { NamedPlaces } from '@picreation/kernel/shared/places'
+import type { ShownPlaces } from '@picreation/kernel/shared/places'
+import type { StepCheck } from '@picreation/kernel/shared/steps'
 import { FRAME, frameBox, readFrame } from '@picreation/kernel/shared/frame'
 import { NODE_SIZE, pictureFootprint } from '@picreation/kernel/shared/layout'
 import { frameAroundCards } from '@picreation/kernel/shared/tidy'
@@ -40,11 +42,12 @@ import { applyRefs } from '@picreation/kernel/shared/refs'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import { NEW_TEXT_MODE, TEXT_OUT, type TextMode } from '@picreation/kernel/shared/text'
 import type { RunState } from '@picreation/kernel/shared/api'
+import type { Cost } from '@picreation/plugin-api'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import type { DraggedModel } from '../canvas/incoming'
 import { besides, nodeRect } from '../canvas/geometry'
-import { shownPlaces } from '../canvas/stepState'
+import { checkStepsOnce, lastStepChecks, offerOf, placesOf, stepChecksKey, type StepsOffer } from '../canvas/stepState'
 import type { State, Store } from '../store'
 import { toast } from '../toast'
 import { createdId, failed, send, setRecipe, setRecipes } from './commands'
@@ -295,20 +298,46 @@ export interface ModelPick {
   tier: string
 }
 
+/** What a step costs as it is checked now, where it waits for an engine what it costs where it may go at once. */
+const priceOf = ({ costs, waits }: StepCheck): Cost[] => (waits?.instead?.cost ? [waits.instead.cost] : costs)
+/** Whether `now` is no more than `before`, in each currency. */
+const noDearer = (now: Cost[], before: Cost[]): boolean =>
+  now.every((cost) => before.some((b) => b.currency === cost.currency && cost.amount <= b.amount))
+
+/**
+ * Where the page showed picture `id`'s edit steps go and what they ask there, for a run of them to carry, so that it
+ * costs no more than the person saw; with the `offer` they pressed, where that goes too. They may have changed the
+ * steps since, the words typed last coming in as they press, say: then the steps are checked again, and what costs more
+ * by now, as of more pictures, counts as not shown, so the run stops before it and names its price.
+ */
+export async function shownSteps(store: Store, id: string, offer?: StepsOffer): Promise<ShownPlaces> {
+  await store.settled()
+  const p = readImage(store.state.doc.nodes[id])
+  const last = lastStepChecks(store.state.contributions.entries, id)
+  if (!p || !last) return offer?.places ?? {}
+  const key = stepChecksKey(p, store.state)
+  const now = last.key === key ? [...last.checks.values()] : await checkStepsOnce(store, id, key)
+  const price = new Map(now.map((c) => [c.id, priceOf(c)]))
+  const seen = [...last.checks.values()].filter((c) => noDearer(price.get(c.id) ?? [], priceOf(c)))
+  const taken =
+    offer && (!offer.cost.length || noDearer(sumCosts(Object.keys(offer.places).flatMap((s) => price.get(s) ?? [])), offer.cost))
+  return { ...placesOf(seen), ...(taken ? offer.places : {}) }
+}
+
 /**
  * Starts the given pictures, with `options` as the kernel's `run` takes them, and what the page showed of their edit
  * steps, which run after them; null, said in a toast, when the kernel did not take them.
  */
-function started(store: Store, ids: string[], options?: Parameters<typeof api.run>[1]): Promise<{ grant?: string } | null> {
-  const shown = ids.flatMap((id) => {
-    const places = readImage(store.state.doc.nodes[id])?.steps.length && shownPlaces(store.state.contributions.entries, id)
-    return places ? [[id, places] as const] : []
-  })
-  const asked = shown.length ? { ...options, shown: Object.fromEntries(shown) } : options
-  return api.run(ids, asked).catch((error: unknown) => {
+async function started(store: Store, ids: string[], options?: Parameters<typeof api.run>[1]): Promise<{ grant?: string } | null> {
+  const stepped = ids.filter((id) => readImage(store.state.doc.nodes[id])?.steps.length)
+  try {
+    const shown = await Promise.all(stepped.map(async (id) => [id, await shownSteps(store, id)] as const))
+    const places = shown.filter(([, steps]) => Object.keys(steps).length)
+    return await api.run(ids, places.length ? { ...options, shown: Object.fromEntries(places) } : options)
+  } catch (error) {
     failed(error)
     return null
-  })
+  }
 }
 
 /** Starts the given pictures; imported ones are skipped, since there is nothing to make. */
@@ -324,25 +353,32 @@ export async function runAnew(store: Store, id: string): Promise<void> {
 
 /**
  * Runs picture `id`'s edit steps that are out of date, in order, up to step `until` when given; it shows in the runs
- * like making a picture. It carries where the page showed they go and what they ask there, or `places`, what the person
- * pressed instead of it (`Offer`). `free`, as an instant run sends it, has the kernel run them only while they spend
- * nothing.
+ * like making a picture. It carries where the page showed they go and what they ask there (`shownSteps`): `shown`, for a
+ * caller that checked them itself since, and the `offer` the person pressed. `free`, as an instant run sends it, has the
+ * kernel run them only while they spend nothing.
  */
 export async function runSteps(
   store: Store,
   id: string,
   until?: string,
-  { free, places }: { free?: true; places?: NamedPlaces } = {},
+  { free, shown, offer }: { free?: true; shown?: ShownPlaces; offer?: StepsOffer } = {},
 ): Promise<void> {
-  const seen = shownPlaces(store.state.contributions.entries, id)
-  const options = { ...(free && { free }), ...((seen || places) && { shown: { ...seen, ...places } }) }
-  const sent = Object.keys(options).length
-    ? api.runSteps(id, until ?? null, options)
-    : until === undefined
-      ? api.runSteps(id)
-      : api.runSteps(id, until)
-  await sent.catch(failed)
+  try {
+    const places = free ? {} : (shown ?? (await shownSteps(store, id, offer)))
+    const options = { ...(free && { free }), ...(Object.keys(places).length && { shown: places }) }
+    if (Object.keys(options).length) await api.runSteps(id, until ?? null, options)
+    else await (until === undefined ? api.runSteps(id) : api.runSteps(id, until))
+  } catch (error) {
+    failed(error)
+  }
 }
+
+/**
+ * Runs the edit steps again that failed run `run` stopped in: up to the one it was asked to go up to, or where its
+ * button names a price (`RunState.retry`), which is of the step it stopped on, up to that.
+ */
+export const retrySteps = (store: Store, { node, step, until, retry }: Extract<RunState, { state: 'failed' }>): Promise<void> =>
+  retry && step ? runSteps(store, node, step.id, { offer: offerOf(retry, step.id) }) : runSteps(store, node, until)
 
 /**
  * Cancels `runs`, those that wait first, once the kernel has them all out of the queue the ones under way: a run that

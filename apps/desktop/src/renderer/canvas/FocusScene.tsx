@@ -297,7 +297,7 @@ function FocusFailed({
         <button
           className="chip"
           data-tip={run.code === 'expired' ? ORDERS_AGAIN : undefined}
-          onClick={() => void act.runSteps(store, id, run.retry && run.step?.id, run.retry)}
+          onClick={() => void act.retrySteps(store, run)}
         >
           {run.retry ? offerWords(run.retry) : againLabel(run)}
         </button>

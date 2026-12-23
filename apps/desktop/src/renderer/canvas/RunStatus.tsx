@@ -8,7 +8,7 @@ import type { RunState } from '@picreation/kernel/shared/api'
 import { AWAY, AWAY_SUBMITTING, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { gb } from '@picreation/kernel/shared/gpu'
 import { money, readImage, stepChain } from '@picreation/kernel/shared/image'
-import { offerWords, type Offer } from '@picreation/kernel/shared/places'
+import { offerWords } from '@picreation/kernel/shared/places'
 import type { MouseEvent, ReactNode } from 'react'
 import * as act from '../actions'
 import { machineCard } from '../chrome/settings/MachineBilling'
@@ -20,7 +20,7 @@ import { holds, lostJob, orderedBy, useStore, type Store } from '../store'
 import { Chip, Stat, Status } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { LATE, startsInText, type StatusLine } from './RecipeBar'
-import { runningStep } from './stepState'
+import { offerOf, runningStep, type StepsOffer } from './stepState'
 
 /** From this share of the GPU's memory in use, a run is near running out, so its picture says how near. */
 const VRAM_SHOWN = 0.8
@@ -29,10 +29,10 @@ const VRAM_SHOWN = 0.8
  * The button of `offer`, the place it goes and its price, which runs the steps of picture `id` there up to step `until`,
  * which that is the price of. Nothing on a page that may not run.
  */
-export function OfferButton({ store, id, offer, until }: { store: Store; id: string; offer: Offer; until: string }) {
+export function OfferButton({ store, id, offer, until }: { store: Store; id: string; offer: StepsOffer; until: string }) {
   if (!useStore(store, (s) => holds(s, 'run'))) return null
   return (
-    <button className="chip" onClick={() => void act.runSteps(store, id, until, offer)}>
+    <button className="chip" onClick={() => void act.runSteps(store, id, until, { offer })}>
       {offerWords(offer)}
     </button>
   )
@@ -50,7 +50,7 @@ export function Instead({ store, id, run }: { store: Store; id: string; run: Run
   // The step a run is on changes only as the run does, which draws this again.
   const p = readImage(store.state.doc.nodes[id])
   const step = run?.state === 'failed' ? run.step?.id : p ? runningStep(stepChain(p), run) : undefined
-  return step === undefined ? null : <OfferButton store={store} id={id} offer={offer} until={step} />
+  return step === undefined ? null : <OfferButton store={store} id={id} offer={offerOf(offer, step)} until={step} />
 }
 
 /** What a running picture says of the GPU's memory, or null: only a local run reports it, and only near full is it news. */
