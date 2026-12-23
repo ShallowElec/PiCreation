@@ -9,22 +9,25 @@ interface Append {
 }
 
 /**
- * Appends `text` to `file`, which is made when it is not there, or leaves the file as it was: of what does not fit on a full
- * disk a part is written, and the next line would go on from it.
+ * Appends `text`, whole lines, to `file`, which is made when it is not there, or leaves the file as it was: of what does not
+ * fit on a full disk a part is written, and the next line would go on from it. Where that part could not be cut off, or the
+ * process ended first, it stays a line of its own, which whoever reads the file passes over.
  */
 export async function appendWhole(file: string, text: string, { mode, sync = false, start }: Append = {}): Promise<void> {
-  const handle = await open(file, 'a', mode).catch(async (error: NodeJS.ErrnoException) => {
+  const handle = await open(file, 'a+', mode).catch(async (error: NodeJS.ErrnoException) => {
     if (error.code !== 'ENOENT') throw error
     // Its own folder alone: that of a project that is gone, as its disk was unplugged, is not made again in its place.
     await mkdir(dirname(file)).catch((made: NodeJS.ErrnoException) => {
       if (made.code !== 'EEXIST') throw made
     })
-    return open(file, 'a', mode)
+    return open(file, 'a+', mode)
   })
   try {
     const { size } = await handle.stat()
+    const last = size > 0 ? (await handle.read(Buffer.alloc(1), 0, 1, size - 1)).buffer.toString() : ''
+    const before = size === 0 ? (start?.() ?? '') : last === '\n' ? '' : '\n'
     try {
-      await handle.appendFile(size === 0 && start ? start() + text : text)
+      await handle.appendFile(before + text)
       if (sync) await handle.datasync()
     } catch (error) {
       // By its path, as Windows cuts no file open for appending only. Why the line failed says more than why this did.

@@ -224,7 +224,15 @@ export class WorkerJobs {
     // Each line ends with its newline, so anything after the last one is a line the worker did not finish writing.
     const tail = lines.pop() ?? ''
     if (tail) await truncate(file, Buffer.byteLength(text) - Buffer.byteLength(tail))
-    const events = lines.map((line) => JSON.parse(line) as JobEvent)
+    const events = lines.flatMap((line, index) => {
+      try {
+        return [JSON.parse(line) as JobEvent]
+      } catch {
+        // Part of one that did not fit on a full disk and is written again after it (`appendWhole`).
+        this.#deps.log(`skipped line ${index + 1} of the job journal ${file}, which is not whole`)
+        return []
+      }
+    })
     const first = events[0]
     if (first?.type !== 'queued') throw new Error(`job journal ${file} does not begin with its request`)
     const job: Job = {
@@ -382,8 +390,10 @@ export class WorkerJobs {
       listeners: new Set(),
     }
     this.#jobs.set(id, job)
-    await this.#record(job, { type: 'queued', n: job.n, client, account, key, backend, request }).catch((error: unknown) => {
+    await this.#record(job, { type: 'queued', n: job.n, client, account, key, backend, request }).catch(async (error: unknown) => {
       this.#jobs.delete(id)
+      // What there is of its journal is of no job, and each start would tell of it. The client hears why the job is refused.
+      await rm(this.#file(id), { force: true }).catch(() => undefined)
       throw error
     })
     this.#queue.push(job)

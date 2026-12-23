@@ -243,6 +243,28 @@ it('writes a journal anew from its first line when its folder was taken away', a
   expect((await events(await restart(jobs), id)).map((event) => event.type)).toEqual(['queued', 'running', 'done'])
 })
 
+it('reads a journal with part of a line in it that did not fit and could not be cut off', async () => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  const ended = events(jobs, id)
+  const running = await run(0)
+  await appendFile(join(dir, 'jobs', `${id}.jsonl`), '{"type":"do')
+  await running.make('picture')
+  await ended
+  expect((await events(await restart(jobs), id)).map((event) => event.type)).toEqual(['queued', 'running', 'done'])
+})
+
+it('leaves no journal of a job it refused as that could not be written', async () => {
+  const jobs = await start()
+  vi.mocked(appendWhole).mockImplementationOnce(async (file) => {
+    // The system has made the file by then.
+    await appendFile(file, '')
+    throw FULL
+  })
+  await expect(jobs.submit('b', REQUEST, randomUUID(), C, ALICE)).rejects.toThrow('ENOSPC')
+  expect(await readdir(join(dir, 'jobs'))).toEqual([])
+})
+
 it('runs one job at a time while the refusal of another is being recorded', async () => {
   const jobs = await start()
   const recorded = Promise.withResolvers<void>()

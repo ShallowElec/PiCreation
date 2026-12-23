@@ -15,10 +15,11 @@ import type { JobRequest, WorkerState } from './shared/calls/worker'
 import { IMAGE, type ImageParams } from './shared/image'
 
 /**
- * While it `refuses` for a reason, what `writeAtomic` and `appendWhole` write with fails for it; with `closes` false, a file
- * that was written says only as it is closed that it was not, as on a network drive.
+ * While it `refuses` for a reason, what `writeAtomic` and `appendWhole` write with fails for it, and with `cuts` false so
+ * does what takes back the part that was written; with `closes` false, a file that was written says only as it is closed
+ * that it was not. Both are as on a network drive.
  */
-const disk = vi.hoisted(() => ({ refuses: '', closes: true }))
+const disk = vi.hoisted(() => ({ refuses: '', closes: true, cuts: true }))
 vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await importOriginal<typeof FsPromises>()
   const refuse = (file?: unknown): Promise<never> =>
@@ -26,6 +27,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return {
     ...fs,
     writeFile: ((...args) => (disk.refuses ? refuse(args[0]) : fs.writeFile(...args))) as typeof fs.writeFile,
+    truncate: ((...args) => (disk.cuts ? fs.truncate(...args) : refuse(args[0]))) as typeof fs.truncate,
     open: (async (...args) => {
       const handle = await fs.open(...args)
       if (!disk.closes) {
@@ -52,6 +54,7 @@ beforeEach(async () => {
 afterEach(async () => {
   disk.refuses = ''
   disk.closes = true
+  disk.cuts = true
   vi.useRealTimers()
   await kernel?.close()
   kernel = undefined
@@ -197,4 +200,24 @@ it.each([
   await ledger.add(spent('三'))
   const lines = (await readFile(file, 'utf8')).trimEnd().split('\n')
   expect(lines.map((line) => (JSON.parse(line) as LedgerEntry).title)).toEqual(['一', '二', '三'])
+})
+
+it('loses nothing that was spent to a line of which a part was written that cannot be taken back', async () => {
+  const spent = (title: string): LedgerEntry => ({
+    at: 1,
+    actor: 'user',
+    kind: 'run',
+    title,
+    cost: [{ amount: 1, currency: 'USD' }],
+    estimated: false,
+  })
+  const file = join(dir, 'ledger.jsonl')
+  const ledger = await Ledger.open(file, () => {})
+  await ledger.add(spent('一'))
+  Object.assign(disk, { refuses: 'ENOSPC', cuts: false })
+  await expect(ledger.add(spent('二'))).rejects.toThrow('ENOSPC')
+  Object.assign(disk, { refuses: '', cuts: true })
+  await ledger.add(spent('三'))
+  const read = await Ledger.open(file, () => {})
+  expect(read.runs().map((entry) => entry.title)).toEqual(['一', '二', '三'])
 })
