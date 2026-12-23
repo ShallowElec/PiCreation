@@ -68,6 +68,7 @@ import {
   blockerWords,
   failingCause,
   isBusy,
+  LACK_WORDS,
   noteStepChecks,
   queuedSteps,
   runningStep,
@@ -1405,7 +1406,7 @@ function StepPanel({
   const missing = check?.cause === 'missing'
   // What the step still needs stands at the top of the panel (FirstUse), so its foot does not say it again.
   const needs = needsHere(kind, step, models)
-  const offered = useTaskNeed(store, needs) !== undefined && check?.cause === 'uninstalled'
+  const offered = useTaskNeed(store, needs) !== undefined && check?.cause !== undefined && check.cause in LACK_WORDS
   // The field that names the model of the small tool the step is, which a platform is named in from there too.
   const [modelKey, modelTask] = Object.entries(kind?.data.settings ?? {}).flatMap(([key, f]) =>
     f.type === 'model' && SMALL_TOOLS.has(f.task) && needs.includes(f.task) ? [[key, f.task] as const] : [],

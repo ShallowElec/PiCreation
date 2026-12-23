@@ -18,6 +18,7 @@ import {
 import { SERVER_MACHINE } from './calls/machines'
 import { canMake, defaultRecipe, fitRecipe, placeOf, placesOf, runnableModels, type Recipe } from './image'
 import type { LibraryModel, ModelState } from './models'
+import type { Lack } from './steps'
 
 /**
  * Why the page of `engine`, which runs `at` another machine than the page or kernel asking, cannot be opened from there:
@@ -354,7 +355,8 @@ const DOWN = new Set<string | undefined>([FAILED_REASON, STRUCK_REASON])
 /**
  * Why no engine of the page's own machine does small tool `task`, in the words of the one made for it: it does not run
  * on this system, or what keeps it from running; or in those of one whose plugin did not start or crashed too often,
- * which may be the one. Someone who may not install (`mayInstall`) is sent to the owner. Undefined where none says so.
+ * which may be the one. Someone who may not install (`mayInstall`) is sent to the owner. `lacks` is how that engine
+ * stands. Undefined where none says so.
  */
 export function engineProblem(
   info: {
@@ -363,7 +365,7 @@ export function engineProblem(
   },
   task: string,
   mayInstall = true,
-): { name: string; problem: string } | undefined {
+): { name: string; problem: string; lacks: Lack } | undefined {
   if (!SMALL_TOOLS.has(task)) return undefined
   const does = (list: readonly { capabilities?: readonly string[] }[] = []) => list.some((x) => x.capabilities?.includes(task))
   const engines = info.backends.filter((b) => !b.cloud && ownMachine(b))
@@ -371,7 +373,8 @@ export function engineProblem(
   for (const b of made.length ? made : engines.filter((b) => DOWN.has(b.problem))) {
     const own = mayInstall || !modelForTask(b.library, task) ? (b.problem ?? b.busy) : '联系所有者安装'
     const problem = b.library?.unsupported ?? own
-    if (problem !== undefined) return { name: b.name, problem }
+    if (problem === undefined) continue
+    return { name: b.name, problem, lacks: b.library?.unsupported ? 'unsupported' : DOWN.has(b.problem) ? 'stopped' : 'uninstalled' }
   }
   return undefined
 }

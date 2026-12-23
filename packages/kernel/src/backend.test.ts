@@ -1790,16 +1790,16 @@ describe('Backends', () => {
       ['a server’s member', null, 'erin'],
     ] as const)('a small tool of %s', (_, unnamed, account) => {
       it.each([
-        ['is out of date', 'outdated', '「本机」能抠图：运行环境需要更新'],
-        ['is not installed', 'absent', '「本机」能抠图：未安装运行环境'],
-        ['crashed too often', 'crashed', `「本机」能抠图：${STRUCK_REASON}`],
-        ['does not run on this system', 'unsupported', '「本机」能抠图：需要 macOS 14'],
-        ['is not made for it', 'none', '没有能抠图的引擎：在「引擎与平台」中安装，或选择平台的模型'],
-        ['has not told what it does yet', 'starting', '引擎启动中，稍后重试'],
-      ] as const)('goes to no platform by itself, and nothing leaves, while the engine here %s', async (_, how, reason) => {
+        ['is out of date', 'outdated', '「本机」能抠图：运行环境需要更新', 'uninstalled'],
+        ['is not installed', 'absent', '「本机」能抠图：未安装运行环境', 'uninstalled'],
+        ['crashed too often', 'crashed', `「本机」能抠图：${STRUCK_REASON}`, 'stopped'],
+        ['does not run on this system', 'unsupported', '「本机」能抠图：需要 macOS 14', 'unsupported'],
+        ['is not made for it', 'none', '没有能抠图的引擎：在「引擎与平台」中安装，或选择平台的模型', 'uninstalled'],
+        ['has not told what it does yet', 'starting', '引擎启动中，稍后重试', undefined],
+      ] as const)('goes to no platform by itself, and nothing leaves, while the engine here %s', async (_, how, reason, lacks) => {
         const { backends, check } = besidePlatform('remove-background', how, unnamed)
         const asked = await backends.checkTask(call(account === undefined ? {} : { account }))
-        expect(asked).toEqual({ ok: false, reason, ...(how === 'starting' ? {} : { uninstalled: true }) })
+        expect(asked).toEqual({ ok: false, reason, ...(lacks && { lacks }) })
         expect(check).not.toHaveBeenCalled()
       })
     })
@@ -1875,9 +1875,9 @@ describe('Backends', () => {
         '没有能抠图的模型：在「引擎与平台」中安装引擎',
         true,
       ],
-    ])('a task is refused with a reason when %s', async (_, models, overrides, reason, uninstalled = false) => {
+    ])('a task is refused with a reason when %s', async (_, models, overrides, reason, lacks = false) => {
       const check = vi.fn()
-      const refused = { ok: false, reason, ...(uninstalled ? { uninstalled } : {}) }
+      const refused = { ok: false, reason, ...(lacks ? { lacks: 'uninstalled' } : {}) }
       expect(await tasks(models, { check }, 'c').checkTask(call(overrides))).toEqual(refused)
       expect(check).not.toHaveBeenCalled()
     })
@@ -1890,7 +1890,7 @@ describe('Backends', () => {
         return backends.checkTask(call())
       }
       expect([await refusal({ active: [r], local: [], cloud: [cut('c')] }), await refusal({ active: [r], local: [] })]).toEqual([
-        { ok: false, reason: '没有能抠图的模型：在「引擎与平台」中安装引擎或启用平台', uninstalled: true },
+        { ok: false, reason: '没有能抠图的模型：在「引擎与平台」中安装引擎或启用平台', lacks: 'uninstalled' },
         { ok: false, reason: '引擎启动中，稍后重试' },
       ])
     })
@@ -1899,7 +1899,7 @@ describe('Backends', () => {
       const backends = tasks({ active: [r], cloud: [] }, { check: vi.fn() })
       backends.catalog('local', null)
       const reason = '没有能抠图的模型：在「引擎与平台」中安装引擎或启用平台'
-      expect(await backends.checkTask(call())).toEqual({ ok: false, reason, uninstalled: true })
+      expect(await backends.checkTask(call())).toEqual({ ok: false, reason, lacks: 'uninstalled' })
     })
 
     it('a run of a model no backend offers fails at once, without waiting, once a backend that never reported has dropped out', async () => {

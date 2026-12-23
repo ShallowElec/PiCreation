@@ -640,6 +640,20 @@ it.each<[string, Partial<StepCheck>, RunState[], string, string]>([
     'step-state bad',
     '不支持：显存不足，2304×1792 超过 4 MP',
   ],
+  [
+    'waits for an engine that does not run on this system reads 不支持, not as an error',
+    { blocker: '「小工具」能抠图：需要 macOS 14', cause: 'unsupported' },
+    [],
+    'step-state',
+    '不支持：「小工具」能抠图，需要 macOS 14',
+  ],
+  [
+    'waits for an engine that crashed reads 未启动, not as an error',
+    { blocker: '「小工具」能抠图：插件启动失败', cause: 'stopped' },
+    [],
+    'step-state',
+    '未启动：「小工具」能抠图，插件启动失败',
+  ],
   ['whose plugin failed reads 异常 in red', { blocker: '插件出错：boom', cause: 'fault' }, [], 'step-state bad', '异常：插件出错，boom'],
 ])('a step that %s on its card, and names why on its card’s face and the run button', async (_, check, runs, badge, tip) => {
   const page = await timeline([{ id: 's', costs: [], ...check }], runs)

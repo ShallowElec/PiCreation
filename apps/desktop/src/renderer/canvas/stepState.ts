@@ -4,7 +4,7 @@
  */
 import type { BackendInfo, Contribution, RunKind, RunState } from '@picreation/kernel/shared/api'
 import { currentResult, type ImageParams } from '@picreation/kernel/shared/image'
-import { staleSteps, type Link, type StepCause, type StepCheck } from '@picreation/kernel/shared/steps'
+import { staleSteps, type Lack, type Link, type StepCause, type StepCheck } from '@picreation/kernel/shared/steps'
 import { BLOCKED, stateTip } from '../ui/labels'
 
 /** The badge of a step that a run is on (`running`) or comes to later (`queued`), which the focus view draws as a dot. */
@@ -43,12 +43,19 @@ export function stepBadge(
  */
 export const failingCause = (check: Pick<StepCheck, 'cause'> | undefined): boolean => check?.cause === 'refused' || check?.cause === 'fault'
 
+/** The state word of an engine here a step lacks, which its panel's card says why and offers a way for (`FirstUse`). */
+export const LACK_WORDS: Record<Lack, string> = {
+  uninstalled: BLOCKED.uninstalled,
+  unsupported: BLOCKED.unsupported,
+  stopped: BLOCKED.stopped,
+}
+
 /** A step blocker's state word by its cause (`StepCheck.cause`); one it lacks, with no cause, is 待设置. */
 const CAUSE_WORDS: Record<StepCause, string> = {
   refused: BLOCKED.unsupported,
   fault: '异常',
   missing: BLOCKED.uninstalled,
-  uninstalled: BLOCKED.uninstalled,
+  ...LACK_WORDS,
   waiting: '等待上一步',
 }
 

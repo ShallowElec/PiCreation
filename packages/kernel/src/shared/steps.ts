@@ -77,7 +77,13 @@ export interface ModelOnBackend {
 }
 
 /** Why a step cannot run, by kind, when it is not a setting it lacks (`StepCheck.cause`). */
-export type StepCause = 'refused' | 'fault' | 'missing' | 'uninstalled' | 'waiting'
+export type StepCause = 'refused' | 'fault' | 'missing' | Lack | 'waiting'
+
+/**
+ * How the engine here stands that would do a task nothing ready does by itself: `uninstalled`, some of it is still to
+ * install; `unsupported`, it does not run on this system; `stopped`, its plugin did not start or crashed too often.
+ */
+export type Lack = 'uninstalled' | 'unsupported' | 'stopped'
 
 /** What a step would do as it is now, for its card and its panel (`checkSteps`). */
 export interface StepCheck {
@@ -89,10 +95,10 @@ export interface StepCheck {
    * model or the app cannot do what the step asks as it is set, such as a picture too large for the engine's memory or
    * a video step on a picture; `fault`, its plugin cannot answer, being missing, off or older than the step, or it, or
    * the check of its engine calls, failed; `missing`, the model its engine calls draw on, as the picture's own, is one no
-   * engine or platform offers, which the picture's model is changed for, not the step; `uninstalled`, nothing that is
-   * ready does one of its engine tasks by itself, and the step's panel says what an engine here lacks for it and offers
-   * what can be done (`FirstUse`); `waiting`, it lacks nothing itself but waits on a step before it that cannot run, which its
-   * blocker names.
+   * engine or platform offers, which the picture's model is changed for, not the step; a `Lack`, nothing that is ready
+   * does one of its engine tasks by itself, and the step's panel says what an engine here lacks for it and offers what
+   * can be done (`FirstUse`); `waiting`, it lacks nothing itself but waits on a step before it that cannot run, which
+   * its blocker names.
    */
   cause?: StepCause
   output?: { width: number; height: number; duration?: number }

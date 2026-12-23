@@ -61,7 +61,7 @@ import { currentValues, droppedWords, fieldsProblem } from './shared/modelFields
 import { NEED_KIND, readiness } from './shared/readiness'
 import { KernelError } from './shared/rpc'
 import { engineProblem, modelForTask, notApproved, ownMachine, pageElsewhere, SMALL_TOOLS } from './shared/standing'
-import type { Box, ModelOnBackend, Size } from './shared/steps'
+import type { Box, Lack, ModelOnBackend, Size } from './shared/steps'
 import type { Bitmap, Codec } from './edits'
 import { masked } from './masked'
 import type { ProviderHealth } from './providerHealth'
@@ -1487,16 +1487,16 @@ export class Backends {
   /**
    * Whether a task would run, what it would cost, and who would run it (`runs`), with the model and the backend by their
    * ids when that is an engine of this machine (`here`), to ask for just that; a task no backend can do now is refused
-   * with the reason, `uninstalled` where what lacks is an engine here, as it is for a small tool nobody named a platform
-   * for, rather than something the call asks.
+   * with the reason, and how the engine here stands that `lacks` for it, as one does for a small tool nobody named a
+   * platform for, where it is nothing the call asks.
    */
   async checkTask(
     call: TaskCall,
-  ): Promise<CheckResult & { runs?: ModelOnBackend; here?: Required<Pick<TaskCall, 'model' | 'on'>>; uninstalled?: true }> {
+  ): Promise<CheckResult & { runs?: ModelOnBackend; here?: Required<Pick<TaskCall, 'model' | 'on'>>; lacks?: Lack }> {
     const chosen = this.#choose(call)
     if (typeof chosen === 'string') {
-      const uninstalled = !call.model && !this.starting() && (SMALL_TOOLS.has(call.task) || this.#installable(call.task))
-      return { ok: false, reason: chosen, ...(uninstalled ? { uninstalled } : {}) }
+      const setUp = !call.model && !this.starting() && (SMALL_TOOLS.has(call.task) || this.#installable(call.task))
+      return { ok: false, reason: chosen, ...(setUp ? { lacks: this.#engineProblem(call.task)?.lacks ?? 'uninstalled' } : {}) }
     }
     const { ready, model } = chosen
     const request = taskRequest(this.#currentCall(call), ready.catalog, model, join(this.#requests.root, 'check'))
@@ -1837,7 +1837,7 @@ export class Backends {
     ]
     const why = (name: string, problem: string) => `「${name}」能${verb}：${problem}`
     // Why the engine here made for a small tool does not run comes before what a platform lacks.
-    const here = engineProblem({ models: [], backends: this.#engines() }, call.task)
+    const here = this.#engineProblem(call.task)
     // A backend that could do the task but cannot run now says what would let it, so the user is not left at a dead end.
     let blocked: string | undefined
     let passed = false
@@ -1871,6 +1871,11 @@ export class Backends {
       const problem = catalog?.ready ? undefined : catalog?.problem
       return [{ id: d.id, name: d.name, ...(problem === undefined ? {} : { problem }), ...(library ? { library } : {}) }]
     })
+  }
+
+  /** Why no engine of this machine does small tool `task`, as the page asks (`engineProblem`). */
+  #engineProblem(task: Capability): ReturnType<typeof engineProblem> {
+    return engineProblem({ models: [], backends: this.#engines() }, task)
   }
 
   /** Whether an engine of this machine offers to download a model for `task`, or has it (`engineForTask`, as the page asks). */

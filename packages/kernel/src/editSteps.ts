@@ -38,7 +38,7 @@ import { maskBox, type Redrawn } from './redraw'
 import type { RequestFolders } from './requestFolders'
 import { originAccount, type RunOrigin } from './runs'
 import { readImage, sumCosts, type Recipe } from './shared/image'
-import { costSchema, invalidSettings, sizeBlocker, type ModelOnBackend, type StepCause, type StepCheck } from './shared/steps'
+import { costSchema, invalidSettings, sizeBlocker, type Lack, type ModelOnBackend, type StepCause, type StepCheck } from './shared/steps'
 import { unpaid, type SpendGate } from './spend'
 
 /** A step as a picture keeps it: which plugin's step it is, and its settings, at the version they were saved at. */
@@ -521,7 +521,7 @@ export class EditSteps implements StepRuns {
           ...(refused
             ? {
                 blocker: refused.reason ?? '当前模型不能运行这一步：换一个模型',
-                cause: refused.uninstalled ? ('uninstalled' as const) : ('refused' as const),
+                cause: refused.lacks ?? ('refused' as const),
               }
             : {}),
           ...(runs.length ? { runs } : {}),
@@ -559,7 +559,7 @@ export class EditSteps implements StepRuns {
     account: string | undefined,
     files: { paths: string[]; dir?: string },
     kind: StepMedia['kind'],
-  ): Promise<CheckResult & { runs?: ModelOnBackend; note?: string; uninstalled?: true }> {
+  ): Promise<CheckResult & { runs?: ModelOnBackend; note?: string; lacks?: Lack }> {
     if (REDRAWS.has(c.task) || c.task === INSTRUCT) {
       // A mask painted before a step ahead of it changed size is drawn through at this size, as a run's would be.
       let mask = c.mask ? await this.#d.codec.read(readable(files, c.mask)) : null

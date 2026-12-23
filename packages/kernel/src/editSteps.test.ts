@@ -231,7 +231,7 @@ describe('EditSteps.check', () => {
       'an engine here has still to be set up for its task',
       step('s'),
       () => ({ output: { width: 1024, height: 768 }, calls: [{ task: 'remove-background', width: 1024, height: 768 }] }),
-      { checkTask: async () => ({ ok: false, reason: '没有能抠图的模型', uninstalled: true as const }) },
+      { checkTask: async () => ({ ok: false, reason: '没有能抠图的模型', lacks: 'uninstalled' as const }) },
       'uninstalled',
     ],
     ['it would make a picture past the size cap', step('s'), () => ({ output: { width: 20000, height: 768 }, calls: [] }), {}, 'refused'],
