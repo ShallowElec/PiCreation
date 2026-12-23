@@ -15,7 +15,7 @@ import { cancelLabel, useStopped } from './CardControls'
 import { mediaOf } from './EditLayer'
 import { useRunStep } from './hooks/useCheck'
 import type { EditPage } from './hooks/useEditPage'
-import { aboutSeconds, LATE, startsInText, statusOf, useQueuePlace } from './RecipeBar'
+import { aboutSeconds, LATE, priceTip, startsInText, statusOf, useQueuePlace, type StepsPrice } from './RecipeBar'
 import './editPanel.css'
 
 /** The panel of whatever the page is about, which folds to a bar at the page's top right. */
@@ -46,8 +46,8 @@ export function PagePanel({
 }
 
 /**
- * The bright button, which Ctrl+Enter presses too. `off` says why it would do nothing: it is greyed, and the line over
- * it says why, so its tip does not.
+ * The bright button, which Ctrl+Enter presses too. Its tip has all that stands round it, which a folded panel leaves
+ * out: why it would do nothing (`off`), greyed then, and what a press takes and costs.
  */
 export function Bright({
   store,
@@ -55,6 +55,7 @@ export function Bright({
   label,
   keys = 'run',
   off,
+  price,
   onPress,
 }: {
   store: Store
@@ -63,17 +64,18 @@ export function Bright({
   /** The command whose keys press it too. */
   keys?: 'run' | 'putToolAway'
   off?: string | undefined
+  price?: StepsPrice | null
   onPress(): void
 }) {
   const keyOf = useKeyOf(store)
-  const tip = off ?? `${label} ${keyOf(keys)}`
+  const tip = [off ?? `${label} ${keyOf(keys)}`, price && priceTip(price)].filter(Boolean).join('\n')
   return (
     <button
       className="edit-action"
       data-edit-action
       aria-disabled={off === undefined ? undefined : true}
       aria-description={tip}
-      data-tip={off === undefined ? tip : undefined}
+      data-tip={tip}
       onClick={() => off === undefined && onPress()}
     >
       {icon}

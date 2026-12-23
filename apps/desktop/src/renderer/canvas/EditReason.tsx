@@ -14,7 +14,7 @@ import { stateTip } from '../ui/labels'
 import { frames, staleBefore, taskBlocker, toolWaits, type StepKinds } from './EditLayer'
 import type { StepDef } from './editPage'
 import type { EditPage } from './hooks/useEditPage'
-import { statusOf, SwapModel } from './RecipeBar'
+import { priceText, priceTip, statusOf, SwapModel, useStepsPrice, type StepsPrice } from './RecipeBar'
 import { Away, RunStatus, useAway } from './RunStatus'
 import { blockerWords, isBusy, stepName } from './stepState'
 
@@ -29,10 +29,13 @@ export function Reason({ store, text, bad = false, children }: { store: Store; t
   )
 }
 
-const Way = ({ label, go }: { label: string; go(): void }) => (
-  <button className="link" onClick={go}>
-    {label}
-  </button>
+const Way = ({ label, price, go }: { label: string; price?: StepsPrice | null; go(): void }) => (
+  <>
+    <button className="link" data-tip={price ? priceTip(price) : undefined} onClick={go}>
+      {label}
+    </button>
+    {price && <span>{priceText(price)}</span>}
+  </>
 )
 
 /** Why the picture's last run failed (`message`), with what the kernel can mend; and the machine it is on, while that is away. */
@@ -80,6 +83,12 @@ export function useStepReason(
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const { links } = frames(p)
+  // A run makes what is out of date before it too, and one of those may be what cannot run.
+  const stale = link ? staleBefore(links, link) : []
+  const price = useStepsPrice(
+    store,
+    stale.map((l) => checks.get(l.step.id)),
+  )
   const failed = failedStep(links, run)
   // A run that stopped before it came to a step says so whatever is looked at.
   const message =
@@ -127,8 +136,6 @@ export function useStepReason(
   if (needed !== undefined) return <Reason store={store} text={needed} />
 
   const check = checks.get(step.id)
-  // A run makes what is out of date before it too, and one of those may be what cannot run.
-  const stale = staleBefore(links, link)
   const held = check?.cause === 'waiting' ? links.slice(0, links.indexOf(link)) : stale
   const before = held.find((l) => l.step.on && checks.get(l.step.id)?.blocker !== undefined && checks.get(l.step.id)?.cause !== 'waiting')
   // What the step lacks itself, and an engine that is starting, are no trouble: the button's own line says them.
@@ -152,7 +159,7 @@ export function useStepReason(
   if (waits && last)
     return (
       <Reason store={store} text={waits}>
-        {mayRun && <Way label="更新前面的步骤" go={() => void act.runSteps(node, last.step.id)} />}
+        {mayRun && <Way label="更新前面的步骤" price={price} go={() => void act.runSteps(node, last.step.id)} />}
       </Reason>
     )
   if (ran)

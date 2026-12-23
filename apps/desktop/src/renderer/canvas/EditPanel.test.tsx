@@ -252,12 +252,12 @@ it.each([
     '种子已固定，结果会一样',
   ],
 ] satisfies [string, Setup, string][])(
-  'greys the button while %s, and says so in the line over it without a tip that says it again',
+  'greys the button while %s, and says so in the line over it and first in its tip',
   async (_, setup, why) => {
     const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
     const { page, button } = await open({ checks: [check()], ...setup })
-    expect(button()).toMatchObject({ 'aria-disabled': true, 'aria-description': why })
-    expect(button()).not.toHaveProperty('data-tip')
+    const said = expect.stringMatching(new RegExp(`^${why}(\n预计免费)?$`))
+    expect(button()).toMatchObject({ 'aria-disabled': true, 'aria-description': said, 'data-tip': said })
     expect(page.text().split(why)).toHaveLength(2)
     await page.click('重绘')
     expect(run).not.toHaveBeenCalled()
@@ -371,6 +371,8 @@ it('keeps 全部更新 in its place through a run, off and as it read, and bring
   const update = () => page.tagged('button').filter((b) => b.class === 'states-update')
   const read = page.said().find((name) => name.startsWith('全部更新'))
   expect([read, update()[0]?.['aria-disabled']]).toEqual(['全部更新约 8 秒US$0.50', undefined])
+  // Where the row has no room the button leaves the time or 免费 out, and the tip still says them.
+  expect([update()[0]?.['data-tip'], update()[0]?.['aria-description']]).toEqual(Array(2).fill('预计约 8 秒，US$0.50'))
   await page.settle(() => store.set({ runs: new Map([['p', onStep]]) }))
   await page.click(read!)
   expect([page.said().includes(read!), update()[0]?.['aria-disabled'], run.mock.calls.length]).toEqual([true, true, 0])
@@ -529,6 +531,35 @@ it('shows the checked estimate in the page footer before the step runs', async (
   const { page } = await open({ checks: [check({ seconds: 8, runs: [{ model: 'M', backend: '本机' }] })] })
   expect(page.text()).toContain('预计用时约 8 秒')
   expect(page.text()).toContain('预计花费免费')
+})
+
+const PRICED = { seconds: 8, costs: [{ amount: 0.5, currency: 'USD' }] }
+it.each<[string, Setup, string | null]>([
+  ['a step it has weighed', { checks: [check(PRICED)] }, '预计约 8 秒，US$0.50'],
+  ['nothing for a step that cannot run yet', { checks: [check({ blocker: '还没有提示词' })] }, null],
+  ['nothing before a step it has not weighed yet', { checks: 'asked' }, null],
+])('says a price of %s, and no 免费 of what was not weighed', async (_, setup, price) => {
+  const { page, button } = await open(setup)
+  expect([page.text().includes('预计花费'), page.text().includes('免费')]).toEqual([price !== null, false])
+  expect(String(button()!['data-tip']).split('\n')[1] ?? null).toBe(price)
+})
+
+it('says in the tip of a folded panel’s button what stands round it unfolded, why it is off before its price', async () => {
+  const step = paint({ text: '金色', seed: 7 })
+  const { page, store, button } = await open({ steps: [step], data: SEEDED, outputs: { s: ran(step) }, checks: [check(PRICED)] })
+  await page.settle(() => store.set({ inspectorFolded: true }))
+  const said = '种子已固定，结果会一样\n预计约 8 秒，US$0.50'
+  expect([button()!['aria-disabled'], button()!['data-tip'], button()!['aria-description']]).toEqual([true, said, said])
+})
+
+it('says what updating the steps before costs beside it', async () => {
+  const { page } = await open({
+    steps: [paint({ text: '金色' }, 'r'), paint({ mask: null })],
+    data: MARKED,
+    hand: true,
+    checks: [{ ...check({ ...PRICED, output: { width: 800, height: 300 } }), id: 'r' }, check()],
+  })
+  expect(page.text()).toContain('更新前面的步骤US$0.50')
 })
 
 it('shows queued work and offers one stop action', async () => {

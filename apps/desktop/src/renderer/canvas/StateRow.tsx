@@ -22,7 +22,7 @@ import { changedSince, recipeFieldOf } from './differences'
 import { frames, inputSize, useStepChecks, type FrameLink, type StepChecks } from './EditLayer'
 import type { StepDef } from './editPage'
 import { stepIcon } from './EditRail'
-import { aboutSeconds, priceText, useStepsPrice } from './RecipeBar'
+import { aboutSeconds, priceText, priceTip, useStepsPrice } from './RecipeBar'
 import { padRatio, type Sides } from './StepForm'
 import { blockerWords, isBusy, queuedSteps, runningStep, stepBadge, stepName } from './stepState'
 
@@ -454,7 +454,7 @@ function UpdateAll({
   const stop = stale.findIndex((l) => checks.get(l.step.id)?.blocker)
   const price = useStepsPrice(
     store,
-    (stop > 0 ? stale.slice(0, stop) : stale).flatMap((l) => checks.get(l.step.id) ?? []),
+    (stop > 0 ? stale.slice(0, stop) : stale).map((l) => checks.get(l.step.id)),
   )
   const held = isBusy(run) || stopped !== null
   const due = mayRun && stale.length > 0
@@ -465,8 +465,9 @@ function UpdateAll({
     return () => clearTimeout(timer)
   }, [due, held])
   const now = {
-    time: stop !== 0 && price?.seconds !== undefined && aboutSeconds(price.seconds),
-    price: stop !== 0 && price && priceText(price),
+    time: price?.seconds !== undefined && aboutSeconds(price.seconds),
+    price: price && priceText(price),
+    tip: price && priceTip(price),
   }
   const read = useRef(now)
   if (!held) read.current = now
@@ -474,7 +475,7 @@ function UpdateAll({
   const said = read.current
   const blocked = held || stop < 0 ? undefined : blockerWords(checks.get(stale[stop]!.step.id))?.tip
   // A run that stops short of the steps that wait says where, so that what it makes is not taken for all of them.
-  const tip = blocked && `「${stepName(kinds, stale[stop]!.step.kind)}」${blocked}`
+  const tip = [blocked && `「${stepName(kinds, stale[stop]!.step.kind)}」${blocked}`, said.tip].filter(Boolean).join('\n') || undefined
   const off = held || stop === 0
   return (
     <button

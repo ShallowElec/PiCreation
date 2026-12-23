@@ -57,7 +57,7 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   const toRun = undone ? [] : stepsToRun(links, { until: step.id, again: true })
   const priced = useStepsPrice(
     store,
-    toRun.flatMap((l) => checks.checks.get(l.step.id) ?? []),
+    toRun.map((l) => checks.checks.get(l.step.id)),
   )
   const price = undone ? { costs: [], free: true, rate: null } : priced
 
@@ -121,6 +121,7 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
         icon={<Spark />}
         label={c.data.verb ?? c.data.name}
         off={why}
+        price={price}
         onPress={() => void page.do.run().catch(act.failed)}
       />
     </StoppedOr>
