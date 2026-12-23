@@ -435,17 +435,17 @@ describe('taking back an edit of a film others work in', () => {
     expect(film()).toEqual(before)
   })
 
-  it.each<[string, EditAction[], Partial<Cut['captions'][number]>]>([
-    ['moved by a frame on a clip', [{ type: 'moveCaption', caption: 't2', start: 61 }], { start: ['c2', 13] }],
+  it.each<[string, EditAction[], Cut['captions'][number]['start']]>([
+    ['moved by a frame', [{ type: 'moveCaption', caption: 't2', start: 61 }], ['c2', 13]],
     [
-      'moved on a clip trimmed since',
+      'put back at its frame after a trim of the clip under it',
       [
         { type: 'trimStart', clip: 'c2', frames: 40 },
         { type: 'moveCaption', caption: 't2', start: 60 },
       ],
-      { start: ['c2', 12] },
+      ['c2', 12],
     ],
-  ])('keeps a caption one added that someone has %s', async (_, since, left) => {
+  ])('keeps a caption one added that someone has %s', async (_, since, start) => {
     const { edit, film, undo } = setup()
     edit(
       'c',
@@ -453,8 +453,8 @@ describe('taking back an edit of a film others work in', () => {
     )
     edit('a', act({ type: 'addCaption', caption: { ...caption, id: 't2', start: 60 } }))
     for (const action of since) edit('b', act(action))
-    expect(await undo('a')).not.toMatchObject({ ok: true, result: { kept: 0 } })
-    expect(film().episodes[0]!.cuts[0]!.captions).toMatchObject([left])
+    expect(await undo('a')).toMatchObject({ ok: false, code: 'nothing_to_undo' })
+    expect(film().episodes[0]!.cuts[0]!.captions).toMatchObject([{ start }])
   })
 
   it('keeps the clip someone has linked a sound to since one moved it', async () => {
@@ -466,7 +466,7 @@ describe('taking back an edit of a film others work in', () => {
     edit('a', act({ type: 'moveSound', sound: 'w1', start: 30 }))
     edit('b', act({ type: 'linkSound', sound: 'w1', clip: 'c2' }))
     const linked = film().episodes[0]!.cuts[0]!.sounds
-    expect(await undo('a')).toMatchObject({ ok: true, result: { kept: 1 } })
+    expect(await undo('a')).toMatchObject({ ok: false, code: 'nothing_to_undo' })
     expect(film().episodes[0]!.cuts[0]!.sounds).toEqual(linked)
   })
 

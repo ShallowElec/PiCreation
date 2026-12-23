@@ -254,7 +254,6 @@ export const restateStarts: Restate<NodeRecord> = ([before, after], versions) =>
       if (same.has(item)) return item
       let start: SoundClip['start'] = item.start
       for (const [i, version] of starts.entries()) {
-        if (equal(start, starts.at(-1)!.get(item.id)?.place)) break
         const [was, now] = [starts[i - 1]?.get(item.id), version.get(item.id)]
         if (was && now && equal(start, was.place) && stayed(was, now)) start = now.place
       }
