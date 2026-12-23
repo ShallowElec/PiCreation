@@ -256,13 +256,19 @@ class SdcppBackend implements Backend {
 
   /** Whether the server can take another run of its model as it is: one stopped or never run may have more or less of the card now. */
   async #fits({ room, program }: Running): Promise<boolean> {
-    return !room || (program.state() === 'ready' && holds(room, inUse(await this.#context.gpu.devices())))
+    return !room || (program.state() === 'ready' && holds(room, inUse(await this.#cards())))
+  }
+
+  /** The machine's GPUs that the build in use runs on: CUDA's knows no other maker's. */
+  async #cards(): Promise<GpuDevice[]> {
+    const devices = await this.#context.gpu.devices()
+    return this.#engines.engine()?.variant === 'cuda12' ? devices.filter((d) => d.vendor === 'nvidia') : devices
   }
 
   /** What the card has for `model` now, when it is one kept within what is free; throws when that is too little to start. */
   async #room(model: Model | undefined): Promise<Room | undefined> {
     if (!model?.least) return undefined
-    const room = roomOn(await this.#context.gpu.devices(), model.bytes)
+    const room = roomOn(await this.#cards(), model.bytes)
     if (room && room.free < model.least.free)
       throw Object.assign(new Error(tooLittle(model.least.free, room.free)), { code: 'memory_taken' })
     return room
@@ -278,7 +284,7 @@ class SdcppBackend implements Backend {
   async #settle(): Promise<void> {
     const running = this.#running
     if (!running?.room) return
-    running.room.used = await this.#context.gpu.devices().then(inUse, (error: Error) => {
+    running.room.used = await this.#cards().then(inUse, (error: Error) => {
       this.#context.log(`无法读取显存占用，下次生成时重新启动引擎：${error.message}`, 'warn')
       return undefined
     })

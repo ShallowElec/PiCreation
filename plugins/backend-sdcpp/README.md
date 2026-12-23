@@ -46,7 +46,7 @@ Read on 2026-11-26, from the release's assets and sd-server's `README.md`, `api.
 Not settled:
 
 - Upstream has no CUDA 13 build and no Linux CUDA build, so an NVIDIA GPU on Linux runs the Vulkan build.
-- The app's GPU probe sees only NVIDIA GPUs and Apple chips, so an AMD or Intel GPU is not seen and the CPU build is recommended; the Vulkan build can be installed by hand.
+- AMD and Intel cards are found through what their drivers publish (`packages/kernel/src/gpu/cards.ts`), written from the drivers' sources and not yet tried on such a card. A GPU inside a processor counts for none, so the CPU build is recommended there; the Vulkan build can be installed by hand.
 - The CUDA build loads cudart and cuBLAS from the components through `PATH` (the newest 12.x wheels on PyPI, not the versions upstream ships); it has not been run on Windows yet.
 - The Linux builds are linked on Ubuntu 26.04 and need a C library as new; on an older system they fail to start, with the loader's message.
 - The server holds no model until a run asks for one, but it makes its ggml context at start; how much GPU memory an idle GPU build holds is not measured.

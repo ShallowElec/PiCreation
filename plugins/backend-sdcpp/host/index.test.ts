@@ -113,7 +113,7 @@ interface Setup {
 /** The backend with the fake sd-server installed as build `build` and in use, `library` as the model library, and `devices`. */
 async function setUp(build: string, library: ModelEntry[], fake: object = {}, devices: GpuDevice[] = []): Promise<Setup> {
   root = await mkdtemp(join(tmpdir(), 'sdcpp-backend-'))
-  for (const b of ['cpu', 'vulkan']) {
+  for (const b of new Set(['cpu', 'vulkan', build])) {
     const dir = join(root, 'engine', `${TAG}-${b}`)
     await mkdir(dir, { recursive: true })
     await copyFile(FAKE_SERVER, join(dir, 'sd-server'))
@@ -141,7 +141,8 @@ async function setUp(build: string, library: ModelEntry[], fake: object = {}, de
     process: {
       run: processes.run,
       supervise: (spec: ProcessSpec) => {
-        const program = processes.supervise(spec)
+        // The CUDA libraries a build loads are not on this machine, and the fake server needs none.
+        const program = processes.supervise({ ...spec, components: [] })
         programs.set(program, spec.command)
         return {
           ...program,
@@ -300,6 +301,16 @@ describe('runs', () => {
       ['--max-vram', '4'],
     ])
     expect([servers[1] === servers[0], servers[2] === servers[0]]).toEqual([true, false])
+  })
+
+  it.each([
+    ['the CUDA build', 'cuda12', '5'],
+    ['the Vulkan build', 'vulkan', '7'],
+  ])('measures the card with the most free of those %s runs on', async (_, build, limit) => {
+    const radeon: GpuDevice = { index: 1, name: 'RX 7600', vendor: 'other', totalBytes: 9.75 * GIB, usedBytes: 0 }
+    const { backend, work } = await setUp(build, KLEIN_PARTS, {}, [card(0.5), radeon])
+    await draw(backend)
+    expect((await argsOf(work)).slice(-2)).toEqual(['--max-vram', limit])
   })
 
   it('does not start FLUX.2 klein 4B with less free than it runs in, saying how much it needs and there is', async () => {
