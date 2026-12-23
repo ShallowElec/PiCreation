@@ -17,7 +17,7 @@ import type { Session } from '../session'
 import { aiLabel, APP } from '../shared/aiLabel'
 import type { filmCalls } from '../shared/calls/film'
 import { filmId, readFilm, type FilmExport } from '../shared/film'
-import { DISK_FULL } from '../shared/reason'
+import { DISK_FULL, isFull, messageOf } from '../shared/reason'
 import { KernelError, type ArgsOut, type Handlers } from '../shared/rpc'
 import { audible, laidOut, pictureLength, playedCut, type FilmSource } from '../shared/timeline'
 import { pathCutter } from '../withoutPaths'
@@ -142,9 +142,9 @@ export function filmRoutes(
     } catch (error) {
       if (signal?.aborted) throw error
       const why = error instanceof KernelError ? error.cause : error
-      if (why) warn(`a film's work failed: ${why instanceof Error ? why.message : String(why)}`)
+      if (why) warn(`a film's work failed: ${messageOf(why)}`)
       if (error instanceof KernelError) throw error
-      throw (error as NodeJS.ErrnoException).code === 'ENOSPC' ? diskFull() : new KernelError('unavailable', said)
+      throw isFull(error) ? diskFull() : new KernelError('unavailable', said, { cause: error })
     }
   }
   /** Starts `work` as `s`'s film job, once `turn` has come if it waits for one. */

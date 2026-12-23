@@ -22,6 +22,7 @@ import {
   type SourceWindow,
 } from '../shared/timeline'
 import type { CaptionExport, ExportFormat, FilmIssue, FilmPreflight } from '../shared/filmExport'
+import { NO_ROOM } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { VIDEO_ENCODERS, type VideoEncoder } from './encoders'
 import { ENDS_MS, untilStopped } from './jobs'
@@ -336,7 +337,7 @@ function withoutMarkup(srt: string, captions: CaptionExport, format: ExportForma
   return srt.replace(/[\\{<&]/g, (mark) => marks[mark] ?? mark)
 }
 
-export const diskFull = () => new KernelError('unavailable', '磁盘空间不足，腾出空间后重试')
+export const diskFull = () => new KernelError('unavailable', NO_ROOM)
 
 /** Runs FFmpeg, and answers what it wrote to stderr, where its filters report. */
 async function run(
@@ -359,7 +360,7 @@ async function run(
   const ended = await running.catch((error: unknown) => {
     if (error instanceof KernelError) throw error
     // It ran when its encoders were tried, so it has gone since, as when it is updated: no file is at fault.
-    throw Object.assign(new KernelError('unavailable', 'FFmpeg 无法启动，请重试'), { cause: error })
+    throw new KernelError('unavailable', 'FFmpeg 无法启动，请重试', { cause: error })
   })
   if (ended.code === 0) return report
   if (report.some((line) => line.includes('No space left on device'))) throw diskFull()

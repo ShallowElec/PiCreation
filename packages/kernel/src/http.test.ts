@@ -1757,9 +1757,7 @@ describe('a gateway naming the person a request is for', () => {
       indexed.set('c', [unreadable])
       people.set('c', { recentProjects: [unreadable] })
       const { body } = await at(served.url, TOKEN, person('c', [...ROLES.member]), 'listProjects')
-      expect(body).toContainEqual(
-        expect.objectContaining({ dir: './projects/坏', problem: expect.stringContaining('./projects/坏/project.json') }),
-      )
+      expect(body).toContainEqual(expect.objectContaining({ dir: './projects/坏', problem: '需要文件，不是文件夹' }))
       expect(JSON.stringify(body)).not.toContain(dir)
     })
 

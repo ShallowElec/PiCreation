@@ -90,6 +90,7 @@ import { CALLS, CHANNELS, EVENTS, PROTOCOL, type Events, type Hello, type Update
 import type { Principal, Scope } from './shared/auth'
 import { ASSET_TYPES } from './shared/image'
 import { ACCOUNT_HEADER } from './shared/calls/worker'
+import { inWords, UNKNOWN } from './shared/reason'
 import { CLIENT_HEADER, KernelError, STATUS, type ErrorCode } from './shared/rpc'
 import { isThumbWidth } from './shared/thumbs'
 import { told } from './told'
@@ -846,7 +847,7 @@ export async function serve(
       try {
         await access.like(picture, viewer, liked, name)
       } catch (error) {
-        return fail(res, 400, error instanceof Error ? error.message : String(error))
+        return fail(res, 400, inWords(error) ?? UNKNOWN)
       }
       return json(res, 200, access.view(viewer))
     }

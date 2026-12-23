@@ -13,6 +13,7 @@ import type { ComponentId } from '@picreation/plugin-api'
 import { explainIssues } from '@picreation/plugin-api/issues'
 import type { ComponentInfo } from './shared/api'
 import { APP } from './shared/nodeTypes'
+import { because, inWords, messageOf, UNKNOWN } from './shared/reason'
 import { absolutePath, KernelError } from './shared/rpc'
 import type { Progress } from './net/service'
 import { Gpu } from './gpu/probe'
@@ -73,8 +74,6 @@ interface Entry {
   /** The last look on the machine; `need` waits for it so it never downloads what is there. */
   looked?: Promise<void>
 }
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /**
  * The bytes the app's own download of `e` takes, `ours` being what was found of it: the files under its folder, links
@@ -261,8 +260,8 @@ export class Components {
       (error: unknown) => {
         // What an earlier look found may be gone since, and `need` must not give it.
         ;[s.ours, s.system, s.unusable, s.disk] = [null, null, null, undefined]
-        s.unlooked = messageOf(error)
-        console.warn(`[components] could not look for ${e.id}: ${s.unlooked}`)
+        s.unlooked = inWords(error) ?? UNKNOWN
+        console.warn(`[components] could not look for ${e.id}: ${messageOf(error)}`)
       },
     )
     return e.looked
@@ -320,7 +319,7 @@ export class Components {
     // `install` names the runtime for the page that installs it; whoever needs it here names what failed in its own
     // words, so its failure is passed on bare, not as 「…」没有装好 inside the caller's own.
     await this.install(id).catch((error: unknown) => {
-      throw new Error(s.problem ?? messageOf(error))
+      throw new Error(s.problem ?? inWords(error) ?? UNKNOWN, { cause: error })
     })
     if (!s.ours) throw new Error(s.problem ?? `${id} 没有装好`)
     return s.ours
@@ -366,11 +365,11 @@ export class Components {
         await this.#measure(e)
       })
       .catch((error: unknown) => {
-        s.problem = messageOf(error)
-        console.warn(`[components] ${id} did not install: ${s.problem}`)
+        s.problem = inWords(error) ?? UNKNOWN
+        console.warn(`[components] ${id} did not install: ${messageOf(error)}`)
         if (abort.signal.aborted) return
         const name = this.#plugins.declared().find((d) => d.id === id)?.data.name ?? id
-        throw new KernelError('unavailable', `「${name}」没有装好：${s.problem}`)
+        throw because(`「${name}」没有装好`, error)
       })
       .finally(() => {
         delete s.job

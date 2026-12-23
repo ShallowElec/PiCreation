@@ -29,6 +29,7 @@ import {
   type ModelsState,
   type ModelType,
 } from './shared/models'
+import { inWords } from './shared/reason'
 import { KernelError } from './shared/rpc'
 import { findToolFolders, folderKinds, usualPlaces } from './toolFolders'
 
@@ -168,8 +169,8 @@ async function writable(dir: string): Promise<void> {
         ? '没有写入它的权限'
         : code === 'EEXIST' || code === 'ENOTDIR'
           ? '它不是文件夹'
-          : `不能在里面写文件（${code ?? String(error)}）`
-    throw new KernelError('refused', `模型不能放在 ${dir}：${why}`)
+          : (inWords(error) ?? '不能在里面写文件')
+    throw new KernelError('refused', `模型不能放在 ${dir}：${why}`, { cause: error })
   }
 }
 

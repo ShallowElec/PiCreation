@@ -7,6 +7,7 @@ import type { CancelSignal } from '@picreation/plugin-api'
 import { accountOf } from '../auth'
 import type { Principal } from '../shared/auth'
 import { filmUnderWay, type FilmJob } from '../shared/filmExport'
+import { inWords, UNKNOWN } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 
 const NAMES: Record<FilmJob['kind'], string> = { export: '导出', transcribe: '转写' }
@@ -105,7 +106,7 @@ export class FilmJobs {
       },
       (error: unknown) => {
         if (signal.aborted) tell({ state: this.#closed ? 'interrupted' : 'cancelled' })
-        else tell({ state: 'failed', error: error instanceof Error ? error.message : String(error) })
+        else tell({ state: 'failed', error: inWords(error) ?? UNKNOWN })
         throw signal.aborted ? new KernelError('refused', `已取消${NAMES[job.kind]}`) : error
       },
     )
