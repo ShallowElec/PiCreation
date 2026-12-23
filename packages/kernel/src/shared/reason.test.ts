@@ -22,9 +22,9 @@ it.each([
   ['ENAMETOOLONG', '名字太长'],
   ['EXDEV', '不能直接移到另一块磁盘'],
   ['EMFILE', '同时打开的文件太多，请稍后再试'],
-  ['ECONNREFUSED', '无法连接，对方服务可能未运行'],
-  ['ENETUNREACH', '无法连接，请检查网络'],
-  ['EHOSTUNREACH', '无法连接，请检查网络'],
+  ['ECONNREFUSED', '对方拒绝连接，服务可能没有运行'],
+  ['ENETUNREACH', '网络不通，请检查网络'],
+  ['EHOSTUNREACH', '网络不通，请检查网络'],
   ['ECONNRESET', '连接已断开'],
   ['EPIPE', '连接已断开'],
   ['UND_ERR_SOCKET', '连接已断开'],
@@ -63,7 +63,11 @@ it('says that a request ran out of time, whose error has no code of the table', 
 })
 
 it.each([
-  ['a sentence of the app’s, whatever is behind it', new Error('项目「灯塔」正在另一台电脑上打开', { cause: failed('EACCES') }), '项目「灯塔」正在另一台电脑上打开'],
+  [
+    'a sentence of the app’s, whatever is behind it',
+    new Error('项目「灯塔」正在另一台电脑上打开', { cause: failed('EACCES') }),
+    '项目「灯塔」正在另一台电脑上打开',
+  ],
   ['an English sentence that names a file in Chinese', new Error('Input file is missing: /home/ming/图片/雾港.png'), undefined],
   ['one that quotes it', new Error("cannot use '雾 港.png'"), undefined],
   ['nothing it knows', new Error('Unexpected token } in JSON'), undefined],

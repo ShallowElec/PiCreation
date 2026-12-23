@@ -10,6 +10,7 @@
 import { rm } from 'node:fs/promises'
 import { connect, createServer, type AddressInfo, type Server, type Socket } from 'node:net'
 import type { SshServer } from '../shared/calls/machines'
+import { because, messageOf } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { classify, forward, SshError, type Connection, type Forward } from '../ssh/command'
 import { accepts } from './sshTransport'
@@ -87,10 +88,11 @@ function refusal(error: unknown): unknown {
   if (error.kind === 'hostKey')
     return new KernelError(
       'conflict',
-      `服务器的主机密钥和添加时核对的不同，没有连接。可能是服务器重装了，也可能有人冒充它；请向所有者核对，再移除这台服务器并重新添加（${error.message}）`,
+      `服务器的主机密钥和添加时核对的不同，没有连接。可能是服务器重装了，也可能有人冒充它；请向所有者核对，再移除这台服务器并重新添加`,
+      { cause: error },
     )
-  if (error.kind === 'auth') return new KernelError('refused', `服务器不再接受这台电脑的密钥：${error.message}`)
-  return new KernelError('unavailable', `连不上服务器：${error.message}`)
+  if (error.kind === 'auth') return new KernelError('refused', '服务器不再接受这台电脑的密钥', { cause: error })
+  return because('连不上服务器', error)
 }
 
 export class ServerTunnels {
@@ -247,7 +249,7 @@ export class ServerTunnels {
     if (tunnel.closed) return
     tunnel.state = 'down'
     if (final(error)) {
-      this.#d.log(`the tunnel to ${tunnel.server.host} is not opened again: ${error instanceof Error ? error.message : String(error)}`)
+      this.#d.log(`the tunnel to ${tunnel.server.host} is not opened again: ${messageOf(error)}`)
       this.#failed.set(tunnel.server.alias, refusal(error))
       void this.#end(tunnel)
       return

@@ -865,6 +865,7 @@ it.each([
     await reaches(c, machine.id, 'failed')
     expect(c.logs).toEqual([expect.stringContaining(`machine 机房 (${machine.id}): failed: `)])
     for (const part of [...hidden, new URL(relay.url).hostname]) expect(c.logs[0]).not.toContain(part)
+    expect(c.machines.machine(machine.id).info().state).toEqual({ state: 'failed', reason: '无法连接这台机器' })
   } finally {
     await new Promise((resolve) => refusing.close(resolve))
   }

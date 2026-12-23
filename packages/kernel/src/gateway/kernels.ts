@@ -31,8 +31,10 @@ import type { KernelReport, ShellMessage } from '../cli'
 import type { GatewayAnswer, GatewayAsk, TurnAsk } from '../gatewayLink'
 import type { Busy } from '../kernel'
 import { dataFolderHeld, LOCK } from '../lock'
+import { inWords, messageOf, UNKNOWN } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { told } from '../told'
+import { withoutPaths } from '../withoutPaths'
 import { FilmTurns } from './filmTurns'
 import type { ProjectEntry } from './projects'
 
@@ -150,7 +152,7 @@ export class Kernels {
       started: Promise.withResolvers(),
     }
     this.#kernels.set(project.id, kernel)
-    this.#start(kernel, freed).catch((error: unknown) => this.#fail(kernel, error instanceof Error ? error.message : String(error)))
+    this.#start(kernel, freed).catch((error: unknown) => this.#fail(kernel, inWords(error, true) ?? UNKNOWN, { detail: messageOf(error) }))
     return kernel.state
   }
 
@@ -325,10 +327,13 @@ export class Kernels {
     return stopped
   }
 
-  #fail(kernel: Kernel, message: string, remedy?: string): void {
-    kernel.state = { phase: 'failed', message, ...(remedy ? { remedy } : {}) }
+  /** Has `kernel` failed: `message` for whoever opens the project, and `detail`, what the system or it said, for the log. */
+  #fail(kernel: Kernel, message: string, { detail, remedy }: { detail?: string; remedy?: string } = {}): void {
+    kernel.state = { phase: 'failed', message: withoutPaths(message, []), ...(remedy ? { remedy } : {}) }
     kernel.started.resolve()
-    this.#o.log(`the kernel of project ${kernel.project.id} did not start: ${message}${remedy ? `。${remedy}` : ''}`)
+    this.#o.log(
+      `the kernel of project ${kernel.project.id} did not start: ${message}${detail ? `: ${detail}` : ''}${remedy ? `。${remedy}` : ''}`,
+    )
   }
 
   /** Starts `kernel` once `freed`, the kernel it takes the place of, has exited. */
@@ -345,7 +350,9 @@ export class Kernels {
       if (this.#now() < until) continue
       const who = `另一个进程（pid ${held.holder.pid}）`
       if (held.sure) return this.#fail(kernel, `${who}正在使用这个项目`)
-      return this.#fail(kernel, `${who}可能正在使用这个项目`, `确认它不是 PiCreation 后，删除 ${join(data, LOCK)}，再点「重试」`)
+      return this.#fail(kernel, `${who}可能正在使用这个项目`, {
+        remedy: `确认它不是 PiCreation 后，删除 ${join(data, LOCK)}，再点「重试」`,
+      })
     }
     if (this.#closed || this.#kernels.get(id) !== kernel) return kernel.started.resolve()
     const worker = await this.#o.workerArgs(kernel.project)
@@ -392,7 +399,7 @@ export class Kernels {
         })
     const late = setTimeout(() => {
       if (kernel.state.phase !== 'starting') return
-      this.#fail(kernel, `项目启动超时${kernel.lastLine && `：${kernel.lastLine}`}`)
+      this.#fail(kernel, '项目启动超时', { detail: kernel.lastLine })
       child.kill('SIGTERM')
     }, START_MS)
     child.on('message', (report: KernelReport) => {
@@ -405,7 +412,7 @@ export class Kernels {
         for (const account of this.#o.cancelled()) this.#send(kernel, { type: 'cancelAccount', account })
       } else if (report.type === 'failed' && kernel.state.phase === 'starting') {
         clearTimeout(late)
-        this.#fail(kernel, report.message, report.remedy)
+        this.#fail(kernel, report.message, report)
       } else if (report.type === 'shares') {
         this.#o.shared(kernel.project, report.ids)
       } else if (report.type === 'busy') {
@@ -443,7 +450,8 @@ export class Kernels {
       }
       for (const waiting of kernel.waiting.values()) waiting.reject(new KernelError('unavailable', '项目已停止运行：重新打开'))
       kernel.waiting.clear()
-      if (kernel.state.phase === 'starting') this.#fail(kernel, kernel.lastLine || `项目已停止运行（${code ?? signal}）`)
+      if (kernel.state.phase === 'starting')
+        this.#fail(kernel, inWords(kernel.lastLine, true) ?? `项目已停止运行（${code ?? signal}）`, { detail: kernel.lastLine })
       else if (kernel.state.phase === 'ready' && this.#kernels.get(id) === kernel) {
         // It went on its own: the next request starts it again.
         this.#kernels.delete(id)

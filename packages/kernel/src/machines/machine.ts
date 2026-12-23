@@ -65,7 +65,7 @@ import {
   type ModelsState,
   type NetSettings,
 } from '../shared/models'
-import { DISK_FULL, NO_ROOM } from '../shared/reason'
+import { DISK_FULL, inWords, messageOf, NO_ROOM, saying } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import type { Spend, Spender } from '../spend'
 import { WORKER_PROTOCOL } from '../worker'
@@ -945,8 +945,8 @@ export class Machine {
       } catch (error) {
         if (signal.aborted) return
         if (!(error instanceof Unreachable)) {
-          const reason = error instanceof Error ? error.message : String(error)
-          this.#log(`failed: ${reason}`)
+          const reason = inWords(error) ?? '无法连接这台机器'
+          this.#log(`failed: ${messageOf(error)}`)
           if (this.#loop?.signal === signal) await this.stop({ state: 'failed', reason })
           return
         }
@@ -1100,7 +1100,7 @@ export class Machine {
         this.#log('the connection went as its worker was shutting the machine down: stopped')
         return 'stopped'
       }
-      this.#log(`the connection went: ${error.message}`)
+      this.#log(`the connection went: ${messageOf(error)}`)
       return 'lost'
     } finally {
       this.#letGo(client)
@@ -1118,8 +1118,8 @@ export class Machine {
       await update.updates.upload()
     } catch (error) {
       if (this.#update !== update || error instanceof Unreachable) return
-      const reason = `无法把新版本传到远程机器：${error instanceof Error ? error.message : String(error)}`
-      this.#d.log(`machine ${this.id}: ${reason}`)
+      const reason = saying('无法把新版本传到远程机器', error)
+      this.#log(`could not send it the new version: ${messageOf(error)}`)
       if (update.incompatible) await this.stop({ state: 'failed', reason })
       return
     }
@@ -1157,8 +1157,8 @@ export class Machine {
       if (!(error instanceof Unreachable)) {
         // Such as a worker built before it could list every client's jobs. One of another protocol would hold new runs
         // for ever, so the machine fails, saying why, and they are refused; one of this protocol runs on, asked again.
-        const reason = `无法确认远程机器上没有任务，没有更新它：${error instanceof Error ? error.message : String(error)}`
-        this.#d.log(`machine ${this.id}: ${reason}`)
+        const reason = saying('无法确认远程机器上没有任务，没有更新它', error)
+        this.#log(`could not read its jobs, so it is not updated: ${messageOf(error)}`)
         if (update.incompatible) {
           await this.stop({ state: 'failed', reason })
           return
@@ -1667,7 +1667,8 @@ export class Machine {
       run().then(
         () => ended(set('done', size, { ended: Date.now() })),
         (error: unknown) => {
-          const problem = error instanceof Error ? error.message : String(error)
+          const problem = inWords(error) ?? '上传失败，请重试'
+          if (!abort.signal.aborted) this.#log(`could not send it a model: ${messageOf(error)}`)
           ended(abort.signal.aborted ? set('cancelled', upload.group.bytes) : set('failed', upload.group.bytes, { problem }))
         },
       )

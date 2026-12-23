@@ -10,6 +10,7 @@ const REPORTS: { [T in KernelReport['type']]: Extract<KernelReport, { type: T }>
   failed: {
     type: 'failed',
     message: '「studio-mac」可能正在使用这个数据文件夹',
+    detail: "EACCES: permission denied, open '/srv/p/.lock'",
     held: { pid: 104, sure: false, host: 'studio-mac' },
     remedy: '删除 /srv/p/.lock',
   },

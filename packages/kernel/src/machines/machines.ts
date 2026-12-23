@@ -14,6 +14,7 @@ import type { ServerInfo } from '../shared/api'
 import { SERVER_MACHINE, type KeyProtection, type MachineCap, type MachineInfo, type MachinesState } from '../shared/calls/machines'
 import type { PersonPlugin } from '../shared/calls/worker'
 import type { DownloadGroup } from '../shared/models'
+import { messageOf } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import type { KeyVault } from '../ssh/keys'
 import { Unreachable } from './client'
@@ -105,7 +106,7 @@ export class Machines {
     // Not awaited, as the spend gate may wait for the person's answer about a billed machine; one refused stays disconnected.
     for (const machine of await this.#load())
       machine.connect().catch((error: unknown) => {
-        this.#d.log(`machine ${machine.id} was not connected: ${error instanceof Error ? error.message : String(error)}`)
+        this.#d.log(`machine ${machine.id} was not connected: ${messageOf(error)}`)
       })
     this.#tell()
   }
@@ -317,7 +318,7 @@ export class Machines {
     await this.#save()
     await added.connect().catch((error: unknown) => {
       if (!(error instanceof KernelError)) throw error
-      this.#d.log(`machine ${id} was added and not connected: ${error.message}`)
+      this.#d.log(`machine ${id} was added and not connected: ${messageOf(error)}`)
     })
     return added.info()
   }

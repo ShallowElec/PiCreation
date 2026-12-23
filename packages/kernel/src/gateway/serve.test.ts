@@ -513,9 +513,20 @@ describe("the gateway's projects", () => {
     await echoed(url, `/p/${a}/`, cookie)
   })
 
-  it("shows why a project's kernel did not start, and starts it again on 重试", async () => {
+  it('tells in words that a kernel went over a request, with what the system said beside them', async () => {
     const { url, cookie, ids } = await serverWith(1)
-    vi.stubEnv('FAKE_KERNEL_FAIL', '找不到显卡驱动')
+    await opened(url, ids[0]!, cookie)
+    const res = await post(url, `/p/${ids[0]}/crash`, cookie)
+    const said = { error: '这个项目没有响应：连接已断开', code: 'unavailable', detail: 'socket hang up' }
+    expect([res.status, await res.json()]).toEqual([502, said])
+  })
+
+  it.each([
+    ['', '找不到显卡驱动', '找不到显卡驱动'],
+    [', but not in the system’s words', "Error: Cannot find module '/srv/app/kernel/dist/cli.js'", '项目已停止运行（1）'],
+  ])("shows why a project's kernel did not start%s, and starts it again on 重试", async (_, printed, why) => {
+    const { url, cookie, ids } = await serverWith(1)
+    vi.stubEnv('FAKE_KERNEL_FAIL', printed)
     const failed = await vi.waitFor(
       async () => {
         const text = await (await get(url, `/p/${ids[0]}/`, cookie, PAGE)).text()
@@ -524,7 +535,8 @@ describe("the gateway's projects", () => {
       },
       { timeout: 4_000, interval: 50 },
     )
-    expect(failed).toContain('找不到显卡驱动')
+    expect(failed).toContain(why)
+    expect(failed).not.toContain('module')
     vi.unstubAllEnvs()
     expect((await get(url, `/p/${ids[0]}/?retry=`, cookie, PAGE)).status).toBe(303)
     await opened(url, ids[0]!, cookie)

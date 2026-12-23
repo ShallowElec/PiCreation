@@ -275,7 +275,10 @@ describe.skipIf(process.platform !== 'linux')('opening a machine to several peop
     await killStarted()
     await writeFile(join(data, 'server', 'run.sh'), '#!/bin/sh\necho "openssl: not found" >&2\nexit 1\n', { mode: 0o755 })
 
-    await expect(reconnect(machine)).rejects.toThrow(/openssl: not found/)
+    await expect(reconnect(machine)).rejects.toMatchObject({
+      message: '连不上远程机器',
+      cause: { message: expect.stringContaining('openssl: not found') as unknown },
+    })
 
     expect(await gatewayJson()).toEqual({ haltAllowed: true, rate: billed.rate, cap: billed.cap })
   })

@@ -11,6 +11,7 @@
  */
 import { posix } from 'node:path'
 import type { MachineServeStep, MachineServer, ServerOpened, ServerTls, SshTransportConfig } from '../shared/calls/machines'
+import { inWords, UNKNOWN } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import {
   archOf,
@@ -69,8 +70,6 @@ async function invite(remote: Remote, root: string): Promise<string> {
   if (text === null) throw new KernelError('not-found', '所有者的邀请已经用过了，这台服务器已有所有者')
   return text
 }
-
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 export class MachineServing {
   readonly #d: ServingDeps
@@ -166,7 +165,7 @@ export class MachineServing {
         return done
       } catch (error) {
         const failed = sshFailure(error)
-        this.#d.progress({ machine: id, step: name, state: 'failed', error: message(failed) })
+        this.#d.progress({ machine: id, step: name, state: 'failed', error: inWords(failed) ?? UNKNOWN })
         throw failed
       }
     }

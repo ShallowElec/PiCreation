@@ -15,7 +15,7 @@ const DENIED = '没有读写这个文件或文件夹的权限'
 const IN_USE = '文件正被其他程序占用'
 const CUT_OFF = '连接已断开'
 const TIMED_OUT = '连接超时'
-const NO_NETWORK = '无法连接，请检查网络'
+const NO_NETWORK = '网络不通，请检查网络'
 const NO_ADDRESS = '找不到这个地址，请检查网络'
 const BAD_CERTIFICATE = '证书无效，请检查系统时间或代理设置'
 
@@ -37,7 +37,7 @@ const WORDS: Readonly<Record<string, string>> = {
   ENAMETOOLONG: '名字太长',
   EXDEV: '不能直接移到另一块磁盘',
   EMFILE: '同时打开的文件太多，请稍后再试',
-  ECONNREFUSED: '无法连接，对方服务可能未运行',
+  ECONNREFUSED: '对方拒绝连接，服务可能没有运行',
   ENETUNREACH: NO_NETWORK,
   EHOSTUNREACH: NO_NETWORK,
   ECONNRESET: CUT_OFF,

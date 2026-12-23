@@ -31,6 +31,7 @@ import { alive } from '../processMark'
 import { writeAtomic } from '../project'
 import type { JobList } from '../shared/calls/worker'
 import { DEFAULT_NET } from '../shared/prefs'
+import { messageOf, saying } from '../shared/reason'
 import { Workspace } from '../workspace'
 import { execRun } from './tls'
 import { WORKER_DIR } from './worker'
@@ -78,8 +79,6 @@ export interface UpdateRequest {
   error?: string
 }
 
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
-
 /** Throws unless `tarball` matches the SHA-256 in `<tarball>.sha256` beside it, when there is one. */
 async function checkSum(tarball: string): Promise<void> {
   const listed = await readIfThere(`${tarball}.sha256`)
@@ -106,7 +105,7 @@ async function stage(tarball: string, install: string): Promise<void> {
     const { stdout } = await execRun(join(staged, APP, 'node', 'bin', 'node'), ['--version'])
     if (!/^v\d+\./.test(stdout)) throw new Error(`它的 Node 对 --version 回答 ${JSON.stringify(stdout.trim())}`)
   } catch (error) {
-    throw new Error(`${tarball} 不是这台机器能用的完整 PiCreation 服务器版本，什么都没有改：${message(error)}`, { cause: error })
+    throw new Error(saying(`${tarball} 不是这台机器能用的完整 PiCreation 服务器版本，什么都没有改`, error), { cause: error })
   }
 }
 
@@ -162,7 +161,7 @@ export async function finishJobs(
       return await call<T>(name, [])
     } catch (error) {
       answers = false
-      log(`stopping for an update without waiting for the worker's jobs: ${message(error)}`)
+      log(`stopping for an update without waiting for the worker's jobs: ${messageOf(error)}`)
       return null
     }
   }
@@ -253,7 +252,7 @@ export async function answerRequest(root: string, request: UpdateRequest): Promi
     await swap(request.install, request.rollback)
   } catch (failed) {
     // The version before stays in place and starts again; `update` says why.
-    error = message(failed)
+    error = messageOf(failed)
   }
   await writeAtomic(join(root, REQUEST), JSON.stringify({ ...request, done: true, ...(error ? { error } : {}) }), 0o600)
   return error
@@ -402,7 +401,7 @@ export async function updateCommand(argv: string[], print: (line: string) => voi
     keepStaged = false
     await rm(join(root, REQUEST), { force: true })
     if (answer === 'gone') throw new Error(`服务器没有换版本就退出了，什么都没有改，见 ${join(root, 'gateway.log')}`)
-    if (answer.error) throw new Error(`服务器无法换用这个版本，仍用原来的：${answer.error}`)
+    if (answer.error) throw new Error(saying('服务器无法换用这个版本，仍用原来的', answer.error), { cause: answer.error })
     print(
       (await restarted(root, held.gateway))
         ? `${done}，服务器已经重新启动`
