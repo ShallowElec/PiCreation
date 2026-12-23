@@ -733,7 +733,11 @@ describe("a server's people and their projects", () => {
     const release = holdWrites(file)
     await ask(url, cookie, ids[0]!)
     await vi.waitFor(() => expect(saving.waiting).toBe(1))
-    const { pid } = JSON.parse(await readFile(join(root, 'worker', 'worker.json'), 'utf8')) as { pid: number }
+    // The page may be answered before the worker has started.
+    const { pid } = await vi.waitFor(
+      async () => JSON.parse(await readFile(join(root, 'worker', 'worker.json'), 'utf8')) as { pid: number },
+      { timeout: 4_000, interval: 50 },
+    )
     const closing = stop(running[0]!)
     // The worker is the last to go: from then on only the write is waited for.
     await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow('ESRCH'), { timeout: 4_000, interval: 50 })
