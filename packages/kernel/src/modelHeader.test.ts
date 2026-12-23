@@ -79,10 +79,10 @@ describe("a model file's header", () => {
       { metadata: {}, tensors: new Map([['patch_embedding.weight', [5120, 16, 1, 2, 2]]]) },
     ],
     [
-      'a GGUF header longer than is read at first, as one with a large vocabulary',
+      'a GGUF header longer than is read at first and next, as one with a large vocabulary',
       'gguf',
-      gguf({ 'tokenizer.chat_template': 'x'.repeat(9 * 2 ** 20) }, { 'img_emb.proj.weight': [1] }),
-      { metadata: { 'tokenizer.chat_template': 'x'.repeat(9 * 2 ** 20) }, tensors: new Map([['img_emb.proj.weight', [1]]]) },
+      gguf({ 'tokenizer.chat_template': 'x'.repeat(6 * 2 ** 20) }, { 'img_emb.proj.weight': [1] }),
+      { metadata: { 'tokenizer.chat_template': 'x'.repeat(6 * 2 ** 20) }, tensors: new Map([['img_emb.proj.weight', [1]]]) },
     ],
     [
       "a safetensors file's tensors' shapes",

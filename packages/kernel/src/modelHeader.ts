@@ -11,10 +11,11 @@ import { open, type FileHandle } from 'node:fs/promises'
 import type { ModelFormat, ModelHeader } from '@picreation/plugin-api'
 
 /**
- * Read of a GGUF file at first: far more than a diffusion model's header, a few thousand tensors. A text encoder's holds
- * its vocabulary before its tensors, 6.1 MB in UMT5-XXL's, and may be longer; more is read then.
+ * Read of a GGUF file at first, as the first look at a library opens every one of them, which may be on a slow disk: all
+ * of a diffusion model's header, a few thousand tensors. A text encoder's holds its vocabulary before its tensors,
+ * 6.1 MB in UMT5-XXL's, and may be longer; more is read then.
  */
-const GGUF_READ = 8 * 2 ** 20
+const GGUF_READ = 2 ** 20
 /** No more of a file is read for its header; the safetensors format caps it at 100 MB. */
 const MAX_HEADER = 100 * 2 ** 20
 
@@ -67,7 +68,7 @@ async function readSafetensors(file: FileHandle, size: number): Promise<ModelHea
 }
 
 async function readGguf(file: FileHandle, size: number): Promise<ModelHeader | null> {
-  for (let bytes = GGUF_READ; ; bytes *= 4) {
+  for (let bytes = GGUF_READ; ; bytes = Math.min(bytes * 4, MAX_HEADER)) {
     const start = await readAt(file, 0, Math.min(bytes, size))
     try {
       return parseGguf(start, size)
@@ -75,7 +76,7 @@ async function readGguf(file: FileHandle, size: number): Promise<ModelHeader | n
       if (error instanceof SyntaxError) return unknown()
       if (!(error instanceof PastEnd)) throw error
       if (error.end > size) return null
-      if (bytes >= MAX_HEADER) return unknown()
+      if (bytes === MAX_HEADER) return unknown()
     }
   }
 }
