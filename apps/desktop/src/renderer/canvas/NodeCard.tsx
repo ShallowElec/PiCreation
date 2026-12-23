@@ -1624,6 +1624,14 @@ export const TextCard = memo(function TextCard({
   // Near enough to read its words, it is near enough to write them: a text added zoomed out takes what is typed next.
   const near = tier === 'full' || tier === 'compact'
   const chosen = selected || waiting
+  // What is typed on it as someone else signs in is kept with it for the one who typed it (`keepStart`).
+  const typed = useRef<string>(undefined)
+  useEffect(() => {
+    if (!waiting) return
+    return store.beforeHandover(() => {
+      if (typed.current !== undefined) act.writeAdded(store, id, typed.current)
+    })
+  }, [waiting, store, id])
   const writable = near && chosen && mayEdit
   const writing = useStore(store, (s) => s.writeText === id)
   // Its field took the keys as it showed; selected again later, the text is only selected.
@@ -1643,6 +1651,7 @@ export const TextCard = memo(function TextCard({
   )
   if (!text) return null
   const grow = (draft: string) => {
+    typed.current = draft
     const { h } = textBox(draft)
     const now = store.state.growing
     if (now?.id !== id || now.h !== h) store.set({ growing: { id, h } })
@@ -1662,8 +1671,8 @@ export const TextCard = memo(function TextCard({
       {near && (
         <TitleRow icon={<Glyph />} name={text.name} {...(!waiting && { rename: { store, id } })} renaming={renaming} titled={titled}>
           <SeenTag by={seenBy} />
-          {waiting && added.notMade && (
-            <button className="card2d-icon card2d-drop" aria-label="关闭" data-tip="关闭" onClick={() => act.dropAdded(store, id)}>
+          {added?.notMade && (
+            <button className="card2d-icon card2d-drop" aria-label="关闭" data-tip="关闭" onClick={() => act.dropAdded(store, added.key)}>
               <Close />
             </button>
           )}

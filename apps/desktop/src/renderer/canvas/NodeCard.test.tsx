@@ -2101,6 +2101,24 @@ it('a text the kernel did not make keeps its words, says why, and can be written
   expect([retry.mock.calls.length, store.state.added]).toEqual([1, []])
 })
 
+it('what is typed on a text not made yet as someone else signs in goes with the text, unsent', async () => {
+  const store = fed()
+  const node = { id: 'k', type: TEXT, position: { x: 0, y: 0 }, params: { name: '提示词片段 2', text: '' } }
+  store.set({ added: [{ key: 'k', asks: { command: 'node.create', args: node, id: 'r' }, node }] })
+  let leave: () => void = () => undefined
+  vi.spyOn(store, 'beforeHandover').mockImplementation((call) => {
+    leave = call
+    return () => undefined
+  })
+  const page = mount(
+    <TextCard store={store} id="k" rect={{ x: 0, y: 0, ...textBox('') }} tier="full" selected feeds={false} dimmed={false} />,
+  )
+  await page.settle()
+  await page.type('写下可复用的提示词', '雾中灯塔')
+  await page.settle(() => leave())
+  expect(store.state.added[0]?.node?.params.text).toBe('雾中灯塔')
+})
+
 it('a text’s card grows with the lines written in it before they are sent, and only the page knows of them', async () => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   execute.mockClear()

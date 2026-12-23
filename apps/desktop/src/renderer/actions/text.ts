@@ -2,7 +2,7 @@
  * Texts on the canvas, which people know as 提示词片段: words written once, which pictures add to their prompt at their
  * 文本 port. And notes, words people leave for each other, which feed nothing.
  */
-import type { NodeRecord } from '@picreation/core'
+import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import { nodeRect, PROMPT, readImage, replacedLine } from '@picreation/kernel/shared/image'
 import {
   NEW_TEXT_MODE,
@@ -70,16 +70,29 @@ export function textFor(store: Store, id: string): string | null {
   })
 }
 
+/** The keys of what this page goes on with. What else is in `State.added` was left before (`keepStart`). */
+const followed = new Set<string>()
+
 /** Has `node`, a text or a note, stand on the canvas at once, and asks the kernel for it by `command`. */
 function add(store: Store, node: Omit<NodeRecord, 'id'>, command: string, args: unknown): string {
   const key = randomId()
-  const { nodes } = store.state.doc
+  followed.add(key)
   store.set({ added: [...store.state.added, { key, asks: { command, args, id: randomId() }, node: { ...node, id: key } }] })
+  follow(store, key)
+  void ask(store, key)
+  return key
+}
+
+/** Goes on with what was added as `key` until the document has it with the words written on it. */
+function follow(store: Store, key: string): void {
+  followed.add(key)
   const card = () => store.state.added.find((a) => a.key === key)
   // The page going, or another project opening, would leave behind what is written on it.
   const kept = register({
-    left: () =>
-      readWords(card()?.node)?.text.trim() ? `${String(node.params.name)}：${store.state.online ? '未保存' : '未连接'}` : undefined,
+    left: () => {
+      const words = readWords(card()?.node)
+      return words?.text.trim() ? `${words.name}：${store.state.online ? '未保存' : '未连接'}` : undefined
+    },
     save: async () => {
       if (card()?.notMade) void ask(store, key)
       await store.until(() => !card()?.node || !!card()?.notMade)
@@ -88,22 +101,52 @@ function add(store: Store, node: Omit<NodeRecord, 'id'>, command: string, args: 
   })
   // The document may show it before the answer comes, or where none does.
   const heard = store.subscribe(() => {
-    const { doc, added } = store.state
-    const { id, node: drawn } = card() ?? {}
-    if (drawn && id === undefined) {
-      const { x, y } = node.position
-      const made = Object.values(doc.nodes).find(
-        (n) => n.type === node.type && n.position.x === x && n.position.y === y && !nodes[n.id] && !added.some((a) => a.id === n.id),
-      )
-      if (made) settle(store, key, made.id)
-    } else if (drawn && id !== undefined && !doc.nodes[id]) change(store, key, { node: undefined, notMade: undefined })
-    else if (!drawn) {
+    const { doc } = store.state
+    const { id, node } = card() ?? {}
+    if (!node) {
       heard()
       kept()
-    }
+      followed.delete(key)
+    } else if (id === undefined) {
+      const made = madeOf(doc, node)
+      if (made) settle(store, key, made.id)
+    } else if (!doc.nodes[id]) change(store, key, { node: undefined, notMade: undefined })
   })
-  void ask(store, key)
-  return key
+}
+
+/**
+ * The node the kernel made of `node`, by the place and the name it was asked for with: empty, or with the words of `node`
+ * where it took those too. One with other words is someone else's, or theirs by now.
+ */
+function madeOf(doc: ProjectDocument, { type, position: { x, y }, params }: NodeRecord): NodeRecord | undefined {
+  return Object.values(doc.nodes).find(
+    (n) =>
+      n.type === type &&
+      n.position.x === x &&
+      n.position.y === y &&
+      n.params.name === params.name &&
+      (n.params.text === '' || n.params.text === params.text),
+  )
+}
+
+/**
+ * Has the words on texts and notes that `keepStart` brings back, on the page that loads or as their person signs in
+ * again, stand on their cards as not saved. They are sent only as the person asks: they may have been given up, or the
+ * text be written on by someone else since.
+ */
+export function hearAdded(store: Store): void {
+  const hear = () => {
+    const left = store.state.added.find((a) => a.node && !followed.has(a.key))
+    if (!left?.node) return
+    const { key, id, node } = left
+    const made = id === undefined ? madeOf(store.state.doc, node) : store.state.doc.nodes[id]
+    follow(store, key)
+    if (made && made.params.text === node.params.text) change(store, key, { id: made.id, node: undefined })
+    else change(store, key, { ...(made && { id: made.id }), notMade: { said: '文字未保存，请重试', retry: () => void ask(store, key) } })
+    hear()
+  }
+  hear()
+  store.subscribe(hear)
 }
 
 /**
@@ -119,7 +162,15 @@ async function ask(store: Store, key: string): Promise<void> {
     const now = card()
     if (now?.node && now.id === id) change(store, key, { notMade: { ...why, retry: () => void ask(store, key) } })
   }
-  if (id === undefined) return void (await send(asks.command, asks.args, undefined, undefined, undefined, asks.id, refused))
+  if (id === undefined) {
+    const outcome = await send(asks.command, asks.args, undefined, undefined, undefined, asks.id, refused)
+    if (outcome.ok) await store.caughtUp()
+    if (!outcome.ok || !card()?.node || card()?.id !== undefined) return
+    // The answer was that of the first time, and the card is deleted or written on since: asked for again, it is another.
+    change(store, key, { asks: { ...asks, id: randomId() } })
+    const { id: one, ids } = outcome.result as { id?: string; ids?: string[] }
+    return refused({ said: store.state.doc.nodes[one ?? ids?.[0] ?? ''] ? '内容已被修改，请重试' : '内容已被删除，请重试' })
+  }
   if (!(await setText(store, id, readWords(node)?.text ?? '', refused))) return
   await store.caughtUp()
   // Written on since, it waits for the newer words.
@@ -149,7 +200,7 @@ export function writeAdded(store: Store, key: string, text: string): void {
   if (id !== undefined) void (node ? ask(store, key) : setText(store, id, text))
 }
 
-/** Gives up what was added as `key` and not made. */
+/** Gives up what was added as `key` and not made, or the words on it the kernel did not take. */
 export const dropAdded = (store: Store, key: string): void => store.set({ added: store.state.added.filter((a) => a.key !== key) })
 
 /** The words each text was last sent with, until the page's copy of the document shows them, as `sentPrompts` keeps. */

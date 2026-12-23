@@ -35,6 +35,7 @@ import type { FilmJob } from '@picreation/kernel/shared/filmExport'
 import type { DiskInfo, JoinInfo } from '@picreation/kernel/shared/gateway'
 import { readImage, recipeSchema, runnableModels, type Recipe } from '@picreation/kernel/shared/image'
 import type { DownloadsState, ModelsState } from '@picreation/kernel/shared/models'
+import { readWords } from '@picreation/kernel/shared/text'
 import type { UpdateState } from '../shared/shell'
 import type { Added } from './actions/added'
 import type { Draft } from './actions/image'
@@ -796,16 +797,20 @@ export const personOf = ({ principal }: Pick<State, 'principal'>) => principal.a
 /**
  * Takes what `storage` kept of how the person started the open project, then keeps it there as it changes: what they
  * wrote on its empty canvas (`State.start`), while that holds words, the start its picture waits on
- * (`State.awaitingStart`), and the new pictures that are not made yet (`State.drafts`). The page loads anew with each
- * project it opens, and all of it is there again when the person comes back to this one, as from the sample. A project
- * without words is cleared away then, and a new one may get its folder. Someone else who signs in here has their own,
- * and the one before has theirs again once they are back.
+ * (`State.awaitingStart`), the new pictures that are not made yet (`State.drafts`), and the words on new texts that the
+ * kernel does not have yet (`State.added`). The page loads anew with each project it opens, and all of it is there again
+ * when the person comes back to this one, as from the sample. A project without words is cleared away then, and a new one
+ * may get its folder. Someone else who signs in here has their own, and the one before has theirs again once they are
+ * back.
  */
 export function keepStart(store: Store, storage: VisitStorage): void {
   const key = startKey(store.state.project.dir)
   /** By the person. */
   const read = () =>
-    JSON.parse(storage.getItem(key) ?? '{}') as Record<string, StartDraft & { awaited?: AwaitedStart; drafts?: readonly Draft[] }>
+    JSON.parse(storage.getItem(key) ?? '{}') as Record<
+      string,
+      StartDraft & { awaited?: AwaitedStart; drafts?: readonly Draft[]; added?: readonly Added[] }
+    >
   const take = () => {
     const kept = read()[personOf(store.state)]
     if (!kept) return
@@ -819,6 +824,7 @@ export function keepStart(store: Store, storage: VisitStorage): void {
     store.set({
       start: { ...(own.success && { recipe: own.data, picked }), offer },
       drafts,
+      added: (kept.added ?? []).filter(({ node }) => readWords(node)),
       // The kernel answers an ask to the page that made it, which has gone. One a new picture waited on goes with that
       // picture, or the next one written would wait on it instead.
       ...(awaited &&
@@ -833,12 +839,14 @@ export function keepStart(store: Store, storage: VisitStorage): void {
     const [before, now] = [last, store.state]
     last = now
     if (personOf(now) !== personOf(before)) return take()
-    const { start, awaitingStart, drafts } = now
-    if (start === before.start && awaitingStart === before.awaitingStart && drafts === before.drafts) return
+    const { start, awaitingStart, drafts, added } = now
+    if (start === before.start && awaitingStart === before.awaitingStart && drafts === before.drafts && added === before.added) return
+    const words = added.flatMap(({ key, asks, id, node }) => (readWords(node)?.text.trim() ? [{ key, asks, id, node }] : []))
     const kept = read()
     const own = {
       ...(startWritten(now) && start),
       ...(drafts.length && { drafts }),
+      ...(words.length && { added: words }),
       ...(awaitingStart && { awaited: awaitingStart }),
     }
     if (Object.keys(own).length) kept[personOf(now)] = own

@@ -1,7 +1,9 @@
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
+import { intersects } from '@picreation/kernel/shared/layout'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
+import { draftRect } from '../canvas/geometry'
 import { Store } from '../store'
 import { applyShots, referenceChoices, type StoryPlan } from './apply'
 import { storyOf } from './fakeStory'
@@ -103,6 +105,17 @@ it('starts the card of a shot in the shape of its film', async () => {
   await applyShots(page(storyOf('station', '船靠岸')), plan(), { x: 0, y: 0 })
   const { nodes } = execute.mock.calls[0]![0].args as { nodes: { type: string; params: object }[] }
   expect(nodes.find(({ type }) => type === IMAGE)?.params).toMatchObject({ recipe: { width: 1344, height: 768 } })
+})
+
+it('puts its frame clear of a picture still being made there', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['frame', 'shot', 'note', 'script'] } })
+  const store = page()
+  const making = { at: { x: 0, y: 0 }, recipe, inputs: [] }
+  store.set({ making: [making] })
+  await applyShots(store, plan(), { x: 0, y: 0 })
+  const { nodes } = execute.mock.calls[0]![0].args as { nodes: { type: string; position: { x: number; y: number } }[] }
+  const { position } = nodes.find(({ type }) => type === IMAGE)!
+  expect(intersects({ ...position, w: 320, h: 320 }, draftRect(making))).toBe(false)
 })
 
 it('writes under a shot the length it has on the board, not one that was proposed for less than is said in it', async () => {

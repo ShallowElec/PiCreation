@@ -1,7 +1,7 @@
 /** Turns an approved text shot list into ordinary, unrun canvas cards. */
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import { FRAME, frameAround, membersOf, readFrame } from '@picreation/kernel/shared/frame'
-import { IMAGE, OUT, cardRects, kindOf, nodeRect, readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
+import { IMAGE, OUT, kindOf, nodeRect, readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
 import { NODE_SIZE, cardFootprint, pictureFootprint } from '@picreation/kernel/shared/layout'
 import { lengthText, shotLength } from '@picreation/kernel/shared/shotLength'
 import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
@@ -9,6 +9,7 @@ import type { StoryDraft } from '@picreation/kernel/shared/story'
 import { NOTE, textBox, type TextParams } from '@picreation/kernel/shared/text'
 import type { Point } from '../canvas/camera'
 import { clearSpot } from '../canvas/geometry'
+import { allRects } from '../actions/added'
 import * as image from '../actions/image'
 import { send } from '../actions/commands'
 import type { Store } from '../store'
@@ -82,7 +83,7 @@ export async function applyShots(store: Store, plan: StoryPlan, at: Point): Prom
   const script = plan.script
   const scriptBox = script.trim() ? textBox(script) : null
   const contentHeight = imageHeight + (noteHeight ? 54 + noteHeight : 0) + (scriptBox ? scriptBox.h + 52 : 0)
-  const middle = clearSpot(at, { w: width + 80, h: contentHeight + 80 }, cardRects(store.state.doc))
+  const middle = clearSpot(at, { w: width + 80, h: contentHeight + 80 }, allRects(store))
   const left = middle.x - width / 2
   const top = middle.y - contentHeight / 2 + (scriptBox ? scriptBox.h + 52 : 0)
   const nodes: { key: string; type: string; position: Point; params: Record<string, unknown> }[] = []
