@@ -26,7 +26,7 @@ const platform = {
   orders: 0,
   cancels: 0,
   /** Where every job stands. */
-  says: 'running' as 'running' | 'completed',
+  says: 'running' as 'running' | 'completed' | 'garbled',
   /** How often it was asked where a job stands. */
   looks: 0,
   /** How many of the next looks at a job end the plugin's process. */
@@ -78,7 +78,7 @@ export const activate = (context) => context.backends.register(silent(context.pr
     cancel: { method: 'PUT', url: 'jobs/{{job.id}}/cancel' },
     outputs: { list: 'outputs[]', base64: 'data', url: 'url' },
   }])) },
-}, { response: (_, answer) => answer?.status === 'crash' ? process.exit(1) : answer })))
+}, { response: (_, answer) => answer?.status === 'crash' ? process.exit(1) : answer?.status === 'garbled' ? JSON.parse('<html>') : answer })))
 `
 
 let dir: string
@@ -295,6 +295,21 @@ describe.each(things)('a %s ordered from a platform is ordered once and arrives'
       },
     ],
     [
+      'when its plugin fails over what the platform answers, in words of no use to a person, once the person reconnects',
+      async (id) => {
+        platform.says = 'garbled'
+        const { id: request } = await lost(id)
+        // Never 请重试: what the platform makes of it is not known here, and another order would be paid for again.
+        expect(await failure()).toMatchObject({
+          message: '无法确认「云平台」的任务状态，任务可能已经完成并计费',
+          detail: expect.stringContaining('Unexpected token'),
+          request,
+        })
+        platform.says = 'completed'
+        await kernel.reconnect(request)
+      },
+    ],
+    [
       'when its plugin crashes, by itself',
       async () => {
         Object.assign(platform, { crashes: 1, says: 'completed' })
@@ -364,7 +379,7 @@ describe.each(things)('a %s ordered from a platform is ordered once and arrives'
           spent: [{ amount: 0.6, currency: 'USD' }],
         })
         expect(await failure()).toMatchObject({
-          message: '任务已完成并计费，但结果没有保存：平台没有提供结果文件，可能已过期：稍后重试，或在队列中移出列表',
+          message: '任务已完成并计费，但结果没有保存：平台没有提供结果文件，可能已过期：稍后取回结果，或在队列中移出列表',
           detail: expect.stringMatching(/^HTTP 403 from /),
           code: 'unfetched',
           request,
@@ -390,7 +405,7 @@ describe.each(things)('a %s ordered from a platform is ordered once and arrives'
         await rm(folder, { recursive: true })
         await writeFile(folder, '')
         await kernel.reconnect(request)
-        await soon(async () => expect(await failure()).toMatchObject({ message: '无法创建临时文件夹：检查磁盘空间后重试', request }))
+        await soon(async () => expect(await failure()).toMatchObject({ message: '无法创建临时文件夹：检查磁盘空间后重新连接', request }))
         await rm(folder)
         await run(thing, id)
       },

@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises'
 import type { Cost, GenerateRequest, JobState, Made } from '@picreation/plugin-api'
 import { unreachable } from '@picreation/provider-kit'
 import { Starting } from './backend'
-import { because, isFull, worded } from './shared/reason'
+import { because, inWords, isFull, UNKNOWN, worded } from './shared/reason'
 import { CLOUD_GRACE_MS, PluginError } from './pluginHost'
 import { jobRunsOn, PluginGone, RunFailure, Unwatched } from './runs'
 import { KernelError } from './shared/rpc'
@@ -358,15 +358,20 @@ export class PaidRequests {
     const gone = error instanceof PluginGone || error instanceof Starting
     this.keep({ ...record, status: 'lost', at: Date.now(), ...(gone ? { gone } : {}) })
     const message = error instanceof Error ? error.message : String(error)
+    const said = inWords(shown)
+    // The job may be made and paid for, so nothing here says 重试, which would order it again: the words name what the
+    // button of its card does instead (`waitLabel`).
     const why = gone
       ? // Which one is not said: it may be that of the edit step that asked for the job.
         `插件已停止，「${platform}」的任务可能已经完成并计费`
       : unreachable(message)
         ? `与「${platform}」的连接中断，任务可能已经完成并计费`
-        : worded(shown).message
+        : said === undefined || said === UNKNOWN
+          ? `无法确认「${platform}」的任务状态，任务可能已经完成并计费`
+          : said.replaceAll(/[重再]试/g, record.charged ? '取回结果' : '重新连接')
     return new RunFailure(why, {
       code: error instanceof PluginError ? error.code : undefined,
-      detail: worded(error).detail,
+      detail: worded(error).detail ?? (said === undefined ? message : undefined),
       request: record.id,
     })
   }
