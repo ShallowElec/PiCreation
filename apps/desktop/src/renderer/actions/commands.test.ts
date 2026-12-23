@@ -583,6 +583,11 @@ it.each<[string, Error, unknown[]]>([
     ['操作未完成，请重试', 8000, undefined, 'Failed to fetch'],
   ],
   ['the kernel wrote in Chinese says it as it is', new Error('没有这个文件夹，请检查路径'), ['没有这个文件夹，请检查路径']],
+  [
+    'the kernel’s words beside the system’s says the first, the others behind 详情',
+    new KernelError('unavailable', '无法移动项目：这个位置只能读，不能写入', { detail: "EROFS: read-only file system, rename '/a'" }),
+    ['无法移动项目：这个位置只能读，不能写入', 8000, undefined, "EROFS: read-only file system, rename '/a'"],
+  ],
 ])('a failed call whose error is %s', (_, error, said) => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
   vi.spyOn(api, 'logPageError').mockResolvedValue(undefined)

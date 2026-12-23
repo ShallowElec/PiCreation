@@ -12,9 +12,9 @@ import { link, mkdir, readdir, readFile, rm, truncate } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { GenerateRequest, Made, Progress } from '@picreation/plugin-api'
 import { appendWhole } from './append'
-import { reasonOf } from './diskFloor'
 import type { FileStore } from './fileStore'
 import type { Principal } from './shared/auth'
+import { reasonOf } from './shared/reason'
 import { KernelError } from './shared/rpc'
 import {
   inputsOf,

@@ -17,7 +17,6 @@ import {
   type Outcome,
   type ProjectDocument,
 } from '@picreation/core'
-import { reasonOf } from './diskFloor'
 import { aiLabel, APP } from './shared/aiLabel'
 import type { History, PipelineInfo, Request, RunKind, RunState, SaveState, Update } from './shared/api'
 import type { Principal } from './shared/auth'
@@ -77,6 +76,7 @@ import { LOCAL_LANE, originAccount, RunFailure, RunQueue, type Lane, type Run, t
 import { accountOf, actorOf, isPerson } from './auth'
 import { readiness } from './shared/readiness'
 import { resolveRefs } from './shared/refs'
+import { inWords, UNKNOWN } from './shared/reason'
 import { KernelError } from './shared/rpc'
 
 /** Sound has no picture; it shows as a strip of this size. */
@@ -345,7 +345,7 @@ export class Session {
       void this.#lastWrite.then(
         () => settled({ state: 'saved' }),
         (error: unknown) => {
-          settled({ state: 'failed', reason: reasonOf(error, accountNeeded) })
+          settled({ state: 'failed', reason: inWords(error, accountNeeded) ?? UNKNOWN })
           events.error(error)
         },
       )

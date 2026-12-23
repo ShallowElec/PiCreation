@@ -19,6 +19,7 @@ import { MEDIA_ID } from '@picreation/kernel/shared/mediaId'
 import { NEW_TEXT_MODE, type TextMode } from '@picreation/kernel/shared/text'
 import type { Preferences, Settings } from '@picreation/kernel/shared/api'
 import { PAGE_LINE } from '@picreation/kernel/shared/calls/logs'
+import { inWords, UNKNOWN } from '@picreation/kernel/shared/reason'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import type { Declined, UndoOutcome } from '@picreation/kernel/shared/calls/document'
@@ -64,36 +65,14 @@ export function reason(error: unknown): string {
 }
 
 /**
- * The system's errors a call can end in, by their code, in words for the user. The code is what Node and the system
- * put first in the message ("ENOENT: no such file or directory, copyfile …"), which tells the user nothing.
- */
-const SYSTEM_ERRORS: Record<string, string> = {
-  ENOENT: '找不到要用的文件或文件夹，它可能已被移走或删除',
-  EACCES: '没有读写这个文件或文件夹的权限',
-  EPERM: '没有读写这个文件或文件夹的权限',
-  EROFS: '这个位置只能读，不能写入',
-  ENOSPC: '磁盘空间不足',
-  EEXIST: '同名的文件或文件夹已经存在',
-  ENOTEMPTY: '文件夹不是空的',
-  EBUSY: '文件正被其他程序占用',
-  EISDIR: '需要文件，不是文件夹',
-  ENOTDIR: '需要文件夹，不是文件',
-  EMFILE: '同时打开的文件太多，请稍后再试',
-  ECONNREFUSED: '无法连接，对方服务可能未运行',
-  ECONNRESET: '连接已断开',
-  ETIMEDOUT: '连接超时',
-  ENOTFOUND: '找不到这个地址，请检查网络',
-  EAI_AGAIN: '找不到这个地址，请检查网络',
-}
-
-/**
  * `reason` in words for the user: the kernel's and the plugins' words as they are, and in their place a system error in
  * words or, for an error with no Chinese in it, such as the browser's 「Failed to fetch」, that it did not go through.
  */
-export function reasonInWords(error: unknown): string {
-  const text = reason(error)
-  return SYSTEM_ERRORS[/\b(E[A-Z_]{3,})\b/.exec(text)?.[1] ?? ''] ?? (/\p{Script=Han}/u.test(text) ? text : '操作未完成，请重试')
-}
+export const reasonInWords = (error: unknown): string => inWords(reason(error)) ?? UNKNOWN
+
+/** What 「详情」 opens beside `reasonInWords`: what the system said, as the kernel passed it on, or an error's own words left out there. */
+export const detailOf = (error: unknown): string | undefined =>
+  (error instanceof KernelError ? error.detail : undefined) ?? (reasonInWords(error) === reason(error) ? undefined : reason(error))
 
 /** The page's store, once there is one (`logFrom`): what its person may do, and where a failure's toast leads. */
 let pageStore: Store | undefined
@@ -119,10 +98,10 @@ export function failed(error: unknown): void {
     })
     return
   }
-  const said = reasonInWords(error)
-  if (said === text) return void toast(text)
-  toast(said, 8000, undefined, text)
-  logPage('toast', text, 'warn')
+  const detail = detailOf(error)
+  if (detail === undefined) return void toast(text)
+  toast(reasonInWords(error), 8000, undefined, detail)
+  logPage('toast', detail, 'warn')
 }
 
 /** `text` cut to `most` characters, the cut marked with an ellipsis, so a long error still shows how it starts. */

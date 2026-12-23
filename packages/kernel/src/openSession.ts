@@ -3,7 +3,6 @@ import { mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { OWNER } from './auth'
 import { bringsSource, changesSource } from './carried'
-import { reasonOf } from './diskFloor'
 import { onceAMinute } from './faults'
 import { gpuRunner } from './gpu/fixes'
 import { KeptRuns } from './keptRuns'
@@ -13,6 +12,7 @@ import { Project } from './project'
 import { laneAt } from './runs'
 import { Session } from './session'
 import { readImage } from './shared/image'
+import { inWords, UNKNOWN } from './shared/reason'
 import { newPictureRecipe } from './shared/standing'
 
 /**
@@ -142,7 +142,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
       error: (error) => {
         logs.failed('could not save the project', error)
         // It is tried again and again, and the mark at the project's name stays for as long as that fails.
-        const reason = reasonOf(error, parts.accountNeeded)
+        const reason = inWords(error, parts.accountNeeded) ?? UNKNOWN
         // By its code, as the system's words name the temporary file, another each time.
         once((error as NodeJS.ErrnoException).code ?? reason, (more) => {
           if (more === 0) emit('error', `项目保存失败：${reason}`)

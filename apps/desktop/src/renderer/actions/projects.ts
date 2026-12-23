@@ -13,7 +13,7 @@ import { dropHomeProject, homeOrganizationKey } from '../home/home'
 import { pickPath, serverPath, serverShell, shell } from '../shell'
 import { dropStart, reloadAfter, removeNext, type Store, type ToRemove } from '../store'
 import { keep as keepToast, toast } from '../toast'
-import { failed, reason, reasonInWords } from './commands'
+import { detailOf, failed, reasonInWords } from './commands'
 import { chooseFile, download } from './files'
 
 type Listed = Pick<ProjectSummary, 'dir' | 'name' | 'open'>
@@ -128,9 +128,8 @@ async function exported(asked: Exporting): Promise<void> {
     if (path) toast(`已导出「${name}」`, ACTION_MS, { label: '在文件夹中显示', run: () => void shell?.reveal(path).catch(failed) })
   } catch (error) {
     console.error(error)
-    const why = reasonInWords(error)
     // Stays until closed: who takes the project for exported may delete it.
-    keepToast(toast(`导出「${name}」失败：${why}`, ACTION_MS, undefined, why === reason(error) ? undefined : reason(error)))
+    keepToast(toast(`导出「${name}」失败：${reasonInWords(error)}`, ACTION_MS, undefined, detailOf(error)))
   } finally {
     keepWith()
   }

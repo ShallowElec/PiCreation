@@ -1,0 +1,135 @@
+/**
+ * What a failure of the system is in words for a person: one table for the kernel, the shell and the page. The system's
+ * own words, English and often with a path in them, are never part of a sentence: they go behind 「详情」 and in 日志.
+ */
+import { KernelError, type ErrorCode } from './rpc'
+
+/** What a person hears when a file cannot be written as the disk of their own computer is full. */
+export const NO_ROOM = '磁盘空间不足，腾出空间后重试'
+/** The same on a server, and what whoever asks it for something large hears once too little of its disk is free. */
+export const DISK_FULL = '服务器磁盘空间不足，请所有者腾出空间'
+/** What stands for a failure there are no words for, whose own are behind 「详情」. */
+export const UNKNOWN = '操作未完成，请重试'
+
+const DENIED = '没有读写这个文件或文件夹的权限'
+const IN_USE = '文件正被其他程序占用'
+const CUT_OFF = '连接已断开'
+const TIMED_OUT = '连接超时'
+const NO_NETWORK = '无法连接，请检查网络'
+const NO_ADDRESS = '找不到这个地址，请检查网络'
+const BAD_CERTIFICATE = '证书无效，请检查系统时间或代理设置'
+
+/** By the code of Node, the system, OpenSSL or undici (Node's fetch). */
+const WORDS: Readonly<Record<string, string>> = {
+  ENOENT: '找不到要用的文件或文件夹，它可能已被移走或删除',
+  EACCES: DENIED,
+  EPERM: DENIED,
+  EROFS: '这个位置只能读，不能写入',
+  ENOSPC: NO_ROOM,
+  EDQUOT: NO_ROOM,
+  EIO: '磁盘读写出错，请检查这块磁盘',
+  EEXIST: '同名的文件或文件夹已经存在',
+  ENOTEMPTY: '文件夹不是空的',
+  EBUSY: IN_USE,
+  ETXTBSY: IN_USE,
+  EISDIR: '需要文件，不是文件夹',
+  ENOTDIR: '需要文件夹，不是文件',
+  ENAMETOOLONG: '名字太长',
+  EXDEV: '不能直接移到另一块磁盘',
+  EMFILE: '同时打开的文件太多，请稍后再试',
+  ECONNREFUSED: '无法连接，对方服务可能未运行',
+  ENETUNREACH: NO_NETWORK,
+  EHOSTUNREACH: NO_NETWORK,
+  ECONNRESET: CUT_OFF,
+  EPIPE: CUT_OFF,
+  UND_ERR_SOCKET: CUT_OFF,
+  ETIMEDOUT: TIMED_OUT,
+  UND_ERR_CONNECT_TIMEOUT: TIMED_OUT,
+  UND_ERR_HEADERS_TIMEOUT: TIMED_OUT,
+  UND_ERR_BODY_TIMEOUT: TIMED_OUT,
+  ENOTFOUND: NO_ADDRESS,
+  EAI_AGAIN: NO_ADDRESS,
+  ERR_INVALID_URL: '地址无效，请检查是否输入正确',
+  CERT_HAS_EXPIRED: BAD_CERTIFICATE,
+  CERT_NOT_YET_VALID: BAD_CERTIFICATE,
+  DEPTH_ZERO_SELF_SIGNED_CERT: BAD_CERTIFICATE,
+  SELF_SIGNED_CERT_IN_CHAIN: BAD_CERTIFICATE,
+  UNABLE_TO_GET_ISSUER_CERT_LOCALLY: BAD_CERTIFICATE,
+  UNABLE_TO_VERIFY_LEAF_SIGNATURE: BAD_CERTIFICATE,
+}
+/** One of these codes in a text, as in "ENOENT: no such file or directory, copyfile …". */
+const CODE = new RegExp(String.raw`\b(?:${Object.keys(WORDS).join('|')})\b`)
+/** What is quoted, and an absolute path: a name in Chinese there makes no Chinese sentence. */
+const NAMES = /(["'`]).*?\1|(?<![^\s:(=])(?:[A-Za-z]:)?[\\/]\S*/g
+
+const textOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+const isChinese = (text: string): boolean => /\p{Script=Han}/u.test(text.replace(NAMES, ''))
+
+/** `error`, then what lies behind it: its cause and those an `AggregateError` gathers, as deep as libraries nest them. */
+function* behind(error: unknown, depth = 0): Generator<unknown> {
+  yield error
+  if (!(error instanceof Error) || depth === 5) return
+  for (const inner of [...(error instanceof AggregateError ? (error.errors as unknown[]) : []), error.cause])
+    if (inner !== undefined) yield* behind(inner, depth + 1)
+}
+
+/**
+ * Whether `error` is of a full disk, or what lies behind it: a file's, also where a quota is used up, or SQLite's
+ * (SQLITE_FULL, and SQLITE_IOERR_SHMSIZE where there is no room for the memory that those who have the database open share).
+ */
+export const isFull = (error: unknown): boolean =>
+  [...behind(error)].some((e) => {
+    const { code, errcode } = (e ?? {}) as { code?: unknown; errcode?: unknown }
+    return code === 'ENOSPC' || code === 'EDQUOT' || errcode === 13 || errcode === 4874
+  })
+
+/** The words for `error` itself: for its code, or its own when they are a Chinese sentence, or for a code in them. */
+function wordsFor(error: unknown): string | undefined {
+  const { code, name } = (error ?? {}) as { code?: unknown; name?: unknown }
+  const known = typeof code === 'string' && Object.hasOwn(WORDS, code) ? WORDS[code] : undefined
+  if (known !== undefined) return known
+  // What an `AbortSignal.timeout` ends a request with.
+  if (name === 'TimeoutError') return TIMED_OUT
+  const text = textOf(error)
+  return isChinese(text) ? text : WORDS[CODE.exec(text)?.[0] ?? '']
+}
+
+/**
+ * Why `error` came about, in words for a person: its own or those for what lies behind it, or undefined when there are
+ * none. A full disk is the server's with `server`, which only its owner can make room on.
+ */
+export function inWords(error: unknown, server = false): string | undefined {
+  for (const e of behind(error)) {
+    const words = wordsFor(e)
+    if (words !== undefined) return server ? words.replace(NO_ROOM, DISK_FULL) : words
+  }
+  return isFull(error) ? (server ? DISK_FULL : NO_ROOM) : undefined
+}
+
+/** Everything `error` says, with what lies behind it, in the system's words: for 日志 and 「详情」, never for a sentence. */
+export function messageOf(error: unknown): string {
+  const said: string[] = []
+  for (const e of behind(error))
+    for (const text of [textOf(e), e instanceof KernelError ? e.detail : undefined])
+      if (text && !said.some((before) => before.includes(text))) said.push(text)
+  return said.join(': ')
+}
+
+/** Why a run failed: whose disk is full, that of a server with `server`, or what the engine or platform said. */
+export const reasonOf = (error: unknown, server = false): string => (isFull(error) ? (server ? DISK_FULL : NO_ROOM) : textOf(error))
+
+/** `what` failed, and why where there are words for that: 「无法打开项目「灯塔」：这个位置只能读，不能写入」. */
+export function saying(what: string, error: unknown, server = false): string {
+  const why = inWords(error, server)
+  return why === undefined ? what : `${what}：${why}`
+}
+
+/**
+ * The failure of a call that says `what` failed and why (`saying`), with `error` behind it for 「详情」 and 日志. Its code
+ * is that of `error` where it has one.
+ */
+export const because = (
+  what: string,
+  error: unknown,
+  code: ErrorCode = error instanceof KernelError ? error.code : 'unavailable',
+): KernelError => new KernelError(code, saying(what, error), { cause: error })

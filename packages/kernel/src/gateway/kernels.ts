@@ -32,6 +32,7 @@ import type { GatewayAnswer, GatewayAsk, TurnAsk } from '../gatewayLink'
 import type { Busy } from '../kernel'
 import { dataFolderHeld, LOCK } from '../lock'
 import { KernelError } from '../shared/rpc'
+import { told } from '../told'
 import { FilmTurns } from './filmTurns'
 import type { ProjectEntry } from './projects'
 
@@ -417,17 +418,14 @@ export class Kernels {
           (value) => this.#send(kernel, { type: 'answer', id: asked, value }),
           (error: unknown) => {
             if (!(error instanceof KernelError)) this.#o.log(`could not answer the kernel of project ${id}: ${String(error)}`)
-            const refused =
-              error instanceof KernelError
-                ? { code: error.code, message: error.message }
-                : { code: 'internal' as const, message: String(error) }
-            this.#send(kernel, { type: 'answer', id: asked, error: refused })
+            const { code, message, detail } = told(error)
+            this.#send(kernel, { type: 'answer', id: asked, error: { code, message, detail } })
           },
         )
       } else if (report.type === 'answer') {
         const waiting = kernel.waiting.get(report.id)
         kernel.waiting.delete(report.id)
-        if (report.error) waiting?.reject(new KernelError(report.error.code, report.error.message))
+        if (report.error) waiting?.reject(new KernelError(report.error.code, report.error.message, { detail: report.error.detail }))
         else waiting?.resolve()
       }
     })

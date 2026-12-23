@@ -10,7 +10,6 @@ import { basename, dirname, join } from 'node:path'
 import type { SQLInputValue } from 'node:sqlite'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import type { MediaKind } from '@picreation/plugin-api'
-import { isFull, NO_ROOM } from '../diskFloor'
 import { receiveUpload, uploadPath } from '../bundle'
 import { sha256Of } from '../download'
 import {
@@ -28,6 +27,7 @@ import {
   type MaterialsPage,
   type MaterialsState,
 } from '../shared/materials'
+import { isFull, NO_ROOM } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { THUMB_WIDTHS, type ThumbWidth } from '../shared/thumbs'
 import { thumbnails } from '../thumbs'

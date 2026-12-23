@@ -459,7 +459,10 @@ describe.each<[string, () => Promise<Client>, string]>([
     vi.spyOn(worker, 'dispatch').mockImplementation((name, args, ctx) =>
       name === 'jobsSubmit' ? Promise.reject(full) : dispatch(name, args, ctx),
     )
-    await expect(generate(c, job(2), { account: { id: 'carol', name: '丙' } }).done).rejects.toThrow(said)
+    await expect(generate(c, job(2), { account: { id: 'carol', name: '丙' } }).done).rejects.toMatchObject({
+      message: said,
+      detail: full.message,
+    })
   })
 
   it('is told as a job fails for it', async () => {

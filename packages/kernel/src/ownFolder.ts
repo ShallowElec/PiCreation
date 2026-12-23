@@ -13,10 +13,11 @@ import { realpathSync } from 'node:fs'
 import { isAbsolute, posix, relative, resolve, sep, win32 } from 'node:path'
 import { z } from 'zod'
 import { OUTSIDE } from './jail'
-import { Unreachable } from './machines/client'
 import { CALLS, type Channel, type Events } from './shared/api'
 import type { Principal } from './shared/auth'
 import { KernelError, PATH_KEYWORD, type CallDef, type ResultOf } from './shared/rpc'
+import { told } from './told'
+import { withoutPaths } from './withoutPaths'
 
 /** Folders whose paths a page names from the person's own folder: each as the kernel has it, and as the page names it. */
 export interface OwnFolder {
@@ -199,14 +200,13 @@ export function shownResult(own: OwnFolder, name: string, result: unknown): unkn
 }
 
 /** A call's failure as the page of the person `own` is for reads it: its words with their paths from their folder. */
-export function shownError(own: OwnFolder, error: unknown): unknown {
-  if (!(error instanceof Error)) return error
-  const message = shownText(own, error.message)
-  if (message === error.message) return error
-  if (error instanceof KernelError) return new KernelError(error.code, message)
-  if (error instanceof Unreachable) return new Unreachable(message, { cause: error })
-  // The original, with the whole path, stays the cause, which the kernel's log writes out.
-  return new Error(message, { cause: error })
+export function shownError(own: OwnFolder, error: unknown): KernelError {
+  const { code, message, detail } = told(error)
+  return new KernelError(code, shownText(own, message), {
+    detail: detail && withoutPaths(shownText(own, detail), []),
+    // A bug's whole error stays behind it, which the kernel's log writes out.
+    ...(code === 'internal' ? { cause: error } : {}),
+  })
 }
 
 /** News on `channel` as the stream of the person `own` is for sends it: the words of failures with their paths from their folder. */

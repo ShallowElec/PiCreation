@@ -7,6 +7,7 @@ import type { Json } from '@picreation/plugin-api'
 import type { KernelReport, ShellMessage } from './cli'
 import type { ProjectRole } from './shared/gateway'
 import { KernelError, type ErrorCode } from './shared/rpc'
+import { told } from './told'
 import type { Person } from './workspace'
 
 /** What a kernel asks the gateway, by op, and what each answers. An `account` is the person the kernel acts for. */
@@ -76,7 +77,7 @@ export const isWorkerAsk = (ask: GatewayAsk): ask is WorkerAsk => ask.op === 'wo
 /** What a kernel asks for a turn, which the part of the gateway that runs the kernels answers (`gateway/kernels.ts`). */
 export type TurnAsk = Extract<GatewayAsk, { op: 'filmTurn' }>
 /** Why the gateway or a kernel refused what it was asked; a type, not an interface, so it reads as JSON (`cli.test.ts`). */
-export type Refused = { code: ErrorCode; message: string }
+export type Refused = { code: ErrorCode; message: string; detail?: string | undefined }
 
 /** What a kernel's administering of the server's worker needs of its line to the gateway (`ServerAdmin`). */
 export type WorkerLink = Pick<GatewayLink, 'ask' | 'on'>
@@ -97,7 +98,7 @@ export class GatewayLink {
       }
       const asked = this.#waiting.get(message.id)
       this.#waiting.delete(message.id)
-      if (message.error) asked?.reject(new KernelError(message.error.code, message.error.message))
+      if (message.error) asked?.reject(new KernelError(message.error.code, message.error.message, { detail: message.error.detail }))
       else asked?.resolve(message.value)
     })
   }
@@ -119,10 +120,7 @@ export class GatewayLink {
   /** Answers the gateway's question `id`, with why when the kernel refused it. */
   answer(id: number, error?: unknown): void {
     if (error === undefined) return this.#send({ type: 'answer', id })
-    const refused: Refused =
-      error instanceof KernelError
-        ? { code: error.code, message: error.message }
-        : { code: 'internal', message: error instanceof Error ? error.message : String(error) }
-    this.#send({ type: 'answer', id, error: refused })
+    const { code, message, detail } = told(error)
+    this.#send({ type: 'answer', id, error: { code, message, detail } })
   }
 }

@@ -24,7 +24,6 @@ import type {
 } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { BackendCalls, Backends, Call } from '../backend'
-import { DISK_FULL, NO_ROOM } from '../diskFloor'
 import type { RemoteImporter } from '../imageFormats'
 import type { HeldModel } from '../modelLibrary'
 import { RunFailure } from '../runs'
@@ -66,6 +65,7 @@ import {
   type ModelsState,
   type NetSettings,
 } from '../shared/models'
+import { DISK_FULL, NO_ROOM } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import type { Spend, Spender } from '../spend'
 import { WORKER_PROTOCOL } from '../worker'
