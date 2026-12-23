@@ -89,7 +89,7 @@ it('a run of a picture carries where the page last showed its edit steps go, of 
 
 const lighthouse = defaultRecipe({ model: 'a', tier: 'high', width: 64, height: 64, count: 1 }, backend, '灯塔')
 const drafting = (draft: Partial<Draft>) => (store: Store) =>
-  createPicture(store, { at: { x: 0, y: 0 }, recipe: lighthouse, inputs: [], ...draft }, false)
+  createPicture(store, { at: { x: 0, y: 0 }, recipe: lighthouse, inputs: [], ...draft })
 const line = (from: string, to: string, port: string) => ({ from, to, port, fromPort: 'image' })
 it.each<[string, (store: Store) => Promise<unknown>, object[]]>([
   [

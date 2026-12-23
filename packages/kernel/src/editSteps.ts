@@ -254,6 +254,8 @@ interface RunScope {
   failed?: unknown
   /** How an engine call ended that left its paid request open, or paid for nothing: the plugin hears its words only. */
   open?: RunFailure
+  /** Its engine calls that went to a platform, each resolved as it has ended, when `open` says how. */
+  paying: Promise<void>[]
 }
 
 export class EditSteps implements StepRuns {
@@ -345,6 +347,7 @@ export class EditSteps implements StepRuns {
         origin: hooks.origin,
         pay: hooks.pay(step),
         collects: !!hooks.collects,
+        paying: [],
       }
       this.#runs.set(run, scope)
       try {
@@ -365,8 +368,12 @@ export class EditSteps implements StepRuns {
         const ran = { ...step, version: prepared.version, settings: prepared.settings }
         input = await hooks.store(ran, valid, input.asset, charged(scope.spent, valid), scope.producer)
       } catch (error) {
-        // Before the end below: a job at a platform is not called off because the step's own plugin went.
-        if (error instanceof PluginGone) ended.abort(error)
+        if (error instanceof PluginGone) {
+          // Before the end below: a job at a platform is not called off because the step's own plugin went.
+          ended.abort(error)
+          // What that job may cost is known as its call ends, within the time a platform is given for that.
+          await Promise.all(scope.paying)
+        }
         throw this.#why(scope, error)
       } finally {
         // A call the plugin left running would go on spending, and writing into a folder that is about to go.
@@ -411,9 +418,9 @@ export class EditSteps implements StepRuns {
       ...(r.model ? { model: r.model } : {}),
     }
     const account = originAccount(scope.origin)
-    const drawn = await this.#paid(scope, call, () =>
+    const drawn = await this.#paid(scope, call, (pay) =>
       r.mode === 'instruct'
-        ? this.#d.backends.instruct(scope.recipe, account, r.model, scope.named, ask, codec, scope.signal, scope.progress, scope.pay)
+        ? this.#d.backends.instruct(scope.recipe, account, r.model, scope.named, ask, codec, scope.signal, scope.progress, pay)
         : this.#d.backends.redraw(
             scope.recipe,
             account,
@@ -422,7 +429,7 @@ export class EditSteps implements StepRuns {
             codec,
             scope.signal,
             scope.progress,
-            scope.pay,
+            pay,
           ),
     )
     scope.spent.push(...drawn.flatMap((d) => (d.cost ? [d.cost] : [])))
@@ -474,7 +481,7 @@ export class EditSteps implements StepRuns {
       ...(call.duration === undefined ? {} : { duration: call.duration }),
       ...(r.model ? { model: r.model } : {}),
     }
-    const made = await this.#paid(scope, planned, () => this.#d.backends.task(call, dir, scope.signal, scope.progress, scope.pay))
+    const made = await this.#paid(scope, planned, (pay) => this.#d.backends.task(call, dir, scope.signal, scope.progress, pay))
     if (made.cost) scope.spent.push(made.cost)
     if (!CUTTING.has(task)) scope.producer ??= this.#d.backends.producer(call)
     return made
@@ -487,14 +494,23 @@ export class EditSteps implements StepRuns {
    * may spend, the person is asked, and a no fails the run with why. It is checked only when the gate weighs it, as the
    * person with no budget is held to nothing. What it cost the run records, as for any of its calls.
    */
-  async #paid<T>(scope: RunScope, call: PlannedCall, work: () => Promise<T>): Promise<T> {
+  async #paid<T>(scope: RunScope, call: PlannedCall, work: (pay: Paying) => Promise<T>): Promise<T> {
     let done: { value: T } | undefined
-    const made = () =>
-      work().catch((error: unknown) => {
+    const made = async () => {
+      const { promise, resolve } = Promise.withResolvers<void>()
+      try {
+        return await work((...asked) => {
+          scope.paying.push(promise)
+          return scope.pay(...asked)
+        })
+      } catch (error) {
         scope.failed = error
         if (error instanceof RunFailure && (error.request ?? error.code === 'expired')) scope.open = error
         throw error
-      })
+      } finally {
+        resolve()
+      }
+    }
     if (scope.collects) return made()
     await this.#d.spend.run({
       ...scope.origin,

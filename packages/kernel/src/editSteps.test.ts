@@ -13,7 +13,7 @@ import { runFailure } from './gpu/fixes'
 import type { StepRunScope } from './plugin-host/protocol'
 import { PluginError, type InvokeOptions } from './pluginHost'
 import { RequestFolders } from './requestFolders'
-import { RunFailure, type RunOrigin } from './runs'
+import { PluginGone, RunFailure, type RunOrigin } from './runs'
 import type { LedgerEntry } from './ledger'
 import { STRUCK_REASON, type GpuState } from './shared/api'
 import type { AskAnswer, AskRequest } from './shared/ask'
@@ -691,6 +691,40 @@ describe('EditSteps.run', () => {
       named: {},
     })
     await expect(running).rejects.toMatchObject(failure)
+  })
+
+  it.each([
+    ['at a platform, with what became of that', true, '任务可能已经完成并计费'],
+    ['on an engine here, without waiting for that to stop', false, '插件已停止'],
+  ])('ends a run whose plugin goes during a call %s', async (_, paid, message) => {
+    const calling = Promise.withResolvers<void>()
+    const task: EditStepsDeps['backends']['task'] = async (_call, _dir, signal, _progress, pay) => {
+      if (paid) await pay!({ backend: 'cloud', plugin: 'acme.cloud', platform: '云平台' }, {} as never, async () => undefined)
+      calling.resolve()
+      await new Promise((stopped) => signal.addEventListener('abort', stopped))
+      // The platform's plugin has yet to hear of it, and an engine finishes what it is at.
+      await new Promise((ended) => paid && setImmediate(ended))
+      throw new RunFailure('任务可能已经完成并计费', { request: 'r1' })
+    }
+    const steps: EditSteps = editSteps(
+      {
+        'cut.run': async ([, scope]) => {
+          steps.engine(PLUGIN, (scope as StepRunScope).run, 'remove-background', {}).catch(() => {})
+          await calling.promise
+          throw new PluginGone('插件已停止')
+        },
+      },
+      { task },
+    )
+    const hooks = {
+      signal: new AbortController().signal,
+      pay: () => async () => ({}) as never,
+      progress: () => {},
+      store: storing(),
+      origin: PERSON,
+      named: {},
+    }
+    await expect(steps.run(job([step('s')]), hooks)).rejects.toThrow(message)
   })
 
   const usd = (amount: number) => ({ amount, currency: 'USD' })
