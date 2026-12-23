@@ -384,14 +384,15 @@ async function shownSteps(store: Store, id: string, anew?: true): Promise<ShownP
 
 /**
  * Starts the given pictures, with `options` as the kernel's `run` takes them, and what the page showed of their edit
- * steps, which run after them; null, said in a toast, when the kernel did not take them.
+ * steps, which run after them, where the options do not have that from the press itself; null, said in a toast, when the
+ * kernel did not take them.
  */
 export async function started(store: Store, ids: string[], options?: Parameters<typeof api.run>[1]): Promise<{ grant?: string } | null> {
   const stepped = ids.filter((id) => readImage(store.state.doc.nodes[id])?.steps.length)
   try {
     const shown = await Promise.all(stepped.map(async (id) => [id, await shownSteps(store, id, true)] as const))
     const places = shown.filter(([, steps]) => Object.keys(steps).length)
-    return await api.run(ids, places.length ? { ...options, shown: Object.fromEntries(places) } : options)
+    return await api.run(ids, places.length ? { ...options, shown: { ...Object.fromEntries(places), ...options?.shown } } : options)
   } catch (error) {
     failed(error)
     return null

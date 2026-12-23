@@ -24,7 +24,7 @@ import type { StepDef } from './editPage'
 import { stepIcon } from './EditRail'
 import { aboutSeconds, priceText, priceTip, useStepsPrice, WaitAgain } from './RecipeBar'
 import { padRatio, type Sides } from './StepForm'
-import { blockerWords, isBusy, queuedSteps, runningStep, stepBadge, stepName } from './stepState'
+import { blockerWords, isBusy, placesOf, queuedSteps, runningStep, stepBadge, stepName } from './stepState'
 
 /** How far, in px, a card has to be dragged before it moves; less is a press that chooses it. */
 const DRAG_SLOP = 4
@@ -436,10 +436,7 @@ function UpdateAll({
   links,
   checks,
   run,
-  flush = async () => {
-    await store.settled()
-    return true
-  },
+  flush,
 }: {
   store: Store
   id: string
@@ -481,17 +478,21 @@ function UpdateAll({
   // A run that stops short of the steps that wait says where, so that what it makes is not taken for all of them.
   const tip = [blocked && `「${stepName(kinds, stale[stop]!.step.kind)}」${blocked}`, said.tip].filter(Boolean).join('\n') || undefined
   const off = held || stop === 0
+  const update = async () => {
+    // The price the person pressed: one that comes while the changes below are stored was never shown to them.
+    const shown = placesOf(checks.values())
+    // A change just made on the page, such as the words the press took the focus from, is in first.
+    if (flush && !(await flush())) return
+    await store.settled()
+    await act.runSteps(store, id, undefined, { shown })
+  }
   return (
     <button
       className="states-update"
       aria-disabled={off || undefined}
       data-tip={tip}
       aria-description={tip}
-      onClick={() => {
-        if (off) return
-        // A change just made on the page, such as the words the press took the focus from, is in first.
-        void flush().then((all) => (all ? act.runSteps(store, id) : undefined))
-      }}
+      onClick={() => !off && void update()}
     >
       <Again />
       全部更新

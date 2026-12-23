@@ -16,7 +16,7 @@ import { OlderSettings, RecipeSections } from './Inspector'
 import { PictureResults } from './PictureResults'
 import { useDetailBodies } from './RecipeDetails'
 import { Estimate, runsFree, useServerRate } from './RecipeBar'
-import { isBusy } from './stepState'
+import { isBusy, lastStepChecks, placesOf } from './stepState'
 
 /** Why the last run of the picture itself failed; that of an edit step is said where the step is. */
 const failureOf = ({ run }: EditPage): string | undefined => (run?.state === 'failed' && run.kind === 'generate' ? run.message : undefined)
@@ -90,7 +90,10 @@ export function OriginalPanel({ store, page, recipe }: { store: Store; page: Edi
 async function generate(store: Store, id: string): Promise<void> {
   const p = readImage(store.state.doc.nodes[id])
   if (!p?.recipe) return
-  const { doc, promptDraft: draft } = store.state
+  const { doc, contributions, promptDraft: draft } = store.state
+  // The price of its steps that the person pressed: one that comes during the waits below was never shown to them.
+  const steps = placesOf(lastStepChecks(contributions.entries, id, true)?.checks.values() ?? [])
+  const shown = Object.keys(steps).length ? { shown: { [id]: steps } } : undefined
   const prompt = draft?.id === id ? draft.text : act.latestPrompt(store, id)
   // A card of a shot goes on following it: its words are sent as the picture's own only once they say something else.
   if (prompt !== promptOf(doc, id, p.recipe).text) await act.setRecipe(store, id, { prompt })
@@ -98,7 +101,7 @@ async function generate(store: Store, id: string): Promise<void> {
   runOrFix(
     store,
     id,
-    { run: (node) => void act.run(store, [node]), askPrompt: (node) => store.set({ writePrompt: node }) },
+    { run: (node) => void act.started(store, [node], shown), askPrompt: (node) => store.set({ writePrompt: node }) },
     { choose: () => choosePlace(store, id), lacking: () => askNeeds(store, id) },
   )
 }

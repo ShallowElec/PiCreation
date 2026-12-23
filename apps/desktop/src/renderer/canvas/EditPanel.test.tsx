@@ -4,6 +4,7 @@ import type { NamedPlace } from '@picreation/kernel/shared/places'
 import { callOf, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { setSteps } from '../actions'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
@@ -867,6 +868,31 @@ it.each<[string, StepCheck[] | 'asked', string | undefined, object | undefined]>
   await page.click('重绘')
   await page.settle()
   expect(run.mock.calls.map(([, , options]) => options?.shown)).toEqual([shown])
+})
+
+it.each<[string, Setup]>([
+  ['全部更新US$0.04', {}],
+  ['重新生成', { state: null, made: true }],
+])('%s carries the price it was pressed at, not a dearer one that comes while a change is still being stored', async (name, setup) => {
+  const costing = (amount: number) => [check({ shown: { 'instruct-edit': fal }, costs: [usd(amount)] })]
+  const steps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const made = vi.spyOn(api, 'run').mockResolvedValue({})
+  const { page, store, later } = await open({ ...setup, checks: costing(0.04), rev: 1 })
+  const stored = Promise.withResolvers<Awaited<ReturnType<typeof api.execute>>>()
+  vi.spyOn(api, 'execute').mockReturnValue(stored.promise)
+  const changed = [paint({ text: '四只小船' })]
+  await page.settle(() => void setSteps(store, 'p', changed))
+  await page.click(name)
+  vi.mocked(api.checkSteps).mockResolvedValue(costing(0.16))
+  const { doc } = store.state
+  const node = doc.nodes['p']!
+  await page.settle(() => store.set({ doc: { ...doc, nodes: { p: { ...node, params: { ...node.params, steps: changed } } } } }))
+  await later()
+  expect([page.said().includes('全部更新US$0.16'), steps.mock.calls, made.mock.calls]).toEqual([true, [], []])
+  await page.settle(() => stored.resolve({ ok: true, rev: 0, result: null }))
+  await page.settle()
+  const carried = [...steps.mock.calls.map(([, , how]) => how?.shown), ...made.mock.calls.map(([, how]) => how?.shown?.['p'])]
+  expect(carried).toEqual([{ s: atFal([usd(0.04)]) }])
 })
 
 it('a step stopped as it costs more than was shown asks that price of the next press, which pays it', async () => {
