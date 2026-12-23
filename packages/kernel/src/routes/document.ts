@@ -124,7 +124,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         if (outcome.ok && request.command === 'film.save') {
           // A writer may immediately close the project when this returns.
           await s.project.saved()
-          if (s.saved.state === 'failed') return { ok: false, code: 'failed', message: '保存失败，请重试', rev: outcome.rev }
+          if (s.saved.state === 'failed') return { ok: false, code: 'unsaved', message: '保存失败，请重试', rev: outcome.rev }
         }
         return outcome
       }

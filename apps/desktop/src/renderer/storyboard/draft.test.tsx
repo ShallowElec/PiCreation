@@ -61,7 +61,7 @@ it('autosaves a burst of edits to the project without making cards, preserving e
     await vi.advanceTimersByTimeAsync(500)
   })
   const args = { put: [{ id: STORY, params: plan }], remove: [] }
-  expect(save).toHaveBeenCalledExactlyOnceWith({ command: 'film.save', args, documentId: 'opening', baseRev: 1 })
+  expect(save).toHaveBeenCalledExactlyOnceWith({ command: 'film.save', args, id: expect.any(String), documentId: 'opening', baseRev: 1 })
   expect(Object.keys(store.state.doc.nodes)).toEqual([STORY])
   act(() => {
     broadcast({ ...plan, script: '另一个窗口修改' })

@@ -12,7 +12,7 @@ import {
   type OpenFilm,
 } from '@picreation/kernel/shared/film'
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
-import { api } from '../bridge'
+import { api, randomId } from '../bridge'
 import { holds, isReloading, noteSending, type State, type Store } from '../store'
 import { toast } from '../toast'
 import { register } from '../unsaved'
@@ -158,8 +158,7 @@ class Writer {
       this.edits.length = 0
       toast('项目已切换，未保存的改动已丢弃')
     }
-    // A kernel that started again counts its revisions anew.
-    if (anew) for (const edit of this.edits) delete edit.landed
+    if (anew) for (const { flight } of this.edits) if (flight) flight.over = true
     if (anew || (now.online && !before.online)) this.hurry()
     if (anew || now.doc !== before.doc) {
       this.lay()
@@ -217,7 +216,7 @@ class Writer {
       const base = shownIn(nodes, id, params)
       // What came in since the page showed `from` stays.
       const mine = nodes === from ? params : madeOn(id, shownIn(from, id, params), params, base)
-      writes.set(id, { base, mine, sent: [] })
+      writes.set(id, { base, mine, was: base })
     }
     const now = Date.now()
     const edit: Edit = { writes, due: now }
@@ -256,8 +255,9 @@ class Writer {
 
   /** The edit to send now: the oldest that can go, once one of them is due. */
   private next(): Edit | undefined {
-    if (!this.store.state.online || this.composing || isReloading() || this.edits.some(({ landed }) => landed !== undefined)) return
-    const ready = this.edits.filter(canGo)
+    if (!this.store.state.online || isReloading() || this.edits.some(({ flight }) => flight?.stored)) return
+    // One sent before has nothing of what is being composed.
+    const ready = this.edits.filter((edit) => canGo(edit) && (edit.flight || !this.composing))
     return ready.some(({ due }) => due <= Date.now()) ? ready[0] : undefined
   }
 
@@ -279,38 +279,48 @@ class Writer {
 
   private async sendOne(edit: Edit): Promise<void> {
     const { documentId, rev } = this.seen
-    for (const write of edit.writes.values()) write.sent.push(write.next)
+    const again = edit.flight !== undefined
+    const flight = (edit.flight ??= { id: randomId(), baseRev: rev })
+    if (!again) for (const write of edit.writes.values()) write.sent = write.next
     const answer = await noteSending(
-      api.execute({ command: 'film.save', args: { ...edit.goes! }, baseRev: rev, documentId }).catch((error: unknown) => {
-        console.warn('[film] no answer to a save:', error)
-        return { ok: false, code: 'lost', rev: -1 } as const
-      }),
+      api
+        .execute({ command: 'film.save', args: { ...edit.goes! }, id: flight.id, baseRev: flight.baseRev, documentId })
+        .catch((error: unknown) => {
+          console.warn('[film] no answer to a save:', error)
+          return { ok: false, code: 'lost', rev: -1 } as const
+        }),
     )
     if (answer.ok) {
       this.failed = 0
       delete this.trouble
-      if (this.seen.documentId === documentId) edit.landed = answer.rev
+      if (this.seen.documentId === documentId) Object.assign(flight, { rev: answer.rev, stored: true })
       await this.store.received(documentId, answer.rev)
-      // A save that changed nothing brings no document that would tell.
-      if (edit.landed !== undefined) this.lay()
+    } else if (answer.code === 'stale' && answer.rev >= 0) {
+      // Nothing of it was ever done, and the project is ahead of what it was made on.
+      delete edit.flight
+      await this.store.received(documentId, answer.rev)
     } else {
-      // The project has nothing of an edit it refused as behind, and is ahead of this page; else it may have it.
-      if (answer.code === 'stale') for (const write of edit.writes.values()) write.sent.pop()
-      if (answer.code === 'stale' && answer.rev > rev) await this.store.received(documentId, answer.rev)
-      else {
-        const pause = Math.min(RETRY * 2 ** this.failed++, LONGEST_RETRY)
-        for (const edit of this.edits) edit.due = Date.now() + pause
-        if (answer.code !== 'stale') this.trouble = answer.code === 'lost' ? 'offline' : 'failed'
-      }
+      if (answer.code === 'unsaved') flight.rev = answer.rev
+      // The project may have it after no answer, also to an earlier try before another project or kernel answers this one.
+      else if (answer.code !== 'lost' && !(again && answer.code === 'stale')) delete edit.flight
+      const pause = Math.min(RETRY * 2 ** this.failed++, LONGEST_RETRY)
+      for (const edit of this.edits) edit.due = Date.now() + pause
+      if (answer.code !== 'stale') this.trouble = answer.code === 'lost' ? 'offline' : 'failed'
     }
+    // An answer can come after the document that has it, and one that changed nothing brings none.
+    this.lay()
     this.publish()
   }
 
-  /** Has one's own or the others' value stand at `asked`. What one gives up so can be brought back for a while. */
+  /**
+   * Has one's own or the others' value stand at those of `asked` that still are what is asked: nobody gives up words the
+   * question did not show. What one gives up can be brought back for a while.
+   */
   answer = (whose: 'mine' | 'theirs', asked: readonly Asked[]) => {
-    const { nodes: before } = this.snapshot()
+    const { nodes: before, asked: now } = this.snapshot()
     const ids = [...this.over.keys()]
-    this.over = settle(this.edits, this.seen.doc.nodes, this.seen.rev, asked, whose)
+    const still = asked.filter((one) => now.some((other) => equal(one, other)))
+    this.over = settle(this.edits, this.seen.doc.nodes, this.seen.rev, still, whose)
     this.publish()
     void this.save()
     const { nodes } = this.snapshot()

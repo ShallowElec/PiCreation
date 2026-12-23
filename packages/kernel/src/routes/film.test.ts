@@ -190,6 +190,17 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
+it('answers an edit its file has no room for as not saved, and once it is sent again and there is, as saved', async () => {
+  const { document, documentId, rev, project } = await kernel.session()
+  const args = filmEdit(readFilm(document.nodes).film, replaceEpisode(film, { ...activeEpisode(film), name: '启航' }), document.nodes, 1)
+  const request = { command: 'film.save', args, id: 'save-1', baseRev: rev, documentId }
+  vi.spyOn(Project.prototype, 'save').mockRejectedValueOnce(new Error('磁盘已满'))
+  expect(await kernel.execute(request)).toMatchObject({ ok: false, code: 'unsaved', rev: rev + 1 })
+  expect(await kernel.execute(request)).toMatchObject({ ok: true, rev: rev + 1 })
+  const file = JSON.parse(await readFile(join(project.dir, 'project.json'), 'utf8')) as { document: typeof document }
+  expect(readFilm(file.document.nodes).film.episodes[0]!.name).toBe('启航')
+})
+
 it('rejects stale cut values, absent picture media and callers without the required scopes', async () => {
   const request = await output()
   await expect(kernel.dispatch('checkFilm', [{ ...request, cut: { ...cut, name: 'old copy' } }], {})).rejects.toMatchObject({

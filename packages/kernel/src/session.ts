@@ -380,12 +380,18 @@ export class Session {
    * an in-process caller, which is the owner. It has no default: a step left without its person on a server's kernel
    * is one nobody's undo takes.
    */
-  execute({ command, args, baseRev, documentId }: Request, principal: Principal | undefined): Outcome {
-    if (documentId !== undefined && documentId !== this.documentId)
-      return { ok: false, code: 'stale', message: '项目已切换', rev: this.bus.rev }
+  execute({ command, args, baseRev, documentId, id }: Request, principal: Principal | undefined): Outcome {
+    // This project's revision would tell the sender of another nothing, or that what it sent earlier was not done there.
+    if (documentId !== undefined && documentId !== this.documentId) return { ok: false, code: 'stale', message: '项目已切换', rev: -1 }
     const by = { actor: actorOf(principal), ...this.stepAccount(accountOf(principal)) }
-    const outcome = this.bus.execute({ command, args, ...by, ...(baseRev === undefined ? {} : { baseRev }) })
-    // Retrying an identical draft after a failed write produces no changes and hence no broadcast to save it.
+    const outcome = this.bus.execute({
+      command,
+      args,
+      ...by,
+      ...(baseRev === undefined ? {} : { baseRev }),
+      ...(id === undefined ? {} : { id }),
+    })
+    // A save sent again after a failed write changes nothing, so no broadcast has it written.
     if (command === 'film.save' && outcome.ok && this.#saved.state === 'failed') this.#saveDocument()
     return outcome
   }

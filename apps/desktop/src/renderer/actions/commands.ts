@@ -19,7 +19,7 @@ import { NEW_TEXT_MODE, type TextMode } from '@picreation/kernel/shared/text'
 import type { Preferences, Settings } from '@picreation/kernel/shared/api'
 import { PAGE_LINE } from '@picreation/kernel/shared/calls/logs'
 import type { Presence } from '@picreation/kernel/shared/auth'
-import type { Declined, UndoOutcome } from '@picreation/kernel/shared/calls/document'
+import type { Declined, Unsaved, UndoOutcome } from '@picreation/kernel/shared/calls/document'
 import type { Step } from '@picreation/kernel/shared/steps'
 import { cellName } from '@picreation/kernel/shared/sweep'
 import { tidyGrowing, tidyMoves, type Move, type TidyTarget } from '@picreation/kernel/shared/tidy'
@@ -154,7 +154,7 @@ export async function send(
   plugin?: string,
   baseRev?: number,
   documentId?: string,
-): Promise<Outcome | Declined> {
+): Promise<Outcome | Declined | Unsaved> {
   const request = { command, args, ...(baseRev === undefined ? {} : { baseRev }), ...(documentId === undefined ? {} : { documentId }) }
   const outcome = await noteSending(
     (plugin ? api.pluginExecute(plugin, request) : api.execute(request)).catch((error: unknown) => {
@@ -163,7 +163,7 @@ export async function send(
     }),
   )
   if (!outcome.ok && outcome.rev >= 0 && outcome.code !== 'declined' && !(outcome.code === 'stale' && baseRev !== undefined))
-    toast(explain(outcome))
+    toast(outcome.code === 'unsaved' ? outcome.message : explain(outcome))
   return outcome
 }
 
@@ -204,7 +204,7 @@ function writerName(clients: readonly Presence[], actor: Actor): string {
   return person?.name ?? '别人'
 }
 
-export const createdId = (outcome: Outcome | Declined): string | null => {
+export const createdId = (outcome: Outcome | Declined | Unsaved): string | null => {
   if (!outcome.ok) return null
   const result = outcome.result as { id?: unknown }
   return typeof result.id === 'string' ? result.id : null

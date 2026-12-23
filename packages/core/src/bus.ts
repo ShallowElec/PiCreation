@@ -40,6 +40,11 @@ export interface Invocation {
    * nobody edits what they have not seen, while edits elsewhere in the document since then do not get in the way.
    */
   baseRev?: number
+  /**
+   * Of the sender's making, for this one invocation. Whoever heard no answer sends the same again under it: had it been
+   * run, it is answered as it was then and changes nothing. A refusal is not kept, as nothing came of that.
+   */
+  id?: string
   /** A single-use approval for a command the actor may not run on its own; `BusOptions.authorize` checks it. */
   grant?: string
   /**
@@ -190,6 +195,9 @@ const TRAVELS = {
   redo: { id: 'redo', title: '重做', effect: 'destructive' },
 } as const
 
+/** How many invocations with an id are remembered: hours of several people's typing, for a page that is long without a connection. */
+const REMEMBERED = 10_000
+
 /** Runs every change to the project document: validates it, applies it, records it for undo and broadcasts it. */
 export class CommandBus {
   readonly #commands = new Map<string, CommandDef>()
@@ -216,6 +224,8 @@ export class CommandBus {
    * them they hold the newest write by anyone but any one sender, which a stale write names (`Outcome.by`).
    */
   readonly #writers = new Map<string, [Writer] | [Writer, Writer]>()
+  /** What was answered to the last invocations with an id that were run, by their actor and that id, the oldest first. */
+  readonly #answered = new Map<string, Outcome>()
   /** The answers of `#step`, until something they rest on changes. */
   readonly #steps = new Map<string, Step>()
   readonly #rules: Rules
@@ -287,6 +297,16 @@ export class CommandBus {
   }
 
   execute(invocation: Invocation): Outcome {
+    const { actor, id } = invocation
+    if (id === undefined) return this.#run(invocation)
+    const key = JSON.stringify([actor, id])
+    const outcome = this.#answered.get(key) ?? this.#run(invocation)
+    if (outcome.ok) this.#answered.set(key, outcome)
+    if (this.#answered.size > REMEMBERED) this.#answered.delete(this.#answered.keys().next().value!)
+    return outcome
+  }
+
+  #run(invocation: Invocation): Outcome {
     const command = this.#commands.get(invocation.command)
     if (!command) return this.#fail('unknown_command', `no command ${invocation.command}`)
     const parsed = command.args.safeParse(invocation.args)

@@ -119,16 +119,16 @@ function open({ scopes = ['view', 'edit'], dir = '/projects/tide' } = {}) {
   const troubles: ('no answer' | 'no news' | 'disk full')[] = []
   /** When the page sent each save. */
   const times: number[] = []
-  const saves = vi.spyOn(api, 'execute').mockImplementation(async ({ command, args, baseRev, documentId }) => {
+  const saves = vi.spyOn(api, 'execute').mockImplementation(async ({ command, args, baseRev, documentId, id }) => {
     times.push(Date.now())
     await reached
     if (!store.state.online) throw new Error('not connected')
-    if (documentId !== `start ${starts}`) return { ok: false, code: 'stale', rev: bus.rev, message: '' }
+    if (documentId !== `start ${starts}`) return { ok: false, code: 'stale', rev: -1, message: '' }
     const trouble = troubles.shift()
     if (trouble === 'no answer' || trouble === 'no news') store.set({ online: false })
-    const outcome = bus.execute({ command, args, actor: 'user', baseRev: baseRev! })
+    const outcome = bus.execute({ command, args, actor: 'user', baseRev: baseRev!, id: id! })
     if (trouble === 'no answer') throw new Error('connection lost')
-    return trouble === 'disk full' ? { ok: false, code: 'failed', rev: bus.rev, message: '' } : outcome
+    return trouble === 'disk full' && outcome.ok ? { ok: false, code: 'unsaved', rev: outcome.rev, message: '' } : outcome
   })
   others(() => twoEpisodes)
   let editor!: FilmEditor
@@ -239,7 +239,57 @@ it.each([
   const page = await asked()
   act(() => page.read().answer(whose, page.read().asked))
   await page.pass()
-  expect([page.shown()[0], page.kept()[0], page.read().status]).toEqual([words, words, 'saved'])
+  expect([page.shown(), page.kept(), page.read().status]).toEqual([[words, '起雾了'], [words, '起雾了'], 'saved'])
+})
+
+const script = { write: written, read: (film: Film) => storyIn(film).script }
+const picture = { write: (words: string) => pictured('s1', words), read: (film: Film) => storyIn(film).shots[0]!.action }
+
+/** A page where, of the words `inFront` of `rest`, someone else changed the same as the person there. */
+async function askedOf({ write, read }: typeof script, [was, mine, theirs]: [string, string, string], rest: string) {
+  const page = open()
+  page.others(write(was + rest))
+  const release = page.hold()
+  await page.edit(write(mine + rest))
+  await page.pass(400)
+  page.others(write(theirs + rest))
+  await release()
+  expect(page.read().asked).toHaveLength(1)
+  return { ...page, words: () => [read(page.read().film), read(page.stored())] }
+}
+const LIGHT: [string, string, string] = ['灯灭着', '灯亮着', '灯闪着']
+
+it.each([
+  ['one types on in the same field', picture, '，船来了', 'edit', '，船来了。雾起了'],
+  ['one types on in the next paragraph', script, '\n\n船来了。', 'edit', '\n\n船来了。雾起了。'],
+  ['the other writes on in the next paragraph', script, '\n\n船来了。', 'others', '\n\n船来了。远处有钟声。'],
+] as const)('gives up no other word for an answer when %s before it', async (_, field, rest, who, more) => {
+  for (const [whose, words] of [
+    ['mine', '灯亮着'],
+    ['theirs', '灯闪着'],
+  ] as const) {
+    const page = await askedOf(field, LIGHT, rest)
+    await page[who](field.write((who === 'edit' ? '灯亮着' : '灯闪着') + more))
+    await page.pass(2000)
+    expect(page.words()).toEqual(['灯亮着' + more, '灯闪着' + more])
+    act(() => page.read().answer(whose, page.read().asked))
+    await page.pass()
+    expect([page.words(), page.read().status]).toEqual([[words + more, words + more], 'saved'])
+  }
+})
+
+it('shows in the question what one types into the words it is about, and takes no answer to it as it was before', async () => {
+  const page = await askedOf(picture, ['灯灭着，船来了', '灯亮着，船来了', '雾很大'], '')
+  const [before] = page.read().asked
+  await page.edit(pictured('s1', '灯亮着，远处有钟声，船来了'))
+  await page.pass(2000)
+  expect(page.read().asked.map(({ clash }) => [clash.mine, clash.theirs])).toEqual([['灯亮着，远处有钟声，船来了', '雾很大']])
+  act(() => page.read().answer('theirs', [before!]))
+  await page.pass()
+  expect([page.words(), page.read().status]).toEqual([['灯亮着，远处有钟声，船来了', '雾很大'], 'conflict'])
+  act(() => page.read().answer('mine', page.read().asked))
+  await page.pass()
+  expect([page.words()[1], page.read().status]).toEqual(['灯亮着，远处有钟声，船来了', 'saved'])
 })
 
 it('brings back what was given up for the others’', async () => {
@@ -269,6 +319,40 @@ it.each(['no answer', 'no news'] as const)(
     expect([storyIn(page.stored()).script, page.read().status, page.troubles]).toEqual(['灯塔亮了。渡轮', 'saved', []])
   },
 )
+
+it.each<[string, (page: ReturnType<typeof open>) => void, string]>([
+  ['writes on both sides of it', (page) => page.others(written('夜里，灯塔亮了。大船来了。')), '夜里，灯塔亮了。大船来了。'],
+  ['deletes it again', (page) => page.others(written('灯塔亮了。')), '灯塔亮了。'],
+])('has once what the project took without saying so, or could not write to its file, when another %s', async (_, meanwhile, words) => {
+  for (const [trouble, status, shown] of [
+    ['no answer', 'offline', '灯塔亮了。船来了。'],
+    ['disk full', 'failed', words],
+  ] as const) {
+    const page = open()
+    page.troubles.push(trouble)
+    await page.edit(written('灯塔亮了。船来了。'))
+    await page.pass(400)
+    expect([storyIn(page.stored()).script, page.read().status]).toEqual(['灯塔亮了。船来了。', status])
+    meanwhile(page)
+    expect(storyIn(page.read().film).script).toBe(shown)
+    page.connect()
+    await page.pass(2000)
+    expect([storyIn(page.read().film).script, storyIn(page.stored()).script, page.read().status]).toEqual([words, words, 'saved'])
+  }
+})
+
+it('sends a save again while text is being composed, without any of it', async () => {
+  const page = open()
+  page.troubles.push('disk full')
+  await page.edit(written('灯塔亮了。船'))
+  await page.pass(400)
+  heard.get('compositionstart')!({ target: { isConnected: true } })
+  await page.edit(written('灯塔亮了。船lai'))
+  await page.pass(2000)
+  const [first, second] = page.saves.mock.calls.map(([request]) => request)
+  expect([page.saves.mock.calls.length, second]).toEqual([2, first])
+  heard.get('compositionend')!({})
+})
 
 it.each([
   ['the project', () => undefined],

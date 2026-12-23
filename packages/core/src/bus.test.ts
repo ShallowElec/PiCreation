@@ -381,6 +381,28 @@ describe('CommandBus', () => {
     expect(stale).toEqual({ ok: false, code: 'stale', message: expect.any(String), rev: 1 + writers.length, ...(by ? { by } : {}) })
   })
 
+  it('runs an invocation sent again under its id once, and answers it as the first time, whatever came after it', () => {
+    const { bus, run, create } = setup()
+    const a = create()
+    const prompted = () => run('node.setParams', { id: a, params: { prompt: 'fox' } }, { id: 'save-1', baseRev: 1 })
+    const first = prompted()
+    run('node.setParams', { id: a, params: { prompt: 'a red fox' } }, { actor: 'agent:x' })
+    expect([prompted(), first]).toEqual([first, { ok: true, result: undefined, rev: 2 }])
+    expect([bus.rev, bus.document.nodes[a]?.params]).toEqual([3, { prompt: 'a red fox' }])
+  })
+
+  it.each([
+    ['the first was refused', 'user', { ok: false, code: 'stale' }],
+    ['it is another person’s id', 'user:p2', { ok: true }],
+  ] as const)('runs an invocation whose id came before when %s', (_, actor, answer) => {
+    const { bus, run, create } = setup()
+    const a = create()
+    const prompted = (prompt: string, from: Invocation['actor'], baseRev?: number) =>
+      run('node.setParams', { id: a, params: { prompt } }, { id: 'save-1', actor: from, ...(baseRev === undefined ? {} : { baseRev }) })
+    expect(prompted('fox', actor, answer.ok ? undefined : 9)).toMatchObject(answer)
+    expect([prompted('owl', 'user').ok, bus.document.nodes[a]?.params]).toEqual([true, { prompt: 'owl' }])
+  })
+
   it('previews the later writes an undo keeps or deletes without changing the document', () => {
     const { bus, run, create } = setup()
     const agent = { actor: 'agent:s1', turn: 't1', turnLabel: 'Agent：换成夜景' } as const

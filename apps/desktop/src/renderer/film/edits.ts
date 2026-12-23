@@ -44,10 +44,24 @@ interface Write {
   /** The record without the edit. */
   base: Held
   mine: Held
-  /** `base` with what was sent of the edit, one for each time that nobody answered whether the project has it. */
-  sent: Held[]
+  /** What stood there as these were made on it: `base`, but where others changed the same and the person is to say. */
+  was: Held
+  /** `base` with what was sent of the edit. */
+  sent?: Held
   /** The same with what of it would be sent now. */
   next?: Held
+}
+
+/** A save on its way. Sent again it is the same, so that the answer tells of whichever of them came through. */
+interface Flight {
+  id: string
+  baseRev: number
+  /** The revision the project has it since, once that was answered. */
+  rev?: number
+  /** Whether the project's file has it too. */
+  stored?: boolean
+  /** Whether its kernel is gone. */
+  over?: boolean
 }
 
 export interface Edit {
@@ -57,11 +71,13 @@ export interface Edit {
   due: number
   /** When the typing it is of began, if it is of any. */
   since?: number
-  /** The revision it is in the project at, while the page has not taken that in. */
-  landed?: number
+  /** Set while it is on its way, and until the page shows what came of it: it stays as it was sent. */
+  flight?: Flight
   /** Where others changed the same since: the person is to say what stands there. */
   clashes?: Asked[]
-  /** What of it can be saved; none while all of it waits for the person. */
+  /** The records in which something of it meets what an earlier edit waits for, and waits with it. */
+  met?: ReadonlySet<string>
+  /** What of it can be saved; none while all of it waits for the person, or for what comes of an edit before it. */
   goes?: FilmEdit
 }
 
@@ -71,9 +87,8 @@ export interface Asked {
   clash: Clash
 }
 
-const isSent = ({ writes }: Edit): boolean => [...writes.values()].some(({ sent }) => sent.length > 0)
 /** Whether something of `edit` can be saved, or was sent without an answer. */
-export const canGo = (edit: Edit): boolean => !!edit.goes && (edit.goes.put.length + edit.goes.remove.length > 0 || isSent(edit))
+export const canGo = ({ goes }: Edit): boolean => !!goes && goes.put.length + goes.remove.length > 0
 
 /** An edit made anew on another version of a record. */
 interface Placed {
@@ -140,12 +155,74 @@ function alike(on: Held, mine: Held, theirs: Held): Held[] {
 }
 
 /**
+ * Makes what turned `on` into `write.mine` anew on `now`. What came in since the last time first goes into all of it
+ * alike, but for the place the person is asked about: else it would count as the others' answer there, words of one's own
+ * that were saved meanwhile among them. `on` is given the version of `write.base` that has it.
+ */
+function carry(id: string, write: Write, on: (stands: Held) => Held, now: Held, answer?: Answer<Clash>): Placed {
+  const stands = place(id, write.was, now, write.base).held
+  if (equal(stands, now)) return place(id, on(stands), write.mine, now, answer)
+  const { base, shown } = place(id, on(stands), write.mine, stands)
+  return place(id, base, shown, now, answer)
+}
+
+/** One's own deletion of what others changed, which the person is asked about as a whole. */
+const isDeletion = ({ clash }: Asked): boolean => clash.path.length === 0 && clash.mine === undefined
+
+/**
+ * Has an edit that asks something take in a later one that changes what it asks about, with those that one was made
+ * after: they wait for the same answer, so the person is to see them. Whether there was one.
+ */
+function gather(edits: Edit[]): boolean {
+  for (const [first, edit] of edits.entries()) {
+    const { flight, clashes = [], writes } = edit
+    if (flight || clashes.some(isDeletion)) continue
+    const last = edits.findLastIndex(({ met }, i) => i > first && clashes.some(({ id }) => met?.has(id)))
+    const [later, records] = [[] as Edit[], new Set<string>()]
+    for (const one of edits.slice(first + 1, last + 1).reverse()) {
+      const ids = [...one.writes.keys()]
+      if (later.length && !ids.some((id) => records.has(id))) continue
+      later.unshift(one)
+      for (const id of ids) records.add(id)
+    }
+    if (!later.length || later.some((one) => one.flight)) continue
+    for (const one of later) {
+      for (const [id, write] of one.writes) {
+        const had = writes.get(id)
+        if (had) had.mine = place(id, write.base, write.mine, had.mine).shown
+        else writes.set(id, write)
+      }
+      edit.due = Math.max(edit.due, one.due)
+      edits.splice(edits.indexOf(one), 1)
+    }
+    return true
+  }
+  return false
+}
+
+/**
  * Makes `edits`, the oldest first, anew on the film `nodes` hold at revision `rev`, each on what those before it make of
  * it. Takes out those of which nothing is left, and returns what the rest make of the records they write.
  */
-export function lay(edits: Edit[], nodes: Nodes, rev: number, answer: Answer = () => undefined): Map<string, Held> {
+export function lay(edits: Edit[], nodes: Nodes, rev: number, answer?: Answer): Map<string, Held> {
+  let shown = layOnce(edits, nodes, rev, answer)
+  while (gather(edits)) shown = layOnce(edits, nodes, rev)
+  // What is asked says what stands on the screen, which later edits have a part in.
+  for (const { flight, writes, clashes = [] } of edits)
+    for (const one of flight ? [] : clashes) {
+      const { base, mine, was } = writes.get(one.id)!
+      const now = shown.get(one.id)
+      const same = now !== mine && place(one.id, base, now, was).clashes.find((clash) => isSame({ id: one.id, clash }, one))
+      if (same) one.clash = { ...one.clash, mine: same.mine }
+    }
+  return shown
+}
+
+function layOnce(edits: Edit[], nodes: Nodes, rev: number, answer: Answer = () => undefined): Map<string, Held> {
   /** The records with all edits so far made on them, and with what can be saved of those. */
   const [shown, saved] = [new Map<string, Held>(), new Map<string, Held>()]
+  /** The records in which nobody knows yet whether the project has what an edit so far made of them. */
+  const unsure = new Set<string>()
   /** What the project has where `writes` are the first to change it. */
   const first = (id: string, writes: Edit['writes']): Held => {
     const { base, mine } = writes.get(id)!
@@ -157,29 +234,43 @@ export function lay(edits: Edit[], nodes: Nodes, rev: number, answer: Answer = (
     return !episode || writes.get(filmId('episode', episode))?.mine || isThere(nodes) || equal(base, itself) ? itself : undefined
   }
   const left = edits.filter((edit) => {
-    const landed = edit.landed !== undefined && edit.landed <= rev
-    if (landed) delete edit.landed
-    const steps = new Map<string, { from: Held; to: Held }>()
-    let waits = false
-    edit.clashes = []
-    const firsts = [...edit.writes.keys()].flatMap((id) => (shown.has(id) ? [] : [[id, first(id, edit.writes)] as const]))
+    const { flight, writes } = edit
+    const [clashes, met]: [Asked[], Set<string>] = [[], new Set()]
+    const firsts = [...writes.keys()].flatMap((id) => (shown.has(id) ? [] : [[id, first(id, writes)] as const]))
     for (const [id, params] of firsts) for (const records of [shown, saved]) records.set(id, params)
-    for (const [id, write] of edit.writes) {
+    let waits = [...writes.keys()].some((id) => unsure.has(id))
+    const isHere = flight?.rev === undefined ? undefined : flight.rev <= rev
+    if (flight && !flight.over && !(flight.stored && isHere)) {
+      for (const [id, write] of writes) {
+        // It stays as it was sent, but for an answer, which is about what stood there then.
+        const { base, shown: mine, clashes: asked } = place(id, write.base, write.mine, write.was, (clash) => answer({ id, clash }))
+        Object.assign(write, { base, mine, sent: place(id, write.base, write.sent, base).shown })
+        clashes.push(...asked.map((clash) => ({ id, clash })))
+        // Until it is known, what stands there tells best whether that has it: only the screen goes by it.
+        const on = (stands: Held) => (isHere === undefined ? (origin([base, write.sent], stands) as Held) : isHere ? write.sent : base)
+        shown.set(id, carry(id, write, on, shown.get(id)).shown)
+        unsure.add(id)
+      }
+      edit.clashes = clashes
+      return true
+    }
+    if (waits) for (const id of writes.keys()) unsure.add(id)
+    const steps = new Map<string, { from: Held; to: Held }>()
+    for (const [id, write] of writes) {
       const [before, from] = [shown.get(id), saved.get(id)]
-      // Without an answer to it, what stands there tells whether the project has what was sent.
-      const on = landed ? write.sent.at(-1) : (origin([write.base, ...write.sent], before) as Held)
-      const placed = place(id, on, write.mine, before, (clash) => answer({ id, clash }))
-      const again = (version: Held) => place(id, on, version, placed.base).shown
-      write.base = landed ? placed.base : again(write.base)
-      write.sent = landed ? [] : write.sent.map(again)
-      write.mine = placed.shown
-      edit.clashes.push(...placed.clashes.map((clash) => ({ id, clash })))
+      // The answer to a save whose kernel is gone never comes: what stands there has to tell.
+      const on = (stands: Held) => (!flight ? write.base : flight.stored ? write.sent : (origin([write.base, write.sent], stands) as Held))
+      const placed = carry(id, write, on, before, (clash) => answer({ id, clash }))
+      clashes.push(...placed.clashes.map((clash) => ({ id, clash })))
       const next = place(id, placed.base, placed.shown, from)
-      write.next = next.goes
+      if (next.clashes.length > placed.clashes.length) met.add(id)
+      writes.set(id, { base: placed.base, mine: placed.shown, was: before, next: next.goes })
       waits ||= next.waits
       steps.set(id, { from, to: next.held })
       shown.set(id, placed.shown)
     }
+    Object.assign(edit, { clashes, met })
+    delete edit.flight
     delete edit.goes
     if (!waits) {
       edit.goes = { put: [], remove: [] }
@@ -191,7 +282,7 @@ export function lay(edits: Edit[], nodes: Nodes, rev: number, answer: Answer = (
         else edit.goes.remove.push(id)
       }
     }
-    return isSent(edit) || [...edit.writes.values()].some(({ base, mine }) => !equal(base, mine))
+    return [...writes.values()].some(({ base, mine }) => !equal(base, mine))
   })
   edits.splice(0, edits.length, ...left)
   return shown
@@ -250,7 +341,7 @@ export function join(edits: readonly Edit[], next: Edit): Edit | undefined {
       const [had, places] = [changed(write.base, write.mine), changed(write.mine, mine)]
       return had && places && apart ? [...places].map(([at, values]) => had.has(at) && meets(had.get(at)!, values)) : [true, false]
     })
-    if (again.every(Boolean) && !isSent(edit) && (edit === edits.at(-1) || edit.clashes?.length)) {
+    if (again.every(Boolean) && !edit.flight && (edit === edits.at(-1) || edit.clashes?.length)) {
       for (const { write, mine } of made) write!.mine = mine
       return edit
     }
@@ -273,18 +364,19 @@ export const madeOn = (id: string, on: Held, mine: Held, now: Held): Held => pla
 const isSame = (a: Asked, b: Asked): boolean => a.id === b.id && equal(a.clash.path, b.clash.path) && equal(a.clash.theirs, b.clash.theirs)
 
 /**
- * Has `whose` value stand at the clashes `asked`, as far as they still are. What one did later to the same goes the same
- * way, and to anything else around it stands: it was made on one's own value and now meets the others', which is no
- * question. To let others have what one deleted is to delete nothing: the rest that went with it would else stay gone.
+ * Has `whose` value stand at the clashes `asked`, as far as they still are. What one did later to the same and was not
+ * shown in the question becomes one of its own; to anything else around it, it stands: it was made on one's own value and
+ * now meets the others', which is no question. To let others have what one deleted is to delete nothing: the rest that
+ * went with it would else stay gone.
  */
 export function settle(edits: Edit[], nodes: Nodes, rev: number, asked: readonly Asked[], whose: 'mine' | 'theirs'): Map<string, Held> {
   const isIn = (all: readonly Asked[], clash: Asked) => all.some((one) => isSame(one, clash) && equal(one.clash.base, clash.clash.base))
-  const isDeletion = ({ clash }: Asked) => clash.path.length === 0 && clash.mine === undefined
   const others = edits.flatMap(({ clashes }) => clashes ?? []).filter((clash) => !isIn(asked, clash))
+  const isThere = (a: Asked, b: Asked) => a.id === b.id && equal(a.clash.path, b.clash.path)
   const left = edits.filter((edit) => whose === 'mine' || !edit.clashes?.some((clash) => isDeletion(clash) && isIn(asked, clash)))
   edits.splice(0, edits.length, ...left)
   return lay(edits, nodes, rev, (clash) => {
-    if (isIn(others, clash)) return undefined
-    return asked.some((one) => isSame(one, clash)) ? whose : 'mine'
+    if (isIn(asked, clash)) return whose
+    return [...others, ...asked].some((one) => isThere(one, clash)) ? undefined : 'mine'
   })
 }
