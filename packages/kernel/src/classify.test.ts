@@ -171,6 +171,11 @@ describe('classifyFile', () => {
     expect(await classifyFile(file, [], BASIC, NONE)).toMatchObject({ kind: 'lora', architecture: 'sdxl' })
   })
 
+  it.each(['flux-2-klein-4b', 'flux.2-dev', 'flux2'])('takes a model whose metadata calls it %s for Flux.2, not Flux', async (said) => {
+    const file = await safetensors('m.safetensors', ['double_blocks.0.img_attn.qkv.weight'], { 'modelspec.architecture': said })
+    expect(await classifyFile(file, [], familyOrder(BUILT_IN), NONE)).toMatchObject({ architecture: 'flux2' })
+  })
+
   it('lets a plugin’s rule name what no family knows', async () => {
     const file = await safetensors('m.safetensors', ['moss.blocks.0.attn.weight'])
     expect(await classifyFile(file, [{ kind: 'model', architecture: 'moss-image', tensors: ['moss.blocks'] }], BASIC, NONE)).toMatchObject({

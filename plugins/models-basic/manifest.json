@@ -50,6 +50,7 @@
         "kind": "image",
         "before": "flux",
         "signature": ["double_stream_modulation_img.lin.weight"],
+        "metadata": ["flux-2", "flux.2", "flux2"],
         "usualParts": true
       },
       {
