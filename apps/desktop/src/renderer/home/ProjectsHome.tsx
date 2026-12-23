@@ -6,6 +6,7 @@
  */
 import type { ProjectSummary } from '@picreation/kernel/shared/api'
 import { BUNDLE_EXTENSION } from '@picreation/kernel/shared/calls/bundle'
+import { filmUnderWay } from '@picreation/kernel/shared/filmExport'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import * as act from '../actions'
 import { ACTION_MS } from '../actions/projects'
@@ -347,7 +348,7 @@ export function ProjectsHome({ store }: { store: Store }) {
     (s) =>
       [...s.runs.values()].some((run) => run.state === 'running' || (run.state === 'queued' && !run.paused)) ||
       !!s.agent?.running.length ||
-      s.filmJob?.state === 'running',
+      filmUnderWay(s.filmJob),
   )
   const held = hosting ? '先结束协作' : atWork ? '先停止进行中的任务' : undefined
 

@@ -429,6 +429,7 @@ it.each<[string, (store: Store) => void, string]>([
   ],
   ['the agent works on it', (store) => store.set({ agent: { running: [{}] } as AgentState }), '先停止进行中的任务'],
   ['its film is being exported', (store) => store.set({ filmJob: { state: 'running' } as FilmJob }), '先停止进行中的任务'],
+  ['its film waits for others on its server', (store) => store.set({ filmJob: { state: 'queued' } as FilmJob }), '先停止进行中的任务'],
 ])('keeps the open project, and says what to do first, while %s', async (_, holding, why) => {
   vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true }), harbor])
   const open = vi.spyOn(api, 'openProject').mockResolvedValue(null)
