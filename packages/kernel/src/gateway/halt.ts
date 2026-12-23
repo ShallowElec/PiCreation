@@ -5,9 +5,11 @@
  * it tells the worker, whose idle shutdown does (`idleShutdown.ts`).
  *
  * The cap counts what the machine cost since it started, `rate` an hour, or its hours. Five minutes before it the
- * worker's queue is closed, starting and taking no job, and every project's pages are told when the machine goes; at
- * the cap the worker shuts it down as soon as no job runs, the jobs waiting kept for when it starts again. Meanwhile the worker shuts it down after `idleMinutes` with nothing under way, which a
- * person working at a page puts off as their job would, unless `idleShutdown` is false: then only the cap shuts it down.
+ * worker's queue is closed, starting and taking no job, as are the turns to export a film, and every project's pages are
+ * told when the machine goes; at the cap the worker shuts it down as soon as no job runs, the jobs waiting kept for when
+ * it starts again. Meanwhile the worker shuts it down after `idleMinutes` with nothing under way, which a person working
+ * at a page puts off as their job would, unless `idleShutdown` is false: then only the cap shuts it down. A film being
+ * made, which the worker knows nothing of, keeps the machine on past either, as a job there does.
  */
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -21,6 +23,8 @@ const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 /** How long before the cap the queue is closed and pages are told. */
 const WARN_MS = 5 * MINUTE
+/** How long a look at a film being made keeps the machine on at least; the gateway looks each minute. */
+const FILM_MS = 3 * MINUTE
 /** As the machine's idle minutes are when its owner set none. */
 const IDLE_MINUTES = 15
 /** The longest timer waited on at once; a cap further off is looked at again then, as a timer longer than ~24 days fires at once. */
@@ -71,8 +75,10 @@ export interface HaltDeps {
   settings: GatewayFile
   /** Makes a call of the worker's as its admin. */
   call<T>(name: string, args: unknown[]): Promise<T>
+  /** How many films are being made. */
+  films(): number
   now(): number
-  /** The machine shuts down at `at`: every kernel tells its pages. */
+  /** The machine shuts down at `at`: every kernel tells its pages, and no other film is exported. */
   closing(at: number): void
   log(line: string): void
 }
@@ -84,7 +90,7 @@ export class HaltRule {
   /** When the cap is reached, on the gateway's clock; null without one. */
   #capAt: number | null = null
   #timer: NodeJS.Timeout | undefined
-  /** The queue was closed and pages told; the idle time is no longer put off. */
+  /** The queue was closed and pages told; no page's call puts off the idle time any more. */
   #warned = false
   #shut = false
   /** When the worker shuts the machine down if nothing comes first, as it last said; null while it will not. */
@@ -111,6 +117,8 @@ export class HaltRule {
     if (ms === null) return
     const { bootedAt, now } = await this.#d.call<WorkerHello>('workerHello', [])
     this.#capAt = this.#d.now() + ms - (now - bootedAt)
+    // One started again past the cap shuts the machine down as soon as it is told to, and has not heard of the films yet.
+    if (this.#d.films()) await this.#d.call('idleKeep', [FILM_MS / MINUTE])
     this.#tick()
   }
 
@@ -125,19 +133,38 @@ export class HaltRule {
    */
   activity(): void {
     const now = this.#d.now()
-    const shutdownAt = this.#shutdownAt
-    if (this.#warned || shutdownAt === null || now - this.#keptAt < MINUTE) return
-    const until = Math.min(now + this.#idleMinutes * MINUTE, this.#capAt === null ? Infinity : this.#capAt - WARN_MS)
-    const minutes = Math.min(Math.floor((until - shutdownAt) / MINUTE), 24 * 60)
-    if (minutes < 1) return
-    this.#keptAt = now
-    // As the worker keeps it on: from when it would have shut down, or from now if that is past.
-    this.#shutdownAt = Math.max(shutdownAt, now) + minutes * MINUTE
-    this.#d.call('idleKeep', [minutes]).catch((error: unknown) => this.#d.log(`could not keep the machine on: ${String(error)}`))
+    if (this.#warned || this.#shutdownAt === null || now - this.#keptAt < MINUTE) return
+    this.#keep(now, this.#idleEnd(now))
+  }
+
+  /**
+   * A film is being made, as the gateway sees each minute: the machine stays on as after a page's call, and past the
+   * warning and the cap for as long as it is made. The worker is told also while it has no shutdown ahead, as its last
+   * job may end, or the cap come, before the next look.
+   */
+  filming(): void {
+    const now = this.#d.now()
+    this.#keep(now, Math.max(this.#idleEnd(now), now + FILM_MS))
   }
 
   close(): void {
     clearTimeout(this.#timer)
+  }
+
+  /** When the idle minutes from `now` are over, or the warning before the cap comes. */
+  #idleEnd(now: number): number {
+    return Math.min(now + this.#idleMinutes * MINUTE, this.#capAt === null ? Infinity : this.#capAt - WARN_MS)
+  }
+
+  /** Has the worker keep the machine on until `until`, to the minute. */
+  #keep(now: number, until: number): void {
+    // As the worker counts: from when it would have shut down, or from now if that is past.
+    const from = Math.max(this.#shutdownAt ?? 0, now)
+    const minutes = Math.min(Math.floor((until - from) / MINUTE), 24 * 60)
+    if (minutes < 1) return
+    this.#keptAt = now
+    if (this.#shutdownAt !== null) this.#shutdownAt = from + minutes * MINUTE
+    this.#d.call('idleKeep', [minutes]).catch((error: unknown) => this.#d.log(`could not keep the machine on: ${String(error)}`))
   }
 
   #tick(): void {

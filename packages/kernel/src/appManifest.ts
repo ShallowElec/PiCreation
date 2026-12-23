@@ -10,12 +10,11 @@ import { API_VERSION, type Manifest } from '@picreation/plugin-api'
 import type { NodeTypeDef } from './nodeTypes'
 import { MIN_FFMPEG, MIN_PYTHON } from './runtimes'
 import { APP_COMMANDS, APP_DETAIL_SECTIONS, APP_KEYBINDINGS, APP_MENUS } from './shared/appContributions'
+import { filmRecords, filmTypeNames, restateStarts, shownRecord } from './shared/film'
 import { FRAME, frameParamsSchema } from './shared/frame'
 import { IMAGE, imageParamsSchema, OUT, sockets } from './shared/image'
-import { APP, FILM } from './shared/nodeTypes'
-import { filmSchema } from './shared/film'
+import { APP, FILM_TYPES } from './shared/nodeTypes'
 import { VIEW, viewParamsSchema } from './shared/savedView'
-import { STORY, storySchema } from './shared/story'
 import { NOTE, TEXT, TEXT_OUT, textParamsSchema } from './shared/text'
 
 /** What the app's own node types hold and which lines they take; the kernel registers them before any plugin's. */
@@ -24,8 +23,15 @@ export const APP_NODE_TYPES: NodeTypeDef[] = [
   { type: FRAME, name: '画框', version: 1, params: frameParamsSchema, sockets: { in: [], out: [] } },
   { type: TEXT, name: '提示词片段', version: 1, params: textParamsSchema, sockets: { in: [], out: [TEXT_OUT] } },
   { type: NOTE, name: '便签', version: 1, params: textParamsSchema, sockets: { in: [], out: [] } },
-  { type: STORY, name: '剧本与分镜', version: 1, params: storySchema, sockets: { in: [], out: [] } },
-  { type: FILM, name: '影片', version: 1, params: filmSchema, sockets: { in: [], out: [] } },
+  ...FILM_TYPES.map((type) => ({
+    type,
+    name: filmTypeNames[type],
+    version: 1,
+    params: filmRecords[type],
+    sockets: { in: [], out: [] },
+    ...(type === 'cut' ? { basis: 'fps', restate: restateStarts } : {}),
+    shown: shownRecord,
+  })),
   { type: VIEW, name: '视图', version: 1, params: viewParamsSchema, sockets: { in: [], out: [] } },
 ]
 
@@ -45,7 +51,10 @@ export const APP_MANIFEST: Manifest = {
         id: 'ffmpeg',
         name: 'FFmpeg',
         purpose: `编码视频和生成视频封面，视频模型需要它。本机的 FFmpeg 需要 ${MIN_FFMPEG} 或更高版本。`,
-        licence: '应用下载的是 FFmpeg 的 LGPL 3.0 构建（BtbN/FFmpeg-Builds），不含 GPL 组件，源代码见 ffmpeg.org。',
+        licence:
+          process.platform === 'darwin'
+            ? '应用内置的是 FFmpeg 的 LGPL 2.1 构建，不含 GPL 组件，源代码与安装包在同一发布页。'
+            : '应用下载的是 FFmpeg 的 LGPL 3.0 构建（BtbN/FFmpeg-Builds），不含 GPL 组件，源代码见 ffmpeg.org。',
       },
       { id: 'cuda-12', name: 'cuBLAS', purpose: 'GPU 矩阵运算库，使用系统 CUDA 的引擎（system-cuda 版）需要它。' },
       { id: 'cuda-13', name: 'cuBLAS', purpose: 'GPU 矩阵运算库，使用系统 CUDA 的引擎（system-cuda 版）需要它。' },

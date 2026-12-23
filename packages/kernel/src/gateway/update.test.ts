@@ -143,7 +143,8 @@ it('the gateway stopping for an update pauses the queue and waits until no job r
   vi.useFakeTimers({ now: 0 })
   const { calls, call } = worker(60_000)
   let finished = false
-  void finishJobs(call, true, () => undefined).then(() => (finished = true))
+  const films = () => 0
+  void finishJobs(call, films, true, () => undefined).then(() => (finished = true))
 
   await vi.advanceTimersByTimeAsync(55_000)
   expect(finished).toBe(false)
@@ -152,25 +153,42 @@ it('the gateway stopping for an update pauses the queue and waits until no job r
   expect(calls[0]).toBe('queuePause')
 })
 
-it('--now stops without waiting for the job running', async () => {
+it.each([
+  ['runs no job', worker(0).call],
+  ['does not answer', () => Promise.reject(new Error('fetch failed'))],
+])('the gateway stopping for an update waits until no film is made, also while the worker %s', async (_, call) => {
+  vi.useFakeTimers({ now: 0 })
+  let finished = false
+  const films = () => (Date.now() < 60_000 ? 1 : 0)
+  void finishJobs(call, films, true, () => undefined).then(() => (finished = true))
+
+  await vi.advanceTimersByTimeAsync(55_000)
+  expect(finished).toBe(false)
+  await vi.advanceTimersByTimeAsync(10_000)
+  expect(finished).toBe(true)
+})
+
+it('--now stops without waiting for the job running or the film being made', async () => {
   const { calls, call } = worker(Infinity)
 
-  await finishJobs(call, false, () => undefined)
+  const films = () => 1
+  await finishJobs(call, films, false, () => undefined)
   expect(calls).toEqual(['queuePause'])
 })
 
-it('the gateway stops for an update after 10 minutes with a job still running', async () => {
+it('the gateway stops for an update after 10 minutes with a job still running and a film still being made', async () => {
   vi.useFakeTimers({ now: 0 })
   const { call } = worker(Infinity)
   const lines: string[] = []
   let finished = false
-  void finishJobs(call, true, (line) => lines.push(line)).then(() => (finished = true))
+  const films = () => 1
+  void finishJobs(call, films, true, (line) => lines.push(line)).then(() => (finished = true))
 
   await vi.advanceTimersByTimeAsync(9 * 60_000)
   expect(finished).toBe(false)
   await vi.advanceTimersByTimeAsync(2 * 60_000)
   expect(finished).toBe(true)
-  expect(lines).toEqual([expect.stringContaining('1 jobs still running')])
+  expect(lines).toEqual([expect.stringContaining('2 jobs still running')])
 })
 
 const asking = (request: Partial<UpdateRequest> = {}) =>

@@ -45,7 +45,10 @@ export function useWheel({ view, store, rootRef, focusStep, projectsRef, local }
     let resting = 0
     let last = -Infinity
     let mouse = false
-    /** When zooming out at the smallest zoom began in this gesture; `pulled` once it took the canvas to the library. */
+    /**
+     * When zooming out at the smallest zoom began in this gesture; `pulled` once it took the canvas to the library, or
+     * left a focus view.
+     */
     let pull: number | null = null
     let pulled = false
     const wheel = (e: WheelEvent) => {
@@ -57,14 +60,16 @@ export function useWheel({ view, store, rootRef, focusStep, projectsRef, local }
       }
       last = e.timeStamp
       if (e.target instanceof Element && e.target.closest(OWN_WHEEL)) return
-      // The first-run map, taller than a small window has room for, scrolls under the wheel to what it holds below; a
-      // pinch still zooms the canvas, as it would zoom the page.
-      const map = e.target instanceof Element ? e.target.closest('.first-run') : null
-      if (map && map.scrollHeight > map.clientHeight && !e.ctrlKey && !e.metaKey) return
-      // So do the words of the text selected when they run past its card. Any other card's leave the wheel to the
-      // canvas, so moving round the canvas never stops at a card the pointer happens to cross.
+      // What an empty canvas starts with, taller than a small window has room for, scrolls under the wheel to what it
+      // holds below; a pinch still zooms the canvas, as it would zoom the page.
+      const start = e.target instanceof Element ? e.target.closest('.starters') : null
+      if (start && start.scrollHeight > start.clientHeight && !e.ctrlKey && !e.metaKey) return
+      // So do the words of a first picture that run past their field, and of the text selected past its card. Any other
+      // card's leave the wheel to the canvas, so moving round the canvas never stops at a card the pointer happens to cross.
       const words =
-        e.target instanceof Element ? e.target.closest('.card2d.text.selected .card2d-words > *, .prompt-full-preview, .said-text') : null
+        e.target instanceof Element
+          ? e.target.closest('.start-words, .card2d.text.selected .card2d-words > *, .prompt-full-preview, .said-text')
+          : null
       if (words && words.scrollHeight > words.clientHeight && !e.ctrlKey && !e.metaKey) return
       // Comparing zooms the compared pictures, and reviewing covers the canvas: either way the canvas behind stays where it was.
       if (e.target instanceof Element && e.target.closest('.compare, .review')) {
@@ -77,7 +82,10 @@ export function useWheel({ view, store, rootRef, focusStep, projectsRef, local }
       if (view.open) {
         // In focus the wheel travels through the cards, and pinching out leaves it.
         if (zoom) {
-          if (e.deltaY > 0) view.closeDepth()
+          if (e.deltaY > 0) {
+            view.closeDepth()
+            pulled = true
+          }
           return
         }
         // One card per flick: a card takes a moment to change places, and a trackpad keeps sending after the fingers lift.
@@ -91,7 +99,8 @@ export function useWheel({ view, store, rootRef, focusStep, projectsRef, local }
         return
       }
       travel = 0
-      // The rest of the gesture that pulled the canvas out to the library lets the flight out play.
+      // The rest of the gesture that pulled the canvas out to the library lets the flight out play, and that of a pinch
+      // that left a focus view leaves the canvas where it landed.
       if (pulled) return
       const out = (zoom || (mouse && store.state.preferences.wheel === 'zoom')) && e.deltaY > 0
       if (out && !projectsRef.current.shown && view.camera.z <= MIN_ZOOM * 1.01) {

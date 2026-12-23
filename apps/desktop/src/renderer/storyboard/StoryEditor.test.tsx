@@ -1,12 +1,10 @@
-import type { Session } from '@picreation/kernel/shared/api'
-import { activeEpisode, emptyFilm, filmSchema } from '@picreation/kernel/shared/film'
-import { FILM } from '@picreation/kernel/shared/nodeTypes'
-import { STORY } from '@picreation/kernel/shared/story'
+import { thumbUrl, type Session } from '@picreation/kernel/shared/api'
+import { filmEdit, filmPlace, openFilm, readFilm, type Episode, type Film, type FilmEdit } from '@picreation/kernel/shared/film'
 import { useState, type ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
 import { api } from '../bridge'
-import { Store } from '../store'
+import { Store, useStore } from '../store'
 import type { Shot } from './plan'
 import type { StoryDraft, StoryShot } from './draft'
 import { findSourceRange, isSourceChanged, resolveShotMedia, shotRefStatus, StoryEditor } from './StoryEditor'
@@ -51,10 +49,12 @@ const draftHarness = vi.hoisted(() => ({
 
 vi.mock('./draft', () => ({
   newShot: (fields?: Partial<Shot>) => makeShot(fields),
-  useStory: () => {
+  useStory: (store: Store) => {
     const [plan, setPlan] = useState<StoryDraft>(() => draftHarness.initial)
+    const doc = useStore(store, (s) => s.doc)
     draftHarness.latest = plan
     return {
+      film: openFilm(readFilm(doc.nodes).film, store.state.opened),
       plan,
       change: (next: StoryDraft | ((prev: StoryDraft) => StoryDraft)) =>
         setPlan((prev) => {
@@ -116,17 +116,31 @@ function storyStore(over: object = {}) {
   return store
 }
 
-function savedStoryDocument(title: string, script: string) {
-  const film = emptyFilm()
-  const episode = { ...film.episodes[0]!, id: 'episode-1', name: '第一场' }
-  return {
-    nodes: {
-      [STORY]: { type: STORY, params: { title, script, shots: [] } },
-      [FILM]: { type: FILM, params: { ...film, activeEpisode: episode.id, episodes: [episode] } },
-    },
-    edges: {},
-  }
+const { film: emptyFilm } = readFilm({})
+/** The nodes `edit` puts into a document. */
+const nodesOf = ({ put }: FilmEdit) =>
+  Object.fromEntries(put.map(({ id, params }) => [id, { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params }]))
+const storedFilm = (film: Film) => nodesOf(filmEdit(emptyFilm, film, {}, 1))
+
+/** Where the canvas was left, at a card and a shot, which what is shown on it next takes the place of. */
+const leftAt = { selected: new Set(['before']), focusShot: 's9' }
+
+function savedStoryDocument(title: string, script: string, over: Partial<Episode> = {}) {
+  const episode = { ...emptyFilm.episodes[0]!, name: '第一场', story: { title, script, shots: [] }, ...over }
+  return { nodes: storedFilm({ ...emptyFilm, episodes: [episode] }), edges: {} }
 }
+
+/** The project of `store` takes each save, and the page hears of it. */
+const takeSaves = (store: Store) =>
+  vi.spyOn(api, 'execute').mockImplementation(async ({ args }) => {
+    const edit = args as FilmEdit
+    const kept = Object.entries(store.state.doc.nodes).filter(([id]) => !edit.remove.includes(id))
+    const rev = store.state.rev + 1
+    store.set({ doc: { ...store.state.doc, nodes: { ...Object.fromEntries(kept), ...nodesOf(edit) } }, rev })
+    return { ok: true, rev, result: null }
+  })
+/** The first episode as the project of `store` has it. */
+const savedEpisode = (store: Store) => readFilm(store.state.doc.nodes).film.episodes[0]!
 
 it('offers editing alongside the storyboard and extracts selected text into a shot without leaving the script', async () => {
   const store = storyStore()
@@ -212,15 +226,7 @@ it('queues one saved selection for a chosen editable external agent without chan
     document: savedStoryDocument('防波堤', script),
     principal: { id: 'owner', name: '小林', kind: 'person', scopes: ['view', 'edit', 'admin'] },
   })
-  vi.spyOn(api, 'execute').mockImplementation(async (request) => {
-    const next = (request.args as { film: Record<string, unknown> }).film
-    const rev = store.state.rev + 1
-    store.set({
-      doc: { ...store.state.doc, nodes: { ...store.state.doc.nodes, [FILM]: { ...store.state.doc.nodes[FILM]!, params: next } } },
-      rev,
-    })
-    return { ok: true, rev } as never
-  })
+  takeSaves(store)
   const shown = mount(<StoryEditor store={store} mode="script" />)
 
   await shown.fire('mouseup', 'script-editor', {}, { value: script, selectionStart: start, selectionEnd: end })
@@ -231,14 +237,14 @@ it('queues one saved selection for a chosen editable external agent without chan
   await shown.click('提交请求')
   await vi.waitFor(() => expect(shown.text()).toContain('等待助手处理'))
 
-  const saved = filmSchema.parse(store.state.doc.nodes[FILM]?.params)
-  expect(activeEpisode(saved).storyRequest).toMatchObject({
+  const saved = savedEpisode(store)
+  expect(saved.storyRequest).toMatchObject({
     agentId: 'agent-id',
     scene: '防波堤',
     source,
     anchor: { start, end },
   })
-  expect(store.state.doc.nodes[STORY]?.params).toEqual({ title: '防波堤', script, shots: [] })
+  expect(saved.story).toEqual({ title: '防波堤', script, shots: [] })
   expect(shown.text()).not.toContain('agent-id')
 })
 
@@ -262,22 +268,10 @@ it('does not submit a stale selected source or overwrite a pending request', asy
   await vi.waitFor(() => expect(stale.text()).toContain('原文已修改，请重新选择'))
   expect(execute).not.toHaveBeenCalled()
 
-  const pending = filmSchema.parse(savedStoryDocument('防波堤', script).nodes[FILM]?.params)
-  const episode = activeEpisode(pending)
-  const pendingFilm = {
-    ...pending,
-    episodes: [
-      {
-        ...episode,
-        storyRequest: { id: 'request', agentId: 'agent-id', scene: '防波堤', source: script, anchor: { start: 0, end: script.length } },
-      },
-    ],
-  }
   const pendingStore = storyStore({
-    document: {
-      ...savedStoryDocument('防波堤', script),
-      nodes: { ...savedStoryDocument('防波堤', script).nodes, [FILM]: { type: FILM, params: pendingFilm } },
-    },
+    document: savedStoryDocument('防波堤', script, {
+      storyRequest: { id: 'request', agentId: 'agent-id', scene: '防波堤', source: script, anchor: { start: 0, end: script.length } },
+    }),
     principal: { id: 'owner', name: '小林', kind: 'person', scopes: ['view', 'edit', 'admin'] },
   })
   const shown = mount(<StoryEditor store={pendingStore} mode="script" />)
@@ -285,21 +279,10 @@ it('does not submit a stale selected source or overwrite a pending request', asy
   expect(shown.tagged('button').find((button) => button['aria-label'] === '请求分镜')).toEqual(expect.objectContaining({ disabled: '' }))
   expect(shown.text()).toContain('等待助手处理')
 
-  execute.mockImplementation(async (request) => {
-    const next = (request.args as { film: Record<string, unknown> }).film
-    const rev = pendingStore.state.rev + 1
-    pendingStore.set({
-      doc: {
-        ...pendingStore.state.doc,
-        nodes: { ...pendingStore.state.doc.nodes, [FILM]: { ...pendingStore.state.doc.nodes[FILM]!, params: next } },
-      },
-      rev,
-    })
-    return { ok: true, rev } as never
-  })
+  takeSaves(pendingStore)
   await shown.click('取消请求')
-  await vi.waitFor(() => expect(filmSchema.parse(pendingStore.state.doc.nodes[FILM]?.params).episodes[0]?.storyRequest).toBeUndefined())
-  expect(pendingStore.state.doc.nodes[STORY]?.params).toEqual({ title: '防波堤', script, shots: [] })
+  await vi.waitFor(() => expect(savedEpisode(pendingStore).storyRequest).toBeUndefined())
+  expect(savedEpisode(pendingStore).story).toEqual({ title: '防波堤', script, shots: [] })
 })
 
 it('does not copy a failed save or any selection for a view-only member', async () => {
@@ -383,6 +366,22 @@ it('matches whole source excerpts when locating, alerts when edited past 12 char
   expect(setSelectionRange).not.toHaveBeenCalled()
 })
 
+it('takes the field with the caret and the selection away when the page turns to another episode', async () => {
+  const shot = { ...makeShot({ source: '灯塔亮了。' }), anchor: { start: 5, end: 10 } }
+  draftHarness.initial = { title: '', script: '海面很静。灯塔亮了。', shots: [shot] }
+  const [first] = emptyFilm.episodes
+  const nodes = storedFilm({ ...emptyFilm, episodes: [first!, { ...first!, id: 'two', name: '第 2 集' }] })
+  const store = storyStore({ document: { nodes, edges: {} } })
+  store.set({ opened: { episode: 'two', cuts: {} } })
+  const shown = mount(<StoryEditor store={store} mode="script" />)
+  await shown.click('原文索引')
+  await shown.click('1 灯塔亮了。')
+  expect(shown.text()).toContain('已选 5 字')
+  await shown.settle(() => store.set({ doc: { ...store.state.doc }, opened: { cuts: {} } }))
+  expect(shown.text()).not.toContain('已选')
+  await expect(shown.key('潮')).rejects.toThrow('Nothing has the focus')
+})
+
 it('preserves copy-prompt fallback, split-by-line for sound-only shots, and inline confirmation before replacing shots', async () => {
   const store = storyStore()
   const shown = mount(<StoryEditor store={store} mode="script" />)
@@ -449,6 +448,33 @@ it('supports list/grid/strip layouts, direct prose edits without requiring shot 
   expect(draftHarness.latest?.shots.map((s) => s.id)).toEqual(['s1'])
 })
 
+it.each<[string, string[], string[], string | undefined]>([
+  ['without shots starts with an empty one, whose words have the keys', [], [''], '画面'],
+  ['with shots keeps them as they are', ['灯塔亮起'], ['灯塔亮起'], undefined],
+])('a board begun from an empty canvas %s', async (_, actions, shots, focused) => {
+  draftHarness.initial = { title: '', script: '', shots: actions.map((action) => makeShot({ action })) }
+  const store = storyStore()
+  store.set({ workspace: 'board', firstShot: true })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  await shown.settle()
+  expect({ shots: draftHarness.latest?.shots.map((s) => s.action), focused: shown.focused(), asked: store.state.firstShot }).toEqual({
+    shots,
+    focused,
+    asked: false,
+  })
+})
+
+it.each<[string, { x: number; y: number } | null, string | undefined]>([
+  ['begun from the canvas, as by 写剧本, has the keys', { x: 0, y: 0 }, '剧本'],
+  ['opened from the tabs leaves the keys where they are', null, undefined],
+])('a script %s', async (_, storyAt, focused) => {
+  const store = storyStore()
+  store.set({ workspace: 'script', storyAt })
+  const shown = mount(<StoryEditor store={store} mode="script" />)
+  await shown.settle()
+  expect(shown.focused()).toBe(focused)
+})
+
 it('accepts custom framing and camera notes without requiring a preset or a value', async () => {
   draftHarness.initial = { title: '', script: '', shots: [makeShot({ action: '渡轮靠岸' })] }
   const store = storyStore()
@@ -506,7 +532,7 @@ it('shows real linked canvas thumbnails with error fallback and turns primary CT
   store.set({ workspace: 'board' })
   const shown = mount(<StoryEditor store={store} mode="board" />)
 
-  expect(shown.tagged('img').map((img) => img.src)).toEqual([`thumbs/512/${linkedFile}`])
+  expect(shown.tagged('img').map((img) => img.src)).toEqual([thumbUrl(linkedFile, 512)])
   expect(shown.said()).toContain('添加其余 1 镜')
 
   // Broken linked thumbnail falls back cleanly instead of staying broken.
@@ -518,9 +544,10 @@ it('shows real linked canvas thumbnails with error fallback and turns primary CT
   draftHarness.linked = vi.fn((id: string) => (id === 's1' ? 'node-1' : 'node-2'))
   shown.show(<StoryEditor store={store} mode="board" />)
   expect(shown.said()).toContain('定位到画布')
+  store.set(leftAt)
   await shown.click('定位到画布')
   expect(draftHarness.flush).toHaveBeenCalledOnce()
-  expect(store.state.workspace).toBe('canvas')
+  expect(store.state).toMatchObject({ workspace: 'canvas', selected: new Set(['node-1', 'node-2']), focusShot: null })
 })
 
 it('blocks leaving when flush fails, offers retry, and requires confirmation before reload on conflict', async () => {
@@ -601,9 +628,8 @@ it('shows only one missing-ref hint per shot, keeps an independent button when s
 
 it('checks every matching visual setting without treating another entity reference as sufficient', () => {
   const settingAsset = asset('c')
-  const film = emptyFilm()
   const episode = {
-    ...film.episodes[0]!,
+    ...emptyFilm.episodes[0]!,
     shots: [
       {
         id: 's1',
@@ -615,7 +641,7 @@ it('checks every matching visual setting without treating another entity referen
     ],
   }
   const configured = {
-    ...film,
+    ...emptyFilm,
     episodes: [episode],
     entities: [
       {
@@ -677,9 +703,7 @@ it('checks every matching visual setting without treating another entity referen
     ],
   }
   const shot = { ...makeShot({ people: '林遥', scene: '防波堤', action: '林遥握紧录音机', sound: '父亲旁白' }), id: 's1' }
-  const parsed = filmSchema.safeParse(configured)
-  if (!parsed.success) throw parsed.error
-  const status = shotRefStatus(shot, new Set(), configured)
+  const status = shotRefStatus(shot, new Set(), openFilm(configured, { cuts: {} }))
 
   expect(status.missingNames).toEqual(['林遥'])
   expect(status.olderNames).toEqual(['林遥'])
@@ -691,7 +715,7 @@ it('checks every matching visual setting without treating another entity referen
   draftHarness.initial = { title: '潮声', script: '', shots: [shot] }
   draftHarness.linked = vi.fn(() => 'linked-1')
   const document = {
-    nodes: { [FILM]: { type: FILM, params: configured }, 'linked-1': pictureNode('linked-1', '镜头 1', asset('d')) },
+    nodes: { ...storedFilm(configured), 'linked-1': pictureNode('linked-1', '镜头 1', asset('d')) },
     edges: {},
   }
   const boardStore = storyStore({ document })
@@ -753,9 +777,10 @@ it('locks the workspace content with inert during apply/leaving and unlocks for 
   expect('inert' in (shown.tagged('div').find((d) => d.class === 'story-content') ?? {})).toBe(false)
 
   draftHarness.apply = vi.fn(async () => ['node-1'])
+  store.set(leftAt)
   await shown.click('添加到画布')
   expect(draftHarness.apply).toHaveBeenCalledOnce()
-  expect(store.state.workspace).toBe('canvas')
+  expect(store.state).toMatchObject({ workspace: 'canvas', selected: new Set(['node-1']), focusShot: null })
 })
 
 it('prefers generated canvas output over reference preview, keeps reference preview for ungenerated linked cards, and labels references distinctly in both board and script', async () => {
@@ -775,12 +800,12 @@ it('prefers generated canvas output over reference preview, keeps reference prev
   // Priority order: generated > valid reference > ungenerated linked > empty.
   expect(resolveShotMedia({ nodes: { 'gen-1': generatedNode, 'ref-1': refNode }, edges: {} }, shotWithRef, 'gen-1')).toMatchObject({
     kind: 'linked',
-    url: `thumbs/512/${genFile}`,
+    url: thumbUrl(genFile, 512),
     nodeId: 'gen-1',
   })
   expect(resolveShotMedia({ nodes: { 'pending-1': pendingNode, 'ref-1': refNode }, edges: {} }, shotWithRef, 'pending-1')).toMatchObject({
     kind: 'ref',
-    url: `thumbs/512/${refFile}`,
+    url: thumbUrl(refFile, 512),
     nodeId: 'pending-1',
   })
   expect(resolveShotMedia({ nodes: { 'pending-1': pendingNode }, edges: {} }, shotWithoutRef, 'pending-1')).toMatchObject({
@@ -797,24 +822,58 @@ it('prefers generated canvas output over reference preview, keeps reference prev
   store.set({ workspace: 'board' })
   const shown = mount(<StoryEditor store={store} mode="board" />)
 
-  expect(shown.tagged('img').map((img) => img.src)).toEqual([`thumbs/512/${refFile}`])
+  expect(shown.tagged('img').map((img) => img.src)).toEqual([thumbUrl(refFile, 512)])
   expect(shown.text()).toContain('参考图')
   expect(shown.text()).toContain('画布待生成')
   await shown.click('详情')
   // Only the row's reference preview renders an <img>; the detail 「画布图卡」 box stays 「画布待生成」.
-  expect(shown.tagged('img').map((img) => img.src)).toEqual([`thumbs/512/${refFile}`])
+  expect(shown.tagged('img').map((img) => img.src)).toEqual([thumbUrl(refFile, 512)])
   expect(shown.text()).toContain('画布图卡')
 
   // Script shot column also marks the preview as 「参考图」 (not finished 「已上画布」).
   shown.show(<StoryEditor store={store} mode="script" />)
-  expect(shown.tagged('img').map((img) => img.src)).toEqual([`thumbs/512/${refFile}`])
+  expect(shown.tagged('img').map((img) => img.src)).toEqual([thumbUrl(refFile, 512)])
   expect(shown.text()).toContain('参考图')
   expect(shown.text()).toContain('画布待生成')
   expect(shown.text()).not.toContain('已上画布')
 
   // Clicking the reference preview in board still locates the linked pending card on canvas.
   shown.show(<StoryEditor store={store} mode="board" />)
+  store.set(leftAt)
   await shown.click('定位镜头 1 到画布')
-  expect(store.state.workspace).toBe('canvas')
-  expect(store.state.showNode).toBe('pending-1')
+  expect(store.state).toMatchObject({ workspace: 'canvas', showNode: 'pending-1', focusShot: null })
+})
+
+it.each(['剪辑', '画布', '项目'])('hands the shot pressed in the script on to %s, not the one the page was opened at', async (tab) => {
+  draftHarness.initial = {
+    title: '潮声',
+    script: '',
+    shots: [
+      { ...makeShot({ action: '防波堤' }), id: 's3' },
+      { ...makeShot({ action: '灯塔' }), id: 's7' },
+    ],
+  }
+  const store = storyStore()
+  store.set({ focusShot: 's3' })
+  const shown = mount(<StoryEditor store={store} mode="script" />)
+  await shown.click(shown.said().find((name) => name.includes('灯塔'))!)
+  await shown.click(tab)
+  expect(store.state.focusShot).toBe('s7')
+})
+
+it.each([
+  ['opens the shot of the card chosen on the canvas and offers settings for it', 's1', true],
+  ['opens no shot the episode lacks, such as one of another, and offers settings for none', 's9', false],
+])('%s', async (_, focusShot, has) => {
+  const revision = { id: 'r1', created: 1, notes: '', avoid: '', references: [], variant: '' }
+  const entity = { id: 'lin', name: '林遥', kind: 'character' as const, current: 'r1', revisions: [revision] }
+  draftHarness.initial = { title: '潮声', script: '', shots: [{ ...makeShot({ action: '码头' }), id: 's1' }] }
+  vi.spyOn(api, 'listProjects').mockResolvedValue([])
+  const store = storyStore({ document: { nodes: storedFilm({ ...emptyFilm, entities: [entity] }), edges: {} } })
+  store.set({ workspace: 'board', focusShot })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  const open = shown.tagged('aside').some((aside) => aside['aria-label'] === '镜头详情')
+  await shown.click('设定与素材')
+  await shown.click('设定')
+  expect([open, shown.said().includes('用于此镜')]).toEqual([has, has])
 })

@@ -14,9 +14,11 @@ import {
   type Recipe,
   type Socket,
 } from '@picreation/kernel/shared/image'
+import { activeEpisode, filmPlace, openFilm, readFilm } from '@picreation/kernel/shared/film'
 import { NEW_TEXT_MODE, type TextMode } from '@picreation/kernel/shared/text'
 import type { Preferences, Settings } from '@picreation/kernel/shared/api'
 import { PAGE_LINE } from '@picreation/kernel/shared/calls/logs'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import type { Declined, UndoOutcome } from '@picreation/kernel/shared/calls/document'
 import type { Step } from '@picreation/kernel/shared/steps'
@@ -26,6 +28,7 @@ import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import { assetsOf, namedHere, placed, withoutSources, type Copied } from '../canvas/clipboard'
 import { gridNames, howMany } from '../labels'
+import { jump, placeAt } from '../places/places'
 import { stepFieldsOf } from '../registry'
 import { holds, noteSending, type State, type Store } from '../store'
 import { dismiss, toast } from '../toast'
@@ -40,11 +43,12 @@ const WORDED = /^[^：]*(参数|设置)无效：/
 /** Why 撤销 on a notice took nothing back: the step it names is no longer the one undo would take back. */
 const STEP_BY_STEP = '之后又改过项目，请用工具栏的「撤销」逐步撤销'
 
-/** A failure in words for the user; the core's own messages are for developers and stay in the log. */
-function explain(outcome: Extract<Outcome, { ok: false }>): string {
+/** A failure in words for the user, of `travel` where it differs; the core's own messages are for developers and stay in the log. */
+function explain(outcome: Extract<Outcome, { ok: false }>, travel: '撤销' | '重做' = '撤销'): string {
   if (outcome.code === 'invalid_args' && WORDED.test(outcome.message)) return outcome.message
   if (outcome.code === 'stale') return '项目刚被改过，请再试一次'
   if (outcome.code === 'other_step') return STEP_BY_STEP
+  if (outcome.code === 'conflict') return `无法${travel}「${outcome.label}」：之后有人改过同一处`
   if (outcome.code === 'denied') return `没有权限：${outcome.message}`
   console.warn('[command]', outcome.code, outcome.message)
   return '操作未生效，请重试'
@@ -80,43 +84,60 @@ const SYSTEM_ERRORS: Record<string, string> = {
 }
 
 /**
- * Says in a toast why a call to the kernel or the shell failed: the kernel's and the plugins' words as they are, and in
- * their place a system error in words or, for an error with no Chinese in it, such as the browser's 「Failed to fetch」,
- * that it did not go through, the error's own words behind 「详情」 and in 日志, under the page's lines as a warning: the
- * toast has told the person, so the log keeps the words without counting them as a new error.
+ * `reason` in words for the user: the kernel's and the plugins' words as they are, and in their place a system error in
+ * words or, for an error with no Chinese in it, such as the browser's 「Failed to fetch」, that it did not go through.
+ */
+export function reasonInWords(error: unknown): string {
+  const text = reason(error)
+  return SYSTEM_ERRORS[/\b(E[A-Z_]{3,})\b/.exec(text)?.[1] ?? ''] ?? (/\p{Script=Han}/u.test(text) ? text : '操作未完成，请重试')
+}
+
+/** The page's store, once there is one (`logFrom`): what its person may do, and where a failure's toast leads. */
+let pageStore: Store | undefined
+
+/** The newest toast saying the projects folder is gone, which the next takes the place of: both lead to one setting. */
+let folderToast: number | undefined
+
+/**
+ * Says in a toast why a call to the kernel or the shell failed (`reasonInWords`), an error's own words it leaves out
+ * behind 「详情」 and in 日志, under the page's lines as a warning: the toast has told the person, so the log keeps the
+ * words without counting them as a new error. Where the projects folder is gone, the toast leads to the setting that
+ * chooses another.
  */
 export function failed(error: unknown): void {
   console.error(error)
   const text = reason(error)
-  const plain =
-    SYSTEM_ERRORS[/\b(E[A-Z_]{3,})\b/.exec(text)?.[1] ?? ''] ?? (/\p{Script=Han}/u.test(text) ? undefined : '操作未完成，请重试')
-  if (plain) {
-    toast(plain, 8000, undefined, text)
-    logPage('toast', text, 'warn')
-  } else toast(text)
+  const store = pageStore
+  if (store && error instanceof KernelError && error.code === 'folder-gone') {
+    if (folderToast !== undefined) dismiss(folderToast)
+    folderToast = toast(text, OFFER_MS, {
+      label: '更改文件夹',
+      run: () => jump(store, { ...placeAt('general'), setting: 'projects' }),
+    })
+    return
+  }
+  const said = reasonInWords(error)
+  if (said === text) return void toast(text)
+  toast(said, 8000, undefined, text)
+  logPage('toast', text, 'warn')
 }
 
 /** `text` cut to `most` characters, the cut marked with an ellipsis, so a long error still shows how it starts. */
 const clip = (text: string, most: number): string => (text.length > most ? `${text.slice(0, most - 1)}…` : text)
 
-/**
- * Whether this page may write the log: only one that may read it may (`admin`), and anyone else's line is refused. The
- * page's store tells once there is one (`logFrom`); until then nothing is sent.
- */
-let mayLog = (): boolean => false
-
-/** Has `logPage` ask `store` whether this page may write the log. */
+/** Has `logPage` ask `store` whether this page may write the log, and `failed` open on it what a failure leads to. */
 export function logFrom(store: Store): void {
-  mayLog = () => holds(store.state, 'admin')
+  pageStore = store
 }
 
 /**
  * Puts a line of the page's own in 日志, under `page` (`logPageError`): where it comes from, such as a place of the canvas
- * that failed to draw, and its words, each cut to what the log takes. A page that may not write the log (`mayLog`) sends
- * nothing, and the console line the caller wrote is all there is; a failure to log goes there too.
+ * that failed to draw, and its words, each cut to what the log takes. Only a page that may read the log may write it
+ * (`admin`). Any other, or one with no store yet, sends nothing, as its line would be refused, and the console line the
+ * caller wrote is all there is; a failure to log goes there too.
  */
 export function logPage(where: string, message: string, level: 'warn' | 'error' = 'error'): void {
-  if (!mayLog()) return
+  if (!pageStore || !holds(pageStore.state, 'admin')) return
   void api
     .logPageError(clip(where, PAGE_LINE.where), clip(message, PAGE_LINE.message), level)
     .catch((e: unknown) => console.error('[log] could not log:', e))
@@ -127,6 +148,13 @@ export function savePreferences(store: Store, patch: Partial<Preferences>): void
   const next = { ...store.state.preferences, ...patch }
   store.set({ preferences: next })
   void api.savePreferences(next).catch(failed)
+}
+
+/** Has exports show 「AI 生成」 on what a model made, or not: one choice for every export, kept for the next time. */
+export function setAiMark(store: Store, aiMark: boolean): void {
+  // Who holds nothing of their own here, and may only see or edit another's project, keeps it while the page is open.
+  if (holds(store.state, 'own')) savePreferences(store, { aiMark })
+  else store.set({ preferences: { ...store.state.preferences, aiMark } })
 }
 
 /** Changes some of the defaults for new pictures, as `savePreferences` does the preferences. */
@@ -293,7 +321,8 @@ async function undoStep(store: Store, rev: number): Promise<void> {
     if (store.state.history.undoRev !== rev) return void toast(STEP_BY_STEP)
     const baseRev = store.state.rev
     const outcome = await noteSending(api.undo(baseRev, { step: rev }).catch(failed))
-    if (outcome?.ok !== false || outcome.code !== 'stale' || outcome.rev <= baseRev || tries === UNDO_TRIES) return void undone(outcome)
+    if (outcome?.ok !== false || outcome.code !== 'stale' || outcome.rev <= baseRev || tries === UNDO_TRIES)
+      return void undone(store, outcome)
     await store.reached(outcome.rev)
   }
 }
@@ -505,7 +534,7 @@ export async function bringIntoSight(store: Store, ids: readonly string[]): Prom
   store.set({ bringIntoSight: { ids, clear: null } })
 }
 
-/** How long the offer of a tidy that grows the frames shows: long enough to read it and take it, and closable. */
+/** How long an offer shows, such as of a tidy that grows the frames: long enough to read it and take it, and closable. */
 const OFFER_MS = 8000
 
 /**
@@ -546,29 +575,55 @@ async function showTidied(store: Store, target: TidyTarget, moves: readonly Move
 }
 
 /**
- * Tells what an undo left alone: the person's later edits it kept, or why it did not happen. Saying no to the kernel's
- * question first is the person's own choice, so that needs no word. Returns whether it undid a step.
+ * While a workspace of the film shows an episode and a cut that an undo or a redo, which brought the document to `rev`,
+ * left as they were, opens the first it changed, as the person must see what changed.
  */
-function undone(outcome: UndoOutcome | void): boolean {
+async function showChanged(store: Store, { nodes }: Undone, rev: number): Promise<void> {
+  const { home, workspace, documentId, doc: before } = store.state
+  if (home || workspace === 'canvas' || !(await store.received(documentId, rev))) return
+  const { doc, opened } = store.state
+  const film = openFilm(readFilm(doc.nodes).film, opened)
+  const changed = nodes.flatMap((id) => {
+    const place = filmPlace(id)
+    const episode = film.episodes.find((e) => e.id === place?.episode)
+    if (!place || !episode) return []
+    // A comment or an export is of a cut too, which its record names.
+    const cut = place.type === 'cut' ? place.item : (doc.nodes[id] ?? before.nodes[id])?.params['cutId']
+    return { episode: episode.id, cut: episode.cuts.find((c) => c.id === cut)?.id }
+  })
+  const [first] = changed
+  const { id, activeCut } = activeEpisode(film)
+  if (!first || changed.some(({ episode, cut }) => episode === id && (cut ?? activeCut) === activeCut)) return
+  store.set({ opened: { episode: first.episode, cuts: { ...opened.cuts, ...(first.cut ? { [first.episode]: first.cut } : {}) } } })
+}
+
+/**
+ * Shows what an undo changed, and tells what it left alone: the later edits it kept, or why it did not happen.
+ * Saying no to the kernel's question first is the person's own choice, so that needs no word. Resolves with whether it
+ * undid a step.
+ */
+async function undone(store: Store, outcome: UndoOutcome | void): Promise<boolean> {
   if (!outcome) return false
   if (outcome.ok) {
-    const { label, kept } = outcome.result as Undone
-    if (kept > 0) toast(`已撤销「${label}」，你之后改过的 ${kept} 处保留了`)
+    const result = outcome.result as Undone
+    if (result.kept > 0) toast(`已撤销「${result.label}」，之后改过的 ${result.kept} 处保留`)
+    await showChanged(store, result, outcome.rev)
   } else if (outcome.code !== 'nothing_to_undo' && outcome.code !== 'declined') toast(explain(outcome))
   return outcome.ok
 }
 
 /** Undoes the newest step. */
-export async function undo(): Promise<void> {
-  undone(await noteSending(api.undo().catch(failed)))
+export async function undo(store: Store): Promise<void> {
+  await undone(store, await noteSending(api.undo().catch(failed)))
 }
 
 /** Undoes the agent's turn `turn` wherever it is in history, leaving later steps; resolves with whether it did. */
-export async function undoTurn(turn: string): Promise<boolean> {
-  return undone(await noteSending(api.undoTurn(turn).catch(failed)))
+export async function undoTurn(store: Store, turn: string): Promise<boolean> {
+  return undone(store, await noteSending(api.undoTurn(turn).catch(failed)))
 }
 
-export async function redo(): Promise<void> {
+export async function redo(store: Store): Promise<void> {
   const outcome = await noteSending(api.redo().catch(failed))
-  if (outcome && !outcome.ok && outcome.code !== 'nothing_to_redo') toast(explain(outcome))
+  if (outcome?.ok) await showChanged(store, outcome.result as Undone, outcome.rev)
+  else if (outcome && outcome.code !== 'nothing_to_redo') toast(explain(outcome, '重做'))
 }

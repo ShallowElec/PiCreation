@@ -1,5 +1,5 @@
 import { kindOf, readImage, shownResult, type ImageParams, type Result } from '@picreation/kernel/shared/image'
-import { activeEpisode, type Entity, type EntityRevision, type Film, type Take } from '@picreation/kernel/shared/film'
+import { activeEpisode, type Entity, type EntityRevision, type OpenFilm, type Take } from '@picreation/kernel/shared/film'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
 import type { Cost } from '@picreation/plugin-api'
 import type { StoryDraft, StoryShot } from '@picreation/kernel/shared/story'
@@ -56,7 +56,7 @@ export function shotMedia(doc: Store['state']['doc']) {
   return shots
 }
 
-export function selectedTake(film: Film, shotId: string): Take | undefined {
+export function selectedTake(film: OpenFilm, shotId: string): Take | undefined {
   const episode = activeEpisode(film)
   const selected = episode?.shots.find((shot) => shot.id === shotId)?.selected
   return selected ? episode?.takes.find((take) => take.id === selected) : undefined
@@ -70,7 +70,7 @@ export interface SelectedTakeImpact {
 const shotName = (shot: StoryShot) => (shot.number ? `镜头 ${shot.number}` : shot.action || '未命名镜头')
 
 /** Lists only live canvas and edit references to the take that is about to be replaced. */
-export function selectedTakeImpact(store: Store, film: Film, story: StoryDraft, shotId: string, take: Take): SelectedTakeImpact {
+export function selectedTakeImpact(store: Store, film: OpenFilm, story: StoryDraft, shotId: string, take: Take): SelectedTakeImpact {
   const episode = activeEpisode(film)
   const sourceNodes = new Set(
     Object.entries(store.state.doc.nodes).flatMap(([id, node]) => {
@@ -126,7 +126,7 @@ function appearsInShot(entity: Entity, shot: StoryShot): boolean {
  * A visual setting is relevant only when this shot names it, or when the shot already keeps a frozen revision.
  * Voice settings deliberately do not create picture requirements.
  */
-export function shotSettings(film: Film, shot: StoryShot): ShotSetting[] {
+export function shotSettings(film: OpenFilm, shot: StoryShot): ShotSetting[] {
   const saved = activeEpisode(film).shots.find((item) => item.id === shot.id)
   return film.entities.flatMap((entity) => {
     const reference = saved?.references.find((item) => item.entityId === entity.id)

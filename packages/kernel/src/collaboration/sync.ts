@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto'
+import { equal } from '@picreation/core'
 import { z } from 'zod'
 import type { Vault } from '../secrets'
 import type { Session } from '../session'
 import { peerDocument, type PeerDocument, type PeerDraft, type PeerPermission } from '../shared/calls/collaboration'
+import type { Opened } from '../shared/film'
 import { canonical, type CollaborationClient } from './client'
 import { editType, hash, snapshot, writeItem } from './document'
 import { PeerFiles } from './peerMedia'
@@ -67,9 +69,11 @@ export interface LinkKeys {
   peer: string
 }
 
-interface Owner {
+export interface Owner {
   project: string
   current: () => Session
+  /** What is open at the owner's page, which is what the member sees of a series. */
+  opened: () => Opened
 }
 
 function read<T>(vault: Vault, key: string, schema: z.ZodType<T>) {
@@ -97,11 +101,12 @@ export class PeerSync {
   #last?: Receipt
   #dirty = true
   #sentRev = -1
+  #sentOpened?: Opened
   #buffer = ''
   readonly #out: string[] = []
   readonly #files: PeerFiles
   constructor(vault: Vault, client: CollaborationClient, keys: LinkKeys, owner?: Owner, member?: () => Session) {
-    this.#files = new PeerFiles({ ...(owner ? { owner: owner.current } : {}), ...(member ? { member } : {}) })
+    this.#files = new PeerFiles({ ...(owner ? { owner } : {}), ...(member ? { member } : {}) })
     this.#vault = vault
     this.#client = client
     this.#keys = keys
@@ -122,8 +127,10 @@ export class PeerSync {
   /** Keep a poll below RTC's backpressure threshold. Coalesce intermediate views. */
   async poll() {
     const owner = this.#owner
-    if (owner && !this.#out.length && (this.#dirty || this.#sentRev !== owner.current().bus.rev)) {
-      const doc = snapshot(owner.current(), owner.project)
+    const opened = owner?.opened()
+    const changed = () => this.#sentRev !== owner?.current().bus.rev || !equal(this.#sentOpened, opened)
+    if (owner && opened && !this.#out.length && (this.#dirty || changed())) {
+      const doc = snapshot(owner.current(), owner.project, opened)
       const key = this.#key(owner.project)
       let last = read(this.#vault, key, receipt)
       if (last?.status === 'pending') {
@@ -135,6 +142,7 @@ export class PeerSync {
       }
       this.#queue({ doc, last })
       this.#sentRev = doc.rev
+      this.#sentOpened = opened
       this.#dirty = false
     }
     const document = this.#document
@@ -231,7 +239,8 @@ export class PeerSync {
     await save(this.#vault, key, entry)
     // The host may have changed project, revoked this device or edited the text while its journal was being saved.
     const session = owner.current()
-    const doc = snapshot(session, owner.project)
+    const opened = owner.opened()
+    const doc = snapshot(session, owner.project, opened)
     const item = doc.items.find((item) => item.key === edit.key)
     if (
       doc.document !== edit.document ||
@@ -243,7 +252,7 @@ export class PeerSync {
       await save(this.#vault, key, { ...entry, status: 'rejected' })
       return
     }
-    await writeItem(session, peer, item, edit.value)
+    await writeItem(session, peer, item, edit.value, opened)
     await save(this.#vault, key, { ...entry, status: 'committed' })
   }
 

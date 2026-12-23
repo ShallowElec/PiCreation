@@ -245,7 +245,7 @@ async function start(
       invoke: () => Promise.reject(new Error('not used')),
       backends,
       codec,
-      assetPath: () => null,
+      assetPath: async () => null,
       requests,
       spend: { run: () => Promise.reject(new Error('not used')) },
     }),

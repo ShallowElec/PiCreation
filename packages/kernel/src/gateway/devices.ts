@@ -63,6 +63,8 @@ export class Devices {
   readonly #revoked = new Set<(id: string, account: string) => void>()
   readonly #added = new Set<(device: Device) => void>()
   readonly #save: () => Promise<void>
+  /** Settles when it is written that a device was seen, for which nobody waits but `close`. */
+  #noted = Promise.resolve()
   readonly #signedOutFile: string
   readonly #saveSignedOut: () => Promise<void>
 
@@ -122,9 +124,16 @@ export class Devices {
     if (now - device.lastSeen >= TOUCH_MS) {
       device.lastSeen = now
       device.lastAddress = address
-      this.#save().catch((error: unknown) => this.#warn(`could not note when device ${device.id} was last seen: ${String(error)}`))
+      this.#noted = this.#save().catch((error: unknown) =>
+        this.#warn(`could not note when device ${device.id} was last seen: ${String(error)}`),
+      )
     }
     return device
+  }
+
+  /** Settles once nothing more is written to the file of devices. */
+  close(): Promise<void> {
+    return this.#noted
   }
 
   /**

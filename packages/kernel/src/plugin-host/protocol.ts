@@ -89,6 +89,8 @@ export type KernelMessage =
   | TopicEvent
   /** Call the plugin's `deactivate` and exit. */
   | { type: 'deactivate' }
+  /** To be answered with `alive` at once, by which the kernel tells a plugin that takes long from one that hears nothing. */
+  | { type: 'ask' }
 
 /** host → kernel. `activating` comes before the plugin's other messages. */
 export type HostMessage =
@@ -97,6 +99,7 @@ export type HostMessage =
   | { type: 'status'; state: 'activated'; unregistered: string[] }
   | { type: 'status'; state: 'failed'; reason: string }
   | { type: 'log'; level: LogLevel; message: string }
+  | { type: 'alive' }
   | { type: 'progress'; call: number; kind: ProgressKind; value: unknown }
   | { type: 'result'; call: number; ok: true; value: unknown }
   /**

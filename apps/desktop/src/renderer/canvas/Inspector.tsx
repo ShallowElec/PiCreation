@@ -10,7 +10,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactN
 import type { ModelChoice } from '@picreation/plugin-api'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { thumbUrl, type BackendInfo } from '@picreation/kernel/shared/api'
-import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
+import { onColab } from '@picreation/kernel/shared/calls/colab'
 import {
   fitChange,
   freshness,
@@ -46,6 +46,7 @@ import { recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import { api } from '../bridge'
 import type { ModelPick } from '../actions'
+import { ColabLeft, useColab } from '../chrome/settings/Machines'
 import { ChevronDown, Clock, Close, Copy, Film, Frame, Models, Pencil, Pick, Picture, Plugin, Text as TextGlyph, Unlink } from '../icons'
 import { bestTier, lacksTier, modelTitle, toTier, vaeName } from '../labels'
 import { jump, placeAt } from '../places/places'
@@ -439,7 +440,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
 function ColabRun({ store, id, run }: { store: Store; id: string; run: ReturnType<Store['state']['runs']['get']> }) {
   const doc = useStore(store, (s) => s.doc)
   const localOwner = useStore(store, (s) => s.serverState === undefined && holds(s, 'own') && holds(s, 'admin'))
-  const [colab, setColab] = useState<ColabStatus | null>(null)
+  const { colab, setColab } = useColab(store)
   const [asset, setAsset] = useState<string | null>(null)
   const [preview, setPreview] = useState<{ id: string; asset: string; prompt: string; seed: number } | null>(null)
   const [sending, setSending] = useState(false)
@@ -455,17 +456,7 @@ function ColabRun({ store, id, run }: { store: Store; id: string; run: ReturnTyp
   useEffect(() => {
     setAsset((chosen) => (chosen && choices.includes(chosen) ? chosen : (choices[0] ?? null)))
   }, [choices])
-  const refresh = () => api.colabStatus(false).then(setColab, () => setColab(null))
-  const active = run?.state === 'running' || run?.state === 'queued' ? run.lane?.id === 'machine:colab' : false
-  const wasColab = useRef(false)
-  useEffect(() => {
-    if (!localOwner) return
-    void refresh()
-  }, [localOwner])
-  useEffect(() => {
-    if (localOwner && wasColab.current && !active) void refresh()
-    wasColab.current = active
-  }, [active, localOwner])
+  const active = run !== undefined && run.state !== 'failed' && onColab(run)
   if (!localOwner) return null
   const request = () => {
     if (!asset) return
@@ -496,15 +487,7 @@ function ColabRun({ store, id, run }: { store: Store; id: string; run: ReturnTyp
       )
       .finally(() => setSending(false))
   }
-  const release = (pending: string) => {
-    setSending(true)
-    setError(null)
-    void api
-      .colabRelease(pending)
-      .then(setColab, (reason: unknown) => setError(act.reason(reason)))
-      .finally(() => setSending(false))
-  }
-  const available = colab?.available && colab.added && !colab.busy && colab.pending.length === 0
+  const available = colab?.available && colab.added && !colab.busy && !colab.blocked
   if (!active && !preview && !colab?.added && !colab?.pending.length) return null
   return (
     <Section store={store} name="Google Colab">
@@ -557,18 +540,14 @@ function ColabRun({ store, id, run }: { store: Store; id: string; run: ReturnTyp
           ) : null}
           {!asset && <p className="quiet">先在项目中选择一张图片。</p>}
           {error && <p className="engine-problem bad">{error}</p>}
-          {colab?.pending.map((pending) => (
-            <div className="machine-remove" key={pending}>
-              <p>上次任务的 GPU 释放未确认。</p>
-              <button className="link" disabled={sending} onClick={() => release(pending)}>
-                释放 GPU
-              </button>
-            </div>
+          {colab?.unread && <p className="engine-problem bad">{colab.unread}</p>}
+          {colab?.pending.map((gpu) => (
+            <ColabLeft key={gpu.id} gpu={gpu} onStatus={setColab} />
           ))}
           <button className="link" disabled={!asset || !available || sending} onClick={request}>
             {error ? '重试' : '用 Google Colab 生成'}
           </button>
-          {!available && !colab?.pending.length && <p className="quiet">请先在「远程机器」添加 Colab，或等待当前任务结束。</p>}
+          {!available && !colab?.blocked && <p className="quiet">请先在「远程机器」添加 Colab，或等待当前任务结束。</p>}
         </div>
       )}
     </Section>

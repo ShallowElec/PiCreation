@@ -722,5 +722,8 @@ process.on('message', (data: KernelMessage) => {
     case 'deactivate':
       void deactivate()
       break
+    case 'ask':
+      send({ type: 'alive' })
+      break
   }
 })

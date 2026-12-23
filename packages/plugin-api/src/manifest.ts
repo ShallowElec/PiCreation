@@ -13,8 +13,9 @@ import { explainIssues } from './issues'
  * page and editor. 0.7.2 adds a credential field's steps, a credential listener that the app waits for, the settings
  * a model takes and keeps fixed and whether its engine opens it, an imported model's name and what an import left
  * unread, an exporter's recipe as text other tools read, and what a result did not follow of its request (`Made.note`).
+ * 0.7.3 adds whether an importer keeps what it reads.
  */
-export const API_VERSION = '0.7.2'
+export const API_VERSION = '0.7.3'
 
 const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const caretRange = /^\^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/

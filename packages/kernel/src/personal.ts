@@ -110,6 +110,8 @@ export function personalViews(of: PersonViews) {
     llmSpent: (_total, _hearer, account) => of.llmSpent(account),
     spent: (_total, _hearer, account) => of.spent(account),
     server: (info, _hearer, account) => ownServer(info, account),
+    // Only a kernel on a computer opens one, for the person at it; a server's kernels have none to tell of.
+    materials: (state) => state,
     // Only the person's own streams hear it (`isFor`).
     person: (news) => news,
   }

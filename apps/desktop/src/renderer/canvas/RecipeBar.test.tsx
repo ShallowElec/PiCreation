@@ -323,7 +323,7 @@ it('a new picture with no model that can run opens the ways to start on its card
   expect({
     made: create.mock.calls.length,
     place: store.state.place,
-    ways: ['用云端', '在本机运行'].map((w) => page.text().includes(w)),
+    ways: ['这台电脑', '云端平台'].map((w) => page.headings().includes(w)),
   }).toEqual({
     made: 0,
     place,

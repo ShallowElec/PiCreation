@@ -85,7 +85,6 @@ a.link {
 
 /* While a picture is made on this machine's GPU nothing loops: each frame of a loop is GPU time the run loses. */
 :root.gpu-busy .star.busy,
-:root.gpu-busy .first-run-star .halo,
 :root.gpu-busy .minimap-map .running {
   animation: none;
 }
@@ -212,7 +211,7 @@ a.link {
 }
 
 /*
- * The canvas is a 3D scene only while a picture is open in focus or the camera swings in or out of it. Flat, the scene
+ * The canvas is a 3D scene only while a picture is open in focus or the camera flies in or out of it. Flat, the scene
  * made every picture a layer of its own, and its perspective kept the compositor from drawing only what is on screen:
  * after a zoom in it drew whole layers many times the window's size at once.
  */
@@ -1533,7 +1532,7 @@ input.number {
 
 .corner {
   position: fixed;
-  left: 12px;
+  left: 14px;
   bottom: 16px;
   z-index: 10;
   display: flex;
@@ -1594,10 +1593,12 @@ input.number {
   animation: none;
 }
 
-/* The icons come out of the star one after another, and go back into it. */
+/* The icons come out of the star one after another, and go back into it. Taller than the star, they reach past it above
+   and below, so it keeps its place 16 px from the edge whether they show or not. */
 .unfold {
   display: flex;
   gap: 6px;
+  margin-block: -9px;
   pointer-events: none;
 }
 
@@ -3574,7 +3575,8 @@ input.number {
 }
 
 /* A setting a search chose stays lit until another section or search is chosen. */
-.pref[data-found] {
+.pref[data-found],
+.library-item[data-found] {
   border-radius: 12px;
   background: oklch(0.86 0.12 85 / 0.09);
 }
@@ -4913,8 +4915,8 @@ input.number {
   box-shadow: 0 0 0 4px var(--sr-ok-soft);
 }
 
-/* The server's state has no button at its end, so it is as wide on the right as on the left. */
-.server-status {
+/* A pill without a button at its end, as the server's state, is as wide on the right as on the left. */
+.billing-pill:not(:has(> .icon-button)) {
   padding-right: 14px;
 }
 
@@ -7631,370 +7633,6 @@ p.offline button {
   opacity: 0;
 }
 
-/* ---- the first run: three ways to start, each under its star, in the middle of the empty canvas ---- */
-
-/*
- * Clear of the tool rail on both sides, so it stays centred. It takes the wheel and its scroll bar where it is taller
- * than the window has room for (useWheel.ts); a press in its gaps still reaches the canvas it is drawn in, so a
- * double-click beside its cards makes a picture there.
- */
-.first-run {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: min(1180px, calc(100% - 144px));
-  max-height: calc(100% - 120px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  transform: translate(-50%, -50%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 24px;
-  animation: first-run-in var(--sr-gentle) var(--sr-drift) backwards;
-  transition-property: transform;
-  transition-timing-function: var(--sr-drift);
-}
-
-@keyframes first-run-in {
-  from {
-    transform: translate(-50%, -46%);
-  }
-}
-
-/* Done: the stars rise out of the window with the camera into the sky above, shrinking to its stars' size. */
-.first-run.leaving {
-  transform: translate(-50%, -160vh) scale(0.2);
-}
-
-/* The share card the settings search opens on a canvas still empty, and the canvas's add panel, come up where the map
-   stands: the map steps aside while one shows, and comes back as it closes, as it was, so the two never stack. */
-body:has(.deliver-card, .add-panel) .first-run {
-  visibility: hidden;
-}
-
-.first-run-head {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  text-align: center;
-}
-
-.first-run-head h2 {
-  margin: 0;
-  font-size: 28px;
-  font-weight: 500;
-  color: var(--sr-t1);
-}
-
-.first-run-head p {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 4px 12px;
-  margin: 0;
-  font-size: 14px;
-  color: var(--sr-t3);
-}
-
-.first-run-paths {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: 28px;
-  width: 100%;
-}
-
-/* A way alone, as a member's cloud, keeps a card's width in the middle rather than a band across the window. */
-.first-run-paths > :only-child {
-  justify-self: center;
-  width: 100%;
-  max-width: 420px;
-  box-sizing: border-box;
-}
-
-.first-run-path {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 14px;
-  padding: 24px 22px;
-  border-radius: 20px;
-  background: oklch(0.975 0.014 85 / 0.04);
-  transition: background var(--sr-slow);
-}
-
-.first-run-path.lit {
-  background: oklch(0.975 0.014 85 / 0.08);
-  box-shadow: 0 0 80px oklch(0.975 0.014 85 / 0.08);
-}
-
-/* The way to take on this machine stands out from the others until it is lit, when the lit glow wins. */
-.first-run-path.recommended:not(.lit) {
-  background: oklch(0.975 0.014 85 / 0.07);
-  box-shadow: inset 0 0 0 1px oklch(0.975 0.014 85 / 0.16);
-}
-
-.first-run-path h3 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  font-size: 20px;
-  font-weight: 500;
-  color: var(--sr-t1);
-}
-
-.first-run-line {
-  margin: 0;
-  font-size: 13.5px;
-  line-height: 1.6;
-  text-align: center;
-  color: var(--sr-t3);
-}
-
-.first-run-star path {
-  fill: oklch(0.975 0.014 85 / 0.3);
-  transition: fill var(--sr-slow);
-}
-
-.first-run-star .halo {
-  fill: oklch(0.975 0.014 85 / 0.08);
-  animation: first-run-breathe 2.4s ease-in-out infinite;
-}
-
-.lit .first-run-star path {
-  fill: var(--sr-star);
-  filter: drop-shadow(0 0 6px oklch(0.975 0.014 85 / 0.8));
-}
-
-.lit .first-run-star .halo {
-  animation: none;
-  fill: oklch(0.975 0.014 85 / 0.14);
-}
-
-@keyframes first-run-breathe {
-  50% {
-    fill: oklch(0.975 0.014 85 / 0.2);
-  }
-}
-
-:root[data-motion='off'] .first-run-star .halo {
-  animation: none;
-}
-
-.first-run-rows,
-.first-run-parts {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: 100%;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.first-run-row,
-.first-run-parts li {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 44px;
-  padding: 8px 14px;
-  border-radius: 12px;
-  background: oklch(1 0 0 / 0.05);
-  font-size: 14px;
-  color: var(--sr-t1);
-}
-
-.first-run-platform {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-/*
- * A row with a key field, a state, two buttons and the key page's link holds more than a narrow card has room for: the
- * field keeps room to paste into, and the buttons and the link go on together to a second line.
- */
-.first-run-platform .first-run-row {
-  flex-wrap: wrap;
-  row-gap: 4px;
-}
-
-.first-run-platform .first-run-key {
-  min-width: 6em;
-}
-
-/*
- * A refused key's field that opened by itself has only the state beside it, 获取密钥 being on the line under the row:
- * it gives up room before the state would go to a second line, though never so much that its grey hint 粘贴新的密钥 is
- * cut, and grows back into what is left. The row never wraps: a long platform name such as Google Gemini gives way
- * instead, ellipsized, while one of four characters such as 火山方舟 stays whole at three ways a row.
- */
-.first-run-platform.self-opened .first-run-row {
-  flex-wrap: nowrap;
-}
-
-.first-run-platform.self-opened .first-run-row > .first-run-name {
-  flex: 0 1 auto;
-  min-width: 3em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.first-run-platform.self-opened .first-run-key {
-  min-width: 7.5em;
-}
-
-/*
- * The icon buttons' own round hit areas already space their icons, so they sit close: a saved key's row, its state, two
- * icons and 获取密钥 stays on one line in the cloud way's card at three cards a row.
- */
-.first-run-row-end {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  margin-left: auto;
-}
-
-/* Text links have no hit-area padding of their own: 确认清除 and 取消 keep a link's usual 10px apart, not one string. */
-.first-run-row-end > .link + .link {
-  margin-left: 8px;
-}
-
-button.first-run-row {
-  width: 100%;
-  font: inherit;
-  text-align: left;
-}
-
-/*
- * A way is two lines: its model's name and size, then its engine, memory and licence. On one line the chips took the
- * room a narrow card has, cutting names that differ only at their ends, as SDXL ones do, and pushing the size out.
- */
-button.first-run-plan {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 6px;
-}
-
-.first-run-plan-head {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-
-.first-run-plan-head > .first-run-name {
-  flex: 0 1 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* The size ends the name's line, so the rows' sizes line up, 15.5 GB never broken over two. */
-.first-run-plan-head > .ui-mono {
-  flex: none;
-  margin-left: auto;
-  white-space: nowrap;
-}
-
-.first-run-plan-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.first-run-plan[aria-checked='true'] {
-  background: oklch(0.975 0.014 85 / 0.12);
-}
-
-.first-run-name {
-  flex: 1;
-  min-width: 0;
-}
-
-.first-run-row > .first-run-name {
-  flex: 0 0 auto;
-  min-width: 64px;
-}
-
-.first-run-find {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.first-run-path-text {
-  overflow: hidden;
-  font-size: 11.5px;
-  color: var(--sr-t3);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.first-run-key {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.first-run-key input {
-  flex: 1;
-  min-width: 0;
-  padding: 4px 0;
-  border: none;
-  background: transparent;
-  color: var(--sr-t1);
-  font: inherit;
-  outline: none;
-}
-
-/* The field has no box of its own: the row it is typed in takes the focus ring. */
-.first-run-row:has(.first-run-key input:focus-visible) {
-  outline: 1.5px solid var(--sr-star);
-  outline-offset: 2px;
-}
-
-/* A platform's steps to its key (PlatformRow), each on the page it names, in the order they are taken. */
-.first-run-steps {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 0;
-  padding-left: 22px;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--sr-t2);
-}
-
-/* An engine's address on the map (ConnectEngine): its field in a box of its own, which takes the focus ring, then the
-   answer under it. */
-.first-run-connect {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-}
-
-.first-run-connect .first-run-key {
-  align-self: stretch;
-  padding: 6px 12px;
-  border-radius: 10px;
-  background: var(--sr-chip);
-}
-
-.first-run-connect .first-run-key:has(input:focus-visible) {
-  outline: 1.5px solid var(--sr-star);
-  outline-offset: 2px;
-}
-
 /* The one action that installs the engine most of the files brought in run on (EngineForImported): why, then 安装
    with what it downloads, a step quieter. */
 .engine-offer {
@@ -8005,11 +7643,6 @@ button.first-run-plan {
   margin: 0 0 16px;
   font-size: 13px;
   color: var(--sr-t2);
-}
-
-.first-run-path .engine-offer {
-  justify-content: center;
-  margin: 0;
 }
 
 .engine-offer .pill {
@@ -8023,163 +7656,58 @@ button.first-run-plan {
   font-size: 12px;
 }
 
-/* The ways to start in a run button's menu (firstRun/start.tsx): the map's cards, closer, without their stars. */
+/* The ways to start in a run button's menu (firstRun/start.tsx), as the empty canvas offers them (canvas2d.css). */
 .menu.start-menu {
   width: min(620px, calc(100vw - 28px));
   padding: 10px;
 }
 
-.start-menu .first-run-paths {
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 10px;
-}
-
-.start-menu .first-run-path {
-  gap: 10px;
-  padding: 16px 14px;
-}
-
-.start-menu .first-run-star {
-  display: none;
-}
-
-.start-menu .first-run-path h3 {
-  font-size: 16px;
-}
-
-.first-run-chips,
-.first-run-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: 8px;
-}
-
-/* Centred as the card's other lines are: 共 alone in the first of three columns sat off to the left. */
-.first-run-stats {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px 28px;
-  width: 100%;
-}
-
-.first-run-stats > .ui-stat {
-  align-items: center;
-}
-
-.first-run-go {
-  width: 100%;
-  min-height: 44px;
-}
-
-.first-run-go:disabled {
-  opacity: 0.5;
-}
-
-.first-run-more {
+/* A plain button: an action with its word, white (`primary`) where it is the one to take next. */
+.btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-}
-
-/* One row per folder, in columns, so that the labels, paths and meters line up. */
-.first-run-folders {
-  display: grid;
-  grid-template-columns: auto minmax(0, 260px) 200px auto;
-  align-items: center;
-  gap: 10px 20px;
-  padding: 14px 22px;
-  border-radius: 16px;
-  background: oklch(0.975 0.014 85 / 0.04);
-}
-
-.first-run-folder-path {
-  overflow: hidden;
-  color: var(--sr-t2);
-  font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* A narrow window has no room for a row's four columns: each folder's disk goes on a line of its own under it. */
-@media (width < 900px) {
-  .first-run-folders {
-    box-sizing: border-box;
-    width: 100%;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-auto-flow: row dense;
-  }
-
-  .first-run-folder-disk {
-    grid-column: 1 / -1;
-  }
-}
-
-/* In the app's palette, as everywhere else, not the browser's blue; a row's link keeps to one line. */
-.first-run .link {
-  color: var(--sr-star);
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.first-run .link:hover {
-  text-decoration: underline;
-}
-
-/* 确认清除 in the colour of what it undoes, and its 取消 as quiet as the row's other words. */
-.first-run .link.bad {
-  color: var(--sr-err);
-}
-
-.first-run .link.quiet-link {
-  color: var(--sr-t3);
-}
-
-.first-run-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
-}
-
-.first-run-sample {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 18px;
-  border-radius: 16px;
-  background: oklch(0.975 0.014 85 / 0.04);
+  gap: 7px;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 8px;
+  background: var(--sr-s2);
   color: var(--sr-t1);
-  font-size: 13.5px;
-  transition: background var(--sr-slow);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background var(--sr-quick);
 }
 
-.first-run-sample:hover:not(:disabled) {
-  background: oklch(0.975 0.014 85 / 0.08);
+.btn svg {
+  width: 15px;
+  height: 15px;
 }
 
-.first-run-note {
-  margin: 0;
-  font-size: 12.5px;
-  text-align: center;
-  color: var(--sr-t4);
-  /*
-   * Lines of even length, so a sentence a little wider than the card leaves no word alone on its last line: Chromium's
-   * pretty leaves a two-character one in Chinese, which has no spaces to weigh.
-   */
-  text-wrap: balance;
+.btn.small {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 12px;
 }
 
-/* Under a platform's row, a line tall even while it says nothing: the map would shift as a reason came and went. */
-.first-run-reason {
-  min-height: 1lh;
+.btn:hover:not(:disabled),
+.btn[aria-expanded='true'] {
+  background: var(--sr-s3);
 }
 
-.first-run-note.error {
-  color: var(--sr-err);
+.btn.primary {
+  background: var(--sr-star);
+  color: var(--sr-star-ink);
+  font-weight: 600;
+}
+
+.btn.primary:hover:not(:disabled) {
+  background: var(--sr-star);
+  filter: brightness(1.04);
+}
+
+:root[data-motion='off'] .btn {
+  transition: none;
 }
 
 .pill {
@@ -8825,6 +8353,7 @@ button.first-run-plan {
     flex: 1;
     flex-wrap: wrap-reverse;
     min-width: 0;
+    margin-block: 0;
   }
 
   .unfold > * {

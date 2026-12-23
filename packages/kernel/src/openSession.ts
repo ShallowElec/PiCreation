@@ -151,6 +151,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
     ledger,
     parts.accountNeeded,
   )
+  session.films.listen((job) => emit('filmJob', job))
   resuming = true
   session.resume()
   resuming = false

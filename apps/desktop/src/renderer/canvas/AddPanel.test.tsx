@@ -1,5 +1,5 @@
 import type { Contribution, Session } from '@picreation/kernel/shared/api'
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
@@ -265,6 +265,91 @@ it('a wire let go near the room’s right edge opens the preview off the wire en
   const px = (name: string, side: string) => parseFloat(String(shown.styleOf(name)?.[side]))
   const preview = { x: px('add-panel', 'left') + px('add-about', 'left'), y: px('add-panel', 'top'), w: 260, h: 460 }
   expect({ shown: !Number.isNaN(preview.x), onEnd: intersects(preview, { ...at, w: 1, h: 1 }) }).toEqual({ shown: true, onEnd: false })
+})
+
+type Box = readonly [x: number, y: number, w: number, h: number]
+const rectOf = ([x, y, w, h]: Box) => ({ x, y, w, h })
+const ROOM: Box = [64, 56, 1180, 836]
+
+/**
+ * The add panel 图生视频 asks with, from box `by`, for the card drawn at `source`, as a browser lays it out, `tall` px tall
+ * until it is told to be another height.
+ */
+function asked(source: Box, by: Box, room = ROOM, tall = 300) {
+  const shown = mount(null)
+  let height = tall
+  // The fake DOM's elements have no size.
+  const element = Object.getPrototypeOf(document.body) as object
+  Object.defineProperty(element, 'offsetHeight', { configurable: true, get: () => height })
+  onTestFinished(() => void Reflect.deleteProperty(element, 'offsetHeight'))
+  shown.show(
+    <AddPanel
+      store={page()}
+      from={{ from: 'output', node: 'p', category: 'video' }}
+      at={{ x: source[0] + source[2], y: source[1] }}
+      by={rectOf(by)}
+      room={rectOf(room)}
+      source={rectOf(source)}
+      solo={null}
+      canEdit={() => true}
+      close={() => undefined}
+      pick={() => undefined}
+    />,
+  )
+  const at = () => ['left', 'top'].map((side) => parseFloat(String(shown.styleOf('add-panel')?.[side])))
+  return { ...shown, at, grow: (to: number) => (height = to) }
+}
+
+// Each card as drawn with its controls, and the button of its toolbar, or the point right-clicked, that asked.
+it.each<[string, [number, number], ...Parameters<typeof asked>]>([
+  ['under its button, of a toolbar below the card', [560, 452], [400, 70, 372, 330], [560, 416, 96, 28]],
+  ['over its button, of a toolbar above the card', [560, 168], [400, 520, 372, 330], [560, 476, 96, 28]],
+  ['beside the card, with too little room over its button', [780, 360], [400, 368, 372, 330], [560, 324, 96, 28]],
+  ['beside the card, on the side nearer the right-click', [132, 458], [480, 300, 372, 330], [520, 450, 0, 0]],
+  ['beside its button, of a toolbar wider than the card', [468, 424], [836, 471, 186, 194], [816, 427, 87, 28], [64, 56, 1032, 836], 460],
+  ['under its button, on a card with no room beside it', [600, 100], [100, 60, 1100, 820], [600, 64, 96, 28]],
+  ['over its button by the window’s foot, on a card with no room beside it', [600, 408], [100, -300, 1100, 1000], [600, 716, 96, 28]],
+  ['at a phone’s right edge, whose room is narrower than it', [42, 448], [80, 200, 240, 200], [100, 412, 96, 28], [64, 56, 326, 700]],
+])('the add panel 图生视频 asks with opens %s', (_, at, ...from) => {
+  expect(asked(...from).at()).toEqual(at)
+})
+
+it('the add panel stands still as a search shortens its list', async () => {
+  const shown = asked([400, 520, 372, 330], [560, 476, 96, 28])
+  const before = shown.at()
+  shown.grow(120)
+  await shown.type('搜索模型', '没有这个')
+  expect(shown.at()).toEqual(before)
+})
+
+it('Escape that closes the add panel gives the focus back to the button that asked for it', async () => {
+  const heard = vi.fn()
+  let button: HTMLButtonElement | null = null
+  const screen = (panel: boolean) => (
+    <>
+      <button ref={(el) => void (button = el)} onKeyDown={(e) => heard(e.key)} />
+      {panel && (
+        <AddPanel
+          store={page()}
+          from={{ from: 'output', node: 'p', category: 'video' }}
+          at={{ x: 600, y: 300 }}
+          room={{ x: 0, y: 0, w: 1440, h: 900 }}
+          solo={null}
+          canEdit={() => true}
+          close={() => undefined}
+          pick={() => undefined}
+        />
+      )}
+    </>
+  )
+  const shown = mount(screen(false))
+  // The fake DOM does not tell what has the focus.
+  Object.assign(document, { activeElement: button })
+  shown.show(screen(true))
+  await shown.key('Escape')
+  shown.show(screen(false))
+  await shown.key('Enter')
+  expect(heard.mock.calls).toEqual([['Enter']])
 })
 
 it('a right-click menu does what its entry says once, and closes', async () => {

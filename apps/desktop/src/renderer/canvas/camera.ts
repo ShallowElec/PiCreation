@@ -1,7 +1,7 @@
 /**
- * The camera over the canvas. Flat, it is a pan and a zoom: a world point p shows at p·z + (x, y). Opening a picture
- * tilts the same camera into 3D around it, so the canvas never cuts to another view; `depth` 0 is the flat camera
- * exactly, and everything in between is the same scene seen from further round.
+ * The camera over the canvas: a pan and a zoom, by which a world point p shows at p·z + (x, y). Looking into a picture
+ * flies the same camera up to it (flight.ts), so the canvas never cuts to another view; it faces the canvas throughout,
+ * and only what stands out of the picture's plane there shows in perspective (`depthPoint`).
  */
 
 export interface Camera {
@@ -101,27 +101,18 @@ export const framing = (content: Rect | null, view: Viewport): Camera =>
 /** The canvas's CSS perspective, in px: far, so what stands out of a picture's plane in focus keeps its size. */
 export const PERSPECTIVE = 3200
 
-/** The CSS transform of the world layer for the flat camera `cam`. */
+/** The CSS transform of the world layer for camera `cam`. */
 export const worldTransform = (cam: Camera): string => `translate(${cam.x}px, ${cam.y}px) scale(${cam.z})`
 
-/** How far the camera tilts back and turns when it looks into a picture: little, so the cards' text still reads. */
-export const FOCUS_TURN = { tilt: 28, turn: -8 }
-
 /**
- * Where world point `p`, `z` world px out of the picture's plane, shows on the window of size `view` once the canvas
- * has tilted into the focus view about `centre` with the camera `cam`: focusTransform at its end, then the canvas's
- * perspective about the window's middle.
+ * Where world point `p`, `z` world px in front of the canvas's plane, shows by camera `cam` in a focus view on a window
+ * of size `view`: as `toScreen` has it, then nearer to or further from the window's middle by the canvas's perspective.
  */
-export function tiltedPoint(cam: Camera, centre: Point, p: Point & { z: number }, view: Viewport): Point {
-  const [tilt, turn] = [(FOCUS_TURN.tilt * Math.PI) / 180, (FOCUS_TURN.turn * Math.PI) / 180]
-  const [x, y, z] = [(p.x - centre.x) * cam.z, (p.y - centre.y) * cam.z, p.z * cam.z]
-  // CSS applies a transform's functions from the right: the turn about the screen's axis, then the tilt back.
-  const [tx, ty] = [x * Math.cos(turn) - y * Math.sin(turn), x * Math.sin(turn) + y * Math.cos(turn)]
-  const [sy, sz] = [ty * Math.cos(tilt) - z * Math.sin(tilt), ty * Math.sin(tilt) + z * Math.cos(tilt)]
-  const at = toScreen(cam, centre)
-  const k = PERSPECTIVE / (PERSPECTIVE - sz)
-  return { x: view.w / 2 + (at.x + tx - view.w / 2) * k, y: view.h / 2 + (at.y + sy - view.h / 2) * k }
+export function depthPoint(cam: Camera, p: Point & { z: number }, view: Viewport): Point {
+  const at = toScreen(cam, p)
+  const k = PERSPECTIVE / (PERSPECTIVE - p.z * cam.z)
+  return { x: view.w / 2 + (at.x - view.w / 2) * k, y: view.h / 2 + (at.y - view.h / 2) * k }
 }
 
-/** Eases in and out, for the camera's swing. */
+/** Eases in and out, for the camera's glides and flights. */
 export const ease = (t: number): number => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2)

@@ -4,7 +4,7 @@
  * source index, plus split-by-line, external Agent prompt handoff and shot table import.
  */
 import type { ProjectDocument } from '@picreation/core'
-import type { Film } from '@picreation/kernel/shared/film'
+import type { OpenFilm } from '@picreation/kernel/shared/film'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import * as icon from '../icons'
 import type { StoryDraft, StoryShot } from './draft'
@@ -33,6 +33,7 @@ export function ScriptWorkspace({
   mayEdit,
   locked,
   focus,
+  writing,
   showAnchors,
   litShotId,
   locateShotId,
@@ -68,11 +69,13 @@ export function ScriptWorkspace({
 }: {
   doc: ProjectDocument
   plan: StoryDraft
-  film: Film
+  film: OpenFilm
   validChoiceIds: ReadonlySet<string>
   mayEdit: boolean
   locked: boolean
   focus: boolean
+  /** It opens to be written in: the script has the caret, after the words already there. */
+  writing: boolean
   showAnchors: boolean
   litShotId: string | null
   locateShotId: string | null
@@ -166,6 +169,14 @@ export function ScriptWorkspace({
     editor.setSelectionRange?.(range.start, range.end)
     setSelection({ start: range.start, end: range.end, text: plan.script.slice(range.start, range.end) })
   }
+
+  useEffect(() => {
+    const editor = editorRef.current
+    if (!writing || !editor) return
+    // Set first, as taking the keys brings the caret into sight.
+    editor.setSelectionRange(editor.textLength, editor.textLength)
+    editor.focus()
+  }, [writing])
 
   useEffect(() => {
     if (!locateShotId) return
@@ -360,7 +371,7 @@ export function ScriptWorkspace({
             {requestSelection && (
               <section className="script-request-panel" aria-label="请求分镜">
                 <p>选中 {requestSelection.text.length} 字和关联参考 · 仅返回建议</p>
-                {requestLoading && <small>正在读取已授权外部助手…</small>}
+                {requestLoading && <small>正在读取已授权的外部 Agent…</small>}
                 {requestError && (
                   <span role="alert">
                     {requestError}
@@ -371,7 +382,7 @@ export function ScriptWorkspace({
                 )}
                 {!requestLoading && !requestError && requestAgents?.length === 0 && (
                   <span>
-                    没有可用的外部助手
+                    没有可用的外部 Agent
                     <button type="button" className="story-btn xs quiet" onClick={onManageAgents}>
                       管理外部 Agent
                     </button>

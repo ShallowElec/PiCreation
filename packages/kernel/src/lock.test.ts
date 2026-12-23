@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import type * as FsPromises from 'node:fs/promises'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { hostname, tmpdir, uptime } from 'node:os'
@@ -6,6 +7,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createKernel } from './kernel'
 import { LOCK, lockDataFolder, lockProject } from './lock'
+import { ModelLibrary } from './modelLibrary'
 
 // Lets a test put the folder on a file system with no hard links, as a FAT or exFAT drive is.
 const links = vi.hoisted(() => ({ failWith: undefined as string | undefined, tried: 0 }))
@@ -143,6 +145,7 @@ describe('the lock on a project', () => {
     const first = join(projects, '未命名项目')
     const second = join(projects, '第二个')
     try {
+      await mkdir(second)
       await kernel.openProject(second)
       await expect(readFile(join(first, LOCK))).rejects.toMatchObject({ code: 'ENOENT' })
       expect(await holder(second)).toBe(String(process.pid))
@@ -150,5 +153,20 @@ describe('the lock on a project', () => {
       await kernel.close()
     }
     await expect(readFile(join(second, LOCK))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('lets go of the project before a closing kernel waits for its model library, which may be on a slow drive', async () => {
+    const projects = join(dir, 'closing')
+    const project = join(projects, '未命名项目')
+    const kernel = await createKernel({ dataDir: join(dir, 'closer'), projectsDir: projects, version: '1.0.0' })
+    expect(await holder(project)).toBe(String(process.pid))
+    const { close } = ModelLibrary.prototype
+    const locked: boolean[] = []
+    vi.spyOn(ModelLibrary.prototype, 'close').mockImplementationOnce(async function (this: ModelLibrary) {
+      locked.push(existsSync(join(project, LOCK)))
+      await close.call(this)
+    })
+    await kernel.close()
+    expect(locked).toEqual([false])
   })
 })

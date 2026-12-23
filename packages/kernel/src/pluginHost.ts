@@ -28,6 +28,8 @@ export const SETTLE_MS = 30_000
 export const INVOKE_TIMEOUT_MS = 60_000
 /** Told of a call a platform charges for, which nobody answers any more: trying it again could be paid for twice. */
 const MAYBE_SENT = '这次生成可能已经提交，请先查看结果或平台账单'
+/** How long the process may take to say that it is alive, asked once a call was not answered in time. */
+const ALIVE_WITHIN_MS = 10_000
 /**
  * The process's entry beside this module: the built `plugin-host/index.js` in the bundle, the TypeScript source when
  * the kernel runs from source in tests, which Node runs by stripping its types.
@@ -172,6 +174,8 @@ export class PluginHost {
   readonly #settled = new Set<(status: PluginStatus) => void>()
   #child: ChildProcess | undefined
   #restart: NodeJS.Timeout | undefined
+  /** Ends a process that was asked whether it is alive, unless it says so in time. */
+  #unheard: NodeJS.Timeout | undefined
   #quitting = false
   /** The process asked to exit last, and when it is gone. */
   #halting: { child: ChildProcess; gone: Promise<void> } | undefined
@@ -297,6 +301,7 @@ export class PluginHost {
               const seconds = timeoutMs / 1000
               this.#events.log(this.#plugin.id, 'error', `${target} ${method} did not answer within ${seconds} s, so it was cancelled`)
               this.#pending.get(call)?.reject(new KernelError('unavailable', `插件「${this.#name}」没有在 ${seconds} 秒内回应`))
+              this.#ask()
             }, timeoutMs)
       const done =
         <T>(settle: (v: T) => void) =>
@@ -325,6 +330,33 @@ export class PluginHost {
   }
 
   /**
+   * Asks the process whether it is alive. One caught in a loop hears nothing, and whatever it is asked would wait in vain
+   * from then on: it is ended, and starts again as after a crash.
+   */
+  #ask(): void {
+    const child = this.#child
+    if (this.#unheard || !child?.connected) return
+    this.#unheard = setTimeout(() => {
+      const { id } = this.#plugin
+      this.#events.log(
+        'kernel',
+        'error',
+        `plugin ${id} did not say within ${ALIVE_WITHIN_MS / 1000} s that it is alive, so its process is ended`,
+      )
+      this.#drop(
+        (name, cloud) =>
+          new KernelError(
+            'unavailable',
+            cloud ? `「${name}」停止响应，正在重新启动。${MAYBE_SENT}` : `插件「${this.#name}」停止响应，正在重启`,
+          ),
+        'restarts',
+      )
+      child.kill('SIGKILL')
+    }, ALIVE_WITHIN_MS)
+    this.#send({ type: 'ask' })
+  }
+
+  /**
    * Sends nothing to a process asked to exit: it may close its channel before the kernel hears it did, and a write then
    * fails with EPIPE. One that replaces it starts with the shared state as it is by then.
    */
@@ -341,8 +373,10 @@ export class PluginHost {
     // The process could not be started or messaged; 'exit' follows when it is gone, so only log it here.
     child.on('error', (error) => this.#events.log('kernel', 'error', `plugin ${this.#plugin.id} process error: ${error.message}`))
     child.on('exit', (code, signal) => {
+      clearTimeout(this.#unheard)
+      this.#unheard = undefined
       this.#events.exited(this.#plugin.id)
-      this.#exited(code ?? signal ?? 'unknown')
+      this.#exited(code ?? signal ?? 'unknown', child.killed)
     })
     this.#send({ type: 'init', plugin: this.#plugin, shared: this.#events.shared() })
   }
@@ -372,6 +406,10 @@ export class PluginHost {
         break
       case 'log':
         this.#events.log(id, message.level, message.message)
+        break
+      case 'alive':
+        clearTimeout(this.#unheard)
+        this.#unheard = undefined
         break
       case 'progress':
         this.#pending.get(message.call)?.progress?.(message.kind, message.value)
@@ -468,7 +506,8 @@ export class PluginHost {
     }
   }
 
-  #exited(code: number | string): void {
+  /** The process exited with `code`, or by the signal of that name; `ended` when the kernel ended it (`#ask`). */
+  #exited(code: number | string, ended: boolean): void {
     if (this.#quitting) return
     const now = Date.now()
     this.#crashes = [...this.#crashes.filter((at) => now - at < CRASH_WINDOW_MS), now]
@@ -487,7 +526,8 @@ export class PluginHost {
     this.#drop((name, cloud) => {
       if (cloud) return new Error(`「${name}」意外退出，正在重新启动。${MAYBE_SENT}`)
       // With the code, a run gets the app's fixes for one that ran out of memory.
-      if (lacksMemory(code)) return new PluginError(`「${name}」意外退出，可能是内存不足，会自动重新启动`, id, 'out_of_memory', [])
+      if (!ended && lacksMemory(code))
+        return new PluginError(`「${name}」意外退出，可能是内存不足，会自动重新启动`, id, 'out_of_memory', [])
       return new Error(`「${name}」意外退出，会自动重新启动，可以再试一次`)
     }, 'restarts')
     const restartIn = Math.min(BACKOFF_MS * 2 ** (this.#crashes.length - 1), MAX_BACKOFF_MS)

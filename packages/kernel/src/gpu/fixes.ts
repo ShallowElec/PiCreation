@@ -35,6 +35,8 @@ type FixAction =
   | { kind: 'machineDownload'; machine: string; model: string; size: number }
   /** A run refused at a remote machine's cap: the page opens the machine's card, where the person changes it. */
   | { kind: 'machineCard'; machine: string }
+  /** What only the person can do, in their browser at `url`, such as accepting a service's terms: the page opens it. */
+  | { kind: 'link'; url: string }
 
 export interface Fix {
   label: string

@@ -68,8 +68,8 @@ export type Offering = (Pick<BackendCatalog, 'capabilities'> & Offers & { models
 /** Every backend's models, each with the backend it is listed for and what it can do, and what each backend offers. */
 type AllOffered = {
   models: (ModelChoice & { backend: string; capabilities: Capability[] })[]
-  /** A backend of a remote machine says which, by id. */
-  backends: { id: string; offers: Offers; machine?: string }[]
+  /** A backend of a remote machine says which, by id, and a cloud platform's that it is one. */
+  backends: { id: string; offers: Offers; machine?: string; cloud?: boolean }[]
 }
 
 /** What tells what a model can do: one backend's catalog, or every backend's models with their capabilities. */
@@ -307,8 +307,9 @@ export const resultSchema = z.object({
   /** For video: the picture it shows when it is not playing, and in small. */
   poster: asset.optional(),
   /**
-   * How it was made, and what that cost; an imported picture has none. Results from before the app kept them have no
-   * `at` (when it was stored, in ms since the epoch), `ms` (how long its request took) or `provenance`.
+   * How it was made, and what that cost; of an imported picture only the settings its file tells, if any. Results from
+   * before the app kept them have no `at` (when it was stored, in ms since the epoch), `ms` (how long its request took)
+   * or `provenance`.
    */
   made: z
     .object({
@@ -335,6 +336,13 @@ export const resultSchema = z.object({
   liked: z.boolean().optional(),
 })
 export type Result = z.infer<typeof resultSchema>
+
+/**
+ * Whether a run made `result`, so that it is known when, with what or for how much. One brought in with its settings has a
+ * `made` of those alone.
+ */
+export const ran = (result: Result): result is Result & { made: NonNullable<Result['made']> } =>
+  result.made !== undefined && [result.made.at, result.made.provenance, result.made.cost].some((known) => known !== undefined)
 
 export const imageParamsSchema = z.object({
   name: z.string(),
@@ -385,6 +393,33 @@ export function readImage(node: NodeRecord | undefined): ImageParams | null {
   if (!node || node.type !== IMAGE) return null
   const parsed = imageParamsSchema.safeParse(node.params)
   return parsed.success ? parsed.data : null
+}
+
+/**
+ * What a new card that shows the same shot as card `p` takes of it: its name, and its shot when it has one. A variant, a
+ * copy on another model, a grid's cell and a video made of it (`videoOf`) show it; one made with it as a reference or
+ * with its settings (做同款) shows something else. The storyboard, the cut and the export find a shot's pictures by
+ * `shotId` alone, so a card that may show something else goes without.
+ */
+export const sameShot = (p: ImageParams): Pick<ImageParams, 'name' | 'shotId'> => ({
+  name: p.name,
+  ...(p.shotId !== undefined && { shotId: p.shotId }),
+})
+
+/**
+ * What a new card making `output` from `inputs` takes of the picture it sets in motion (`sameShot`): the one it starts
+ * on, the last given as its 首帧 as that port keeps, else `asked`, the one 图生视频 was asked of. Nothing when it makes a
+ * still or has neither.
+ */
+export function videoOf(
+  doc: ProjectDocument,
+  output: MediaKind,
+  inputs: readonly { from: string; role: Socket }[],
+  asked?: string,
+): Partial<Pick<ImageParams, 'name' | 'shotId'>> {
+  const source = inputs.findLast(({ role }) => role === 'first')?.from ?? asked
+  const p = output === 'video' && source !== undefined ? readImage(doc.nodes[source]) : null
+  return p ? sameShot(p) : {}
 }
 
 export const currentResult = (p: ImageParams): Result | undefined => p.results[p.current]

@@ -1,14 +1,16 @@
 import type { NodeRecord, Outcome } from '@picreation/core'
 import type { BackendInfo, RunState, Session } from '@picreation/kernel/shared/api'
 import { connectBlocker, defaultRecipe, IMAGE, PROMPT, readImage, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import { TEXT, type TextMode } from '@picreation/kernel/shared/text'
-import { act as react, createElement, useState } from 'react'
+import { act as react, createElement, StrictMode, useState } from 'react'
 import { expect, it, vi } from 'vitest'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
-import { Store } from '../../store'
+import { keepStart, Store, useStore, type AwaitedStart, type State } from '../../store'
 import { toast } from '../../toast'
+import { Text } from '../controls'
 import { cardRect, intersects } from '../geometry'
 import type { Picture } from '../layers/NodesLayer'
 import { DRAFT, useDraft, withDraft, type DraftState } from './useDraft'
@@ -16,12 +18,19 @@ import { NOTHING } from './useScene'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test. Finishing a draft
-// blurs the focused element, which it tells from other things on the page by `HTMLElement`.
-vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+// blurs the focused element, which it tells from other things on the page by `HTMLElement`. What listens on the window
+// is kept for a test to tell it the page goes.
+const onWindow = vi.hoisted(() => {
+  const heard = new Map<string, (event?: object) => void>()
+  vi.stubGlobal('window', {
+    HTMLIFrameElement: class {},
+    addEventListener: (type: string, listener: (event?: object) => void) => heard.set(type, listener),
+    removeEventListener: (type: string) => heard.delete(type),
+  })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('HTMLElement', class {})
+  return heard
 })
 
 vi.mock(import('../../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
@@ -51,14 +60,15 @@ const storeOf = (nodes: Record<string, NodeRecord>) => {
     rev: 1,
     runs: [],
     backend: { models: [], samplers: [], schedulers: [], controls: [] },
-    settings: { width: 1024, height: 1024, count: 1 },
+    settings: { model: '', tier: '', width: 1024, height: 1024, count: 1 },
   }
   return new Store(session as unknown as Session, { state: 'idle' })
 }
 
 /**
  * Mounts a canvas drafting into `store`, with the pictures' runs `runs` and the pictures `byId` it shows, handing each
- * render's draft state and selection to `see`, and its flashes to `pulse`.
+ * render's draft state and selection to `see`, and its flashes to `pulse`. The draft's words are written in its field,
+ * 提示词. The picture `store` says is edited shows over it.
  */
 const mountDrafting = (
   store: Store,
@@ -76,15 +86,19 @@ const mountDrafting = (
       byId,
       selection,
       setSelection,
-      elsewhere: false,
+      elsewhere: useStore(store, (s) => s.edited !== null),
       compare: () => undefined,
       pulse,
       firstPicture,
     })
     see({ drafting, selection })
-    return null
+    const { draft, changeDraft } = drafting
+    if (!draft) return null
+    const onCommit = (prompt: string) => changeDraft((d) => ({ ...d, recipe: { ...d.recipe, prompt } }))
+    return createElement(Text, { name: '提示词', value: draft.recipe.prompt, onCommit })
   }
-  return mount(createElement(Canvas))
+  // Under StrictMode, as the app's page is, which runs each effect twice as it mounts.
+  return mount(createElement(StrictMode, null, createElement(Canvas)))
 }
 
 it.each<[string, NodeRecord]>([
@@ -158,13 +172,27 @@ it.each<[string, act.Draft['inputs'], string[]]>([
   expect({ sent: execute.mock.calls.map(([r]) => r.command), draft: seen.drafting.draft }).toEqual({ sent, draft: null })
 })
 
-it('a closed draft’s words start the next draft without words of its own', async () => {
+it.each<[string, (drafting: DraftState) => unknown]>([
+  ['closed', (drafting) => drafting.cancelDraft()],
+  ['the kernel refused, as for an input just deleted by someone else', (drafting) => drafting.finishDraft(true)],
+  [
+    'the kernel refused once another, since closed, was begun',
+    async (drafting) => {
+      const refused = drafting.finishDraft(true)
+      drafting.startDraft({ x: 800, y: 0 })
+      await refused
+      drafting.cancelDraft()
+    },
+  ],
+])('the words of a draft %s start the next draft without words of its own', async (_, end) => {
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: false, code: 'failed', message: 'node p does not exist', rev: 1 })
   const store = storeOf({})
   let seen = {} as Seen
   const page = mountDrafting(store, (s) => (seen = s))
   await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }))
   await page.settle(() => seen.drafting.changeDraft((d) => ({ ...d, recipe: { ...d.recipe, prompt: '雾中灯塔' } })))
-  await page.settle(() => seen.drafting.cancelDraft())
+  await react(async () => void (await end(seen.drafting)))
   await page.settle(() => seen.drafting.startDraft({ x: 400, y: 0 }))
   expect(seen.drafting.draft?.recipe.prompt).toBe('雾中灯塔')
 })
@@ -384,7 +412,270 @@ it('a draft waiting on a start, left by a click elsewhere, leaves it to the pict
   }).toEqual({ waiting: 'a', ran: [['a']], model: 'sketch', after: null })
 })
 
-it('the picture that ends the first run is selected with the inspector left folded', async () => {
+it('a draft being written as the canvas goes, as to 剧本, stays as a picture not run, with what was typed and its start', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+  const run = vi.spyOn(api, 'run').mockResolvedValue({})
+  const store = storeOf({})
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }))
+  await page.type('提示词', '雾中灯塔')
+  store.set({ awaitingStart: { ask: 1, call: 'taken' } })
+  page.show(null)
+  await page.settle()
+  expect(execute.mock.calls).toMatchObject([[{ command: 'node.create', args: { params: { recipe: { prompt: '雾中灯塔' } } } }]])
+  expect([store.state.awaitingStart?.picture, run.mock.calls]).toEqual(['a', []])
+})
+
+const PAUSED = new KernelError('unavailable', '这个项目已暂停：重新打开页面')
+const LOST = new TypeError('Failed to fetch')
+
+/** The start a new picture waits on. */
+const asked: AwaitedStart = { ask: 1, call: 'taken' }
+
+/** A new picture with more to lose than its words: two are to be made, from picture `p`. */
+const written: act.Draft = {
+  at: { x: 3, y: 4 },
+  recipe: defaultRecipe({ model: 'm', tier: '', width: 64, height: 64, count: 2 }, wordsAndNone(), '雾中灯塔'),
+  inputs: [{ from: 'p', role: 'reference' }],
+}
+
+/** A canvas with `written` being written on it, which waits on `asked`; the kernel answers that it makes none by `refuse`. */
+const writing = () => {
+  const store = storeOf({})
+  // A copy, as the kernel may never answer a test that ends for the one it asked for.
+  store.set({ backend: inputBackend([{ id: 'm' }]), keptDraft: { ...written }, awaitingStart: asked })
+  let answer: (error: Error) => void = () => undefined
+  const execute = vi.spyOn(api, 'execute').mockReturnValueOnce(new Promise((_, reject) => (answer = reject)))
+  execute.mockClear()
+  vi.spyOn(console, 'error').mockImplementationOnce(() => undefined)
+  const seen = {} as Seen
+  const see = (now: Seen) => Object.assign(seen, now)
+  const page = mountDrafting(store, see)
+  /** The picture the kernel makes when it does. */
+  const made = () => {
+    const { position, params } = execute.mock.calls[0]![0].args as Pick<NodeRecord, 'position' | 'params'>
+    return { id: 'a', type: IMAGE, position, params }
+  }
+  return { store, seen, see, page, made, refuse: (error: Error) => page.settle(() => answer(error)) }
+}
+
+/** A window, by how a page loads in it with the project of `store`, which it keeps the drafts of over its pages. */
+const windowed = () => {
+  const kept = new Map<string, string>()
+  return (store: Store) => {
+    store.set({ project: { dir: '/a' }, principal: { id: 'me' } } as Partial<State>)
+    keepStart(store, {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => void kept.set(key, value),
+      removeItem: (key: string) => void kept.delete(key),
+    })
+    act.hearDraft(store)
+    return store
+  }
+}
+
+it.each<[string, Error, boolean]>([
+  ['run while the project is paused', PAUSED, true],
+  ['run with the connection lost', LOST, true],
+  ['left by a press away with the connection lost', LOST, false],
+])('a new picture the kernel did not make, %s, is a draft again as it was', async (_, error, start) => {
+  const { store, seen, page, refuse } = writing()
+  await page.settle(() => void seen.drafting.finishDraft(start))
+  await refuse(error)
+  // Run, it has spent the start it waited on.
+  expect([seen.drafting.draft, store.state.awaitingStart]).toEqual([written, start ? null : asked])
+})
+
+it.each([
+  ['once the kernel has refused it', false],
+  ['before the kernel does', true],
+])('a new picture the canvas went without making, as to 剧本 with the connection lost, goes on on the one opened %s', async (_, early) => {
+  const { store, seen, see, page, refuse } = writing()
+  page.show(null)
+  await page.settle()
+  if (early) mountDrafting(store, see)
+  await refuse(LOST)
+  if (!early) mountDrafting(store, see)
+  expect([seen.drafting.draft, store.state.awaitingStart]).toEqual([written, asked])
+})
+
+it.each<[string, string, boolean]>([
+  ['gives its place to that one while nothing is in it', '', false],
+  ['stays once words are typed in it', '雪', false],
+  ['stays, under a picture opened over it too, once words are in it', '', true],
+])('a new picture begun before the kernel refuses the one before it %s', async (_, typed, under) => {
+  const { store, seen, page, refuse } = writing()
+  await page.settle(() => void seen.drafting.finishDraft(false))
+  await page.settle(() => seen.drafting.startDraft({ x: 900, y: 0 }, [], under ? act.newRecipe(store, '雪夜') : undefined))
+  const begun = seen.drafting.draft
+  // Its field sends what is typed only as it is left.
+  Object.assign(document, { querySelector: () => ({ value: typed }) })
+  if (under) await page.settle(() => store.set({ edited: { node: 'a', step: null } }))
+  await refuse(PAUSED)
+  await page.settle(() => store.set({ edited: null }))
+  expect(seen.drafting.draft).toEqual(typed || under ? begun : written)
+})
+
+it.each([
+  ['goes on on the page that loads', false],
+  ['is not written again where the kernel made it, and its picture waits on the start', true],
+])('a new picture the page is loaded anew under before the kernel answers for it %s', async (_, makes) => {
+  const load = windowed()
+  const { store, seen, see, page, made } = writing()
+  load(store)
+  await page.settle(() => void seen.drafting.finishDraft(false))
+
+  const next = load(storeOf(makes ? { a: made() } : {}))
+  mountDrafting(next, see)
+  expect([seen.drafting.draft, next.state.awaitingStart]).toEqual([
+    makes ? null : written,
+    { ...asked, ask: 0, ...(makes && { picture: 'a' }) },
+  ])
+})
+
+/** The kernel's answers to what the page asks it to make, in the order asked. */
+const answering = () => {
+  const answers: PromiseWithResolvers<Outcome>[] = []
+  const execute = vi.spyOn(api, 'execute').mockImplementation(() => {
+    answers.push(Promise.withResolvers())
+    return answers.at(-1)!.promise
+  })
+  execute.mockClear()
+  const prompts = () => execute.mock.calls.map(([r]) => (r.args as { params: ImageParams }).params.recipe?.prompt)
+  return { answers, prompts }
+}
+/** Writes a new picture of `words` on the canvas of `page`, and has it left, or run. */
+const write = async (store: Store, seen: Seen, page: ReturnType<typeof mountDrafting>, words: string, run = false) => {
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: words.length * 900 }, [], act.newRecipe(store, words)))
+  await page.settle(() => void seen.drafting.finishDraft(run))
+}
+
+it.each<[string, (page: ReturnType<typeof mountDrafting>) => Promise<unknown>]>([
+  ['on the canvas', () => Promise.resolve()],
+  [
+    'after 剧本 took its place',
+    (page) => {
+      page.show(null)
+      return page.settle()
+    },
+  ],
+])('of two new pictures left %s before the kernel refuses the first, both are drafts again on the page that loads', async (_, goes) => {
+  vi.spyOn(console, 'error').mockImplementationOnce(() => undefined)
+  const { answers, prompts } = answering()
+  const load = windowed()
+  const store = load(storeOf({}))
+  const seen = {} as Seen
+  const see = (now: Seen) => Object.assign(seen, now)
+  const page = mountDrafting(store, see)
+  await write(store, seen, page, '雾')
+  await write(store, seen, page, '雾中灯塔')
+  await goes(page)
+  await page.settle(() => answers[0]?.reject(PAUSED))
+  await page.settle(() => onWindow.get('pagehide')?.())
+  expect(prompts()).toEqual(['雾'])
+
+  const next = load(storeOf({}))
+  const reopened = mountDrafting(next, see)
+  const first = seen.drafting.draft?.recipe.prompt
+  await reopened.settle(() => seen.drafting.cancelDraft())
+  expect([first, seen.drafting.draft?.recipe.prompt]).toEqual(['雾中灯塔', '雾'])
+})
+
+it('a new picture run before the kernel made the one before is made and run once it did, whatever that one’s run waits on', async () => {
+  const { answers, prompts } = answering()
+  // As while the person is asked whether to go past the budget.
+  const run = vi.spyOn(api, 'run').mockReturnValue(new Promise(() => undefined))
+  run.mockClear()
+  const store = storeOf({})
+  store.set({ backend: inputBackend([{ id: 'm' }]) })
+  const seen = {} as Seen
+  const page = mountDrafting(store, (now) => Object.assign(seen, now))
+  await write(store, seen, page, '雾', true)
+  await write(store, seen, page, '雾中灯塔', true)
+  const early = prompts()
+  await page.settle(() => answers[0]?.resolve({ ok: true, rev: 1, result: { id: 'a' } }))
+  await page.settle(() => answers[1]?.resolve({ ok: true, rev: 1, result: { id: 'b' } }))
+  expect([early, prompts(), run.mock.calls.map(([ids]) => ids)]).toEqual([['雾'], ['雾', '雾中灯塔'], [['a'], ['b']]])
+  const { askedDraft, keptDraft } = store.state
+  expect([seen.drafting.draft, askedDraft, keptDraft]).toEqual([null, null, null])
+})
+
+it('a new picture on the page the browser’s Back shows again is made once', async () => {
+  const { answers, prompts } = answering()
+  const store = storeOf({})
+  const seen = {} as Seen
+  const page = mountDrafting(store, (now) => Object.assign(seen, now))
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], act.newRecipe(store, '雾中灯塔')))
+  await page.settle(() => onWindow.get('pagehide')?.())
+  await page.settle(() => onWindow.get('pageshow')?.({ persisted: true }))
+  const shown = seen.drafting.draft?.recipe.prompt
+  await page.settle(() => void seen.drafting.finishDraft(false))
+  await page.settle(() => answers[0]?.resolve({ ok: true, rev: 1, result: { id: 'a' } }))
+  expect([shown, prompts(), seen.drafting.draft]).toEqual(['雾中灯塔', ['雾中灯塔'], null])
+})
+
+it.each([
+  ['go once the page that loads finds a picture made of them', '雾中灯塔', undefined],
+  ['stay where the picture was made without them, its model taking no words', '', '雾中灯塔'],
+])('the words of the empty canvas %s', async (_, prompt, left) => {
+  const load = windowed()
+  const { store, seen, page, made } = writing()
+  load(store)
+  store.set({ start: { recipe: written.recipe } })
+  await page.settle(() => seen.drafting.changeDraft((d) => ({ ...d, fromStart: true })))
+  await page.settle(() => void seen.drafting.finishDraft(false))
+  const { params, ...node } = made()
+  const recipe = { ...readImage({ params, ...node })!.recipe!, prompt }
+  const next = load(storeOf({ a: { ...node, params: { ...params, recipe } } }))
+  expect(next.state.start.recipe?.prompt).toBe(left)
+})
+
+it('a new picture being written as its project is deleted on another device goes on once this window opens the project again', async () => {
+  const load = windowed()
+  const { store, seen, see, page, refuse } = writing()
+  load(store)
+  page.show(null)
+  await page.settle()
+  await refuse(new KernelError('not-found', '项目已删除'))
+
+  const next = load(storeOf({}))
+  mountDrafting(next, see)
+  expect([seen.drafting.draft, next.state.awaitingStart]).toEqual([written, { ...asked, ask: 0 }])
+})
+
+const over: [Partial<State>, Partial<State>] = [{ edited: { node: 'a', step: null } }, { edited: null }]
+it.each<[string, boolean, [Partial<State>, Partial<State>]]>([
+  ['a picture opened before the kernel refused it closes', false, over],
+  ['a picture opened after closes', true, over],
+  ['all projects no longer show', false, [{ library: true }, { library: false }]],
+])('a new picture the kernel did not make waits, as the page goes too, until %s', async (_, first, [opens, closes]) => {
+  const { store, seen, page, refuse } = writing()
+  await page.settle(() => void seen.drafting.finishDraft(false))
+  if (first) await refuse(LOST)
+  await page.settle(() => store.set(opens))
+  if (!first) await refuse(LOST)
+  await page.settle(() => onWindow.get('pagehide')?.())
+  const meanwhile = seen.drafting.draft
+  await page.settle(() => store.set(closes))
+  expect([meanwhile, seen.drafting.draft, store.state.awaitingStart]).toEqual([null, written, asked])
+})
+
+it('a draft says it is being made until the page shows its picture, so an empty canvas does not come back in between', async () => {
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+  const store = storeOf({})
+  let arrive: () => void = () => undefined
+  vi.spyOn(store, 'caughtUp').mockReturnValue(new Promise((resolve) => (arrive = resolve)))
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], act.newRecipe(store, '甲')))
+  await react(() => seen.drafting.finishDraft(true))
+  const made = seen.drafting.making
+  await page.settle(() => arrive())
+  expect([made, seen.drafting.making]).toEqual([true, false])
+})
+
+it('a person’s first picture is selected with the inspector left folded', async () => {
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
   const store = storeOf({})
   let seen = {} as Seen
@@ -447,21 +738,21 @@ it('a copy whose own words a text’s take the place of, left, goes with its lin
 })
 
 it('a draft with words of its own runs though the text that adds to them is empty', async () => {
-  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['a'] } })
   execute.mockClear()
   const store = storeOf({ t: { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '文本 1', text: ' ' } } })
   let seen = {} as Seen
   const page = mountDrafting(store, (s) => (seen = s))
   await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [{ from: 't', role: PROMPT }], act.newRecipe(store, '雾')))
   await react(() => seen.drafting.finishDraft(true))
-  expect({ sent: execute.mock.calls.map(([r]) => r.command).slice(0, 1), kept: !!seen.drafting.draft }).toEqual({
-    sent: ['node.create'],
+  expect({ sent: execute.mock.calls.map(([r]) => r.command), kept: !!seen.drafting.draft }).toEqual({
+    sent: ['canvas.paste'],
     kept: false,
   })
 })
 
 it('a draft run with no words of its own and an empty text says to write a prompt and stays', async () => {
-  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['a'] } })
   execute.mockClear()
   const store = storeOf({ t: { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '文本 1', text: ' ' } } })
   let seen = {} as Seen
@@ -475,13 +766,90 @@ it('a draft run with no words of its own and an empty text says to write a promp
   })
 })
 
+const made: Outcome = { ok: true, rev: 1, result: { id: 'a' } }
+it.each<[string, Outcome, string, Partial<Recipe>, string | undefined]>([
+  ['goes once a picture is made of it', made, '雾中灯塔', {}, undefined],
+  ['goes once a picture is made of it, written otherwise by then', made, '雾中灯塔', { prompt: '雪夜里的灯塔' }, undefined],
+  ['stays when the kernel refuses the picture', { ok: false, code: 'failed', message: '画布已满', rev: 1 }, '雾中灯塔', {}, '雾中灯塔'],
+  ['stays when a picture is made of other words', made, '另一句', {}, '雾中灯塔'],
+  ['stays when a picture is made without it, its model taking no words', made, '雾中灯塔', { model: 'w' }, '雾中灯塔'],
+])('what was written on the empty canvas %s', async (_, outcome, words, changed, left) => {
+  vi.spyOn(console, 'warn').mockImplementationOnce(() => undefined)
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue(outcome)
+  vi.spyOn(api, 'run').mockResolvedValue({})
+  const store = storeOf({})
+  const recipe = { ...act.newRecipe(store, '雾中灯塔'), model: 'm' }
+  store.set({ backend: wordsAndNone(), start: { recipe } })
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], { ...recipe, prompt: words }))
+  await page.settle(() => seen.drafting.changeDraft((d) => ({ ...d, recipe: { ...d.recipe, ...changed } })))
+  await react(() => seen.drafting.finishDraft(true))
+  expect([execute.mock.calls[0]?.[0].command, store.state.start.recipe?.prompt]).toEqual(['node.create', left])
+  // Answered for, it is no page's to go on with: its picture may be gone by then.
+  expect(store.state.askedDraft).toBeNull()
+})
+
+it('a new picture being written is kept in this project, not run, before another opens from the canvas', async () => {
+  let made: (outcome: Outcome) => void = () => undefined
+  const execute = vi.spyOn(api, 'execute').mockReturnValueOnce(new Promise((resolve) => (made = resolve)))
+  execute.mockClear()
+  const run = vi.spyOn(api, 'run')
+  run.mockClear()
+  const another = vi.spyOn(api, 'newProject').mockResolvedValueOnce(null)
+  const store = storeOf({})
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], act.newRecipe(store, '雾中灯塔')))
+  let opening = Promise.resolve()
+  await page.settle(() => {
+    opening = act.projects.create()
+  })
+  const early = another.mock.calls.length
+  made({ ok: true, rev: 1, result: { id: 'a' } })
+  await react(() => opening)
+  expect({
+    sent: execute.mock.calls.map(([r]) => r.command),
+    early,
+    opened: another.mock.calls.length,
+    ran: run.mock.calls.length,
+  }).toEqual({
+    sent: ['node.create'],
+    early: 0,
+    opened: 1,
+    ran: 0,
+  })
+})
+
+it.each<[string, string, act.Draft['inputs'], boolean]>([
+  ['with words still being typed goes on once the project is open in the window again', '雾中灯塔', [], true],
+  ['with a line goes on too', '', [{ from: 'p', role: 'reference' }], true],
+  ['with neither goes, as a press away drops it', '', [], false],
+])('a new picture the page is loaded anew under, %s', async (_, typed, inputs, back) => {
+  const store = storeOf({})
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  await page.settle(() => seen.drafting.startDraft({ x: 3, y: 4 }, inputs, act.newRecipe(store)))
+  // The field typed in sends its words only as it is left.
+  const type = () => seen.drafting.changeDraft((d) => ({ ...d, recipe: { ...d.recipe, prompt: typed } }))
+  Object.assign(document, { activeElement: Object.assign(new HTMLElement(), { blur: type }) })
+  await page.settle(() => onWindow.get('pagehide')?.())
+  const written = seen.drafting.draft
+  expect(written?.recipe.prompt).toBe(typed)
+
+  const next = storeOf({})
+  next.set({ keptDraft: store.state.keptDraft })
+  mountDrafting(next, (s) => (seen = s))
+  expect({ draft: seen.drafting.draft, left: next.state.keptDraft }).toEqual({ draft: back ? written : null, left: null })
+})
+
 it.each<[string, TextMode | null]>([
   ['an old line', null],
   ['a line whose words take their place', 'replace'],
 ])(
   'a copy whose own words a text hides on %s, run while the text is empty, says to write there, flashes the text and stays',
   async (_, mode) => {
-    const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+    const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['a'] } })
     execute.mockClear()
     const store = storeOf({ t: { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '文本 1', text: ' ' } } })
     const flashed: string[] = []

@@ -48,6 +48,7 @@ import { parseArgs } from 'node:util'
 import { version } from '../../package.json'
 import { BUNDLE_LIMIT } from '../bundle'
 import { refusal } from '../auth'
+import { DISK_FULL } from '../diskFloor'
 import {
   attemptLimit,
   body,
@@ -70,7 +71,6 @@ import { ROLES, type Scope } from '../shared/auth'
 import { ASK_OWNER, SHELL_HEADER, UPLOAD_PART, type DeviceKind, type SignedOutWhy } from '../shared/gateway'
 import { isWorkerAsk } from '../gatewayLink'
 import { CLIENT_HEADER, KernelError, PAUSED_CODE, STATUS, type ErrorCode } from '../shared/rpc'
-import { NEW_PROJECT } from '../workspace'
 import { Accounts, type Account } from './accounts'
 import { agentTokenHandlers, AgentTokens } from './agentTokens'
 import { Devices } from './devices'
@@ -164,7 +164,10 @@ export interface GatewayOptions {
 
 export interface Gateway {
   url: string
-  /** Pauses the worker's queue and, with `wait`, waits for its running jobs, as before the gateway stops for an update. */
+  /**
+   * Pauses the worker's queue, exports no other film and, with `wait`, waits for the jobs and films under way, as before
+   * the gateway stops for an update.
+   */
   finishJobs(wait: boolean): Promise<void>
   close(): Promise<void>
 }
@@ -191,7 +194,9 @@ const PAUSED = '这个项目已暂停：重新打开页面'
 const WRONG_PAIR_CODE = '配对码不对或已失效：在已经登录的设备上重新生成。'
 const DESKTOP_PAIR = '配对码在桌面应用的「加入同事的服务器」或本服务器的「我已有账号」页面输入'
 const NO_EXTENSION = '需要重新配对'
-const DISK_FULL = '服务器磁盘空间不足'
+const UPDATING = '服务器正在更新，请稍后重试'
+/** As the worker answers a run once its queue is closed. */
+const CLOSING = '服务器即将关闭，不再接受新任务'
 const NO_AGENT_TOKEN = 'MCP 需要 Agent 令牌：Authorization: Bearer <令牌>'
 const AGENT_ONLY = 'Agent 令牌只能用于项目的 MCP：/p/<项目>/mcp'
 /**
@@ -328,8 +333,12 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       ? new HaltRule({
           settings: halting,
           call: (call, args) => worker.call(call, args),
+          films: () => kernels.films(),
           now,
-          closing: (at) => kernels.announce({ type: 'server-closing', at, reason: 'cap' }),
+          closing: (at) => {
+            kernels.closeFilms(CLOSING)
+            kernels.announce({ type: 'server-closing', at, reason: 'cap' })
+          },
           log,
         })
       : null
@@ -339,6 +348,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       args: [
         '--server-name',
         name,
+        '--disk-floor',
+        String(RESERVE),
         ...(options.web ? ['--web', options.web] : []),
         ...(options.sampleBoard ? ['--sample-board', options.sampleBoard] : []),
         ...plugins,
@@ -688,7 +699,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       if (!device || !account || account.disabled) return turnAway(req, res, 'unauthorized', NO_EXTENSION)
       if (account.role !== 'owner' && !MEMBER_SITES_CALLS.has(call))
         return turnAway(req, res, 'forbidden', '只有服务器所有者的浏览器扩展能读取模型页和下载模型')
-      const project = (await lifecycle.last(account.id)) ?? projects.ownedBy(account.id).at(-1)
+      const project = await lifecycle.last(account.id)
       if (!project) return turnAway(req, res, 'not-found', '还没有打开项目：先在 PiCreation 里打开一个')
       let state: KernelState
       try {
@@ -774,21 +785,13 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     }
 
     /**
-     * Sends `account` on to the project it opened last, or the newest it owns; one is made on its first visit. A device
-     * that just signed in (`joined`) gets the cookie that has the page say so (`joinedCookie`).
+     * Sends `account` on to the project it opened last, or the newest it owns; one is made when none is there, as on its
+     * first visit. A device that just signed in (`joined`) gets the cookie that has the page say so (`joinedCookie`).
      */
     async function home(res: ServerResponse, account: Account, joined: boolean) {
-      let project = (await lifecycle.last(account.id)) ?? projects.ownedBy(account.id).at(-1)
+      let project = await lifecycle.last(account.id)
       if (!project) {
-        const made =
-          making.get(account.id) ??
-          (async () => {
-            const folder = join('people', account.id, 'projects', NEW_PROJECT)
-            await mkdir(join(root, folder), { recursive: true })
-            const entry = await projects.add(NEW_PROJECT, account.id, folder)
-            log(`made the first project ${entry.id} of ${account.name} (${account.id})`)
-            return entry
-          })().finally(() => making.delete(account.id))
+        const made = making.get(account.id) ?? lifecycle.create(account.id, true).finally(() => making.delete(account.id))
         making.set(account.id, made)
         project = await made
       }
@@ -1070,6 +1073,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     await worker.start()
     const sweep = setInterval(() => {
       void kernels.stopIdle()
+      if (kernels.films()) rule?.filming()
       pairing.sweep()
       uploads.sweep().catch((error: unknown) => log(`could not remove old uploads: ${String(error)}`))
       // Its pages hear once the disk falls below the floor, or rises above it again.
@@ -1078,7 +1082,15 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     sweep.unref()
     return {
       url,
-      finishJobs: (wait) => finishJobs((call, args) => worker.call(call, args), wait, log),
+      finishJobs: (wait) => {
+        kernels.closeFilms(UPDATING)
+        return finishJobs(
+          (call, args) => worker.call(call, args),
+          () => kernels.films(),
+          wait,
+          log,
+        )
+      },
       close: async () => {
         clearInterval(sweep)
         stopRenewing()
@@ -1094,6 +1106,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         rule?.close()
         // After the kernels, whose runs it finishes no more and whose last calls it answers.
         await worker.close()
+        // While the root is this gateway's alone.
+        await Promise.all([devices.close(), agentTokens.close()])
         await unlock()
       },
     }

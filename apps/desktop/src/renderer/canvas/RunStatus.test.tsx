@@ -179,6 +179,18 @@ it('takes the page to the cap of a machine whose cap refused the run, instead of
   expect(store.state.place).toEqual({ place: 'engines', section: 'engine', setting: 'm-aaaaaaaaaa.cap', from: CANVAS })
 })
 
+it('opens the address of a fix the person makes there in their browser, instead of asking the kernel to fix it', async () => {
+  const [fix, open] = [vi.fn(), vi.fn()]
+  vi.stubGlobal('window', { ...window, open })
+  const url = 'https://colab.research.google.com/'
+  const message = '请先在浏览器中打开 Colab 并接受条款'
+  const refused: RunState = { node: 'n', state: 'failed', kind: 'generate', message, fixes: [{ label: '打开 Colab', url }] }
+  const status = { text: message, bad: true }
+  const page = mount(<RunStatus store={storeWith(['view', 'run'])} status={status} run={refused} className="bar-status" onFix={fix} />)
+  await page.click('打开 Colab')
+  expect([open.mock.calls, fix.mock.calls]).toEqual([[[url, '_blank', 'noopener']], []])
+})
+
 const NOW = 1_000_000
 
 afterEach(() => {

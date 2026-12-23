@@ -16,7 +16,8 @@ import { howMany } from '../labels'
 import { motionOff } from '../motion'
 import { quietSparkles } from '../sparkle'
 import { useEditSteps, useKeymap, useWhenContext } from '../registry'
-import { opensOnMap } from '../firstRun/stage'
+import { useAble } from '../firstRun/able'
+import { awaitStart } from '../firstRun/start'
 import { useNarrow, useSheet } from '../narrow'
 import { holds, useStore, type Store } from '../store'
 import { toast } from '../toast'
@@ -46,6 +47,7 @@ import { PickBanner, PortPopover, WireLabels } from './Ports'
 import { SelectionBar } from './SelectionBar'
 import { NavHint } from './NavHint'
 import { CardTools, MoreMenu, SelectionToolbar } from './SelectionToolbar'
+import { importRow } from './addRows'
 import { useAdding } from './hooks/useAdding'
 import { useBringIn } from './hooks/useBringIn'
 import { useQueuedStepChecks } from './hooks/useCheck'
@@ -57,7 +59,7 @@ import { useGesture, usePointerGestures } from './hooks/usePointerGestures'
 import { sourcesFor, usePortPick, type Port } from './hooks/usePortPick'
 import { usePositionGlide } from './hooks/usePositionGlide'
 import { useReview } from './hooks/useReview'
-import { useShowNode } from './hooks/useShowNode'
+import { useKeepSelection, useSelection, useShowNode } from './hooks/useShowNode'
 import { comparableOf, NOTHING, useScene } from './hooks/useScene'
 import { useWheel } from './hooks/useWheel'
 import { useKeepGrowingInView, type Navigation } from './navigation'
@@ -68,8 +70,6 @@ import { inputPort, invalidWires, lines, portName, Wires } from './wires'
 
 /** No wire flows. */
 const NO_FLOW: ReadonlySet<string> = new Set()
-/** What the first picture is suggested to be, ready to send with Enter or change, unless words of a closed draft are kept. */
-const FIRST_PROMPT = '黄昏时分海边的灯塔，温暖的光线'
 /** World px past its media that a card's title row, at its tallest (compact), and its prompt reach. */
 const CARD_REACH = 2 * CARD_CHROME.top
 /**
@@ -98,7 +98,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   useQueuedStepChecks(store)
   // Set only through the `setSelection` that useDraft hands back, which counts each selection, so that a picture the
   // kernel makes late does not undo it.
-  const [selection, setSelectionState] = useState<ReadonlySet<string>>(NOTHING)
+  const [selection, setSelectionState] = useSelection(store)
   const [edgeSelected, setEdgeSelected] = useState<string | null>(null)
   const gestureState = useGesture()
   const { gesture, gestureRef } = gestureState
@@ -117,19 +117,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const [comparing, setComparing] = useState<Compared[] | null>(null)
   const compareNodes = useCallback((ids: string[]) => setComparing(ids.map((node) => ({ node }))), [])
   const comparingRef = useRef<unknown>(comparing)
-  /**
-   * The first-run star map: shown when this project is empty and nothing can make a picture, which is known once the
-   * backends have started, and the person may change it (`opensOnMap`); it hides itself when done. A person who can
-   * already make pictures needs only the empty canvas's hint.
-   */
-  const starting = useStore(store, (s) => !!s.backend.starting)
-  const [onboarding, setOnboarding] = useState<boolean | null>(null)
-  useEffect(() => {
-    if (onboarding !== null || starting) return
-    const { backend, doc } = store.state
-    setOnboarding(opensOnMap(backend, doc, holds(store.state, 'edit')))
-  }, [starting, onboarding, store])
-
   const steps = useEditSteps(store)
   // The picture edited as it is looked at: with the chosen step's tool in hand it shows what the tool works on.
   const inHand = useStore(store, (s) => s.tool === 'edit')
@@ -140,6 +127,12 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const { items, byId, cards, cardById, frames, frameById, membersOfFrame, hidden, index, selected, solo, soloFrame } = scene
   const itemsRef = useRef(byId)
   itemsRef.current = byId
+  const able = useAble(store)
+  const empty = items.length === 0 && cards.length === 0 && frames.length === 0
+  /** Whether the canvas ever held anything while open, and whether it was empty with nothing to make a picture with. */
+  const past = useRef({ held: false, unable: false })
+  if (!empty) past.current.held = true
+  else if (able === false) past.current.unable = true
   // Review's 做同款 and 用作参考 are a picture's verbs, which the edit mode further down makes.
   const verbsRef = useRef<((id: string) => PictureVerbs) | null>(null)
   const reviewing = useReview(store, itemsRef, verbsRef)
@@ -167,6 +160,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     draftRun,
     setSelection,
     ghost,
+    making,
     changeDraft,
     feedDraft,
     cancelDraft,
@@ -186,7 +180,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     elsewhere: !!(openNode || editing || comparing || review),
     compare: compareNodes,
     pulse: (id) => view.pulse(id),
-    firstPicture: onboarding === true,
+    firstPicture: empty && past.current.unable,
   })
 
   // A text being written in is drawn, and its lines and toolbar placed, as tall as its words so far, which the document
@@ -201,7 +195,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const { rectOf, restOf } = placed
 
   const projects = useLibrary(store, view, doc, () => {
-    // The depth view has its own camera swing; the library waits for it to close.
+    // The focus view has a camera flight of its own; the library waits for it to close.
     if (view.open) return false
     if (draftRef.current) void finishDraft(false)
     setEditing(null)
@@ -234,15 +228,18 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     id: focusId,
     rect: focusId ? restOf(focusId) : null,
     inspector: inspectorShown,
-    shown: !!held && (held.open || held.leaving),
+    open: !!held?.open,
+    editing: held?.leaving ? editing : null,
   })
   // The focus view shows while its picture is open, flattening into the editor too; its keys, bar and inspector are
   // there only until the editor takes over.
   const looking = focus !== null && !!held?.open
   // Review opened from the view's 还有 N 张 stands in for it until it has flown back, its bar and inspector too.
   const inFocus = looking && !editing && !review
+  const projectDir = useStore(store, (s) => s.project.dir)
   const { local, center } = useCameraBinding({
     view,
+    project: projectDir,
     rootRef,
     worldRef,
     itemsRef,
@@ -263,17 +260,16 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     frame: soloFrame,
     card: selected.size === 1 ? ([...selected].find((id) => cardById.has(id)) ?? null) : null,
     ghost,
+    draftRef,
     still: gesture === null,
     setSelection,
     startDraft,
     steps,
   })
   const { actions, variant, openDepth, enterEdit, canEdit, exitEdit, chooseStep, drawFrom, imageToVideo, sameAs } = edit
-  /** Escape on the draft: it is left, kept or not (`leaveDraft`), and the camera goes back to where it came to it from. */
-  const escapeDraft = () => {
-    const back = edit.beforeDraft()
-    void leaveDraft().then(() => back && view.glide(back, 240))
-  }
+  // Escape leaves the draft, kept or not (`leaveDraft`), and its × drops it; the camera goes back from either.
+  const escapeDraft = () => void edit.backFromDraft(leaveDraft)
+  const dropDraft = () => void edit.backFromDraft(cancelDraft)
   // A card's run button runs as ⌘↵ does, with the models picked in its bar too, its strip reviews, its ⚙ selects it and
   // its failed steps' 编辑 opens the editor; these change with every render, the cards' actions must not, or every card
   // would draw again.
@@ -337,7 +333,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
 
   const panTool = useStore(store, (s) => s.tool === 'pan')
 
-  const projectDir = useStore(store, (s) => s.project.dir)
   useLayoutEffect(() => navigation.setScope(projects.shown ? null : projectDir), [navigation, projects.shown, projectDir])
   useLayoutEffect(() => {
     // A selected card is fitted as it is drawn close up: with its title, its prompt and a picture's control row, which
@@ -436,7 +431,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       },
     })
   }, [store, inDepth, inLibrary, anySelected, inEdit, inMask, inReview, inCompare])
-  useLayoutEffect(() => store.set({ selected }), [store, selected])
+  useKeepSelection(store, selected, byId)
   // The tool rail holds the edit tools for the picture edited and its step chosen.
   const [editedNode, editedStep] = [editing?.node ?? null, editing?.step ?? null]
   useLayoutEffect(() => {
@@ -508,22 +503,24 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   }, [draft, draftAsked, port])
   const asked = port.picking ?? port.open
   const sources = useMemo(() => asked && sourcesFor(pickDoc, asked, backend), [asked, pickDoc, backend])
-  const chooseFrom = (id: string, category: 'video' | 'image'): void => {
+  /** Asks what to make of picture `id`, by the control `from`, or where its right-click menu stood, `menu`. */
+  const chooseFrom = (id: string, category: 'video' | 'image', from: Element | null, menu?: Point): void => {
     const item = byId.get(id)
     if (!item) return
     const { x, y, w, h } = item.rect
     const at = toScreen(view.camera, { x: x + w, y: y + h / 2 })
-    adding.add(at, { from: 'output', node: id, category }, { x: x + w + 160 + act.NODE_SIZE / 2, y: y + h / 2 })
+    const by = from ? measured([from])[0] : menu && { ...menu, w: 0, h: 0 }
+    adding.add(at, { from: 'output', node: id, category }, { x: x + w + 160 + act.NODE_SIZE / 2, y: y + h / 2 }, by)
   }
-  /** What picture `id` can be made to do, for its selection toolbar and its right-click menu alike. */
-  const verbsOf = (id: string): PictureVerbs => ({
+  /** What picture `id` can be made to do, for its selection toolbar and its right-click menu, which is at `menu`, alike. */
+  const verbsOf = (id: string, menu?: Point): PictureVerbs => ({
     variant: () => variant(id),
     same: (result) => sameAs(id, result),
-    reference: () => {
-      if (!drawFrom(id)) chooseFrom(id, 'image')
+    reference: (from) => {
+      if (!drawFrom(id)) chooseFrom(id, 'image', from, menu)
     },
-    imageToVideo: () => {
-      if (!imageToVideo(id)) chooseFrom(id, 'video')
+    imageToVideo: (from) => {
+      if (!imageToVideo(id)) chooseFrom(id, 'video', from, menu)
     },
     compare: () => void compareResults(id),
     focus: () => openDepth(id),
@@ -548,6 +545,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     menuPaste,
   })
   const opened = adding.opened
+  /** The middle of the window, a little up, for a first picture with its controls under it. */
+  const middle = () => toWorld(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 - 40 })
   // What the canvas adds and its right-click menus open on: the canvas itself, not a picture looked into, edited,
   // compared or reviewed, the library, or a new picture being written.
   const plain = () => !view.open && !projectsRef.current.shown && !editingRef.current && !comparingRef.current && !draftRef.current
@@ -698,11 +697,11 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       selected,
       wire: edgeSelected,
       // A wire let go on empty canvas stays drawn, to the panel opened where it was let go, until the panel adds what it
-      // feeds or closes.
+      // feeds or closes. A control that asked for the panel drew none.
       drawing: () =>
         gestureRef.current?.kind === 'link'
           ? gestureRef.current
-          : opened?.kind === 'add' && opened.from.from === 'output'
+          : opened?.kind === 'add' && opened.from.from === 'output' && !opened.by
             ? { from: opened.from.node, at: toWorld(view.camera, opened.at), target: null, zone: 'reference' }
             : null,
       tierOf: tiers.of,
@@ -791,7 +790,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const inspected: Inspected | null = inFocus
     ? focusCard?.kind === 'step'
       ? { kind: 'step', id: focus.id, step: focusCard.step }
-      : focusCard && focusCard.kind !== 'plugin'
+      : focusCard && focusCard.kind !== 'plugin' && focusCard.kind !== 'base'
         ? { kind: 'focus', id: focus.id, card: focusCard }
         : { kind: 'picture', id: focus.id }
     : stepInspected && editing?.step
@@ -992,7 +991,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 }
                 changeDraft={changeDraft}
                 finishDraft={(start, others) => void finishDraft(start, others)}
-                cancelDraft={cancelDraft}
+                cancelDraft={dropDraft}
                 leaveDraft={escapeDraft}
                 draftRun={draftRun}
                 editing={look}
@@ -1101,6 +1100,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
               store={store}
               from={opened.from}
               at={opened.at}
+              by={opened.by}
               room={toolbarRoom()}
               source={opened.from.from === 'canvas' ? null : onScreen(wiredFrom(opened.from.node))}
               others={opened.from.from === 'output' ? othersInView(opened.from.node) : []}
@@ -1124,9 +1124,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       <ScreenLayer
         store={store}
         view={view}
-        empty={items.length === 0 && cards.length === 0 && !projects.shown}
+        empty={empty && !projects.shown}
         depth={!!openNode}
-        drafting={draft !== null}
+        drafting={draft !== null || making}
         navigation={navigation}
         showMinimap={!projects.shown && !narrow}
         mapPictures={mapPictures}
@@ -1145,19 +1145,27 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         rectOf={rectOf}
         marquee={gesture?.kind === 'marquee' ? gesture : null}
         marqueeRef={gestureState.marquee}
-        onboarding={!projects.shown && onboarding}
-        onboardingDone={() => setOnboarding(false)}
-        onFirstPicture={() =>
-          startDraft(toWorld(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 - 40 }), [], undefined, undefined, FIRST_PROMPT)
-        }
-        starters={{
-          // In the middle of the window, as the add panel A opens does.
-          pick: (row) => {
-            const { w, h } = view.viewport
-            adding.pick({ kind: 'add', at: { x: w / 2, y: h / 2 }, world: center(), from: { from: 'canvas' } }, row)
+        starting={{
+          able,
+          // Emptied since, the canvas keeps the keys, for ⌘Z to bring back what went.
+          fresh: !past.current.held,
+          runKey: draftRun,
+          make: (recipe) => {
+            startDraft(middle(), [], recipe)
+            void finishDraft(true)
           },
-          add: (at) => adding.add(at, { from: 'canvas' }, center()),
-          story: (at) => adding.story(at, center()),
+          wait: (prompt, ask) => {
+            startDraft(middle(), [], act.newRecipe(store, prompt))
+            awaitStart(store, ask)
+          },
+          script: () => store.set({ workspace: 'script', storyAt: center() }),
+          board: () => store.set({ workspace: 'board', firstShot: true }),
+          // In the middle of the window, as the add panel A opens does.
+          add: () => {
+            const { w, h } = view.viewport
+            adding.pick({ kind: 'add', at: { x: w / 2, y: h / 2 }, world: center(), from: { from: 'canvas' } }, importRow)
+          },
+          paste: (e) => keys.paste(e),
         }}
       />
     </div>
