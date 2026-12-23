@@ -241,7 +241,7 @@ export function mount(first: ReactNode) {
       const { found, props } = field(name)
       if (!props.onChange) throw new Error(`No field to type in is read out as ${name}`)
       Object.assign(found, { value: text })
-      props.onChange({ type: 'change', target: found, currentTarget: found })
+      props.onChange({ type: 'change', target: found, currentTarget: found, nativeEvent: {} })
     })
   /** What the field read out by `name`, or else the one with `name` as its hint, shows, as the page last set it. */
   const valueOf = (name: string) => String((field(name).found as { value?: unknown }).value ?? '')

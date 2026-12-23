@@ -46,6 +46,8 @@ export function explain(outcome: Extract<Outcome | Declined, { ok: false }>): st
   if (outcome.code === 'stale') return '项目刚被改过，请再试一次'
   if (outcome.code === 'other_step') return STEP_BY_STEP
   if (outcome.code === 'denied') return `没有权限：${outcome.message}`
+  // The call itself failed, which `send` has put into words.
+  if (outcome.rev < 0) return outcome.message
   console.warn('[command]', outcome.code, outcome.message)
   return '操作未生效，请重试'
 }
@@ -171,7 +173,7 @@ export async function send(
   const outcome = await noteSending(
     (plugin ? api.pluginExecute(plugin, request) : api.execute(request)).catch((error: unknown) => {
       failed(error)
-      return { ok: false, code: 'failed', message: String(error), rev: -1 } as const
+      return { ok: false, code: 'failed', message: inWords(error), rev: -1 } as const
     }),
   )
   if (!outcome.ok && outcome.rev >= 0 && outcome.code !== 'declined' && !(outcome.code === 'stale' && baseRev !== undefined))

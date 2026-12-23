@@ -95,7 +95,8 @@ async function open({ steps = [paint({ text: '金色' })], data = {}, outputs = 
       plugins: { plugins: [{ id: 'test', name: 'T', state: 'active', enabled: true }], problems: [] },
       contributions: { entries: [contribution] },
       preferences: { keys: {} },
-      principal: { scopes: more.scopes ?? ['view', 'edit', 'run'] },
+      principal: { scopes: more.scopes ?? ['view', 'edit', 'run', 'own', 'admin'] },
+      settings: { model: 'm' },
     } as unknown as Session,
     { state: 'idle' },
   )
