@@ -4,6 +4,7 @@ import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
+import { saveBeforeLeaving } from '../leave'
 import { CANVAS } from '../places/places'
 import { Store } from '../store'
 import { BillingPills } from './BillingPill'
@@ -200,10 +201,10 @@ it.each<[string, Partial<MachineInfo>, Partial<ColabStatus>, boolean]>([
   ['no telling whether one was', {}, { unread: '无法读取任务记录' }, true],
   ['one that is given back as its task ends', {}, { held: [{ id: 'job-1', since: NOW }] }, false],
 ])('asks before the browser leaves the page with %s', async (_, more, colab, asks) => {
-  // The pills of earlier tests stay mounted with what they listen for.
   leaving.splice(0)
   const { shown } = pills([{ ...MACHINE, ...more }], colab)
   await shown.settle()
+  saveBeforeLeaving({} as Store)
   const prevent = vi.fn()
   for (const listener of leaving) listener({ preventDefault: prevent })
   expect(prevent).toHaveBeenCalledTimes(asks ? 1 : 0)

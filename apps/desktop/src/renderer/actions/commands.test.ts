@@ -10,10 +10,11 @@ import { invalidSettings, type Step } from '@picreation/kernel/shared/steps'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import { TEXT, textBox } from '@picreation/kernel/shared/text'
 import { emptyCut } from '@picreation/kernel/shared/timeline'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { api } from '../bridge'
 import { Store, type State } from '../store'
 import { dismiss, toast } from '../toast'
+import { register } from '../unsaved'
 import {
   connect,
   failed,
@@ -28,6 +29,7 @@ import {
   setSteps,
   tidy,
   undo,
+  undoTurn,
 } from './commands'
 import { createText } from './text'
 
@@ -681,4 +683,19 @@ it.each<[string, State['workspace'], string[], Opened]>([
     await travel(store)
     expect(store.state.opened).toEqual(opened)
   }
+})
+
+it.each([
+  ['撤销', 'undo', undo],
+  ['撤销', 'undoTurn', (store: Store) => undoTurn(store, 't1')],
+  ['重做', 'redo', redo],
+] as const)('%s waits for what is still being saved, and %s takes no older step for what cannot be', async (name, call, travel) => {
+  const sent = vi.spyOn(api, call).mockResolvedValue({ ok: false, code: 'declined', message: '', rev: 1 })
+  let words: string | undefined = '剪辑「粗剪」：未连接'
+  onTestFinished(register({ left: () => words, save: () => Promise.resolve(false) }))
+  await travel(withResults('a'))
+  expect([sent.mock.calls.length, vi.mocked(toast).mock.lastCall]).toEqual([0, [`剪辑「粗剪」：未连接，未${name}`]])
+  words = undefined
+  await travel(withResults('a'))
+  expect(sent).toHaveBeenCalledOnce()
 })

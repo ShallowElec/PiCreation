@@ -17,6 +17,7 @@ import {
 import type { StoryDraft } from '@picreation/kernel/shared/story'
 import { Store } from '../store'
 import { StoryEditor } from '../storyboard/StoryEditor'
+import { saveAll } from '../unsaved'
 import type { FilmEditor } from './project'
 import { StoryHistory } from './StoryHistory'
 
@@ -28,6 +29,7 @@ vi.hoisted(() => {
   vi.stubGlobal('crypto', { randomUUID: () => 'new-id', getRandomValues: <T extends Uint8Array>(value: T) => value })
 })
 
+vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
 afterEach(() => vi.restoreAllMocks())
 
 const story: StoryDraft = {
@@ -323,11 +325,9 @@ function scriptPage(shots = suggestion.shots) {
 }
 
 it.each<[string, string, string[], [script: string, shots: number]]>([
-  ['恢复, with words waiting to be saved', '灯塔亮了，船来了。', ['恢复', '确认'], ['灯塔。', 0]],
-  ['恢复, with none waiting', '灯塔亮了。', ['恢复', '确认'], ['灯塔。', 0]],
-  ['追加, with words waiting to be saved', '灯塔亮了，船来了。', ['追加 1 镜'], ['灯塔亮了，船来了。', 1]],
-  ['追加, with none waiting', '灯塔亮了。', ['追加 1 镜'], ['灯塔亮了。', 1]],
-])('takes no words in the script from the press on %s until that is saved, so none are lost', async (_, typed, presses, left) => {
+  ['恢复', '灯塔亮了，船来了。', ['恢复', '确认'], ['灯塔。', 0]],
+  ['追加', '灯塔亮了，船来了。', ['追加 1 镜'], ['灯塔亮了，船来了。', 1]],
+])('takes no words in the script from the press on %s until those waiting are saved, so none are lost', async (_, typed, presses, left) => {
   const { store, answer, stored } = scriptPage()
   const page = mount(<StoryEditor store={store} mode="script" />)
   // Its button counts the draft.
@@ -346,6 +346,21 @@ it.each<[string, string, string[], [script: string, shots: number]]>([
   expect(page.tagged('div').filter((div) => div.role === 'alert')).toEqual([])
 })
 
+it.each<[string, string[], [script: string, shots: number]]>([
+  ['恢复', ['恢复', '确认'], ['灯塔。潮水退去。', 0]],
+  ['追加', ['追加 1 镜'], ['灯塔亮了。潮水退去。', 1]],
+])('%s with no words waiting is there at once, and what is typed next goes on from it', async (_, presses, left) => {
+  const { store, answer, stored } = scriptPage()
+  const page = mount(<StoryEditor store={store} mode="script" />)
+  await page.click('版本与建议1')
+  for (const button of presses) await page.click(button)
+  await page.type('剧本', `${page.valueOf('剧本')}潮水退去。`)
+  answer()
+  await page.settle(() => void saveAll())
+  const { story, history } = stored()
+  expect([story.script, story.shots.length, history.at(-1)?.story.script]).toEqual([...left, '灯塔亮了。'])
+})
+
 it.each<[string, string, (shots: number) => string, [candidate: object[], shots: string[]]]>([
   ['保存修改', '海上的录音', () => '保存修改', [[{ title: '海上的录音', notes: '只留最后一镜。', shots: [{ id: 'c' }] }], []]],
   ['追加', '海上的录音', (shots) => `追加 ${shots} 镜`, [[], ['船来了。']]],
@@ -359,7 +374,7 @@ it.each<[string, string, (shots: number) => string, [candidate: object[], shots:
   await page.type('候选镜头 3 画面', '船来了。')
   await page.settle(() => theirs({ notes: '只留最后一镜。', shots: [shots[2]!] }))
   await page.click(button(1))
-  await page.settle()
+  await page.settle(() => void saveAll())
   const { suggestions = [], story } = stored()
   expect([suggestions, story.shots.map(({ action }) => action)]).toMatchObject(left)
 })
@@ -368,9 +383,11 @@ it('says in the head of 剧本 that the script is being saved while it takes no 
   const { store } = scriptPage()
   const page = mount(<StoryEditor store={store} mode="script" />)
   await page.click('版本与建议1')
+  await page.type('剧本', '灯塔亮了，船来了。')
   await page.click('追加 1 镜')
+  // The button pressed says so too, for as long as it saves.
   const seen = () => [
-    page.text().includes('正在保存'),
+    page.text().split('正在保存').length > 2,
     'readOnly' in page.tagged('textarea').find((field) => field['aria-label'] === '剧本')!,
   ]
   const saving = seen()

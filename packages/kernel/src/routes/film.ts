@@ -47,8 +47,9 @@ async function keepRecord(s: Session, episodeId: string, { id, ...params }: Film
     actor: 'system',
   })
   if (!result.ok) throw new KernelError('conflict', '导出记录未保存')
-  await s.project.saved()
-  if (s.saved.state === 'failed') throw new KernelError('unavailable', '导出记录保存失败')
+  await s.written(result.rev).catch(() => {
+    throw new KernelError('unavailable', '导出记录保存失败')
+  })
 }
 
 function resolveAsset(s: Session) {
