@@ -187,22 +187,28 @@ export async function createPicture(store: Store, draft: Draft, start: boolean):
   for (const { from, role } of inputs) draw(from, NEW, role)
   if (feeds) draw(NEW, feeds.node, feeds.role)
   const id = await addPicture(position, params, lines)
-  if (id && start) await started([id])
+  // Not waited for: the kernel may ask the person first, for as long as they take, and the picture is there already.
+  if (id && start) void started([id])
   return id
 }
 
 /**
  * Goes on with the new picture the page before this one asked for (`State.askedDraft`), as the answer went with that
- * page: one the kernel made is on the canvas, where the draft was, and waits on the draft's start in its place; one it
- * did not make is a draft again.
+ * page: one the kernel made is on the canvas, where the draft was, and waits on the draft's start in its place. One it
+ * did not make is the canvas's to go on with.
  */
 export function hearDraft(store: Store): void {
-  const { askedDraft: asked, keptDraft, awaitingStart, doc } = store.state
+  const { askedDraft: asked, awaitingStart, doc } = store.state
   if (!asked) return
   const { x, y } = cornerOf(asked)
   const made = Object.values(doc.nodes).find((node) => readImage(node) && node.position.x === x && node.position.y === y)
-  if (!made) store.set({ askedDraft: null, keptDraft: keptDraft ?? asked })
-  else store.set({ askedDraft: null, ...(awaitingStart?.picture === '' && { awaitingStart: { ...awaitingStart, picture: made.id } }) })
+  if (!made) return
+  store.set({
+    askedDraft: null,
+    // Used, what was written on the empty canvas goes; words its model takes none of were left out of the picture.
+    ...(asked.fromStart && readImage(made)?.recipe?.prompt === asked.recipe.prompt && { start: {} }),
+    ...(awaitingStart?.picture === '' && { awaitingStart: { ...awaitingStart, picture: made.id } }),
+  })
 }
 
 /** Where the cards on the canvas are, so new ones can be placed clear of them (`cardRects`). */

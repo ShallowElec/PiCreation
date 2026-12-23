@@ -282,13 +282,13 @@ export interface State {
   awaitingStart: AwaitedStart | null
   /**
    * A new picture being written that is no picture yet and shows nowhere, for the canvas to go on with (`useDraft`): the
-   * page went before it was made, the kernel did not make it, or something else shows over the canvas. Not saved in the
-   * project; this window keeps it (`keepStart`).
+   * page went before it was made, the kernel has yet to answer for the one before it (`askedDraft`), or something else
+   * shows over the canvas. Not saved in the project; this window keeps it (`keepStart`).
    */
   keptDraft: Draft | null
   /**
-   * The new picture the kernel was asked for last, until it answers, which this window keeps as it does `keptDraft`: a
-   * page that loads meanwhile never hears the answer (`hearDraft`).
+   * The new picture the kernel was asked for last, until it is made or the canvas goes on with it, which this window
+   * keeps beside `keptDraft`: a page that loads before the kernel answers never hears the answer (`hearDraft`).
    */
   askedDraft: Draft | null
   /**
@@ -681,7 +681,7 @@ const startKey = (dir: string) => `picreation.start.${dir}`
 /**
  * Takes what `storage` kept of how the person started the open project, then keeps it there as it changes: what they
  * wrote on its empty canvas (`State.start`), while that holds words, the start its picture waits on
- * (`State.awaitingStart`), and a new picture that is not made yet (`State.keptDraft`, else `State.askedDraft`). The page
+ * (`State.awaitingStart`), and the new pictures that are not made yet (`State.keptDraft`, `State.askedDraft`). The page
  * loads anew with each project it opens, and all of it is there again when the person comes back to this one, as from
  * the sample. A project without words is cleared away then, and a new one may get its folder.
  */
@@ -693,21 +693,19 @@ export function keepStart(store: Store, storage: Pick<Storage, 'getItem' | 'setI
     by?: string
     awaited?: AwaitedStart
     draft?: Draft
-    /** The kernel had yet to answer for `draft`. */
-    asked?: true
+    asked?: Draft
   }
   if (by === person()) {
     // One an older version of the app wrote may not fit this one.
     const read = recipeSchema.safeParse(recipe)
-    const drafted = recipeSchema.safeParse(draft?.recipe)
-    const left = draft && drafted.success ? { ...draft, recipe: drafted.data } : null
-    store.set({
-      start: { ...(read.success && { recipe: read.data, picked }), offer },
-      ...(asked ? { askedDraft: left } : { keptDraft: left }),
-    })
+    const [keptDraft, askedDraft] = [draft, asked].map((left) => {
+      const { success, data } = recipeSchema.safeParse(left?.recipe)
+      return left && success ? { ...left, recipe: data } : null
+    }) as [Draft | null, Draft | null]
+    store.set({ start: { ...(read.success && { recipe: read.data, picked }), offer }, keptDraft, askedDraft })
     // The kernel answers an ask to the page that made it, which has gone. One a new picture waited on goes with that
     // picture, or the next one written would wait on it instead.
-    if (awaited && (awaited.picture || left))
+    if (awaited && (awaited.picture || keptDraft || askedDraft))
       store.set({ awaitingStart: { ...awaited, ask: 0, call: awaited.call === 'failed' ? 'failed' : 'taken' } })
   }
   let { start, awaitingStart, keptDraft, askedDraft } = store.state
@@ -717,7 +715,8 @@ export function keepStart(store: Store, storage: Pick<Storage, 'getItem' | 'setI
     ;({ start, awaitingStart, keptDraft, askedDraft } = now)
     const kept = {
       ...(startWritten(now) && start),
-      ...(keptDraft ? { draft: keptDraft } : askedDraft && { draft: askedDraft, asked: true }),
+      ...(keptDraft && { draft: keptDraft }),
+      ...(askedDraft && { asked: askedDraft }),
       ...(awaitingStart && { awaited: awaitingStart }),
     }
     if (Object.keys(kept).length) storage.setItem(key, JSON.stringify({ ...kept, by: person() }))

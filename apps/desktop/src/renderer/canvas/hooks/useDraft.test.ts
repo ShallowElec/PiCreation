@@ -21,10 +21,10 @@ import { NOTHING } from './useScene'
 // blurs the focused element, which it tells from other things on the page by `HTMLElement`. What listens on the window
 // is kept for a test to tell it the page goes.
 const onWindow = vi.hoisted(() => {
-  const heard = new Map<string, () => void>()
+  const heard = new Map<string, (event?: object) => void>()
   vi.stubGlobal('window', {
     HTMLIFrameElement: class {},
-    addEventListener: (type: string, listener: () => void) => heard.set(type, listener),
+    addEventListener: (type: string, listener: (event?: object) => void) => heard.set(type, listener),
     removeEventListener: (type: string) => heard.delete(type),
   })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
@@ -443,7 +443,8 @@ const written: act.Draft = {
 /** A canvas with `written` being written on it, which waits on `asked`; the kernel answers that it makes none by `refuse`. */
 const writing = () => {
   const store = storeOf({})
-  store.set({ backend: inputBackend([{ id: 'm' }]), keptDraft: written, awaitingStart: asked })
+  // A copy, as the kernel may never answer a test that ends for the one it asked for.
+  store.set({ backend: inputBackend([{ id: 'm' }]), keptDraft: { ...written }, awaitingStart: asked })
   let answer: (error: Error) => void = () => undefined
   const execute = vi.spyOn(api, 'execute').mockReturnValueOnce(new Promise((_, reject) => (answer = reject)))
   execute.mockClear()
@@ -531,6 +532,103 @@ it.each([
     makes ? null : written,
     { ...asked, ask: 0, ...(makes && { picture: 'a' }) },
   ])
+})
+
+/** The kernel's answers to what the page asks it to make, in the order asked. */
+const answering = () => {
+  const answers: PromiseWithResolvers<Outcome>[] = []
+  const execute = vi.spyOn(api, 'execute').mockImplementation(() => {
+    answers.push(Promise.withResolvers())
+    return answers.at(-1)!.promise
+  })
+  execute.mockClear()
+  const prompts = () => execute.mock.calls.map(([r]) => (r.args as { params: ImageParams }).params.recipe?.prompt)
+  return { answers, prompts }
+}
+/** Writes a new picture of `words` on the canvas of `page`, and has it left, or run. */
+const write = async (store: Store, seen: Seen, page: ReturnType<typeof mountDrafting>, words: string, run = false) => {
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: words.length * 900 }, [], act.newRecipe(store, words)))
+  await page.settle(() => void seen.drafting.finishDraft(run))
+}
+
+it.each<[string, (page: ReturnType<typeof mountDrafting>) => Promise<unknown>]>([
+  ['on the canvas', () => Promise.resolve()],
+  [
+    'after 剧本 took its place',
+    (page) => {
+      page.show(null)
+      return page.settle()
+    },
+  ],
+])('of two new pictures left %s before the kernel refuses the first, both are drafts again on the page that loads', async (_, goes) => {
+  vi.spyOn(console, 'error').mockImplementationOnce(() => undefined)
+  const { answers, prompts } = answering()
+  const load = windowed()
+  const store = load(storeOf({}))
+  const seen = {} as Seen
+  const see = (now: Seen) => Object.assign(seen, now)
+  const page = mountDrafting(store, see)
+  await write(store, seen, page, '雾')
+  await write(store, seen, page, '雾中灯塔')
+  await goes(page)
+  await page.settle(() => answers[0]?.reject(PAUSED))
+  await page.settle(() => onWindow.get('pagehide')?.())
+  expect(prompts()).toEqual(['雾'])
+
+  const next = load(storeOf({}))
+  const reopened = mountDrafting(next, see)
+  const first = seen.drafting.draft?.recipe.prompt
+  await reopened.settle(() => seen.drafting.cancelDraft())
+  expect([first, seen.drafting.draft?.recipe.prompt]).toEqual(['雾中灯塔', '雾'])
+})
+
+it('a new picture run before the kernel made the one before is made and run once it did, whatever that one’s run waits on', async () => {
+  const { answers, prompts } = answering()
+  // As while the person is asked whether to go past the budget.
+  const run = vi.spyOn(api, 'run').mockReturnValue(new Promise(() => undefined))
+  run.mockClear()
+  const store = storeOf({})
+  store.set({ backend: inputBackend([{ id: 'm' }]) })
+  const seen = {} as Seen
+  const page = mountDrafting(store, (now) => Object.assign(seen, now))
+  await write(store, seen, page, '雾', true)
+  await write(store, seen, page, '雾中灯塔', true)
+  const early = prompts()
+  await page.settle(() => answers[0]?.resolve({ ok: true, rev: 1, result: { id: 'a' } }))
+  await page.settle(() => answers[1]?.resolve({ ok: true, rev: 1, result: { id: 'b' } }))
+  expect([early, prompts(), run.mock.calls.map(([ids]) => ids)]).toEqual([['雾'], ['雾', '雾中灯塔'], [['a'], ['b']]])
+  const { askedDraft, keptDraft } = store.state
+  expect([seen.drafting.draft, askedDraft, keptDraft]).toEqual([null, null, null])
+})
+
+it('a new picture on the page the browser’s Back shows again is made once', async () => {
+  const { answers, prompts } = answering()
+  const store = storeOf({})
+  const seen = {} as Seen
+  const page = mountDrafting(store, (now) => Object.assign(seen, now))
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], act.newRecipe(store, '雾中灯塔')))
+  await page.settle(() => onWindow.get('pagehide')?.())
+  await page.settle(() => onWindow.get('pageshow')?.({ persisted: true }))
+  const shown = seen.drafting.draft?.recipe.prompt
+  await page.settle(() => void seen.drafting.finishDraft(false))
+  await page.settle(() => answers[0]?.resolve({ ok: true, rev: 1, result: { id: 'a' } }))
+  expect([shown, prompts(), seen.drafting.draft]).toEqual(['雾中灯塔', ['雾中灯塔'], null])
+})
+
+it.each([
+  ['go once the page that loads finds a picture made of them', '雾中灯塔', undefined],
+  ['stay where the picture was made without them, its model taking no words', '', '雾中灯塔'],
+])('the words of the empty canvas %s', async (_, prompt, left) => {
+  const load = windowed()
+  const { store, seen, page, made } = writing()
+  load(store)
+  store.set({ start: { recipe: written.recipe } })
+  await page.settle(() => seen.drafting.changeDraft((d) => ({ ...d, fromStart: true })))
+  await page.settle(() => void seen.drafting.finishDraft(false))
+  const { params, ...node } = made()
+  const recipe = { ...readImage({ params, ...node })!.recipe!, prompt }
+  const next = load(storeOf({ a: { ...node, params: { ...params, recipe } } }))
+  expect(next.state.start.recipe?.prompt).toBe(left)
 })
 
 it('a new picture being written as its project is deleted on another device goes on once this window opens the project again', async () => {
