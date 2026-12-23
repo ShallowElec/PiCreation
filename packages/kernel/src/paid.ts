@@ -153,9 +153,6 @@ export class PaidRequests {
     const request = this.find(id)
     if (this.#held || !request) return error
     if (request.status === 'cancelling') this.keep({ ...request, status: 'stopped', at: Date.now() })
-    // Still on its way as the plugin of its edit step went: what becomes of it is written down once it is answered.
-    if (request.status === 'sending' && request.to && error instanceof PluginGone)
-      return new RunFailure(stopped(request.to), { request: id })
     if (request.status !== 'sent') return error
     return request.to && error !== undefined
       ? this.#lost(request, request.to, error, error)
@@ -356,15 +353,16 @@ export class PaidRequests {
   }
 
   /** The run of `record` ended on `error` without its platform's final answer; what it shows says so. */
-  #lost(record: PaidRequest, to: Platform, shown: unknown, error: unknown): RunFailure {
+  #lost(record: PaidRequest, { platform }: Platform, shown: unknown, error: unknown): RunFailure {
     // One that is starting again went as well: its job goes on once it is there.
     const gone = error instanceof PluginGone || error instanceof Starting
     this.keep({ ...record, status: 'lost', at: Date.now(), ...(gone ? { gone } : {}) })
     const message = error instanceof Error ? error.message : String(error)
     const why = gone
-      ? stopped(to)
+      ? // Which one is not said: it may be that of the edit step that asked for the job.
+        `插件已停止，「${platform}」的任务可能已经完成并计费`
       : unreachable(message) && !record.charged
-        ? `与「${to.platform}」的连接中断，任务可能已经完成并计费`
+        ? `与「${platform}」的连接中断，任务可能已经完成并计费`
         : shown instanceof Error
           ? shown.message
           : String(shown)
@@ -375,9 +373,6 @@ export class PaidRequests {
     })
   }
 }
-
-/** What is said of a job whose plugin went. Which one is not said, as it may be that of the edit step that asked for the job. */
-const stopped = (to: Platform): string => `插件已停止，「${to.platform}」的任务可能已经完成并计费`
 
 /** What is said of a request whose answer never came. */
 export const unsure = (to: Pick<Platform, 'platform'> | undefined): string =>

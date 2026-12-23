@@ -1150,9 +1150,8 @@ it.each([
     await soon(async () => expect(early ? platform.orders : platform.looks).toBeGreaterThan(0))
     await kernel.enablePlugin('picreation.step-instruct', false)
     resolve()
-    await soon(async () => expect((await open())[0]).toMatchObject({ status: 'lost', reconnects: true }))
-    const [request] = await open()
-    expect(await failure()).toMatchObject({ message: '插件已停止，「云平台」的任务可能已经完成并计费', request: request!.id })
+    await lost(id)
+    expect((await failure())?.message).toBe('插件已停止，「云平台」的任务可能已经完成并计费')
     platform.says = 'completed'
     await kernel.enablePlugin('picreation.step-instruct', true)
     await arrived('step', id)
@@ -1160,6 +1159,23 @@ it.each([
   },
   60_000,
 )
+
+it('a step whose plugin stops while its order is on its way tells of no cost when the platform refuses that order', async () => {
+  const { promise, resolve } = Promise.withResolvers<void>()
+  Object.assign(platform, { held: promise, refuses: 1 })
+  const id = await add('step')
+  await kernel.runSteps(id)
+  await soon(async () => expect(platform.orders).toBe(1))
+  await kernel.enablePlugin('picreation.step-instruct', false)
+  resolve()
+  await soon(async () => expect(await failure()).toBeDefined())
+  const failed = await failure()
+  expect({ message: failed?.message, request: failed?.request, open: await open() }).toEqual({
+    message: '插件已停止',
+    request: undefined,
+    open: [],
+  })
+}, 60_000)
 
 it.each([
   ['stopped', new PluginGone('「云平台」意外退出，正在重新启动')],

@@ -1991,8 +1991,9 @@ export class Session {
     } catch (error) {
       const failed = steps[at]
       if (!failed) throw error
-      const sent = this.#paid.all().filter((r) => r.node === node && r.of?.kind === 'step' && r.of.step === failed.id)
-      const waiting = sent.find((r) => r.status === 'sent') ?? sent.find((r) => r.status === 'sending')
+      const waiting = this.#paid
+        .all()
+        .find((r) => r.status === 'sent' && r.node === node && r.of?.kind === 'step' && r.of.step === failed.id)
       const ends = waiting && !signal.aborted ? this.#paid.unfollowed(waiting.id, error) : error
       const message = reasonOf(ends, this.#accountNeeded)
       const failure = ends instanceof RunFailure ? ends : undefined
