@@ -73,7 +73,7 @@ describe('RunQueue', () => {
 
   it('starts the runs behind a held run in its lane, and the held run only once it is let go', () => {
     const { runs, ctl, states } = queue()
-    runs.add('a', ctl.run('a'), LOCAL_LANE, undefined, undefined, true)
+    runs.add('a', ctl.run('a'), LOCAL_LANE, undefined, undefined, { kind: 'generate' })
     runs.start(['b'])
     expect([ctl.started, states().map((s) => [s.node, s.state, s.state === 'queued' && !!s.paused])]).toEqual([
       ['b'],

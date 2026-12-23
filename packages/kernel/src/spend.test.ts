@@ -94,6 +94,7 @@ function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Rec
       queued.push(`steps:${node}`)
       weighed.set(node, cost)
     },
+    continueRuns: () => undefined,
   }
   return { session, queued, entries, weighed, kinds, edit, open }
 }
@@ -471,6 +472,25 @@ describe('SpendGate', () => {
     expect(queued).toEqual(['a'])
   })
 
+  it('counts a run that ends while another is weighed once', async () => {
+    const charged: Record<string, Cost[]> = {}
+    const { session, queued, entries } = project(['b'], 0, [], charged)
+    const ending: Spending = {
+      ...session,
+      estimate: async (node, ...rest) => {
+        const cost = await session.estimate(node, ...rest)
+        if (node === 'b') {
+          queued.splice(0)
+          entries.push({ kind: 'run', cost } as LedgerEntry)
+        }
+        return cost
+      },
+    }
+    const { spend, asked } = gate(ending, 1.5, 'decline')
+    await expect(spend.run(user(['a']))).rejects.toMatchObject({ code: 'refused' })
+    expect(asked[0]?.details).toMatchObject([{ total: [yuan(2)] }])
+  })
+
   it('counts a run approved while a run weighed meanwhile is checking what is under way', async () => {
     const { session, queued } = project(['b'])
     let answer = (_: AskAnswer) => {}
@@ -589,6 +609,58 @@ describe('SpendGate on a server', () => {
     return { spend, asked }
   }
   const person = (account: string, nodes: string[]): SpendRequest => ({ actor: `user:${account}`, account, kind: 'generate', nodes })
+  /** A project with a run held after a restart on a, that 小李 started, and one on b that `b` did; `going` are those let go. */
+  function heldRuns() {
+    const going: [string, Cost[]][] = []
+    const people: Record<string, RunOrigin> = {
+      a: { actor: 'user:li', account: 'li', accountName: '小李' },
+      b: { actor: 'user:b', account: 'b' },
+    }
+    const session: Spending = {
+      ...project().session,
+      runs: {
+        states: () => Object.keys(people).map((node) => ({ node, state: 'queued', kind: 'generate', paused: true })),
+        origin: (node) => people[node],
+      },
+      estimate: async () => [yuan(1)],
+      continueRuns: (_nodes, _account, weighed) => void going.push(...weighed),
+    }
+    return { session, going }
+  }
+
+  it.each([
+    ['继续', 'held'],
+    ['生成', 'generate'],
+    ['运行', 'steps'],
+  ] as const)('refuses %s on a run held after a restart to anyone but who started it, whom it names', async (verb, kind) => {
+    const { session, going } = heldRuns()
+    const asked = serverGate(session, { b: 10 }).spend.run({ ...person('b', ['a']), kind })
+    await expect(asked).rejects.toMatchObject({ code: 'forbidden', message: `未${verb}：小李 提交的任务已暂停，只有本人能继续` })
+    expect(going).toEqual([])
+  })
+
+  it.each([
+    ['生成', 'generate'],
+    ['运行', 'steps'],
+  ] as const)('says whose a held run is and what to do with one’s own as %s would start neither', async (verb, kind) => {
+    const { spend } = serverGate(heldRuns().session, { b: 10 })
+    const message = `未${verb}：小李 提交的任务已暂停，只有本人能继续。你自己的任务也已暂停，请点「继续」`
+    await expect(spend.run({ ...person('b', ['a', 'b']), kind })).rejects.toMatchObject({ code: 'forbidden', message })
+  })
+
+  it('starts the pictures of a request that can start, though a run of another of them is held', async () => {
+    const { session } = heldRuns()
+    const started = vi.fn<Spending['generate']>()
+    await serverGate({ ...session, generate: started }, { b: 10 }).spend.run(person('b', ['a', 'b', 'c']))
+    expect(started.mock.calls.map(([nodes]) => nodes)).toEqual([['c']])
+  })
+
+  it('lets only the held runs of the person go that asks for them with those of others, and weighs no other', async () => {
+    const { session, going } = heldRuns()
+    const { spend, asked } = serverGate(session, { b: 1.5 })
+    await spend.run({ ...person('b', ['a', 'b']), kind: 'held' })
+    expect({ going, asked }).toEqual({ going: [['b', [yuan(1)]]], asked: [] })
+  })
   const spentBy = (account: string, amount: number): LedgerEntry => ({
     at: 0,
     actor: `user:${account}`,

@@ -19,7 +19,7 @@
 // Started with `--worker`, it is the server's worker instead (see `fakeWorker`).
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -98,7 +98,10 @@ function fakeWorker() {
   })
   server.listen(Number(values.port), '127.0.0.1', () => {
     const { port } = server.address()
-    writeFileSync(join(values.data, 'worker.json'), JSON.stringify({ port, token, protocol: 3, version: '0.0.0', pid: process.pid }))
+    // Whole under another name first, as `publishWorker` does, so a test never reads half of it.
+    const file = join(values.data, 'worker.json')
+    writeFileSync(`${file}.tmp`, JSON.stringify({ port, token, protocol: 3, version: '0.0.0', pid: process.pid }))
+    renameSync(`${file}.tmp`, file)
     process.send({ type: 'ready', port })
   })
   const stop = () => {

@@ -848,7 +848,7 @@ export const waiting = (run: RunState | undefined): boolean =>
   run?.state === 'queued' || (run?.state === 'running' && run.phase === '排队中')
 
 /** What a run held after a restart (`RunState.paused`) says: why it waits, and that it goes on only once let go. */
-export const PAUSED = '已暂停：上次关闭时还在排队，继续后才会生成'
+export const PAUSED = '已暂停：上次关闭时未完成，继续后才会运行'
 
 /** Whether running `run`, with `left` of the time its status says, has run past its estimate with none left to tell. */
 export const overdue = (run: RunState & { state: 'running' }, left: number | undefined): boolean => left === undefined && !!run.overdue
@@ -865,10 +865,13 @@ export const phaseOf = (run: RunState & { state: 'running' }, step?: RunStep): s
 
 /**
  * How many pictures run `run` of a recipe that makes `count` makes, as its ×N says: while it makes them too when edit
- * steps come after; none once it is on a step (`RunState.step`), or for a run of edit steps alone, which make none.
+ * steps come after; none once it is on a step (`RunState.step`), or for a run of edit steps alone, which make none. Of
+ * one held with some of its pictures made, only the others count.
  */
-export const madeCount = (run: RunState, count: number): number | undefined =>
-  count > 1 && run.kind !== 'steps' && !(run.state === 'running' && run.step) ? count : undefined
+export const madeCount = (run: RunState, asked: number): number | undefined => {
+  const count = run.state === 'queued' ? leftOf(run, asked) : asked
+  return count > 1 && run.kind !== 'steps' && !(run.state === 'running' && run.step) ? count : undefined
+}
 
 /**
  * What a run's state, where it waits and the picture's freshness say, or null when there is nothing to say; a failed
@@ -889,7 +892,7 @@ export function statusOf(
     const eta = left !== undefined && left >= 1 ? { eta: Math.ceil(left) } : overdue(run, left) ? { late: true as const } : {}
     return { text: phaseOf(run, step), bad: false, progress: run.progress, ...eta, ...(run.cost && { cost: run.cost }) }
   }
-  if (run?.state === 'queued' && run.paused) return { text: PAUSED, bad: false }
+  if (run?.state === 'queued' && run.paused) return { text: PAUSED, bad: false, ...(run.cost && { cost: run.cost }) }
   if (run?.state === 'queued') return { text: '排队中', bad: false, ...(queue && { queue }), ...(run.cost && { cost: run.cost }) }
   // A run the app was closed on did not fail, so it says so in words alone, without the failure's colour and badge.
   if (run?.state === 'failed')

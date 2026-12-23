@@ -141,6 +141,7 @@ function budgeted(budget: number | null, answer: AskAnswer['action']) {
     openCosts: () => [],
     generate: () => {},
     runSteps: () => {},
+    continueRuns: () => {},
   }
   const gate = new SpendGate({
     session: () => project,
