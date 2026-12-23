@@ -44,6 +44,9 @@ class FakeSource {
   fire(type: string, data?: unknown): void {
     this.#listeners.get(type)?.({ data: JSON.stringify(data) })
   }
+  drop(): void {
+    this.#listeners.get('error')?.({})
+  }
 }
 
 it('a plugin’s event reaches only the listeners of that plugin and topic', async () => {
@@ -451,6 +454,78 @@ it.each(SWITCHES)('asks where %s while edits wait, which stay on a page that sta
   await asked()
   await question.click('放弃并打开')
   await vi.waitFor(() => expect(window.reload).toHaveBeenCalledOnce())
+})
+
+/** Cuts the page off from its kernel; the function it returns joins them again, and answers what the page asked for since. */
+function cutOff() {
+  vi.useFakeTimers()
+  onTestFinished(() => void vi.useRealTimers())
+  const kernel = globalThis.fetch as (url: string) => Promise<Response>
+  vi.stubGlobal('fetch', () => Promise.reject(new TypeError('Failed to fetch')))
+  FakeSource.last!.drop()
+  return async () => {
+    const saved = () => Promise.resolve(Response.json({ ok: true, rev: 1, result: {} }))
+    const fetch = vi.fn((url: string, _init?: RequestInit) => (url === 'rpc/execute' ? saved() : kernel(url)))
+    vi.stubGlobal('fetch', fetch)
+    await vi.advanceTimersByTimeAsync(500)
+    FakeSource.last!.fire('open')
+    await vi.advanceTimersByTimeAsync(2000)
+    return fetch.mock.calls.map(([url, init]) => [url, JSON.parse((init?.body as string | undefined) ?? 'null') as unknown])
+  }
+}
+
+it.each([
+  ['stands still for edits that wait', '「第 1 集」的剧本：未连接', [0, true]],
+  ['is loaded anew', undefined, [1, false]],
+])('sends another project, open once the connection is back, nothing asked for before: the page %s', async (_, unsaved, becomes) => {
+  // Its modules go on standing still, or being loaded anew, so it has its own.
+  vi.resetModules()
+  const [{ connect }, { api }, { register }] = await Promise.all([import('./store'), import('./bridge'), import('./unsaved')])
+  const window = tab(connect)
+  const store = await window.openOnce()
+  onTestFinished(register({ left: () => unsaved, save: () => Promise.resolve(false) }))
+  const join = cutOff()
+  api.undo().catch(() => undefined)
+  window.session.project = { name: '夜航', dir: '/projects/b' }
+  expect(await join()).toEqual([['rpc/session', []]])
+  expect([window.reload.mock.calls.length, store.state.paused]).toEqual(becomes)
+})
+
+it('waits on where the connection drops again before the page has the project, and so does what was asked for', async () => {
+  vi.resetModules()
+  const [{ connect }, { api }] = await Promise.all([import('./store'), import('./bridge')])
+  const window = tab(connect)
+  const store = await window.openOnce()
+  const kernel = globalThis.fetch
+  const late = Promise.withResolvers<Response>()
+  const sessions = [() => late.promise]
+  vi.stubGlobal('fetch', (url: string) => ((url === 'rpc/session' && sessions.shift()) || kernel)(url))
+  const join = cutOff()
+  api.undo().catch(() => undefined)
+  const asked = await join()
+  const joinAgain = cutOff()
+  late.resolve(Response.json(window.session))
+  await vi.advanceTimersByTimeAsync(100)
+  expect([asked, store.state.online]).toEqual([[['rpc/session', []]], false])
+  expect((await joinAgain()).slice(0, 2)).toEqual([
+    ['rpc/session', []],
+    ['rpc/undo', []],
+  ])
+  expect(store.state.online).toBe(true)
+})
+
+it('saves once what was set while the kernel was gone, when the page has the project from the one started again', async () => {
+  vi.resetModules()
+  const [{ connect }, { changeCards }] = await Promise.all([import('./store'), import('./film/project')])
+  const window = tab(connect)
+  const nodes = { p: { id: 'p', type: 'image', position: { x: 0, y: 0 }, params: { name: '灯塔' } } }
+  Object.assign(window.session, { documentId: 'before', document: { nodes, edges: {} } })
+  const store = await window.openOnce()
+  const join = cutOff()
+  changeCards(store, [{ id: 'p', params: { name: '海边' } }])
+  Object.assign(window.session, { documentId: 'since' })
+  const saves = (await join()).filter(([url]) => url === 'rpc/execute')
+  expect(saves).toMatchObject([['rpc/execute', [{ documentId: 'since' }]]])
 })
 
 it.each(SWITCHES)(

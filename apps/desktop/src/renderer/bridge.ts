@@ -7,6 +7,7 @@
 import { CHANNELS, PROTOCOL, RPC_CALLS, type Api, type Channel, type Hello } from '@picreation/kernel/shared/api'
 import { UPLOAD_PART, type SignedOutWhy } from '@picreation/kernel/shared/gateway'
 import { CLIENT_HEADER, KernelError, PAUSED, PAUSED_CODE, type ErrorCode } from '@picreation/kernel/shared/rpc'
+import { isReloading } from './reload'
 
 /**
  * The kernel's `{ error, code }` as a KernelError, or a word on the status when it gave none. A server's answer that
@@ -16,7 +17,7 @@ export async function answer(res: Response): Promise<unknown> {
   const body = (await res.json()) as unknown
   if (!res.ok) {
     const { error, code } = (body ?? {}) as { error?: string; code?: ErrorCode | typeof PAUSED_CODE }
-    if (code === PAUSED_CODE) tell('paused')
+    if (code === PAUSED_CODE) void tell('paused')
     throw new KernelError(
       code === PAUSED_CODE ? 'unavailable' : (code ?? 'internal'),
       error ?? `PiCreation 出错，请重试（状态码 ${res.status}）`,
@@ -46,7 +47,8 @@ let isStill = false
  */
 export function standStill(): void {
   isStill = true
-  tell('paused')
+  void tell('paused')
+  back()
 }
 
 const refuseStill = () => {
@@ -58,11 +60,20 @@ const BACK_MS = 15_000
 /** Settles once the kernel answers again, or the page stops trying; null while nothing says that it is gone. */
 let gone: PromiseWithResolvers<void> | null = null
 
+const pass = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
 /**
  * Holds a request back while the kernel is gone, so that what is typed meanwhile is sent once it is back. Only one not
- * sent yet can wait: the kernel may have done what an unanswered one asked before it ended.
+ * sent yet can wait: the kernel may have done what an unanswered one asked before it ended. Where another project is open
+ * by then, it is not for that one: the page stands still, or goes, and a page that goes hears nothing of its calls.
  */
-const there = () => Promise.race([gone?.promise, new Promise((resolve) => setTimeout(resolve, BACK_MS))])
+async function there(): Promise<void> {
+  await Promise.race([gone?.promise, pass(BACK_MS)])
+  refuseStill()
+  if (!isReloading()) return
+  await pass(GOING_MS)
+  throw new Error('not sent: the page is loaded anew')
+}
 
 /** The kernel answers, or never will: what waited for it goes on. */
 function back(): void {
@@ -76,7 +87,7 @@ async function send(name: string, body: string): Promise<unknown> {
       await fetch(`rpc/${name}`, { method: 'POST', headers: { 'content-type': 'application/json', [CLIENT_HEADER]: client }, body }),
     )
   } catch (error) {
-    if (!(error instanceof KernelError)) await new Promise((resolve) => setTimeout(resolve, GOING_MS))
+    if (!(error instanceof KernelError)) await pass(GOING_MS)
     throw error
   }
 }
@@ -96,7 +107,8 @@ const call =
     // JSON has no undefined: in a list it becomes null, which an optional argument refuses, so a left-out one is dropped.
     while (args.length && args.at(-1) === undefined) args.pop()
     const body = JSON.stringify(args)
-    if (!gone) return send(name, body)
+    // Joined to the kernel again, the page asks for its session ahead of all that waits (`connected`).
+    if (!gone || (name === 'session' && state === 'online')) return send(name, body)
     if (TAKES_BACK.has(name)) {
       waiting.clear()
       return there().then(() => send(name, body))
@@ -125,17 +137,17 @@ const listeners = new Map<Channel, Set<(payload: never) => void>>()
 export type Connection = 'online' | 'offline' | 'paused' | 'signedOut'
 /** Why the device was signed out, as a server said; `unsaid` where the answer gave no reason, as a desktop's kernel or a proxy's. */
 export type SignedOutFor = SignedOutWhy | 'unsaid'
-const connection = new Set<(state: Connection, why: SignedOutFor) => void>()
+const connection = new Set<(state: Connection, why: SignedOutFor) => unknown>()
 let state: Connection = 'online'
 let why: SignedOutFor = 'unsaid'
 /** Whether the page has stopped trying for good. */
 const ended = () => state === 'paused' || state === 'signedOut'
 
-/** Tells connection listeners of a change; a page that stopped trying stays as it is. */
-function tell(next: Connection): void {
+/** Tells connection listeners of a change, and resolves once each is done with it; a page that stopped trying stays as it is. */
+async function tell(next: Connection): Promise<void> {
   if (state === next || ended()) return
   state = next
-  for (const listener of connection) listener(next, why)
+  await Promise.all([...connection].map((listener) => listener(next, why)))
 }
 
 /**
@@ -197,12 +209,19 @@ function heard(channel: string, data: string): void {
     }
 }
 
-/** The stream opened: `start` settles, and a page that was offline is told it is back. */
-function connected(): void {
+/** How often the stream dropped. */
+let drops = 0
+
+/**
+ * The stream opened: `start` settles, and a page that was offline is told it is back. What waited goes only once the page
+ * has the project as it is by now, unless the stream dropped again meanwhile: another one can be open.
+ */
+async function connected(): Promise<void> {
   wait = RETRY_FIRST_MS
   opened()
-  back()
-  tell('online')
+  const had = drops
+  await tell('online')
+  if (drops === had) back()
 }
 
 /** The next try to open the stream, while one waits. */
@@ -213,7 +232,8 @@ let retry: ReturnType<typeof setTimeout> | undefined
  * the device is signed out.
  */
 function lost(): void {
-  tell('offline')
+  drops += 1
+  void tell('offline')
   gone ??= Promise.withResolvers()
   void standing().then((now) => {
     if (now) back()
@@ -255,7 +275,7 @@ function listenAsPost(): void {
   fetch(EVENTS, { method: 'POST', headers: { [CLIENT_HEADER]: client } })
     .then(async (res) => {
       if (!res.ok || !res.body) return
-      connected()
+      void connected()
       await readEvents(res.body)
     })
     .then(lost, lost)
@@ -283,7 +303,7 @@ function listen(): void {
   }, OPEN_WAIT_MS)
   source.addEventListener('open', () => {
     clearTimeout(slow)
-    connected()
+    void connected()
   })
   source.addEventListener('error', (event) => {
     if (event && 'data' in event) return
@@ -392,9 +412,9 @@ export async function uploadPluginArchive(file: Blob): Promise<string> {
 
 /**
  * Listens for the event stream dropping, coming back, its project pausing, or the device being signed out, with why it
- * was once it is (`signedOut`).
+ * was once it is (`signedOut`). Calls that waited for the kernel go once what the listener returns for `online` settles.
  */
-export function onConnection(listener: (state: Connection, why: SignedOutFor) => void): void {
+export function onConnection(listener: (state: Connection, why: SignedOutFor) => unknown): void {
   connection.add(listener)
 }
 

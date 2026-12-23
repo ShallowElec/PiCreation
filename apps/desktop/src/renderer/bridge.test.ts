@@ -51,6 +51,17 @@ it.each(REQUESTS)('refuses %s of a page that stands still, as a paused project d
   expect(fetch).not.toHaveBeenCalled()
 })
 
+it.each(REQUESTS)('refuses %s that waited for a kernel gone once the page stands still, and never sends it', async (_, send, path) => {
+  const { bridge, opened, asked, up } = await dropped(503, STARTING)
+  const refused = expect(send(bridge)).rejects.toMatchObject({ code: 'unavailable', message: '这个项目已暂停：重新打开页面' })
+  await vi.advanceTimersByTimeAsync(4000)
+  bridge.standStill()
+  up()
+  opened.at(-1)?.['open']?.()
+  await refused
+  expect(asked.filter((call) => underBase(call.split(' ')[0]!) === path)).toEqual([])
+})
+
 it('checks the protocol and opens the event stream under the page’s base', async () => {
   const fetch = vi.fn((_url: string) => Promise.resolve(Response.json({ app: 'PiCreation', version: '1', protocol: PROTOCOL })))
   vi.stubGlobal('fetch', fetch)

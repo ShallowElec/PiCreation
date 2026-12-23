@@ -518,6 +518,29 @@ it.each([
   expect(page.read()).toMatchObject({ status: 'saved', error: '' })
 })
 
+it('sends a kernel started again at once what the one before never answered, however late that shows', async () => {
+  const page = open()
+  page.saves.mockImplementationOnce(() => new Promise((_, fail) => setTimeout(() => fail(new Error('connection lost')), 1000)))
+  await page.edit(named('粗剪'))
+  await page.pass(400)
+  page.disconnect()
+  page.restart()
+  page.connect()
+  await page.pass(1000)
+  expect([page.saves.mock.calls.length, nameIn(page.stored()), page.read().status]).toEqual([2, '粗剪', 'saved'])
+})
+
+it('says nothing more of a connection lost once the kernel started again has what was not answered', async () => {
+  const page = open()
+  page.troubles.push('no answer')
+  await page.edit(named('粗剪'))
+  await page.pass(400)
+  page.restart()
+  page.connect()
+  await page.edit(written('灯塔灭了。'))
+  expect(page.read()).toMatchObject({ status: 'saving', error: '' })
+})
+
 it('saves nothing of one project in another, and says so', async () => {
   const page = open()
   page.disconnect()

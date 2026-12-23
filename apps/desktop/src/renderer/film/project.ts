@@ -199,7 +199,11 @@ class Writer {
       this.edits.length = 0
       toast('项目已切换，未保存的改动已丢弃')
     }
-    if (anew) for (const { flight } of this.edits) if (flight) flight.over = true
+    if (anew) {
+      // What was wrong was with the kernel before.
+      delete this.trouble
+      for (const { flight } of this.edits) if (flight) flight.over = true
+    }
     if (anew || (now.online && !before.online)) this.hurry()
     if (anew || now.doc !== before.doc) {
       this.lay()
@@ -501,9 +505,12 @@ class Writer {
       if (answer.code === 'unsaved') flight.rev = answer.rev
       // The project may have it after no answer, also to an earlier try before another project or kernel answers this one.
       else if (answer.code === 'stale' && !again) delete edit.flight
-      const due = after(this.failed++)
-      for (const edit of this.edits) edit.due = due
-      if (answer.code !== 'stale') this.trouble = answer.code === 'lost' ? 'offline' : 'failed'
+      // It tells nothing of the kernel the page is joined to since, which gets it at once.
+      if (this.seen.documentId === documentId) {
+        const due = after(this.failed++)
+        for (const edit of this.edits) edit.due = due
+        if (answer.code !== 'stale') this.trouble = answer.code === 'lost' ? 'offline' : 'failed'
+      }
     } else if (answer.code !== 'declined' && [...edit.writes.keys()].every((id) => cardOf(id))) {
       // It would answer the same again: the card shows what the project has, and its words can still be copied.
       this.edits.splice(this.edits.indexOf(edit), 1)

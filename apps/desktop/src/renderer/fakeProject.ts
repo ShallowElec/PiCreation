@@ -32,8 +32,8 @@ export function openProject(commands: readonly Pick<CommandDef, 'id'>[], documen
   /** Connects the page again, by now to the project in the folder `dir`. */
   const connect = (dir = store.state.project.dir) =>
     act(() => {
-      store.set({ online: true })
       store.set({ doc: bus.document, rev: bus.rev, documentId: `start ${starts}`, project: { ...store.state.project, dir } })
+      store.set({ online: true })
     })
 
   let reached = Promise.resolve()

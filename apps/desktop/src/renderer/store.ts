@@ -957,7 +957,7 @@ async function loadNext(by: string, home: boolean, store?: Store | null): Promis
 /**
  * Connects to the kernel: listens first and asks for the session second, so no change made in between is lost; changes
  * the session already contains are skipped by revision. When the connection comes back after a loss, the session is
- * taken again; when another project opens, or was opened meanwhile, the page loads anew.
+ * taken again before the page is online; when another project opens, or was opened meanwhile, the page loads anew.
  */
 export async function connect(options: { imported?: boolean } = {}): Promise<Store> {
   const early: Update[] = []
@@ -983,10 +983,14 @@ export async function connect(options: { imported?: boolean } = {}): Promise<Sto
   )
   let earlyUpdates: UpdateState | null = null
   shell?.onUpdates((updates) => (store ? store.set({ updates }) : (earlyUpdates = updates)))
-  onConnection((connection, why) => {
+  let changes = 0
+  onConnection(async (connection, why) => {
+    const nth = ++changes
     const online = connection === 'online'
-    store?.set({ online, paused: connection === 'paused', signedOut: connection === 'signedOut' ? why : null })
-    if (online) void store?.reload().catch((error: unknown) => console.error('[session] could not reload:', error))
+    // Back only once the page has the project as it is by now: what waited to be saved would else go by the one before,
+    // which a kernel started again refuses.
+    if (online) await store?.reload().catch((error: unknown) => console.error('[session] could not reload:', error))
+    if (nth === changes) store?.set({ online, paused: connection === 'paused', signedOut: connection === 'signedOut' ? why : null })
   })
   await start()
   const [session, updates] = await Promise.all([api.session(), shell ? shell.updates() : ({ state: 'unsupported' } as const)])
