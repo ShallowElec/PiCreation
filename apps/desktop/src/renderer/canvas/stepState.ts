@@ -3,7 +3,7 @@
  * panel, the inspector's list, the focus view's step cards, and a run's progress on the card and in the inspector.
  */
 import type { Contribution, RunKind, RunState } from '@picreation/kernel/shared/api'
-import { currentResult, sumCosts, type ImageParams } from '@picreation/kernel/shared/image'
+import { currentResult, stepChain, sumCosts, type ImageParams } from '@picreation/kernel/shared/image'
 import type { Offer, ShownPlaces } from '@picreation/kernel/shared/places'
 import { staleSteps, staleUpTo, type Link, type StepCause, type StepCheck } from '@picreation/kernel/shared/steps'
 import type { Cost } from '@picreation/plugin-api'
@@ -216,10 +216,11 @@ export function runStepOf(
 
 /**
  * What a check of picture `p`'s steps reads besides the plugins, as one string that changes when any of it does: the
- * steps, the picture they start from, its recipe (the model that redraws, the description), which backends can run
- * what, at which prices, and where each model runs, which say who runs a step, what it costs and whether it can run yet,
- * and which of these and of the steps' own plugins are starting, so a check made meanwhile is made again once they are
- * up. Not the backend's downloads, which change often and none of that.
+ * steps, the picture they start from, what those that are current made, which the next one reads, its recipe (the model
+ * that redraws, the description), which backends can run what, at which prices, and where each model runs, which say who
+ * runs a step, what it costs and whether it can run yet, and which of these and of the steps' own plugins are starting,
+ * so a check made meanwhile is made again once they are up. Not the backend's downloads, which change often and none of
+ * that.
  */
 export function stepChecksKey(p: ImageParams, { backend, plugins }: Pick<State, 'backend' | 'plugins'>): string {
   const backends = backend.backends.map((b) => [b.id, b.ready, !!b.starting || b.busy !== undefined, b.missing ?? null])
@@ -229,6 +230,7 @@ export function stepChecksKey(p: ImageParams, { backend, plugins }: Pick<State, 
   return JSON.stringify([
     p.steps,
     currentResult(p)?.asset ?? null,
+    stepChain(p).map((l) => (l.fresh ? l.output?.asset : null)),
     p.recipe ?? null,
     backends,
     starting,

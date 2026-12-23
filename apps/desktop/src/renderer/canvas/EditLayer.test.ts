@@ -74,6 +74,13 @@ const backend = (
 }
 
 const stepped: ImageParams = { ...picture('m'), steps: [{ id: 's', on: true, kind: 'test.steps:x', version: 1, settings: {} }] }
+const unrun: ImageParams = { ...stepped, results: [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 4 }] }
+const output = {
+  asset: `${'b'.repeat(64)}.png`,
+  width: 5,
+  height: 5,
+  made: { input: unrun.results[0]!.asset, step: callOf(unrun.steps[0]!) },
+}
 
 it.each([
   ['the backend becomes ready', [picture('m'), backend({ ready: false })], [picture('m'), backend()]],
@@ -87,6 +94,7 @@ it.each([
     [picture('m'), backend({ runsOn: { m: 'other' } })],
   ],
   ['the owner of its server raises the price of its GPU', [picture('m'), backend()], [picture('m'), backend({ price: 2 })]],
+  ['one of them has run, whose file the next one reads', [unrun, backend()], [{ ...unrun, outputs: { s: output } }, backend()]],
   ['the last engine still starting has started', [picture('m'), backend({ starting: true })], [picture('m'), backend()]],
 ] as const)('checks a picture’s steps again when %s', (_, before, after) => {
   expect(stepChecksKey(...before)).not.toBe(stepChecksKey(...after))
