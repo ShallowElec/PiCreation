@@ -639,6 +639,22 @@ describe('SpendGate on a server', () => {
     expect(going).toEqual([])
   })
 
+  it.each([
+    ['生成', 'generate'],
+    ['运行', 'steps'],
+  ] as const)('says whose a held run is and what to do with one’s own as %s would start neither', async (verb, kind) => {
+    const { spend } = serverGate(heldRuns().session, { b: 10 })
+    const message = `未${verb}：小李 提交的任务已暂停，只有本人能继续。你自己的任务也已暂停，请点「继续」`
+    await expect(spend.run({ ...person('b', ['a', 'b']), kind })).rejects.toMatchObject({ code: 'forbidden', message })
+  })
+
+  it('starts the pictures of a request that can start, though a run of another of them is held', async () => {
+    const { session } = heldRuns()
+    const started = vi.fn<Spending['generate']>()
+    await serverGate({ ...session, generate: started }, { b: 10 }).spend.run(person('b', ['a', 'b', 'c']))
+    expect(started.mock.calls.map(([nodes]) => nodes)).toEqual([['c']])
+  })
+
   it('lets only the held runs of the person go that asks for them with those of others, and weighs no other', async () => {
     const { session, going } = heldRuns()
     const { spend, asked } = serverGate(session, { b: 1.5 })

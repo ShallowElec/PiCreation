@@ -312,8 +312,8 @@ export class SpendGate {
     if (this.#options.accountNeeded && request.account === undefined)
       throw new KernelError('unavailable', `未${verb}：没有指明花费记在谁名下`)
     const session = this.#options.session()
-    const others = request.kind === 'spend' ? [] : heldByOthers(session, request)
-    if (others.length) throw new KernelError('forbidden', `未${verb}：${others.join('、')} 提交的任务已暂停，只有本人能继续`)
+    const held = request.kind === 'spend' ? undefined : heldByOthers(session, request)
+    if (held !== undefined) throw new KernelError('forbidden', `未${verb}：${held}`)
     const { actor, turn, account, accountName } = request
     const origin: RunOrigin = {
       actor,
@@ -384,11 +384,8 @@ export class SpendGate {
    */
   async #estimate(session: Spending, request: SpendRequest | OutsideSpend, asked: string[]): Promise<Estimated> {
     if (request.kind === 'spend') return { ...unpriced(), own: (await request.estimate()).filter((c) => c.amount > 0) }
-    const { nodes, kind, planned = [] } = request
-    // A picture already queued or running is not queued again, so it adds nothing; it counts once, as under way.
-    const going = goingStates(session, request).map((r) => r.node)
-    const held = session.runs.states().filter((r) => isHeldOf(session, request, r))
-    const fresh = kind === 'held' ? held.map((r) => r.node) : [...new Set(nodes)].filter((node) => !going.includes(node))
+    const { kind, planned = [] } = request
+    const fresh = startsOf(session, request)
     // Taken in the same step as the estimates below read the document, so the jobs queued are the ones priced.
     const jobs = new Map(kind === 'generate' ? fresh.map((node) => [node, session.job(node, request.account)]) : [])
     const waiting = new Set([...asked, ...waitsOf(session, request)])
@@ -608,12 +605,17 @@ const heldOf = (session: Spending, request: SpendRequest, run: RunState): 'own' 
 const isHeldOf = (session: Spending, request: SpendRequest | OutsideSpend, run: RunState) =>
   request.kind === 'held' && heldOf(session, request, run) === 'own'
 
-/** The people, by name, who started the held runs of the pictures of `request`, when each of those has one of someone else's. */
-const heldByOthers = (session: Spending, request: SpendRequest): string[] => {
-  const held = session.runs.states().filter((r) => heldOf(session, request, r) === 'theirs')
-  if (held.length < new Set(request.nodes).size) return []
-  const starters = held.map((r) => session.runs.origin(r.node))
-  return [...new Set(starters.map((o) => o?.accountName ?? o?.account ?? OWNER))]
+/**
+ * Why `request` starts nothing, when that is for held runs of someone else's: whose they are, and what to do with those
+ * of one's own.
+ */
+const heldByOthers = (session: Spending, request: SpendRequest): string | undefined => {
+  const states = session.runs.states()
+  const theirs = states.filter((r) => heldOf(session, request, r) === 'theirs').map((r) => session.runs.origin(r.node))
+  if (!theirs.length || startsOf(session, request).length) return undefined
+  const names = [...new Set(theirs.map((o) => o?.accountName ?? o?.account ?? OWNER))].join('、')
+  const own = states.some((r) => heldOf(session, request, r) === 'own')
+  return `${names} 提交的任务已暂停，只有本人能继续${own ? '。你自己的任务也已暂停，请点「继续」' : ''}`
 }
 
 /**
@@ -626,3 +628,17 @@ const goingStates = (session: Spending, request: SpendRequest | OutsideSpend) =>
     const shown = request.kind === 'steps' && request.nodes.includes(r.node) ? shownOf(request, r.node) : undefined
     return r.state === 'queued' || !shown || !givesWay(r.waits, shown)
   })
+
+/**
+ * The pictures `request` starts a run of, or lets go on. One already queued or running is not queued again, so it adds
+ * nothing; it counts once, as under way.
+ */
+const startsOf = (session: Spending, request: SpendRequest): string[] => {
+  if (request.kind === 'held')
+    return session.runs
+      .states()
+      .filter((r) => isHeldOf(session, request, r))
+      .map((r) => r.node)
+  const going = goingStates(session, request).map((r) => r.node)
+  return [...new Set(request.nodes)].filter((node) => !going.includes(node))
+}
