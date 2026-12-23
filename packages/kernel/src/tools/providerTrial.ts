@@ -21,7 +21,7 @@ import {
   type Manifest,
   type MediaKind,
 } from '@picreation/plugin-api'
-import { createProvider } from '@picreation/provider-kit'
+import { createProvider, NotAllowed } from '@picreation/provider-kit'
 import { z } from 'zod'
 import { OWNER } from '../auth'
 import { masked } from '../masked'
@@ -149,10 +149,10 @@ const declares = (hosts: readonly string[], host: string) =>
 /**
  * `fetch` for a trial: every request through the Net service, to public https hosts only, and only to the hosts the
  * draft declares, each redirect hop included. `answered` hears each answer that was ok, after which the provider may
- * have charged, and `refused` why the app sent a request nowhere: it is answered as a no, not failed as a connection
- * would, since no other try changes it.
+ * have charged. A request the app sends nowhere fails as `NotAllowed`, not as a connection would, since no other try
+ * changes it.
  */
-function trialFetch(net: Pick<Net, 'fetch'>, hosts: string[], answered: () => void, refused: (why: KernelError) => void): typeof fetch {
+function trialFetch(net: Pick<Net, 'fetch'>, hosts: string[], answered: () => void): typeof fetch {
   return async (input, init = {}) => {
     const url = input instanceof Request ? input.url : String(input)
     // A Request turns any body, a form's multipart boundary included, into the bytes and headers Net sends.
@@ -171,9 +171,7 @@ function trialFetch(net: Pick<Net, 'fetch'>, hosts: string[], answered: () => vo
       },
     })
     const response = await fetched.catch((error: unknown) => {
-      if (!(error instanceof KernelError) || error.code !== 'forbidden') throw error
-      refused(error)
-      return new Response(null, { status: 403 })
+      throw error instanceof KernelError && error.code === 'forbidden' ? new NotAllowed(error.message) : error
     })
     if (response.ok) answered()
     return response
@@ -329,13 +327,7 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
       const draft = draftOf(id)
       const { definition } = draft
       let answered = false
-      let refused: KernelError | undefined
-      const fetch = trialFetch(
-        net,
-        draft.hosts,
-        () => (answered = true),
-        (why) => (refused = why),
-      )
+      const fetch = trialFetch(net, draft.hosts, () => (answered = true))
       const backend = createProvider(definition, {}, { fetch })
       const picked = await cheapest(backend, draft)
       if (!picked) return failed(`No model of ${definition.id} makes anything from text alone, which a trial needs.`)
@@ -414,7 +406,7 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
           const why =
             error instanceof DOMException && error.name === 'TimeoutError'
               ? `it did not finish in ${TRIAL_MS / 60_000} min`
-              : masked(messageOf(refused ?? error), Object.values(credentials))
+              : masked(messageOf(error), Object.values(credentials))
           // Once the platform took a request it may have charged for it, so what the trial was estimated at counts.
           return failed(
             `The trial of ${asked} failed: ${why}. Fix the definition with draft_provider and try the new draft.`,
