@@ -1662,6 +1662,18 @@ describe('Backends', () => {
       ...overrides,
     })
 
+    const offers = (models: ModelChoice[], standing: Partial<BackendCatalog> = {}): BackendCatalog => ({
+      ready: true,
+      models,
+      capabilities: [],
+      vaes: [],
+      loras: [],
+      samplers: [],
+      schedulers: [],
+      controls: [],
+      ...standing,
+    })
+
     /**
      * Three backends, the cloud one declared first, reached through `calls`; those given models are ready and offer them,
      * the others are still starting. The plugin of `keyless` has no API key yet.
@@ -1684,18 +1696,7 @@ describe('Backends', () => {
         ],
         calls as BackendCalls,
       )
-      for (const [id, list] of Object.entries(models))
-        backends.catalog(id, {
-          ready: true,
-          ...(id === 'cloud' ? { cloud: true } : {}),
-          models: list,
-          capabilities: [],
-          vaes: [],
-          loras: [],
-          samplers: [],
-          schedulers: [],
-          controls: [],
-        })
+      for (const [id, list] of Object.entries(models)) backends.catalog(id, offers(list, id === 'cloud' ? { cloud: true } : {}))
       return backends
     }
 
@@ -1715,6 +1716,18 @@ describe('Backends', () => {
       ['the first local backend that can', { active: [r, cut('a')], local: [cut('l')], cloud: [] }, {}, { model: 'A', backend: '当前' }],
       ['a local backend before a cloud one', { active: [r], local: [cut('l')], cloud: [cut('c')] }, {}, { model: 'L', backend: '本机' }],
       ['a cloud backend when no other can', { active: [r], local: [], cloud: [cut('c')] }, {}, { model: 'C', backend: '云端' }],
+      [
+        'a model of the same backend that lacks nothing before one that does',
+        { active: [r, { ...cut('a'), lacking: ['VAE'] }, cut('b')], local: [], cloud: [] },
+        {},
+        { model: 'B', backend: '当前' },
+      ],
+      [
+        'a cloud backend when the local model lacks a part',
+        { active: [{ ...r, capabilities: ['remove-background'] as Capability[], lacking: ['VAE'] }], local: [], cloud: [cut('c')] },
+        {},
+        { model: 'C', backend: '云端' },
+      ],
     ])('a task goes to %s', async (_, models, overrides, runs) => {
       const check = vi.fn(async (_backend: string, _request: GenerateRequest) => ({ ok: true }))
       expect(await tasks(models, { check }).checkTask(call(overrides))).toEqual({ ok: true, runs })
@@ -1737,10 +1750,46 @@ describe('Backends', () => {
         '「云端」能抠图：先在「引擎与平台」中填写「云端」的API 密钥',
       ],
       ['a backend that may offer it is still starting', { active: [r], local: [] }, {}, '引擎启动中，稍后重试'],
+      [
+        'the only model that can lacks a part',
+        { active: [r], local: [{ ...cut('l'), lacking: ['VAE'], note: '缺少 VAE：在「模型库」中下载或导入' }], cloud: [] },
+        {},
+        '「本机」能抠图：缺少 VAE：在「模型库」中下载或导入',
+      ],
     ])('a task is refused with a reason when %s', async (_, models, overrides, reason) => {
       const check = vi.fn()
       expect(await tasks(models, { check }, 'c').checkTask(call(overrides))).toEqual({ ok: false, reason })
       expect(check).not.toHaveBeenCalled()
+    })
+
+    describe('while the local engine that can do a task starts, with a cloud one ready', () => {
+      const starting = [
+        ['has not reported yet', undefined],
+        ['lists its models already', offers([cut('l')], { ready: false, busy: '正在启动引擎' })],
+      ] as const
+      const run = (catalog: BackendCatalog | undefined) => {
+        const generate = vi.fn(async (backend: string) => Promise.reject(new Error(`ran on ${backend}`)))
+        const check = vi.fn(async () => ({ ok: true }))
+        const backends = tasks({ active: [r], cloud: [cut('c')] }, { generate, check })
+        if (catalog) backends.catalog('local', catalog)
+        return { backends, generate, running: () => backends.task(call(), '/nowhere', new AbortController().signal, () => {}) }
+      }
+
+      it.each(starting)('the task waits for one that %s, and is checked as waiting', async (_, catalog) => {
+        const { backends, running } = run(catalog)
+        expect(await backends.checkTask(call())).toEqual({ ok: false, reason: '引擎启动中，稍后重试' })
+        const ran = expect(running()).rejects.toThrow('ran on local')
+        backends.catalog('local', offers([cut('l')]))
+        await ran
+      })
+
+      it.each(starting)('the task is not paid for instead when one that %s does not start', async (_, catalog) => {
+        const { backends, generate, running } = run(catalog)
+        const failed = expect(running()).rejects.toThrow('「本机」能抠图：引擎无法启动')
+        backends.catalog('local', offers([cut('l')], { ready: false, problem: '引擎无法启动' }))
+        await failed
+        expect(generate).not.toHaveBeenCalled()
+      })
     })
 
     it('a task is refused as offered by none, not as still to come, once a backend that never reported has dropped out', async () => {

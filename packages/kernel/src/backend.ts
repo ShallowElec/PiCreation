@@ -478,6 +478,8 @@ function redacted(value: unknown, secrets: string[], keep: ReadonlySet<string>):
 
 /** How long a run waits, in ms, for a backend that is still starting before it gives up. */
 const START_WAIT_MS = 20_000
+/** Why a task goes nowhere yet: an engine that may take it is still starting (`#choose`). */
+const STARTING = '引擎启动中，稍后重试'
 /** An estimate stops short of done: a run that takes longer than usual should not sit at 100 %. */
 const ESTIMATE_CAP = 0.95
 /** How often, in ms, the estimated progress of a run whose backend tells none moves on. */
@@ -1504,9 +1506,7 @@ export class Backends {
       height: spec.input.height,
       ...(account === undefined ? {} : { account: account.id, accountName: account.name }),
     }
-    await this.#settled(signal, () => typeof this.#choose(call) !== 'string')
-    const chosen = this.#choose(call)
-    if (typeof chosen === 'string') throw new Error(chosen)
+    const chosen = await this.#chosen(call, signal)
     const on = chosen.model
     const engine: InstructEngine = async (reference, size, ask, report) => {
       // The kernel's own: `task` hands the backend a copy of the reference.
@@ -1570,9 +1570,7 @@ export class Backends {
    * folder only another plugin or the kernel reaches, such as an edit step's; what it makes is moved into `dir`.
    */
   async task(call: TaskCall, dir: string, signal: AbortSignal, progress: (progress: RunProgress) => void): Promise<Made> {
-    await this.#settled(signal, () => typeof this.#choose(call) !== 'string')
-    const chosen = this.#choose(call)
-    if (typeof chosen === 'string') throw new Error(chosen)
+    const chosen = await this.#chosen(call, signal)
     const { ready, model } = chosen
     const own = await this.#folder(ready.backend, 'task')
     try {
@@ -1728,16 +1726,19 @@ export class Backends {
 
   /**
    * The model a task runs on: the one the user chose; else the recipe's, when it can do the task; else the first that
-   * can on a ready local backend, then on a ready cloud one. A string says why there is none:
-   * what a backend able to do it lacks, that backends are still starting, or that none offers it.
+   * can on a ready local backend, then on a ready cloud one. Nothing is paid for that was not shown before: while a local
+   * one that may do it is still starting, and once a run `waited` for one that then cannot, no cloud one is taken by
+   * itself. A string says why there is none: what a backend able to do it, or its model, lacks, that backends are still
+   * starting, or that none offers it.
    */
-  #choose(asked: TaskCall): { ready: Ready; model: ModelChoice } | string {
+  #choose(asked: TaskCall, waited = false): { ready: Ready; model: ModelChoice } | string {
     const call = this.#currentCall(asked)
     const verb = capabilityVerb(call.task)
-    /** The first model of `backend` that can do the task, or model `id` when it can. */
+    /** The first model of `backend` that can do the task, one that lacks nothing before others, or model `id` when it can. */
     const able = (backend: string | undefined, id?: string) => {
       const catalog = backend === undefined ? undefined : this.#catalogs.get(backend)
-      return catalog?.models.find((m) => (id === undefined || m.id === id) && capabilitiesOf(catalog, m.id).includes(call.task))
+      const can = catalog?.models.filter((m) => (id === undefined || m.id === id) && capabilitiesOf(catalog, m.id).includes(call.task))
+      return can?.find((m) => !m.lacking?.length) ?? can?.[0]
     }
     if (call.model) {
       // A model the user chose is not swapped for another behind their back: it runs the task, or its reason shows.
@@ -1759,16 +1760,41 @@ export class Backends {
     ]
     // A backend that could do the task but cannot run now says what would let it, so the user is not left at a dead end.
     let blocked: string | undefined
+    let stopped = false
+    let starting = this.starting()
     for (const [backend, id] of tries) {
+      const catalog = backend === undefined ? undefined : this.#catalogs.get(backend)
+      if (id === undefined && catalog?.cloud && (starting || (waited && stopped))) break
       const model = able(backend, id)
-      if (backend === undefined || !model) continue
+      if (!backend || !catalog || !model) continue
+      const why = (reason: string) => `「${this.#declared.find((d) => d.id === backend)?.name ?? backend}」能${verb}：${reason}`
+      if (model.lacking?.length) {
+        blocked ??= why(model.note ?? `缺少 ${model.lacking.join('、')}`)
+        continue
+      }
       const ready = this.#usable(backend, call.account)
       if (typeof ready !== 'string') return { ready, model }
-      blocked ??= `「${this.#declared.find((d) => d.id === backend)?.name ?? backend}」能${verb}：${ready}`
+      if (!catalog.ready && !catalog.problem && catalog.busy) starting = true
+      else if (!stopped && !catalog.cloud) [stopped, blocked] = [true, why(ready)]
+      else blocked ??= why(ready)
     }
+    if (starting) return STARTING
     if (blocked) return blocked
-    if (this.starting()) return '引擎启动中，稍后重试'
     return `没有能${verb}的模型：在「引擎与平台」中安装引擎或启用平台`
+  }
+
+  /** What a run of `call` goes to (`#choose`), once the engines that may take it have started. */
+  async #chosen(call: TaskCall, signal: AbortSignal): Promise<{ ready: Ready; model: ModelChoice }> {
+    const waits = () => this.#choose(call) === STARTING
+    const waited = waits()
+    await this.#settled(
+      signal,
+      () => typeof this.#choose(call) !== 'string',
+      () => this.starting() || waits(),
+    )
+    const chosen = this.#choose(call, waited)
+    if (typeof chosen === 'string') throw new Error(chosen)
+    return chosen
   }
 
   /** Whether `backend` is a machine's that is paid for by the time. */
@@ -1937,10 +1963,10 @@ export class Backends {
    * Waits until `found` holds or no backend is `starting`, for at most START_WAIT_MS: a backend that reports, or ends
    * being busy, ready or with a problem, wakes it to look again.
    */
-  async #settled(signal: AbortSignal, found: () => boolean): Promise<void> {
+  async #settled(signal: AbortSignal, found: () => boolean, starting = () => this.starting()): Promise<void> {
     const deadline = Date.now() + START_WAIT_MS
     // Until every backend has said which models it runs, the one that offers the model may still be starting.
-    while ((!this.#plugins || (!found() && this.starting())) && Date.now() < deadline && !signal.aborted) {
+    while ((!this.#plugins || (!found() && starting())) && Date.now() < deadline && !signal.aborted) {
       await new Promise<void>((resolve) => {
         const wake = () => {
           clearTimeout(timer)
