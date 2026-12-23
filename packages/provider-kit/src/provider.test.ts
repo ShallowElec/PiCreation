@@ -271,18 +271,13 @@ describe('a provider definition', () => {
   it.each<[string, Routes, string, JobState | undefined]>([
     ['it does not know the job any more', { [GET]: missing }, 'missing', undefined],
     ['what the job made is gone', { [RESULT]: { status: 410, json: {} } }, 'expired', undefined],
-    ['the file of a job just done is not to be had yet', { [RESULT]: done, [FILE]: { status: 403 } }, 'unfetched', undefined],
-    ['the file of a job done long ago is gone from its new address too', { [RESULT]: done, [FILE]: { status: 404 } }, 'expired', before],
+    ['the file of a job just done is not to be had', { [RESULT]: done, [FILE]: { status: 403 } }, 'unfetched', undefined],
+    ['the file of a job sent before is not to be had', { [RESULT]: done, [FILE]: { status: 404 } }, 'unfetched', before],
   ])('believes a platform only after half a minute that %s', async (_, routes, code, state) => {
     const heard: string[] = []
     await expect(runOn(await withResult(routes), video, { heard, ...(state && { state }) })).rejects.toMatchObject({ code })
     expect(heard).toEqual(state ? [] : ['sending', 'submitted'])
     expect(fake.waits.reduce((a, b) => a + b, 0) / 1000).toBe(32)
-  })
-
-  it('has the app fetch later the file of a job that went on while it was not watched and is done only now', async () => {
-    const backend = await withResult({ [GET]: [running, done], [RESULT]: done, [FILE]: { status: 403 } })
-    await expect(runOn(backend, video, { state: before })).rejects.toMatchObject({ code: 'unfetched' })
   })
 
   it('says of a picture that came as an address, which is gone, that it was paid for', async () => {

@@ -355,9 +355,12 @@ describe.each(things)('a %s ordered from a platform is ordered once and arrives'
         const { id: request, unfetched } = await lost(id)
         expect({ unfetched, said: (await failure())?.message, spent: (await kernel.session()).spent }).toEqual({
           unfetched: true,
-          said: '任务已完成并计费，但结果没有保存：平台暂时没有提供结果文件，稍后重试',
+          said: '任务已完成并计费，但结果没有保存：平台没有提供结果文件，可能已过期：稍后重试，或在队列中移出列表',
           spent: [{ amount: 0.6, currency: 'USD' }],
         })
+        // Still refused the next time, it is there to be fetched once more, at no other cost.
+        await kernel.reconnect(request)
+        expect(await lost(id)).toMatchObject({ id: request, unfetched: true })
         platform.file = 200
         await kernel.reconnect(request)
       },
