@@ -550,7 +550,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   /** Something the user should hear about when a page first loads, such as why their last project did not open. */
   let notice: string | undefined
 
-  const logs = new Logs((batch) => emit('log', batch), { file: join(dataDir, 'logs', 'kernel.log'), shown })
+  const logs = new Logs((batch) => emit('log', batch), {
+    file: join(dataDir, 'logs', 'kernel.log'),
+    shown,
+    consoleKept: options.worker === true,
+  })
   const mirrorRules = new RuleFiles((problem) => logs.add('kernel', 'warn', `left out a mirror rule: ${problem}`))
   const nodeTypes = new NodeTypes(APP_NODE_TYPES)
   const sites = new SiteRegistry((problem) => logs.add('kernel', 'warn', `left out a model site: ${problem}`))

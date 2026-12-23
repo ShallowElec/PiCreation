@@ -127,8 +127,8 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
           // A run the app was closed on did not fail.
           if (r.state !== 'failed' || r.interrupted || resuming || failed.has(r.node)) continue
           const picture = readImage(session.bus.document.nodes[r.node])?.name || r.node
-          // The panel shows it, in the words the card uses.
-          logs.add('kernel', 'error', `「${picture}」生成失败：${r.message}`)
+          // The panel shows it, in the words the card uses, which are a plugin's or its engine's where it threw them as they were.
+          logs.add('kernel', 'error', `「${picture}」生成失败：${logs.shown(r.message)}`)
         }
         failed = new Set(runs.flatMap((r) => (r.state === 'failed' ? [r.node] : [])))
         emit('runs', runs)

@@ -19,6 +19,8 @@ export interface LogOptions {
    * whole. The kernel's own lines name the files they are about.
    */
   shown?: (message: string) => string
+  /** Whether the console is a file as well, as a worker's is on a remote machine, and so gets each line as it is kept. */
+  consoleKept?: boolean
 }
 
 /** A batch every quarter second at most: an engine can print hundreds of lines a second while it loads. */
@@ -28,7 +30,9 @@ export class Logs {
   readonly #push: (batch: LogBatch) => void
   readonly #keep: number
   readonly #fileBytes: number
-  readonly #shown: (message: string) => string
+  /** A plugin's or engine's words as the log keeps them, for a line of the kernel's own that holds some. */
+  readonly shown: (message: string) => string
+  readonly #consoleKept: boolean
   readonly #entries: LogEntry[] = []
   #pending: LogEntry[] = []
   #timer: NodeJS.Timeout | undefined
@@ -39,12 +43,16 @@ export class Logs {
   readonly #sizes = new Map<string, number>()
   #writing = Promise.resolve()
 
-  constructor(push: (batch: LogBatch) => void, { file, keep = 1000, fileBytes = 2 * 1024 * 1024, shown = String }: LogOptions = {}) {
+  constructor(
+    push: (batch: LogBatch) => void,
+    { file, keep = 1000, fileBytes = 2 * 1024 * 1024, shown = String, consoleKept = false }: LogOptions = {},
+  ) {
     this.#push = push
     this.#file = file
     this.#keep = keep
     this.#fileBytes = fileBytes
-    this.#shown = shown
+    this.shown = shown
+    this.#consoleKept = consoleKept
   }
 
   add(source: string, level: LogLevel, message: string): void {
@@ -65,13 +73,13 @@ export class Logs {
   }
 
   #add(source: string, level: LogLevel, message: string): LogEntry {
-    const kept = source === 'kernel' ? message : this.#shown(message)
+    const kept = source === 'kernel' ? message : this.shown(message)
     const entry: LogEntry = { seq: ++this.#seq, time: Date.now(), source, level, message: kept }
     this.#entries.push(entry)
     if (this.#entries.length > this.#keep) this.#entries.shift()
     // Only errors are counted for the person: a warning, such as an engine's stderr while it loads, asks nothing of them.
     if (level === 'error') this.#unseen += 1
-    const line = `[${source}] ${message}`
+    const line = `[${source}] ${this.#consoleKept ? kept : message}`
     if (level === 'error') console.error(line)
     else if (level === 'warn') console.warn(line)
     else console.log(line)

@@ -33,6 +33,15 @@ describe('the log', () => {
     expect(logs.state().entries.map((e) => e.message)).toEqual(['cannot open a.json', 'cannot open /home/ann/a.json'])
   })
 
+  it.each([
+    ['whole', false, '[a.plugin] cannot open /home/ann/a.json'],
+    ['as it keeps them where the console is a file', true, '[a.plugin] cannot open a.json'],
+  ])('prints a plugin’s lines %s', (_, consoleKept, printed) => {
+    const logs = new Logs(() => {}, { shown: (said) => said.replace('/home/ann/', ''), consoleKept })
+    logs.add('a.plugin', 'warn', 'cannot open /home/ann/a.json')
+    expect(console.warn).toHaveBeenCalledWith(printed)
+  })
+
   it('pushes new lines in one batch a few times a second', () => {
     vi.useFakeTimers()
     const batches: LogBatch[] = []

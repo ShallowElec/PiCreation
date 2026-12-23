@@ -164,6 +164,55 @@ it('has no main backend: a backend named moss that has not reported holds back n
   }
 })
 
+it('logs what a plugin says, and what its run failed with, without the paths and keys in it', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const manifest = {
+    schemaVersion: 2,
+    id: 'test.local',
+    version: '0.1.0',
+    name: 'local',
+    engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+    host: 'host.mjs',
+    contributes: { backends: [{ id: 'local', name: 'local' }] },
+  }
+  await mkdir(join(dir, 'plugins', 'local'), { recursive: true })
+  await writeFile(join(dir, 'plugins', 'local', 'manifest.json'), JSON.stringify(manifest))
+  await writeFile(
+    join(dir, 'plugins', 'local', 'host.mjs'),
+    `export function activate(context) {
+      context.log(${JSON.stringify(`reads ${dir}/a.json, token=abc`)}, 'info')
+      context.backends.register({
+        id: 'local',
+        catalog: () => ({ ready: true, models: [{ id: 'm', name: 'M', tiers: ['high'] }], capabilities: ['text-to-image'],
+          vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
+        onCatalog: () => () => {},
+        check: async () => ({ ok: true }),
+        generate: async () => { throw new Error(${JSON.stringify(`cannot open ${dir}/a.png, token=abc`)}) },
+      })
+    }`,
+  )
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    pluginDirs: [join(dir, 'plugins')],
+    version: '1.2.3',
+  })
+  try {
+    const { backend } = await sessionOnce(kernel, 'backend', ({ backend }) => backend.models.length > 0 && !backend.starting)
+    const recipe = newPictureRecipe(defaultSettings([]), backend, '灯塔')
+    const params = { name: '灯塔', recipe, results: [], current: 0, size: 100, steps: [], outputs: {} }
+    const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    if (!outcome.ok) throw new Error(outcome.message)
+    await kernel.run([(outcome.result as { id: string }).id])
+    await sessionOnce(kernel, 'runs', ({ runs }) => runs.some((r) => r.state === 'failed'))
+    const lines = (await kernel.logs()).entries.map((e) => e.message)
+    expect(lines).toEqual(expect.arrayContaining(['reads a.json, token=••••', '「灯塔」生成失败：cannot open a.png, token=••••']))
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it('is not starting for ever when a plugin declares a backend but has no code to run it', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const manifest = {
