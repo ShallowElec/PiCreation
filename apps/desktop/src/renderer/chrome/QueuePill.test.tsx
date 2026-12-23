@@ -421,6 +421,13 @@ it.each<[string, Partial<OpenRequest>, string, string, string[]]>([
     ['查询平台', '移出列表'],
   ],
   [
+    'cancelled, whose result was made and paid for by then',
+    { checkable: true, unfetched: true, page: PAGE },
+    '待确认 1',
+    '任务已完成并计费，结果还没有保存到项目',
+    ['查询平台', '移出列表'],
+  ],
+  [
     'cancelled, of which only the platform’s own page tells',
     { page: PAGE },
     '待确认 1',
@@ -473,10 +480,14 @@ it('the queue names a request of no card by what it was for', async () => {
   expect(page.text()).not.toContain('已删除')
 })
 
-it('the queue has a run that made some of its pictures retried, though nothing failed', async () => {
-  const page = openRequest({ status: 'completed' }, { message: '已生成 3 张，第 4 张未生成', partial: { made: 3, of: 4 }, request: 'r0' })
-  await page.click('已中断 1')
-  expect(page.said()).toContain('重试')
+it.each<[string, string, string, Partial<RunState>]>([
+  ['that made some of its pictures', '重试', '已中断 1', { partial: { made: 3, of: 4 }, request: undefined }],
+  ['whose result is gone', '重新生成：提交新的任务，会再次计费', '失败 1', { code: 'expired', interrupted: undefined, request: undefined }],
+  ['whose request was taken off the list', '重试：提交新的任务，会再次计费', '失败 1', { interrupted: undefined, request: 'r0' }],
+])('the queue has a run %s made anew by 「%s」', async (_, button, word, ended) => {
+  const page = openRequest({ status: 'completed' }, { message: '第 4 张未生成', ...ended })
+  await page.click(word)
+  expect(page.said()).toContain(button)
 })
 
 it('the queue tells of a request whose card is deleted', async () => {

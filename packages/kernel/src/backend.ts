@@ -8,6 +8,7 @@ import { constants } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { equal } from '@picreation/core'
 import {
   type BackendCatalog,
   type Capability,
@@ -561,6 +562,30 @@ function taskRequest(call: TaskCall, catalog: BackendCatalog, model: ModelChoice
     ...(call.params ? { params: call.params } : {}),
     dir,
   }
+}
+
+/**
+ * Whether an edit step that sent `request`, its card's recipe being `before`, would send the same with that being `now`:
+ * what the request took nothing of (`taskRequest`, `editRequest`) may have changed. `own` when the step names its model.
+ */
+export function drawsAlike(request: NonNullable<PaidRequest['request']>, before: Recipe, now: Recipe, own: boolean): boolean {
+  // A task on another model than the card's has that model's own quality, VAE and LoRAs.
+  const apart = request.task !== undefined && request.model !== before.model && request.model !== now.model
+  // A plugin puts the card's prompt where it likes, and something of its own in the place of an empty one.
+  const prompt = before.prompt.trim()
+  const worded =
+    !prompt || [request.prompt, ...Object.values(request.params ?? {})].some((v) => typeof v === 'string' && v.includes(prompt))
+  const taken: (keyof Recipe)[] = [
+    'sampler',
+    'scheduler',
+    'steps',
+    'cfg',
+    'shift',
+    ...(worded ? (['prompt'] as const) : []),
+    ...(apart ? [] : (['negative', 'tier', 'vae', 'loras'] as const)),
+    ...(own && (apart || request.task === undefined) ? [] : (['model'] as const)),
+  ]
+  return taken.every((key) => equal(before[key], now[key]))
 }
 
 /**

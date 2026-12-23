@@ -7,7 +7,7 @@ import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import * as toasts from '../toast'
-import { ASK_TO_EDIT } from '../ui/labels'
+import { ASK_TO_EDIT, ORDERS_AGAIN } from '../ui/labels'
 import { depthPoint, type Camera } from './camera'
 import type { FocusChoice } from './focus'
 import type { CardActions } from './CardControls'
@@ -489,6 +489,24 @@ it('a picture in its focus view whose edit step lost its job waits for that job,
   await page.settle()
   await page.click('重新连接')
   expect(calls).toEqual(['reconnect r1'])
+})
+
+it.each([
+  ['may have charged for it', 'unknown', true],
+  ['made nothing of it', 'failed', false],
+] as const)('重试 of an edit step whose platform %s says whether it is paid for again', async (_, status, warns) => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([])
+  const page = scene(docOf(1, 0, ['s1']), {
+    runs: [{ node: 'p', state: 'failed', kind: 'steps', message: '连接中断', request: 'r1' }],
+    openRequests: [{ id: 'r1', title: '裁剪', node: 'p', kind: 'steps', at: 1, status }],
+    backend: { models: [], backends: [], runsOn: {} },
+  } as unknown as Partial<Session>)
+  // Until its check is back, the step may be one that cannot run.
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  const warned = page.tagged('button').some((b) => b['data-tip'] === ORDERS_AGAIN)
+  expect({ retry: page.said().includes('重试'), warned }).toEqual({ retry: true, warned: warns })
 })
 
 /** Picture `p` in its focus view, whose run of its edit step `s1`, 裁剪, failed, by default on a blocker its check still has. */

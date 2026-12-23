@@ -296,7 +296,7 @@ async function reportBusy(url: string, id: string, cookie: string, busy: Partial
   const told = await fetch(new URL(`/p/${id}/busy`, url), {
     method: 'POST',
     headers: { cookie, 'x-picreation-client': 'tab-1' },
-    body: JSON.stringify({ runs: 0, turns: 0, films: 0, exports: [], ...busy }),
+    body: JSON.stringify({ runs: 0, turns: 0, films: 0, exports: [], unsaved: false, ...busy }),
   })
   expect(told.status).toBe(204)
 }
@@ -416,6 +416,23 @@ describe("the gateway's projects", () => {
     ahead += MINUTE
     vi.advanceTimersByTime(MINUTE)
     await vi.waitFor(() => expect(shutDown(ids[0]!)).toBe(true))
+  })
+
+  it('stops a kernel whose last changes could not be saved 10 minutes later than another, as the log says', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const { url, cookie, ids } = await serverWith(2, 1)
+    const [a, b] = ids as [string, string]
+    await opened(url, a, cookie)
+    await reportBusy(url, a, cookie, { unsaved: true })
+    const lost = expect.stringContaining(`project ${a} has changes that could not be saved`)
+    ahead += 19 * MINUTE
+    vi.advanceTimersByTime(MINUTE)
+    expect(await (await get(url, `/p/${b}/`, cookie, PAGE)).text()).toContain('服务器正忙：稍后再试')
+    expect(logged).not.toContainEqual(lost)
+    ahead += 7 * MINUTE
+    vi.advanceTimersByTime(MINUTE)
+    expect(logged).toContainEqual(lost)
+    await vi.waitFor(() => expect(shutDown(a)).toBe(true))
   })
 
   it('stops an idle kernel after the idle minutes the owner saved, over those it was started with', async () => {

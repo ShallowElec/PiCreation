@@ -238,13 +238,17 @@ interface Estimated {
 
 /** What a weighing priced besides its total; `each` has every picture it lets start. */
 type Priced = Omit<Estimated, 'own'>
-/** Of a request that is not weighed, which may start all its `nodes`. */
-const unpriced = (nodes: string[] = []): Priced => ({
+/** Of a request that is not weighed, which may start all its `nodes`, those of `waiting` as a wait for a lost job. */
+const unpriced = (nodes: string[] = [], waiting: ReadonlySet<string> = new Set()): Priced => ({
   each: new Map(nodes.map((node) => [node, []])),
   more: [],
   jobs: new Map(),
-  waiting: new Set(),
+  waiting,
 })
+
+/** The pictures of `request` whose run now would wait for a job that was lost. */
+const waitsOf = (session: Spending, request: SpendRequest | OutsideSpend): string[] =>
+  request.kind === 'generate' && !request.anew ? request.nodes.filter((node) => session.lostJob(node, request.account) !== undefined) : []
 
 /**
  * A request weighed: it may start, or the person is asked first. `adds` is what it was weighed at, none when it was not
@@ -269,7 +273,7 @@ export class SpendGate {
 
   /** About what `request` would add to the project's spend. */
   async estimate(request: SpendRequest): Promise<Cost[]> {
-    const { own, more } = await this.#estimate(this.#options.session(), request)
+    const { own, more } = await this.#estimate(this.#options.session(), request, [])
     return [...own, ...more]
   }
 
@@ -361,8 +365,11 @@ export class SpendGate {
     }
   }
 
-  /** What `request`'s own pictures, then its planned ones, would cost; for an outside spend, its estimate. */
-  async #estimate(session: Spending, request: SpendRequest | OutsideSpend): Promise<Estimated> {
+  /**
+   * What `request`'s own pictures, then its planned ones, would cost; for an outside spend, its estimate. Those of
+   * `asked`, which only waited for a lost job as it was asked for (`waitsOf`), still cost nothing once that job came.
+   */
+  async #estimate(session: Spending, request: SpendRequest | OutsideSpend, asked: string[]): Promise<Estimated> {
     if (request.kind === 'spend') return { ...unpriced(), own: (await request.estimate()).filter((c) => c.amount > 0) }
     const { nodes, kind, planned = [] } = request
     // A picture already queued or running is not queued again, so it adds nothing; it counts once, as under way.
@@ -370,8 +377,7 @@ export class SpendGate {
     const fresh = [...new Set(nodes)].filter((node) => !going.includes(node))
     // Taken in the same step as the estimates below read the document, so the jobs queued are the ones priced.
     const jobs = new Map(kind === 'generate' ? fresh.map((node) => [node, session.job(node, request.account)]) : [])
-    const waits = kind === 'generate' && !request.anew
-    const waiting = new Set(waits ? fresh.filter((node) => session.lostJob(node, request.account) !== undefined) : [])
+    const waiting = new Set([...asked, ...waitsOf(session, request)])
     const [own, more] = await Promise.all([
       Promise.all(
         fresh.map(async (node) =>
@@ -394,13 +400,15 @@ export class SpendGate {
     allowance: Allowance | undefined,
     start: (adds: Cost[], priced: Priced) => void,
   ): Promise<Verdict> {
+    // Read before its turn comes: a job that arrives meanwhile leaves nothing to wait for, and is no reason to order another.
+    const waits = waitsOf(session, request)
     const approved = (adds: Cost[], priced: Priced): Verdict => {
       start(adds, priced)
       const { more } = priced
       return more.length ? { ok: true, grant: this.#grant(request.actor, whose(request), more) } : { ok: true }
     }
     const weighed = await this.#inTurn(async () => {
-      const w = await this.#weigh(session, request, allowance)
+      const w = await this.#weigh(session, request, allowance, waits)
       if (!w.ask) return approved(w.adds, w)
       this.#asking.add(w.hold)
       return w
@@ -427,7 +435,12 @@ export class SpendGate {
     return turn
   }
 
-  async #weigh(session: Spending, request: SpendRequest | OutsideSpend, allowance?: Allowance): Promise<Weighed> {
+  async #weigh(
+    session: Spending,
+    request: SpendRequest | OutsideSpend,
+    allowance: Allowance | undefined,
+    waits: string[],
+  ): Promise<Weighed> {
     // A free run spends nothing, as the run itself makes sure (`Spending.runSteps`), so there is nothing to weigh.
     if (request.kind === 'steps' && request.free) return { ask: null, adds: [], ...unpriced(request.nodes) }
     const user = isPerson(request.actor)
@@ -435,8 +448,9 @@ export class SpendGate {
     const budget = this.#options.budget(account)
     const others = request.kind === 'spend' ? [] : session.othersJobs(request.nodes, request.kind, request.account)
     // With no budget the person is held to nothing, so nothing is checked: a check can take seconds.
-    if (user && !budget && !others.length) return { ask: null, adds: [], ...unpriced(request.kind === 'spend' ? [] : request.nodes) }
-    const { own, each, more, jobs, waiting } = await this.#estimate(session, request)
+    if (user && !budget && !others.length)
+      return { ask: null, adds: [], ...unpriced(request.kind === 'spend' ? [] : request.nodes, new Set(waits)) }
+    const { own, each, more, jobs, waiting } = await this.#estimate(session, request, waits)
     const adds = [...own, ...more]
     // A free run needs no grant either: weighed again once added, its pictures are still free.
     if (!adds.length && !others.length) return { ask: null, adds, each, more: [], jobs, waiting }
