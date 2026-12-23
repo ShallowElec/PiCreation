@@ -23,7 +23,7 @@ import { NEW_PROJECT, TRASH_BATCH, UNTITLED } from '../shared/calls/project'
 import { KernelError } from '../shared/rpc'
 import { Shares } from '../shares'
 import { newBatch } from '../trash'
-import type { Person } from '../workspace'
+import type { Person, PersonPatch } from '../workspace'
 import type { Accounts } from './accounts'
 import type { Kernels } from './kernels'
 import type { People } from './people'
@@ -155,7 +155,7 @@ export class Lifecycle {
   }
 
   /** Patches `account`'s state and tells every kernel, each of which may serve them. */
-  async #patch(account: string, patch: Partial<Person>): Promise<Person> {
+  async #patch(account: string, patch: PersonPatch): Promise<Person> {
     const person = await this.#o.people.patch(account, patch)
     this.#o.kernels.tell({ type: 'person', account, person })
     return person

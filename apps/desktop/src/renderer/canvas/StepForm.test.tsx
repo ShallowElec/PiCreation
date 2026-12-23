@@ -145,7 +145,8 @@ it('自动 taken again ends the platform the card had the tool run on, for the n
   const models = { ...offering, models: [cutter(model, 'BiRefNet v2', 'cloud')] } as unknown as BackendInfo
   const onChange = vi.fn()
   const page = store(models)
-  page.set({ preferences: { taskModels: { 'remove-background': { on: 'cloud', model } } } as unknown as Session['preferences'] })
+  const taskModels = { 'remove-background': { on: 'cloud', model }, segment: { on: 'cloud', model: 'sam' } }
+  page.set({ preferences: { taskModels } as unknown as Session['preferences'] })
   const form = mount(
     <StepSettings
       store={page}
@@ -162,7 +163,7 @@ it('自动 taken again ends the platform the card had the tool run on, for the n
   await form.click('自动')
   expect({ step: onChange.mock.calls, saved: saved.mock.calls.map(([p]) => p.taskModels) }).toEqual({
     step: [[{ model: '' }]],
-    saved: [{}],
+    saved: [{ 'remove-background': null }],
   })
 })
 

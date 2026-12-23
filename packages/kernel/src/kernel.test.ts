@@ -24,7 +24,7 @@ import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './
 import { currentValues, fieldPatch } from './shared/modelFields'
 import { defaultSettings } from './shared/prefs'
 import { newPictureRecipe } from './shared/standing'
-import type { Person } from './workspace'
+import { patched, type Person } from './workspace'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -491,7 +491,12 @@ it('an agent uses a platform at a price nobody knows only where the person said 
     const [items] = /\bp\d+\b/.exec(await tool('find_items', { text: '灯塔' }))!
     const yes = { on: 'cloud', model: 'cloud:cloud:c' }
     const answers = []
-    const said: Record<string, TaskPlace>[] = [{}, { generate: { ...yes, model: 'cloud:cloud:d' } }, { segment: yes }, { generate: yes }]
+    const said: Record<string, TaskPlace | null>[] = [
+      {},
+      { generate: { ...yes, model: 'cloud:cloud:d' } },
+      { segment: yes, generate: null },
+      { generate: yes },
+    ]
     for (const taskModels of said) {
       await kernel.savePreferences({ taskModels })
       answers.push(await tool('generate', { items: [items] }))
@@ -923,7 +928,7 @@ function gatewayOf(people: Map<string, Person>) {
       if (report.type !== 'ask') return
       const { ask } = report
       const value =
-        ask.op === 'person' ? (people.get(ask.account) ?? {}) : ask.op === 'patch' ? { ...people.get(ask.account), ...ask.patch } : null
+        ask.op === 'person' || ask.op === 'patch' ? patched(people.get(ask.account) ?? {}, ask.op === 'patch' ? ask.patch : {}) : null
       queueMicrotask(() => push({ type: 'answer', id: report.id, value }))
     },
     (listener) => listeners.push(listener),

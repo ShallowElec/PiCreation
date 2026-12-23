@@ -17,7 +17,8 @@ import {
 import { activeEpisode, filmPlace, openFilm, readFilm } from '@picreation/kernel/shared/film'
 import { MEDIA_ID } from '@picreation/kernel/shared/mediaId'
 import { NEW_TEXT_MODE, type TextMode } from '@picreation/kernel/shared/text'
-import type { Preferences, Settings } from '@picreation/kernel/shared/api'
+import type { Settings } from '@picreation/kernel/shared/api'
+import { withPreferences, type PreferencesPatch } from '@picreation/kernel/shared/prefs'
 import { PAGE_LINE } from '@picreation/kernel/shared/calls/logs'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import type { Presence } from '@picreation/kernel/shared/auth'
@@ -150,9 +151,9 @@ export function logPage(where: string, message: string, level: 'warn' | 'error' 
  * Changes some preferences: on the page at once, and in the kernel, which keeps them for the next launch and is sent
  * only these, as another page may have changed others.
  */
-export function savePreferences(store: Store, patch: Partial<Preferences>): void {
-  store.set({ preferences: { ...store.state.preferences, ...patch } })
-  void noteSaving({ preferences: patch }, api.savePreferences(patch)).catch(failed)
+export function savePreferences(store: Store, patch: PreferencesPatch): void {
+  store.set({ preferences: withPreferences(store.state.preferences, patch) })
+  void noteSaving(store, { preferences: patch }, api.savePreferences(patch)).catch(failed)
 }
 
 /** Has exports show 「AI 生成」 on what a model made, or not: one choice for every export, kept for the next time. */
@@ -166,7 +167,7 @@ export function setAiMark(store: Store, aiMark: boolean): void {
 export function saveSettings(store: Store, patch: Partial<Settings>): void {
   const next = { ...store.state.settings, ...patch }
   store.set({ settings: next })
-  void noteSaving({ settings: next }, api.saveSettings(next)).catch(failed)
+  void noteSaving(store, { settings: next }, api.saveSettings(next)).catch(failed)
 }
 
 /** Runs a plugin's command by its global id; what it changes in the document arrives as every change does. */

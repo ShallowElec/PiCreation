@@ -266,6 +266,22 @@ it('keeps a preference the page changed while the kernel tells of the ones befor
   })
 })
 
+it('shows what the kernel keeps again, and says why, when a change of the page cannot be saved', async () => {
+  const { lastSource, openOnce } = tab()
+  const store = await openOnce()
+  const taskModels = { segment: { on: 'fal', model: 'cloud:fal:sam' }, erase: { on: 'fal', model: 'cloud:fal:erase' } }
+  const news = { account: 'owner', settings: {}, preferences: { taskModels } }
+  lastSource()?.fire('person', news)
+  const answer = Promise.withResolvers<void>()
+  vi.spyOn(api, 'savePreferences').mockReturnValue(answer.promise)
+  savePreferences(store, { taskModels: { segment: null } })
+  lastSource()?.fire('person', news)
+  const during = store.state.preferences.taskModels
+  answer.reject(new Error('磁盘已满'))
+  await vi.waitFor(() => expect(toast).toHaveBeenCalledWith('磁盘已满'))
+  expect({ during, after: store.state.preferences.taskModels }).toEqual({ during: { erase: taskModels.erase }, after: taskModels })
+})
+
 it('lands on home on fresh launch and enters canvas after project switch, toasting only for another tab', async () => {
   const { sessionStorageMap, reload, lastSource, openOnce } = tab()
   const fresh = await openOnce()

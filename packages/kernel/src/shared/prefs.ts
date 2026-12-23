@@ -3,7 +3,7 @@
  * and the values each starts from, which the settings page also reads to mark a setting changed and to reset it.
  */
 import { z } from 'zod'
-import type { Settings, UpdatePolicy } from './api'
+import type { Preferences, Settings, UpdatePolicy } from './api'
 import { modelQuerySchema, pathIn, type CurrentIds } from './models'
 
 export const settingsSchema = z.object({
@@ -47,6 +47,22 @@ export const preferencesSchema = z.object({
   aiMark: z.boolean(),
   formerProjects: z.string(),
 })
+
+/** A change of the preferences named, and of `taskModels` of the tasks named alone: null takes back the yes to one. */
+export const preferencesPatchSchema = preferencesSchema.partial().extend({
+  taskModels: z.record(z.string(), taskPlaceSchema.nullable()).optional(),
+})
+export type PreferencesPatch = z.infer<typeof preferencesPatchSchema>
+
+/**
+ * `kept` with what `patch` names. Each task of `taskModels` is changed alone: with all of them in every change, a yes to
+ * paying taken back on one page would come back with the next change of another that had not heard of it.
+ */
+export function withPreferences<P extends Partial<Preferences>>(kept: P, { taskModels, ...patch }: PreferencesPatch): P {
+  if (!taskModels) return { ...kept, ...patch }
+  const places = Object.entries({ ...kept.taskModels, ...taskModels }).filter(([, place]) => place !== null)
+  return { ...kept, ...patch, taskModels: Object.fromEntries(places) }
+}
 
 /**
  * Node sends requests through an http or https proxy only. Electron's sessions take the same proxy but not a user name

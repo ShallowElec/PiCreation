@@ -40,7 +40,7 @@ import type { MaterialsPage, MaterialsState } from './shared/materials'
 import { DEFAULT_NET } from './shared/prefs'
 import { call as defineCall, CLIENT_HEADER, KernelError, PATH_KEYWORD } from './shared/rpc'
 import { Unreachable } from './machines/client'
-import type { Person } from './workspace'
+import { patched, type Person } from './workspace'
 
 const TOKEN = 'test-token'
 const auth = { authorization: `Bearer ${TOKEN}` }
@@ -1593,7 +1593,7 @@ describe('a gateway naming the person a request is for', () => {
           ask.op === 'person'
             ? (people.get(ask.account) ?? {})
             : ask.op === 'patch'
-              ? { ...people.get(ask.account), ...ask.patch }
+              ? patched(people.get(ask.account) ?? {}, ask.patch)
               : ask.op === 'create'
                 ? { navigate: '/p/0123456789abcdef/' }
                 : ask.op === 'list'

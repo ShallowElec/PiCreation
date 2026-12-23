@@ -67,9 +67,9 @@ export function useTaskPlatform(store: Store, task: string): TaskPlatform | unde
 
 /** Has small tool `task` run at `place` from now on, or with none nowhere that costs. */
 export function runTaskOn(store: Store, task: string, place?: TaskPlace): void {
-  const { [task]: now, ...others } = store.state.preferences.taskModels
+  const now = store.state.preferences.taskModels[task]
   if (now?.on === place?.on && now?.model === place?.model) return
-  act.savePreferences(store, { taskModels: place ? { ...others, [task]: place } : others })
+  act.savePreferences(store, { taskModels: { [task]: place ?? null } })
 }
 
 /** The chip that says `platform` answers the clicks, with the way back to this machine and what that has to fetch. */

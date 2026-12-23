@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { Install } from './shared/api'
-import { netSchema, preferencesSchema, settingsSchema, updatePolicySchema } from './shared/prefs'
+import { netSchema, preferencesSchema, settingsSchema, updatePolicySchema, withPreferences, type PreferencesPatch } from './shared/prefs'
 import { writeAtomic } from './project'
 
 /** What is a person's own (see `PersonStore`): the owner's at the top of the file, anyone else's under `people`. */
@@ -35,12 +35,13 @@ export const personSchema = z.object({
   favourites: z.array(z.string()).optional(),
 })
 export type Person = z.infer<typeof personSchema>
+export type PersonPatch = Omit<Partial<Person>, 'preferences'> & { preferences?: PreferencesPatch }
 
 /** `person` with what `patch` names, of the preferences only the keys it has, as another page may have changed the rest. */
-export const patched = (person: Person, patch: Partial<Person>): Person => ({
+export const patched = (person: Person, { preferences, ...patch }: PersonPatch): Person => ({
   ...person,
   ...patch,
-  ...(patch.preferences ? { preferences: { ...person.preferences, ...patch.preferences } } : {}),
+  ...(preferences ? { preferences: withPreferences(person.preferences ?? {}, preferences) } : {}),
 })
 
 const prefsSchema = personSchema.extend({

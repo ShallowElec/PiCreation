@@ -7,14 +7,14 @@ import type { Json } from '@picreation/plugin-api'
 import type { KernelReport, ShellMessage } from './cli'
 import type { ProjectRole } from './shared/gateway'
 import { KernelError, type ErrorCode } from './shared/rpc'
-import type { Person } from './workspace'
+import type { Person, PersonPatch } from './workspace'
 
 /** What a kernel asks the gateway, by op, and what each answers. An `account` is the person the kernel acts for. */
 export interface GatewayAsks {
   /** The person's own state, as the gateway keeps it. */
   person: { ask: { account: string }; answer: Person }
   /** Sets the fields `patch` names on the person's latest state; answers the state after. */
-  patch: { ask: { account: string; patch: Partial<Person> }; answer: Person }
+  patch: { ask: { account: string; patch: PersonPatch }; answer: Person }
   /** Makes a new project of the person's; answers its address. */
   create: { ask: { account: string }; answer: { navigate: string } }
   /**

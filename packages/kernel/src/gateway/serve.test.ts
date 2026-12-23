@@ -619,6 +619,20 @@ describe("a server's people and their projects", () => {
       .toMatchObject({ account: owner, person: { runsOn: { xl: 'comfyui' }, settings } })
   })
 
+  it('keeps what a person had when a patch of it cannot be written', async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    const account = await ownerId()
+    await opened(url, ids[0]!, cookie)
+    await ask(url, ids[0]!, cookie, { op: 'patch', account, patch: { preferences: { sky: true } } })
+    // A folder where the file goes, which no write can replace.
+    const file = join(root, 'people', account, 'prefs.json')
+    await rm(file)
+    await mkdir(file)
+    const { error } = await ask(url, ids[0]!, cookie, { op: 'patch', account, patch: { preferences: { sky: false } } })
+    const { value } = await ask(url, ids[0]!, cookie, { op: 'person', account })
+    expect({ refused: error !== undefined, value }).toMatchObject({ refused: true, value: { preferences: { sky: true } } })
+  })
+
   it('sends the person on to the project whose page they opened last, after the gateway started again', async () => {
     const { url, cookie, ids } = await serverWith(2)
     await opened(url, ids[0]!, cookie)
