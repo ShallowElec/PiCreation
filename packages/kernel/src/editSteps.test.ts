@@ -752,6 +752,24 @@ describe('EditSteps.run', () => {
     expect(await asking('accept', run)).toEqual({ outcome: 'done', did: ['aside', 'back', 'stored'] })
   })
 
+  it('asks about an engine call again when its price went up between the yes and the run having its place back', async () => {
+    const { gate, asked } = budgeted(null, 'accept')
+    const task = vi.fn(async (): Promise<Made> => ({ outputs: [] }))
+    const steps: EditSteps = editSteps(
+      {
+        'cut.run': async (args) => {
+          await steps.engine(PLUGIN, (args[1] as StepRunScope).run, 'remove-background', {})
+          return doubles(args)
+        },
+      },
+      { task, checkTask: async () => ({ ok: true, cost: usd(asked.length ? 0.8 : 0.5) }) },
+      gate,
+    )
+    const hooks = { signal: new AbortController().signal, progress: () => {}, store: storing(), origin: { actor: 'agent:a' as const } }
+    await steps.run(job([step('s')]), hooks)
+    expect([asked.map((a) => a.message), task.mock.calls.length]).toEqual([['预计花费 US$0.50。', '预计花费 US$0.30。'], 1])
+  })
+
   it('ends a run whose question got a no, though its plugin would go on without', async () => {
     const run = async (cut: () => Promise<unknown>) => {
       for (let i = 0; i < 3; i++) await cut().catch(() => undefined)

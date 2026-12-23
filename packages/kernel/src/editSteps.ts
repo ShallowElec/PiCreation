@@ -518,37 +518,48 @@ export class EditSteps implements StepRuns {
    * may spend, the person is asked, and a no fails the run with why. So is one at a price nobody knows that the run was
    * not weighed with, and one whose check refuses it is not made. It is checked only when the gate weighs it, as the
    * person with no budget is held to nothing, and only once who would run it has started, outside the gate, where the
-   * wait would hold up every other request. What it cost the run records, as for any of its calls.
+   * wait would hold up every other request. A yes adds the call to what the run was weighed at, and it is checked again,
+   * as its price may have changed until the run had its place back. What it cost the run records, as for any of its calls.
    */
   async #pay<T>(scope: RunScope, call: PlannedCall, work: () => Promise<T>): Promise<T> {
     let done: { value: T } | undefined
-    let unknown: Unpriced[] = []
-    const { recipe, input, origin, signal, aside } = scope
+    const { recipe, input, origin, signal } = scope
     const by = origin.account === undefined ? {} : { account: origin.account }
     const asked = REDRAWS.has(call.task)
       ? { recipe: call.model ? { ...recipe, model: call.model } : recipe, ...by }
       : taskOf(call, recipe, input.kind, origin.account)
-    await this.#d.backends.priceable(asked, signal)
-    await this.#d.spend.run({
-      ...origin,
-      kind: 'spend',
-      title: `${scope.name}调用估算之外的模型`,
-      signal,
-      aside,
-      estimate: async () => {
-        const checked = await this.#price(call, recipe, origin.account, runFiles(scope), input.kind)
-        if (!checked.ok) throw new Error(checked.reason ?? CANNOT_RUN)
-        const { past, left } = beyond(scope.room, callEstimate(call, checked))
-        Object.assign(scope.room, left)
-        unknown = past.unpriced
-        return past.cost
-      },
-      unpriced: () => unknown,
-      spend: async () => {
-        done = { value: await work() }
-        return []
-      },
-    })
+    let stood: boolean
+    do {
+      stood = false
+      let costs = NOTHING
+      let unknown: Unpriced[] = []
+      await this.#d.backends.priceable(asked, signal)
+      await this.#d.spend.run({
+        ...origin,
+        kind: 'spend',
+        title: `${scope.name}调用估算之外的模型`,
+        signal,
+        aside: (ask) => {
+          stood = true
+          return scope.aside(ask)
+        },
+        estimate: async () => {
+          const checked = await this.#price(call, recipe, origin.account, runFiles(scope), input.kind)
+          if (!checked.ok) throw new Error(checked.reason ?? CANNOT_RUN)
+          costs = callEstimate(call, checked)
+          const { past, left } = beyond(scope.room, costs)
+          Object.assign(scope.room, left)
+          unknown = past.unpriced
+          return past.cost
+        },
+        unpriced: () => unknown,
+        spend: async () => {
+          if (stood) Object.assign(scope.room, together([scope.room, costs]))
+          else done = { value: await work() }
+          return []
+        },
+      })
+    } while (stood)
     if (!done) throw new Error('这次编辑已经结束')
     return done.value
   }

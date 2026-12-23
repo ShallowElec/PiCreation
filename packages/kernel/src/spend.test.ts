@@ -138,6 +138,8 @@ function outside(actor: Actor, estimate: number, actual: Cost[] | undefined, don
     },
   }
 }
+/** All that the agent's run of a costs, about `estimate` yuan, weighed again as it is sent. */
+const whole = (estimate: number): OutsideSpend => ({ ...outside('agent:built-in', estimate, []), more: { node: 'a' } })
 
 describe('SpendGate', () => {
   it.each([
@@ -247,6 +249,19 @@ describe('SpendGate', () => {
       asked: message === undefined ? [] : [question],
       at: { cost, unpriced },
     })
+  })
+
+  it.each<[string, SpendRequest | OutsideSpend, SpendRequest | OutsideSpend]>([
+    ['a run weighed whole does not count its agent’s other request', agent(['b']), whole(0.3)],
+    ['another request counts a run weighed whole once', whole(1), user(['b'])],
+  ])('while the person is asked, %s', async (_, first, second) => {
+    const { session, queued } = project(['a'])
+    const ask = vi.fn(() => new Promise<AskAnswer>(() => undefined))
+    const spend = new SpendGate({ session: () => session, budget: () => yuan(2), ask, warn: (message) => expect.fail(message) })
+    void spend.run(first, allowance(0.5))
+    await vi.waitFor(() => expect(ask).toHaveBeenCalledOnce())
+    await spend.run(second, allowance(0.5))
+    expect([ask.mock.calls.length, queued]).toEqual([1, second.kind === 'spend' ? ['a'] : ['a', 'b']])
   })
 
   it('weighs an agent’s run only once what it costs can be told, holding up nobody’s meanwhile', async () => {

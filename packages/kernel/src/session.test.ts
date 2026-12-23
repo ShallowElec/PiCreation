@@ -8,7 +8,7 @@ import { z } from 'zod'
 import { encodeMp4 } from '../../../plugins/fake-backend/host/mp4.ts'
 import type { Cost, EditStepContribution, JobState, ModelEntry, ModelRef, ModelSetting, StepMade } from '@picreation/plugin-api'
 import type { Actor, ProjectDocument } from '@picreation/core'
-import type { RunState, SaveState } from './shared/api'
+import type { RunKind, RunState, SaveState } from './shared/api'
 import { filmId } from './shared/film'
 import { VIEW } from './shared/savedView'
 import { TEXT, TEXT_OUT, type TextMode } from './shared/text'
@@ -43,7 +43,7 @@ import { Project } from './project'
 import { Session } from './session'
 import { Ask } from './ask'
 import type { AskAnswer, AskRequest } from './shared/ask'
-import { NOTHING, SpendGate, type Estimate, type Spend, type SpendOptions } from './spend'
+import { NOTHING, SpendGate, unpaid, type Estimate, type Spend, type SpendOptions } from './spend'
 import { OWNER } from './auth'
 import { bindCalls } from './routes'
 import { runtimesRoutes } from './routes/runtimes'
@@ -1098,13 +1098,13 @@ describe('Session', () => {
 
   describe('a run weighed at ¥0.25 whose platform goes away as its turn comes', () => {
     /**
-     * What becomes of such a run of `actor`, allowed `cap`, once the platform is back, where a picture is expected to
-     * cost `now`, nobody knows what when null, and `price` is listed; or does not come back when `now` is undefined:
-     * what the person was asked, how many pictures it made and why it failed.
+     * What becomes of such a run of `actor`, allowed `cap`, or that the person said yes to when null, once the platform
+     * is back, where a picture is expected to cost `now`, nobody knows what when null, and `price` is listed; or does not
+     * come back when `now` is undefined: what the person was asked, how many pictures it made and why it failed.
      */
     async function returned(
       actor: Actor,
-      cap: number,
+      cap: number | null,
       now: number | null | undefined,
       answer: 'accept' | 'decline',
       price: number | null = now ?? null,
@@ -1127,10 +1127,11 @@ describe('Session', () => {
       const asked: string[] = []
       const ask = async ({ message }: AskRequest) => {
         asked.push(message ?? '')
-        return answer === 'accept' ? { action: answer, values: {} } : { action: answer }
+        return answer === 'accept' || !session.runs.states().length ? { action: 'accept' as const, values: {} } : { action: answer }
       }
       const spend = new SpendGate({ session: () => session, budget: () => null, ask, warn: (m) => expect.fail(m) })
-      await spend.run({ actor, kind: 'generate', nodes: [id] }, { cap: yuan(cap), used: () => session.ledger.total() })
+      const allowed = cap === null ? undefined : { cap: yuan(cap), used: () => session.ledger.total() }
+      await spend.run({ actor, kind: 'generate', nodes: [id] }, allowed)
       if (now === undefined) back.reject(new Error('fal 启动中，请稍后再试'))
       else {
         ;[cost, asks] = [now, price]
@@ -1141,26 +1142,84 @@ describe('Session', () => {
       const why = failed?.state === 'failed' ? failed.message : undefined
       return { asked, made: readImage(session.bus.document.nodes[id])?.results.length, why }
     }
-    const MORE = '比原来的预计多花 ¥0.25，超出了允许它花的额度。'
+    const [YES, MORE, PAST] = ['预计花费 ¥0.25。', '比原来的预计多花 ¥0.25。', '预计花费 ¥0.50，超出了允许它花的额度。']
 
     it.each([
-      ['at the same price, however much more a picture is expected to come to there by now', 0.5],
-      ['at the same price, though what a picture comes to there cannot be told now', null],
-    ])('goes on without asking %s', async (_, now) => {
-      expect(await returned('agent:a', 0.3, now, 'decline', 0.25)).toEqual({ asked: [], made: 1, why: undefined })
+      ['once the person agreed, however much more a picture is expected to come to there by now', null, 0.5, [YES]],
+      ['once the person agreed, though what a picture comes to there cannot be told now', null, null, [YES]],
+      ['within what its agent may spend, though what a picture comes to there cannot be told now', 0.3, null, []],
+    ])('goes on at the same price without asking %s', async (_, cap, now, asked) => {
+      expect(await returned('agent:a', cap, now, 'decline', 0.25)).toEqual({ asked, made: 1, why: undefined })
     })
 
     it.each([
       ['goes on at the same price', 'agent:a', 0.3, 0.25, 'decline', [], undefined],
       ['goes on at another price within what its agent may spend, counted once', 'agent:a', 0.6, 0.5, 'decline', [], undefined],
-      ['is asked about past that, and goes on with a yes', 'agent:a', 0.3, 0.5, 'accept', [MORE], undefined],
-      ['makes nothing when that is declined', 'agent:a', 0.3, 0.5, 'decline', [MORE], '未生成：没有同意这笔花费'],
+      ['is asked about past that, and goes on with a yes', 'agent:a', 0.3, 0.5, 'accept', [PAST], undefined],
+      ['is asked about past what the person agreed to', 'agent:a', null, 0.5, 'accept', [YES, MORE], undefined],
+      ['makes nothing when that is declined', 'agent:a', null, 0.5, 'decline', [YES, MORE], '未生成：没有同意这笔花费'],
       ['is asked about at a price nobody knows any more', 'agent:a', 1, null, 'accept', ['会用到 fal，价格未知。'], undefined],
       ['makes nothing when the platform does not come back', 'agent:a', 1, undefined, 'accept', [], 'fal 启动中，请稍后再试'],
       ['goes on at any price when the person started it', 'user', 0, 0.5, 'decline', [], undefined],
     ] as const)('%s', async (_, actor, cap, now, answer, asked, why) => {
       expect(await returned(actor, cap, now, answer)).toEqual({ asked, made: why === undefined ? 1 : 0, why })
     })
+  })
+
+  it('asks about a picture again for as long as its price goes up between the yes and its being sent', async () => {
+    let price = 0.25
+    const { session, create, idle } = await open(APP_NODE_TYPES, {
+      ...backends,
+      check: async () => ({ ok: true, cost: yuan(price) }),
+      listed: (job) => listed(job, yuan(price)),
+    })
+    const asked: string[] = []
+    const ask = async ({ message }: AskRequest): Promise<AskAnswer> => {
+      if (asked.push(message ?? '') < 3) price += 0.25
+      return { action: 'accept', values: {} }
+    }
+    const spend = new SpendGate({ session: () => session, budget: () => null, ask, warn: (m) => expect.fail(m) })
+    await spend.run({ actor: 'agent:a', kind: 'generate', nodes: [create(params({ count: 1, model: 'cloud' }))] })
+    await idle()
+    expect(asked).toEqual(['预计花费 ¥0.25。', '比原来的预计多花 ¥0.25。', '比原来的预计多花 ¥0.25。'])
+  })
+
+  const [ONE, ALL] = ['预计花费 ¥0.25，超出了允许它花的额度。', '预计花费 ¥0.75，超出了允许它花的额度。']
+  it.each<[string, RunKind, number, boolean, string, number]>([
+    ['is asked about the picture that would take it past its ¥0.8', 'generate', 0.8, false, ONE, 2],
+    ['is asked about the edit steps that would take it past its ¥0.8', 'steps', 0.8, false, ONE, 2],
+    ['is asked about no picture again once the person agreed to all past its ¥0.7', 'generate', 0.7, false, ALL, 3],
+    ['is asked about no picture again once the person agreed to all as planned', 'generate', 0.7, true, ALL, 3],
+  ])('an agent whose three runs cost ¥0.5 each, not the ¥0.25 expected, %s', async (_, kind, cap, planned, question, done) => {
+    const { session, create, idle } = await open(APP_NODE_TYPES, {
+      ...backends,
+      runner: (assetPath) => ({
+        generate: (job, hooks) =>
+          backends.runner(assetPath).generate(job, { ...hooks, made: (i, made) => hooks.made(i, { ...made, cost: yuan(0.5) }) }),
+      }),
+      steps: { ...stepsOf(), check: async (job) => job.steps.map(({ id }) => ({ id, costs: [yuan(0.25)] })) },
+    })
+    const own = params({ count: 1, model: 'cloud' })
+    const nodes = [create(own), create(own), create(own)]
+    if (kind === 'steps') {
+      session.generate(nodes)
+      await idle()
+      const steps = [{ id: 's', on: true, kind: PAID, version: 1, settings: {} }]
+      for (const id of nodes) session.execute({ command: 'image.setSteps', args: { id, steps } }, undefined)
+    }
+    const before = session.ledger.total()
+    const asked: string[] = []
+    const ask = async ({ message }: AskRequest): Promise<AskAnswer> => {
+      asked.push(message ?? '')
+      return session.runs.states().length ? { action: 'decline' } : { action: 'accept', values: {} }
+    }
+    const spend = new SpendGate({ session: () => session, budget: () => null, ask, warn: (m) => expect.fail(m) })
+    const allowed = { cap: yuan(cap), used: () => unpaid(session.ledger.total(), before) }
+    const plan = { nodes: [], planned: nodes.map((on) => ({ on, recipe: own.recipe! })) }
+    const grant = planned ? await spend.run({ actor: 'agent:a', kind, ...plan }, allowed) : {}
+    await spend.run({ actor: 'agent:a', kind, nodes, ...grant }, allowed)
+    await idle()
+    expect([asked, allowed.used()]).toEqual([[question], [yuan(0.5 * done)]])
   })
 
   it('makes the person’s picture behind an agent’s whose price went up while the question about that is open', async () => {

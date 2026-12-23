@@ -567,8 +567,7 @@ export class Session {
    * what the budget gate weighed each at, by node; what its generation does not spend of that is left for its steps.
    * `jobs` are the jobs it weighed (`job`), which are queued as they were: a line drawn while the person was asked about
    * the cost was not weighed, so it is not sent, and the picture comes out of date. A picture runs after those of
-   * `nodes` it uses (`upstreamFirst`). One that costs more when its turn comes than it was weighed at is weighed again by
-   * `more`, when given.
+   * `nodes` it uses (`upstreamFirst`). As its turn comes it is weighed again by `more`, when given.
    */
   generate(
     nodes: string[],
@@ -594,11 +593,11 @@ export class Session {
    * they cost past it is weighed again. A `free` run, as an instant one is, spends nothing: it runs none of the steps
    * once one of them, as they are when it starts, calls an engine or costs anything.
    */
-  runSteps(node: string, origin?: RunOrigin, weighed = NOTHING, until?: string, free = false): void {
+  runSteps(node: string, origin?: RunOrigin, weighed = NOTHING, until?: string, free = false, more?: WeighMore): void {
     const p = readImage(this.bus.document.nodes[node])
     if (p && staleUpTo(stepChain(p), until).length === 0) return
     // The queue makes the run's job at once, which takes what it was weighed at and how far it goes from here.
-    this.#weighed.set(node, { at: weighed, until, free })
+    this.#weighed.set(node, { at: weighed, until, free, more })
     try {
       this.runs.start([node], 'steps', origin)
     } finally {
@@ -1010,8 +1009,8 @@ export class Session {
    * then runs the node's edit steps that are on (`generate`), with their part of `weighed` and what the pictures left.
    * A `fresh` run, one just queued, reads again as it starts the pictures its inputs show and tells the queue so
    * (`RunQueue.madeFrom`), failing when one whose source is still there is no longer a picture; one picked up after a
-   * restart keeps its job. `more` weighs what it costs past `weighed` by then (`generate`), once its place or the prices
-   * listed there have changed.
+   * restart keeps its job. `more` weighs it again then: all of it, or what it costs past `weighed` once its place or the
+   * prices listed there have changed (`WeighMore.whole`).
    */
   #generate(start: KeptRun, weighed = NOTHING, fresh = false, more?: WeighMore): Run {
     let kept = start
@@ -1044,14 +1043,24 @@ export class Session {
         progress({ fraction: 0 })
         return map
       })
-      if (more) {
+      // Until nothing it is sent at has changed since it was weighed: an answer, and the place in the queue after it, may
+      // take as long as the wait before.
+      for (let agreed = more?.whole ? undefined : making; more;) {
         // While it waited its platform may have gone away and come back with another price, or its model may run elsewhere.
         await this.#backends.priceable(job, signal)
+        // Cancelled while it was weighed, it is not sent.
+        signal.throwIfAborted()
         // What was agreed to is the place with the prices it lists. What a run is expected to cost there moves by itself, as
         // a server's does with every picture it ends, and a check can fail; neither is a reason to ask again.
-        if (!equal(this.#backends.listed(job), making.at)) {
-          const { past } = beyond(making, await this.#makingCost(job))
-          if (past.cost.length || past.unpriced.length) await more(job.node, weighed, past, signal, aside)
+        if (agreed && equal(this.#backends.listed(job), agreed.at)) break
+        const now = await this.#makingCost(job)
+        if (agreed) {
+          const { past } = beyond(agreed, now)
+          if (past.cost.length || past.unpriced.length) await more.weigh(job.node, together([agreed, steps]), past, signal, aside)
+          agreed = now
+        } else {
+          agreed = now.unpriced.length && equal(now.at, making.at) ? making : now
+          await more.weigh(job.node, undefined, together([agreed, steps]), signal, aside)
         }
       }
       // The queue calls a run when it starts it, so each request's time counts from then or from the last one stored.
@@ -1202,10 +1211,10 @@ export class Session {
    * pages stop showing it as failed once any of those changes.
    */
   #stepsRun(node: string, origin: RunOrigin | undefined): Run | string {
-    const { at: weighed = NOTHING, until, free = false } = this.#weighed.get(node) ?? {}
+    const { at: weighed = NOTHING, until, free = false, more } = this.#weighed.get(node) ?? {}
     const chain = this.#staleChain(node, until)
     if (typeof chain === 'string') return chain
-    return (signal, progress, _preview, aside) => this.#runChain(node, origin, chain, weighed, free, signal, progress, aside)
+    return (signal, progress, _preview, aside) => this.#runChain(node, origin, chain, weighed, free, signal, progress, aside, more)
   }
 
   /**
@@ -1223,7 +1232,10 @@ export class Session {
     return { p, input, steps: staleUpTo(links, until).map((l) => l.step) }
   }
 
-  /** Runs `chain` of picture `node` for `origin`, weighed at `weighed`, and `free` or not, as `#stepsRun` says. */
+  /**
+   * Runs `chain` of picture `node` for `origin`, weighed at `weighed`, and `free` or not, as `#stepsRun` says; once
+   * `more` has weighed it again, when that weighs all of it.
+   */
   async #runChain(
     node: string,
     origin: RunOrigin | undefined,
@@ -1233,6 +1245,7 @@ export class Session {
     signal: AbortSignal,
     progress: Parameters<Run>[1],
     aside: Aside,
+    more?: WeighMore,
   ): Promise<void> {
     // An output records the step as the picture keeps it, so a step whose settings its plugin migrated to run stays current.
     const saved = new Map(steps.map((s) => [s.id, s]))
@@ -1244,6 +1257,7 @@ export class Session {
       // A run of steps from here, before its check, which may wait on an engine or the network: the budget gate weighs a
       // run by its kind, and an estimate of making the pictures would count them again now that they are stored.
       progress({ fraction: 0, step: { index: 0, count: steps.length } })
+      if (more?.whole) await more.weigh(node, undefined, weighed, signal, aside)
       // Checked once, from the picture it starts on, the chain runs the steps before the first that cannot run and
       // counts only those, as the edit view's 运行 N 个步骤 does; it then fails on that step, with its reason.
       const checks = await this.#backends.steps.check(origin?.account === undefined ? job : { ...job, account: origin.account })
