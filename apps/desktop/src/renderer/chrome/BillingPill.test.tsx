@@ -135,6 +135,14 @@ it('says a billed machine the app lost the connection to is out of reach, not ru
   expect(shown.tagged('span').map((a) => a.class)).toContain('ui-dot ui-warn')
 })
 
+it.each<[string, Partial<MachineInfo>, string]>([
+  ['the countdown to its shutdown', {}, '机房：运行中，5 分钟后空闲关机。'],
+  ['a lost connection', { state: { state: 'lost', retries: 2, retryAt: NOW + 5000 }, idle: undefined }, '机房：连接中断。'],
+])('says %s in the tip too, as a narrow header has room for the figures alone', (_, more, said) => {
+  const { shown } = pills([{ ...MACHINE, ...more }])
+  expect(shown.tagged('button')[0]!['data-tip']).toContain(said)
+})
+
 it('shows no pill for a machine that shut itself down', () => {
   const { shown } = pills([{ ...MACHINE, state: { state: 'stopped' }, idle: undefined }])
   expect(shown.text()).toBe('')
@@ -145,7 +153,8 @@ it('shows two pills at most, then how many more', () => {
   const { shown } = pills(ids.map((id, i) => ({ ...MACHINE, id, name: `机器${i + 1}` })))
   expect(shown.text()).toContain('机器2')
   expect(shown.text()).not.toContain('机器3')
-  expect(shown.said()).toContain('另有 2 台机器在计费')
+  // The second count is for a header with room for one pill, which its style shows instead.
+  expect(shown.said().slice(-2)).toEqual(['另有 2 台机器在计费', '另有 3 台机器在计费'])
 })
 
 it.each<[string, Partial<ColabStatus>, string[]]>([

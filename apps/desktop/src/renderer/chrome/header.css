@@ -235,7 +235,7 @@ span.header-project > span {
  * What steps back where there is too little room (`useTight` in Header.tsx): the words beside icons, then what a figure
  * is of and a machine's longer name, then all of a machine but its cost and 保持开机, with the people as one number; then
  * the people, and the spend, are in the project's menu; then the queue's word and the agents go, which ✦ leads to as
- * well. It clips what does not fit even so, but for the rings round its buttons, and from the right: what costs money by
+ * well; then all machines but the first are counted. It clips what does not fit even so, but for the rings round its buttons, and from the right: what costs money by
  * the minute stays in sight.
  */
 .header-right {
@@ -303,8 +303,14 @@ span.header-project > span {
 .header-right[data-tight~='3'] :is(.billing-pills .ui-stat:not(:has(> .ui-mono)), .person:not(.count)),
 .header-right[data-tight~='4'] .presence,
 .header-right[data-tight~='5'] .spend,
-.header-right[data-tight~='6'] :is(.queue-word, .agents-button) {
+.header-right[data-tight~='6'] :is(.queue-word, .agents-button),
+.header-right[data-tight~='7'] .billing-pills > :is(.billing-pill ~ .billing-pill, .past-shown),
+.billing-pills > .past-first {
   display: none;
+}
+
+.header-right[data-tight~='7'] .billing-pills > .past-first {
+  display: grid;
 }
 
 .header-right[data-tight~='3'] .person.count {

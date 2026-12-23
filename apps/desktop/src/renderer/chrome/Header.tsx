@@ -432,8 +432,8 @@ function useTight(half: RefObject<HTMLElement | null>, most: number): number {
 /** The levels of the right half from which the people there, then the spend, are in the project's menu instead. */
 const PEOPLE_AWAY = 4
 const SPEND_AWAY = 5
-/** The last, for more than one machine in the app's smallest window. */
-const MOST_TIGHT = 6
+/** The last, for more machines than have room in the app's smallest window. */
+const MOST_TIGHT = 7
 
 /** Who has the project open; null for the person alone. */
 function usePeople(store: Store): ReactNode {
