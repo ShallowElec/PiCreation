@@ -113,9 +113,10 @@ export interface OutsideSpend extends Spender {
    * The picture whose run under way this is more of, and what that run was weighed at, which counts as what it has to
    * come: what it would be estimated at now holds this already. With no `weighed`, this is all the run costs
    * (`WeighMore.whole`): its actor's runs that are weighed so in their turn are then left out, and of the others only
-   * those being made count against the allowance.
+   * those being made count against the allowance. `unplanned` is for a call the run may not have planned, which is held
+   * beside the run while the person is asked, as what the run would be estimated at need not hold it.
    */
-  more?: { node: string; weighed?: Cost[] }
+  more?: { node: string; weighed?: Estimate; unplanned?: true }
   /** For one made by a run under way: how the person is asked about it, so that the question holds up no other run. */
   aside?: Aside
   /**
@@ -314,6 +315,7 @@ interface Hold {
   actor: Actor
   account: string
   cost: Cost[]
+  unpriced: Unpriced[]
 }
 
 /** What planned pictures were approved at, and whether the person said yes to it (`Priced.agreed`). */
@@ -428,7 +430,7 @@ export class SpendGate {
           title: verb,
           targets: [node],
           signal,
-          more: { node, ...(weighed ? { weighed: weighed.cost } : {}) },
+          more: { node, ...(weighed ? { weighed } : {}) },
           aside,
           estimate: async () => past.cost,
           unpriced: () => past.unpriced,
@@ -476,7 +478,7 @@ export class SpendGate {
    * ledger, so no request weighed meanwhile finds the room it takes.
    */
   async #spend(session: Spending, request: OutsideSpend, adds: Cost[]): Promise<void> {
-    const hold: Hold = { actor: request.actor, account: whose(request), cost: adds }
+    const hold: Hold = { actor: request.actor, account: whose(request), cost: adds, unpriced: request.unpriced?.() ?? [] }
     this.#spending.add(hold)
     try {
       const actual = await request.spend()
@@ -655,7 +657,8 @@ export class SpendGate {
       budget || allowance
         ? await Promise.all(
             goingRuns.map(async ({ node, kind, state }) => {
-              const agreed = node === ofRun?.node ? ofRun.weighed : whole && state === 'queued' && session.runs.agreed(node)
+              if (node === ofRun?.node && ofRun.weighed) return ofRun.weighed
+              const agreed = whole && state === 'queued' && session.runs.agreed(node)
               return agreed ? { cost: agreed, unpriced: [] } : session.estimate(node, kind, session.runs.origin(node)?.account)
             }),
           )
@@ -673,9 +676,12 @@ export class SpendGate {
     const spent = this.spent(account)
     const past = budget && pastBudget(budget, [...spent, ...under, ...unsettled], adds)
     // The person is asked about a price nobody knows, but not at every press once they chose that place for the task so:
-    // that holds while their budget is known not to be used up. An agent spends on no choice of theirs.
+    // that holds for one call at a time, while their budget is known not to be used up. Several, of one press or of one
+    // after another, could go past it together before any tells what it cost. An agent spends on no choice of theirs.
     const room = !!budget && !unknown.length && unpaid([budget], [...spent, ...under, ...unsettled, ...adds]).some((c) => c.amount > 1e-9)
-    const unagreed = unweighed.filter((call) => !(user && room && this.#options.agreed?.(account, call)))
+    const beside = [...going, ...held].flatMap((g) => g.unpriced)
+    const alone = unweighed.length === 1 && !beside.length ? unweighed[0] : undefined
+    const unagreed = user && room && alone && this.#options.agreed?.(account, alone) ? [] : unweighed
     // The actor's runs under way are as good as spent of its allowance, as they are of the budget. What they have spent
     // so far is in the ledger, which `used` reads, so only the rest of their estimates is added to it.
     const mine = [
@@ -695,7 +701,7 @@ export class SpendGate {
     const name = node === undefined ? undefined : readImage(session.bus.document.nodes[node])?.name
     const spends = this.#options.accountNeeded ? '你在本项目的花费' : '本项目的花费'
     const platforms = [...new Set(unagreed.map((call) => call.platform))].join('、')
-    const expected = `${ofRun && !whole ? '比原来的预计多花' : '预计花费'} ${list(adds)}`
+    const expected = `${ofRun?.weighed?.cost.length ? '比原来的预计多花' : '预计花费'} ${list(adds)}`
     /** Said of the person's own budget, which a price nobody knows leaves open. */
     const mayPass = user && budget ? `${spends}可能超出预算 ${money(budget)}。` : ''
     const ask: AskRequest = {
@@ -727,7 +733,9 @@ export class SpendGate {
           type: 'costs',
           rows: [
             ...(spent.length ? [{ label: '已花费', cost: sumCosts(spent) }] : []),
-            ...(under.length ? [{ label: '进行中', cost: sumCosts(under) }] : []),
+            ...(under.length || beside.length
+              ? [{ label: '进行中', cost: sumCosts(under), ...(beside.length ? { unpriced: true } : {}) }]
+              : []),
             ...(open.length ? [{ label: '待确认', cost: sumCosts(unsettled), ...(unknown.length ? { unpriced: true } : {}) }] : []),
             ...(request.kind === 'spend' && request.parts
               ? request.parts
@@ -743,8 +751,9 @@ export class SpendGate {
       client: request.client,
       ...(request.account === undefined ? {} : { account: request.account }),
     }
-    // A run under way counts at what it would cost now while it is asked about, which holds this already.
-    return { ask, hold: { actor: request.actor, account, cost: ofRun ? [] : adds }, each, more, jobs, waiting }
+    // A run under way counts at what it would cost now while it is asked about, which holds what it planned already.
+    const hold = { actor: request.actor, account, cost: ofRun && !ofRun.unplanned ? [] : adds, unpriced }
+    return { ask, hold, each, more, jobs, waiting }
   }
 
   /**

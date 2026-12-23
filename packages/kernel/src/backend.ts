@@ -343,8 +343,8 @@ export interface CallCheck extends CheckResult {
   shown?: StepPlaces
   /** For a call of a run, what changed where it costs money the person did not agree to, and what takes it now, where `why` does not name that. */
   dearer?: { why: string; to?: string }
-  /** It goes to a platform that tells no price. */
-  unpriced?: Unpriced
+  /** Its requests to a platform that tells no price, one for each. */
+  unpriced?: Unpriced[]
   /** What of `cost` moves by itself, at a model with a price by the hour. */
   hourly?: Hourly[]
   /** The model and the engine of this machine that would run it, to ask for just that. */
@@ -1770,11 +1770,18 @@ export class Backends {
    * What is to know of the cost of engine task `task` on `model` at `backend`, `checked` for all its `requests`: that a
    * platform tells none, as one charges without it too, so it is no free call; or that it goes by the hour.
    */
-  #priceKind(task: string, backend: string, model: string, checked: CheckResult, requests = 1): { unpriced?: Unpriced; hourly?: Hourly[] } {
+  #priceKind(
+    task: string,
+    backend: string,
+    model: string,
+    checked: CheckResult,
+    requests = 1,
+  ): { unpriced?: Unpriced[]; hourly?: Hourly[] } {
     if (!checked.ok) return {}
     if (checked.cost) return byTheHour(this.#listedAt(backend, model), requests, checked.cost)
     if (!this.#catalogs.get(backend)?.cloud) return {}
-    return { unpriced: { task, on: backend, model, platform: this.#runs(backend, model).backend } }
+    const { backend: platform } = this.#runs(backend, model)
+    return { unpriced: Array.from({ length: requests }, () => ({ task, on: backend, model, platform })) }
   }
 
   /**

@@ -1235,7 +1235,13 @@ describe('Session', () => {
     ['the check of a priced model times the pictures it makes', { model: 'cloud' }, undefined, [yuan(0.5)]],
     ['a picture about to be added with its own recipe', {}, { model: 'cloud', count: 3 }, [yuan(0.75)]],
     ['nothing for a picture that cannot run', { model: 'cloud', prompt: ' ' }, undefined, []],
-    ['a platform whose price nobody knows by its name', { model: 'open' }, undefined, [], [{ ...OPEN, task: 'generate' }]],
+    [
+      'a platform whose price nobody knows by its name, for each picture',
+      { model: 'open', count: 3 },
+      undefined,
+      [],
+      Array.from({ length: 3 }, () => ({ ...OPEN, task: 'generate' })),
+    ],
   ])('estimates for the budget %s', async (_, own, planned, expected, unpriced: Unpriced[] = []) => {
     const { session, create } = await open()
     const id = create(params(own))
@@ -3296,7 +3302,7 @@ describe('Session', () => {
 
   it('a selection an agent has a platform make at a price nobody knows waits for the person’s yes', async () => {
     const task = vi.fn<SessionBackends['task']>()
-    const checkTask = async () => ({ ok: true, unpriced: { ...OPEN, task: 'segment' } })
+    const checkTask = async () => ({ ok: true, unpriced: [{ ...OPEN, task: 'segment' }] })
     const { session } = await open(APP_NODE_TYPES, { ...backends, task, checkTask })
     const ask = vi.fn(async () => ({ action: 'decline' as const }))
     const spend = new SpendGate({ session: () => session, budget: () => null, ask, warn: (m) => expect.fail(m) })

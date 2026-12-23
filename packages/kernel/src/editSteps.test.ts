@@ -20,8 +20,8 @@ import type { AskAnswer, AskRequest } from './shared/ask'
 import { defaultRecipe } from './shared/image'
 import type { Offer } from './shared/places'
 import { UNKNOWN } from './shared/reason'
-import { NOTHING, SpendGate, type Spending } from './spend'
-import type { StepCause } from './shared/steps'
+import { NOTHING, SpendGate, type Estimate, type Spending } from './spend'
+import type { StepCause, Unpriced } from './shared/steps'
 
 const PLUGIN = 'acme.steps'
 /** The project's assets: the picture edited, a mask, one that marks nothing and another picture, 8×6 each. */
@@ -122,13 +122,20 @@ const NO_BUDGET: EditStepsDeps['spend'] = {
   },
 }
 
-/** A budget gate over an empty project with a budget of `budget` USD, whose questions get `answer`. */
-function budgeted(budget: number | null, answer: AskAnswer['action']) {
+/**
+ * A budget gate with a budget of `budget` USD, whose questions get `answer`, over a project where nothing runs, or the
+ * steps of picture a do that would cost `going` now.
+ */
+function budgeted(budget: number | null, answer: AskAnswer['action'], going?: Estimate) {
   const asked: AskRequest[] = []
   const entries: LedgerEntry[] = []
   const project: Spending = {
     bus: { document: { nodes: {}, edges: {} } },
-    runs: { states: () => [], origin: () => undefined, agreed: () => undefined },
+    runs: {
+      states: () => (going ? [{ node: 'a', state: 'running', kind: 'steps', progress: 0 }] : []),
+      origin: () => undefined,
+      agreed: () => undefined,
+    },
     ledger: {
       total: () => entries.flatMap((e) => e.cost),
       spentBy: () => [],
@@ -136,7 +143,7 @@ function budgeted(budget: number | null, answer: AskAnswer['action']) {
       add: async (entry) => void entries.push(entry),
     },
     job: () => 'nothing runs',
-    estimate: async () => NOTHING,
+    estimate: async () => going ?? NOTHING,
     priceable: async () => undefined,
     charged: () => [],
     lostJob: () => undefined,
@@ -148,6 +155,7 @@ function budgeted(budget: number | null, answer: AskAnswer['action']) {
   const gate = new SpendGate({
     session: () => project,
     budget: () => (budget === null ? null : { amount: budget, currency: 'USD' }),
+    agreed: () => true,
     ask: async (request) => {
       asked.push(request)
       return answer === 'accept' ? { action: answer, values: {} } : { action: answer }
@@ -212,7 +220,7 @@ const step = (id: string, settings: Record<string, unknown> = {}, kind = `${PLUG
 const PERSON: RunOrigin = { actor: 'user' }
 const pay: StepHooks['pay'] = () => () => Promise.reject(new Error('no request here goes to a platform'))
 const input: StepInput = { asset: 'base.png', kind: 'image', width: 1024, height: 768 }
-const job = (steps: ContributedStep[]) => ({ input, steps, description: '灯塔', recipe })
+const job = (steps: ContributedStep[]) => ({ node: 'a', input, steps, description: '灯塔', recipe })
 
 /** A run that writes one picture twice its input's width into its folder. */
 const doubles: Handler = ([call, scope]) => {
@@ -1146,7 +1154,7 @@ describe('EditSteps.run', () => {
       origin: { actor: 'agent:a' as const },
     }
     await steps.run(job([step('s')]), hooks)
-    expect([asked.map((a) => a.message), task.mock.calls.length]).toEqual([['预计花费 US$0.50。', '预计花费 US$0.30。'], 1])
+    expect([asked.map((a) => a.message), task.mock.calls.length]).toEqual([['预计花费 US$0.50。', '比原来的预计多花 US$0.30。'], 1])
   })
 
   it('ends a run whose question got a no, though its plugin would go on without', async () => {
@@ -1239,8 +1247,17 @@ describe('EditSteps.run', () => {
     expect(task).not.toHaveBeenCalled()
   })
 
+  const FAL: Unpriced = { task: 'remove-background', on: 'fal', model: 'cloud', platform: 'fal' }
+  it('names each variant of a plan’s engine call at a price nobody knows', async () => {
+    const calls = [{ task: 'remove-background', width: 1024, height: 768, count: 2 }]
+    const plan = () => ({ output: { width: 1024, height: 768 }, calls })
+    const [check] = await editSteps({ 'cut.plan': plan }, { checkTask: async () => ({ ok: true, unpriced: [FAL] }) }).check(
+      job([step('s')]),
+    )
+    expect(check?.unpriced).toEqual([FAL, FAL])
+  })
+
   it('asks about a call at a price nobody knows only past those an agent’s run was weighed with', async () => {
-    const unpriced = { task: 'remove-background', on: 'fal', model: 'cloud', platform: 'fal' }
     const { gate, asked } = budgeted(null, 'decline')
     const task = vi.fn(async (): Promise<Made> => ({ outputs: [] }))
     const steps: EditSteps = editSteps(
@@ -1251,7 +1268,7 @@ describe('EditSteps.run', () => {
           return doubles(args)
         },
       },
-      { task, checkTask: async () => ({ ok: true, unpriced }) },
+      { task, checkTask: async () => ({ ok: true, unpriced: [FAL] }) },
       gate,
     )
     const hooks = {
@@ -1262,9 +1279,32 @@ describe('EditSteps.run', () => {
       named: {},
       origin: { actor: 'agent:a' as const },
     }
-    const weighed = { cost: [], unpriced: [unpriced] }
+    const weighed = { cost: [], unpriced: [FAL] }
     await expect(steps.run(job([step('s')]), { ...hooks, weighed })).rejects.toThrow(refused)
     expect([asked.map((a) => a.message), task.mock.calls.length]).toEqual([['会用到 fal，价格未知。'], 1])
+  })
+
+  it.each<[string, { cost?: Cost; unpriced?: Unpriced[] }, number, number]>([
+    ['goes on without asking', { unpriced: [FAL] }, 1, 0],
+    ['asks about the second, as it had one already', { unpriced: [FAL] }, 2, 1],
+    ['goes on at a price that fits, which is counted once', { cost: usd(0.6) }, 1, 0],
+  ])('a step the person started before its platform told its price, for its calls there: %s', async (_, told, calls, asks) => {
+    const { cost, unpriced = [] } = told
+    const { gate, asked } = budgeted(1, 'accept', { cost: cost ? [cost] : [], unpriced })
+    const steps: EditSteps = editSteps(
+      {
+        'cut.run': async (args) => {
+          const { run } = args[1] as StepRunScope
+          for (let i = 0; i < calls; i++) await steps.engine(PLUGIN, run, 'remove-background', { model: 'cloud' })
+          return doubles(args)
+        },
+      },
+      { task: async () => ({ outputs: [] }), checkTask: async () => ({ ok: true, ...told }) },
+      gate,
+    )
+    const { signal } = new AbortController()
+    await steps.run(job([step('s')]), { signal, pay, progress: () => {}, store: storing(), named: {}, origin: PERSON })
+    expect(asked).toHaveLength(asks)
   })
 
   it.each([

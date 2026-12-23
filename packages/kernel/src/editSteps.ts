@@ -67,6 +67,8 @@ export interface StepInput {
 
 /** Steps of one picture, in order, and what the first of them reads. */
 export interface StepJob {
+  /** The picture they are steps of. */
+  node: string
   /** Null while the picture has nothing to edit yet; without an `asset`, for a check, one still to be made (`pictureToCome`). */
   input: StepInput | Omit<StepInput, 'asset'> | null
   steps: ContributedStep[]
@@ -297,6 +299,9 @@ interface RunScope {
   name: string
   /** What is left of what the run was weighed at, shared by its steps: what its engine calls cost past it is weighed again. */
   room: Estimate
+  /** The picture whose run it is, and each call at a price nobody knows that the run was let make so far, made or not. */
+  node: string
+  unpriced: Unpriced[]
   named: NamedPlaces
   origin: RunOrigin
   /** Settles once the engine calls and questions so far have ended. */
@@ -385,6 +390,7 @@ export class EditSteps implements StepRuns {
     const steps = job.steps.filter((s) => s.on)
     let input = job.input
     const room: Estimate = { ...(hooks.weighed ?? NOTHING) }
+    const unpriced = [...room.unpriced]
     for (const [i, step] of steps.entries()) {
       const path = await this.#d.assetPath(input.asset)
       if (!path) throw new Error('要编辑的图在项目里找不到了')
@@ -416,6 +422,8 @@ export class EditSteps implements StepRuns {
         spent: [],
         name: prepared.contribution.name,
         room,
+        node: job.node,
+        unpriced,
         named: hooks.named[step.id] ?? {},
         origin: hooks.origin,
         before: Promise.resolve(),
@@ -652,6 +660,7 @@ export class EditSteps implements StepRuns {
           stood = true
           return scope.aside(ask)
         },
+        more: { node: scope.node, weighed: { cost: scope.room.cost, unpriced: [...scope.unpriced] }, unplanned: true },
         priceable: (signal) => this.#d.backends.priceable(asked, signal, scope.progress, call.count),
         estimate: async () => {
           const checked = await this.#price(call, recipe, origin.account, runFiles(scope), input.kind, named)
@@ -661,6 +670,7 @@ export class EditSteps implements StepRuns {
           const { past, left } = beyond(scope.room, costs)
           Object.assign(scope.room, left)
           unknown = past.unpriced
+          scope.unpriced.push(...unknown)
           return past.cost
         },
         unpriced: () => unknown,
@@ -977,10 +987,10 @@ function likelyCalls({ contribution, call }: Prepared): PlannedCall[] {
 /** What engine call `c` costs by its check: a call that makes several variants at once is charged for each of them. */
 const callEstimate = (
   { count = 1 }: PlannedCall,
-  { cost, unpriced, hourly }: Pick<CheckResult, 'cost'> & { unpriced?: Unpriced; hourly?: Hourly[] },
+  { cost, unpriced = [], hourly }: Pick<CheckResult, 'cost'> & { unpriced?: Unpriced[]; hourly?: Hourly[] },
 ): Estimate => ({
   cost: cost ? [{ ...cost, amount: cost.amount * count }] : [],
-  unpriced: unpriced ? [unpriced] : [],
+  unpriced: Array.from({ length: count }, () => unpriced).flat(),
   hourly: (hourly ?? []).map((h) => ({ ...h, requests: h.requests * count })),
 })
 

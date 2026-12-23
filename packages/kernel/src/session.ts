@@ -878,10 +878,12 @@ export class Session {
     const at = this.#backends.listed(job)
     const cost = await estimate(job, this.#pricing)
     const unknown = cost ? undefined : this.#backends.unpriced(job)
+    // Each picture is a request of its own.
+    const requests = job.recipe.count - (job.skip ?? 0)
     return {
       cost: cost ? [cost] : [],
-      unpriced: unknown ? [unknown] : [],
-      ...byTheHour(at, job.recipe.count - (job.skip ?? 0), cost),
+      unpriced: unknown ? Array.from({ length: requests }, () => unknown) : [],
+      ...byTheHour(at, requests, cost),
       ...(at ? { at } : {}),
     }
   }
@@ -1059,7 +1061,7 @@ export class Session {
           checked = told.dearer ? undefined : told
           return checked?.ok && checked.cost ? [checked.cost] : []
         },
-        unpriced: () => (checked?.unpriced ? [checked.unpriced] : []),
+        unpriced: () => checked?.unpriced ?? [],
         spend: async () => {
           const work = this.#backends.task(call, dir, signal, async (to, request, price) => {
             const followed = this.#paid.follow(about, to, request, signal, undefined, price)
@@ -2197,7 +2199,7 @@ export class Session {
    */
   #stepJob<I extends StepJob['input']>(node: string, p: ImageParams, input: I, steps: Step[]): StepJob & { input: I } {
     const recipe = p.recipe && runRecipe(this.bus.document, node, p.recipe)
-    return { input, steps, description: recipe?.prompt ?? '', recipe: recipe ?? this.#backends.newRecipe() }
+    return { node, input, steps, description: recipe?.prompt ?? '', recipe: recipe ?? this.#backends.newRecipe() }
   }
 
   /**

@@ -1724,7 +1724,7 @@ describe('Backends', () => {
         { active: [r, cut('a')], local: [], cloud: [cut('c')] },
         { model: 'cloud:cloud:c' },
         { model: 'C', backend: '云端' },
-        { unpriced: { task: 'remove-background', on: 'cloud', model: 'cloud:cloud:c', platform: '云端' } },
+        { unpriced: [{ task: 'remove-background', on: 'cloud', model: 'cloud:cloud:c', platform: '云端' }] },
       ],
       [
         'the recipe’s model',
@@ -1759,7 +1759,7 @@ describe('Backends', () => {
         { active: [{ ...at('upscale', 'r'), lacking: ['VAE'] }], local: [], cloud: [at('upscale', 'c')] },
         { task: 'upscale' },
         { model: 'C', backend: '云端' },
-        { unpriced: { task: 'upscale', on: 'cloud', model: 'cloud:cloud:c', platform: '云端' } },
+        { unpriced: [{ task: 'upscale', on: 'cloud', model: 'cloud:cloud:c', platform: '云端' }] },
       ],
     ])('a task goes to %s, and its check names the model when that is on this machine', async (_, models, overrides, runs, here) => {
       const check = vi.fn(async (_backend: string, _request: GenerateRequest) => ({ ok: true }))
@@ -1932,7 +1932,7 @@ describe('Backends', () => {
         ok: true,
         runs: { model: 'C', backend: '云端' },
         shown: expect.anything() as unknown,
-        unpriced: { task: asked.task, on: 'cloud', model: 'cloud:cloud:c', platform: '云端' },
+        unpriced: [{ task: asked.task, on: 'cloud', model: 'cloud:cloud:c', platform: '云端' }],
       })
     })
 
@@ -1956,6 +1956,15 @@ describe('Backends', () => {
       ])
       expect(checks.map((c) => c.ok)).toEqual([true, true, true, true])
       expect(checks.flatMap((c) => c.unpriced ?? [])).toEqual(named.map((task) => ({ task, on, model: id, platform: '云端' })))
+    })
+
+    it('a redraw past the model’s limit names a platform that tells no cost once for each of its tiles', async () => {
+      const limits = { pixels: { native: 64 * 64, max: 64 * 64 }, side: 64 }
+      const model: ModelChoice = { ...cut('m'), capabilities: ['text-to-image', 'image-to-image'], limits }
+      const backends = tasks({ active: [], cloud: [model] }, { check: async () => ({ ok: true }) })
+      const asked = { ...recipe, model: 'cloud:cloud:m' }
+      // 3 by 3 tiles of 64 that overlap by half.
+      expect((await backends.checkRedraw(asked, OWNER, { width: 128, height: 128 }, null)).unpriced).toHaveLength(9)
     })
 
     it('each check of a call to a server charging by the hour names how many requests it makes there, and at which price', async () => {

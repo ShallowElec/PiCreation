@@ -303,6 +303,29 @@ describe('SpendGate', () => {
     expect(asked).toHaveLength(asks)
   })
 
+  it.each<[string, SpendRequest[], number]>([
+    ['nothing about one picture', [user(['a'])], 0],
+    ['once about all of one press', [user([], { planned: Array.from({ length: 20 }, () => ({ on: 'a', recipe: recipe(1) })) })], 1],
+    ['about a picture while another is under way', [user(['a']), user(['b'])], 1],
+  ])('at a price nobody knows, where the person chose that, asks %s', async (_, presses, asks) => {
+    const { session, unpriced } = project()
+    unpriced['planned'] = unpriced['generate:a'] = unpriced['generate:b'] = [FAL]
+    const { spend, asked } = gate(session, 100, 'accept', [FAL])
+    for (const press of presses) await spend.run(press)
+    expect(asked).toHaveLength(asks)
+  })
+
+  it('asks about a click at a price nobody knows while another is out, and not once that has ended', async () => {
+    const { session } = project()
+    const { spend, asked } = gate(session, 100, 'accept', [FAL])
+    const both = Promise.withResolvers<undefined>()
+    let out = 0
+    const click = { ...outside('user', 0, []), unpriced: () => [FAL], spend: () => (++out > 1 && both.resolve(undefined), both.promise) }
+    await Promise.all([spend.run(click), spend.run(click)])
+    await spend.run(click)
+    expect(asked.map((a) => a.details)).toMatchObject([[{ rows: [{ label: '进行中', cost: [], unpriced: true }, { unpriced: true }] }]])
+  })
+
   it.each([
     ['with a budget waits until what it asks for can be priced', 100, ['told', 'weighed']],
     ['without one waits for nothing and is not weighed', null, []],
@@ -373,6 +396,17 @@ describe('SpendGate', () => {
     await vi.waitFor(() => expect(ask).toHaveBeenCalledOnce())
     await spend.run(second, allowance(0.5))
     expect([ask.mock.calls.length, queued]).toEqual([1, second.kind === 'spend' ? ['a'] : ['a', 'b']])
+  })
+
+  it('while the person is asked about a call that its run under way did not plan, another request counts both', async () => {
+    const { session, queued } = project(['a'])
+    const ask = vi.fn(() => new Promise<AskAnswer>(() => undefined))
+    const spend = new SpendGate({ session: () => session, budget: () => yuan(2), ask, warn: (message) => expect.fail(message) })
+    const weighed = { cost: [yuan(1)], unpriced: [] }
+    void spend.run({ ...outside('agent:a', 0.5, []), more: { node: 'a', weighed, unplanned: true } })
+    void spend.run(user(['b']))
+    await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(2))
+    expect(queued).toEqual(['a'])
   })
 
   it.each<[string, Partial<RunState>, Cost[] | null | undefined, number | null, number]>([
