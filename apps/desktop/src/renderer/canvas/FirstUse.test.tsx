@@ -102,6 +102,22 @@ it('× stops what is on its way, and 取消 puts the tool down', async () => {
   expect(putDown).toHaveBeenCalledOnce()
 })
 
+it('× waits until all of what was asked for is on its way, so none of it comes after all, and leads back to 下载', async () => {
+  const { page, stand, library } = card()
+  const cancel = vi.spyOn(api, 'envCancel').mockResolvedValue(undefined)
+  await page.click('下载')
+  await stand({ state: 'installing' }, {})
+  const waits = page.tagged('button').some((b) => b['aria-label'] === '取消' && 'disabled' in b)
+  await stand({ state: 'installing' }, { state: 'downloading' })
+  await page.click('取消')
+  await stand({}, {})
+  expect({ waits, asked: [cancel.mock.calls, library.mock.calls.at(-1)], then: page.text() }).toEqual({
+    waits: true,
+    asked: [[['p', 'onnx']], ['cancel', ['sam'], 'onnx']],
+    then: '选择对象首次使用需下载约 235 MB下载',
+  })
+})
+
 it('the environment that failed leaves how far the model is in sight, with × that stops it', async () => {
   const { page, stand, library } = card()
   await stand({ state: 'failed', problem: '磁盘空间不足，腾出空间后重试' }, { state: 'downloading', ...half })

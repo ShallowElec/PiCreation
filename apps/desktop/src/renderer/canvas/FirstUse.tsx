@@ -142,8 +142,9 @@ export function FirstUse({
   const come = whole.current && size * (1 - setup.left / whole.current)
   const problem = setup.state === 'failed' ? (setup.problem ?? '下载失败') : press?.refused
   const [title, verb] = setup.update ? ['更新需下载', '更新'] : ['首次使用需下载', '下载']
-  // × stops what is on its way; with nothing to stop it puts the tool down, where that can be.
-  const cross = stoppable ? stop : pressed ? undefined : onCancel
+  // × stops what is on its way; with nothing to stop it puts the tool down, where that can be. It waits the moment until
+  // all a press asked for is on its way: the kernel cannot stop a download it has not queued, which would then come.
+  const cross = pressed ? undefined : stoppable ? stop : onCancel
   return (
     <div className="first-use" role="group" aria-label={name ?? title}>
       {name && <strong>{name}</strong>}
