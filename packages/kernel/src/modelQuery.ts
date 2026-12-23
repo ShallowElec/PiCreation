@@ -68,7 +68,9 @@ export function libraryModels(h: Holdings): LibraryModel[] {
   // Which family a text encoder or a VAE is for cannot be told from its tensors, so one of the kind counts unless it
   // names another family: a VAE's family is known only where a plugin or the person said it.
   const holds = (part: Part, family: string | undefined) =>
-    h.entries.some((e) => e.kind === part && (part === 'text-encoder' || !e.architecture || e.architecture === family))
+    h.entries.some(
+      (e) => e.kind === part && !h.about(e.id).incomplete && (part === 'text-encoder' || !e.architecture || e.architecture === family),
+    )
   // Only the backends that run the model: another's part may not load with it. Which family a part is for, a backend's
   // library does not say.
   const offers = (part: Part, runsOn: string[]): MissingPart['offers'] =>

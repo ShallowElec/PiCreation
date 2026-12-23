@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { classifyFile, classifyFolder, familyOrder } from './classify'
 import { runsOnWorker } from './pluginManager'
 import { discoverPlugins } from './plugins'
+import { gguf } from './testing'
 import { folderKinds } from './toolFolders'
 
 const builtIn = (folder: string) =>
@@ -144,6 +145,7 @@ describe('classifyFile', () => {
       kind,
       ...(architecture ? { architecture } : {}),
       format: 'safetensors',
+      whole: true,
     })
   })
 
@@ -154,7 +156,12 @@ describe('classifyFile', () => {
       'first_stage_model.decoder.conv_in.weight',
       'cond_stage_model.transformer.text_model.embeddings.token_embedding.weight',
     ])
-    expect(await classifyFile(file, [], familyOrder(families), NONE)).toEqual({ kind: 'model', architecture: 'sd1', format: 'safetensors' })
+    expect(await classifyFile(file, [], familyOrder(families), NONE)).toEqual({
+      kind: 'model',
+      architecture: 'sd1',
+      format: 'safetensors',
+      whole: true,
+    })
   })
 
   it('takes the family a LoRA’s metadata names over what its tensors suggest', async () => {
@@ -178,19 +185,20 @@ describe('classifyFile', () => {
       kind: 'other',
       architecture: 'matte',
       format: 'safetensors',
+      whole: true,
     })
   })
 
-  it('marks a GGUF or pickled file by the tool folder a plugin names that it is in, and as other elsewhere, without opening it', async () => {
+  it('marks a GGUF or pickled file by the tool folder a plugin names that it is in, and as other elsewhere, not by what it holds', async () => {
     await mkdir(join(dir, 'ComfyUI/models/loras'), { recursive: true })
     await mkdir(join(dir, 'webui/models/Lora'), { recursive: true })
     await writeFile(join(dir, 'ComfyUI/models/loras/style.ckpt'), 'not read')
     await writeFile(join(dir, 'webui/models/Lora/grain.pt'), 'not read')
-    await writeFile(join(dir, 'flux-q4.gguf'), 'not read')
+    await writeFile(join(dir, 'flux-q4.gguf'), gguf({ 'general.architecture': 'flux' }, { 'double_blocks.0.img_attn.qkv.weight': [1] }))
     expect(await classifyFile(join(dir, 'ComfyUI/models/loras/style.ckpt'), [], BASIC, FOLDERS)).toEqual({ kind: 'lora', format: 'ckpt' })
     expect(await classifyFile(join(dir, 'webui/models/Lora/grain.pt'), [], BASIC, FOLDERS)).toEqual({ kind: 'lora', format: 'ckpt' })
     expect(await classifyFile(join(dir, 'ComfyUI/models/loras/style.ckpt'), [], BASIC, NONE)).toEqual({ kind: 'other', format: 'ckpt' })
-    expect(await classifyFile(join(dir, 'flux-q4.gguf'), [], BASIC, FOLDERS)).toEqual({ kind: 'other', format: 'gguf' })
+    expect(await classifyFile(join(dir, 'flux-q4.gguf'), [], BASIC, FOLDERS)).toEqual({ kind: 'other', format: 'gguf', whole: true })
   })
 
   it('ignores files that are not model files', async () => {
@@ -207,7 +215,7 @@ describe('classifyFile', () => {
     ['an SDXL embedding', ['clip_l', 'clip_g'], {}],
   ])('names nothing of a family for %s when no plugin contributes families', async (_, names, metadata) => {
     const file = await safetensors('m.safetensors', names, metadata)
-    expect(await classifyFile(file, [], [], NONE)).toEqual({ kind: 'other', format: 'safetensors' })
+    expect(await classifyFile(file, [], [], NONE)).toEqual({ kind: 'other', format: 'safetensors', whole: true })
   })
 
   it('tells an embedding by the tensor names a contributed family gives its embeddings', async () => {
@@ -216,6 +224,7 @@ describe('classifyFile', () => {
       kind: 'embedding',
       architecture: 'mochi',
       format: 'safetensors',
+      whole: true,
     })
   })
 
@@ -227,7 +236,7 @@ describe('classifyFile', () => {
       { id: 'mochi', name: 'Mochi', kind: 'video', metadata: ['mochi'], signature: [['asym.x'], ['joint.y']], usualParts: true },
     ])
     const found = await classifyFile(await safetensors('m.safetensors', names, metadata), [], families, NONE)
-    expect(found).toEqual({ kind: 'video', architecture: 'mochi', format: 'safetensors', lacks: ['vae', 'text-encoder'] })
+    expect(found).toEqual({ kind: 'video', architecture: 'mochi', format: 'safetensors', whole: true, lacks: ['vae', 'text-encoder'] })
   })
 })
 
@@ -302,7 +311,12 @@ describe('classifyFolder', () => {
   it('says nothing of what a model of a family lacks when the family does not keep its parts where SD does', async () => {
     const families = familyOrder([{ id: 'moss', name: 'MOSS', kind: 'image', diffusersClass: 'Moss', signature: ['moss_blocks'] }])
     const file = await safetensors('moss.safetensors', ['moss_blocks.0.weight'])
-    expect(await classifyFile(file, [], families, NONE)).toEqual({ kind: 'model', architecture: 'moss', format: 'safetensors' })
+    expect(await classifyFile(file, [], families, NONE)).toEqual({
+      kind: 'model',
+      architecture: 'moss',
+      format: 'safetensors',
+      whole: true,
+    })
     expect(await classifyFolder(await diffusers('MossPipeline'), ['model_index.json'], [], families)).toEqual({
       kind: 'model',
       architecture: 'moss',

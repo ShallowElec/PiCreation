@@ -1,7 +1,6 @@
 import { basename } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import type { GpuDevice, ModelEntry } from '@picreation/plugin-api'
-import type { Header } from './header.ts'
+import type { GpuDevice, ModelEntry, ModelHeader } from '@picreation/plugin-api'
 import { choicesFrom } from './models.ts'
 
 const entry = (path: string, rest: Partial<ModelEntry> = {}): ModelEntry => ({
@@ -17,15 +16,18 @@ const entry = (path: string, rest: Partial<ModelEntry> = {}): ModelEntry => ({
   card: { name: basename(path) },
   ...rest,
 })
-const tensors = (shapes: Record<string, number[]>): Header => ({ tensors: new Map(Object.entries(shapes)) })
+const tensors = (shapes: Record<string, number[]>, architecture?: string): ModelHeader => ({
+  metadata: architecture ? { 'general.architecture': architecture } : {},
+  tensors: new Map(Object.entries(shapes)),
+})
 
 const SDXL = entry('/m/sdxl.safetensors', { architecture: 'sdxl' })
 /** GGUF files as the library has them, of no family and of the kind their folder says, named as nothing in particular. */
 const FLUX = entry('/m/diffusion_models/model-Q8_0.gguf', { format: 'gguf' })
 const WAN = entry('/m/unet/video-Q8_0.gguf', { format: 'gguf' })
-const HEADERS = new Map<string, Header>([
-  [FLUX.path, { architecture: 'flux', ...tensors({ 'img_in.weight': [3072, 64], 'double_blocks.0.x': [1], 'vector_in.x': [1] }) }],
-  [WAN.path, { architecture: 'wan', ...tensors({ 'patch_embedding.weight': [1536, 16, 1, 2, 2] }) }],
+const HEADERS = new Map<string, ModelHeader>([
+  [FLUX.path, tensors({ 'img_in.weight': [3072, 64], 'double_blocks.0.x': [1], 'vector_in.x': [1] }, 'flux')],
+  [WAN.path, tensors({ 'patch_embedding.weight': [1536, 16, 1, 2, 2] }, 'wan')],
 ])
 const CLIP_G = entry('/m/clip_g.safetensors', { kind: 'text-encoder', architecture: 'clip' })
 const CLIP_L = entry('/m/clip_l.safetensors', { kind: 'text-encoder', architecture: 'clip' })
@@ -67,21 +69,24 @@ describe('the models sd-server runs', () => {
   // The tensors that tell the real files apart, as Comfy-Org, Black Forest Labs, comfyanonymous, city96, leejet and unsloth
   // publish them; a GGUF file outside a tool's folders is of no kind.
   const ofNoKind = { kind: 'other', format: 'gguf' } as const
-  const flux2 = (width: number): Header =>
-    tensors({ 'double_blocks.0.x': [1], 'double_stream_modulation_img.lin.weight': [6 * width], 'txt_in.weight': [3072, width] })
+  const flux2 = (width: number, architecture?: string): ModelHeader =>
+    tensors(
+      { 'double_blocks.0.x': [1], 'double_stream_modulation_img.lin.weight': [6 * width], 'txt_in.weight': [3072, width] },
+      architecture,
+    )
   const KLEIN = entry('/m/klein.gguf', ofNoKind)
   const QWEN = entry('/m/qwen-edit.gguf', ofNoKind)
   /** What its files from 2511 on have, and Qwen-Image's do not, beside the names both have. */
   const from2511 = { 'transformer_blocks.0.x': [1], __index_timestep_zero__: [0] }
-  const LIBRARY: [ModelEntry, Header][] = [
+  const LIBRARY: [ModelEntry, ModelHeader][] = [
     [KLEIN, flux2(7680)],
-    [QWEN, { architecture: 'qwen_image', ...tensors(from2511) }],
-    [entry('/m/qwen2.5-3b.gguf', ofNoKind), { architecture: 'qwen2vl', ...tensors({ 'token_embd.weight': [151936, 2048] }) }],
-    [entry('/m/encoder.gguf', ofNoKind), { architecture: 'qwen2vl', ...tensors({ 'token_embd.weight': [152064, 3584] }) }],
-    [entry('/m/3b-eyes.gguf', ofNoKind), { architecture: 'clip', ...tensors({ 'mm.2.weight': [2048, 5120] }) }],
-    [entry('/m/eyes.gguf', ofNoKind), { architecture: 'clip', ...tensors({ 'mm.2.weight': [3584, 5120] }) }],
-    [entry('/m/qwen3-vl.gguf', ofNoKind), { architecture: 'qwen3vl', ...tensors({ 'token_embd.weight': [151936, 2560] }) }],
-    [entry('/m/qwen3-8b.gguf', ofNoKind), { architecture: 'qwen3', ...tensors({ 'token_embd.weight': [151936, 4096] }) }],
+    [QWEN, tensors(from2511, 'qwen_image')],
+    [entry('/m/qwen2.5-3b.gguf', ofNoKind), tensors({ 'token_embd.weight': [151936, 2048] }, 'qwen2vl')],
+    [entry('/m/encoder.gguf', ofNoKind), tensors({ 'token_embd.weight': [152064, 3584] }, 'qwen2vl')],
+    [entry('/m/3b-eyes.gguf', ofNoKind), tensors({ 'mm.2.weight': [2048, 5120] }, 'clip')],
+    [entry('/m/eyes.gguf', ofNoKind), tensors({ 'mm.2.weight': [3584, 5120] }, 'clip')],
+    [entry('/m/qwen3-vl.gguf', ofNoKind), tensors({ 'token_embd.weight': [151936, 2560] }, 'qwen3vl')],
+    [entry('/m/qwen3-8b.gguf', ofNoKind), tensors({ 'token_embd.weight': [151936, 4096] }, 'qwen3')],
     [
       entry('/m/qwen_3_4b_fp4.safetensors', { kind: 'text-encoder' }),
       tensors({ 'model.embed_tokens.weight': [151936, 2560], 'model.layers.0.mlp.down_proj.comfy_quant': [27] }),
@@ -95,8 +100,8 @@ describe('the models sd-server runs', () => {
       entry('/m/clip_l.safetensors', { kind: 'text-encoder', architecture: 'clip' }),
       tensors({ 'text_model.embeddings.token_embedding.weight': [49408, 768] }),
     ],
-    [entry('/m/umt5.gguf', ofNoKind), { architecture: 't5encoder', ...tensors({ 'token_embd.weight': [256384, 4096] }) }],
-    [entry('/m/t5.gguf', ofNoKind), { architecture: 't5encoder', ...tensors({ 'token_embd.weight': [32128, 4096] }) }],
+    [entry('/m/umt5.gguf', ofNoKind), tensors({ 'token_embd.weight': [256384, 4096] }, 't5encoder')],
+    [entry('/m/t5.gguf', ofNoKind), tensors({ 'token_embd.weight': [32128, 4096] }, 't5encoder')],
     [entry('/m/small_decoder.safetensors', { kind: 'vae' }), tensors({ 'conv_in.weight': [384, 32, 3, 3] })],
     [
       entry('/m/flux2-vae.safetensors', { kind: 'vae' }),
@@ -114,7 +119,7 @@ describe('the models sd-server runs', () => {
     ['Wan', WAN, ['/m/umt5.gguf', '/m/wan-vae.safetensors']],
     ['Qwen-Image-Edit-2511', QWEN, ['/m/encoder.gguf', '/m/eyes.gguf', '/m/qwen_image_vae.safetensors']],
   ])('tells the parts of %s by their headers from those of another family with names like theirs', (_, model, parts) => {
-    const headers = new Map([...HEADERS, ...LIBRARY.map(([m, header]): [string, Header] => [m.path, header])])
+    const headers = new Map([...HEADERS, ...LIBRARY.map(([m, header]): [string, ModelHeader] => [m.path, header])])
     const run = choicesFrom([model, ...LIBRARY.map(([m]) => m)], headers).runs.get(model.path)
     expect(run!.args.filter((arg) => arg.startsWith('/'))).toEqual([model.path, ...parts])
   })
@@ -207,7 +212,7 @@ describe('the models sd-server runs', () => {
     expect(found.runs.get(FLUX.path)!.missing).toEqual(['T5-XXL', 'Flux VAE'])
   })
 
-  it.each<[string, ModelEntry, Header | undefined, string[] | null]>([
+  it.each<[string, ModelEntry, ModelHeader | undefined, string[] | null]>([
     ['a GGUF file of no family, as a whole checkpoint', entry('/m/x.gguf', { format: 'gguf' }), undefined, ['--model', '/m/x.gguf']],
     [
       'a GGUF file of no family named after Flux, as Flux',
@@ -215,7 +220,7 @@ describe('the models sd-server runs', () => {
       undefined,
       ['--diffusion-model', '/m/flux1-schnell.gguf'],
     ],
-    ['a GGUF file whose header names a family it does not run', entry('/m/x.gguf', { format: 'gguf' }), { architecture: 'hidream' }, null],
+    ['a GGUF file whose header names a family it does not run', entry('/m/x.gguf', { format: 'gguf' }), tensors({}, 'hidream'), null],
     ['a safetensors file of no known family', entry('/m/x.safetensors'), undefined, null],
     ['a pickled SD 1.5 checkpoint', entry('/m/x.ckpt', { format: 'ckpt', architecture: 'sd1' }), undefined, null],
     ['an SDXL diffusers folder', entry('/m/x', { format: 'folder', architecture: 'sdxl' }), undefined, null],
@@ -230,7 +235,7 @@ describe('the models sd-server runs', () => {
   const ofWan = { kind: 'video', architecture: 'wan' } as const
   const flux = entry('/m/model.safetensors', ofFlux)
   const wan = entry('/m/model.safetensors', ofWan)
-  it.each<[string, ModelEntry, Header | undefined, string]>([
+  it.each<[string, ModelEntry, ModelHeader | undefined, string]>([
     ['Wan 2.1 image-to-video, by its name', entry('/m/wan2.1_i2v_480p_14B_fp16.safetensors', ofWan), undefined, 'Wan 图生视频模型'],
     ['Wan image-to-video, by its image embedding', wan, tensors({ 'img_emb.proj.0.weight': [1280] }), 'Wan 图生视频模型'],
     [
@@ -250,7 +255,7 @@ describe('the models sd-server runs', () => {
     [
       'Qwen-Image-Edit from before 2511, which does not mark the time of its pictures',
       entry('/m/x.gguf', { format: 'gguf', architecture: 'qwen-image-edit' }),
-      { architecture: 'qwen_image', ...tensors({ 'transformer_blocks.0.x': [1] }) },
+      tensors({ 'transformer_blocks.0.x': [1] }, 'qwen_image'),
       'Qwen-Image-Edit 2511 以外的版本',
     ],
     [
@@ -262,7 +267,7 @@ describe('the models sd-server runs', () => {
     [
       "ComfyUI-GGUF's SDXL, the diffusion model alone",
       entry('/m/x.gguf', { format: 'gguf' }),
-      { architecture: 'sdxl', ...tensors({ 'input_blocks.0.0.weight': [320] }) },
+      tensors({ 'input_blocks.0.0.weight': [320] }, 'sdxl'),
       'SDXL 的单独扩散模型',
     ],
     ['Flux Kontext, by its name', entry('/m/flux1-kontext-dev.safetensors', ofFlux), undefined, 'Flux Kontext'],
@@ -274,7 +279,7 @@ describe('the models sd-server runs', () => {
       'Flux.2 等不用 CLIP-L 的 Flux 模型',
     ],
     ['FLUX.2 klein 9B, by its wider text input', entry('/m/x.gguf', ofNoKind), flux2(12288), 'FLUX.2 klein 9B'],
-    ['FLUX.2 dev, which its header names flux', entry('/m/x.gguf', ofNoKind), { architecture: 'flux', ...flux2(15360) }, 'FLUX.2 dev'],
+    ['FLUX.2 dev, which its header names flux', entry('/m/x.gguf', ofNoKind), flux2(15360, 'flux'), 'FLUX.2 dev'],
     [
       'the model klein 4B was distilled from, by its name',
       entry('/m/flux-2-klein-base-4b.safetensors', { architecture: 'flux2' }),

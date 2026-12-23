@@ -20,12 +20,12 @@ import type {
   JobContext,
   Library,
   Made,
+  ModelHeader,
   PluginContext,
   Supervised,
 } from '@picreation/plugin-api'
 import { CardFull, SdClient, type Job } from './client.ts'
 import { Engines, supervise, type Server } from './engine.ts'
-import { readHeader, type Header } from './header.ts'
 import { GIB, holds, inUse, neededFor, roomOn, tooLittle, WORKING, type Room } from './memory.ts'
 import { choicesFrom, lacks, wantsHeader, type Found, type Model } from './models.ts'
 import { withOffers } from './offers.ts'
@@ -94,7 +94,7 @@ class SdcppBackend implements Backend {
   #finding: Promise<void> = Promise.resolve()
   #finds = 0
   /** The headers read, by path, of the file's size and time then. */
-  readonly #headers = new Map<string, { size: number; modified: number; header: Header | null }>()
+  readonly #headers = new Map<string, { size: number; modified: number; header: ModelHeader | null }>()
   #running: Running | null = null
   #version: string | undefined
   #problem: string | undefined
@@ -130,15 +130,18 @@ class SdcppBackend implements Backend {
   find(): Promise<void> {
     const seen = ++this.#finds
     this.#finding = (async () => {
-      const entries = this.#context.models.list()
-      const headers = new Map<string, Header>()
+      const listed = this.#context.models.list()
+      const headers = new Map<string, ModelHeader>()
       // One file after another: a scan of a large library would otherwise hold every file's first megabytes at once.
-      for (const m of entries.filter(wantsHeader)) {
+      for (const m of listed.filter(wantsHeader)) {
         const header = await this.#header(m.path, m.format, m.size, m.modified)
         if (header) headers.set(m.path, header)
       }
+      // The library lists only whole files, so one without a header is gone since or cannot be read, and its name would
+      // offer a model that fails when it runs.
+      const entries = listed.filter((m) => !wantsHeader(m) || headers.has(m.path))
       const devices = await this.#devices
-      for (const path of this.#headers.keys()) if (!entries.some((m) => m.path === path)) this.#headers.delete(path)
+      for (const path of this.#headers.keys()) if (!listed.some((m) => m.path === path)) this.#headers.delete(path)
       if (seen !== this.#finds) return
       this.#found = choicesFrom(entries, headers, devices)
       this.#changed()
@@ -146,16 +149,18 @@ class SdcppBackend implements Backend {
     return this.#finding
   }
 
-  /** The header of a library file; one that cannot be read is logged and the file told apart by its name instead. */
-  async #header(path: string, format: 'gguf' | 'safetensors', size: number, modified: number): Promise<Header | null> {
+  /** The header of a library file; one that cannot be read is logged, and the file left out. */
+  async #header(path: string, format: 'gguf' | 'safetensors', size: number, modified: number): Promise<ModelHeader | null> {
     const known = this.#headers.get(path)
     if (known?.size === size && known.modified === modified) return known.header
-    const header = await readHeader(path, format).catch((error: Error) => {
-      this.#context.log(`无法读取模型文件头 ${path}：${error.message}`, 'warn')
+    try {
+      const header = await this.#context.models.header(path, format)
+      this.#headers.set(path, { size, modified, header })
+      return header
+    } catch (error) {
+      this.#context.log(`无法读取模型文件头 ${path}：${(error as Error).message}`, 'warn')
       return null
-    })
-    this.#headers.set(path, { size, modified, header })
-    return header
+    }
   }
 
   catalog(): BackendCatalog {

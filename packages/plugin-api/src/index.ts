@@ -74,6 +74,7 @@ export type {
   ModelCard,
   ModelEntry,
   ModelFormat,
+  ModelHeader,
   ModelKind,
   ModelLibrary,
   ModelOffer,

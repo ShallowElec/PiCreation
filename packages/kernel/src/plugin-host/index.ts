@@ -39,6 +39,7 @@ import { randomUUID } from 'node:crypto'
 import { createProvider } from '@picreation/provider-kit'
 import { useProxy } from '../download.ts'
 import { extract } from '../extract.ts'
+import { readHeader } from '../modelHeader.ts'
 import { libraryEnv } from '../processes.ts'
 import { activatePlugin } from './activate.ts'
 import { gpuClient } from './gpu.ts'
@@ -246,6 +247,7 @@ function modelsFor(host: Omit<OffersHost, 'models'>): ModelLibrary {
       return modelsDir
     },
     list: () => models,
+    header: readHeader,
     find: ({ kind, architecture }) => {
       const kinds = kind === undefined ? null : [kind].flat()
       const families = architecture === undefined ? null : [architecture].flat()

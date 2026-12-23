@@ -16,6 +16,7 @@ import type {
 import { type Classified, classifyFile, familyOrder } from './classify'
 import { GpuArbiter, type Lease } from './gpu/arbiter'
 import { jsonLines } from './plugin-host/process'
+export { readHeader } from './modelHeader'
 export { modelOffers } from './plugin-host/offers'
 import { processSpecSchema, ProcessSupervisor, runSpecSchema } from './processes'
 
@@ -121,6 +122,47 @@ export function localGpu(devices: GpuDevice[] = []): LocalGpu {
     occupy: () => arbiter.acquire('other', { label: 'another runtime' }),
   }
 }
+
+const u32 = (n: number) => Buffer.from(new Uint32Array([n]).buffer)
+const u64 = (n: number) => Buffer.from(new BigUint64Array([BigInt(n)]).buffer)
+const text = (s: string) => Buffer.concat([u64(Buffer.byteLength(s)), Buffer.from(s)])
+const padded = (bytes: Buffer, to: number) => Buffer.concat([bytes, Buffer.alloc(-bytes.length & (to - 1))])
+
+/**
+ * A GGUF file, version 3, as its converters write one, with `values` as texts or arrays of int32, and `tensors` of these
+ * shapes, outermost first, as PyTorch has them; ggml lists them the other way round. With `filled` each weight is a byte
+ * of the file; without, the tensors are of a type whose size the app does not know, so one of gigabytes takes none.
+ */
+export function gguf(values: Record<string, string | number[]>, tensors: Record<string, number[]> = {}, filled = false): Buffer {
+  const parts = [Buffer.from('GGUF'), u32(3), u64(Object.keys(tensors).length), u64(Object.keys(values).length)]
+  for (const [key, value] of Object.entries(values)) {
+    parts.push(text(key))
+    if (typeof value === 'string') parts.push(u32(8), text(value))
+    else parts.push(u32(9), u32(5), u64(value.length), Buffer.from(new Int32Array(value).buffer))
+  }
+  let data = Buffer.alloc(0)
+  for (const [name, shape] of Object.entries(tensors)) {
+    data = padded(data, 32)
+    parts.push(text(name), u32(shape.length), ...[...shape].reverse().map(u64), u32(filled ? 24 : 16), u64(data.length))
+    if (filled) data = Buffer.concat([data, Buffer.alloc(shape.reduce((a, b) => a * b, 1))])
+  }
+  return Buffer.concat([padded(Buffer.concat(parts), 32), data])
+}
+
+/** A safetensors file of tensors of these shapes: with `filled` of a byte a weight, else its data takes no bytes. */
+export function safetensors(tensors: Record<string, number[]>, filled = false): Buffer {
+  let end = 0
+  const entries = Object.entries(tensors).map(([name, shape]) => {
+    const start = end
+    if (filled) end += shape.reduce((a, b) => a * b, 1)
+    return [name, { dtype: 'U8', shape, data_offsets: [start, end] }]
+  })
+  const json = Buffer.from(JSON.stringify(Object.fromEntries(entries)))
+  return Buffer.concat([u64(json.length), json, Buffer.alloc(end)])
+}
+
+/** A whole safetensors file of no tensors, with `words` after its header to tell it from another by. */
+export const weights = (words: string): string => `\u0002${'\0'.repeat(7)}{}${words}`
 
 /**
  * What the model library makes of the model file at `path` with a plugin's classifier `rules` and the model `families`

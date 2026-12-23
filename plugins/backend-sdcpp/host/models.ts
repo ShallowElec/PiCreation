@@ -3,18 +3,19 @@
  * A whole checkpoint of SD 1.5, SDXL or SD 3 is one file. A Flux.1, FLUX.2 klein, Qwen-Image-Edit or Wan file holds the
  * diffusion model alone and runs with its text encoders and VAE beside it, which the library has as files of their own:
  * they are told apart by their headers, and by family or file name where a header does not say (Flux.1's VAE from SD
- * 3's, which has its shapes). The library does not open GGUF files, so their family is what their header says, else their file name;
- * one of neither runs as a whole checkpoint, as sd.cpp's own conversions are, named as the user named it. A model whose
+ * 3's, which has its shapes). The library does not tell what a GGUF file is, so its family is what its header says, else its
+ * file name; one of neither runs as a whole checkpoint, as sd.cpp's own conversions are, named as the user named it. A model whose
  * parts are not all there is still listed, saying which are missing, so the user sees what to fetch; so is a variant
  * of a family this backend does not run yet, such as Wan's image-to-video models, saying what it is, and one that needs
  * a larger card than the machine has. All are refused.
  */
 import { basename } from 'node:path'
-import type { Capability, GpuDevice, Limits, ModelChoice, ModelEntry, ModelKind } from '@picreation/plugin-api'
-import type { Header } from './header.ts'
+import type { Capability, GpuDevice, Limits, ModelChoice, ModelEntry, ModelHeader, ModelKind } from '@picreation/plugin-api'
 import { GIB, gib, picturesOn, tooSmall, type Least } from './memory.ts'
 
-type Tensors = Header['tensors']
+type Tensors = ModelHeader['tensors'] | undefined
+
+const architectureOf = (header: ModelHeader | undefined) => header?.metadata['general.architecture']
 
 /** A LoRA a model runs with, for every request or only for those of a task. */
 interface Lora {
@@ -31,7 +32,7 @@ interface Part {
   lora?: Pick<Lora, 'strength' | 'task'>
   kind: ModelKind
   /** Whether a file with this header is one; undefined when it does not say, as a part of another family has it too. */
-  told(header: Header): boolean | undefined
+  told(header: ModelHeader): boolean | undefined
   /** Whether it is one by its family in the library or its name, for a file whose header does not say. */
   named(m: ModelEntry): boolean
 }
@@ -50,7 +51,7 @@ function shapeOf(tensors: Tensors, pattern: RegExp): number[] | undefined {
  * Whether a text encoder knows `words` words and gives each `width` numbers, the shape of its token embedding, which
  * CLIP, T5, language models and GGUF files each name in their own way.
  */
-const knows = (words: number, width: number) => (header: Header) => {
+const knows = (words: number, width: number) => (header: ModelHeader) => {
   const shape = shapeOf(header.tensors, /(^|\.)(token_embedding|shared|embed_tokens|token_embd)\.weight$/)
   return shape && shape[0] === words && shape[1] === width
 }
@@ -59,7 +60,7 @@ const knows = (words: number, width: number) => (header: Header) => {
  * Whether a VAE's latents have `channels` channels, between its encoder and its decoder, in `rank` dimensions, one more
  * for a video's. Undefined when they do, as families share such latents and not the VAE.
  */
-const latents = (channels: number, rank: 4 | 5) => (header: Header) => {
+const latents = (channels: number, rank: 4 | 5) => (header: ModelHeader) => {
   const shape = shapeOf(header.tensors, /(^|\.)decoder\.conv(_in|1)\.weight$/)
   return shape && (shape.length !== rank || shape[1] !== channels) ? false : undefined
 }
@@ -103,7 +104,7 @@ const QWEN3_4B: Part = {
   kind: 'text-encoder',
   told: (header) =>
     knows(151936, 2560)(header) &&
-    (header.architecture ?? 'qwen3') === 'qwen3' &&
+    (architectureOf(header) ?? 'qwen3') === 'qwen3' &&
     !has(header.tensors, 'visual.') &&
     !has(header.tensors, '.comfy_quant'),
   named: (m) => named(m, /qwen[-_ ]?3[-_ ]?4b/i),
@@ -124,14 +125,14 @@ const QWEN25_VL: Part = {
   name: 'Qwen2.5-VL 7B',
   option: '--llm',
   kind: 'text-encoder',
-  told: (header) => header.architecture === 'qwen2vl' && knows(152064, 3584)(header),
+  told: (header) => architectureOf(header) === 'qwen2vl' && knows(152064, 3584)(header),
   named: (m) => named(m, /qwen[-_ ]?2[._]5[-_ ]?vl[-_ ]?7b/i) && !named(m, /mmproj/i),
 }
 const QWEN25_VL_VISION: Part = {
   name: 'Qwen2.5-VL 7B mmproj',
   option: '--llm_vision',
   kind: 'text-encoder',
-  told: ({ architecture, tensors }) => architecture === 'clip' && shapeOf(tensors, /^mm\.2\.weight$/)?.[0] === 3584,
+  told: (header) => architectureOf(header) === 'clip' && shapeOf(header.tensors, /^mm\.2\.weight$/)?.[0] === 3584,
   named: (m) => named(m, /mmproj/i) && named(m, /qwen[-_ ]?2[._]5[-_ ]?vl[-_ ]?7b/i),
 }
 /** Trained on from Wan 2.1's, whose shapes it has. */
@@ -171,7 +172,7 @@ const WAN_VAE: Part = {
  * The file among `entries` that is `part`, with what `headers` say. One the library has no kind for, as a GGUF file
  * outside a tool's folders, is one only when its header says so.
  */
-function partOf(part: Part, entries: ModelEntry[], headers: ReadonlyMap<string, Header>): ModelEntry | undefined {
+function partOf(part: Part, entries: ModelEntry[], headers: ReadonlyMap<string, ModelHeader>): ModelEntry | undefined {
   const told = (m: ModelEntry) => {
     const header = headers.get(m.path)
     return header && part.told(header)
@@ -404,7 +405,7 @@ export function wantsHeader(m: ModelEntry): m is ModelEntry & { format: 'gguf' |
 }
 
 /** The family `m` runs as, with its id when it is one of the library's, when it is a model this backend runs. */
-function familyOf(m: ModelEntry, header: Header | undefined): { id?: string; family: Family } | null {
+function familyOf(m: ModelEntry, header: ModelHeader | undefined): { id?: string; family: Family } | null {
   if (!wantsHeader(m) || m.kind === 'text-encoder' || m.kind === 'vae') return null
   if (m.format === 'safetensors') {
     const family = m.architecture ? FAMILIES[m.architecture] : undefined
@@ -413,7 +414,7 @@ function familyOf(m: ModelEntry, header: Header | undefined): { id?: string; fam
   // The folder a GGUF file is in says it is a model, not whether it makes pictures or videos. A Flux.2 file's header
   // names it `flux`, or nothing, and Qwen-Image-Edit's as Qwen-Image, so its tensors are asked first.
   const told = TENSORS.find(([name]) => has(header?.tensors, name))?.[1]
-  const id = told ?? m.architecture ?? header?.architecture ?? GGUF_NAMES.find(([pattern]) => named(m, pattern))?.[1]
+  const id = told ?? m.architecture ?? architectureOf(header) ?? GGUF_NAMES.find(([pattern]) => named(m, pattern))?.[1]
   if (id) return FAMILIES[id] ? { id, family: FAMILIES[id] } : null
   return m.kind === 'other' ? null : { family: UNKNOWN_GGUF }
 }
@@ -422,7 +423,7 @@ function familyOf(m: ModelEntry, header: Header | undefined): { id?: string; fam
  * The models among `entries` that sd-server runs on the machine's `devices`, with what `headers`, by path, says of them.
  * Without `devices`, as when a driver does not answer, none is too large.
  */
-export function choicesFrom(entries: ModelEntry[], headers: ReadonlyMap<string, Header> = new Map(), devices?: GpuDevice[]): Found {
+export function choicesFrom(entries: ModelEntry[], headers: ReadonlyMap<string, ModelHeader> = new Map(), devices?: GpuDevice[]): Found {
   const parts = new Map(Object.values(FAMILIES).flatMap((f) => f.parts.map((p) => [p, partOf(p, entries, headers)])))
   const found: Found = { models: [], runs: new Map(), has: new Set([...parts].flatMap(([p, file]) => (file ? [p.name] : []))) }
   for (const m of entries) {

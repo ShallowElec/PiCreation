@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
-import { localGpu, localProcesses, modelOffers, type LocalGpu } from '@picreation/kernel/testing'
+import { gguf, localGpu, localProcesses, modelOffers, readHeader, safetensors, type LocalGpu } from '@picreation/kernel/testing'
 import type {
   Backend,
   BackendCatalog,
@@ -16,7 +16,6 @@ import type {
   ProcessSpec,
   Supervised,
 } from '@picreation/plugin-api'
-import { gguf, safetensors } from './fixtures.ts'
 import { activate } from './index.ts'
 import { GIB } from './memory.ts'
 
@@ -53,26 +52,27 @@ const entry = (path: string, rest: Partial<ModelEntry>): ModelEntry => ({
   ...rest,
 })
 
-const SDXL = entry('/sdxl.safetensors', { architecture: 'sdxl' })
-/**
- * A Flux GGUF file as ComfyUI-GGUF writes one, in ComfyUI's folder of diffusion models: the library opens no GGUF file,
- * so the folder is all it knows of it, and its name says nothing either.
- */
 const MODELS = mkdtempSync(join(tmpdir(), 'sdcpp-models-'))
 afterAll(() => rm(MODELS, { recursive: true, force: true }))
 mkdirSync(join(MODELS, 'diffusion_models'))
-writeFileSync(
-  join(MODELS, 'diffusion_models', 'model-Q8_0.gguf'),
-  gguf({ 'general.architecture': 'flux' }, { 'vector_in.in_layer.weight': [3072, 768] }),
-)
-const FLUX = entry(join(MODELS, 'diffusion_models', 'model-Q8_0.gguf'), { format: 'gguf' })
-const CLIP_L = entry('/clip_l.safetensors', { kind: 'text-encoder', architecture: 'clip' })
-const T5XXL = entry('/t5xxl_fp16.safetensors', { kind: 'text-encoder', architecture: 't5' })
-const AE = entry('/ae.safetensors', { kind: 'vae' })
 const file = (name: string, bytes: Buffer) => {
   writeFileSync(join(MODELS, name), bytes)
   return join(MODELS, name)
 }
+const SDXL = entry(file('sdxl.safetensors', safetensors({ 'conditioner.embedders.0.x': [1] })), { architecture: 'sdxl' })
+/**
+ * A Flux GGUF file as ComfyUI-GGUF writes one, in ComfyUI's folder of diffusion models: the folder is all the library
+ * knows of a GGUF file, and its name says nothing either.
+ */
+const FLUX = entry(
+  file(join('diffusion_models', 'model-Q8_0.gguf'), gguf({ 'general.architecture': 'flux' }, { 'vector_in.in_layer.weight': [3072, 768] })),
+  { format: 'gguf' },
+)
+/** A part its header does not tell, so its family and its name do. */
+const named = (name: string, rest: Partial<ModelEntry>) => entry(file(name, safetensors({})), rest)
+const CLIP_L = named('clip_l.safetensors', { kind: 'text-encoder', architecture: 'clip' })
+const T5XXL = named('t5xxl_fp16.safetensors', { kind: 'text-encoder', architecture: 't5' })
+const AE = named('ae.safetensors', { kind: 'vae' })
 /** FLUX.2 klein 4B and its parts with the headers and sizes of the files the app offers. */
 const KLEIN = entry(
   file('klein.gguf', gguf({}, { 'double_stream_modulation_img.lin.weight': [18432, 3072], 'txt_in.weight': [3072, 7680] })),
@@ -110,9 +110,9 @@ const card = (used?: number): GpuDevice => ({
   totalBytes: 8 * GIB,
   ...(used === undefined ? {} : { usedBytes: used * GIB }),
 })
-const WAN = entry('/wan2.1_t2v_1.3B.safetensors', { kind: 'video', architecture: 'wan' })
-const UMT5 = entry('/umt5-xxl.safetensors', { kind: 'text-encoder', architecture: 't5' })
-const WAN_VAE = entry('/wan_2.1_vae.safetensors', { kind: 'vae' })
+const WAN = named('wan2.1_t2v_1.3B.safetensors', { kind: 'video', architecture: 'wan' })
+const UMT5 = named('umt5-xxl.safetensors', { kind: 'text-encoder', architecture: 't5' })
+const WAN_VAE = named('wan_2.1_vae.safetensors', { kind: 'vae' })
 
 interface Setup {
   backend: Backend
@@ -152,6 +152,7 @@ async function setUp(build: string, library: ModelEntry[], fake: object = {}, de
     models: {
       dir: root,
       list: () => library,
+      header: readHeader,
       onChange: () => () => {},
       offers: (list: Parameters<PluginContext['models']['offers']>[0]) => modelOffers(context, list),
     },
@@ -228,6 +229,12 @@ it('tells the start of its engine as what it is busy with, not as a problem, so 
     .filter((c) => c.busy === '正在启动引擎' || c.problem === '正在启动引擎')
     .map((c) => `${c.ready} ${c.problem ?? '-'} ${c.busy ?? '-'}`)
   expect([...new Set(starting)]).toEqual(['false - 正在启动引擎'])
+})
+
+it('offers no model whose file cannot be read, whatever its name says it is', async () => {
+  const gone = entry(join(MODELS, 'gone', 'sdxl.safetensors'), { architecture: 'sdxl' })
+  const { backend } = await setUp('cpu', [SDXL, gone])
+  expect(backend.catalog().models.map((m) => m.id)).toEqual([SDXL.path])
 })
 
 it('leaves one sd-server running, of the build chosen last, when the build is changed twice in a row', async () => {

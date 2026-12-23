@@ -13,7 +13,8 @@ import { explainIssues } from './issues'
  * page and editor. 0.7.2 adds a credential field's steps, a credential listener that the app waits for, the settings
  * a model takes and keeps fixed and whether its engine opens it, an imported model's name and what an import left
  * unread, an exporter's recipe as text other tools read, the failure of a run too little GPU memory was free for,
- * models of several files offered as one download, the grid of a model's sizes, and the task `camera-angle`.
+ * models of several files offered as one download, a model file's header, the grid of a model's sizes, and the task
+ * `camera-angle`.
  */
 export const API_VERSION = '0.7.2'
 

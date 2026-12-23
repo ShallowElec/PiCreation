@@ -38,6 +38,7 @@ import type { ModelDownloadResult, SiteOffer, SiteStep } from './shared/sites'
 import type { ModelsPage, ModelsState } from './shared/models'
 import { ROLES, type Principal } from './shared/auth'
 import { KernelError, type CallContext } from './shared/rpc'
+import { weights } from './testing'
 import {
   ACCOUNT_HEADER,
   itemOffered,
@@ -2534,7 +2535,7 @@ it('tells an owner’s page of the worker’s models as they change, and a membe
 it('names the engines an owner’s page finds the worker’s models by as the page lists them, and finds a model by one of them', async () => {
   const elsewhere = await mkdtemp(join(dir, 'models-'))
   const file = join(elsewhere, 'named.safetensors')
-  await writeFile(file, 'weights run on the server')
+  await writeFile(file, weights('run on the server'))
   // Backend `runner` of plugin `test.runner`, which runs that file.
   const runner = `export function activate(context) {
     context.backends.register({
@@ -2615,7 +2616,7 @@ it(
     })
     const data = join(root, 'worker')
     await mkdir(join(data, 'models'), { recursive: true })
-    await writeFile(join(data, 'models', 'owned.safetensors'), 'the owner’s weights')
+    await writeFile(join(data, 'models', 'owned.safetensors'), weights('the owner’s'))
     const owned = await createKernel({
       dataDir: data,
       worker: true,

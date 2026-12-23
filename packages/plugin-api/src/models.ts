@@ -72,6 +72,14 @@ export interface ModelEntry {
   card: ModelCard
 }
 
+/** What a GGUF or safetensors file says of itself at its start. */
+export interface ModelHeader {
+  /** Its words on itself by key, such as a GGUF file's `general.architecture`. */
+  metadata: Record<string, string>
+  /** Each tensor's shape, outermost first as PyTorch has it. */
+  tensors: Map<string, number[]>
+}
+
 /**
  * Teaches the library a kind of file or folder. Plugins' rules are tried before the app's own, the first that matches
  * wins. A rule gives `tensors`, `folder` or both.
@@ -93,7 +101,13 @@ export interface ModelQuery {
 export interface ModelLibrary {
   /** Where downloads into the library go: the files of the app's own models. */
   readonly dir: string
+  /** The models on this machine; a file that is not whole, as a copy cut short leaves it, is not among them. */
   list(): ModelEntry[]
+  /**
+   * The header of the model file at `path`, for telling more of a file than the library does, such as which variant of
+   * its family it is; null for one of another format, and rejects for a file that cannot be read.
+   */
+  header(path: string, format: ModelFormat): Promise<ModelHeader | null>
   /** The models of a kind, of an architecture, or both. */
   find(query: ModelQuery): ModelEntry[]
   /** Calls `listener` after the list changed; returns how to stop. */

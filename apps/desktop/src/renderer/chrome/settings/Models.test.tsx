@@ -211,6 +211,27 @@ it('a model file no installed engine runs leads to the card of the engine that w
   expect(onEngines).toHaveBeenCalledWith('picreation.sdcpp')
 })
 
+/** The card of a file cut short that the app downloaded, or that the person brought in. */
+const cutFile = (downloaded: boolean) => {
+  const entry = { downloaded, format: 'safetensors', source: { url: 'https://hub.example/flux.safetensors' }, card: {} } as LibraryEntry
+  const file = model({ state: 'incomplete', runsOn: [], entry })
+  return mount(<ModelTile model={file} names={NAMES} selected={false} onSelect={() => undefined} onEngines={() => undefined} />)
+}
+
+it('a file cut short that the app downloaded reads 不完整 and is downloaded again from its card', async () => {
+  const again = vi.spyOn(api, 'downloadModelAgain').mockResolvedValue(undefined)
+  const shown = cutFile(true)
+  expect(shown.text()).toContain('不完整')
+  await shown.click('重新下载')
+  expect(again).toHaveBeenCalledExactlyOnceWith('m')
+})
+
+it('a file cut short that the person brought in offers no download, as the app knows no address', () => {
+  const shown = cutFile(false)
+  expect(shown.text()).toContain('不完整')
+  expect(shown.text()).not.toContain('重新下载')
+})
+
 it('a file lacking a part that no installed engine runs offers the engine and not the part, as a card and as a row', async () => {
   const names = namesOf([engine('sdcpp', SDCPP, 'absent')])
   const props = {

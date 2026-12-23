@@ -45,6 +45,11 @@ export const sitesCalls = {
       .refine((r) => (r.files === undefined) !== (r.group === undefined), 'name either files or a group'),
   ).returns<ModelDownloadResult>(),
   /**
+   * Downloads the library's file `id` again from where the app downloaded it, over the one there, as for one that is no
+   * longer whole; refused for a file whose address the library does not know (`againFrom`).
+   */
+  downloadModelAgain: call('admin', z.string()).returns(),
+  /**
    * Downloads into the library the file the site `site` itself started downloading from `url` on its capture page
    * `page`, which the site names `filename`: only from one of the site's download paths, only a model file, into the
    * page's model's folder under the site's, and never over a file already there. `cookie` as for `downloadModel`.

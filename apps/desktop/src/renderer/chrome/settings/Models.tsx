@@ -22,6 +22,7 @@ import { RESERVE, SERVER_MACHINE, type MachineInfo } from '@picreation/kernel/sh
 import { itemOffered } from '@picreation/kernel/shared/calls/worker'
 import { money } from '@picreation/kernel/shared/image'
 import {
+  againFrom,
   LIBRARY_FAMILIES,
   MODEL_FORMATS,
   type Facet,
@@ -110,10 +111,10 @@ const VIDEO_CAPABILITIES = new Set(['text-to-video', 'image-to-video', 'last-fra
 
 const SOURCES: Record<string, string> = { downloaded: '应用下载', imported: '已导入', shared: '共用文件夹', cloud: '云端' }
 
-const STATES: Record<ModelState, { tone: Tone; label: string }> = {
+const STATES: Record<ModelState, { tone: Tone; label: string; tip?: string }> = {
   ready: { tone: 'ok', label: '可用' },
   partial: { tone: 'warn', label: '缺配件' },
-  incomplete: { tone: 'warn', label: '不完整' },
+  incomplete: { tone: 'warn', label: '不完整', tip: '文件不完整：重新下载或复制后可用' },
   downloading: { tone: 'info', label: '下载中' },
   identifying: { tone: 'info', label: '识别中' },
   update: { tone: 'accent', label: '可更新' },
@@ -274,10 +275,13 @@ const sizeOrPrice = (m: LibraryModel) => {
   return p ? pricePer(p) : m.source === 'cloud' ? undefined : bytes(m.size)
 }
 
+/** The states of a file that is no model yet, or no more. */
+const NOT_READY = new Set<ModelState>(['downloading', 'incomplete', 'unrecognised'])
+
 /** What dragging `m` onto the canvas drafts with: none for a part such as a text encoder, or a file not ready. */
 export function draggedOf(m: LibraryModel, info: BackendInfo): DraggedModel | null {
   const kind = m.kind === 'video' ? 'model' : m.kind
-  if ((kind !== 'model' && kind !== 'lora' && kind !== 'vae') || m.state === 'downloading' || m.state === 'unrecognised') return null
+  if ((kind !== 'model' && kind !== 'lora' && kind !== 'vae') || NOT_READY.has(m.state)) return null
   const runs = info.models.find((c) => c.id === m.id)
   const sha256 = m.entry?.sha256
   return {
@@ -352,9 +356,20 @@ function PlatformFix({
   )
 }
 
+/** The way on for a file that is not whole any more: downloading it again from where the app got it. */
+function DownloadAgain({ model }: { model: LibraryModel }) {
+  if (!useContext(Manages)) return <OwnerOnly look="link">重新下载</OwnerOnly>
+  return (
+    <button type="button" className="link" onClick={() => void act.models.downloadAgain(model.id)}>
+      重新下载
+    </button>
+  )
+}
+
 /**
  * The platforms or the installed engines that run it; where nothing installed can, the way to install an engine, its
- * whole name in the tip where the row cuts it short; and for a platform's model none can run, the way on.
+ * whole name in the tip where the row cuts it short; and for a platform's model none can run, or a file that is not
+ * whole, the way on.
  */
 function RunsOn({
   model,
@@ -376,6 +391,7 @@ function RunsOn({
       </button>
     )
   }
+  if (state === 'incomplete' && model.entry && againFrom(model.entry)) return <DownloadAgain model={model} />
   if (state === 'disconnected' && at?.machineOffline && at.machine !== undefined && at.machine !== SERVER_MACHINE)
     return (
       <button type="button" className="link" onClick={() => onEngines(at.plugin, at.machine)}>

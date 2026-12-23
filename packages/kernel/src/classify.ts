@@ -1,13 +1,15 @@
 /**
  * What a model file is, told from the file itself where it can be: a safetensors file starts with a JSON header naming
  * every tensor, and the names give away the kind and the family (a LoRA has lora_down, SDXL has label_emb, Flux has
- * double_blocks…). Which names make which family is the plugins' (`modelFamilies`). GGUF and pickled files are not
- * opened; the folder they sit in, when a plugin's `toolFolders` names it (ComfyUI's loras/, A1111's VAE/), says what
- * they are, or they stay `other`, still usable by a plugin that knows better.
+ * double_blocks…). Which names make which family is the plugins' (`modelFamilies`). A GGUF file names its tensors as its
+ * converter does, so its header says only whether the file is whole, and pickled files are not opened; the folder they
+ * sit in, when a plugin's `toolFolders` names it (ComfyUI's loras/, A1111's VAE/), says what they are, or they stay
+ * `other`, still usable by a plugin that knows better.
  */
 import { open } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
 import type { ClassifierRule, ModelFamily, ModelFormat, ModelKind } from '@picreation/plugin-api'
+import { readHeader } from './modelHeader'
 import { MODEL_FORMATS } from './shared/models'
 
 /** The parts of a picture or video model that a file may hold or leave to files of their own. */
@@ -19,10 +21,12 @@ export interface Classified {
   format: Exclude<ModelFormat, 'folder'>
   /** The parts an image or video model's file is known not to hold; absent when it holds them all or cannot be told. */
   lacks?: Part[]
+  /**
+   * Whether a GGUF or safetensors file holds all its header says it does: not so for a copy or a download cut short, or
+   * for a file of another kind saved under its name. Absent for one of another format, which is not opened.
+   */
+  whole?: boolean
 }
-
-/** A header larger than this is not a real one; the format caps it at 100 MB. */
-const MAX_HEADER = 100 * 2 ** 20
 
 /** Far more than a real model_index.json, which names a few components; it comes from model sites, any size. */
 const MAX_INDEX = 64 * 2 ** 10
@@ -34,34 +38,6 @@ async function readStart(path: string, bytes: number): Promise<string> {
     const buffer = Buffer.alloc(bytes)
     const { bytesRead } = await file.read(buffer, 0, bytes, 0)
     return buffer.toString('utf8', 0, bytesRead)
-  } finally {
-    await file.close()
-  }
-}
-
-/** The tensor names and metadata of a safetensors file; null when it is not one. */
-async function readHeader(path: string): Promise<{ names: string[]; metadata: Record<string, string> } | null> {
-  const file = await open(path, 'r')
-  try {
-    const head = Buffer.alloc(8)
-    if ((await file.read(head, 0, 8, 0)).bytesRead < 8) return null
-    const length = Number(head.readBigUInt64LE())
-    if (length < 2 || length > MAX_HEADER) return null
-    const text = Buffer.alloc(length)
-    if ((await file.read(text, 0, length, 8)).bytesRead < length) return null
-    let json: unknown
-    try {
-      json = JSON.parse(text.toString('utf8'))
-    } catch {
-      return null // not JSON: something else that happens to end in .safetensors
-    }
-    if (!json || typeof json !== 'object') return null
-    const { __metadata__: metadata, ...tensors } = json as Record<string, unknown>
-    const meta = metadata && typeof metadata === 'object' ? (metadata as Record<string, unknown>) : {}
-    return {
-      names: Object.keys(tensors),
-      metadata: Object.fromEntries(Object.entries(meta).filter((e): e is [string, string] => typeof e[1] === 'string')),
-    }
   } finally {
     await file.close()
   }
@@ -259,9 +235,13 @@ export async function classifyFile(
 ): Promise<Classified | null> {
   const format = MODEL_FORMATS[extname(path).toLowerCase()]
   if (!format) return null
-  const header = format === 'safetensors' ? await readHeader(path) : null
-  const found = header ? classifyTensors(header.names, header.metadata, rules, families) : { kind: 'other' as const }
-  // A plugin's rule of kind other still names what the file is, such as a model that cuts out a picture's subject.
-  if (found.kind !== 'other' || found.architecture) return { ...found, format }
-  return { kind: kindByFolder(path, folders) ?? 'other', format }
+  if (format === 'ckpt') return { kind: kindByFolder(path, folders) ?? 'other', format }
+  const header = await readHeader(path, format)
+  const whole = header?.whole ?? false
+  if (header && format === 'safetensors') {
+    const found = classifyTensors([...header.tensors.keys()], header.metadata, rules, families)
+    // A plugin's rule of kind other still names what the file is, such as a model that cuts out a picture's subject.
+    if (found.kind !== 'other' || found.architecture) return { ...found, format, whole }
+  }
+  return { kind: kindByFolder(path, folders) ?? 'other', format, whole }
 }
