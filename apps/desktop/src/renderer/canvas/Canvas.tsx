@@ -153,11 +153,13 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   // A page that may not edit shows no sockets, line labels or resize handles, as its gestures change nothing.
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
 
+  const elsewhere = !!(openNode || editing || comparing || review)
   const {
     draft,
     draftRef,
     draftRun,
     setSelection,
+    selectLater,
     ghost,
     notMade,
     making,
@@ -177,7 +179,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     byId,
     selection,
     setSelection: setSelectionState,
-    elsewhere: !!(openNode || editing || comparing || review),
+    elsewhere,
     compare: compareNodes,
     pulse: (id) => view.pulse(id),
     firstPicture: empty && past.current.unable,
@@ -305,7 +307,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     editingRef,
     comparingRef,
     draftRef,
-    setSelection,
+    selectLater,
+    elsewhere,
     draft: (at, recipe) => startDraft(at, [], recipe),
     draftExact: (at, recipe) => startDraft(at, [], recipe, undefined, '', undefined, true),
     socketUnder,
@@ -314,6 +317,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     chooseInput: choice.request,
     local,
   })
+  /** Cards stand on the canvas for what the document does not have yet. */
+  const waiting = making.length > 0 || bring.arriving.length > 0
 
   const panTool = useStore(store, (s) => s.tool === 'pan')
 
@@ -942,6 +947,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
             link={link}
             picking={port.picking && sources ? { node: port.picking.node, sources } : null}
             dropping={bring.dropping}
+            arriving={bring.arriving}
             quiet={quiet}
             pulsed={pulsed}
             found={found}
@@ -996,7 +1002,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       {/* On a canvas with something on it to move round, while nothing takes it or the top's middle over; a phone's is
           moved by touch. */}
       {!narrow && !editing && !openNode && !review && !comparing && !port.picking && (items.length > 0 || cards.length > 0) && (
-        <NavHint store={store} rootRef={rootRef} busy={!!draft || making.length > 0 || !!link || selected.size > 0} />
+        <NavHint store={store} rootRef={rootRef} busy={!!draft || waiting || !!link || selected.size > 0} />
       )}
       {inspected && (
         <Inspector
@@ -1110,7 +1116,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         markTray={markTray}
         empty={empty}
         depth={!!openNode}
-        drafting={draft !== null || making.length > 0}
+        drafting={draft !== null || waiting}
         navigation={navigation}
         showMinimap={!narrow}
         mapPictures={mapPictures}

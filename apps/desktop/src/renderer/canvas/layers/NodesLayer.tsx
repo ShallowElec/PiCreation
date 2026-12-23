@@ -17,12 +17,12 @@ import { memo, useEffect, useLayoutEffect, useMemo, type ComponentProps } from '
 import { useStore, type Store } from '../../store'
 import type { Rect } from '../camera'
 import type { Frame } from '../EditLayer'
-import type { ModelPick } from '../../actions'
+import type { Arriving, ModelPick } from '../../actions'
 import type { CardActions } from '../CardControls'
 import { ImageNode, type DropZones } from '../ImageNode'
 import { lodOf } from '../lod'
 import { MissingNode, NodeBoundary } from '../MissingNode'
-import { OtherCard, PictureCard, TextCard } from '../NodeCard'
+import { ArrivingCard, OtherCard, PictureCard, TextCard } from '../NodeCard'
 import { resolveNodeType } from '../nodeTypes'
 import { useView, type Pulse, type View } from '../view'
 import { inputsByNode } from '../wires'
@@ -85,7 +85,7 @@ export function dropZones(
 
 /**
  * The cards of the pictures in reach of the view and of nodes drawn as neither a picture nor a frame, the picture being
- * edited, and where a drop or a new picture will land.
+ * edited, the files being brought in, and where a drop or a new picture will land.
  */
 export function NodesLayer({
   store,
@@ -109,6 +109,7 @@ export function NodesLayer({
   link,
   picking,
   dropping,
+  arriving,
   quiet,
   pulsed,
   found,
@@ -142,6 +143,8 @@ export function NodesLayer({
   /** A port of `node` picking, on the canvas, the picture or text to feed it: one of `sources` (`sourcesFor`). */
   picking: { node: string; sources: ReadonlySet<string> } | null
   dropping: Dropping | null
+  /** The files being brought in, whose pictures the document does not have yet. */
+  arriving: readonly Arriving[]
   /** A picture is being made on this machine's GPU: the veils stand still. */
   quiet: boolean
   pulsed: Pulse | null
@@ -314,6 +317,9 @@ export function NodesLayer({
   return (
     <>
       {stack.map((entry) => ('p' in entry ? drawPicture(entry) : drawCard(entry.node)))}
+      {arriving.map((a) => (
+        <ArrivingCard key={a.key} store={store} arriving={a} {...tiers.draw(a.key, a.rect.w, settled, true)} />
+      ))}
       {dropping?.rects.map((r, i) => (
         <div
           key={i}

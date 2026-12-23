@@ -1,7 +1,8 @@
 import { pictureLabel } from '@picreation/kernel/shared/aiLabel'
-import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
+import type { BackendInfo, PictureInfo, Session } from '@picreation/kernel/shared/api'
 import { SOURCE_BYTES } from '@picreation/kernel/shared/calls/assets'
 import { defaultRecipe } from '@picreation/kernel/shared/image'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { Store } from '../store'
@@ -38,12 +39,89 @@ it('a dropped JSON workflow becomes a card on the model its importer names, with
   })
 })
 
-it('a dropped file no importer reads adds nothing and says so', async () => {
+it('a dropped file no importer reads adds nothing, and its card says so with nothing to try again', async () => {
   vi.spyOn(api, 'jsonRecipe').mockResolvedValue(null)
   const execute = vi.spyOn(api, 'execute')
+  const store = page()
 
-  expect(await importPictures(page(), dropped('{"notes":[]}'), { at: { x: 0, y: 0 } })).toEqual([])
-  expect({ sent: execute.mock.calls, said: vi.mocked(toast).mock.calls }).toEqual({ sent: [], said: [['不是 ComfyUI 工作流']] })
+  expect(await importPictures(store, dropped('{"notes":[]}'), { at: { x: 0, y: 0 } })).toEqual([])
+  expect([execute.mock.calls, store.state.arriving.map((a) => a.notMade)]).toEqual([[], [{ said: '不是 ComfyUI 工作流' }]])
+})
+
+const picture = (name: string) => ({ file: new File([name], `${name}.png`, { type: 'image/png' }) })
+/** A page that finds each picture 640 × 320, and a kernel that stores each, as its asset names it. */
+function importing() {
+  vi.stubGlobal(
+    'Image',
+    class {
+      onload?: () => void
+      naturalWidth = 640
+      naturalHeight = 320
+      set src(_: string) {
+        queueMicrotask(() => this.onload?.())
+      }
+    },
+  )
+  const stored = vi.spyOn(api, 'importImage').mockImplementation(async (bytes) => new TextDecoder().decode(bytes))
+  vi.spyOn(api, 'pictureInfo').mockResolvedValue({ width: 640, height: 320, recipe: null } as PictureInfo)
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['n'] } })
+  const store = page()
+  // The page has what the kernel answers with.
+  store.set({ rev: 1 })
+  /** The files each command puts on the canvas. */
+  const pasted = () =>
+    execute.mock.calls.map(([{ args }]) => (args as { nodes: { params: { name: string } }[] }).nodes.map((n) => n.params.name))
+  return { store, stored, execute, pasted }
+}
+const at = { at: { x: 0, y: 0 } }
+
+it('a dropped picture stands on a card in its own shape while it is stored, and the picture then goes just there', async () => {
+  const { store, stored, execute } = importing()
+  const answer = Promise.withResolvers<string>()
+  stored.mockReturnValue(answer.promise)
+  const made = importPictures(store, [picture('雨夜')], at)
+  const first = store.state.arriving.map((a) => [a.name, a.src?.startsWith('blob:')])
+  await vi.waitFor(() => expect(store.state.arriving[0]?.shape).toEqual({ width: 640, height: 320 }))
+  const { rect } = store.state.arriving[0]!
+  answer.resolve('a')
+  await made
+  expect([first, rect.w / rect.h]).toEqual([[['雨夜', true]], 2])
+  expect(execute.mock.calls[0]?.[0].args).toMatchObject({ nodes: [{ position: { x: rect.x, y: rect.y } }] })
+  await vi.waitFor(() => expect(store.state.arriving).toEqual([]))
+})
+
+it('one of several files that cannot be stored says why on its card, without the others, and comes in once asked for again', async () => {
+  const { store, stored, pasted } = importing()
+  stored.mockRejectedValueOnce(new KernelError('unavailable', '磁盘空间不足'))
+  const again = vi.fn()
+  await importPictures(store, [picture('雨夜'), picture('海边')], at, undefined, again)
+  await vi.waitFor(() => expect(store.state.arriving.map((a) => [a.name, a.notMade?.said])).toEqual([['雨夜', '磁盘空间不足']]))
+  store.state.arriving[0]!.notMade!.retry!()
+  await again.mock.calls[0]![0]
+  expect(pasted()).toEqual([['海边'], ['雨夜']])
+})
+
+it('files whose answer was lost are asked for again in the same words, so that none comes in twice', async () => {
+  const { store, execute } = importing()
+  execute.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+  const again = vi.fn()
+  await importPictures(store, [picture('雨夜'), picture('海边')], at, undefined, again)
+  store.state.arriving[0]!.notMade!.retry!()
+  await again.mock.calls[0]![0]
+  const [first, ...rest] = execute.mock.calls.map(([request]) => request)
+  expect(rest).toEqual([first, first])
+})
+
+it('files dropped by one person do not come in for the next who signs in', async () => {
+  const { store, stored, pasted } = importing()
+  const answer = Promise.withResolvers<string>()
+  stored.mockReturnValue(answer.promise)
+  const made = importPictures(store, [picture('雨夜')], at)
+  // As the store does then.
+  store.set({ arriving: [] })
+  answer.resolve('a')
+  expect([await made, pasted()]).toEqual([[], []])
 })
 
 it('a workflow file over 16 MB adds nothing and says it is too large, without sending it', async () => {

@@ -511,7 +511,12 @@ function PictureCardView(props: CardProps) {
   const still = clip ? clip.poster : result?.asset
   const src = (asset: string) => (thumb ? thumbUrl(asset, thumb) : assetUrl(asset))
   // A dot shows no picture, so it loads none.
-  const shown = useDecodedSrc(still, still && tier !== 'dot' ? src(still) : undefined)
+  const served = still && tier !== 'dot' ? src(still) : undefined
+  // One just brought in shows as the page has it until then.
+  const shown = useDecodedSrc(still, served, served && (act.inMemory(still) ?? served))
+  useEffect(() => {
+    if (still && shown === served) act.seenFromKernel(still)
+  }, [still, shown, served])
   const [hovered, setHovered] = useState(false)
   const hover = useHover(setHovered)
   // The 运行于 chooser, open while a run of a model not yet told where it runs asks first.
@@ -1251,24 +1256,7 @@ export function DraftCard({
         <div className="card2d-box" inert={making}>
           <div className="card2d-media" style={{ height: rect.h }}>
             {awaited && starts ? <StartProgress store={store} /> : <span className="card2d-empty">{video ? <Film /> : <Picture />}</span>}
-            {notMade && (
-              <div className="card2d-over" style={OVER_STYLE}>
-                <div className="card2d-error" role="alert">
-                  <Alert />
-                  <span className="card2d-reason" data-tip={notMade.detail ? `${notMade.said}（${notMade.detail}）` : notMade.said}>
-                    {notMade.said}
-                  </span>
-                  {/* Pressed while the words are typed on, it leaves them their field until it sends them with the rest. */}
-                  <button
-                    className="chip card2d-retry"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={notMade.disconnect ?? notMade.retry}
-                  >
-                    {notMade.disconnect ? '断开' : '重试'}
-                  </button>
-                </div>
-              </div>
-            )}
+            {notMade && <NotMadeBand notMade={notMade} />}
           </div>
           <div className="card2d-body">
             <CardInputs
@@ -1359,17 +1347,103 @@ export function DraftCard({
   )
 }
 
-/** How long, in ms, the kernel may take to make a new picture before its card says that it does. */
+/** What went wrong, whole, for a tip. */
+const whyInFull = ({ said, detail }: act.Refusal) => (detail ? `${said}（${detail}）` : said)
+
+/** Over the foot of a card's media: why the kernel did not make it, or bring it in, and the one thing that may help. */
+function NotMadeBand({ notMade }: { notMade: NotMade }) {
+  const go = notMade.disconnect ?? notMade.retry
+  return (
+    <div className="card2d-over" style={OVER_STYLE}>
+      <div className="card2d-error" role="alert">
+        <Alert />
+        <span className="card2d-reason" data-tip={whyInFull(notMade)}>
+          {notMade.said}
+        </span>
+        {/* Pressed while the words are typed on, it leaves them their field until it sends them with the rest. */}
+        {go && (
+          <button className="chip card2d-retry" onMouseDown={(e) => e.preventDefault()} onClick={go}>
+            {notMade.disconnect ? '断开' : '重试'}
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * The card of a file being brought in, from the drop until its picture stands there (`Arriving`): the picture as the page
+ * itself can show it, in its own shape once that is known. It says so once that takes a while; not brought in, it says why
+ * and can be asked for again or closed.
+ */
+export function ArrivingCard({
+  store,
+  arriving: { key, name, rect, src, shape, notMade },
+  tier,
+  titled,
+}: {
+  store: Store
+  arriving: act.Arriving
+  tier: Tier
+  titled: boolean
+}) {
+  const full = tier === 'full'
+  return (
+    <div className="card2d making-card" data-arriving={key} data-tier={tier} style={placed(rect, tier)}>
+      <TitleRow icon={<Picture />} name={name} titled={titled}>
+        {notMade && (
+          <button className="card2d-icon card2d-drop" aria-label="关闭" data-tip="关闭" onClick={() => act.giveUp(store, key)}>
+            <Close />
+          </button>
+        )}
+      </TitleRow>
+      <div className="card2d-stack">
+        <div className="card2d-box">
+          <div className="card2d-media" style={{ height: rect.h }}>
+            {src ? (
+              <img src={src} alt="" draggable={false} />
+            ) : (
+              <span className="card2d-empty">
+                <Picture />
+              </span>
+            )}
+            {notMade && full && <NotMadeBand notMade={notMade} />}
+          </div>
+          {full && (
+            <div className="card2d-body">
+              <div className="card2d-line">{shape && <span className="card2d-tag">{`${shape.width} × ${shape.height}`}</span>}</div>
+            </div>
+          )}
+        </div>
+        {!notMade && <MakingBadge words="正在导入" dot={!full} />}
+        {notMade && !full && (
+          <span className="card2d-state dot failed" role="img" aria-label={whyInFull(notMade)} data-tip={whyInFull(notMade)} />
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** How long, in ms, the kernel may take to make a new card before the one that stands there says that it does. */
 const AT_ONCE_MS = 300
 
-/** What a new picture's card says on its media while the kernel is asked for it, unless the answer comes at once. */
-function MakingBadge() {
+/**
+ * What a card says on its media while the kernel is asked for it, unless the answer comes at once: `words`, or at
+ * `compact` a `dot` with them in its tip.
+ */
+function MakingBadge({ words = '正在新建', dot = false }: { words?: string; dot?: boolean }) {
   const [late, setLate] = useState(false)
   useEffect(() => {
     const timer = setTimeout(() => setLate(true), AT_ONCE_MS)
     return () => clearTimeout(timer)
   }, [])
-  return <div role="status">{late && <span className="card2d-state running making">正在新建</span>}</div>
+  const look = 'card2d-state running making'
+  return (
+    <div role="status">
+      {late &&
+        (dot ? <span className={`${look} dot`} role="img" aria-label={words} data-tip={words} /> : <span className={look}>{words}</span>)}
+    </div>
+  )
 }
 
 /** A titled group of a menu's items. */

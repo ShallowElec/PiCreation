@@ -6,7 +6,7 @@ import { callOf } from '@picreation/kernel/shared/steps'
 import { NOTE, TEXT, textBox, TEXT_WORDS, type TextMode } from '@picreation/kernel/shared/text'
 import { createRef, type ComponentProps } from 'react'
 import { expect, it, vi } from 'vitest'
-import { stopRun } from '../actions'
+import * as act from '../actions'
 import { api } from '../bridge'
 import { machineCard } from '../chrome/settings/MachineBilling'
 import { mount } from '../fakeDom'
@@ -249,6 +249,23 @@ it('a card keeps showing its thumbnail until the larger one it steps up to has d
   expect(page.tagged('img').map((a) => a.src)).toEqual([thumbUrl(ASSET, 256)])
   await page.settle(() => decoded.resolve())
   expect(page.tagged('img').map((a) => a.src)).toEqual([thumbUrl(ASSET, 512)])
+})
+
+it('the card of a picture just brought in shows it as the page has it until its thumbnail has decoded', async () => {
+  const decoded = Promise.withResolvers<void>()
+  vi.stubGlobal(
+    'Image',
+    class {
+      src = ''
+      decode = () => decoded.promise
+    },
+  )
+  vi.spyOn(act, 'inMemory').mockReturnValue('blob:1')
+  const page = mount(card(storeWith()))
+  await page.settle()
+  const first = page.tagged('img').map((a) => a.src)
+  await page.settle(() => decoded.resolve())
+  expect([first, page.tagged('img').map((a) => a.src)]).toEqual([['blob:1'], [thumbUrl(ASSET, 256)]])
 })
 
 /** Each connected input anchor of a card: its class, edge end, optional port-in and aria-label. */
@@ -931,7 +948,7 @@ it.each<[string, RunState, string]>([
 it('a card’s stop is its run button, worded, in that place, which says 已停止 once the stop has ended the run', async () => {
   vi.spyOn(api, 'cancel').mockResolvedValue(undefined)
   const store = storeWith(picture(), [{ node: 'n1', state: 'running', kind: 'generate', progress: 0.9 }])
-  const page = mount(soloCard(store, { actions: { ...actions, cancel: (id: string) => stopRun(store, id) } }))
+  const page = mount(soloCard(store, { actions: { ...actions, cancel: (id: string) => act.stopRun(store, id) } }))
   await page.settle()
   const inPlace = () => page.tagged('button').filter((b) => b.class === 'card2d-run').length
   const running = { inPlace: inPlace(), stop: page.said().filter((b) => b === '停止生成').length }
@@ -958,8 +975,8 @@ it('cards whose runs the person stopped one after the other each say so in their
     </>,
   )
   // As each card's stop does.
-  stopRun(store, 'n1')
-  stopRun(store, 'n2')
+  act.stopRun(store, 'n1')
+  act.stopRun(store, 'n2')
   await page.settle()
   await page.settle(() => store.set({ runs: new Map() }))
   expect(page.text().match(/已停止|已取消/g)).toEqual(['已停止', '已取消'])
@@ -969,7 +986,7 @@ it('a card whose run has not ended 30 s after its stop shows the run as it is fr
   vi.useFakeTimers()
   vi.spyOn(api, 'cancel').mockResolvedValue(undefined)
   const store = storeWith(picture(), [{ node: 'n1', state: 'running', kind: 'generate', progress: 0.5 }])
-  const page = mount(soloCard(store, { actions: { ...actions, cancel: (id: string) => stopRun(store, id) } }))
+  const page = mount(soloCard(store, { actions: { ...actions, cancel: (id: string) => act.stopRun(store, id) } }))
   await page.settle()
   await page.click('停止生成')
   await page.settle(() => vi.advanceTimersByTime(30_000))
@@ -990,7 +1007,7 @@ it.each<[string, Partial<ImageParams>, RunState, Partial<ComponentProps<typeof P
 ])('%s, shows no control row but keeps its stop, which says 已停止 once it has ended the run', async (_, params, run, props, hovered) => {
   vi.spyOn(api, 'cancel').mockResolvedValue(undefined)
   const store = storeWith(picture(params), [run])
-  const page = mount(card(store, { ...props, actions: { ...actions, cancel: (id: string) => stopRun(store, id) } }))
+  const page = mount(card(store, { ...props, actions: { ...actions, cancel: (id: string) => act.stopRun(store, id) } }))
   await page.settle()
   if (hovered) await page.fire('pointerover', 'card2d-stack')
   await page.click('停止生成')

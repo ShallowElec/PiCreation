@@ -151,11 +151,9 @@ export function hiddenWords({ backend }: Pick<State, 'backend'>, { recipe, input
   return shown || !recipe.prompt.trim() ? '' : recipe.prompt
 }
 
-/** The pictures that stand just where draft `d` is. */
-export function picturesAt(doc: ProjectDocument, d: Draft): NodeRecord[] {
-  const { x, y } = draftRect(d)
-  return Object.values(doc.nodes).filter((node) => node.position.x === x && node.position.y === y && readImage(node))
-}
+/** The pictures that stand just at `x`, `y`, as one made or brought in does where the card that waited for it was. */
+export const picturesAt = (doc: ProjectDocument, { x, y }: { x: number; y: number }): NodeRecord[] =>
+  Object.values(doc.nodes).filter((node) => node.position.x === x && node.position.y === y && readImage(node))
 
 /** `recipe` to tell it from another by, whatever way the kernel keeps it: less the file it finds for the model, and empty sets. */
 const plain = ({ source: _source, plugins = {}, modelFields = {}, ...recipe }: Recipe) => ({ ...recipe, plugins, modelFields })
@@ -170,7 +168,7 @@ export function draftPicture({ doc }: Pick<State, 'doc'>, d: Draft): NodeRecord 
   const { kept, lines: sent } = d.ask
   const line = (from: string, port: string, mode?: TextMode) => [from, port, port === PROMPT && mode].join(' ')
   const lines = sent.flatMap((l) => (l.to === NEW && doc.nodes[l.from] ? [line(l.from, l.port, l.mode)] : []))
-  return picturesAt(doc, d).find((node) => {
+  return picturesAt(doc, draftRect(d)).find((node) => {
     const made = readImage(node)?.recipe
     const into = Object.values(doc.edges).filter((e) => e.to.node === node.id)
     return (
@@ -366,8 +364,15 @@ export function hearDrafts(store: Store): void {
   }
 }
 
-/** Where the cards on the canvas are, and those being made, so new ones can be placed clear of them (`cardRects`). */
-export const allRects = (store: Store) => [...cardRects(store.state.doc), ...store.state.making.map(draftRect)]
+/**
+ * Where the cards on the canvas are, and those of what is being made or brought in, so new ones can be placed clear of
+ * them (`cardRects`).
+ */
+export const allRects = ({ state: { doc, making, arriving } }: Store) => [
+  ...cardRects(doc),
+  ...making.map(draftRect),
+  ...arriving.map((a) => a.rect),
+]
 
 /**
  * Makes another picture from the same recipe with a fresh seed, beside the original, and starts it. It takes the same

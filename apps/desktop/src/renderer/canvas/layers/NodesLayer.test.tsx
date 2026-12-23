@@ -4,6 +4,7 @@ import type { Presence } from '@picreation/kernel/shared/auth'
 import { defaultRecipe, IMAGE, nodeRect, PROMPT, readImage, type Socket } from '@picreation/kernel/shared/image'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { Arriving } from '../../actions'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
 import { cardRect } from '../geometry'
@@ -83,7 +84,7 @@ function layer(
   const view = new View()
   const none = () => undefined
   /** The layer as drawn at `zoom`, with its thumbnails sized for `settledZoom` and `solo` selected on its own. */
-  const scene = (zoom = 1, settledZoom = 1, solo: string | null = null) => (
+  const scene = (zoom = 1, settledZoom = 1, solo: string | null = null, arriving: Arriving[] = []) => (
     <NodesLayer
       store={store}
       view={view}
@@ -106,6 +107,7 @@ function layer(
       link={null}
       picking={picking && { node: 'n1', sources: sourcesFor(store.state.doc, { node: 'n1', role: picking }, store.state.backend) }}
       dropping={null}
+      arriving={arriving}
       quiet={false}
       pulsed={null}
       found={null}
@@ -113,13 +115,34 @@ function layer(
     />
   )
   const page = mount(scene())
-  return { page, view, scene, tier: () => page.tagged('div').find((a) => a['data-node'] === 'n1')?.['data-tier'] }
+  return { store, page, view, scene, tier: () => page.tagged('div').find((a) => a['data-node'] === 'n1')?.['data-tier'] }
 }
 
 it('draws a picture as a card at a tier', async () => {
   const { page, tier } = layer()
   await page.settle()
   expect(tier()).toBe('full')
+})
+
+const arriving: Arriving = { key: 'k', name: '雨夜', rect: { x: 0, y: 0, w: 320, h: 160 }, src: 'blob:1' }
+it('a file being brought in shows its picture at once, and says so once that takes a while', async () => {
+  const { page, scene } = layer()
+  page.show(scene(1, 1, null, [arriving]))
+  const [shown, early] = [page.tagged('img').some((i) => i.src === 'blob:1'), page.text().includes('正在导入')]
+  await page.settle(() => vi.advanceTimersByTime(300))
+  expect([shown, early, page.text().includes('正在导入')]).toEqual([true, false, true])
+})
+
+it.each<[string, NonNullable<Arriving['notMade']>, boolean]>([
+  ['may be asked for again', { said: '磁盘空间不足', retry: () => undefined }, true],
+  ['is none for the canvas', { said: '不是 ComfyUI 工作流' }, false],
+])('a file that did not come in and %s says why on its card, which can be closed', async (_, notMade, again) => {
+  const { store, page, scene } = layer()
+  store.set({ arriving: [{ ...arriving, notMade }] })
+  page.show(scene(1, 1, null, [...store.state.arriving]))
+  expect([page.text().includes(notMade.said), page.text().includes('重试')]).toEqual([true, again])
+  await page.fire('click', '关闭')
+  expect(store.state.arriving).toEqual([])
 })
 
 it('draws the picture being edited whole and at full strength, though it is out of date', async () => {

@@ -75,7 +75,7 @@ export {
   type ModelPick,
   type RecipeEdit,
 } from './image'
-export { importPictures, placeIncoming } from './incoming'
+export { giveUp, importPictures, inMemory, placeIncoming, seenFromKernel, type Arriving } from './incoming'
 export {
   bringProjects,
   copyImage,

@@ -37,6 +37,7 @@ import { readImage, recipeSchema, runnableModels, type Recipe } from '@picreatio
 import type { DownloadsState, ModelsState } from '@picreation/kernel/shared/models'
 import type { UpdateState } from '../shared/shell'
 import type { Draft } from './actions/image'
+import type { Arriving } from './actions/incoming'
 import { backgroundKey, DEFAULT_BACKGROUND, restoreBackground, type CanvasBackground } from './background'
 import { api, client, onConnection, start, type SignedOutFor } from './bridge'
 import { followGateway } from './gateway'
@@ -307,6 +308,11 @@ export interface State {
    */
   making: readonly Draft[]
   /**
+   * The files being brought in, each on a card of its own until its picture stands on the canvas, or until one that did
+   * not come in is asked for again or given up (`importPictures`). They go with the page, which alone has the files.
+   */
+  arriving: readonly Arriving[]
+  /**
    * The page opened the sample board the app came with and no card of it has been run yet: while nothing can run,
    * what its pictures lack waits to be told until the person runs one (`quietSample`).
    */
@@ -521,6 +527,7 @@ export class Store {
       awaitingStart: null,
       drafts: [],
       making: [],
+      arriving: [],
       quietSample: false,
       writePrompt: null,
       promptDraft: null,
@@ -657,6 +664,7 @@ export class Store {
               awaitingStart: null,
               drafts: [],
               making: [],
+              arriving: [],
               unsent: {},
             }
           : {}),

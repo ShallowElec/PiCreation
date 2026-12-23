@@ -222,6 +222,7 @@ function selectedCard(info = backend) {
         link={null}
         picking={null}
         dropping={null}
+        arriving={[]}
         quiet={false}
         pulsed={null}
         found={null}

@@ -143,7 +143,7 @@ export function tell({ said, detail }: Refusal): void {
 }
 
 /** Why a call failed, told at `where` on the page: its own words, where the person's leave them out, go in 日志 too. */
-function worded(error: unknown, where: string): Refusal {
+export function worded(error: unknown, where: string): Refusal {
   const text = reason(error)
   const said = reasonInWords(error)
   if (said === text) return { said }

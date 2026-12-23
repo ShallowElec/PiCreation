@@ -217,6 +217,11 @@ export interface DraftState {
    * the selection back from what was selected meanwhile.
    */
   setSelection(ids: ReadonlySet<string>): void
+  /**
+   * For what comes later than it is asked for, as files brought in: what selects it then, unless by then a draft has
+   * started, or something else was selected or asked for.
+   */
+  selectLater(): (ids: string[]) => void
   /** Where the draft is drawn in the world; null without one. */
   ghost: Rect | null
   /**
@@ -418,6 +423,12 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     },
     [select],
   )
+  const selectLater = useCallback(() => {
+    const mark = ++moves.current
+    return (ids: string[]) => {
+      if (ids.length) selectUnmoved(mark, ids)
+    }
+  }, [selectUnmoved])
   const withModels = useCallback(
     async (id: string, others: act.ModelPick[], mark: number) => {
       const before = readImage(store.state.doc.nodes[id])?.results.length ?? 0
@@ -642,7 +653,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       if (heard && !retyped) {
         const why = refusals.get(heard)
         void ask(heard, why?.start ?? false, why?.others ?? [])
-      } else if (here && act.picturesAt(doc, here).length) {
+      } else if (here && act.picturesAt(doc, draftRect(here)).length) {
         // Written otherwise since, it is another picture, beside that one.
         changeDraft((d) => ({ ...d, at: clearSpot(d.at, draftSize(d.recipe), act.allRects(store)) }))
       }
@@ -767,6 +778,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     draftRef,
     draftRun,
     setSelection: select,
+    selectLater,
     ghost: draft ? draftRect(draft) : null,
     notMade: gone
       ? { said: gone, disconnect: () => changeDraft((d) => ({ ...d, inputs: d.inputs.filter((i) => store.state.doc.nodes[i.from]) })) }
