@@ -9,6 +9,8 @@ export type {
   Cost,
   Credentials,
   GenerateRequest,
+  CancellationStatus,
+  JobReference,
   JobContext,
   JobState,
   KnownCapability,

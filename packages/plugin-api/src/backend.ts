@@ -364,6 +364,13 @@ export type Credentials = Readonly<Record<string, string>>
 /** JSON, which is all the app keeps of a job. */
 export type JobState = string | number | boolean | null | JobState[] | { [key: string]: JobState }
 
+/** A provider's opaque id for read-only status checks. Never include a URL, prompt or credentials. */
+export interface JobReference {
+  operation: string
+  id: string
+}
+export type CancellationStatus = 'cancelled' | 'completed' | 'failed' | 'unknown'
+
 /** What a run gets besides its request. */
 export interface JobContext {
   /** Aborts when the user cancels the run; the backend then cancels it at the provider too, if it can. */
@@ -375,7 +382,11 @@ export interface JobContext {
    * Says the job now lives somewhere that outlives the app, such as a provider's queue, with what `resume` needs to
    * find it again (its id, the endpoint). The app keeps the latest state until the job ends.
    */
-  submitted(state: JobState): void
+  submitted(state: JobState, reference?: JobReference): void
+  /** Called at the point a provider request may start spending, after preparing its inputs. */
+  sending?(): void
+  /** The provider reported a terminal cancelled state for this request. Accepting a cancel request is insufficient. */
+  cancelled?(): void
 }
 
 /**
@@ -412,10 +423,12 @@ export interface Backend {
   /** Runs one request into `request.dir`. Rejects when `job.signal` aborts. */
   generate(request: GenerateRequest, job: JobContext): Promise<Made>
   /**
-   * Finishes a job `generate` submitted before the app stopped, from the state it handed over. A backend without it has
-   * such a request run again from the start.
+   * Finishes a job `generate` submitted before the app stopped, from the state it handed over. Only local backends
+   * may start it afresh when this method is unavailable.
    */
   resume?(request: GenerateRequest, state: JobState, job: JobContext): Promise<Made>
+  /** Looks up an existing task without submitting, resuming, cancelling or collecting it. */
+  queryCancellation?(reference: JobReference, credentials: Credentials): Promise<CancellationStatus>
   /** What is left on the account, when the provider tells; an answer also says the provider takes `credentials`. */
   balance?(credentials: Credentials): Promise<Cost>
   /**

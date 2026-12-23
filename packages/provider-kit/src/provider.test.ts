@@ -51,7 +51,15 @@ const definition = {
     video: {
       submit: { url: '/videos', json: { prompt: '{{prompt}}', seconds: '{{duration|string}}' } },
       job: { id: 'id' },
-      poll: { call: { url: '/videos/{{job.id}}' }, status: 'status', done: ['done'], queued: ['waiting'], every: 2, max: 3 },
+      poll: {
+        call: { url: '/videos/{{job.id}}' },
+        status: 'status',
+        done: ['done'],
+        failed: ['failed', 'cancelled'],
+        queued: ['waiting'],
+        every: 2,
+        max: 3,
+      },
       cancel: { method: 'DELETE', url: '/videos/{{job.id}}' },
       outputs: { list: 'video', url: 'url' },
     },
@@ -98,6 +106,23 @@ describe('a provider definition', () => {
     expect(fake.received[0]?.url.host).toBe('cn.demo.test')
   })
 
+  it('marks a synchronous request as sending only when it is about to submit', async () => {
+    const sending = vi.fn()
+    const backend = await provider({ 'POST api.demo.test/v1/images': picture })
+    await runOn(backend, { model: 'pic' }, { sending })
+    expect(sending).toHaveBeenCalledOnce()
+  })
+
+  it('does not mark an already cancelled request as sending', async () => {
+    const abort = new AbortController()
+    abort.abort(new Error('cancelled'))
+    const sending = vi.fn()
+    const backend = await provider({})
+    await expect(runOn(backend, { model: 'pic' }, { signal: abort.signal, sending })).rejects.toThrow('cancelled')
+    expect(sending).not.toHaveBeenCalled()
+    expect(fake.received).toEqual([])
+  })
+
   it('polls a submitted job with a growing wait, and picks it up from its state after a restart', async () => {
     const backend = await provider({
       'POST api.demo.test/v1/videos': { json: { id: 'job-1' } },
@@ -108,18 +133,70 @@ describe('a provider definition', () => {
       ],
       'GET files.demo.test/v.mp4': { bytes: Buffer.from('000000186674797069736f6d0000020069736f6d', 'hex') },
     })
-    const first = await runOn(backend, { kind: 'video', model: 'clip', duration: 5, fps: 24 })
+    const sending = vi.fn()
+    const first = await runOn(backend, { kind: 'video', model: 'clip', duration: 5, fps: 24 }, { sending })
     expect(fake.received[0]?.json).toEqual({ prompt: 'a lighthouse at dusk', seconds: '5' })
     expect(first.submitted).toEqual([{ operation: 'video', job: { id: 'job-1' } }])
+    expect(first.references).toEqual([{ operation: 'video', id: 'job-1' }])
+    expect(sending).toHaveBeenCalledOnce()
     expect(fake.waits).toEqual([2000, 3000, 3000])
     expect(first.phases).toEqual(['提交中', '排队中', '生成中', '下载结果'])
     expect(first.made.outputs[0]).toMatchObject({ kind: 'video', mime: 'video/mp4', duration: 5, fps: 24 })
     expect(first.made.cost).toEqual({ amount: 0.5, currency: 'USD' })
 
-    const again = await runOn(backend, { kind: 'video', model: 'clip', duration: 5 }, { state: first.submitted[0] })
+    const again = await runOn(backend, { kind: 'video', model: 'clip', duration: 5 }, { state: first.submitted[0], sending })
     expect(again.submitted).toEqual([])
     expect(fake.received.filter((r) => r.method === 'POST')).toHaveLength(1)
     expect(again.made.outputs).toHaveLength(1)
+    expect(sending).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['cancelled', 'cancelled'],
+    ['done', 'completed'],
+    ['failed', 'failed'],
+    ['running', 'unknown'],
+  ])('reads one safe job status without submitting again: %s', async (status, expected) => {
+    const backend = await provider({ 'GET api.demo.test/v1/videos/job-check': { json: { status } } })
+    await expect(backend.queryCancellation!({ operation: 'video', id: 'job-check' }, { apiKey: 'k' })).resolves.toBe(expected)
+    expect(fake.received.map((request) => request.method)).toEqual(['GET'])
+  })
+
+  it('never resubmits a saved job when an updated provider now uses a synchronous operation', async () => {
+    const backend = await provider({ 'POST api.demo.test/v1/images': picture })
+    const state = { operation: 'image', job: { id: 'old-job' } }
+    await expect(runOn(backend, { model: 'pic' }, { state })).rejects.toThrow('避免重复计费')
+    expect(fake.received).toEqual([])
+  })
+
+  it.each(['https://elsewhere.test/{{job.id}}', '//elsewhere.test/{{job.id}}', '/{{job.region}}/{{job.id}}', '/\\host/{{job.id}}'])(
+    'does not expose cancellation lookup for unsafe URL %s',
+    (url) => {
+      const unsafe = createProvider({
+        ...definition,
+        operations: {
+          ...definition.operations,
+          video: {
+            ...definition.operations.video,
+            poll: { ...definition.operations.video.poll, call: { url } },
+          },
+        },
+      })
+      expect(unsafe.queryCancellation).toBeUndefined()
+    },
+  )
+
+  it('does not expose cancellation lookup for synchronous operations', () => {
+    const pictures = createProvider({ ...definition, models: [definition.models[0]], operations: { image: definition.operations.image } })
+    expect(pictures.queryCancellation).toBeUndefined()
+  })
+
+  it('does not send a cancellation lookup for an invalid reference', async () => {
+    const backend = await provider({})
+    await expect(backend.queryCancellation!({ operation: 'video', id: 'https://elsewhere.test/task' }, { apiKey: 'k' })).resolves.toBe(
+      'unknown',
+    )
+    expect(fake.received).toEqual([])
   })
 
   it('cancels a job at the provider when the run is called off', async () => {
@@ -134,6 +211,65 @@ describe('a provider definition', () => {
     })
     await expect(runOn(backend, { kind: 'video', model: 'clip', duration: 5 }, { signal: abort.signal })).rejects.toThrow('cancelled')
     expect(fake.received.at(-1)?.method).toBe('DELETE')
+  })
+
+  it('reports a cancellation only after its poll status confirms it', async () => {
+    const abort = new AbortController()
+    const cancelled = vi.fn()
+    fake = await fakeProvider({
+      'POST api.demo.test/v1/videos': { json: { id: 'job-3' } },
+      'GET api.demo.test/v1/videos/job-3': { json: { status: 'cancelled' } },
+      'DELETE api.demo.test/v1/videos/job-3': { json: {} },
+    })
+    const backend = createProvider(definition, {}, { ...fake, wait: async () => abort.abort(new Error('cancelled')) })
+    await expect(runOn(backend, { kind: 'video', model: 'clip', duration: 5 }, { signal: abort.signal, cancelled })).rejects.toThrow(
+      'cancelled',
+    )
+    expect(cancelled).toHaveBeenCalledOnce()
+    expect(fake.received.slice(-2).map((request) => request.method)).toEqual(['DELETE', 'GET'])
+  })
+
+  it('does not report cancellation when the provider only accepts the request', async () => {
+    const abort = new AbortController()
+    const cancelled = vi.fn()
+    fake = await fakeProvider({
+      'POST api.demo.test/v1/videos': { json: { id: 'job-4' } },
+      'GET api.demo.test/v1/videos/job-4': { json: { status: 'running' } },
+      'DELETE api.demo.test/v1/videos/job-4': { json: {} },
+    })
+    const backend = createProvider(definition, {}, { ...fake, wait: async () => abort.abort(new Error('cancelled')) })
+    await expect(runOn(backend, { kind: 'video', model: 'clip', duration: 5 }, { signal: abort.signal, cancelled })).rejects.toThrow(
+      'cancelled',
+    )
+    expect(cancelled).not.toHaveBeenCalled()
+  })
+
+  it('does not report cancellation when the cancel request fails', async () => {
+    const abort = new AbortController()
+    const cancelled = vi.fn()
+    fake = await fakeProvider({
+      'POST api.demo.test/v1/videos': { json: { id: 'job-5' } },
+      'DELETE api.demo.test/v1/videos/job-5': { status: 500, json: {} },
+    })
+    const backend = createProvider(definition, {}, { ...fake, wait: async () => abort.abort(new Error('cancelled')) })
+    await expect(runOn(backend, { kind: 'video', model: 'clip', duration: 5 }, { signal: abort.signal, cancelled })).rejects.toThrow(
+      '已取消，但平台上的任务可能仍在计费',
+    )
+    expect(cancelled).not.toHaveBeenCalled()
+  })
+
+  it('does not report cancellation when the confirmation response is missing', async () => {
+    const abort = new AbortController()
+    const cancelled = vi.fn()
+    fake = await fakeProvider({
+      'POST api.demo.test/v1/videos': { json: { id: 'job-6' } },
+      'DELETE api.demo.test/v1/videos/job-6': { json: {} },
+    })
+    const backend = createProvider(definition, {}, { ...fake, wait: async () => abort.abort(new Error('cancelled')) })
+    await expect(runOn(backend, { kind: 'video', model: 'clip', duration: 5 }, { signal: abort.signal, cancelled })).rejects.toThrow(
+      'cancelled',
+    )
+    expect(cancelled).not.toHaveBeenCalled()
   })
 
   it('waits as long as a 429 asks, then tries again', async () => {
@@ -158,6 +294,23 @@ describe('a provider definition', () => {
   ])('turns an error answer into words for the user: %j', async (reply, message) => {
     const backend = await provider({ 'POST api.demo.test/v1/images': reply })
     await expect(runOn(backend, { model: 'pic' })).rejects.toThrow(message)
+  })
+
+  it('keeps a provider error useful without exposing credentials or signed URLs', async () => {
+    const backend = await provider({
+      'POST api.demo.test/v1/images': {
+        status: 400,
+        json: {
+          error: {
+            message: 'Bad request with Authorization: Bearer secret-token. See https://files.demo.test/result?signature=secret-signature',
+          },
+        },
+      },
+    })
+    const failure = runOn(backend, { model: 'pic' })
+    await expect(failure).rejects.toThrow('平台拒绝了请求（状态码 400）：Bad request with Authorization: [已隐藏] See 链接[已隐藏]')
+    await expect(failure).rejects.not.toThrow('secret-token')
+    await expect(failure).rejects.not.toThrow('secret-signature')
   })
 
   it('a request that cannot reach the platform says so in Chinese, without what the system said', async () => {
@@ -357,6 +510,11 @@ describe('a provider definition', () => {
     expect(made.outputs).toEqual([
       { kind: 'audio', file: expect.stringMatching(/output-1\.wav$/) as unknown, mime: 'audio/wav', duration: 3 },
     ])
+  })
+
+  it.each(['', 'not-base64!'])('rejects a malformed result instead of saving a corrupt output file: %s', async (b64) => {
+    const backend = await provider({ 'POST api.demo.test/v1/images': { json: { data: [{ b64 }] } } })
+    await expect(runOn(backend, { model: 'pic' })).rejects.toThrow('平台返回的结果文件无效，请重试')
   })
 
   it.each([

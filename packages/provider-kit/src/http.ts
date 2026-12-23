@@ -171,10 +171,22 @@ async function answerOf(response: Response): Promise<Json> {
 /** The provider's codes and message in an error answer. */
 export function said(definition: ProviderDefinition, answer: Json): { codes: string[]; message: string } {
   const codes = definition.errors.code.flatMap((p) => select(answer, p)).map(String)
-  const message =
+  const message = redact(
     definition.errors.message.flatMap((p) => select(answer, p)).find((v): v is string => typeof v === 'string' && v.length > 0) ??
-    (typeof answer === 'string' ? answer.slice(0, 300) : '')
+      (typeof answer === 'string' ? answer.slice(0, 300) : ''),
+  )
   return { codes, message }
+}
+
+/** Keep a provider's explanation without displaying credentials or signed result links it may have echoed. */
+function redact(message: string): string {
+  return message
+    .replace(
+      /(["']?(?:api[_ -]?key|access[_ -]?token|token|authorization|password|secret)["']?\s*[:=]\s*)(?:(?:Bearer|Basic)\s+)?("[^"]*"|'[^']*'|[^\s,;]+)/gi,
+      '$1[已隐藏]',
+    )
+    .replace(/\b(Bearer|Basic)\s+[^\s,;]+/gi, '$1 [已隐藏]')
+    .replace(/https?:\/\/[^\s)\]}]+/gi, '链接[已隐藏]')
 }
 
 /** The message for a failure the provider reports with these codes, when they say what kind it is. */

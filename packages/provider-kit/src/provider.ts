@@ -11,11 +11,13 @@ import type {
   BackendCatalog,
   CancelSignal,
   Capability,
+  CancellationStatus,
   CheckResult,
   Cost,
   Credentials,
   GenerateRequest,
   JobContext,
+  JobReference,
   JobState,
   Json,
   Made,
@@ -62,6 +64,20 @@ const priceRule = (model: ProviderModel, tier: string, size: string, capability:
 const among = (list: Json[], value: unknown) => value !== undefined && list.some((v) => v === value)
 
 const megapixels = (r: GenerateRequest) => (r.width * r.height) / 2 ** 20
+
+/** A provider result encoded as base64, or undefined when it is empty or malformed. */
+function decoded(value: string): Uint8Array | undefined {
+  const encoded = value
+    .replace(/^data:[^,]*,/, '')
+    .replace(/\s/g, '')
+    .replace(/-/g, '+')
+    .replace(/_/g, '/')
+  const padding = encoded.indexOf('=')
+  if (!encoded || encoded.length % 4 === 1 || !/^[A-Za-z0-9+/]*={0,2}$/.test(encoded) || (padding !== -1 && padding < encoded.length - 2))
+    return undefined
+  const bytes = Buffer.from(encoded.padEnd(Math.ceil(encoded.length / 4) * 4, '='), 'base64')
+  return bytes.length ? bytes : undefined
+}
 
 /** A user's mask (white is drawn again) as a PNG that is transparent where it is drawn again, black elsewhere. */
 function alphaMask(png: Uint8Array): Uint8Array {
@@ -159,6 +175,37 @@ const defaultWait = (ms: number, signal: CancelSignal) =>
 /** How long a cancel may take at the provider once the user has called a run off; the run ends either way. */
 const CANCEL_MS = 15_000
 
+const OPAQUE_OPERATION = /^[\w.-]{1,100}$/
+const OPAQUE_ID = /^[\w-][\w.-]{0,255}$/
+
+/** A status endpoint that can be reconstructed from just the saved operation and opaque provider id. */
+function referenceFor(operation: string, op: ProviderOperation, job: Record<string, Json>): JobReference | undefined {
+  const id = job['id']
+  const poll = op.poll
+  const call = poll?.call
+  if (
+    typeof id !== 'string' ||
+    !OPAQUE_OPERATION.test(operation) ||
+    !OPAQUE_ID.test(id) ||
+    !call ||
+    (call.method ?? 'GET') !== 'GET' ||
+    call.json !== undefined ||
+    call.multipart !== undefined ||
+    call.query !== undefined ||
+    call.headers !== undefined ||
+    !call.url.startsWith('/') ||
+    call.url.startsWith('//') ||
+    call.url.includes('\\') ||
+    call.url.replace('{{job.id}}', '').includes('{{') ||
+    call.url.includes('://') ||
+    call.url.includes('?') ||
+    call.url.includes('#') ||
+    call.url.split('{{job.id}}').length !== 2
+  )
+    return undefined
+  return { operation, id }
+}
+
 /**
  * The backend `definition` describes. Throws when the definition is not valid. `transport` is for tests: a fake
  * provider and a clock that does not wait.
@@ -246,10 +293,16 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     operation: string,
     c: ProviderCall,
     variables: Record<string, unknown>,
-    job: Pick<JobContext, 'signal' | 'progress'>,
+    job: Pick<JobContext, 'signal' | 'progress' | 'sending'>,
     answerMs?: number,
+    sending = false,
   ) {
-    const answer = await send(def, net, await build(def, c, variables), job.signal, {
+    const request = await build(def, c, variables)
+    if (sending) {
+      if (job.signal.aborted) throw job.signal.reason
+      job.sending?.()
+    }
+    const answer = await send(def, net, request, job.signal, {
       progress: job.progress,
       ...(answerMs === undefined ? {} : { answerMs }),
     })
@@ -333,7 +386,10 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
         if (among(poll.refused, status)) throw new Error(MESSAGES.refused)
         if (error !== undefined || among(poll.failed, status)) {
           const { codes, message } = said(def, answer)
-          throw new Error(known(def, codes) ?? `平台任务失败：${String(typeof error === 'string' ? error : message || status)}`)
+          // `said` preserves the useful provider explanation while removing credentials and signed links. Do not use
+          // poll.error directly: definitions may point it at an object, or at text the platform reflected from us.
+          const detail = message || '平台未说明具体原因'
+          throw new Error(known(def, codes) ?? `平台任务失败：${detail}`)
         }
         if (among(poll.done, status)) return op.result ? await call(name, op.result, vars, job) : answer
         job.progress({ phase: among(poll.queued, status) ? '排队中' : '生成中' })
@@ -341,11 +397,29 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
       }
     } catch (error) {
       if (!job.signal.aborted || !op.cancel) throw error
-      const cancelled = await send(def, net, await build(def, op.cancel, vars), AbortSignal.timeout(CANCEL_MS)).then(
-        () => true,
+      // One deadline covers both calls. A successful DELETE/POST means only that the platform accepted it; the app may
+      // mark the run cancelled only after this operation's poll endpoint reports its explicit terminal state.
+      const deadline = AbortSignal.timeout(CANCEL_MS)
+      const cancel = await build(def, op.cancel, vars)
+      const cancelled = await answered(net, cancel.url, cancel.init, deadline).then(
+        (response) => response.ok,
         () => false,
       )
       if (!cancelled) throw new Error('已取消，但平台上的任务可能仍在计费', { cause: error })
+      if (job.cancelled && among(poll.failed, 'cancelled')) {
+        const request = await build(def, poll.call, vars)
+        const terminal = await answered(net, request.url, request.init, deadline)
+          .then(async (response) => {
+            if (!response.ok) return false
+            try {
+              return first(JSON.parse(await response.text()) as Json, poll.status) === 'cancelled'
+            } catch {
+              return false
+            }
+          })
+          .catch(() => false)
+        if (terminal) job.cancelled()
+      }
       throw error
     }
   }
@@ -360,19 +434,36 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
   ): Promise<Output[]> {
     const spec = op.outputs
     const outputs: Output[] = []
+    let invalid = false
     for (const [i, item] of select(answer, spec.list).entries()) {
       const url = spec.url ? first(item, spec.url) : undefined
       const base64 = spec.base64 ? first(item, spec.base64) : undefined
       let bytes: Uint8Array
-      if (typeof base64 === 'string') bytes = Buffer.from(base64.replace(/^data:[^,]*,/, ''), 'base64')
-      else if (typeof url === 'string' && url.startsWith('data:')) bytes = Buffer.from(url.replace(/^data:[^,]*,/, ''), 'base64')
-      else if (typeof url === 'string') {
+      if (typeof base64 === 'string') {
+        const result = decoded(base64)
+        if (!result) {
+          invalid = true
+          continue
+        }
+        bytes = result
+      } else if (typeof url === 'string' && url.startsWith('data:')) {
+        const result = decoded(url)
+        if (!result) {
+          invalid = true
+          continue
+        }
+        bytes = result
+      } else if (typeof url === 'string') {
         const request = spec.auth
           ? await build(def, { url, method: 'GET' }, { credentials })
           : { url: new URL(url), init: { method: 'GET' } }
         const response = await answered(net, request.url, request.init, signal)
         if (!response.ok) throw new Error(`下载结果失败，稍后重试（状态码 ${response.status}）`)
         bytes = new Uint8Array(await response.arrayBuffer())
+        if (!bytes.length) {
+          invalid = true
+          continue
+        }
       } else continue
       const said = spec.mime ? first(item, spec.mime) : undefined
       const mime =
@@ -391,6 +482,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
       else outputs.push({ kind: 'image', file, mime, ...size })
     }
     if (outputs.length) return outputs
+    if (invalid) throw new Error('平台返回的结果文件无效，请重试')
     const refused = spec.refusal?.some(({ path, values }) => select(answer, path).some((v) => !values || among(values, v)))
     throw new Error(refused ? MESSAGES.refused : '平台没有返回结果')
   }
@@ -403,6 +495,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     const name = resumed?.operation ?? routed.operation
     const op = def.operations[name]
     if (!op) throw new Error(`这个任务的操作 ${name} 已不存在，无法继续`)
+    if (resumed && (!op.job || !op.poll)) throw new Error('平台已不支持恢复此任务。请先到平台查看原任务，避免重复计费。')
     let found = resumed?.job ?? {}
     const vars = variables(r, params, job, found)
     let answer: Json
@@ -410,11 +503,11 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
       job.progress({ phase: '生成中' })
       // One request makes the picture and answers only once it is made, so it may take longer than an answer usually
       // does: a slow model's own time, with room to spare.
-      answer = await call(name, op.submit, vars, job, Math.max(ANSWER_MS, (model.seconds ?? 0) * 3000))
+      answer = await call(name, op.submit, vars, job, Math.max(ANSWER_MS, (model.seconds ?? 0) * 3000), true)
     } else {
       if (!resumed) {
         job.progress({ phase: '提交中' })
-        const submitted = await call(name, op.submit, vars, job)
+        const submitted = await call(name, op.submit, vars, job, undefined, true)
         found = Object.fromEntries(
           Object.entries(op.job).flatMap(([key, path]) => {
             const value = first(submitted, path)
@@ -422,7 +515,8 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
           }),
         )
         vars['job'] = found
-        job.submitted({ operation: name, job: found })
+        const state = { operation: name, job: found }
+        job.submitted(state, referenceFor(name, op, found))
       }
       answer = await follow(name, op, vars, job)
     }
@@ -441,6 +535,28 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     return { outputs, ...(Number.isFinite(seed) ? { seed } : {}), ...(cost ? { cost } : {}) }
   }
 
+  const queryable = Object.entries(def.operations).some(([operation, op]) => referenceFor(operation, op, { id: 'x' }) !== undefined)
+  const queryCancellation = async (reference: JobReference, credentials: Credentials): Promise<CancellationStatus> => {
+    if (!OPAQUE_OPERATION.test(reference.operation) || !OPAQUE_ID.test(reference.id)) return 'unknown'
+    const op = def.operations[reference.operation]
+    if (!op || !referenceFor(reference.operation, op, { id: reference.id })) return 'unknown'
+    const poll = op.poll
+    if (!poll) return 'unknown'
+    try {
+      const request = await build(def, poll.call, { credentials, job: { id: reference.id } })
+      const response = await answered(net, request.url, request.init, new AbortController().signal)
+      if (!response.ok) return 'unknown'
+      const answer = JSON.parse(await response.text()) as Json
+      const status = first(answer, poll.status)
+      if (status === 'cancelled' && among(poll.failed, status)) return 'cancelled'
+      if (among(poll.done, status)) return 'completed'
+      if (among(poll.failed, status)) return 'failed'
+    } catch {
+      // A cancellation lookup is advisory. Its network and parsing failures must not become a new run diagnostic.
+    }
+    return 'unknown'
+  }
+
   const backend: Backend = {
     id: def.id,
     catalog: () => catalog,
@@ -454,6 +570,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     },
     generate: (r, job) => run(r, job),
     resume: (r, state, job) => run(r, job, state),
+    ...(queryable ? { queryCancellation } : {}),
   }
   const signedIn = async (c: ProviderCall, credentials: Credentials) =>
     send(def, net, await build(def, c, { credentials }), new AbortController().signal, { aboutKey: true })

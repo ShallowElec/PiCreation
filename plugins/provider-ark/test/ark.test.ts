@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createProvider } from '@picreation/provider-kit'
 import { fakeProvider, inputPicture, mp4, runOn, type FakeProvider, type Routes } from '@picreation/provider-kit/testing'
 import definition from '../provider.json' with { type: 'json' }
+import { hooks } from '../host/index.ts'
 import image from './fixtures/image.json' with { type: 'json' }
 import overdue from './fixtures/overdue.json' with { type: 'json' }
 import rateLimit from './fixtures/rate-limit.json' with { type: 'json' }
@@ -25,7 +26,7 @@ const seedance = { kind: 'video' as const, model: 'doubao-seedance-2-0-260128', 
 let fake: FakeProvider
 const ark = async (routes: Routes) => {
   fake = await fakeProvider(routes)
-  return createProvider(definition, {}, fake)
+  return createProvider(definition, hooks, fake)
 }
 afterEach(() => fake?.close())
 
@@ -55,6 +56,27 @@ describe('Volcengine Ark', () => {
     })
     expect(made).toMatchObject({ outputs: [{ kind: 'image' }], cost: { amount: 0.12, currency: 'CNY' } })
   })
+
+  it('explains an item error when Ark returns no picture', async () => {
+    const backend = await ark({ [images]: { json: { data: [{ error: { code: 'InternalError' } }] } } })
+    await expect(runOn(backend, { model: 'doubao-seedream-5-0-flash-260915' })).rejects.toThrow(
+      '平台未返回图片：方舟未能生成图片，请修改提示词或稍后重试',
+    )
+  })
+
+  it('keeps a usable picture when Ark also reports an item error', async () => {
+    const backend = await ark({ [images]: { json: { data: [image.data[0], { error: { code: 'InternalError' } }] } } })
+    const { made } = await runOn(backend, { model: 'doubao-seedream-5-0-flash-260915' })
+    expect(made.outputs).toHaveLength(1)
+  })
+
+  it.each([{ data: null }, { data: { error: { code: 'InternalError' } } }])(
+    'lets the kit describe a malformed item list: %j',
+    async (reply) => {
+      const backend = await ark({ [images]: { json: reply } })
+      await expect(runOn(backend, { model: 'doubao-seedream-5-0-flash-260915' })).rejects.toThrow('平台没有返回结果')
+    },
+  )
 
   it('makes a Seedance video from a first frame as a task, and records the tokens it used', async () => {
     const backend = await ark(tasks)
