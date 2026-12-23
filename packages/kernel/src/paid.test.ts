@@ -15,6 +15,7 @@ import { Project } from './project'
 import { agent, modern } from './mcp/testing'
 import { Starting } from './backend'
 import { PaidRequests } from './paid'
+import { PluginError } from './pluginHost'
 import { PluginGone } from './runs'
 import type { Principal } from './shared/auth'
 import type { OpenRequest, Session } from './shared/api'
@@ -1248,6 +1249,16 @@ it.each([
   const ends = requests.follow({ title: '生成' }, to, undefined, new AbortController().signal, known).failed(error, error)
   expect(ends).toMatchObject({ message: '插件已停止，「云平台」的任务可能已经完成并计费', request: 'r1' })
   expect(requests.all()).toMatchObject([{ id: 'r1', status: 'lost', gone: true }])
+})
+
+it('keeps what a plugin that speaks no Chinese said of a request that may cost money', async () => {
+  const to = { backend: 'cloud', plugin: 'test.cloud', platform: '云平台' }
+  const none = () => undefined
+  const requests = new PaidRequests(await KeptRuns.open(join(dir, 'kept.json'), none), none, none, none, false)
+  const known = { id: 'r1', status: 'sending' as const, at: 1, title: '生成', to }
+  const error = new PluginError('socket hang up', 'test.cloud', 'engine_error', [])
+  const ends = requests.follow({ title: '生成' }, to, undefined, new AbortController().signal, known).failed(error, error)
+  expect(ends).toMatchObject({ message: '不确定「云平台」是否收到了这次请求，可能会计费', detail: 'socket hang up', request: 'r1' })
 })
 
 it('says that a request whose answer never came may cost money, and orders it again only as the person asks', async () => {

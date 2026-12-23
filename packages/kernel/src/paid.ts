@@ -347,7 +347,7 @@ export class PaidRequests {
         }
         if (record.state !== undefined) return this.#lost(record, to, shown, error)
         now({ status: 'unknown' })
-        return new RunFailure(unsure(to), { detail: worded(error).detail, request: id })
+        return new RunFailure(unsure(to), { detail: worded(because(unsure(to), error)).detail, request: id })
       },
     }
   }
