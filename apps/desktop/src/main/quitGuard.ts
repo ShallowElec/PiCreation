@@ -12,7 +12,7 @@ import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import { staysBilling, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { because, messageOf, saying } from '@picreation/kernel/shared/reason'
 import { inFull } from '../shared/failure'
-import { unsavedDialog } from './leaveGuard'
+import { logged, unsavedDialog } from './leaveGuard'
 
 /** The person's answer: shut the machines down, or give the GPU back, and quit; quit leaving them on; or stay. */
 export type QuitAnswer = 'shutdown' | 'quit' | 'cancel'
@@ -159,7 +159,8 @@ type ColabDeps = Pick<QuitDeps, 'colab' | 'ask' | 'confirm' | 'release' | 'faile
  * billing, and done what was chosen. A kernel that cannot say, as one being started again, is asked about nothing, but
  * one that answered before and does not in time now, as while its disk hangs, may have changes that are not saved.
  */
-export async function mayQuit(d: QuitDeps): Promise<boolean> {
+export async function mayQuit(deps: QuitDeps): Promise<boolean> {
+  const d = logged(deps)
   const unsaved = await d.unsaved().then(
     (why) => why && `项目：${why}`,
     (error: unknown) => cannotSay(d, 'whether the project is saved', isLate(error) && d.answered() ? undefined : null)(error),
@@ -185,7 +186,8 @@ export async function mayQuit(d: QuitDeps): Promise<boolean> {
 }
 
 /** Whether the window may go to a server now, having asked about the GPUs of Google Colab and done what was chosen. */
-export async function mayMove(d: ColabDeps): Promise<boolean> {
+export async function mayMove(deps: ColabDeps): Promise<boolean> {
+  const d = logged(deps)
   const left = await colabLeft(d)
   const answer = await askColab(d, left, '继续')
   return answer === 'shutdown' ? giveBack(d, left, '继续') : answer === 'quit'

@@ -67,6 +67,14 @@ it.each<[string, Parameters<typeof leave>[0], boolean, string[]]>([
   expect(await leave(given)).toEqual({ goes, did })
 })
 
+it('logs what it asks before it does, without the folders of a path, and the button picked', async () => {
+  const logs: string[] = []
+  const save = async () => ["剧本：无法保存 open '/home/lin/海边/project.json'", '剪辑：未连接']
+  const confirm = async () => (logs.push('(asked)'), true)
+  await mayLeave({ save, confirm, log: (message) => logs.push(message) }, '退出')
+  expect(logs).toEqual(["asks 还有未保存的改动: 剧本：无法保存 open 'project.json' 剪辑：未连接", '(asked)', 'answered 「仍然退出」'])
+})
+
 it('shows no more than a few short lines of what a server’s page says', async () => {
   const { did } = await leave({ left: [[{ not: 'text' }, 'x'.repeat(5000), ...Array.from({ length: 50 }, () => 'y')]], picks: [false] })
   expect(did[1]).toBe(`还有未保存的改动 ${['x'.repeat(200), 'y', 'y', 'y', 'y'].join('\n')} 仍然退出`)
