@@ -53,6 +53,52 @@ describe('merge', () => {
       script('一夜\n二月\n三\n四更'),
     ],
     [
+      'words put at the end of a line that is moved',
+      script('灯塔的灯亮了。\n远处的船来了。'),
+      script('灯塔的灯亮了。\n远处的船来了，又走了。'),
+      script('远处的船来了。\n灯塔的灯亮了。'),
+      script('远处的船来了，又走了。\n灯塔的灯亮了。'),
+    ],
+    [
+      'lines that are rewritten and one that is moved between them',
+      script('上楼。\n灯灭了。\n船来了。\n雾'),
+      script('上楼。\n灯亮着。\n渡轮靠岸。\n雾'),
+      script('灯灭了。\n上楼。\n船来了。\n大雾'),
+      script('上楼。\n灯亮着。\n渡轮靠岸。\n大雾'),
+      ['text'],
+    ],
+    [
+      'a line that is rewritten and moved',
+      script('灯灭了。\n船来了。\n起雾了。'),
+      script('灯灭了，一片黑。\n船来了。\n起雾了。'),
+      script('船来了。\n起雾了。\n灯灭了。'),
+      script('灯灭了，一片黑。\n船来了。\n起雾了。'),
+      ['text'],
+    ],
+    [
+      'one line that is moved to two places',
+      script('上楼。\n灯灭了。\n船来了。'),
+      script('灯灭了。\n船来了。\n上楼。'),
+      script('灯灭了。\n上楼。\n船来了。'),
+      script('灯灭了。\n船来了。\n上楼。'),
+      ['text'],
+    ],
+    [
+      'a line that is moved, and deleted by the other',
+      script('上楼。\n灯灭了。\n船来了。'),
+      script('灯灭了。\n船来了。\n上楼。'),
+      script('灯灭了。\n船来了。'),
+      script('灯灭了。\n船来了。\n上楼。'),
+      ['text'],
+    ],
+    [
+      'a line put in below one that has other words before the same full stop',
+      script('灯灭了。\n船来了。'),
+      script('灯灭了。\n起雾了。\n船来了。'),
+      script('灯亮。\n船来了。'),
+      script('灯亮。\n起雾了。\n船来了。'),
+    ],
+    [
       'a line put in after one that has words put at its end',
       script('海边'),
       script('海边\n渡轮'),
@@ -134,10 +180,6 @@ it.each<[string, before: unknown, after: unknown, stands: unknown, had: unknown,
 ])('tells which of the two a value was made of %s', (_, before, after, stands, had, inDoubt = false) => {
   const doubt = vi.fn()
   expect([origin(before, after, stands, doubt), doubt.mock.calls.length > 0]).toEqual([had, inDoubt])
-})
-
-it('takes the one the least was changed of where nothing tells, for whoever does not ask', () => {
-  expect(origin('海', '海边有灯', '海边有雾')).toBe('海边有灯')
 })
 
 it('takes changes that only touch for a clash where one may be about the other, and no others in the line', () => {

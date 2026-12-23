@@ -165,15 +165,17 @@ function alike(on: Held, mine: Held, theirs: Held): Held[] {
  * where no answer tells, what the record itself does, as a `guess` while one can still come, and `certain` once none can.
  */
 function carry(id: string, write: Write, on: 'base' | 'sent' | 'guess' | 'certain', now: Held, answer?: Answer<Clash>) {
-  let { doubt = false } = write
   const stands = place(id, write.was, now, write.base).held
-  const had = (doubts?: () => void) =>
+  let isUnclear = false
+  const had = () =>
     // A record that was not there before came of what was sent.
-    write.base ? (origin(write.base, write.sent, stands, doubts) as Held) : stands && write.sent
-  const made = on === 'guess' ? had() : on === 'certain' ? had(() => (doubt = true)) : write[on]
-  if (equal(stands, now)) return { ...place(id, made, write.mine, now, answer, doubt), doubt }
-  const { base, shown } = place(id, made, write.mine, stands, undefined, on === 'certain' && doubt)
-  return { ...place(id, base, shown, now, answer, doubt), doubt }
+    write.base ? (origin(write.base, write.sent, stands, () => (isUnclear = true)) as Held) : stands && write.sent
+  const made = on === 'guess' || on === 'certain' ? had() : write[on]
+  const isAsked = on === 'certain' && isUnclear
+  const doubt = write.doubt || isAsked
+  if (equal(stands, now)) return { ...place(id, made, write.mine, now, answer, doubt), doubt, isUnclear }
+  const { base, shown } = place(id, made, write.mine, stands, undefined, isAsked)
+  return { ...place(id, base, shown, now, answer, doubt), doubt, isUnclear }
 }
 
 /** One's own deletion of what others changed, which the person is asked about as a whole. */
@@ -262,7 +264,9 @@ function layOnce(edits: Edit[], nodes: Nodes, rev: number, answer: Answer = () =
         clashes.push(...asked.map((clash) => ({ id, clash })))
         // Until it is known, what stands there tells best whether that has it: only the screen goes by it.
         const on = isHere === undefined ? 'guess' : isHere ? 'sent' : 'base'
-        shown.set(id, carry(id, write, on, shown.get(id)).shown)
+        const placed = carry(id, write, on, shown.get(id))
+        // Where that does not tell either, it stays on the screen as it was sent: made on what stands there, it could be there twice.
+        shown.set(id, placed.isUnclear && firsts.some(([first]) => first === id) ? mine : placed.shown)
         unsure.add(id)
       }
       edit.clashes = clashes
@@ -392,6 +396,8 @@ export function settle(edits: Edit[], nodes: Nodes, rev: number, asked: readonly
   edits.splice(0, edits.length, ...left)
   return lay(edits, nodes, rev, (clash) => {
     if (isIn(asked, clash)) return whose
-    return [...others, ...asked].some((one) => isThere(one, clash)) ? undefined : 'mine'
+    // One asked about as a whole is asked about in all its places.
+    const isOpen = others.some(({ id, clash: { path } }) => id === clash.id && path.length === 0)
+    return isOpen || [...others, ...asked].some((one) => isThere(one, clash)) ? undefined : 'mine'
   })
 }

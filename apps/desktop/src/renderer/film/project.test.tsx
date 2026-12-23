@@ -314,6 +314,26 @@ it('shows in the question what one types into the words it is about, and takes n
   expect([page.words()[1], page.read().status]).toEqual(['灯亮着，远处有钟声，船来了', 'saved'])
 })
 
+it('leaves the question about a cut open as one about the script is answered', async () => {
+  const clip = { source, inFrame: 0, frames: 30, speed: 1, fit: 'cover', transition: 'cut', transitionFrames: 0, volume: 1 } as const
+  const edited = (words: string, id: string, start: number) => (film: Film) =>
+    inEpisode(0, {
+      story: { ...storyIn(film), script: words },
+      cuts: [{ ...film.episodes[0]!.cuts[0]!, clips: [{ ...clip, id, name: id }], captions: [{ id: 'k', start, frames: 9, text: '海' }] }],
+    })(film)
+  const page = open()
+  page.others(edited('灯灭着', 'sea', 3))
+  const release = page.hold()
+  // The caption goes with the clip one put in, and for the other with the one that is gone.
+  await page.edit(edited('灯亮着', 'boat', 5))
+  page.others(edited('灯闪着', 'sea', 7))
+  await release()
+  await page.pass(400)
+  const [about, cut] = page.read().asked
+  act(() => page.read().answer('mine', [about!]))
+  expect([about!.clash.path, cut!.clash.path, page.read().asked]).toEqual([['script'], [], [cut]])
+})
+
 it('brings back what was given up for the others’', async () => {
   const page = await asked()
   act(() => page.read().answer('theirs', page.read().asked))
@@ -361,6 +381,21 @@ it.each<[string, (page: ReturnType<typeof open>) => void, string]>([
     await page.pass(2000)
     expect([storyIn(page.read().film).script, storyIn(page.stored()).script, page.read().status]).toEqual([words, words, 'saved'])
   }
+})
+
+it('leaves a text on the screen as it was sent until an answer comes, where the others’ version does not tell what came of it', async () => {
+  const page = open()
+  page.others(written('灯塔。船来了。'))
+  page.troubles.push('no answer')
+  await page.edit(written('灯塔亮了。船来了。'))
+  await page.pass(400)
+  page.others(written('灯塔亮船来了。'))
+  const answer = page.hold()
+  page.connect()
+  expect(storyIn(page.read().film).script).toBe('灯塔亮了。船来了。')
+  await answer()
+  await page.pass()
+  expect([storyIn(page.read().film).script, page.read().status]).toEqual(['灯塔亮船来了。', 'saved'])
 })
 
 it('goes by the document where the project no longer knows whether it took a save', async () => {

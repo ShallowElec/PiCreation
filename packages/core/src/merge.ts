@@ -139,10 +139,9 @@ function weave(ids: readonly string[], from: readonly string[]): string[] {
 /**
  * What `stands` was made of, part by part: `before`, or `after`, which a change made of that. It tells which of its
  * changes a value has already, for whoever has no answer to them. Nothing tells it of a text that has neither the words
- * the change put in nor their place as it was: then `doubt` is called and it is `before`, or, without `doubt`, the one
- * the least was changed of.
+ * the change put in nor their place as it was: then `doubt` is called and it is `before`.
  */
-export function origin(before: unknown, after: unknown, stands: unknown, doubt?: () => void): unknown {
+export function origin(before: unknown, after: unknown, stands: unknown, doubt: () => void): unknown {
   if (equal(before, after) || equal(before, stands)) return before
   if (equal(after, stands)) return after
   if (isItems(before) && isItems(after) && isItems(stands)) {
@@ -161,23 +160,30 @@ export function origin(before: unknown, after: unknown, stands: unknown, doubt?:
   if (typeof before === 'string' && typeof after === 'string' && typeof stands === 'string') {
     if (keeps(after, before, stands)) return after
     if (keeps(before, after, stands)) return before
-    doubt?.()
-    const changed = (text: string) => stretches(text, stands).reduce((sum, { start, end, text: put }) => sum + end - start + put.length, 0)
-    if (!doubt && changed(after) < changed(before)) return after
+    doubt()
   }
   return before
 }
 
 /** Whether `stands`, made of `text`, still has all of that in which `text` differs from `other`. */
 const keeps = (text: string, other: string, stands: string): boolean =>
-  stretches(text, other).every((own) =>
-    stretches(text, stands).every(({ start, end, text: put }) =>
+  stretches(text, other).every((own) => {
+    const [from, to] = placesOf(own, text)
+    return stretches(text, stands).every(({ start, end, text: put }) =>
       // Where it has no words of its own, anything done at their place can be about them.
-      own.start < own.end
-        ? put.includes(text.slice(start, end)) || end <= own.start || start >= own.end
-        : end < own.start || start > own.start,
-    ),
-  )
+      own.start < own.end ? put.includes(text.slice(start, end)) || end <= from || start >= to : end < from || start > to,
+    )
+  })
+
+/** From where to where in `text` a change can be: of two letters alike, nothing tells which one was put in or taken out. */
+function placesOf({ start, end, text: other }: Stretch, text: string): [from: number, to: number] {
+  const words = text.slice(start, end) || other
+  if (start < end && other) return [start, end]
+  let [from, to] = [start, end]
+  while (from > 0 && text[from - 1] === words.at((from - 1 - start) % words.length)) from--
+  while (to < text.length && text[to] === words[(to - end) % words.length]) to++
+  return [from, to]
+}
 
 /** Where a text differs from another: `text` stands in the place of what the other has from `start` to `end`. */
 export interface Stretch {
@@ -204,28 +210,64 @@ const halves = (text: string, at: number): boolean => /^[\uD800-\uDBFF][\uDC00-\
 /** Where a text differs from another, in order: a line that stands once in each parts what differs before it from what does after. */
 export const stretches = (before: string, after: string): Stretch[] =>
   parted(before, after, 0).map((change) => {
-    let { start, end, text } = change
-    // A line put in or taken out goes with the break after it: it could as well go with the one before.
-    for (; start === end ? text[0] === '\n' : !text && before[start] === '\n'; [start, end] = [start + 1, end + 1]) {
-      if (before[end] !== '\n') break
-      text = text && text.slice(1) + '\n'
-    }
-    return { start, end, text }
+    const { start, end, text } = change
+    if (start < end && text) return change
+    // Which of two like letters was put in or taken out, nothing tells: so it is lines where it can be, each with the break after it.
+    let words = text || before.slice(start, end)
+    const isAt = (from: number) =>
+      (words.endsWith('\n') && startsLine(before, from)) || (words.startsWith('\n') && endsLine(before, from + end - start))
+    let from = start
+    while (!isAt(from) && from > 0 && before[from - 1] === words.at(-1)) [from, words] = [from - 1, words.at(-1) + words.slice(0, -1)]
+    if (!isAt(from)) return change
+    while (words.startsWith('\n') && before[from + end - start] === '\n') [from, words] = [from + 1, words.slice(1) + '\n']
+    return { start: from, end: from + end - start, text: text && words }
   })
 
 function parted(before: string, after: string, from: number): Stretch[] {
-  const { start, end, text } = stretch(before, after)
-  const [was, is] = [linesOf(before.slice(start, end)), linesOf(text)]
-  let kept: string | undefined
-  for (const [line, at] of was)
-    if (at !== undefined && is.get(line) !== undefined && line.trim() && line.length > (kept ?? '').length) kept = line
-  if (kept === undefined) return start < end || text ? [{ start: from + start, end: from + end, text }] : []
-  const [old, now] = [start + was.get(kept)!, is.get(kept)!]
-  const next = old + kept.length
-  return [
-    ...parted(before.slice(start, old), text.slice(0, now), from + start),
-    ...parted(before.slice(next, end), text.slice(now + kept.length), from + next),
-  ]
+  if (before === after) return []
+  const change = stretch(before, after)
+  let { start, end } = change
+  while (!startsLine(before, start)) start--
+  while (!endsLine(before, end)) end++
+  const lines = keptLines(before.slice(start, end), after.slice(start, end + after.length - before.length))
+  if (lines.length === 0) return [{ start: from + change.start, end: from + change.end, text: change.text }]
+  const parts: Stretch[] = []
+  let [at, there] = [0, 0]
+  for (const { line, was, is } of [...lines, { line: '', was: before.length, is: after.length }]) {
+    const [old, now] = line ? [start + was, start + is] : [was, is]
+    parts.push(...parted(before.slice(at, old), after.slice(there, now), from + at))
+    ;[at, there] = [old + line.length, now + line.length]
+  }
+  return parts
+}
+
+/** A line two texts have once each, and where it begins in either. */
+interface Kept {
+  line: string
+  was: number
+  is: number
+}
+
+/** The most lines two texts have once each that stand in the same order in both: the others were moved. */
+function keptLines(before: string, after: string): Kept[] {
+  const there = linesOf(after)
+  /** The run of each length that ends the earliest in `after`, by its last line. */
+  const runs: (Kept & { last?: Kept })[] = []
+  for (const [line, was] of linesOf(before)) {
+    const is = there.get(line)
+    if (was === undefined || is === undefined || !line.trim()) continue
+    let [length, most] = [0, runs.length]
+    while (length < most) {
+      const middle = (length + most) >> 1
+      if (runs[middle]!.is < is) length = middle + 1
+      else most = middle
+    }
+    const last = runs[length - 1]
+    runs[length] = { line, was, is, ...(last ? { last } : {}) }
+  }
+  const kept: Kept[] = []
+  for (let one: (Kept & { last?: Kept }) | undefined = runs.at(-1); one; one = one.last) kept.unshift(one)
+  return kept
 }
 
 /** Where each line of a text begins, undefined for one it holds more than once. */
@@ -239,17 +281,31 @@ function linesOf(text: string): Map<string, number | undefined> {
   return lines
 }
 
+/** Where `changes`, which made `text` of `base`, took a line out and where they put it in again. */
+function movesOf(base: string, text: string, changes: readonly Stretch[]): [out: Stretch, put: Stretch][] {
+  const [was, is] = [linesOf(base), linesOf(text)]
+  return changes.flatMap((put) =>
+    put.text.split('\n').flatMap((line): [Stretch, Stretch][] => {
+      const at = was.get(line)
+      if (at === undefined || is.get(line) === undefined || !line.trim()) return []
+      const out = changes.find(({ start, end }) => start <= at && at + line.length <= end)
+      return out && out !== put ? [[out, put]] : []
+    }),
+  )
+}
+
 /**
  * `mergeAt` for prose. Two stretches that only touch both hold, and so do two insertions at one place, which go by what
  * they say, so that they stand alike whoever merges them. Where both changed the same words, it is about whole lines:
- * half a line of each would say what nobody wrote.
+ * half a line of each would say what nobody wrote. A line that was moved is one change: where one end of it clashes, or
+ * the other took it out as well, the clash reaches over all of it. Else the line would be gone, or there again or twice.
  */
 function mergeWords(place: Place, base: string, mine: string, theirs: string, options: MergeOptions): string {
   const [my, their] = [stretches(base, mine), new Set(stretches(base, theirs))]
   /** Whole lines go before or after what is put into the line they are put at. */
   const rank = (change: Stretch) => (!isLines(base, change) ? 1 : change.text.endsWith('\n') ? 0 : 2)
   const all = [...my, ...their].sort((a, b) => a.start - b.start || a.end - b.end || rank(a) - rank(b) || (a.text < b.text ? -1 : 1))
-  const groups: { from: number; to: number; changes: Stretch[] }[] = []
+  const groups: { from: number; to: number; changes: Stretch[]; clashes?: boolean }[] = []
   for (const change of all) {
     const [from, to] = linesAt(base, change)
     const last = groups.at(-1)
@@ -258,21 +314,37 @@ function mergeWords(place: Place, base: string, mine: string, theirs: string, op
       last.changes.push(change)
     } else groups.push({ from, to, changes: [change] })
   }
+  for (const group of groups)
+    group.clashes = group.changes.some((change, i) => {
+      const before = group.changes[i - 1]
+      if (!before || equal(change, before)) return false
+      return change.start < before.end || (options.touching && change.start === before.end && their.has(change) !== their.has(before))
+    })
+  const does = (changes: Iterable<Stretch>, change: Stretch) => [...changes].some((one) => equal(one, change))
+  /** The moves of `changes`, and whether the others took the same line out and left it so, or put it elsewhere. */
+  const moves = (changes: readonly Stretch[], text: string, others: Iterable<Stretch>) =>
+    movesOf(base, text, changes).map((ends) => ({ ends, isContested: does(others, ends[0]) && !does(others, ends[1]) }))
+  const moved = [...moves(my, mine, their), ...moves([...their], theirs, my)]
+  for (let i = 0; i < moved.length; i++) {
+    const { ends, isContested } = moved[i]!
+    const [first, last] = ends.map((change) => groups.findIndex(({ changes }) => changes.includes(change))).sort((a, b) => a - b)
+    const joined = groups.slice(first, last! + 1)
+    const [start, end] = [joined[0]!, joined.at(-1)!]
+    if ((start === end && start.clashes) || !(isContested || start.clashes || end.clashes)) continue
+    const changes = joined.flatMap((group) => group.changes)
+    groups.splice(first!, joined.length, { from: start.from, to: end.to, changes, clashes: true })
+    // One end of another can be in there now.
+    i = -1
+  }
   let [merged, at] = ['', 0]
-  for (const { from, to, changes } of groups) {
-    const same = (i: number) => equal(changes[i], changes[i - 1])
+  for (const { from, to, changes, clashes } of groups) {
     const text = (kept: (change: Stretch, i: number) => boolean) => put(base, from, to, changes.filter(kept))
     merged += base.slice(at, from)
     at = to
-    const meets = (change: Stretch, i: number) => {
-      const before = changes[i - 1]
-      if (!before || same(i)) return false
-      return change.start < before.end || (options.touching && change.start === before.end && their.has(change) !== their.has(before))
-    }
-    if (changes.some(meets)) {
+    if (clashes) {
       const lines = { base: base.slice(from, to), mine: text((change) => !their.has(change)), theirs: text((change) => their.has(change)) }
       merged += lines.mine === lines.theirs ? lines.mine : (options.clash({ ...place, ...lines }) as string)
-    } else merged += text((change, i) => (options.leave ? their.has(change) : !same(i)))
+    } else merged += text((change, i) => (options.leave ? their.has(change) : !equal(change, changes[i - 1])))
   }
   return merged + base.slice(at)
 }
