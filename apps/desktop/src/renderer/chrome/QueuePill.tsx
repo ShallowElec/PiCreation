@@ -51,7 +51,7 @@ export function QueuePill({ store, film }: { store: Store; film: OpenFilm }) {
       (workspace === 'board' && episode.story.shots.some((s) => s.id === shot)) ||
       (workspace === 'edit' && activeCut(episode).clips.some((c) => c.shotId === shot))
     if (shot && here) chooseShot(store, shot)
-    else void goTo(store, { card: id })
+    else goTo(store, { card: id })
   }
   const said = `${word} ${count}`.trim()
   const each = queueText(list)
@@ -203,8 +203,9 @@ function QueueRow({
   const stopped = r.state === 'failed' && r.kind === 'steps' ? failure?.step : undefined
   const retry = r.state === 'failed' && !onColab(r) && !(stopped !== undefined && (failure?.stuck || failure?.checking))
   /** The step's editor is on the canvas. */
-  const edit = async (step: string) => {
-    if (await goTo(store, {})) store.set({ editNode: { node: r.node, step } })
+  const edit = (step: string) => {
+    goTo(store, {})
+    store.set({ editNode: { node: r.node, step } })
   }
   // A run the app was closed on did not fail: no failure's colour or badge, and making it again is no retry.
   const bad = r.state === 'failed' && !r.interrupted
@@ -225,7 +226,7 @@ function QueueRow({
       {mayRun && (
         <span className="run-actions">
           {stopped !== undefined && (
-            <icon.IconButton label="编辑" small onClick={() => void edit(stopped)}>
+            <icon.IconButton label="编辑" small onClick={() => edit(stopped)}>
               <icon.Pencil />
             </icon.IconButton>
           )}

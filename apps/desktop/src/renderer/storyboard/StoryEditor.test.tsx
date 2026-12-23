@@ -1,8 +1,8 @@
 import { thumbUrl, type Session } from '@picreation/kernel/shared/api'
 import { filmEdit, filmPlace, openFilm, readFilm, type Episode, type Film, type FilmEdit } from '@picreation/kernel/shared/film'
 import { defaultRecipe } from '@picreation/kernel/shared/image'
-import { useEffect, useState, type ReactNode } from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { useState, type ReactNode } from 'react'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { mount } from '../fakeDom'
 import { api } from '../bridge'
 import { Header } from '../chrome/Header'
@@ -53,7 +53,6 @@ vi.mock('./draft', () => ({
     const [plan, setPlan] = useState<StoryDraft>(() => draftHarness.initial)
     const doc = useStore(store, (s) => s.doc)
     draftHarness.latest = plan
-    useEffect(() => register({ left: () => '剧本：正在保存', save: () => draftHarness.flush() }), [])
     return {
       film: openFilm(readFilm(doc.nodes).film, store.state.opened),
       plan,
@@ -681,13 +680,16 @@ it('shows real linked canvas thumbnails with error fallback and turns primary CT
   expect(store.state.bringIntoSight?.ids).toEqual(['board', 'node-2'])
 })
 
-it('stays while the script cannot be saved', async () => {
-  draftHarness.flush = vi.fn(async () => false)
+it.each([
+  ['画布', { workspace: 'canvas' }],
+  ['剪辑', { workspace: 'edit' }],
+  ['项目', { workspace: 'canvas', home: true }],
+])('leaves for %s though the script cannot be saved', async (name, place) => {
+  onTestFinished(register({ left: () => '剧本：未连接', save: () => Promise.resolve(false) }))
   const store = storyStore()
   const shown = mount(headed(store, 'script'))
-  await shown.click('画布')
-  expect(draftHarness.flush).toHaveBeenCalledOnce()
-  expect(store.state.workspace).toBe('script')
+  await shown.click(name)
+  expect(store.state).toMatchObject(place)
 })
 
 it('renders read-only in view-only mode without offering edit or add controls', async () => {

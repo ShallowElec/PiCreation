@@ -17,6 +17,7 @@ import { BillingPills } from '../chrome/BillingPill'
 import { SERVER_ROLE } from '../chrome/Header'
 import { ServerStatus } from '../chrome/ServerStatus'
 import { CollaborationButton, useHosting } from '../collaboration/Collaboration'
+import { useFilm } from '../film/project'
 import { useOpenSample, useSample } from '../firstRun/sample'
 import * as icon from '../icons'
 import { pickPath } from '../shell'
@@ -228,9 +229,10 @@ export function ProjectsHome({ store }: { store: Store }) {
   }, [store, refresh, remove, online])
 
   const merged = useMemo(() => (summaries ? mergeCurrentProject(summaries, project, doc) : []), [summaries, project, doc])
-  // By what the list says of it, as another window may have named it since; not while someone else is in it, or its
-  // empty canvas holds words.
-  const written = useStore(store, startWritten)
+  // By what the list says of it, as another window may have named it since; not while someone else is in it, its
+  // empty canvas holds words, or something of its film is not saved yet.
+  const { status } = useFilm(store)
+  const written = useStore(store, startWritten) || status !== 'saved'
   const blank = hosting || written ? undefined : summaries?.find((p) => isBlank(p, project, doc))?.dir
   const listed = useMemo(() => merged.filter((p) => p.dir !== blank && !hidden.has(p.dir)), [merged, blank, hidden])
   const filters = useMemo(() => homeFilters(listed, organization), [listed, organization])

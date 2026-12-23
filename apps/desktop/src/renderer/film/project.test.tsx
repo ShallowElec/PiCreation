@@ -670,15 +670,18 @@ it('sends a command at once, after what was typed before it', async () => {
   ])
 })
 
-it.each([
-  ['leaves the page once an edit is saved', true, 'canvas', '粗剪'],
-  ['stays on the page while an edit cannot be saved', false, 'edit', '剪辑 1'],
-])('%s', async (_, online, workspace, stored) => {
+it('goes on with an edit not saved yet once its page is left, says so there, and saves it with the connection back', async () => {
   const page = open()
-  act(() => page.store.set({ workspace: 'edit', online }))
+  const notice = mount(<SaveProblem store={page.store} />)
+  act(() => page.store.set({ workspace: 'edit' }))
+  page.disconnect()
   await page.edit(named('粗剪'))
-  await act(async () => void (await goTo(page.store, {})))
-  expect([page.store.state.workspace, nameIn(page.stored())]).toEqual([workspace, stored])
+  act(() => goTo(page.store, {}))
+  page.close()
+  expect([page.store.state.workspace, notice.text(), nameIn(page.stored())]).toEqual(['canvas', '未连接，改动已保留', '剪辑 1'])
+  page.connect()
+  await page.pass()
+  expect([notice.text(), nameIn(page.stored())]).toEqual(['', '粗剪'])
 })
 
 it('takes the cut as unchanged while others change the rest of the film, as a transcription that lands asks', () => {

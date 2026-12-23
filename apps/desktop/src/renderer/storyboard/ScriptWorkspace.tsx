@@ -10,7 +10,6 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { PanelButton } from '../chrome/PanelButton'
 import * as icon from '../icons'
 import type { Store } from '../store'
-import { Status } from '../ui/labels'
 import type { StoryDraft, StoryShot } from './draft'
 import { ImportSummary } from './ImportSummary'
 import { ShotState } from './ShotState'
@@ -253,11 +252,6 @@ export function ScriptWorkspace({
             onChange={(event) => onChangeTitle(event.target.value)}
           />
           <div className="script-head-actions">
-            {locked && (
-              <span role="status">
-                <Status tone="info">正在保存</Status>
-              </span>
-            )}
             {hasShots && (
               <>
                 <button

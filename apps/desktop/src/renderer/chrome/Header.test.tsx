@@ -137,21 +137,6 @@ it.each([
   expect(mount(<Header store={page({ at })} />).headings()).toEqual([name])
 })
 
-it('shows the page pressed as the one to come until this one is saved', async () => {
-  const { promise, resolve } = Promise.withResolvers<boolean>()
-  const release = register({ left: () => '剧本：正在保存', save: () => promise })
-  const shown = mount(<Header store={page({ at: 'script' })} />)
-  const look = () => ['aria-current', 'aria-busy'].map((state) => shown.said().filter((_, i) => shown.tagged('button')[i]?.[state]))
-  await shown.click('剪辑')
-  const during = look()
-  await shown.settle(() => resolve(true))
-  release()
-  expect([during, look()]).toEqual([
-    [['剧本'], ['剪辑']],
-    [['剪辑'], []],
-  ])
-})
-
 it('goes to the page pressed', async () => {
   const store = page()
   const shown = mount(<Header store={store} />)
@@ -251,17 +236,13 @@ it.each([
   ).toBe(named)
 })
 
-it('opens another episode from the list of them, once what waited here is saved', async () => {
+it('opens another episode from the list of them, though something here cannot be saved', async () => {
   const store = page({ at: 'script', episodes: 2 })
-  const steps: string[] = []
-  const save = async () => steps.push(`saved in ${store.state.opened.episode ?? 'the first'}`) > 0
-  const release = register({ left: () => '剧本：正在保存', save })
+  onTestFinished(register({ left: () => '剧本：未连接', save: () => Promise.resolve(false) }))
   const shown = mount(<Header store={store} />)
   await shown.click('第 1 集')
   await shown.click('第 2 集')
-  await shown.settle()
-  release()
-  expect([steps, store.state.opened.episode]).toEqual([['saved in the first'], 'episode-2'])
+  expect(store.state.opened.episode).toBe('episode-2')
 })
 
 it('makes an episode under the name asked for in the menu, with the next number as its first', async () => {

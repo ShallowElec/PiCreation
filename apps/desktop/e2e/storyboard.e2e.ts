@@ -53,11 +53,19 @@ test('a scene script becomes editable text shots, then unrun canvas cards that o
   }
 })
 
-/** Loads the project anew from its canvas, which opens once what was typed is saved, and opens its page `name` again. */
+/** Waits until the project holds `words` as the `field` of its script or of a shot: the page saves by itself, in silence. */
+const saved = (window: Page, field: 'script' | 'action', words: string) =>
+  expect
+    .poll(() =>
+      window.evaluate(async () =>
+        (await fetch('/rpc/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '[]' })).text(),
+      ),
+    )
+    .toContain(`"${field}":${JSON.stringify(words)}`)
+
+/** Loads the project anew and opens its page `name`. */
 async function reopen(window: Page, name: string) {
   const views = window.getByRole('navigation', { name: '视图' })
-  await views.getByRole('button', { name: '画布', exact: true }).click()
-  await expect(window.locator('.canvas')).toBeVisible()
   await window.reload()
   await openCurrentProject(window)
   await views.getByRole('button', { name, exact: true }).click()
@@ -73,6 +81,7 @@ test('做分镜 on an empty canvas opens 分镜 with one empty shot, whose 画�
     await expect(shots.getByLabel('画面')).toBeFocused()
     await window.keyboard.type('阿遥提着录音机跑向灯塔')
     await expect(shots.getByLabel('画面')).toHaveValue('阿遥提着录音机跑向灯塔')
+    await saved(window, 'action', '阿遥提着录音机跑向灯塔')
     await reopen(window, '分镜')
     await expect(shots.getByLabel('画面')).toHaveValue('阿遥提着录音机跑向灯塔')
   } finally {
@@ -95,6 +104,7 @@ test('写剧本 on an empty canvas opens 剧本, which takes what is typed next 
     await expect(script).toBeFocused()
     await window.keyboard.type('，夜')
     await expect(script).toHaveValue('海边灯塔，夜')
+    await saved(window, 'script', '海边灯塔，夜')
     await reopen(window, '剧本')
     await expect(script).toHaveValue('海边灯塔，夜')
   } finally {
@@ -153,6 +163,7 @@ test('a selection stays in the project after reopening without placing anything 
     await views.getByRole('button', { name: '画布', exact: true }).click()
     await expect(startOf(page)).toBeVisible()
     await expect(page.locator('.node')).toHaveCount(0)
+    await saved(page, 'action', passage)
     await page.reload()
     await openCurrentProject(page)
     await expect(page.locator('.node')).toHaveCount(0)
