@@ -26,19 +26,20 @@ import { Clip, useDecodedSrc } from './ImageNode'
 import { RunOverlay } from './NodeCard'
 import {
   cardKey,
+  cardsAround,
   focusCamera,
   focusCards,
   focusLayout,
   LIFT,
-  stepOlder,
+  stepCard,
   type FocusCard,
   type FocusCards,
   type FocusLayout,
   type Placed,
   type ResultCard,
 } from './focus'
-import { useView, type View } from './view'
 import { stepName } from './stepState'
+import { useView, type View } from './view'
 
 /** A picture's 3D view as the canvas holds it: its cards, where they sit, the camera's way in, and the card chosen. */
 export interface FocusView {
@@ -104,7 +105,7 @@ export function useFocusView({
   const placed = rect !== null
   const [x, y, w, h] = rect ? [rect.x, rect.y, rect.w, rect.h] : [0, 0, 0, 0]
   const choice = useMemo(
-    () => (cards && chosen.id === id && [...cards.inputs, ...cards.older, ...cards.plugins].find((c) => cardKey(c) === chosen.key)) || null,
+    () => (cards && chosen.id === id && cardsAround(cards).find((c) => cardKey(c) === chosen.key)) || null,
     [cards, chosen, id],
   )
   // Only an older result chosen takes room beside the picture, so the camera makes way for it as it is picked and goes
@@ -133,14 +134,21 @@ const putInUse = (id: string, card: ResultCard) =>
   void (card.step === null ? act.setCurrent(id, card.nth - 1) : act.chooseVariant(id, card.step, card.result.asset))
 
 /**
- * What the keys and the wheel do in 3D view `focus`: go `by` places through the older results, put the one chosen in use
- * where the page may edit, and put a card chosen down; false with none.
+ * What the keys and the wheel do in 3D view `focus`: choose the `i`th card around the picture, or put it down when it is
+ * the one chosen; go `by` places through the cards of its kind (`stepCard`); put an older result chosen in use where the
+ * page may edit, or open an input chosen (`openInput`); and put a card chosen down, false with none.
  */
-export function focusKeysOf(focus: FocusView, mayEdit: boolean) {
+export function focusKeysOf(focus: FocusView, mayEdit: boolean, openInput: (node: string) => void) {
   return {
-    step: (by: -1 | 1) => focus.choose(stepOlder(focus.cards, focus.chosen, by)),
+    pick: (i: number) => {
+      const card = cardsAround(focus.cards)[i]
+      if (card) focus.choose(card === focus.chosen ? null : card)
+    },
+    step: (by: -1 | 1) => focus.choose(stepCard(focus.cards, focus.chosen, by)),
     use: () => {
-      if (focus.chosen?.kind === 'result' && mayEdit) putInUse(focus.id, focus.chosen)
+      const card = focus.chosen
+      if (card?.kind === 'result' && mayEdit) putInUse(focus.id, card)
+      else if (card && 'from' in card) openInput(card.from)
     },
     putDown: () => {
       if (!focus.chosen) return false
@@ -170,6 +178,7 @@ export const FocusScene = memo(function FocusScene({
   leaving,
   kinds,
   review,
+  openInput,
 }: {
   store: Store
   doc: ProjectDocument
@@ -185,6 +194,8 @@ export const FocusScene = memo(function FocusScene({
   kinds: StepKinds
   /** Reviews every result of the picture, the ones not drawn behind it too. */
   review(id: string): void
+  /** Goes to the picture or the text `node`, which feeds this one. */
+  openInput(node: string): void
 }) {
   const { id, rect, cards, layout, chosen, choose, zoom } = focus
   const scene = useRef<HTMLDivElement>(null)
@@ -379,6 +390,7 @@ export const FocusScene = memo(function FocusScene({
             aria-label={label}
             aria-pressed={picked}
             onClick={() => choose(card)}
+            onDoubleClick={'from' in card ? () => openInput(card.from) : undefined}
           >
             {body}
             {tab && <span className="focus-tab">{tab}</span>}

@@ -173,8 +173,8 @@ interface KeyTargets {
   edgeSelected: string | null
   setEdgeSelected(id: string | null): void
   setSelection(ids: ReadonlySet<string>): void
-  /** The 3D view, while one is open: put the older result chosen in use, and put a card chosen down; false with none. */
-  focus: { use(): void; putDown(): boolean } | null
+  /** What the keys do in the 3D view, while one is open (`focusKeysOf`). */
+  focus: { pick(i: number): void; use(): void; putDown(): boolean } | null
   runPicture(id: string): void
   /** What runs the new picture being written, as its 生成 button does; null without one. */
   draftRun: RefObject<(() => void) | null>
@@ -222,6 +222,8 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
     handlers: {
       undo: () => void act.undo(),
       redo: () => void act.redo(),
+      // The digit's place on the keyboard: that is what the binding matched.
+      focusCard: (e) => focus?.pick(Number(e.code.at(-1)) - 1),
       focusUse: () => focus?.use(),
       previousStep: () => t.chooseStepBy(-1),
       nextStep: () => t.chooseStepBy(1),

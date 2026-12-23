@@ -220,6 +220,23 @@ export function useEditMode(m: EditMode) {
     },
     [openPicture, setSelection],
   )
+  /**
+   * Goes from the 3D view, which the camera `from` looks at, to `node`, which feeds its picture: a picture opens as on the
+   * canvas, and what has no page, as a text, shows there.
+   */
+  const openInput = useCallback(
+    (node: string, from: Camera) => {
+      // The canvas's camera waits where the page was opened; the way to the input starts at what shows.
+      view.setCamera(from)
+      // Its page leads back to where the first one was opened, the storyboard too.
+      const opener = editingRef.current?.from
+      if (openPicture({ node, ...(opener && { from: opener }) }, true)) return
+      setEditing(null)
+      view.setOpen(null)
+      store.set({ showNode: node })
+    },
+    [view, store, editingRef, openPicture, setEditing],
+  )
   /** Puts the page away and goes back to where it was opened, or, with `stay`, to the canvas. */
   const exitEdit = useCallback(
     ({ stay = false } = {}) => {
@@ -517,6 +534,7 @@ export function useEditMode(m: EditMode) {
     canEdit,
     exitEdit,
     openPicture,
+    openInput,
     toggleDepth,
     fitEdit,
     chooseStepBy,

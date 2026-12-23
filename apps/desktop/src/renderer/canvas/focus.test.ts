@@ -4,7 +4,7 @@ import { IMAGE, PROMPT } from '@picreation/kernel/shared/image'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { describe, expect, it, vi } from 'vitest'
 import { depthPoint, stateBox, type Camera, type Rect, type Viewport } from './camera'
-import { focusCamera, focusCards, focusLayout, LIFT, stepOlder, type FocusCards, type Placed } from './focus'
+import { focusCamera, focusCards, focusLayout, LIFT, stepCard, type FocusCard, type FocusCards, type Placed } from './focus'
 
 // The page's modules read the window and location at import.
 vi.hoisted(() => {
@@ -122,11 +122,16 @@ describe('focusCards', () => {
   })
 })
 
-it('goes through the older results from the nearest, stopping at either end', () => {
-  const cards = cardsOf(picture('p', 3))
-  const first = stepOlder(cards, null, -1)
-  const second = stepOlder(cards, first, 1)
-  expect([first, second, stepOlder(cards, second, 1), stepOlder(cards, first, -1)].map((c) => c?.nth)).toEqual([2, 1, 1, 2])
+it('goes through the older results from the nearest, or the inputs from the one chosen, stopping at either end', () => {
+  const cards = cardsOf(picture('p', 3), 2)
+  const { older, inputs } = cards
+  const walk = (from: FocusCard | null) => {
+    const went = [from]
+    for (const by of [1, 1, 1, -1] as const) went.push(stepCard(cards, went.at(-1) ?? null, by))
+    return went
+  }
+  expect(walk(null)).toEqual([null, older[0], older[1], older[1], older[0]])
+  expect(walk(inputs[0]!)).toEqual([inputs[0], inputs[1], inputs[1], inputs[1], inputs[0]])
 })
 
 describe('focusLayout', () => {

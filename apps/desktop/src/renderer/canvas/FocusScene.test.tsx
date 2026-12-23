@@ -126,6 +126,15 @@ function twiceCropped() {
   return doc
 }
 
+/** The page's keys over 3D view `focus`, with `more` of what they work on. */
+const keysOf = (store: Store, focus: FocusView, mayEdit = true, { openInput = () => undefined, ...more }: Record<string, unknown> = {}) =>
+  keyHandlers({
+    store,
+    scene: {},
+    focus: focusKeysOf(focus, mayEdit, openInput as () => void),
+    ...more,
+  } as unknown as Parameters<typeof keyHandlers>[0])
+
 const chooseFirst = [{ command: 'image.setCurrent', args: { id: 'p', index: 2 } }]
 it.each<[string, (cards: FocusCards) => FocusCard | undefined, object[], boolean?]>([
   ['an older result of 原图 puts it in use', ({ older }) => older.find((c) => c.step === null), chooseFirst],
@@ -134,30 +143,38 @@ it.each<[string, (cards: FocusCards) => FocusCard | undefined, object[], boolean
     ({ older }) => older[0],
     [{ command: 'image.chooseVariant', args: { id: 'p', step: 'crop', asset: asset(11) } }],
   ],
-  ['an input does nothing', ({ inputs }) => inputs[0], []],
   ['an older result, on a page that may only look, does nothing', ({ older }) => older[0], [], false],
 ])('in the 3D view, Enter on %s', async (_, pick, commands, mayEdit = true) => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   const { store, shown } = await focused(twiceCropped(), pick, 'crop')
-  const { handlers } = keyHandlers({ store, scene: {}, focus: focusKeysOf(shown(), mayEdit) } as unknown as Parameters<
-    typeof keyHandlers
-  >[0])
-  handlers.focusUse({} as KeyboardEvent)
+  keysOf(store, shown(), mayEdit).handlers.focusUse({} as KeyboardEvent)
   expect(execute.mock.calls.map(([sent]) => sent)).toEqual(commands)
+})
+
+it('in the 3D view, the digits choose the inputs, then the older results from the nearest, and the same one again puts it down', async () => {
+  const { store, shown, settle } = await focused(twiceCropped(), undefined, 'crop')
+  const { inputs, older } = shown().cards
+  const press = async (n: number) => {
+    await settle(() => void keysOf(store, shown()).handlers.focusCard({ code: `Digit${n}` } as KeyboardEvent))
+    return shown().chosen
+  }
+  expect(await press(1)).toBe(inputs[0])
+  expect(await press(2)).toBe(older[0])
+  expect(await press(9)).toBe(older[0])
+  expect(await press(2)).toBeNull()
+})
+
+it('in the 3D view, Enter on an input goes to it', async () => {
+  const { store, shown } = await focused(twiceCropped(), ({ inputs }) => inputs[0])
+  const openInput = vi.fn()
+  keysOf(store, shown(), true, { openInput }).handlers.focusUse({} as KeyboardEvent)
+  expect(openInput.mock.calls).toEqual([['ref']])
 })
 
 it('in the 3D view, Escape first puts down the card chosen, then puts the page’s tool away', async () => {
   const { store, shown, settle } = await focused(docOf(4, 3), ({ older }) => older[0])
   const putAway = vi.fn(() => true)
-  const escape = () =>
-    settle(() => {
-      keyHandlers({
-        store,
-        scene: {},
-        focus: focusKeysOf(shown(), true),
-        page: { do: { putAway } },
-      } as unknown as Parameters<typeof keyHandlers>[0]).dropTool()
-    })
+  const escape = () => settle(() => void keysOf(store, shown(), true, { page: { do: { putAway } } }).dropTool())
   await escape()
   const first = { chosen: shown().chosen, away: putAway.mock.calls.length }
   await escape()
@@ -185,12 +202,23 @@ function scene(doc: ProjectDocument, look: string | null = null, session: Partia
   )
   const view = new View()
   view.setViewport({ w: 1600, h: 1000 })
+  const openInput = vi.fn()
   function Scene({ doc, look }: { doc: ProjectDocument; look: string | null }) {
     const focus = useFocusView({ store, view, doc, id: 'p', rect, look, panel: true, open: true })
     if (!focus) throw new Error('no focus view')
     const shown = editFrame(readImage(doc.nodes.p)!, { step: look, held: false, inHand: false }, new Map(), new Map())
     return (
-      <FocusScene store={store} doc={doc} focus={focus} shown={shown} open leaving={false} kinds={new Map()} review={() => undefined} />
+      <FocusScene
+        store={store}
+        doc={doc}
+        focus={focus}
+        shown={shown}
+        open
+        leaving={false}
+        kinds={new Map()}
+        review={() => undefined}
+        openInput={openInput}
+      />
     )
   }
   let now = { doc, look }
@@ -201,6 +229,7 @@ function scene(doc: ProjectDocument, look: string | null = null, session: Partia
   }
   return {
     ...page,
+    openInput,
     lookAt: (look: string | null) => show({ look }),
     change: (edit: (p: ImageParams) => void) => {
       const next = structuredClone(now.doc)
@@ -247,6 +276,12 @@ it.each([
   await page.fire('click', card)
   await page.click('设为当前')
   expect(execute.mock.calls.map(([sent]) => sent)).toEqual([command])
+})
+
+it('a double-click on an input in the 3D view goes to it', async () => {
+  const page = scene(twiceCropped())
+  await page.fire('dblclick', '参考：灯塔')
+  expect(page.openInput.mock.calls).toEqual([['ref']])
 })
 
 it('an older result chosen on a page that may only look offers no 设为当前', async () => {

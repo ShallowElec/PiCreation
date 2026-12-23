@@ -113,10 +113,17 @@ export function cardKey(card: FocusCard): string {
   }
 }
 
-/** The older result `by` places further back from `chosen`, stopping at either end; the nearest with none chosen. */
-export function stepOlder({ older }: FocusCards, chosen: FocusCard | null, by: -1 | 1): ResultCard | null {
-  const at = older.findIndex((c) => c === chosen)
-  return older[at < 0 ? 0 : Math.max(0, Math.min(older.length - 1, at + by))] ?? null
+/** Every card around the picture, in the order the digits choose them: what went into it, its older results, the plugins'. */
+export const cardsAround = ({ inputs, older, plugins }: FocusCards): FocusCard[] => [...inputs, ...older, ...plugins]
+
+/**
+ * The card `by` places on from `chosen` among those of its kind, stopping at either end; with none chosen, the nearest
+ * older result.
+ */
+export function stepCard({ inputs, older, plugins }: FocusCards, chosen: FocusCard | null, by: -1 | 1): FocusCard | null {
+  const rows: FocusCard[][] = [inputs, older, plugins]
+  const row = rows.find((cards) => chosen && cards.includes(chosen))
+  return (chosen && row ? row[Math.max(0, Math.min(row.length - 1, row.indexOf(chosen) + by))] : older[0]) ?? null
 }
 
 /** A card's place in the world: its box in the picture's plane and how far it stands out of that plane. */

@@ -40,6 +40,7 @@ const GESTURES: Shortcut[] = [
   { label: '将图片拖出到其他应用', group: '图片', keys: [], gestures: [`${MAC ? '⌥' : 'Alt'} + 拖动图片`] },
   { label: '聚焦所选图片', group: '聚焦', keys: [], gestures: ['双击卡片上的画面'] },
   { label: '翻看较早的结果', group: '聚焦', keys: [], gestures: ['滚轮'] },
+  { label: '打开输入的图片', group: '聚焦', keys: [], gestures: ['双击左侧的输入'] },
   { label: '调整步骤顺序', group: '编辑', keys: [], gestures: ['拖动编辑步骤'] },
   { label: '对比编辑前后', group: '编辑', keys: [], gestures: ['点按或按住「对比」按钮'] },
   { label: '从蒙版中去掉', group: '编辑', keys: [], gestures: [`按住 ${MAC ? '⌥' : 'Alt'} 涂抹、圈出或点选`] },

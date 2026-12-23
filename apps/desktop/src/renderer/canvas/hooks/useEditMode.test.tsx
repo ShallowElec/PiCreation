@@ -117,13 +117,15 @@ function canvas(
     },
   }
   function Probe() {
+    const itemsRef = useRef(items)
+    itemsRef.current = items
     state.current = useEditing(store, steps)
     edit.current = useEditMode({
       store,
       view,
       state: state.current,
       rootRef: useRef(selected?.root ?? null),
-      itemsRef: useRef(items),
+      itemsRef,
       items: [item],
       byId: items,
       restOf: (id) => items.get(id)?.rect ?? null,
@@ -164,11 +166,19 @@ function canvas(
     solo = id
     page.show(<Probe />)
   }
+  /** Another picture `id` on the canvas, beside the first. */
+  const add = (id: string) => {
+    const other = { ...node, id }
+    items = new Map([...items, [id, { ...item, node: other }]])
+    store.set({ doc: { ...store.state.doc, nodes: { ...store.state.doc.nodes, [id]: other } } } as never)
+    page.show(<Probe />)
+  }
   return {
     store,
     view,
     modes,
     held,
+    add,
     reshape,
     write,
     select,
@@ -224,6 +234,37 @@ it.each([
   act(() => void modes().openPicture({ node: 'p', from: 'board' }))
   act(() => modes().exitEdit(how))
   expect(store.state.workspace).toBe(workspace)
+})
+
+it('an input opened from the 3D view opens in 3D itself, starting where the camera is, and leads back to where the first was opened', () => {
+  const { store, view, modes, editing, held, add } = canvas()
+  add('q')
+  act(() => void modes().openPicture({ node: 'p', from: 'board' }, true))
+  frames(20)
+  const at = { x: 30, y: 40, z: 1.5 }
+  act(() => modes().openInput('q', at))
+  expect({ camera: view.camera, node: editing()?.node, open: view.open?.node, focused: held().focused }).toEqual({
+    camera: at,
+    node: 'q',
+    open: 'q',
+    focused: true,
+  })
+  frames(20)
+  act(() => modes().exitEdit())
+  frames(20)
+  expect({ camera: view.camera, open: view.open, workspace: store.state.workspace }).toEqual({
+    camera: START,
+    open: null,
+    workspace: 'board',
+  })
+})
+
+it('an input without a page, as a text, shows on the canvas from the 3D view', () => {
+  const { store, view, modes, editing } = canvas()
+  act(() => modes().openDepth('p'))
+  frames(20)
+  act(() => modes().openInput('words', { x: 30, y: 40, z: 1.5 }))
+  expect({ page: editing(), open: view.open, shown: store.state.showNode }).toEqual({ page: null, open: null, shown: 'words' })
 })
 
 it('taking the crop tool in depth lays the picture flat without adding an empty step', () => {

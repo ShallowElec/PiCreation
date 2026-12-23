@@ -94,6 +94,7 @@ describe('matchKey', () => {
     ],
     ['→ on a picture’s page in 3D, which goes to the next state', press('ArrowRight'), on('depth', 'edit'), 'nextStep'],
     ['Enter on a picture’s page in 3D, which takes the older result chosen', press('Enter'), on('depth', 'edit'), 'focusUse'],
+    ['3 on a picture’s page in 3D, which chooses the third card', press('3'), on('depth', 'edit'), 'focusCard'],
     ['Mod+Enter on a picture’s page in 3D', press('Enter', MOD), on('depth', 'edit'), 'run'],
     ['I on a picture’s page in 3D, which folds its panel', press('i'), on('depth', 'edit'), 'inspector'],
     ['Shift+P in the library', press('P', { shiftKey: true }), on('library'), 'library'],

@@ -61,7 +61,8 @@ export const APP_COMMANDS = [
   { id: 'redo', title: '重做', category: '通用', effect: 'edit', when: 'scope.edit' },
   { id: 'escape', title: '退出或取消选择', category: '通用', effect: 'read' },
   { id: 'openDepth', title: '聚焦所选图片', category: '聚焦', effect: 'read' },
-  { id: 'focusUse', title: '设为当前', category: '聚焦', effect: 'edit', when: 'scope.edit' },
+  { id: 'focusCard', title: '选择第 1–9 张卡片', category: '聚焦', effect: 'read' },
+  { id: 'focusUse', title: '设为当前或打开', category: '聚焦', effect: 'edit', when: 'scope.edit' },
   { id: 'previousStep', title: '上一个步骤', category: '编辑', effect: 'read' },
   { id: 'nextStep', title: '下一个步骤', category: '编辑', effect: 'read' },
   { id: 'putToolAway', title: '完成', category: '编辑', effect: 'read' },
@@ -157,6 +158,7 @@ export const APP_KEYBINDINGS = [
   bind('redo', ['Shift+Mod+Z', 'Mod+Y'], 'canvas || depth'),
   bind('escape', ['Escape'], 'canvas || depth || edit || library || selection || review'),
   bind('openDepth', ['Enter'], 'selection && !edit'),
+  bind('focusCard', ['1', '2', '3', '4', '5', '6', '7', '8', '9'], 'depth'),
   bind('focusUse', ['Enter'], 'depth'),
   // Brackets, as image editors move a layer up and down with them; ⌥←/→ stay with the camera's history.
   // The arrows go along the states, as they go through a picture's results on the canvas.

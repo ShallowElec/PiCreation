@@ -287,7 +287,11 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   )
 
   // The keys and the wheel of the 3D view.
-  const focusKeys = looking && !review ? focusKeysOf(focus, mayEdit) : null
+  const focusFrame = useRef(focus?.frame)
+  focusFrame.current = focus?.frame
+  const { openInput: goToInput } = edit
+  const openInput = useCallback((node: string) => goToInput(node, focusFrame.current?.to(view.viewport) ?? view.camera), [goToInput, view])
+  const focusKeys = looking && !review ? focusKeysOf(focus, mayEdit, openInput) : null
   const focusKeysRef = useRef(focusKeys)
   focusKeysRef.current = focusKeys
   const focusStep = useCallback((by: -1 | 1) => focusKeysRef.current?.step(by), [])
@@ -951,6 +955,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                   leaving={!!editing && !editing.focused}
                   kinds={steps}
                   review={cardActions.review}
+                  openInput={openInput}
                 />
               )}
             </Mount>
