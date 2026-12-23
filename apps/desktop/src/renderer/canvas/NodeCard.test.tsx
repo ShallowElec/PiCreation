@@ -610,16 +610,20 @@ it('a picture whose model takes no prompt runs from its run button without askin
   expect({ asked: actions.askPrompt.mock.calls, ran: actions.run.mock.calls }).toEqual({ asked: [], ran: [['n1']] })
 })
 
-it('tells a lost check apart from a refusal without printing the raw exception or disabling generation', async () => {
+it.each([
+  ['the kernel’s own words where it has some', '插件「云平台」已停用', '未能预检：插件「云平台」已停用'],
+  ['no raw exception', 'ECONNRESET /private/file', '未能完成生成前检查，请检查引擎或平台连接。仍可尝试生成。'],
+])('tells a lost check apart from a refusal and leaves generation on, with %s', async (_, message, tip) => {
+  actions.run.mockClear()
   vi.useFakeTimers()
-  vi.spyOn(api, 'check').mockRejectedValue(new Error('ECONNRESET /private/file'))
+  vi.spyOn(api, 'check').mockRejectedValue(new Error(message))
   const page = mount(soloCard(storeWith(picture({ recipe: { ...recipe, prompt: '海边的灯塔' } }))))
   await page.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
   const run = page.tagged('button').find((a) => a.class === 'card2d-run')
   expect(page.text()).toContain('未能预检')
   expect(page.text()).not.toContain('无法生成')
-  expect(run?.['data-tip']).toBe('未能完成生成前检查，请检查引擎或平台连接。仍可尝试生成。')
+  expect(run?.['data-tip']).toBe(tip)
   await page.fire('click', 'card2d-run')
   expect(actions.run).toHaveBeenCalledWith('n1')
 })

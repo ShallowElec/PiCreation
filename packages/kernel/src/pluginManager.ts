@@ -102,6 +102,8 @@ const STATUS = z.enum(['running', 'completed', 'failed', 'unknown']) satisfies z
 
 /** Values returned by a plugin cross a process boundary, so their TypeScript declarations cannot make them safe here. */
 const COST = costSchema.passthrough()
+/** A field a result can do without: one that is not what it should be is left out, as what was made is paid for. */
+const spared = <T extends z.ZodType>(type: T) => type.optional().catch(undefined)
 const OUTPUT = z.discriminatedUnion('kind', [
   z
     .object({ kind: z.literal('image'), file: z.string(), mime: z.string(), width: z.number().finite(), height: z.number().finite() })
@@ -115,7 +117,7 @@ const OUTPUT = z.discriminatedUnion('kind', [
       height: z.number().finite(),
       duration: z.number().finite(),
       fps: z.number().finite(),
-      poster: z.string().optional(),
+      poster: spared(z.string()),
     })
     .passthrough(),
   z.object({ kind: z.literal('audio'), file: z.string(), mime: z.string(), duration: z.number().finite() }).passthrough(),
@@ -126,9 +128,9 @@ const CHECK_RESULT = z
 const MADE = z
   .object({
     outputs: z.array(OUTPUT),
-    seed: z.int().optional(),
-    cost: COST.optional(),
-    gpuSeconds: z.number().nonnegative().optional(),
+    seed: spared(z.int()),
+    cost: spared(COST),
+    gpuSeconds: spared(z.number().nonnegative()),
   })
   .passthrough()
 const PROGRESS = z
@@ -161,8 +163,15 @@ function checkedProgress(value: unknown): Progress | undefined {
   return parsed.success ? parsed.data : undefined
 }
 
-function isJobState(value: unknown): value is JobState {
-  return jsonBytes(value) !== undefined
+/** `value` as the JSON a job's state is kept as, which leaves out what JSON has no word for; undefined when it is none. */
+function jobState(value: unknown): JobState | undefined {
+  try {
+    const text = JSON.stringify(value) as string | undefined
+    return text === undefined ? undefined : (JSON.parse(text) as JobState)
+  } catch {
+    // A cycle, a BigInt or nesting too deep, as in `jsonBytes`: not JSON, which is the answer.
+    return undefined
+  }
 }
 
 /**
@@ -434,7 +443,8 @@ export class PluginManager {
                 return paid?.sending(cost.success ? cost.data : undefined)
               }
               if (kind === 'submitted') {
-                if (isJobState(value)) submitted(value)
+                const state = jobState(value)
+                if (state !== undefined) submitted(state)
                 else progressError = invalidBackendReply('提交状态')
                 return undefined
               }

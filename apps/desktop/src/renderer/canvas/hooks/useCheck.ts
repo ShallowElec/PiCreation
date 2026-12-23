@@ -4,6 +4,7 @@ import { currentResult, fitChange, inputEdges, placeOf, readImage, remakesSame, 
 import { chain, failedStep } from '@picreation/kernel/shared/steps'
 import { useEffect, useMemo, useState } from 'react'
 import type * as act from '../../actions'
+import { reason } from '../../actions/commands'
 import { api } from '../../bridge'
 import { modelName } from '../../labels'
 import { useEditSteps } from '../../registry'
@@ -17,7 +18,7 @@ export interface ModelCheck {
   pick: act.ModelPick
   model: string
   result: CheckResult
-  /** The call failed before the backend could give a verdict. */
+  /** The call failed before the backend could give a verdict; the result's reason says why where that is in words. */
   unavailable?: true
 }
 
@@ -66,7 +67,8 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
           const pick = picks[i]!
           const model = modelName(backend, library, { ...pick, refs: recipe.refs })
           if (s.status === 'fulfilled') return { pick, model, result: s.value }
-          return { pick, model, result: { ok: false }, unavailable: true }
+          const why = reason(s.reason)
+          return { pick, model, result: { ok: false, ...(/\p{Script=Han}/u.test(why) ? { reason: why } : {}) }, unavailable: true }
         })
         setResult({ key, checks })
       })

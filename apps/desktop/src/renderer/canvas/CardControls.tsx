@@ -1447,10 +1447,14 @@ function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance 
   const input = quiet ? null : cardInputIssue(backend, recipe, connectedSockets(doc, id))
   const answers = input || silent || quiet ? null : check
   const refused = answers?.find((c) => !c.unavailable && !c.result.ok)
+  const unasked = answers?.find((c) => c.unavailable)
   const refusal = refused
     ? { label: '无法生成', tip: `无法生成：${refused.result.reason || '引擎不支持当前参数，请检查模型设置。'}` }
-    : answers?.some((c) => c.unavailable)
-      ? { label: '未能预检', tip: '未能完成生成前检查，请检查引擎或平台连接。仍可尝试生成。' }
+    : unasked
+      ? {
+          label: '未能预检',
+          tip: unasked.result.reason ? `未能预检：${unasked.result.reason}` : '未能完成生成前检查，请检查引擎或平台连接。仍可尝试生成。',
+        }
       : undefined
   // Until the backends answer there is no estimate at all: a part of one, the cost a place is known to charge without
   // the time its check tells, would read as the whole.

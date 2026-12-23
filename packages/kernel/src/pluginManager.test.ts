@@ -448,6 +448,24 @@ describe('PluginManager', () => {
     ).rejects.toThrow(`引擎${part}返回的数据无效`)
   })
 
+  it('keeps what a plugin made, and the job it named, without the fields that are not what they should be', async () => {
+    const source = `export function activate(context) {
+  context.backends.register({ id: 'a', catalog: () => ${CATALOG}, onCatalog: () => {},
+    generate: async (_, job) => {
+      job.submitted({ id: 'paid', expires: undefined })
+      const outputs = [{ kind: 'image', file: 'made.png', mime: 'image/png', width: 20, height: 20 }]
+      return { outputs, seed: null, cost: { amount: -1, currency: 'USD' }, gpuSeconds: 'long' }
+    },
+  })
+}`
+    const { calls } = await start({ a: source })
+    const submitted = vi.fn()
+    const signal = new AbortController().signal
+    const made = await calls.generate('a', REQUEST, { credentials: {}, signal, progress: () => {}, submitted })
+    expect(made).toEqual({ outputs: [{ kind: 'image', file: 'made.png', mime: 'image/png', width: 20, height: 20 }] })
+    expect(submitted.mock.calls).toStrictEqual([[{ id: 'paid' }]])
+  })
+
   it('does not discard a valid paid output or its job state over a broken progress update', async () => {
     const source = `export function activate(context) {
   context.backends.register({ id: 'a', catalog: () => ${CATALOG}, onCatalog: () => {},
