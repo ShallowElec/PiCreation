@@ -917,6 +917,8 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     ...['-map', '0:v', '-c:v', 'copy'],
     ...(layers.length ? ['-filter_complex', mixOf(layers, cut, 1), '-map', '[mix]', '-c:a', audioEncoder!] : ['-an']),
     ...(embedded ? ['-map', `${1 + layers.length}:0`, '-c:s', options.format === 'mp4' ? 'mov_text' : 'webvtt'] : []),
+    // Those of a clip or a sound, with its names for them, are not the film's.
+    ...['-map_chapters', '-1'],
     // An MP4 takes a key of no known meaning, as the label's is, only with the second flag.
     ...(options.format === 'mp4' ? ['-movflags', options.label === undefined ? '+faststart' : '+faststart+use_metadata_tags'] : []),
     ...(options.label === undefined ? [] : ['-metadata', `AIGC=${options.label}`]),

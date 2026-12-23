@@ -1,4 +1,4 @@
-import { access, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { access, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -523,6 +523,21 @@ describe('real FFmpeg export', () => {
     const args = ['-loglevel', 'error', '-i', output, '-map', '0:s', '-f', 'srt', '-']
     await processes!.run({ name: 'captions', command: 'ffmpeg', args, onLine: (_, line) => read.push(line) })
     expect(read.join('\n').replaceAll('\u2060', '')).toContain('\n<music> C:\\new 1<2 & 3\n')
+  })
+
+  it.each(['mp4', 'webm'] as const)('takes nothing into %s of what a clip’s file says of itself, such as its chapters', async (format) => {
+    const [about, private_] = [join(directory, 'about'), join(directory, 'private.mp4')]
+    await writeFile(about, ';FFMETADATA1\ntitle=录音\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=500\ntitle=和妈妈的电话\n')
+    const inputs = ['-i', paths.get(a.asset)!, '-f', 'ffmetadata', '-i', about]
+    await make(['-loglevel', 'error', '-y', ...inputs, '-map', '0', '-map_metadata', '1', '-c', 'copy', private_])
+    const film = { cut: cut(a, b, voice), dir: join(directory, `private-${format}`), format, captions: 'none' } as const
+    const resolve = (asset: string) => (asset === a.asset ? private_ : paths.get(asset))
+    const { output } = await renderCut({ ...film, runtime: runtime(), resolve })
+    let said = ''
+    const args = ['-v', 'error', '-show_chapters', '-show_entries', 'stream=codec_type:format_tags', '-of', 'json', output]
+    await processes!.run({ name: 'ffprobe', command: 'ffprobe', args, onLine: (_, line) => (said += line) })
+    expect(JSON.parse(said)).toMatchObject({ chapters: [], streams: [{ codec_type: 'video' }, { codec_type: 'audio' }] })
+    expect(said).not.toMatch(/录音|电话/)
   })
 
   it('gives an MP4 that opens on a picture the sound of the clip after it, up to the end', async () => {
