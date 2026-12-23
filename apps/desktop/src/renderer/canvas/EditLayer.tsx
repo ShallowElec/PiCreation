@@ -63,6 +63,7 @@ import {
   insteadUpTo,
   isBusy,
   knownStepChecks,
+  lastStepChecks,
   queuedSteps,
   runningStep,
   staleCosts,
@@ -779,9 +780,21 @@ const runTipOf = (run: { blocked?: { tip: string } | undefined; costs?: Cost[] }
   run?.blocked?.tip ?? (run?.costs?.length ? `预计花费 ${run.costs.map(money).join(' + ')}` : undefined)
 
 /**
+ * What a press that runs picture `id`'s steps up to step `last` agrees to, in the panel of step `open`: none of their
+ * prices while one of them cannot run, as the button then says why and no price, though that may be mended by the run.
+ */
+function shownUpTo(store: Store, id: string, last: string, open = last): ShownPlaces {
+  const { doc, contributions, runs } = store.state
+  const p = readImage(doc.nodes[id])
+  const checks = lastStepChecks(contributions.entries, id)?.checks
+  if (p && checks && runTo(frames(p).links, checks, last, runs.get(id))?.blocked) return {}
+  return act.shownSteps(store, id, { open })
+}
+
+/**
  * Runs picture `id`'s steps up to step `step`, as 运行到这一步 does, once the page's own changes are in, as the last of
  * them may be what the steps lacked. Steps not checked as they are now, or that could not run then, are checked first,
- * which shows the person nothing: the run carries what they saw as they pressed (`shown`, from `shownSteps`). Answers why
+ * which shows the person nothing: the run carries what they saw as they pressed (`shown`, from `shownUpTo`). Answers why
  * the steps still cannot run, if so. Nothing while the step is current or off, or a run is under way.
  */
 async function runUpTo(store: Store, id: string, step: string, shown: ShownPlaces): Promise<{ tip: string } | undefined> {
@@ -800,7 +813,7 @@ async function runUpTo(store: Store, id: string, step: string, shown: ShownPlace
 
 /** Runs picture `id`'s steps up to step `step`, as Enter in the edit view asks; when they cannot run, it says why. */
 export async function applyStep(store: Store, id: string, step: string): Promise<void> {
-  const blocked = await runUpTo(store, id, step, act.shownSteps(store, id, { open: step }))
+  const blocked = await runUpTo(store, id, step, shownUpTo(store, id, step))
   if (blocked) toast(blocked.tip)
 }
 
@@ -1345,7 +1358,7 @@ function StepPanel({
   /** The change last sent from here, such as the text of a field a press on a run button took the focus from. */
   const sending = useRef<Promise<void>>(Promise.resolve())
   const runTill = (last: string) => {
-    const shown = act.shownSteps(store, id, { open: step.id })
+    const shown = shownUpTo(store, id, last, step.id)
     void sending.current.then(() => runUpTo(store, id, last, shown)).catch(act.failed)
   }
   // The model field's chooser names the model the step runs on, so the facts do not name it again.

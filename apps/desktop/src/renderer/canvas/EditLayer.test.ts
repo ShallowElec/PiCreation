@@ -1117,11 +1117,21 @@ it('Enter on a step that was up to date until its setting changed carries the pr
 })
 
 it.each([
-  ['运行 or 继续', (store: Store) => act.runSteps(store, 'p')],
-  ['重试', (store: Store) => act.retrySteps(store, stopped)],
-  ['运行到这一步 or Enter', (store: Store) => applyStep(store, 'p', 'c')],
-  ['生成 or 全部更新', (store: Store) => act.run(store, ['p'])],
-])('%s carries the price of the steps before one that could not run, as its sum counts, not of those after', async (_, press) => {
+  [
+    '运行 or 继续',
+    'the price of the steps before one that could not run, as its sum counts',
+    ['a'],
+    (store: Store) => act.runSteps(store, 'p'),
+  ],
+  ['重试', 'the price of the steps before one that could not run', ['a'], (store: Store) => act.retrySteps(store, stopped)],
+  ['生成 or 全部更新', 'the price of the steps before one that could not run', ['a'], (store: Store) => act.run(store, ['p'])],
+  [
+    '运行到这一步 or Enter',
+    'no price where a step up to it could not run, as it said only why',
+    [],
+    (store: Store) => applyStep(store, 'p', 'c'),
+  ],
+])('%s carries %s', async (_, __, carried, press) => {
   const steps = ['a', 'b', 'c'].map(xStep)
   const params = { ...unrun, steps }
   const document = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
@@ -1140,7 +1150,7 @@ it.each([
     ...run.mock.calls.map(([, options]) => options?.shown?.['p']),
     ...runSteps.mock.calls.map(([, , options]) => options?.shown),
   ]
-  expect(sent.map((shown) => Object.keys(shown ?? {}))).toEqual([['a']])
+  expect(sent.map((shown) => Object.keys(shown ?? {}))).toEqual([carried])
 })
 
 it('the buttons that run several steps say in their tip what those cost together', async () => {
