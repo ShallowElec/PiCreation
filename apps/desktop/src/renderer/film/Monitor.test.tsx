@@ -190,6 +190,21 @@ it('plays continuously across frames after React checks the mounted refs twice',
   expect(pause).not.toHaveBeenCalled()
 })
 
+it('stays on the last picture of a video that ends before its clip, which played there would begin again', async () => {
+  const source = { ...stored().clips[0]!.source!, duration: 1 }
+  const props = { cut: cutOf({ source }), onSeek: vi.fn(), onPause: vi.fn() }
+  const page = mount(<Monitor {...props} frame={30} playing={false} />)
+  const [play, times] = [vi.fn().mockResolvedValue(undefined), [] as number[]]
+  const pause = function (this: HTMLMediaElement) {
+    times.push(this.currentTime)
+  }
+  await page.fire('loadedmetadata', 'film-monitor-picture', {}, { play, pause, currentTime: 0 })
+  for (const frame of [30, 31, 32]) page.show(<Monitor {...props} frame={frame} playing />)
+  expect([play.mock.calls.length, new Set(times)]).toEqual([0, new Set([23 / 24])])
+  page.show(<Monitor {...props} frame={0} playing />)
+  expect(play).toHaveBeenCalledOnce()
+})
+
 it('seeks a paused video even when moving just one frame', async () => {
   const props = { cut: cut(), playing: false, onPause: vi.fn(), onSeek: vi.fn() }
   const page = mount(<Monitor {...props} frame={0} />)

@@ -2,7 +2,7 @@
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { audible, type PlayedCut } from '@picreation/kernel/shared/timeline'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject } from 'react'
-import { activeCaptions, activeSounds, activeVisuals, elapsedFrames, previewLength, soundSourceTime, visualSourceTime } from './playback'
+import { activeCaptions, activeSounds, activeVisuals, elapsedFrames, previewLength, soundSourceTime, visualSource } from './playback'
 import { MonitorAudio } from './monitorAudio'
 import './monitor.css'
 
@@ -91,14 +91,14 @@ export function Monitor({ cut, frame, playing, onSeek, onPause }: MonitorProps) 
   const syncMedia = useCallback(
     (at: number, run: boolean) => {
       const layers = activeVisuals(cut, at)
-      const align = (media: Media, time: number) => {
+      const align = (media: Media, time: number, runs = run) => {
         // A seek interrupts decoding. Let a playing source coast through small paint/decoder offsets.
-        const advancing = run && running.current.has(media)
+        const advancing = runs && running.current.has(media)
         if (advancing && media.seeking) return
         seekMedia(media, time, advancing ? Math.max(2 / cut.fps, 0.08) * media.playbackRate : 0.001)
       }
-      const transport = (media: Media) => {
-        if (!run) {
+      const transport = (media: Media, runs = run) => {
+        if (!runs) {
           media.pause()
           running.current.delete(media)
           return
@@ -125,8 +125,10 @@ export function Monitor({ cut, frame, playing, onSeek, onPause }: MonitorProps) 
         media.playbackRate = layer.clip.speed
         audio.current.set(media, layer.frozen ? 0 : layer.clip.volume, run)
         media.muted = !dialogue || layer.frozen
-        align(media, visualSourceTime(layer, at, cut.fps, layer.frozen))
-        transport(media)
+        // A video played at its end would begin again.
+        const { time, held } = visualSource(layer, at, cut.fps)
+        align(media, time, run && !held)
+        transport(media, run && !held)
       }
 
       const activeSound = new Map(activeSounds(cut, at).map(({ sound, volume }) => [sound.id, { sound, volume }]))

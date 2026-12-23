@@ -5,7 +5,8 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { OpenFilm } from '@picreation/kernel/shared/film'
-import { lengthText, type ShotLength } from '@picreation/kernel/shared/shotLength'
+import type { ShotRuns } from '@picreation/kernel/shared/followCut'
+import { lengthText } from '@picreation/kernel/shared/shotLength'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { PanelButton } from '../chrome/PanelButton'
 import * as icon from '../icons'
@@ -94,7 +95,7 @@ export function ScriptWorkspace({
   importOpen: boolean
   importedText: string
   linked(shotId: string): string | undefined
-  lengthOf(shot: StoryShot): ShotLength
+  lengthOf(shot: StoryShot): ShotRuns
   onChangeTitle(title: string): void
   onChangeScript(script: string): void
   onToggleFocus(): void

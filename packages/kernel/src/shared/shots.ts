@@ -3,10 +3,12 @@
  * them, and there is no other list. What the shot shows is worked out from them each time it is read, so the page, the
  * kernel and the agent tell the same, and a result that arrives is in the film by itself.
  */
-import type { NodeRecord, ProjectDocument } from '@picreation/core'
+import { equal, type NodeRecord, type ProjectDocument } from '@picreation/core'
+import { filmId, readFilm } from './film'
 import {
   inputEdges,
   kindOf,
+  NOTHING_OFFERED,
   readImage,
   setInMotion,
   shotPrompt,
@@ -17,7 +19,7 @@ import {
   type Recipe,
   type Result,
 } from './image'
-import { shotAt } from './shotPlaces'
+import { shotAt, shotNow } from './shotPlaces'
 import type { Output } from './steps'
 import type { FilmSource } from './timeline'
 
@@ -75,6 +77,15 @@ function shotCard(node: NodeRecord): ShotCard | null {
 const read = new WeakMap<NodeRecord, ShotCard | null>()
 const sorted = new WeakMap<Nodes, ReadonlyMap<string, ShotCard[]>>()
 
+function cardOf(node: NodeRecord): ShotCard | null {
+  let card = read.get(node)
+  if (card === undefined) read.set(node, (card = shotCard(node)))
+  return card
+}
+
+/** What the card `id` of a shot shows. */
+export const cardShows = (nodes: Nodes, id: string): FilmSource | undefined => (nodes[id] ? cardOf(nodes[id])?.source : undefined)
+
 /**
  * When a card came to its shot; for one that was not told, when its first result was made, and past any time for one
  * without. Its results come and go, so only the time it was told keeps its place.
@@ -88,11 +99,7 @@ const since = ({ p }: ShotCard) => p.shotSince ?? p.results[0]?.made?.at ?? Numb
 export function cardsOf(nodes: Nodes, shot: string): readonly ShotCard[] {
   let byShot = sorted.get(nodes)
   if (!byShot) {
-    const cards = Object.values(nodes).flatMap((node) => {
-      let card = read.get(node)
-      if (card === undefined) read.set(node, (card = shotCard(node)))
-      return card ?? []
-    })
+    const cards = Object.values(nodes).flatMap((node) => cardOf(node) ?? [])
     byShot = Map.groupBy(
       cards.sort((a, b) => since(a) - since(b)),
       ({ p }) => p.shotId!,
@@ -133,7 +140,8 @@ function awaited(doc: ProjectDocument, shot: string): ShotCard | undefined {
  */
 function asked(card: ShotCard | undefined, offering: Offering): number | undefined {
   const recipe = card?.p.recipe
-  if (recipe?.output !== 'video' || !offering.models.some(({ id }) => id === recipe.model)) return undefined
+  if (recipe?.output !== 'video') return undefined
+  if (offering !== NOTHING_OFFERED && !offering.models.some(({ id }) => id === recipe.model)) return undefined
   return takes(offering, recipe).duration ? recipe.duration : undefined
 }
 
@@ -154,9 +162,60 @@ export function askedSeconds(doc: ProjectDocument, shot: string, offering: Offer
   return asked(awaited(doc, shot), offering) ?? asked(showing, offering)
 }
 
-/** The shots that some card on the canvas is of, be it only a voice: without its shot it would be of none. */
-export const shotsWithCards = (nodes: Nodes): ReadonlySet<string> =>
-  new Set(Object.values(nodes).flatMap(({ params: { shotId } }) => (typeof shotId === 'string' ? [shotId] : [])))
+/** Every card of `shots`, its voices and sounds among them. */
+export const allCardsOf = (nodes: Nodes, shots: ReadonlySet<string>): NodeRecord[] =>
+  Object.values(nodes).filter(({ params: { shotId } }) => typeof shotId === 'string' && shots.has(shotId))
+
+/** The latest time a card came to its shot. The next one's is later, though the clock may have been set back. */
+export const latestSince = (nodes: Nodes): number =>
+  Object.values(nodes).reduce((latest, { params }) => Math.max(latest, Number(params['shotSince'] ?? 0)), 0)
+
+/**
+ * The nodes that `doc` has to hold otherwise for the cards of joined shots to be where the storyboards say, whoever joined
+ * them, kept one of them or undid that. Those of a shot that is gone are the joined shot's, after what that has and in the
+ * order they had, and it goes on showing its own. One that is there again has the card back that showed it, and counts as
+ * joined no more.
+ */
+export function joinsFollowed(doc: ProjectDocument, now: number): NodeRecord[] {
+  const { nodes } = doc
+  const records = readFilm(nodes).film.episodes.flatMap((episode) =>
+    episode.shots.flatMap((record) => (record.joined ? { episode, ...record, joined: record.joined } : [])),
+  )
+  if (!records.length) return []
+  const changed: Record<string, NodeRecord> = {}
+  const strays = Map.groupBy(Object.values(nodes), ({ params: { shotId } }) =>
+    typeof shotId === 'string' && !shotAt(nodes, shotId) ? shotId : undefined,
+  )
+  let since = latestSince(nodes)
+  for (const { episode, id, card: named, joined } of records) {
+    let shown = named
+    const left = joined.flatMap(({ shot, card }) => {
+      if (shotAt(nodes, shot)) {
+        const node = card === undefined ? undefined : nodes[card]
+        if (node?.params['shotId'] === id) changed[node.id] = { ...node, params: { ...node.params, shotId: shot } }
+        return []
+      }
+      const to = shotNow(episode, shot).id
+      const cards = shotAt(nodes, to) ? (strays.get(shot) ?? []) : []
+      const order = cardsOf(nodes, shot).map((one) => one.id)
+      if (cards.length) shown ??= shotShows(doc, id)?.card
+      for (const node of cards.toSorted((a, b) => order.indexOf(a.id) - order.indexOf(b.id))) {
+        since = Math.max(since + 1, now)
+        changed[node.id] = { ...node, params: { ...node.params, shotId: to, shotSince: since } }
+      }
+      const shows = card ?? shotShows(doc, shot)?.card
+      return { shot, ...(shows !== undefined && { card: shows }) }
+    })
+    if (shown === named && equal(left, joined)) continue
+    const record = nodes[filmId('shot', episode.id, id)]!
+    const { joined: _, ...params } = record.params
+    changed[record.id] = {
+      ...record,
+      params: { ...params, ...(shown !== undefined && { card: shown }), ...(left.length && { joined: left }) },
+    }
+  }
+  return Object.values(changed)
+}
 
 /** The card of shot `shot` to go to on the canvas: the one that shows it, else the first that has yet to be made. */
 export const cardOfShot = (doc: ProjectDocument, shot: string): string | undefined =>

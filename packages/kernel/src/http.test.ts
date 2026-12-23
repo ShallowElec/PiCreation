@@ -35,6 +35,7 @@ import {
   type Session,
   type Update,
 } from './shared/api'
+import { filmId } from './shared/film'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
 import type { MaterialsPage, MaterialsState } from './shared/materials'
 import { DEFAULT_NET } from './shared/prefs'
@@ -1504,7 +1505,12 @@ describe('a gateway naming the person a request is for', () => {
         ...picture('灯塔', await backendReady),
         results: [{ asset: `${'a'.repeat(64)}.png`, width: 64, height: 64 }],
         startedBy: { account: 'b', name: '小红' },
+        shotId: 's1',
       }
+      const words = { action: '灯塔', number: '', source: '', people: '', scene: '', sound: '', duration: '', references: '' }
+      const story = { title: '', script: '', shots: [{ id: 's1', ...words, imageIds: [] }] }
+      const film = { put: [{ id: filmId('story', 'episode-1'), params: story }], remove: [] }
+      await at(served.url, TOKEN, b, 'execute', { command: 'film.save', args: film })
       const create = { command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } }
       const made = ((await at(served.url, TOKEN, b, 'execute', create)).body as { result: { id: string } }).result.id
       const page = await openStream('tab-a', TOKEN, served.url.replace(/\/$/, ''), { 'x-picreation-principal': a })
@@ -1527,17 +1533,21 @@ describe('a gateway naming the person a request is for', () => {
         exists: async () => (await document()).nodes[made] !== undefined,
         results: async () => readImage((await document()).nodes[made])?.results.length,
         deleting: () => asA('execute', { command: 'node.delete', args: { ids: [made] } }),
+        takingOut: () => asA('execute', { command: 'shot.delete', args: { shots: ['s1'] } }),
+        replacing: () => asA('execute', { command: 'shot.replace', args: { episode: 'episode-1', shots: [] } }),
         removing: () => asA('execute', { command: 'image.removeResults', args: { id: made, assets: [`${'a'.repeat(64)}.png`] } }),
       }
     }
 
     it.each([
-      ['取消 keeps it', 'decline', { ok: false, code: 'declined' }, true],
-      ['删除 deletes it', 'accept', { ok: true }, false],
-    ] as const)('asks at their page a person deleting a picture someone else started: %s', async (_, action, outcome, stays) => {
-      const { page, answer, exists, deleting } = await othersPicture()
+      ['取消 keeps it', 'deleting', 'decline', { ok: false, code: 'declined' }, true],
+      ['删除 deletes it', 'deleting', 'accept', { ok: true }, false],
+      ['取消 keeps it with its shot', 'takingOut', 'decline', { ok: false, code: 'declined' }, true],
+      ['删除 deletes it with a shot table read over its own', 'replacing', 'accept', { ok: true }, false],
+    ] as const)('asks at their page a person deleting a picture someone else started: %s', async (_, by, action, outcome, stays) => {
+      const { page, answer, exists, ...ways } = await othersPicture()
       try {
-        const deleted = deleting()
+        const deleted = ways[by]()
         expect(await answer(action)).toBe('这是 小红 做的图，删除后他不能撤销')
         expect(await deleted).toMatchObject(outcome)
         expect(await exists()).toBe(stays)

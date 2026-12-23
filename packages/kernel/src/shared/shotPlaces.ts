@@ -52,3 +52,20 @@ export function shotPlaces(nodes: Nodes): ReadonlyMap<string, ShotPlace> {
 
 /** The shot `id` in the storyboard of its episode; undefined for one that is in none, such as one deleted since. */
 export const shotAt = (nodes: Nodes, id: string): ShotPlace | undefined => shotPlaces(nodes).get(id)
+
+/**
+ * The shot of `episode` that shot `id` is by now, as somebody joined it to another, and the card that showed it until then;
+ * `id` itself while a storyboard has it, or where nobody knows.
+ */
+export function shotNow({ story, shots }: Pick<Episode, 'story' | 'shots'>, id: string): { id: string; card?: string | undefined } {
+  const joins = shots.flatMap(({ id: to, joined = [] }) => joined.map((one) => ({ ...one, to })))
+  const joinOf = (shot: string) => joins.find((one) => one.shot === shot)
+  // In a file written by hand two shots can each be joined to the other, which leads back.
+  const past = new Set<string>()
+  let now = id
+  while (!past.has(now) && !story.shots.some((shot) => shot.id === now)) {
+    past.add(now)
+    now = joinOf(now)?.to ?? now
+  }
+  return { id: now, card: now === id ? undefined : joinOf(id)?.card }
+}
