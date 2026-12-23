@@ -125,6 +125,27 @@ it('a step kept on a model no longer offered can still pick the one model that c
   expect(onChange).toHaveBeenCalledWith({ model: 'birefnet' })
 })
 
+it.each([
+  ['the picture’s model, for a step that takes that', {}, {}, [{ model: 'SDXL', backend: '本机' }], '模型SDXL运行于本机'],
+  ['nothing while no engine is known to run it', {}, {}, [], ''],
+  ['the one model there is, at its one place', cutOut.data.settings, { model: 'birefnet' }, [], '模型BiRefNet运行于本机'],
+])('a step that leaves nothing of it to choose says in words what runs it: %s', (_, fields, values, runs, said) => {
+  const models = { ...offering, models: [cutter('birefnet', 'BiRefNet', 'local')] }
+  const page = mount(
+    <StepSettings
+      store={store(models)}
+      step={{ ...cutOut, data: { ...cutOut.data, settings: fields } }}
+      settings={values}
+      input={null}
+      check={{ id: 's', costs: [], runs }}
+      models={models}
+      {...typing}
+      onChange={() => undefined}
+    />,
+  )
+  expect([page.text(), page.said()]).toEqual([said, []])
+})
+
 /** What the form of a step with `fields` set to `values` sends once `press` is done on it. */
 async function sent(fields: object, values: Record<string, unknown>, press: (page: ReturnType<typeof mount>) => Promise<void>) {
   const onChange = vi.fn()

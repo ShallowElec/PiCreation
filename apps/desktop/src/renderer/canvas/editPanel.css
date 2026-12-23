@@ -186,15 +186,14 @@
   min-height: 34px;
 }
 
-/* Where there is nothing to choose, as tall as where there is. */
-.step-model > .field > .ui-chip {
-  box-sizing: border-box;
+/* Where there is nothing to choose, no box as if there were, on the same line. */
+.step-told {
   overflow: hidden;
-  width: 100%;
-  height: 34px;
-  padding: 0 11px;
-  border-radius: 8px;
+  color: var(--sr-t1);
   font-size: 13px;
+  line-height: 34px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .side-body .choice {

@@ -9,10 +9,9 @@ import type { EditStepContribution, StepField } from '@picreation/plugin-api'
 import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
 import { placeOf, placesOf } from '@picreation/kernel/shared/image'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
-import { ChevronDown, FlipAcross, FlipDown, Models, Quarter } from '../icons'
+import { ChevronDown, FlipAcross, FlipDown, Quarter } from '../icons'
 import { PluginMount } from '../plugins/PluginMount'
 import type { Store } from '../store'
-import { Chip as Badge } from '../ui/labels'
 import { PlaceChoice, TaskModelChoice } from './CardControls'
 import { Chip, Choice, Field, NumberField, Slider, Text } from './controls'
 import {
@@ -120,7 +119,8 @@ export function StepSettings({ step, ...props }: FormProps & { step: Contributio
 
 /**
  * The generated form: the words first where a part of the picture is marked, as they say what becomes of it, else the
- * fields as the plugin has them. What few people set, the seed and a border's numbers, waits folded under 更多参数.
+ * fields as the plugin has them, and then what runs a step that leaves nothing of that to choose. What few people set,
+ * the seed and a border's numbers, waits folded under 更多参数.
  */
 function StepForm({ step, ...props }: FormProps & { step: Omit<EditStepContribution, 'id'> }) {
   const { settings, onChange } = props
@@ -140,6 +140,7 @@ function StepForm({ step, ...props }: FormProps & { step: Omit<EditStepContribut
         ),
       )}
       {turning && <Turns turned={turned} onChange={onChange} />}
+      {!fields.some(([, f]) => f.type === 'model') && <RunsOn check={props.check} />}
       {(seed !== undefined || (pad !== undefined && props.area === undefined)) && (
         <details className="step-more">
           <summary>
@@ -250,6 +251,31 @@ function StepField({
   }
 }
 
+/** The models `check` says a step runs on, and where they run, in words; empty while no engine is known to run it. */
+const ranBy = (check: StepCheck | undefined): { takes: string; runs: string } => ({
+  takes: [...new Set(check?.runs?.map((r) => r.model))].join('、'),
+  runs: [...new Set(check?.runs?.map((r) => r.backend))].join('、'),
+})
+
+/** A field with nothing to choose: what it is, in words on the line its control would take. */
+const Told = ({ label, children }: { label: string; children: ReactNode }) => (
+  <Field label={label}>
+    <span className="step-told">{children}</span>
+  </Field>
+)
+
+/** What runs a step that has no model of its own to choose, as one that takes the picture's: 放大, say. */
+function RunsOn({ check }: Pick<FormProps, 'check'>) {
+  const { takes, runs } = ranBy(check)
+  if (!takes) return null
+  return (
+    <div className="step-model">
+      <Told label="模型">{takes}</Told>
+      <Told label="运行于">{runs}</Told>
+    </div>
+  )
+}
+
 /** The model a step runs on and, beside it, where it runs: with 自动, the ones its check says it takes. */
 function ModelFields({
   store,
@@ -261,19 +287,21 @@ function ModelFields({
   pick,
 }: Pick<FormProps, 'store' | 'check' | 'models'> & { title: string; task: string; id: string; pick(id: string): void }) {
   const able = taskRows(models, task)
-  const takes = [...new Set(check?.runs?.map((r) => r.model))].join('、')
-  const runs = [...new Set(check?.runs?.map((r) => r.backend))].join('、')
+  const { takes, runs } = ranBy(check)
   const name = id ? (models.models.find((m) => m.id === id)?.name ?? id) : takes || '自动'
   const at = id ? placeOf(models, id) : undefined
+  const places = placesOf(models, id)
+  // Its one place is still asked for where it is paid by the time.
+  const where = at !== undefined && places.length < 2 ? placeName(models, at).name : places.length ? undefined : runs
   // With one model able to run it, or none, and that one or 自动 kept, there is nothing to choose; a model kept that is
   // no longer offered keeps the menu, to go to the one that can run it or back to 自动.
   const fixed = able.length <= 1 && (id === '' || id === able[0]?.model.id)
   return (
     <div className="step-model">
-      <Field label={title}>
-        {fixed ? (
-          <Badge icon={<Models />}>{id ? name : (able[0]?.model.name ?? name)}</Badge>
-        ) : (
+      {fixed ? (
+        <Told label={title}>{id ? name : (able[0]?.model.name ?? name)}</Told>
+      ) : (
+        <Field label={title}>
           <Chip
             label={<span className="card2d-value">{name}</span>}
             title={id ? `${title}：${name}` : `${title}：自动${takes && `（${takes}）`}`}
@@ -281,9 +309,9 @@ function ModelFields({
           >
             {(close) => <TaskModelChoice store={store} task={task} model={id} pick={pick} close={close} />}
           </Chip>
-        )}
-      </Field>
-      {id && placesOf(models, id).length > 0 ? (
+        </Field>
+      )}
+      {where === undefined ? (
         <Field label="运行于">
           <Chip
             label={<span className="card2d-value">{at === undefined ? '选择位置' : placeName(models, at).name}</span>}
@@ -294,11 +322,7 @@ function ModelFields({
           </Chip>
         </Field>
       ) : (
-        runs && (
-          <Field label="运行于">
-            <Badge>{runs}</Badge>
-          </Field>
-        )
+        where && <Told label="运行于">{where}</Told>
       )}
     </div>
   )
