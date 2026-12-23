@@ -261,14 +261,22 @@ function ModelFields({
         {fixed ? (
           <Badge icon={<Models />}>{id ? name : (able[0]?.model.name ?? name)}</Badge>
         ) : (
-          <Chip label={name} title={id ? `${title}：${name}` : `${title}：自动${takes && `（${takes}）`}`} wide>
+          <Chip
+            label={<span className="card2d-value">{name}</span>}
+            title={id ? `${title}：${name}` : `${title}：自动${takes && `（${takes}）`}`}
+            wide
+          >
             {(close) => <TaskModelChoice store={store} task={task} model={id} pick={pick} close={close} />}
           </Chip>
         )}
       </Field>
       {id && placesOf(models, id).length > 0 ? (
         <Field label="运行于">
-          <Chip label={at === undefined ? '选择位置' : placeName(models, at).name} warn={at === undefined} wide>
+          <Chip
+            label={<span className="card2d-value">{at === undefined ? '选择位置' : placeName(models, at).name}</span>}
+            warn={at === undefined}
+            wide
+          >
             {(close) => <PlaceChoice store={store} model={id} tier="" close={close} />}
           </Chip>
         </Field>

@@ -428,10 +428,10 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   }, [store, inDepth, inLibrary, anySelected, inEdit, inMask, inReview, inCompare])
   useKeepSelection(store, selected, byId)
   // The header stays on the canvas tab while the picture is open.
-  const [editedNode, editedStep] = [editing?.node ?? null, page?.at.card ?? null]
+  const [editedNode, looked] = [editing?.node ?? null, page?.at.card ?? null]
   useLayoutEffect(() => {
-    store.set({ edited: editedNode === null ? null : { node: editedNode, step: editedStep } })
-  }, [store, editedNode, editedStep])
+    store.set({ edited: editedNode === null ? null : { node: editedNode, step: looked } })
+  }, [store, editedNode, looked])
   const keymap = useKeymap(store)
   const context = useWhenContext(store)
   const keys = keyHandlers({
@@ -922,7 +922,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 view={view}
                 tiers={tiers}
                 doc={doc}
-                runs={runs}
+                run={page?.making}
+                state={looked}
                 backend={backend}
                 items={items}
                 cards={cards}
@@ -951,6 +952,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                   doc={doc}
                   focus={focus}
                   shown={focused?.frame}
+                  run={page?.making}
                   open={looking}
                   leaving={!!editing && !editing.focused}
                   kinds={steps}

@@ -448,6 +448,57 @@ it('shows a running step’s percent and remaining time, with one stop action', 
   expect(page.said().filter((name) => name === '停止')).toHaveLength(1)
 })
 
+const onStep: RunState = { node: 'p', state: 'running', kind: 'steps', progress: 0.5, preview: 2, step: { id: 's', index: 0, count: 1 } }
+const onPicture: RunState = { node: 'p', state: 'running', kind: 'generate', progress: 0.5, preview: 2 }
+it.each<[string, string | null, RunState, string, boolean]>([
+  ['a step while 原图 is looked at', null, onStep, '50% 局部重绘', false],
+  ['the step looked at', 's', onStep, '50% 局部重绘', true],
+  ['原图 while a step is looked at', 's', onPicture, '50% 原图', false],
+  ['原图, looked at', null, onPicture, '50% 原图', true],
+])('shows what is being made in its own card, and over the picture only when it is looked at: %s', async (_, state, run, card, over) => {
+  const { page, at } = await open({ state, run, made: true, outputs: { s: ran(paint({ text: '金色' })) }, checks: [check()] })
+  const faces = page.tagged('img').filter((i) => i.src?.includes('previews/'))
+  expect(page.said()).toContain(card)
+  expect(faces).toHaveLength(1)
+  expect(at()!.making !== undefined).toBe(over)
+})
+
+it('keeps what is being made off the state held up to compare', async () => {
+  const { page, at } = await open({ run: onStep, outputs: { s: ran(paint({ text: '金色' })) }, checks: [check()] })
+  await page.settle(() => void at()!.do.compare(0))
+  expect([at()!.held, at()!.making]).toEqual(['原图', undefined])
+})
+
+it('names the state held up in the corner of the picture, though its page begins below the window’s top', () => {
+  const page = mount(<HeldName view={new View()} at={() => ({ x: 164, y: 112 })} name="原图" />)
+  expect(page.styleOf('edit-held')).toMatchObject({ '--x': '164px', '--y': '60px' })
+})
+
+it('brings the card of the state looked at back to the middle of a row that gets another width', async () => {
+  const sized: (() => void)[] = []
+  const row = { clientWidth: 0, scrollTo: vi.fn() }
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(told: () => void) {
+        sized.push(told)
+      }
+      observe(el: { childNodes: object[] }) {
+        Object.assign(el, row)
+        Object.defineProperty(el, 'clientWidth', { get: () => row.clientWidth })
+        Object.assign(el.childNodes.at(-1)!, { offsetLeft: 500, offsetWidth: 84 })
+      }
+      disconnect = () => undefined
+    },
+  )
+  await open({ checks: [check()] })
+  for (const width of [600, 400]) {
+    row.clientWidth = width
+    for (const told of sized) told()
+  }
+  expect(row.scrollTo.mock.calls).toEqual([[{ left: 242 }], [{ left: 342 }]])
+})
+
 it('does not put a generation failure on an edit step', async () => {
   const { page } = await open({ checks: [check()], run: failed({ kind: 'generate', message: '生成失败' }) })
   expect(page.text()).not.toContain('生成失败')

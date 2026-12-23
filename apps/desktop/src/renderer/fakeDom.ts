@@ -28,6 +28,15 @@ afterEach(() => {
 function stubFrames(): void {
   if (!('requestAnimationFrame' in globalThis)) vi.stubGlobal('requestAnimationFrame', () => 0)
   if (!('cancelAnimationFrame' in globalThis)) vi.stubGlobal('cancelAnimationFrame', () => undefined)
+  // Nor does a size ever change.
+  if (!('ResizeObserver' in globalThis))
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe = () => undefined
+        disconnect = () => undefined
+      },
+    )
 }
 
 stubFrames()
@@ -56,6 +65,9 @@ class FakeNode {
   }
   get ownerDocument() {
     return document
+  }
+  get parentElement() {
+    return this.parentNode
   }
   get tagName() {
     return this.nodeName

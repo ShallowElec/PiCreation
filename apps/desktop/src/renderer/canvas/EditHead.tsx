@@ -8,6 +8,7 @@ import { Back, BeforeAfter, Cube, Flat, IconButton, Minus, Plus, Viewfinder } fr
 import { useKeyOf } from '../registry'
 import type { Store } from '../store'
 import { zoomAt, type Point } from './camera'
+import { PAGE_TOP } from './editPage'
 import type { EditPage } from './hooks/useEditPage'
 import { useView, type View } from './view'
 
@@ -86,12 +87,12 @@ export function EditHead({
   )
 }
 
-/** The name of the state held up to compare, at the top left of the picture, or of what of it is on screen (`at`). */
+/** The name of the state held up to compare, in the top left corner of the picture, which stands at `at` in the window. */
 export function HeldName({ view, at, name }: { view: View; at(): Point | null; name: string }) {
   useView(view, (v) => v.camera)
   const { x, y } = at() ?? { x: 0, y: 0 }
   return (
-    <span className="edit-held" role="status" style={{ '--x': `${x}px`, '--y': `${y}px` } as CSSProperties}>
+    <span className="edit-held" role="status" style={{ '--x': `${x}px`, '--y': `${y - PAGE_TOP}px` } as CSSProperties}>
       {name}
     </span>
   )

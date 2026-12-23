@@ -7,7 +7,7 @@
 import type { NodeRecord } from '@picreation/core'
 import { NoiseVeil } from '@picreation/starry'
 import { memo, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
-import { assetUrl, previewUrl, thumbUrl, type RunState } from '@picreation/kernel/shared/api'
+import { assetUrl, previewUrl, thumbUrl } from '@picreation/kernel/shared/api'
 import { shownResult, type ImageParams, type Socket } from '@picreation/kernel/shared/image'
 import { resultsOf } from '@picreation/kernel/shared/steps'
 import { steppedWidth } from '@picreation/kernel/shared/thumbs'
@@ -15,7 +15,7 @@ import { duration } from '../motion'
 import type { Rect } from './camera'
 import type { Frame } from './EditLayer'
 import type { Lod } from './lod'
-import { runLook } from './runLook'
+import type { RunningState } from './stepState'
 import type { Pulse } from './view'
 
 export interface NodeActions {
@@ -48,7 +48,10 @@ interface Props {
   node: NodeRecord
   p: ImageParams
   rect: Rect
-  run: RunState | undefined
+  /** The run that makes what it shows. */
+  run: RunningState | undefined
+  /** The state of it looked at, by its step; null for the picture as made. */
+  state: string | null
   selected: boolean
   /**
    * The camera's zoom as of when it last settled, roughly: a picture loads the narrowest thumbnail as wide as it is on
@@ -71,6 +74,9 @@ interface Props {
 
 /** While edit steps run, their noise veil stays thin enough for the picture they read to remain clear. */
 const STEP_VEIL = 0.35
+
+/** How much of the veil is left over the `n`th preview of the picture being made. */
+const thinned = (n: number): number => 0.25 + 0.55 * 0.75 ** (n - 1)
 
 /** Below this width on screen, in pixels, a video is too small for its scrubber and clock, and shows its poster still. */
 const CLIP_STILL_BELOW = 360
@@ -195,7 +201,7 @@ export function useDecodedSrc(asset: string | undefined, url: string | undefined
   return same ? shown.url : url
 }
 
-function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, pulse, dimmed, agent }: Props) {
+function ImageNodeView({ node, p, rect, run, state, selected, zoom, lod, show, quiet, pulse, dimmed, agent }: Props) {
   // Edited on its own, a picture is looked at closely and shows its full file.
   const thumb = show ? null : steppedWidth(rect.w * zoom, window.devicePixelRatio)
   const src = (asset: string) => (thumb ? thumbUrl(asset, thumb) : assetUrl(asset))
@@ -204,10 +210,9 @@ function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, p
   // What the picture's <img> shows: its result, unless a video plays it in Clip instead.
   const still = clip ? undefined : result?.asset
   const stillSrc = useDecodedSrc(still, still && src(still))
-  const look = run && runLook(run)
-  const busy = look === 'running' || look === 'queued'
-  // What the picture shows while its steps run is what the next step reads: those done so far are stored as they end.
-  const stepping = busy && run?.kind === 'steps'
+  const busy = run !== undefined
+  // A step being made shows what it reads, or made last.
+  const stepping = !!run?.step
   const turn = show?.turn
   const quarterTurn = !!turn && Math.abs(turn.rotate) % 180 === 90
   // A quarter turn needs a box whose sides are swapped before it turns: otherwise the browser stretches it to its
@@ -237,16 +242,18 @@ function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, p
           WebkitMaskRepeat: 'no-repeat',
         }
       : undefined
-  const preview = run?.state === 'running' ? run.preview : undefined
+  const preview = run?.preview
   const [hovered, setHovered] = useState(false)
   const imgRef = useRef<HTMLImageElement>(null)
   const veil = useRef<NoiseVeil | null>(null)
-  const seen = useRef<{ asset?: string; busy: boolean }>({ asset: result?.asset, busy })
+  const seen = useRef({ asset: result?.asset, busy, state })
   const [veiled, setVeiled] = useState(busy || !result)
   const quietRef = useRef(quiet)
   quietRef.current = quiet
   const steppingRef = useRef(stepping)
   steppingRef.current = stepping
+  const previewRef = useRef(preview)
+  previewRef.current = preview
 
   // A veil lives only while it is needed. Reusing one after hiding it left it blank under GPU compositing, so each
   // covering gets a fresh canvas.
@@ -258,6 +265,7 @@ function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, p
     if (quietRef.current) veil.current.freeze()
     veil.current.cover()
     if (steppingRef.current) veil.current.thin(STEP_VEIL, 0)
+    if (previewRef.current) veil.current.thin(thinned(previewRef.current), 0)
   }, [])
 
   useEffect(() => {
@@ -268,19 +276,20 @@ function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, p
   // The picture is covered in star-noise while it is made and develops out of it when it arrives.
   useEffect(() => {
     const before = seen.current
-    seen.current = { asset: result?.asset, busy }
+    seen.current = { asset: result?.asset, busy, state }
     if (busy || !result) setVeiled(true)
-    else if (before.busy && before.asset !== result.asset && veil.current)
+    // Another state looked at was not made just now.
+    else if (before.busy && before.state === state && before.asset !== result.asset && veil.current)
       void veil.current.develop(imgRef.current, duration('develop', 1800)).then(() => {
         // A new run may have started while the picture developed; its veil stays.
         if (!seen.current.busy) setVeiled(false)
       })
     else setVeiled(false)
-  }, [busy, result])
+  }, [busy, result, state])
 
   // Each preview thins the veil a little more, so the picture comes out of the noise as it is made.
   useEffect(() => {
-    if (preview) veil.current?.thin(0.25 + 0.55 * 0.75 ** (preview - 1), duration('develop', 600))
+    if (preview) veil.current?.thin(thinned(preview), duration('develop', 600))
   }, [preview])
 
   const currentLiked = !!p.results[p.current]?.liked
@@ -292,7 +301,7 @@ function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, p
 
   // Out of date or not, the picture edited shows at full strength: its row of states says which are not made yet.
   const shell = {
-    className: `node ${lod}${selected ? ' selected' : ''}${currentLiked ? ' is-liked' : ''}${busy ? ' busy' : ''}${look === 'failed' ? ' failed' : ''}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}${dimmed ? ' dimmed' : ''}${agent ? ' agent' : ''}`,
+    className: `node ${lod}${selected ? ' selected' : ''}${currentLiked ? ' is-liked' : ''}${busy ? ' busy' : ''}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}${dimmed ? ' dimmed' : ''}${agent ? ' agent' : ''}`,
     'data-node': node.id,
     style,
     onPointerEnter: () => setHovered(true),

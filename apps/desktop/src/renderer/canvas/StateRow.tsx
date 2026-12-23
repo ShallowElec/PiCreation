@@ -5,7 +5,7 @@
  * end only while something is out of date.
  */
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import { thumbUrl, type RunState } from '@picreation/kernel/shared/api'
+import { previewUrl, thumbUrl, type RunState } from '@picreation/kernel/shared/api'
 import { currentResult, readImage, remakesSame, stillOf, type ImageParams, type Result } from '@picreation/kernel/shared/image'
 import { failedStep, staleSteps, stepsOf, type Step } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
@@ -198,6 +198,7 @@ function States({ store, id, p, chosen, open, flush }: Parameters<typeof StateRo
   const { checks } = useStepChecks(store, id, p, kinds)
   const steps = stepsOf(p)
   const { links } = frames(p)
+  const preview = run?.state === 'running' && run.preview ? previewUrl(id, run.preview) : undefined
   const [running, queued, failed] = [runningStep(run), queuedSteps(links, run, same), failedStep(links, run)]
   const row = useRef<HTMLDivElement>(null)
   const { drag, start, moved } = useStepDrag(store, id, steps, row)
@@ -211,6 +212,7 @@ function States({ store, id, p, chosen, open, flush }: Parameters<typeof StateRo
         <StateCard
           name="原图"
           still={base && stillOf(base)}
+          preview={making ? preview : undefined}
           chosen={chosen === null}
           badge={
             making
@@ -238,6 +240,7 @@ function States({ store, id, p, chosen, open, flush }: Parameters<typeof StateRo
               step={step}
               name={stepName(kinds, step.kind)}
               still={stillFor(l)}
+              preview={running === step.id ? preview : undefined}
               waits={!l.used}
               chosen={chosen === step.id}
               badge={badge}
@@ -292,6 +295,7 @@ function StateCard({
   step,
   name,
   still,
+  preview,
   waits,
   chosen,
   badge,
@@ -305,6 +309,8 @@ function StateCard({
   step?: Step
   name: string
   still: string | undefined
+  /** While it is being made, how it looks so far. */
+  preview: string | undefined
   /** It has made nothing of the picture it reads yet. */
   waits?: boolean
   chosen: boolean
@@ -319,10 +325,15 @@ function StateCard({
 }) {
   const off = step?.on === false
   const card = useRef<HTMLDivElement>(null)
-  // The row alone scrolls: `scrollIntoView` to the middle would move whatever around it can.
+  // The row alone scrolls: `scrollIntoView` to the middle would move whatever around it can. A row that gets another width
+  // has another middle.
   useEffect(() => {
     const [at, row] = [card.current, card.current?.parentElement]
-    if (chosen && at && row) row.scrollTo({ left: at.offsetLeft - (row.clientWidth - at.offsetWidth) / 2 })
+    if (!chosen || !at || !row) return
+    // It tells the width it finds, too.
+    const sized = new ResizeObserver(() => row.scrollTo({ left: at.offsetLeft - (row.clientWidth - at.offsetWidth) / 2 }))
+    sized.observe(row)
+    return () => sized.disconnect()
   }, [chosen])
   return (
     <div
@@ -343,7 +354,7 @@ function StateCard({
         onPointerDown={onDragStart}
       >
         <span className="state-face">
-          {still && <img src={thumbUrl(still)} alt="" draggable={false} />}
+          {(preview ?? still) && <img src={preview ?? thumbUrl(still!)} alt="" draggable={false} />}
           {off ? (
             <span className="state-off" role="img" aria-label="已停用">
               <Off />

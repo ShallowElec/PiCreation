@@ -90,7 +90,8 @@ function layer(
       view={view}
       tiers={new CardTiers()}
       doc={store.state.doc}
-      runs={new Map()}
+      run={undefined}
+      state={null}
       backend={{ models: [], backends: [], runsOn: {} } as unknown as BackendInfo}
       items={pictures}
       cards={cards}

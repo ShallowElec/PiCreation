@@ -114,8 +114,8 @@
 .edit-page .edit-held {
   position: absolute;
   z-index: 2;
-  left: max(var(--x) + 10px, 106px);
-  top: max(var(--y) + 10px, 60px);
+  left: max(var(--x) + 12px, 106px);
+  top: max(var(--y) + 12px, 60px);
   padding: 4px 10px;
   border-radius: 8px;
   background: oklch(0.16 0.01 85 / 0.82);

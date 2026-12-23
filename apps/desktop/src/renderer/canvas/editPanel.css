@@ -74,10 +74,19 @@
   height: 36px;
 }
 
-/* The line over the button has a row of the foot to itself. */
-.side-panel > footer:has(> .edit-reason) {
+/* The line over the button has a row of the foot to itself, and values too long for one row go on to the next whole. */
+.edit-page > .side-panel > footer:has(> .edit-action, > .edit-actions, > .edit-reason) {
   flex-wrap: wrap;
-  row-gap: 10px;
+  gap: 10px 14px;
+}
+
+.edit-page > .side-panel > footer > .run-estimate {
+  flex: 0 1 auto;
+  gap: 14px;
+}
+
+.edit-page > .side-panel > footer .ui-stat-value {
+  white-space: nowrap;
 }
 
 .edit-reason {
@@ -171,8 +180,10 @@
 }
 
 .step-model .chip {
-  min-height: 34px;
+  display: flex;
+  align-items: center;
   justify-content: space-between;
+  min-height: 34px;
 }
 
 /* Where there is nothing to choose, as tall as where there is. */
@@ -214,7 +225,10 @@
 }
 
 .step-turns .chip {
+  display: flex;
+  align-items: center;
   justify-content: center;
+  gap: 6px;
   height: 34px;
   border-radius: 8px;
   background: var(--sr-s2);

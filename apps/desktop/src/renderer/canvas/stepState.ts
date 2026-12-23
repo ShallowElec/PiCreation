@@ -78,6 +78,9 @@ const stepWord = (link: Link): string => {
   return isChanged(link) ? '已改动' : '待更新'
 }
 
+/** A run under way. */
+export type RunningState = Extract<RunState, { state: 'running' }>
+
 export const isBusy = (run: RunState | undefined): boolean => run?.state === 'running' || run?.state === 'queued'
 
 /**
@@ -85,6 +88,13 @@ export const isBusy = (run: RunState | undefined): boolean => run?.state === 'ru
  * (`RunState.step`).
  */
 export const runningStep = (run: RunState | undefined): string | undefined => (run?.state === 'running' ? run.step?.id : undefined)
+
+/**
+ * Run `run` of a picture while it makes the picture's state `state`, a step by its id or null for the picture as made;
+ * none while it waits or makes another state, so that each state shows only what itself is made into.
+ */
+export const runMaking = (run: RunState | undefined, state: string | null): RunningState | undefined =>
+  run?.state === 'running' && (state === null ? makingFirst(run) : run.step?.id === state) ? run : undefined
 
 /** Whether `run` is making its picture, which the picture's edit steps that are on come after (`Session.generate`). */
 const makingFirst = (run: RunState | undefined): boolean => run?.state === 'running' && run.kind === 'generate' && !run.step

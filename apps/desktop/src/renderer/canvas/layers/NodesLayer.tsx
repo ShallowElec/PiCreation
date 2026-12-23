@@ -1,5 +1,5 @@
 import { stacked, type NodeRecord, type ProjectDocument } from '@picreation/core'
-import { assetUrl, type BackendInfo, type Contribution, type RunState } from '@picreation/kernel/shared/api'
+import { assetUrl, type BackendInfo, type Contribution } from '@picreation/kernel/shared/api'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import {
   connectBlocker,
@@ -24,6 +24,7 @@ import { lodOf, type CardTiers } from '../lod'
 import { MissingNode, NodeBoundary } from '../MissingNode'
 import { OtherCard, PictureCard, TextCard } from '../NodeCard'
 import { resolveNodeType } from '../nodeTypes'
+import type { RunningState } from '../stepState'
 import { useView, type Pulse, type View } from '../view'
 import { inputsByNode } from '../wires'
 
@@ -92,7 +93,8 @@ export function NodesLayer({
   view,
   tiers,
   doc,
-  runs,
+  run,
+  state,
   backend,
   items,
   cards,
@@ -120,7 +122,9 @@ export function NodesLayer({
   /** The tier each card is drawn at, which the recipe bar reads too. */
   tiers: CardTiers
   doc: ProjectDocument
-  runs: ReadonlyMap<string, RunState>
+  /** Of the picture being edited: the run that makes the state looked at, and that state (`ImageNode`). */
+  run: RunningState | undefined
+  state: string | null
   backend: BackendInfo
   items: readonly Picture[]
   cards: readonly { node: NodeRecord }[]
@@ -268,7 +272,8 @@ export function NodesLayer({
         node={node}
         p={p}
         rect={rect}
-        run={runs.get(id)}
+        run={run}
+        state={state}
         selected={selected.has(id)}
         zoom={settledZoom}
         lod={lodOf(rect.w * zoom, true)}

@@ -213,6 +213,7 @@ function scene(doc: ProjectDocument, look: string | null = null, session: Partia
         doc={doc}
         focus={focus}
         shown={shown}
+        run={undefined}
         open
         leaving={false}
         kinds={new Map()}

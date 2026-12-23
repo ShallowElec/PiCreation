@@ -38,7 +38,7 @@ import {
   type Placed,
   type ResultCard,
 } from './focus'
-import { stepName } from './stepState'
+import { stepName, type RunningState } from './stepState'
 import { useView, type View } from './view'
 
 /** A picture's 3D view as the canvas holds it: its cards, where they sit, the camera's way in, and the card chosen. */
@@ -174,6 +174,7 @@ export const FocusScene = memo(function FocusScene({
   doc,
   focus,
   shown: looked,
+  run,
   open,
   leaving,
   kinds,
@@ -185,6 +186,8 @@ export const FocusScene = memo(function FocusScene({
   focus: FocusView
   /** What the page shows of the picture (`editFrame`); none before it opens, when it is the picture as used. */
   shown: Frame | undefined
+  /** The run that makes what it shows (`runMaking`). */
+  run: RunningState | undefined
   open: boolean
   /**
    * The page lays the picture flat: the cards around it slide out of the window as the camera goes there, and slide back
@@ -199,7 +202,6 @@ export const FocusScene = memo(function FocusScene({
 }) {
   const { id, rect, cards, layout, chosen, choose, zoom } = focus
   const scene = useRef<HTMLDivElement>(null)
-  const run = useStore(store, (s) => s.runs.get(id))
   const backend = useStore(store, (s) => s.backend)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   // The clip the person paused, by its file: it plays in the view until paused, and another clip shown plays again.

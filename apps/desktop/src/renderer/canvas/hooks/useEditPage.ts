@@ -37,7 +37,7 @@ import {
   type StepDef,
 } from '../editPage'
 import { chooseMaskMode, type MaskMode } from '../MaskTool'
-import { isBusy } from '../stepState'
+import { isBusy, runMaking, type RunningState } from '../stepState'
 import { StepWriter, type Sending } from '../stepWriter'
 import type { Editing, EditingState } from './useEditMode'
 
@@ -66,6 +66,8 @@ export interface EditPage extends Place {
   held: string | null
   checks: StepChecks
   run: RunState | undefined
+  /** That run, while it makes the state the picture shows: no other state shows what is being made. */
+  making: RunningState | undefined
   writer: StepWriter
   do: EditActs
 }
@@ -275,10 +277,10 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
         const read = () => readImage(store.state.doc.nodes[page.node])
         const p = read()
         const made = p && !hasStep(p, step) && withTool(p, page, kinds, who).steps.find((s) => s.id === step)
-        if (made) {
-          const { documentId } = store.state
         // An object looked for where there is none leaves the part unmarked that the tool needs: there is no step to make.
         if (made && page.c && fieldBlocker(page.c.data, made.settings)) return
+        if (made) {
+          const { documentId } = store.state
           const outcome = await act.putStep(page.node, { by: who, after: page.step, step: made })
           if (!outcome.ok) return
           if (!(await store.received(documentId, outcome.rev))) {
@@ -333,12 +335,13 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
     inHand: hand !== null && (own || !held),
     ...(peek ? { peek } : {}),
   }
+  const at = pageOf(doc, place, kinds, isBusy(run))
   const page: EditPage = {
     ...place,
     node: id,
     doc,
     p,
-    at: pageOf(doc, place, kinds, isBusy(run)),
+    at,
     look,
     link,
     c,
@@ -348,6 +351,7 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
     held: heldName(p, look, kinds),
     checks,
     run,
+    making: held || peek ? undefined : runMaking(run, at.card),
     writer,
     do: acts,
   }
