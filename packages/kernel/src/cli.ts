@@ -312,6 +312,14 @@ const dataDir = worker
 const secret = adminSecret()
 const mcpUrl = (served: Server) => new URL('mcp', served.url).href
 
+/** Everything people and agents reach this process by. */
+const servers = new Set<Server>()
+const listen = async (...args: Parameters<typeof serve>): Promise<Server> => {
+  const opened = await serve(...args)
+  servers.add(opened)
+  return opened
+}
+
 // Taken before the kernel reads anything of the data folder, which a second kernel or worker would share.
 let unlock: () => Promise<void>
 try {
@@ -379,7 +387,7 @@ try {
       ? {}
       : {
           listen: (served: Kernel, host: string, port: number, remoteTls: TlsFiles | null, sharesOnly: boolean, nextFree: boolean) =>
-            serve(served, {
+            listen(served, {
               host,
               port,
               nextFree,
@@ -393,8 +401,12 @@ try {
     mcpLaunch: () => ({ url: mcpUrl(server), command: process.execPath, args: [fileURLToPath(import.meta.url)], dataDir }),
   })
   faults.log = (message) => kernel.log('error', message)
-  faults.last = () => kernel.saved().then(() => kernel.logged())
-  server = await serve(kernel, {
+  faults.last = () => {
+    // Nobody is told any more that a change is made, as this save may be past it.
+    for (const opened of servers) void opened.close().catch(() => undefined)
+    return kernel.saved().then(() => kernel.logged())
+  }
+  server = await listen(kernel, {
     host: values.host,
     port: Number(values.port),
     nextFree: values['next-free-port'],

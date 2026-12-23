@@ -54,6 +54,13 @@ it('tells the rejections of one place once a minute, with how often they came, a
 it.each([
   ['as soon as the last save is made', () => Promise.resolve(), 0],
   ['though the last save fails', () => Promise.reject(new Error('no room')), 0],
+  [
+    'though the last save cannot even begin',
+    () => {
+      throw new Error('no project')
+    },
+    0,
+  ],
   ['without a last save that takes longer than 5 s', () => new Promise(() => undefined), 5_000],
 ])('ends the process with 1 after an exception that nothing caught, %s', async (_, last, ms) => {
   const exit = start({ last })

@@ -65,8 +65,10 @@ export function catchFaults(sink: FaultSink, exit: (code: number) => void = exit
     if (ending) return
     ending = true
     const late = new Promise((resolve) => setTimeout(resolve, LAST_MS))
-    void Promise.race([sink.last?.().catch((failed: unknown) => sink.log(`could not make the last save: ${String(failed)}`)), late]).then(
-      () => exit(1),
-    )
+    // Not called right here, where an error it throws would end the process before anything is saved.
+    const last = Promise.resolve()
+      .then(() => sink.last?.())
+      .catch((failed: unknown) => sink.log(`could not make the last save: ${String(failed)}`))
+    void Promise.race([last, late]).then(() => exit(1))
   })
 }
