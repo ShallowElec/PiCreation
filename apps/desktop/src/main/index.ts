@@ -40,6 +40,7 @@ import { LocalKernel } from './localKernel'
 import { readLocalPort, saveLocalPort } from './localPort'
 import { pasteOnGesture, takeGesture, watchGestures } from './pasteGate'
 import { trackSessions } from './proxy'
+import { openOutside } from './outside'
 import { boundQuit } from './quitBound'
 import { asksToMove, mayMove, mayQuit, QUIT_CHOICES, QuitQuestion } from './quitGuard'
 import { agentTokenRequest, confirmAgentToken, ownAppImage, security, type AdminCalls } from './remote'
@@ -279,6 +280,13 @@ async function startKernel(token: string, asked: number): Promise<number> {
       else if (report.type === 'keychain') void answerKeychain(child, report)
       else if (report.type === 'proxy')
         proxies.apply(report.proxy).catch((error: unknown) => console.error('[proxy] could not apply the proxy:', error))
+    })
+    child.on('error', (error: NodeJS.ErrnoException) => {
+      console.error('[kernel]', error)
+      // One that never began gives no `exit`; one that a message did not reach is followed by it.
+      if (child.pid !== undefined) return
+      if (kernel === child) kernel = null
+      reject(new Error(`后台服务无法启动（${error.code}）`))
     })
     child.once('exit', (code, signal) => {
       if (kernel === child) kernel = null
@@ -615,7 +623,9 @@ async function openWindow(to: ServerEntry | null): Promise<void> {
     void localKernel.settle().catch((error: unknown) => console.error('[kernel] could not stop the kernel:', error))
     // A tunnel that closes for good, as for a changed host key, leaves a page that no longer answers: 本机 says why.
     const shown = at ?? to
-    servers.watch(shown, (error) => void fallBack(shown, error))
+    servers.watch(shown, (error) => {
+      fallBack(shown, error).catch((failure: unknown) => console.error('[window] could not go back to 本机:', failure))
+    })
   }
 }
 
@@ -689,7 +699,7 @@ async function load(opened: BrowserWindow, to: ServerEntry | null): Promise<void
   // A link the page opens, such as NVIDIA's driver page or the page of an engine this machine runs, goes to the user's
   // browser; the app never opens a web window.
   opened.webContents.setWindowOpenHandler(({ url }) => {
-    if (opensExternally(url, !to)) void shell.openExternal(url)
+    if (opensExternally(url, !to)) openOutside(url, opened)
     return { action: 'deny' }
   })
   opened.webContents.on('will-navigate', (event) => {
@@ -732,7 +742,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0 && started && !quitting) void openWindow(servers.list.current ?? null)
+  if (BrowserWindow.getAllWindows().length === 0 && started && !quitting) showWindow(servers.list.current ?? null)
 })
 
 /** Asks natively, on the window if there is one: on macOS the app goes on with it closed. Answers which button was chosen. */
@@ -788,7 +798,7 @@ const quitQuestion = new QuitQuestion({
   quit: () => app.quit(),
   hasWindow: () => BrowserWindow.getAllWindows().length > 0,
   openWindow: () => {
-    if (started) void openWindow(servers.list.current ?? null)
+    if (started) showWindow(servers.list.current ?? null)
   },
   log: (message) => console.error(`[quit] ${message}`),
 })
