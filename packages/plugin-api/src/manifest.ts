@@ -14,9 +14,9 @@ import { explainIssues } from './issues'
  * a model takes and keeps fixed and whether its engine opens it, an imported model's name and what an import left
  * unread, an exporter's recipe as text other tools read, the failure of a run too little GPU memory was free for,
  * models of several files offered as one download, a model file's header, the grid of a model's sizes, and the task
- * `camera-angle`.
+ * `camera-angle`. 0.7.3 adds whether an importer keeps what it reads.
  */
-export const API_VERSION = '0.7.2'
+export const API_VERSION = '0.7.3'
 
 const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const caretRange = /^\^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/

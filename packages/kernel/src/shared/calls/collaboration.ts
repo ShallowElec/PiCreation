@@ -37,6 +37,8 @@ export const peerItem = z.strictObject({
   kind: z.enum(['script', 'shot', 'text', 'position', 'cut']),
   name: z.string().max(256),
   value: z.string().max(100000),
+  /** The owner's app cannot read what is stored there: it has no value to show, and takes none. */
+  closed: z.boolean().optional(),
 })
 export type PeerItem = z.infer<typeof peerItem>
 

@@ -132,7 +132,7 @@ export function pictureEnd(cut: Cut): number {
 }
 
 /** Plans display ranges without giving excluded clips a hidden duration. */
-export function planClipRanges(cut: Cut): PlannedClipRange[] {
+export function planClipRanges(cut: Pick<Cut, 'clips'>): PlannedClipRange[] {
   let start = 0
   return cut.clips.map((clip) => {
     const end = start + (clip.excluded ? 0 : clip.frames)

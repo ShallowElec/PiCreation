@@ -1,9 +1,8 @@
 import { equal, type ProjectDocument } from '@picreation/core'
 import { IMAGE } from '@picreation/kernel/shared/image'
-import { FILM } from '@picreation/kernel/shared/nodeTypes'
-import { FIRST_EPISODE } from '@picreation/kernel/shared/film'
-import { STORY, storySchema, type StoryDraft, type StoryShot } from '@picreation/kernel/shared/story'
-import { useEffect, useMemo, useSyncExternalStore } from 'react'
+import { filmId, openFilm, readFilm } from '@picreation/kernel/shared/film'
+import { storySchema, type StoryDraft, type StoryShot } from '@picreation/kernel/shared/story'
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { send } from '../actions/commands'
 import { randomId } from '../bridge'
 import type { Point } from '../canvas/camera'
@@ -23,12 +22,12 @@ type DraftState = {
   error: string
 }
 
-function read(doc: ProjectDocument): DraftState {
-  const node = doc.nodes[STORY]
+function read(doc: ProjectDocument, id: string): DraftState {
+  const node = doc.nodes[id]
   const plan = { title: '', script: '', shots: [] }
   if (!node) return { plan, status: 'saved', error: '' }
   const result = storySchema.safeParse(node.params)
-  return node.type === STORY && result.success
+  return node.type === 'story' && result.success
     ? { plan: result.data, status: 'saved', error: '' }
     : { plan, status: 'conflict', error: '无法读取剧本' }
 }
@@ -42,28 +41,38 @@ function links(doc: ProjectDocument): Map<string, string> {
   return map
 }
 
-/** The script and board share a single writer. Keep edits made during a save until their own write has settled. */
+/** An episode's script and board share a single writer. Keep edits made during a save until their own write has settled. */
 class Writer {
   readonly store: Store
+  readonly episode: string
+  /** The record that holds the episode's script and shots. */
+  readonly id: string
   documentId: string
   state: DraftState
+  /** What the project holds as far as this page knows: anything else in `state` was typed here and is not saved. */
+  stored: StoryDraft
   base: number
   record: ProjectDocument['nodes'][string] | undefined
-  episode: unknown
   timer?: ReturnType<typeof setTimeout>
   saving: Promise<boolean> | null = null
   notify?: () => void
 
-  constructor(store: Store) {
+  constructor(store: Store, episode: string) {
     this.store = store
+    this.episode = episode
+    this.id = filmId('story', episode)
     this.documentId = store.state.documentId
     this.base = store.state.rev
-    this.record = store.state.doc.nodes[STORY]
-    this.episode = store.state.doc.nodes[FILM]?.params['activeEpisode']
-    this.state = read(store.state.doc)
+    this.record = store.state.doc.nodes[this.id]
+    this.state = read(store.state.doc, this.id)
+    this.stored = this.state.plan
   }
 
   snapshot = () => this.state
+
+  get settled() {
+    return this.state.plan === this.stored
+  }
 
   publish(state: DraftState) {
     this.state = state
@@ -73,12 +82,7 @@ class Writer {
   subscribe = (notify: () => void) => {
     this.notify = notify
     const sync = () => {
-      if (
-        this.state.status === 'saved' &&
-        (this.store.state.doc.nodes[STORY] !== this.record ||
-          this.store.state.documentId !== this.documentId ||
-          this.episode !== this.store.state.doc.nodes[FILM]?.params['activeEpisode'])
-      )
+      if (this.settled && (this.store.state.doc.nodes[this.id] !== this.record || this.store.state.documentId !== this.documentId))
         this.reload()
     }
     const stop = this.store.subscribe(sync)
@@ -93,10 +97,11 @@ class Writer {
   reload = () => {
     const { doc, rev } = this.store.state
     this.documentId = this.store.state.documentId
-    this.record = doc.nodes[STORY]
-    this.episode = doc.nodes[FILM]?.params['activeEpisode']
+    this.record = doc.nodes[this.id]
     this.base = rev
-    this.publish(read(doc))
+    const state = read(doc, this.id)
+    this.stored = state.plan
+    this.publish(state)
   }
 
   change = (next: StoryDraft | ((current: StoryDraft) => StoryDraft)) => {
@@ -115,7 +120,7 @@ class Writer {
   flush = (): Promise<boolean> => {
     clearTimeout(this.timer)
     if (this.saving) return this.saving
-    if (this.state.status === 'saved' || this.state.status === 'conflict') return Promise.resolve(this.state.status === 'saved')
+    if (this.settled || this.state.status === 'conflict') return Promise.resolve(this.settled)
     this.saving = this.save().finally(() => {
       this.saving = null
     })
@@ -132,21 +137,20 @@ class Writer {
     for (;;) {
       const { plan } = this.state
       if (!this.store.state.online) return this.fail('未连接，请重试')
-      const episode = this.store.state.doc.nodes[FILM]?.params['activeEpisode']
-      if ((episode ?? FIRST_EPISODE) !== (this.episode ?? FIRST_EPISODE)) return this.fail('剧集已切换', 'conflict')
-      const result = await send('story.save', episode ? { ...plan, episodeId: episode } : plan, undefined, this.base, this.documentId)
+      const result = await send('film.save', { put: [{ id: this.id, params: plan }], remove: [] }, undefined, this.base, this.documentId)
       if (!result.ok && result.code === 'stale') return this.fail('剧本已在其他窗口修改', 'conflict')
       // A disk error can occur after the project has already accepted and broadcast the edit.
       const { rev, doc } = this.store.state
       if (!result.ok) {
-        if (result.rev >= 0 && result.rev <= rev && equal(doc.nodes[STORY]?.params, plan)) this.base = result.rev
+        if (result.rev >= 0 && result.rev <= rev && equal(doc.nodes[this.id]?.params, plan)) this.base = result.rev
         return this.fail('保存失败，请重试')
       }
       if (!(await this.store.received(this.documentId, result.rev))) return this.fail('未连接，请重试')
-      this.record = this.store.state.doc.nodes[STORY]
+      this.record = this.store.state.doc.nodes[this.id]
       if (!equal(this.record?.params, plan)) return this.fail('剧本已在其他窗口修改', 'conflict')
       this.base = result.rev
-      if (plan !== this.state.plan) continue
+      this.stored = plan
+      if (!this.settled) continue
       this.publish({ plan, status: 'saved', error: '' })
       return true
     }
@@ -163,14 +167,21 @@ class Writer {
   }
 }
 
+/** The script and shots of the episode open on this page, and the film they are of. */
 export function useStory(store: Store) {
-  const writer = useMemo(() => new Writer(store), [store])
-  const state = useSyncExternalStore(writer.subscribe, writer.snapshot)
   const doc = useStore(store, (s) => s.doc)
+  const opened = useStore(store, (s) => s.opened)
+  const { film: stored } = useMemo(() => readFilm(doc.nodes), [doc])
+  const open = openFilm(stored, opened).activeEpisode
+  const [writer, setWriter] = useState(() => new Writer(store, open))
+  const state = useSyncExternalStore(writer.subscribe, writer.snapshot)
+  // An undo can open another episode, or take this one away: what was typed here stays on screen until it is saved.
+  if (writer.episode !== open && writer.settled) setWriter(new Writer(store, open))
+  const film = useMemo(() => openFilm(stored, { ...opened, episode: writer.episode }), [stored, opened, writer])
   const byShot = useMemo(() => links(doc), [doc])
   useEffect(() => {
     const guard = (event: BeforeUnloadEvent) => {
-      if (writer.state.status === 'saved') return
+      if (writer.settled) return
       if (writer.state.status === 'saving') void writer.flush()
       event.preventDefault()
       event.returnValue = true
@@ -180,6 +191,7 @@ export function useStory(store: Store) {
   }, [writer])
   return {
     ...state,
+    film,
     change: writer.change,
     flush: writer.flush,
     reload: writer.reload,

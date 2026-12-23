@@ -1,7 +1,6 @@
 import type { Session } from '@picreation/kernel/shared/api'
-import { emptyEpisode, emptyFilm, openEpisode, type Film, type FilmExport } from '@picreation/kernel/shared/film'
+import { emptyEpisode, filmEdit, filmPlace, readFilm, type Film, type FilmExport } from '@picreation/kernel/shared/film'
 import type { FilmJob } from '@picreation/kernel/shared/filmExport'
-import { FILM } from '@picreation/kernel/shared/nodeTypes'
 import { emptyCut } from '@picreation/kernel/shared/timeline'
 import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -61,14 +60,18 @@ const film = (exports: FilmExport[] = []): Film => {
     transitionFrames: 0,
     volume: 1,
   }
-  const cuts = [{ ...emptyCut('cut'), name: '初剪', clips: [clip] }]
-  return {
-    ...emptyFilm(),
-    activeEpisode: 'episode',
-    episodes: [{ ...emptyEpisode('episode', '第 1 集'), cuts, activeCut: 'cut', exports }],
-  }
+  const cuts = [{ ...emptyCut('cut'), name: '初剪', clips: [clip, { ...clip, id: 'ferry', name: '渡轮', source: record.video }] }]
+  return { ...readFilm({}).film, episodes: [{ ...emptyEpisode('episode', '第 1 集'), cuts, activeCut: 'cut', exports }] }
 }
-const documentOf = (params: Film) => ({ nodes: { [FILM]: { id: FILM, type: FILM, position: { x: 0, y: 0 }, params } }, edges: {} })
+const documentOf = (value: Film) => ({
+  nodes: Object.fromEntries(
+    filmEdit(readFilm({}).film, value, {}, 1).put.map(({ id, params }) => [
+      id,
+      { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params },
+    ]),
+  ),
+  edges: {},
+})
 const job = (over: Partial<FilmJob> = {}): FilmJob => ({
   id: 'render',
   kind: 'export',
@@ -89,15 +92,15 @@ const device = () => {
   return { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) }
 }
 
-/** A page of the owner's, loaded while the project's film job is `filmJob`: under way, unless it ended before. */
-function page(filmJob = job()) {
+/** A page of the owner's, loaded while the film job of the project in `dir` is `filmJob`: under way, unless it ended before. */
+function page(filmJob = job(), dir = '/projects/tide') {
   vi.spyOn(api, 'checkFilm').mockResolvedValue({ durationFrames: 48, errors: [], warnings: [] })
   vi.mocked(toast).mockClear()
   const session = {
     documentId: 'document',
     document: documentOf(film()),
     rev: 0,
-    project: { name: '潮汐来信', dir: '/projects/tide' },
+    project: { name: '潮汐来信', dir },
     runs: [],
     asks: [],
     plugins: { plugins: [] },
@@ -112,6 +115,20 @@ function page(filmJob = job()) {
   }
   return new Store(session as unknown as Session, { state: 'idle' })
 }
+
+it('stores a new rate in the cut alone, whose comments stay at their time', async () => {
+  const [store, commented] = [page(job({ state: 'done' })), film()]
+  const comment = { id: 'note', cutId: 'cut', created: 1, time: 0.5, text: '太暗', author: '导演', assignee: '', status: 'open' as const }
+  commented.episodes[0]!.reviews = [comment]
+  store.set({ doc: documentOf(commented) })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null })
+  const shown = mount(<FilmWorkspace store={store} />)
+  await shown.click('剪辑设置')
+  await shown.fire('change', '帧率', {}, { value: '48' })
+  expect(execute).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ args: { put: [expect.objectContaining({ id: 'cut/episode/cut' })], remove: [] } }),
+  )
+})
 
 type Shown = ReturnType<typeof mount>
 it.each<[string, (shown: Shown) => Promise<void>]>([
@@ -129,6 +146,16 @@ it.each<[string, (shown: Shown) => Promise<void>]>([
   expect(dialogs()).toEqual([])
   await shown.settle(() => store.set({ filmJob: job({ progress: 43 }) }))
   await shown.click('正在导出 43%')
+  await shown.click('取消')
+  expect(cancelFilm).toHaveBeenCalledWith('render')
+})
+
+it('says of an export that waits for others that it is queued, with no measure of it, and lets it be cancelled', async () => {
+  const cancelFilm = vi.spyOn(api, 'cancelFilm').mockResolvedValue(undefined)
+  const shown = mount(<FilmWorkspace store={page(job({ state: 'queued', progress: 0 }))} />)
+  await shown.click('排队中')
+  expect(shown.tagged('section').map((section) => section['aria-label'])).toContain('排队中')
+  expect(shown.tagged('span').filter((span) => span.role === 'progressbar')).toEqual([])
   await shown.click('取消')
   expect(cancelFilm).toHaveBeenCalledWith('render')
 })
@@ -187,6 +214,28 @@ it('tells of an export that failed while no page was open as the next one loads,
   expect(toast).not.toHaveBeenCalled()
 })
 
+it('offers whoever may edit a project on a server to detach a video’s sound', async () => {
+  const store = page(failed)
+  store.set({ server: { name: '书房', role: 'member' }, principal: { ...store.state.principal, scopes: ['view', 'edit'] } })
+  const shown = mount(<FilmWorkspace store={store} />)
+  await shown.click('渡轮，48 帧')
+  expect(shown.said()).toContain('分离音频')
+})
+
+it('does not tell again of the failures of two projects as the device goes from one to the other', () => {
+  const storage = device()
+  const tide = () => followExports(page(failed), storage)
+  const harbour = () => followExports(page({ ...failed, id: 'render-2' }, '/projects/harbour'), storage)
+  for (const opens of [tide, harbour]) {
+    opens()
+    expect(toast).toHaveBeenCalledOnce()
+  }
+  for (const opens of [tide, harbour]) {
+    opens()
+    expect(toast).not.toHaveBeenCalled()
+  }
+})
+
 it.each([
   ['a toast', null],
   ['the open dialog', {}],
@@ -210,23 +259,22 @@ it('tells of an export that the opening of another project ended once the page h
   expect([text, action]).toEqual(['导出「初剪」已中断', undefined])
 })
 
-/** 剪辑 opened at shot `focusShot`, with the shots s1, s3 and s8 cut in, three seconds of each. */
+/** 剪辑 opened at shot `focusShot`, with the shots s1, s3 and s8 cut in, three seconds of each, and a second episode. */
 function cutPage(focusShot: string) {
-  const shots = emptyFilm()
+  const shots = film()
   shots.episodes[0]!.cuts[0]!.clips = ['s1', 's3', 's8'].map((shotId) => ({ ...makePicture(24), shotId }))
+  shots.episodes.push(emptyEpisode('second', '第 2 集'))
   const store = page(job({ state: 'done' }))
   store.set({ doc: documentOf(shots), workspace: 'edit', focusShot })
   const shown = mount(<FilmWorkspace store={store} />)
-  return { store, shown, shots, playhead: () => shown.tagged('div').find((d) => d.role === 'slider')?.['aria-valuenow'] }
+  return { store, shown, playhead: () => shown.tagged('div').find((d) => d.role === 'slider')?.['aria-valuenow'] }
 }
 
 it('opens at the shot asked for once, and an episode opened again where its playhead was left', async () => {
-  const { store, shown, shots, playhead } = cutPage('s3')
+  const { store, shown, playhead } = cutPage('s3')
   const asked = playhead()
   await shown.click('下一个切点')
-  const other = openEpisode(shots, { title: '', script: '', shots: [] }, 'e2', '第 2 集').film
-  await shown.settle(() => store.set({ doc: documentOf(other) }))
-  await shown.settle(() => store.set({ doc: documentOf(shots) }))
+  for (const episode of ['second', 'episode']) await shown.settle(() => store.set({ opened: { episode, cuts: {} } }))
   expect([asked, playhead()]).toEqual([72, 144])
 })
 

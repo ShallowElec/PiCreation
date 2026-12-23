@@ -305,4 +305,15 @@ export class QuitQuestion {
     )
     return false
   }
+
+  /**
+   * Asks the same before the app ends to restart into an update. A yes is for this once, as a rollback can still be
+   * cancelled after it. False too while the question is open already: that one's answer decides.
+   */
+  async ask(): Promise<boolean> {
+    if (this.#answer) return false
+    const asking = this.#d.ask()
+    this.#answer = asking
+    return asking.finally(() => (this.#answer = null))
+  }
 }

@@ -128,6 +128,13 @@ export interface PersonPlugin {
   catalogs: { backend: string; catalog: BackendCatalog }[]
 }
 
+/** The FFmpeg on the worker's machine (`filmTools`): its program, its version, and the encoders it was built with. */
+export interface FilmTools {
+  path: string
+  version?: string
+  encoders?: string[]
+}
+
 /** What a kernel client starts from (`serverState`), as the admin does from `workerState`, which it may not call. */
 export interface ServerState extends Pick<WorkerState, 'backend'> {
   models: WorkerState['models']['models']
@@ -419,6 +426,12 @@ export const workerCalls = {
    * mirrors, tool folders). Local engines run only on the worker.
    */
   personPlugins: call('view').returns<PersonPlugin[]>(),
+  /**
+   * The worker's FFmpeg, downloaded first when it has none, which a kernel on its server works its project's film with
+   * itself: both run on one machine, where the clips are. Null while it still downloads after a minute, as a request
+   * waits no longer than its client does: it is asked for again. The path is the kernel's alone, and no page's.
+   */
+  filmTools: call('run').returns<FilmTools | null>(),
   /** Those of the SHA-256s given that the worker's file store holds, so the client sends only the others. */
   storeHas: call('run', z.array(z.string()).max(10_000)).returns<string[]>(),
   /**
