@@ -61,7 +61,7 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   const again = run?.state === 'failed' && run.kind === 'steps' && (run.code === 'expired' || run.request !== undefined)
   const priced = useStepsPrice(
     store,
-    toRun.map((l) => checks.checks.get(l.step.id)),
+    toRun.map((l) => (l.step.id === step.id ? weighed(check) : checks.checks.get(l.step.id))),
   )
   const price = undone ? { costs: [], free: true, rate: null } : priced
 
@@ -196,6 +196,13 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
       )}
     </PagePanel>
   )
+}
+
+/** `check` of the tool in hand as one that can run where only a setting is lacking: what it takes is told before that is set. */
+function weighed(check: StepCheck | undefined): StepCheck | undefined {
+  if (!check?.runs || check.cause !== undefined) return check
+  const { blocker: _, ...rest } = check
+  return rest
 }
 
 /** Whether the picture's run is of `step` alone, as a tool that works at once starts one with every change. */

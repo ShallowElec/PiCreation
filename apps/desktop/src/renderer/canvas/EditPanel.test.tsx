@@ -616,8 +616,10 @@ it('shows the checked estimate in the page footer before the step runs', async (
 })
 
 const PRICED = { seconds: 8, costs: [{ amount: 0.5, currency: 'USD' }] }
+const LACKING = check({ ...PRICED, blocker: '还没有提示词', runs: [{ model: 'M', backend: '本机' }] })
 it.each<[string, Setup, string | null]>([
   ['a step it has weighed', { checks: [check(PRICED)] }, '预计约 8 秒，US$0.50'],
+  ['a step that only lacks its words', { steps: [paint({ text: '' })], checks: [LACKING] }, '预计约 8 秒，US$0.50'],
   ['nothing for a step that cannot run yet', { checks: [check({ blocker: '还没有提示词' })] }, null],
   ['nothing before a step it has not weighed yet', { checks: 'asked' }, null],
 ])('says a price of %s, and no 免费 of what was not weighed', async (_, setup, price) => {

@@ -1,4 +1,5 @@
 import type { BackendInfo, Contribution, Session } from '@picreation/kernel/shared/api'
+import type { StepCheck } from '@picreation/kernel/shared/steps'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
@@ -104,6 +105,26 @@ it('a step’s 自动 model names the model its check says it runs on in its tip
     />,
   )
   expect(page.tagged('button').find((b) => b.class === 'chip')?.['data-tip']).toBe('模型：自动（RMBG）')
+})
+
+it.each<[string, StepCheck | undefined, BackendInfo['models'], boolean]>([
+  ['before its check answers, so that nothing moves as it does', undefined, offering.models, true],
+  ['not once that knows of none', { id: 's', costs: [] }, offering.models, false],
+  ['not while no model can do it', undefined, [], false],
+])('keeps a place for where 自动 runs %s', (_, check, models, kept) => {
+  const page = mount(
+    <StepSettings
+      store={store({ ...offering, models })}
+      step={cutOut}
+      settings={{ model: '' }}
+      input={null}
+      check={check}
+      models={{ ...offering, models }}
+      {...typing}
+      onChange={() => undefined}
+    />,
+  )
+  expect(page.text().includes('运行于')).toBe(kept)
 })
 
 it('where a step’s model runs is a chip of its own, whose menu tells the kernel the place chosen', async () => {

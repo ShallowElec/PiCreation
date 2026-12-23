@@ -194,7 +194,10 @@ export interface StepCheck {
    */
   cause?: StepCause
   output?: { width: number; height: number; duration?: number }
-  /** What its engine calls would cost, by currency. */
+  /**
+   * What its engine calls would cost, by currency. This, its time and who runs them are told of a step that only lacks a
+   * setting too, as far as they are known without it.
+   */
   costs: Cost[]
   /** About how long its engine calls would take, in seconds, one after another; left out when no check tells. */
   seconds?: number

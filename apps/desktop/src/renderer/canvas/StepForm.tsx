@@ -322,7 +322,8 @@ function ModelFields({
           </Chip>
         </Field>
       ) : (
-        where && <Told label="运行于">{where}</Told>
+        // Its place is kept until the first check answers, so nothing moves as that comes.
+        (where || (check === undefined && able.length > 0)) && <Told label="运行于">{where}</Told>
       )}
     </div>
   )
