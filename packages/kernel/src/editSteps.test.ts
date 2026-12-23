@@ -8,7 +8,7 @@ import { APP_MANIFEST } from './appManifest'
 import { ModelMissing } from './backend'
 import { codec, writePicture } from './codec'
 import { Contributions } from './contributions'
-import { EditSteps, type ContributedStep, type EditStepsDeps, type StepInput, type StepInvoke } from './editSteps'
+import { EditSteps, type ContributedStep, type EditStepsDeps, type StepInput, type StepHooks, type StepInvoke } from './editSteps'
 import type { StepRunScope } from './plugin-host/protocol'
 import type { InvokeOptions } from './pluginHost'
 import { RequestFolders } from './requestFolders'
@@ -724,7 +724,10 @@ describe('EditSteps.run', () => {
     const hooks = {
       signal: new AbortController().signal,
       progress: () => {},
-      store: storing(),
+      store: (...stored: Parameters<StepHooks['store']>) => {
+        did.push('stored')
+        return storing()(...stored)
+      },
       aside,
       origin: { actor: 'agent:a' as const },
     }
@@ -741,7 +744,12 @@ describe('EditSteps.run', () => {
     ['its plugin’s own spend', (cut, { spend: pay }, begun) => Promise.all([cut(), begun.then(() => pay!(spend))]), []],
     ['its plugin’s question', (cut, { aside }, begun) => Promise.all([cut(), begun.then(() => aside!(async () => 1))]), []],
   ])('stands aside to ask about %s once no engine works for the run', async (_, run, after) => {
-    expect(await asking('accept', run)).toEqual({ outcome: 'done', did: ['call', 'made', 'aside', 'back', ...after] })
+    expect(await asking('accept', run)).toEqual({ outcome: 'done', did: ['call', 'made', 'aside', 'back', ...after, 'stored'] })
+  })
+
+  it('takes what a step made, and goes on, only once a question its plugin did not wait for is answered', async () => {
+    const run: Doing = async (_, { aside }) => void aside!(() => new Promise((resolve) => setImmediate(resolve)))
+    expect(await asking('accept', run)).toEqual({ outcome: 'done', did: ['aside', 'back', 'stored'] })
   })
 
   it('ends a run whose question got a no, though its plugin would go on without', async () => {

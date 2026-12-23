@@ -51,7 +51,7 @@ export interface PluginCaller {
   account?: string
   /**
    * Aborts once nobody waits for the answer to that call any more: it was answered, cancelled or ran out of time. A
-   * spend made in it and still asked about then ends unasked, and one approved after spends nothing.
+   * question asked in it then ends as a no, a spend still asked about ends unasked, and one approved after spends nothing.
    */
   signal?: AbortSignal
 }
@@ -325,14 +325,15 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
           timeoutMs: z.int().positive().optional(),
         }),
       ]),
-      run: async ({ id, account, aside }, [question]) => {
+      run: async ({ id, account, aside, signal }, [question]) => {
         const own = asking.get(id) ?? new Set<AbortController>()
         const abort = new AbortController()
         asking.set(id, own.add(abort))
         try {
           const origin = { kind: 'plugin' as const, label: s.name(id) }
           const by = account === undefined ? {} : { account }
-          const ask = () => s.ask({ ...question, origin, scope: 'admin', ...by }, abort.signal)
+          const over = signal ? AbortSignal.any([abort.signal, signal]) : abort.signal
+          const ask = () => s.ask({ ...question, origin, scope: 'admin', ...by }, over)
           const answer = await (aside ? aside(ask) : ask())
           return answer.action === 'accept'
         } finally {

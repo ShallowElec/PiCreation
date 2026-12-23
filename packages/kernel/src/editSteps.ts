@@ -347,6 +347,8 @@ export class EditSteps implements StepRuns {
       const dir = await this.#d.requests.folder(prepared.plugin, 'step')
       const run = randomUUID()
       const ended = new AbortController()
+      /** Settles once the run is back from the last question it stood aside for. */
+      let back: Promise<unknown> = Promise.resolve()
       const scope: RunScope = {
         plugin: prepared.plugin,
         dir,
@@ -360,14 +362,14 @@ export class EditSteps implements StepRuns {
         room,
         origin: hooks.origin,
         before: Promise.resolve(),
-        aside: async (ask) => {
-          try {
-            return await (hooks.aside ? hooks.aside(ask) : ask())
-          } catch (error) {
+        aside: (ask) => {
+          const answered = (hooks.aside ? hooks.aside(ask) : ask()).catch((error: unknown) => {
             // It has no place in the queue to go on in, whatever the plugin makes of the refusal.
             ended.abort(error)
             throw error
-          }
+          })
+          back = answered.catch(() => undefined)
+          return answered
         },
       }
       const aside: Aside = (ask) => inTurn(scope, () => scope.aside(ask))
@@ -394,6 +396,8 @@ export class EditSteps implements StepRuns {
             })
           },
         })
+        // While a question the plugin did not wait for is open, the next step would work without a place in the queue.
+        await back
         scope.signal.throwIfAborted()
         const valid = validMade(made, dir)
         stored = true
