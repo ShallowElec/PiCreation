@@ -723,6 +723,20 @@ it.each<[string, string, Setup]>([
   expect(page.text()).not.toContain(word)
 })
 
+it.each<[string, string, number[]]>([
+  ['waits for the lost job of a step before it', 's', [1, 0]],
+  ['orders its own anew, whose lost job was of other words', 't', [0, 1]],
+])('the button pressed right after a key %s', async (_, step, calls) => {
+  executed().mockResolvedValue({ ok: true, rev: 0, result: null })
+  const wait = vi.spyOn(api, 'reconnect').mockResolvedValue(undefined)
+  const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const { page, later } = await open({ steps: LATER, state: 't', requests: [lost({ step })], checks: [check(), check({ id: 't' })] })
+  await page.type('提示词', '雪山')
+  await page.fire('click', 'edit-action')
+  await later()
+  expect([wait.mock.calls.length, run.mock.calls.length]).toEqual(calls)
+})
+
 it('says why a lost job cannot be waited for while its platform’s plugin is off', async () => {
   const { button } = await open({ checks: [check()], requests: [lost({ away: true })] })
   expect(button()).toMatchObject({ 'aria-disabled': true, 'data-tip': '已停用：「云平台」插件没有在运行' })

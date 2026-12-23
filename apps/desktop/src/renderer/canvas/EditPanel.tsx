@@ -58,7 +58,8 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   const undone = !page.own && link.fresh && !pending
   const toRun = undone ? [] : stepsToRun(links, { until: step.id, again: true })
   // A job one of them lost is waited for alone; those after it run once it is there, at the price the button then says.
-  const lost = useStore(store, (s) => (pending ? undefined : lostStep(s, page.node, toRun)))
+  // Its own is of what it was set to before a change on its way, which orders another.
+  const lost = useStore(store, (s) => lostStep(s, page.node, pending ? toRun.filter((l) => l.step.id !== step.id) : toRun))
   const again = useStore(store, (s) => ordersAgain(s, run)) && run?.kind === 'steps'
   // A run that stopped as a step costs more than the panel said asks that price, for it alone, of the next press.
   const stopped = run?.state === 'failed' ? toRun.find((l) => l.step.id === run.step?.id) : undefined
