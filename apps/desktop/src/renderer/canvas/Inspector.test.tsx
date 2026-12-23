@@ -2310,6 +2310,37 @@ it('offers the supported reference tier after a quality conflict without resubmi
   expect(execute.mock.calls).toEqual([[{ command: 'image.setRecipe', args: { id: 'n1', recipe: { tier: 'reference' } } }]])
 })
 
+it('a picture at a 质量 its model has none of shows the setting as 不支持, with the highest the model has one click away', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const page = mount(
+    inspector(storeWith([picture('n1', made({ model: 'half', tier: 'turbo' }))], [], leveled), { kind: 'picture', id: 'n1' }),
+  )
+  await page.settle()
+  const chip = page.tagged('button').find((b) => b['data-tip'] === '不支持：Half 没有质量「极速」')
+  expect([chip?.class, page.said().includes('极速不支持')]).toEqual(['chip warn', true])
+  await page.click('改为高质量')
+  expect(execute.mock.calls).toEqual([[{ command: 'image.setRecipe', args: { id: 'n1', recipe: { tier: 'high' } } }]])
+})
+
+it('全部生成 of pictures at a 质量 their model has none of offers the highest it has for all of them in one step', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const turbo = made({ model: 'half', tier: 'turbo' })
+  const page = mount(
+    inspector(storeWith([picture('a', turbo), picture('b', turbo)], [], leveled), {
+      kind: 'pictures',
+      ids: ['a', 'b'],
+      label: '已选 2 张',
+    }),
+  )
+  await page.settle()
+  await page.click('全部重新生成')
+  await page.click('改为高质量')
+  const high = (id: string) => ({ id, recipe: { tier: 'high' } })
+  expect(execute.mock.calls).toEqual([[{ command: 'image.setRecipes', args: { items: [high('a'), high('b')] } }]])
+})
+
 /** 参数网格 of a Base picture at 高 with models across and 质量 down, 最高 picked too, its model menu open. */
 async function modelByQuality() {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 5 })

@@ -53,13 +53,14 @@ import { Meter } from '../ui/meters'
  * Why a run cannot go now, as its tip says it (`blockedTip` where a state of the app's set names it), what a blocked run
  * button says in its estimate's place (`label`), and what fixes it: a credential to fill in, an engine or platform to
  * set up, another backend, or another model or value of the recipe, or the default model in its place, which the run
- * button's menu offers (`swap`), as for a workflow its server's owner declined; or nothing the person does, as for one
- * that waits for the owner (`wait`).
+ * button's menu offers (`swap`), as for a workflow its server's owner declined, or the highest 质量 of the model, for
+ * one it has none of (`tier`), offered there too; or nothing the person does, as for one that waits for the owner
+ * (`wait`).
  */
 export interface PlaceBlocker {
   reason: string
   label: string
-  fix: 'choose' | 'key' | 'engine' | 'model' | 'swap' | 'wait'
+  fix: 'choose' | 'key' | 'engine' | 'model' | 'swap' | 'tier' | 'wait'
   /** The plugin whose credential or engine it is. */
   plugin?: string
   /**

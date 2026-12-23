@@ -6,7 +6,7 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { Cost, MediaKind } from '@picreation/plugin-api'
-import { thumbUrl, type BackendInfo, type EnvInfo, type RunState } from '@picreation/kernel/shared/api'
+import { thumbUrl, type BackendInfo, type BackendModel, type EnvInfo, type RunState } from '@picreation/kernel/shared/api'
 import {
   connectedSockets,
   fitBlocker,
@@ -27,6 +27,7 @@ import {
   stillOf,
   sumCosts,
   takes,
+  unfitWords,
   wordsTaken,
   type Freshness,
   type ImageParams,
@@ -66,7 +67,7 @@ import {
 } from '../icons'
 import { mayContinue } from '../chrome/queue'
 import { machineCard } from '../chrome/settings/MachineBilling'
-import { modelTitle, tierName } from '../labels'
+import { bestTier, lacksTier, modelTitle, tierName, toTier } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { useKeyOf } from '../registry'
 import { awaitStart, StartMenu } from '../firstRun/start'
@@ -163,15 +164,17 @@ function runWidth(t: RunText, tight = false): number {
 /**
  * What a row too narrow for all its parts gives up, in turn, so that the run button's word is never cut: the button's
  * estimate, which its tip and the inspector's foot still say, as its gaps close (tight); then ⚙, whose panel the I key
- * still opens; then 比例 or 时长, then 质量, which the inspector holds. From ⚙ on (BARE), a row of two also moves the run
+ * still opens; then 比例 or 时长, then the word 不支持 of a 质量 the model has none of, whose colour and tip still say it,
+ * then 质量, which the inspector holds. From ⚙ on (BARE), a row of two also moves the run
  * button's 缺 N 项 to the first row.
  */
 const GIVING = [
-  { tight: false, gear: true, shape: true, tier: true },
-  { tight: true, gear: true, shape: true, tier: true },
-  { tight: true, gear: false, shape: true, tier: true },
-  { tight: true, gear: false, shape: false, tier: true },
-  { tight: true, gear: false, shape: false, tier: false },
+  { tight: false, gear: true, shape: true, off: true, tier: true },
+  { tight: true, gear: true, shape: true, off: true, tier: true },
+  { tight: true, gear: false, shape: true, off: true, tier: true },
+  { tight: true, gear: false, shape: false, off: true, tier: true },
+  { tight: true, gear: false, shape: false, off: false, tier: true },
+  { tight: true, gear: false, shape: false, off: false, tier: false },
 ]
 const BARE = 2
 
@@ -286,6 +289,12 @@ function declinedOf(state: Pick<State, 'backend' | 'doc'>, id: string): boolean 
   return model !== undefined && runBlocker(state.backend, model)?.fix === 'swap'
 }
 
+/** Whether picture `id` is at a 质量 its model has none of (`lacksTier`), whose way out its run button's menu holds. */
+function offTierOf(state: Pick<State, 'backend' | 'doc'>, id: string): boolean {
+  const recipe = readImage(state.doc.nodes[id])?.recipe
+  return !!recipe && unsupported(state.backend, recipe)?.fix === 'tier'
+}
+
 /**
  * What a run button whose word is `word` shows while `stop` keeps its run from going: a state, as 未安装 or 需密钥, is
  * a badge beside the word, which stays the verb the button is pressed for; 选择位置, which says what the press does,
@@ -315,15 +324,18 @@ function startsOf(state: Pick<State, 'backend' | 'doc'>, id: string): boolean {
 
 /**
  * Why the model `recipe` runs on cannot make it as it stands (`fitBlocker`), or take its values for the model's own
- * fields (`fieldsProblem`), as a run button says it: 不支持, which another model or value fixes; null when it can, and
- * while the backends are starting, as the kernel then waits to tell.
+ * fields (`fieldsProblem`), as a run button says it: 不支持, which another 质量 fixes where the model has none of its own,
+ * else another model or value; null when it can, and while the backends are starting, as the kernel then waits to tell.
  */
 export function unsupported(info: BackendInfo, recipe: Recipe): PlaceBlocker | null {
   const listed = listedModel(info, recipe.model)
   const why = info.starting
     ? null
     : (fitBlocker(info, recipe) ?? fieldsProblem(listed?.model, listed && currentValues(recipe)?.[listed.plugin]))
-  return why === null ? null : { reason: blockedTip('unsupported', why), label: BLOCKED.unsupported, fix: 'model' }
+  if (why === null) return null
+  const model = info.models.find((m) => m.id === recipe.model)
+  const fix = lacksTier(model, recipe.tier) ? 'tier' : 'model'
+  return { reason: blockedTip('unsupported', why), label: BLOCKED.unsupported, fix }
 }
 
 /**
@@ -389,7 +401,7 @@ function stopOf(store: Store, id: string): Stop | null {
 
 /**
  * How a stop is fixed where it shows: the 运行于 chooser opened, the model chooser opened, the run button's menu opened,
- * its 缺 N 项 or the way out of a declined workflow, the words asked for.
+ * its 缺 N 项 or the way out of a declined workflow or a 质量 the model has none of, the words asked for.
  */
 interface Fix {
   choose(): void
@@ -412,17 +424,17 @@ function openFix(store: Store, stop: Stop, fix: Fix): void {
 
 /**
  * Goes to what fixes `stop`: the 运行于 chooser, which `choose` opens, the model chooser, which `model` opens, the run
- * button's menu, which `lacking` opens, with the way out of a workflow its server's owner declined (DeclinedMenu) or,
- * while nothing at all can run, the ways to start (StartMenu), or the settings of the platform or engine, or the card of
- * the remote machine a workflow's engine is on; nowhere for a workflow that waits for its owner, as only the owner's
- * approval fixes it, or whose engine only the owner sees to. Nothing here changes the recipe: that is only ever a way
- * the person picks.
+ * button's menu, which `lacking` opens, with the way out of a workflow its server's owner declined (DeclinedMenu) or of
+ * a 质量 the model has none of (TierMenu) or, while nothing at all can run, the ways to start (StartMenu), or the
+ * settings of the platform or engine, or the card of the remote machine a workflow's engine is on; nowhere for a
+ * workflow that waits for its owner, as only the owner's approval fixes it, or whose engine only the owner sees to.
+ * Nothing here changes the recipe: that is only ever a way the person picks.
  */
 function openPlaceFix(store: Store, stop: PlaceBlocker, open: Pick<Fix, 'choose' | 'model' | 'lacking'>): void {
   if (stop.fix === 'wait') return
   if (stop.fix === 'choose') open.choose()
   else if (stop.fix === 'model') open.model()
-  else if (stop.fix === 'swap' || startsFrom(store.state.backend, stop)) open.lacking()
+  else if (stop.fix === 'swap' || stop.fix === 'tier' || startsFrom(store.state.backend, stop)) open.lacking()
   else jump(store, engineWay(stop))
 }
 
@@ -506,15 +518,18 @@ export function askNeeds(store: Store, id: string): void {
 
 /**
  * Whether the menu of the run button of pictures `ids` (one, or several selected) is open, its 缺 N 项, the way out of
- * a declined workflow (DeclinedMenu) or the ways to start (StartMenu), and how to open or close it. `holds` says this is
- * the run button the selection shows, which alone opens as the run key asks (`askNeeds`); every one hears the ask, so
- * none is left over for a button shown later. The menu closes once nothing lacks, none is declined and something can
- * run, so undoing what met the last need does not open it again by itself.
+ * a declined workflow (DeclinedMenu) or of a 质量 the model has none of (TierMenu), or the ways to start (StartMenu), and
+ * how to open or close it. `holds` says this is the run button the selection shows, which alone opens as the run key
+ * asks (`askNeeds`); every one hears the ask, so none is left over for a button shown later. The menu closes once
+ * nothing keeps them from running that it mends, so undoing what met the last need does not open it again by itself.
  */
 export function useNeeding(store: Store, ids: readonly string[], holds: boolean): readonly [boolean, (open: boolean) => void] {
   const [open, setOpen] = useState(false)
   const asked = useStore(store, (s) => s.needsAsked !== null && ids.includes(s.needsAsked))
-  const lacks = useStore(store, (s) => open && ids.some((id) => lacksOf(s, id) > 0 || declinedOf(s, id) || startsOf(s, id)))
+  const lacks = useStore(
+    store,
+    (s) => open && ids.some((id) => lacksOf(s, id) > 0 || declinedOf(s, id) || offTierOf(s, id) || startsOf(s, id)),
+  )
   useEffect(() => {
     if (!asked) return
     store.set({ needsAsked: null })
@@ -1072,6 +1087,47 @@ export const Value = ({ icon, children }: { icon?: ReactNode; children: ReactNod
   </>
 )
 
+/** The world px the word 不支持 adds to a chip, with the gap before it (canvas2d.css). */
+const OFF = 5 + textWidth(BLOCKED.unsupported, 12)
+
+/**
+ * A recipe's 质量 chip, on its card and in the inspector alike, `mixed` in its place where several pictures differ in
+ * it. One the model has none of (`lacksTier`) says 不支持 and why, so the setting that keeps the recipe from running is
+ * seen where it is changed; `bare`, on a card too narrow for that word, its colour and tip alone say it.
+ */
+export function TierChip({
+  model,
+  recipe,
+  mixed,
+  title = '质量',
+  bare = false,
+  set,
+}: {
+  model: BackendModel
+  recipe: Recipe
+  mixed?: string | undefined
+  title?: string
+  bare?: boolean
+  set(patch: Partial<Recipe>): void
+}) {
+  const word = mixed ?? tierName(recipe.tier, model)
+  const off = mixed === undefined && lacksTier(model, recipe.tier)
+  return (
+    <Chip
+      label={
+        <>
+          <Value>{word}</Value>
+          {off && !bare && <span className="card2d-warn">{BLOCKED.unsupported}</span>}
+        </>
+      }
+      title={off ? blockedTip('unsupported', unfitWords.tier(model.name, word)) : title}
+      warn={off}
+    >
+      {(close) => <TierItems model={model} recipe={recipe} mixed={mixed !== undefined} set={set} close={close} />}
+    </Chip>
+  )
+}
+
 /**
  * A recipe's 模型 chip, on its card and in the inspector alike: its model by name, opening the model picker. `shown`
  * opens and closes it from elsewhere too.
@@ -1197,7 +1253,7 @@ export function PanelButton({ store, id, solo, select }: { store: Store; id: str
 }
 
 /**
- * The control row: 张数, 模型, 运行于, 档位 (for a model that has tiers), 比例 or, for a video, 时长 (for a model that
+ * The control row: 张数, 模型, 运行于, 质量 (for a model that has several, or not the recipe's), 比例 or, for a video, 时长 (for a model that
  * takes it, `takes`), `settings`, and `run` at the end, which says `runText`. On a card too narrow for all of them in
  * one row, each part measured by what it says, it is two: 模型 and 运行于, then the rest. A row too narrow still gives
  * up parts in the order GIVING says.
@@ -1251,7 +1307,8 @@ export function ControlRow({
   const video = recipe.output === 'video'
   const unit = video ? '段' : '张'
   const placed = hasPlace(backend, recipe.model)
-  const tiered = !!model && model.tiers.length > 1
+  const off = lacksTier(model, recipe.tier)
+  const tiered = !!model && (model.tiers.length > 1 || off)
   const taken = takes(backend, recipe)
   const sized = video ? taken.duration : taken.size
   const shared = (
@@ -1272,11 +1329,6 @@ export function ControlRow({
     </span>
   )
   const tierWord = tierName(recipe.tier, model)
-  const tier = (
-    <Chip label={<Value>{tierWord}</Value>} title={`质量：${tierWord}`}>
-      {(close) => <TierItems model={model} recipe={recipe} set={set} close={close} />}
-    </Chip>
-  )
   // A video's length takes its shape's place on the card; ⚙ still changes its shape.
   const shapeWord = video ? `${recipe.duration} 秒` : shapeOf(recipe.width, recipe.height)
   const shape = video ? (
@@ -1303,11 +1355,12 @@ export function ControlRow({
   const shown = runText ?? longest
   const first = [PART.shared, placed && PART.shared]
   const tierWidth = tiered && chipWidth(tierWord)
+  const offWidth = off ? OFF : 0
   const shapeWidth = sized && chipWidth(shapeWord)
   const menu = typeof settings === 'function'
   const gearWidth = settingsText ? ICON + chipWidth(settingsText) : menu ? PART.menu : PART.more
   // The first row is laid out apart from the rest, so the second never borrows its leftover width.
-  const one = fits([...first, PART.count, tierWidth, shapeWidth, gearWidth, runWidth(longest)], w)
+  const one = fits([...first, PART.count, tierWidth && tierWidth + offWidth, shapeWidth, gearWidth, runWidth(longest)], w)
   const ways = GIVING.map((g, i) => ({ ...g, gear: g.gear || menu, apart: !one && !!apart && i >= BARE }))
   const room =
     ways.find((g) =>
@@ -1315,7 +1368,7 @@ export function ControlRow({
         [
           ...(one ? first : []),
           PART.count,
-          g.tier && tierWidth,
+          g.tier && tierWidth && tierWidth + (g.off ? offWidth : 0),
           g.shape && shapeWidth,
           g.gear && gearWidth,
           runWidth(g.apart ? { ...shown, badge: undefined } : shown, g.tight),
@@ -1331,7 +1384,7 @@ export function ControlRow({
         <>
           {count}
           {one && shared}
-          {tiered && room.tier && tier}
+          {tiered && room.tier && <TierChip model={model} recipe={recipe} title={`质量：${tierWord}`} bare={!room.off} set={set} />}
           {sized && room.shape && shape}
         </>,
       )}
@@ -1563,6 +1616,7 @@ export function RunSummary({
           {blocked.fix === 'swap' && (
             <DeclinedMenu store={store} anchor={warning} shown={needing} rows={[{ model: recipe.model, ids: [id] }]} />
           )}
+          {blocked.fix === 'tier' && <TierMenu store={store} anchor={warning} shown={needing} ids={[id]} />}
           {startsFrom(backend, blocked) && <StartMenu store={store} anchor={warning} shown={needing} />}
         </span>
       ) : input ? (
@@ -1737,9 +1791,12 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
   const first = runnable.length ? undefined : blocked[0]
   const stop = first === undefined ? null : stopOf(store, first)
   // A first one whose workflow its server's owner declined opens the way out of each declined one in place of 缺 N 项,
-  // and one that waits for an engine or a key while nothing can run, the ways to start.
-  const declined = stop !== null && stop !== 'lacking' && stop !== 'prompt' && !('input' in stop) && stop.fix === 'swap'
-  const starts = stop !== null && stop !== 'lacking' && stop !== 'prompt' && !('input' in stop) && startsFrom(backend, stop)
+  // one at a 质量 its model has none of, the highest in each such one, and one that waits for an engine or a key while
+  // nothing can run, the ways to start.
+  const place = stop !== null && stop !== 'lacking' && stop !== 'prompt' && !('input' in stop) ? stop : null
+  const declined = place?.fix === 'swap'
+  const offTier = place?.fix === 'tier'
+  const starts = startsFrom(backend, place)
   const at = useRef<HTMLSpanElement>(null)
   const rows = declined
     ? [
@@ -1767,7 +1824,7 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
           <ReadinessChip
             store={store}
             state={{ needs }}
-            shown={[needing[0] && !declined && !starts, needing[1]]}
+            shown={[needing[0] && !declined && !offTier && !starts, needing[1]]}
             pictures={(need) => lacking.filter((l) => l.needs.some((n) => JSON.stringify(n) === JSON.stringify(need))).map((l) => l.id)}
             onUse={() => void act.setRecipes(store, fills)}
           />
@@ -1785,6 +1842,7 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
           <span className="card2d-value">{label}</span>
         </button>
         {declined && <DeclinedMenu store={store} anchor={at} shown={needing} rows={rows} />}
+        {offTier && <TierMenu store={store} anchor={at} shown={needing} ids={blocked.filter((id) => offTierOf(store.state, id))} />}
         {starts && <StartMenu store={store} anchor={at} shown={needing} />}
       </span>
     </>
@@ -1878,6 +1936,7 @@ function RunButton({
   const stopped = useStopped(store, id)
   const lacking = needs && `缺 ${needs.needs.length} 项：补齐后才能生成`
   const declined = blocked?.fix === 'swap'
+  const offTier = blocked?.fix === 'tier'
   // A run that stops at a step says where, as the edit view's 运行 N 个步骤 does, so its time is not taken for all of them.
   const stops = stop ? `；「${stop.name}」${stop.tip}` : ''
   const tip = blocked?.reason ?? lacking ?? input ?? refusal?.tip ?? `${label}${estimateTip(estimated, unknownCost)}${stops} ${key('run')}`
@@ -1889,7 +1948,7 @@ function RunButton({
         className="card2d-run"
         aria-description={tip}
         data-tip={tip}
-        onClick={needs || declined || starts ? () => shown[1](true) : go}
+        onClick={needs || declined || offTier || starts ? () => shown[1](true) : go}
       >
         {label === '生成' ? <Generate /> : <Again />}
         {blocked?.fix !== 'choose' && !inputLabel && <span className="card2d-value">{label}</span>}
@@ -1908,6 +1967,7 @@ function RunButton({
         />
       )}
       {declined && model !== undefined && <DeclinedMenu store={store} anchor={at} shown={shown} rows={[{ model, ids: [id] }]} />}
+      {offTier && <TierMenu store={store} anchor={at} shown={shown} ids={[id]} />}
       {starts && <StartMenu store={store} anchor={at} shown={shown} />}
     </span>
   )
@@ -1942,6 +2002,62 @@ function DeclinedMenu({
             <SwapModel store={store} ids={ids} close={close} {...(put ? { put } : {})} />
           </div>
         ))
+      }
+    </RunMenu>
+  )
+}
+
+/**
+ * What the run button of pictures `ids` at a 质量 their model has none of opens: each model that lacks one, with the one
+ * way out, the highest 质量 it has in every such picture of it, as one step to undo. The recipes change only once that
+ * is picked.
+ */
+function TierMenu({
+  store,
+  anchor,
+  shown,
+  ids,
+}: {
+  store: Store
+  anchor: RefObject<HTMLElement | null>
+  shown: readonly [boolean, (open: boolean) => void]
+  ids: readonly string[]
+}) {
+  const doc = useStore(store, (s) => s.doc)
+  const backend = useStore(store, (s) => s.backend)
+  const recipes = ids.flatMap((id) => {
+    const recipe = readImage(doc.nodes[id])?.recipe
+    return recipe ? [{ id, recipe }] : []
+  })
+  return (
+    <RunMenu anchor={anchor} shown={shown}>
+      {(close) =>
+        backend.models.flatMap((model) => {
+          const off = recipes.filter(({ recipe }) => recipe.model === model.id)
+          const best = bestTier(model)
+          if (!off.length || best === undefined) return []
+          const words = new Set(off.map(({ recipe }) => tierName(recipe.tier, model)))
+          return [
+            <div key={model.id} className="need-row">
+              <span>{unfitWords.tier(model.name, [...words].join('」「'))}</span>
+              <button
+                className="link"
+                onClick={() => {
+                  close()
+                  // One picture's, so a grid's cell is renamed after its values as it is by its own 质量.
+                  if (off.length === 1) void act.setRecipe(store, off[0]!.id, { tier: best })
+                  else
+                    void act.setRecipes(
+                      store,
+                      off.map(({ id, recipe }) => ({ id, recipe: { ...recipe, tier: best } })),
+                    )
+                }}
+              >
+                {toTier(best, model)}
+              </button>
+            </div>,
+          ]
+        })
       }
     </RunMenu>
   )

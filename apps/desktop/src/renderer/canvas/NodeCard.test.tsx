@@ -557,19 +557,30 @@ it('a card of the sample board says nothing of what it lacks while nothing can r
   })
 })
 
-it('a picture at a 质量 its model has none of says 不支持 on its run button, which opens the model chooser instead of running', async () => {
+it('a picture at a 质量 its model has none of says so on its 质量, and its run button offers the highest the model has instead of running', async () => {
+  // An open menu fits itself into the window and closes on Escape.
+  Object.assign(window, { innerWidth: 1600, innerHeight: 900, addEventListener: () => undefined, removeEventListener: () => undefined })
   actions.run.mockClear()
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
-  const store = storeWith(picture({ recipe: { ...recipe, tier: 'turbo' } }))
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  execute.mockClear()
+  // A bf16 MOSS model saved at 高, opened on a card that runs it at 最高 alone.
+  const alone = { ...backend, models: [{ ...backend.models[0], tiers: ['reference'] }] }
+  const store = storeWith(picture({ recipe: { ...recipe, tier: 'high' } }), [], undefined, alone)
   const page = mount(soloCard(store))
   await page.settle()
-  const tip = page.tagged('button').find((b) => b.class === 'card2d-run')?.['data-tip']
+  const tip = '不支持：SDXL 没有质量「高」'
+  const said = page.tagged('button').flatMap((b) => (b['data-tip'] === tip ? [b.class] : []))
   await page.fire('click', 'card2d-run')
   await page.settle()
-  expect({ tip, chosen: store.state.choosingModel, ran: actions.run.mock.calls }).toEqual({
-    tip: '不支持：SDXL 没有质量「极速」',
-    chosen: 'n1',
+  const clicked = execute.mock.calls.length
+  await page.click('改为最高质量')
+  expect({ said, clicked, chosen: store.state.choosingModel, ran: actions.run.mock.calls, sent: execute.mock.calls }).toEqual({
+    said: ['chip warn', 'card2d-run'],
+    clicked: 0,
+    chosen: null,
     ran: [],
+    sent: [[{ command: 'image.setRecipe', args: { id: 'n1', recipe: { tier: 'reference' } } }]],
   })
 })
 
