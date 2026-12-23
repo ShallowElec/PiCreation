@@ -39,7 +39,7 @@ import { shellChannels, type AgentTokenRequest, type LocalPort, type UpdatePrefe
 import { siteBrowser } from './browser'
 import { endKernel } from './kernelEnd'
 import { mayLeave, savePage, unsavedDialog, type LeaveDeps } from './leaveGuard'
-import { LocalKernel, rejoin } from './localKernel'
+import { LocalKernel, openFirst, rejoin } from './localKernel'
 import { readLocalPort, saveLocalPort } from './localPort'
 import { pasteOnGesture, takeGesture, watchGestures } from './pasteGate'
 import { trackSessions } from './proxy'
@@ -382,7 +382,7 @@ const localKernel = new LocalKernel({
       type: 'error',
       title: 'PiCreation 意外停止',
       message: '后台服务多次意外停止，可以重新打开。',
-      detail: `原因：${why}\n日志在 ${logFolder()}`,
+      detail: `原因：${why}\n上次保存之后输入的内容可能丢失。\n日志在 ${logFolder()}`,
       buttons: ['重新打开', '查看日志', '退出'],
       defaultId: 0,
       cancelId: 2,
@@ -648,6 +648,22 @@ async function openWindow(to: ServerEntry | null, last?: () => Promise<unknown>)
     })
   }
 }
+
+/** How long a kernel whose connections broke has to be heard to end. */
+const EXIT_MS = 1000
+
+/** Opens the app's first window as `openWindow` does, also over a kernel that ends meanwhile (`openFirst`). */
+const openFirstWindow = (to: ServerEntry | null) =>
+  openFirst(
+    () => openWindow(to),
+    () =>
+      new Promise((resolve) => {
+        if (!kernel) return resolve()
+        kernel.once('exit', () => resolve())
+        setTimeout(resolve, EXIT_MS)
+      }),
+    localKernel,
+  )
 
 /** Moves the window as `openWindow` does, for what does not wait for it: a move that fails is logged. */
 function showWindow(to: ServerEntry | null): void {
@@ -972,9 +988,9 @@ if (proxying) {
       if (current && (await asksToMove(beforeMove))) {
         // As before any move there: asked over 本机, where 取消 stays and the page shows the GPU.
         await servers.choose(null)
-        await openWindow(null)
+        await openFirstWindow(null)
         await choose(current.id)
-      } else await openWindow(current ?? null)
+      } else await openFirstWindow(current ?? null)
     })
     .catch(cannotStart)
 }

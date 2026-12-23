@@ -69,6 +69,21 @@ export async function rejoin<Server extends { url: string; ssh?: unknown }>(
   }
 }
 
+/**
+ * Opens the app's first window with `open`, and once more when its page does not load, as the kernel may have ended
+ * meanwhile: then it is started again (`ended`). Its connections break a moment before its exit is heard, which `gone`
+ * waits for.
+ */
+export async function openFirst(open: () => Promise<void>, gone: () => Promise<void>, kernel: LocalKernel): Promise<void> {
+  try {
+    await open()
+  } catch {
+    await gone()
+    await kernel.run()
+    await open()
+  }
+}
+
 export interface KernelDeps {
   /** Starts the kernel; resolves once it listens. */
   start(): Promise<void>

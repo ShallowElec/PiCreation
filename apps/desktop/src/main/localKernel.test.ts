@@ -2,7 +2,7 @@ import type { Principal } from '@picreation/kernel/shared/auth'
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AppWindow } from './appWindow'
-import { LocalKernel, rejoin, type Reliance } from './localKernel'
+import { LocalKernel, openFirst, rejoin, type Reliance } from './localKernel'
 import type { Shown } from './senders'
 
 const token = (kind: Principal['kind'], scopes: Principal['scopes'], expiresAt: number | null = null): Principal => ({
@@ -164,6 +164,26 @@ it('leaves a kernel that ended by itself down once it is not needed', async () =
   const { local, did } = kernel(NOTHING)
   await Promise.all([local.stop(), local.ended('已退出')])
   expect(did).toEqual(['stop'])
+})
+
+it.each([
+  ['the kernel that ended meanwhile is started again', 1, true],
+  ['the page does not load a second time either, which it says', 2, false],
+])('opens the first window once more when its page did not load, and %s', async (_, failures, opens) => {
+  const { local, did } = kernel(NOTHING)
+  let failing = failures
+  const open = async () => {
+    did.push('open')
+    if (failing-- > 0) throw new Error('ERR_CONNECTION_REFUSED')
+  }
+  // Its exit is heard only after the page failed.
+  const gone = async () => void local.ended('已退出')
+  const opened = openFirst(open, gone, local).then(
+    () => true,
+    () => false,
+  )
+  expect(await opened).toBe(opens)
+  expect(did).toEqual(['open', 'starting the kernel again: 已退出', 'start', 'open'])
 })
 
 const LOCAL: Shown = { page: 'local', origin: 'http://127.0.0.1:47620' }
