@@ -360,6 +360,49 @@ export function activate(context) {
         .poll(() => said, { timeout: 10_000 })
         .toEqual(['backend:b generate did not answer within 60 s, so it was cancelled', 'aborted'])
     })
+
+    describe('once a call ran out of time', () => {
+      const read = (what: string, timeoutMs?: number) =>
+        host!.invoke('importer:i', 'read', [what, 'image/png'], { timeoutMs: timeoutMs ?? null })
+      beforeEach(async () => {
+        const source = `export function activate(context) {
+  context.importers.register('i', { read: (what) => {
+    while (what === 'loops');
+    return what === 'waits' ? new Promise(() => {}) : what
+  } })
+}`
+        await start(source, events(), { importers: ['i'] })
+        await expect.poll(() => host!.status().state, { timeout: 10_000 }).toBe('active')
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      })
+
+      it(
+        'ends a plugin that hears nothing for ten seconds, fails what else it was asked, and starts it again',
+        { timeout: 20_000 },
+        async () => {
+          const late = expect(read('loops', 5_000)).rejects.toThrow('插件「Test」没有在 5 秒内回应')
+          const other = expect(read('fine')).rejects.toThrow('插件「Test」停止响应，正在重启')
+          vi.advanceTimersByTime(5_000)
+          await late
+          vi.advanceTimersByTime(10_000)
+          await other
+          await expect.poll(() => host!.status(), { timeout: 10_000 }).toEqual({ state: 'crashed', restartIn: 1_000 })
+          vi.advanceTimersByTime(1_000)
+          await expect.poll(() => host!.status().state, { timeout: 10_000 }).toBe('active')
+          expect(await read('fine')).toBe('fine')
+        },
+      )
+
+      it('leaves one alone that hears what it is asked and only takes long', { timeout: 20_000 }, async () => {
+        const late = expect(read('waits', 5_000)).rejects.toThrow('没有在 5 秒内回应')
+        vi.advanceTimersByTime(5_000)
+        await late
+        // It said that it is alive before it answers this.
+        await read('fine')
+        vi.advanceTimersByTime(60_000)
+        expect([host!.status().state, await read('fine')]).toEqual(['active', 'fine'])
+      })
+    })
   })
 
   it('hands the kernel the person a call is for with each question the plugin asks while answering it', async () => {

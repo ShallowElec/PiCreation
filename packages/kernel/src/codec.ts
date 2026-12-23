@@ -18,7 +18,7 @@ export async function writePicture(bitmap: Bitmap, path: string): Promise<void> 
 }
 
 export const codec: Codec & { write: typeof writePicture } = {
-  read: async (path) => pixels((await loadSharp())(path)),
+  read: async (path) => pixels((await loadSharp())(path).autoOrient()),
   encode: async (bitmap) => new Uint8Array(await (await raw(bitmap)).png().toBuffer()),
   resize: async (bitmap, width, height) => pixels((await raw(bitmap)).resize(width, height, { fit: 'fill', kernel: 'lanczos3' })),
   write: writePicture,
@@ -41,11 +41,14 @@ export async function grayMask(path: string, width: number, height: number): Pro
   return new Uint8Array(await gray.png().toBuffer())
 }
 
+/** How long the sides of a WebP may be. */
+const WEBP_SIDE = 16_383
+
 /**
- * A WebP of a picture file `width` pixels wide, or as wide as the picture when it is narrower; WebP keeps the alpha of a
- * cut-out, which a JPEG would fill.
+ * A WebP of a picture file as it shows, `width` pixels wide, or as wide as the picture when it is narrower, or narrower
+ * still when it would be too tall; WebP keeps the alpha of a cut-out, which a JPEG would fill.
  */
 export async function thumbnail(path: string, width: ThumbWidth): Promise<Uint8Array> {
-  const sharp = await loadSharp()
-  return new Uint8Array(await sharp(path).resize({ width, withoutEnlargement: true }).webp({ quality: 80 }).toBuffer())
+  const image = (await loadSharp())(path).autoOrient().resize({ width, height: WEBP_SIDE, fit: 'inside', withoutEnlargement: true })
+  return new Uint8Array(await image.webp({ quality: 80 }).toBuffer())
 }
