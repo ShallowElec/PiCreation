@@ -531,15 +531,15 @@ test('in a 1024×640 window a failed 抠图’s reason in focus lies over the pi
     await window.locator('[data-tip^="模型：自动"]').click()
     await window.getByRole('menuitemradio', { name: '精细抠图' }).click()
     await window.getByRole('button', { name: '运行 1 个步骤' }).click()
-    const why = '显存不足：需要 6 GB，可用 4 GB'
-    await expect(window.locator('.step-panel')).toContainText(why)
+    await expect(window.locator('.step-panel')).toContainText('显存不足：需要 6 GB，可用 4 GB')
     await window.keyboard.press('Escape')
     await expect(window.getByRole('list', { name: '编辑步骤' })).toHaveCount(0)
     await window.keyboard.press('Enter')
     await atRest(window)
     const scene = window.locator('.focus-scene.open')
     const reason = scene.locator('.focus-reason')
-    await expect(reason).toContainText(why)
+    // The step's name leads here, so the reason keeps one colon.
+    await expect(reason).toContainText('「抠图」：显存不足，需要 6 GB，可用 4 GB')
     const box = async (locator: Locator) => (await locator.boundingBox())!
     const [strip, run, picture] = await Promise.all([
       box(reason),
