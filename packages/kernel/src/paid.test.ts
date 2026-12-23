@@ -367,9 +367,10 @@ describe.each(things)('a %s ordered from a platform is ordered once and arrives'
         await mkdir(join(file, 'in-the-way'), { recursive: true })
         platform.says = 'completed'
         await soon(async () => expect((await kernel.session()).saved).toMatchObject({ state: 'failed' }))
+        // Closing saves it once more, so there is room again only after.
+        await kernel.close()
         await rm(file, { recursive: true })
         await rename(`${file}-away`, file)
-        await kernel.close()
         await start()
         await ready()
         if (thing === 'step') await run(thing, id)
@@ -451,6 +452,7 @@ describe('a job one person of a server lost at the platform', () => {
     await soon(async () => expect((await ann.seen()).runs[0]).toMatchObject({ phase: '生成中' }))
     platform.drops = Infinity
     await soon(async () => expect((await ann.seen()).openRequests).toMatchObject([{ status: 'lost', reconnects: true }]))
+    // Her run ends a moment after its job is lost, and a press on a card that still runs starts nothing.
     await soon(async () => expect((await ann.seen()).runs).toMatchObject([{ state: 'failed' }]))
     Object.assign(platform, { drops: 0, says: 'completed' })
     return { id, ann, bob, run, people, tell }
@@ -464,12 +466,15 @@ describe('a job one person of a server lost at the platform', () => {
         const ran = run(bob).catch((error: Error) => error.message)
         await soon(async () => expect((await bob.seen()).asks).toMatchObject([{ title: '小ann 提交的任务还没有取回结果' }]))
         await bob.call('answerAsk', [(await bob.seen()).asks[0]!.id, { action, ...(action === 'accept' ? { values: {} } : {}) }])
-        await ran
+        return ran
       }
       await answers('decline')
       expect({ runs: (await bob.seen()).runs, orders: platform.orders }).toMatchObject({ runs: [{ state: 'failed' }], orders: 1 })
-      await answers('accept')
-      await soon(async () => expect((await bob.seen()).spent).toHaveLength(1))
+      expect(await answers('accept')).not.toEqual(expect.any(String))
+      await soon(async () => {
+        const { runs, spent } = await bob.seen()
+        expect({ runs, spent }).toEqual({ runs: [], spent: [{ amount: expect.closeTo(0.6), currency: 'USD' }] })
+      })
       expect(platform.orders).toBe(2)
       expect((await ann.seen()).openRequests).toMatchObject([{ status: 'lost' }])
     },
