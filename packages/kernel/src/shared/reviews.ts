@@ -6,12 +6,14 @@ import type { ProjectDocument } from '@picreation/core'
 import { filmEdit, type Episode, type Film, type FilmEdit, type Review } from './film'
 import { followCut } from './followCut'
 import { NOTHING_OFFERED, type Offering } from './image'
+import { shotNow } from './shotPlaces'
 import { shotShows } from './shots'
 import { clipAt, laidOut, type Cut, type FilmClip, type PlayedClip } from './timeline'
 
 type Place = Pick<Review, 'time' | 'clip'>
 type Picture = NonNullable<Review['clip']>
 type Clips = Pick<Cut, 'fps' | 'clips'>
+type Shots = Pick<Episode, 'story' | 'shots'>
 
 /** The clips of `cut` that play, each with the frame it begins at. */
 const playing = ({ fps, clips }: Clips): PlayedClip[] =>
@@ -33,20 +35,24 @@ export function reviewPlace(cut: Clips, frame: number): Place {
 
 /**
  * The clip that has the picture, or comes nearest to it, and how many frames into it that is; none while no clip of its
- * shot plays. A version that has come since shows the same second. What is of no shot is known by its file.
+ * shot plays. A version that has come since shows the same second. Where its shot was joined to another, whose clips do not
+ * have the picture, it is as far into the clip it names, else at the end of the last. What is of no shot is known by its file.
  */
-function find(cut: Clips, { id, shot, file, time, second }: Picture): { clip: PlayedClip; at: number } | undefined {
+function find(cut: Clips, episode: Shots, { id, shot: of, file, time, second }: Picture): { clip: PlayedClip; at: number } | undefined {
+  const shot = of === undefined ? undefined : shotNow(episode, of).id
   const isOwn = (clip: FilmClip) =>
     shot === undefined ? clip.id === id || (file !== undefined && !clip.shotId && clip.source?.asset === file) : clip.shotId === shot
   const own = playing(cut).filter(isOwn)
   const same = own.filter(({ source }) => source?.asset === file)
   const clips = same.length ? same : own
+  const isOther = shot !== of && !same.length
   const named = clips.findIndex((clip) => clip.id === id)
+  const before = clips.slice(0, named < 0 ? (isOther ? clips.length : 0) : named)
   // The rest of a still that was split is in the clips after it.
-  let into = clips.slice(0, Math.max(0, named)).reduce((frames, clip) => frames + clip.frames, Math.round(time * cut.fps))
+  let into = before.reduce((frames, clip) => frames + clip.frames, Math.round(time * cut.fps))
   let nearest: { clip: PlayedClip; at: number; off: number } | undefined
   for (const clip of clips) {
-    const frame = second !== undefined && clip.source?.kind === 'video' ? second * cut.fps : undefined
+    const frame = second !== undefined && !isOther && clip.source?.kind === 'video' ? second * cut.fps : undefined
     const asked = frame === undefined ? into : Math.round((frame - clip.inFrame) / clip.speed)
     const at = Math.min(Math.max(asked, 0), clip.frames - 1)
     const off = Math.abs(frame === undefined ? asked - at : clip.inFrame + at * clip.speed - frame)
@@ -58,9 +64,9 @@ function find(cut: Clips, { id, shot, file, time, second }: Picture): { clip: Pl
   return nearest
 }
 
-/** The frame of `cut` a comment is on. */
-export function reviewFrame({ time, clip }: Place, cut: Clips): number {
-  const on = clip && find(cut, clip)
+/** The frame of `cut`, one of `episode`, a comment is on. */
+export function reviewFrame({ time, clip }: Place, cut: Clips, episode: Shots): number {
+  const on = clip && find(cut, episode, clip)
   return on ? on.clip.start + on.at : Math.round(time * cut.fps)
 }
 
@@ -73,7 +79,7 @@ function reviewsKept(doc: ProjectDocument, was: Episode, episode: Episode, offer
     if (!old || !reviews.some(({ cutId, clip }) => clip && cutId === stored.id)) return reviews
     const [before, after] = [followCut(doc, was, old, offering), followCut(doc, episode, stored, offering)]
     return reviews.map((review) => {
-      const on = review.cutId === stored.id && review.clip && !find(after, review.clip) && find(before, review.clip)
+      const on = review.cutId === stored.id && review.clip && !find(after, episode, review.clip) && find(before, was, review.clip)
       return on ? { ...review, time: (on.clip.start + on.at) / before.fps } : review
     })
   }, episode.reviews)
@@ -89,27 +95,21 @@ export function filmChange(doc: ProjectDocument, from: Film, to: Film, offering:
 }
 
 /**
- * The comments of `episode` as its shot `next` becomes one with `first`, which makes it `joined` (`editCut.ts` `withJoined`):
- * those on `next` are on `first`, over the picture that is held or goes on where theirs was, or over its last where the clip
- * ends before, unless theirs is what the shot shows from then on.
+ * The comments of `episode` as its shot `next` becomes one with `first` (`editCut.ts` `withJoined`): those on `next` name the
+ * clip of `first`, and how far into it the picture is that is held or goes on where theirs was.
  */
-export function reviewsJoined(doc: ProjectDocument, episode: Episode, joined: Episode, first: string, next: string): Review[] {
-  const seen = (of: Episode) => new Map(of.cuts.map((stored) => [stored.id, followCut(doc, of, stored, NOTHING_OFFERED)]))
-  const [cuts, after] = [seen(episode), seen(joined)]
+export function reviewsJoined(doc: ProjectDocument, episode: Episode, first: string, next: string): Review[] {
+  const cuts = new Map(episode.cuts.map((stored) => [stored.id, followCut(doc, episode, stored, NOTHING_OFFERED)]))
   return episode.reviews.map((review) => {
     const { cutId, clip: picture } = review
     const cut = cuts.get(cutId)
-    // One whose clip was taken out before stays where that was.
-    if (picture?.shot !== next || !cut?.clips.some(({ shotId }) => shotId === next)) return review
-    const clips = playing(cut)
+    if (!cut || picture?.shot === undefined || shotNow(episode, picture.shot).id !== next) return review
+    const [clips, was] = [playing(cut), find(cut, episode, picture)]
     const on = clips.findLast(({ shotId }) => shotId === first)
-    if (!on || (!on.source && picture.file !== undefined && picture.file === shotShows(doc, next)?.source.asset))
-      return { ...review, clip: { ...picture, shot: first } }
-    const was = find(cut, picture)
-    if (!was) return review
+    // One whose own picture is what the shot shows from then on is where that is.
+    if (!on || !was || (!on.source && picture.file !== undefined && picture.file === shotShows(doc, next)?.source.asset)) return review
     const ahead = clips.filter(({ shotId, start }) => shotId === next && start < was.clip.start)
     const at = ahead.reduce((frames, clip) => frames + clip.frames, on.frames) + was.at
-    const { frames } = after.get(cutId)!.clips.find(({ id }) => id === on.id)!
-    return { ...review, clip: pictureOf(on, Math.min(at, frames - 1), cut.fps) }
+    return { ...review, clip: { ...picture, id: on.id, time: at / cut.fps } }
   })
 }

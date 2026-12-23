@@ -422,13 +422,6 @@ function withLonger(cut: Cut, clip: FilmClip, frames: number): Cut {
   return settled(carrying(before, index, { ...kept, frames }, 0))
 }
 
-/** `clip` as one of the shot `shotId`, which goes on playing what it does. */
-export const handedTo = ({ follows, ...clip }: FilmClip, shotId: string): FilmClip => ({
-  ...clip,
-  ...(follows && !clip.source && { follows }),
-  shotId,
-})
-
 /**
  * `cut` once the shot `next` is one with `first`, which was before it. What is heard and written over the clips of `next` goes to
  * the last clip of `first`, behind what that has. The clip gets as long as this needs, and at most as long as they were together.
@@ -439,7 +432,10 @@ export function withJoined(cut: Cut, first: string, next: string): Cut {
   if (!gone.size) return cut
   const others = cut.clips.filter(({ id }) => !gone.has(id))
   const on = others.findLast(({ shotId, excluded }) => shotId === first && !excluded)
-  if (!on) return { ...cut, clips: cut.clips.map((clip) => (gone.has(clip.id) ? handedTo(clip, first) : clip)) }
+  if (!on) {
+    const keeping = ({ follows, ...clip }: FilmClip) => ({ ...clip, ...(follows && !clip.source && { follows }), shotId: first })
+    return { ...cut, clips: cut.clips.map((clip) => (gone.has(clip.id) ? keeping(clip) : clip)) }
+  }
   const behind = cut.clips.filter(({ id }) => gone.has(id))
   const before = settled({ ...settled(cut), clips: others.toSpliced(others.indexOf(on) + 1, 0, ...behind) })
   const { clips, sounds, captions } = laidOut(before)

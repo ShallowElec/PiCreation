@@ -11,8 +11,8 @@ import {
   type Film,
   type FilmEdit,
 } from '@picreation/kernel/shared/film'
-import { storedCut } from '@picreation/kernel/shared/followCut'
-import { defaultRecipe, NOTHING_OFFERED } from '@picreation/kernel/shared/image'
+import { followCut, storedCut } from '@picreation/kernel/shared/followCut'
+import { NOTHING_OFFERED } from '@picreation/kernel/shared/image'
 import { withNextJoined } from '@picreation/kernel/shared/shotEdits'
 import { boardClips, emptyCut } from '@picreation/kernel/shared/timeline'
 import { act } from 'react'
@@ -351,10 +351,7 @@ describe('two shots made one without a connection', () => {
     const page = open()
     page.others(pictured('s2', '雾散了'))
     page.disconnect()
-    const recipe = defaultRecipe({ model: '', tier: '', width: 1344, height: 768, count: 1 }, NOTHING_OFFERED, '')
-    const results = [{ asset: source.asset, width: 1344, height: 768 }]
-    const params = { name: '镜头 2', shotId: 's2', recipe, results, current: 0, size: 256 }
-    const card = { id: 'a', type: 'image', position: { x: 0, y: 0 }, params }
+    const card = { id: 'a', type: 'image', position: { x: 0, y: 0 }, params: { name: '镜头 2', shotId: 's2' } }
     const { doc } = page.store.state
     act(() => page.store.set({ doc: { ...doc, nodes: { ...doc.nodes, a: card } } }))
     await act(async () => void (await page.read().changeEpisode((doc, episode) => withNextJoined(doc, episode, 's1'))))
@@ -374,20 +371,32 @@ describe('two shots made one without a connection', () => {
     expect([shotsIn(page.stored()), storyIn(page.stored()).script, page.read().status]).toEqual([one, '钟响了。', 'saved'])
   })
 
-  it('have the clip of the second go on with its picture where somebody else has edited the cut since, and ask nobody', async () => {
-    const page = await joined()
+  const cutThere = (film: Film) => {
     const clips = boardClips(['s1', 's2'].map((id) => ({ id, frames: 48 })))
-    page.others((film) => inEpisode(0, { cuts: [{ ...film.episodes[0]!.cuts[0]!, edited: true, clips }] })(film))
-    const cut = page.node('cut/episode-1/cut-1')!
-    const { doc } = page.store.state
-    act(() => page.store.set({ doc: { ...doc, nodes: { ...doc.nodes, [cut.id]: cut } } }))
-    expect(clipsIn(page.read().film).map(({ id, shotId, source }) => [id, shotId, source?.asset])).toEqual([
-      ['s1', 's1', undefined],
-      ['s2', 's1', source.asset],
-    ])
+    return inEpisode(0, { cuts: [{ ...film.episodes[0]!.cuts[0]!, edited: true, clips }] })(film)
+  }
+  const joinedThere = (film: Film) => replaceEpisode(film, withNextJoined({ nodes: {}, edges: {} }, film.episodes[0]!, 's1').episode)
+  it.each([
+    ['here, and somebody else edits the cut', joinedThere, cutThere],
+    ['by somebody else, and the cut is edited here', cutThere, joinedThere],
+  ])('have the clip of either, and nobody is asked, as they are made one %s', async (_, mine, theirs) => {
+    const page = open()
+    page.disconnect()
+    await page.edit(mine)
+    page.others(theirs)
     page.connect()
-    await page.pass()
-    expect([page.saves.mock.calls.length, page.read().asked, page.read().status]).toEqual([1, [], 'saved'])
+    await page.pass(400)
+    const { film, doc, asked, status } = page.read()
+    const [episode] = film.episodes
+    const { clips } = followCut(doc, episode!, episode!.cuts[0]!, NOTHING_OFFERED)
+    expect([clips.map(({ id, shotId }) => [id, shotId]), asked, status]).toEqual([
+      [
+        ['s1', 's1'],
+        ['s2', 's1'],
+      ],
+      [],
+      'saved',
+    ])
   })
 
   it('wait as a whole for whoever made them so where others wrote in one of them, and are two again with the others’', async () => {

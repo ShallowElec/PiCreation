@@ -2,16 +2,15 @@
  * What an edit of a shot makes of its whole episode: the storyboard, what its shots are bound to and the cuts, which belong
  * together. The page saves it as one edit of the film (`film.save`), and a command makes the same of the document.
  */
-import { CommandError, type NodeRecord, type ProjectDocument } from '@picreation/core'
-import { changedLock, handedTo, lockText, withFrames, withJoined } from './editCut'
-import { filmEdit, readFilm, type Episode, type JoinedShot } from './film'
+import { CommandError, type ProjectDocument } from '@picreation/core'
+import { changedLock, lockText, withFrames, withJoined } from './editCut'
+import type { Episode, JoinedShot } from './film'
 import { clipsInCut, followCut, framesOf, moveShot, storedCut, unedited } from './followCut'
 import { NOTHING_OFFERED } from './image'
 import { canMergeShots, mergeShots } from './joinShots'
 import { lengthText, withLength } from './shotLength'
 import { reviewsJoined } from './reviews'
-import { shotAt } from './shotPlaces'
-import { allCardsOf, cardsOf, joinedCards, shotShows } from './shots'
+import { allCardsOf, cardsOf, shotShows } from './shots'
 import type { StoryShot } from './story'
 import type { Cut, StoredCut } from './timeline'
 
@@ -93,46 +92,14 @@ export function withNextJoined(doc: ProjectDocument, episode: Episode, id: strin
   const bound = [first, next].flatMap((shot) => recordOf(shot)?.references ?? [])
   const references = bound.filter(({ entityId }, i) => bound.findIndex((other) => other.entityId === entityId) === i)
   const records = episode.shots.filter((record) => record.id !== first.id && record.id !== next.id)
-  if (references.length || card !== undefined) records.push({ id: first.id, references, ...(card !== undefined && { card }) })
+  const shown = shotShows(doc, next.id)?.card
+  const joined = [
+    { shot: next.id, ...(shown !== undefined && { card: shown }) },
+    ...[next, first].flatMap((shot) => recordOf(shot)?.joined ?? []),
+  ]
+  records.push({ id: first.id, references, ...(card !== undefined && { card }), joined })
   const shots = story.shots.flatMap((one) => (one === next ? [] : one === first ? mergeShots(first, next) : one))
   const cuts = cutsWithout(doc, episode, new Set([next.id]), (cut) => withJoined(cut, first.id, next.id))
-  const one = { ...episode, story: { ...story, shots }, shots: records, cuts }
-  const reviews = reviewsJoined(doc, episode, one, first.id, next.id)
-  return { episode: { ...one, reviews }, joined: [{ shot: next.id, to: first.id }] }
-}
-
-/**
- * The records of `nodes` that go along as the shots `joined` are one with others by now: their cards (`joinedCards`), and what
- * somebody else's edit left on them. A clip goes on playing what it did in `was`, the project before, and has its comments back.
- */
-export function joinedRecords(
-  nodes: ProjectDocument['nodes'],
-  joined: readonly JoinedShot[],
-  now: number,
-  was: ProjectDocument,
-): NodeRecord[] {
-  const gone = joined.filter(({ shot }) => !shotAt(nodes, shot))
-  if (!gone.length) return []
-  const into = (id?: string) => gone.reduce((shot, one) => (shot === one.shot ? one.to : shot), id)
-  const isLeft = ({ shotId }: { shotId?: string | undefined }) => into(shotId) !== shotId
-  const { film } = readFilm(nodes)
-  const before = readFilm(was.nodes).film.episodes
-  const episodes = film.episodes.map((episode) => {
-    const had = before.find(({ id }) => id === episode.id)?.reviews
-    const left = new Set<string>()
-    const cuts = episode.cuts.map((stored) => {
-      if (unedited(stored) || !stored.clips.some(isLeft)) return stored
-      left.add(stored.id)
-      const cut = followCut(was, episode, stored, NOTHING_OFFERED)
-      return storedCut({ ...cut, clips: cut.clips.map((clip) => (isLeft(clip) ? handedTo(clip, into(clip.shotId)!) : clip)) })
-    })
-    const reviews = episode.reviews.map((review) => {
-      const versions = [had?.find(({ id }) => id === review.id), review]
-      const clip = versions.map((one) => one?.clip).find((on) => on && isLeft({ shotId: on.shot }))
-      return clip && left.has(review.cutId) ? { ...review, clip: { ...clip, shot: into(clip.shot)! } } : review
-    })
-    return { ...episode, cuts, reviews }
-  })
-  const { put } = filmEdit(film, { ...film, episodes }, nodes, now)
-  return [...joinedCards(nodes, gone, now), ...put.map(({ id, params }) => ({ ...nodes[id]!, params }))]
+  const reviews = reviewsJoined(doc, episode, first.id, next.id)
+  return { episode: { ...episode, story: { ...story, shots }, shots: records, cuts, reviews }, joined: [{ shot: next.id, to: first.id }] }
 }

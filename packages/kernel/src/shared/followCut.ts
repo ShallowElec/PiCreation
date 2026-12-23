@@ -8,8 +8,8 @@ import { withoutShots } from './editCut'
 import { FIRST_CUT, type Episode } from './film'
 import { kindOf, NOTHING_OFFERED, readImage, type Offering } from './image'
 import { linesOf, shotLength } from './shotLength'
-import { shotAt } from './shotPlaces'
-import { allCardsOf, shotShows } from './shots'
+import { shotAt, shotNow } from './shotPlaces'
+import { allCardsOf, cardShows, shotShows } from './shots'
 import type { StoryShot } from './story'
 import {
   boardClips,
@@ -42,6 +42,17 @@ export function framesOf(doc: ProjectDocument, shot: StoryShot, offering: Offeri
   return Math.max(1, whole ? Math.min(frames, framesLeft({ source, inFrame: 0 }, fps)) : frames)
 }
 
+type Shots = Pick<Episode, 'story' | 'shots'>
+
+/** `clip` as one of the shot its own was joined to since, which goes on playing the card that showed that. */
+function clipNow(doc: ProjectDocument, episode: Shots, clip: StoredClip, fps: number): StoredClip {
+  if (clip.shotId === undefined) return clip
+  const { id: shotId, card } = shotNow(episode, clip.shotId)
+  if (shotId === clip.shotId) return clip
+  const source = clip.source || card === undefined ? undefined : cardShows(doc.nodes, card)
+  return { ...clip, shotId, ...(source && { source, inFrame: inPointIn(clip, source, fps) }) }
+}
+
 function clipOf(doc: ProjectDocument, stored: StoredClip, fps: number): FilmClip {
   const { name, source: kept, inFrame = 0, follows: _, ...clip } = stored
   if (clip.shotId === undefined) return { ...clip, name: name ?? kept?.name ?? '空镜头', ...(kept && { source: kept }), inFrame }
@@ -55,12 +66,12 @@ function clipOf(doc: ProjectDocument, stored: StoredClip, fps: number): FilmClip
 const last = new WeakMap<StoredCut, Cut>()
 
 /** `stored`, a cut of `episode`, as it is seen, played, edited and exported: every clip with its name, its file and its in-point. */
-export function followCut(doc: ProjectDocument, episode: Pick<Episode, 'story'>, stored: StoredCut, offering: Offering): Cut {
+export function followCut(doc: ProjectDocument, episode: Shots, stored: StoredCut, offering: Offering): Cut {
   const { fps } = stored
   const board = unedited(stored)
     ? episode.story.shots.map((shot) => ({ id: shot.id, frames: framesOf(doc, shot, offering, fps) }))
     : undefined
-  const clips = (board ? boardClips(board) : stored.clips).map((clip) => clipOf(doc, clip, fps))
+  const clips = (board ? boardClips(board) : stored.clips).map((clip) => clipOf(doc, clipNow(doc, episode, clip, fps), fps))
   const cut: Cut = { ...stored, ...(board && { follows: true, ...(board.length && { board }) }), clips }
   const known = last.get(stored)
   if (known && equal(known, cut)) return known
@@ -173,19 +184,22 @@ export function takeShots(
 }
 
 type Clips = ReadonlyMap<string, readonly StoredClip[]>
-/** The clips that play in a cut somebody has edited, by their shot; the storyboard asks for each of its shots. */
-const playing = new WeakMap<StoredCut, Clips | null>()
+/** The clips that play in a cut somebody has edited, by their shot in `nodes`; the storyboard asks for each of its shots. */
+const playing = new WeakMap<StoredCut, { nodes: ProjectDocument['nodes']; clips: Clips | null }>()
 
 /** The clips shot `id` has in the first cut of its episode; undefined while that follows the storyboard. */
 export function clipsInCut(doc: ProjectDocument, id: string): readonly StoredClip[] | undefined {
-  const cut = shotAt(doc.nodes, id)?.episode.cuts[0]
+  const { nodes } = doc
+  const episode = shotAt(nodes, id)?.episode
+  const cut = episode?.cuts[0]
   if (!cut) return undefined
-  let clips = playing.get(cut)
-  if (clips === undefined) {
+  let known = playing.get(cut)
+  if (known?.nodes !== nodes) {
     const played = cut.clips.filter((clip) => clip.shotId !== undefined && !clip.excluded)
-    playing.set(cut, (clips = unedited(cut) ? null : Map.groupBy(played, ({ shotId }) => shotId!)))
+    const now = () => played.map((clip) => clipNow(doc, episode, clip, cut.fps))
+    playing.set(cut, (known = { nodes, clips: unedited(cut) ? null : Map.groupBy(now(), ({ shotId }) => shotId!) }))
   }
-  return clips ? (clips.get(id) ?? []) : undefined
+  return known.clips ? (known.clips.get(id) ?? []) : undefined
 }
 
 /** `cut` without `shots`: without their clips, and without what is said in them, wherever that lies. */

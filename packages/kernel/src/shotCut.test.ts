@@ -1,7 +1,7 @@
 /** A film's cut beside its storyboard and the cards of its shots, on the real bus with the app's commands. */
 import { describe, expect, it } from 'vitest'
 import { card, file, recipe, setting, setup, shot, starts } from './fakeFilm'
-import { filmEdit, readFilm, replaceEpisode } from './shared/film'
+import { filmEdit, readFilm, replaceEpisode, type Episode, type JoinedShot } from './shared/film'
 import { boardOf, cutWithout, followAgain, shotRuns, storedCut, takenOut, takeShots } from './shared/followCut'
 import { NOTHING_OFFERED } from './shared/image'
 import { editCut, type EditAction } from './shared/editCut'
@@ -447,7 +447,8 @@ describe('a shot joined to the one before it', () => {
       ['s1', '起雾\n船来了'],
       ['s3', ''],
     ])
-    expect(shots).toEqual([{ id: 's1', references: [bound('lin'), bound('hall')], card: 'one' }])
+    const joined = [{ shot: 's2', card: 'video' }]
+    expect(shots).toEqual([{ id: 's1', references: [bound('lin'), bound('hall')], card: 'one', joined }])
     // It goes on showing its picture, though the other had a video.
     expect([film.shows(), shotVersions(film.bus.document, 's1').map((version) => version.card), clips(film)]).toMatchObject([
       { card: 'one' },
@@ -477,22 +478,74 @@ describe('a shot joined to the one before it', () => {
     expect(shotVersions(film.bus.document, 's1').map((version) => version.card)).toEqual(['one', 'two', late])
   })
 
-  it('goes on with what somebody else has left of it in the cut, whose first edit came meanwhile, until one undo', () => {
-    const film = setup([card('one', [file('1')]), card('two', [file('3', 'mp4')], 's2')], { shots: [shot('s1'), shot('s2'), shot('s3')] })
+  const videos = () => {
+    const cards = ['1', '2', '3'].map((n) => card(n, [file(n, 'mp4')], `s${n}`))
+    return setup(cards, { shots: [shot('s1'), shot('s2'), shot('s3')] })
+  }
+  /** What the page of a person sends who makes `change` of the episode as it is now. */
+  const edited = (film: Film, { joined, ...change }: Partial<Episode> & { joined?: JoinedShot[] }) => {
     const { nodes } = film.bus.document
-    const { episode, joined } = withNextJoined(film.bus.document, film.episode(), 's1')
     const { film: from } = readFilm(nodes)
-    film.editCut(act({ type: 'trimStart', clip: 's2', frames: 48 }), 'b')
-    const before = film.bus.document
-    expect(film.run('film.save', { ...filmEdit(from, replaceEpisode(from, episode), nodes, 1), joined })).toMatchObject({ ok: true })
-    const [one, two] = film.cut().clips
-    expect([one, two]).toMatchObject([
-      { id: 's1', source: { asset: file('1') } },
-      { shotId: 's1', source: { asset: file('3', 'mp4') }, inFrame: 72 },
+    return { ...filmEdit(from, replaceEpisode(from, { ...film.episode(), ...change }), nodes, 1), ...(joined && { joined }) }
+  }
+  const joining = (film: Film, id: string) => {
+    const { episode, joined } = withNextJoined(film.bus.document, film.episode(), id)
+    return edited(film, { ...episode, joined })
+  }
+  const played3 = (film: Film) => film.cut().clips.map(({ shotId, source, inFrame }) => [shotId, source?.asset, inFrame])
+
+  it.each([
+    ['before', ['b', 'a']],
+    ['after', ['a', 'b']],
+  ])('goes on in the cut somebody else has edited first without knowing, saved %s it, until one undo', (_, order) => {
+    const film = videos()
+    const edits = {
+      a: joining(film, 's1'),
+      b: edited(film, { cuts: [storedCut(act({ type: 'trimStart', clip: 's2', frames: 48 })(film.cut()))] }),
+    }
+    for (const who of order) expect(film.run('film.save', edits[who as 'a' | 'b'], who)).toMatchObject({ ok: true })
+    const [one, two, three] = [file('1', 'mp4'), file('2', 'mp4'), file('3', 'mp4')]
+    expect(played3(film)).toEqual([
+      ['s1', one, 0],
+      ['s1', two, 72],
+      ['s3', three, 0],
     ])
-    expect([clips(film), boardOf(film.episode(), film.cut())]).toEqual([['s1', 's2', 's3'], { lacking: [], gone: [] }])
+    expect(boardOf(film.episode(), film.cut())).toEqual({ lacking: [], gone: [] })
+    expect(shotRuns(film.bus.document, film.episode().story.shots[0]!, NOTHING_OFFERED).clips).toBe(2)
+    // The trim can still be taken back alone, and so can the join.
+    film.undo('b')
+    expect(film.cut().follows).toBe(true)
+    film.redo('b')
     film.undo()
-    expect(film.bus.document).toEqual(before)
+    expect(played3(film)).toEqual([
+      ['s1', one, 0],
+      ['s2', two, 72],
+      ['s3', three, 0],
+    ])
+  })
+
+  it('is in one list with those joined to it before, which goes with the shot they came to', () => {
+    const film = videos()
+    const late = edited(film, { cuts: [storedCut(act({ type: 'setSpeed', clip: 's1', speed: 2 })(film.cut()))] })
+    film.run('shot.join', { shot: 's2' })
+    film.run('shot.join', { shot: 's1' })
+    const joined = [
+      { shot: 's2', card: '2' },
+      { shot: 's3', card: '3' },
+    ]
+    expect(film.episode().shots).toEqual([{ id: 's1', references: [], card: '1', joined }])
+    film.run('film.save', late, 'b')
+    expect(played3(film)).toEqual(['1', '2', '3'].map((n) => ['s1', file(n, 'mp4'), 0]))
+    film.run('shot.delete', { shots: ['s1'] })
+    expect([film.episode().shots, clips(film)]).toEqual([[], []])
+  })
+
+  it('is looked for no further where a file written by hand has two shots joined to each other', () => {
+    const film = videos()
+    const by = (id: string, shot: string) => ({ id, references: [], joined: [{ shot }] })
+    film.editCut(act({ type: 'setSpeed', clip: 's1', speed: 2 }))
+    film.edit({ story: { ...film.episode().story, shots: [shot('s3')] }, shots: [by('s1', 's2'), by('s2', 's1')] })
+    expect(boardOf(film.episode(), film.cut()).gone.map(({ id }) => id)).toEqual(['s1', 's2'])
   })
 
   /** Shots of 3 s, the second a video with its own sound taken apart, a voice, its caption and a sound that stands on it. */

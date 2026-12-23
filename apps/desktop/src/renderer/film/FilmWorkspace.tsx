@@ -688,7 +688,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
             onChange={changeEpisode}
             onSeek={seek}
             onReview={(review, target) => {
-              const at = reviewFrame(review, target)
+              const at = reviewFrame(review, target, episode)
               if (target.id === cut.id) return seek(at)
               void changeEpisode({ ...episode, activeCut: target.id })
               setFrame(Math.min(at, pictureLength(target)))

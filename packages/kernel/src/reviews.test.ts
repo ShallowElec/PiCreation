@@ -2,8 +2,8 @@
 import { describe, expect, it } from 'vitest'
 import { card, file, setup, shot } from './fakeFilm'
 import { editCut, type EditAction } from './shared/editCut'
-import { readFilm, replaceEpisode } from './shared/film'
-import { followAgain } from './shared/followCut'
+import { readFilm, replaceEpisode, type Episode, type JoinedShot } from './shared/film'
+import { followAgain, storedCut } from './shared/followCut'
 import { NOTHING_OFFERED } from './shared/image'
 import { filmChange, reviewFrame, reviewPlace } from './shared/reviews'
 import { withNextJoined } from './shared/shotEdits'
@@ -20,7 +20,7 @@ const follow = (film: Film) => film.edit({ cuts: film.episode().cuts.map(followA
 const comment = (film: Film, frame: number) => {
   const review = { id: 'note', cutId: 'cut-1', created: 1, text: '太暗', author: '导演', assignee: '', status: 'open' as const }
   film.edit({ reviews: [{ ...review, ...reviewPlace(film.cut(), frame) }] })
-  return () => reviewFrame(film.episode().reviews[0]!, film.cut())
+  return () => reviewFrame(film.episode().reviews[0]!, film.cut(), film.episode())
 }
 /** What is on the screen at the frame `frame` of `cut`: the clip, its shot, the file and which frame of that. */
 const seen = (cut: Cut, frame: number) => {
@@ -35,6 +35,13 @@ const four = () =>
   setup([card('one', [file('1')]), card('two', [file('2', 'mp4')], 's2'), card('three', [file('3', 'mp4')], 's3')], {
     shots: ['s1', 's2', 's3', 's4'].map((id) => shot(id)),
   })
+
+/** What the page of a person sends who makes `change` of the episode as it is now. */
+const edited = (film: Film, { joined, ...change }: Partial<Episode> & { joined?: JoinedShot[] }) => {
+  const { film: from } = readFilm(film.bus.document.nodes)
+  const to = replaceEpisode(from, { ...film.episode(), ...change })
+  return { ...filmChange(film.bus.document, from, to, NOTHING_OFFERED, 1), ...(joined && { joined }) }
+}
 
 describe('a comment', () => {
   it('stays on its picture as its clip is trimmed, split and moved, slips and plays faster', () => {
@@ -125,22 +132,32 @@ describe('a comment', () => {
     expect([clipsOf(film), at()]).toEqual([['s1-b', 's1'], 119])
   })
 
-  it.each(['before', 'meanwhile'])(
-    'made %s stays on its picture as its shot is joined where somebody else has edited the cut since',
-    (when) => {
-      const film = four()
-      const write = () => comment(film, 72 + 60)
-      const early = when === 'before' && write()
-      const { film: from } = readFilm(film.bus.document.nodes)
-      const { episode, joined } = withNextJoined(film.bus.document, film.episode(), 's1')
-      const edit = filmChange(film.bus.document, from, replaceEpisode(from, episode), NOTHING_OFFERED, 1)
-      film.editCut((cut) => editCut(cut, noise), 'b')
-      const at = early || write()
-      film.run('film.save', { ...edit, joined })
-      act(film, { type: 'rippleTrim', clip: 's1', frames: 24 })
-      expect(seen(film.cut(), at())).toEqual({ id: 's2', shotId: 's1', file: file('2', 'mp4'), at: 60 })
-    },
-  )
+  const joining = (film: Film, id: string) => {
+    const { episode, joined } = withNextJoined(film.bus.document, film.episode(), id)
+    return edited(film, { ...episode, joined })
+  }
+  const orders = [
+    ['before', ['b', 'a']],
+    ['after', ['a', 'b']],
+  ] as const
+
+  it.each(orders)('stays on its picture where somebody else has edited the cut, saved %s its shot was joined', (_, order) => {
+    const film = four()
+    const at = comment(film, 72 + 60)
+    const edits = { a: joining(film, 's1'), b: edited(film, { cuts: [storedCut(editCut(film.cut(), noise))] }) }
+    for (const who of order) expect(film.run('film.save', edits[who], who)).toMatchObject({ ok: true })
+    act(film, { type: 'rippleTrim', clip: 's1', frames: 24 })
+    expect(seen(film.cut(), at())).toEqual({ id: 's2', shotId: 's1', file: file('2', 'mp4'), at: 60 })
+  })
+
+  it.each(orders)('made by somebody else, saved %s its shot was joined, is at the end of the clip that came to', (_, order) => {
+    const film = four()
+    const note = { id: 'note', cutId: 'cut-1', created: 1, text: '太暗', author: '导演', assignee: '', status: 'open' as const }
+    const edits = { a: joining(film, 's1'), b: edited(film, { reviews: [{ ...note, ...reviewPlace(film.cut(), 72 + 60) }] }) }
+    for (const who of order) expect(film.run('film.save', edits[who], who)).toMatchObject({ ok: true })
+    says(film, [shot('s1', { duration: '5' }), ...film.episode().story.shots.slice(1)])
+    expect(reviewFrame(film.episode().reviews[0]!, film.cut(), film.episode())).toBe(119)
+  })
 
   it.each<[string, (film: Film) => unknown, string]>([
     ['has no clip', (film) => act(film, { type: 'rippleDelete', clip: 's2' }), 's2'],
@@ -153,19 +170,20 @@ describe('a comment', () => {
     expect(seen(film.cut(), at())).toMatchObject({ shotId, file: file('3', 'mp4'), at: 30 })
   })
 
-  it('whose clip was deleted stays where that was, whatever its shot is joined to since', () => {
+  it('whose clip was deleted stays where that was until the shot its own is joined to has a clip again', () => {
     const film = four()
     const at = comment(film, seenAt(film, 's3') + 30)
     act(film, { type: 'rippleDelete', clip: 's3' }, { type: 'rippleDelete', clip: 's2' })
     film.run('shot.join', { shot: 's2' })
+    expect([clipsOf(film), at()]).toEqual([['s1', 's4'], 72 + 120 + 30])
     follow(film)
-    expect([clipsOf(film), at()]).toEqual([['s1', 's2', 's4'], 72 + 120 + 30])
+    expect([clipsOf(film), at()]).toEqual([['s1', 's2', 's4'], 72 + 119])
   })
 
   it('made before it held a picture, or past the end of the film, is at its time', () => {
     const film = four()
     expect(reviewPlace(film.cut(), 9999)).toEqual({ time: 9999 / 24 })
-    expect(reviewFrame({ time: 2 }, film.cut())).toBe(48)
+    expect(reviewFrame({ time: 2 }, film.cut(), film.episode())).toBe(48)
   })
 })
 
@@ -220,7 +238,15 @@ it('has a comment on the picture it was made on after any edits in any order, fo
           const index = Math.floor(random() * (shots.length - 1))
           if (shots.length === 1) return
           film.run('shot.join', { shot: shots[index]!.id })
-          if (shot === shots[index + 1]!.id && clips.some(({ shotId }) => shotId === shot)) shot = shots[index]!.id
+          if (shot === shots[index + 1]!.id) shot = shots[index]!.id
+        },
+        // Somebody else's edit of the cut, made before the join and saved after it, unless both wrote the same.
+        joinBeside: () => {
+          const { nodes } = film.bus.document
+          const cut = storedCut(orAsItIs(film.cut(), pick(Object.values(edits))() ?? { type: 'setSpeed', clip: clip.id, speed: 2 }))
+          const late = edited(film, { cuts: [cut] })
+          commands['join']!()
+          if (late.put.every(({ id }) => film.bus.document.nodes[id] === nodes[id])) film.run('film.save', late, 'b')
         },
         deleteShot: () => shots.length > 1 && film.run('shot.delete', { shots: [pick(shots).id] }),
         follow: () => follow(film),
@@ -249,5 +275,5 @@ it('has a comment on the picture it was made on after any edits in any order, fo
       last = at()
     }
   }
-  expect([wrong, did.size]).toEqual([[], 9])
+  expect([wrong, did.size]).toEqual([[], 10])
 })

@@ -48,6 +48,11 @@ export const filmRecords = {
     references: z.array(reference),
     /** The card chosen to show the shot (`shots.ts` `shotShows`). */
     card: id.optional(),
+    /**
+     * Every shot that was joined to this one, with the card that showed it (`shotPlaces.ts` `shotNow`): a clip or a comment of
+     * somebody who did not know can still name it.
+     */
+    joined: z.array(z.strictObject({ shot: id, card: id.optional() })).optional(),
   }),
   cut: cutRecordSchema,
   review: z.strictObject({

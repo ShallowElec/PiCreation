@@ -14,7 +14,7 @@ import {
   type OpenFilm,
 } from '@picreation/kernel/shared/film'
 import { filmChange } from '@picreation/kernel/shared/reviews'
-import { joinedRecords } from '@picreation/kernel/shared/shotEdits'
+import { joinedCards } from '@picreation/kernel/shared/shots'
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
 import { api, randomId } from '../bridge'
 import { isReloading } from '../reload'
@@ -115,9 +115,12 @@ class Writer {
   private read(): Work {
     const { doc, opened, online } = this.seen
     const laid = withRecords(doc.nodes, this.over) as ProjectDocument['nodes']
-    const joined = this.edits.flatMap((edit) => edit.joined ?? [])
-    const along = joinedRecords(laid, joined, Date.now(), doc)
-    const nodes = along.length ? { ...laid, ...Object.fromEntries(along.map((record) => [record.id, record])) } : laid
+    const cards = joinedCards(
+      laid,
+      this.edits.flatMap(({ joined = [] }) => joined),
+      Date.now(),
+    )
+    const nodes = cards.length ? { ...laid, ...Object.fromEntries(cards.map((card) => [card.id, card])) } : laid
     const { film, unreadable } = readFilm(nodes)
     const asked = this.edits.flatMap(({ clashes }) => clashes ?? [])
     const refused = this.edits.some((edit) => edit.refused !== undefined)

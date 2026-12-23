@@ -8,9 +8,9 @@ import { filmName, filmPlace, readFilm, replaceEpisode, type Episode, type FilmE
 import { cutWithout } from './shared/followCut'
 import { NOTHING_OFFERED, readImage } from './shared/image'
 import { filmChange } from './shared/reviews'
-import { cutsWithout, joinedRecords, withNextJoined, withShotLength, withShotMoved } from './shared/shotEdits'
+import { cutsWithout, withNextJoined, withShotLength, withShotMoved } from './shared/shotEdits'
 import { shotAt, shotPlaces, type ShotPlace } from './shared/shotPlaces'
-import { allCardsOf, keptWords, shotVersions } from './shared/shots'
+import { allCardsOf, joinedCards, keptWords, shotVersions } from './shared/shots'
 import { storySchema, type StoryShot } from './shared/story'
 
 /**
@@ -27,7 +27,7 @@ export function storeFilm(tx: Transaction, { put, remove, joined = [] }: FilmEdi
     tx.put('nodes', { ...(nodes[id] ?? { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 } }), params })
   }
   for (const id of remove) tx.remove('nodes', id)
-  for (const record of joinedRecords(tx.document.nodes, joined, Date.now(), before)) tx.put('nodes', record)
+  for (const card of joinedCards(tx.document.nodes, joined, Date.now())) tx.put('nodes', card)
   for (const card of keptWords(tx.document, () => before)) tx.put('nodes', card)
 }
 

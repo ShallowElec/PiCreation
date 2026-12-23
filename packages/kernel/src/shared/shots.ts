@@ -77,6 +77,15 @@ function shotCard(node: NodeRecord): ShotCard | null {
 const read = new WeakMap<NodeRecord, ShotCard | null>()
 const sorted = new WeakMap<Nodes, ReadonlyMap<string, ShotCard[]>>()
 
+function cardOf(node: NodeRecord): ShotCard | null {
+  let card = read.get(node)
+  if (card === undefined) read.set(node, (card = shotCard(node)))
+  return card
+}
+
+/** What the card `id` of a shot shows. */
+export const cardShows = (nodes: Nodes, id: string): FilmSource | undefined => (nodes[id] ? cardOf(nodes[id])?.source : undefined)
+
 /**
  * When a card came to its shot; for one that was not told, when its first result was made, and past any time for one
  * without. Its results come and go, so only the time it was told keeps its place.
@@ -90,11 +99,7 @@ const since = ({ p }: ShotCard) => p.shotSince ?? p.results[0]?.made?.at ?? Numb
 export function cardsOf(nodes: Nodes, shot: string): readonly ShotCard[] {
   let byShot = sorted.get(nodes)
   if (!byShot) {
-    const cards = Object.values(nodes).flatMap((node) => {
-      let card = read.get(node)
-      if (card === undefined) read.set(node, (card = shotCard(node)))
-      return card ?? []
-    })
+    const cards = Object.values(nodes).flatMap((node) => cardOf(node) ?? [])
     byShot = Map.groupBy(
       cards.sort((a, b) => since(a) - since(b)),
       ({ p }) => p.shotId!,
@@ -166,13 +171,15 @@ export const latestSince = (nodes: Nodes): number =>
   Object.values(nodes).reduce((latest, { params }) => Math.max(latest, Number(params['shotSince'] ?? 0)), 0)
 
 /**
- * The cards of the shots `joined`, none of which is in a storyboard any more, as those of the shots they are one with by
- * now, after what these have and in the order they had.
+ * The cards of the shots `joined` as those of the shots they are one with by now, after what these have and in the order
+ * they had. Where somebody else's edit had such a shot stay, it keeps its cards.
  */
 export function joinedCards(nodes: Nodes, joined: readonly JoinedShot[], now: number): NodeRecord[] {
+  if (!joined.length) return []
   const moved: Record<string, NodeRecord> = {}
   let since = latestSince(nodes)
   for (const { shot, to } of joined) {
+    if (shotAt(nodes, shot)) continue
     const all = { ...nodes, ...moved }
     const order = cardsOf(all, shot).map(({ id }) => id)
     for (const node of allCardsOf(all, new Set([shot])).toSorted((a, b) => order.indexOf(a.id) - order.indexOf(b.id))) {

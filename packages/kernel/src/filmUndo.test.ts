@@ -75,7 +75,7 @@ const inStory = (change: (story: StoryDraft) => Partial<StoryDraft>, at?: number
   inEpisode(({ story }) => ({ story: { ...story, ...change(story) } }), at)
 /** A cut none of whose clips is a shot's, as it is seen. */
 const seen = (cut: StoredCut): Cut =>
-  followCut({ nodes: {}, edges: {} }, { story: { title: '', script: '', shots: [] } }, cut, NOTHING_OFFERED)
+  followCut({ nodes: {}, edges: {} }, { story: { title: '', script: '', shots: [] }, shots: [] }, cut, NOTHING_OFFERED)
 const inCut = (change: (cut: Cut) => Partial<Cut>, at?: number) =>
   inEpisode(({ cuts: [first, ...others] }) => ({ cuts: [storedCut({ ...seen(first!), ...change(seen(first!)) }), ...others] }), at)
 const inEntity =

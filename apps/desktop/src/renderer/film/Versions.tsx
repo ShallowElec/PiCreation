@@ -135,7 +135,7 @@ export function Versions({
   const cuts = useMemo(() => new Map(episode.cuts.map((cut) => [cut.id, seen(cut)])), [seen, episode.cuts])
   const shown = cuts.get(active.id)!
   const here = reviewPlace(shown, frame)
-  const at = comment.text ? reviewFrame(comment, shown) : frame
+  const at = comment.text ? reviewFrame(comment, shown, episode) : frame
 
   useEffect(() => {
     if (!episode.cuts.some((cut) => cut.id === compareId)) setCompareId(episode.cuts.find((cut) => cut.id !== active.id)?.id ?? active.id)
@@ -216,7 +216,7 @@ export function Versions({
     const cut = cuts.get(review.cutId)
     if (!cut) return setError('原版本已删除')
     if (onReview) return onReview(review, cut)
-    if (cut.id === active.id || (await switchCut(cut.id))) onSeek(reviewFrame(review, cut))
+    if (cut.id === active.id || (await switchCut(cut.id))) onSeek(reviewFrame(review, cut, episode))
   }
   return (
     <SidePanel label="版本与审阅" name="版本与审阅" close={onClose}>
@@ -359,7 +359,7 @@ export function Versions({
             <ol className="film-versions-reviews">
               {reviews.map((review) => {
                 const cut = cuts.get(review.cutId)
-                const time = cut && timecode(reviewFrame(review, cut), cut.fps)
+                const time = cut && timecode(reviewFrame(review, cut, episode), cut.fps)
                 const label = cut ? `${cut.name} · ${time}` : '原版本已删除'
                 return (
                   <li key={review.id}>
