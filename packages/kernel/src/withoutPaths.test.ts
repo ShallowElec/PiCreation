@@ -53,6 +53,13 @@ it.each([
   // A folder's name with a space, which nothing but the path going on tells.
   ['cannot open /mnt/Li Wei/models/x.safetensors', 'cannot open x.safetensors'],
   ['read /a/x.png and sd15/y.png', 'read x.png and sd15/y.png'],
+  // Words between a path and a later slash.
+  ['"POST /sdapi/v1/txt2img HTTP/1.1" 500', '"POST txt2img HTTP/1.1" 500'],
+  ['expected cuda/cpu but /dev/nvidia0 not in cuda/rocm', 'expected cuda/cpu but nvidia0 not in cuda/rocm'],
+  ['torch 2.9 at /opt/venv needs CUDA 12/13', 'torch 2.9 at venv needs CUDA 12/13'],
+  // Its limits: a folder with a space and no file in it, and the words before a later file.
+  ['cannot list /run/media/zhang san/disk', 'cannot list zhang san/disk'],
+  ['searched /data/models and loras/x.safetensors', 'searched x.safetensors'],
   // A share.
   ['open file://nas/ann/x.png', 'open x.png'],
   ['//nas/ann/models/x.gguf not found', 'x.gguf not found'],

@@ -18,8 +18,12 @@ const ASCII_NAMED = String.raw`(?:[^${ENDS}:/\x7F-\uFFFF]|${INNER_COLON})`
 
 /** A word of a folder's name with spaces in it, but not one that reads as a file's ending, as in `/a/x.png and/or`. */
 const WORD = String.raw`(?:(?!\.\w+ )${NAMED})+`
-/** The folders of a path from the first one with spaces on, as in `/mnt/Li Wei/models/`, which only the `/` after them tells. */
-const SPACED = String.raw`${WORD}(?: ${WORD}){1,3}/(?:${WORD}(?: ${WORD}){0,3}/)*`
+/**
+ * The folders of a path from the first one with spaces on, as in `/mnt/Li Wei/models/x.gguf`. Only the `/` after them
+ * tells them, so they count only before a file, whose ending starts with a letter: words lie between a path and a later
+ * `/` as well, as in `POST /sdapi/v1/txt2img HTTP/1.1` and `but /dev/nvidia0 not in cuda/rocm`.
+ */
+const SPACED = String.raw`${WORD}(?: ${WORD}){1,3}/(?:${WORD}(?: ${WORD}){0,3}/)*(?=${ASCII_NAMED}*\.[A-Za-z])`
 
 /**
  * A path in an engine's words: `/…`, `~/…`, `file:///…`, or a share's `//nas/…` and `file://nas/…`, not inside a longer
@@ -69,7 +73,9 @@ const A_FOLDER = '<folder>'
  * folder or a share to `A_FOLDER`: an engine's words about a file, as in a failure, would tell the worker's clients
  * where the owner keeps things and who they are. A path of one part, as in `加载模型/VAE`, tells nothing and stays. A
  * `.`, `!` or `?` that ends a path ends the sentence, not the name. Its limits:
- * - a space in the last part of a path that is not quoted shows the words after it, and one in the first part all of it;
+ * - a space in the last part of a path that is not quoted shows the words after it, one in the first part all of it, and
+ *   one in a folder of a path that names no file the rest of it, as in `/media/Li Wei/disk`;
+ * - the words between a path and a later file with a `/` before it go with the path, as in `in /a/b or c/d.safetensors`;
  * - any other folder shows its last part when named itself;
  * - `~user/…` is not cut.
  */
