@@ -73,6 +73,8 @@ amdgpu/0000:03:00.0/mem_busy_percent
 `
 const INTEL_FILES = `i915/0000:00:02.0/resource2_resize:0000000000003f00
 i915/0000:08:00.0/resource2_resize:0000000000007f00
+i915/0000:0a:00.0/resource2_resize:0000000000003f00
+i915/0000:0b:00.0/resource2_resize:0000000000001f00
 xe/0000:0c:00.0/resource2_resize:0000000000007f00
 /sys/fs/cgroup/dmem.capacity:drm/0000:0c:00.0/vram0 12809404416
 `
@@ -180,9 +182,9 @@ describe('Gpu.devices', () => {
       'Intel cards on Linux, without the GPU inside the processor',
       machine({ sh: INTEL_FILES, [database('0000:0c:00.0')]: 'ID_MODEL_FROM_DATABASE=Battlemage G21 [Arc B580]\n' }),
       [
-        // Its driver tells no size, and nothing here knows its name.
-        { index: 0, name: 'Intel', vendor: 'other', totalBytes: 16 * GIB },
-        { index: 1, name: 'Intel Arc B580', vendor: 'other', totalBytes: 12809404416 },
+        // Their driver tells no size but by a power of two, 16, 8 and 4 GiB, and nothing here knows their names.
+        ...[12, 6, 4].map((gib, index) => ({ index, name: 'Intel', vendor: 'other' as const, totalBytes: gib * GIB })),
+        { index: 3, name: 'Intel Arc B580', vendor: 'other', totalBytes: 12809404416 },
       ],
     ],
     [
