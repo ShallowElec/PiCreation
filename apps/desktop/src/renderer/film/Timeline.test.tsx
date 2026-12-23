@@ -167,6 +167,14 @@ it('reorders a picture across multiple clips and rolls an adjacent cut from its 
   expect(props.onEdit).toHaveBeenCalledWith({ type: 'roll', left: 'shot-1', frames: 10 })
 })
 
+it('makes the last picture longer from its end handle', async () => {
+  const { page, props } = render()
+  const scale = timelineFitScale(Math.max(cut.fps * 8, cut.sounds[0]!.frames), 960)
+  await page.fire('pointerdown', 'film-handle', { clientX: 100, pointerId: 1 })
+  await page.fire('pointerup', 'film-handle', { clientX: 100 + 10 * scale, pointerId: 1 })
+  expect(props.onEdit).toHaveBeenCalledExactlyOnceWith({ type: 'rippleTrim', clip: 'shot-1', frames: cut.clips[0]!.frames + 10 })
+})
+
 it('does not start a picture drag when the picture track is locked', async () => {
   const { page, props } = render({ cut: { ...cut, locked: ['picture'] } })
   await page.fire('pointerdown', 'film-video', { clientX: 100, pointerId: 1 })

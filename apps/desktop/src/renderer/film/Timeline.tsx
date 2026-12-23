@@ -329,7 +329,7 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
         const clip = cut.clips[clipIndex]!
         const next = cut.clips[clipIndex + 1]
         if (!clip.excluded && next && !next.excluded) onEdit({ type: 'roll', left: clip.id, frames: frames - clip.frames })
-        else if (frames < clip.frames) onEdit({ type: 'rippleTrim', clip: clip.id, frames })
+        else onEdit({ type: 'rippleTrim', clip: clip.id, frames })
       } else onEdit({ type: 'trimSound', sound: drag.id, frames })
     }
     setDrag(null)
