@@ -1813,6 +1813,28 @@ describe('Backends', () => {
       },
     )
 
+    it.each([
+      ['still lists its model', [at('segment', 'l', 'standard')]],
+      ['lists none any more', []],
+    ])('a second click selects on no platform by itself once the engine that did the first stops, though it %s', async (_, models) => {
+      const generate = vi.fn(async (_backend: string, { dir }: GenerateRequest) => {
+        await writeFile(join(dir, 'mask.png'), 'mask')
+        return { outputs: [{ kind: 'image' as const, file: join(dir, 'mask.png'), mime: 'image/png', width: 64, height: 64 }] }
+      })
+      const offered = { active: [r], local: [at('segment', 'l', 'standard')], cloud: [at('segment', 'c', 'standard')] }
+      const backends = tasks(offered, { check: async () => ({ ok: true }), generate })
+      const dir = await mkdtemp(join(tmpdir(), 'picreation-click-'))
+      try {
+        const click = () => backends.task(call({ task: 'segment' }), dir, new AbortController().signal, () => {})
+        await click()
+        backends.catalog('local', { ...backends.reported('local')!, ready: false, problem: STRUCK_REASON, models })
+        await expect(click()).rejects.toThrow(STRUCK_REASON)
+        expect(generate.mock.calls.map(([backend]) => backend)).toEqual(['local'])
+      } finally {
+        await rm(dir, { recursive: true, force: true })
+      }
+    })
+
     it('a small tool goes to a free engine, however good one its server’s owner set a price for is, and to that only by name', async () => {
       const check = vi.fn(async () => ({ ok: true }))
       const priced = { ...cut('a'), tiers: ['high'], prices: [{ tier: 'high', per: 'hour' as const, amount: 6, currency: 'CNY' }] }
