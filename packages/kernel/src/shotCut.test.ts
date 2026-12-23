@@ -565,6 +565,21 @@ describe('a shot joined to the one before it', () => {
     expect(['1', '2', '3'].filter((id) => !story.shots.some((one) => one.id === nodes[id]?.params['shotId']))).toEqual([])
   })
 
+  it('has its clip again once that is undone, in a cut that was edited without knowing and once more since', () => {
+    const film = videos()
+    const first = edited(film, { cuts: [storedCut(act({ type: 'rippleTrim', clip: 's3', frames: 30 })(film.cut()))] })
+    film.run('shot.join', { shot: 's1' })
+    film.run('film.save', first, 'b')
+    film.editCut(act({ type: 'rippleTrim', clip: 's3', frames: 40 }), 'b')
+    expect(film.cut().clips.map(({ shotId, frames }) => [shotId, frames])).toEqual([
+      ['s1', 120],
+      ['s1', 120],
+      ['s3', 40],
+    ])
+    film.undo()
+    expect(film.cut().clips.map(({ shotId, follows }) => [shotId, follows])).toEqual(['s1', 's2', 's3'].map((id) => [id, true]))
+  })
+
   it('is in one list with those joined to it before, which goes with the shot they came to', () => {
     const film = videos()
     const late = edited(film, { cuts: [storedCut(act({ type: 'setSpeed', clip: 's1', speed: 2 })(film.cut()))] })

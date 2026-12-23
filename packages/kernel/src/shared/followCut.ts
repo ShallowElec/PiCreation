@@ -62,6 +62,9 @@ function clipOf(doc: ProjectDocument, stored: StoredClip, fps: number): FilmClip
   return kept ? { ...plays, inFrame } : { ...plays, follows: true, inFrame: inPointIn(clip, source, fps) }
 }
 
+/** The clips of joined shots that were looked up, with what is stored of them: one that nobody touches is stored so again. */
+const lookedUp = new WeakMap<FilmClip, StoredClip>()
+
 /** What a stored cut came to last. A change of the document that is none of the cut then gives the same object. */
 const last = new WeakMap<StoredCut, Cut>()
 
@@ -71,7 +74,12 @@ export function followCut(doc: ProjectDocument, episode: Shots, stored: StoredCu
   const board = unedited(stored)
     ? episode.story.shots.map((shot) => ({ id: shot.id, frames: framesOf(doc, shot, offering, fps) }))
     : undefined
-  const clips = (board ? boardClips(board) : stored.clips).map((clip) => clipOf(doc, clipNow(doc, episode, clip, fps), fps))
+  const clips = (board ? boardClips(board) : stored.clips).map((clip) => {
+    const now = clipNow(doc, episode, clip, fps)
+    const seen = clipOf(doc, now, fps)
+    if (now !== clip) lookedUp.set(seen, clip)
+    return seen
+  })
   const cut: Cut = { ...stored, ...(board && { follows: true, ...(board.length && { board }) }), clips }
   const known = last.get(stored)
   if (known && equal(known, cut)) return known
@@ -92,7 +100,11 @@ export function followAgain({ board: _board, edited: _edited, ...cut }: StoredCu
   return { ...cut, clips: [], sounds: [], captions: [], locked: [] }
 }
 
-function storedClip({ follows, ...clip }: FilmClip, fps: number): StoredClip {
+function storedClip(seen: FilmClip, fps: number): StoredClip {
+  const { follows, ...clip } = seen
+  const had = lookedUp.get(seen)
+  // Its shot may be parted again, and it was never said to play anything else than that.
+  if (had) return had
   if (clip.shotId === undefined) return clip
   const { name: _name, source, inFrame, ...rest } = clip
   if (!follows) return { ...rest, ...(source && { source }), inFrame }
