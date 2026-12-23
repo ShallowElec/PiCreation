@@ -40,8 +40,8 @@ import { DiffChips } from './DiffChips'
 import { useStepChecks, type StepKinds } from './EditLayer'
 import { Clip, useDecodedSrc } from './ImageNode'
 import { RunOverlay } from './NodeCard'
-import { againLabel, othersOf, WaitAgain } from './RecipeBar'
-import { OrderedBy } from './RunStatus'
+import { againWords, othersOf, WaitAgain } from './RecipeBar'
+import { Instead, OrderedBy } from './RunStatus'
 import {
   cardKey,
   chooseGroup,
@@ -294,10 +294,11 @@ function FocusFailed({
       {/* Whatever keeps the step from running now, waiting for a job that is at its platform takes nothing of it. */}
       {run.kind === 'steps' && mayRun && lost && <WaitAgain lost={lost} look="chip" />}
       {run.kind === 'steps' && mayRun && !lost && !failure?.stuck && !failure?.checking && (
-        <button className="chip" data-tip={again ? ORDERS_AGAIN : undefined} onClick={() => void act.runSteps(id)}>
-          {againLabel(run)}
+        <button className="chip" data-tip={again ? ORDERS_AGAIN : undefined} onClick={() => void act.retrySteps(store, run)}>
+          {againWords(run, failure?.costs)}
         </button>
       )}
+      <Instead store={store} id={id} run={run} />
       {failure?.stuck && mayEdit && (
         <button className="chip" onClick={() => actions.edit(id, failure.step)}>
           编辑

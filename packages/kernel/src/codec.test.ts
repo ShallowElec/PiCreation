@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import { afterEach, describe, expect, it } from 'vitest'
-import { codec, thumbnail } from './codec'
+import { codec, plainPicture, thumbnail } from './codec'
 
 let dir = ''
 afterEach(() => rm(dir, { recursive: true, force: true }))
@@ -58,6 +58,29 @@ describe('codec', () => {
   it('resizes to exactly the size asked for, also changing the aspect', async () => {
     const out = await codec.resize({ width: 2, height: 1, data: new Uint8Array(8).fill(255) }, 3, 3)
     expect([out.width, out.height, out.data.length]).toEqual([3, 3, 36])
+  })
+})
+
+describe('a picture for a program that reads colours alone', () => {
+  /** The pixels of what stands in for the file at `path`; null where that itself does. */
+  const plain = async (path: string) => {
+    const made = await plainPicture(path)
+    if (!made) return null
+    await writeFile(join(dir, 'plain.png'), made)
+    return codec.read(join(dir, 'plain.png'))
+  }
+
+  it('is laid on white where it is see-through', async () => {
+    expect((await plain(await file(4, [200, 0, 0, 0, 0, 0, 200, 255])))?.data).toEqual(Uint8Array.of(255, 255, 255, 255, 0, 0, 200, 255))
+  })
+
+  it('stands upright, as a photo shows', async () => {
+    const { width, height, data } = (await plain(await photo()))!
+    expect([width, height, [...data.subarray(0, 3)]]).toEqual([20, 40, near(255, 0, 0)])
+  })
+
+  it('is the file itself where that is upright and opaque', async () => {
+    expect(await plain(await file(3, [1, 2, 3, 4, 5, 6]))).toBeNull()
   })
 })
 

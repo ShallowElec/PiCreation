@@ -74,6 +74,24 @@ it('a model on a platform that refused its key says 密钥无效 once, with who 
   })
 })
 
+it.each([
+  [
+    'leads to another model, when no other place runs it',
+    undefined,
+    { label: '不支持', reason: '不支持：该模型需要 8 GB 显存', fix: 'model' },
+  ],
+  [
+    'leads to 运行于, when another place runs it',
+    'gpu',
+    { label: '选择位置', reason: '该模型需要 8 GB 显存：在「运行于」中换一个', fix: 'choose' },
+  ],
+])('a model that does not fit where it was chosen to run %s', (_, other, blocked) => {
+  const info = offeredBy({})
+  const model = info.models[0]!
+  info.models = [{ ...model, unfit: '该模型需要 8 GB 显存', capabilities: [] }, ...(other ? [{ ...model, backend: other }] : [])]
+  expect(runBlocker({ ...info, runsOn: { m: 'b' } }, 'm')).toEqual(blocked)
+})
+
 it('a model on a disconnected remote machine says 未连接 and leads to that machine', () => {
   const blocked = runBlocker(disconnectedRemote(), 'm')
   expect(blocked).toMatchObject({ label: '未连接', reason: '未连接：「引擎」，连接中断，正在重连', fix: 'engine', machine: 'm1' })
@@ -212,6 +230,15 @@ it('a model that cannot run shows its state as a badge, and why only in its tip'
   expect({ tip: badge?.['data-tip'], said: page.text().includes('需要「引擎」') }).toEqual({ tip: '未安装：需要「引擎」', said: false })
 })
 
+it('a model that can run says what its engine notes of it in its tip', () => {
+  const info = offeredBy({})
+  const klein = { ...info.models[0]!, note: 'Flux.2 · 2.3 GB · 按 klein 4B 运行' }
+  const row = modelMenu({ ...info, models: [klein] }, 'm')
+    .tagged('button')
+    .find((b) => b['aria-label'] === 'M')
+  expect(row?.['data-tip']).toBe(klein.note)
+})
+
 it('a model its engine lists as lacking things is folded away, counting them, with the first as why', async () => {
   const info = offeredBy({})
   const lacking = ['节点包 ComfyUI-KJNodes', '模型文件 umt5_xxl_fp8.safetensors']
@@ -226,6 +253,25 @@ it('a model its engine lists as lacking things is folded away, counting them, wi
     greyed: 'true',
     counted: true,
   })
+})
+
+it('a model file that lacks parts says all of them and where to get them, with no link to its engine', async () => {
+  const info = offeredBy({})
+  const note = '缺少 Qwen3 4B：在「模型库」中下载或导入'
+  const klein = {
+    id: 'k',
+    name: 'klein',
+    backend: 'b',
+    tiers: [''],
+    capabilities: ['text-to-image'],
+    file: '/k',
+    note,
+    lacking: ['Qwen3 4B'],
+  }
+  const page = modelMenu({ ...info, models: [...info.models, klein] } as BackendInfo, 'm')
+  await page.click('显示不可用的 1 个')
+  const row = page.tagged('button').find((b) => b['aria-label'] === 'klein')
+  expect({ tip: row?.['data-tip'], linked: page.said().includes('去引擎与平台') }).toEqual({ tip: note, linked: false })
 })
 
 it('a search finds a model that cannot run, greyed with its state, not 没有找到', async () => {

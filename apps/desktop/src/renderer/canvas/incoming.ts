@@ -12,6 +12,9 @@ import { readCopied, readRecipes, type Copied } from './clipboard'
 /** The type a model dragged from the 模型库 travels under, as the JSON of a `DraggedModel`. */
 export const MODEL_TYPE = 'application/x-picreation-model'
 
+/** The type one that only edits travels under instead: a drag tells the canvas its types alone, which refuses it by this. */
+export const EDITOR_TYPE = 'application/x-picreation-editor'
+
 /**
  * A model dragged from the 模型库: what it is, as an imported recipe names a model, and the backend's model it is
  * when a backend here runs it.

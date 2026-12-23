@@ -20,8 +20,9 @@ import { createPortal } from 'react-dom'
 import type { BackendInfo, Contribution, EnvInfo, ProjectModels } from '@picreation/kernel/shared/api'
 import { RESERVE, SERVER_MACHINE, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { itemOffered } from '@picreation/kernel/shared/calls/worker'
-import { money } from '@picreation/kernel/shared/image'
+import { canMake, capabilitiesOf, money } from '@picreation/kernel/shared/image'
 import {
+  againFrom,
   LIBRARY_FAMILIES,
   MODEL_FORMATS,
   type Facet,
@@ -47,7 +48,7 @@ import * as act from '../../actions'
 import { within } from '../../actions/library'
 import { api } from '../../bridge'
 import { Choice, Chip as MenuChip, IconMenu, MenuAction, MenuItem } from '../../canvas/controls'
-import { MODEL_TYPE, type DraggedModel } from '../../canvas/incoming'
+import { EDITOR_TYPE, MODEL_TYPE, type DraggedModel } from '../../canvas/incoming'
 import { Again, Check, Close, Download, FolderOpen, Heart, IconButton, Import, More, Plus, Trash, Updates } from '../../icons'
 import { isEnter, isTyping } from '../../keys'
 import { capabilityName, OWN_MACHINE, tierName } from '../../labels'
@@ -110,10 +111,10 @@ const VIDEO_CAPABILITIES = new Set(['text-to-video', 'image-to-video', 'last-fra
 
 const SOURCES: Record<string, string> = { downloaded: '应用下载', imported: '已导入', shared: '共用文件夹', cloud: '云端' }
 
-const STATES: Record<ModelState, { tone: Tone; label: string }> = {
+const STATES: Record<ModelState, { tone: Tone; label: string; tip?: string }> = {
   ready: { tone: 'ok', label: '可用' },
   partial: { tone: 'warn', label: '缺配件' },
-  incomplete: { tone: 'warn', label: '不完整' },
+  incomplete: { tone: 'warn', label: '不完整', tip: '文件不完整：重新下载或复制后可用' },
   downloading: { tone: 'info', label: '下载中' },
   identifying: { tone: 'info', label: '识别中' },
   update: { tone: 'accent', label: '可更新' },
@@ -127,6 +128,7 @@ const BLOCKED_TONES: Record<Extract<Standing, keyof typeof BLOCKED>, Tone> = {
   key: 'neutral',
   invalidKey: 'neutral',
   disconnected: 'warn',
+  unsupported: 'neutral',
 }
 type Blocked = keyof typeof BLOCKED_TONES
 const isBlocked = (state: Standing): state is Blocked => state in BLOCKED_TONES
@@ -184,6 +186,7 @@ const SHOWN_STATES: Standing[] = [
   'key',
   'invalidKey',
   'disconnected',
+  'unsupported',
 ]
 
 const PARTS = { vae: 'VAE', 'text-encoder': '文本编码器' }
@@ -274,17 +277,30 @@ const sizeOrPrice = (m: LibraryModel) => {
   return p ? pricePer(p) : m.source === 'cloud' ? undefined : bytes(m.size)
 }
 
-/** What dragging `m` onto the canvas drafts with: none for a part such as a text encoder, or a file not ready. */
+/** The states of a file that is no model yet, or no more. */
+const NOT_READY = new Set<ModelState>(['downloading', 'incomplete', 'unrecognised'])
+
+/**
+ * What dragging `m` onto the canvas drafts with: none for a part such as a text encoder, a file not ready, or a model
+ * that makes no picture or video by itself, as one that only edits, which would draft with another model.
+ */
 export function draggedOf(m: LibraryModel, info: BackendInfo): DraggedModel | null {
   const kind = m.kind === 'video' ? 'model' : m.kind
-  if ((kind !== 'model' && kind !== 'lora' && kind !== 'vae') || m.state === 'downloading' || m.state === 'unrecognised') return null
+  if ((kind !== 'model' && kind !== 'lora' && kind !== 'vae') || NOT_READY.has(m.state)) return null
   const runs = info.models.find((c) => c.id === m.id)
+  if (runs && kind === 'model' && !canMake(info, m.id, 'image') && !canMake(info, m.id, 'video')) return null
   const sha256 = m.entry?.sha256
   return {
     ref: { kind, name: m.name, ...(sha256 ? { sha256 } : {}), ...(m.architecture ? { family: m.architecture } : {}) },
     ...(kind === 'model' && runs ? { model: runs.id } : {}),
   }
 }
+
+const EDITS = ['instruct-edit', 'camera-angle', 'inpaint', 'outpaint', 'upscale', 'remove-background']
+
+/** Whether `m` edits pictures and makes none by itself, which the canvas says when it is dragged there. */
+const onlyEdits = (m: LibraryModel, info: BackendInfo): boolean =>
+  !NOT_READY.has(m.state) && !draggedOf(m, info) && capabilitiesOf(info, m.id).some((c) => EDITS.includes(c))
 
 /**
  * The model's chips: what kind it is, a licence that keeps it from commercial use, its family and what it can make. The
@@ -352,9 +368,20 @@ function PlatformFix({
   )
 }
 
+/** The way on for a file that is not whole any more: downloading it again from where the app got it. */
+function DownloadAgain({ model }: { model: LibraryModel }) {
+  if (!useContext(Manages)) return <OwnerOnly look="link">重新下载</OwnerOnly>
+  return (
+    <button type="button" className="link" onClick={() => void act.models.downloadAgain(model.id)}>
+      重新下载
+    </button>
+  )
+}
+
 /**
  * The platforms or the installed engines that run it; where nothing installed can, the way to install an engine, its
- * whole name in the tip where the row cuts it short; and for a platform's model none can run, the way on.
+ * whole name in the tip where the row cuts it short; and for a platform's model none can run, or a file that is not
+ * whole, the way on.
  */
 function RunsOn({
   model,
@@ -376,6 +403,7 @@ function RunsOn({
       </button>
     )
   }
+  if (state === 'incomplete' && model.entry && againFrom(model.entry)) return <DownloadAgain model={model} />
   if (state === 'disconnected' && at?.machineOffline && at.machine !== undefined && at.machine !== SERVER_MACHINE)
     return (
       <button type="button" className="link" onClick={() => onEngines(at.plugin, at.machine)}>
@@ -427,9 +455,10 @@ const fetchable = (model: LibraryModel) => model.missing?.[0]?.offers[0] !== und
 
 /**
  * Whether the model's one action is the part it lacks: not while no engine here runs it, as the engine comes first and
- * the part does nothing without one.
+ * the part does nothing without one, nor where the model does not run here at all.
  */
-const filling = (model: LibraryModel, standing: ModelStanding) => model.missing?.[0] !== undefined && standing.state !== 'uninstalled'
+const filling = (model: LibraryModel, { state }: ModelStanding) =>
+  model.missing?.[0] !== undefined && state !== 'uninstalled' && state !== 'unsupported'
 
 /** For a model that lacks a part: the one download that fetches it, or, where none is known, what it lacks. */
 function Fill({ model }: { model: LibraryModel }) {
@@ -462,7 +491,7 @@ interface Pickable {
   names: Names
   selected: boolean
   onSelect(): void
-  /** Starts dragging the model onto the canvas; absent for one that drafts nothing. */
+  /** Starts dragging the model onto the canvas; absent for one that neither drafts there nor is refused by a reason. */
   onDragStart?: (e: DragEvent) => void
   /** Opens 引擎与平台, at the card of the plugin given, for a model nothing installed here runs. */
   onEngines(plugin?: string, machine?: string): void
@@ -887,10 +916,12 @@ function ModelsTab({ store }: { store: Store }) {
     jump(store, machine === undefined ? placeAt('engine', plugin) : machineCard(machine))
   const startDrag = (m: LibraryModel) => {
     const dragged = draggedOf(m, backend)
-    if (!dragged) return undefined
+    if (!dragged && !onlyEdits(m, backend)) return undefined
     return (e: DragEvent) => {
-      e.dataTransfer.setData(MODEL_TYPE, JSON.stringify(dragged))
-      e.dataTransfer.setData('text/plain', m.name)
+      if (dragged) {
+        e.dataTransfer.setData(MODEL_TYPE, JSON.stringify(dragged))
+        e.dataTransfer.setData('text/plain', m.name)
+      } else e.dataTransfer.setData(EDITOR_TYPE, m.name)
       e.dataTransfer.effectAllowed = 'copy'
       // The canvas draws the landing preview, so its transparent pixel replaces Chromium's copy of this model card.
       if (dragImage.current) e.dataTransfer.setDragImage(dragImage.current, 0, 0)
@@ -1866,13 +1897,13 @@ export function Offered({ store }: { store: Store }) {
 function NewPicture({ store, model, standing }: { store: Store; model: LibraryModel; standing: ModelStanding }) {
   const backend = useStore(store, (s) => s.backend)
   const dragged = draggedOf(model, backend)
-  if (!dragged) return null
-  if (isBlocked(standing.state))
+  if (isBlocked(standing.state) && (dragged || standing.state === 'unsupported'))
     return (
       <Unavailable look="pill primary" reason={standing.state} {...(standing.why ? { why: standing.why } : {})}>
         新建图片
       </Unavailable>
     )
+  if (!dragged) return null
   return (
     <button className="pill primary" onClick={() => store.set({ place: CANVAS, draftModel: dragged })}>
       新建图片
@@ -1939,7 +1970,7 @@ function CloudDetails({ store, model }: { store: Store; model: LibraryModel }) {
 function LocalDetails({ store, model }: { store: Store; model: LibraryModel }) {
   const [editing, setEditing] = useState(false)
   const updates = useStore(store, (s) => s.models.updates)
-  const backends = useStore(store, (s) => s.backend.backends)
+  const { backends, models } = useStore(store, (s) => s.backend)
   const envs = useStore(store, (s) => s.envs)
   const families = familyNames(useStore(store, (s) => s.contributions).entries)
   const names = { backends: new Map(backends.map((b) => [b.id, b.name])), info: { backends } }
@@ -1964,6 +1995,18 @@ function LocalDetails({ store, model }: { store: Store; model: LibraryModel }) {
             />
           </span>
         </Stat>
+        {models
+          .filter((m) => m.id === model.id && m.note && !m.lacking?.length && m.unfit === undefined)
+          .map((m) => (
+            // What the engine takes the file for, whose kind the person may have to correct.
+            <Stat key={m.backend} label={names.backends.get(m.backend) ?? m.backend}>
+              <span className="model-chips">
+                {m.note?.split(' · ').map((part) => (
+                  <Chip key={part}>{part}</Chip>
+                ))}
+              </span>
+            </Stat>
+          ))}
       </span>
       <ul className="models-files" aria-label="文件">
         {model.locations.map((path) => (

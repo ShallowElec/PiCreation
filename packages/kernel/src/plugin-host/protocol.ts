@@ -84,8 +84,8 @@ export type KernelMessage =
   /** Aborts the signal of the `invoke` with the same `call`; `unwatched` when its job is to run on (`JobContext.signal`). */
   | { type: 'cancel'; call: number; unwatched?: boolean }
   /**
-   * The answer to the `api` or `progress` with the same `request`; `code` says why the facade refused it, and `said` is
-   * what the engine an edit step ran on said, for the step's failure to carry on.
+   * The answer to the `api` or `progress` with the same `request`; `code` says why the facade refused it, or which way a
+   * program failed to start, and `said` is what the engine an edit step ran on said, for the step's failure to carry on.
    */
   | { type: 'reply'; request: number; ok: true; value?: unknown }
   | { type: 'reply'; request: number; ok: false; error: string; code?: string; said?: string }

@@ -84,11 +84,12 @@ export function platformState(b: Pick<BackendSummary, 'missing' | 'key'>): Platf
 
 /**
  * Why a model cannot run on a backend now: a state of the app's set and why, or `elsewhere`, that backend is gone or
- * does not offer it, which choosing another fixes. `plugin` is the one whose engine or key it is. `pending` and
- * `denied` are a model someone brought to a server that its owner has not approved, or declined (`approvalBlocker`).
+ * does not offer it, which choosing another fixes. `unsupported` is a model that never runs there
+ * (`ModelChoice.unfit`). `plugin` is the one whose engine or key it is. `pending` and `denied` are a model someone
+ * brought to a server that its owner has not approved, or declined (`approvalBlocker`).
  */
 export interface Blocker {
-  state: 'uninstalled' | 'stopped' | 'key' | 'elsewhere' | 'pending' | 'denied' | 'disconnected'
+  state: 'uninstalled' | 'stopped' | 'key' | 'elsewhere' | 'pending' | 'denied' | 'disconnected' | 'unsupported'
   why: string
   plugin?: string
   /** The remote machine whose card is the way forward. */
@@ -153,6 +154,9 @@ export function placeBlocker(
   if (b.machineOffline) return { state: 'disconnected', why: disconnectedMachine(b), plugin, machine: b.machine }
   const key = keyReason(b)
   if (key) return { state: 'key', why: key, plugin, ...(platformState(b) === 'invalid' ? { refused: true as const } : {}) }
+  // Before the engine's own state: starting or installing it would not help.
+  const unfit = info.models.find((m) => m.id === model && m.backend === backend)?.unfit
+  if (unfit !== undefined) return { state: 'unsupported', why: unfit }
   if (!b.ready) {
     const here = ownMachine(b)
     const state = engineState(b, here ? envs.filter((e) => e.plugin === plugin) : [])
@@ -166,6 +170,12 @@ export function placeBlocker(
   }
   return approvalBlocker(info, model, backend)
 }
+
+/**
+ * Why a model does not fit where it runs, `unfit` (`ModelChoice.unfit`), with the way out for one that fits at another
+ * place it is offered at (`elsewhere`): that place, not another model.
+ */
+export const unfitWhy = (unfit: string, elsewhere: boolean): string => (elsewhere ? `${unfit}：在「运行于」中换一个` : unfit)
 
 /** Why `model` cannot run where it runs or, not settled yet, on any backend that offers it; null when one can. */
 export function placesBlocker(info: BackendInfo, envs: readonly Pick<EnvInfo, 'plugin' | 'state'>[], model: string): Blocker | null {
@@ -236,7 +246,7 @@ export function videoBlocker(info: BackendInfo, envs: readonly Pick<EnvInfo, 'pl
  * What the 模型库's 状态 filter counts a model under, as its card says it: why it cannot run here, a state of the app's
  * set, or else the library's own state. A key its platform refused is `invalidKey`, 密钥无效, as the model picker says it.
  */
-export type Standing = ModelState | 'uninstalled' | 'stopped' | 'key' | 'invalidKey' | 'disconnected'
+export type Standing = ModelState | 'uninstalled' | 'stopped' | 'key' | 'invalidKey' | 'disconnected' | 'unsupported'
 
 /**
  * How a model of the 模型库 stands with the backends: its state, why where it cannot run, the backends that run it, and
@@ -332,6 +342,8 @@ export function modelStanding(m: LibraryModel, info: Pick<BackendInfo, 'backends
   const runs = listed.flatMap((b) => (typeof b === 'string' ? [{ id: b, name: b, ready: true }] : runsListed(b, envs) ? [b] : []))
   const own = { state: m.state, runs }
   if (!ON_DISK.has(m.state) || !RUN_KINDS.has(m.kind)) return own
+  // Neither an engine nor a part of it would make it run.
+  if (m.unfit !== undefined) return { state: 'unsupported', why: m.unfit, runs: [] }
   const engines = listed.filter((b): b is BackendSummary => typeof b !== 'string')
   if (listed.length === 0)
     return info.backends.some((b) => !b.cloud && runsListed(b, envs)) ? own : { ...own, state: 'uninstalled', why: '没有能用它的引擎' }

@@ -6,6 +6,7 @@
 import { totalmem } from 'node:os'
 import type { GpuDevice } from '@picreation/plugin-api'
 import type { Machine } from '../runtimes'
+import { inUseOf, probeCards, type Card } from './cards'
 
 /** A program holding GPU memory, as nvidia-smi attributes it. */
 export interface GpuProcess {
@@ -38,8 +39,11 @@ async function rows(m: Machine, query: string): Promise<(string | undefined)[][]
 
 const bytes = (mib: string | undefined) => (mib === undefined || Number.isNaN(Number(mib)) ? undefined : Number(mib) * 2 ** 20)
 
-/** [] without a GPU, the tool or a driver; rejects in words for the user when nvidia-smi does not answer in time. */
-export async function probeGpus(m: Machine): Promise<GpuDevice[]> {
+/**
+ * NVIDIA's GPUs, or Apple's: [] without one, the tool or a driver; rejects in words for the user when nvidia-smi does
+ * not answer in time.
+ */
+async function probeGpus(m: Machine): Promise<GpuDevice[]> {
   if (m.platform === 'darwin') {
     // Apple's GPU shares the system's memory; the chip's name is the GPU's name.
     const name = (await m.run('sysctl', ['-n', 'machdep.cpu.brand_string']))?.trim() || 'Apple'
@@ -102,13 +106,18 @@ export async function probeProcesses(m: Machine): Promise<GpuProcess[]> {
   })
 }
 
+/** `device` with `usedBytes` in use, or without a figure where its driver gives none. */
+function using<D extends { usedBytes?: number }>({ usedBytes: _, ...device }: D, usedBytes: number | undefined) {
+  return usedBytes === undefined ? device : { ...device, usedBytes }
+}
+
 /**
- * The machine's GPUs: what rarely changes (names, driver, compute capability, total memory) is asked once, until
- * `forget`, the memory in use at every call. A probe that timed out is asked again next time.
+ * The machine's GPUs, NVIDIA's before other cards: what rarely changes (names, driver, compute capability, total memory)
+ * is asked once, until `forget`, the memory in use at every call. A probe that timed out is asked again next time.
  */
 export class Gpu {
   readonly #m: Machine
-  #known: Promise<GpuDevice[]> | undefined
+  #known: Promise<[GpuDevice[], Card[]]> | undefined
 
   constructor(m: Machine) {
     this.#m = m
@@ -120,20 +129,24 @@ export class Gpu {
   }
 
   async devices(): Promise<GpuDevice[]> {
-    if (!this.#known) {
-      const probe = probeGpus(this.#m)
-      this.#known = probe
-      probe.catch(() => {
-        if (this.#known === probe) this.#known = undefined
-      })
-      return probe
+    const known = this.#known
+    let [gpus, cards] = await (known ?? this.#probe())
+    if (known) {
+      if (gpus.some((d) => d.vendor === 'nvidia')) {
+        const now = new Map((await rows(this.#m, '--query-gpu=index,memory.used'))?.map(([index, used]) => [Number(index), bytes(used)]))
+        gpus = gpus.map((d) => using(d, now.get(d.index)))
+      }
+      cards = await Promise.all(cards.map(async (c) => using(c, await inUseOf(this.#m, c))))
     }
-    const known = await this.#known
-    if (!known.some((d) => d.vendor === 'nvidia')) return known
-    const now = new Map((await rows(this.#m, '--query-gpu=index,memory.used'))?.map(([index, used]) => [Number(index), bytes(used)]))
-    return known.map(({ usedBytes: _, ...device }) => {
-      const usedBytes = device.vendor === 'nvidia' ? now.get(device.index) : undefined
-      return usedBytes === undefined ? device : { ...device, usedBytes }
+    return [...gpus, ...cards.map(({ used: _, ...card }, i): GpuDevice => ({ index: gpus.length + i, vendor: 'other', ...card }))]
+  }
+
+  #probe(): Promise<[GpuDevice[], Card[]]> {
+    const probe = Promise.all([probeGpus(this.#m), probeCards(this.#m)])
+    this.#known = probe
+    probe.catch(() => {
+      if (this.#known === probe) this.#known = undefined
     })
+    return probe
   }
 }
