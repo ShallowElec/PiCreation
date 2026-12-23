@@ -8,7 +8,8 @@ import type { BackendSummary, ComponentInfo, Contribution } from '@picreation/ke
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { localStart, type LocalStart } from '@picreation/kernel/shared/standing'
 import * as act from '../../actions'
-import { useStore, type Store } from '../../store'
+import { placeAt, type Where } from '../../places/places'
+import { useStore, type State, type Store } from '../../store'
 import { BLOCKED, blockedTip, Chip, Stat, Status, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
 import { EnvRows } from './EnvRows'
@@ -49,7 +50,8 @@ export function useOwnEngines(store: Store): BackendSummary[] {
 }
 
 /** The machine whose engines the page shows as its own: on a server's page, the server. */
-const useOwnMachine = (store: Store) => useStore(store, (s) => (s.server ? SERVER_MACHINE : undefined))
+const ownMachine = (state: State) => (state.server ? SERVER_MACHINE : undefined)
+const useOwnMachine = (store: Store) => useStore(store, ownMachine)
 
 /** The start recommended on the machine whose engines the page shows (`localStart`). */
 export function useOwnStart(store: Store): LocalStart | undefined {
@@ -72,11 +74,20 @@ export function uses(entries: readonly Contribution[], b: Engine, c: ComponentIn
   return declared?.data.components?.includes(c.id) ?? false
 }
 
+/** Where the place shows runtime `id`: unfolded on the card of an engine that uses it, or below the cards. */
+export function runtimeAt(state: State, id: string): Where {
+  const { backend, components, contributions } = state
+  const c = components.find((x) => x.id === id)
+  const engine = c && backend.backends.find((b) => !b.cloud && b.machine === ownMachine(state) && uses(contributions.entries, b, c))
+  return { ...placeAt('engine', engine?.plugin), setting: id }
+}
+
 /**
  * One shared runtime: whether this machine has it, the one the app downloaded, or neither, and what to do. Removing one
  * that `others`, the names of other engines, use too asks first and names them, as they lose it as well.
  */
-function ComponentRow({ c, others = [] }: { c: ComponentInfo; others?: string[] }) {
+function ComponentRow({ store, c, others = [] }: { store: Store; c: ComponentInfo; others?: string[] }) {
+  const found = useStore(store, (s) => s.place.setting === c.id)
   const [removing, setRemoving] = useState(false)
   const progress = c.progress
   const downloading = c.state === 'downloading'
@@ -91,7 +102,7 @@ function ComponentRow({ c, others = [] }: { c: ComponentInfo; others?: string[] 
   const disk = c.state === 'installed' || c.state === 'update' ? c.disk : undefined
   const remove = () => void act.components.remove(c.id).finally(() => setRemoving(false))
   return (
-    <li className={`library-item ${c.state}`}>
+    <li className={`library-item ${c.state}`} data-setting={c.id} data-found={found || undefined}>
       <div className="library-text">
         <span className="library-name">
           {c.name}
@@ -192,7 +203,7 @@ export function EngineRuntimes({ store, b }: { store: Store; b: Engine }) {
         {components
           .filter((c) => uses(entries, b, c))
           .map((c) => (
-            <ComponentRow key={c.id} c={c} others={others(c)} />
+            <ComponentRow key={c.id} store={store} c={c} others={others(c)} />
           ))}
       </ul>
       <Recheck />
@@ -216,7 +227,7 @@ export function OtherRuntimes({ store }: { store: Store }) {
       <ul className="library">
         <EnvRows envs={envs} plugins={plugins} />
         {components.map((c) => (
-          <ComponentRow key={c.id} c={c} />
+          <ComponentRow key={c.id} store={store} c={c} />
         ))}
       </ul>
       <Recheck />

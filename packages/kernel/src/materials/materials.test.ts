@@ -10,7 +10,7 @@ import { KernelError } from '../shared/rpc'
 import { sha256Of } from '../download'
 import { isWhole } from '../materials-indexer/whole'
 import { oklabOf } from './colour'
-import { MaterialsIndex, VERSIONS } from './indexFile'
+import { MaterialsIndex, VERSIONS, type Opened } from './indexFile'
 import type { FileFacts, Materials } from './materials'
 import { bytesOf, facts, made, openLibrary, reads } from './testing'
 
@@ -458,7 +458,7 @@ describe('reading files', () => {
       const index = vi.spyOn(MaterialsIndex, 'open')
       await materials.close()
       materials = await opened()
-      const db = (await index.mock.results[0]!.value).index
+      const { index: db } = (await index.mock.results[0]!.value) as Opened
       index.mockRestore()
       const read = Promise.withResolvers<void>()
       facts.set(

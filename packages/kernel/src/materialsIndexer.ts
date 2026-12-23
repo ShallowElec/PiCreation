@@ -9,7 +9,7 @@ import { stat } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { FileFacts, MaterialsIndexer } from './materials/materials'
-import { pluginEnvironment, putBehind } from './processes'
+import { giveWay, pluginEnvironment } from './processes'
 import { KernelError } from './shared/rpc'
 import type { ThumbWidth } from './shared/thumbs'
 
@@ -182,7 +182,7 @@ export class IndexerProcess implements MaterialsIndexer {
         if (child.pid === undefined) gone()
       })
     })
-    putBehind(child, (message) => this.#warn(`the process that reads files ${message}`))
+    giveWay(child, 19, (message) => this.#warn(`the process that reads files ${message}`))
     return running
   }
 

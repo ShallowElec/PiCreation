@@ -9,6 +9,7 @@ import type { Components } from './components'
 import type { Contributions } from './contributions'
 import type { Downloads } from './downloads'
 import type { EditSteps } from './editSteps'
+import type { FindFfmpeg } from './film/ffmpeg'
 import type { GatewayLink } from './gatewayLink'
 import type { GpuArbiter } from './gpu/arbiter'
 import type { GpuMonitor } from './gpu/monitor'
@@ -58,6 +59,8 @@ export interface KernelParts {
    * `picreation-…` in it as it starts.
    */
   temp: string
+  /** `KernelOptions.diskFloor`; 0 for none. */
+  diskFloor: number
   emit<C extends Channel>(channel: C, payload: Events[C]): void
   prefs: PrefsStore
   /** Each person's own part of the preferences file (`person.ts`). */
@@ -74,6 +77,8 @@ export interface KernelParts {
   openProject(dir: string, name: string, by: CallContext): Promise<Navigation | null>
   logs: Logs
   components: Components
+  /** Finds the FFmpeg the project's film is worked with. */
+  ffmpeg: FindFfmpeg
   /** The Python environments the plugins declare. */
   envs: PythonEnvs
   /** Turns on the GPU the local runtimes share. */
