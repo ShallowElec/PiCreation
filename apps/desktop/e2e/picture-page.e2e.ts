@@ -133,3 +133,35 @@ test('double-clicking media opens the picture page in 3D and its switch returns 
     await app.close()
   }
 })
+
+test('in a 1024×640 window a row of eight states, wider than half the page, shows whole', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
+    await expect.poll(() => window.evaluate(() => innerWidth)).toBe(1024)
+    await makePicture(window, [0.5, 0.4], '灯塔')
+    const id = await node(window, '灯塔').getAttribute('data-node')
+    await window.evaluate(async (id) => {
+      const settings = { brightness: 0, contrast: 0, saturation: 0 }
+      const steps = Array.from({ length: 7 }, (_, i) => ({
+        id: `s${i}`,
+        on: false,
+        kind: 'picreation.steps-basic:tone',
+        version: 1,
+        settings,
+      }))
+      await fetch('/rpc/execute', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify([{ command: 'image.setSteps', args: { id, steps } }]),
+      })
+    }, id)
+    await openFlat(window, '灯塔')
+    const cards = statesOf(window)
+    await expect(cards.getByRole('listitem')).toHaveCount(8)
+    expect(await cards.evaluate((row) => row.scrollWidth - row.clientWidth)).toBe(0)
+  } finally {
+    await app.close()
+  }
+})
