@@ -76,8 +76,8 @@ type AllOffered = {
 }
 
 /**
- * No models at all, where what is worked out has to follow from the document alone: a video that is yet to be made is then
- * as long as its shot asks for.
+ * No models at all, where what is worked out has to follow from the document alone. Nothing says then that a model takes no
+ * length, and a video that is yet to be made is as long as its recipe asks for.
  */
 export const NOTHING_OFFERED: Offering = { models: [], backends: [] }
 

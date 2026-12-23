@@ -7,6 +7,7 @@ import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import {
   inputEdges,
   kindOf,
+  NOTHING_OFFERED,
   readImage,
   setInMotion,
   shotPrompt,
@@ -133,7 +134,8 @@ function awaited(doc: ProjectDocument, shot: string): ShotCard | undefined {
  */
 function asked(card: ShotCard | undefined, offering: Offering): number | undefined {
   const recipe = card?.p.recipe
-  if (recipe?.output !== 'video' || !offering.models.some(({ id }) => id === recipe.model)) return undefined
+  if (recipe?.output !== 'video') return undefined
+  if (offering !== NOTHING_OFFERED && !offering.models.some(({ id }) => id === recipe.model)) return undefined
   return takes(offering, recipe).duration ? recipe.duration : undefined
 }
 
