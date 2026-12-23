@@ -69,11 +69,13 @@ function storeWith(scopes: string[]) {
 }
 
 const none = () => undefined
+/** Makes a fix as the canvas does, on the page shown. */
+let fix: (id: string, index: number) => unknown = none
 /** What a card and the inspector hand to the canvas, which makes a fix with the kernel. */
 const actions = {
   run: none,
   cancel: none,
-  fix: (id: string, index: number) => void act.applyFix(id, index),
+  fix: (id: string, index: number) => void fix(id, index),
   review: none,
   select: none,
   edit: none,
@@ -124,7 +126,9 @@ it.each(Object.keys(PLACES))(
   'the %s of a picture whose run failed offers its fixes beside the status, and a click makes one',
   async (place) => {
     const apply = vi.spyOn(api, 'applyFix').mockResolvedValue(undefined)
-    const page = mount(PLACES[place]!(storeWith(['view', 'edit', 'run'])))
+    const store = storeWith(['view', 'edit', 'run'])
+    fix = (id, index) => act.applyFix(store, id, index)
+    const page = mount(PLACES[place]!(store))
     expect(page.text()).toContain(SAID[place])
     expect(page.said()).toEqual(expect.arrayContaining(['释放 ComfyUI', '改用 768×768']))
     await page.click('改用 768×768')

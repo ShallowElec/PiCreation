@@ -252,12 +252,15 @@ function RunBadge({
   step,
   queue,
   count,
+  starting,
 }: {
   run: RunState | undefined
   /** The edit step the run is on (`useRunStep`), which it names in place of the engine's phase. */
   step: RunStep | undefined
   queue: QueuePlace | null
   count: number
+  /** What it waits for on this page before it is asked for (`State.starting`). */
+  starting: string | undefined
 }) {
   // Held after a restart, it waits for the person, not for its turn: it has no place in the queue.
   if (run?.state === 'queued' && run.paused)
@@ -269,7 +272,7 @@ function RunBadge({
   // One a platform queues is under way in the app's queue, so it has no place in it.
   if (waiting(run))
     return (
-      <span className="card2d-state">
+      <span className="card2d-state" data-tip={starting && `排队中：${starting}`}>
         排队中
         {queue && (
           <span className="card2d-eta" data-tip={`排队位置：${queue.position}`}>
@@ -319,7 +322,17 @@ function RunBadge({
  * The badge of a run at `compact`, where its words, drawn at the world's scale, would be a few px tall: a dot in the
  * state's colour, which says the words in its tip, as a warning in the title row does there.
  */
-function RunDot({ run, step, queue }: { run: RunState | undefined; step: RunStep | undefined; queue: QueuePlace | null }) {
+function RunDot({
+  run,
+  step,
+  queue,
+  starting,
+}: {
+  run: RunState | undefined
+  step: RunStep | undefined
+  queue: QueuePlace | null
+  starting: string | undefined
+}) {
   if (!run || (run.state !== 'queued' && run.state !== 'running' && run.state !== 'failed')) return null
   const look = runLook(run)
   const state = look === 'running' && waiting(run) ? 'queued' : look
@@ -332,7 +345,7 @@ function RunDot({ run, step, queue }: { run: RunState | undefined; step: RunStep
         ? PAUSED
         : run.state === 'running' && state !== 'queued'
           ? (run.waits?.why ?? `${phaseOf(run, step)} ${Math.round(run.progress * 100)}%`)
-          : `排队中${queue ? `：第 ${queue.position} 位` : ''}`
+          : `排队中${queue ? `：第 ${queue.position} 位` : starting ? `：${starting}` : ''}`
   return <span className={`card2d-state dot ${state}`} role="img" aria-label={said} data-tip={said} />
 }
 
@@ -345,7 +358,7 @@ function RunDot({ run, step, queue }: { run: RunState | undefined; step: RunStep
 export function RunOverlay({
   store,
   id,
-  run,
+  run: last,
   badge = 'words',
 }: {
   store: Store
@@ -353,6 +366,8 @@ export function RunOverlay({
   run: RunState | undefined
   badge?: 'words' | 'dot' | null
 }) {
+  const starting = useStore(store, (s) => s.starting.get(id))
+  const run: RunState | undefined = starting === undefined ? last : { node: id, state: 'queued', kind: 'generate' }
   const queue = useQueuePlace(store, id)
   const count = useStore(store, (s) => readImage(s.doc.nodes[id])?.recipe?.count ?? 1)
   const step = useRunStep(store, id, run)
@@ -361,8 +376,8 @@ export function RunOverlay({
       {run?.state === 'running' && run.preview && (
         <img className="card2d-preview" src={previewUrl(id, run.preview)} alt="" draggable={false} />
       )}
-      {badge === 'words' && <RunBadge run={run} step={step} queue={queue} count={count} />}
-      {badge === 'dot' && <RunDot run={run} step={step} queue={queue} />}
+      {badge === 'words' && <RunBadge run={run} step={step} queue={queue} count={count} starting={starting} />}
+      {badge === 'dot' && <RunDot run={run} step={step} queue={queue} starting={starting} />}
       {badge === 'words' && run?.state === 'running' && run.waits && (
         // On the picture's card, whose click chooses it.
         <span className="card2d-instead" onClick={(e) => e.stopPropagation()}>
@@ -1451,16 +1466,26 @@ export function ArrivingCard({
 /** How long, in ms, the kernel may take to make a new card before the one that stands there says that it does. */
 const AT_ONCE_MS = 300
 
+/** Whether the kernel has taken longer than that for a new card that `waits` for it. */
+function useLate(waits: boolean): boolean {
+  const [late, setLate] = useState(false)
+  useEffect(() => {
+    if (!waits) return
+    const timer = setTimeout(() => setLate(true), AT_ONCE_MS)
+    return () => {
+      clearTimeout(timer)
+      setLate(false)
+    }
+  }, [waits])
+  return late
+}
+
 /**
  * What a card says on its media while the kernel is asked for it, unless the answer comes at once: `words`, or at
  * `compact` a `dot` with them in its tip.
  */
 function MakingBadge({ words = '正在新建', dot = false }: { words?: string; dot?: boolean }) {
-  const [late, setLate] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => setLate(true), AT_ONCE_MS)
-    return () => clearTimeout(timer)
-  }, [])
+  const late = useLate(true)
   const look = 'card2d-state running making'
   return (
     <div role="status">
@@ -1616,6 +1641,7 @@ export const TextCard = memo(function TextCard({
   const kept = useStore(store, (s) => s.doc.nodes[id])
   const node = added?.node ?? kept
   const waiting = !!added && added.id === undefined
+  const late = useLate(waiting)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const renaming = useStore(store, (s) => s.renameNode === id)
   const text = useMemo(() => readWords(node), [node])
@@ -1671,7 +1697,7 @@ export const TextCard = memo(function TextCard({
       {near && (
         <TitleRow icon={<Glyph />} name={text.name} {...(!waiting && { rename: { store, id } })} renaming={renaming} titled={titled}>
           <SeenTag by={seenBy} />
-          {added?.notMade && (
+          {added && (late || added.notMade) && (
             <button className="card2d-icon card2d-drop" aria-label="关闭" data-tip="关闭" onClick={() => act.dropAdded(store, added.key)}>
               <Close />
             </button>

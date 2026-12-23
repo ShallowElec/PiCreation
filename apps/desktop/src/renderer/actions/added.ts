@@ -4,8 +4,9 @@
  */
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import { cardRects } from '@picreation/kernel/shared/image'
+import { readWords } from '@picreation/kernel/shared/text'
 import { draftRect } from '../canvas/geometry'
-import type { Store } from '../store'
+import type { State, Store } from '../store'
 import type { Refusal } from './commands'
 
 export interface Added {
@@ -16,6 +17,8 @@ export interface Added {
   key: string
   /** What asks the kernel for it. */
   asks: { command: string; args: unknown; id: string }
+  /** The picture it was added to describe, which its line tells once it is made. */
+  feeds?: string | undefined
   /** The node the kernel made of it. */
   id?: string
   /** The node as its card shows it, until the document has it with the words written before then. */
@@ -42,6 +45,17 @@ export const allRects = ({ state: { doc, added, making, arriving } }: Store) => 
   ...making.map(draftRect),
   ...arriving.map((a) => a.rect),
 ]
+
+/**
+ * The texts added here that cards `ids`, or cards those feed, are made with and whose words the kernel does not have yet:
+ * made now, the pictures would go without them.
+ */
+export function awaitedBy({ doc, added }: Pick<State, 'doc' | 'added'>, ids: readonly string[]): readonly Added[] {
+  const feeding = Object.values(doc.edges).flatMap(({ from, to }) => (ids.includes(to.node) ? from.node : []))
+  return added.filter(({ id, feeds = '', node }) =>
+    id === undefined ? ids.includes(feeds) && !!readWords(node)?.text.trim() : !!node && (ids.includes(id) || feeding.includes(id)),
+  )
+}
 
 /** What the card of node `id` is told by on this page, whichever way the node came to be. */
 export const cardKey = (added: readonly Added[], id: string): string => added.find((a) => a.id === id)?.key ?? id

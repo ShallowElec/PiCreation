@@ -165,6 +165,11 @@ it('a file goes on coming in, line and all, over a restart of the kernel, which 
   const made = importPictures(store, [picture('雨夜')], { into: 'p', role: 'reference' })
   store.set({ documentId: 'anew' })
   stands(store, ['n'])
+  execute.mockImplementationOnce(async () => {
+    // And once more as it answers.
+    store.set({ documentId: 'once more' })
+    return { ok: true, rev: 1, result: { ids: ['n'] } }
+  })
   answer.resolve('a')
   expect(await made).toEqual(['n'])
   expect(execute.mock.calls.map(([request]) => request)).toMatchObject([

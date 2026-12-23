@@ -6,7 +6,7 @@ import type { NamedPlace, Offer } from '@picreation/kernel/shared/places'
 import { callOf } from '@picreation/kernel/shared/steps'
 import { NOTE, TEXT, textBox, TEXT_WORDS, type TextMode } from '@picreation/kernel/shared/text'
 import { createRef, type ComponentProps } from 'react'
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { machineCard } from '../chrome/settings/MachineBilling'
@@ -2099,6 +2099,32 @@ it('a text the kernel did not make keeps its words, says why, and can be written
   await page.click('重试')
   await page.click('关闭')
   expect([retry.mock.calls.length, store.state.added]).toEqual([1, []])
+})
+
+it('a card whose run waits for the words of a text says 排队中, with why in the tip, over what its last run came to', async () => {
+  const store = storeWith(picture(), [{ node: 'n1', state: 'failed', kind: 'generate', message: '显存不足' }])
+  store.set({ starting: new Map([['n1', '提示词片段 1 正在保存']]) })
+  const page = mount(card(store))
+  await page.settle()
+  const badges = page.tagged('span').filter((s) => s.class?.split(' ').includes('card2d-state'))
+  expect(badges.map((b) => b['data-tip'])).toEqual(['排队中：提示词片段 1 正在保存'])
+  expect(page.text()).toContain('排队中')
+})
+
+it('a text the kernel takes long to make can be closed', async () => {
+  vi.useFakeTimers()
+  onTestFinished(() => void vi.useRealTimers())
+  const store = fed()
+  const node = { id: 'k', type: TEXT, position: { x: 0, y: 0 }, params: { name: '提示词片段 2', text: '' } }
+  store.set({ added: [{ key: 'k', asks: { command: 'node.create', args: node, id: 'r' }, node }] })
+  const page = mount(
+    <TextCard store={store} id="k" rect={{ x: 0, y: 0, ...textBox('') }} tier="full" selected feeds={false} dimmed={false} />,
+  )
+  await page.settle()
+  const early = page.said().includes('关闭')
+  await page.settle(() => vi.advanceTimersByTime(300))
+  await page.click('关闭')
+  expect([early, store.state.added]).toEqual([false, []])
 })
 
 it('what is typed on a text not made yet as someone else signs in goes with the text, unsent', async () => {

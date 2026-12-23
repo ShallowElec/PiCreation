@@ -317,6 +317,11 @@ export interface State {
   /** The texts and notes added on this page, each on its card before the kernel has made it (`Added`). */
   added: readonly Added[]
   /**
+   * The pictures whose start waits on this page for words that feed them (`awaitedBy`), each with what it waits for: a card
+   * says 排队中 by it, and starting the picture again does nothing.
+   */
+  starting: ReadonlyMap<string, string>
+  /**
    * The page opened the sample board the app came with and no card of it has been run yet: while nothing can run,
    * what its pictures lack waits to be told until the person runs one (`quietSample`).
    */
@@ -533,6 +538,7 @@ export class Store {
       making: [],
       arriving: [],
       added: [],
+      starting: new Map(),
       quietSample: false,
       writePrompt: null,
       promptDraft: null,
@@ -841,7 +847,7 @@ export function keepStart(store: Store, storage: VisitStorage): void {
     if (personOf(now) !== personOf(before)) return take()
     const { start, awaitingStart, drafts, added } = now
     if (start === before.start && awaitingStart === before.awaitingStart && drafts === before.drafts && added === before.added) return
-    const words = added.flatMap(({ key, asks, id, node }) => (readWords(node)?.text.trim() ? [{ key, asks, id, node }] : []))
+    const words = added.flatMap(({ notMade: _, ...a }) => (readWords(a.node)?.text.trim() ? [a] : []))
     const kept = read()
     const own = {
       ...(startWritten(now) && start),

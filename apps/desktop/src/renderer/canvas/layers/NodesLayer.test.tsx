@@ -151,7 +151,8 @@ it.each<[string, NonNullable<Arriving['notMade']>, boolean]>([
 
 it('a text just added is written in before the kernel has made it, and its field goes on as it does', async () => {
   const { store, view, page, scene } = layer()
-  const execute = vi.spyOn(api, 'execute').mockReturnValue(new Promise(() => undefined))
+  const answer = Promise.withResolvers<never>()
+  const execute = vi.spyOn(api, 'execute').mockReturnValue(answer.promise)
   let select: (ids: ReadonlySet<string>) => void = () => undefined
   /** The canvas as far as its selection and its cards go. */
   function Board() {
@@ -181,6 +182,7 @@ it('a text just added is written in before the kernel has made it, and its field
   const { type, position, params } = execute.mock.calls[0]![0].args as Omit<NodeRecord, 'id'>
   const changes = [{ table: 'nodes' as const, id: 't', after: { id: 't', type, position, params } }]
   await page.settle(() => store.update({ broadcast: { rev: 1, actor: 'user', command: 'node.create', changes }, history: {} }))
+  await page.settle(() => answer.resolve({ ok: true, result: { id: 't' }, rev: 1 } as never))
   const card = page.tagged('div').find((d) => d['data-node'] === 't')
   expect([card?.class?.split(' ').includes('selected'), page.valueOf(hint), page.focused()]).toEqual([true, '雾中', ''])
 })

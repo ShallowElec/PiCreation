@@ -50,8 +50,9 @@ import { besides, draftRect, nodeRect } from '../canvas/geometry'
 import { lastStepChecks, offerOf, placesOf, type StepsOffer } from '../canvas/stepState'
 import type { State, Store } from '../store'
 import { toast } from '../toast'
-import { allRects } from './added'
+import { allRects, awaitedBy } from './added'
 import { createdId, failed, send, setRecipe, setRecipes, tell, type Refusal } from './commands'
+import { textsSaved } from './text'
 
 export { NODE_SIZE }
 
@@ -371,6 +372,7 @@ export function hearDrafts(store: Store): void {
  * inputs, a text's words joining its prompt as they join the original's.
  */
 export async function createVariant(store: Store, id: string): Promise<string | null> {
+  if (!(await ready(store, [id]))) return null
   const node = store.state.doc.nodes[id]
   const p = readImage(node)
   if (!node || !p?.recipe) return null
@@ -417,10 +419,38 @@ export async function shownSteps(
 }
 
 /**
+ * Whether what cards `ids` are made with is all there to start them, which every start asks before anything else: a text
+ * may wait for the kernel to have its words. Until then they say 排队中 (`State.starting`), and are not started twice.
+ * What feeds one just made of `draft` the page may know from that alone yet.
+ */
+async function ready(
+  store: Store,
+  ids: readonly string[],
+  then: '生成' | '运行' = '生成',
+  { draft }: { draft?: Draft } = {},
+): Promise<boolean> {
+  if (ids.some((id) => store.state.starting.has(id))) {
+    toast('已在排队')
+    return false
+  }
+  const texts = draft?.inputs.flatMap(({ from, role }) => (role === PROMPT ? from : [])) ?? []
+  const madeWith = [...ids, ...texts]
+  const [text] = awaitedBy(store.state, madeWith)
+  if (!text) return true
+  const why = `${readWords(text.node)?.name} 正在保存`
+  store.set({ starting: new Map([...store.state.starting, ...ids.map((id) => [id, why] as const)]) })
+  try {
+    return await textsSaved(store, madeWith, then)
+  } finally {
+    store.set({ starting: new Map([...store.state.starting].filter(([id]) => !ids.includes(id))) })
+  }
+}
+
+/**
  * Starts the given pictures, with `options` as the kernel's `run` takes them, and what the page showed of their edit
  * steps, which run after them; null, said in a toast, when the kernel did not take them.
  */
-export async function started(store: Store, ids: string[], options?: Parameters<typeof api.run>[1]): Promise<{ grant?: string } | null> {
+async function started(store: Store, ids: string[], options?: Parameters<typeof api.run>[1]): Promise<{ grant?: string } | null> {
   const stepped = ids.filter((id) => readImage(store.state.doc.nodes[id])?.steps.length)
   try {
     const shown = await Promise.all(stepped.map(async (id) => [id, await shownSteps(store, id, { anew: true })] as const))
@@ -435,16 +465,19 @@ export async function started(store: Store, ids: string[], options?: Parameters<
 /** Starts the given pictures; imported ones are skipped, since there is nothing to make. */
 export async function run(store: Store, ids: string[]): Promise<void> {
   const runnable = ids.filter((id) => readImage(store.state.doc.nodes[id])?.recipe)
-  if (!runnable.length) return
-  // Words written on a text as it is added follow once the kernel has made it: a run ahead of them would go without.
-  const written = () => store.state.added.some((a) => !a.notMade && readWords(a.node)?.text)
-  if (written()) await store.until(() => !written())
-  await started(store, runnable)
+  // Those that wait to start do so by themselves.
+  const more = runnable.filter((id) => !store.state.starting.has(id))
+  if (runnable.length && (await ready(store, more.length ? more : runnable))) await started(store, more)
+}
+
+/** Starts picture `id`, just made of `draft`. */
+export async function runDraft(store: Store, id: string, draft: Draft): Promise<void> {
+  if (await ready(store, [id], '生成', { draft })) await started(store, [id])
 }
 
 /** Makes picture `id` anew though a job of it that was lost may be done, which stays in the queue's list. */
 export async function runAnew(store: Store, id: string): Promise<void> {
-  await started(store, [id], { anew: true })
+  if (await ready(store, [id])) await started(store, [id], { anew: true })
 }
 
 /**
@@ -459,6 +492,7 @@ export async function runSteps(
   until?: string,
   { free, shown, offer }: { free?: true; shown?: ShownPlaces; offer?: StepsOffer } = {},
 ): Promise<void> {
+  if (!free && !(await ready(store, [id], '运行'))) return
   try {
     const places = free ? {} : (shown ?? (await shownSteps(store, id, offer && { offer })))
     const options = { ...(free && { free }), ...(Object.keys(places).length && { shown: places }) }
@@ -486,6 +520,11 @@ export async function cancelRuns(runs: readonly RunState[]): Promise<void> {
   await cancel((s) => s === 'queued')
     .then(() => cancel((s) => s !== 'queued'))
     .catch(failed)
+}
+
+/** Lets the runs of pictures `ids`, held since a restart, go on. */
+export async function continueRuns(store: Store, ids: string[]): Promise<void> {
+  if (await ready(store, ids)) await api.continueRuns(ids).catch(failed)
 }
 
 /** How long a run's buttons say 已停止 in their place once the person's stop has ended it. */
@@ -536,8 +575,8 @@ export function stopRun(store: Store, id: string): void {
 }
 
 /** Makes fix `index` of those picture `id`'s failed run lists, such as a smaller size, and runs it again. */
-export async function applyFix(id: string, index: number): Promise<void> {
-  await api.applyFix(id, index).catch(failed)
+export async function applyFix(store: Store, id: string, index: number): Promise<void> {
+  if (await ready(store, [id])) await api.applyFix(id, index).catch(failed)
 }
 
 /**
@@ -549,6 +588,7 @@ export async function applyFix(id: string, index: number): Promise<void> {
 export async function runWithModels(store: Store, id: string, others: ModelPick[]): Promise<string[]> {
   // A picture just drafted, and the lines into it, may not have reached the page's copy yet.
   await store.caughtUp()
+  if (!(await ready(store, [id]))) return []
   const node = store.state.doc.nodes[id]
   const p = readImage(node)
   if (!node || !p?.recipe) return []
@@ -606,7 +646,7 @@ const SWEEP_GAP = 40
  * until its model or value is changed in place. Of the others, only those whose recipe `runs` here start, as the
  * canvas tells (`recipeStop`): the kernel would fail the rest, and each keeps its card's way to what it lacks instead.
  * The budget weighs those that start before any cell is added, so a sweep declined adds nothing. Returns the frame and
- * its box, or null when nothing was made.
+ * its box, or null when nothing was made, as when the words the cells were made of have changed while it waited (`ready`).
  */
 export async function createSweep(
   store: Store,
@@ -616,6 +656,12 @@ export async function createSweep(
   runs: (recipe: Recipe) => boolean,
 ): Promise<{ frame: string; box: Rect } | null> {
   await store.caughtUp()
+  const says = () => {
+    const recipe = readImage(store.state.doc.nodes[id])?.recipe
+    return recipe && runRecipe(store.state.doc, id, recipe).prompt
+  }
+  const said = says()
+  if (!(await ready(store, [id]))) return null
   const { doc } = store.state
   const node = doc.nodes[id]
   const p = readImage(node)
@@ -625,7 +671,11 @@ export async function createSweep(
   // changed holds the words as its own.
   const text = promptSource(doc, id)
   const own = p.recipe.prompt
-  const words = runRecipe(doc, id, p.recipe).prompt
+  const words = says()
+  if (words !== said) {
+    toast('提示词已更新，请重新生成网格')
+    return null
+  }
   const keeps = (c: Cell) => c.recipe.prompt === words
   // One cell size for the grid, as tall as the tallest picture, so its rows and columns line up whatever the shapes.
   const heightOf = (r: Recipe) => (p.size * r.height) / r.width

@@ -19,10 +19,11 @@ import {
 import { randomId } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import { clearSpot, seenIn } from '../canvas/geometry'
-import type { Store } from '../store'
+import { personOf, type Store } from '../store'
+import { toast } from '../toast'
 import { register } from '../unsaved'
-import { allRects, withAdded, type Added } from './added'
-import { send, type Refusal } from './commands'
+import { allRects, awaitedBy, withAdded, type Added } from './added'
+import { remove, send, type Refusal } from './commands'
 
 /**
  * Adds an empty text with its middle at `at`, or the nearest place there where the room its words may grow into
@@ -64,20 +65,18 @@ export function textFor(store: Store, id: string): string | null {
   const box = textBox(params.text)
   const text = { type: TEXT, position: { x: r.x - box.w - 120, y: r.y + r.h / 2 - box.h / 2 }, params }
   const replace = replacedLine(store.state.doc, id, PROMPT)?.id
-  return add(store, text, 'canvas.paste', {
-    nodes: [{ key: 'text', ...text }],
-    edges: [{ from: 'text', to: id, port: PROMPT, fromPort: TEXT_OUT, mode: NEW_TEXT_MODE, ...(replace && { replace }) }],
-  })
+  const edges = [{ from: 'text', to: id, port: PROMPT, fromPort: TEXT_OUT, mode: NEW_TEXT_MODE, ...(replace && { replace }) }]
+  return add(store, text, 'canvas.paste', { nodes: [{ key: 'text', ...text }], edges }, id)
 }
 
 /** The keys of what this page goes on with. What else is in `State.added` was left before (`keepStart`). */
 const followed = new Set<string>()
 
-/** Has `node`, a text or a note, stand on the canvas at once, and asks the kernel for it by `command`. */
-function add(store: Store, node: Omit<NodeRecord, 'id'>, command: string, args: unknown): string {
+/** Has `node`, a text or a note, stand on the canvas at once, and asks the kernel for it by `command`; it `feeds` that picture. */
+function add(store: Store, node: Omit<NodeRecord, 'id'>, command: string, args: unknown, feeds?: string): string {
   const key = randomId()
   followed.add(key)
-  store.set({ added: [...store.state.added, { key, asks: { command, args, id: randomId() }, node: { ...node, id: key } }] })
+  store.set({ added: [...store.state.added, { key, asks: { command, args, id: randomId() }, feeds, node: { ...node, id: key } }] })
   follow(store, key)
   void ask(store, key)
   return key
@@ -99,16 +98,16 @@ function follow(store: Store, key: string): void {
       return !card()?.node
     },
   })
-  // The document may show it before the answer comes, or where none does.
   const heard = store.subscribe(() => {
     const { doc } = store.state
-    const { id, node } = card() ?? {}
+    const { id, node, notMade } = card() ?? {}
     if (!node) {
       heard()
       kept()
       followed.delete(key)
     } else if (id === undefined) {
-      const made = madeOf(doc, node)
+      // The answer tells which node it is; where none came, the document may show it all the same.
+      const made = notMade && madeOf(doc, node)
       if (made) settle(store, key, made.id)
     } else if (!doc.nodes[id]) change(store, key, { node: undefined, notMade: undefined })
   })
@@ -163,13 +162,21 @@ async function ask(store: Store, key: string): Promise<void> {
     if (now?.node && now.id === id) change(store, key, { notMade: { ...why, retry: () => void ask(store, key) } })
   }
   if (id === undefined) {
+    const person = personOf(store.state)
     const outcome = await send(asks.command, asks.args, undefined, undefined, undefined, asks.id, refused)
-    if (outcome.ok) await store.caughtUp()
-    if (!outcome.ok || !card()?.node || card()?.id !== undefined) return
-    // The answer was that of the first time, and the card is deleted or written on since: asked for again, it is another.
-    change(store, key, { asks: { ...asks, id: randomId() } })
+    if (!outcome.ok) return
     const { id: one, ids } = outcome.result as { id?: string; ids?: string[] }
-    return refused({ said: store.state.doc.nodes[one ?? ids?.[0] ?? ''] ? '内容已被修改，请重试' : '内容已被删除，请重试' })
+    const made = one ?? ids?.[0] ?? ''
+    await store.caughtUp()
+    const words = readWords(store.state.doc.nodes[made])?.text
+    const now = card()
+    // Closed before it was made, it is not wanted; as someone else signs in, it is its person's to come back to.
+    if (!now && words === '' && personOf(store.state) === person) return void (await remove([made]))
+    if (!now?.node || now.id !== undefined) return
+    if (words === '' || (words !== undefined && words === readWords(now.node)?.text)) return settle(store, key, made)
+    // Deleted or written on by the time the page heard: asked for again, it is another.
+    change(store, key, { asks: { ...asks, id: randomId() } })
+    return refused({ said: words === undefined ? '内容已被删除，请重试' : '内容已被修改，请重试' })
   }
   if (!(await setText(store, id, readWords(node)?.text ?? '', refused))) return
   await store.caughtUp()
@@ -198,6 +205,31 @@ export function writeAdded(store: Store, key: string, text: string): void {
   const { id, node } = store.state.added.find((a) => a.key === key) ?? {}
   if (node) change(store, key, { node: { ...node, params: { ...node.params, text } } })
   if (id !== undefined) void (node ? ask(store, key) : setText(store, id, text))
+}
+
+/**
+ * Waits until the kernel has the words on the texts added here that cards `ids` are made with (`awaitedBy`); whether it
+ * has. Where it does not get them, a toast says so and what does not happen then; to someone else who has signed in
+ * meanwhile, it is not said.
+ */
+export async function textsSaved(store: Store, ids: readonly string[], then: string): Promise<boolean> {
+  const person = personOf(store.state)
+  const card = (key: string) => store.state.added.find((a) => a.key === key)
+  for (let waits = awaitedBy(store.state, ids); waits.length; waits = awaitedBy(store.state, ids)) {
+    const lost = () =>
+      waits.find(({ key }) => {
+        const { id = '', node, notMade } = card(key) ?? {}
+        return node ? notMade : !store.state.doc.nodes[id]
+      })
+    await store.until(() => !!lost() || waits.every(({ key }) => !card(key)?.node))
+    if (personOf(store.state) !== person) return false
+    const without = lost()
+    if (without) {
+      toast(`${readWords(without.node)?.name} 未保存，未${then}`)
+      return false
+    }
+  }
+  return true
 }
 
 /** Gives up what was added as `key` and not made, or the words on it the kernel did not take. */

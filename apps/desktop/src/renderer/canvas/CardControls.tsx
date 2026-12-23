@@ -2462,7 +2462,7 @@ export const cancelLabel = (run: RunState | undefined): string =>
  */
 export function BusyRun({ store, id, run, actions }: { store: Store; id: string; run: RunState | undefined; actions: CardActions }) {
   const held = useStore(store, (s) => run !== undefined && mayContinue(s, run))
-  const go = () => void api.continueRuns([id]).catch(act.failed)
+  const go = () => void act.continueRuns(store, [id])
   if (held)
     return (
       <span className="card2d-go">

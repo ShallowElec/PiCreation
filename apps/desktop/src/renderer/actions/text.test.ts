@@ -1,11 +1,12 @@
 import type { NodeRecord } from '@picreation/core'
 import type { Session } from '@picreation/kernel/shared/api'
-import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE, PROMPT } from '@picreation/kernel/shared/image'
 import { cardFootprint, intersects, pictureFootprint } from '@picreation/kernel/shared/layout'
-import { readWords, TEXT, textBox } from '@picreation/kernel/shared/text'
-import { expect, it, onTestFinished, vi } from 'vitest'
+import { readWords, TEXT, TEXT_OUT, textBox } from '@picreation/kernel/shared/text'
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { api } from '../bridge'
 import { keepStart, Store, type State } from '../store'
+import { toast } from '../toast'
 import { left } from '../unsaved'
 import { named, withAdded, type Added } from './added'
 import { run } from './image'
@@ -17,10 +18,13 @@ vi.hoisted(() => {
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
 })
 
+vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
+beforeEach(() => void vi.mocked(toast).mockClear())
+
 it('a text added just above a picture is placed so that, grown to its 12 lines, it does not cover the picture', () => {
   const params = { name: '灯塔', recipe: null, results: [], current: 0, size: 320, steps: [], outputs: {} }
-  const session = { document: { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 300 }, params } }, edges: {} }, rev: 0, runs: [] }
-  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const store = page(null)
+  store.set({ doc: { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 300 }, params } }, edges: {} } })
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { id: 't' }, rev: 1 })
 
   createText(store, { x: 160, y: 180 })
@@ -33,7 +37,11 @@ it('a text added just above a picture is placed so that, grown to its 12 lines, 
 function page(at: { x: number; y: number } | null) {
   const params = { name: '灯塔', recipe: null, results: [], current: 0, size: 320, steps: [], outputs: {} }
   const nodes = at ? { p: { id: 'p', type: IMAGE, position: at, params } } : {}
-  return new Store({ document: { nodes, edges: {} }, rev: 0, runs: [] } as unknown as Session, { state: 'idle' })
+  const session = { document: { nodes, edges: {} }, rev: 0, runs: [], principal: { id: 'me' } }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  // What is unsaved is counted for the page, whichever store it is in.
+  onTestFinished(() => store.set({ added: [] }))
+  return store
 }
 
 it('a text added at the top edge of the window lands inside it', () => {
@@ -51,6 +59,32 @@ function made(store: Store, request: unknown, rev: number) {
   const { type, position, params } = (request as { args: Omit<NodeRecord, 'id'> }).args
   const after = { id: 't', type, position, params }
   store.update({ broadcast: { rev, actor: 'user', command: 'node.create', changes: [{ table: 'nodes', id: 't', after }] }, history: {} })
+}
+
+/**
+ * A kernel asked for a text: `answers` has it make that as node `t`, elsewhere by now if `moved`, and say so; `make` waits
+ * until the page has heard. It takes what is sent then.
+ */
+function kernel(store: Store) {
+  const execute = vi.spyOn(api, 'execute').mockReset()
+  const answer = Promise.withResolvers<never>()
+  execute.mockReturnValueOnce(answer.promise).mockResolvedValue({ ok: true, result: null, rev: 1 })
+  const answers = (moved?: { x: number; y: number }) => {
+    const { node } = store.state.added.at(-1)!
+    const { type, params, position } = node!
+    const nodes: Record<string, NodeRecord> = {
+      ...store.state.doc.nodes,
+      t: { id: 't', type, position: moved ?? position, params: { ...params, text: '' } },
+    }
+    const edges = nodes['p'] && { e: { id: 'e', from: { node: 't', port: TEXT_OUT }, to: { node: 'p', port: PROMPT } } }
+    store.set({ doc: { nodes, edges: { ...edges } }, rev: 1 })
+    answer.resolve({ ok: true, result: { id: 't', ids: ['t'] }, rev: 1 } as never)
+  }
+  const make = async (moved?: { x: number; y: number }) => {
+    answers(moved)
+    await vi.waitFor(() => expect(store.state.added.at(-1)).toMatchObject({ id: 't' }))
+  }
+  return { execute, answers, make }
 }
 
 /** A page with picture `p`, which takes a prompt. */
@@ -74,12 +108,11 @@ it('a text that finds no room in the window has the canvas bring it into sight a
 
 it('a text stands on the canvas before the kernel has made it, and once it has, what was written on it by then is sent', async () => {
   const store = page(null)
-  const execute = vi.spyOn(api, 'execute').mockReset()
-  execute.mockReturnValueOnce(new Promise(() => undefined)).mockResolvedValue({ ok: true, result: null, rev: 1 })
+  const { execute, make } = kernel(store)
   const text = createText(store, { x: 0, y: 0 })
   writeAdded(store, text, '雾中灯塔')
   const { doc, added } = store.state
-  made(store, execute.mock.calls[0]![0], 1)
+  await make()
   expect([readWords(withAdded(doc, added).nodes[text])?.text, [...named(new Set([text]), store.state.added)]]).toEqual(['雾中灯塔', ['t']])
   expect(execute.mock.calls[1]?.[0]).toMatchObject({ command: 'node.setParams', args: { id: 't', params: { text: '雾中灯塔' } } })
   await vi.waitFor(() => expect(left()).toEqual([]))
@@ -92,7 +125,7 @@ it('a text the kernel did not answer for keeps its words, counts as unsaved, and
   writeAdded(store, createText(store, { x: 0, y: 0 }), '雾中灯塔')
   await vi.waitFor(() => expect(store.state.added[0]?.notMade?.said).toBe('操作未完成，请重试'))
   expect(left()).toEqual(['提示词片段 1：未保存'])
-  execute.mockResolvedValue({ ok: true, result: null, rev: 1 })
+  execute.mockResolvedValue({ ok: true, result: { id: 't' }, rev: 1 })
   store.state.added[0]!.notMade!.retry()
   const [first, ...again] = execute.mock.calls
   expect(again).toEqual([first, first])
@@ -103,10 +136,10 @@ it('a text the kernel did not answer for keeps its words, counts as unsaved, and
 
 it('words the kernel did not take once it had made their text stay on its card with the reason, until they are taken', async () => {
   const store = page(null)
-  const execute = vi.spyOn(api, 'execute').mockReset().mockResolvedValue({ ok: false, code: 'denied', message: '', rev: 1 })
-  execute.mockReturnValueOnce(new Promise(() => undefined))
+  const { execute, make } = kernel(store)
+  execute.mockResolvedValue({ ok: false, code: 'denied', message: '', rev: 1 })
   writeAdded(store, createText(store, { x: 0, y: 0 }), '雾中灯塔')
-  made(store, execute.mock.calls[0]![0], 1)
+  await make()
   await vi.waitFor(() => expect(store.state.added[0]?.notMade?.said).toBeTruthy())
   expect(readWords(withAdded(store.state.doc, store.state.added).nodes['t'])?.text).toBe('雾中灯塔')
   execute.mockResolvedValue({ ok: true, result: null, rev: 1 })
@@ -116,11 +149,11 @@ it('words the kernel did not take once it had made their text stay on its card w
 
 it('words given up after the kernel made their text leave it as the document has it', async () => {
   const store = page(null)
-  const execute = vi.spyOn(api, 'execute').mockReset().mockResolvedValue({ ok: false, code: 'denied', message: '', rev: 1 })
-  execute.mockReturnValueOnce(new Promise(() => undefined))
+  const { execute, make } = kernel(store)
+  execute.mockResolvedValue({ ok: false, code: 'denied', message: '', rev: 1 })
   const text = createText(store, { x: 0, y: 0 })
   writeAdded(store, text, '雾中灯塔')
-  made(store, execute.mock.calls[0]![0], 1)
+  await make()
   await vi.waitFor(() => expect(store.state.added[0]?.notMade).toBeDefined())
   dropAdded(store, text)
   expect([withAdded(store.state.doc, store.state.added), left()]).toEqual([store.state.doc, []])
@@ -137,8 +170,6 @@ async function handed() {
     removeItem: (key) => void kept.delete(key),
   })
   hearAdded(store)
-  // What is unsaved is counted for the page, whichever store it is in.
-  onTestFinished(() => store.set({ added: [] }))
   const execute = vi.spyOn(api, 'execute').mockReset()
   execute.mockReturnValue(new Promise(() => undefined))
   writeAdded(store, createText(store, { x: 0, y: 0 }), '雾中灯塔')
@@ -200,55 +231,111 @@ it.each([
   expect([again?.args, again?.id === first?.id]).toEqual([first?.args, false])
 })
 
-it('a text being written as the kernel makes it goes on being written, as tall as its lines', () => {
+it('a text being written as the kernel makes it goes on being written, as tall as its lines', async () => {
   const store = page(null)
-  const execute = vi.spyOn(api, 'execute').mockReset()
-  execute.mockReturnValue(new Promise(() => undefined))
+  const { make } = kernel(store)
   const text = createText(store, { x: 0, y: 0 })
   store.set({ writeText: text, growing: { id: text, h: 136 } })
-  made(store, execute.mock.calls[0]![0], 1)
+  await make()
   expect([store.state.writeText, store.state.growing]).toEqual(['t', { id: 't', h: 136 }])
 })
 
-it('a text undone before the kernel has its words leaves none unsaved', () => {
+it('a text undone before the kernel has its words leaves none unsaved', async () => {
   const store = page(null)
-  const execute = vi.spyOn(api, 'execute').mockReset()
+  const { execute, make } = kernel(store)
   execute.mockReturnValue(new Promise(() => undefined))
   writeAdded(store, createText(store, { x: 0, y: 0 }), '雾中灯塔')
-  made(store, execute.mock.calls[0]![0], 1)
+  await make()
   const before = left()
   store.set({ doc: { nodes: {}, edges: {} } })
   expect([before, left()]).toEqual([['提示词片段 1：未保存'], []])
 })
 
-it('a picture run while words wait on a text being added is made once the kernel has them', async () => {
+it('a picture run while words wait on a text that feeds it says so, and is started once, when the kernel has them', async () => {
   const store = pictured()
-  const execute = vi.spyOn(api, 'execute').mockReset()
-  execute.mockReturnValueOnce(new Promise(() => undefined)).mockResolvedValue({ ok: true, result: null, rev: 1 })
-  const asked = vi.spyOn(api, 'run').mockResolvedValue({} as never)
-  const text = textFor(store, 'p')!
-  writeAdded(store, text, '雾中灯塔')
-  const running = run(store, ['p'])
-  made(store, { args: store.state.added[0]!.node }, 1)
-  const before = asked.mock.calls.length
-  await running
-  expect([before, asked.mock.calls.length, store.state.added[0]?.node]).toEqual([0, 1, undefined])
+  const { make } = kernel(store)
+  const asked = vi
+    .spyOn(api, 'run')
+    .mockReset()
+    .mockResolvedValue({} as never)
+  writeAdded(store, textFor(store, 'p')!, '雾中灯塔')
+  const running = [run(store, ['p']), run(store, ['p'])]
+  const before = [asked.mock.calls.length, [...store.state.starting]]
+  await make()
+  await Promise.all(running)
+  expect([before, asked.mock.calls, store.state.starting.size]).toEqual([[0, [['p', '提示词片段 1 正在保存']]], [[['p'], undefined]], 0])
+  expect(vi.mocked(toast).mock.calls).toEqual([['已在排队']])
 })
 
-it.each([
-  ['stands', true, [undefined]],
-  ['is being added', false, ['t', undefined]],
-])('a text put where another %s is not taken for that one', (_, stands, ids) => {
-  vi.spyOn(api, 'execute').mockReturnValue(new Promise(() => undefined))
-  const [store, other] = [pictured(), pictured()]
-  textFor(other, 'p')
-  const another = { args: other.state.added[0]!.node }
-  if (stands) made(store, another, 1)
-  else textFor(store, 'p')
-  textFor(store, 'p')
-  if (!stands) made(store, another, 1)
-  store.set({ online: false })
-  expect(store.state.added.map((a) => a.id)).toEqual(ids)
+it('a picture run while words wait on a text that feeds it is not started for the next person who signs in, nor said to be', async () => {
+  const { store, signIn } = await handed()
+  const asked = vi.spyOn(api, 'run').mockReset()
+  store.set({ added: store.state.added.map((a) => ({ ...a, feeds: 'p' })), doc: pictured().state.doc })
+  const running = run(store, ['p'])
+  await signIn('bob', pictured().state.doc.nodes)
+  await running
+  expect([asked.mock.calls, vi.mocked(toast).mock.calls]).toEqual([[], []])
+})
+
+it('a picture run while a text waits that does not feed it is started at once', async () => {
+  const store = pictured()
+  kernel(store)
+  const asked = vi
+    .spyOn(api, 'run')
+    .mockReset()
+    .mockResolvedValue({} as never)
+  writeAdded(store, createText(store, { x: 0, y: 0 }), '雾中灯塔')
+  await run(store, ['p'])
+  expect(asked).toHaveBeenCalledTimes(1)
+})
+
+it('a text moved before the page has it gets the words written on it, as the answer tells which it is', async () => {
+  const store = page(null)
+  const { execute, make } = kernel(store)
+  writeAdded(store, createText(store, { x: 0, y: 0 }), '雾中灯塔')
+  await make({ x: 900, y: 0 })
+  expect(execute.mock.calls[1]?.[0]).toMatchObject({ command: 'node.setParams', args: { id: 't', params: { text: '雾中灯塔' } } })
+})
+
+it('someone else’s text just like it in its place is not taken for a text the kernel has not answered for', () => {
+  const store = page(null)
+  const { execute } = kernel(store)
+  createText(store, { x: 0, y: 0 })
+  made(store, execute.mock.calls[0]![0], 1)
+  expect(store.state.added[0]?.id).toBeUndefined()
+})
+
+it('a text closed before the kernel has made it is taken off once it has', async () => {
+  const store = page(null)
+  const { execute, answers } = kernel(store)
+  const text = createText(store, { x: 0, y: 0 })
+  answers()
+  dropAdded(store, text)
+  await vi.waitFor(() => expect(execute.mock.calls[1]?.[0]).toMatchObject({ command: 'node.delete', args: { ids: ['t'] } }))
+})
+
+it('an empty text the kernel makes as someone else signs in stays, as it is not theirs to delete', async () => {
+  const { store, execute, signIn } = await handed()
+  const answer = Promise.withResolvers<never>()
+  execute.mockReset().mockReturnValue(answer.promise)
+  createText(store, { x: 0, y: 400 })
+  const params = { name: '提示词片段 2', text: '' }
+  await signIn('bob', { t: { id: 't', type: TEXT, position: { x: 0, y: 400 }, params } })
+  answer.resolve({ ok: true, result: { id: 't' }, rev: 0 } as never)
+  // All that follows from the answer, has by the next task.
+  await new Promise((resolve) => setTimeout(resolve))
+  expect(execute).toHaveBeenCalledTimes(1)
+})
+
+it('another text standing where one was put is not taken for it, though no answer came', async () => {
+  const store = page(null)
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const execute = vi.spyOn(api, 'execute').mockReset().mockRejectedValue(new TypeError('Failed to fetch'))
+  createText(store, { x: 0, y: 0 })
+  const { args } = execute.mock.calls[0]![0] as { args: NodeRecord }
+  made(store, { args: { ...args, params: { ...args.params, name: '晴' } } }, 1)
+  await vi.waitFor(() => expect(store.state.added[0]?.notMade).toBeDefined())
+  expect(store.state.added[0]?.id).toBeUndefined()
 })
 
 it('a second text added before the kernel has made the first has a name and a place of its own', () => {
