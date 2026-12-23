@@ -200,7 +200,7 @@ export function EngineRuntimes({ store, b }: { store: Store; b: Engine }) {
   const engines = useOwnEngines(store)
   const others = (c: ComponentInfo) => engines.filter((o) => o.id !== b.id && uses(entries, o, c)).map((o) => o.ownName ?? o.name)
   return (
-    <Group title="运行环境" note="优先用系统里已装的版本，缺少时才下载；几个引擎共用的只下载一份。">
+    <Group title="运行环境" note="应用内置的优先，其次用系统里已装的，缺少时才下载；几个引擎共用的只下载一份。">
       <ul className="library">
         <EnvRows envs={envs} />
         {components
