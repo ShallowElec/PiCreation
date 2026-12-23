@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { launch, newHome, startAgain, test, unfoldPlaces } from './app'
+import { draftAt, launch, newHome, node, startAgain, test, unfoldPlaces } from './app'
 
 test('opens one window titled PiCreation whose enabled star field resizes its canvas', async () => {
   const app = await launch()
@@ -35,6 +35,30 @@ test('quitting stops the kernel cleanly, which removes the kernel.json it publis
   }
   // Only the kernel's own shutdown removes it; a kernel that dies reading the shell's message leaves it behind.
   expect(existsSync(published)).toBe(false)
+})
+
+test('a kernel that dies is started again under the window, which then sends what was written meanwhile', async () => {
+  const home = newHome()
+  // A port of its own: the app of a test beside this one may take the default one while no kernel holds it.
+  mkdirSync(join(home, 'user-data'), { recursive: true })
+  writeFileSync(join(home, 'user-data', 'local-port.json'), JSON.stringify({ port: 47700 + test.info().parallelIndex }))
+  const app = await launch(home)
+  try {
+    const window = await app.firstWindow()
+    await expect(window.locator('.canvas')).toBeVisible()
+    const { pid } = JSON.parse(readFileSync(join(home, 'user-data', 'kernel.json'), 'utf8')) as { pid: number }
+    process.kill(pid, 'SIGKILL')
+    const lost = window.getByText('连接已断开，正在重连…')
+    await expect(lost).toBeVisible()
+    await draftAt(window, [0.7, 0.3])
+    await window.keyboard.type('沙漠')
+    await window.keyboard.press('Enter')
+    await expect(lost).toHaveCount(0, { timeout: 20_000 })
+    await expect(node(window, '沙漠')).toBeVisible({ timeout: 10_000 })
+    expect(app.windows()).toHaveLength(1)
+  } finally {
+    await app.close()
+  }
 })
 
 test('starting the app again ends that start, and the app that runs brings its one window to the front', async () => {

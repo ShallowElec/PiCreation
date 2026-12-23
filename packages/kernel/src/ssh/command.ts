@@ -3,7 +3,7 @@
  * key pinned for that machine, signs only through the kernel's agent and asks only through its askpass helper, and its
  * failures sorted into what a caller does about them.
  */
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { createReadStream } from 'node:fs'
 import type { Readable } from 'node:stream'
 import { pluginEnvironment } from '../processes'
@@ -33,6 +33,8 @@ export interface Connection {
    * (OpenSSH's PerSourcePenalties), which would then refuse the logins that follow.
    */
   password?: boolean
+  /** Hears of each ssh that forwards as it starts, which outlives a kernel that is killed (`leftovers.ts`). */
+  started?(child: ChildProcess): void
 }
 
 /**
@@ -228,6 +230,7 @@ export function forward(connection: Connection, local: number | string, remote: 
     ...['--', connection.target.host],
   ]
   const child = spawn('ssh', args, { env: environment(connection, grant.env), stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
+  connection.started?.(child)
   let stderr = ''
   child.stderr.setEncoding('utf8')
   child.stderr.on('data', (chunk: string) => (stderr = (stderr + chunk).slice(-MAX_STDERR)))

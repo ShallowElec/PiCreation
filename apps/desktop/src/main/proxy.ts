@@ -39,7 +39,7 @@ export function trackSessions(app: SessionSource, defaultSession: () => ProxiedS
   app.on('session-created', (session) => {
     sessions.add(session)
     // A new session has no connection yet to close.
-    if (config) void session.setProxy(config)
+    if (config) session.setProxy(config).catch((error: unknown) => console.error('[proxy] could not apply the proxy:', error))
   })
   return {
     async apply(proxy) {
