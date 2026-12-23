@@ -1586,6 +1586,7 @@ describe('Session', () => {
       ['a photo changed by words, with no seed told', { kind: INSTRUCT }, 'PiCreation'],
       ['a photo enlarged with new detail', { kind: UPSCALE, strength: 0.3 }, 'PiCreation'],
       ['a photo only enlarged', { kind: UPSCALE, strength: 0 }, undefined],
+      ['a photo cropped as format 6 crops, saved for an older app since', { kind: 'picreation.steps-basic:crop' }, undefined],
     ])('is told by a project of format 5, whose files have none: %s', async (_, { made, kind, strength }, producer) => {
       const [read, drawn] = [`${'a'.repeat(64)}.png`, `${'b'.repeat(64)}.png`]
       const step = { kind, version: 1, settings: strength === undefined ? {} : { strength } }
@@ -1595,6 +1596,20 @@ describe('Session', () => {
       await writeFile(join(dir, 'project.json'), JSON.stringify({ version: 5, app: '0.1.1', name: 'p', document }))
       const { session } = await open(APP_NODE_TYPES, onFal(true))
       expect(producerOf(await session.labelOf([drawn]))).toBe(producer)
+    })
+
+    it.each<[string, Record<'used' | 'older', object>, string | undefined]>([
+      ['made by a model though the one in use was not', { used: {}, older: { producer: 'picreation.fal' } }, 'picreation.fal'],
+      ['made by none though the one in use was', { used: { producer: 'picreation.fal' }, older: {} }, undefined],
+    ])('is that of an older result of a step by itself: %s', async (_, by, producer) => {
+      const { session, create } = await open()
+      const [read, older] = [`${'a'.repeat(64)}.png`, `${'b'.repeat(64)}.png`]
+      const step = { kind: INSTRUCT, version: 1, settings: {} }
+      const result = (asset: string, at: number, who: object) => ({ asset, ...size, made: { input: read, step, at, ...who } })
+      const used = result(`${'c'.repeat(64)}.png`, 2, by.used)
+      const output = { ...used, variants: [used, result(older, 1, by.older)] }
+      create({ ...params(), recipe: null, results: [{ asset: read, ...size }], outputs: { a: output } })
+      expect(producerOf(await session.labelOf([older]))).toBe(producer)
     })
   })
 

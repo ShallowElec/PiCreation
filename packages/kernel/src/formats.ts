@@ -105,6 +105,8 @@ function mapOutputs(params: Json, change: (made: Json) => Json): Json {
  */
 const NOTHING_NEW = new Set([
   'picreation.steps-basic:adjust',
+  'picreation.steps-basic:crop',
+  'picreation.steps-basic:tone',
   'picreation.steps-video:trim',
   'picreation.step-background:remove-background',
 ])
