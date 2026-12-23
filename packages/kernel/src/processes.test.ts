@@ -386,6 +386,19 @@ describe('ProcessSupervisor', () => {
     await expect(program.ready()).rejects.toThrow(/已退出（代码 1）\nx{4096}$/)
   })
 
+  it('has a program give way to all others, and keeps what it says out of the log, as its owner asks', async () => {
+    const log = vi.fn()
+    const says = `console.log(os.getPriority()); console.error('Header missing')`
+    const out: string[] = []
+    const { tail } = await start({ log }).run(
+      { ...A, nice: 19, quiet: true },
+      'h',
+      { name: 'ffmpeg', command: process.execPath, args: ['-e', says] },
+      (stream, line) => stream === 'stdout' && out.push(line),
+    )
+    expect([out, tail, log.mock.calls]).toEqual([['19'], ['Header missing'], []])
+  })
+
   it('unlocked installs are logged', async () => {
     const logged: [string, LogLevel, string][] = []
     const processes = start({ log: (...line) => logged.push(line) })
