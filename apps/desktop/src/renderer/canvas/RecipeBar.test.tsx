@@ -924,10 +924,16 @@ const inpaints = (ids: string[]) => ({
   kinds: new Map([['test.edit:inpaint', { data: { name: '局部重绘' } } as unknown as Contribution<'editSteps'>]]),
 })
 
-it('a run of edit steps under way reads the step it is on, not the engine’s phase', () => {
-  const { links, kinds } = inpaints(['s1'])
-  const run = { node: 'n1', state: 'running', kind: 'steps', progress: 0.3, phase: '采样', step: { index: 0, count: 1 } } as const
-  expect(statusOf(run, 'fresh', null, undefined, runStepOf(links, run, kinds, new Map(), false))?.text).toBe('局部重绘')
+it.each([
+  ['采样', 1, '局部重绘'],
+  // Nothing moves then, and the step's name would read as a hang.
+  ['启动引擎', 1, '启动引擎'],
+  ['加载模型', 1, '加载模型'],
+  ['连接中断，正在重连', 2, '连接中断，正在重连 1/2'],
+])('a run of edit steps whose engine says %s, of %i, reads %s', (phase, count, text) => {
+  const { links, kinds } = inpaints(['s1', 's2'].slice(0, count))
+  const run = { node: 'n1', state: 'running', kind: 'steps', progress: 0.3, phase, step: { index: 0, count } } as const
+  expect(statusOf(run, 'fresh', null, undefined, runStepOf(links, run, kinds, new Map(), false))?.text).toBe(text)
 })
 
 it('a run of edit steps under way names its place and has the time left of this step and those after it', () => {

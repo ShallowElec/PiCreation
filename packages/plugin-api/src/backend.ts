@@ -320,7 +320,10 @@ export interface Made {
 export interface Progress {
   /** The share done, 0–1. Left out when the backend cannot tell; the app then estimates it from the model's `seconds`. */
   fraction?: number
-  /** What it is doing, in words for the user, e.g. 加载模型, 排队中. */
+  /**
+   * What it is doing, in words for the user, e.g. 生成中. The run of an edit step shows the step's name instead, but for
+   * 排队中, 启动引擎, 加载模型 and 连接中断，正在重连, which say why nothing moves.
+   */
   phase?: string
   etaSeconds?: number
   /** The request's `preview` file was just rewritten. The app reads it at once, since the next preview replaces it. */

@@ -103,13 +103,19 @@ export interface RunStep {
 }
 
 /**
- * What run `run` of a picture whose steps are `links` is on: the step's name, as `kinds` name it, with its pass among
- * those the run goes through when there are several, the picture it made first counted as the first, 「局部重绘 2/3」,
- * and as the time left, the engine's for this step and what `checks` say the steps it comes to after take, a step they
- * do not time adding nothing. Without the engine's time it says none, as the rest is not the whole. While it makes the
- * picture and steps come after, the engine's phase with its pass, 「采样 1/3」, and the time of all of them, the steps up
- * to the first that cannot run, where the run stops; those it comes to are `queuedSteps`', by `same`. Undefined
- * otherwise, as for a picture with no step on.
+ * The phases in which an engine does not get on with its step, as the plugin API documents them (`Progress.phase`);
+ * one that waits its turn is `waiting`.
+ */
+const HOLDS = ['启动引擎', '加载模型', '连接中断，正在重连']
+
+/**
+ * What run `run` of a picture whose steps are `links` is on: the step's name, as `kinds` name it, or while its engine
+ * does not get on with it, why (`HOLDS`), with its pass among those the run goes through when there are several, the
+ * picture it made first counted as the first, 「局部重绘 2/3」, and as the time left, the engine's for this step and what
+ * `checks` say the steps it comes to after take, a step they do not time adding nothing. Without the engine's time it
+ * says none, as the rest is not the whole. While it makes the picture and steps come after, the engine's phase with its
+ * pass, 「采样 1/3」, and the time of all of them, the steps up to the first that cannot run, where the run stops; those it
+ * comes to are `queuedSteps`', by `same`. Undefined otherwise, as for a picture with no step on.
  */
 export function runStepOf(
   links: Link[],
@@ -136,7 +142,8 @@ export function runStepOf(
   const name = kinds.get(link.step.kind)?.data.name ?? BLOCKED.uninstalled
   const { index, count, base } = run.step
   const [pass, passes] = base ? [index + 2, count + 1] : [index + 1, count]
-  const text = passes > 1 ? `${name} ${pass}/${passes}` : name
+  const doing = HOLDS.find((phase) => phase === run.phase) ?? name
+  const text = passes > 1 ? `${doing} ${pass}/${passes}` : doing
   if (run.etaSeconds === undefined) return { text }
   return { text, etaSeconds: run.etaSeconds + time(queuedSteps(links, run, same)) }
 }
