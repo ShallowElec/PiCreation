@@ -262,7 +262,7 @@ class MossBackend implements Backend {
     }
     if (stale()) return
     this.#phase = undefined
-    const card = this.#hello?.probe?.devices?.[0]
+    const card = this.#card
     if (card?.supported === false) {
       const said = card.unsupported_reason ?? ''
       this.#problem = unsupportedCard(said) ?? 'MOSS 本地引擎不支持这张显卡'
@@ -271,6 +271,11 @@ class MossBackend implements Backend {
       return
     }
     await this.#scan(stale)
+  }
+
+  /** The card the engine loads models on, as it names it. */
+  get #card() {
+    return this.#hello?.probe?.devices?.[0]
   }
 
   async #start(path: string): Promise<Engine> {
@@ -391,7 +396,7 @@ class MossBackend implements Backend {
    * at: as the engine names it, or for one that does not, as the driver does.
    */
   async #capability(): Promise<number | undefined> {
-    const named = this.#hello?.probe?.devices?.[0]?.compute_capability ?? (await this.#context.gpu.devices())[0]?.computeCapability
+    const named = this.#card?.compute_capability ?? (await this.#context.gpu.devices())[0]?.computeCapability
     return named === undefined ? undefined : Number(named)
   }
 

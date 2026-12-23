@@ -72,10 +72,12 @@ const PICTURE = png(96, 64)
 
 /** An error answer of `status`, as `handle_exception` of A1111's and Forge's modules/api/api.py writes one. */
 class Failed {
-  constructor(
-    readonly status: number,
-    readonly body: unknown,
-  ) {}
+  readonly status: number
+  readonly body: unknown
+  constructor(status: number, body: unknown) {
+    this.status = status
+    this.body = body
+  }
 }
 
 /** A fake WebUI answering by `METHOD path`; a handler that returns a promise answers once it settles. */
