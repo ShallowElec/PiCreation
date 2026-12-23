@@ -19,6 +19,7 @@ import { onColab } from './shared/calls/colab'
 import { money, pastBudget, readImage, sumCosts, type Recipe } from './shared/image'
 import { givesWay, type ShownPlaces } from './shared/places'
 import { KernelError } from './shared/rpc'
+import type { StepsRun } from './shared/steps'
 
 /** A picture about to be added with the inputs of picture `on` and a recipe of its own. */
 interface Planned {
@@ -45,7 +46,11 @@ export interface Spender {
   signal?: AbortSignal
 }
 
-export interface SpendRequest extends Spender {
+/**
+ * A run of pictures or of their edit steps, for which `StepsRun` says which. A `free` one spends nothing, as the run
+ * itself makes sure, so it is not weighed, and nobody is asked.
+ */
+export interface SpendRequest extends Spender, StepsRun {
   kind: RunKind
   nodes: string[]
   /**
@@ -60,13 +65,6 @@ export interface SpendRequest extends Spender {
    * person asked for at a new picture's price.
    */
   anew?: true
-  /** For a run of edit steps: the step it runs up to, of the ones out of date; all of them when absent. */
-  until?: string
-  /**
-   * For a run of edit steps, as an instant one is: it spends nothing, which the run makes sure of by running none of
-   * its steps once one calls an engine or costs anything (`Spending.runSteps`); so it is not weighed, and nobody is asked.
-   */
-  free?: true
   /**
    * Where the page that asks said the edit steps of each of `nodes` go and what each costs, by node. What it does not say
    * of a run the person starts was not shown, so their steps go nowhere there that costs.
@@ -126,10 +124,11 @@ export interface Spending {
   /** Who else has paid for what a run of `kind` would make of `nodes` and can still fetch it, by name. */
   othersJobs(nodes: string[], kind: RunKind, account: string | undefined): string[]
   /**
-   * What a run of `node` for `account` would cost, with `recipe` in place of its own when given, its steps going where
-   * the person was `shown` they go.
+   * What a run of `node` for `account` would cost, with `recipe` in place of its own when given, or of its edit steps
+   * that `how` asks for; without `how`, what its run of them under way has still to make. The steps go where the person
+   * was `shown` they go.
    */
-  estimate(node: string, kind: RunKind, account: string | undefined, recipe?: Recipe, until?: string, shown?: ShownPlaces): Promise<Cost[]>
+  estimate(node: string, kind: RunKind, account: string | undefined, recipe?: Recipe, how?: StepsRun, shown?: ShownPlaces): Promise<Cost[]>
   /** What the run under way for `node` has put down in the ledger so far. */
   charged(node: string): Cost[]
   /**
@@ -152,11 +151,11 @@ export interface Spending {
     how: { waiting: ReadonlySet<string>; anew?: boolean; shown?: Record<string, ShownPlaces> },
   ): void
   /**
-   * Runs `node`'s edit steps for `origin`, up to step `until` when given; `weighed` is what the gate weighed them at,
-   * which their engine calls use up. A `free` run runs none of them once one calls an engine or costs anything. `shown`
-   * is where the person was told they go; a run of `node` that gives way to that ends for this one.
+   * Runs `node`'s edit steps that `how` asks for, for `origin`; `weighed` is what the gate weighed them at, which their
+   * engine calls use up. `shown` is where the person was told they go; a run of `node` that gives way to that ends for
+   * this one.
    */
-  runSteps(node: string, origin: RunOrigin, weighed: Cost[], until?: string, free?: boolean, shown?: ShownPlaces): void
+  runSteps(node: string, origin: RunOrigin, weighed: Cost[], how: StepsRun, shown?: ShownPlaces): void
 }
 
 export interface SpendOptions {
@@ -316,7 +315,7 @@ export class SpendGate {
       // Not all of `request.nodes`: one queued or running was left out of the weighing, and may have ended since.
       if (request.kind === 'spend') outside = this.#spend(session, request, adds)
       else if (request.kind === 'steps')
-        for (const [node, cost] of each) session.runSteps(node, origin, cost, request.until, request.free, shownOf(request, node))
+        for (const [node, cost] of each) session.runSteps(node, origin, cost, request, shownOf(request, node))
       else {
         const shown = [...each.keys()].flatMap((node) => {
           const places = shownOf(request, node)
@@ -381,7 +380,7 @@ export class SpendGate {
     const [own, more] = await Promise.all([
       Promise.all(
         fresh.map(async (node) =>
-          waiting.has(node) ? [] : session.estimate(node, kind, request.account, undefined, request.until, shownOf(request, node)),
+          waiting.has(node) ? [] : session.estimate(node, kind, request.account, undefined, request, shownOf(request, node)),
         ),
       ),
       Promise.all(planned.map(({ on, recipe }) => session.estimate(on, 'generate', request.account, recipe))),

@@ -84,9 +84,23 @@ it('shows only picture controls for a selected clip and links back to its storyb
 
 it('puts another version of its shot in the selected clip', async () => {
   const other = { asset: `${'b'.repeat(64)}.png`, kind: 'image' as const, name: '防波堤', nodeId: 'card' }
-  const { props, page } = render({ versions: [cut.clips[0]!.source!, other] })
+  const versions = [
+    { source: cut.clips[0]!.source!, inUse: true },
+    { source: other, inUse: false },
+  ]
+  const { props, page } = render({ versions })
   await page.fire('change', '版本', {}, { value: '1' })
-  expect(props.onEdit).toHaveBeenCalledWith({ type: 'replaceTake', clip: 'picture', source: other })
+  expect(props.onEdit).toHaveBeenLastCalledWith({ type: 'replaceTake', clip: 'picture', source: other })
+  await page.fire('change', '版本', {}, { value: 'follow' })
+  expect(props.onEdit).toHaveBeenLastCalledWith({ type: 'followShot', clip: 'picture', source: versions[0]!.source })
+})
+
+it('says by how much a version is too short for its clip, and cuts the clip to it', async () => {
+  const source = { asset: `${'b'.repeat(64)}.mp4`, kind: 'video' as const, name: '防波堤', duration: 0.8 }
+  const { props, page } = render({ cut: { ...cut, clips: [{ ...cut.clips[0]!, source }] } })
+  expect(page.text()).toContain('素材短 1.21s，停在最后一帧')
+  await page.click('缩短到素材长度')
+  expect(props.onEdit).toHaveBeenCalledExactlyOnceWith({ type: 'cutToSource', clip: 'picture' })
 })
 
 it('uses a frame-accurate edit action for a clip trim', async () => {

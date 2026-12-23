@@ -253,7 +253,7 @@ function Archived({ members, onReinvite }: { members: MemberInfo[]; onReinvite(m
               {m.archived && (
                 <span className="library-facts">
                   <Stat label="归档于">{new Date(m.archived.at).toLocaleDateString('zh-CN')}</Stat>
-                  <Stat label="文件夹" mono>
+                  <Stat label="文件夹" code>
                     archive/{m.archived.folder}
                   </Stat>
                 </span>
@@ -370,7 +370,7 @@ function Invite({ server, shown, onMade }: { server: string; shown: ShownInvite 
           note={`只显示这一次，只能使用一次。${fingerprints ? CERTIFICATE_WARNING : ''}`}
           detail={
             <span className="library-facts" ref={made}>
-              <Stat label="链接" mono>
+              <Stat label="链接" code>
                 {link}
               </Stat>
               <Stat label="邀请码">
@@ -378,10 +378,10 @@ function Invite({ server, shown, onMade }: { server: string; shown: ShownInvite 
               </Stat>
               {fingerprints && (
                 <>
-                  <Stat label="桌面应用指纹" mono>
+                  <Stat label="桌面应用指纹" code>
                     {fingerprints.spki}
                   </Stat>
-                  <Stat label="浏览器 SHA-256 指纹" mono>
+                  <Stat label="浏览器 SHA-256 指纹" code>
                     {fingerprints.certificate}
                   </Stat>
                 </>

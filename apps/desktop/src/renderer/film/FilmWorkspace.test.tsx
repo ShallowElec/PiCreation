@@ -1,6 +1,7 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import { emptyEpisode, filmEdit, filmPlace, readFilm, type Film, type FilmExport } from '@picreation/kernel/shared/film'
 import type { FilmJob } from '@picreation/kernel/shared/filmExport'
+import { storedCut } from '@picreation/kernel/shared/followCut'
 import { emptyCut } from '@picreation/kernel/shared/timeline'
 import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -371,13 +372,126 @@ it('tells of an export that the opening of another project ended once the page h
 /** 剪辑 opened at shot `focusShot`, with the shots s1, s3 and s8 cut in, three seconds of each, and a second episode. */
 function cutPage(focusShot: string) {
   const shots = film()
-  shots.episodes[0]!.cuts[0]!.clips = ['s1', 's3', 's8'].map((shotId) => ({ ...makePicture(24), shotId }))
+  const clips = ['s1', 's3', 's8'].map((shotId) => ({ ...makePicture(24), shotId }))
+  shots.episodes[0]!.cuts = [storedCut({ ...emptyCut('cut'), clips })]
   shots.episodes.push(emptyEpisode('second', '第 2 集'))
   const store = page(job({ state: 'done' }))
   store.set({ doc: documentOf(shots), workspace: 'edit', focusShot })
   const shown = mount(<FilmWorkspace store={store} />)
   return { store, shown, playhead: () => shown.tagged('div').find((d) => d.role === 'slider')?.['aria-valuenow'] }
 }
+
+/** 剪辑 on the cut an episode starts with, which nobody has edited, of shots of 3 s. What the page saves is in the project at once. */
+function followingPage() {
+  const shot = (id: string, duration = '3s') => {
+    const empty = { number: '', source: '', people: '', scene: '', sound: '', references: '' }
+    return { id, action: id, ...empty, duration, imageIds: [] }
+  }
+  const store = page(job({ state: 'done' }))
+  /** The storyboard as somebody has it by now. */
+  const says = (...shots: ReturnType<typeof shot>[]) => {
+    const episode = { ...emptyEpisode('episode', '第 1 集'), story: { title: '', script: '', shots } }
+    const { nodes, edges } = documentOf({ ...readFilm({}).film, episodes: [episode] })
+    const cut = Object.fromEntries(Object.entries(store.state.doc.nodes).filter(([id]) => id.startsWith('cut/episode/')))
+    store.set({ doc: { nodes: { ...nodes, ...cut }, edges } })
+  }
+  store.set({ doc: { nodes: {}, edges: {} }, workspace: 'edit' })
+  says(shot('s1'), shot('s2'), shot('s3'))
+  let rev = 0
+  const execute = vi.spyOn(api, 'execute').mockImplementation(async ({ args }) => {
+    const { put } = args as { put: { id: string; params: Record<string, unknown> }[] }
+    const saved = put.map(({ id, params }) => [id, { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params }])
+    store.set({ doc: { ...store.state.doc, nodes: { ...store.state.doc.nodes, ...Object.fromEntries(saved) } }, rev: ++rev })
+    return { ok: true, rev, result: null }
+  })
+  const shown = mount(<FilmWorkspace store={store} />)
+  const clips = () => shown.said().filter((name) => name.endsWith(' 帧'))
+  return { store, shown, shot, says, execute, clips }
+}
+
+it('says that a cut follows the storyboard until somebody edits it, and has it follow again on 重新跟随分镜', async () => {
+  const { shown, shot, says, execute, clips } = followingPage()
+  const follows = () => [shown.text().includes('跟随分镜'), shown.said().includes('更多')]
+  expect([clips(), follows()]).toEqual([
+    ['s1，72 帧', 's2，72 帧', 's3，72 帧'],
+    [true, false],
+  ])
+  for (const key of ['ArrowRight', 'ArrowRight', ']']) await shown.settle(() => press(key))
+  await shown.settle(() => says(shot('s3'), shot('s1'), shot('s2')))
+  expect([clips(), follows()]).toEqual([
+    ['s1，2 帧', 's2，72 帧', 's3，72 帧'],
+    [false, true],
+  ])
+  await shown.click('更多')
+  await shown.click('重新跟随分镜')
+  await shown.click('重新跟随分镜')
+  expect([clips(), follows()]).toEqual([
+    ['s3，72 帧', 's1，72 帧', 's2，72 帧'],
+    [true, false],
+  ])
+  expect(execute).toHaveBeenCalledTimes(2)
+})
+
+/** The page of a cut of three shots of 3 s somebody has edited: its first clip has `change`, and so much was put in. */
+async function editedPage(change: object, inserted = 0, sounds = 0, captions = 0) {
+  const page = followingPage()
+  const { store, shown } = page
+  for (const key of ['ArrowRight', 'ArrowRight', ']']) await shown.settle(() => press(key))
+  const some = <T,>(count: number, item: T) => Array.from({ length: count }, (_, i) => ({ ...item, id: `${count}-${i}` }))
+  const { doc } = store.state
+  const cut = doc.nodes['cut/episode/cut-1']!
+  const [first, ...more] = cut.params['clips'] as { shotId?: string }[]
+  const { shotId: _shot, ...black } = { ...first, name: '黑场', inFrame: 0 }
+  const source = { asset: asset('c', 'wav'), kind: 'audio' as const, name: '潮声', duration: 9 }
+  const wave = { source, track: 'music', start: 0, inFrame: 0, frames: 24, volume: 1, fadeIn: 0, fadeOut: 0 }
+  const params = {
+    ...cut.params,
+    edited: true,
+    clips: [{ ...first, frames: 72, ...change }, ...more, ...some(inserted, black)],
+    sounds: some(sounds, wave),
+    captions: some(captions, { start: 0, frames: 24, text: '起雾了' }),
+  }
+  await shown.settle(() => store.set({ doc: { ...doc, nodes: { ...doc.nodes, [cut.id]: { ...cut, params } } } }))
+  const follow = async () => {
+    await shown.click('更多')
+    await shown.click('重新跟随分镜')
+  }
+  return { ...page, follow }
+}
+
+it.each<[string, ...Parameters<typeof editedPage>]>([
+  ['放弃剪辑中的修改，删除 1 段插入的画面、3 段声音和 2 条字幕', { speed: 2 }, 1, 3, 2],
+  ['删除 1 条字幕', {}, 0, 0, 1],
+  ['放弃剪辑中的修改', { transition: 'fade', transitionFrames: 6 }],
+])('asks before 重新跟随分镜 takes from a cut what somebody has made of it: %s', async (lost, ...made) => {
+  const { shown, execute, clips, follow } = await editedPage(...made)
+  const [had, question] = [clips(), `重新跟随分镜，同时${lost}？`]
+  await follow()
+  expect(shown.text()).toContain(question)
+  await shown.click('取消')
+  expect([shown.text().includes(question), clips(), execute.mock.calls.length]).toEqual([false, had, 1])
+  await follow()
+  await shown.click('重新跟随分镜')
+  const now = ['s1，72 帧', 's2，72 帧', 's3，72 帧']
+  expect([shown.text().includes(question), clips(), execute.mock.calls.length]).toEqual([false, now, 2])
+})
+
+it('asks nothing before 重新跟随分镜 where the cut is as the storyboard has it', async () => {
+  const { shown, execute, follow } = await editedPage({})
+  await follow()
+  expect([shown.text().includes('重新跟随分镜'), execute.mock.calls.length]).toEqual([false, 2])
+})
+
+it('plays on, with its marks, as a shot of a cut that follows gets longer', async () => {
+  vi.stubGlobal('requestAnimationFrame', () => 1)
+  vi.stubGlobal('cancelAnimationFrame', () => undefined)
+  const { shown, shot, says, clips } = followingPage()
+  for (const key of ['ArrowRight', 'i', ' ']) await shown.settle(() => press(key))
+  await shown.settle(() => says(shot('s1', '5s'), shot('s2'), shot('s3')))
+  expect(clips()[0]).toBe('s1，120 帧')
+  expect(shown.said()).toEqual(expect.arrayContaining(['暂停']))
+  expect(shown.text()).toContain('00:00:00:01 – 00:00:11:00')
+})
 
 it('opens at the shot asked for once, and an episode opened again where its playhead was left', async () => {
   const { store, shown, playhead } = cutPage('s3')

@@ -88,7 +88,8 @@ function layer(
       store={store}
       view={view}
       doc={store.state.doc}
-      runs={new Map()}
+      run={undefined}
+      state={null}
       backend={{ models: [], backends: [], runsOn: {} } as unknown as BackendInfo}
       items={pictures}
       cards={cards}

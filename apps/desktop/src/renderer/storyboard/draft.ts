@@ -5,7 +5,7 @@ import { useCallback } from 'react'
 import { randomId } from '../bridge'
 import type { Point } from '../canvas/camera'
 import { useFilm } from '../film/project'
-import { useStore, type Store } from '../store'
+import type { Store } from '../store'
 import { applyShots } from './apply'
 import { emptyShot, type Shot } from './plan'
 
@@ -17,8 +17,7 @@ export function newShot(fields: Partial<Shot> = {}): StoryShot {
 
 /** The script and shots of the episode open on this page, and the film they are of, edited through the film's one writer. */
 export function useStory(store: Store) {
-  const { film, closed, change: edit, flush } = useFilm(store)
-  const doc = useStore(store, (s) => s.doc)
+  const { film, doc, closed, change: edit, flush } = useFilm(store)
   const episode = activeEpisode(film)
   const { id, story: plan } = episode
   /** Takes the plan made of the one shown, or what to make of the plan as it is now. */

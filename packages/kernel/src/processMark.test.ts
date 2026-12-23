@@ -21,7 +21,8 @@ it('is of the process it names for as long as that runs', async () => {
   const mark = String(await once(child.stdout, 'data')).trim()
   expect(mark).not.toBe('')
   expect(await system.is(pid, mark)).toBe(true)
-  expect(await system.is(pid, await system.mark(process.pid))).toBe(false)
+  // On Windows a mark is a pipe that only its own process holds, so it tells of that one whatever pid stands beside it.
+  expect(await system.is(pid, await system.mark(process.pid))).toBe(process.platform === 'win32')
   child.stdin.end()
   await once(child, 'exit')
   // Elsewhere than on Windows a process that is gone has no mark to compare: its lock is judged by its pid.

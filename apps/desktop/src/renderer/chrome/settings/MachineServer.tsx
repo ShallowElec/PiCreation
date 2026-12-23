@@ -143,7 +143,7 @@ export function MachineServer({ m }: { m: MachineInfo }) {
     <span className="machine-part">
       <span className="machine-label">多人使用</span>
       {server.address && (
-        <Stat label="地址" mono>
+        <Stat label="地址" code>
           {server.address}
         </Stat>
       )}
@@ -290,12 +290,12 @@ function Opened({ opened, signedIn, error, onClose }: SignIn & { onClose(): void
       </span>
       <span className="engine-chips">
         {opened.address && (
-          <Stat label="地址" mono>
+          <Stat label="地址" code>
             {opened.address}
           </Stat>
         )}
         {opened.fingerprint && (
-          <Stat label="桌面应用指纹" mono>
+          <Stat label="桌面应用指纹" code>
             {opened.fingerprint}
           </Stat>
         )}
@@ -303,7 +303,7 @@ function Opened({ opened, signedIn, error, onClose }: SignIn & { onClose(): void
       <Problem text={error} />
       {!signedIn && (
         <span className="machine-invite">
-          <Stat label="所有者的邀请" mono>
+          <Stat label="所有者的邀请" code>
             <pre className="ui-mono">{opened.invite}</pre>
           </Stat>
           <IconButton

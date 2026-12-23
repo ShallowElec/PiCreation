@@ -1,14 +1,27 @@
-import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
+import type { BackendInfo, RunState, Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, PROMPT, readImage, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
 import { pictureFootprint } from '@picreation/kernel/shared/layout'
+import type { NamedPlace, Offer } from '@picreation/kernel/shared/places'
+import { callOf, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { recipeStop } from '../canvas/CardControls'
-import { noteStepChecks, stepChecksKey } from '../canvas/stepState'
-import { Store } from '../store'
+import { noteStepChecks, offerOf, stepChecksKey } from '../canvas/stepState'
+import { noteSending, Store } from '../store'
 import { toast } from '../toast'
-import { createPicture, createSweep, createVariant, pictureEdit, run, runWithModels, type Draft } from './image'
+import {
+  createPicture,
+  createSweep,
+  createVariant,
+  pictureEdit,
+  retrySteps,
+  run,
+  runAnew,
+  runSteps,
+  runWithModels,
+  type Draft,
+} from './image'
 
 vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
 
@@ -72,7 +85,7 @@ it('compared with several models, each picture’s recipe refers only to its own
   ])
 })
 
-it('a run of a picture carries where the page last showed its edit steps go, of those it has shown', async () => {
+it('a run of several pictures carries where the button said the edit steps of each go, of those it has counted', async () => {
   const recipe = defaultRecipe({ model: 'a', tier: 'high', width: 64, height: 64, count: 1 }, backend, '灯塔')
   const step = { id: 's', on: true, kind: 'test.steps:instruct', version: 1, settings: {} }
   const params: ImageParams = { name: '灯塔', recipe, results: [], current: 0, size: 256, steps: [step], outputs: {} }
@@ -82,9 +95,109 @@ it('a run of a picture carries where the page last showed its edit steps go, of 
   const sent = vi.spyOn(api, 'run').mockResolvedValue({})
   const shown = { 'instruct-edit': null }
   const key = stepChecksKey(readImage(store.state.doc.nodes['p'])!, store.state)
-  noteStepChecks(store.state.contributions.entries, 'p', key, [{ id: 's', costs: [], shown }])
+  noteStepChecks(store.state.contributions.entries, 'p', key, [{ id: 's', costs: [], shown }], true)
   await run(store, ['p', 'q'])
   expect(sent.mock.lastCall).toEqual([['p', 'q'], { shown: { p: { s: { places: shown, cost: [] } } } }])
+})
+
+const instruct: Step = { id: 'a', on: true, kind: 'test.steps:instruct', version: 1, settings: {} }
+const usd = (amount: number) => ({ amount, currency: 'USD' })
+const fal: NamedPlace = {
+  backend: 'fal',
+  name: 'fal',
+  model: 'm',
+  tier: 'high',
+  card: { output: 'image', model: 'm', tier: '', width: 512, height: 512, duration: 5 },
+  paid: { cost: usd(0.04) },
+}
+/** What the edit step `a` costs at fal for `count` pictures. */
+const atFal = (count: number): StepCheck => ({ id: 'a', costs: [usd(0.04 * count)], shown: { 'instruct-edit': fal } })
+const onFal: Offer = { to: 'fal', cost: usd(0.04), places: { 'instruct-edit': fal } }
+const stopped: Extract<RunState, { state: 'failed' }> = {
+  node: 'p',
+  state: 'failed',
+  kind: 'steps',
+  message: '连接中断',
+  step: { id: 'a', input: '', call: callOf(instruct) },
+}
+/** Picture `p` with its step `a`, which has made something when `made`, and the calls that run it. */
+function instructed(made = false) {
+  const recipe = defaultRecipe({ model: 'a', tier: 'high', width: 64, height: 64, count: 1 }, backend, '灯塔')
+  const result = { asset: `${'a'.repeat(64)}.png`, width: 4, height: 4 }
+  const output = { ...result, asset: `${'b'.repeat(64)}.png`, made: { input: result.asset, step: callOf(instruct) } }
+  const params: ImageParams = {
+    name: 'p',
+    recipe,
+    results: [result],
+    current: 0,
+    size: 260,
+    steps: [instruct],
+    outputs: made ? { a: output } : {},
+  }
+  const document = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
+  const session = { document, rev: 1, runs: [], backend, contributions: { entries: [] }, plugins: { plugins: [] } }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  return {
+    store,
+    key: stepChecksKey(readImage(store.state.doc.nodes['p'])!, store.state),
+    sent: vi.spyOn(api, 'run').mockReset().mockResolvedValue({}),
+    steps: vi.spyOn(api, 'runSteps').mockReset().mockResolvedValue(undefined),
+  }
+}
+
+/** What a run carries of step `a` at fal for `count` pictures. */
+const carried = (count: number) => ({ a: { places: { 'instruct-edit': fal }, cost: [usd(0.04 * count)] } })
+/** Each button that makes the picture, by what it calls. */
+const makes: [string, (store: Store) => Promise<unknown>][] = [
+  ['生成', (store) => run(store, ['p'])],
+  ['重新生成', (store) => runAnew(store, 'p')],
+  ['生成 with models to compare', (store) => runWithModels(store, 'p', [])],
+]
+/**
+ * What the page knew of the step by the press, for how many pictures: what it `checked` of it on the picture there is,
+ * what the button `says`, which is of the picture to come, and what comes in `meanwhile`, as the press waits for a
+ * change of the person's to be saved. What it costs by then is not asked again: the kernel holds the run to what it is
+ * told was shown.
+ */
+const moments: [string, { checked?: number; says?: number; meanwhile?: number }, number | null][] = [
+  ['no price of a step its button has not counted yet, though it was checked', { checked: 1 }, null],
+  ['the price its button says, with the picture to come larger', { checked: 1, says: 4 }, 4],
+  ['the price its button said at the press, though a higher one comes in as it waits', { says: 1, meanwhile: 4 }, 1],
+  ['no price where one comes in only as it waits', { meanwhile: 1 }, null],
+]
+it.each(makes.flatMap(([button, press]) => moments.map(([what, known, carries]) => ({ button, what, known, carries, press }))))(
+  '$button carries $what',
+  async ({ known: { checked, says, meanwhile }, carries, press }) => {
+    const { store, key, sent } = instructed()
+    const { entries } = store.state.contributions
+    if (checked) noteStepChecks(entries, 'p', key, [atFal(checked)])
+    if (says) noteStepChecks(entries, 'p', key, [atFal(says)], true)
+    // The pictures of other models, made beside it once it runs, are not added.
+    vi.spyOn(api, 'execute').mockResolvedValue({ ok: false, code: 'declined', rev: 0 } as never)
+    const saving = Promise.withResolvers<void>()
+    if (meanwhile) void noteSending(saving.promise)
+    const pressed = press(store)
+    if (meanwhile) noteStepChecks(entries, 'p', key, [atFal(meanwhile)], true)
+    saving.resolve()
+    await pressed
+    expect(sent.mock.calls.map(([, options]) => options?.shown?.['p'])).toEqual([carries === null ? undefined : carried(carries)])
+  },
+)
+
+it('a 重试 that names the price of the step it stopped on carries that alone, not what was counted of those before it', async () => {
+  const { store, steps } = instructed()
+  const before = { places: {}, cost: [usd(0.02)] }
+  await retrySteps(store, { ...stopped, retry: { ...onFal, cost: usd(0.08) } }, { before, ...carried(1) })
+  expect(steps.mock.calls).toEqual([['p', 'a', { shown: carried(2) }]])
+})
+
+it.each<[string, (store: Store) => Promise<unknown>]>([
+  ['重试', (store) => retrySteps(store, { ...stopped, until: 'a' })],
+  ['改用 fal · US$0.04', (store) => runSteps(store, 'p', 'a', { again: true, shown: offerOf(onFal, 'a').places })],
+])('%s of a step that was run for more results makes more of them, though it is current', async (_, press) => {
+  const { store, steps } = instructed(true)
+  await press(store)
+  expect(steps.mock.calls).toEqual([['p', 'a', expect.objectContaining({ again: true })]])
 })
 
 const lighthouse = defaultRecipe({ model: 'a', tier: 'high', width: 64, height: 64, count: 1 }, backend, '灯塔')

@@ -209,6 +209,18 @@ describe('RunQueue', () => {
     expect(runs.fix('a', 0)).toEqual({ kind: 'steps', until: 's1', fix: free })
   })
 
+  it('a fix of a run that was for more results of a step runs that step again, though it is current', async () => {
+    const free: Fix = { label: '释放显存', action: { kind: 'free', plugin: 'other' } }
+    const job = () => () => Promise.reject(new RunFailure('显存不足', { fixes: [free] }))
+    const step = { id: 's1', on: true, kind: 'test.steps:x', version: 1, settings: {} }
+    const made = { asset: '2.png', width: 4, height: 4, made: { input: '1.png', step: callOf(step) } }
+    const steps = () => chain('1.png', [step], { s1: made })
+    const runs = new RunQueue({ job, lane: () => LOCAL_LANE, changed: () => {}, steps })
+    runs.start(['a'], 'steps', undefined, undefined, 's1')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(runs.fix('a', 0)).toEqual({ kind: 'steps', until: 's1', again: true, fix: free })
+  })
+
   it.each([
     [
       'ends for one that goes where it offers instead, which begins after it',
@@ -283,7 +295,11 @@ describe('RunQueue', () => {
   it.each([
     ['the GPU memory in use', { vram: { usedBytes: 14 * 2 ** 30, totalBytes: 16 * 2 ** 30 } }, 'generate'],
     ['the remote machine it is on', { machine: 'm-aaaaaaaaaa' }, 'generate'],
-    ['the edit step it is on, as a run of steps once a generation reaches its picture’s steps', { step: { index: 1, count: 2 } }, 'steps'],
+    [
+      'the edit step it is on, as a run of steps once a generation reaches its picture’s steps',
+      { step: { id: 's', index: 1, count: 2 } },
+      'steps',
+    ],
   ] as const)('shows %s that a running run reports with its progress', (_, reported, kind) => {
     const { runs, states } = queue()
     runs.add(

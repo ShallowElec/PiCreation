@@ -1,9 +1,17 @@
 import { Activity, type RefObject } from 'react'
 import { ZoomCluster } from '../../chrome/ViewMenu'
-import { useStore, type Store } from '../../store'
+import { holds, useStore, type Store } from '../../store'
 import { toScreen, type Point, type Rect } from '../camera'
 import { CompareView, type Compared } from '../CompareView'
-import { EditBar } from '../EditLayer'
+import { EditHead, EditZoom, HeldName } from '../EditHead'
+import type { StepKinds } from '../EditLayer'
+import { EditPanel } from '../EditPanel'
+import { EditRail } from '../EditRail'
+import type { EditPage } from '../hooks/useEditPage'
+import { MaskLook } from '../MaskTool'
+import { MarkStrip } from '../MarkStrip'
+import { StateRow } from '../StateRow'
+import '../editPage.css'
 import { spanned } from '../geometry'
 import { Minimap } from '../Minimap'
 import { mapShown, type MapFrame, type MapPicture } from '../minimapModel'
@@ -15,25 +23,26 @@ import type { ReviewState } from '../hooks/useReview'
 import { useView, type View } from '../view'
 
 /**
- * What is drawn flat on the window over the world: the minimap in its corner, over the zoom pill, the editing timeline
- * at the bottom, and on the stage comparing or reviewing, the selection box and what an empty canvas starts with. Each
- * of the three places is a mount of its own.
+ * What is drawn flat on the window over the world: the minimap in its corner, over the zoom pill, the page of the
+ * picture open, and on the stage comparing or reviewing, the selection box and what an empty canvas starts with. Each of
+ * the three places is a mount of its own.
  */
 export function ScreenLayer({
   store,
   view,
   markTray,
   empty,
-  depth,
   drafting,
   navigation,
   showMinimap,
   mapPictures,
   mapFrames,
-  editing,
-  stepSettings,
-  onStep,
-  onHold,
+  page,
+  kinds,
+  focused,
+  to,
+  toggleDepth,
+  fitEdit,
   exitEdit,
   comparing,
   closeCompare,
@@ -49,8 +58,6 @@ export function ScreenLayer({
   markTray: HTMLElement | null
   /** The canvas holds nothing. */
   empty: boolean
-  /** A picture is open in depth. */
-  depth: boolean
   /** A new picture is being written, or made. */
   drafting: boolean
   navigation: Navigation
@@ -58,11 +65,12 @@ export function ScreenLayer({
   showMinimap: boolean
   mapPictures: MapPicture[]
   mapFrames: MapFrame[]
-  editing: { node: string; step: string | null; held: boolean; focused?: boolean } | null
-  /** The chosen step's settings show over the timeline, where the inspector does not hold them. */
-  stepSettings: boolean
-  onStep(step: string | null): void
-  onHold(held: boolean): void
+  page: EditPage | null
+  kinds: StepKinds
+  to: string
+  focused: boolean
+  toggleDepth: (() => void) | undefined
+  fitEdit(): void
   exitEdit(): void
   comparing: Compared[] | null
   /** Comparing is over; `focus`, the picture to open in its focus view next, if one was asked for. */
@@ -76,6 +84,8 @@ export function ScreenLayer({
   /** What an empty canvas starts with (Starters). */
   starting: Starting
 }) {
+  const folded = useStore(store, (s) => s.inspectorFolded)
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const setting = useStore(store, (s) => s.preferences.minimap)
   const viewport = useView(view, (v) => v.viewport)
   const box = marquee ? spanned(marquee.start, marquee.now) : null
@@ -89,10 +99,8 @@ export function ScreenLayer({
   return (
     <>
       <Mount id="canvas.screen.corner" store={store} tray={markTray}>
-        {showMinimap && !empty && !depth && (
-          <Minimap store={store} view={view} navigation={navigation} pictures={mapPictures} frames={mapFrames} />
-        )}
-        {showMinimap && !depth && (
+        {showMinimap && !empty && <Minimap store={store} view={view} navigation={navigation} pictures={mapPictures} frames={mapFrames} />}
+        {showMinimap && (
           <ZoomCluster
             store={store}
             view={view}
@@ -102,18 +110,20 @@ export function ScreenLayer({
         )}
       </Mount>
       <Mount id="canvas.screen.bottom" store={store} tray={markTray}>
-        {editing && (
-          <EditBar
-            store={store}
-            id={editing.node}
-            step={editing.step}
-            held={editing.held}
-            settings={stepSettings}
-            onStep={onStep}
-            onHold={onHold}
-            back={editing.focused ? '聚焦' : '画布'}
-            onExit={exitEdit}
-          />
+        {page && !reviewing.review && (
+          <div className={`edit-page${folded ? ' folded' : ''}`} key={page.node}>
+            <MaskLook view={view} />
+            <div className="edit-stage">
+              <EditHead store={store} page={page} exit={exitEdit} to={to} depth={toggleDepth && { on: focused, toggle: toggleDepth }}>
+                {mayEdit && <MarkStrip store={store} page={page} />}
+              </EditHead>
+              {mayEdit && <EditRail store={store} page={page} kinds={kinds} />}
+              <StateRow store={store} id={page.node} chosen={page.at.card} open={page.do.look} flush={() => page.writer.flush()} />
+              {!focused && <EditZoom store={store} view={view} fit={fitEdit} />}
+              {page.held !== null && <HeldName view={view} at={() => onScreen(page.node)} name={page.held} />}
+            </div>
+            <EditPanel store={store} page={page} kinds={kinds} />
+          </div>
         )}
       </Mount>
       <Mount id="canvas.screen.stage" store={store} tray={markTray}>
@@ -126,7 +136,7 @@ export function ScreenLayer({
             commands={reviewing.commands}
             from={onScreen}
             viewport={view.viewport}
-            back={depth ? '聚焦' : '画布'}
+            back={page ? '编辑' : '画布'}
             onClosed={reviewing.closed}
           />
         )}

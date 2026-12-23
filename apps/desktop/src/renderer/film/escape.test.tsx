@@ -1,6 +1,8 @@
 /** Escape and a press elsewhere on the pages of a film: each takes away one thing, the last opened, and never the page. */
 import type { Session } from '@picreation/kernel/shared/api'
 import { emptyEpisode, filmEdit, filmPlace, readFilm, type Film } from '@picreation/kernel/shared/film'
+import { storedCut } from '@picreation/kernel/shared/followCut'
+import { emptyCut } from '@picreation/kernel/shared/timeline'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
@@ -37,7 +39,8 @@ function filmPage(workspace: 'script' | 'board' | 'edit') {
   vi.spyOn(api, 'listProjects').mockResolvedValue([])
   const episode = emptyEpisode('episode', '第 1 集')
   episode.story.shots = ['s1', 's2'].map((id) => ({ ...newShot({ action: id }), id }))
-  episode.cuts[0]!.clips = ['s1', 's2'].map((shotId) => ({ ...makePicture(24), id: `k-${shotId}`, name: shotId, shotId }))
+  const clips = ['s1', 's2'].map((shotId) => ({ ...makePicture(24), id: `k-${shotId}`, shotId }))
+  episode.cuts = [storedCut({ ...emptyCut('cut'), clips })]
   const film: Film = { ...readFilm({}).film, episodes: [episode] }
   const nodes = filmEdit(readFilm({}).film, film, {}, 1).put.map(({ id, params }) => ({
     id,

@@ -68,11 +68,8 @@ export interface StepJob {
   /** Null while the picture has nothing to edit yet; without an `asset`, for a check, one still to be made (`pictureToCome`). */
   input: StepInput | Omit<StepInput, 'asset'> | null
   steps: ContributedStep[]
-  /**
-   * For a check, what those of them that are current made, by id: the next step reads that, which may be larger or longer
-   * than the step's plan says.
-   */
-  made?: Record<string, StepInput>
+  /** What each step that is up to date made, by its id: a check of the steps after it goes on from that, as their run would. */
+  made?: ReadonlyMap<string, StepInput>
   /** The picture's own description ('' for an imported one): what a redraw draws when the step says nothing. */
   description: string
   /** The picture's recipe: its model is tried first for each engine call, and the calls' sampling starts from it. */
@@ -212,6 +209,8 @@ interface Prepared {
   /** Its settings, migrated when they were saved at an older version. */
   settings: Record<string, unknown>
   migrated: boolean
+  /** The required field left empty, in the plugin's words: it is neither planned nor run, but what runs it is known. */
+  lacks?: string
   call: StepCall
 }
 
@@ -219,6 +218,8 @@ interface Prepared {
 interface Unready {
   blocker: string
   cause?: StepCause
+  /** Its settings, migrated from an older version, once they are. */
+  settings?: Record<string, unknown>
 }
 
 /** What `error`, which a step's plugin answered a quick call with, says of the step. */
@@ -303,13 +304,13 @@ export class EditSteps implements StepRuns {
 
   /**
    * What each step would do, in order: why it cannot run, the size it makes, what its engine calls cost and who runs
-   * them. Each step is checked with the output of the one before it as its input, the one it made (`StepJob.made`) or
-   * plans, so a step after one that cannot work out its output says it waits for that.
+   * them. Each step is checked with the output of the one before it as its input, so a step after one that cannot
+   * work out its output says it waits for that, unless that one is up to date (`StepJob.made`).
    */
   async check(job: StepJob): Promise<StepCheck[]> {
     let input: StepMedia | string = '图片还没有结果'
     try {
-      if (job.input) input = await this.#read(job.input)
+      if (job.input) input = await this.#stored(job.input)
     } catch (error) {
       // The picture they work on cannot be handed to any of them.
       return job.steps.map((step) => ({ id: step.id, blocker: messageOf(error), cause: 'fault', costs: [] }))
@@ -318,8 +319,8 @@ export class EditSteps implements StepRuns {
     for (const step of job.steps) {
       const { check, output } = await this.#check(step, input, job)
       checks.push(check)
-      const made = job.made?.[step.id]
-      if (step.on) input = made ? await this.#read(made) : output
+      const made = job.made?.get(step.id)
+      if (step.on) input = made ? await this.#stored(made).catch(messageOf) : output
     }
     return checks
   }
@@ -338,12 +339,13 @@ export class EditSteps implements StepRuns {
       const media = { ...this.#media(input), path }
       const prepared = await this.#prepare(step, media, job)
       if ('blocker' in prepared) throw new Error(prepared.blocker)
+      if (prepared.lacks !== undefined) throw new Error(prepared.lacks)
       // What its card says stops a run too, so no step starts work it cannot finish, such as a picture past the size cap.
       const plan = planSchema.safeParse(await this.#ask(prepared, 'plan', [prepared.call]))
       if (!plan.success) throw new Error(`插件出错：${explainIssues(plan.error)}`)
       const blocker = plan.data.blocker ?? sizeBlocker(plan.data.output)
       if (blocker) throw new Error(blocker)
-      const progress = stepProgress(i, steps.length, hooks)
+      const progress = stepProgress({ id: step.id, index: i, count: steps.length }, hooks)
       const dir = await this.#d.requests.folder(prepared.plugin, 'step')
       const run = randomUUID()
       const ended = new AbortController()
@@ -577,14 +579,14 @@ export class EditSteps implements StepRuns {
     return scope
   }
 
+  /** `input` with where its file is; '' for one the project has no more, and for one still to be made. */
+  async #stored(input: StepInput | Omit<StepInput, 'asset'>): Promise<StepMedia> {
+    return { ...this.#media(input), path: ('asset' in input && (await this.#d.assetPath(input.asset))) || '' }
+  }
+
   #media(input: Omit<StepInput, 'asset'>): Omit<StepMedia, 'path'> {
     const { kind, width, height, duration, fps } = input
     return { kind, width, height, ...(duration === undefined ? {} : { duration }), ...(fps === undefined ? {} : { fps }) }
-  }
-
-  /** What a check's step reads: `input`, with its file where there is one yet. */
-  async #read(input: StepInput | Omit<StepInput, 'asset'>): Promise<StepMedia> {
-    return { ...this.#media(input), path: ('asset' in input && (await this.#d.assetPath(input.asset))) || '' }
   }
 
   /** One step's check, and what the next step reads: the output it plans, or why that is not known. */
@@ -596,6 +598,16 @@ export class EditSteps implements StepRuns {
       check: { id: step.id, ...why, costs: [], ...current },
       output: this.#waitsOn(step, input, why.cause),
     })
+    // What the step lacks itself says nothing against its engine: who would run it, and for what, is told beside it. No
+    // other place is offered meanwhile, as the step could not run there either.
+    const lacking = async (blocker: string, calls: PlannedCall[]) => {
+      const { waits: _waits, ...weighed } = await this.#weigh(step, calls, prepared, job)
+      return { ...(weighed.blocker === undefined ? weighed : { costs: [] }), blocker }
+    }
+    if (prepared.lacks !== undefined) {
+      const { check, output } = unplanned({ blocker: prepared.lacks })
+      return { check: { ...check, ...(await lacking(prepared.lacks, likelyCalls(prepared))) }, output }
+    }
     let plan: z.infer<typeof planSchema>
     try {
       const answer = planSchema.safeParse(await this.#ask(prepared, 'plan', [prepared.call]))
@@ -616,49 +628,55 @@ export class EditSteps implements StepRuns {
     }
     const base = { id: step.id, output: plan.output, ...current }
     // A plan's own blocker is the plugin's word on what the step lacks; past the size cap, the app refuses.
-    if (plan.blocker) return { check: { ...base, blocker: plan.blocker, costs: [] }, output }
+    if (plan.blocker) return { check: { ...base, ...(await lacking(plan.blocker, plan.calls)) }, output }
     const tooLarge = sizeBlocker(plan.output)
     if (tooLarge) return { check: { ...base, blocker: tooLarge, cause: 'refused', costs: [] }, output }
+    return { check: { ...base, ...(await this.#weigh(step, plan.calls, prepared, job)) }, output }
+  }
+
+  /** What engine calls `calls` of `step` cost and take, who runs them and where they go, or why they cannot be made. */
+  async #weigh(
+    step: ContributedStep,
+    calls: PlannedCall[],
+    { call }: Prepared,
+    job: StepJob,
+  ): Promise<Omit<StepCheck, 'id' | 'output' | 'settings'>> {
     // What a plan's redraw may read, as a run may: its input, when it has run, and the files its settings name.
-    const files = { paths: [prepared.call.input.path, ...Object.values(prepared.call.assets)].filter(Boolean) }
+    const files = { paths: [call.input.path, ...Object.values(call.assets)].filter(Boolean) }
     try {
       const named = job.named && (job.named[step.id] ?? { places: {}, cost: [] })
-      const results = await Promise.all(plan.calls.map((c) => this.#price(c, job.recipe, job.account, files, kind, named?.places)))
+      const results = await Promise.all(calls.map((c) => this.#price(c, job.recipe, job.account, files, call.input.kind, named?.places)))
       const refused = results.find((r) => !r.ok)
-      const costs = sumCosts(plan.calls.flatMap((c, i) => callCost(c, results[i] ?? {})))
-      const now = plan.calls.flatMap((c, i) => callCost(c, results[i]?.then ? { cost: results[i].then } : (results[i] ?? {})))
+      const costs = sumCosts(calls.flatMap((c, i) => callCost(c, results[i] ?? {})))
+      const now = calls.flatMap((c, i) => callCost(c, results[i]?.then ? { cost: results[i].then } : (results[i] ?? {})))
       const dearer = named && (results.find((r) => r.dearer)?.dearer ?? pastShown(now, named.cost, costs))
-      const timed = plan.calls.flatMap((c, i) => callSeconds(c, results[i] ?? {}))
+      const timed = calls.flatMap((c, i) => callSeconds(c, results[i] ?? {}))
       const runs = results
         .flatMap((r) => (r.runs ? [r.runs] : []))
         .filter((r, i, all) => all.findIndex((o) => o.model === r.model && o.backend === r.backend) === i)
       const note = [...new Set(results.flatMap((r) => (r.note ? [r.note] : [])))].join('；')
-      const waits = plan.calls.flatMap((c, i) => waitOf(c, results[i] ?? {}))
+      const waits = calls.flatMap((c, i) => waitOf(c, results[i] ?? {}))
       const shown = Object.fromEntries(results.flatMap((r) => Object.entries(r.shown ?? {})))
       return {
-        check: {
-          ...base,
-          costs,
-          ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
-          ...(refused
-            ? {
-                blocker: refused.reason ?? '当前模型不能运行这一步：换一个模型',
-                cause: refused.starting ? ('starting' as const) : ('refused' as const),
-              }
-            : dearer
-              ? { blocker: dearerWords(dearer, costs), cause: 'refused' as const, ...retryAt(dearer.to, costs, placesShown(shown)) }
-              : {}),
-          ...(runs.length ? { runs } : {}),
-          ...(note ? { note } : {}),
-          // What one of several calls would cost elsewhere is not what the step would, so then nothing is offered.
-          ...(waits[0] ? { waits: waits.length === 1 ? waits[0] : { why: waits[0].why } } : {}),
-          ...(Object.keys(shown).length ? { shown } : {}),
-        },
-        output,
+        costs,
+        ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
+        ...(refused
+          ? {
+              blocker: refused.reason ?? '当前模型不能运行这一步：换一个模型',
+              cause: refused.starting ? ('starting' as const) : ('refused' as const),
+            }
+          : dearer
+            ? { blocker: dearerWords(dearer, costs), cause: 'refused' as const, ...retryAt(dearer.to, costs, placesShown(shown)) }
+            : {}),
+        ...(runs.length ? { runs } : {}),
+        ...(note ? { note } : {}),
+        // What one of several calls would cost elsewhere is not what the step would, so then nothing is offered.
+        ...(waits[0] ? { waits: waits.length === 1 ? waits[0] : { why: waits[0].why } } : {}),
+        ...(Object.keys(shown).length ? { shown } : {}),
       }
     } catch (error) {
       const cause = error instanceof ModelMissing ? 'missing' : error instanceof Starting ? 'starting' : 'fault'
-      return { check: { ...base, blocker: messageOf(error), cause, costs: [] }, output }
+      return { blocker: messageOf(error), cause, costs: [] }
     }
   }
 
@@ -714,9 +732,9 @@ export class EditSteps implements StepRuns {
   }
 
   /**
-   * The call `step`'s runner gets for `input`, its settings migrated and checked; or why it cannot run, which is the
-   * first of: its plugin is missing or off, its media does not fit, its settings are not valid, a required field is
-   * empty, the input is not known, a file it uses is gone. Its plugin's state or fault is a `fault`, unless it is only
+   * The call `step`'s runner gets for `input`, its settings migrated and checked, with the required field it lacks, if
+   * any; or why it cannot run, which is the first of: its plugin is missing or off, its media does not fit, its settings
+   * are not valid, the input is not known, a file it uses is gone. Its plugin's state or fault is a `fault`, unless it is only
    * `starting`, a media it cannot take a refusal; the rest are what the step lacks.
    */
   async #prepare(step: ContributedStep, input: StepMedia | string, job: Pick<StepJob, 'description'>): Promise<Prepared | Unready> {
@@ -739,19 +757,19 @@ export class EditSteps implements StepRuns {
     }
     const valid = settingsSchema(c).safeParse(settings)
     if (!valid.success) return { blocker: settingsMessage(c, valid.error) }
+    const shown = migrated ? { settings: valid.data } : {}
     const required = fieldBlocker(c, valid.data)
-    if (required) return { blocker: required }
-    if (typeof input === 'string') return { blocker: input, cause: 'waiting' }
+    if (typeof input === 'string') return { ...(required ? { blocker: required } : { blocker: input, cause: 'waiting' }), ...shown }
     const assets: Record<string, string> = {}
     for (const key of assetFields(c)) {
       const asset = valid.data[key]
       if (typeof asset !== 'string') continue
       try {
         const file = await this.#d.assetPath(asset)
-        if (!file) return { blocker: '这一步用到的文件在项目里找不到了' }
+        if (!file) return { blocker: '这一步用到的文件在项目里找不到了', ...shown }
         assets[key] = file
       } catch (error) {
-        return { blocker: messageOf(error), cause: 'fault' }
+        return { blocker: messageOf(error), cause: 'fault', ...shown }
       }
     }
     return {
@@ -761,6 +779,7 @@ export class EditSteps implements StepRuns {
       version: c.version,
       settings: valid.data,
       migrated,
+      ...(required ? { lacks: required } : {}),
       call: { settings: valid.data, input, description: job.description, assets },
     }
   }
@@ -814,6 +833,32 @@ export function stepsProblem(
 function splitKind(kind: string): [string, string] {
   const at = kind.indexOf(':')
   return at < 0 ? [kind, ''] : [kind.slice(0, at), kind.slice(at + 1)]
+}
+
+/**
+ * The engine call a step that still lacks a setting will make, as far as its settings tell without its plugin: the task
+ * of the model it chooses, on all of its picture or through the mask it has. None where it chooses no model.
+ */
+function likelyCalls({ contribution, call }: Prepared): PlannedCall[] {
+  const fields = Object.entries(contribution.settings)
+  const count = fields.find(([, f]) => f.type === 'count')?.[0]
+  const [mask] = Object.values(call.assets)
+  const { width, height, duration } = call.input
+  return fields.flatMap(([key, f]) => {
+    if (f.type !== 'model') return []
+    const model = call.settings[key]
+    return [
+      {
+        task: f.task,
+        width,
+        height,
+        ...(duration === undefined ? {} : { duration }),
+        ...(count === undefined ? {} : { count: call.settings[count] as number }),
+        ...(mask === undefined ? {} : { mask }),
+        ...(typeof model === 'string' && model ? { model } : {}),
+      },
+    ]
+  })
 }
 
 /** What engine call `c` costs by its check: a call that makes several variants at once is charged for each of them. */
@@ -886,14 +931,14 @@ function validMade(value: unknown, dir: string): StepMade {
 }
 
 /**
- * Progress of step `index` of `count`, as the run's share done, which step it is and what its engine is doing: what the
+ * Progress of `step` of a run, as the run's share done, which step it is and what its engine is doing: what the
  * plugin and the engine calls it makes report, which come from a process that is not trusted to keep to the types. The
  * step's name is left to the page, which shows it as the step's own; the phase is the engine's alone. That an engine call
  * `waits` comes from the kernel, never from the plugin, as it offers something that costs.
  */
-function stepProgress(index: number, count: number, hooks: StepHooks): (p: Progress, waits?: EngineWait) => void {
+function stepProgress(step: { id: string; index: number; count: number }, hooks: StepHooks): (p: Progress, waits?: EngineWait) => void {
   let last = 0
-  const step = { index, count }
+  const { index, count } = step
   hooks.progress({ fraction: index / count, step })
   return (value, waits) => {
     const p: Partial<Progress> = typeof value === 'object' && value !== null ? value : {}

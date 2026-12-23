@@ -990,7 +990,7 @@ it.each([
 })
 
 it.each<[string, RunState]>([
-  ['on its first step', { node: 'n1', state: 'running', kind: 'steps', progress: 0.33, step: { index: 0, count: 1 } }],
+  ['on its first step', { node: 'n1', state: 'running', kind: 'steps', progress: 0.33, step: { id: 's1', index: 0, count: 1 } }],
   ['before it says which step it is on', { node: 'n1', state: 'running', kind: 'steps', progress: 0.33 }],
 ])('a card running its edit steps, of a recipe that makes 3, says no ×3 %s, as the steps make no pictures', async (_, run) => {
   const page = mount(card(storeWith(picture({ recipe: { ...recipe, count: 3 }, steps: [step('s1')] }), [run])))
@@ -1182,7 +1182,7 @@ it.each<[string, Scope[], unknown[][]]>([
 ])('a card whose step waits for an engine says which, and %s', async (_, scopes, ran) => {
   const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined as never)
   const waits = { why: '正在等待 stable-diffusion.cpp 启动', instead: onFal }
-  const run: RunState = { node: 'n1', state: 'running', kind: 'steps', progress: 0, step: { index: 0, count: 2 }, waits }
+  const run: RunState = { node: 'n1', state: 'running', kind: 'steps', progress: 0, step: { id: 's1', index: 0, count: 2 }, waits }
   const page = mount(card(caughtUp(storeWith(picture({ steps: [step('s1'), step('s2')] }), [run], scopes))))
   await page.settle()
   if (page.said().includes('改用 fal · US$0.04')) await page.click('改用 fal · US$0.04')
@@ -1349,7 +1349,7 @@ it('重试 of failed edit steps names what they cost together up to the one pres
   await page.click('重试 · US$0.08')
   await page.settle()
   const shown = { places: onFal.places, cost }
-  expect(runSteps.mock.calls).toEqual([['n1', 's1', { shown: { added: shown, s1: shown, s2: shown } }]])
+  expect(runSteps.mock.calls).toEqual([['n1', 's1', { shown: { added: shown, s1: shown } }]])
 })
 
 it.each<[string, Partial<Store['state']>, boolean]>([

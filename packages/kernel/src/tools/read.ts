@@ -37,6 +37,7 @@ import {
 } from '../shared/image'
 import { OWNER } from '../auth'
 import { KernelError } from '../shared/rpc'
+import { runsOf } from '../shared/steps'
 import { NOTE, replacesOwn, TEXT, type TextMode } from '../shared/text'
 import type { ThumbWidth } from '../shared/thumbs'
 import type { SpendGate } from '../spend'
@@ -133,9 +134,12 @@ function state(doc: ProjectDocument, id: string, run: RunState | undefined): str
   return fresh === 'empty' ? 'not run yet' : isStale(fresh) ? 'out of date' : 'up to date'
 }
 
-/** What a picture's runs and its edit steps' outputs cost, per currency. */
+/** What a picture's runs and those of its edit steps cost, per currency. */
 const spentOn = (p: ImageParams) =>
-  sumCosts([...p.results.flatMap((r) => r.made?.cost ?? []), ...p.steps.flatMap((s) => p.outputs[s.id]?.made.cost ?? [])])
+  sumCosts([
+    ...p.results.flatMap((r) => r.made?.cost ?? []),
+    ...p.steps.flatMap((s) => runsOf(p.outputs[s.id]).flatMap((r) => r.made.cost ?? [])),
+  ])
 
 /** The pictures feeding `id`, as `reference from p2`. */
 const inputsOf = (doc: ProjectDocument, id: string, handles: Handles) =>

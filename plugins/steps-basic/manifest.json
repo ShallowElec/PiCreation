@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
   "id": "picreation.steps-basic",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "license": "Apache-2.0",
   "name": "基础编辑",
-  "description": "基础编辑步骤：裁剪与调整、局部重绘、扩图和放大。",
+  "description": "基础编辑步骤：局部重绘、扩图、裁剪、放大和调整。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/steps-basic",
-  "engines": { "@picreation/plugin-api": "^0.7.0" },
+  "engines": { "@picreation/plugin-api": "^0.7.3" },
   "host": "host/index.ts",
   "contributes": {
     "editSteps": [
@@ -15,6 +15,8 @@
         "id": "adjust",
         "name": "裁剪与调整",
         "description": "裁剪、旋转、翻转，调整亮度、对比度和饱和度",
+        "icon": "adjust",
+        "retired": true,
         "hue": 22,
         "version": 1,
         "media": ["image"],
@@ -41,55 +43,105 @@
         }
       },
       {
-        "id": "inpaint",
-        "name": "局部重绘",
-        "description": "在图片上涂抹一块区域，只重画这块",
-        "hue": 305,
+        "id": "crop",
+        "name": "裁剪",
+        "description": "保留图片的一部分，旋转或翻转",
+        "icon": "crop",
+        "group": "frame",
+        "order": 2,
+        "hue": 22,
         "version": 1,
         "media": ["image"],
         "settings": {
-          "mask": {
-            "type": "mask",
-            "title": "重绘区域",
-            "description": "在图片上涂抹需要重绘的区域，按住 Alt 键可擦除。",
-            "required": "尚未涂抹需要重绘的区域"
+          "crop": { "type": "crop", "title": "裁剪范围" },
+          "rotate": {
+            "type": "choice",
+            "title": "旋转",
+            "options": [
+              { "value": 0, "title": "不旋转" },
+              { "value": 90, "title": "顺时针 90°" },
+              { "value": 180, "title": "180°" },
+              { "value": 270, "title": "逆时针 90°" }
+            ]
           },
-          "prompt": { "type": "text", "title": "重绘内容", "placeholder": "留空则使用原图的提示词" },
-          "strength": { "type": "number", "title": "重绘幅度", "min": 0.1, "max": 1, "step": 0.05 },
-          "seed": { "type": "seed" },
-          "count": { "type": "count", "title": "数量", "max": 4 }
+          "flip": { "type": "boolean", "title": "水平翻转" }
         },
-        "defaults": { "mask": null, "prompt": "", "strength": 1, "seed": null, "count": 1 },
+        "defaults": { "crop": null, "rotate": 0, "flip": false },
         "agent": {
-          "description": "Redraws the area the person paints (mask), with its own prompt (empty keeps to the picture's description) and strength (0.1 to 1)."
+          "description": "Crops (crop {x, y, w, h} as shares of the picture, or null), turns clockwise (rotate 0, 90, 180 or 270) and mirrors (flip) the picture. No engine."
+        }
+      },
+      {
+        "id": "tone",
+        "name": "调整",
+        "description": "调整亮度、对比度和饱和度",
+        "icon": "adjust",
+        "group": "improve",
+        "order": 2,
+        "hue": 40,
+        "version": 1,
+        "media": ["image"],
+        "settings": {
+          "brightness": { "type": "number", "title": "亮度", "min": -1, "max": 1, "step": 0.05, "format": "signed" },
+          "contrast": { "type": "number", "title": "对比度", "min": -1, "max": 1, "step": 0.05, "format": "signed" },
+          "saturation": { "type": "number", "title": "饱和度", "min": -1, "max": 1, "step": 0.05, "format": "signed" }
+        },
+        "defaults": { "brightness": 0, "contrast": 0, "saturation": 0 },
+        "agent": { "description": "Tones the picture: brightness, contrast and saturation, each -1 to 1. No engine." }
+      },
+      {
+        "id": "inpaint",
+        "name": "局部重绘",
+        "description": "只重画选中的部分",
+        "icon": "redraw",
+        "group": "change",
+        "order": 2,
+        "verb": "重绘",
+        "hue": 305,
+        "version": 2,
+        "media": ["image"],
+        "settings": {
+          "mask": { "type": "mask", "title": "重绘区域", "required": "在图上涂出要重绘的部分" },
+          "prompt": { "type": "text", "title": "提示词", "placeholder": "留空则使用原图的提示词" },
+          "strength": { "type": "number", "title": "重绘幅度", "min": 0.1, "max": 1, "step": 0.05, "format": "percent" },
+          "count": { "type": "count", "title": "数量", "max": 4 },
+          "model": { "type": "model", "title": "模型", "task": "inpaint" },
+          "seed": { "type": "seed" }
+        },
+        "defaults": { "mask": null, "prompt": "", "strength": 1, "count": 1, "model": "", "seed": null },
+        "agent": {
+          "description": "Redraws the area the person paints (mask), with its own prompt (empty keeps to the picture's description), strength (0.1 to 1) and model (empty lets the app choose)."
         }
       },
       {
         "id": "outpaint",
         "name": "扩图",
         "description": "向四周扩展画面，新的部分按原图画出",
+        "icon": "expand",
+        "group": "frame",
+        "order": 1,
         "hue": 205,
-        "version": 1,
+        "version": 2,
         "media": ["image"],
         "settings": {
-          "pad": {
-            "type": "pad",
-            "title": "扩展范围",
-            "description": "向外拖动图片的四条边以扩展画面，或选择下方的预设。",
-            "required": "尚未设置扩展范围"
-          },
-          "prompt": { "type": "text", "title": "扩展内容", "placeholder": "留空则使用原图的提示词" },
+          "pad": { "type": "pad", "title": "扩展范围", "required": "拖动图片的边，或选一个比例" },
+          "prompt": { "type": "text", "title": "提示词", "placeholder": "新画面里有什么（可不填）" },
+          "count": { "type": "count", "title": "数量", "max": 4 },
+          "model": { "type": "model", "title": "模型", "task": "inpaint" },
           "seed": { "type": "seed" }
         },
-        "defaults": { "pad": { "left": 0, "top": 0, "right": 0, "bottom": 0 }, "prompt": "", "seed": null },
+        "defaults": { "pad": { "left": 0, "top": 0, "right": 0, "bottom": 0 }, "prompt": "", "count": 1, "model": "", "seed": null },
         "agent": {
-          "description": "Adds pixels on each side (pad {left, top, right, bottom}) and draws them to fit the picture, from its own prompt or else the picture's description."
+          "description": "Adds pixels on each side (pad {left, top, right, bottom}) and draws them to fit the picture, from its own prompt or else the picture's description, with a model (empty lets the app choose)."
         }
       },
       {
         "id": "upscale",
         "name": "放大",
         "description": "放大图片，可以同时补充细节",
+        "icon": "enlarge",
+        "group": "improve",
+        "order": 1,
         "hue": 62,
         "version": 1,
         "media": ["image"],

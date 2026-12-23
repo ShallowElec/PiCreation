@@ -19,9 +19,19 @@ import { api } from '../../bridge'
 import { modelName } from '../../labels'
 import { useEditSteps } from '../../registry'
 import { lostJob, useStore, type Store } from '../../store'
-import { BLOCKED, stateTip } from '../../ui/labels'
+import { stateTip } from '../../ui/labels'
 import { useStepChecks } from '../EditLayer'
-import { blockerWords, checkStepsOnce, noteStepChecks, runStepOf, staleCosts, stepChecksKey, type RunStep } from '../stepState'
+import {
+  blockerWords,
+  checkStepsOnce,
+  countSteps,
+  noteStepChecks,
+  runStepOf,
+  stepChecksKey,
+  stepName,
+  type RunStep,
+  type StepsCount,
+} from '../stepState'
 
 /** What a backend says about running a picture's recipe with one model: `model` is how that model is named. */
 export interface ModelCheck {
@@ -242,7 +252,7 @@ async function stepsCost(store: Store, id: string, key: string, kinds: ReturnTyp
   const run = checks.filter((c) => on.some((step) => step.id === c.id))
   const until = run.findIndex((c) => c.blocker !== undefined)
   const ran = until < 0 ? run : run.slice(0, until)
-  // What the run button says is what a press of it agrees to (`shownSteps`): not to steps it leaves out, as the picture
+  // What the run button says is what a press of it agrees to (`shownRun`): not to steps it leaves out, as the picture
   // comes out the same or one before them cannot run, which run after all where that is no longer so.
   noteStepChecks(entries, id, steps, ran, true)
   const timed = ran.flatMap((c) => c.seconds ?? [])
@@ -252,7 +262,7 @@ async function stepsCost(store: Store, id: string, key: string, kinds: ReturnTyp
   return {
     costs: sumCosts(ran.flatMap((c) => c.costs)),
     ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
-    ...(words ? { stop: { name: kinds.get(kind)?.data.name ?? BLOCKED.uninstalled, tip: words.tip } } : {}),
+    ...(words ? { stop: { name: stepName(kinds, kind), tip: words.tip } } : {}),
   }
 }
 
@@ -266,8 +276,11 @@ export function useAgainCosts(store: Store, run: RunState | undefined, failure: 
   return making ? estimate?.costs : failure?.costs
 }
 
-/** What a failed run of a picture says where it shows: on its card, in its focus view and in the inspector's 状态. */
-export interface Failure {
+/**
+ * What a failed run of a picture says where it shows: on its card, on its page and in the inspector's 状态, and what the
+ * edit steps that running a failed run of them again goes through come to.
+ */
+export interface Failure extends StepsCount {
   /**
    * Why it failed: when it stopped on an edit step, the step's name, with its blocker's word while that holds, and the
    * run's message, 「「放大」不支持：…」 or 「「放大」：…」; else the run's own message.
@@ -282,8 +295,6 @@ export interface Failure {
   stuck: boolean
   /** That step's check has not come yet, so whether it is `stuck` is not known, and no 重试 is offered until it is. */
   checking: boolean
-  /** What the edit steps that running a failed run of them again goes through cost together, by currency. */
-  costs: Cost[]
 }
 
 /**
@@ -300,20 +311,20 @@ export function useFailure(store: Store, id: string, run: RunState | undefined):
   const { checks, checked } = useStepChecks(store, id, run?.state === 'failed' && run.kind === 'steps' ? p : null, kinds)
   if (run?.state !== 'failed') return undefined
   // Steps added or moved since are run too, so the button that does names what they all cost.
-  const costs = staleCosts(links, checks, run.until)
-  if (!failed) return { line: run.message, stuck: false, checking: false, costs }
+  const count = countSteps(links, checks, { ...(run.until === undefined ? {} : { until: run.until }), again: true })
+  if (!failed) return { line: run.message, stuck: false, checking: false, ...count }
   const check = checks.get(failed.step)
   const stuck = check?.blocker !== undefined
   const kind = p?.steps.find((s) => s.id === failed.step)?.kind ?? ''
-  const name = `「${kinds.get(kind)?.data.name ?? BLOCKED.uninstalled}」`
+  const name = `「${stepName(kinds, kind)}」`
   // Once the blocker is gone the failure is said by the 失败 badge or icon beside the line, so it gives no word of its own.
   const word = (stuck && blockerWords(check)?.word) || ''
-  return { line: stateTip(name + word, failed.message), step: failed.step, stuck, checking: !checked, costs }
+  return { line: stateTip(name + word, failed.message), step: failed.step, stuck, checking: !checked, ...count }
 }
 
 /**
  * The edit step picture `id`'s run `run` is on, by name and pass, and the time it has left (`runStepOf`), as its card,
- * its focus view and the inspector say it in place of the engine's phase. Its steps are checked, for the time the ones
+ * its page and the inspector say it in place of the engine's phase. Its steps are checked, for the time the ones
  * after it take, only while it runs them or makes the picture they come after.
  */
 export function useRunStep(store: Store, id: string, run: RunState | undefined): RunStep | undefined {

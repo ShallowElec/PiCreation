@@ -250,7 +250,7 @@ describe('SpendGate', () => {
     const free = vi.spyOn(session, 'runSteps')
     const { spend, asked } = gate(session, 0.1)
     await spend.run(user(['a'], { kind: 'steps', until: 's', free: true }))
-    expect({ asked, queued, free: free.mock.calls.map((c) => c[4]) }).toEqual({ asked: [], queued: ['steps:a'], free: [true] })
+    expect({ asked, queued, free: free.mock.calls.map((c) => c[3].free) }).toEqual({ asked: [], queued: ['steps:a'], free: [true] })
   })
 
   it('starts nothing when another project opened while the person was asked', async () => {

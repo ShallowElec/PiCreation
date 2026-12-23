@@ -17,6 +17,7 @@ export {
   likeResult,
   move,
   paste,
+  putStep,
   reason,
   reasonInWords,
   redo,
@@ -34,6 +35,7 @@ export {
   setCurrent,
   setRecipe,
   setRecipes,
+  setStep,
   setSteps,
   tell,
   tidy,
@@ -68,7 +70,6 @@ export {
   runAnew,
   runSteps,
   runWithModels,
-  shownSteps,
   started,
   startedAgain,
   stopRun,
@@ -77,7 +78,7 @@ export {
   type ModelPick,
   type RecipeEdit,
 } from './image'
-export { importPictures, placeIncoming } from './incoming'
+export { importPictures, placeIncoming, replacePicture } from './incoming'
 export {
   bringProjects,
   copyImage,

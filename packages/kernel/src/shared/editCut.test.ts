@@ -6,6 +6,7 @@ import {
   laidOut,
   pictureLength,
   playedCut,
+  shortBy,
   tied,
   type Cut,
   type FilmClip,
@@ -25,7 +26,6 @@ const cut = (): Cut => ({
   clips: [
     {
       id: 'a',
-      shotId: 'shot-a',
       name: 'A',
       source: video,
       inFrame: 0,
@@ -38,7 +38,6 @@ const cut = (): Cut => ({
     },
     {
       id: 'b',
-      shotId: 'shot-b',
       name: 'B',
       source: video,
       inFrame: 30,
@@ -51,7 +50,6 @@ const cut = (): Cut => ({
     },
     {
       id: 'c',
-      shotId: 'shot-c',
       name: 'C',
       source: video,
       inFrame: 55,
@@ -955,5 +953,76 @@ describe('an edit of a clip', () => {
     expect(played(editCut(initial, { type: 'setSpeed', clip: 'b', speed: 2 }))).toMatchObject({ b: [40, 12, 30] })
     for (const speed of [0, 0.09, 8.1, NaN])
       expect(() => editCut(initial, { type: 'setSpeed', clip: 'b', speed })).toThrow('速度范围为 0.1 到 8')
+  })
+})
+
+describe('a clip of a shot', () => {
+  const version = (name: string, duration: number): FilmSource => ({ ...video, asset: name.repeat(64) + '.mp4', name, duration })
+  const [one, two] = [version('1', 20), version('2', 20)]
+  /** It follows its shot, which shows version 1, in which it was trimmed to frame 30. */
+  const following = (change: Partial<FilmClip> = {}): Cut => {
+    const [first, , last] = cut().clips
+    const clip: FilmClip = { ...first!, shotId: 's1', follows: true, source: one, inFrame: 30, trims: { [one.asset]: 30 }, frames: 40 }
+    return { ...cut(), clips: [{ ...clip, ...change }, last!], captions: [{ id: 't', start: ['c', 5], frames: 5, text: '起雾了' }] }
+  }
+  const window = ({ clips: [clip] }: Cut) => [clip!.follows ?? false, clip!.source?.name, clip!.inFrame, clip!.frames]
+
+  it.each<[string, EditAction[], unknown[]]>([
+    ['kept as it is, with its trim', [{ type: 'lockVersion', clip: 'a' }], [false, '1', 30, 40]],
+    ['in another version, from its beginning', [{ type: 'replaceTake', clip: 'a', source: two }], [false, '2', 0, 40]],
+    [
+      'back in the version it was trimmed in, from there',
+      [
+        { type: 'lockVersion', clip: 'a' },
+        { type: 'slip', clip: 'a', frames: 12 },
+        { type: 'replaceTake', clip: 'a', source: two },
+        { type: 'replaceTake', clip: 'a', source: one },
+      ],
+      [false, '1', 42, 40],
+    ],
+    [
+      'what its shot shows again',
+      [
+        { type: 'lockVersion', clip: 'a' },
+        { type: 'followShot', clip: 'a', source: two },
+      ],
+      [true, '2', 0, 40],
+    ],
+    ['for as long as its file goes on', [{ type: 'replaceTake', clip: 'a', source: version('3', 2.5), ripple: true }], [false, '3', 0, 25]],
+  ])('plays %s', (_, actions, expected) => {
+    expect(window(actions.reduce(editCut, following()))).toEqual(expected)
+  })
+
+  it('goes on after a split where its first half ends, in a version still to come too', () => {
+    const halves = editCut(following(), { type: 'split', clip: 'a', at: 10, nextId: 'a2' })
+    expect(halves.clips.map(({ inFrame, frames }) => [inFrame, frames]).slice(0, 2)).toEqual([
+      [30, 10],
+      [40, 30],
+    ])
+    const inTwo = ['a', 'a2'].reduce((next, clip) => editCut(next, { type: 'replaceTake', clip, source: two }), halves)
+    expect(inTwo.clips.map(({ inFrame }) => inFrame).slice(0, 2)).toEqual([0, 10])
+  })
+
+  it.each([
+    ['begins as much sooner as it has to', 6, 1, 20, 0],
+    ['holds its last picture for the rest', 3, 1, 0, 10],
+    ['counts both at its speed', 7, 2, 0, 5],
+  ])('in a version too short for it %s', (_, duration, speed, inFrame, short) => {
+    const next = editCut(following({ speed }), { type: 'replaceTake', clip: 'a', source: { ...one, duration } })
+    expect([next.clips[0]!.inFrame, shortBy(next.clips[0]!, 10)]).toEqual([inFrame, short])
+    // It keeps its place and its length, and everything after it.
+    expect(next.clips[0]!.frames).toBe(40)
+    expect(starts(next)).toEqual(starts(following({ speed })))
+  })
+
+  it('that is longer than its file is trimmed as any other, never longer, and cut to the file with all after it', () => {
+    const short = following({ source: { ...one, duration: 5 }, frames: 40 })
+    expect(shortBy(short.clips[0]!, 10)).toBe(20)
+    expect(window(editCut(short, { type: 'rippleTrim', clip: 'a', frames: 30 }))).toEqual([true, '1', 30, 30])
+    expect(() => editCut(short, { type: 'rippleTrim', clip: 'a', frames: 41 })).toThrow('源素材余量不足')
+    // Behind the end of the file there is nothing to begin with.
+    expect(() => editCut(short, { type: 'split', clip: 'a', at: 25, nextId: 'a2' })).toThrow('源素材余量不足')
+    const fitted = editCut(short, { type: 'cutToSource', clip: 'a' })
+    expect([window(fitted), starts(fitted)['t']]).toEqual([[true, '1', 30, 20], 25])
   })
 })

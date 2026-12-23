@@ -11,7 +11,7 @@ const LAYER_REST = 320
 const WHEEL_GAP = 250
 
 /** The panels over the canvas that the wheel scrolls, leaving the canvas where it is. */
-export const OWN_WHEEL = '.flyout, .menu, .inspector, .add-panel, .context-menu'
+export const OWN_WHEEL = '.flyout, .menu, .inspector, .side-panel, .states, .add-panel, .context-menu'
 
 /**
  * Whether a wheel gesture whose first event is `e` comes from a mouse wheel rather than a trackpad. Both send the same

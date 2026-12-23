@@ -64,7 +64,7 @@ export function Meter({
     <span className="ui-meter">
       <span className="ui-meter-head">
         <span>{label}</span>
-        <span className="ui-mono">{valueText}</span>
+        <span className="ui-digits">{valueText}</span>
       </span>
       {bar}
     </span>

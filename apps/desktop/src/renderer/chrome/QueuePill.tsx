@@ -6,6 +6,7 @@
 import { SETTLED, type OpenRequest, type RunState } from '@picreation/kernel/shared/api'
 import { onColab } from '@picreation/kernel/shared/calls/colab'
 import { activeCut, activeEpisode, type OpenFilm } from '@picreation/kernel/shared/film'
+import { followCut } from '@picreation/kernel/shared/followCut'
 import { money, readImage } from '@picreation/kernel/shared/image'
 import type { JobStatus } from '@picreation/plugin-api'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -62,11 +63,11 @@ export function QueuePill({ store, film }: { store: Store; film: OpenFilm }) {
   /** Its shot, where the page shows it; else its card, on the canvas. */
   const show = (id: string) => {
     const shot = readImage(store.state.doc.nodes[id])?.shotId
-    const { workspace } = store.state
+    const { workspace, doc, backend } = store.state
     const episode = activeEpisode(film)
     const here =
       (workspace === 'board' && episode.story.shots.some((s) => s.id === shot)) ||
-      (workspace === 'edit' && activeCut(episode).clips.some((c) => c.shotId === shot))
+      (workspace === 'edit' && followCut(doc, episode, activeCut(episode), backend).clips.some((c) => c.shotId === shot))
     if (shot && here) chooseShot(store, shot)
     else void goTo(store, { card: id })
   }
@@ -223,7 +224,8 @@ function RequestRow({ store, request: r, mayRun, show }: { store: Store; request
   // Its run, while its picture is as that was, says why it ended, and can be made anew.
   const run = useStore(store, (s) => (r.node === undefined ? undefined : s.runs.get(r.node)))
   const ended = run?.state === 'failed' && run.request === r.id ? run : undefined
-  const again = useAgainCosts(store, ended, useFailure(store, r.node ?? '', ended))
+  const failure = useFailure(store, r.node ?? '', ended)
+  const again = useAgainCosts(store, ended, failure)
   const [asked, setAsked] = useState<JobStatus | 'asking' | null>(null)
   const { state, tone, text } = requestText(r, name)
   const ask = async () => {
@@ -282,7 +284,7 @@ function RequestRow({ store, request: r, mayRun, show }: { store: Store; request
             <button
               className="link"
               data-tip={ORDERS_AGAIN}
-              onClick={() => void (ended.kind === 'steps' ? act.retrySteps(store, ended) : act.runAnew(store, ended.node))}
+              onClick={() => void (ended.kind === 'steps' ? act.retrySteps(store, ended, failure?.places) : act.runAnew(store, ended.node))}
             >
               {againWords(ended, again, '重新生成')}
             </button>
@@ -367,9 +369,9 @@ function QueueRow({
   const retry = r.state === 'failed' && !lost && !onColab(r) && !(stopped !== undefined && (failure?.stuck || failure?.checking))
   const costs = useAgainCosts(store, retry ? r : undefined, failure)
   const again = useStore(store, (s) => ordersAgain(s, r))
-  /** The step's editor is on the canvas. */
+  /** The picture's page is on the canvas. */
   const edit = async (step: string) => {
-    if (await goTo(store, {})) store.set({ editNode: { node: r.node, step } })
+    if (await goTo(store, {})) store.set({ editNode: { node: r.node, state: step } })
   }
   // A run the app was closed on did not fail: no failure's colour or badge, and making it again is no retry.
   const bad = r.state === 'failed' && !r.interrupted
@@ -400,7 +402,7 @@ function QueueRow({
             <icon.IconButton
               label={`${againWords(r, costs, bad || r.partial ? undefined : '重新生成')}${again ? `：${ORDERS_AGAIN}` : ''}`}
               small
-              onClick={() => void (r.kind === 'steps' ? act.retrySteps(store, r) : act.run(store, [r.node]))}
+              onClick={() => void (r.kind === 'steps' ? act.retrySteps(store, r, failure?.places) : act.run(store, [r.node]))}
             >
               <icon.Again />
             </icon.IconButton>
