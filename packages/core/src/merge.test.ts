@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { merge, type Clash } from './merge'
+import { merge, origin, type Clash } from './merge'
 
 /** A script whose text and whose shots' words are prose; the numbers of the shots are none. */
 const script = (text: string, ...shots: object[]) => ({ text, shots })
@@ -46,6 +46,20 @@ describe('merge', () => {
     ['words that overlap', script('海边有灯'), script('海上灯'), script('海边没有灯塔'), script('海上灯'), ['text']],
     ['words put into others that are deleted', script('海边有灯'), script('灯'), script('海边还有灯'), script('灯'), ['text']],
     [
+      'words in several lines, each between those of the other',
+      script('一\n二\n三\n四'),
+      script('一夜\n二\n三\n四更'),
+      script('一\n二月\n三\n四'),
+      script('一夜\n二月\n三\n四更'),
+    ],
+    [
+      'a line put in after one that has words put at its end',
+      script('海边'),
+      script('海边\n渡轮'),
+      script('海边有雾'),
+      script('海边有雾\n渡轮'),
+    ],
+    [
       'an emoji that shares half of itself with the one it replaces',
       script('看😀吧'),
       script('看😃吧'),
@@ -91,4 +105,30 @@ describe('merge', () => {
     expect(both(base, mine, theirs, 'mine')).toEqual({ value, clashes })
     expect(both(base, theirs, mine, 'theirs')).toEqual({ value, clashes })
   })
+
+  it('asks only about the lines of a text both changed the same words of, and brings together the rest', () => {
+    const clashes: Clash[] = []
+    const clash = (met: Clash) => (clashes.push(met), met.mine)
+    const [base, mine, theirs] = ['海边有灯\n起雾\n下雨', '海边没灯\n起雾\n下雨', '海边亮灯\n起雾\n下大雨'].map((text) => script(text))
+    expect(merge(base, mine, theirs, { prose: ['text'], clash })).toEqual(script('海边没灯\n起雾\n下大雨'))
+    expect(clashes).toEqual([{ path: ['text'], field: 'text', base: '海边有灯', mine: '海边没灯', theirs: '海边亮灯' }])
+  })
+
+  it('leaves out all that one of the two changed, with what is said to stand where the other changed the same', () => {
+    const base = script('海边有灯\n起雾', a, b)
+    const mine = script('海边没灯\n大雾', x, shot('b', '', 1))
+    const theirs = script('海边亮灯\n起雾\n下雨', a, shot('b', '', 2), y)
+    const left = merge(base, mine, theirs, { prose: ['text'], leave: true, clash: (met) => met.base })
+    expect(left).toEqual(script('海边有灯\n起雾\n下雨', a, b, y))
+  })
+})
+
+it.each<[string, versions: unknown[], stands: unknown, value: unknown]>([
+  ['field by field', [shot('a', '雾', 1), shot('a', '灯', 2)], shot('a', '雾', 2), shot('a', '雾', 2)],
+  ['item by item of a list', [[a], [shot('a', '灯'), b]], [shot('a', '灯')], [shot('a', '灯')]],
+  ['by the text the least was changed of, where none is still there', ['海', '海边有灯'], '海边有雾', '海边有灯'],
+  ['by the first, where nothing tells', [1, 2], 3, 1],
+  ['by none, where there is none', [undefined, a], undefined, undefined],
+])('tells which of its versions a value was made of %s', (_, versions, stands, value) => {
+  expect(origin(versions, stands)).toEqual(value)
 })
