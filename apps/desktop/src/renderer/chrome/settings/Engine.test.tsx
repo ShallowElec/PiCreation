@@ -13,6 +13,7 @@ import { CANVAS, placeAt } from '../../places/places'
 import shellCss from '../../shell.css?raw'
 import { Store } from '../../store'
 import { toast } from '../../toast'
+import { runtimeAt } from './Components'
 import { ENGINE_LOGS, Engines, engineState, monthSpent, NodePacks, platformState, type EngineState, type PlatformState } from './Engine'
 import { bytes } from './primitives'
 
@@ -527,9 +528,14 @@ it('a log line that names where to fix it leads there', async () => {
 
 /**
  * The place with local engines 甲 and 乙, of plugins `acme.a` and `acme.b`, whose manifests name the runtimes in
- * `declared`, and with the runtimes `components` and `acme.a`'s Python environment.
+ * `declared`, and with the runtimes `components` and `acme.a`'s Python environment; opened for runtime `sought`.
  */
-function runtimesPlace(declared: Record<'甲' | '乙', string[]>, components: Partial<ComponentInfo>[], env: EnvInfo['state'] = 'ready') {
+function runtimesPlace(
+  declared: Record<'甲' | '乙', string[]>,
+  components: Partial<ComponentInfo>[],
+  env: EnvInfo['state'] = 'ready',
+  sought?: string,
+) {
   const engines = [
     { id: '甲', plugin: 'acme.a' },
     { id: '乙', plugin: 'acme.b' },
@@ -556,7 +562,9 @@ function runtimesPlace(declared: Record<'甲' | '乙', string[]>, components: Pa
     preferences: {},
     principal: { scopes: ['view', 'edit', 'run', 'own', 'admin'] },
   }
-  return mount(<Engines store={new Store(session as unknown as Session, { state: 'idle' })} />)
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  if (sought) store.set({ place: runtimeAt(store.state, sought) })
+  return mount(<Engines store={store} />)
 }
 
 it('an engine lists the runtimes its manifest names and its Python environment, and those no engine uses stand once below', async () => {
@@ -582,6 +590,15 @@ it('a runtime two engines use shows under each, and nowhere else', async () => {
   expect(shown.said().filter((label) => label === '收起运行环境')).toHaveLength(2)
   expect(shown.text().split('共用库').length - 1).toBe(2)
   expect(shown.text()).not.toContain('其他运行环境')
+})
+
+it.each([
+  ['on the card of an engine that uses it', ['shared-lib'], ['收起运行环境']],
+  ['below the cards when no engine does', [], []],
+])('a link to a runtime shows it %s', (_, used, unfolded) => {
+  const shown = runtimesPlace({ 甲: [], 乙: used }, [{ id: 'shared-lib', name: '共用库' }], 'ready', 'shared-lib')
+  expect(shown.said().filter((label) => label === '收起运行环境')).toEqual(unfolded)
+  expect(shown.tagged('li').filter((row) => row['data-found'])).toEqual([expect.objectContaining({ 'data-setting': 'shared-lib' })])
 })
 
 it('a runtime this machine cannot run says 不支持, with why on hover, and the CUDA major it is for beside its name', async () => {

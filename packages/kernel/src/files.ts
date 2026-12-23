@@ -16,7 +16,7 @@ import { KernelError } from './shared/rpc'
  * Why a folder cannot be listed, in one sentence that says what to do, for the system's errors a typed path meets: its
  * own words name the path and the call, which tell the person nothing.
  */
-function unreadable(error: unknown): never {
+export function unreadable(error: unknown): never {
   const code = (error as NodeJS.ErrnoException).code
   if (code === 'ENOENT') throw new KernelError('not-found', '没有这个文件夹，请检查路径')
   if (code === 'ENOTDIR') throw new KernelError('invalid', '这是文件，不是文件夹，请输入文件夹的路径')

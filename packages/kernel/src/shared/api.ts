@@ -34,6 +34,7 @@ import { downloadsCalls } from './calls/downloads'
 import { filesCalls } from './calls/files'
 import { firstRunCalls } from './calls/firstRun'
 import { logsCalls } from './calls/logs'
+import { materialsCalls } from './calls/materials'
 import { modelsCalls } from './calls/models'
 import { pluginsCalls } from './calls/plugins'
 import { projectCalls } from './calls/project'
@@ -47,6 +48,7 @@ import type { ExportProgress, ShareInfo } from './delivery'
 import type { FilmJob } from './filmExport'
 import type { ProjectRole } from './gateway'
 import type { Input, Provenance, Recipe } from './image'
+import type { MaterialsState } from './materials'
 import type { DownloadsState, ModelSearch, ModelsState } from './models'
 import type { CallTable, ClientCalls } from './rpc'
 import type { FailedStep, Step } from './steps'
@@ -249,8 +251,10 @@ export type RunState =
   /**
    * `kind` is what the run that failed did, so a generation's failure is never put on an edit step. `fixes` are what
    * the kernel can do about the failure, each `applyFix(node, index)` away, then the run goes again; one with a
-   * `machine` is the person's to do on that machine's card, which the page opens instead. `step` is the edit step a
-   * run of steps stopped on; none when it stopped before reaching one, such as on a picture with nothing to edit.
+   * `machine` is the person's to do on that machine's card, and one with a `url` at that address in their browser, which
+   * the page opens instead. `step` is the edit step a run of steps stopped on; none when it stopped before reaching one,
+   * such as on a picture with nothing to edit.
+   * `lane` is where it was, as for a queued run; absent too for one refused before it was queued.
    * `interrupted` says the app stopped the run, as one it was closed on, rather than that it failed: pages show it apart
    * from a failure, with `message` in the status form, and offer to make the picture again rather than to retry.
    */
@@ -259,8 +263,9 @@ export type RunState =
       state: 'failed'
       kind: RunKind
       message: string
-      fixes?: { label: string; machine?: string }[]
+      fixes?: { label: string; machine?: string; url?: string }[]
       step?: FailedStep
+      lane?: RunLane
       interrupted?: true
     }
 
@@ -623,9 +628,9 @@ export interface ProjectSummary {
   layout: IslandItem[]
   /** A still the project selected for its home cover, when it has one. */
   cover?: string
-  /** Shots in the open episode's valid storyboard. */
+  /** Shots in its storyboards, those of all its episodes together. */
   shots?: number
-  /** Duration in seconds of the open episode's active cut, when it has playable pictures. */
+  /** Seconds its episodes run, each by its first cut, when there are pictures to play. */
   duration?: number
   /** How many episodes the project has, omitted for a standalone episode. */
   episodes?: number
@@ -876,6 +881,7 @@ export const CALLS = {
   ...backendsCalls,
   ...pluginsCalls,
   ...modelsCalls,
+  ...materialsCalls,
   ...downloadsCalls,
   ...componentsCalls,
   ...filesCalls,
@@ -965,10 +971,17 @@ export const EVENTS = {
   /** New log lines, a few times a second at most. */
   log: machine<LogBatch>('admin'),
   models: machine<ModelsState>('view'),
+  /** How 素材库 stands, once a second at most while its files are read. */
+  materials: person<MaterialsState>('own'),
   /** The queue, a few times a second at most while something downloads. */
   downloads: machine<DownloadsState>('admin'),
   /** The remote machines, as `machinesList` answers, after any of them changed; none while `remoteMachines` is off. */
   machines: machine<MachinesState>('admin'),
+  /**
+   * Google Colab was added or removed, or a task there took, gives back or gave back its GPU. A page that shows it asks
+   * again (`colabStatus`), as that answers only the owner's own pages on this computer.
+   */
+  colab: machine<null>('admin'),
   /** Each step of installing the worker on a machine being added, as it begins, ends or fails (`machineInstall`). */
   machineInstall: machine<MachineInstallStep>('admin'),
   /** Each step of opening a machine to several people or updating its server, as it begins, ends or fails. */
@@ -1036,6 +1049,10 @@ export const assetUrl = (asset: string): string => `assets/${asset}`
 export const thumbUrl = (asset: string, width: ThumbWidth = 256): string => `thumbs/${width}/${asset}`
 /** `thumbUrl` of a picture in another project of the last `listProjects`, which names that project by its `key`. */
 export const libraryThumbUrl = (key: string, asset: string, width: ThumbWidth): string => `library/${key}/thumbs/${width}/${asset}`
+/** The file `hash` of 素材库 (`MaterialTile.hash`), served as `assetUrl` serves an asset. */
+export const materialUrl = (hash: string): string => `materials/${hash}/file`
+/** A WebP of a picture of 素材库, as `thumbUrl` of an asset. */
+export const materialThumbUrl = (hash: string, width: ThumbWidth): string => `materials/${hash}/thumbs/${width}`
 /** An icon file of plugin `plugin` that its manifest or a site of it names, by its path in the plugin folder. */
 export const pluginIconUrl = (plugin: string, path: string): string =>
   `plugins/${encodeURIComponent(plugin)}/icons/${path.split('/').map(encodeURIComponent).join('/')}`

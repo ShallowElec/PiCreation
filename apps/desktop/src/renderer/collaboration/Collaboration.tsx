@@ -634,7 +634,7 @@ function CollaborationDialog({
   const connected = collaboration.connection === 'direct' || collaboration.connection === 'relay'
   const editable = !owner && room?.permission === 'edit' && connected && !paused && draft?.status !== 'sent' && draft?.status !== 'conflict'
   const target = draft && update?.document?.items.find((item) => item.key === draft.key)
-  const canOverwrite = !!target && connected && !paused && room?.permission === 'edit'
+  const canOverwrite = !!target && !target.closed && connected && !paused && room?.permission === 'edit'
   const shared = !owner && connected && update?.document !== undefined
   const change = (item: PeerItem, value: string) => {
     if (!room || !editable || (draft?.key && draft.key !== item.key)) return
@@ -1126,7 +1126,14 @@ function SharedWorkspace({
         {view === 'script' && <div className="collaboration-shared-fields wide">{fields(['script', 'text'])}</div>}
         {view === 'board' && (
           <div className="collaboration-shared-fields wide">
-            {document.items.some((item) => item.kind === 'shot') ? fields(['shot']) : <p className="collaboration-note">没有分镜</p>}
+            {/* Shots are stored with the script: while that cannot be read, there may well be some. */}
+            {document.items.some((item) => item.kind === 'script' && item.closed) ? (
+              fields(['script'])
+            ) : document.items.some((item) => item.kind === 'shot') ? (
+              fields(['shot'])
+            ) : (
+              <p className="collaboration-note">没有分镜</p>
+            )}
           </div>
         )}
         {view === 'edit' && (
@@ -1138,6 +1145,8 @@ function SharedWorkspace({
     </main>
   )
 }
+
+const unread = ({ name }: PeerItem) => `无法读取${name}`
 
 function SharedField({
   item,
@@ -1152,6 +1161,7 @@ function SharedField({
   onFocus(): void
   onChange(item: PeerItem, value: string): void
 }) {
+  if (item.closed) return <p role="alert">{unread(item)}</p>
   const value = draft?.key === item.key ? draft.value : item.value
   const readOnly = !editable || (!!draft && draft.key !== item.key)
   if (item.kind === 'cut')
@@ -1217,6 +1227,12 @@ function PeerDocument({
   )
 
   function field(item: PeerItem) {
+    if (item.closed)
+      return (
+        <p key={item.key} role="alert">
+          {unread(item)}
+        </p>
+      )
     const value = draft?.key === item.key ? draft.value : item.value
     if (item.kind === 'cut')
       return (
@@ -1281,7 +1297,7 @@ function ConflictReview({ draft, target, revision }: { draft: PeerDraft; target:
       </label>
       <label>
         <span>项目版本{revision === undefined ? '' : ` · r${revision}`}</span>
-        <textarea aria-label="项目版本" value={target?.value ?? '项目版本已删除'} readOnly />
+        <textarea aria-label="项目版本" value={target ? (target.closed ? unread(target) : target.value) : '项目版本已删除'} readOnly />
       </label>
     </div>
   )

@@ -16,12 +16,10 @@ import { ASSETS, EMPTY_FOLDERS, parseProjectFile, Project, readProjectFile, writ
 import type { MovedProject, ProjectModels, ProjectSummary } from './shared/api'
 import type { ChoiceKind, CurrentIds } from './shared/models'
 import { TRASH_BATCH } from './shared/calls/project'
-import { activeCut, activeEpisode, filmSchema } from './shared/film'
+import { activeCut, filmId, readFilm } from './shared/film'
 import { ASSET_ID, isPictureAsset } from './shared/image'
 import { miniatureOf } from './shared/miniature'
-import { FILM } from './shared/nodeTypes'
 import { KernelError } from './shared/rpc'
-import { STORY, storySchema } from './shared/story'
 import { pictureLength, type FilmSource } from './shared/timeline'
 import { emptyTrash, newBatch } from './trash'
 import type { Workspace } from './workspace'
@@ -45,6 +43,9 @@ const MOVING_NAME = /^\.picreation-moving-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0
  */
 const LEFT_MS = 7 * 24 * 60 * 60 * 1000
 const RECENT_LIMIT = 50
+
+/** What the project in the folder `dir` is known by where its path is nobody's business. Moved, it has another. */
+export const projectKey = (dir: string): string => createHash('sha256').update(dir).digest('hex').slice(0, 16)
 
 type FileIdentity = { dev: string; ino: string }
 type MoveRecord = {
@@ -238,7 +239,10 @@ const still = (source: FilmSource): string | undefined => {
   return asset && isPictureAsset(asset) ? asset : undefined
 }
 
-/** The deliberate take selection is the cover; timeline, render and canvas stills are progressively weaker fallbacks. */
+/**
+ * The deliberate take selection is the cover; timeline, render and canvas stills are progressively weaker fallbacks. Of
+ * each episode's cuts the first counts, as which one is open is each person's own.
+ */
 function filmSummary(
   file: RawProject,
   layout: ProjectSummary['layout'],
@@ -246,31 +250,25 @@ function filmSummary(
   const document = file['document']
   if (!isObject(document) || !isObject(document['nodes'])) return {}
   const nodes = document['nodes']
-  const params = (id: string) => (isObject(nodes[id]) ? nodes[id]['params'] : undefined)
-  const story = storySchema.safeParse(params(STORY))
-  const film = filmSchema.safeParse(params(FILM))
-  const shots = story.success ? { shots: story.data.shots.length } : {}
+  const { episodes } = readFilm(nodes).film
+  const written = episodes.filter((episode) => nodes[filmId('story', episode.id)])
+  const chosen = episodes.flatMap((episode) =>
+    episode.shots.flatMap((shot) => episode.takes.find((take) => take.id === shot.selected)?.source ?? []),
+  )
+  const cuts = episodes.map(activeCut)
+  const fromCuts = cuts.flatMap((cut) => cut.clips.flatMap((clip) => (!clip.excluded && clip.source ? [clip.source] : [])))
+  const fromExports = episodes.flatMap((episode) =>
+    episode.exports.filter((item) => item.cutId === episode.activeCut).flatMap((item) => item.stills.slice(0, 1)),
+  )
   const canvasCover = layout.find((item) => item.thumb !== null)?.thumb
-  if (!film.success) return { ...shots, ...(canvasCover ? { cover: canvasCover } : {}) }
-  const episode = activeEpisode(film.data)
-  const cut = activeCut(episode)
-  const chosen = episode.shots.flatMap((shot) => {
-    const take = shot.selected ? episode.takes.find((item) => item.id === shot.selected) : undefined
-    return take ? [take.source] : []
-  })
-  const fromCut = cut.clips.flatMap((clip) => (!clip.excluded && clip.source ? [clip.source] : []))
-  const fromExport = episode.exports
-    .filter((item) => item.cutId === cut.id)
-    .flatMap((item) => item.stills.slice(0, 1))
-    .reverse()
-  const cover = [...chosen, ...fromCut, ...fromExport].map(still).find((asset) => asset !== undefined) ?? canvasCover
-  const frames = pictureLength(cut)
-  const hasPicture = cut.clips.some((clip) => !clip.excluded && clip.source !== undefined)
+  const cover = [...chosen, ...fromCuts, ...fromExports].map(still).find((asset) => asset !== undefined) ?? canvasCover
+  const playable = cuts.filter((cut) => cut.clips.some((clip) => !clip.excluded && clip.source !== undefined))
+  const duration = playable.reduce((seconds, cut) => seconds + pictureLength(cut) / cut.fps, 0)
   return {
-    ...shots,
+    ...(written.length ? { shots: written.reduce((shots, episode) => shots + episode.story.shots.length, 0) } : {}),
     ...(cover ? { cover } : {}),
-    ...(hasPicture && frames > 0 ? { duration: frames / cut.fps } : {}),
-    ...(film.data.episodes.length > 1 ? { episodes: film.data.episodes.length } : {}),
+    ...(duration > 0 ? { duration } : {}),
+    ...(episodes.length > 1 ? { episodes: episodes.length } : {}),
   }
 }
 
@@ -521,7 +519,7 @@ export class Projects {
       [...dirs].map(async (dir): Promise<ProjectSummary | null> => {
         const opened = recent.indexOf(dir)
         const about = {
-          key: createHash('sha256').update(dir).digest('hex').slice(0, 16),
+          key: projectKey(dir),
           dir,
           open: dir === open,
           ...(elsewhere(dir) ? { elsewhere: true as const } : {}),

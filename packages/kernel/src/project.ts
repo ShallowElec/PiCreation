@@ -5,7 +5,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, renameSync } from 'node:fs'
-import { copyFile, mkdir, open, readdir, readFile, rename, rmdir, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, open, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { emptyDocument, type ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
@@ -85,6 +85,22 @@ function mediaExtension(bytes: Uint8Array): string | null {
   if (at(0, 'RIFF') && at(8, 'WAVE')) return 'wav'
   if (at(0, 'ID3') || (bytes[0] === 0xff && ((bytes[1] ?? 0) & 0xe0) === 0xe0)) return 'mp3'
   return extension(bytes)
+}
+
+/** The asset id the picture, video or sound `file` is kept under. It is read in pieces, since a video can be large. */
+async function mediaId(file: string, signal?: AbortSignal): Promise<string> {
+  const handle = await open(file)
+  const head = new Uint8Array(12)
+  try {
+    await handle.read(head, 0, head.length, 0)
+  } finally {
+    await handle.close()
+  }
+  const ext = mediaExtension(head)
+  if (!ext) throw new Error('引擎返回的文件格式无法打开')
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(file, { signal })) hash.update(chunk as Buffer)
+  return `${hash.digest('hex')}.${ext}`
 }
 
 /** The asset id a workflow's JSON `text` is kept under (`Project.putSource`): the SHA-256 of its UTF-8 bytes. */
@@ -274,26 +290,38 @@ export class Project {
     return id
   }
 
-  /** Stores a copy of a picture, video or sound file a run made, read in pieces since a video can be large; returns its asset id. */
+  /** Stores a copy of a picture, video or sound file a run made; returns its asset id. */
   async putFile(file: string): Promise<string> {
-    const handle = await open(file)
-    const head = new Uint8Array(12)
-    try {
-      await handle.read(head, 0, head.length, 0)
-    } finally {
-      await handle.close()
-    }
-    const ext = mediaExtension(head)
-    if (!ext) throw new Error('引擎返回的文件格式无法打开')
-    const hash = createHash('sha256')
-    for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer)
-    const id = `${hash.digest('hex')}.${ext}`
+    const id = await mediaId(file)
     const path = join(this.dir, ASSETS, id)
     if (!(await exists(path))) {
       const temp = `${path}.${randomUUID()}.tmp`
       await copyFile(file, temp)
       await rename(temp, path)
     }
+    return id
+  }
+
+  /**
+   * Moves `file` in, a film that may be too large for the disk to hold twice; returns its asset id. When `signal` stops it
+   * before, nothing of it is here.
+   */
+  async takeFile(file: string, signal: AbortSignal): Promise<string> {
+    const id = await mediaId(file, signal)
+    signal.throwIfAborted()
+    const path = join(this.dir, ASSETS, id)
+    if (await exists(path)) return id
+    await rename(file, path).catch(async (error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
+      // It is on another disk.
+      const temp = `${path}.${randomUUID()}.tmp`
+      try {
+        await writeFile(temp, createReadStream(file), { signal })
+        await rename(temp, path)
+      } finally {
+        await rm(temp, { force: true })
+      }
+    })
     return id
   }
 

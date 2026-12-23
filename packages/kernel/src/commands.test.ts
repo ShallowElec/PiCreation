@@ -1,9 +1,10 @@
 import { builtinCommands, CommandBus, type ProjectDocument } from '@picreation/core'
 import { describe, expect, it } from 'vitest'
 import { appCommands } from './commands'
-import { activeEpisode, emptyFilm, filmSchema } from './shared/film'
+import { filmId, type FilmEdit } from './shared/film'
 import { defaultRecipe, IMAGE, projectCost, readImage, shownResult, type ImageParams, type Recipe } from './shared/image'
 import type { Step } from './shared/steps'
+import { emptyCut } from './shared/timeline'
 
 const asset = (n: number) => `${String(n).repeat(64)}.png`
 const yuan = (amount: number) => ({ amount, currency: 'CNY' })
@@ -307,52 +308,6 @@ describe('canvas.arrange', () => {
   })
 })
 
-describe('series editing', () => {
-  const first = { title: '海边', script: '潮声', shots: [] }
-  it('switches scripts and independent edits together while keeping the shared library and undoing as one step', () => {
-    const bus = edited()
-    const film = emptyFilm()
-    film.materials.push({
-      id: 'pier',
-      source: { asset: asset(1), kind: 'image', name: '码头' },
-      tags: [],
-      origin: '',
-      collection: '',
-      created: 1,
-    })
-    activeEpisode(film).cuts[0]!.name = '对白提前'
-    expect(bus.execute({ command: 'film.save', args: { film, story: first }, actor: 'user' }).ok).toBe(true)
-    const before = bus.document
-    const read = () => filmSchema.parse(bus.document.nodes['film']?.params)
-    const open = (id: string, name?: string) => bus.execute({ command: 'film.switch', args: { id, name }, actor: 'user' })
-    expect(open('two', '夜航').ok).toBe(true)
-    expect(bus.document.nodes['story']?.params).toEqual({ title: '', script: '', shots: [] })
-    expect(activeEpisode(read()).cuts[0]?.name).toBe('剪辑 1')
-    expect(read().materials).toEqual(film.materials)
-    bus.undo({ actor: 'user' })
-    expect(bus.document).toEqual(before)
-    bus.redo({ actor: 'user' })
-    expect(bus.execute({ command: 'story.save', args: { ...first, script: '汽笛' }, actor: 'user' }).ok).toBe(true)
-    expect(open(film.activeEpisode).ok).toBe(true)
-    expect(bus.document.nodes['story']?.params).toEqual(first)
-    expect(activeEpisode(read()).cuts[0]?.name).toBe('对白提前')
-    expect(open('two').ok).toBe(true)
-    expect(bus.document.nodes['story']?.params['script']).toBe('汽笛')
-  })
-
-  it('refuses to replace a newer edit or write a project after its episode changed', () => {
-    const bus = edited()
-    const save = (film: unknown) => bus.execute({ command: 'film.save', args: { film }, baseRev: 0, actor: 'user' })
-    expect(save(emptyFilm()).ok).toBe(true)
-    const next = emptyFilm()
-    activeEpisode(next).name = '另一集'
-    expect(save(next)).toMatchObject({ ok: false, code: 'stale' })
-    expect(bus.execute({ command: 'film.switch', args: { id: 'two', name: '夜航' }, actor: 'user' }).ok).toBe(true)
-    expect(save(next).ok).toBe(false)
-    expect(bus.document.nodes['film']?.params['activeEpisode']).toBe('two')
-  })
-})
-
 describe('a layout line', () => {
   const line = (id: string, from: string, to: string, port = 'control') => ({
     id,
@@ -432,48 +387,84 @@ describe('a layout line', () => {
   })
 })
 
-describe('story.save', () => {
+describe('film.save', () => {
   const draft = { title: '潮汐', script: '早上。\n\n  晚上。  ', shots: [] }
+  const shot = {
+    id: 'wave',
+    number: '',
+    action: '',
+    scene: '',
+    people: '',
+    source: '',
+    sound: '潮声',
+    duration: '',
+    references: '',
+    imageIds: [],
+  }
+  const story = filmId('story', 'episode-1')
+  const put = (id: string, params: Record<string, unknown>) => ({ put: [{ id, params }], remove: [] })
+  const save = (bus: CommandBus, args: FilmEdit, baseRev?: number) =>
+    bus.execute({ command: 'film.save', args, actor: 'user', ...(baseRev === undefined ? {} : { baseRev }) })
 
   it('keeps the exact script in the project and undoes edits independently of pictures', () => {
     const bus = edited()
     const original = bus.document
-    const save = (script: string) => bus.execute({ command: 'story.save', actor: 'user', args: { ...draft, script } })
-    expect(save(draft.script).ok).toBe(true)
-    expect(bus.document.nodes['story']?.params).toEqual(draft)
-    expect(save('下一场').ok).toBe(true)
+    save(bus, put(story, draft))
+    expect(bus.document.nodes[story]?.params).toEqual(draft)
+    save(bus, put(story, { ...draft, script: '下一场' }))
     bus.undo({ actor: 'user' })
-    expect(bus.document.nodes['story']?.params).toEqual(draft)
+    expect(bus.document.nodes[story]?.params).toEqual(draft)
     bus.undo({ actor: 'user' })
     expect(bus.document).toEqual(original)
   })
 
-  it('rejects a competing first draft without creating a second story', () => {
+  it('refuses an edit of what someone changed since, and no other', () => {
     const bus = edited()
-    expect(bus.execute({ command: 'story.save', args: draft, actor: 'user', baseRev: 0 }).ok).toBe(true)
-    expect(bus.execute({ command: 'story.save', args: { ...draft, script: '另一个窗口' }, actor: 'user', baseRev: 0 })).toMatchObject({
-      ok: false,
-      code: 'stale',
-    })
-    expect(bus.document.nodes['story']?.params).toEqual(draft)
+    const { id: _, ...cut } = { ...emptyCut('cut-1'), created: 0 }
+    expect(save(bus, put(story, draft), 0).ok).toBe(true)
+    expect(save(bus, put(story, { ...draft, script: '另一个窗口' }), 0)).toMatchObject({ ok: false, code: 'stale' })
+    expect(save(bus, put(filmId('cut', 'episode-1', 'cut-1'), cut), 0).ok).toBe(true)
+    expect(save(bus, put(filmId('story', 'episode-2'), draft), 0).ok).toBe(true)
+    expect(bus.document.nodes[story]?.params).toEqual(draft)
   })
 
-  it('rejects ambiguous shot identities but allows blank descriptions and labels', () => {
+  it('puts nothing in the place of a record it cannot read, which may still be removed', () => {
     const bus = edited()
-    const shot = {
-      id: 'wave',
-      number: '',
-      action: '',
-      scene: '',
-      people: '',
-      source: '',
-      sound: '潮声',
-      duration: '',
-      references: '',
-      imageIds: [],
-    }
-    const save = (shots: (typeof shot)[]) => bus.execute({ command: 'story.save', args: { ...draft, shots }, actor: 'user' })
-    expect(save([shot, shot])).toMatchObject({ ok: false, code: 'invalid_args' })
-    expect(save([shot, { ...shot, id: 'lamp', sound: '' }]).ok).toBe(true)
+    const id = filmId('cut', 'episode-1', 'cut-1')
+    // No type is asked here, so this gets in as it would with a damaged file.
+    save(bus, put(id, { name: '预告片' }))
+    const { id: _, ...cut } = { ...emptyCut('cut-1'), created: 0 }
+    const both = { put: [...put(story, draft).put, ...put(id, cut).put], remove: [] }
+    expect(save(bus, both)).toMatchObject({ ok: false, message: '无法读取剪辑「预告片」' })
+    expect([bus.document.nodes[story], bus.document.nodes[id]?.params]).toEqual([undefined, { name: '预告片' }])
+    expect(save(bus, { put: [], remove: [id] }).ok).toBe(true)
+  })
+
+  it.each<[string, FilmEdit]>([
+    ['编辑剧本', put(story, { ...draft, script: '夜里。', shots: [shot] })],
+    ['编辑分镜', put(story, { ...draft, shots: [shot] })],
+    ['编辑剪辑', { put: [], remove: [filmId('cut', 'episode-1', 'cut-1')] }],
+    ['编辑设定', put(filmId('entity', 'lin'), { name: '林晚' })],
+    [
+      '编辑镜头',
+      {
+        put: [
+          { id: filmId('take', 'episode-1', 'take-1'), params: { shotId: 'wave' } },
+          { id: filmId('shot', 'episode-1', 'wave'), params: { references: [], selected: 'take-1' } },
+        ],
+        remove: [],
+      },
+    ],
+  ])('names its undo step %s after what it changed', (name, edit) => {
+    const bus = edited()
+    save(bus, { put: [...put(story, draft).put, ...put(filmId('cut', 'episode-1', 'cut-1'), { name: '粗剪' }).put], remove: [] })
+    expect(save(bus, edit).ok).toBe(true)
+    expect(bus.undoLabel).toBe(name)
+  })
+
+  it.each(['p', 'story', 'story/episode-1/scene', 'cut/episode-1', 'image/p'])('takes no record of another kind (%s)', (id) => {
+    const bus = edited()
+    expect(save(bus, put(id, draft))).toMatchObject({ ok: false, code: 'invalid_args' })
+    expect(save(bus, { put: [], remove: [id] })).toMatchObject({ ok: false, code: 'invalid_args' })
   })
 })

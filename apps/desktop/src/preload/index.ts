@@ -9,6 +9,7 @@ const shell: Shell = {
   pickPath: (kind, title, extensions) => ipcRenderer.invoke(shellChannels.pickPath, kind, title, extensions),
   pickPaths: (kind, title) => ipcRenderer.invoke(shellChannels.pickPaths, kind, title),
   reveal: (path) => ipcRenderer.invoke(shellChannels.reveal, path),
+  saveSkill: (skill) => ipcRenderer.invoke(shellChannels.saveSkill, skill),
   copyImage: (png, text, html) => ipcRenderer.invoke(shellChannels.copyImage, png, text, html),
   dragOut: (project, asset, name) => ipcRenderer.invoke(shellChannels.dragOut, project, asset, name),
   updates: () => ipcRenderer.invoke(shellChannels.updates),

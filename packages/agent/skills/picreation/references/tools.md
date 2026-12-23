@@ -17,7 +17,7 @@ Start from `canvas_view` when the request points at the canvas ("these", "这组
 
 | Tool              | Use it to                                                                                                                                                                                 |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `create_pictures` | Add pictures with recipes, near the view or beside given items, optionally fed by lines from existing ones.                                                                               |
+| `create_pictures` | Add pictures with recipes, near the view or beside given items, optionally fed by lines from existing ones; `variantOf` makes another version of one.                                     |
 | `edit_recipes`    | Change the recipes of several pictures at once: replace or append to the prompt, model, size, count, seed.                                                                                |
 | `connect`         | Draw, remove or re-role a line between two pictures (reference, init, control), and set its strength; or feed a text into a picture's prompt, after, before or in place of its own words. |
 | `edit_texts`      | Add texts, optionally feeding pictures at once, after their own prompts, or change a text's words or name.                                                                                |
@@ -33,6 +33,7 @@ Examples:
 
 - "把这组都换成夜景": `edit_recipes {"items": ["p1","p2","p3","p4"], "prompt": {"append": ", at night"}}`; then generate them if the person wants results.
 - "用这张当参考再画一张猫": `create_pictures {"pictures": [{"prompt": "a cat", "inputs": [{"from": "p5", "role": "reference"}]}]}`.
+- "镜头 3 再出一版夜景": `create_pictures {"pictures": [{"prompt": "a lighthouse at night", "variantOf": "p3"}], "beside": ["p3"]}`: it is for the same shot and keeps the model, size, LoRAs and inputs of `p3`. Leave out of `prompt` the words a text adds to that of `p3`: it adds them to the new one too, and the answer names it.
 - "这几张都加上同一段风格：水彩，柔和的光": `edit_texts {"texts": [{"create": "水彩，柔和的光", "feeds": ["p1","p2","p3"]}]}`; to put it first in one of them, `connect {"links": [{"from": "x1", "to": "p2", "role": "prompt", "join": "before"}]}`.
 - "比较这三张": `show {"items": ["p1","p2","p3"], "compare": true}`.
 - "放大一倍": `edit_steps {"item": "p3", "ops": [{"add": "upscale", "settings": {"factor": 2}}]}`; to run it at once, `edit_picture {"picture": "p3", "add": [{"step": "picreation.steps-basic:upscale", "settings": {"factor": 2}}], "run": true}`.

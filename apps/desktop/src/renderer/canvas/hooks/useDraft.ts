@@ -141,16 +141,16 @@ export interface DraftState {
   leaveDraft(): Promise<void>
   /**
    * Starts a new picture at `at`, or the nearest place there clear of the cards on the canvas, with `inputs`, from a
-   * fresh recipe unless given one, feeding the picture `feeds` names once made, and selects nothing. Without words of its
-   * own, one whose model takes words takes those of the draft closed last, else `suggested`; those of the draft closed
-   * last wait for such a draft. One with `textMode`, a picture made the same as another (做同款), has that one's words,
-   * none too, and its text joins them as it joins that picture's.
+   * fresh recipe unless given one, with what `of` says of the picture it was asked of, and selects nothing. Without words
+   * of its own, one whose model takes words takes those of the draft closed last, else `suggested`; those of the draft
+   * closed last wait for such a draft. One with `textMode`, a picture made the same as another (做同款), has that one's
+   * words, none too, and its text joins them as it joins that picture's.
    */
   startDraft(
     at: Point,
     inputs?: act.Draft['inputs'],
     recipe?: act.Draft['recipe'],
-    feeds?: act.Draft['feeds'],
+    of?: Pick<act.Draft, 'feeds' | 'moves'>,
     suggested?: string,
     textMode?: act.Draft['textMode'],
     exact?: boolean,
@@ -377,6 +377,8 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       const several = start && others.length > 0
       const mark = moves.current
       const id = await act.createPicture(store, hidden ? { ...d, recipe: { ...d.recipe, prompt: '' } } : d, start && !several)
+      // Refused, its words come back in the next draft, as a closed draft's do.
+      if (!id && ownWordsShown(store, d)) kept.current = d.recipe.prompt
       const now = store.state.awaitingStart
       if (carried && now?.ask === carried.ask) store.set({ awaitingStart: id ? { ...now, picture: id } : null })
       if (firstPicture && id) store.set({ inspectorFolded: true })
@@ -390,7 +392,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       at: Point,
       inputs: act.Draft['inputs'] = [],
       recipe: act.Draft['recipe'] = act.newRecipe(store),
-      feeds?: act.Draft['feeds'],
+      of?: Pick<act.Draft, 'feeds' | 'moves'>,
       suggested = '',
       textMode?: act.Draft['textMode'],
       exact = false,
@@ -406,7 +408,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       if (shown) kept.current = ''
       const own = words ? { ...recipe, prompt: words } : recipe
       const spot = exact ? at : clearSpot(at, draftSize(own), act.allRects(store))
-      setDraft({ at: spot, recipe: own, inputs, ...(feeds && { feeds }), ...(textMode !== undefined && { textMode }) })
+      setDraft({ at: spot, recipe: own, inputs, ...of, ...(textMode !== undefined && { textMode }) })
     },
     [store, setDraft, select],
   )

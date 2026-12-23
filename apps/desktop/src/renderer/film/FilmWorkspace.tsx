@@ -1,24 +1,24 @@
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { editCut, type EditAction } from '@picreation/kernel/shared/editCut'
-import { activeCut, activeEpisode, replaceEpisode, type Episode } from '@picreation/kernel/shared/film'
-import { STORY, storySchema } from '@picreation/kernel/shared/story'
+import { activeCut, activeEpisode, filmId, replaceEpisode, reviewFrame, type Episode } from '@picreation/kernel/shared/film'
 import { pictureLength, sourceSchema, type Cut, type FilmSource, type FilmClip, type SoundClip } from '@picreation/kernel/shared/timeline'
 import { useCallback, useEffect, useMemo, useState, type PointerEvent, type DragEvent } from 'react'
 import { redo, undo } from '../actions'
 import { api, randomId } from '../bridge'
+import { BillingPills } from '../chrome/BillingPill'
 import { WorkspaceTabs } from '../chrome/TopClusters'
 import * as icon from '../icons'
 import { holds, useStore, type Store, type Workspace } from '../store'
 import { toast } from '../toast'
 import { Ring } from '../ui/meters'
 import { changeRate, fromBoard, makePicture, timecode } from './assemble'
-import { ExportDialog } from './ExportDialog'
+import { ExportDialog, OTHERS_EXPORT } from './ExportDialog'
 import { exportUnderWay } from './exports'
 import { Inspector } from './Inspector'
 import { ImportCaptions } from './ImportCaptions'
 import { Library } from './Library'
 import { Monitor } from './Monitor'
-import { elapsedFrames, visualSlices } from './playback'
+import { elapsedFrames, shotToShow, visualSlices } from './playback'
 import { useFilm, type FilmEditor } from './project'
 import { Episodes, SaveProblem } from './ProjectTools'
 import { Timeline } from './Timeline'
@@ -44,9 +44,15 @@ export function FilmWorkspace({ store }: { store: Store }) {
   return <EpisodeWorkspace key={documentId + '-' + activeEpisode(editor.film).id} editor={editor} store={store} />
 }
 
-/** 导出, which while an export is under way shows how far it is and opens on it. Each percent draws this alone again. */
+/** 导出, which while an export is under way shows how far it is, or that it waits, and opens on it. Each percent draws this alone again. */
 function ExportButton({ store, readOnly, empty, onOpen }: { store: Store; readOnly: boolean; empty: boolean; onOpen(): void }) {
   const job = useStore(store, exportUnderWay)
+  if (job?.state === 'queued')
+    return (
+      <button className="film-export-button" type="button" data-tip={`排队中：${OTHERS_EXPORT}`} onClick={onOpen}>
+        排队中
+      </button>
+    )
   if (job)
     return (
       <button
@@ -73,14 +79,14 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const { film } = editor
   const episode = activeEpisode(film)
   const cut = activeCut(episode)
+  const { story } = episode
   const doc = useStore(store, (s) => s.doc)
-  const story = useMemo(() => storySchema.safeParse(doc.nodes[STORY]?.params).data ?? { title: '', script: '', shots: [] }, [doc])
   const project = useStore(store, (s) => s.project)
   const author = useStore(store, (s) => s.principal.name)
   const own = useStore(store, (s) => holds(s, 'own'))
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const mayTranscribe = useStore(store, (s) => !s.server && holds(s, 'own') && holds(s, 'run') && holds(s, 'edit'))
-  const readOnly = !mayEdit || editor.status === 'conflict'
+  const readOnly = !mayEdit || editor.closed.has(filmId('cut', episode.id, cut.id))
   const [selected, setSelected] = useState<string>()
   const [panel, setPanel] = useState<Panel>()
   const [library, setLibrary] = useState(false)
@@ -94,9 +100,14 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const length = pictureLength(cut)
   const ranges = useMemo(() => visualSlices(cut), [cut])
   const key = store.state.documentId + '-' + episode.id
-  const [frame, setFrame] = useState(
-    () => ranges.find((s) => s.clip.shotId && s.clip.shotId === store.state.focusShot)?.start ?? positions.get(store)?.get(key) ?? 0,
-  )
+  const [opened] = useState(() => {
+    const shot = store.state.focusShot
+    const start = ranges.find((s) => s.clip.shotId && s.clip.shotId === shot)?.start
+    return { shot, frame: start ?? positions.get(store)?.get(key) ?? 0 }
+  })
+  const [frame, setFrame] = useState(opened.frame)
+  // The shot is asked for once: an episode opened again has its playhead where it was left.
+  useEffect(() => store.set({ focusShot: undefined }), [store])
   const range = ranges.find((s) => s.start <= frame && frame < s.end)
   const pause = useCallback(() => {
     setPlaying(false)
@@ -152,13 +163,8 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   }
   const update = (next: Cut) => {
     if (readOnly) return
-    const episodeNext = { ...episode, cuts: episode.cuts.map((c) => (c.id === cut.id ? next : c)) }
-    if (next.fps !== cut.fps) {
-      const scale = (f: number) => Math.round((f * next.fps) / cut.fps)
-      episodeNext.reviews = episode.reviews.map((r) => (r.cutId === cut.id ? { ...r, frame: scale(r.frame) } : r))
-      setFrame(scale(frame))
-    }
-    void changeEpisode(episodeNext)
+    if (next.fps !== cut.fps) setFrame(Math.round((frame * next.fps) / cut.fps))
+    void changeEpisode({ ...episode, cuts: episode.cuts.map((c) => (c.id === cut.id ? next : c)) })
   }
   const edit = (action: EditAction) => {
     try {
@@ -275,7 +281,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     }
   }
   const detachAudio = async (clip: FilmClip) => {
-    if (readOnly || !own || !(await editor.flush())) throw new Error('请先保存剪辑')
+    if (readOnly || !(await editor.flush())) throw new Error('请先保存剪辑')
     if (!editor.isCurrent(film)) throw new Error('剪辑已变更')
     const source = await api.filmAudioSource(store.state.documentId, episode.id, cut.id, clip.id)
     if (!editor.isCurrent(film)) throw new Error('剪辑已变更，请重试')
@@ -324,13 +330,13 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     edit({ type: 'split', clip: range.clip.id, at: frame - range.start, nextId })
     setSelected(nextId)
   }
-  const go = async (next: Workspace, shot?: string, home = false) => {
+  const go = async (next: Workspace, shot?: string | null, home = false) => {
     pause()
     if (await editor.flush()) store.set({ workspace: next, storyAt: null, focusShot: shot ?? null, home, exportDialog: null })
   }
   const travel = async (direction: 'undo' | 'redo') => {
     pause()
-    if (await editor.flush()) await (direction === 'undo' ? undo() : redo())
+    if (await editor.flush()) await (direction === 'undo' ? undo(store) : redo(store))
   }
   const cutPoint = (forward: boolean) => {
     const points = ranges.map((s) => s.start)
@@ -402,6 +408,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     event.currentTarget.setPointerCapture(event.pointerId)
   }
   const chosen = cut.clips.find((c) => c.id === selected)
+  const shot = shotToShow(opened, frame, chosen, range?.clip)
   const placeholders = cut.clips.filter((c) => !c.excluded && !c.source)
   const loose = story.shots.filter((s) => !cut.clips.some((c) => c.shotId === s.id)).length
   const reviewCount = episode.reviews.filter((r) => r.cutId === cut.id && r.status === 'open').length
@@ -410,13 +417,13 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       <header className="story-topbar">
         <div className="story-topbar-left">
           {own && (
-            <button type="button" className="project-home" onClick={() => void go('canvas', undefined, true)}>
+            <button type="button" className="project-home" onClick={() => void go('canvas', shot, true)}>
               <icon.Back />
               项目
             </button>
           )}
           <span className="story-project-name">{project.name}</span>
-          <Episodes editor={editor} readonly={readOnly} />
+          <Episodes editor={editor} readonly={!mayEdit} />
           <span className="film-save">
             {!mayEdit ? '仅查看' : editor.status === 'saved' ? '已保存' : editor.status === 'saving' ? '正在保存' : '未保存'}
           </span>
@@ -424,10 +431,11 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
         <WorkspaceTabs
           active="edit"
           onSelect={(next) => {
-            if (next !== 'edit') void go(next, chosen?.shotId ?? range?.clip.shotId)
+            if (next !== 'edit') void go(next, shot)
           }}
         />
         <div className="story-topbar-right">
+          <BillingPills store={store} />
           <button className="film-tool" type="button" aria-pressed={panel === 'versions'} onClick={() => toggle('versions')}>
             版本与审阅{reviewCount > 0 && <b>{reviewCount}</b>}
           </button>
@@ -441,7 +449,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
             store={store}
             film={film}
             onChange={editor.change}
-            readOnly={readOnly}
+            readOnly={!mayEdit}
             useLabel={chosen ? (chosen.source ? '替换画面' : '填入镜头') : '追加到末尾'}
             onUse={(source) => add(source)}
             onClose={() => setLibrary(false)}
@@ -457,7 +465,6 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
             <select
               aria-label="剪辑版本"
               value={cut.id}
-              disabled={readOnly}
               onChange={(e) => {
                 void changeEpisode({ ...episode, activeCut: e.target.value })
                 setSelected(undefined)
@@ -597,7 +604,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
               onClose={() => setPanel(undefined)}
               takes={episode.takes}
               soundSources={film.materials.map((material) => material.source)}
-              {...(own ? { onDetachAudio: detachAudio } : {})}
+              onDetachAudio={detachAudio}
               {...(mayTranscribe ? { onTranscribe: transcribe } : {})}
             />
           </>
@@ -611,10 +618,10 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
             onChange={changeEpisode}
             onSeek={seek}
             onReview={(review, target) => {
-              if (target.id === cut.id) return seek(review.frame)
-              if (readOnly) return
+              const at = reviewFrame(review, target.fps)
+              if (target.id === cut.id) return seek(at)
               void changeEpisode({ ...episode, activeCut: target.id })
-              setFrame(Math.min(review.frame, pictureLength(target)))
+              setFrame(Math.min(at, pictureLength(target)))
             }}
             onClose={() => setPanel(undefined)}
           />
@@ -647,6 +654,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
             <label>
               帧率
               <select
+                aria-label="帧率"
                 value={cut.fps}
                 disabled={readOnly || cut.locked.length > 0}
                 onChange={(e) => {

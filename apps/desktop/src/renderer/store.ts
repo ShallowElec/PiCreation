@@ -28,7 +28,7 @@ import { builtinAgent, type AgentState } from '@picreation/kernel/shared/agent'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
 import type { Presence, PrincipalInfo, Scope } from '@picreation/kernel/shared/auth'
-import type { FilmExport } from '@picreation/kernel/shared/film'
+import { openedSchema, type FilmExport, type Opened } from '@picreation/kernel/shared/film'
 import type { FilmJob } from '@picreation/kernel/shared/filmExport'
 import type { DiskInfo, JoinInfo, SignedOutWhy } from '@picreation/kernel/shared/gateway'
 import { runnableModels } from '@picreation/kernel/shared/image'
@@ -145,6 +145,10 @@ export interface State {
   home: boolean
   /** The active project workspace. */
   workspace: Workspace
+  /**
+   * The shot the page shown last was at, which the next opens at: the selected card's, the one open in 分镜 or 剪辑's.
+   * Null when it was at none, unset once 剪辑 has opened at it.
+   */
   focusShot?: string | null
   /** The export dialog: the edit workspace's, or with `record` that one's alone over whatever shows; null while closed. */
   exportDialog: { record?: FilmExport } | null
@@ -218,6 +222,8 @@ export interface State {
   inspectorFolded: boolean
   /** The inspector's sections folded, by name, for every selection; this device keeps them (`keepFolds`). */
   foldedSections: readonly string[]
+  /** The episode and cuts of the film this page has open; this device keeps them for each project (`keepOpened`). */
+  opened: Opened
   /**
    * The picture whose 运行于 chooser in the inspector is open: a run that waits on where its model runs opens it, from the
    * inspector's run button or from the picture's own in its focus view; null once closed.
@@ -434,6 +440,7 @@ export class Store {
       draftModel: null,
       machineDraft: { name: '', command: '' },
       foldedSections: FOLDED_AT_FIRST,
+      opened: { cuts: {} },
       choosingPlace: null,
       choosingModel: null,
       sweeping: null,
@@ -568,29 +575,48 @@ export class Store {
  */
 const FOLDED_AT_FIRST: readonly string[] = ['提交内容', '对比与网格']
 
-/** Where a device keeps the inspector's sections folded. */
-const FOLDED = 'picreation.foldedSections'
+type DeviceStorage = Pick<Storage, 'getItem' | 'setItem'>
 
 /**
- * Folds `store`'s inspector sections as `storage` last kept them, then keeps them there as they change, so they stay
- * as the user left them across restarts. A view of this device, as the window's size is, not the person's preference.
+ * Sets `part` of `store`'s state as `storage` last kept it under `key`, then keeps it there as it changes, so it stays as
+ * the user left it across restarts. A view of this device, as the window's size is, not the person's preference.
  */
-export function keepFolds(store: Store, storage: Pick<Storage, 'getItem' | 'setItem'>): void {
-  // Damaged, they only cost the user some clicks: the sections start as they do on a new device.
-  let kept: unknown = null
+function keep<P extends 'foldedSections' | 'opened'>(
+  store: Store,
+  storage: DeviceStorage,
+  key: string,
+  part: P,
+  read: (kept: unknown) => State[P] | undefined,
+): void {
+  // Damaged, it only costs the user some clicks: the part starts as it does on a new device.
+  let kept: State[P] | undefined
   try {
-    kept = JSON.parse(storage.getItem(FOLDED) ?? 'null')
+    kept = read(JSON.parse(storage.getItem(key) ?? 'null'))
   } catch (error) {
-    console.error('[inspector] the sections folded kept on this device are damaged:', error)
+    console.error(`[store] ${key} kept on this device is damaged:`, error)
   }
-  if (Array.isArray(kept) && kept.every((name) => typeof name === 'string')) store.set({ foldedSections: kept })
-  let last = store.state.foldedSections
+  if (kept) store.set({ [part]: kept })
+  let last = store.state[part]
   store.subscribe(() => {
-    if (store.state.foldedSections === last) return
-    last = store.state.foldedSections
-    storage.setItem(FOLDED, JSON.stringify(last))
+    if (store.state[part] === last) return
+    last = store.state[part]
+    storage.setItem(key, JSON.stringify(last))
   })
 }
+
+/** Keeps the inspector's sections folded on this device, for every project. */
+export const keepFolds = (store: Store, storage: DeviceStorage): void =>
+  keep(store, storage, 'picreation.foldedSections', 'foldedSections', (kept) =>
+    Array.isArray(kept) && kept.every((name) => typeof name === 'string') ? kept : undefined,
+  )
+
+/** Under which name a device keeps `what` of the open project: by its folder, or by its name at a page not told that. */
+export const projectKey = (what: string, { project: { dir, owner, name } }: Pick<State, 'project'>): string =>
+  `picreation.${what}:${dir || JSON.stringify([owner, name])}`
+
+/** Keeps the episode and cuts open on this device for each project. */
+export const keepOpened = (store: Store, storage: DeviceStorage): void =>
+  keep(store, storage, projectKey('opened', store.state), 'opened', (kept) => openedSchema.safeParse(kept).data)
 
 /**
  * Whether what the sample board's pictures lack waits to be told: on the page that opened it, until a card of it is
@@ -670,6 +696,7 @@ export async function connect(options: { imported?: boolean } = {}): Promise<Sto
   }
   const ready = new Store(session, updates)
   keepFolds(ready, localStorage)
+  keepOpened(ready, localStorage)
   void restoreBackground(ready).catch((error: unknown) => console.warn('[background] could not restore device background:', error))
   for (const update of early) ready.update(update)
   ready.set(earlySlices)

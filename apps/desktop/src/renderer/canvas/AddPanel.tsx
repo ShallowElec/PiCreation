@@ -4,7 +4,7 @@
  */
 import { newPictureRecipe } from '@picreation/kernel/shared/standing'
 import { placeOf } from '@picreation/kernel/shared/image'
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { failed } from '../actions'
 import { api } from '../bridge'
 import * as icon from '../icons'
@@ -48,14 +48,15 @@ const RUNS_ON: Record<NonNullable<AddRow['runsOn']>, { name: string; Icon: () =>
 
 /**
  * `at` (on the canvas's screen) moved in as far as a box of `size` needs to stay `GAP` inside `room`, which starts at
- * the screen's corner unless it says where.
+ * the screen's corner unless it says where. A box too wide for the room, as in a phone's window, reaches out of it on
+ * the left, over the toolbar's edge, rather than past the window's right one.
  */
 export const inside = (
   at: Point,
   size: { w: number; h: number },
   { x = 0, y = 0, w, h }: { x?: number; y?: number; w: number; h: number },
 ): Point => ({
-  x: Math.max(x + GAP, Math.min(at.x, x + w - size.w - GAP)),
+  x: Math.min(Math.max(at.x, x + GAP), x + w - size.w - GAP),
   y: Math.max(y + GAP, Math.min(at.y, y + h - size.h - GAP)),
 })
 
@@ -112,6 +113,26 @@ export function panelSpot(at: Point, room: Rect, source: Rect | null | undefined
     }).p
 }
 
+/**
+ * Where the panel, `h` tall, goes when a control asked for it (its top-left corner): `by` is that control's box on
+ * screen, or the empty one where a right-click menu stood. Under it, else over it, else at its level beside both it and
+ * `source`, the card it is asked for, on the nearer side: the first of these in `room` that leaves both in sight, or,
+ * where the card leaves no room for that, the control.
+ */
+function panelBy(by: Rect, h: number, room: Rect, source: Rect | null | undefined): Point {
+  const size = { w: PANEL.w, h }
+  const y = by.y + by.h + GAP
+  const far = (x: number) => Math.abs(x + (PANEL.w - by.w) / 2 - by.x)
+  // Zoomed out, a card is narrower than the toolbar over it.
+  const sides = source
+    ? [Math.max(source.x + source.w, by.x + by.w) + GAP, Math.min(source.x, by.x) - GAP - PANEL.w].sort((a, b) => far(a) - far(b))
+    : []
+  const spots = [{ x: by.x, y }, { x: by.x, y: by.y - GAP - h }, ...sides.map((x) => ({ x, y }))].map((p) => inside(p, size, room))
+  const leaves = (r: Rect) => (p: Point) => !intersects({ ...p, ...size }, r)
+  const seen = spots.filter(leaves(by))
+  return (source && seen.find(leaves(source))) ?? seen[0] ?? spots[0]!
+}
+
 /** Closes on a press anywhere outside `ref`'s element, and holds the canvas's keys while open. */
 function useDismiss(ref: { current: HTMLElement | null }, close: () => void) {
   useEffect(() => holdModal('add'), [])
@@ -125,13 +146,15 @@ function useDismiss(ref: { current: HTMLElement | null }, close: () => void) {
 }
 
 /**
- * The add panel opened `from` somewhere, at `at` on the canvas's screen, kept in `room` there, the part the inspector
- * leaves. On a drop from a picture, each model row carries its own input role.
+ * The add panel opened `from` somewhere, at `at` on the canvas's screen, or by `by`, the box there of what asked for it
+ * (`panelBy`), kept in `room` there, the part the inspector leaves. On a drop from a picture, each model row carries its
+ * own input role.
  */
 export function AddPanel({
   store,
   from,
   at,
+  by,
   room,
   source,
   others,
@@ -144,6 +167,7 @@ export function AddPanel({
   store: Store
   from: AddFrom
   at: Point
+  by?: Rect | undefined
   room: Rect
   /** Where the card it was opened from is drawn on the screen, with its controls, which the preview keeps off. */
   source?: Rect | null
@@ -185,7 +209,16 @@ export function AddPanel({
   const ref = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLInputElement>(null)
   const activeRow = useRef<HTMLButtonElement>(null)
+  // What had the keyboard's focus as it opened, as the button that asked for it: its field takes the focus from there.
+  const [before] = useState(() => document.activeElement as HTMLElement | null)
   useDismiss(ref, close)
+  // Its greatest height so far: over the control that asked, its foot stands right at it, and a search that shortens its
+  // list does not move it.
+  const [tall, setTall] = useState(0)
+  useLayoutEffect(() => {
+    const h = ref.current?.offsetHeight ?? 0
+    if (h > tall) setTall(h)
+  }, [shown, asking, tall])
   // In braces: Chromium's scrollIntoView now returns a promise, which React would take for the effect's cleanup.
   useEffect(() => {
     activeRow.current?.scrollIntoView({ block: 'nearest' })
@@ -211,11 +244,14 @@ export function AddPanel({
       e.preventDefault()
       if (current) setQuery(current.name)
     } else if (e.key === 'Escape') {
-      // One step out at a time: the words typed, then the chip, then the panel.
+      // One step out at a time: the words typed, then the chip, then the panel, which gives the focus back.
       e.stopPropagation()
       if (query) setQuery('')
       else if (category !== 'all') setCategory('all')
-      else close()
+      else {
+        close()
+        before?.focus({ preventScroll: true })
+      }
     }
   }
   const narrow = (next: () => void) => {
@@ -224,7 +260,7 @@ export function AddPanel({
   }
 
   // Only a wire's end is a point to keep clear; elsewhere `at` is where the panel's corner was asked to be.
-  const box = from.from === 'output' ? panelSpot(at, room, source, others) : inside(at, PANEL, room)
+  const box = by ? panelBy(by, tall, room, source) : from.from === 'output' ? panelSpot(at, room, source, others) : inside(at, PANEL, room)
   const requested = asking && rows.find((row) => row.key === asking)
   if (requested && requested.action.do === 'picture' && requested.action.model && (requested.places || saving)) {
     const id = requested.action.model

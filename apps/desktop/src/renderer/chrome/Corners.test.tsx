@@ -2,6 +2,7 @@ import type { Receipt } from '@picreation/kernel/shared/agent'
 import type { ImportReport, RunState, Session } from '@picreation/kernel/shared/api'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import { APP_COMMANDS, APP_MENUS } from '@picreation/kernel/shared/appContributions'
+import { COLAB_LANE } from '@picreation/kernel/shared/calls/colab'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -281,10 +282,17 @@ it('a failed run’s queue row offers 重试 and 移除 as icon buttons, each na
   expect(page.text()).not.toMatch(/重试|移除/)
 })
 
+it('a failed task on Google Colab offers 移除 in its queue row but no 重试, which would run the card’s own recipe', async () => {
+  const page = queued(1, { node: 'n1', state: 'failed', kind: 'generate', message: '网络已断开，请重试', lane: COLAB_LANE })
+  await page.click('队列：1 项失败')
+  expect(page.said().filter((b) => b === '重试' || b === '移除')).toEqual(['移除'])
+})
+
 const here: RunState = { node: 'n1', state: 'running', kind: 'generate', progress: 0.5 }
 it.each<[string, RunState, boolean, string]>([
   ['on this computer’s GPU', here, false, '这台电脑的显卡'],
   ['on the server’s GPU, on a server’s page, not the member’s computer', here, true, '服务器的显卡'],
+  ['on Google Colab', { node: 'n1', state: 'queued', kind: 'generate', lane: COLAB_LANE }, false, 'Google Colab'],
   [
     'at a platform, by its name',
     { node: 'n1', state: 'queued', kind: 'generate', lane: { id: 'cloud:g', slots: 2 } },
@@ -613,6 +621,17 @@ it('returns to the Projects Home page from the visible 项目 button and hides c
   expect(store?.state.home).toBe(true)
   expect(page.said().some((name) => name.startsWith('添加'))).toBe(false)
   expect(page.said()).not.toContain('剧本')
+})
+
+it('offers no other page until the camera is back from the projects', async () => {
+  let store: Store | undefined
+  const page = rail('canvas', {}, (s) => (store = s))
+  const flying = (library: boolean) => page.settle(() => store?.set({ focus: { ...store.state.focus, library } }))
+  const offered = () => page.said().filter((name) => name === '项目' || name === '剧本')
+  await flying(true)
+  const before = offered()
+  await flying(false)
+  expect([before, offered()]).toEqual([[], ['项目', '剧本']])
 })
 
 it('switches to 剧本 from the canvas view tabs and hides canvas-only clusters while keeping the corner star', async () => {

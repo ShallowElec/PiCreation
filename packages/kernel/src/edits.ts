@@ -14,7 +14,7 @@ export interface Bitmap {
 }
 
 export interface Codec {
-  /** Decodes a picture file. */
+  /** Decodes a picture file as it shows: a camera held upright stores its pictures on their side, with how to turn them. */
   read(path: string): Promise<Bitmap>
   /** Encodes as PNG. */
   encode(bitmap: Bitmap): Promise<Uint8Array>

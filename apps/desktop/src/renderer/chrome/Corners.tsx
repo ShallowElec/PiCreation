@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
+import { onColab } from '@picreation/kernel/shared/calls/colab'
 import { money, readImage, runnableModels } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import type { RunState } from '@picreation/kernel/shared/api'
@@ -109,6 +110,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const workspace = useStore(store, (s) => s.workspace)
   const inStory = workspace !== 'canvas'
   const library = useStore(store, (s) => s.library)
+  // On the way back from the projects the camera is still theirs, and a canvas left before it has landed would keep it.
+  const inLibrary = useStore(store, (s) => s.library || s.focus.library)
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
   const history = useStore(store, (s) => s.history)
   const open = useView(view, (v) => v.open !== null)
@@ -242,13 +245,13 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     undo: {
       label: history.undo ? `撤销「${history.undo}」 ${keyOf('undo')}` : '撤销',
       icon: <icon.Undo />,
-      onClick: () => void act.undo(),
+      onClick: () => void act.undo(store),
       disabled: !history.undo,
     },
     redo: {
       label: history.redo ? `重做「${history.redo}」 ${keyOf('redo')}` : '重做',
       icon: <icon.Redo />,
-      onClick: () => void act.redo(),
+      onClick: () => void act.redo(store),
       disabled: !history.redo,
     },
     search: { label: `搜索 ${keyOf('search')}`, icon: <icon.Search />, onClick: () => toggle('search'), on: panel === 'search' },
@@ -386,7 +389,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const lib = homes('project')[0]
   const back = lib?.onClick ? { label: lib.label, onClick: lib.onClick } : null
   const goHome =
-    mayOwn && !library
+    mayOwn && !inLibrary
       ? () => {
           setPanel(null)
           store.set({ home: true, library: false, workspace: 'canvas', storyAt: null })
@@ -556,7 +559,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
           ) : (
             !edited && <ProjectCluster store={store} back={back} onHome={goHome} />
           )}
-          {!covered && !open && !edited && !library && (
+          {!covered && !open && !edited && !inLibrary && (
             <WorkspaceTabs store={store} floating active="canvas" onSelect={(next) => store.set({ workspace: next, storyAt: null })} />
           )}
           <PeopleCluster store={store} people={homes('people')[0]?.label ?? null} />
@@ -657,7 +660,7 @@ const UNNAMED = '未命名'
  * One run in the queue: its picture, what it does, as its card says it (`phaseOf`), how many pictures it makes, what it
  * costs, where it runs and its place in that place's queue, and the action that ends it. A failure says it as the card
  * does, naming the edit step it stopped on (`useFailure`); one on a step that still cannot run offers 编辑 on that step
- * in place of 重试, which would stop on it again.
+ * in place of 重试, which would stop on it again. One on Google Colab offers none, as it was not of the card's recipe.
  */
 function QueueRow({
   store,
@@ -693,7 +696,7 @@ function QueueRow({
           ? '已暂停'
           : '排队中'
   const stopped = r.state === 'failed' && r.kind === 'steps' ? failure?.step : undefined
-  const retry = r.state === 'failed' && !(stopped !== undefined && (failure?.stuck || failure?.checking))
+  const retry = r.state === 'failed' && !onColab(r) && !(stopped !== undefined && (failure?.stuck || failure?.checking))
   // A run the app was closed on did not fail: no failure's colour or badge, and making it again is no retry.
   const bad = r.state === 'failed' && !r.interrupted
   return (

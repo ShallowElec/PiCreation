@@ -1,18 +1,24 @@
 {
   "schemaVersion": 2,
   "id": "picreation.comfyui",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "license": "Apache-2.0",
   "name": "ComfyUI",
   "description": "运行 ComfyUI 工作流，可以连接已在运行的 ComfyUI 或由 PiCreation 安装一份，要用 ComfyUI 的节点和工作流时选它。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-comfyui",
-  "engines": { "@picreation/plugin-api": "^0.7.1" },
+  "engines": { "@picreation/plugin-api": "^0.7.3" },
   "host": "host/index.ts",
   "contributes": {
     "backends": [{ "id": "comfyui", "name": "ComfyUI", "components": ["uv", "python", "ffmpeg"] }],
     "importers": [
-      { "id": "comfyui-workflow", "name": "ComfyUI 工作流", "mime": ["image/png", "image/webp", "application/json"], "order": 0.5 }
+      {
+        "id": "comfyui-workflow",
+        "name": "ComfyUI 工作流",
+        "mime": ["image/png", "image/webp", "application/json"],
+        "order": 0.5,
+        "keeps": true
+      }
     ],
     "pythonEnvs": [
       {

@@ -1,5 +1,5 @@
 import type { Session } from '@picreation/kernel/shared/api'
-import { STORY } from '@picreation/kernel/shared/story'
+import { filmId, type FilmEdit } from '@picreation/kernel/shared/film'
 import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
@@ -17,6 +17,10 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+const STORY = filmId('story', 'episode-1')
+/** The script and shots a save stores. */
+const planOf = (args: unknown) => (args as FilmEdit).put[0]!.params as unknown as StoryDraft
+
 function open() {
   const store = new Store(
     {
@@ -32,7 +36,7 @@ function open() {
   )
   function broadcast(plan: StoryDraft) {
     const rev = store.state.rev + 1
-    const record = { id: STORY, type: STORY, position: { x: 0, y: 0 }, params: plan }
+    const record = { id: STORY, type: 'story', position: { x: 0, y: 0 }, params: plan }
     store.set({ doc: { ...store.state.doc, nodes: { ...store.state.doc.nodes, [STORY]: record } }, rev })
     return { ok: true, rev, result: null } as const
   }
@@ -48,7 +52,7 @@ function open() {
 it('autosaves a burst of edits to the project without making cards, preserving even blank lines and unnumbered shots', async () => {
   vi.useFakeTimers()
   const { store, broadcast, read } = open()
-  const save = vi.spyOn(api, 'execute').mockImplementation(async ({ args }) => broadcast(args as StoryDraft))
+  const save = vi.spyOn(api, 'execute').mockImplementation(async ({ args }) => broadcast(planOf(args)))
   const plan = { title: '', script: '  潮声。\n\n远处是灯塔。\n', shots: [newShot({ action: '潮声。' })] }
   act(() => {
     read().change({ ...plan, script: '潮' })
@@ -57,7 +61,8 @@ it('autosaves a burst of edits to the project without making cards, preserving e
   await act(async () => {
     await vi.advanceTimersByTimeAsync(500)
   })
-  expect(save).toHaveBeenCalledExactlyOnceWith({ command: 'story.save', args: plan, documentId: 'opening', baseRev: 0 })
+  const args = { put: [{ id: STORY, params: plan }], remove: [] }
+  expect(save).toHaveBeenCalledExactlyOnceWith({ command: 'film.save', args, documentId: 'opening', baseRev: 0 })
   expect(Object.keys(store.state.doc.nodes)).toEqual([STORY])
   expect(read().status).toBe('saved')
   act(() => {
@@ -74,7 +79,7 @@ it('waits for edits typed during a save before leaving, even when navigation flu
   })
   const writes = vi.spyOn(api, 'execute').mockImplementation(async ({ args }) => {
     await pending
-    return broadcast(args as StoryDraft)
+    return broadcast(planOf(args))
   })
   await act(async () => {
     read().change({ ...read().plan, script: '潮声' })
@@ -108,7 +113,7 @@ it('keeps the local draft on conflict until the author explicitly loads the proj
 
 it('retains disconnected edits and retries them when the project is available again', async () => {
   const { store, broadcast, read } = open()
-  vi.spyOn(api, 'execute').mockImplementation(async ({ args }) => broadcast(args as StoryDraft))
+  vi.spyOn(api, 'execute').mockImplementation(async ({ args }) => broadcast(planOf(args)))
   await act(async () => {
     store.set({ online: false })
     read().change({ ...read().plan, script: '尚未保存' })
@@ -150,7 +155,7 @@ it('adds only missing cards, keeps their board numbers and leaves a previous pro
   )
   expect(read().plan.shots).toEqual([first, second])
   act(() => {
-    store.set({ doc: { nodes: { story: store.state.doc.nodes[STORY]! }, edges: {} } })
+    store.set({ doc: { nodes: { [STORY]: store.state.doc.nodes[STORY]! }, edges: {} } })
   })
   expect(read().linked(first.id)).toBeUndefined()
 })
@@ -167,4 +172,20 @@ it('unlocks the editor if the connection drops between a save reply and its broa
   })
   expect(read().status).toBe('error')
   expect(read().plan.script).toBe('未收到回传')
+})
+
+it('keeps what was typed on screen when an undo opens another episode, and shows that one once it is saved', async () => {
+  const { store, broadcast, read } = open()
+  vi.spyOn(api, 'execute').mockImplementation(async ({ args }) => broadcast(planOf(args)))
+  const second = { id: 'story/episode-2', type: 'story', position: { x: 0, y: 0 }, params: { title: '', script: '第二集', shots: [] } }
+  act(() => {
+    read().change({ ...read().plan, script: '还没保存' })
+    store.set({ doc: { nodes: { [second.id]: second }, edges: {} }, opened: { episode: 'episode-2', cuts: {} } })
+  })
+  expect([read().film.activeEpisode, read().plan.script]).toEqual(['episode-1', '还没保存'])
+  await act(async () => {
+    expect(await read().flush()).toBe(true)
+  })
+  expect(store.state.doc.nodes[STORY]?.params['script']).toBe('还没保存')
+  expect([read().film.activeEpisode, read().plan.script]).toEqual(['episode-2', '第二集'])
 })

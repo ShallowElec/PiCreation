@@ -24,7 +24,16 @@ const BILLING: MachineInfo = {
   models: 0,
 }
 
-const NOTHING: Reliance = { tokens: [], remote: false, machines: [], runs: [], turns: 0, film: null, downloads: [] }
+const NOTHING: Reliance = {
+  tokens: [],
+  remote: false,
+  machines: [],
+  colab: { held: [], pending: [] },
+  runs: [],
+  turns: 0,
+  film: null,
+  downloads: [],
+}
 
 /** The kernel with the window on a server, or on 本机 once `back` is called; what it was told to do. */
 function kernel(reliance: Reliance | Error) {
@@ -55,6 +64,8 @@ it.each<[string, Reliance | Error, boolean]>([
   ['keeps running when an external agent is', { ...NOTHING, tokens: [token('agent', ['view', 'edit', 'run'])] }, false],
   ['keeps running while remote access is on', { ...NOTHING, remote: true }, false],
   ['keeps running while a machine would go on billing without it', { ...NOTHING, machines: [BILLING] }, false],
+  ['keeps running while a GPU of Google Colab was not given back', { ...NOTHING, colab: { held: [], pending: [{ id: 'job-1' }] } }, false],
+  ['keeps running while it cannot tell of such a GPU', { ...NOTHING, colab: { held: [], pending: [], unread: '无法读取任务记录' } }, false],
   ['keeps running while a generation is queued', { ...NOTHING, runs: [{ state: 'queued' }] }, false],
   ['keeps running while a generation runs', { ...NOTHING, runs: [{ state: 'running' }] }, false],
   ['stops when the only generation failed', { ...NOTHING, runs: [{ state: 'failed' }] }, true],
@@ -98,4 +109,11 @@ it('leaves the kernel running when the window came back to 本机 while it was a
   answer(NOTHING)
   await Promise.all([settling, running])
   expect(did).toEqual([])
+})
+
+it('starts again after it was stopped for an update that could not be installed, whatever relies on it', async () => {
+  const { local, did } = kernel({ ...NOTHING, remote: true })
+  await local.stop()
+  await local.run()
+  expect(did).toEqual(['stop', 'start'])
 })
