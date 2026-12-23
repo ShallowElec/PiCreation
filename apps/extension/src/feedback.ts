@@ -30,7 +30,7 @@ function consent(root: HTMLElement, view: FeedbackView, change: (value: boolean)
 }
 
 /** Read the grant in parallel with the lookup. A choice made later cannot retroactively authorise this lookup. */
-export function sharing(paired: Pairing, root?: HTMLElement) {
+export function sharing(paired: Pairing, root?: HTMLElement, kind: 'extension_failed' | 'extension_queue_failed' = 'extension_failed') {
   const { feedback } = kernel(paired)
   function show(view: FeedbackView) {
     if (!root) return
@@ -54,7 +54,7 @@ export function sharing(paired: Pairing, root?: HTMLElement) {
   )
   return () =>
     void grant.then((lease) => {
-      if (lease) void feedback({ action: 'failure', kind: 'extension_failed', lease }).catch(() => undefined)
+      if (lease) void feedback({ action: 'failure', kind, lease }).catch(() => undefined)
     })
 }
 

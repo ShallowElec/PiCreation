@@ -14,6 +14,7 @@ import { KeptRuns, type KeptRun } from './keptRuns'
 import { Ledger } from './ledger'
 import { LOCK } from './lock'
 import { Project } from './project'
+import { ModelLibrary } from './modelLibrary'
 import { Session } from './session'
 import { Shares } from './shares'
 import type { Channel, Session as SessionInfo } from './shared/api'
@@ -1053,7 +1054,7 @@ describe('a picture waiting on the models it names', () => {
    * A kernel whose backend offers model Base and LoRA Ink once its plugin's command land has run, as once their files
    * have downloaded; resolves once the plugin runs.
    */
-  async function withLanding(dir: string) {
+  async function withLanding(dir: string, code?: string) {
     const manifest = {
       schemaVersion: 2,
       id: 'test.lands',
@@ -1079,7 +1080,7 @@ describe('a picture waiting on the models it names', () => {
           controls: [],
         }),
         onCatalog: (listener) => { listeners.add(listener); return () => listeners.delete(listener) },
-        generate: async () => { throw new Error('不出图') },
+        generate: async () => { throw Object.assign(new Error('不出图'), { code: ${JSON.stringify(code)} }) },
       })
       context.commands.register('land', () => { landed = true; for (const listener of listeners) listener() })
     }`
@@ -1107,8 +1108,11 @@ describe('a picture waiting on the models it names', () => {
     await offered
   }
 
-  async function create(kernel: Kernel): Promise<string> {
-    const recipe = { ...newPictureRecipe(defaultSettings([]), (await kernel.session()).backend), model: 'Base', refs }
+  async function create(kernel: Kernel, ready = false): Promise<string> {
+    const { backend } = await kernel.session()
+    const recipe = ready
+      ? fitRecipe(defaultRecipe({ model: 'base', tier: 'high', width: 512, height: 512, count: 1 }, backend, 'private-canary'), backend)
+      : { ...newPictureRecipe(defaultSettings([]), backend), model: 'Base', refs }
     const params = { name: '灯塔', recipe, results: [], current: 0, size: 100, steps: [], outputs: {} }
     const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
     if (!outcome.ok) throw new Error(outcome.message)
@@ -1116,6 +1120,31 @@ describe('a picture waiting on the models it names', () => {
   }
 
   const recipeOf = async (kernel: Kernel, id: string) => readImage((await kernel.session()).document.nodes[id])?.recipe
+
+  it.each([
+    ['incompatible_tier', 'generation_incompatible_tier'],
+    ['out_of_memory', 'generation_out_of_memory'],
+    ['invalid_argument', undefined],
+  ])('reports the terminal generation category for %s without sending the prompt or plugin error', async (code, kind) => {
+    const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+    const reports = collectDiagnostics()
+    const kernel = await withLanding(dir, code)
+    try {
+      await land(kernel)
+      const id = await create(kernel, true)
+      await kernel.admin('feedback', [{ action: 'consent', enabled: false, kernel: true }])
+      await kernel.run([id])
+      const result = await sessionOnce(kernel, 'runs', ({ runs }) => runs.some((r) => r.node === id && r.state === 'failed'))
+      expect(result.runs).toMatchObject([{ state: 'failed', code }])
+      expect(reports.map((report) => JSON.parse(report).error.kind)).toEqual(kind ? [kind] : [])
+      expect(reports.join('')).not.toMatch(/不出图|灯塔|test.lands|private-canary/)
+    } finally {
+      await kernel.close()
+      vi.unstubAllGlobals()
+      vi.unstubAllEnvs()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
 
   it('takes the model and LoRA in place once the backend offers their files, as no step to undo', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
@@ -1538,8 +1567,7 @@ describe('a plugin command', () => {
   })
 })
 
-it('keeps a failed save visible to the user and reports just its category under the original kernel grant', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+function collectDiagnostics() {
   vi.stubEnv('SHITFIND_PROJECT_KEY', 'pk_test')
   const reports: string[] = []
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
@@ -1547,6 +1575,12 @@ it('keeps a failed save visible to the user and reports just its category under 
     reports.push(String(init.body))
     return Response.json({ accepted: true, deduplicated: false, id: '019b0eee-4c51-7134-b004-82d41f60c394' }, { status: 202 })
   })
+  return reports
+}
+
+it('keeps a failed save visible to the user and reports just its category under the original kernel grant', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const reports = collectDiagnostics()
   const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
   const choose = (enabled: boolean) => kernel.admin('feedback', [{ action: 'consent', enabled: false, kernel: enabled }])
   const save = async () => {
@@ -1575,6 +1609,29 @@ it('keeps a failed save visible to the user and reports just its category under 
     await choose(false)
     await save()
     expect(reports).toHaveLength(1)
+  } finally {
+    await kernel.close()
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('reports failed model indexing and project export without including local paths or expected refusals', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const reports = collectDiagnostics()
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
+  try {
+    await kernel.admin('feedback', [{ action: 'consent', enabled: false, kernel: true }])
+    const file = join(dir, 'private-model.safetensors')
+    await expect(kernel.importModels([file])).rejects.toThrow()
+    expect(reports).toHaveLength(0)
+    await writeFile(file, '')
+    vi.spyOn(ModelLibrary.prototype, 'rescan').mockRejectedValueOnce(new Error('private-model-index'))
+    await expect(kernel.importModels([file])).rejects.toThrow('private-model-index')
+    await expect(kernel.exportProject({ folder: file })).rejects.toThrow()
+    expect(reports.map((report) => JSON.parse(report).error.kind)).toEqual(['model_import_failed', 'export_failed'])
+    expect(reports.join('')).not.toMatch(/private-model|picreation-kernel-/)
   } finally {
     await kernel.close()
     vi.unstubAllGlobals()

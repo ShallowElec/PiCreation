@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { access, chmod, mkdir, mkdtemp, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Manifest } from '@picreation/plugin-api'
 import { APP_MANIFEST } from './appManifest'
 import type { ComponentInfo } from './shared/api'
@@ -393,7 +393,9 @@ describe('Components', () => {
     it('installs Python from the next source when uv cannot get the build it wants from the first', async () => {
       const net = fakeNet({}, { envs: { 'python-build-standalone': [NJU, NPM, ORIGIN] } })
       const components = new Components(root, net, () => {}, appOnly, uvMachine([NPM], 'error: 404 Not Found'))
-      await components.install('python')
+      const failed = vi.fn()
+      await components.install('python', failed)
+      expect(failed).not.toHaveBeenCalled()
       expect(installs()).toEqual([NJU.env, NPM.env])
       expect(components.list().find((c) => c.id === 'python')).toMatchObject({ state: 'installed' })
     })
@@ -407,7 +409,11 @@ describe('Components', () => {
       const net = fakeNet({}, { envs: { 'python-build-standalone': [NJU, ORIGIN] } })
       const components = new Components(root, net, () => {}, appOnly, uvMachine([], said))
       const problem = 'uv 无法从「官方」安装 Python 3.12：Caused by: failed to rename `cpython-3.12.16`'
-      await expect(components.install('python')).rejects.toMatchObject({ code: 'unavailable', message: `「Python」没有装好：${problem}` })
+      const failed = vi.fn()
+      const installation = components.install('python', failed)
+      expect(components.install('python', failed)).toBe(installation)
+      await expect(installation).rejects.toMatchObject({ code: 'unavailable', message: `「Python」没有装好：${problem}` })
+      expect(failed).toHaveBeenCalledTimes(1)
       expect(installs()).toEqual([NJU.env, ORIGIN.env])
       expect(components.list().find((c) => c.id === 'python')).toMatchObject({ state: 'failed', problem })
     })

@@ -86,7 +86,7 @@ export function FeedbackPrompt({ store }: { store: Store }) {
           {view.kernel !== undefined && (
             <label>
               <input type="checkbox" checked={kernel} onChange={(event) => setKernel(event.currentTarget.checked)} />
-              内核保存、引擎生成和插件停用的故障摘要
+              分享模型导入与下载、引擎安装与运行、生成、保存、导出和插件异常停用的故障摘要
             </label>
           )}
           {view.crash !== undefined && (
@@ -190,7 +190,7 @@ export function FeedbackSettings({ store }: { store: Store }) {
       </Group>
     )
   return (
-    <Group title="帮助与反馈" note="故障摘要会先在本机脱敏。敏感数据、项目内容和原始日志不会上传。">
+    <Group title="帮助与反馈" note="确认后，反馈将发送到 shitfind.com。故障摘要只含固定分类，不会上传敏感数据、项目内容或原始日志。">
       <FeedbackConsent view={view} call={call} />
       <ManualFeedback view={view} call={call} />
       <Recovery view={view} call={call} />
@@ -215,7 +215,7 @@ function FeedbackConsent({ view, call }: { view: FeedbackView; call: ReturnType<
     }).catch(act.failed)
   return (
     <>
-      <Row label="分享故障诊断" note="只发送固定错误类别、失败阶段、耗时和重试次数。">
+      <Row label="分享故障诊断" note="只发送应用版本、使用端、固定错误类别、失败阶段及可用的耗时和重试次数。">
         <input
           aria-label="分享故障诊断"
           type="checkbox"
@@ -224,7 +224,7 @@ function FeedbackConsent({ view, call }: { view: FeedbackView; call: ReturnType<
         />
       </Row>
       {view.kernel !== undefined && (
-        <Row label="内核和运行时" note="生成或保存失败、插件反复退出被停用时发送摘要。">
+        <Row label="内核和运行时" note="分享模型导入与下载、引擎安装与运行、生成、保存、导出和插件异常停用的故障摘要。">
           <input
             aria-label="内核和运行时"
             type="checkbox"
@@ -313,7 +313,7 @@ function ManualFeedback({ view, call }: { view: FeedbackView; call: ReturnType<t
             setMessage(event.currentTarget.value)
             changed()
           }}
-          placeholder="描述你遇到的问题或建议"
+          placeholder="描述你遇到的问题或建议，请勿粘贴密钥、提示词或项目内容"
         />
         <div className="feedback-choices">
           <label>
@@ -350,7 +350,7 @@ function ManualFeedback({ view, call }: { view: FeedbackView; call: ReturnType<t
                 changed()
               }}
             />{' '}
-            最近固定操作
+            最近失败的操作
           </label>
         </div>
         {sent && <p role="status">反馈已提交，感谢你的分享。可在下方查看处理状态和回复。</p>}

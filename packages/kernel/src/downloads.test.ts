@@ -123,9 +123,11 @@ async function open(
     settings: () => ({ proxy: '', bandwidth: 0, parallel: 2, ...settings }),
     error: () => {},
   })
+  const failed = vi.fn()
   const queue = new Downloads(
     join(dir, 'downloads.json'),
     {
+      downloading: () => failed,
       changed: (list) => {
         for (const w of waits.filter((w) => w.test(list))) {
           waits.splice(waits.indexOf(w), 1)
@@ -149,7 +151,7 @@ async function open(
   await queue.load()
   const until = (test: (list: DownloadInfo[]) => boolean) =>
     test(queue.list()) ? Promise.resolve() : new Promise<void>((resolve) => waits.push({ test, resolve }))
-  return { queue, until, served, deleted }
+  return { queue, until, served, deleted, failed }
 }
 
 const viaMirror: MirrorSettings = { mirrors: 'auto', picks: { site: 'm' } }
@@ -316,7 +318,7 @@ describe('Downloads', () => {
 
   it('deletes what a cancelled download had, and says so to whoever waits for it', async () => {
     hold = true
-    const { queue, until } = await open()
+    const { queue, until, failed } = await open()
     const id = queue.add('test', request('lora.safetensors'))
     await until((list) => list[0]!.bytes >= CHUNK)
     const waiting = queue.finished(id)
@@ -324,12 +326,14 @@ describe('Downloads', () => {
     await expect(waiting).rejects.toThrow()
     expect(queue.list()[0]!.state).toBe('cancelled')
     await expect(stat(join(dir, 'lora.safetensors.part'))).rejects.toThrow()
+    expect(failed).not.toHaveBeenCalled()
   })
 
   it('fails a download whose checksum is wrong, saying why', async () => {
-    const { queue } = await open()
+    const { queue, failed } = await open()
     const id = queue.add('test', request('bad.safetensors', { sha256: 'f'.repeat(64) }))
     await expect(queue.finished(id)).rejects.toThrow('校验失败')
+    expect(failed).toHaveBeenCalledTimes(1)
     expect(queue.list()[0]).toMatchObject({ state: 'failed', problem: expect.stringContaining('校验失败') })
   })
 

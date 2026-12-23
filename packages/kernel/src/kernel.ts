@@ -703,6 +703,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   )
   // The uv cache sits by the environments on one disk, so uv links each package into every environment that has it.
   const envs = new PythonEnvs({
+    installing: () => feedback.onFailure('install_failed'),
     root: join(dataDir, 'envs'),
     cache: join(dataDir, 'components', 'uv-cache'),
     // A system Python of another version than the lock is made for cannot build it, so the app's own is used then.
@@ -742,7 +743,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     (message) => logs.add('kernel', 'warn', message),
     contributions,
     (folder) => queue.pending(folder),
-    { folders: !clientOf },
+    { folders: !clientOf, importing: () => feedback.onFailure('model_import_failed') },
   )
   const updates = new SiteUpdates({
     file: join(dataDir, 'site-updates.json'),
@@ -755,6 +756,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const queue = new Downloads(
     join(dataDir, 'downloads.json'),
     {
+      downloading: () => feedback.onFailure('download_failed'),
       changed: (list) => {
         emit('downloads', downloads())
         plugins.downloads(list)
@@ -863,6 +865,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     return keptSources.into(current().project, account, model, plugins)
   }
   const processes = new ProcessSupervisor({
+    supervised: (program) => feedback.watchRuntime(program),
     log: (source, level, message) => logs.add(source, level, message),
     net: network,
     components,
@@ -1242,7 +1245,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     listen && ((host, port, tls) => listen(kernel, host, port, tls, true, true)),
     LAN_SHARE,
   )
-  const prepared = new PreparedDownloads(base)
+  const prepared = new PreparedDownloads(base, feedback)
   const thumbnailAt = thumbnails(join(dataDir, 'thumbs'))
   registerReadTools(tools, {
     views,
@@ -1453,13 +1456,16 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     tools.register(tool)
   const collaboration = collaborationRoutes(parts, clients, !gateway && !options.worker ? options.keychain : undefined)
   const colab = colabRoutes(parts, !gateway && !options.worker)
+  const delivery = deliveryRoutes(parts, prepared)
+  const archives = bundleRoutes(parts, prepared)
   const handlers = {
     ...agentRoutes(agent),
     ...documentRoutes(parts, takeNotice),
     ...assetsRoutes(parts),
     ...projectRoutes(parts),
     ...runtimesRoutes(parts),
-    ...bundleRoutes(parts, prepared),
+    ...archives,
+    exportProject: feedback.exportOperation(archives.exportProject),
     ...colab.handlers,
     ...filmRoutes(parts, processes),
     ...backendsRoutes(parts),
@@ -1473,7 +1479,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       { ...parts, clients, sampleBoard: options.sampleBoard },
       { ...siteHandlers, unpack: (archive, by) => unpackProject(parts, archive, by) },
     ),
-    ...deliveryRoutes(parts, prepared),
+    ...delivery,
+    exportPictures: feedback.exportOperation(delivery.exportPictures),
+    saveSheet: feedback.exportOperation(delivery.saveSheet),
+    saveRecipes: feedback.exportOperation(delivery.saveRecipes),
+    prepareDownload: feedback.exportOperation(delivery.prepareDownload),
     ...logsRoutes(parts),
     feedback: (command, ctx) => feedback.handle(command, ctx),
     ...machinesRoutes(parts),

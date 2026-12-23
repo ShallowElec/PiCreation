@@ -37,9 +37,11 @@ const DOWNLOAD_MS = 10 * 60 * 1000
 export class PreparedDownloads {
   readonly #ready = new Map<string, { expires: number } & Download>()
   readonly #base: string
+  readonly #feedback: KernelParts['feedback']
 
   /** `base` is the path the kernel is served under. */
-  constructor(base: string) {
+  constructor(base: string, feedback: KernelParts['feedback']) {
+    this.#feedback = feedback
     this.#base = base
   }
 
@@ -48,7 +50,7 @@ export class PreparedDownloads {
     const now = Date.now()
     for (const [id, d] of this.#ready) if (d.expires < now) this.#ready.delete(id)
     const id = randomUUID()
-    this.#ready.set(id, { ...download, expires: now + DOWNLOAD_MS })
+    this.#ready.set(id, { ...download, send: this.#feedback.exportOperation(download.send), expires: now + DOWNLOAD_MS })
     return `${this.#base}export/${id}/${encodeURIComponent(download.name)}`
   }
 

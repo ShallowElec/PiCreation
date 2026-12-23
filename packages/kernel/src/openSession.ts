@@ -140,8 +140,11 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
           // A run the app was closed on did not fail.
           if (r.state !== 'failed' || r.interrupted || resuming || failed.has(r.node)) continue
           // Expected input refusals, cancellation and restored failures carry no new fault evidence.
-          if (r.code && ['cuda', 'io', 'exited', 'encode', 'no_gpu', 'out_of_memory', 'engine_error'].includes(r.code))
-            generating.get(r.node)?.record('generation_failed')
+          const diagnostic = generating.get(r.node)
+          if (r.kind === 'generate' && r.code === 'incompatible_tier') diagnostic?.record('generation_incompatible_tier')
+          else if (r.code === 'out_of_memory') diagnostic?.record('generation_out_of_memory')
+          else if (r.code && ['cuda', 'io', 'exited', 'encode', 'no_gpu', 'engine_error'].includes(r.code))
+            diagnostic?.record('generation_failed')
           const picture = readImage(session.bus.document.nodes[r.node])?.name || r.node
           // The panel shows it, in the words the card uses.
           logs.add('kernel', 'error', `「${picture}」生成失败：${r.message}`)
@@ -172,7 +175,18 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
     ledger,
     parts.accountNeeded,
   )
-  session.films.listen((job) => emit('filmJob', job))
+  let film: { id: string; grant: ReturnType<typeof parts.feedback.kernel> } | undefined
+  session.films.listen((job) => {
+    if (job.kind === 'export') {
+      if (job.state === 'queued' || job.state === 'running') {
+        if (film?.id !== job.id) film = { id: job.id, grant: parts.feedback.kernel() }
+      } else if (film?.id === job.id) {
+        if (job.state === 'failed') film.grant?.record('export_failed')
+        film = undefined
+      }
+    }
+    emit('filmJob', job)
+  })
   resuming = true
   session.resume()
   resuming = false

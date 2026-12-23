@@ -12,9 +12,10 @@ const status = z.object({
   reply: z.string().refine((text) => Buffer.byteLength(text) <= 2048),
 })
 
-export function feedbackConfig() {
-  const key = process.env['SHITFIND_PROJECT_KEY']
-  const difficulty = process.env['SHITFIND_POW_DIFFICULTY'] ?? '0'
+export function feedbackConfig(env: NodeJS.ProcessEnv) {
+  if (env['SHITFIND_ENDPOINT'] !== undefined && env['SHITFIND_ENDPOINT'] !== endpoint) return
+  const key = env['SHITFIND_PROJECT_KEY']
+  const difficulty = env['SHITFIND_POW_DIFFICULTY'] ?? '0'
   return key && /^pk_[a-zA-Z0-9_-]{1,128}$/.test(key) && ['0', '14', '16', '18'].includes(difficulty)
     ? { key, difficulty: Number(difficulty) }
     : undefined

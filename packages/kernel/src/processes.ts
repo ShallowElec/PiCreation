@@ -220,6 +220,7 @@ export interface ProcessOwner {
 }
 
 export interface ProcessDeps {
+  supervised?(program: SupervisedProcess): void
   log(source: string, level: LogLevel, message: string): void
   /** The proxy, and the variables of the mirror chosen for each upstream (net/service.ts). */
   net: { env(upstreams: string[]): Promise<Record<string, string>> }
@@ -647,6 +648,7 @@ export class ProcessSupervisor {
   supervise(owner: ProcessOwner, handle: string, spec: z.infer<typeof processSpecSchema>): SupervisedProcess {
     const supervised = new SupervisedProcess(spec, new Launcher(this.#deps, owner), () => this.#deps.changed(owner.id), this.#now)
     this.#add(owner.id, handle, supervised)
+    this.#deps.supervised?.(supervised)
     this.#deps.changed(owner.id)
     return supervised
   }

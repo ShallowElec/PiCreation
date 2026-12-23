@@ -276,6 +276,7 @@ export class ModelLibrary {
   #saving = Promise.resolve()
   #closed = false
   readonly #folders: boolean
+  readonly #importing: (() => (() => void) | undefined) | undefined
 
   constructor(
     file: string,
@@ -289,8 +290,9 @@ export class ModelLibrary {
      * With `folders: false`, a library of no folder of its own, as a kernel on a server's worker has: the worker holds
      * the models, and its pages are not told where on the server the kernel keeps its data.
      */
-    { folders = true }: { folders?: boolean } = {},
+    { folders = true, importing }: { folders?: boolean; importing?: () => (() => void) | undefined } = {},
   ) {
+    this.#importing = importing
     this.#folders = folders
     this.#contributions = contributions
     this.#pending = pending
@@ -389,6 +391,7 @@ export class ModelLibrary {
    * how many models it brought in: those it lists from them now and did not before.
    */
   async import(paths: string[], tool?: string): Promise<number> {
+    const failed = this.#importing?.()
     const from = (s: Seen) => paths.some((path) => inside(s.path, path))
     const before = new Set(this.#seen.filter(from).map((s) => s.path))
     for (const path of paths) {
@@ -400,8 +403,13 @@ export class ModelLibrary {
       // A folder imported around ones imported before covers them.
       this.#saved.imports = [...this.#saved.imports.filter((i) => !inside(i.path, path)), { path, ...(kind ? { tool: kind } : {}) }]
     }
-    await this.#save()
-    await this.rescan()
+    try {
+      await this.#save()
+      await this.rescan()
+    } catch (error) {
+      failed?.()
+      throw error
+    }
     return this.#seen.filter((s) => from(s) && !before.has(s.path)).length
   }
 

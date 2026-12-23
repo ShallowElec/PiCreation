@@ -31,6 +31,8 @@ let notes: { id: string; title: string }[]
 let cancelled: number[]
 let captured: { cookie?: string }[]
 let refuse: boolean
+let unavailable: boolean
+let feedback: unknown[][]
 const on: {
   created?: (item: Item) => void
   changed?: (delta: { id: number; filename?: { current?: string } }) => void
@@ -47,6 +49,8 @@ beforeEach(() => {
   cancelled = []
   captured = []
   refuse = false
+  unavailable = false
+  feedback = []
   vi.stubGlobal('chrome', {
     storage: {
       local: {
@@ -72,12 +76,22 @@ beforeEach(() => {
   vi.stubGlobal('fetch', async (input: string, init: RequestInit) => {
     const args = JSON.parse(String(init.body)) as unknown[]
     const path = new URL(input).pathname
+    if (path === '/rpc/feedback') {
+      feedback.push(args)
+      return Response.json(
+        args[0] && (args[0] as { action?: string }).action === 'info'
+          ? { configured: true, enabled: true, lease: 'grant', receipts: [] }
+          : {},
+      )
+    }
     if (path === '/rpc/siteRules') return Response.json([LIBLIB])
     if (path === '/rpc/siteStep') return Response.json(args[1] === PAGE ? { capture: { page: PAGE } } : { none: true })
     captured.push(args[0] as { cookie?: string })
-    return refuse
-      ? Response.json({ error: '模型库中已有同名文件，没有覆盖' }, { status: 409 })
-      : Response.json({ queued: ['d1'], already: [] })
+    return unavailable
+      ? Response.json({ error: '下载服务暂不可用' }, { status: 503 })
+      : refuse
+        ? Response.json({ error: '模型库中已有同名文件，没有覆盖' }, { status: 409 })
+        : Response.json({ queued: ['d1'], already: [] })
   })
   watch()
 })
@@ -125,4 +139,15 @@ it.each([
     { site: 'liblib', page: PAGE, url: START, filename: 'style.safetensors', ...(row.cookie ? { cookie: row.cookie } : {}) },
   ])
   expect(cancelled).toEqual(row.cancelled)
+})
+
+it('reports a background takeover server failure without including its URL or cookie', async () => {
+  items = [download()]
+  unavailable = true
+
+  on.clicked?.('take-over:3')
+  await settled()
+
+  expect(cancelled).toEqual([])
+  expect(feedback).toEqual([[{ action: 'info' }], [{ action: 'failure', lease: 'grant', kind: 'extension_queue_failed' }]])
 })

@@ -327,7 +327,7 @@ export class Components {
    * Downloads it (again, for an update); resolves when done, and rejects when it failed, which the state says too. One
    * called off resolves: it was removed, which whoever removed it knows, or its plugin is gone and it with it.
    */
-  install(id: ComponentId): Promise<void> {
+  install(id: ComponentId, failed?: () => void): Promise<void> {
     if (this.#elsewhere !== undefined) return Promise.reject(new KernelError('unavailable', this.#elsewhere))
     const e = this.#entryOf(id)
     const { runtime, status: s } = e
@@ -357,6 +357,7 @@ export class Components {
         s.problem = messageOf(error)
         console.warn(`[components] ${id} did not install: ${s.problem}`)
         if (abort.signal.aborted) return
+        failed?.()
         const name = this.#plugins.declared().find((d) => d.id === id)?.data.name ?? id
         throw new KernelError('unavailable', `「${name}」没有装好：${s.problem}`)
       })

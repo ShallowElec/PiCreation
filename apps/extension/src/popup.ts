@@ -121,6 +121,7 @@ export async function pairWith(address: string, code: string, prompt?: HTMLEleme
 async function send(view: OfferView, choice: Choice, login?: () => Promise<string | undefined>): Promise<View> {
   const paired = await pairing()
   if (!paired) return { kind: 'pair', address: '' }
+  const failed = sharing(paired, undefined, 'extension_queue_failed')
   return shown(
     paired,
     async () => {
@@ -137,6 +138,7 @@ async function send(view: OfferView, choice: Choice, login?: () => Promise<strin
       return { ...view, offer: { ...view.offer, files }, note: downloadSaid(result) }
     },
     view,
+    failed,
   )
 }
 

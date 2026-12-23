@@ -132,6 +132,13 @@ it.each([
   '写入/home/alice/private.png失败',
   'alice@example.net',
   'access_token=secret',
+  'pc_1234567890abcdef_privateToken',
+  'hf_privateToken',
+  '文件：/workspace/models/private',
+  'file:///Users/private.jpg',
+  '提示词：private content',
+  'data:image/png;base64,secret',
+  'to\u200bken=private',
 ])('rejects unsafe or invalid free text before creating a draft %#', async (message) => {
   await expect(web({ ...draft, message })).rejects.toThrow()
   expect(received).toHaveLength(0)
@@ -171,6 +178,46 @@ it('never starts a collector when the deployment has no project key', async () =
   await expect(service.desktop({ action: 'consent', enabled: true, kernel: true })).rejects.toThrow('尚未配置')
   expect(service.kernel()).toBeUndefined()
   expect(received).toHaveLength(0)
+})
+
+it('loads the local project without granting consent or exposing its key to the client', async () => {
+  service.close()
+  vi.stubEnv('SHITFIND_PROJECT_KEY', undefined)
+  await writeFile(
+    join(dir, 'shitfind.env'),
+    'SHITFIND_ENDPOINT=https://shitfind.com/v1/feedback\nSHITFIND_PROJECT_KEY=pk_file\nSHITFIND_POW_DIFFICULTY=0\n',
+  )
+  service = await Feedback.open(dir, '1.2.3')
+  const info = await service.desktop({ action: 'info' })
+  expect(info).toMatchObject({ configured: true, enabled: null, kernel: null, crash: null })
+  expect(JSON.stringify(info)).not.toContain('pk_file')
+  expect(received).toHaveLength(0)
+  const { preview } = await web(draft)
+  await web({ action: 'send', draft: preview!.draft })
+  expect(received[0]!.key).toBe('pk_file')
+})
+
+it.each(['SHITFIND_ENDPOINT=https://wrong.example', 'SHITFIND_POW_DIFFICULTY=12'])(
+  'refuses invalid project settings in %s',
+  async (setting) => {
+    service.close()
+    vi.stubEnv('SHITFIND_PROJECT_KEY', undefined)
+    await writeFile(join(dir, 'shitfind.env'), 'SHITFIND_PROJECT_KEY=pk_file\n' + setting)
+    service = await Feedback.open(dir, '1.2.3')
+    expect((await web({ action: 'info' })).configured).toBe(false)
+  },
+)
+
+it('does not associate a late export failure with a replacement grant', async () => {
+  const choose = (kernel: boolean) => service.desktop({ action: 'consent', enabled: false, kernel })
+  const file = Promise.withResolvers<void>()
+  await choose(true)
+  const work = service.exportOperation(() => file.promise)()
+  await choose(false)
+  await choose(true)
+  file.reject(new Error('private-path'))
+  await expect(work).rejects.toThrow('private-path')
+  expect(service.kernel()!.evidence(true, true)).toEqual({})
 })
 
 it('only activates a diagnostic grant after the choice has been stored', async () => {

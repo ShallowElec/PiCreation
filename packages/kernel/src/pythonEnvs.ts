@@ -48,6 +48,7 @@ export interface EnvSpec {
 export type Spawner = (command: string, args: string[], env: Record<string, string>) => ChildProcess
 
 export interface EnvDeps {
+  installing?(): (() => void) | undefined
   /** Where the environments live. */
   root: string
   /** uv's cache, shared by every environment and on the same disk as `root`, so uv links files instead of copying. */
@@ -548,7 +549,7 @@ export class PythonEnvs {
         derived = conflict
         return
       }
-      if ((await this.#start(env, false)) !== 'ready') throw new Error(env.problem ?? '已取消')
+      if ((await this.#start(env, false, this.#deps.installing?.())) !== 'ready') throw new Error(env.problem ?? '已取消')
       const held = new Set(keep.map((k) => `${base}+${k}`))
       const others = (parent.pointer.derived ?? []).filter((other) => other !== id)
       parent.pointer.derived = [id, ...others.filter((other, i) => i < DERIVED_KEPT - 1 || held.has(other))]
@@ -632,8 +633,9 @@ export class PythonEnvs {
    */
   async install(plugin: string, id: string): Promise<void> {
     const env = this.#env(plugin, id)
+    const failed = env.installing ? undefined : this.#deps.installing?.()
     env.installing ??= this.#queue(env, async () => {
-      if ((await this.#start(env, false)) === 'failed') throw unbuilt(env)
+      if ((await this.#start(env, false, failed)) === 'failed') throw unbuilt(env)
     }).finally(() => delete env.installing)
     await env.installing
   }
@@ -683,6 +685,7 @@ export class PythonEnvs {
    */
   async repair(plugin: string, id: string): Promise<void> {
     const env = this.#env(plugin, id)
+    const failed = this.#deps.installing?.()
     this.cancel(plugin, id)
     await this.#queue(env, async () => {
       const { active, previous } = env.pointer
@@ -692,9 +695,9 @@ export class PythonEnvs {
       await mkdir(this.#folder(env), { recursive: true })
       await writeJson(this.#pointerFile(env), env.pointer)
       await this.#prune(env)
-      if ((await this.#start(env, false)) !== 'failed') return
+      if ((await this.#start(env, false, undefined)) !== 'failed') return
       console.warn(`[envs] ${plugin}/${id} did not install again; trying once more with --refresh, past uv's cache`)
-      if ((await this.#start(env, true)) === 'failed') throw unbuilt(env)
+      if ((await this.#start(env, true, failed)) === 'failed') throw unbuilt(env)
     })
   }
 
@@ -740,7 +743,7 @@ export class PythonEnvs {
     return turn
   }
 
-  #start(env: Env, refresh: boolean): Promise<Outcome> {
+  #start(env: Env, refresh: boolean, failed: (() => void) | undefined): Promise<Outcome> {
     const job: Job = { child: null, cancelled: false, fraction: 0, phase: '准备', done: Promise.resolve('ready') }
     env.job = job
     delete env.problem
@@ -751,6 +754,7 @@ export class PythonEnvs {
         async (error: unknown): Promise<Outcome> => {
           if (job.dir) await rm(join(this.#folder(env), job.dir), { recursive: true, force: true })
           if (job.cancelled) return 'cancelled'
+          failed?.()
           env.problem = message(error)
           console.warn(`[envs] ${env.plugin}/${env.spec.id} did not install: ${env.problem}`)
           return 'failed'

@@ -314,6 +314,75 @@ it('captures only the terminal upload failure, without filenames or requests, an
   }
 })
 
+it.each([400, 500])('distinguishes a rejected chunk from an unrecoverable gateway failure (%i)', async (status) => {
+  const report = vi.fn()
+  vi.stubGlobal('document', { baseURI: 'http://kernel/p/private/' })
+  vi.stubGlobal('fetch', async (url: string) =>
+    url === 'rpc/session' ? Response.json({ server: {} }) : Response.json({ error: '无法上传' }, { status }),
+  )
+  watchFailures('grant', report)
+  try {
+    await expect(uploadProject(largeFile(3))).rejects.toThrow('无法上传')
+    expect(report).toHaveBeenCalledTimes(status === 500 ? 1 : 0)
+  } finally {
+    watchFailures(undefined, report)
+  }
+})
+
+it('keeps a pending server lookup bound to the grant at upload start', async () => {
+  const report = vi.fn()
+  const server = Promise.withResolvers<Response>()
+  vi.stubGlobal('document', { baseURI: 'http://kernel/p/private/' })
+  vi.stubGlobal('fetch', async (url: string) => (url === 'rpc/session' ? server.promise : timedOut()))
+  watchFailures('old', report)
+  try {
+    const pending = uploadProject(largeFile(3))
+    watchFailures(undefined, report)
+    watchFailures('new', report)
+    server.resolve(Response.json({ server: {} }))
+    await expect(pending).rejects.toThrow('524')
+    expect(report).not.toHaveBeenCalled()
+  } finally {
+    watchFailures(undefined, report)
+  }
+})
+
+it('reports a final part failure once without sending the import twice', async () => {
+  const report = vi.fn()
+  const parts: string[] = []
+  vi.stubGlobal('document', { baseURI: 'http://kernel/p/private/' })
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url === 'rpc/session') return Response.json({ server: {} })
+    const part = /uploads\/[0-9a-f]{32}\/(\d)\?/.exec(url)?.[1]
+    if (part === undefined) throw new Error(`unexpected request ${url}`)
+    parts.push(part)
+    return part === '3' ? Response.json({ error: '上传服务暂不可用' }, { status: 503 }) : Response.json({})
+  })
+  watchFailures('grant', report)
+  try {
+    await expect(uploadProject(largeFile(3))).rejects.toThrow('上传服务暂不可用')
+    expect(parts).toEqual(['0', '1', '2', '3'])
+    expect(report).toHaveBeenCalledWith({ action: 'failure', lease: 'grant', kind: 'upload_terminal', duration: undefined })
+  } finally {
+    watchFailures(undefined, report)
+  }
+})
+
+it('reports a terminal whole-upload network failure', async () => {
+  const report = vi.fn()
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url === 'rpc/session') return Response.json({ server: undefined })
+    throw new TypeError('network error')
+  })
+  watchFailures('grant', report)
+  try {
+    await expect(uploadProject(largeFile(3))).rejects.toThrow('network error')
+    expect(report).toHaveBeenCalledWith({ action: 'failure', lease: 'grant', kind: 'upload_terminal', duration: undefined })
+  } finally {
+    watchFailures(undefined, report)
+  }
+})
+
 it('keeps a cancelled upload out of automatic diagnostics', async () => {
   const report = vi.fn()
   vi.stubGlobal('document', { baseURI: 'http://kernel/p/private/' })

@@ -70,7 +70,7 @@ async function post(origin: string, path: string, body: unknown, token?: string)
     // The app's kernel keeps its port across launches, so the usual reasons are that it is closed or that its port was
     // taken at this launch and it listens on the next free one.
     const why = error instanceof Error ? error.message : String(error)
-    throw new Error(`连不上 ${origin}（${why}）。${UNREACHABLE}`, { cause: error })
+    throw new LookupFailure(`连不上 ${origin}（${why}）。${UNREACHABLE}`, { cause: error })
   }
   if (response.status === 401 && token) throw new Unpaired(origin)
   let answer: unknown

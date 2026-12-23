@@ -19,7 +19,7 @@ export const feedbackCommand = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('discardCrash') }),
   z.strictObject({
     action: z.literal('failure'),
-    kind: z.enum(['upload_failed', 'render_failed', 'extension_failed']),
+    kind: z.enum(['upload_failed', 'upload_terminal', 'render_failed', 'extension_failed', 'extension_queue_failed']),
     lease: z.uuid(),
     duration: z.int().min(0).max(600000).optional(),
   }),

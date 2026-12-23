@@ -3,7 +3,7 @@ import { appendFile, cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlin
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GpuDevice } from '@picreation/plugin-api'
 import { APP_MANIFEST } from './appManifest'
 import { Contributions } from './contributions'
@@ -94,7 +94,9 @@ function make(
     warn?: (message: string) => void
   } = {},
 ) {
+  const failed = vi.fn()
   const envs = new PythonEnvs({
+    installing: () => failed,
     root: join(home, 'envs'),
     cache: join(home, 'uv-cache'),
     python: async () => ({ path: python, version: options.version ?? '3.12.7' }),
@@ -125,7 +127,7 @@ function make(
     changed: (list) => options.changed?.(list),
     warn: (message) => options.warn?.(message),
   })
-  return { envs, declare: () => envs.declare(PLUGIN, [SPEC], join(home, 'plugin')) }
+  return { envs, failed, declare: () => envs.declare(PLUGIN, [SPEC], join(home, 'plugin')) }
 }
 
 async function calls(): Promise<Call[]> {
@@ -186,13 +188,14 @@ it.each([
   { call: 'an install', ask: (envs: PythonEnvs) => envs.install(PLUGIN, 'diffusers') },
   { call: 'a repair, whose second attempt fails too', ask: (envs: PythonEnvs) => envs.repair(PLUGIN, 'diffusers') },
 ])('rejects $call with why when the build fails, so that its caller does not take it for done', async ({ ask }) => {
-  const { envs, declare } = make({ fail: [PYPI] })
+  const { envs, declare, failed } = make({ fail: [PYPI] })
   await declare()
   await expect(ask(envs)).rejects.toMatchObject({
     code: 'unavailable',
     message: expect.stringMatching(/^运行环境「Diffusers 运行环境」没有装好：uv pip 失败/) as unknown,
   })
   expect(state(envs)).toBe('failed')
+  expect(failed).toHaveBeenCalledTimes(1)
 })
 
 it.each([
@@ -250,10 +253,11 @@ it.each([
   { cache: 'a sound cache', stale: false, refreshed: [false, false] },
   { cache: 'a damaged cache', stale: true, refreshed: [false, true, true] },
 ])('repair adds --refresh only to a second attempt after a failed one, with $cache', async ({ stale, refreshed }) => {
-  const { envs, declare } = make({ stale })
+  const { envs, declare, failed } = make({ stale })
   await declare()
   await envs.repair(PLUGIN, 'diffusers')
   expect((await pips()).map((c) => c.args.includes('--refresh'))).toEqual(refreshed)
+  expect(failed).not.toHaveBeenCalled()
   expect(state(envs)).toBe('ready')
 })
 

@@ -245,8 +245,7 @@ const onServer = async () => (await api.session()).server !== undefined
  * cut a long one off, the page asks the gateway which parts it keeps and goes on from the first it lacks, until
  * `PART_TRIES` requests failed in a row.
  */
-async function inParts(path: string, body: Blob): Promise<Response> {
-  const failedUpload = beginDiagnostic('upload_failed')
+async function inParts(path: string, body: Blob, exhausted: () => void): Promise<Response> {
   const id = randomId()
   const count = Math.ceil(body.size / UPLOAD_PART)
   const to = encodeURIComponent(new URL(path, document.baseURI).pathname)
@@ -277,7 +276,7 @@ async function inParts(path: string, body: Blob): Promise<Response> {
       failed = 0
     } catch (error) {
       if (++failed >= PART_TRIES) {
-        if (!(error instanceof Error && error.name === 'AbortError')) failedUpload()
+        exhausted()
         throw error
       }
       lost = true
@@ -290,7 +289,22 @@ async function inParts(path: string, body: Blob): Promise<Response> {
 
 /** Posts `body` to `path` under the page's base; on a server, one larger than a part goes in parts. */
 async function upload(path: 'assets' | 'media' | 'projects/import' | 'plugin-archive', body: Blob): Promise<unknown> {
-  const res = body.size > UPLOAD_PART && (await onServer()) ? await inParts(path, body) : await fetch(path, { method: 'POST', body })
+  const terminal = beginDiagnostic('upload_terminal')
+  const exhausted = beginDiagnostic('upload_failed')
+  let failed = terminal
+  let res: Response
+  try {
+    res =
+      body.size > UPLOAD_PART && (await onServer())
+        ? await inParts(path, body, () => {
+            failed = exhausted
+          })
+        : await fetch(path, { method: 'POST', body })
+  } catch (error) {
+    if (!(error instanceof Error && error.name === 'AbortError')) failed()
+    throw error
+  }
+  if (res.status >= 500) terminal()
   return answer(res)
 }
 

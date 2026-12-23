@@ -9,7 +9,7 @@ export function watchFailures(lease: string | undefined, report: Observe) {
 }
 
 /** Keep concurrent operations independent, including one that completes after a withdrawal and a new grant. */
-export function beginDiagnostic(kind: 'upload_failed' | 'render_failed') {
+export function beginDiagnostic(kind: 'upload_failed' | 'upload_terminal' | 'render_failed') {
   const active = grant
   if (!active) return () => undefined
   const start = kind === 'upload_failed' ? performance.now() : undefined

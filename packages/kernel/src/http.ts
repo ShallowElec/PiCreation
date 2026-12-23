@@ -323,10 +323,10 @@ async function* limited(req: IncomingMessage, limit: number, why = TOO_LARGE_BUN
 /** Writes to a response, waiting while its buffer is full, so a large download is not held in memory all at once. */
 const writer = (res: ServerResponse) => (chunk: Uint8Array) =>
   new Promise<void>((resolve, reject) => {
-    if (res.destroyed) return reject(new Error('the download was stopped'))
+    if (res.destroyed) return reject(new DOMException('the download was stopped', 'AbortError'))
     if (res.write(chunk)) return resolve()
     res.once('drain', resolve)
-    res.once('close', () => reject(new Error('the download was stopped')))
+    res.once('close', () => reject(new DOMException('the download was stopped', 'AbortError')))
   })
 
 /**

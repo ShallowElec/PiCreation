@@ -28,7 +28,7 @@ let asked: { origins: string[] }[]
 let kernelCalls: { path: string; init: RequestInit; body: unknown }[]
 let injected: { tabId: number }[]
 /** How the fake kernel answers each call, by path. */
-let answers: Record<string, (body: unknown) => Response>
+let answers: Record<string, (body: unknown) => Response | Promise<Response>>
 /** What the site answers in the tab, by URL. */
 let site: Record<string, unknown>
 
@@ -115,7 +115,7 @@ it('queues the picked file', async () => {
 
   const view = await pick(shown, { file: 'f1' })
 
-  const [queued] = kernelCalls
+  const queued = kernelCalls.find((call) => call.path === '/rpc/downloadModel')
   expect(queued?.body).toEqual([{ offer: 'offer-1', files: ['f1'] }])
   expect(queued?.init).toMatchObject({ credentials: 'omit', headers: { authorization: 'Bearer pc_ext_secret' } })
   expect(view).toEqual({ ...shown, note: '已加入下载队列' })
@@ -129,6 +129,53 @@ it('says a download on a server was requested of its owner', async () => {
   // Its row reads 等待批准 from then on, as a second click asks for nothing new.
   const files = [{ ...OFFER.files[0]!, asked: 'waiting' }]
   expect(await pick(shown, { file: 'f1' })).toEqual({ ...shown, offer: { ...OFFER, files }, note: '已请求，等待所有者批准' })
+})
+
+it('reports a queued-download server failure without sending the offer or login details', async () => {
+  paired()
+  answers['/rpc/feedback'] = (body) =>
+    json(
+      Array.isArray(body) && (body[0] as { action?: string })?.action === 'info'
+        ? { configured: true, enabled: true, lease: 'grant', receipts: [] }
+        : {},
+    )
+  answers['/rpc/downloadModel'] = () => json({ error: '下载服务暂不可用' }, 503)
+  const shown = { kind: 'offer', offer: OFFER, site: RULE, kernel: KERNEL, login: false } as const
+
+  expect(await pick(shown, { file: 'f1' })).toMatchObject({ kind: 'offer', note: '下载服务暂不可用' })
+  await vi.waitFor(() =>
+    expect(kernelCalls.filter((call) => call.path === '/rpc/feedback').map((call) => call.body)).toEqual([
+      [{ action: 'info' }],
+      [{ action: 'failure', lease: 'grant', kind: 'extension_queue_failed' }],
+    ]),
+  )
+})
+
+it('keeps the download diagnostic on the lease it had when the request started', async () => {
+  paired()
+  const response = Promise.withResolvers<Response>()
+  let lease = 'old-grant'
+  answers['/rpc/feedback'] = (body) =>
+    json(
+      Array.isArray(body) && (body[0] as { action?: string })?.action === 'info'
+        ? { configured: true, enabled: true, lease, receipts: [] }
+        : {},
+    )
+  answers['/rpc/downloadModel'] = () => response.promise
+  const shown = { kind: 'offer', offer: OFFER, site: RULE, kernel: KERNEL, login: false } as const
+  const picked = pick(shown, { file: 'f1' })
+
+  await vi.waitFor(() => expect(kernelCalls.filter((call) => call.path === '/rpc/feedback')).toHaveLength(1))
+  lease = 'current-grant'
+  response.resolve(json({ error: '下载服务暂不可用' }, 503))
+
+  await expect(picked).resolves.toMatchObject({ kind: 'offer', note: '下载服务暂不可用' })
+  await vi.waitFor(() =>
+    expect(kernelCalls.filter((call) => call.path === '/rpc/feedback').map((call) => call.body)).toEqual([
+      [{ action: 'info' }],
+      [{ action: 'failure', lease: 'old-grant', kind: 'extension_queue_failed' }],
+    ]),
+  )
 })
 
 it('asks to pair again after a 401', async () => {

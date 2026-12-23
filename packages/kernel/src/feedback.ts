@@ -2,11 +2,13 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { readFile, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
+import { parseEnv } from 'node:util'
 import { totalmem } from 'node:os'
 import { z } from 'zod'
 import { accountOf } from './auth'
 import { Diagnostics, summary, type Surface } from './diagnostics'
 import { feedbackConfig, readFeedback, submitFeedback } from './feedbackHttp'
+import type { SupervisedProcess } from './processes'
 import { machineVault, type SecretStore, type Secrets } from './secrets'
 import type { FeedbackCommand, FeedbackReceipt, FeedbackView } from './shared/calls/feedback'
 import { KernelError, type CallContext } from './shared/rpc'
@@ -40,10 +42,10 @@ function checkMessage(text: string) {
   if (!text.trim()) throw new KernelError('invalid', '请填写反馈内容。')
   if (Buffer.byteLength(text) > 8192) throw new KernelError('invalid', '反馈内容超过 8192 字节，请精简后再试。')
   const credentials =
-    /\b(?:bearer|basic)\s+|(?:authorization|cookie|token|api[_ -]?key|password|secret|密码|密钥)["']?\s*[:=：]|\b(?:sk[-_]|pk_|ghp_|github_pat_|pc_ext_)\S+/iu
+    /\b(?:bearer|basic)\s+|(?:authorization|cookie|token|api[_ -]?key|password|secret|prompt|密码|密钥|提示词)["']?\s*[:=：]|\b(?:sk[-_]|pk_|ghp_|github_pat_|hf_|pc_ext_|pc_[a-f0-9]{16}_)\S+/iu
   const address =
-    /https?:\/\/|[a-z]:[\\/]|\\\\|\/(?:home|Users|private|root|tmp|var|mnt|etc|opt)\/|(?:^|\s)\/[\w.-]+\/|[\w.+-]+@[\w.-]+\.[a-z]{2,}/iu
-  if (credentials.test(text) || address.test(text) || /(?![\n\t])\p{Cc}/u.test(text))
+    /(?:https?|file):\/\/|data:image\/|[a-z]:[\\/]|\\\\|\/(?:home|Users|private|root|tmp|var|mnt|etc|opt|workspace)\/|(?:^|[\s"'：=(])(?:~|\.{1,2})?\/[\p{L}\d_.-]+\/|[\w.+-]+@[\w.-]+\.[a-z]{2,}/iu
+  if (credentials.test(text) || address.test(text) || /(?![\n\t])[\p{Cc}\p{Cf}]/u.test(text))
     throw new KernelError('invalid', '请移除密钥、链接、文件路径或其他敏感内容后再预览。')
 }
 
@@ -52,6 +54,21 @@ function systemInfo(source: Surface) {
   if (source !== 'desktop') return { runtime: source }
   const gb = totalmem() / 2 ** 30
   return { os: process.platform, arch: process.arch, ram_band: gb < 8 ? 'under-8gb' : gb < 16 ? '8-15gb' : gb < 32 ? '16-31gb' : '32gb+' }
+}
+
+async function configIn(dir: string) {
+  // A host override replaces the entire project. Never mix a key with another project's proof settings.
+  if (['SHITFIND_PROJECT_KEY', 'SHITFIND_ENDPOINT', 'SHITFIND_POW_DIFFICULTY'].some((name) => process.env[name] !== undefined))
+    return feedbackConfig(process.env)
+  try {
+    const file = join(dir, 'shitfind.env')
+    const info = await stat(file)
+    if (!info.isFile() || info.size > 1024) return
+    return feedbackConfig(parseEnv(await readFile(file, 'utf8')))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.warn('[feedback] cannot read local feedback configuration')
+    return
+  }
 }
 
 export class Feedback {
@@ -72,7 +89,7 @@ export class Feedback {
     this.#crashFile = join(dir, 'last_crash.json')
   }
   static async open(dir: string, version: string): Promise<Feedback> {
-    const config = feedbackConfig()
+    const config = await configIn(dir)
     const service = new Feedback(dir, version, config)
     if (config) {
       try {
@@ -95,6 +112,37 @@ export class Feedback {
   /** Bind a kernel operation to its current grant before starting any asynchronous work. */
   kernel() {
     return this.#kernel
+  }
+  onFailure(kind: 'model_import_failed' | 'install_failed' | 'download_failed') {
+    const grant = this.#kernel
+    return grant ? () => grant.record(kind) : undefined
+  }
+  watchRuntime(program: SupervisedProcess) {
+    let grant: Diagnostics | undefined
+    let ready = false
+    program.onState((state, error) => {
+      if (state === 'starting') {
+        grant = this.#kernel
+        ready = false
+      } else if (state === 'ready') ready = true
+      else if (error) {
+        // A requested stop enters idle. The end of backoff carries no new error.
+        if (state !== 'idle') grant?.record(ready ? 'runtime_exited' : 'runtime_start_failed')
+        grant = undefined
+      }
+    })
+  }
+  exportOperation<A extends unknown[], R>(work: (...args: A) => R) {
+    return async (...args: A): Promise<Awaited<R>> => {
+      const grant = this.#kernel
+      try {
+        return await work(...args)
+      } catch (error) {
+        const refusal = error instanceof KernelError && error.code !== 'internal' && error.code !== 'unavailable'
+        if (!refusal && !(error instanceof Error && error.name === 'AbortError')) grant?.record('export_failed')
+        throw error
+      }
+    }
   }
   desktop(command: FeedbackCommand) {
     return this.#process('desktop', 'desktop', true, command)
@@ -209,7 +257,10 @@ export class Feedback {
         break
       }
       case 'failure': {
-        if (p.diagnostics?.lease === command.lease && (source === 'extension') === (command.kind === 'extension_failed'))
+        if (
+          p.diagnostics?.lease === command.lease &&
+          (source === 'extension') === (command.kind === 'extension_failed' || command.kind === 'extension_queue_failed')
+        )
           p.diagnostics.record(command.kind, command.duration)
         return { configured: true, enabled: p.enabled, receipts: [] }
       }

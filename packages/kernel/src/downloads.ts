@@ -122,6 +122,7 @@ interface Running {
 }
 
 export interface QueueEvents {
+  downloading?(): (() => void) | undefined
   /** The list changed; called a few times a second at most. */
   changed(downloads: DownloadInfo[]): void
   /** A download is done; the queue moves on once this settles. `served` is unset when the file was there already. */
@@ -734,6 +735,7 @@ export class Downloads {
   }
 
   async #run(item: Item): Promise<void> {
+    const failed = this.#events.downloading?.()
     const abort = new AbortController()
     const running: Running = { abort }
     this.#running.set(item.id, running)
@@ -799,7 +801,10 @@ export class Downloads {
           item.state = 'queued'
           this.#changed(true)
         } else if (item.cancelAt !== undefined) this.#set(item, 'paused')
-      } else this.#end(item, 'failed', problemOf(error))
+      } else {
+        failed?.()
+        this.#end(item, 'failed', problemOf(error))
+      }
     } finally {
       this.#running.delete(item.id)
       this.#pump()

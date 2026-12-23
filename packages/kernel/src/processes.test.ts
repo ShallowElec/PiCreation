@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LogLevel } from '@picreation/plugin-api'
+import { Feedback } from './feedback'
 import { jsonLines } from './plugin-host/process'
 import { pluginEnvironment, ProcessSupervisor, stderrLevel, unlockedInstall, type ProcessDeps, type SupervisedProcess } from './processes'
 
@@ -144,6 +145,34 @@ describe('ProcessSupervisor', () => {
     program.write('go')
     await ready
     expect(program.state()).toBe('ready')
+  })
+
+  it('distinguishes a failed start and an unexpected exit from an intentional stop without sharing stderr', async () => {
+    vi.stubEnv('SHITFIND_PROJECT_KEY', 'pk_demo')
+    const feedback = await Feedback.open(dir, '1.2.3')
+    const sent: string[] = []
+    vi.stubGlobal('fetch', async (_: string, init: RequestInit) => {
+      sent.push(String(init.body))
+      return Response.json({ accepted: true, deduplicated: false, id: '019b0eee-4c51-7134-b004-82d41f60c394' }, { status: 202 })
+    })
+    try {
+      const processes = start({ supervised: (program) => feedback.watchRuntime(program) })
+      const running = processes.supervise(A, 'run', lines({ ready: { line: 'loading' } }))
+      const missing = processes.supervise(A, 'missing', { name: 'private-name', command: join(dir, 'missing'), args: [] })
+      await expect(missing.ready()).rejects.toThrow()
+      await feedback.desktop({ action: 'consent', enabled: false, kernel: true })
+      await running.ready()
+      await running.stop()
+      await expect(missing.ready()).rejects.toThrow()
+      await running.ready()
+      await crash(running)
+      await expect.poll(() => sent.length).toBe(2)
+      expect(sent.map((json) => JSON.parse(json).error.kind)).toEqual(['runtime_start_failed', 'runtime_exited'])
+      expect(sent.join('')).not.toMatch(/private-name|boom|picreation-processes-/)
+    } finally {
+      feedback.close()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('a crash is retried only after the backoff, which doubles', async () => {
