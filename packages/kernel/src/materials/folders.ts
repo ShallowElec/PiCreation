@@ -12,6 +12,7 @@ import { unreadable } from '../files'
 import { inside } from '../jail'
 import { EMPTY_FOLDERS, PROJECT_FILE } from '../project'
 import { MATERIAL_FORMATS } from '../shared/materials'
+import { messageOf } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { describe, dropUnused, enterFile, nameAfter, relate, type FileBytes } from './entries'
 import type { MaterialsIndex } from './indexFile'
@@ -88,7 +89,6 @@ interface LinkedFoldersOptions {
   warn(message: string): void
 }
 
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const codeOf = (error: unknown) => (error as NodeJS.ErrnoException).code ?? ''
 const isGone = (error: unknown) => ['ENOENT', 'ENOTDIR', 'ELOOP'].includes(codeOf(error))
 const isLocked = (error: unknown) => ['EACCES', 'EPERM'].includes(codeOf(error))

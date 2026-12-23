@@ -17,9 +17,11 @@ import { builtinAgent, type AgentState, type AgentTurn, type Receipt, type Recei
 import type { AgentPreferences } from './shared/api'
 import type { AskAnswer, AskDetail, AskOrigin, AskRequest } from './shared/ask'
 import type { Principal } from './shared/auth'
+import { inWords, messageOf, UNKNOWN } from './shared/reason'
 import { KernelError, type CallContext } from './shared/rpc'
 import { tierOf, type Dispatcher, type Plans, type Scope } from './tools/dispatcher'
 import type { CallerContext, ToolRegistry } from './tools/registry'
+import { withoutPaths } from './withoutPaths'
 
 type Interaction = Parameters<AgentModels['login']>[2]
 type AuthPrompt = Parameters<Interaction['prompt']>[0]
@@ -164,7 +166,6 @@ function nodeCounts(changes: readonly Change[], document: ProjectDocument): Omit
   return { created, changed: added.size - created }
 }
 
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const amountIn = (costs: Cost[], currency: string) => costs.reduce((sum, c) => (c.currency === currency ? sum + c.amount : sum), 0)
 
 /**
@@ -581,7 +582,7 @@ export class AgentService {
     } catch (error) {
       // Such as the model no longer there: the receipt says so, the log keeps it.
       this.#o.error(`the agent's turn failed: ${messageOf(error)}`)
-      ended = { outcome: 'error', reply: '', message: messageOf(error) }
+      ended = { outcome: 'error', reply: '', message: inWords(error) ?? UNKNOWN, detail: withoutPaths(messageOf(error), []) }
     } finally {
       session.bus.endTurn(turn)
       this.#turns.delete(turn)

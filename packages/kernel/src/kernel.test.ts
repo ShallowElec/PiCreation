@@ -95,17 +95,20 @@ it.each([
   }
 })
 
-it('leaves the notice of a project that would not open for the page, after the shell asked what is under way', async () => {
+it.each([
+  ['is damaged', (last: string) => writeFile(join(last, 'project.json'), '{'), '项目文件已损坏，无法读取'],
+  ['has a folder in its place', (last: string) => mkdir(join(last, 'project.json')), '需要文件，不是文件夹'],
+])('leaves the notice of a project whose file %s for the page, after the shell asked what is under way', async (_, left, why) => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const last = join(dir, 'damaged')
   await mkdir(last)
-  await writeFile(join(last, 'project.json'), '{')
+  await left(last)
   await mkdir(join(dir, 'data'))
   await writeFile(join(dir, 'data', 'prefs.json'), JSON.stringify({ lastProject: last }))
   const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
   try {
     expect(await kernel.admin('work', [])).toEqual({ runs: [], turns: 0, film: null, downloads: [] })
-    expect((await kernel.session()).notice).toContain('无法打开上次的项目「damaged」')
+    expect((await kernel.session()).notice).toBe(`无法打开上次的项目「damaged」：${why}`)
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })

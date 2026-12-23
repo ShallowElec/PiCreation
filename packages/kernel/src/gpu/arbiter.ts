@@ -5,6 +5,7 @@
  * its runners. Phase 1 arbitrates device 0 only.
  */
 import type { LogLevel } from '@picreation/plugin-api'
+import { messageOf } from '../shared/reason'
 
 /** What a turn must find free besides its estimate: the CUDA context and allocator slack an estimate leaves out. */
 const HEADROOM = 2 ** 30
@@ -83,8 +84,6 @@ interface Holder {
   /** When it last started or ended a turn, as a count, for least recently used first. */
   used: number
 }
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 export class GpuArbiter {
   readonly #deps: ArbiterDeps

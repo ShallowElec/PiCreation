@@ -179,6 +179,7 @@ import { GpuRate } from './workerRate'
 import { WorkerUsage } from './workerUsage'
 import { haltMachine, IdleShutdown, underway } from './idleShutdown'
 import { NEW_PROJECT } from './shared/calls/project'
+import { messageOf, saying } from './shared/reason'
 import { workerCalls, type RequestedDownload } from './shared/calls/worker'
 import { SERVER_MACHINE } from './shared/calls/machines'
 import { recordInstall, Workspace } from './workspace'
@@ -432,7 +433,6 @@ const SERVER_EVERY_MS = 1000
 const MATERIALS_EVERY_MS = 1000
 /** How long a person's download waits for the server's worker to answer before they hear it cannot be reached. */
 const SERVER_REACH_MS = 60_000
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const RUNTIMES_OWNED = '服务器的运行环境由所有者管理'
 const MACHINES_OWNED = '服务器由所有者管理'
 const NO_MATERIALS = '不支持：服务器上还不能使用素材库'
@@ -776,6 +776,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         idle?.activity()
         serverNews?.changed()
       },
+      failed: (file, error) => logs.add('kernel', 'warn', `could not download ${file}: ${messageOf(error)}`),
       // The folder downloads go to is listed as the library's, and the first download into a new one made it.
       kept: (folder): boolean => folder === resolve(library.dir),
       finished: async ({ file, urls, sha256, model, folder }, served) => {
@@ -1877,7 +1878,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         notices.push(`找不到上次的项目「${name}」`)
       } catch (error) {
         logs.add('kernel', 'warn', `could not reopen ${last}: ${messageOf(error)}`)
-        notices.push(`无法打开上次的项目「${name}」（${messageOf(error)}）`)
+        notices.push(saying(`无法打开上次的项目「${name}」`, error))
       }
     }
     for (;;) {

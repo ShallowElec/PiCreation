@@ -284,11 +284,11 @@ it.skipIf(!lockable)('lists the other projects when a project folder cannot be l
   await chmod(stranger, 0)
   try {
     const listed = await library.list(OWNER)
-    expect(listed.map((s) => [s.dir, s.problem !== undefined])).toEqual([
-      [recent, true],
-      [a, false],
+    expect(listed.map((s) => [s.dir, s.problem])).toEqual([
+      [recent, '没有读写这个文件或文件夹的权限'],
+      [a, undefined],
     ])
-    expect(warnings).toEqual([expect.stringContaining(stranger)])
+    expect(warnings.toSorted()).toEqual([recent, stranger].map((at) => expect.stringMatching(`could not read ${at} .*EACCES`) as unknown))
   } finally {
     await chmod(recent, 0o755)
     await chmod(stranger, 0o755)
@@ -300,6 +300,7 @@ it.skipIf(!lockable)('reads a project again once a failure to read it is gone', 
   await writeFile(join(dir, 'assets', asset(1)), 'x')
   await library.opened(dir, OWNER)
   await chmod(join(dir, 'assets'), 0)
+  warn = () => {}
   try {
     expect((await library.list(OWNER))[0]?.problem).toBeDefined()
   } finally {

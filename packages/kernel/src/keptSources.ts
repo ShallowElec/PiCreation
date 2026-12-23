@@ -14,6 +14,7 @@ import { join } from 'node:path'
 import type { ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
 import { writeAtomic, type Project } from './project'
+import { messageOf } from './shared/reason'
 import type { Request } from './shared/api'
 import { SOURCE_BYTES } from './shared/calls/assets'
 import { ASSET_ID, readImage, type Recipe } from './shared/image'
@@ -28,8 +29,6 @@ const FILES = 'files'
 const MODELS = 'models'
 
 const entrySchema = z.object({ plugin: z.string(), model: z.string(), asset: z.string().regex(ASSET_ID) })
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /** What `text` holds as JSON; undefined for text that is not JSON, which no schema takes. */
 function parsed(text: string): unknown {

@@ -124,6 +124,12 @@ describe('Project', () => {
     expect(await readdir(dir)).toEqual(['taken'])
   })
 
+  it('says in words that a project file is damaged, keeping what is wrong with it behind that', async () => {
+    await writeFile(join(dir, 'project.json'), '{"name": "灯塔')
+    const error = await Project.open(dir, 'p', '0.1.0').catch((e: unknown) => e)
+    expect(error).toMatchObject({ code: 'refused', message: '项目文件已损坏，无法读取', cause: expect.any(SyntaxError) as unknown })
+  })
+
   it('names the project file when it cannot be read, as when it is a folder', async () => {
     await mkdir(join(dir, 'project.json'))
     await expect(Project.open(dir, 'p', '0.1.0')).rejects.toThrow(`${join(dir, 'project.json')}: EISDIR`)

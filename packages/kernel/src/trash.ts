@@ -4,11 +4,11 @@
  */
 import { mkdir, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { messageOf } from './shared/reason'
 
 const KEPT_MS = 30 * 24 * 60 * 60 * 1000
 
 const gone = (error: unknown) => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /** yyyymmddHHMMss in UTC, so a batch name means one moment wherever the clock's zone moves. */
 const stampOf = (date: Date) => date.toISOString().replace(/\D/g, '').slice(0, 14)
