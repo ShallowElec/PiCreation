@@ -14,7 +14,7 @@ import { api } from '../bridge'
 import { focusOpener } from '../chrome/PanelButton'
 import { closesOnEscape, useEscapeBack } from '../modal'
 import { useForms, useUnsent } from '../panels'
-import type { Store } from '../store'
+import { useStore, type Store } from '../store'
 import './library.css'
 
 export interface LibraryProps {
@@ -171,7 +171,9 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
   const [projectSources, setProjectSources] = useState<FilmSource[]>([])
   const [importing, setImporting] = useState<{ done: number; total: number } | null>(null)
   const [importReport, setImportReport] = useState('')
-  const [saving, setSaving] = useState(false)
+  const [sending, setSending] = useState(false)
+  /** With the connection lost there is no telling when a save ends, so the forms are free again. */
+  const saving = useStore(store, (s) => s.online) && sending
   const [focusMaterial, setFocusMaterial] = useState<string | null>(null)
   const forms = useForms<MaterialDraft>(store, 'materials')
   /** The materials whose form was opened here; one with something typed in it shows as well. */
@@ -217,13 +219,13 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
     target?.scrollIntoView({ block: 'nearest' })
   }, [focusMaterial, visible])
   const commit = async (next: Parameters<LibraryProps['onChange']>[0]) => {
-    setSaving(true)
+    setSending(true)
     try {
       const done = await onChange(next)
       if (!done) setImportReport('保存失败，请重试')
       return done
     } finally {
-      setSaving(false)
+      setSending(false)
     }
   }
   const save = (next: OpenFilm) => void commit(next)
@@ -356,6 +358,7 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
     await addMaterials([{ ...materialOf(source), origin: '其他项目' }])
   }
   const saveMaterial = async (id: string) => {
+    const sent = forms.now(id)
     const done = await commit((current) => ({
       ...current,
       materials: current.materials.map((material) => {
@@ -370,7 +373,8 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
         }
       }),
     }))
-    if (done) closeForm(id)
+    // What was typed since is not in it.
+    if (done && forms.now(id) === sent) closeForm(id)
   }
   const removeMaterial = async () => {
     if (!removing) return
@@ -581,7 +585,7 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                       />
                       <span className="film-library-material-actions">
                         <button type="button" disabled={saving} onClick={() => void saveMaterial(material.id)}>
-                          保存
+                          {saving ? '正在保存' : '保存'}
                         </button>
                         <button type="button" disabled={saving} onClick={() => closeForm(material.id)}>
                           取消

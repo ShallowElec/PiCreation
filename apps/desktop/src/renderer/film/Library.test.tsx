@@ -162,8 +162,22 @@ it('takes no words in a material’s form while it is saved, which would be lost
   const before = open()
   await page.click('保存')
   const saving = open()
+  expect(page.said()).toContain('正在保存')
   await page.settle(() => resolve(false))
   expect([before, saving, open()]).toEqual([4, 0, 4])
+})
+
+it('takes words in a material’s form again once the connection is lost, and keeps them when its save is answered late', async () => {
+  const { promise, resolve } = Promise.withResolvers<boolean>()
+  const { props, page } = render({ onChange: () => promise })
+  await page.click('展开管理器')
+  await page.click('编辑 防波堤')
+  await page.type('防波堤 合集', '开场')
+  await page.click('保存')
+  await page.settle(() => props.store.set({ online: false }))
+  await page.type('防波堤 来源', '外景')
+  await page.settle(() => resolve(true))
+  expect(page.valueOf('防波堤 来源')).toBe('外景')
 })
 
 it('shows each unfiled canvas result once with its name, preview and canvas origin', async () => {

@@ -157,8 +157,8 @@ it.each<[string, string | null | undefined, string, string | null | undefined]>(
 })
 
 /** A device, by how a page loads on it with the project in `dir` for the person of `account`. */
-function device() {
-  const kept = new Map<string, string>()
+function device(stored?: string) {
+  const kept = new Map<string, string>(stored === undefined ? [] : [['picreation.unsent', stored]])
   const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) }
   return (dir: string, account: string) => {
     const session = { document: { nodes: {}, edges: {} }, rev: 0, runs: [], project: { name: '潮汐来信', dir }, principal: { account } }
@@ -174,7 +174,9 @@ it.each<[string, (page: Store) => void, [dir: string, account: string], object]>
   ['it for 30 days', () => vi.setSystemTime(30 * DAY), ['/a', 'ann'], { comment: '等潮水退去。' }],
   ['none of it after 30 days', () => vi.setSystemTime(30 * DAY + 1), ['/a', 'ann'], {}],
   ['none of it once it was sent', (page) => page.set({ unsent: {} }), ['/a', 'ann'], {}],
-  ['none of it once the person signed out', (page) => page.set({ signedOut: 'removed' }), ['/a', 'ann'], {}],
+  ['none of it once the device was removed', (page) => page.set({ signedOut: 'removed' }), ['/a', 'ann'], {}],
+  ['it while the account is disabled', (page) => page.set({ signedOut: 'disabled' }), ['/a', 'ann'], { comment: '等潮水退去。' }],
+  ['it when nothing says why it is signed out', (page) => page.set({ signedOut: 'unsaid' }), ['/a', 'ann'], { comment: '等潮水退去。' }],
   ['none of another project', () => undefined, ['/b', 'ann'], {}],
   ['none of another person', () => undefined, ['/a', 'bob'], {}],
 ])('a project opened again on this device has %s', (_, since, [dir, account], shown) => {
@@ -185,6 +187,13 @@ it.each<[string, (page: Store) => void, [dir: string, account: string], object]>
   page.set({ unsent: { comment: '等潮水退去。' } })
   since(page)
   expect(load(dir, account).state.unsent).toEqual(shown)
+})
+
+it.each(['null', '[]', '{"ann"'])('keeps what is typed again on a device where what it kept is damaged: %s', (stored) => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const load = device(stored)
+  load('/a', 'ann').set({ unsent: { comment: '等潮水退去。' } })
+  expect(load('/a', 'ann').state.unsent).toEqual({ comment: '等潮水退去。' })
 })
 
 it('two windows on one project keep what is typed in either', () => {

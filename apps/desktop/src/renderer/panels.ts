@@ -63,6 +63,8 @@ export function useForms<T extends object>(store: Store, name: string) {
   const keep = (next: typeof forms) => (Object.keys(next).length ? next : NO_FORMS)
   return {
     has: (id: string): boolean => id in forms,
+    /** The form of `id` at this moment, which is another one once something is typed in it. */
+    now: (id: string) => ((store.state.unsent[name] ?? NO_FORMS) as typeof forms)[id],
     /** `item` with what was typed in its form. */
     filled: (id: string, item: T): T => ({ ...item, ...forms[id]?.typed }),
     /** A field given as undefined is one `item` is to have no more. */

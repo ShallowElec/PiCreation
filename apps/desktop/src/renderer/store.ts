@@ -30,13 +30,13 @@ import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
 import type { Presence, PrincipalInfo, Scope } from '@picreation/kernel/shared/auth'
 import { openedSchema, type FilmExport, type Opened } from '@picreation/kernel/shared/film'
 import type { FilmJob } from '@picreation/kernel/shared/filmExport'
-import type { DiskInfo, JoinInfo, SignedOutWhy } from '@picreation/kernel/shared/gateway'
+import type { DiskInfo, JoinInfo } from '@picreation/kernel/shared/gateway'
 import { recipeSchema, runnableModels, type Recipe } from '@picreation/kernel/shared/image'
 import type { DownloadsState, ModelsState } from '@picreation/kernel/shared/models'
 import type { UpdateState } from '../shared/shell'
 import type { Draft } from './actions/image'
 import { backgroundKey, DEFAULT_BACKGROUND, restoreBackground, type CanvasBackground } from './background'
-import { api, client, onConnection, start } from './bridge'
+import { api, client, onConnection, start, type SignedOutFor } from './bridge'
 import { followGateway } from './gateway'
 import { shouldStartOnHome } from './home/home'
 import { CANVAS, type Away, type Where } from './places/places'
@@ -136,7 +136,7 @@ export interface State {
   /** True once a server said the project's kernel has stopped: the page must be opened again. */
   paused: boolean
   /** Why, once the kernel or server no longer signs the page's device in: only signing in again lets it back. */
-  signedOut: SignedOutWhy | null
+  signedOut: SignedOutFor | null
   /** The server the page's project is on, and whether the person owns it; none on a single-user kernel. */
   server?: Session['server']
   /** The devices asking to join the person's account on a server, oldest first, until answered or given up. */
@@ -790,10 +790,21 @@ const UNSENT_MS = 30 * 24 * 3_600_000
 /** It by the person, as another may sign in here next, then by the project. */
 type KeptUnsent = Record<string, Record<string, { at: number; unsent: State['unsent'] }>>
 
-function editUnsent(storage: DeviceStorage, edit: (kept: KeptUnsent) => void): void {
-  // Damaged or with no room left, it costs only what is typed now if the window closes before that is sent.
+/** What `storage` keeps of it; damaged, it is as good as none, or this device would never keep any again. */
+function readUnsent(storage: DeviceStorage): KeptUnsent {
+  let kept: unknown
   try {
-    const kept = JSON.parse(storage.getItem(UNSENT) ?? '{}') as KeptUnsent
+    kept = JSON.parse(storage.getItem(UNSENT) ?? '{}')
+  } catch (error) {
+    console.error(`[store] ${UNSENT} is damaged:`, error)
+  }
+  return typeof kept === 'object' && kept !== null && !Array.isArray(kept) ? (kept as KeptUnsent) : {}
+}
+
+function editUnsent(storage: DeviceStorage, edit: (kept: KeptUnsent) => void): void {
+  // With no room left, it costs only what is typed now if the window closes before that is sent.
+  try {
+    const kept = readUnsent(storage)
     edit(kept)
     storage.setItem(UNSENT, JSON.stringify(kept))
   } catch (error) {
@@ -803,7 +814,8 @@ function editUnsent(storage: DeviceStorage, edit: (kept: KeptUnsent) => void): v
 
 /**
  * Takes what `storage` kept of what the person typed beside the open project's pages, then keeps it there as it changes,
- * until they sign out. What was last typed over 30 days ago goes, of every project.
+ * until their device or account is gone for good: a disabled account may be let in again, and an answer without a reason
+ * may be a proxy's. What was last typed over 30 days ago goes, of every project.
  */
 export function keepUnsent(store: Store, storage: DeviceStorage): void {
   const project = projectKey('unsent', store.state)
@@ -819,7 +831,8 @@ export function keepUnsent(store: Store, storage: DeviceStorage): void {
   store.set({ unsent: last })
   store.subscribe(() => {
     const { unsent, signedOut } = store.state
-    if (signedOut) return editUnsent(storage, (kept) => void delete kept[person])
+    if (signedOut === 'removed' || signedOut === 'alone' || signedOut === 'deleted')
+      return editUnsent(storage, (kept) => void delete kept[person])
     if (personOf(store.state) !== person) {
       person = personOf(store.state)
       last = unsent
