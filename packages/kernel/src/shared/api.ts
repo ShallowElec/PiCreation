@@ -1039,10 +1039,13 @@ export interface Hello {
  */
 /** A picture, video or sound, served by the kernel with ranges for seeking; ids are hashes of the bytes, so the URL never changes what it shows. */
 export const assetUrl = (asset: string): string => `assets/${asset}`
-/** A WebP of an asset `width` pixels wide at most, for pictures shown small; made on first use and kept. */
-export const thumbUrl = (asset: string, width: ThumbWidth = 256): string => `thumbs/${width}/${asset}`
+/**
+ * A WebP of an asset `width` pixels wide at most, for pictures shown small; made on first use and kept. A browser keeps
+ * what an address showed for good, so `v` goes up when they are made otherwise: from 2 on, photos stand upright.
+ */
+export const thumbUrl = (asset: string, width: ThumbWidth = 256): string => `thumbs/${width}/${asset}?v=2`
 /** `thumbUrl` of a picture in another project of the last `listProjects`, which names that project by its `key`. */
-export const libraryThumbUrl = (key: string, asset: string, width: ThumbWidth): string => `library/${key}/thumbs/${width}/${asset}`
+export const libraryThumbUrl = (key: string, asset: string, width: ThumbWidth): string => `library/${key}/${thumbUrl(asset, width)}`
 /** The file `hash` of 素材库 (`MaterialTile.hash`), served as `assetUrl` serves an asset. */
 export const materialUrl = (hash: string): string => `materials/${hash}/file`
 /** A WebP of a picture of 素材库, as `thumbUrl` of an asset. */

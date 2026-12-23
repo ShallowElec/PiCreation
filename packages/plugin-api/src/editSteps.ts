@@ -14,7 +14,7 @@ export interface Bitmap {
   data: Uint8Array
 }
 
-/** A picture or a video, by its absolute path. */
+/** A picture, which stands upright, or a video, by its absolute path. */
 export interface StepMedia {
   path: string
   kind: 'image' | 'video'

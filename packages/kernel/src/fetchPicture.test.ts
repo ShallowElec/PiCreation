@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { lies, photo, UPRIGHT } from './fakePhoto'
 import { fetchPicture } from './fetchPicture'
 import { createKernel, type Kernel } from './kernel'
 import { aiLabel, labelledPicture, pictureLabel } from './shared/aiLabel'
@@ -15,6 +16,8 @@ let server: Server
 let base = ''
 let png: Buffer
 let gif: Buffer
+let tiff: Buffer
+let webp: Buffer
 let avif: Buffer
 const label = aiLabel('acme.cloud', 'theirs')
 
@@ -24,6 +27,11 @@ beforeAll(async () => {
   const pixels = sharp({ create: { width: 40, height: 30, channels: 3, background: '#80a040' } })
   png = await pixels.clone().png().toBuffer()
   gif = await pixels.clone().gif().toBuffer()
+  tiff = await sharp(await labelledPicture(await photo(6).png().toBuffer(), label))
+    .keepMetadata()
+    .tiff()
+    .toBuffer()
+  webp = await photo(6).webp().toBuffer()
   avif = await sharp(await labelledPicture(png, label))
     .keepXmp()
     .avif()
@@ -34,6 +42,8 @@ beforeAll(async () => {
       res.writeHead(200, { 'content-type': 'image/png' }).end(png)
     else if (req.url === '/moved') res.writeHead(302, { location: '/cat.png' }).end()
     else if (req.url === '/cat.gif') res.writeHead(200, { 'content-type': 'image/gif' }).end(gif)
+    else if (req.url === '/photo.tiff') res.writeHead(200, { 'content-type': 'image/tiff' }).end(tiff)
+    else if (req.url === '/photo.webp') res.writeHead(200, { 'content-type': 'image/webp' }).end(webp)
     else if (req.url === '/cat.avif') res.writeHead(200, { 'content-type': 'image/avif' }).end(avif)
     else if (req.url === '/page') res.writeHead(200, { 'content-type': 'text/html' }).end('<html></html>')
     else if (req.url === '/huge') res.writeHead(200, { 'content-type': 'image/png', 'content-length': String(60 * 2 ** 20) }).end()
@@ -63,14 +73,26 @@ describe('importing a picture from an address', () => {
     expect(await kernel.pictureInfo(asset)).toMatchObject({ width: 40, height: 30, recipe: null })
   })
 
+  it.each([
+    ['from an address', () => kernel.importUrl(`${base}/photo.webp`)],
+    ['from a page', () => kernel.importImage(new Uint8Array(webp))],
+  ])('stores a WebP %s upright, as no page turns one', async (_, bring) => {
+    const asset = await bring()
+    expect(await lies(join((await kernel.session()).project.dir, 'assets', asset))).toEqual(UPRIGHT)
+  })
+
   it('turns a GIF into a PNG, since a project stores only PNG, JPEG and WebP', async () => {
     const asset = await kernel.importUrl(`${base}/cat.gif`)
     expect(asset).toMatch(/\.png$/)
     expect(await kernel.pictureInfo(asset)).toMatchObject({ width: 40, height: 30 })
   })
 
-  it('keeps the AI label of a picture it turns into a PNG', async () => {
-    expect(await pictureLabel(await fetchPicture(`${base}/cat.avif`))).toBe(label)
+  it('turns a TIFF into a PNG as it shows, not as the camera stored it', async () => {
+    expect(await lies(await fetchPicture(`${base}/photo.tiff`))).toEqual(UPRIGHT)
+  })
+
+  it.each(['cat.avif', 'photo.tiff'])('keeps the AI label of %s, which it turns into a PNG', async (name) => {
+    expect(await pictureLabel(await fetchPicture(`${base}/${name}`))).toBe(label)
   })
 
   it.each([

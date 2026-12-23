@@ -45,6 +45,8 @@ export class AgentTokens {
   readonly #revoked = new Set<(id: string) => void>()
   readonly #changed = new Set<(account: string) => void>()
   readonly #save: () => Promise<void>
+  /** Settles when the last use noted is written, for which nobody waits but `close`. */
+  #noted = Promise.resolve()
 
   /** `warn` hears a failed write of when a token was last used, which costs nothing else. */
   constructor(file: string, warn: (message: string) => void) {
@@ -92,7 +94,9 @@ export class AgentTokens {
     if (expired(held, now)) return null
     if (held.lastSeen === undefined || now - held.lastSeen >= TOUCH_MS) {
       held.lastSeen = now
-      this.#save().catch((error: unknown) => this.#warn(`could not note when agent token ${id} was last used: ${String(error)}`))
+      this.#noted = this.#save().catch((error: unknown) =>
+        this.#warn(`could not note when agent token ${id} was last used: ${String(error)}`),
+      )
       this.#told(held.account)
     }
     return shown(held)
@@ -133,6 +137,11 @@ export class AgentTokens {
   onChange(listener: (account: string) => void): () => void {
     this.#changed.add(listener)
     return () => this.#changed.delete(listener)
+  }
+
+  /** Settles once nothing more is written to the file. */
+  close(): Promise<void> {
+    return this.#noted
   }
 
   #told(account: string): void {
