@@ -2,11 +2,11 @@
  * What is done to a shot of a film as a whole, whose words, cards on the canvas and clips are records of their own: each
  * is one command, so all of it goes through or none, and one undo takes it back.
  */
-import { CommandError, defineCommand, type Transaction } from '@picreation/core'
+import { CommandError, defineCommand, type CommandBus, type ProjectDocument, type Transaction } from '@picreation/core'
 import { z } from 'zod'
 import { filmEdit, filmName, filmPlace, readFilm, replaceEpisode, type Episode, type FilmEdit } from './shared/film'
 import { readImage } from './shared/image'
-import { shotAt, type ShotPlace } from './shared/shotPlaces'
+import { shotAt, shotPlaces, type ShotPlace } from './shared/shotPlaces'
 import { keptWords, shotVersions } from './shared/shots'
 
 /**
@@ -23,7 +23,7 @@ export function storeFilm(tx: Transaction, { put, remove }: FilmEdit): void {
     tx.put('nodes', { ...(nodes[id] ?? { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 } }), params })
   }
   for (const id of remove) tx.remove('nodes', id)
-  for (const card of keptWords(before, tx.document)) tx.put('nodes', card)
+  for (const card of keptWords(tx.document, () => before)) tx.put('nodes', card)
 }
 
 /** Stores what `change` makes of `episode`. */
@@ -69,4 +69,37 @@ const useVersion = defineCommand({
   },
 })
 
-export const shotCommands = [useVersion]
+/** Stores the cards an undo has parted from their shots or brought back to them, as `keptWords` has them. */
+const keepWords = defineCommand({
+  id: 'shot.keepWords',
+  title: '保留分镜文字',
+  effect: 'edit',
+  args: z.strictObject({ cards: z.array(z.strictObject({ id: z.string(), params: z.record(z.string(), z.json()) })) }),
+  run(tx, { cards }) {
+    for (const { id, params } of cards) tx.put('nodes', { ...tx.node(id), params })
+  },
+})
+
+/**
+ * Has the cards of a shot keep its last words, or follow it again, after an undo or redo on `bus` too: that puts back the
+ * records of one step, and somebody else may have made a card of the shot since, or taken the shot out. It is a write of
+ * the app's own, so the undo stays what it was and its redo what it would be.
+ */
+export function keepWordsOnUndo(bus: CommandBus): void {
+  let before = bus.document
+  /** For each shot that has left the storyboards, the document that had it last: a card may come back long after. */
+  const last = new Map<string, ProjectDocument>()
+  bus.subscribe(({ command, changes }) => {
+    const [was, now] = [before, bus.document]
+    before = now
+    if (changes.some(({ id }) => filmPlace(id)?.type === 'story'))
+      for (const shot of shotPlaces(was.nodes).keys()) if (!shotAt(now.nodes, shot)) last.set(shot, was)
+    if (command !== 'undo' && command !== 'redo') return
+    const cards = keptWords(now, (shot) => last.get(shot)).map(({ id, params }) => ({ id, params }))
+    if (!cards.length) return
+    const outcome = bus.execute({ command: keepWords.id, args: { cards }, actor: 'system' })
+    if (!outcome.ok) throw new Error(outcome.message)
+  })
+}
+
+export const shotCommands = [useVersion, keepWords]

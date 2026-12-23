@@ -166,7 +166,8 @@ const sameInputs = (doc: ProjectDocument, id: string, key: string): PastedLine[]
 /**
  * Adds a picture with `lines`, which call it `NEW`, as one step, so undo never leaves it on the canvas without them; its
  * id, or null when it was refused. A video its shot shows from now on (`use`) takes the shot over in the same step. A
- * picture with neither is no paste, and the undo button does not call it one.
+ * picture of no shot without lines is no paste, and the undo button does not call it one; one of a shot is, as the paste
+ * is what tells when it came to it.
  */
 async function addPicture(
   position: { x: number; y: number },
@@ -174,7 +175,7 @@ async function addPicture(
   lines: PastedLine[],
   use = false,
 ): Promise<string | null> {
-  if (!lines.length && !use) return createdId(await send('node.create', { type: IMAGE, position, params }))
+  if (!lines.length && params.shotId === undefined) return createdId(await send('node.create', { type: IMAGE, position, params }))
   const outcome = await send('canvas.paste', {
     nodes: [{ key: NEW, type: IMAGE, position, params }],
     edges: lines,

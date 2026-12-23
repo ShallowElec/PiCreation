@@ -235,7 +235,8 @@ const MEASURE: Partial<Record<FilmType, string>> = { story: '份', review: '条'
 
 /**
  * Format 6 → 5: the canvas stays; every record of the film goes, as no older app knows one. A picture that followed a
- * shot has the shot's words as its own prompt then, which keeps it what it would be made from.
+ * shot has the shot's words as its own prompt then, which keeps it what it would be made from, and none says when it
+ * came to its shot or that its prompt was once the shot's.
  */
 function to5(file: Json): { file: Json; lost: string[] } {
   const document = file['document']
@@ -246,7 +247,7 @@ function to5(file: Json): { file: Json; lost: string[] } {
   for (const type of FILM_TYPES)
     for (const [, node] of entries) if (typeOf(node) === type) lose((MEASURE[type] ?? '个') + filmTypeNames[type])
   const film = { nodes: document['nodes'], edges: {} } as ProjectDocument
-  const written = mapParams(file, (params, id) => {
+  const written = mapParams(file, ({ shotSince: _since, lastWords: _last, ...params }, id) => {
     const { text, follows } = promptOf(film, id)
     return follows ? { ...params, recipe: { ...(params['recipe'] as Json), prompt: text } } : params
   })

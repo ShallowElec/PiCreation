@@ -338,6 +338,13 @@ export const imageParamsSchema = z.object({
   name: z.string(),
   /** The source shot keeps its identity when its number or place in the draft changes. */
   shotId: z.string().min(1).optional(),
+  /** When it came to that shot, in ms since the epoch: by it the shot's cards keep their order (`shots.ts` `cardsOf`). */
+  shotSince: z.int().nonnegative().optional(),
+  /**
+   * Its own prompt is what its shot said last, put there as the shot left the storyboards (`shots.ts` `keptWords`): the
+   * picture follows the shot again once that is back, unless somebody has written a prompt since.
+   */
+  lastWords: z.literal(true).optional(),
   /** `null` for an imported picture, which is never run. */
   recipe: recipeSchema.nullable(),
   results: z.array(resultSchema),

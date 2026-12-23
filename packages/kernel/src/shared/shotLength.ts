@@ -1,7 +1,7 @@
 /** How long a shot of a film is: as somebody set it, else as long as its video, else as long as what is said in it. */
 import type { ProjectDocument } from '@picreation/core'
 import type { Offering } from './image'
-import { videoSeconds } from './shots'
+import { askedSeconds, videoSeconds } from './shots'
 import type { StoryShot } from './story'
 
 const CLOCK = /^(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)$/
@@ -78,23 +78,30 @@ export interface ShotLength {
   said: number
 }
 
+type Timed = Pick<StoryShot, 'id' | 'duration' | 'held' | 'sound'>
+type Voices = readonly (number | undefined)[]
+
 /**
  * How long `shot` is, as it stands on its page or in `doc`. `voices` holds the seconds of the voice of each of its lines
  * that has one, by the line's place among them. A length that an agent or a shot table proposes is what the shot lasts at
  * least until it has a video: only one that somebody set keeps a line from making it longer.
  */
-export function shotLength(
-  doc: ProjectDocument,
-  shot: Pick<StoryShot, 'id' | 'duration' | 'held' | 'sound'>,
-  offering: Offering,
-  voices: readonly (number | undefined)[] = [],
-): ShotLength {
+export const shotLength = (doc: ProjectDocument, shot: Timed, offering: Offering, voices: Voices = []): ShotLength =>
+  lengthWith(shot, videoSeconds(doc, shot.id, offering), voices)
+
+/**
+ * How long a new video of `shot` is to be: as `shotLength`, but for the video the shot has by now, of which it takes the
+ * seconds asked for. By those of the file, which is often a frame longer, each new video would be longer than the last.
+ */
+export const newVideoSeconds = (doc: ProjectDocument, shot: Timed, offering: Offering): number =>
+  lengthWith(shot, askedSeconds(doc, shot.id, offering), []).seconds
+
+function lengthWith(shot: Timed, video: number | undefined, voices: Voices): ShotLength {
   const given = readSeconds(shot.duration)
   const spoken = linesOf(shot.sound).map(({ words }, i) => (i ? BETWEEN : 0) + (voices[i] ?? secondsToSay(words)))
   const said = Math.round(spoken.reduce((end, seconds) => end + seconds, 0) * 1000) / 1000
   if (shot.held && given !== undefined) return { seconds: given, held: true, unread: false, said }
   const unread = given === undefined && shot.duration.trim() !== ''
-  const video = videoSeconds(doc, shot.id, offering)
   if (video !== undefined) return { seconds: video, held: false, unread, said }
   const needed = said && Math.ceil(Math.round((said + AFTER) * 1000) / 500) / 2
   return { seconds: Math.max(given ?? PLAIN, needed), held: false, unread, said }

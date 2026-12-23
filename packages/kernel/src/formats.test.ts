@@ -106,10 +106,12 @@ it('gives a picture that followed its shot the shot’s words in format 5, which
   const story = { title: '', script: '', shots: [shot] }
   const { nodes, edges } = plain['document'] as ProjectDocument
   const a = nodes['a']!
-  const follows = { ...a, params: { ...a.params, shotId: 's1', recipe: { ...recipe, prompt: '' } } }
+  const ofShot = { shotId: 's1', shotSince: 5, lastWords: true }
+  const follows = { ...a, params: { ...a.params, ...ofShot, recipe: { ...recipe, prompt: '' } } }
   const film = { id: 'story/episode-1', type: 'story', position: { x: 0, y: 0 }, params: story }
   const { file } = downgrade({ ...plain, document: { nodes: { ...nodes, a: follows, [film.id]: film }, edges } }, 5)
-  expect(readImage((file['document'] as ProjectDocument).nodes['a'])?.recipe?.prompt).toBe('渡轮靠岸')
+  const { shotSince, lastWords, recipe: kept } = readImage((file['document'] as ProjectDocument).nodes['a'])!
+  expect([kept?.prompt, shotSince, lastWords]).toEqual(['渡轮靠岸', undefined, undefined])
 })
 
 describe('downgrade', () => {

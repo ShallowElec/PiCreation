@@ -61,6 +61,7 @@ import { referencedAssets, unusedFiles, type AssetFile } from './assetUsage'
 import { appCommands } from './commands'
 import { estimate, type Pricing } from './estimate'
 import { throttleRuns } from './runsThrottle'
+import { keepWordsOnUndo } from './shotCommands'
 import { undoTarget } from './undo'
 import type { KeptRun, KeptRuns } from './keptRuns'
 import type { Ledger } from './ledger'
@@ -269,6 +270,7 @@ export class Session {
       restate: (node) => nodeTypes.restate(node),
       shown: (node, doc) => nodeTypes.shown(node, doc),
     })
+    keepWordsOnUndo(this.bus)
     this.#runner = backends.runner((asset) => project.assetPath(asset))
     // Held-back progress is sent later, so whether the session is still open is asked when it goes, not when it came.
     const report = throttleRuns(open(events.runs))

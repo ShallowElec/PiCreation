@@ -106,7 +106,10 @@ describe('a copied card that follows a shot of a film', () => {
   const p = doc.nodes['p']!
   const film = {
     nodes: {
-      p: { ...p, params: { ...p.params, shotId: 's1', recipe: { ...copiedRecipe(['p', 't']), prompt: '' } } },
+      p: {
+        ...p,
+        params: { ...p.params, shotId: 's1', shotSince: 5, lastWords: true, recipe: { ...copiedRecipe(['p', 't']), prompt: '' } },
+      },
       ...storyOf('s1', '船靠岸'),
     },
     edges: {},
@@ -119,6 +122,8 @@ describe('a copied card that follows a shot of a film', () => {
   ])('%s', (_, into, { prompt, ...shot }) => {
     const [{ params, ...node }] = settledIn(copied.nodes, into) as [Copied['nodes'][number]]
     const { shotId, recipe } = params as unknown as ImageParams
+    // When it came to its shot, and whose words its prompt is, are told of the card itself, not of a copy.
+    expect(Object.keys(params)).not.toEqual(expect.arrayContaining([expect.stringMatching(/^(shotSince|lastWords)$/)]))
     expect({ words: 'words' in node, shotId, prompt: recipe?.prompt }).toEqual({ words: false, shotId: undefined, ...shot, prompt })
   })
 

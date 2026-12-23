@@ -8,7 +8,9 @@ import { emptyEpisode, filmEdit, filmId, readFilm, replaceEpisode, type Episode 
 import { defaultRecipe, IMAGE, OUT, readImage, runRecipe, type Offering, type Recipe, type Result } from './shared/image'
 import { shotLength, withLength } from './shared/shotLength'
 import { cardOfShot, shotShows, shotVersions, takesOver } from './shared/shots'
+import { shotRecipe } from './shared/shotRecipe'
 import type { StoryShot } from './shared/story'
+import { keepWordsOnUndo } from './shotCommands'
 
 const types = new NodeTypes(APP_NODE_TYPES)
 const recipe = defaultRecipe(
@@ -56,8 +58,9 @@ function setup(nodes: NodeRecord[], { edges = [], shots = [shot('s1'), shot('s2'
     params: { title: '', script: '', shots },
   }
   const table = <T extends { id: string }>(items: T[]) => Object.fromEntries(items.map((item) => [item.id, item]))
+  let made = 0
   const bus = new CommandBus([...builtinCommands, ...appCommands(() => undefined)], {
-    newId: () => 'unused',
+    newId: () => `new-${++made}`,
     document: { nodes: table([story, ...nodes]), edges: table(edges) },
     onListenerError: (error) => {
       throw error
@@ -67,6 +70,7 @@ function setup(nodes: NodeRecord[], { edges = [], shots = [shot('s1'), shot('s2'
     restate: (node) => types.restate(node),
     shown: (node, document) => types.shown(node, document),
   })
+  keepWordsOnUndo(bus)
   const run = (command: string, args: unknown, account = 'a') => bus.execute({ command, args, actor: `user:${account}`, account })
   /** The first episode, each record of the document being one its type accepts. */
   const episode = () => {
@@ -78,8 +82,9 @@ function setup(nodes: NodeRecord[], { edges = [], shots = [shot('s1'), shot('s2'
     return run('film.save', filmEdit(film, replaceEpisode(film, { ...episode(), ...change }), bus.document.nodes, 1), account)
   }
   const undo = (account = 'a') => bus.undoByAccount(account, { actor: `user:${account}` })
+  const redo = (account = 'a') => bus.redoByAccount(account, { actor: `user:${account}` })
   const shows = (id = 's1') => shotShows(bus.document, id)
-  return { bus, run, edit, undo, episode, shows }
+  return { bus, run, edit, undo, redo, episode, shows }
 }
 
 describe('what a shot shows', () => {
@@ -148,6 +153,38 @@ describe('what a shot shows', () => {
     expect(shows()?.card).toBe('two')
     undo()
     expect([shows()?.card, versions()]).toEqual(before)
+  })
+
+  describe('goes by when its cards came to it', () => {
+    const at = (digit: string, time: number) => ({ ...result(file(digit, 'mp4')), made: { recipe, inputs: [], at: time } })
+    /** A film with a card of the shot for each of `cards`, one put there after the other. */
+    const shotOf = (...cards: Result[][]) => {
+      const film = setup([])
+      for (const results of cards) {
+        const { type, position, params } = card('镜头 1')
+        film.run('canvas.paste', { nodes: [{ key: 'one', type, position, params: { ...params, results } }], edges: [] })
+      }
+      return film
+    }
+
+    it('whichever of their results are removed', () => {
+      const film = shotOf([at('1', 10), at('3', 30)], [at('2', 20)])
+      film.run('node.setParams', { id: 'new-1', params: { current: 1 } })
+      film.run('image.removeResults', { id: 'new-1', assets: [file('1', 'mp4')] })
+      expect(film.shows()?.card).toBe('new-1')
+      expect(shotVersions(film.bus.document, 's1').map(({ result }) => result.asset)).toEqual([file('3', 'mp4'), file('2', 'mp4')])
+    })
+
+    it.each<[string, Result[]]>([
+      ['none of them is made', []],
+      ['one is a copy of the other', [at('1', 10)]],
+    ])('when one is deleted and brought back, though %s', (_, results) => {
+      const film = shotOf(results, results)
+      film.run('node.delete', { ids: ['new-1'] })
+      expect(cardOfShot(film.bus.document, 's1')).toBe('new-2')
+      film.undo()
+      expect(cardOfShot(film.bus.document, 's1')).toBe('new-1')
+    })
   })
 
   it('is what a film plays: the file, how long it runs and the card to find it on', () => {
@@ -222,6 +259,63 @@ describe('the words a card of a shot runs with', () => {
       expect(runs(film)).toBe('近景，林晚关上门，老船长，候船室')
     })
 
+    const own = ({ bus }: ReturnType<typeof setup>, id = 'c') => readImage(bus.document.nodes[id])!.recipe!.prompt
+
+    it.each<[string, (film: ReturnType<typeof setup>) => void, string]>([
+      ['follow it again once it is back, whatever it says by then', () => undefined, ''],
+      ['stay those somebody has written since', (film) => film.run('image.setRecipe', { id: 'c', recipe: { prompt: '雾' } }), '雾'],
+    ])('%s', (_, meanwhile, prompt) => {
+      const film = setup([card('c')], { shots: [shot('s1', { ...words, action: '林晚关上门' })] })
+      film.edit(story())
+      meanwhile(film)
+      film.edit(story(shot('s1', words)))
+      expect(own(film)).toBe(prompt)
+    })
+
+    it('stay its own where it had them, though the shot says just that when it is back', () => {
+      const film = setup([prompted('c', { prompt: said })], { shots: [shot('s1', { ...words, action: '林晚关上门' })] })
+      film.edit(story())
+      film.edit(story(shot('s1', words)))
+      expect(own(film)).toBe(said)
+    })
+
+    it('are left to cards that somebody else made of it, by an undo that takes it out, as one write of no one’s', () => {
+      const film = setup([], { shots: [shot('s2')] })
+      film.edit(story(shot('s2'), shot('s1', words)))
+      const { type, position, params } = card('镜头 1')
+      const pasted = ['one', 'two'].map((key) => ({ key, type, position, params }))
+      film.run('canvas.paste', { nodes: pasted, edges: [] }, 'b')
+      const before = film.bus.document
+      const { rev } = film.bus
+      film.undo()
+      expect([film.bus.rev - rev, runs(film, 'new-1'), runs(film, 'new-2')]).toEqual([2, said, said])
+      film.redo()
+      expect(film.bus.document).toEqual(before)
+      film.undo()
+      film.undo('b')
+      expect(Object.keys(film.bus.document.nodes)).toEqual([filmId('story', 'episode-1')])
+    })
+
+    it('are given to a card that an undo brings back after somebody else took the shot out', () => {
+      const film = setup([card('c')], { shots: [shot('s1', words)] })
+      film.run('node.delete', { ids: ['c'] })
+      film.edit(story(), 'b')
+      film.undo()
+      expect(runs(film)).toBe(said)
+      film.undo('b')
+      expect([own(film), runs(film)]).toEqual(['', said])
+    })
+
+    it('are not put over a prompt somebody wrote that whoever took it out has not seen', () => {
+      const film = setup([card('c')], { shots: [shot('s1', words)] })
+      const { rev, document } = film.bus
+      const { film: read } = readFilm(document.nodes)
+      const args = filmEdit(read, replaceEpisode(read, { ...film.episode(), ...story() }), document.nodes, 1)
+      film.run('image.setRecipe', { id: 'c', recipe: { seed: 7 } }, 'b')
+      const take = { command: 'film.save', args, actor: 'user:a' as const, baseRev: rev }
+      expect(film.bus.execute(take)).toMatchObject({ ok: false, code: 'stale', by: 'user:b' })
+    })
+
     it('go on following it in another episode, and in the script brought back', () => {
       const film = setup([card('c')], { shots: [shot('s1', words)] })
       const { film: read } = readFilm(film.bus.document.nodes)
@@ -230,12 +324,11 @@ describe('the words a card of a shot runs with', () => {
         { ...emptyEpisode('two', '第 2 集'), ...story(shot('s1', words)) },
       ]
       film.run('film.save', filmEdit(read, { ...read, episodes: moved }, film.bus.document.nodes, 1))
-      const own = () => readImage(film.bus.document.nodes['c'])!.recipe!.prompt
-      expect([own(), runs(film)]).toEqual(['', said])
+      expect([own(film), runs(film)]).toEqual(['', said])
       film.undo()
       film.edit(story())
       film.edit(story(shot('s1', words)))
-      expect([own(), runs(film)]).toEqual(['', said])
+      expect([own(film), runs(film)]).toEqual(['', said])
     })
   })
 })
@@ -250,7 +343,17 @@ it('a card of a shot set to just what the shot says, or added so, goes on follow
   const { type, position, params } = card('d')
   const node = { key: 'd', type, position, params: { ...params, recipe: { ...recipe, prompt: '林晚推开门' } } }
   film.run('canvas.paste', { nodes: [node], edges: [] })
-  expect([own('c'), own('unused')]).toEqual(['', ''])
+  expect([own('c'), own('new-1')]).toEqual(['', ''])
+})
+
+it.each<[string, EdgeRecord[], string]>([
+  ['on its own is called what adding any other card is', [], '添加卡片'],
+  ['with a line is called a paste', [{ from: 'c', to: 'd', port: 'first', fromPort: OUT }] as never, '粘贴'],
+])('a card of a shot added %s', (_, edges, label) => {
+  const film = setup([card('c', [file('1')])])
+  const { type, position, params } = card('d')
+  film.run('canvas.paste', { nodes: [{ key: 'd', type, position, params }], edges })
+  expect(film.bus.undoLabelOf({ account: 'a' })).toBe(label)
 })
 
 describe('using a version of a shot', () => {
@@ -302,8 +405,8 @@ describe('using a version of a shot', () => {
 
 describe('a video made of what a shot shows', () => {
   const picture = card('picture', [file('1')])
-  const make = ({ run }: ReturnType<typeof setup>) => {
-    const params = { ...card('镜头 1').params, recipe: { ...recipe, output: 'video', duration: 5 } }
+  const make = ({ run }: ReturnType<typeof setup>, own: Partial<Recipe> = {}) => {
+    const params = { ...card('镜头 1').params, recipe: { ...recipe, output: 'video', duration: 5, ...own } }
     const edges = [{ from: 'picture', to: 'new', port: 'first', fromPort: OUT }]
     const nodes = [{ key: 'new', type: IMAGE, position: { x: 0, y: 0 }, params }]
     return run('canvas.paste', { nodes, edges, use: ['new'] })
@@ -314,8 +417,8 @@ describe('a video made of what a shot shows', () => {
     const before = film.bus.document
     expect(make(film)).toMatchObject({ ok: true })
     expect(film.shows()?.card).toBe('picture')
-    film.run('node.setParams', { id: 'unused', params: { results: [result(file('2', 'mp4'))] } }, 'worker')
-    expect(film.shows()?.card).toBe('unused')
+    film.run('node.setParams', { id: 'new-1', params: { results: [result(file('2', 'mp4'))] } }, 'worker')
+    expect(film.shows()?.card).toBe('new-1')
     film.undo('worker')
     film.undo()
     expect(film.bus.document).toEqual(before)
@@ -326,8 +429,8 @@ describe('a video made of what a shot shows', () => {
       ...{ capabilities: [], loras: [], vaes: [], samplers: [], schedulers: [], controls: [] },
       models: [{ id: 'moss', name: 'MOSS', tiers: ['high'], ...(takes && { takes }) }],
     })
-    const lengthOf = (film: ReturnType<typeof setup>, takes?: 'prompt'[]) =>
-      shotLength(film.bus.document, film.episode().story.shots[0]!, offering(takes))
+    const lengthOf = (film: ReturnType<typeof setup>, info = offering()) =>
+      shotLength(film.bus.document, film.episode().story.shots[0]!, info)
     const makes = (film: ReturnType<typeof setup>, id: string, digit: string, duration: number) =>
       film.run('node.setParams', { id, params: { results: [{ ...result(file(digit, 'mp4')), duration }] } }, 'worker')
 
@@ -338,9 +441,9 @@ describe('a video made of what a shot shows', () => {
       const seen = [lengthOf(film)]
       make(film)
       seen.push(lengthOf(film))
-      film.run('image.setRecipe', { id: 'unused', recipe: { duration: 8 } })
+      film.run('image.setRecipe', { id: 'new-1', recipe: { duration: 8 } })
       seen.push(lengthOf(film))
-      makes(film, 'unused', '2', 8.04)
+      makes(film, 'new-1', '2', 8.04)
       seen.push(lengthOf(film))
       makes(film, 'other', '3', 10)
       seen.push(lengthOf(film))
@@ -349,18 +452,36 @@ describe('a video made of what a shot shows', () => {
       expect(seen.map(({ seconds, held }) => [seconds, held])).toEqual([6.5, 5, 8, 8.04, 8.04, 10].map((seconds) => [seconds, false]))
     })
 
-    it('only once it is there, of a model that lets nobody say how long', () => {
+    it.each<[string, Offering]>([
+      ['lets nobody say how long', offering(['prompt'])],
+      ['is not on this computer, which cannot tell', { ...offering(), models: [] }],
+    ])('only once it is there, of a model that %s', (_, info) => {
       const film = setup([picture])
       make(film)
-      expect(lengthOf(film, ['prompt']).seconds).toBe(3)
-      makes(film, 'unused', '2', 5)
-      expect(lengthOf(film, ['prompt']).seconds).toBe(5)
+      const awaited = lengthOf(film, info).seconds
+      makes(film, 'new-1', '2', 5)
+      expect([awaited, lengthOf(film, info).seconds]).toEqual([3, 5])
+    })
+
+    it.each([
+      ['Wan', { step: 4, fps: 16 }],
+      ['LTX', { step: 8, fps: 24 }],
+    ])('and so is each further one, though %s makes a frame more than it is asked for', (_, { step, fps }) => {
+      const film = setup([picture], { shots: [shot('s1'), shot('s2')] })
+      const asked = ['2', '3', '4'].map((digit) => {
+        const { duration } = shotRecipe(film.bus.document, 's1', { ...recipe, output: 'video' }, offering())
+        const { ids } = (make(film, { duration }) as { result: { ids: string[] } }).result
+        makes(film, ids[0]!, digit, (step * Math.round((duration * fps - 1) / step) + 1) / fps)
+        return duration
+      })
+      expect(asked).toEqual([3, 3, 3])
+      expect(lengthOf(film).seconds).toBeGreaterThan(3)
     })
 
     it.each(['3s', '12s'])('unless somebody typed %s', (text) => {
       const film = setup([picture], { shots: [withLength(shot('s1'), text)] })
       make(film)
-      makes(film, 'unused', '2', 5)
+      makes(film, 'new-1', '2', 5)
       expect(lengthOf(film)).toMatchObject({ seconds: Number.parseInt(text), held: true })
     })
   })

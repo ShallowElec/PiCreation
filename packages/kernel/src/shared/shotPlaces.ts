@@ -38,8 +38,8 @@ function placesIn(film: Film): ReadonlyMap<string, ShotPlace> {
 const byFilm = new WeakMap<Film, ReadonlyMap<string, ShotPlace>>()
 const byNodes = new WeakMap<Nodes, ReadonlyMap<string, ShotPlace>>()
 
-/** The shot `id` in the storyboard of its episode; undefined for one that is in none, such as one deleted since. */
-export function shotAt(nodes: Nodes, id: string): ShotPlace | undefined {
+/** Every shot in a storyboard of the film `nodes` hold, by its id. */
+export function shotPlaces(nodes: Nodes): ReadonlyMap<string, ShotPlace> {
   let places = byNodes.get(nodes)
   if (!places) {
     const { film } = readFilm(nodes)
@@ -47,5 +47,8 @@ export function shotAt(nodes: Nodes, id: string): ShotPlace | undefined {
     byFilm.set(film, places)
     byNodes.set(nodes, places)
   }
-  return places.get(id)
+  return places
 }
+
+/** The shot `id` in the storyboard of its episode; undefined for one that is in none, such as one deleted since. */
+export const shotAt = (nodes: Nodes, id: string): ShotPlace | undefined => shotPlaces(nodes).get(id)

@@ -6,13 +6,12 @@
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import {
   inputEdges,
-  keptRecipe,
   kindOf,
   readImage,
   setInMotion,
+  shotPrompt,
   shownResult,
   takes,
-  wordedRecipe,
   type ImageParams,
   type Offering,
   type Recipe,
@@ -76,12 +75,15 @@ function shotCard(node: NodeRecord): ShotCard | null {
 const read = new WeakMap<NodeRecord, ShotCard | null>()
 const sorted = new WeakMap<Nodes, ReadonlyMap<string, ShotCard[]>>()
 
-/** When the first result of a card was made; past any time for one with none, or one brought in. */
-const madeAt = ({ p }: ShotCard) => p.results[0]?.made?.at ?? Number.MAX_VALUE
+/**
+ * When a card came to its shot; for one that was not told, when its first result was made, and past any time for one
+ * without. Its results come and go, so only the time it was told keeps its place.
+ */
+const since = ({ p }: ShotCard) => p.shotSince ?? p.results[0]?.made?.at ?? Number.MAX_VALUE
 
 /**
- * The cards of shot `shot`, by when their first results were made and then in the order the document has them, which puts
- * a card last that an undo brings back.
+ * The cards of shot `shot`, by when they came to it (`since`) and then in the order the document has them, which puts a
+ * card last that an undo brings back.
  */
 export function cardsOf(nodes: Nodes, shot: string): readonly ShotCard[] {
   let byShot = sorted.get(nodes)
@@ -92,7 +94,7 @@ export function cardsOf(nodes: Nodes, shot: string): readonly ShotCard[] {
       return card ?? []
     })
     byShot = Map.groupBy(
-      cards.sort((a, b) => madeAt(a) - madeAt(b)),
+      cards.sort((a, b) => since(a) - since(b)),
       ({ p }) => p.shotId!,
     )
     sorted.set(nodes, byShot)
@@ -119,16 +121,42 @@ export function shotShows(doc: ProjectDocument, shot: string): Shown | undefined
   )
 }
 
-/**
- * The seconds of the video that shows shot `shot`: of its file, or, until the card that is to show it has one, of what
- * that is set to make, where its model lets one say how long. None while the shot shows a still.
- */
-export function videoSeconds(doc: ProjectDocument, shot: string, offering: Offering): number | undefined {
+/** The card that is to show shot `shot` once it has something to show. */
+function awaited(doc: ProjectDocument, shot: string): ShotCard | undefined {
   const named = shotAt(doc.nodes, shot)?.card
-  const waiting = cardsOf(doc.nodes, shot).find(({ id, source }) => id === named && !source)?.p.recipe
-  if (waiting?.output === 'video' && takes(offering, waiting).duration) return waiting.duration
-  return shotShows(doc, shot)?.source.duration
+  return cardsOf(doc.nodes, shot).find(({ id, source }) => id === named && !source)
 }
+
+/**
+ * The seconds `card` asks of a video; none where its model lets nobody say how long, or is one this computer does not
+ * know, as what its recipe says may then mean nothing.
+ */
+function asked(card: ShotCard | undefined, offering: Offering): number | undefined {
+  const recipe = card?.p.recipe
+  if (recipe?.output !== 'video' || !offering.models.some(({ id }) => id === recipe.model)) return undefined
+  return takes(offering, recipe).duration ? recipe.duration : undefined
+}
+
+/**
+ * The seconds of the video that shows shot `shot`: of its file, or, until the card that is to show it has one, those it
+ * asks for. None while the shot shows a still.
+ */
+export const videoSeconds = (doc: ProjectDocument, shot: string, offering: Offering): number | undefined =>
+  asked(awaited(doc, shot), offering) ?? shotShows(doc, shot)?.source.duration
+
+/**
+ * The seconds that were asked of the video that shows shot `shot`, or is to. Its file may be longer, as an engine makes
+ * whole steps of frames.
+ */
+export function askedSeconds(doc: ProjectDocument, shot: string, offering: Offering): number | undefined {
+  const shown = shotShows(doc, shot)?.card
+  const showing = cardsOf(doc.nodes, shot).find(({ id }) => id === shown)
+  return asked(awaited(doc, shot), offering) ?? asked(showing, offering)
+}
+
+/** The shots that some card on the canvas is of, be it only a voice: without its shot it would be of none. */
+export const shotsWithCards = (nodes: Nodes): ReadonlySet<string> =>
+  new Set(Object.values(nodes).flatMap(({ params: { shotId } }) => (typeof shotId === 'string' ? [shotId] : [])))
 
 /** The card of shot `shot` to go to on the canvas: the one that shows it, else the first that has yet to be made. */
 export const cardOfShot = (doc: ProjectDocument, shot: string): string | undefined =>
@@ -145,20 +173,24 @@ export function takesOver(doc: ProjectDocument, ...card: Parameters<typeof setIn
 }
 
 /**
- * The cards of the shots that are in a storyboard only `before` or only `after` an edit, as they are from then on where
- * that changes them. One that said what its shot does has the last of it as its own prompt once the shot is gone, and so
- * goes on making the same; when the shot is back, saying just that, the card follows it again.
+ * The cards of `doc` that an edit has parted from their shots or brought back to them, as they are from then on. One that
+ * says what its shot does has the last of it as its own prompt once the shot is in no storyboard, and so goes on making
+ * the same; `last` is the document that had the shot last, if any did. Such a card follows the shot again when that is
+ * back, whatever it says by then.
  */
-export function keptWords(before: ProjectDocument, after: ProjectDocument): NodeRecord[] {
-  return Object.values(after.nodes).flatMap((node) => {
-    const shot = node.params['shotId']
+export function keptWords(doc: ProjectDocument, last: (shot: string) => ProjectDocument | undefined): NodeRecord[] {
+  return Object.values(doc.nodes).flatMap((node) => {
+    const { shotId: shot, lastWords, ...params } = node.params
     if (typeof shot !== 'string') return []
-    const was = shotAt(before.nodes, shot) !== undefined
-    const recipe = was === (shotAt(after.nodes, shot) !== undefined) ? undefined : readImage(node)?.recipe
-    if (!recipe) return []
-    const { prompt } = was ? wordedRecipe(before, node.id, recipe) : keptRecipe(after, node.id, recipe)
-    if (prompt === recipe.prompt) return []
-    return { ...node, params: { ...node.params, recipe: { ...(node.params['recipe'] as Recipe), prompt } } }
+    const says = (prompt: string, marked: object) => {
+      const recipe = { ...(params['recipe'] as Recipe), prompt }
+      return [{ ...node, params: { ...params, shotId: shot, recipe, ...marked } }]
+    }
+    if (shotAt(doc.nodes, shot)) return lastWords ? says('', {}) : []
+    const recipe = readImage(node)?.recipe
+    const had = recipe && !recipe.prompt.trim() ? last(shot) : undefined
+    const words = had && recipe && shotPrompt(had, shot, recipe.output)
+    return words ? says(words, { lastWords: true }) : []
   })
 }
 

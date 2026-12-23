@@ -62,8 +62,9 @@ export function copy(doc: ProjectDocument, ids: Iterable<string>, fields: StepFi
  */
 export function settledIn(nodes: Copied['nodes'], doc: ProjectDocument): Omit<Copied['nodes'][number], 'words'>[] {
   return nodes.map(({ words, ...node }) => {
-    const { shotId, ...params } = node.params
-    if (typeof shotId !== 'string' || shotAt(doc.nodes, shotId)) return node
+    const { shotId, shotSince: _since, lastWords: _last, ...params } = node.params
+    if (typeof shotId !== 'string') return node
+    if (shotAt(doc.nodes, shotId)) return { ...node, params: { ...params, shotId } }
     return { ...node, params: words === undefined ? params : { ...params, recipe: { ...(params.recipe as Recipe), prompt: words } } }
   })
 }

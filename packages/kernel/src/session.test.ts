@@ -307,6 +307,18 @@ describe('Session', () => {
     const saved = JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))
     expect(saved.document.nodes['story/episode-1'].params.script).toBe('潮声')
   })
+
+  it('has a card of a shot keep its words when undoing what added the shot takes that away', async () => {
+    const { session, create } = await open()
+    const words = { source: '', people: '', scene: '', sound: '', duration: '', references: '', imageIds: [] }
+    const shots = [{ id: 's1', number: '1', action: '渡轮靠岸', ...words }]
+    const args = { put: [{ id: 'story/episode-1', params: { title: '', script: '', shots } }], remove: [] }
+    session.execute({ command: 'film.save', args }, pageOf('a'))
+    const id = create({ ...params({ prompt: '' }), shotId: 's1' })
+    session.bus.undoByActor('user:a', { actor: 'user:a' })
+    expect(readImage(session.bus.document.nodes[id])?.recipe?.prompt).toBe('渡轮靠岸')
+  })
+
   it('tells the pages a burst of changes is being saved, then once that the file has them all', async () => {
     const { session, create, saves } = await open()
     create(params())
