@@ -74,7 +74,7 @@ export const activate = (context) => context.backends.register(silent(context.pr
     { id: 's', name: 'S', tiers: ['standard'], price, uses: { 'text-to-image': make('picture') } },
     { id: 'u', name: 'U', tiers: ['standard'], unpriced: true, uses: { 'text-to-image': make('picture') } },
     { id: 'm', name: 'M', tiers: ['standard'], price: [{ amount: 0.04, per: 'megapixel' }], uses: { 'instruct-edit': make('picture') } },
-    { id: 'q', name: 'Q', tiers: ['standard'], price, uses: { 'text-to-image': make('once') } },
+    { id: 'q', name: 'Q', tiers: ['standard'], price, uses: { 'text-to-image': make('once'), 'instruct-edit': make('once') } },
   ],
   operations: { once: { submit: { url: 'once', json: { prompt: '{{prompt}}' } }, outputs: { list: 'outputs[]', base64: 'data' } }, ...Object.fromEntries(['picture', 'video'].map((kind) => [kind, {
     submit: { url: 'jobs', json: { prompt: '{{prompt}}' } },
@@ -1031,6 +1031,22 @@ it('a step whose plugin stops while its order is on its way tells of no cost whe
     request: undefined,
     open: [],
   })
+}, 60_000)
+
+it('a step whose plugin stops before the picture it paid for is there says that it is kept, and takes it as it runs again', async () => {
+  const { promise, resolve } = Promise.withResolvers<void>()
+  platform.held = promise
+  const id = await add('step', 1, 'Q')
+  await runSteps(id)
+  await soon(async () => expect(platform.orders).toBe(1))
+  await kernel.enablePlugin('picreation.step-instruct', false)
+  resolve()
+  await soon(async () => expect(await failure()).toBeDefined())
+  expect((await failure())?.message).toBe('插件已停止。已生成的结果已保留，再次运行时直接使用')
+  await kernel.enablePlugin('picreation.step-instruct', true)
+  await ready()
+  await runSteps(id)
+  await arrived('step', id)
 }, 60_000)
 
 it.each([
