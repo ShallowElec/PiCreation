@@ -20,8 +20,8 @@ describe('estimate', () => {
       { amount: 0.75, currency: 'CNY' },
       1,
     ],
-    ['a priced model whose check names no cost has none', 'cloud', () => Promise.resolve({ ok: true }), null, 1],
-    ['a priced model whose check fails has none', 'cloud', () => Promise.reject(new Error('引擎启动中')), null, 1],
+    ['a priced model whose check names no cost has none', 'cloud', () => Promise.resolve({ ok: true }), undefined, 1],
+    ['a priced model whose check fails has none', 'cloud', () => Promise.reject(new Error('引擎启动中')), undefined, 1],
     [
       'a model with no price has none, and its backend is not asked',
       'local',

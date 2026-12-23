@@ -827,7 +827,7 @@ export class Session {
    * (`runSteps`). What a step paid for or ordered before costs nothing more (`#ordered`); a run under way that only waits
    * for a job costs what the job does, and one called off or over nothing more (`openCosts`). A `held` one costs what is
    * left of it, which is refused while the place it runs at has yet to say its price; any other run under way costs what
-   * was noted of it at least, while a plugin that starts cannot say (`#noted`).
+   * was noted of it at least (`#noted`), when a check fails or while a plugin that starts cannot say.
    */
   async estimate(
     node: string,
@@ -838,17 +838,19 @@ export class Session {
     shown?: ShownPlaces,
   ): Promise<Cost[]> {
     if (!recipe && (this.#over.has(node) || this.runs.stopping(node))) return []
+    // Read before the check is awaited, though that may tell: a plugin that stops meanwhile fails the check, and ends the
+    // run after the gate read what was open.
     const noted = recipe || kind === 'held' ? [] : this.#noted(node, kind)
-    const told = await this.#told(node, kind, account, recipe, how, shown)
-    return noted.length ? sumCosts([...told, ...unpaid(noted, told)]) : told
+    const starting = this.#backends.starting()
+    const { costs, untold } = await this.#told(node, kind, account, recipe, how, shown)
+    return untold || starting || this.#backends.starting() ? sumCosts([...costs, ...unpaid(noted, costs)]) : costs
   }
 
   /**
    * What the run under way for `node` still costs by what it was weighed at and what its request was noted to cost as it
-   * left, for a generation with what it has spent, as its estimate is: while a plugin starts, nobody can say a price.
+   * left, for a generation with what it has spent, as its estimate is.
    */
   #noted(node: string, kind: RunKind): Cost[] {
-    if (!this.#backends.starting()) return []
     const spent = this.#charged.get(node) ?? []
     const left = unpaid(this.#held.get(node)?.weighed ?? this.#weighedAt.get(node) ?? [], spent)
     return [...(kind === 'steps' ? [] : spent), ...left, ...unpaid(this.#onOrder(node), left)].filter((c) => c.amount > 0)
@@ -862,7 +864,7 @@ export class Session {
     })
   }
 
-  /** `estimate` by what the places say now. */
+  /** `estimate` by what the places say now, and whether one of them did not. */
   async #told(
     node: string,
     kind: RunKind | 'held',
@@ -870,34 +872,35 @@ export class Session {
     recipe: Recipe | undefined,
     how: StepsRun | undefined,
     shown: ShownPlaces | undefined,
-  ): Promise<Cost[]> {
+  ): Promise<Told> {
     if (kind === 'steps') {
       // Read before the check is awaited, in one step with what the gate reads: each cost is in one place at any moment.
       const { charged = [], taken } = this.#bought.get(node) ?? {}
       const paid = [...charged, ...this.#ordered(node, how, account, taken)]
-      const costs = await this.#stepsCost(node, account, (links) => stepsToRun(links, how), shown)
-      return unpaid(costs, paid).filter((c) => c.amount > 0)
+      const { costs, untold } = await this.#stepsCost(node, account, (links) => stepsToRun(links, how), shown)
+      return { costs: unpaid(costs, paid).filter((c) => c.amount > 0), untold }
     }
     const going = !recipe && this.runs.has(node)
     const kept = going && this.#kept.list().find((k) => k.job.node === node)
     // Every generation is kept from when it is queued but one that waits for a job (`#goOn`).
-    if (going && !kept) return this.#onOrder(node)
+    if (going && !kept) return { costs: this.#onOrder(node), untold: false }
     if (kind === 'held' && kept && this.#backends.starting()) {
       const place = this.#backends.platforms.platformOf(kept.job.recipe.model, account)
       if (place === undefined) throw new KernelError('unavailable', '引擎正在启动：稍后再继续')
     }
     // It holds to what the person was shown as they started it.
     const to = kind === 'held' && kept ? kept.named?.shown : shown
-    if (kept && !kept.sent && kept.index >= kept.job.recipe.count) return this.estimate(node, 'steps', account, undefined, how, to)
+    if (kept && !kept.sent && kept.index >= kept.job.recipe.count) return this.#told(node, 'steps', account, undefined, how, to)
     // One under way is sent as it was queued, whatever its card says now.
     const job = kept ? kept.job : this.job(node, account)
-    if (typeof job === 'string') return []
+    if (typeof job === 'string') return { costs: [], untold: false }
     const { skip = 0 } = recipe ? {} : job
     const cost = await estimate(forAccount({ ...job, recipe: recipe ?? job.recipe, skip }, account), this.#pricing)
-    const made = cost ? [cost] : []
+    const made: Told = { costs: cost ? [cost] : [], untold: cost === undefined }
     // A picture about to be added has no steps of its own.
     if (recipe) return made
-    return sumCosts([...made, ...(await this.#stepsCost(node, account, (links) => links.filter((l) => l.step.on), to, true))])
+    const steps = await this.#stepsCost(node, account, (links) => links.filter((l) => l.step.on), to, true)
+    return { costs: sumCosts([...made.costs, ...steps.costs]), untold: made.untold || steps.untold }
   }
 
   /**
@@ -919,7 +922,8 @@ export class Session {
 
   /**
    * What `checkSteps` says picture `node`'s steps that `which` picks would cost for `account`, up to the first that
-   * cannot run, or that stops as it costs more than was `shown`; with `anew`, after a run that makes the picture first.
+   * cannot run, or that stops as it costs more than was `shown`, which leaves the rest untold; with `anew`, after a run
+   * that makes the picture first.
    */
   async #stepsCost(
     node: string,
@@ -927,18 +931,15 @@ export class Session {
     which: (links: Link[]) => Link[],
     shown: ShownPlaces | undefined,
     anew?: true,
-  ): Promise<Cost[]> {
+  ): Promise<Told> {
     const p = readImage(this.bus.document.nodes[node])
     const run = new Set(p ? which(stepChain(p)).map((l) => l.step.id) : [])
     // Most pictures have no steps, and a check of none still reads the picture.
-    if (!run.size) return []
-    const costs: Cost[] = []
-    for (const check of await this.checkSteps(node, account, { shown, anew }).catch(() => [])) {
-      if (!run.has(check.id)) continue
-      if (check.blocker) break
-      costs.push(...check.costs)
-    }
-    return sumCosts(costs)
+    if (!run.size) return { costs: [], untold: false }
+    const checks = (await this.checkSteps(node, account, { shown, anew }).catch(() => [])).filter((c) => run.has(c.id))
+    const stop = checks.findIndex((c) => c.blocker)
+    const told = stop < 0 ? checks : checks.slice(0, stop)
+    return { costs: sumCosts(told.flatMap((c) => c.costs)), untold: told.length < run.size }
   }
 
   /**
@@ -2541,6 +2542,12 @@ export class Session {
     if (origin?.turn !== undefined) this.#generated.set(origin.turn, this.generated(origin.turn) + results.length)
     return true
   }
+}
+
+/** What the places say a run costs, and whether one of them could not say, as its check failed (`Session.estimate`). */
+interface Told {
+  costs: Cost[]
+  untold: boolean
 }
 
 /** What the edit step under way was charged so far, and the paid requests that is for or it waits for (`Session.#bought`). */
