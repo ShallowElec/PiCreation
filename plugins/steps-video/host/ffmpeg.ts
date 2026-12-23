@@ -144,12 +144,16 @@ export async function encode(
 }
 
 /**
- * The video encoder to write with, best first. H.264 only where the machine's FFmpeg has libx264, which the app's LGPL
- * build leaves out; that build has SVT-AV1 and libvpx, both BSD-licensed. Each is set to keep the picture close to the
- * source, as a trim should change nothing but the length.
+ * The video encoder to write with, best first. H.264, which every player opens, only where the machine's FFmpeg has
+ * libx264, which the app's LGPL build leaves out, or on a Mac, where the system has it; that build has SVT-AV1 and libvpx,
+ * both BSD-licensed. Each is set to keep the picture close to the source, as a trim should change nothing but the length.
  */
 const VIDEO_ENCODERS: { name: string; args: string[] }[] = [
   { name: 'libx264', args: ['-crf', '18', '-preset', 'medium'] },
+  // Nothing is tried out before a run, so this must hold with the encoder chip and without: Apple's encoder in software
+  // refuses a constant quality. Left alone, the chip blurs fast movement; a bound on how coarse a frame may get gives it
+  // the bits, and the software one only passes over it.
+  { name: 'h264_videotoolbox', args: ['-allow_sw', '1', '-qmax', '32'] },
   { name: 'libsvtav1', args: ['-crf', '24', '-preset', '8'] },
   { name: 'libvpx-vp9', args: ['-crf', '24', '-b:v', '0', '-row-mt', '1', '-deadline', 'good', '-cpu-used', '4'] },
 ]
