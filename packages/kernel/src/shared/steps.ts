@@ -97,13 +97,22 @@ export const listedSchema = z.object({
   prices: z.array(costSchema.extend({ tier: z.string(), per: z.enum(['run', 'second', 'megapixel', 'hour']) })),
 }) satisfies z.ZodType<Listed>
 
+/** How far past the price shown something may come and still be paid. */
+const LEEWAY = 1.02
+
+/** Where the person has a task run that costs: `Listed` as they chose it, or with no `prices` in a choice older than those. */
+export type Kept = TaskPlace & { prices?: Price[] | undefined }
+export const keptSchema = listedSchema.partial({ prices: true }) satisfies z.ZodType<Kept>
+
 /**
  * Whether a model that lists the prices `now` asks no more than it did when a person agreed to it at `agreed`. One that
  * listed none then must list none now: its price was unknown, and they agreed to that.
  */
 export const asksNoMore = (agreed: readonly Price[], now: readonly Price[] = []): boolean =>
   now.length
-    ? now.every((p) => agreed.some((a) => a.tier === p.tier && a.per === p.per && a.currency === p.currency && p.amount <= a.amount))
+    ? now.every((p) =>
+        agreed.some((a) => a.tier === p.tier && a.per === p.per && a.currency === p.currency && p.amount <= a.amount * LEEWAY),
+      )
     : !agreed.length
 
 /**

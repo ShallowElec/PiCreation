@@ -28,6 +28,12 @@ describe('Workspace.prefs', () => {
     expect((await new Workspace(dir, join(dir, 'prefs.json')).prefs()).preferences).toEqual({ sky: false, minimap: 'auto' })
   })
 
+  it('keeps where the person had a small tool run, saved before its price was, and all beside it', async () => {
+    const preferences = { sky: false, taskModels: { segment: { on: 'fal', model: 'cloud:fal:sam' } } }
+    await writeFile(join(dir, 'prefs.json'), JSON.stringify({ preferences }))
+    expect((await new Workspace(dir, join(dir, 'prefs.json')).prefs()).preferences).toEqual(preferences)
+  })
+
   it('keeps the preferences saved beside the switch between the old canvas and the 2D one, which is gone', async () => {
     await writeFile(join(dir, 'prefs.json'), JSON.stringify({ preferences: { sky: true, canvas2d: true } }))
     expect((await new Workspace(dir, join(dir, 'prefs.json')).prefs()).preferences).toEqual({ sky: true })

@@ -5,7 +5,7 @@
 import { z } from 'zod'
 import type { Preferences, Settings, UpdatePolicy } from './api'
 import { modelQuerySchema, pathIn, type CurrentIds } from './models'
-import { listedSchema } from './steps'
+import { keptSchema } from './steps'
 
 export const settingsSchema = z.object({
   model: z.string(),
@@ -41,7 +41,7 @@ export const preferencesSchema = z.object({
   // Any section id: one a later version no longer has opens the place's first.
   modelsTab: z.string().min(1),
   recentAdds: z.array(z.string().min(1)),
-  taskModels: z.record(z.string(), listedSchema),
+  taskModels: z.record(z.string(), keptSchema),
   advanced: z.boolean(),
   exportFolder: z.string(),
   aiMark: z.boolean(),
@@ -50,7 +50,7 @@ export const preferencesSchema = z.object({
 
 /** A change of the preferences named, and of `taskModels` of the tasks named alone: null takes back the yes to one. */
 export const preferencesPatchSchema = preferencesSchema.partial().extend({
-  taskModels: z.record(z.string(), listedSchema.nullable()).optional(),
+  taskModels: z.record(z.string(), keptSchema.nullable()).optional(),
 })
 export type PreferencesPatch = z.infer<typeof preferencesPatchSchema>
 

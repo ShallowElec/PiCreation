@@ -320,7 +320,7 @@ it('a server’s member, who installs nothing there, is asked too before a platf
   await pointer('pointerdown', 1, 2)
   const before = { asked: asked(), card: page.text().includes('「ONNX Runtime」：联系所有者安装用 fal价格未知') }
   await page.click('用 fal价格未知')
-  await page.click('运行于：fal')
+  await page.click('运行于：fal，价格未知')
   const list = page.text().includes('服务器')
   await page.click('服务器')
   expect({ before, list, taken: store.state.preferences.taskModels }).toEqual({
@@ -343,7 +343,7 @@ it('an engine of the server with a price is offered with it as a platform is, an
   const before = { asked: asked(), card: page.text().includes('用 Diffusers¥6.00/小时') }
   await page.click('用 Diffusers¥6.00/小时')
   const named = asked()
-  await page.click('运行于：Diffusers')
+  await page.click('运行于：Diffusers，¥6.00/小时')
   await page.click('自动')
   expect({ before, named, taken: store.state.preferences.taskModels }).toEqual({
     before: { asked: [], card: true },
@@ -353,9 +353,9 @@ it('an engine of the server with a price is offered with it as a platform is, an
 })
 
 it.each([
-  ['is asked for again once it asks more', 5, [1], true],
-  ['holds when it asks less', 1, [1, 2], false],
-])('a yes to a platform at its price %s', async (_, amount, clicks, card) => {
+  ['is asked for again once it asks more', 5, [1], /用 falUS\$0\.05\/次/],
+  ['holds when it asks less, and the row says what that is', 1, [1, 2], /^falUS\$0\.01\/次/],
+])('a yes to a platform at its price %s', async (_, amount, clicks, says) => {
   const { page, store, pointer, asked } = await objects(true)
   const prices = (cents: number) => [{ tier: '', per: 'run' as const, amount: cents / 100, currency: 'USD' }]
   const list = (cents: number) =>
@@ -369,7 +369,17 @@ it.each([
   await list(amount)
   await pointer('pointerdown', 2, 2)
   const agreed = { on: 'fal', model: 'cloud:fal:sam', prices: prices(2) }
-  expect({ asked: asked(), card: page.text().includes('用 falUS$0.05/次') }).toEqual({ asked: clicks.map((n) => [n, agreed]), card })
+  expect([asked(), page.text()]).toEqual([clicks.map((n) => [n, agreed]), expect.stringMatching(says)])
+})
+
+it('a yes an older app kept, with no word of its price, is asked for again at the price there is', async () => {
+  const { page, store, pointer, asked } = await objects(true)
+  const { backend, preferences } = store.state
+  const priced = backend.models.map((m) => ({ ...m, prices: [{ tier: '', per: 'run' as const, amount: 0.02, currency: 'USD' }] }))
+  const taskModels = { segment: { on: 'fal', model: 'cloud:fal:sam' } }
+  await page.settle(() => store.set({ backend: { ...backend, models: priced }, preferences: { ...preferences, taskModels } }))
+  await pointer('pointerdown', 1, 2)
+  expect([asked(), page.text()]).toEqual([[], expect.stringContaining('用 falUS$0.02/次')])
 })
 
 it('a yes to one platform is none to another that offers the same model', async () => {
@@ -388,7 +398,7 @@ it('a yes to one platform is none to another that offers the same model', async 
 it('while a platform selects, the end of the row says so and leads back to this computer', async () => {
   const { page, pointer, asked, stand } = await objects(true)
   await page.click('用 fal价格未知')
-  await page.click('运行于：fal')
+  await page.click('运行于：fal，价格未知')
   const list = page.text().includes('本机需下载约 185 MB')
   await page.click('本机需下载约 185 MB')
   await pointer('pointerdown', 1, 2)

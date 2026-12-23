@@ -1831,7 +1831,7 @@ export class Backends {
     if (!checked.ok) return checked
     const answer: CallCheck = { ...checked, shown: await this.#placeOfCall(call, chosen) }
     if (!call.named || !this.#paid(chosen) || (await this.#asShown(call, chosen))) return answer
-    return { ...answer, dearer: this.#sinceShown(call, chosen) }
+    return { ...answer, dearer: this.#sinceShown(call, chosen, checked.cost) }
   }
 
   /** `chosen` for `call` with what it asks, as a check lists it among its step's places (`#taskKey`). */
@@ -1916,8 +1916,9 @@ export class Backends {
   /** `chosen` as a run of `call` carries it (`#namedAt`), with what the task asks there if it is not free (`#cost`). */
   async #priced(call: TaskCall, chosen: Chosen): Promise<NamedPlace> {
     const place = this.#namedAt(this.currentRecipe(call.recipe), chosen)
-    const cost = place.paid && (await this.#cost(call, chosen, place.card))
-    return cost ? { ...place, paid: { ...place.paid, cost } } : place
+    if (!place.paid) return place
+    const cost = await this.#cost(call, chosen, place.card)
+    return { ...place, paid: { ...place.paid, ...(cost ? { cost } : { untold: true }) } }
   }
 
   /** `named`, just made for `recipe` and `account`, with what each place that is not free asks for its task (`#cost`). */
@@ -2462,7 +2463,8 @@ export class Backends {
   /**
    * Whether `chosen` asks no more for `call`'s task than its run's check said. Both prices are for a picture of the size
    * it had then, so only what the place asks tells them apart; what the whole step comes to is held to its own
-   * (`EditSteps.check`). Where either is not known, only the same place, model and quality do.
+   * (`EditSteps.check`). One told then and not now, or now and not then, is not the price they were shown. Where neither
+   * is known, only the same place, model and quality do.
    */
   async #asShown(call: TaskCall, chosen: Chosen): Promise<boolean> {
     if (call.prices) return asksNoMore(call.prices, chosen.model.prices)
@@ -2470,8 +2472,8 @@ export class Backends {
     if (!was?.paid) return false
     const same = this.#sameAsShown(call, chosen)
     const [before, now] = this.#rates(call, chosen) ?? [was.paid.cost, await this.#cost(call, chosen, was.card)]
-    if (before && now && before.currency === now.currency) return now.amount <= before.amount
-    return same && was.tier === tierOn(chosen.model, this.currentRecipe(call.recipe))
+    if (before) return now?.currency === before.currency && now.amount <= before.amount
+    return !(was.paid.untold && now) && same && was.tier === tierOn(chosen.model, this.currentRecipe(call.recipe))
   }
 
   /**
@@ -2480,13 +2482,17 @@ export class Backends {
    */
   async #notAgreed(call: TaskCall, chosen: Chosen, check: () => Promise<CheckResult>): Promise<RunFailure | null> {
     if (!call.named || !this.#paid(chosen) || (await this.#asShown(call, chosen))) return null
-    const { cost } = await check()
-    const since = this.#sinceShown(call, chosen)
+    const { ok, reason, cost } = await check()
+    if (!ok && reason) return new RunFailure(reason)
+    const since = this.#sinceShown(call, chosen, cost)
     return new RunFailure(dearerWords(since, cost ? [cost] : []), { retry: await this.#offer(call, chosen, cost, since.to) })
   }
 
-  /** What changed since the run `call` is of was started, by who changed it, and what takes the task now, where `why` does not name it. */
-  #sinceShown(call: TaskCall, chosen: Chosen): { why: string; to?: string } {
+  /**
+   * What changed since the run `call` is of was started, by who changed it, and what takes the task now, at `cost` where
+   * that is known, where `why` does not name it.
+   */
+  #sinceShown(call: TaskCall, chosen: Chosen, cost: Cost | undefined): { why: string; to?: string } {
     const { ready, model, blocked } = chosen
     const place = this.#nameAt(chosen)
     const verb = capabilityVerb(call.task)
@@ -2500,6 +2506,8 @@ export class Backends {
     if (moved && (own || (same && was?.tier !== tier)))
       return { why: `图片的模型已改为「${this.#nameOf(recipe)}」`, ...(there ? {} : { to: place }) }
     if (same && own && was?.tier !== tier) return { why: `图片的质量已改为「${levelOf(tier, model) ?? tier}」` }
+    if (same && !cost) return { why: `「${place}」现在价格未知` }
+    if (same && was?.paid?.untold) return { why: `运行前未显示「${place}」的价格` }
     if (same) return { why: `「${place}」已涨价` }
     if (call.prices?.length) return { why: `「${place}」的价格已更改` }
     if (call.model) return { why: `运行前未显示「${place}」的价格` }

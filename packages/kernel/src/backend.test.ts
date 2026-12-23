@@ -2183,6 +2183,8 @@ describe('Backends', () => {
         local?: ModelChoice[]
         asks?: Record<string, number>
         card?: Partial<Recipe>
+        /** Why each check refuses once the run's own went well. */
+        refuses?: string
       }
       const both = (id: string, more: Partial<ModelChoice> = {}): ModelChoice => ({ ...cut(id), tiers: ['high', 'turbo'], ...more })
       const asEstimate = ({ cost, hourly = [] }: CallCheck): Estimate => ({ cost: cost ? [cost] : [], unpriced: [], hourly })
@@ -2199,6 +2201,7 @@ describe('Backends', () => {
           { id: 'local', name: '本机', plugin: 'l', version: '1.0.0' },
         ]
         let asks = then.asks ?? {}
+        let refuses = then.refuses
         const backends = new Backends(
           () => ({ fields: [], values: {} }),
           () => undefined,
@@ -2206,6 +2209,7 @@ describe('Backends', () => {
         )
         const calls = {
           check: async (_backend: string, { model, tier }: GenerateRequest) => {
+            if (refuses !== undefined) return { ok: false, reason: refuses }
             const amount = asks[`${model} ${tier}`]
             return { ok: true, ...(amount === undefined ? {} : { cost: { amount, currency: 'USD' } }) }
           },
@@ -2229,6 +2233,7 @@ describe('Backends', () => {
         const asked = call({ named, recipe: { ...card, ...now.card } })
         const { dearer, ...after } = await backends.checkTask(asked)
         const fits = !dearer && !beyond(asEstimate(before), asEstimate(after)).past.cost.length
+        refuses = now.refuses
         const failure = await backends.task(asked, '/nowhere', signal, () => {}).catch((error: Error & { retry?: Offer }) => error)
         return failure instanceof Error ? [failure.message, failure.retry && offerWords(failure.retry), fits] : ['made', undefined, fits]
       }
@@ -2270,6 +2275,14 @@ describe('Backends', () => {
           '重试约 US$0.012。「fal」已涨价',
           '重试 · US$0.012',
         ],
+        ['the platform tells its price no more', M, { asks: {} }, '重试按其价格计费。「fal」现在价格未知', '重试 · 价格未知'],
+        [
+          'the platform tells a price it did not tell then',
+          { fal: [both('m')] },
+          { asks: { 'm turbo': 0.9 } },
+          '重试约 US$0.90。运行前未显示「fal」的价格',
+          '重试 · US$0.90',
+        ],
         [
           'the platform no longer has the model, and another of it asks more',
           M,
@@ -2300,6 +2313,10 @@ describe('Backends', () => {
         ],
       ])('is refused where %s, with the place and the price first', async (_, then, now, words, button) => {
         expect(await goes(then, now)).toEqual([words, button, false])
+      })
+
+      it('says why its engine refuses it now, and names no price for that', async () => {
+        expect(await goes(M, { refuses: '图片太大' })).toEqual(['图片太大', undefined, true])
       })
 
       it.each<[string, Moment, Moment, string]>([

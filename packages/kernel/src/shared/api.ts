@@ -52,7 +52,7 @@ import type { MaterialsState } from './materials'
 import type { DownloadsState, ModelSearch, ModelsState } from './models'
 import type { CallTable, ClientCalls } from './rpc'
 import type { EngineWait, Offer } from './places'
-import type { FailedStep, Listed, Step } from './steps'
+import type { FailedStep, Kept, Step } from './steps'
 import type { ThumbWidth } from './thumbs'
 import type { ViewCommand } from './view'
 
@@ -454,9 +454,10 @@ export interface Preferences {
   recentAdds: string[]
   /**
    * What the person had a small tool (`SMALL_TOOLS`) run on last for its price, by its engine task: their yes to that
-   * model there at what it listed then, and to no other or dearer (`asksNoMore`); none once they took it back.
+   * model there at what it listed then, and to no other or dearer (`asksNoMore`); none once they took it back. One an
+   * older app kept has no prices, and is asked for again.
    */
-  taskModels: Record<string, Listed>
+  taskModels: Record<string, Kept>
   /** The inspector's 高级 section is open, as the person last left it: the sampler's settings and the VAE. */
   advanced: boolean
   /** The folder an export card saved to last, which its 保存到上次的文件夹 saves to again; empty until one has. */

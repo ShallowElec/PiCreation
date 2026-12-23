@@ -17,8 +17,11 @@ export interface NamedPlace {
   tier: string
   /** What the picture was made with then: the size the task is priced at, and the model and quality the person may change since. */
   card: Pick<Recipe, 'output' | 'model' | 'tier' | 'width' | 'height' | 'duration'>
-  /** Of a place that costs money: what its check asks for the task, where it tells, and its price by the hour, if it has one. */
-  paid?: { cost?: Cost; rate?: Cost }
+  /**
+   * Of a place that costs money: what its check asks for the task, or that it was `untold`, and its price by the hour, if
+   * it has one. With none of these its check was not asked.
+   */
+  paid?: { cost?: Cost; untold?: true; rate?: Cost }
 }
 
 /** By task, where it goes; one a model was chosen for stands apart from the same task without (`Backends.checkTask`). */
@@ -30,7 +33,7 @@ export const placeSchema = z.object({
   model: z.string(),
   tier: z.string(),
   card: recipeSchema.pick({ output: true, model: true, tier: true, width: true, height: true, duration: true }),
-  paid: z.object({ cost: costSchema.optional(), rate: costSchema.optional() }).optional(),
+  paid: z.object({ cost: costSchema.optional(), untold: z.literal(true).optional(), rate: costSchema.optional() }).optional(),
 }) satisfies z.ZodType<NamedPlace>
 
 /** What a check says of one step's tasks, as `NamedPlaces` lists them: where each goes, or null for one that waits for an engine to start. */

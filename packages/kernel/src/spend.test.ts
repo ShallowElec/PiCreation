@@ -262,7 +262,7 @@ describe('SpendGate', () => {
   it.each([
     ['an agent, whatever it was allowed', agent(['b']), [], [], [FAL], '会用到 fal，价格未知。'],
     ['an agent, beside what is priced', agent(['a']), [], [yuan(0.3)], [FAL], '预计花费 ¥0.30。另外 fal 的价格未知。'],
-    ['no one, once the person said yes to that model there', agent(['b']), [FAL], [], [FAL], undefined],
+    ['an agent, whatever the person chose for themselves', agent(['b']), [FAL], [], [FAL], '会用到 fal，价格未知。'],
     ['no one, at a page, whose button says so', user(['b']), [], [], [], undefined],
   ])('a run on a platform at a price nobody knows is asked about for %s', async (_, request, agreed, cost, unpriced, message) => {
     const { session, weighed, unpriced: calls } = project()
@@ -287,6 +287,20 @@ describe('SpendGate', () => {
     await expect(spend.run(click)).rejects.toMatchObject({ code: 'refused' })
     const message = '会用到 fal，价格未知。本项目的花费可能超出预算 ¥100.00。'
     expect([asked.map((a) => a.message), queued]).toEqual([[message, message], []])
+  })
+
+  it.each<[string, Cost, ReturnType<Spending['openCosts']>, number]>([
+    ['is not asked about while something of their budget is left', yuan(0.5), [], 0],
+    ['is asked about once it is used up', yuan(1), [], 1],
+    ['is asked about once what is under way uses it up', yuan(0.5), [{ cost: yuan(0.5) }], 1],
+    ['is asked about while something under way has no price either', yuan(0.5), [{}], 1],
+  ])('a price nobody knows, at a place the person chose for the task, %s', async (_, spent, open, asks) => {
+    const { session, entries, open: sent } = project()
+    entries.push({ cost: [spent] } as LedgerEntry)
+    sent.push(...open)
+    const { spend, asked } = gate(session, 1, 'accept', [FAL])
+    await spend.run({ ...outside('user', 0, []), unpriced: () => [FAL] })
+    expect(asked).toHaveLength(asks)
   })
 
   it.each([
@@ -320,6 +334,32 @@ describe('SpendGate', () => {
     }
     await gate(session, 100).spend.run(user(['a', 'b']))
     expect([priceable.mock.calls.length, ordered]).toEqual([1, ['a']])
+  })
+
+  it.each([
+    ['was being made as it was asked for', ['a'], []],
+    ['another request starts while it waits', [], ['a']],
+  ])('a picture that %s for the platform of others, and is made by then, is not ordered again', async (_, before, meanwhile) => {
+    const { session, queued } = project(before)
+    const told = Promise.withResolvers<void>()
+    const ordered: string[][] = []
+    const spend = gate(
+      {
+        ...session,
+        priceable: () => told.promise,
+        generate: (nodes, ...rest) => {
+          ordered.push(nodes)
+          session.generate(nodes, ...rest)
+        },
+      },
+      null,
+    ).spend
+    const run = spend.run(agent(['a', 'b']), allowance(10))
+    if (meanwhile.length) await spend.run(user(meanwhile))
+    queued.splice(0)
+    told.resolve()
+    await run
+    expect(ordered).toEqual([...(meanwhile.length ? [meanwhile] : []), ['b']])
   })
 
   it.each<[string, SpendRequest | OutsideSpend, SpendRequest | OutsideSpend]>([

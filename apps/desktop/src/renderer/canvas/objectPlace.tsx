@@ -6,6 +6,7 @@
  */
 import { useMemo } from 'react'
 import { equal } from '@picreation/core'
+import type { TaskPlace } from '@picreation/kernel/shared/api'
 import { placeOf } from '@picreation/kernel/shared/image'
 import { costsNothing, platformsFor } from '@picreation/kernel/shared/standing'
 import { asksNoMore, type Listed } from '@picreation/kernel/shared/steps'
@@ -32,7 +33,7 @@ interface TaskPlatform {
   chosen: boolean
 }
 
-const isAt = (place: Listed | undefined, m: { id: string; backend: string }) => place?.model === m.id && place.on === m.backend
+const isAt = (place: TaskPlace | undefined, m: { id: string; backend: string }) => place?.model === m.id && place.on === m.backend
 
 /** What can do engine task `task` for its price now (`platformsFor`): the one the person named, else the first; undefined with none. */
 export function taskPlatform({ backend, preferences }: Pick<State, 'backend' | 'preferences'>, task: string): TaskPlatform | undefined {
@@ -42,10 +43,10 @@ export function taskPlatform({ backend, preferences }: Pick<State, 'backend' | '
   const model = named ?? able[0]
   const platform = platforms.find((b) => b.id === model?.backend)
   if (!model || !platform) return undefined
-  const yes = preferences.taskModels[task]
-  const chosen = !!yes && !!named && asksNoMore(yes.prices, named.prices)
+  const agreed = preferences.taskModels[task]?.prices
+  const chosen = !!agreed && !!named && asksNoMore(agreed, named.prices)
   return {
-    place: chosen ? yes : { on: platform.id, model: model.id, prices: model.prices ?? [] },
+    place: { on: platform.id, model: model.id, prices: chosen ? agreed : (model.prices ?? []) },
     name: platform.ownName ?? platform.name,
     price: pricesText(model.prices),
     engine: !platform.cloud,
@@ -74,13 +75,19 @@ export function runTaskOn(store: Store, task: string, place?: Listed): void {
   act.savePreferences(store, { taskModels: { [task]: place ?? null } })
 }
 
-/** The chip that says `platform` answers the clicks, with the way back to this machine and what that has to fetch. */
+/** The chip that says `platform` answers the clicks, at what it asks now, with the way back to this machine and what that has to fetch. */
 export function ObjectPlace({ store, platform }: { store: Store; platform: TaskPlatform }) {
   const setup = useTaskNeed(store, OBJECT_TASKS)?.setup
   // A server's own engine is on the server already: without its price the app takes what is free.
   const here = useStore(store, (s) => (platform.engine ? '自动' : OWN_MACHINE[s.server ? 'server' : 'here'].name))
+  const label = (
+    <>
+      {platform.name}
+      <span className="quiet-inline">{platform.price}</span>
+    </>
+  )
   return (
-    <Chip label={platform.name} name={`运行于：${platform.name}`} title="运行于">
+    <Chip label={label} name={`运行于：${platform.name}，${platform.price}`} title="运行于">
       {(close) => (
         <>
           <MenuItem picked onPick={close}>

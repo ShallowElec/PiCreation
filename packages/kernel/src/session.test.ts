@@ -3102,6 +3102,7 @@ describe('Session', () => {
       ['at that price is weighed first with a budget', [cents(4)], 1, undefined],
       ['at less than that is paid', [cents(9)], null, undefined],
       ['that had no price then is refused with the one it has', [], null, '重试约 US$0.04。运行前未显示「fal」的价格'],
+      ['at 2 % more than that is paid', [cents(3.95)], null, undefined],
       ['that asks more by now is refused with its price', [cents(3)], null, '重试约 US$0.04。「fal」的价格已更改'],
       ['that asks more is refused with a budget too, which has room for it', [cents(3)], 1, '重试约 US$0.04。「fal」的价格已更改'],
       ['that asks more is refused past the budget too, with no question first', [cents(3)], 0.01, '重试约 US$0.04。「fal」的价格已更改'],

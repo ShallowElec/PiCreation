@@ -21,7 +21,7 @@ import { Projects } from './projects'
 import { Session } from './session'
 import { Shares } from './shares'
 import type { Channel, Session as SessionInfo } from './shared/api'
-import type { Listed } from './shared/steps'
+import type { Kept } from './shared/steps'
 import type { Principal } from './shared/auth'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
 import { currentValues, fieldPatch } from './shared/modelFields'
@@ -580,7 +580,7 @@ it('has no main backend: a backend named moss that has not reported holds back n
   }
 })
 
-it('an agent uses a platform at a price nobody knows only where the person said yes to that model for that task', async () => {
+it('with a budget a price nobody knows is asked about unless the person chose that model for that task at none, and always for an agent', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   await writePlugin(dir, 'cloud', cloud('{ ok: true }'))
   const kernel = await createKernel({
@@ -600,10 +600,18 @@ it('an agent uses a platform at a price nobody knows only where the person said 
     const params = { name: '灯塔', recipe, results: [], current: 0, size: 100, steps: [], outputs: {} }
     await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
     const [items] = /\bp\d+\b/.exec(await tool('find_items', { text: '灯塔' }))!
+    const [node] = Object.keys((await kernel.session()).document.nodes)
+    const run = () =>
+      kernel.run([node!]).then(
+        () => 'started',
+        (error: Error) => error.message,
+      )
+    await kernel.savePreferences({ budget: { amount: 1, currency: 'USD' } })
     const yes = { on: 'cloud', model: 'cloud:cloud:c', prices: [] }
     const answers = []
-    const said: Record<string, Listed | null>[] = [
+    const said: Record<string, Kept | null>[] = [
       {},
+      { generate: { on: yes.on, model: yes.model } },
       { generate: { ...yes, prices: [{ amount: 1, currency: 'USD', tier: 'standard', per: 'run' }] } },
       { generate: { ...yes, model: 'cloud:cloud:d' } },
       { segment: yes, generate: null },
@@ -611,10 +619,10 @@ it('an agent uses a platform at a price nobody knows only where the person said 
     ]
     for (const taskModels of said) {
       await kernel.savePreferences({ taskModels })
-      answers.push(await tool('generate', { items: [items] }))
+      answers.push([await tool('generate', { items: [items] }), await run()])
     }
     const refused = expect.stringContaining('需要确认花费，打开 PiCreation 后重试')
-    expect(answers).toEqual([refused, refused, refused, refused, expect.stringContaining('Estimate: an unknown price on cloud.')])
+    expect(answers).toEqual([...Array.from({ length: 5 }, () => [refused, refused]), [refused, 'started']])
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })
