@@ -132,13 +132,17 @@ export const draftPrompt = (doc: ProjectDocument, d: Draft): string =>
   d.recipe.prompt.trim() ? d.recipe.prompt : (shotPrompt(doc, draftShows(doc, d).shotId, d.recipe.output) ?? d.recipe.prompt)
 
 /**
- * Draft `d` with `patch` over its recipe. A video of a shot on another model starts from the shot again, as that model may
- * make another length or shape of it than the one before.
+ * Draft `d` with `patch` over its recipe. On another model the size and the length of a card of a shot start from the shot
+ * again, as that model may make others that are nearer it, but for one that somebody has set to something else.
  */
 export function patchDraft({ state: { doc, backend } }: Store, d: Draft, patch: Partial<Recipe>): Draft {
   const next = { ...d, recipe: { ...d.recipe, ...patch } }
   if (next.recipe.model === d.recipe.model) return next
-  return { ...next, recipe: shotRecipe(doc, draftShows(doc, next).shotId, next.recipe, backend) }
+  const startOf = (draft: Draft) => shotRecipe(doc, draftShows(doc, draft).shotId, draft.recipe, backend)
+  const [was, { width, height, duration }] = [startOf(d), startOf(next)]
+  const sized = was.width !== d.recipe.width || was.height !== d.recipe.height
+  const timed = was.duration !== d.recipe.duration
+  return { ...next, recipe: { ...next.recipe, ...(!sized && { width, height }), ...(!timed && { duration }) } }
 }
 
 /** How the text feeding draft `d` joins its own prompt (`Draft.textMode`); none for a line drawn before lines chose. */

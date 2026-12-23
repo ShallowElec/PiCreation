@@ -1,7 +1,7 @@
 import type { Scope } from '@picreation/kernel/shared/auth'
 import type { BackendInfo, BackendSummary, Contribution, RunState, Session } from '@picreation/kernel/shared/api'
 import type { MachineInfo, MachineState } from '@picreation/kernel/shared/calls/machines'
-import { defaultRecipe, IMAGE, PROMPT, readImage } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE, PROMPT, readImage, type Recipe } from '@picreation/kernel/shared/image'
 import type { LibraryEntry } from '@picreation/kernel/shared/models'
 import { chain } from '@picreation/kernel/shared/steps'
 import { TEXT, type TextMode } from '@picreation/kernel/shared/text'
@@ -549,10 +549,12 @@ it('picking another model drops the ref of a model dragged from the 模型库', 
   expect(seen.draft?.recipe).toMatchObject({ model: 'sketch', refs: [] })
 })
 
-it.each([
-  ['makes only 5 or 10 s', { limits: { durations: [5, 10] } }, 10],
-  ['makes any length', {}, 6],
-])('a new video of a shot of 6 s given another model, which %s, covers the shot', async (_, limits, seconds) => {
+it.each<[string, object, Partial<Recipe>, Partial<Recipe>]>([
+  ['which makes only 5 or 10 s, covers the shot', { limits: { durations: [5, 10] } }, {}, { duration: 10 }],
+  ['which makes any length, covers the shot', {}, {}, { duration: 6 }],
+  ['keeps the length somebody picked', {}, { duration: 8 }, { duration: 8 }],
+  ['keeps the size somebody picked', {}, { width: 512, height: 512 }, { width: 512, height: 512, duration: 6 }],
+])('a new video of a shot of 6 s given another model %s', async (_, limits, picked, expected) => {
   noFavourites()
   const store = firstRun()
   const film = (id: string) => ({ ...model(id, 'local'), capabilities: ['image-to-video'] })
@@ -563,12 +565,12 @@ it.each([
     ...storyOf('s1', '船靠岸', { duration: '6s', held: true }),
   }
   store.set({ backend, doc: { nodes, edges: {} } })
-  const recipe = { ...act.newRecipe(store), model: 'sketch', output: 'video' as const, duration: 6 }
+  const recipe = { ...act.newRecipe(store), model: 'sketch', output: 'video' as const, duration: 6, ...picked }
   const { page, seen } = drafting(store, { recipe, inputs: [{ from: 'p', role: 'first' }], moves: 'p' })
   await page.settle()
   await page.click('sketch')
   await page.fire('click', 'other')
-  expect(seen.draft?.recipe).toMatchObject({ model: 'other', duration: seconds })
+  expect(seen.draft?.recipe).toMatchObject({ model: 'other', ...expected })
 })
 
 const HELD = 'c'.repeat(64)
