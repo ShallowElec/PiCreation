@@ -44,7 +44,7 @@ import type { DraggedModel } from './canvas/incoming'
 import { loadPage } from './reload'
 import { shell } from './shell'
 import { toast } from './toast'
-import { saveToOpen } from './unsaved'
+import { giveUp, leaveField, left, saveToOpen } from './unsaved'
 
 /** A start asked for while nothing could run, which a new picture waits on to run (`State.awaitingStart`). */
 export interface AwaitedStart {
@@ -533,7 +533,8 @@ export class Store {
       return
     }
     const { broadcast, history } = update
-    if (broadcast.rev <= this.#state.rev) return
+    // Paused, the page hears of another project if of any.
+    if (this.#state.paused || broadcast.rev <= this.#state.rev) return
     this.set({
       doc: applyBroadcast(this.#state.doc, broadcast),
       rev: broadcast.rev,
@@ -608,7 +609,7 @@ export class Store {
     try {
       // The machines too may have changed while the connection was lost: a page that shows them asks again.
       const session = await api.session()
-      if (session.project.dir !== this.#state.project.dir) return loadNext('', this.#state.home)
+      if (session.project.dir !== this.#state.project.dir) return loadNext('', this.#state.home, this)
       const changedPerson = backgroundKey(session.principal) !== backgroundKey(this.#state.principal)
       this.set({
         ...fromSession(session),
@@ -779,12 +780,18 @@ export function reloadAfter(call: Promise<unknown>): void {
 
 /**
  * Loads the page anew with the project the kernel has open now, which then says that `by` opened it, if anyone, and shows
- * its canvas, or the project page if `home`.
+ * its canvas, or the project page if `home`. Edits `store` still has can no longer be saved, as another window opened that
+ * project: the person gives them up, or stays with them on the page, which stands still then as one that was paused.
  */
-function loadNext(by: string, home: boolean): void {
+async function loadNext(by: string, home: boolean, store?: Store | null): Promise<void> {
   // An empty mark still tells the next load it switched projects.
   sessionStorage.setItem(SWITCHED_BY, by)
   sessionStorage.setItem(ON_HOME, String(home))
+  if (store) {
+    leaveField()
+    if (left().length) store.set({ online: false, paused: true })
+    if (!(await giveUp(left(), '打开'))) return
+  }
   loadPage()
 }
 
@@ -812,7 +819,8 @@ export async function connect(options: { imported?: boolean } = {}): Promise<Sto
   // from there goes to its canvas.
   api.on(
     'project',
-    ({ by, client: from }) => void opening.then(() => (from === client ? loadNext('', false) : loadNext(by, store?.state.home === true))),
+    ({ by, client: from }) =>
+      void opening.then(() => (from === client ? loadNext('', false) : loadNext(by, store?.state.home === true, store))),
   )
   let earlyUpdates: UpdateState | null = null
   shell?.onUpdates((updates) => (store ? store.set({ updates }) : (earlyUpdates = updates)))

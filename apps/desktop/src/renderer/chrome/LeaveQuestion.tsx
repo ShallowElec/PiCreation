@@ -1,14 +1,12 @@
 import { useLayoutEffect, useRef } from 'react'
 import { holdModal } from '../modal'
-import { CANVAS } from '../places/places'
-import type { Store } from '../store'
 import { useLeaveQuestion } from '../unsaved'
 
 /**
  * The question before another project opens, or the page is loaded anew, while edits of this one are not saved: to give
- * them up, or to go back to them, which Escape does too. There the page says what can be done about them (`SaveProblem`).
+ * them up, or to stay, which Escape does too. The page says what can be done about them (`SaveProblem`).
  */
-export function LeaveQuestion({ store }: { store: Store }) {
+export function LeaveQuestion() {
   const question = useLeaveQuestion()
   const dialog = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
@@ -18,10 +16,6 @@ export function LeaveQuestion({ store }: { store: Store }) {
   }, [question])
   if (!question) return null
   const { left, then, answer } = question
-  const goBack = () => {
-    store.set({ home: false, library: false, place: CANVAS })
-    answer(false)
-  }
   return (
     <dialog
       ref={dialog}
@@ -30,7 +24,7 @@ export function LeaveQuestion({ store }: { store: Store }) {
       aria-label="有修改没有保存"
       onCancel={(e) => {
         e.preventDefault()
-        goBack()
+        answer(false)
       }}
     >
       <h2>有修改没有保存</h2>
@@ -41,8 +35,8 @@ export function LeaveQuestion({ store }: { store: Store }) {
         <button type="button" className="btn" onClick={() => answer(true)}>
           放弃并{then}
         </button>
-        <button type="button" className="btn primary" autoFocus onClick={goBack}>
-          回到项目
+        <button type="button" className="btn" autoFocus onClick={() => answer(false)}>
+          取消
         </button>
       </div>
     </dialog>

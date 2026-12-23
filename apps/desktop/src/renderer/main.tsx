@@ -76,7 +76,7 @@ function App({ store }: { store: Store }) {
       {(home || workspace !== 'canvas') && <AwaitedPicture store={store} />}
       <ExportRecord store={store} />
       <SaveProblem store={store} />
-      <LeaveQuestion store={store} />
+      <LeaveQuestion />
       <FileBrowser root={root} />
       <ConnectionNotice online={online} paused={paused} reconnect={reconnect} />
       <Tips />

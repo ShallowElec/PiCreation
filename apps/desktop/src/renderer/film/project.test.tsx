@@ -406,18 +406,18 @@ it.each([
   expect([kept(), notice.said()]).toEqual([words, []])
 })
 
-it('asks before another project opens while words are not saved, and goes back to them or gives them up', async () => {
+it('asks before another project opens while words are not saved, and keeps them or gives them up', async () => {
   const { store, edit, disconnect, read } = open()
   const opens = vi.spyOn(api, 'openProject').mockResolvedValue(null)
-  const page = mount(<LeaveQuestion store={store} />)
+  const page = mount(<LeaveQuestion />)
   disconnect()
   await edit(written('灯塔灭了。'))
   store.set({ home: true })
   const refused = projects.open('/projects/other').catch((error: unknown) => error)
   await page.settle()
-  expect(page.text()).toBe('有修改没有保存「第 1 集」的剧本：未连接放弃并打开回到项目')
-  await page.click('回到项目')
-  expect([await refused, opens.mock.calls, store.state.home, page.said()]).toEqual([expect.any(Stays), [], false, []])
+  expect(page.text()).toBe('有修改没有保存「第 1 集」的剧本：未连接放弃并打开取消')
+  await page.click('取消')
+  expect([await refused, opens.mock.calls, page.said()]).toEqual([expect.any(Stays), [], []])
   expect([storyIn(read().film).script, read().error]).toEqual(['灯塔灭了。', '未连接，改动已保留'])
 
   const opened = projects.open('/projects/other')
@@ -430,7 +430,7 @@ it('asks before another project opens while words are not saved, and goes back t
 it('saves what was typed right before another project opens, and asks nothing', async () => {
   const { store, edit, stored, saves } = open()
   const opens = vi.spyOn(api, 'openProject').mockResolvedValue(null)
-  const page = mount(<LeaveQuestion store={store} />)
+  const page = mount(<LeaveQuestion />)
   await edit(written('灯塔灭了。'))
   await act(() => projects.open('/projects/other'))
   expect([storyIn(stored()).script, page.said()]).toEqual(['灯塔灭了。', []])

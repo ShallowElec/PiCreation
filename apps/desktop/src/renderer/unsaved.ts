@@ -81,13 +81,14 @@ let question: Question | undefined
 /** The question that waits for the person, which `LeaveQuestion` shows. */
 export const useLeaveQuestion = (): Question | undefined => useSyncExternalStore(subscribe, () => question)
 
-/**
- * Saves every edit before another project opens on this page, or it is loaded anew; whether the page may go. What could
- * not be saved is the person's to give up, or to go back to.
- */
+/** Saves every edit before another project opens on this page, or it is loaded anew; whether the page may go (`giveUp`). */
 export async function saveToOpen(then: Question['then'] = '打开'): Promise<boolean> {
   leaveField()
-  const unsaved = await saveAll()
+  return giveUp(await saveAll(), then)
+}
+
+/** Whether the page may go without what is `unsaved`, which is the person's to say if there is any. */
+export async function giveUp(unsaved: readonly string[], then: Question['then']): Promise<boolean> {
   if (!unsaved.length) return true
   question?.answer(false)
   return new Promise((resolve) => {

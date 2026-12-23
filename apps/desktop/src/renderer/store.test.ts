@@ -1,10 +1,13 @@
-import { expect, it, onTestFinished, vi } from 'vitest'
 import type { Actor } from '@picreation/core'
 import type { AgentState, AgentTurn } from '@picreation/kernel/shared/agent'
-import { PROTOCOL, type Session } from '@picreation/kernel/shared/api'
+import { PROTOCOL, type Session, type Update } from '@picreation/kernel/shared/api'
 import { defaultRecipe, type Recipe } from '@picreation/kernel/shared/image'
+import { createElement } from 'react'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import type { Draft } from './actions/image'
 import { api, client, start } from './bridge'
+import { LeaveQuestion } from './chrome/LeaveQuestion'
+import { mount } from './fakeDom'
 import { connect, keepStart, onPluginEvent, removeNext, Store, type AwaitedStart, type StartDraft } from './store'
 import { toast } from './toast'
 import { register } from './unsaved'
@@ -52,6 +55,17 @@ it('a plugin’s event reaches only the listeners of that plugin and topic', asy
   expect(heard).toEqual([['test.a', 't', { done: 1 }]])
 })
 
+/** Node `id`, which `actor` added. */
+const added = (rev: number, actor: Actor, id: string): Update => ({
+  broadcast: {
+    rev,
+    actor,
+    command: 'node.add',
+    changes: [{ table: 'nodes', id, after: { id, type: 'image', position: { x: 0, y: 0 }, params: {} } }],
+  },
+  history: {},
+})
+
 /** A store for a page whose holder has `account`, as a server's person does, and a write to it by `actor`. */
 function page(account?: string) {
   const principal = { name: '小林', kind: 'person', scopes: ['view', 'edit'], ...(account === undefined ? {} : { account }) }
@@ -59,17 +73,7 @@ function page(account?: string) {
     { document: { nodes: {}, edges: {} }, rev: 0, runs: [], project: { dir: '/a' }, principal } as unknown as Session,
     { state: 'idle' },
   )
-  const write = (rev: number, actor: Actor, id: string) =>
-    store.update({
-      broadcast: {
-        rev,
-        actor,
-        command: 'node.add',
-        changes: [{ table: 'nodes', id, after: { id, type: 'image', position: { x: 0, y: 0 }, params: {} } }],
-      },
-      history: {},
-    })
-  return { store, write }
+  return { store, write: (rev: number, actor: Actor, id: string) => store.update(added(rev, actor, id)) }
 }
 const turning: AgentState = { providers: [], running: [{ turn: 't' } as AgentTurn], receipts: [] }
 
@@ -193,7 +197,8 @@ function tab() {
   const sessionStorageMap = new Map<string, string>()
   const localStorageMap = new Map<string, string>()
   const reload = vi.fn()
-  vi.stubGlobal('window', { addEventListener: () => undefined })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined })
+  vi.stubGlobal('document', { activeElement: null })
   vi.stubGlobal('location', { hostname: '127.0.0.1', pathname: '/', reload })
   vi.stubGlobal('sessionStorage', {
     getItem: (k: string) => sessionStorageMap.get(k) ?? null,
@@ -276,7 +281,6 @@ it('lands on home on fresh launch and enters canvas after project switch, toasti
 
 it('saves what was typed before 重新进入 loads the page anew', async () => {
   const { reload, lastSource, openOnce } = tab()
-  vi.stubGlobal('document', { activeElement: null })
   await openOnce()
   reload.mockClear()
   let isLeft = true
@@ -305,7 +309,8 @@ it('loads anew where the connection comes back with another project open, which 
   expect([next.state.home, next.state.start]).toEqual([false, {}])
 })
 
-it.each<[string, (window: ReturnType<typeof tab>, page: Store) => unknown]>([
+/** The ways another project is opened from under a page. */
+const SWITCHES: [string, (window: ReturnType<typeof tab>, page: Store) => unknown][] = [
   ['another window opens a project', ({ lastSource }) => lastSource()?.fire('project', { by: '小林', client: 'other-tab' })],
   [
     'the connection comes back with another project open',
@@ -314,18 +319,47 @@ it.each<[string, (window: ReturnType<typeof tab>, page: Store) => unknown]>([
       return page.reload()
     },
   ],
-])('lands on home again where %s while it shows, and on the canvas of a project then opened from it', async (_, switched) => {
-  const window = tab()
-  const { reload, lastSource, openOnce } = window
-  await switched(window, await openOnce())
-  await vi.waitFor(() => expect(reload).toHaveBeenCalled())
-  const again = await openOnce()
+]
 
-  reload.mockClear()
-  lastSource()?.fire('project', { by: '本机', client })
-  await vi.waitFor(() => expect(reload).toHaveBeenCalled())
-  expect([again.state.home, (await openOnce()).state.home]).toEqual([true, false])
+it.each(SWITCHES)('asks where %s while edits wait, which stay on a page that stands still on 取消', async (_, switched) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const window = tab()
+  const store = await window.openOnce()
+  onTestFinished(register({ left: () => '「第 1 集」的剧本：未连接', save: () => Promise.resolve(false) }))
+  const question = mount(createElement(LeaveQuestion))
+  const asked = () =>
+    vi.waitFor(async () => {
+      await question.settle()
+      expect(question.text()).toBe('有修改没有保存「第 1 集」的剧本：未连接放弃并打开取消')
+    })
+
+  void switched(window, store)
+  await asked()
+  await question.click('取消')
+  window.lastSource()?.fire('update', added(9, 'user', 'theirs'))
+  expect([window.reload.mock.calls, store.state.paused, store.state.doc.nodes]).toEqual([[], true, {}])
+
+  void switched(window, store)
+  await asked()
+  await question.click('放弃并打开')
+  await vi.waitFor(() => expect(window.reload).toHaveBeenCalledOnce())
 })
+
+it.each(SWITCHES)(
+  'lands on home again where %s while it shows, and on the canvas of a project then opened from it',
+  async (_, switched) => {
+    const window = tab()
+    const { reload, lastSource, openOnce } = window
+    await switched(window, await openOnce())
+    await vi.waitFor(() => expect(reload).toHaveBeenCalled())
+    const again = await openOnce()
+
+    reload.mockClear()
+    lastSource()?.fire('project', { by: '本机', client })
+    await vi.waitFor(() => expect(reload).toHaveBeenCalled())
+    expect([again.state.home, (await openOnce()).state.home]).toEqual([true, false])
+  },
+)
 
 it('lands on home after a switch made to delete the project before, which that page is to do and no later one', async () => {
   const { reload, lastSource, openOnce } = tab()
