@@ -2427,6 +2427,16 @@ it('a new picture being made leaves the start asked for to the one written besid
   expect(store.state.awaitingStart).not.toBeNull()
 })
 
+it('a new picture keeps the start asked for while the connection is lost, and is made of it once that is back', async () => {
+  const [store, create] = [storeWith(picture({ recipe })), vi.fn()]
+  store.set({ online: false, awaitingStart: { ask: 1, call: 'taken' } })
+  const page = mount(drafted(store, { create }))
+  await page.settle()
+  const meanwhile = [store.state.awaitingStart?.ask, create.mock.calls.length]
+  await page.settle(() => store.set({ online: true }))
+  expect([meanwhile, store.state.awaitingStart, create.mock.calls]).toEqual([[1, 0], null, [[true, []]]])
+})
+
 it('a new picture whose source is deleted says so on its card, with 断开', async () => {
   const disconnect = vi.fn()
   const page = mount(drafted(storeWith(picture({ recipe })), { notMade: { said: '参考「海边」已删除', disconnect } }))
