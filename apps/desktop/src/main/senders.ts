@@ -15,6 +15,7 @@ export type Page = 'local' | 'server'
 type Channel = Exclude<keyof typeof shellChannels, 'updateState'>
 
 const AUDIENCE: Record<Channel, Page | 'both'> = {
+  feedback: 'local',
   pickPath: 'local',
   pickPaths: 'local',
   reveal: 'local',

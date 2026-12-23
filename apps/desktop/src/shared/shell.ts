@@ -5,6 +5,7 @@
  * kernel (`kernel: 'local'`) the paths the shell picks are paths the kernel can open. A window on a server gets the
  * narrower `ServerShell` instead: the server's page, and the plugins its owner installed, are not the user's own code.
  */
+import type { FeedbackCommand, FeedbackView } from '@picreation/kernel/shared/calls/feedback'
 import type { Preferences } from '@picreation/kernel/shared/api'
 import type { LanShareState, McpLaunch, RemoteSettings, RemoteState, TokenRequest } from '@picreation/kernel/shared/admin'
 import type { Scope } from '@picreation/kernel/shared/auth'
@@ -237,6 +238,7 @@ export interface ServerShell {
 }
 
 export interface Shell {
+  feedback(command: FeedbackCommand): Promise<FeedbackView>
   version: number
   kernel: 'local'
   versions: { electron: string; chromium: string }
@@ -323,6 +325,7 @@ export interface DeviceBackground {
 }
 
 export const shellChannels = {
+  feedback: 'shell:feedback',
   pickPath: 'shell:pick',
   pickPaths: 'shell:pick-many',
   reveal: 'shell:reveal',

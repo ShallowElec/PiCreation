@@ -8,6 +8,7 @@ import { useStore, type Store } from '../../store'
 import { BLOCKED, blockedTip, Unavailable, Stat, Status, type UnavailableReason } from '../../ui/labels'
 import { Switch } from '../../ui/inputs'
 import { Meter } from '../../ui/meters'
+import { FeedbackSettings } from '../Feedback'
 import { Group, Row, Setting, usePreferences } from './primitives'
 
 /**
@@ -94,6 +95,9 @@ export function About({ store }: { store: Store }) {
           </Row>
         </Group>
       )}
+      <div data-setting="feedback">
+        <FeedbackSettings store={store} />
+      </div>
     </>
   )
 }

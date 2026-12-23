@@ -3,6 +3,7 @@
  * in the page with the app's rights, so all that is held to it is its own failure: one that fails to load or throws
  * while drawing takes only its own place, which says so, writes why to the plugin's log, and can load it once more.
  */
+import { beginDiagnostic } from '../diagnostics'
 import { Component, createElement, Suspense, use, useMemo, type ComponentType, type ErrorInfo, type ReactNode } from 'react'
 import type { Json, PluginUiApi } from '@picreation/plugin-api'
 import { send } from '../actions/commands'
@@ -77,6 +78,7 @@ class Boundary extends Component<BoundaryProps, { error: string | null }> {
   }
 
   override componentDidCatch(error: unknown, info: ErrorInfo) {
+    beginDiagnostic('render_failed')()
     const { plugin, component } = this.props
     console.error(`[plugin ${plugin}] ${component}:`, error, info.componentStack)
     const message = error instanceof Error ? error.message : String(error)

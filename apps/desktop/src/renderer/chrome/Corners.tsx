@@ -617,6 +617,10 @@ function QueuePanel({ store, close, corner }: { store: Store; close: () => void;
   const server = useStore(store, (s) => s.server)
   const principal = useStore(store, (s) => s.principal)
   const paused = going.filter((r) => mayContinue({ doc, server, principal }, r))
+  const reportFailure = () => {
+    close()
+    jump(store, { ...placeAt('general'), setting: 'feedback' })
+  }
   // Rows that tell what became of a run the app was closed on, each cleared by its ×, all of them at once here.
   const interrupted = list.filter((r) => r.state === 'failed' && r.interrupted)
   const { rows, held, hold } = useSteadyRows(list, (id) => readImage(doc.nodes[id])?.name)
@@ -660,7 +664,15 @@ function QueuePanel({ store, close, corner }: { store: Store; close: () => void;
           ended ? (
             <EndedRow key={r.node} id={r.node} name={name} gone={!doc.nodes[r.node]} show={show} />
           ) : (
-            <QueueRow key={r.node} store={store} run={r} mayRun={mayRun} mayContinue={paused.some((h) => h.node === r.node)} show={show} />
+            <QueueRow
+              key={r.node}
+              store={store}
+              run={r}
+              mayRun={mayRun}
+              mayContinue={paused.some((h) => h.node === r.node)}
+              show={show}
+              reportFailure={r.state === 'failed' && !r.interrupted ? reportFailure : undefined}
+            />
           ),
         )}
         {requests.map((request) => (
@@ -832,6 +844,7 @@ function QueueRow({
   mayRun,
   mayContinue,
   show,
+  reportFailure,
 }: {
   store: Store
   run: RunState
@@ -839,6 +852,8 @@ function QueueRow({
   /** It was held after a restart, and this page may let it go. */
   mayContinue: boolean
   show(id: string): void
+  /** Opens feedback without adding this run's error text to the report. */
+  reportFailure?: () => void
 }) {
   const p = readImage(useStore(store, (s) => s.doc.nodes[r.node]))
   const step = useRunStep(store, r.node, r)
@@ -877,27 +892,40 @@ function QueueRow({
         {r.state !== 'failed' && r.cost && <Chip tone="warn">约 {money(r.cost)}</Chip>}
       </span>
       {/* Its action ends the row's first line, as every row's does, and the meter takes a line of its own under it. */}
-      {mayRun && (
+      {(mayRun || reportFailure) && (
         <span className="run-actions">
-          {stopped !== undefined && (
-            <icon.IconButton label="编辑" small onClick={() => store.set({ editNode: { node: r.node, step: stopped } })}>
-              <icon.Pencil />
-            </icon.IconButton>
+          {reportFailure && (
+            <button className="link" onClick={reportFailure}>
+              反馈此问题
+            </button>
           )}
-          {retry && (
-            <icon.IconButton label={bad ? '重试' : '重新生成'} small onClick={() => void act.run(store, [r.node])}>
-              <icon.Again />
-            </icon.IconButton>
+          {mayRun && (
+            <>
+              {stopped !== undefined && (
+                <icon.IconButton label="编辑" small onClick={() => store.set({ editNode: { node: r.node, step: stopped } })}>
+                  <icon.Pencil />
+                </icon.IconButton>
+              )}
+              {retry && (
+                <icon.IconButton label={bad ? '重试' : '重新生成'} small onClick={() => void act.run(store, [r.node])}>
+                  <icon.Again />
+                </icon.IconButton>
+              )}
+              {mayContinue && (
+                <icon.IconButton label="继续" small onClick={() => void api.continueRuns([r.node]).catch(act.failed)}>
+                  <icon.Play playing={false} />
+                </icon.IconButton>
+              )}
+              {/* Cancelling a failed run forgets its failure, which takes it off the queue and its mark off the rail. */}
+              <icon.IconButton
+                label={r.state === 'failed' ? '移除' : '取消'}
+                small
+                onClick={() => void api.cancel(r.node).catch(act.failed)}
+              >
+                {r.state === 'failed' ? <icon.Close size={16} /> : <icon.Stop />}
+              </icon.IconButton>
+            </>
           )}
-          {mayContinue && (
-            <icon.IconButton label="继续" small onClick={() => void api.continueRuns([r.node]).catch(act.failed)}>
-              <icon.Play playing={false} />
-            </icon.IconButton>
-          )}
-          {/* Cancelling a failed run forgets its failure, which takes it off the queue and its mark off the rail. */}
-          <icon.IconButton label={r.state === 'failed' ? '移除' : '取消'} small onClick={() => void api.cancel(r.node).catch(act.failed)}>
-            {r.state === 'failed' ? <icon.Close size={16} /> : <icon.Stop />}
-          </icon.IconButton>
         </span>
       )}
       {r.state === 'running' && !waiting(r) ? <Meter value={r.progress} progress /> : <span className="run-room" aria-hidden="true" />}

@@ -26,6 +26,8 @@ import {
 } from 'electron'
 import type { KernelReport, ShellMessage } from '@picreation/kernel'
 import kernelPackage from '@picreation/kernel/package.json' with { type: 'json' }
+import { feedbackCommand } from '@picreation/kernel/shared/calls/feedback'
+import { CrashMarker } from './crashMarker'
 import type { Work } from '@picreation/kernel/shared/admin'
 import type { Calls, Install } from '@picreation/kernel/shared/api'
 import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
@@ -58,6 +60,7 @@ const home = process.env['PICREATION_HOME']
 if (home) app.setPath('userData', join(home, 'user-data'))
 
 const theWindow = new AppWindow<BrowserWindow>()
+const crashMarker = new CrashMarker()
 let kernel: ChildProcess | null = null
 /** The kernel stopped on purpose, while the window shows a server, whose exit is no failure. */
 let stopping: ChildProcess | null = null
@@ -116,6 +119,16 @@ const adminSecret = async () => `Admin ${await readFile(join(app.getPath('userDa
 /** Calls the admin channel. */
 function admin<N extends keyof AdminCalls>(name: N, ...args: Parameters<AdminCalls[N]>): ReturnType<AdminCalls[N]> {
   return adminSecret().then((secret) => callKernel(`admin/${name}`, secret, args)) as ReturnType<AdminCalls[N]>
+}
+
+let markerRevision = 0
+async function desktopFeedback(command: Parameters<AdminCalls['feedback']>[0]) {
+  const preference = command.action === 'info' || command.action === 'consent'
+  const revision = preference ? ++markerRevision : markerRevision
+  if (command.action === 'consent' && command.crash === false) crashMarker.enable(false)
+  const view = await admin('feedback', command)
+  if (preference && revision === markerRevision) crashMarker.enable(view.crash === true)
+  return view
 }
 
 const rollbackKernel: RollbackKernel = {
@@ -281,6 +294,7 @@ async function startKernel(token: string, asked: number): Promise<number> {
       reject(new Error(problem))
       // Without the kernel the window can do nothing; say so rather than leave it looking alive.
       if (!quitting && child !== stopping && theWindow.window) {
+        crashMarker.record('kernel_gone')
         showFailure('PiCreation 意外停止', `${problem}，请重新打开应用。`)
         app.quit()
       }
@@ -410,6 +424,10 @@ function handleShellRequests(): void {
   // model site's window has a preload of its own and no business here.
   const pageOf = (event: IpcMainInvokeEvent) => theWindow.pageOf(event.sender, event.senderFrame?.origin)
   serve(ipcMain, pageOf, {
+    feedback: async (event, value: unknown) => {
+      if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) throw new Error('只有应用主页面可以提交反馈')
+      return desktopFeedback(feedbackCommand.parse(value))
+    },
     pickPath: async (_event, kind: unknown, title: unknown, extensions: unknown) => {
       const [path] = await pick([which(kind), 'createDirectory'], title, extensions)
       return path ?? null
@@ -613,6 +631,7 @@ async function load(opened: BrowserWindow, to: ServerEntry | null): Promise<void
   // A page that crashed leaves the window black, which must not pass for an app still starting.
   opened.webContents.on('render-process-gone', (_event, { reason }) => {
     if (reason === 'clean-exit' || !theWindow.is(opened)) return
+    if (!quitting && !to && reason !== 'killed') crashMarker.record('renderer_gone')
     const options = {
       type: 'error' as const,
       title: 'PiCreation 的页面意外停止',
@@ -806,7 +825,9 @@ if (proxying) {
         })
       }
       const asked = devServer ? Number(process.env['PICREATION_DEV_KERNEL_PORT'] ?? 0) : await readLocalPort(localPortFile())
+      crashMarker.directory = app.getPath('userData')
       port = await startKernel(token, asked)
+      void desktopFeedback({ action: 'info' }).catch(() => console.warn('[feedback] cannot restore recovery preferences'))
       local = { port: asked, asked, listening: port }
       servers = new Servers(join(app.getPath('userData'), 'servers.json'), keychain, app.getPath('temp'), proxies.leave, {
         open: (server, local) => rpc('sshTunnel', server, local),

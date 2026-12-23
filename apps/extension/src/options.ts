@@ -3,8 +3,10 @@
  * decision and gives back the access to the site's cookies, so the question comes again at the next download there.
  */
 import { decisions, revoke } from './consent'
+import { feedbackSettings } from './feedback'
 
-export async function mount(root: HTMLElement): Promise<void> {
+export async function mount(root: HTMLElement, feedback?: HTMLElement): Promise<void> {
+  if (feedback) void feedbackSettings(feedback)
   const rows = Object.values(await decisions()).map((decision) => {
     const row = document.createElement('li')
     const said = document.createElement('span')

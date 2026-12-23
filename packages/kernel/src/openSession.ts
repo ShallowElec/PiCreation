@@ -60,6 +60,8 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
   const { backends, formats, logs, emit, version } = parts
   /** The pictures whose failure is in the log already, so each failure is logged once. */
   let failed = new Set<string>()
+  let saving: ReturnType<typeof parts.feedback.kernel>
+  let generating = new Map<string, ReturnType<typeof parts.feedback.kernel>>()
   /** While `resume` runs: the failures it lists again were logged when they happened, before the restart. */
   let resuming = false
   /**
@@ -132,13 +134,19 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
         if (update.broadcast.changes.some(changesSource)) backends.refresh()
       },
       runs: (runs) => {
+        const active = new Map<string, ReturnType<typeof parts.feedback.kernel>>()
         for (const r of runs) {
+          if (r.state === 'running') active.set(r.node, generating.has(r.node) ? generating.get(r.node) : parts.feedback.kernel())
           // A run the app was closed on did not fail.
           if (r.state !== 'failed' || r.interrupted || resuming || failed.has(r.node)) continue
+          // Expected input refusals, cancellation and restored failures carry no new fault evidence.
+          if (r.code && ['cuda', 'io', 'exited', 'encode', 'no_gpu', 'out_of_memory', 'engine_error'].includes(r.code))
+            generating.get(r.node)?.record('generation_failed')
           const picture = readImage(session.bus.document.nodes[r.node])?.name || r.node
           // The panel shows it, in the words the card uses.
           logs.add('kernel', 'error', `「${picture}」生成失败：${r.message}`)
         }
+        generating = active
         failed = new Set(runs.flatMap((r) => (r.state === 'failed' ? [r.node] : [])))
         emit('runs', runs)
       },
@@ -146,7 +154,12 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
       openRequests: () => emit('openRequests', session.openRequests(OWNER)),
       llmSpent: () => emit('llmSpent', parts.spend.outsideRuns(OWNER, session)),
       spent: () => emit('spent', parts.spend.spent(OWNER, session)),
-      save: (state) => emit('save', state),
+      save: (state) => {
+        if (state.state === 'saving') saving = parts.feedback.kernel()
+        if (state.state === 'failed') saving?.record('save_failed')
+        if (state.state !== 'saving') saving = undefined
+        emit('save', state)
+      },
       error: (error) => {
         logs.add('kernel', 'error', `could not save the project: ${error instanceof Error ? error.message : String(error)}`)
         emit('error', `项目保存失败：${error instanceof Error ? error.message : String(error)}`)

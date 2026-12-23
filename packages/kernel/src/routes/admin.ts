@@ -8,12 +8,13 @@ import type { Handlers } from '../shared/rpc'
  * `KernelOptions.mcpLaunch`.
  */
 export function adminRoutes(
-  { principals, projects, remote, lanShare }: KernelParts,
+  { principals, projects, remote, lanShare, feedback }: KernelParts,
   saved: () => Promise<void>,
   work: () => Promise<Work>,
   mcpLaunch?: () => McpLaunch,
 ): Handlers<typeof ADMIN_CALLS> {
   return {
+    feedback: (command) => feedback.desktop(command),
     async 'tokens.create'(request, installedIn) {
       const made = await principals.create(request, installedIn)
       return request.kind === 'agent' && mcpLaunch ? { ...made, mcp: mcpLaunch() } : made

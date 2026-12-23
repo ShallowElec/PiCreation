@@ -6,6 +6,7 @@ const shell: Shell = {
   version: SHELL_VERSION,
   kernel: 'local',
   versions: { electron: process.versions.electron ?? '', chromium: process.versions.chrome ?? '' },
+  feedback: (command) => ipcRenderer.invoke(shellChannels.feedback, command),
   pickPath: (kind, title, extensions) => ipcRenderer.invoke(shellChannels.pickPath, kind, title, extensions),
   pickPaths: (kind, title) => ipcRenderer.invoke(shellChannels.pickPaths, kind, title),
   reveal: (path) => ipcRenderer.invoke(shellChannels.reveal, path),

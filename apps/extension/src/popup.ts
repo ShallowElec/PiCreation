@@ -8,7 +8,8 @@
 import { downloadSaid, type SiteFileGroup, type SiteFileOffer, type SiteOffer } from '@picreation/kernel/shared/sites'
 import { WATCH_DOWNLOADS } from './capture'
 import { forLogin, loginOn, release, remember, remembered, type Site } from './consent'
-import { kernel, pair, pairing, type Pairing, siteOf, Unpaired } from './kernel'
+import { sharing } from './feedback'
+import { kernel, LookupFailure, pair, pairing, type Pairing, siteOf, Unpaired } from './kernel'
 import { lookUp } from './tab'
 
 /** A file of an offer by its id, or one of its groups whole. */
@@ -56,10 +57,11 @@ const hostsOf = (site: Site) => site.hosts.join('、')
  * pair again, since the kernel may have moved: the app's listens on the next free port when its own was taken.
  * The kept pairing stays until a new one is made.
  */
-async function shown(paired: Pairing, work: () => Promise<View>, offer?: OfferView): Promise<View> {
+async function shown(paired: Pairing, work: () => Promise<View>, offer?: OfferView, failed?: () => void): Promise<View> {
   try {
     return await work()
   } catch (error) {
+    if (error instanceof LookupFailure) failed?.()
     if (error instanceof Unpaired) return { kind: 'pair', address: error.address, note: error.message }
     const text = error instanceof Error ? error.message : String(error)
     const repair = paired.address
@@ -68,42 +70,48 @@ async function shown(paired: Pairing, work: () => Promise<View>, offer?: OfferVi
 }
 
 /** What the popup shows when it opens: pairing, or what the page in the active tab offers. */
-export async function opened(): Promise<View> {
+export async function opened(prompt?: HTMLElement): Promise<View> {
   const paired = await pairing()
   if (!paired) return { kind: 'pair', address: '' }
+  const failed = sharing(paired, prompt)
   const finished = await unfinished(paired)
   if (finished) return finished
-  return shown(paired, async () => {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
-    const page = tab?.url
-    if (tab?.id === undefined || !page) return NOT_A_MODEL
-    const rule = await siteOf(paired, page)
-    if (!rule) return NOT_A_MODEL
-    const step = await lookUp(paired, tab.id, rule, page)
-    if ('offer' in step) {
-      if (!step.offer.files.length && !step.offer.groups.length) return { kind: 'note', text: '这个模型页没有可下载的文件' }
-      const login = (await remembered(rule, paired.address))?.give
-      return { kind: 'offer', offer: step.offer, site: rule, kernel: paired.address, ...(login === undefined ? {} : { login }) }
-    }
-    // A site with no API that describes its models hands over only the downloads it starts itself.
-    if ('capture' in step) {
-      const watching = await chrome.permissions.contains({ permissions: WATCH_DOWNLOADS })
-      return watching && (await remembered(rule, paired.address))
-        ? { kind: 'note', text: TAKING_OVER }
-        : { kind: 'capture', site: rule, kernel: paired.address }
-    }
-    return NOT_A_MODEL
-  })
+  return shown(
+    paired,
+    async () => {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+      const page = tab?.url
+      if (tab?.id === undefined || !page) return NOT_A_MODEL
+      const rule = await siteOf(paired, page)
+      if (!rule) return NOT_A_MODEL
+      const step = await lookUp(paired, tab.id, rule, page)
+      if ('offer' in step) {
+        if (!step.offer.files.length && !step.offer.groups.length) return { kind: 'note', text: '这个模型页没有可下载的文件' }
+        const login = (await remembered(rule, paired.address))?.give
+        return { kind: 'offer', offer: step.offer, site: rule, kernel: paired.address, ...(login === undefined ? {} : { login }) }
+      }
+      // A site with no API that describes its models hands over only the downloads it starts itself.
+      if ('capture' in step) {
+        const watching = await chrome.permissions.contains({ permissions: WATCH_DOWNLOADS })
+        return watching && (await remembered(rule, paired.address))
+          ? { kind: 'note', text: TAKING_OVER }
+          : { kind: 'capture', site: rule, kernel: paired.address }
+      }
+      return NOT_A_MODEL
+    },
+    undefined,
+    failed,
+  )
 }
 
 /** Pairs with the kernel at `address` by `code`, then shows the page; called in the click's handler, see `pair`. */
-export async function pairWith(address: string, code: string): Promise<View> {
+export async function pairWith(address: string, code: string, prompt?: HTMLElement): Promise<View> {
   try {
     await pair(address, code)
   } catch (error) {
     return { kind: 'pair', address, note: error instanceof Error ? error.message : String(error) }
   }
-  return opened()
+  return opened(prompt)
 }
 
 /**
@@ -244,6 +252,7 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', class
 
 /** Draws the popup in `root` and keeps it current with what each click leads to. */
 export function mount(root: HTMLElement): void {
+  const prompt = document.querySelector<HTMLElement>('#sharing') ?? undefined
   const draw = (work: Promise<View>) => void work.then((view) => root.replaceChildren(...render(view)))
 
   function item(label: string, detail: string, onClick: () => void): HTMLButtonElement {
@@ -344,11 +353,11 @@ export function mount(root: HTMLElement): void {
       event.preventDefault()
       submit.disabled = true
       // Called here, not after an await: `pair` asks for the permission while the browser counts the submit as the user's.
-      draw(pairWith(address.value, code.value))
+      draw(pairWith(address.value, code.value, prompt))
     })
     return [form]
   }
 
   root.replaceChildren(element('p', '正在读取模型信息…', 'quiet'))
-  draw(opened())
+  draw(opened(prompt))
 }
