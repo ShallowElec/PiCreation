@@ -10,6 +10,7 @@ import { startAskpass, type Ask, type Askpass } from '../ssh/askpass'
 import type { Connection } from '../ssh/command'
 import { privateFolder, type PrivateFolder } from '../ssh/folder'
 import { appKey, authorizedKey, type KeyVault, type SshKey } from '../ssh/keys'
+import { endLeftovers, keep } from '../ssh/leftovers'
 import type { SshTarget } from '../shared/calls/machines'
 
 interface Running {
@@ -25,17 +26,25 @@ const refuse: Ask = () => Promise.resolve(null)
 export class SshHome {
   readonly #dir: string
   readonly #vault: KeyVault
+  readonly #log: (message: string) => void
+  /** Settles once the ssh processes a kernel before this one left are ended, before any of this one's starts. */
+  readonly #cleared: Promise<void>
   #running: Promise<Running> | null = null
 
-  /** `dir` is `<data>/ssh`; `vault` the part of the kernel's vault the app's key is kept in. */
-  constructor(dir: string, vault: KeyVault) {
+  /** `dir` is `<data>/ssh`, this kernel's alone; `vault` the part of the kernel's vault the app's key is kept in. */
+  constructor(dir: string, vault: KeyVault, log: (message: string) => void) {
     this.#dir = dir
     this.#vault = vault
+    this.#log = log
+    this.#cleared = endLeftovers(join(dir, 'forwards'), log).catch((error: unknown) =>
+      log(`could not end what ssh was left: ${String(error)}`),
+    )
   }
 
   /** The agent and the helper, started once; one that failed to start is tried again the next time. */
   #started(): Promise<Running> {
     this.#running ??= (async () => {
+      await this.#cleared
       const key = await appKey(this.#vault, `PiCreation@${hostname()}`)
       const folder = await privateFolder()
       try {
@@ -86,6 +95,7 @@ export class SshHome {
       target: { host: target.host, port: target.port, user: target.user, alias: machine, knownHosts: this.knownHosts(machine) },
       agent: agent.endpoint,
       askpass,
+      started: (child) => keep(join(this.#dir, 'forwards'), child, this.#log),
       ...(password === undefined ? { ask: refuse } : { ask: once, password: true }),
     }
   }

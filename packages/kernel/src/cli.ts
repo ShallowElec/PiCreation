@@ -142,6 +142,16 @@ HTTPS with Tailscale, either way:
     (renewed files are picked up without a restart);
   or keep the kernel on 127.0.0.1 and put tailscale serve <port> in front of it, which brings its own certificate.`
 
+/** While the kernel starts, being told to stop is noted, and done as soon as it runs. */
+let toldToStop = false
+let stop = () => {
+  toldToStop = true
+}
+// From the first line on, as Node hands what came before to whoever listens first, such as the keychain, which drops it.
+process.on('message', (message: ShellMessage) => {
+  if (message.type === 'shutdown') stop()
+})
+
 // Schema faults reach people through the pages, so zod words them in Chinese; the agent's tools ask for English.
 chineseIssues()
 outliveReaders()
@@ -456,7 +466,7 @@ console.log(
 await report({ type: 'ready', port: server.port })
 
 let stopping = false
-function stop(): void {
+stop = () => {
   if (stopping) return
   stopping = true
   void stopAndExit(
@@ -476,10 +486,7 @@ function stop(): void {
 }
 process.on('SIGINT', stop)
 process.on('SIGTERM', stop)
-process.on('message', (message: ShellMessage) => {
-  if (message.type === 'shutdown') stop()
-})
 // A shell that died cannot tell the kernel to stop; it stops all the same, after its last save. One that died while the
 // kernel started was heard by nobody.
 process.on('disconnect', stop)
-if (process.connected === false) stop()
+if (toldToStop || process.connected === false) stop()

@@ -606,6 +606,29 @@ it.each([
   }
 })
 
+it('charges at its start what a machine that no longer answers still owes, to the project it opens', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const cost = { amount: 0.15, currency: 'CNY' }
+  const gone = {
+    id: 'm-aaaaaaaaaa',
+    name: 'A6000',
+    transport: { kind: 'direct', url: 'http://127.0.0.1:1' },
+    billed: true,
+    owed: [{ cost }],
+  }
+  await mkdir(join(dir, 'data'), { recursive: true })
+  await writeFile(join(dir, 'data', 'machines.json'), JSON.stringify({ machines: [gone] }))
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
+  try {
+    const { project } = await kernel.session()
+    const lines = () => readFile(join(project.dir, 'agent', 'ledger.jsonl'), 'utf8')
+    await vi.waitFor(async () => expect(JSON.parse(await lines())).toMatchObject({ title: 'A6000 空闲和准备', cost: [cost] }))
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it('closes a different session for each of two project switches that overlap', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
