@@ -119,6 +119,8 @@ export interface Draft {
    * keeps it (`ImageParams.textMode`): null for a line drawn before lines chose. Without it, as a line drawn now.
    */
   textMode?: TextMode | null
+  /** It began with the words written on the empty canvas (`State.start`), which go once it is made, whatever its own are by then. */
+  fromStart?: boolean
 }
 
 /**
@@ -188,12 +190,14 @@ async function addPicture(
   return outcome.ok ? ((outcome.result as { ids: string[] }).ids[0] ?? null) : null
 }
 
+/** Where the top-left corner of the picture made of a draft goes. */
+const cornerOf = ({ at, recipe }: Draft) => ({ x: at.x - NODE_SIZE / 2, y: at.y - (NODE_SIZE * recipe.height) / recipe.width / 2 })
+
 /** Adds the drafted picture with its lines, less those it cannot have, which a toast says why, and starts making it when `start`. */
 export async function createPicture(store: Store, draft: Draft, start: boolean): Promise<string | null> {
-  const { recipe, at, inputs, feeds } = draft
+  const { recipe, inputs, moves, feeds } = draft
   const { doc, backend } = store.state
-  const h = (NODE_SIZE * recipe.height) / recipe.width
-  const position = { x: at.x - NODE_SIZE / 2, y: at.y - h / 2 }
+  const position = cornerOf(draft)
   const params: ImageParams = {
     name: nameFromPrompt(recipe.prompt),
     recipe,
@@ -222,8 +226,28 @@ export async function createPicture(store: Store, draft: Draft, start: boolean):
   if (feeds) draw(NEW, feeds.node, feeds.role)
   const use = draft.moves !== undefined && takesOver(doc, recipe.output, inputs, draft.moves)
   const id = await addPicture(position, params, lines, use)
-  if (id && start) await started([id])
+  // Not waited for: the kernel may ask the person first, for as long as they take, and the picture is there already.
+  if (id && start) void started([id])
   return id
+}
+
+/**
+ * Goes on with the new picture the page before this one asked for (`State.askedDraft`), as the answer went with that
+ * page: one the kernel made is on the canvas, where the draft was, and waits on the draft's start in its place. One it
+ * did not make is the canvas's to go on with.
+ */
+export function hearDraft(store: Store): void {
+  const { askedDraft: asked, awaitingStart, doc } = store.state
+  if (!asked) return
+  const { x, y } = cornerOf(asked)
+  const made = Object.values(doc.nodes).find((node) => readImage(node) && node.position.x === x && node.position.y === y)
+  if (!made) return
+  store.set({
+    askedDraft: null,
+    // Used, what was written on the empty canvas goes; words its model takes none of were left out of the picture.
+    ...(asked.fromStart && readImage(made)?.recipe?.prompt === asked.recipe.prompt && { start: {} }),
+    ...(awaitingStart?.picture === '' && { awaitingStart: { ...awaitingStart, picture: made.id } }),
+  })
 }
 
 /** Where the cards on the canvas are, so new ones can be placed clear of them (`cardRects`). */

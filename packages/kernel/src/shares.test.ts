@@ -201,6 +201,7 @@ describe('share links of a project moved to another folder', () => {
   it('keep showing its pictures, from there, and its share card lists them', async () => {
     const before = (await kernel.session()).project.dir
     await kernel.newProject()
+    await mkdir(join(dir, 'bigger'))
     const [moved] = await kernel.relocateProjects([before], join(dir, 'bigger'))
     const full = await fetch(at('/p/0'))
     const width = full.ok ? (await sharp(Buffer.from(await full.arrayBuffer())).metadata()).width : full.status

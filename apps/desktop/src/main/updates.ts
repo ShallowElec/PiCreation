@@ -29,6 +29,16 @@ export interface RollbackKernel {
   downgrade(to: number, force: boolean): Promise<{ name: string; lost: string[] }[]>
 }
 
+/** How the app ends before an installer starts, as that closes, or starts a new version beside, what still runs of it. */
+export interface AppEnd {
+  /** Asks what quitting asks; false when the app stays. */
+  ask(): Promise<boolean>
+  /** Hides the windows and stops the kernel; resolves after its last save, once it exited. */
+  stop(): Promise<void>
+  /** Starts the kernel again, with the window. */
+  reopen(): void
+}
+
 /** The version the app is pinned to, from `file`; null when it is not pinned. */
 function readPin(file: string): string | null {
   try {
@@ -44,6 +54,7 @@ export class Updates {
   readonly #changed: (state: UpdateState) => void
   readonly #kernel: RollbackKernel
   readonly #window: () => BrowserWindow | null
+  readonly #end: AppEnd
   readonly #pinFile = join(app.getPath('userData'), 'update-pin.json')
   #pin: string | null = null
   /** The version this session is rolling back to, from the user's confirmation until it installs or is given up. */
@@ -52,10 +63,11 @@ export class Updates {
   #preferences: UpdatePreferences = { updateChannel: 'stable', autoUpdate: false }
   #timer: NodeJS.Timeout | undefined
 
-  constructor(changed: (state: UpdateState) => void, kernel: RollbackKernel, window: () => BrowserWindow | null) {
+  constructor(changed: (state: UpdateState) => void, kernel: RollbackKernel, window: () => BrowserWindow | null, end: AppEnd) {
     this.#changed = changed
     this.#kernel = kernel
     this.#window = window
+    this.#end = end
     // Only an installed app can replace itself; one run from source has nothing to update.
     if (!app.isPackaged) {
       this.#state = { state: 'unsupported' }
@@ -104,10 +116,15 @@ export class Updates {
     await this.#look()
   }
 
-  /** Restarts into the downloaded version; into an older one only once the projects are in its format and the pin is written. */
+  /**
+   * Restarts into the downloaded version once the app may end and its kernel is gone; into an older one only once the
+   * projects are in its format and the pin is written.
+   */
   async install(): Promise<void> {
     if (this.#state.state !== 'ready') return
     const rollback = this.#rollback
+    // Before the projects are taken down: that closes the open one, and with it the export this asks about.
+    if (!(await this.#end.ask())) return
     if (rollback) {
       if (!(await this.#takeProjectsDown(rollback))) return
       const written = `${this.#pinFile}.${process.pid}`
@@ -115,6 +132,9 @@ export class Updates {
       await rename(written, this.#pinFile)
       this.#pin = rollback.version
     }
+    // An installer that cannot start does not quit the app.
+    autoUpdater.once('error', () => this.#end.reopen())
+    await this.#end.stop()
     autoUpdater.quitAndInstall()
   }
 

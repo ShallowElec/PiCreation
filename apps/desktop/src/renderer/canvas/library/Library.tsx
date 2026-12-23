@@ -52,8 +52,8 @@ export interface LibraryState {
    * that offers 撤销.
    */
   forget(p: ProjectSummary): void
-  /** Lists the projects again, after one changed. */
-  refresh(): void
+  /** Moves a project to the trash, with a toast that offers 撤销. */
+  trash(p: ProjectSummary): void
   /** The folder of the island whose name is being edited. */
   renaming: string | null
   /** Starts editing the name of the island of `dir`, or stops without a change. */
@@ -223,6 +223,7 @@ export function useLibrary(store: Store, view: View, doc: ProjectDocument, prepa
       ),
     [list],
   )
+  const trash = useCallback((p: ProjectSummary) => void act.projects.trash(store, p, list).catch(act.failed), [store, list])
   const share = useCallback((from: Element | null) => openSharing(from), [])
 
   const named = useCallback(
@@ -245,7 +246,7 @@ export function useLibrary(store: Store, view: View, doc: ProjectDocument, prepa
     ghost,
     spare,
     forget,
-    refresh: list,
+    trash,
     renaming,
     rename,
     named,

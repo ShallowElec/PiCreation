@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
   "id": "picreation.formats-basic",
-  "version": "0.1.5",
+  "version": "0.1.7",
   "license": "Apache-2.0",
   "name": "基础格式",
   "description": "读取 A1111、ComfyUI、InvokeAI 和 PiCreation 写在图片里的生成参数，并把生成参数写进导出的 PNG、JPEG 和 WebP。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/formats-basic",
-  "engines": { "@picreation/plugin-api": "^0.7.0" },
+  "engines": { "@picreation/plugin-api": "^0.7.3" },
   "host": "host/index.ts",
   "contributes": {
     "exporters": [
@@ -16,10 +16,10 @@
       { "id": "webp-xmp", "name": "WebP 生成参数（XMP）", "mime": ["image/webp"] }
     ],
     "importers": [
-      { "id": "a1111", "name": "A1111 / Forge 参数", "mime": ["image/png", "image/jpeg", "image/webp"], "order": 1 },
-      { "id": "comfyui", "name": "ComfyUI 工作流", "mime": ["image/png"], "order": 3 },
-      { "id": "invoke", "name": "InvokeAI 元数据", "mime": ["image/png"], "order": 2 },
-      { "id": "picreation", "name": "PiCreation 生成参数", "mime": ["image/png", "image/jpeg", "image/webp"], "order": 0 }
+      { "id": "a1111", "name": "A1111 / Forge 参数", "mime": ["image/png", "image/jpeg", "image/webp"], "order": 1, "keeps": false },
+      { "id": "comfyui", "name": "ComfyUI 工作流", "mime": ["image/png"], "order": 3, "keeps": false },
+      { "id": "invoke", "name": "InvokeAI 元数据", "mime": ["image/png"], "order": 2, "keeps": false },
+      { "id": "picreation", "name": "PiCreation 生成参数", "mime": ["image/png", "image/jpeg", "image/webp"], "order": 0, "keeps": false }
     ]
   }
 }

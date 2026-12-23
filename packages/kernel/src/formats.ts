@@ -7,6 +7,7 @@
  * the projects down before the older one is installed, and says what the older format cannot hold.
  */
 import { equal, type ProjectDocument } from '@picreation/core'
+import { APP } from './shared/aiLabel'
 import { filmTypeNames } from './shared/film'
 import { promptOf } from './shared/image'
 import { FILM_TYPES, type FilmType } from './shared/nodeTypes'
@@ -86,7 +87,33 @@ const steps: Record<number, (file: Json) => Json> = {
   4: (file) => ({ ...file, version: 5 }),
   // Format 6 adds a film's records (shared/film.ts): scripts, storyboards, cuts and what they are made of. The new number
   // keeps an older app, which knows none of them, from opening the project and showing each as a card it cannot read.
-  5: (file) => ({ ...file, version: 6 }),
+  // An output says since format 6 who made something new in it (`made.producer`), and those before are given it here.
+  5: (file) => ({ ...mapParams(file, (params) => mapOutputs(params, producedTo6)), version: 6 }),
+}
+
+/** Applies `change` to each of a picture's outputs that says what it was made from, and to that. */
+function mapOutputs(params: Json, change: (made: Json) => Json): Json {
+  const { outputs } = params
+  if (!isObject(outputs)) return params
+  const changed = Object.entries(outputs).map(([id, o]) => [id, isObject(o) && isObject(o['made']) ? { ...o, made: change(o['made']) } : o])
+  return { ...params, outputs: Object.fromEntries(changed) }
+}
+
+/**
+ * The steps of format 5 that make nothing new: they crop, turn, cut out or shorten what is there. For any other the app
+ * counts as who made it, since its output does not tell whether a platform did: a file a model made must not go out as if
+ * none had, and a step of a plugin not known here may well have used one. An upscale at strength 0 only enlarges.
+ */
+const NOTHING_NEW = new Set([
+  'picreation.steps-basic:adjust',
+  'picreation.steps-video:trim',
+  'picreation.step-background:remove-background',
+])
+
+function producedTo6(made: Json): Json {
+  const step = isObject(made['step']) ? made['step'] : {}
+  const enlarged = step['kind'] === 'picreation.steps-basic:upscale' && isObject(step['settings']) && step['settings']['strength'] === 0
+  return enlarged || NOTHING_NEW.has(step['kind'] as string) ? made : { ...made, producer: APP }
 }
 
 /** A picture's steps and outputs as format 4 holds them (see shared/stepMigration.ts). */
@@ -234,9 +261,10 @@ function to4(file: Json): { file: Json; lost: string[] } {
 const MEASURE: Partial<Record<FilmType, string>> = { story: '份', review: '条', export: '条' }
 
 /**
- * Format 6 → 5: the canvas stays; every record of the film goes, as no older app knows one. A picture that followed a
- * shot has the shot's words as its own prompt then, which keeps it what it would be made from, and none says when it
- * came to its shot or that its prompt was once the shot's.
+ * Format 6 → 5: the canvas stays; every record of the film goes, as no older app knows one, and so does who made an
+ * output, which its file says itself since format 6. A picture that followed a shot has the shot's words as its own
+ * prompt then, which keeps it what it would be made from, and none says when it came to its shot or that its prompt was
+ * once the shot's.
  */
 function to5(file: Json): { file: Json; lost: string[] } {
   const document = file['document']
@@ -249,7 +277,8 @@ function to5(file: Json): { file: Json; lost: string[] } {
   const film = { nodes: document['nodes'], edges: {} } as ProjectDocument
   const written = mapParams(file, ({ shotSince: _since, lastWords: _last, ...params }, id) => {
     const { text, follows } = promptOf(film, id)
-    return follows ? { ...params, recipe: { ...(params['recipe'] as Json), prompt: text } } : params
+    const own = follows ? { ...params, recipe: { ...(params['recipe'] as Json), prompt: text } } : params
+    return mapOutputs(own, ({ producer: _producer, ...made }) => made)
   })
   const { nodes, ...rest } = written['document'] as Json
   const kept = Object.fromEntries(Object.entries(nodes as Json).filter(([, node]) => !typeOf(node)))

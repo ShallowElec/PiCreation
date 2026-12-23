@@ -1,10 +1,11 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { ModelEntry } from '@picreation/plugin-api'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OWNER } from './auth'
 import { Backends, type BackendCalls } from './backend'
 import { hasModel, neededModels } from './bundle'
@@ -23,6 +24,7 @@ import { emptyEpisode, filmEdit, readFilm } from './shared/film'
 import { ZipWriter } from './zip'
 
 const TOKEN = 'test-token'
+const busyChanged = vi.fn()
 let dir = ''
 let kernel: Kernel
 beforeEach(async () => {
@@ -33,6 +35,7 @@ beforeEach(async () => {
     version: '1.2.3',
     fakeBackend: true,
     token: TOKEN,
+    busyChanged,
   })
 })
 afterEach(async () => {
@@ -256,6 +259,42 @@ describe('a project bundle', () => {
     expect(report.pictures).toBe(1)
   })
 
+  it('keeps a project where it is until the last of its download is sent, though another opened meanwhile', async () => {
+    const asset = await kernel.importImage(png(1))
+    await picture({ results: [{ asset: asset!, width: 1, height: 1 }] })
+    const first = await openDir()
+    const { download } = await kernel.exportProject({})
+    const going = Promise.withResolvers<void>()
+    const pieces: Uint8Array[] = []
+    const sent = kernel.download(download!.split('/').at(-2)!)!.send((piece) => {
+      pieces.push(piece)
+      return going.promise
+    })
+    await kernel.newProject()
+    await expect(kernel.trashProject(first)).rejects.toThrow('请等待导出完成')
+    going.resolve()
+    await sent
+    await kernel.trashProject(first)
+    await writeFile(join(dir, 'sent.picreation'), Buffer.concat(pieces))
+    expect(await kernel.importProject({ path: join(dir, 'sent.picreation') })).toMatchObject({ pictures: 1 })
+  })
+
+  it('answers for the same export when asked again under its job, as by the page that loads as another project opens', async () => {
+    const out = join(dir, 'out')
+    await mkdir(out)
+    const asked = { folder: out, dir: await openDir(), job: 'one' }
+    const first = kernel.exportProject(asked)
+    await kernel.newProject()
+    expect(await kernel.exportProject(asked)).toEqual(await first)
+    expect(await readdir(out)).toHaveLength(1)
+  })
+
+  it('tells a server which project it exports, until that is done', async () => {
+    const idle = { runs: 0, turns: 0, films: 0, exports: [] }
+    await exported()
+    expect(busyChanged.mock.calls).toEqual([[{ ...idle, exports: [await openDir()] }], [idle]])
+  })
+
   it.each([
     ['an entry the manifest does not list', () => bundleOf(entries({ extra: 'notes.txt' })), /清单上没有/],
     ['a path that leaves the folder', () => bundleOf(entries({ extra: '../evil.png' })), /跳出目录/],
@@ -359,6 +398,28 @@ describe('a project bundle', () => {
   })
 })
 
+it.each<[string, (app: Kernel) => Promise<unknown>]>([
+  ['the sample', (app) => app.openSampleBoard()],
+  ['a project file', async (app) => app.importProject({ path: await bundleOf(entries()) })],
+])('%s is refused while the projects folder the person chose is gone, which is not made', async (_, bring) => {
+  const app = await createKernel({
+    dataDir: join(dir, 'app'),
+    projectsDir: appProjects(),
+    version: '1.2.3',
+    fakeBackend: true,
+    sampleBoard: await bundleOf(entries()),
+  })
+  try {
+    const before = (await app.session()).project.dir
+    const gone = join(dir, '作品')
+    await app.moveProjects(gone)
+    await expect(bring(app)).rejects.toMatchObject({ code: 'folder-gone', message: '找不到项目文件夹「作品」' })
+    expect([(await app.session()).project.dir, existsSync(gone)]).toEqual([before, false])
+  } finally {
+    await app.close()
+  }
+})
+
 describe('the sample board', () => {
   it('opens as a new project each time and stays as the app shipped it', async () => {
     const board = await bundleOf(entries())
@@ -381,8 +442,9 @@ describe('the sample board', () => {
     }
   })
 
-  it.each<[string, (app: Kernel) => Promise<unknown>, boolean]>([
+  it.each<[string, (app: Kernel) => Promise<unknown>, boolean, (true | undefined)?]>([
     ['the empty project the app started in is deleted, not trashed', async () => undefined, false],
+    ['the empty project stays when the page asks to keep it', async () => undefined, true, true],
     [
       'a project with a picture stays',
       (app) =>
@@ -402,7 +464,7 @@ describe('the sample board', () => {
       async (app) => writeFile(join((await app.session()).project.dir, 'assets', 'note.txt'), '草稿'),
       true,
     ],
-  ])('opened from a project: %s', async (_, before, kept) => {
+  ])('opened from a project: %s', async (_, before, kept, keep) => {
     const app = await createKernel({
       dataDir: join(dir, 'app'),
       projectsDir: appProjects(),
@@ -413,7 +475,7 @@ describe('the sample board', () => {
     try {
       const started = (await app.session()).project.dir
       await before(app)
-      await app.openSampleBoard()
+      await app.openSampleBoard(keep)
       const listed = (await app.listProjects()).map((p) => p.dir)
       const there = await stat(started).then(
         () => true,

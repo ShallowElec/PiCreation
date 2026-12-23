@@ -1,7 +1,7 @@
 // Checks the app `pnpm dist` left unpacked in dist/ on this OS, the way it ships: the kernel on the bundled Node loads
 // sharp and looks for the runtimes (CUDA included, which must report no GPU rather than throw), and the packaged
-// executable opens its canvas. Exits non-zero naming the step that failed.
-import { spawn } from 'node:child_process'
+// executable opens its canvas, on Windows with no console window beside it. Exits non-zero naming the step that failed.
+import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -96,6 +96,17 @@ async function xServer() {
   return { display, stop: () => server.kill() }
 }
 
+/** The windows on Windows' screen, each as its handle and class; not by program, as one terminal shows many consoles. */
+function onScreen() {
+  const list = [
+    'Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes',
+    '$all = [Windows.Automation.Condition]::TrueCondition',
+    '[Windows.Automation.AutomationElement]::RootElement.FindAll("Children", $all).Current |',
+    'ForEach-Object { "$($_.NativeWindowHandle) $($_.ClassName)" }',
+  ].join('\n')
+  return execFileSync('powershell', ['-NoProfile', '-Command', list], { encoding: 'utf8' }).split(/\r?\n/).filter(Boolean)
+}
+
 const cleanups = []
 try {
   const { executable, resources } = await step('find the packaged app', packaged)
@@ -139,13 +150,18 @@ try {
     // Electron follows these to a Wayland compositor instead of the X server.
     for (const name of ['XDG_SESSION_TYPE', 'WAYLAND_DISPLAY', 'ELECTRON_OZONE_PLATFORM_HINT']) delete env[name]
   }
-  await step('open the current project from the packaged app’s home page', async () => {
+  await step('start a new project from the packaged app’s project page', async () => {
+    const before = windows ? onScreen() : []
     const app = await electron.launch({ executablePath: executable, env, timeout: START_TIMEOUT })
     try {
       const window = await app.firstWindow()
       const home = window.getByRole('main', { name: '项目', exact: true })
-      await home.locator('button[aria-current="true"]').click({ timeout: START_TIMEOUT })
+      await home.getByRole('button', { name: '新建项目', exact: true }).click({ timeout: START_TIMEOUT })
       await window.locator('.canvas').waitFor({ timeout: START_TIMEOUT })
+      if (windows) {
+        const opened = onScreen().filter((other) => !before.includes(other))
+        if (!/^\d+ Chrome_WidgetWin_1$/.test(opened.join())) throw new Error(`not the app’s window alone opened: ${opened.join(', ')}`)
+      }
     } finally {
       await app.close()
     }

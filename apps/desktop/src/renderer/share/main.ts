@@ -253,7 +253,8 @@ function render(): void {
   )
   const grid = element('section', { className: 'grid' })
   view.pictures.forEach((p, i) => {
-    const img = element('img', { src: route(`/t/${i}`), alt: p.name, loading: 'lazy', decoding: 'async' })
+    // The `v` of `thumbUrl`.
+    const img = element('img', { src: route(`/t/${i}`, '&v=2'), alt: p.name, loading: 'lazy', decoding: 'async' })
     img.style.aspectRatio = `${p.width} / ${p.height}`
     img.addEventListener('load', () => {
       img.classList.add('in')

@@ -28,9 +28,10 @@ const webp = async (image: Sharp): Promise<AgentPicture> => ({
   data: (await image.webp({ quality: 80 }).toBuffer()).toString('base64'),
 })
 
-/** The picture at `path` as a WebP of at most `max` pixels on its longest side, never enlarged. */
+/** The picture at `path` as it shows, as a WebP of at most `max` pixels on its longest side, never enlarged. */
 export async function downscale(path: string, max = MAX_SIDE): Promise<AgentPicture> {
-  return webp((await loadSharp())(path).resize({ width: max, height: max, fit: 'inside', withoutEnlargement: true }))
+  const image = (await loadSharp())(path).autoOrient()
+  return webp(image.resize({ width: max, height: max, fit: 'inside', withoutEnlargement: true }))
 }
 
 export interface ScenePicture {

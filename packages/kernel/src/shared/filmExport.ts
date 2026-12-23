@@ -19,6 +19,11 @@ export interface FilmIssue {
     | 'caption-review'
     | 'caption-burn'
     | 'encoder'
+    /** The server's disk has no room left for a film. */
+    | 'room'
+    /** There is no FFmpeg to use: none could be had, or the server that has it is away. */
+    | 'uninstalled'
+    | 'disconnected'
   message: string
   item?: string
 }
@@ -40,12 +45,18 @@ export interface FilmJob {
   cut: string
   /** Who started it, and alone may stop it. */
   by: Account
-  /** `interrupted` once its project closed; the project opened then goes on telling of it. */
-  state: 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted'
+  /**
+   * `queued` while an export waits for others on its server. `interrupted` once its project closed; the project opened
+   * then goes on telling of it.
+   */
+  state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted'
   /** In whole percent. */
   progress: number
   /** Why it failed. */
   error?: string
   /** Of which cut an export is, and as what. */
-  output?: { episodeId: string; cutId: string; format: ExportFormat; captions: CaptionExport }
+  output?: { episodeId: string; cutId: string; format: ExportFormat; captions: CaptionExport; mark: boolean }
 }
+
+/** Whether `job` is under way, running or waiting to. */
+export const filmUnderWay = (job: FilmJob | null | undefined): job is FilmJob => job?.state === 'running' || job?.state === 'queued'

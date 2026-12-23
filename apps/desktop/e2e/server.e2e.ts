@@ -1,29 +1,38 @@
-import { spawn, type ChildProcess } from 'node:child_process'
+import { fork, spawn, type ChildProcess } from 'node:child_process'
+import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, type Page } from '@playwright/test'
-import { catalogIn, newHome, test } from './app'
+import { emptyCut } from '@picreation/kernel/shared/timeline'
+import { catalogIn, newHome, startKernel, test } from './app'
 
 // The browser is Chrome, launched once for the file by Playwright's worker-scoped `browser` (see browser.e2e.ts). The
 // gateway's pages are posted by the browser itself here: a test that sends the form with a hand-made `Origin` never sees
 // what a page's referrer policy makes the browser send.
 test.use({ channel: 'chrome' })
 
-const workspace = fileURLToPath(new URL('../../..', import.meta.url))
+const cli = fileURLToPath(new URL('../../../packages/kernel/dist/cli.js', import.meta.url))
 /** A person's home: the gateway sends a signed-in browser on to their project's page. */
 const HOME = /\/p\/[0-9a-f]{16}\/$/
 
 /**
  * A server's gateway of the built kernel over plain HTTP, on a port of its own, and the owner's invite it prints on its
- * first start. It leads a process group of its own off Windows, so the project kernels it starts end with it even when
- * a test that times out never stops it.
+ * first start. It leads a process group of its own off Windows, so its worker ends with it even when a test that times
+ * out never stops it; its project kernels lead groups of their own, and stop as it goes.
  */
-function startServer(): Promise<{ url: string; link: string; code: string; stop(): Promise<void> }> {
+function startServer(): Promise<{
+  url: string
+  link: string
+  code: string
+  home: string
+  /** Stops it with Ctrl+C, which a terminal gives its whole process group, or kills the gateway alone. */
+  stop(signal?: 'SIGINT' | 'SIGKILL'): Promise<void>
+}> {
   const home = newHome()
   const gateway: ChildProcess = spawn(
     process.execPath,
     [
-      join(workspace, 'packages/kernel/dist/cli.js'),
+      cli,
       ...['serve', '--root', home, '--port', '0', '--tls', 'none', '--name', '测试服务器', '--owner-name', '阿明'],
       ...['--plugin-catalog', catalogIn(home)],
     ],
@@ -32,10 +41,11 @@ function startServer(): Promise<{ url: string; link: string; code: string; stop(
   const orphan = () => (process.platform === 'win32' ? gateway.kill('SIGKILL') : process.kill(-gateway.pid!, 'SIGKILL'))
   process.once('exit', orphan)
   gateway.once('exit', () => process.off('exit', orphan))
-  const stop = async () => {
-    if (gateway.exitCode !== null) return
+  const stop = async (signal: 'SIGINT' | 'SIGKILL' = 'SIGINT') => {
+    if (gateway.exitCode !== null || gateway.signalCode !== null) return
     const exited = new Promise((resolve) => gateway.once('exit', resolve))
-    gateway.kill('SIGINT')
+    if (signal === 'SIGKILL' || process.platform === 'win32') gateway.kill(signal)
+    else process.kill(-gateway.pid!, signal)
     await exited
   }
   let printed = ''
@@ -45,10 +55,20 @@ function startServer(): Promise<{ url: string; link: string; code: string; stop(
       const url = / on (http:\/\/\S+\/)/.exec(printed)?.[1]
       const link = /链接\s+(\S+)/.exec(printed)?.[1]
       const code = /邀请码\s+(\d{6})/.exec(printed)?.[1]
-      if (url && link && code) resolve({ url, link, code, stop })
+      if (url && link && code) resolve({ url, link, code, home, stop })
     })
     gateway.once('exit', (code) => reject(new Error(`the gateway exited with ${code}`)))
   })
+}
+
+/** Signs a device in with the owner's invite as the desktop app does, which names its client; gives its cookie. */
+async function signIn({ link, code }: { link: string; code: string }): Promise<string> {
+  const redeemed = await fetch(link, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-picreation-client': 'e2e' },
+    body: JSON.stringify({ code, name: '书房的电脑' }),
+  })
+  return `picreation=${((await redeemed.json()) as { token: string }).token}`
 }
 
 /** Types `code` into a code page's six boxes and `name` as the device's, and presses `button`. */
@@ -112,13 +132,7 @@ test("a browser joins a server named on its invite's form and lands on its perso
 test('a browser joins an account with a code from a signed-in device once that device approves it', async ({ browser }) => {
   const server = await startServer()
   try {
-    // The device that makes the code is the desktop app's way in, which names its client and takes no page's form.
-    const redeemed = await fetch(server.link, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-picreation-client': 'e2e' },
-      body: JSON.stringify({ code: server.code, name: '书房的电脑' }),
-    })
-    const cookie = `picreation=${((await redeemed.json()) as { token: string }).token}`
+    const cookie = await signIn(server)
     const joined = await nextJoin(server.url, cookie)
     const { code } = (await callGateway(server.url, cookie, 'devices.pairStart')) as { code: string }
 
@@ -134,5 +148,61 @@ test('a browser joins an account with a code from a signed-in device once that d
     await context.close()
   } finally {
     await server.stop()
+  }
+})
+
+for (const [ended, signal] of [
+  ['is stopped with Ctrl+C', 'SIGINT'],
+  ['is killed', 'SIGKILL'],
+] as const)
+  test(`a project's kernel stops in order when its server ${ended}`, async () => {
+    const server = await startServer()
+    try {
+      const headers = { cookie: await signIn(server), 'x-picreation-client': 'e2e' }
+      const project = (await fetch(server.url, { headers, redirect: 'manual' })).headers.get('location')!
+      // Opening the project's page starts its kernel.
+      await fetch(new URL(project, server.url), { headers: { ...headers, accept: 'text/html' } })
+      const session = () => fetch(new URL(`${project}rpc/session`, server.url), { method: 'POST', headers, body: '[]' })
+      await expect.poll(async () => (await session()).status, { timeout: 15_000 }).toBe(200)
+      // It holds its folder until it has stopped after its last save, and one that was killed never lets go of it.
+      const lock = join(server.home, 'kernels', /[0-9a-f]{16}/.exec(project)![0], '.lock')
+      expect(existsSync(lock)).toBe(true)
+      await server.stop(signal)
+      await expect.poll(() => existsSync(lock)).toBe(false)
+    } finally {
+      await server.stop()
+    }
+  })
+
+test('a kernel exports no film while the disk has less free than its command line names', async () => {
+  const { kernel, url } = await startKernel(newHome(), ['--disk-floor', String(2 ** 60)])
+  try {
+    const { origin, searchParams } = new URL(url)
+    // Nothing of this film is saved, which would be the reason if the disk had the room.
+    const output = { documentId: 'none', episodeId: 'none', cut: emptyCut('none'), format: 'webm', captions: 'none', mark: false }
+    const answer = await fetch(`${origin}/rpc/exportFilm`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${searchParams.get('token')}` },
+      body: JSON.stringify([output]),
+    })
+    expect(await answer.json()).toMatchObject({ error: '服务器磁盘空间不足' })
+  } finally {
+    const exited = new Promise((resolve) => kernel.once('exit', resolve))
+    kernel.kill('SIGTERM')
+    await exited
+  }
+})
+
+test('a kernel stops when what started it died before it listened', async () => {
+  const home = newHome()
+  const args = ['--data', join(home, 'user-data'), '--projects', join(home, 'projects'), '--plugin-catalog', catalogIn(home)]
+  const kernel = fork(cli, [...args, '--port', '0'], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] })
+  kernel.disconnect()
+  try {
+    await expect.poll(() => kernel.exitCode ?? kernel.signalCode, { timeout: 15_000 }).not.toBeNull()
+    // It kills itself once it has stopped, so what tells is its folder, which one that failed never lets go of.
+    expect(readdirSync(join(home, 'user-data'))).not.toContain('.lock')
+  } finally {
+    kernel.kill('SIGKILL')
   }
 })

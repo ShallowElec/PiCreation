@@ -19,6 +19,7 @@ import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
 import { WorkerClient } from './machines/client'
 import { extract } from './extract'
+import { FORMAT } from './formats'
 import { ownFolder, shownEvent } from './ownFolder'
 import { isFor, isPersonChannel } from './personal'
 import {
@@ -1829,7 +1830,7 @@ it('logs a machine connecting as news, which leaves the count of unseen warnings
   }
 })
 
-it('runs a kernel on a server’s worker with nothing of its own machine: no machine but 服务器, no runtimes, no model scan', async () => {
+it('runs a kernel on a server’s worker with nothing of its own machine: no machine but 服务器, no runtimes, no model scan, no 素材库', async () => {
   const other = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   // A model the kernel would list from its own folder, were it to look through it.
   await mkdir(join(other, 'data', 'models'), { recursive: true })
@@ -1849,11 +1850,13 @@ it('runs a kernel on a server’s worker with nothing of its own machine: no mac
       ['machinesRename', ['server', '我的']],
       ['machinesAdd', [{ name: '机房', transport: { kind: 'direct', url: base, token: 't' }, billed: false }]],
       ['componentCheck', []],
+      ['openMaterials', []],
     ] as const)
       await expect(kernel.dispatch(name, args, {})).rejects.toMatchObject({ code: 'unavailable' })
     expect((await kernel.session()).models.models.map((m) => m.card.name)).not.toContain('here')
     expect((await kernel.session()).components).toEqual([])
-    await expect(stat(join(other, 'data', 'machines.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+    for (const name of ['machines.json', 'materials'])
+      await expect(stat(join(other, 'data', name))).rejects.toMatchObject({ code: 'ENOENT' })
   } finally {
     await kernel.close()
     await rm(other, { recursive: true, force: true })
@@ -1867,9 +1870,13 @@ it('tells the pages of a kernel on the server when its gateway says the machine 
     () => undefined,
     (listener) => listeners.push(listener),
   )
+  const project = join(other, 'projects', '海边')
+  await mkdir(project, { recursive: true })
+  await writeFile(join(project, 'project.json'), JSON.stringify({ version: FORMAT, name: '海边', document: { nodes: {}, edges: {} } }))
   const kernel = await createKernel({
     dataDir: join(other, 'data'),
     projectsDir: join(other, 'projects'),
+    project,
     version: '1.2.3',
     principalHeader: true,
     gateway,
@@ -2834,7 +2841,6 @@ const SERVER_FIRST_RUN: FirstRunInfo = {
   ],
   found: [],
   disk: { path: '/srv/picreation/worker/models', freeBytes: 1, totalBytes: 2 },
-  projectsDisk: { freeBytes: 1, totalBytes: 2 },
   sampleBoard: false,
 }
 
@@ -2861,18 +2867,13 @@ it('answers an owner’s first run on a server with its worker’s GPU and plans
   try {
     const owner = (await kernel.dispatch('firstRun', [], gateway.as(OWNER_PAGE))) as FirstRunInfo
     const member = (await kernel.dispatch('firstRun', [], { principal: MEMBER_PAGE })) as FirstRunInfo
-    // Where the pictures go and the sample are the project kernel's own.
+    // The sample is the project kernel's own.
     expect(owner).toMatchObject({
       gpu: SERVER_FIRST_RUN.gpu,
       plans: SERVER_FIRST_RUN.plans,
       disk: SERVER_FIRST_RUN.disk,
       sampleBoard: true,
     })
-    // Free space moves between two reads of a live disk, so the disk is told by its size, which the worker's is not.
-    expect([owner.projectsDisk?.totalBytes, owner.projectsDisk?.totalBytes === SERVER_FIRST_RUN.projectsDisk?.totalBytes]).toEqual([
-      member.projectsDisk?.totalBytes,
-      false,
-    ])
     expect([member.gpu, member.plans, member.sampleBoard]).toEqual([undefined, [], true])
   } finally {
     await kernel.close()

@@ -121,10 +121,11 @@ picreation-kernel tokens revoke --data <dir> <id>`
 /** The scopes of an agent's three tiers, reading, editing and running too: a token with others has no tier at `/mcp`. */
 const AGENT_SCOPES = ['view', 'view,edit', 'view,edit,run']
 
-/** `5CNY` or `0.5USD`, what an agent may spend without asking, as a cost. */
+/** `5CNY` or `0.5USD`, what an agent may spend in each project without asking, as a cost. */
 function allowance(text: string): NonNullable<TokenRequest['limits']>['allowance'] {
   const [, amount, currency] = /^(\d+(?:\.\d+)?)([A-Z]{3})$/.exec(text) ?? []
-  if (!amount || !currency) throw new Error(`--allowance takes an amount and a currency code, such as 5CNY or 0.5USD; not ${text}`)
+  if (!amount || !currency)
+    throw new Error(`--allowance takes an amount for each project and its currency code, such as 5CNY or 0.5USD; not ${text}`)
   return { amount: Number(amount), currency }
 }
 

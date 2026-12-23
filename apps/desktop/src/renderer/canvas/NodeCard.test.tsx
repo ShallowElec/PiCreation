@@ -1,4 +1,4 @@
-import type { EnvInfo, PluginInfo, RunState, Session } from '@picreation/kernel/shared/api'
+import { thumbUrl, type EnvInfo, type PluginInfo, type RunState, type Session } from '@picreation/kernel/shared/api'
 import type { Scope } from '@picreation/kernel/shared/auth'
 import { COLAB_LANE } from '@picreation/kernel/shared/calls/colab'
 import { defaultRecipe, IMAGE, type Freshness, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
@@ -235,9 +235,9 @@ it('a card keeps showing its thumbnail until the larger one it steps up to has d
   const page = mount(card(store))
   await page.settle()
   await page.settle(() => page.show(card(store, { thumb: 512 })))
-  expect(page.tagged('img').map((a) => a.src)).toEqual([`thumbs/256/${ASSET}`])
+  expect(page.tagged('img').map((a) => a.src)).toEqual([thumbUrl(ASSET, 256)])
   await page.settle(() => decoded.resolve())
-  expect(page.tagged('img').map((a) => a.src)).toEqual([`thumbs/512/${ASSET}`])
+  expect(page.tagged('img').map((a) => a.src)).toEqual([thumbUrl(ASSET, 512)])
 })
 
 /** Each connected input anchor of a card: its class, edge end, optional port-in and aria-label. */
@@ -522,7 +522,7 @@ it('a picture whose engine is not there while nothing can run opens the ways to 
   vi.spyOn(api, 'firstRun').mockReturnValue(new Promise(() => undefined))
   Object.assign(window, { innerWidth: 1600, innerHeight: 900, addEventListener: () => undefined, removeEventListener: () => undefined })
   const store = storeWith(picture(), [], undefined, nothingRuns)
-  // The map's ways read the machine's runtimes and downloads.
+  // The ways read the machine's runtimes and downloads.
   store.set({ envs: [], downloads: { downloads: [] } as never })
   const page = mount(soloCard(store))
   await page.settle()
@@ -530,7 +530,7 @@ it('a picture whose engine is not there while nothing can run opens the ways to 
   await page.fire('click', 'card2d-run')
   await page.settle()
   expect({
-    ways: ['用云端', '在本机运行'].map((w) => page.text().includes(w)),
+    ways: ['这台电脑', '云端平台'].map((w) => page.headings().includes(w)),
     place: store.state.place,
     ran: actions.run.mock.calls,
   }).toEqual({
@@ -2242,6 +2242,22 @@ it('a draft card mirrors formal input controls, drop zones, required blocking, a
     free: true,
     unknown: false,
   })
+})
+
+it('a draft that comes back with its words has the caret after them', async () => {
+  const page = mount(
+    <DraftCard
+      store={storeWith(picture({ recipe }))}
+      draft={{ at: { x: 0, y: 0 }, recipe: { ...recipe, prompt: '雾中灯塔' }, inputs: [] }}
+      rect={{ x: 0, y: 0, w: 360, h: 240 }}
+      change={() => undefined}
+      create={() => undefined}
+      cancel={() => undefined}
+      leave={() => undefined}
+    />,
+  )
+  await page.settle()
+  expect(page.caret()).toBe('雾中灯塔'.length)
 })
 
 it('a draft card folds its submission preview inside 更多设置 without repeating unlinked prompts on the card face', async () => {

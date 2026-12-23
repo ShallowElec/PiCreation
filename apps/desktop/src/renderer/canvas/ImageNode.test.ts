@@ -1,5 +1,5 @@
 import type { NodeRecord } from '@picreation/core'
-import type { RunState } from '@picreation/kernel/shared/api'
+import { thumbUrl, type RunState } from '@picreation/kernel/shared/api'
 import { IMAGE, readImage, type ImageParams } from '@picreation/kernel/shared/image'
 import { act, createElement } from 'react'
 import { expect, it, vi } from 'vitest'
@@ -76,10 +76,10 @@ it('keeps showing the thumbnail it has until the next size of the picture is dec
     })
   const page = mount(picture(1))
   page.show(picture(2))
-  expect(page.tagged('img').map((i) => i.src)).toEqual([`thumbs/512/${MADE}`])
-  expect(decoding.map((d) => d.src)).toEqual([`thumbs/1024/${MADE}`])
+  expect(page.tagged('img').map((i) => i.src)).toEqual([thumbUrl(MADE, 512)])
+  expect(decoding.map((d) => d.src)).toEqual([thumbUrl(MADE, 1024)])
   await act(async () => decoding[0]?.done())
-  expect(page.tagged('img').map((i) => i.src)).toEqual([`thumbs/1024/${MADE}`])
+  expect(page.tagged('img').map((i) => i.src)).toEqual([thumbUrl(MADE, 1024)])
 })
 
 it('a video whose result has no length shows the length its file gives once its metadata loads', async () => {
@@ -165,5 +165,5 @@ it.each<[string, RunState['kind'], { input: unknown; veil: unknown }]>([
     src: page.tagged('img').map((i) => i.src),
     input: page.styleOf('step-input')?.opacity,
     veil: page.styleOf('veil')?.opacity,
-  }).toEqual({ src: [`thumbs/512/${MADE}`], ...shown })
+  }).toEqual({ src: [thumbUrl(MADE, 512)], ...shown })
 })

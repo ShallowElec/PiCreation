@@ -200,6 +200,13 @@ export const ChevronDown = () => (
   </Icon>
 )
 
+/** One arrow down, one up: the order of a list. */
+export const Sort = () => (
+  <Icon>
+    <path d="M8 5v14M4.8 15.8 8 19l3.2-3.2M16 19V5M12.8 8.2 16 5l3.2 3.2" />
+  </Icon>
+)
+
 /** The pointer: the tool that selects. */
 export const Pointer = () => (
   <Icon>
@@ -559,6 +566,13 @@ export const Heart = ({ filled }: { filled?: boolean }) => (
   </Icon>
 )
 
+/** A five-point star, as the app's own mark has four: a favourite, filled; not, an outline. */
+export const Favourite = ({ filled }: { filled?: boolean }) => (
+  <Icon filled={filled}>
+    <path d="m12 4 2.4 5.1 5.6.7-4.1 3.8 1.1 5.6-5-2.8-5 2.8 1.1-5.6L4 9.8l5.6-.7z" />
+  </Icon>
+)
+
 /** Filter lines beside a small heart: show only the liked; filled while on. */
 export const LikedOnly = ({ filled }: { filled?: boolean }) => (
   <Icon>
@@ -581,6 +595,14 @@ export const Film = () => (
   <Icon>
     <rect x="3.5" y="5" width="17" height="14" rx="2.5" />
     <path d="M10.5 9.3v5.4l4.5-2.7z" />
+  </Icon>
+)
+
+/** A strip of film with its holes: shots. */
+export const Shots = () => (
+  <Icon>
+    <rect x="3.5" y="5" width="17" height="14" rx="2" />
+    <path d="M8 5v14M16 5v14M3.5 9.7H8M3.5 14.3H8M16 9.7h4.5M16 14.3h4.5" />
   </Icon>
 )
 

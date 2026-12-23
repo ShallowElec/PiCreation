@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -9,12 +9,14 @@ const HOUR = 60 * 60 * 1000
 
 let dir = ''
 let file = ''
+let stores: Principals[] = []
 const principals = async () => {
-  const made = new Principals(file, LAUNCH, (message) => {
+  const store = new Principals(file, LAUNCH, (message) => {
     throw new Error(message)
   })
-  await made.load()
-  return made
+  stores.push(store)
+  await store.load()
+  return store
 }
 const request = (ttlMs: number | null) => ({ name: '手机', kind: 'device' as const, scopes: ['view' as const], ttlMs })
 
@@ -25,6 +27,8 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.useRealTimers()
+  await Promise.all(stores.map((store) => store.close()))
+  stores = []
   await rm(dir, { recursive: true, force: true })
 })
 
@@ -52,6 +56,7 @@ it('gives a token kept with manage own and admin in its place, writes that back 
   await writeFile(file, JSON.stringify({ principals: [old, { ...old, id: 'f'.repeat(16), scopes: ['view', 'publish'] }] }))
   const warned: string[] = []
   const store = new Principals(file, LAUNCH, (message) => warned.push(message))
+  stores.push(store)
   await store.load()
   expect(store.verify(token)).toMatchObject({ id: principal.id, scopes: ['view', 'own', 'admin'] })
   expect(store.list().map((p) => p.id)).toEqual([principal.id])
@@ -69,6 +74,15 @@ it('stores only hashes of tokens, readable by the user alone, which still verify
   expect((await principals()).verify(token)).toMatchObject({ name: '手机' })
 })
 
+it('has written down when a token was last used once it is closed', async () => {
+  const store = await principals()
+  const { token } = await store.create(request(null))
+  store.verify(token)
+  await store.close()
+  const [kept] = (await principals()).list()
+  expect(kept?.lastUsedAt).toBeTypeOf('number')
+})
+
 it('refuses a revoked token and tells who listens', async () => {
   const store = await principals()
   const { principal, token } = await store.create(request(null))
@@ -77,6 +91,71 @@ it('refuses a revoked token and tells who listens', async () => {
   await store.revoke(principal.id)
   expect([store.verify(token), heard]).toEqual([null, [principal.id]])
   expect((await principals()).verify(token)).toBeNull()
+})
+
+const CODEX = '/home/a/.codex/config.toml'
+
+it('revokes the token an agent configuration held before once a new one is in it, even after a restart, and no other', async () => {
+  const before = await principals()
+  const old = await before.create(request(null), CODEX)
+  await before.create(request(null), '/home/a/.claude.json')
+  await before.create(request(null))
+  const store = await principals()
+  const made = await store.create(request(null), CODEX)
+  const all = store.list().map((p) => p.id)
+  expect(all).toContain(old.principal.id)
+  await store.installed(made.principal.id)
+  expect(store.list().map((p) => p.id)).toEqual(all.filter((id) => id !== old.principal.id))
+})
+
+it('leaves the token a new one replaced when the person made it', async () => {
+  const store = await principals()
+  const own = await store.create(request(null))
+  const made = await store.create(request(null), CODEX)
+  await store.installed(made.principal.id, own.token)
+  expect(store.list().length).toBe(2)
+})
+
+it.each<[string, string, (from: string, to: string) => Promise<unknown>]>([
+  ['revokes', 'moved', rename],
+  ['revokes', 'moved and linked to from where it was', (from, to) => rename(from, to).then(() => symlink(to, from))],
+  ['leaves', 'copied, as the one it was made for still uses it', copyFile],
+])('%s the token a new one replaced in an agent configuration that was %s', async (does, _, change) => {
+  const store = await principals()
+  const [from, to] = [join(dir, 'config.toml'), join(dir, 'dotfiles.toml')]
+  const old = await store.create(request(null), from)
+  await writeFile(from, `"Bearer ${old.token}"`)
+  await change(from, to)
+  const made = await store.create(request(null), to)
+  await writeFile(to, `"Bearer ${made.token}"`)
+  await store.installed(made.principal.id, old.token)
+  expect(store.list().some((p) => p.id === old.principal.id)).toBe(does === 'leaves')
+})
+
+it('lists no token it could not save, and refuses one whose end it could not save, listed as expired to be revoked again', async () => {
+  const store = await principals()
+  const old = await store.create(request(null), CODEX)
+  const made = await store.create(request(null), CODEX)
+  // A folder where the file should be makes each save fail.
+  await rm(file)
+  await mkdir(file)
+  await expect(store.create(request(null))).rejects.toThrow()
+  await expect(store.installed(made.principal.id)).rejects.toThrow()
+  expect(store.verify(old.token)).toBeNull()
+  const listed = store.list()
+  expect([listed.length, listed.filter((p) => p.expiresAt !== null).map((p) => p.id)]).toEqual([2, [old.principal.id]])
+  await rm(file, { recursive: true })
+  await store.installed(made.principal.id)
+  expect(store.list().map((p) => p.id)).toEqual([made.principal.id])
+})
+
+it('tells nobody which agent configuration a token was made for', async () => {
+  const store = await principals()
+  const made = await store.create(request(null), CODEX)
+  const answers = [made, store.verify(made.token), store.list()]
+  // Its save waits for the one that notes the use, which would otherwise still write while the folder goes.
+  await store.revoke(made.principal.id)
+  expect(JSON.stringify(answers)).not.toContain(CODEX)
 })
 
 /** A six-digit code other than `code`. */
