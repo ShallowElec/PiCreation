@@ -58,6 +58,7 @@ import { useHover } from '../hover'
 import { modelTitle, tierName } from '../labels'
 import { PluginMount } from '../plugins/PluginMount'
 import { useEditSteps } from '../registry'
+import { Said } from '../said'
 import { holds, useStore, type Store } from '../store'
 import { BLOCKED, Stat, Unavailable } from '../ui/labels'
 import type { Rect } from './camera'
@@ -1255,7 +1256,7 @@ export function DraftCard({
               <div className="card2d-over" style={OVER_STYLE}>
                 <div className="card2d-error" role="alert">
                   <Alert />
-                  <span className="card2d-reason" data-tip={notMade.detail ? `${notMade.message}（${notMade.detail}）` : notMade.message}>
+                  <span className="card2d-reason" data-tip={notMade.message}>
                     {notMade.message}
                   </span>
                   {/* Pressed while the words are typed on, it leaves them their field until it sends them with the rest. */}
@@ -1266,6 +1267,7 @@ export function DraftCard({
                   >
                     {notMade.disconnect ? '断开' : '重试'}
                   </button>
+                  <Said text={notMade.detail} />
                 </div>
               </div>
             )}

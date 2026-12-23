@@ -2445,7 +2445,10 @@ it('a new picture the kernel did not make says why on its card, with 重试', as
     drafted(storeWith(picture({ recipe })), { notMade: { message: '操作未完成，请重试', detail: 'Failed to fetch', retry } }),
   )
   await page.settle()
-  expect(page.tagged('span').find((s) => s.class === 'card2d-reason')?.['data-tip']).toBe('操作未完成，请重试（Failed to fetch）')
+  expect(page.tagged('span').find((s) => s.class === 'card2d-reason')?.['data-tip']).toBe('操作未完成，请重试')
+  expect(page.text()).not.toContain('Failed to fetch')
+  await page.click('详情')
+  expect(page.text()).toContain('Failed to fetch')
   await page.click('重试')
   expect(retry).toHaveBeenCalledOnce()
 })
