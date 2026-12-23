@@ -2,6 +2,8 @@ import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { readManifest, type Manifest } from '@picreation/plugin-api'
 import { newer } from './runtimes'
+import { saying, worded } from './shared/reason'
+import { KernelError } from './shared/rpc'
 
 export interface FoundPlugin {
   manifest: Manifest
@@ -15,6 +17,27 @@ export interface FoundPlugin {
 export interface PluginProblem {
   dir: string
   reason: string
+  /** What the system said of it, such as where its manifest is no JSON, for 「详情」. */
+  detail?: string
+}
+
+/** The manifest of plugin folder `dir`, checked; throws, saying what is wrong with the file, when it cannot be used. */
+export async function manifestIn(dir: string): Promise<Manifest> {
+  let json: unknown
+  try {
+    json = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'))
+  } catch (error) {
+    const what =
+      error instanceof SyntaxError
+        ? 'manifest.json 不是有效的 JSON'
+        : (error as NodeJS.ErrnoException).code === 'ENOENT'
+          ? '缺少 manifest.json'
+          : saying('无法读取 manifest.json', error)
+    throw new KernelError('refused', what, { cause: error })
+  }
+  const result = readManifest(json)
+  if (!result.ok) throw new KernelError('refused', `manifest.json 有误：${result.reason}`)
+  return result.manifest
 }
 
 /**
@@ -42,19 +65,14 @@ export async function discoverPlugins(
     for (const name of names.sort()) {
       const dir = join(parent, name)
       if (!(await stat(dir).catch(() => undefined))?.isDirectory()) continue // a link to a file, or a dangling link
-      let json: unknown
+      let manifest: Manifest
       try {
-        json = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'))
+        manifest = await manifestIn(dir)
       } catch (error) {
-        problems.push({ dir, reason: `manifest.json: ${error instanceof Error ? error.message : String(error)}` })
+        const { message: reason, detail } = worded(error)
+        problems.push({ dir, reason, ...(detail && { detail }) })
         continue
       }
-      const result = readManifest(json)
-      if (!result.ok) {
-        problems.push({ dir, reason: result.reason })
-        continue
-      }
-      const { manifest } = result
       const earlier = plugins.find((p) => p.manifest.id === manifest.id)
       const update = earlier !== undefined && bundled.has(earlier) && !!updates?.installed.includes(parent)
       if (update && !newer(manifest.version, earlier.manifest.version)) {
@@ -62,20 +80,20 @@ export async function discoverPlugins(
         continue
       }
       if (earlier && !update) {
-        problems.push({ dir, reason: `id ${manifest.id} is already used by ${earlier.dir}` })
+        problems.push({ dir, reason: `标识 ${manifest.id} 已被 ${earlier.dir} 使用` })
         continue
       }
       let entry: string | undefined
       if (manifest.host) {
         entry = await fileInside(dir, manifest.host)
         if (!entry) {
-          problems.push({ dir, reason: `host ${manifest.host} does not exist inside the plugin folder` })
+          problems.push({ dir, reason: `缺少 manifest.json 的 host 指定的文件：${manifest.host}` })
           continue
         }
       }
       const ui = manifest.ui && (await fileInside(dir, manifest.ui))
       if (manifest.ui && !ui) {
-        problems.push({ dir, reason: `ui ${manifest.ui} does not exist inside the plugin folder` })
+        problems.push({ dir, reason: `缺少 manifest.json 的 ui 指定的文件：${manifest.ui}` })
         continue
       }
       const found = { manifest, dir, ...(entry ? { entry } : {}), ...(ui ? { ui } : {}) }

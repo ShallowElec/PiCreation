@@ -16,6 +16,7 @@ import type { Gpu } from './gpu/probe'
 import { driverProblem } from './gpu/torch'
 import { installFailure, UvError } from './installFailure'
 import type { Net, Progress } from './net/service'
+import { worded } from './shared/reason'
 
 export interface Machine {
   platform: NodeJS.Platform
@@ -253,8 +254,8 @@ function python(m: Machine, root: string, net: RuntimeNet, uvOf: () => Promise<F
           return
         }
         const lines = said.split('\n').flatMap((line) => line.trim() || [])
-        const { problem, details } = installFailure(new UvError('python install', lines, null), '安装 Python 3.12 时出错：重试')
-        failure = new Error(problem, { cause: `「${source.name}」\n${details}` })
+        const { message, detail } = installFailure(new UvError('python install', lines, null), '安装 Python 3.12 时出错：重试')
+        failure = new Error(message, { cause: `「${source.name}」\n${detail}` })
       }
       throw failure
     },
@@ -515,7 +516,7 @@ function cuda(m: Machine, root: string, net: RuntimeNet, row: (typeof CUDA_LIBRA
           const found = devices.find((d) => d.vendor === 'nvidia')?.driver ?? null
           return { driver: found, reason: driverProblem(found, `${row.major}`, m.platform) }
         },
-        (error: Error) => ({ driver: 'unknown', reason: error.message }),
+        (error: unknown) => ({ driver: 'unknown', reason: worded(error).message }),
       )
       // With no NVIDIA driver there is no NVIDIA GPU to update one for.
       return reason ? { reason, ...(driver ? { link: DRIVER_PAGE } : {}) } : null

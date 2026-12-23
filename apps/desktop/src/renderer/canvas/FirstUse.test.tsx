@@ -1,6 +1,7 @@
 import type { LibraryItem } from '@picreation/plugin-api'
 import { STRUCK_REASON, type BackendInfo, type ComponentInfo, type EnvInfo, type Session } from '@picreation/kernel/shared/api'
 import type { Scope } from '@picreation/kernel/shared/auth'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
@@ -170,7 +171,7 @@ it('a download that stopped says why, and 重试 fetches only what is not there'
 
 it('an environment that did not install says why in a sentence, and what uv said once 详情 is pressed', async () => {
   const { page, stand } = card()
-  await stand({ state: 'failed', problem: '无法连接下载源：检查网络或代理后重试', details: 'dns error' }, { state: 'installed' })
+  await stand({ state: 'failed', problem: '无法连接下载源：检查网络或代理后重试', detail: 'dns error' }, { state: 'installed' })
   const before = page.text()
   await page.click('详情')
   expect([before, page.text()]).toEqual([
@@ -181,12 +182,13 @@ it('an environment that did not install says why in a sentence, and what uv said
 
 it('a press the kernel refuses says why, until a later one is taken', async () => {
   const { page, stand, install } = card()
-  install.mockRejectedValue(new Error('磁盘空间不足'))
+  install.mockRejectedValue(new KernelError('unavailable', '磁盘空间不足', { detail: 'ENOSPC' }))
   await page.click('下载')
+  await page.click('详情')
   const refused = page.text()
   await stand({ state: 'installing' }, { state: 'downloading' })
   await stand({}, {})
-  expect([refused, page.text()]).toEqual(['选择对象磁盘空间不足重试', '选择对象首次使用需下载约 235 MB下载'])
+  expect([refused, page.text()]).toEqual(['选择对象磁盘空间不足重试详情ENOSPC', '选择对象首次使用需下载约 235 MB下载'])
 })
 
 it('an environment made for an older version is an update, not a first use', async () => {

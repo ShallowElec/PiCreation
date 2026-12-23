@@ -9,8 +9,9 @@ import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { localStart, type LocalStart } from '@picreation/kernel/shared/standing'
 import * as act from '../../actions'
 import { placeAt, type Where } from '../../places/places'
+import { Said } from '../../said'
 import { useStore, type State, type Store } from '../../store'
-import { BLOCKED, blockedTip, Chip, FailureDetails, Stat, Status, type Tone } from '../../ui/labels'
+import { BLOCKED, blockedTip, Chip, Stat, Status, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
 import { EnvRows } from './EnvRows'
 import { bytes, Foot, Group } from './primitives'
@@ -120,7 +121,7 @@ function ComponentRow({ store, c, others = [] }: { store: Store; c: ComponentInf
         {c.licence && <small>{c.licence}</small>}
         {downloading && <Meter value={fraction} progress label="下载中" valueText={`${Math.round(fraction * 100)}%`} />}
         {problem && <small className="bad">{problem}</small>}
-        {problem && c.details && <FailureDetails text={c.details} />}
+        {problem && c.detail && <Said text={c.detail} />}
         {((onDisk && (c.version || c.path)) || size !== undefined || disk !== undefined || speed !== undefined) && (
           <span className="library-facts">
             {onDisk && c.version && (

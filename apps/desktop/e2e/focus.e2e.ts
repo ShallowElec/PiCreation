@@ -371,7 +371,8 @@ test('an empty instruction after a crop disables the action and names the missin
     await editedWith(window, ['裁剪', '指令编辑'])
     const runTo = panelOf(window).locator('[data-edit-action]')
     await expect(runTo).toBeDisabled()
-    await expect(runTo).toHaveAccessibleDescription('写下要改什么')
+    // What it costs follows, once that is known.
+    await expect(runTo).toHaveAccessibleDescription(/^写下要改什么/)
   } finally {
     await app.close()
   }

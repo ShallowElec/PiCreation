@@ -364,9 +364,9 @@ it('says why an install failed in a sentence, with what uv said beside it and in
   const { envs, declare } = make({ fail: [PYPI], warn: (message) => warned.push(message) })
   await declare()
   await envs.install(PLUGIN, 'diffusers').catch(() => undefined)
-  const details = `error: Failed to fetch: \`${PYPI}\`\nCaused by: HTTP status server error (502 Bad Gateway)`
-  expect(envs.list()[0]).toMatchObject({ state: 'failed', problem: '下载源暂时出错：稍后重试或换源', details })
-  expect(warned).toEqual([`Python environment ${PLUGIN}/diffusers did not install: ${details}`])
+  const detail = `error: Failed to fetch: \`${PYPI}\`\nCaused by: HTTP status server error (502 Bad Gateway)`
+  expect(envs.list()[0]).toMatchObject({ state: 'failed', problem: '下载源暂时出错：稍后重试或换源', detail })
+  expect(warned).toEqual([`Python environment ${PLUGIN}/diffusers did not install: ${detail}`])
 })
 
 it('stops the install under way and the repair asked for after it when it closes, leaving no uv running and no directory', async () => {

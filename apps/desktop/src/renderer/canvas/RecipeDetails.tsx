@@ -25,12 +25,13 @@ import {
   type Recipe,
   type Result,
 } from '@picreation/kernel/shared/image'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import type { Output } from '@picreation/kernel/shared/steps'
 import { addTriggers, droppedTriggers, dropTriggers, loraTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
-import { reason } from '../actions/commands'
 import { api } from '../bridge'
 import { CancelButton, Text as TextGlyph } from '../icons'
+import { Said } from '../said'
 import { byFamily, familyName, loraName } from '../labels'
 import { PluginMount } from '../plugins/PluginMount'
 import { useWhenContext, visible } from '../registry'
@@ -381,7 +382,7 @@ function DepthMap({ store, photo, onMap }: { store: Store; photo: Result | Outpu
   const may = useStore(store, (s) => holds(s, 'edit'))
   const need = useTaskNeed(store, DEPTH)
   const lacking = need !== undefined
-  const [read, setRead] = useState<{ map?: string; problem?: string }>()
+  const [read, setRead] = useState<{ map?: string; problem?: Worded }>()
   const [tries, setTries] = useState(0)
   useEffect(() => {
     if (!may) return
@@ -389,7 +390,7 @@ function DepthMap({ store, photo, onMap }: { store: Store; photo: Result | Outpu
     setRead(undefined)
     api.depthMap(photo.asset).then(
       (map) => live && setRead({ map }),
-      (error: unknown) => live && setRead({ problem: reason(error) }),
+      (error: unknown) => live && setRead({ problem: act.wordsOf(error) }),
     )
     return () => {
       live = false
@@ -406,15 +407,16 @@ function DepthMap({ store, photo, onMap }: { store: Store; photo: Result | Outpu
         </button>
       </div>
     )
-  if (read?.problem !== undefined)
+  if (read?.problem)
     return (
       <div className="first-use">
         <span className="bad" role="alert">
-          {read.problem}
+          {read.problem.message}
         </span>
         <button className="pill primary" onClick={() => setTries((n) => n + 1)}>
           重试
         </button>
+        <Said text={read.problem.detail} />
       </div>
     )
   return (

@@ -27,8 +27,9 @@ import type { GpuDevice } from '@picreation/plugin-api'
 import type { Contributions } from './contributions'
 import { untilStopped } from './film/jobs'
 import { torchBuild } from './gpu/torch'
-import { installFailure, UvError, type InstallFailure } from './installFailure'
+import { installFailure, UvError } from './installFailure'
 import type { EnvInfo } from './shared/api'
+import { messageOf, type Worded } from './shared/reason'
 import { KernelError } from './shared/rpc'
 
 export interface EnvSpec {
@@ -118,9 +119,8 @@ interface Env {
   /** Those of the directories in `markers` whose Python was gone when they were last looked at. */
   lost: Set<string>
   job?: Job
-  problem?: string
-  /** What uv or the system said of it. */
-  details?: string
+  /** Why the last install failed. */
+  problem?: Worded
   /** Settles when the last install, repair, remove or rollback asked for has ended: they run one at a time, in order. */
   queue: Promise<void>
   /** How many of those have not ended. */
@@ -137,9 +137,9 @@ const DERIVED_KEPT = 2
 const UNITS: Record<string, number> = { B: 1, KiB: 2 ** 10, MiB: 2 ** 20, GiB: 2 ** 30 }
 
 const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest('hex')
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 /** Why a build asked for failed, for its caller, which would otherwise take it for done. */
-const unbuilt = (env: Env) => new KernelError('unavailable', `运行环境「${env.spec.name}」没有装好：${env.problem}`)
+const unbuilt = ({ spec, problem }: Env) =>
+  new KernelError('unavailable', `运行环境「${spec.name}」没有装好：${problem?.message}`, { detail: problem?.detail })
 const isEnvDir = (id: string, name: string) => name.startsWith(`${id}-`) && /^[0-9a-f]{12}$/.test(name.slice(id.length + 1))
 const pythonIn = (dir: string) => (process.platform === 'win32' ? join(dir, 'Scripts', 'python.exe') : join(dir, 'bin', 'python'))
 
@@ -379,7 +379,7 @@ export class PythonEnvs {
           await this.declare(plugin, [{ id, ...data, project: '.' }], project)
           kept.add(`${plugin}/${id}`)
         } catch (error) {
-          this.#deps.warn(`left out Python environment ${plugin}/${id}: ${message(error)}`)
+          this.#deps.warn(`left out Python environment ${plugin}/${id}: ${messageOf(error)}`)
         }
       }
       for (const [key, env] of this.#envs) if (!kept.has(key) && !env.pending) this.#envs.delete(key)
@@ -477,7 +477,7 @@ export class PythonEnvs {
   }
 
   #info(env: Env): EnvInfo {
-    const { plugin, spec, job, problem, details } = env
+    const { plugin, spec, job, problem } = env
     const base = {
       plugin,
       id: spec.id,
@@ -489,7 +489,7 @@ export class PythonEnvs {
     }
     if (job) return { ...base, state: 'installing', progress: { fraction: job.fraction, phase: job.phase } }
     const { active } = env.pointer
-    const told = problem ? { problem, ...(details ? { details } : {}) } : {}
+    const told = problem ? { problem: problem.message, ...(problem.detail === undefined ? {} : { detail: problem.detail }) } : {}
     if (!active || !env.markers.has(active)) return { ...base, state: problem ? 'failed' : 'absent', ...told }
     return { ...base, state: this.#served(env) ? 'ready' : 'outdated', ...told }
   }
@@ -544,7 +544,8 @@ export class PythonEnvs {
         derived = conflict
         return
       }
-      if ((await this.#start(env, false)) !== 'ready') throw new Error(env.problem ?? '已取消', { cause: env.details })
+      if ((await this.#start(env, false)) !== 'ready')
+        throw new KernelError('unavailable', env.problem?.message ?? '已取消', { detail: env.problem?.detail })
       const held = new Set(keep.map((k) => `${base}+${k}`))
       const others = (parent.pointer.derived ?? []).filter((other) => other !== id)
       parent.pointer.derived = [id, ...others.filter((other, i) => i < DERIVED_KEPT - 1 || held.has(other))]
@@ -603,7 +604,7 @@ export class PythonEnvs {
             return { conflict: error.lines.join('\n') }
           }
           failure = error
-          console.warn(`[envs] could not resolve ${env.plugin}/${env.spec.id} from these indexes: ${message(error)}`)
+          console.warn(`[envs] could not resolve ${env.plugin}/${env.spec.id} from these indexes: ${messageOf(error)}`)
           continue
         }
         let lock = await readFile(join(env.project, 'uv.lock'), 'utf8')
@@ -619,7 +620,8 @@ export class PythonEnvs {
       throw failure
     } catch (error) {
       if (job.stop.signal.aborted) throw error
-      throw new Error(this.#failure(env, error).problem, { cause: error })
+      const { message, detail } = this.#failure(env, error)
+      throw new KernelError('unavailable', message, { cause: error, detail })
     } finally {
       delete env.job
     }
@@ -668,7 +670,6 @@ export class PythonEnvs {
       env.markers.clear()
       env.lost.clear()
       delete env.problem
-      delete env.details
       this.#emit()
     })
   }
@@ -716,7 +717,6 @@ export class PythonEnvs {
       await writeJson(this.#pointerFile(env), env.pointer)
       await this.#prune(env)
       delete env.problem
-      delete env.details
       this.#emit()
     })
   }
@@ -752,7 +752,6 @@ export class PythonEnvs {
     const job: Job = { child: null, stop: new AbortController(), fraction: 0, phase: '准备', done: Promise.resolve('ready') }
     env.job = job
     delete env.problem
-    delete env.details
     this.#emit()
     job.done = this.#build(env, job, refresh)
       .then(
@@ -760,7 +759,7 @@ export class PythonEnvs {
         async (error: unknown): Promise<Outcome> => {
           if (job.dir) await rm(join(this.#folder(env), job.dir), { recursive: true, force: true })
           if (job.stop.signal.aborted) return 'cancelled'
-          Object.assign(env, this.#failure(env, error))
+          env.problem = this.#failure(env, error)
           return 'failed'
         },
       )
@@ -772,9 +771,9 @@ export class PythonEnvs {
   }
 
   /** Why `env` did not install, for the person, with what uv said in the log. */
-  #failure(env: Env, error: unknown): InstallFailure {
+  #failure(env: Env, error: unknown): Worded {
     const failure = installFailure(error, '安装运行环境时出错：重试')
-    this.#deps.warn(`Python environment ${env.plugin}/${env.spec.id} did not install: ${failure.details ?? failure.problem}`)
+    this.#deps.warn(`Python environment ${env.plugin}/${env.spec.id} did not install: ${failure.detail ?? failure.message}`)
     return failure
   }
 
@@ -837,7 +836,7 @@ export class PythonEnvs {
     delete job.dir
     await this.#activate(env, name, marker)
     // The cache only saves time and disk; an environment that installed has not failed because pruning it did.
-    await run(['cache', 'prune']).catch((error: unknown) => console.warn(`[envs] uv cache prune failed: ${message(error)}`))
+    await run(['cache', 'prune']).catch((error: unknown) => console.warn(`[envs] uv cache prune failed: ${messageOf(error)}`))
   }
 
   /** uv, and the variables every uv call runs with: the proxy, the shared cache, and none of the user's uv settings. */
@@ -864,7 +863,7 @@ export class PythonEnvs {
       } catch (error) {
         if (job.stop.signal.aborted) throw error
         failure = error
-        console.warn(`[envs] ${index} did not serve the packages locked to ${registry}: ${message(error)}`)
+        console.warn(`[envs] ${index} did not serve the packages locked to ${registry}: ${messageOf(error)}`)
       }
     }
     throw failure

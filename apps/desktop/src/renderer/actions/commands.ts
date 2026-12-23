@@ -20,12 +20,14 @@ import { NEW_TEXT_MODE, type TextMode } from '@picreation/kernel/shared/text'
 import type { Settings } from '@picreation/kernel/shared/api'
 import { withPreferences, type PreferencesPatch } from '@picreation/kernel/shared/prefs'
 import { PAGE_LINE } from '@picreation/kernel/shared/calls/logs'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import type { Declined, Unsaved, UndoOutcome } from '@picreation/kernel/shared/calls/document'
 import type { Step, StepResult, Tool } from '@picreation/kernel/shared/steps'
 import { cellName } from '@picreation/kernel/shared/sweep'
 import { tidyGrowing, tidyMoves, type Move, type TidyTarget } from '@picreation/kernel/shared/tidy'
+import { wordsOf } from '../../shared/failure'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import { assetsOf, namedHere, placed, settledIn, withoutSources, type Copied } from '../canvas/clipboard'
@@ -61,47 +63,6 @@ export function explain(outcome: Extract<Outcome | Declined, { ok: false }>, tra
   return '操作未生效，请重试'
 }
 
-/** Why a call to the kernel or the shell failed, without Electron's "Error invoking remote method" wrapping. */
-export function reason(error: unknown): string {
-  const text = error instanceof Error ? error.message : String(error)
-  return text.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
-}
-
-/**
- * The system's errors a call can end in, by their code, in words for the user. The code is what Node and the system
- * put first in the message ("ENOENT: no such file or directory, copyfile …"), which tells the user nothing.
- */
-const SYSTEM_ERRORS: Record<string, string> = {
-  ENOENT: '找不到要用的文件或文件夹，它可能已被移走或删除',
-  EACCES: '没有读写这个文件或文件夹的权限',
-  EPERM: '没有读写这个文件或文件夹的权限',
-  EROFS: '这个位置只能读，不能写入',
-  ENOSPC: '磁盘空间不足',
-  EEXIST: '同名的文件或文件夹已经存在',
-  ENOTEMPTY: '文件夹不是空的',
-  EBUSY: '文件正被其他程序占用',
-  EISDIR: '需要文件，不是文件夹',
-  ENOTDIR: '需要文件夹，不是文件',
-  EMFILE: '同时打开的文件太多，请稍后再试',
-  ECONNREFUSED: '无法连接，对方服务可能未运行',
-  ECONNRESET: '连接已断开',
-  ETIMEDOUT: '连接超时',
-  ENOTFOUND: '找不到这个地址，请检查网络',
-  EAI_AGAIN: '找不到这个地址，请检查网络',
-}
-
-/** The system error whose code `text` names, in words for the user; undefined for any other text. */
-export const systemError = (text: string): string | undefined => SYSTEM_ERRORS[/\b(E[A-Z_]{3,})\b/.exec(text)?.[1] ?? '']
-
-/**
- * `reason` in words for the user: the kernel's and the plugins' words as they are, and in their place a system error in
- * words or, for an error with no Chinese in it, such as the browser's 「Failed to fetch」, that it did not go through.
- */
-export function reasonInWords(error: unknown): string {
-  const text = reason(error)
-  return systemError(text) ?? (/\p{Script=Han}/u.test(text) ? text : '操作未完成，请重试')
-}
-
 /** The page's store, once there is one (`logFrom`): what its person may do, and where a failure's toast leads. */
 let pageStore: Store | undefined
 
@@ -112,7 +73,7 @@ let folderToast: number | undefined
 export class Stays extends Error {}
 
 /**
- * Says in a toast why a call to the kernel or the shell failed (`reasonInWords`), an error's own words it leaves out
+ * Says in a toast why a call to the kernel or the shell failed (`wordsOf`), an error's own words it leaves out
  * behind 「详情」 and in 日志, under the page's lines as a warning: the toast has told the person, so the log keeps the
  * words without counting them as a new error. Where the projects folder is gone, the toast leads to the setting that
  * chooses another.
@@ -120,11 +81,10 @@ export class Stays extends Error {}
 export function failed(error: unknown): void {
   if (error instanceof Stays) return
   console.error(error)
-  const text = reason(error)
   const store = pageStore
   if (store && error instanceof KernelError && error.code === 'folder-gone') {
     if (folderToast !== undefined) dismiss(folderToast)
-    folderToast = toast(text, OFFER_MS, {
+    folderToast = toast(error.message, OFFER_MS, {
       label: '更改文件夹',
       run: () => jump(store, { ...placeAt('general'), setting: 'projects' }),
     })
@@ -133,25 +93,17 @@ export function failed(error: unknown): void {
   tell(worded(error, 'toast'))
 }
 
-/** Why something came to nothing, in words for the person, and in those it came in where they say less (`detail`). */
-export interface Refusal {
-  said: string
-  detail?: string
-}
-
 /** Says in a toast why something came to nothing, for what has no place of its own on the page to say it. */
-export function tell({ said, detail }: Refusal): void {
-  if (detail === undefined) toast(said)
-  else toast(said, 8000, undefined, detail)
+export function tell({ message, detail }: Worded): void {
+  if (detail === undefined) toast(message)
+  else toast(message, 8000, undefined, detail)
 }
 
-/** Why a call failed, told at `where` on the page: its own words, where the person's leave them out, go in 日志 too. */
-function worded(error: unknown, where: string): Refusal {
-  const text = reason(error)
-  const said = reasonInWords(error)
-  if (said === text) return { said }
-  logPage(where, text, 'warn')
-  return { said, detail: text }
+/** Why a call failed, told at `where` on the page: what 「详情」 opens goes in 日志 too. */
+function worded(error: unknown, where: string): Worded {
+  const why = wordsOf(error)
+  if (why.detail !== undefined) logPage(where, why.detail, 'warn')
+  return why
 }
 
 /** `text` cut to `most` characters, the cut marked with an ellipsis, so a long error still shows how it starts. */
@@ -217,7 +169,7 @@ export async function send(
   documentId?: string,
   id?: string,
   visit?: string,
-  refused?: (why: Refusal) => void,
+  refused?: (why: Worded) => void,
 ): Promise<Outcome | Declined | Unsaved> {
   const request = {
     command,
@@ -239,11 +191,11 @@ export async function send(
           console.error(error)
           refused(worded(error, 'canvas'))
         } else failed(error)
-        return { ok: false, code: 'failed', message: reasonInWords(error), rev: -1 } as const
+        return { ok: false, code: 'failed', message: wordsOf(error).message, rev: -1 } as const
       }),
   )
   if (!outcome.ok && outcome.rev >= 0 && outcome.code !== 'declined' && !(outcome.code === 'stale' && baseRev !== undefined))
-    (refused ?? tell)({ said: outcome.code === 'unsaved' ? outcome.message : explain(outcome) })
+    (refused ?? tell)({ message: outcome.code === 'unsaved' ? outcome.message : explain(outcome) })
   return outcome
 }
 

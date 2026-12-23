@@ -2,13 +2,8 @@
  * Why a runtime, a Python environment or a package could not be installed, for the person: a sentence in Chinese that
  * says what to do, and the words it came in, uv's or the system's in English, which stay behind 详情 and in the log.
  */
+import { inWords, messageOf, worded, type Worded } from './shared/reason'
 import { withoutPaths } from './withoutPaths'
-
-export interface InstallFailure {
-  problem: string
-  /** The words it came in, their folders cut; absent where the failure was told in a sentence already. */
-  details?: string
-}
 
 /** What uv said on failing, line by line, so that a resolution that has no answer can be told from a failed fetch. */
 export class UvError extends Error {
@@ -41,20 +36,17 @@ const SENTENCES: readonly [RegExp, string][] = [
 /** A Windows path up to its last part, which `withoutPaths` leaves. */
 const WINDOWS_FOLDERS = /\b[a-z]:\\(?:[^\\:`"\n]+\\)*/gi
 
-/** The words of `error`, those of what caused it after them. */
-const wordsOf = (error: unknown): string =>
-  error instanceof Error ? [error.message, ...(error.cause === undefined ? [] : [wordsOf(error.cause)])].join('\n') : String(error)
-
-/** `error` for the person, with `otherwise` for a failure none of the sentences fits. */
-export function installFailure(error: unknown, otherwise: string): InstallFailure {
-  const told =
-    error instanceof Error && !(error instanceof UvError) && !('syscall' in error) && /\p{Script=Han}/u.test(error.message)
-      ? error
-      : undefined
-  if (told && told.cause === undefined) return { problem: told.message }
-  const words = wordsOf(told ? told.cause : error)
-  return {
-    problem: told?.message ?? SENTENCES.find(([said]) => said.test(words))?.[1] ?? otherwise,
-    details: withoutPaths(words, []).replace(WINDOWS_FOLDERS, ''),
-  }
+/**
+ * `error` for the person, with `otherwise` for a failure there are no words for, and without the folders in what it came
+ * in. What a source or the system refuses while something installs is told as that, before what it means anywhere.
+ */
+export function installFailure(error: unknown, otherwise: string): Worded {
+  const uv = error instanceof UvError
+  const told = error instanceof Error && !uv && !('syscall' in error) && /\p{Script=Han}/u.test(error.message)
+  const words = messageOf(error)
+  const { message, detail } = told
+    ? worded(error)
+    : // uv passes on what the system says, in its language: Chinese there is no sentence of ours.
+      { message: SENTENCES.find(([said]) => said.test(words))?.[1] ?? (uv ? undefined : inWords(error)) ?? otherwise, detail: words }
+  return { message, ...(detail && { detail: withoutPaths(detail, []).replace(WINDOWS_FOLDERS, '') }) }
 }

@@ -13,6 +13,7 @@ import { readFilm } from '../shared/film'
 import type { FilmSource } from '../shared/timeline'
 import type { assetsCalls } from '../shared/calls/assets'
 import { defaultRecipe, readImage, type Recipe } from '../shared/image'
+import { messageOf } from '../shared/reason'
 import { applyRefs } from '../shared/refs'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
 import { mediaOf } from '../shared/shots'
@@ -20,8 +21,6 @@ import { asBroughtIn } from '../upright'
 
 /** The file type of a stored picture, by its extension. */
 const PICTURE_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' }
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 const total = (files: AssetFile[]) => ({ count: files.length, bytes: files.reduce((sum, f) => sum + f.bytes, 0) })
 

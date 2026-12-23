@@ -15,6 +15,8 @@ import { Project } from '../project'
 import { LOCAL_LANE, type RunOrigin } from '../runs'
 import { Session, type SessionBackends } from '../session'
 import type { AskAnswer, AskRequest } from '../shared/ask'
+import { because } from '../shared/reason'
+import { KernelError } from '../shared/rpc'
 import { SpendGate, type Spending } from '../spend'
 import { Dispatcher, Plans, type ApprovedPlan, type Scope, type Tier } from './dispatcher'
 import { write } from './edit'
@@ -127,7 +129,7 @@ function register(registry: ToolRegistry, ran: string[]): void {
  * A project of two pictures and a dispatcher whose questions get `answer`; with `via`, they go to the kernel's questions
  * instead, with no page open, and the caller offers `via` to reach the person.
  */
-async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: AskVia) {
+async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: AskVia, served = false) {
   const grants = new Grants()
   let ids = 0
   session = new Session(
@@ -192,6 +194,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
     plans,
     spend: new SpendGate({ session: () => spending, budget: () => null, ask, warn: unused }),
     ask,
+    served,
     error: (message) => errors.push(message),
     newId: unused,
   })
@@ -320,6 +323,71 @@ describe('Dispatcher', () => {
     expect(await call('sneak', { item: 'p1' })).toMatchObject({ isError: true })
     expect(errors).toEqual([expect.stringContaining('no approval to grant node.delete')])
     expect(session.bus.document.nodes[a]).toBeDefined()
+  })
+
+  const DENIED = "EACCES: permission denied, open '/srv/picreation/worker/models/owner private/x.safetensors'"
+  const denied = Object.assign(new Error(DENIED), { code: 'EACCES' })
+  it.each<[string, boolean, Error, string]>([
+    [
+      'what came with it',
+      false,
+      new KernelError('unavailable', '新版本没有启动：插件启动失败', { detail: "Cannot find package 'left-pad'" }),
+      "新版本没有启动：插件启动失败: Cannot find package 'left-pad'",
+    ],
+    ['what lies behind it', false, because('无法读取这个模型', denied), `无法读取这个模型：没有读写这个文件或文件夹的权限: ${DENIED}`],
+    [
+      'no folder of a server’s',
+      true,
+      because('无法读取这个模型', denied),
+      "无法读取这个模型：没有读写这个文件或文件夹的权限: EACCES: permission denied, open 'x.safetensors'",
+    ],
+    [
+      'nor in a failure no one named',
+      true,
+      denied,
+      "repair failed: 没有读写这个文件或文件夹的权限: EACCES: permission denied, open 'x.safetensors'",
+    ],
+    [
+      'nor in one that names a file in Chinese',
+      true,
+      new Error('Input file is missing: /srv/people/bob/projects/情人节 惊喜/assets/gone.png'),
+      'repair failed: Input file is missing: gone.png',
+    ],
+    [
+      'that alone where there are no words',
+      false,
+      new TypeError('items.map is not a function'),
+      'repair failed: items.map is not a function',
+    ],
+  ])('tells the model what the system said of a failure as well as the words for it: %s', async (_, served, error, text) => {
+    const { call, registry } = await setup('accept', 0.5, undefined, served)
+    registry.register({
+      name: 'repair',
+      title: '修复',
+      description: 'A repair whose plugin does not start.',
+      effect: 'read',
+      input: z.object({}),
+      source: 'builtin',
+      run: () => Promise.reject(error),
+    })
+    expect(await call('repair', {})).toEqual({ isError: true, text })
+  })
+
+  it.each([
+    ['a member', false, '文件夹「flux」'],
+    ['its owner', true, '文件夹「/srv/models/flux」'],
+  ])('names a folder of a server’s in a sentence as %s may know it', async (_, admin, folder) => {
+    const { call, registry } = await setup('accept', 0.5, undefined, true)
+    registry.register({
+      name: 'repair',
+      title: '修复',
+      description: 'A repair that is refused.',
+      effect: 'read',
+      input: z.object({}),
+      source: 'builtin',
+      run: () => Promise.reject(new KernelError('refused', '文件夹「/srv/models/flux」已经在用')),
+    })
+    expect(await call('repair', {}, { admin })).toEqual({ isError: true, text: `${folder}已经在用` })
   })
 
   it('starts runs through the gate as the caller in its turn, not as the person', async () => {

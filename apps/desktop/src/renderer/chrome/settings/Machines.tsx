@@ -13,6 +13,7 @@ import { COLAB_URL, type ColabPending, type ColabStatus } from '@picreation/kern
 import type { KeyProtection, MachineInfo, MachineState } from '@picreation/kernel/shared/calls/machines'
 import { gb } from '@picreation/kernel/shared/gpu'
 import { money } from '@picreation/kernel/shared/image'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import {
@@ -31,6 +32,7 @@ import {
 } from '../../icons'
 import { isEnter } from '../../keys'
 import { OWN_MACHINE } from '../../labels'
+import { Said } from '../../said'
 import { holds, useStore, type Store } from '../../store'
 import { Card, Chip, CountBadge, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
@@ -107,24 +109,28 @@ export function GpuChips({ gpus, cuda }: { gpus: readonly { name: string; bytes:
 /**
  * An error in the kernel's words, which can hold a path or a loader's message with no place to break: it breaks anywhere
  * and shows a few lines, selectable to copy. Only when those lines cut it does its tip hold the whole of it, so a short
- * one is not said twice.
+ * one is not said twice. What the system said of it is behind 「详情」.
  */
-export function Problem({ text }: { text: string | null | undefined }) {
+export function Problem({ why }: { why: Worded | string | null | undefined }) {
   const [cut, setCut] = useState(false)
-  if (!text) return null
+  if (!why) return null
+  const { message: text, detail } = typeof why === 'string' ? { message: why } : why
   return (
-    <p
-      className="engine-problem bad machine-problem"
-      {...(cut ? { 'data-tip': text, 'aria-description': text } : {})}
-      // Measured as the pointer comes over it, at the width the tip is for. The window's tips find their control by its
-      // `data-tip` as this same event reaches the document (popover.tsx `Tips`), so the tip must be there by then.
-      onPointerOver={(e) => {
-        const over = e.currentTarget.scrollHeight > e.currentTarget.clientHeight
-        if (over !== cut) flushSync(() => setCut(over))
-      }}
-    >
-      {text}
-    </p>
+    <>
+      <p
+        className="engine-problem bad machine-problem"
+        {...(cut ? { 'data-tip': text, 'aria-description': text } : {})}
+        // Measured as the pointer comes over it, at the width the tip is for. The window's tips find their control by its
+        // `data-tip` as this same event reaches the document (popover.tsx `Tips`), so the tip must be there by then.
+        onPointerOver={(e) => {
+          const over = e.currentTarget.scrollHeight > e.currentTarget.clientHeight
+          if (over !== cut) flushSync(() => setCut(over))
+        }}
+      >
+        {text}
+      </p>
+      <Said text={detail} />
+    </>
   )
 }
 
@@ -143,7 +149,7 @@ export function useNow(ticking: boolean): number {
 /** The machines, asked for once while the page has none, `wanted` them and may administer them (a viewer is refused), and again after a failed ask on request. */
 export function useMachines(store: Store, wanted = true) {
   const machines = useStore(store, (s) => s.machines)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<Worded | null>(null)
   const [asked, setAsked] = useState(0)
   const mayAdmin = useStore(store, (s) => holds(s, 'admin'))
   useEffect(() => {
@@ -153,7 +159,7 @@ export function useMachines(store: Store, wanted = true) {
     api.machinesList().then(
       // The channel may have told a newer list meanwhile, which stays.
       (list) => !gone && store.state.machines === null && store.set({ machines: list }),
-      (error: unknown) => !gone && setError(act.reason(error)),
+      (error: unknown) => !gone && setError(act.wordsOf(error)),
     )
     return () => {
       gone = true
@@ -170,7 +176,7 @@ export function useMachines(store: Store, wanted = true) {
 export function useColab(store: Store, probe = false) {
   const wanted = useStore(store, (s) => s.online && s.serverState === undefined && holds(s, 'own') && holds(s, 'admin'))
   const [colab, setColab] = useState<ColabStatus | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<Worded | null>(null)
   const [asked, setAsked] = useState(0)
   useEffect(() => api.on('colab', () => setAsked((n) => n + 1)), [])
   useEffect(() => {
@@ -179,7 +185,7 @@ export function useColab(store: Store, probe = false) {
     setError(null)
     api.colabStatus(probe).then(
       (next) => !late && setColab(next),
-      (reason: unknown) => !late && setError(act.reason(reason)),
+      (reason: unknown) => !late && setError(act.wordsOf(reason)),
     )
     return () => {
       late = true
@@ -229,12 +235,15 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
       </h3>
       {/* A list the kernel told since the ask failed is newer than the failure. */}
       {machines === null && error ? (
-        <p className="engine-problem bad machines-error">
-          无法读取远程机器：{error}
-          <button className="link" onClick={again}>
-            重试
-          </button>
-        </p>
+        <>
+          <p className="engine-problem bad machines-error">
+            无法读取远程机器：{error.message}
+            <button className="link" onClick={again}>
+              重试
+            </button>
+          </p>
+          <Said text={error.detail} />
+        </>
       ) : machines === null ? (
         <p className="quiet">正在读取远程机器…</p>
       ) : (
@@ -260,7 +269,7 @@ function ColabCard({ store }: { store: Store }) {
   const { colab: status, setColab: setStatus, error: unread, again } = useColab(store, true)
   const [name, setName] = useState('Google Colab')
   const [busy, setBusy] = useState(false)
-  const [failed, setError] = useState<string | null>(null)
+  const [failed, setError] = useState<Worded | null>(null)
   const error = failed ?? unread
   const refresh = () => {
     setError(null)
@@ -276,7 +285,7 @@ function ColabCard({ store }: { store: Store }) {
           setStatus(updated)
           setName(updated.name)
         },
-        (reason: unknown) => setError(act.reason(reason)),
+        (reason: unknown) => setError(act.wordsOf(reason)),
       )
       .finally(() => setBusy(false))
   }
@@ -315,7 +324,7 @@ function ColabCard({ store }: { store: Store }) {
           在终端运行 <code>colab sessions</code>，按官方提示登录。
         </p>
       )}
-      {error && <p className="engine-problem bad">{error}</p>}
+      <Problem why={error} />
       {status?.unread && <p className="engine-problem bad">{status.unread}</p>}
       {status?.pending.map((gpu) => (
         <ColabLeft key={gpu.id} gpu={gpu} onStatus={setStatus} />
@@ -360,15 +369,15 @@ function ColabCard({ store }: { store: Store }) {
  */
 export function ColabLeft({ gpu, onStatus }: { gpu: ColabPending; onStatus(status: ColabStatus): void }) {
   const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState<string | null>(null)
+  const [failed, setFailed] = useState<Worded | null>(null)
   const call = (answer: Promise<ColabStatus>) => {
     setBusy(true)
     setFailed(null)
-    void answer.then(onStatus, (reason: unknown) => setFailed(act.reason(reason))).finally(() => setBusy(false))
+    void answer.then(onStatus, (reason: unknown) => setFailed(act.wordsOf(reason))).finally(() => setBusy(false))
   }
   return (
     <div className="machine-remove">
-      <p>{failed ?? gpu.error ?? '上次任务的 GPU 未释放。'}</p>
+      <p>{failed?.message ?? gpu.error ?? '上次任务的 GPU 未释放。'}</p>
       <button className="link" disabled={busy} onClick={() => call(api.colabRelease(gpu.id))}>
         释放
       </button>
@@ -382,6 +391,7 @@ export function ColabLeft({ gpu, onStatus }: { gpu: ColabPending; onStatus(statu
           </button>
         </>
       )}
+      <Said text={failed?.detail} />
     </div>
   )
 }
@@ -496,7 +506,7 @@ function MachineCard({ m, keyProtection, now, store }: { m: MachineInfo; keyProt
           <NextTry state={m.state} now={now} />
         </span>
       </header>
-      {m.state.state === 'failed' && <Problem text={m.state.reason} />}
+      {m.state.state === 'failed' && <Problem why={m.state.reason} />}
       <span className="engine-chips">
         {m.update && (
           <span
@@ -522,7 +532,7 @@ function MachineCard({ m, keyProtection, now, store }: { m: MachineInfo; keyProt
           </span>
         )}
       </span>
-      <Problem text={m.idle?.shutdown?.failed && `关机失败：${m.idle.shutdown.failed}`} />
+      <Problem why={m.idle?.shutdown?.failed && `关机失败：${m.idle.shutdown.failed}`} />
       <MachineSession m={m} now={now} />
       {gpu && <Vram gpu={gpu} connected={connected} />}
       {m.engines.length > 0 && (

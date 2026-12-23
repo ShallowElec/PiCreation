@@ -64,6 +64,7 @@ import {
 } from './shared/models'
 import { currentValues, droppedWords, fieldsProblem } from './shared/modelFields'
 import { NEED_KIND, readiness } from './shared/readiness'
+import { worded } from './shared/reason'
 import { KernelError } from './shared/rpc'
 import { dearerWords, type EngineWait, type NamedPlace, type NamedPlaces, type Offer, type StepPlaces } from './shared/places'
 import { costsNothing, engineProblem, modelForTask, notApproved, ownMachine, pageElsewhere, SMALL_TOOLS, unfitWhy } from './shared/standing'
@@ -358,7 +359,7 @@ export interface PluginCredentials {
 /** Why no model takes a task (`#choose`), as the check of one answers it: `starting` when one may take it in a moment. */
 const refusal = (why: Error, lacks?: Lack): CallCheck => ({
   ok: false,
-  reason: why.message,
+  reason: worded(why).message,
   ...(why instanceof Starting ? { starting: true } : lacks === undefined ? {} : { lacks }),
 })
 

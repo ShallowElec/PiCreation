@@ -399,12 +399,18 @@ a.link {
 }
 
 /* What the engine said opens on a line of its own, and the chips stay where they were as it does. */
+.library-foot:has(> .said),
 .run-status:has(> .said) {
   flex-wrap: wrap;
 }
 
 .said {
   display: contents;
+}
+
+/* Under a sentence in a column, 详情 is as wide as its word. */
+.said > .chip {
+  width: fit-content;
 }
 
 .said-box {
@@ -2677,8 +2683,7 @@ input.number {
 }
 
 /* A failure's own words, under its sentence: selectable, and broken anywhere, as a path has no spaces. */
-.toast-detail,
-.failure-details code {
+.toast-detail {
   display: block;
   flex-basis: 100%;
   margin-top: 6px;
@@ -4790,6 +4795,10 @@ input.number {
   gap: 6px;
 }
 
+.plugin-page-title > .said > .said-box {
+  align-self: stretch;
+}
+
 /* An error with a long path or a loader's message: it breaks anywhere and shows four lines, the rest in its tip. */
 .machine-problem {
   display: -webkit-box;
@@ -5990,11 +5999,7 @@ input.frame-name {
 }
 
 /* 详情 stands with the buttons, and what it opens under all of them. */
-.first-use .failure-details {
-  display: contents;
-}
-
-.first-use .failure-details code {
+.first-use .said-box {
   order: 1;
 }
 

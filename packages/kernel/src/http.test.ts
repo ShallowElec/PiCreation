@@ -342,14 +342,15 @@ describe('the HTTP layer', () => {
     }
   })
 
-  it.each(['ENOSPC', 'EDQUOT'])('answers a call that %s failed in words for the person, and leaves the path to the log', async (code) => {
+  it.each(['ENOSPC', 'EDQUOT'])('answers a call that %s failed in words for the person, and the system’s own beside them', async (code) => {
     const full = Object.assign(new Error(`${code}: no room, open '/home/ming/prefs.json'`), { code })
     const failing = bindCalls({ fail: defineCall('view').returns() }, { fail: () => Promise.reject(full) })
     const own = await serve({ ...kernel, dispatch: failing.dispatch }, { host: '127.0.0.1', port: 0 })
     const logged = vi.spyOn(console, 'error').mockReturnValue()
     try {
       const res = await fetch(`http://127.0.0.1:${own.port}/rpc/fail`, { method: 'POST', headers: auth })
-      expect([res.status, await res.json()]).toEqual([503, { error: '磁盘空间不足，腾出空间后重试', code: 'unavailable' }])
+      const said = { error: '磁盘空间不足，腾出空间后重试', code: 'unavailable', detail: full.message }
+      expect([res.status, await res.json()]).toEqual([503, said])
       expect(logged.mock.calls).toEqual([['[rpc]', 'fail', full]])
     } finally {
       logged.mockRestore()
@@ -1177,14 +1178,33 @@ describe('a gateway naming the person a request is for', () => {
   })
   afterAll(() => gated.close())
 
-  it('tells a person that the server’s disk is full, which only its owner can make room on', async () => {
-    const full = Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })
+  it('tells a person that the server’s disk is full, which only its owner can make room on, and none of its folders', async () => {
+    const full = Object.assign(new Error("ENOSPC: no space left on device, open '/srv/owner/models/index.db'"), { code: 'ENOSPC' })
     const failing = bindCalls({ fail: defineCall('view').returns() }, { fail: () => Promise.reject(full) })
     const own = await serve({ ...kernel, dispatch: failing.dispatch }, { host: '127.0.0.1', port: 0, principalHeader: { people: dir } })
     const logged = vi.spyOn(console, 'error').mockReturnValue()
     try {
       const answer = await at(own.url, TOKEN, person('小明', [...ROLES.member]), 'fail')
-      expect(answer).toEqual({ status: 503, body: { error: '服务器磁盘空间不足，请所有者腾出空间', code: 'unavailable' } })
+      const detail = "ENOSPC: no space left on device, open 'index.db'"
+      expect(answer).toEqual({ status: 503, body: { error: '服务器磁盘空间不足，请所有者腾出空间', code: 'unavailable', detail } })
+    } finally {
+      logged.mockRestore()
+      await own.close()
+    }
+  })
+
+  it.each([
+    ['a member, whose folder it is not', 'member', 'flux'],
+    ['its owner', 'owner', '/srv/模型/flux'],
+  ] as const)('names a folder of a server’s in a sentence as %s may know it, and leaves its other slashes', async (_, role, folder) => {
+    const said = (at: string) => `图片/视频（9:16/3:4，2026/12/23）不能放在 ${at}`
+    const refused = new KernelError('refused', said('/srv/模型/flux'))
+    const failing = bindCalls({ fail: defineCall('view').returns() }, { fail: () => Promise.reject(refused) })
+    const own = await serve({ ...kernel, dispatch: failing.dispatch }, { host: '127.0.0.1', port: 0, principalHeader: { people: dir } })
+    const logged = vi.spyOn(console, 'warn').mockReturnValue()
+    try {
+      const { body } = await at(own.url, TOKEN, person('小明', [...ROLES[role]]), 'fail')
+      expect(body).toEqual({ error: said(folder), code: 'refused' })
     } finally {
       logged.mockRestore()
       await own.close()
@@ -1264,13 +1284,13 @@ describe('a gateway naming the person a request is for', () => {
     expect([(body as Session).principal.root, (body as Session).app.projects]).toEqual(['.', './projects'])
   })
 
-  it('names a path of a member’s own folder from it in the words of a failure', async () => {
+  it('names a path of a member’s own folder from it in what the system said of a failure', async () => {
     await mkdir(join(dir, '小明'), { recursive: true })
     // A link to itself, which the system refuses in words that quote it.
     await symlink('loop', join(dir, '小明', 'loop'))
     const { body } = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'listFolder', 'loop')
-    const { error } = body as { error: string }
-    expect([error.includes('./loop'), error.includes(dir)]).toEqual([true, false])
+    const { error, detail } = body as { error: string; detail: string }
+    expect([error, detail.includes('./loop'), detail.includes(dir)]).toEqual(['操作未完成，请重试', true, false])
   })
 
   it.each([
@@ -1788,9 +1808,7 @@ describe('a gateway naming the person a request is for', () => {
       indexed.set('c', [unreadable])
       people.set('c', { recentProjects: [unreadable] })
       const { body } = await at(served.url, TOKEN, person('c', [...ROLES.member]), 'listProjects')
-      expect(body).toContainEqual(
-        expect.objectContaining({ dir: './projects/坏', problem: expect.stringContaining('./projects/坏/project.json') }),
-      )
+      expect(body).toContainEqual(expect.objectContaining({ dir: './projects/坏', problem: '需要文件，不是文件夹' }))
       expect(JSON.stringify(body)).not.toContain(dir)
     })
 

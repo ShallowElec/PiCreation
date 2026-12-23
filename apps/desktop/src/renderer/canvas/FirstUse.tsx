@@ -7,14 +7,14 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { capabilityVerb } from '@picreation/kernel/shared/api'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import { backendsFor, engineProblem, platformsFor, SMALL_TOOLS, taskSetup, type TaskSetup } from '@picreation/kernel/shared/standing'
 import * as act from '../actions'
-import { reason } from '../actions/commands'
 import { api } from '../bridge'
 import { amount, bytes } from '../chrome/settings/primitives'
 import { Close, IconButton } from '../icons'
+import { Said } from '../said'
 import { holds, useStore, type State, type Store } from '../store'
-import { FailureDetails } from '../ui/labels'
 import { Meter } from '../ui/meters'
 
 /** What keeps this machine from a tool: what is to be fetched for it, else why no engine here does it (`needOf`). */
@@ -85,7 +85,7 @@ export function FirstUse({
    * The last press of 下载, until the kernel says how it goes: what was lacking then, and why the kernel refused, if it
    * did. One not refused counts as under way, as the kernel takes up one part after another.
    */
-  const [press, setPress] = useState<{ at: TaskSetup; refused?: string }>()
+  const [press, setPress] = useState<{ at: TaskSetup; refused?: Worded }>()
   const pressed = !!press && press.refused === undefined && (press.at === setup || setup?.state === 'missing')
   const working = pressed || setup?.state === 'coming'
   const paused = !working && setup?.state === 'paused'
@@ -128,7 +128,7 @@ export function FirstUse({
         .filter(({ item }) => item.state !== 'downloading' || item.paused)
         .map(({ backend, item }) => api.libraryCall('download', [item.id], backend)),
     ]
-    for (const call of calls) call.catch((error: unknown) => setPress({ at: setup, refused: reason(error) }))
+    for (const call of calls) call.catch((error: unknown) => setPress({ at: setup, refused: act.wordsOf(error) }))
   }
   const installing = setup.envs.filter((e) => e.state === 'installing')
   const downloading = setup.models.filter(({ item }) => item.state === 'downloading')
@@ -141,7 +141,8 @@ export function FirstUse({
   const ready = !pressed && !setup.envs.length && !setup.models.length
   const size = setupSize(whole.current)
   const come = whole.current && size * (1 - setup.left / whole.current)
-  const problem = setup.state === 'failed' ? (setup.problem ?? '下载失败') : press?.refused
+  const problem: Worded | undefined =
+    setup.state === 'failed' ? { message: setup.problem ?? '下载失败', ...(setup.detail && { detail: setup.detail }) } : press?.refused
   const [title, verb] = setup.update ? ['更新需下载', '更新'] : ['首次使用需下载', '下载']
   // × stops what is on its way; with nothing to stop it puts the tool down, where that can be. It waits the moment until
   // all a press asked for is on its way: the kernel cannot stop a download it has not queued, which would then come.
@@ -151,7 +152,7 @@ export function FirstUse({
       {name && <strong>{name}</strong>}
       {!working && problem !== undefined && (
         <span className="bad" role="alert">
-          {problem}
+          {problem.message}
         </span>
       )}
       {bar && (
@@ -185,7 +186,7 @@ export function FirstUse({
           <button className="pill primary" onClick={start}>
             {problem !== undefined ? '重试' : paused ? '继续' : verb}
           </button>
-          {setup.details !== undefined && <FailureDetails text={setup.details} />}
+          <Said text={problem?.detail} />
           {platform}
           {!bar && putDown}
         </>

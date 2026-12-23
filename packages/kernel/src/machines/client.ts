@@ -8,8 +8,8 @@ import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { DISK_FULL, NO_ROOM } from '../diskFloor'
 import { ACCOUNT_HEADER, type Account } from '../shared/calls/worker'
+import { DISK_FULL, NO_ROOM, saying } from '../shared/reason'
 import { KernelError, STATUS, type ErrorCode } from '../shared/rpc'
 
 /**
@@ -40,16 +40,20 @@ const CODES = new Map(Object.entries(STATUS).map(([code, status]) => [status, co
  * worker cannot say whose disk is full, which `diskFull` does.
  */
 async function refusal(res: Response, diskFull: () => string): Promise<KernelError> {
-  const answered = (res.headers.get('content-type')?.includes('json') ? await res.json() : {}) as { error?: unknown; code?: unknown }
+  const answered = (res.headers.get('content-type')?.includes('json') ? await res.json() : {}) as {
+    error?: unknown
+    code?: unknown
+    detail?: unknown
+  }
   const code =
     typeof answered.code === 'string'
       ? (answered.code as ErrorCode)
       : (CODES.get(res.status) ?? (res.status === 401 ? 'forbidden' : 'internal'))
   const said = typeof answered.error === 'string' ? answered.error : `远程机器出错（状态码 ${res.status}）`
-  return new KernelError(code, said === NO_ROOM ? diskFull() : said)
+  return new KernelError(code, said.replace(NO_ROOM, diskFull()), {
+    detail: typeof answered.detail === 'string' ? answered.detail : undefined,
+  })
 }
-
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 export class WorkerClient {
   readonly #base: string
@@ -81,7 +85,7 @@ export class WorkerClient {
   #failure(signal: AbortSignal, error: unknown, what: string): unknown {
     if (signal.aborted) return signal.reason
     if (error instanceof Unreachable || error instanceof KernelError) return error
-    return new Unreachable(`${what}：${message(error)}`, { cause: error })
+    return new Unreachable(saying(what, error), { cause: error })
   }
 
   /** `fetch` of `path`, with what failed to reach the worker as `Unreachable` and a refusal as `KernelError`. */

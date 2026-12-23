@@ -11,6 +11,7 @@ import type { DownloadInfo } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { writeAtomic } from './project'
 import type { ComponentInfo, EnvInfo } from './shared/api'
+import { inWords, messageOf, UNKNOWN } from './shared/reason'
 import { KernelError } from './shared/rpc'
 import type { IdleSettings, IdleState } from './shared/calls/worker'
 
@@ -91,7 +92,7 @@ export async function haltMachine(run: Run = promisify(execFile)): Promise<void>
   const cause = new Error(failures.join('\n'))
   if (failures.every((failure) => CANNOT.test(failure))) throw new HaltFailure('这台机器不能自己关机：请在租用平台上关机', false, { cause })
   if (failures.some((failure) => NOT_ALLOWED.test(failure))) throw new HaltFailure('没有关机权限（需要 root）', true, { cause })
-  throw new HaltFailure(`关机命令失败：${failures.at(-1)?.split('\n').at(-1)?.trim()}`, true, { cause })
+  throw new HaltFailure('关机命令失败', true, { cause })
 }
 
 export class IdleShutdown {
@@ -199,10 +200,8 @@ export class IdleShutdown {
       await this.#d.halt?.()
       this.#d.log('the machine is shutting down')
     } catch (error) {
-      const failed = error instanceof Error ? error.message : String(error)
-      const cause = error instanceof Error && error.cause instanceof Error ? `: ${error.cause.message}` : ''
-      this.#d.log(`could not shut the machine down: ${failed}${cause}`)
-      this.#shutdown = { at, failed }
+      this.#d.log(`could not shut the machine down: ${messageOf(error)}`)
+      this.#shutdown = { at, failed: inWords(error) ?? UNKNOWN }
       if (error instanceof HaltFailure && !error.retry) {
         this.#cannot = true
         return this.#schedule()

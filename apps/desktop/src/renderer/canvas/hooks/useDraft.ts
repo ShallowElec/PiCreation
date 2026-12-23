@@ -16,6 +16,7 @@ import {
   type Recipe,
   type Socket,
 } from '@picreation/kernel/shared/image'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import { composePrompt, readText, replacesOwn, TEXT_OUT } from '@picreation/kernel/shared/text'
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
 import * as act from '../../actions'
@@ -76,7 +77,7 @@ const written = (d: act.Draft): boolean => !!d.recipe.prompt.trim() || d.inputs.
 const asking = new WeakMap<act.Draft, Promise<string | null>>()
 
 /** Why the kernel did not make a new picture, on its card until it is written otherwise or asked for again. */
-export interface NotMade extends act.Refusal {
+export interface NotMade extends Worded {
   /** Asks for it again as it was asked for: run, or left as a picture not run. */
   retry?(): void
   /** Takes the lines of the deleted cards off it, which it cannot be made with (`goneInputs`). */
@@ -84,7 +85,7 @@ export interface NotMade extends act.Refusal {
 }
 
 /** The new pictures the kernel did not make, by why: which goes with what was asked, as a draft changed is another. */
-const refusals = new WeakMap<act.Draft, act.Refusal & { start: boolean; others: act.ModelPick[] }>()
+const refusals = new WeakMap<act.Draft, Worded & { start: boolean; others: act.ModelPick[] }>()
 
 /** The new picture a canvas is to go on with: the one written last of those the kernel is not asked for. */
 const unmade = ({ drafts }: Store['state']): act.Draft | null => drafts.findLast((d) => !asking.has(d)) ?? null
@@ -494,7 +495,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
         if (draft.ask || several) await store.caughtUp()
         if (draft.ask && !store.state.doc.nodes[id] && !undone(id)) {
           left = { ...d, ask: randomId() }
-          refusals.set(left, { said: '图片已被删除，请重试', start, others })
+          refusals.set(left, { message: '图片已被删除，请重试', start, others })
           return null
         }
         // Not waited for: the kernel may ask the person first, for as long as they take, and the picture is there already.
@@ -749,7 +750,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     setSelection: select,
     ghost: draft ? draftRect(draft) : null,
     notMade: gone
-      ? { said: gone, disconnect: () => changeDraft((d) => ({ ...d, inputs: d.inputs.filter((i) => store.state.doc.nodes[i.from]) })) }
+      ? { message: gone, disconnect: () => changeDraft((d) => ({ ...d, inputs: d.inputs.filter((i) => store.state.doc.nodes[i.from]) })) }
       : why
         ? { ...why, retry: () => void finishDraft(why.start, why.others) }
         : undefined,

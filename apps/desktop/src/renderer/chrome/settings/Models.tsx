@@ -21,6 +21,7 @@ import type { BackendInfo, Contribution, EnvInfo, ProjectModels } from '@picreat
 import { RESERVE, SERVER_MACHINE, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { itemOffered } from '@picreation/kernel/shared/calls/worker'
 import { canMake, capabilitiesOf, money, runnableModels } from '@picreation/kernel/shared/image'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import {
   againFrom,
   LIBRARY_FAMILIES,
@@ -58,6 +59,7 @@ import { useShortWide } from '../../narrow'
 import { CANVAS, jump, placeAt, type Where } from '../../places/places'
 import { PlaceToolsContext } from '../../places/stepIn'
 import { Reveal } from '../Reveal'
+import { Said } from '../../said'
 import { holds, useStore, type Store } from '../../store'
 import { SearchField, Switch } from '../../ui/inputs'
 import { blockedTip, BLOCKED, Chip, CountBadge, Empty, Stat, Status, StatusDot, Unavailable, type Tone } from '../../ui/labels'
@@ -703,7 +705,7 @@ function useWindowRows(ref: RefObject<HTMLDivElement | null>, layout: Layout, ce
   return rows
 }
 
-type Result = { page: ModelsPage; offset: number } | { error: string } | null
+type Result = { page: ModelsPage; offset: number } | { error: Worded } | null
 
 /** The families' names by id: the text encoders the library itself names, and the families the plugins turned on contribute. */
 export const familyNames = (entries: readonly Contribution[]): Names['families'] =>
@@ -841,7 +843,7 @@ function ModelsTab({ store }: { store: Store }) {
     let current = true
     act.models.query({ ...query, offset, limit: 2 * CHUNK }).then(
       (page) => current && setResult({ page, offset }),
-      (error: unknown) => current && setResult({ error: act.reason(error) }),
+      (error: unknown) => current && setResult({ error: act.wordsOf(error) }),
     )
     return () => {
       current = false
@@ -1101,12 +1103,15 @@ function ModelsTab({ store }: { store: Store }) {
         <div className="models-results">
           {result === null && <p className="models-note">正在读取模型库…</p>}
           {result && 'error' in result && (
-            <p className="models-note bad">
-              {result.error}
-              <button className="link" onClick={() => setTries(tries + 1)}>
-                重试
-              </button>
-            </p>
+            <>
+              <p className="models-note bad">
+                {result.error.message}
+                <button className="link" onClick={() => setTries(tries + 1)}>
+                  重试
+                </button>
+              </p>
+              <Said text={result.error.detail} />
+            </>
           )}
           {empty && <EmptyLibrary store={store} onOffered={() => jump(store, OFFERED)} />}
           {manages && !empty && <EngineForImported store={store} />}
@@ -1662,13 +1667,13 @@ function Unrecognised({
   onToggle(): void
 }) {
   const library = useStore(store, (s) => s.models)
-  const [models, setModels] = useState<LibraryModel[] | { error: string } | null>(null)
+  const [models, setModels] = useState<LibraryModel[] | { error: Worded } | null>(null)
   useEffect(() => {
     if (!open) return
     let current = true
     act.models.query({ text, facets: { state: ['unrecognised'] }, limit: 1000 }).then(
       (page) => current && setModels(page.models),
-      (error: unknown) => current && setModels({ error: act.reason(error) }),
+      (error: unknown) => current && setModels({ error: act.wordsOf(error) }),
     )
     return () => {
       current = false
@@ -1685,7 +1690,12 @@ function Unrecognised({
         <div className="ui-card models-unrecognised-body">
           <p>无法识别这些文件。选择种类和基础模型后即可列出。</p>
           {models === null && <p>正在读取…</p>}
-          {models && 'error' in models && <p className="bad">{models.error}</p>}
+          {models && 'error' in models && (
+            <>
+              <p className="bad">{models.error.message}</p>
+              <Said text={models.error.detail} />
+            </>
+          )}
           {Array.isArray(models) && models.map((m) => <TypeForm key={m.id} model={m} families={families} />)}
         </div>
       )}

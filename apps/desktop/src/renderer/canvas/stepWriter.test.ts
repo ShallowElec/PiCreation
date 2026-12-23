@@ -38,7 +38,7 @@ it('keeps what the kernel refused, says why, and sends it again on the next flus
   const writer = new StepWriter(sending, put)
   writer.set({ text: '留下' })
   await sending.last
-  expect([writer.patch(), writer.problem()]).toEqual([{ text: '留下' }, '操作未生效，请重试'])
+  expect([writer.patch(), writer.problem()]).toEqual([{ text: '留下' }, { message: '操作未生效，请重试' }])
   await expect(writer.flush()).resolves.toBe(true)
   expect([put.mock.calls.length, writer.problem()]).toEqual([2, undefined])
 })
@@ -46,10 +46,11 @@ it('keeps what the kernel refused, says why, and sends it again on the next flus
 it('runs nothing with the mask before a stroke that could not be stored, and stores it again on the next press', async () => {
   const put = vi.fn().mockResolvedValue(undefined)
   const writer = new StepWriter({ last: Promise.resolve() }, put)
-  const full = () => Promise.reject(new Error("ENOSPC: no space left on device, open 'x'"))
+  const detail = "ENOSPC: no space left on device, open 'x'"
+  const full = () => Promise.reject(new Error(detail))
   writer.wait('mask', full(), full)
   await expect(writer.flush()).resolves.toBe(false)
-  expect(writer.problem()).toBe('磁盘空间不足')
+  expect(writer.problem()).toEqual({ message: '磁盘空间不足，腾出空间后重试', detail })
   // The next stroke is stored with all that is painted, the lost one too.
   writer.set({ mask: 'painted' })
   await expect(writer.flush()).resolves.toBe(true)

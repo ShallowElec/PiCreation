@@ -614,7 +614,7 @@ describe('Session', () => {
 
   it.each<[string, string, string, string]>([
     ['left a job at its platform open', 'io', '结果无法写入', '结果无法写入'],
-    ['keeps what a job made from here', 'unfetched', '稍后重试', '任务已完成并计费，但结果没有保存：稍后重试'],
+    ['keeps what a job made from here', 'unfetched', '稍后重试', '任务已完成并计费，但结果没有保存：稍后取回结果'],
   ])('says what kind of failure %s, apart from the words for it', async (_, code, words, message) => {
     const using: SessionBackends = {
       ...backends,
@@ -634,7 +634,7 @@ describe('Session', () => {
     await idle()
     const [request] = session.openRequests(OWNER)
     expect(request).toMatchObject({ status: 'lost' })
-    expect(session.runs.states()).toMatchObject([{ state: 'failed', code, message, said: 'EACCES', request: request!.id }])
+    expect(session.runs.states()).toMatchObject([{ state: 'failed', code, message, detail: 'EACCES', request: request!.id }])
   })
 
   it('goes on as before when it cannot close, as what became of a cancelled request cannot be written, until it can', async () => {
@@ -2634,6 +2634,13 @@ describe('Session', () => {
       expect(await session.estimate(id, 'steps', undefined)).toEqual({ cost: [yuan(1)], unpriced: [] })
     })
 
+    it('tells what the system said of a step that cannot run as a page may show it', async () => {
+      const check = async () => [{ id: 'a', blocker: '插件出错', cause: 'fault' as const, detail: "open '/home/ann/mask.png'", costs: [] }]
+      const shown = (text: string) => text.replace('/home/ann/', '')
+      const { session, id } = await edited([step('a', PAID)], {}, { ...backends, steps: { ...stepsOf(), check }, shown })
+      expect(await session.checkSteps(id, undefined)).toMatchObject([{ blocker: '插件出错', detail: "open 'mask.png'" }])
+    })
+
     it('checks what a tool would add to a picture as the step it would be, on, after the steps up to where it works', async () => {
       const { session, id } = await edited([step('a', FREE), step('b', PAID)])
       const tool = { ...step('t', BLOCKED), on: false }
@@ -2994,10 +3001,10 @@ describe('Session', () => {
     })
 
     it('keeps on a failed run what the platform said and the request its step ended on', async () => {
-      const lost = new RunFailure('连接中断', { said: 'EOF occurred', request: 'r1' })
+      const lost = new RunFailure('连接中断', { detail: 'EOF occurred', request: 'r1' })
       const { run, runs } = await edited([step('a')], {}, { ...backends, steps: stepsOf(() => Promise.reject(lost)) })
       await run()
-      expect(runs()).toMatchObject([{ message: '连接中断', said: 'EOF occurred', request: 'r1', step: { id: 'a' } }])
+      expect(runs()).toMatchObject([{ message: '连接中断', detail: 'EOF occurred', request: 'r1', step: { id: 'a' } }])
     })
 
     it('still names the step a failed run stopped on after a restart', async () => {

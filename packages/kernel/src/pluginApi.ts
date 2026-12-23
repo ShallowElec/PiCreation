@@ -24,6 +24,7 @@ import { unready, type PythonEnvs } from './pythonEnvs'
 import type { Aside } from './runs'
 import type { EnvInfo } from './shared/api'
 import type { AskAnswer, AskRequest } from './shared/ask'
+import { worded } from './shared/reason'
 import { absolutePath, KernelError } from './shared/rpc'
 import { costSchema, sizeBlocker } from './shared/steps'
 import type { Spend, Spender, SpendGate } from './spend'
@@ -619,7 +620,8 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
         try {
           await Promise.race([begun, paid])
         } catch (error) {
-          throw new PluginApiError('refused', error instanceof Error ? error.message : String(error))
+          const { message, detail } = worded(error)
+          throw Object.assign(new PluginApiError('refused', message), { detail })
         }
         if (!entry.begun) throw new PluginApiError('refused', '调用已经结束，没有花费')
         return handle

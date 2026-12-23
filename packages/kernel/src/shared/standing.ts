@@ -439,7 +439,7 @@ export interface TaskSetup {
   moving: boolean
   problem?: string
   /** What uv or the system said of it, which `problem` puts into a sentence. */
-  details?: string
+  detail?: string
   /** All it lacks is a newer version of an environment it has, so this is no first use. */
   update: boolean
   /** What is neither here nor on its way: what starting it downloads. */
@@ -492,7 +492,7 @@ export function taskSetup(
     state: failed ? 'failed' : !still ? 'coming' : still === paused ? 'paused' : 'missing',
     moving: still < parts.length,
     ...(failed?.problem === undefined ? {} : { problem: failed.problem }),
-    ...(failed && 'details' in failed && failed.details !== undefined ? { details: failed.details } : {}),
+    ...(failed && 'detail' in failed && failed.detail !== undefined ? { detail: failed.detail } : {}),
     update: !models.length && lacking.length > 0 && lacking.every((e) => e.state === 'outdated'),
     ask: sum((p) => (p.coming ? 0 : p.left)),
     whole: sum((p) => p.size),

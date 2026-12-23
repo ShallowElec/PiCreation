@@ -46,7 +46,8 @@ it.each<[string, unknown, string]>([
     ),
     '下载源暂时出错：稍后重试或换源',
   ],
-  ['a file the source lacks', new Error('HTTP 404'), '下载源没有返回文件：换源重试'],
+  ['a file the source lacks', said('Caused by: HTTP status client error (404 Not Found)'), '下载源没有返回文件：换源重试'],
+  ['a file another program holds', system('EBUSY: resource busy or locked'), '文件正被其他程序占用'],
   [
     'no build for the system',
     said(
@@ -57,18 +58,18 @@ it.each<[string, unknown, string]>([
   ],
   ['anything else', said(), '安装时出错：重试'],
 ])('tells %s in a sentence that says what to do', (_, error, problem) => {
-  expect(installFailure(error, '安装时出错：重试').problem).toBe(problem)
+  expect(installFailure(error, '安装时出错：重试').message).toBe(problem)
 })
 
 it('keeps the words it came in, those of its causes too, without the folders of this computer', () => {
   const error = new Error('spawn failed', { cause: said('error: `/home/ann/envs/a.whl`', 'Caused by: `C:\\Users\\Ann B\\envs\\b.whl`') })
-  expect(installFailure(error, '').details).toBe('spawn failed\nerror: `a.whl`\nCaused by: `b.whl`')
+  expect(installFailure(error, '').detail).toBe('spawn failed: error: `a.whl`\nCaused by: `b.whl`')
 })
 
 it('leaves a failure told in Chinese as it is, with what it was told from', () => {
-  expect(installFailure(new Error('需要 Python 3.12'), '')).toEqual({ problem: '需要 Python 3.12' })
+  expect(installFailure(new Error('需要 Python 3.12'), '')).toEqual({ message: '需要 Python 3.12' })
   expect(installFailure(new Error('磁盘空间不足', { cause: 'os error 28' }), '')).toEqual({
-    problem: '磁盘空间不足',
-    details: 'os error 28',
+    message: '磁盘空间不足',
+    detail: 'os error 28',
   })
 })

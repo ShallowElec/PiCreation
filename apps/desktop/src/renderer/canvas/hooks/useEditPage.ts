@@ -1,5 +1,6 @@
 import type { RunState } from '@picreation/kernel/shared/api'
 import { readImage, stepChain, type ImageParams } from '@picreation/kernel/shared/image'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import { resultsOf, stepsOf, type Step, type Tool } from '@picreation/kernel/shared/steps'
 import { fieldBlocker } from '@picreation/plugin-api'
 import { useEffect, useMemo, useRef } from 'react'
@@ -141,7 +142,7 @@ async function runFree(store: Store, id: string, step: string): Promise<void> {
 async function upToDate(id: string, step: string, tool?: Tool): Promise<Settings> {
   const checks = await (tool ? api.checkSteps(id, { tool }) : api.checkSteps(id))
   const check = checks.find((c) => c.id === step)
-  if (!check?.settings) throw new Error(check?.blocker ?? '插件没有更新这一步的设置')
+  if (!check?.settings) throw new KernelError('unavailable', check?.blocker ?? '插件没有更新这一步的设置', { detail: check?.detail })
   return check.settings as Settings
 }
 
@@ -229,7 +230,8 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
   )
   // What was typed for a tool or a step just left goes with it. Its panel is gone by the time that fails, so it is said.
   useEffect(() => {
-    const left = () => (writer.holds() ? `${stepName(latest.current.kinds, kind ?? '')}：${writer.problem() ?? '正在保存'}` : undefined)
+    const left = () =>
+      writer.holds() ? `${stepName(latest.current.kinds, kind ?? '')}：${writer.problem()?.message ?? '正在保存'}` : undefined
     const drop = register({ left, save: writer.flush, hasFailed: () => writer.problem() !== undefined })
     const ignore = writer.subscribe(changed)
     return () =>
@@ -237,7 +239,9 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
         ignore()
         drop()
         changed()
-        if (!all) act.failed(new Error(`更改没有保存：${writer.problem() ?? '连接已断开'}`))
+        if (all) return
+        const { message, detail } = writer.problem() ?? { message: '连接已断开' }
+        act.failed(new KernelError('unavailable', `更改没有保存：${message}`, { detail }))
       })
   }, [writer, kind])
 

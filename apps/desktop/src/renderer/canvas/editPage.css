@@ -325,6 +325,10 @@
 }
 
 .mark-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
   padding: 8px 12px;
   border-radius: 10px;
   background: var(--sr-s2);

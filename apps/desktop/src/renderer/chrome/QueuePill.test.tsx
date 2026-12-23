@@ -287,7 +287,7 @@ it.each([
 })
 
 it('a failed run’s queue row opens what the engine said in place behind 详情', async () => {
-  const page = queued(1, { node: 'n1', state: 'failed', kind: 'generate', message: '显存不足', said: 'CUDA out of memory' })
+  const page = queued(1, { node: 'n1', state: 'failed', kind: 'generate', message: '显存不足', detail: 'CUDA out of memory' })
   await page.click('失败 1')
   const before = page.text().includes('CUDA out of memory')
   await page.click('详情')

@@ -101,7 +101,7 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
     if (required) return required
     const needed = c.data.needs.map((task) => taskBlocker(task, backend, mayInstall)).find((word) => word !== undefined)
     if (needed !== undefined) return needed
-    if (checks.problem !== undefined) return `无法检查这一步：${checks.problem}`
+    if (checks.problem !== undefined) return `无法检查这一步：${checks.problem.message}`
     // What was checked before the last change says nothing of what is set now.
     if (pending) return undefined
     const same = link.fresh ? sameResult(c, settings) : undefined

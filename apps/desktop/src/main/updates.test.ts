@@ -84,9 +84,16 @@ it('leaves the projects and the pin as they were when the older release fails to
   const { kernel, updates } = setup()
   await updates.rollback()
   autoUpdater.emit('error', new Error('404'))
-  expect(updates.state).toEqual({ state: 'error', message: '404' })
+  expect(updates.state).toEqual({ state: 'error', message: '检查更新失败', detail: '404' })
   expect(kernel.downgrade).not.toHaveBeenCalled()
   expect(existsSync(pinFile())).toBe(false)
+})
+
+it('says that a download failed, in words, with what the system said beside them', () => {
+  const { updates } = setup()
+  autoUpdater.emit('update-available', { version: '0.3.0' })
+  autoUpdater.emit('error', new Error('net::ERR_CONNECTION_RESET'))
+  expect(updates.state).toEqual({ state: 'error', message: '下载更新失败：连接已断开', detail: 'net::ERR_CONNECTION_RESET' })
 })
 
 it('takes the projects down and pins the app before restarting into the older version', async () => {
@@ -125,7 +132,7 @@ it('comes back, saying why, when the installer cannot start', async () => {
   await updates.install()
   expect(did).toEqual(['ask', 'stop the kernel', 'make way', 'reopen'])
   expect(updates.installing).toBe(false)
-  expect(updates.state).toEqual({ state: 'error', message: 'EACCES' })
+  expect(updates.state).toEqual({ state: 'error', message: '安装更新失败：没有读写这个文件或文件夹的权限', detail: 'EACCES' })
 })
 
 it.each([

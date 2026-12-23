@@ -9,10 +9,11 @@ import type { Presence } from '@picreation/kernel/shared/auth'
 import { activeEpisode, type OpenFilm } from '@picreation/kernel/shared/film'
 import { money } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
+import { inWords } from '@picreation/kernel/shared/reason'
 import type { Cost } from '@picreation/plugin-api'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import * as act from '../actions'
-import { allSaved, send, systemError } from '../actions/commands'
+import { allSaved, send } from '../actions/commands'
 import { randomId } from '../bridge'
 import { MenuItem } from '../canvas/controls'
 import { CollaborationButton } from '../collaboration/Collaboration'
@@ -388,7 +389,7 @@ function FailedSave({ store, editor }: { store: Store; editor: FilmEditor }) {
         </button>
       </span>
     )
-  const why = systemError(saved.reason) ?? saved.reason
+  const why = inWords(saved.reason) ?? saved.reason
   const retry = async () => {
     setTrying(true)
     // Changing nothing, the kernel still writes a file it could not write before.
