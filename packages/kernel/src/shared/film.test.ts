@@ -2,7 +2,7 @@ import type { NodeRecord } from '@picreation/core'
 import { describe, expect, it } from 'vitest'
 import { editCut } from './editCut'
 import { emptyEpisode, filmEdit, filmName, filmPlace, openFilm, readFilm, replaceEpisode, type Film, type Take } from './film'
-import { emptyCut, type Cut, type FilmClip } from './timeline'
+import { emptyCut, playedCut, type Cut, type FilmClip } from './timeline'
 
 const source = { asset: `${'a'.repeat(64)}.png`, kind: 'image' as const, name: '海面' }
 const take = (id: string, created = 1): Take => ({ id, shotId: 's1', source, created, references: [], notes: '', by: '' })
@@ -47,6 +47,14 @@ describe('reading a film', () => {
     const nodes = stored({ ...film, episodes: [{ ...first!, story: { title: '', script: '起雾了', shots: [] }, takes: [take('k1')] }] })
     const damaged = { ...nodes, ...record('cut/episode-1/cut-2', { name: '粗剪' }), ...record('entity/lin', { name: '林晚' }) }
     expect(readFilm(damaged)).toEqual({ film: readFilm(nodes).film, unreadable: ['cut/episode-1/cut-2', 'entity/lin'] })
+  })
+
+  it('leaves out of a caption a sound that is gone, which undoing one step among others can leave', () => {
+    const caption = { id: 't1', start: 5, frames: 24, text: '起雾了' }
+    const cut = { ...held(emptyCut('cut-1')), created: 1 }
+    const left = { ...cut, captions: [{ ...caption, soundId: 'gone' }] }
+    const { film } = readFilm(record('cut/episode-1/cut-1', left))
+    expect(film.episodes[0]!.cuts).toEqual([{ ...emptyCut('cut-1'), captions: [caption] }])
   })
 
   it('lists things in the order they were made, and exports newest first', () => {
@@ -135,7 +143,7 @@ describe('taking an edit of a film apart', () => {
       ['the beginning while its track is not in sync', { sync: [] }, [6, 20, 30]],
     ])('counts a caption’s start from %s', (_, over, starts) => {
       expect(params({ ...cut, ...over })['captions']).toEqual(captions(starts))
-      expect(readFilm(nodes({ ...cut, ...over })).film.episodes[0]!.cuts).toEqual([{ ...cut, ...over }])
+      expect(readFilm(nodes({ ...cut, ...over })).film.episodes[0]!.cuts.map(playedCut)).toEqual([playedCut({ ...cut, ...over })])
     })
 
     it('writes of a ripple the clip it trims and the captions that come to stand on another', () => {

@@ -32,6 +32,7 @@ export function fakeFfmpeg(
     | 'broken off, says FFmpeg 8.0'
     | 'tagged'
     | 'in mono'
+    | 'without a sound'
     | 'short of sound'
     | 'too large for the disk'
     | 'an unknown filter'
@@ -61,7 +62,7 @@ export function fakeFfmpeg(
             channels: states.includes('in mono') ? 1 : 6,
             duration: states.includes('short of sound') ? '0.035' : `${duration}`,
           },
-        ]
+        ].slice(0, states.includes('without a sound') ? 1 : 2)
         onLine?.('stdout', JSON.stringify({ format: { duration: `${duration}` }, streams }))
         return { code: 0, tail: [] }
       }

@@ -234,8 +234,19 @@
 
 .story-import-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.story-import-summary {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--sr-t2);
 }
 
 /* ---- Main Workspace Area ---- */

@@ -1,7 +1,7 @@
 import { assetUrl } from '@picreation/kernel/shared/api'
 import type { PeerItem } from '@picreation/kernel/shared/calls/collaboration'
 import { editCut, type EditAction } from '@picreation/kernel/shared/editCut'
-import { audible, cutSchema, pictureLength, type Cut, type FilmSource } from '@picreation/kernel/shared/timeline'
+import { audible, cutSchema, pictureLength, playedCut, type Cut, type FilmSource } from '@picreation/kernel/shared/timeline'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { timecode } from '../film/assemble'
 import { Inspector } from '../film/Inspector'
@@ -35,8 +35,9 @@ export function PeerCut({ item, value, editable, onChange, onFocus }: Props) {
   const requireSource = (source: FilmSource) => {
     if (!ready.has(source.asset)) missing.set(source.asset, source.name || '未命名素材')
   }
-  for (const clip of cut.clips) if (!clip.excluded && clip.source) requireSource(clip.source)
-  for (const sound of cut.sounds) if (audible(cut, sound.track)) requireSource(sound.source)
+  const { clips, sounds } = playedCut(cut)
+  for (const clip of clips) if (clip.source) requireSource(clip.source)
+  for (const sound of sounds) if (audible(cut, sound.track)) requireSource(sound.source)
   const warning = missing.size ? `缺少 ${missing.size} 个素材` : ''
   return (
     <>
@@ -93,6 +94,7 @@ function SharedTimeline({
   const [selected, select] = useState<string>()
   const [error, setError] = useState('')
   const length = pictureLength(cut)
+  const played = useMemo(() => playedCut(cut), [cut])
   const pause = useCallback(() => setPlaying(false), [])
   const seek = (f: number) => {
     pause()
@@ -156,7 +158,7 @@ function SharedTimeline({
             {warning}，请返回协作获取素材
           </p>
         ) : (
-          <Monitor cut={cut} frame={Math.max(0, Math.min(frame, length - 1))} playing={playing} onSeek={setFrame} onPause={pause} />
+          <Monitor cut={played} frame={Math.max(0, Math.min(frame, length - 1))} playing={playing} onSeek={setFrame} onPause={pause} />
         )}
         {selected && (
           <Inspector

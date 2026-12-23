@@ -1,4 +1,5 @@
 import type { StoryShot } from './draft'
+import { namesOf } from './plan'
 
 export type SplitShot = { before: StoryShot; after: StoryShot }
 
@@ -46,7 +47,8 @@ export function canMergeShots(first: StoryShot, next: StoryShot, firstLinked: bo
   return { ok: true }
 }
 
-const join = (first: string, next: string) => (first.trim() && next.trim() ? `${first.trim()}\n${next.trim()}` : first || next)
+/** One under the other, and once what is the same: a sound that goes on over both shots is one sound. */
+const join = (...texts: string[]) => [...new Set(texts.map((text) => text.trim()).filter(Boolean))].join('\n')
 const choose = (first: string | undefined, next: string | undefined): string => first || next || ''
 
 /** The first shot remains stable. No canvas linkage or reference id is discarded. */
@@ -54,13 +56,13 @@ export function mergeShots(first: StoryShot, next: StoryShot): StoryShot {
   return {
     ...first,
     action: join(first.action, next.action),
-    people: join(first.people, next.people),
+    people: [...new Set([...namesOf(first.people), ...namesOf(next.people)])].join('、'),
     scene: join(first.scene, next.scene),
     sound: join(first.sound, next.sound),
     duration: choose(first.duration, next.duration),
     source: choose(first.source, next.source),
     anchor: first.anchor ?? next.anchor,
-    references: join(first.references, next.references),
+    references: join(...first.references.split('\n'), ...next.references.split('\n')),
     size: choose(first.size, next.size),
     camera: choose(first.camera, next.camera),
     imageIds: [...new Set([...first.imageIds, ...next.imageIds])],

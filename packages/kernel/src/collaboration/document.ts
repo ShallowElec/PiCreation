@@ -43,7 +43,7 @@ export function peerMedia(session: Session, opened: Opened): FilmSource[] {
     ...episode.takes.map((take) => take.source),
     ...episode.cuts.flatMap((cut) => [
       ...cut.clips.flatMap((clip) => (clip.source ? [clip.source] : [])),
-      ...cut.sounds.map((sound) => sound.source),
+      ...cut.sounds.flatMap((sound) => (sound.source ? [sound.source] : [])),
     ]),
     ...episode.exports.flatMap((item) => [item.video, ...item.stills]),
     ...Object.values(session.bus.document.nodes).flatMap((node) => {
