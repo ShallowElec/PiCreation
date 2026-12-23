@@ -424,7 +424,7 @@ it('offers no volume of a clip whose own sound is on a track', () => {
   expect(page.valueOf('音量')).toBe('0')
   expect(page.tagged('input').find((input) => input['aria-label'] === '音量')).toMatchObject({
     'aria-disabled': 'true',
-    readonly: '',
+    readOnly: '',
     'data-tip': '声音在自己的轨道上，在那里调音量',
   })
 })
