@@ -152,6 +152,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     draftRun,
     setSelection,
     ghost,
+    notMade,
     making,
     changeDraft,
     feedDraft,
@@ -615,7 +616,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     return asDrawn(box, h ?? null, byId.has(id) && (tiers.of(id) ?? 'full') === 'full')
   }
   // The world's layers draw things where the document has them; the glide shifts what moves (usePositionGlide).
-  const edges = lines(doc, hidden, restOf, draft, ghost)
+  const edges = lines(doc, hidden, restOf, draft ? [draft, ...making] : making)
   const invalid = useMemo(() => invalidWires(pickDoc, backend), [pickDoc, backend])
   // What runs flows along the wires into it, standing still while the GPU here is busy or motion is off.
   const running = useMemo(() => new Set([...runs.values()].flatMap((r) => (r.state === 'running' ? [r.node] : []))), [runs])
@@ -943,7 +944,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           <BarsLayer
             store={store}
             draft={draft}
-            ghost={ghost}
+            notMade={notMade}
+            making={making}
             drop={
               draft && (link?.target === DRAFT || bring.dropping?.into?.node === DRAFT)
                 ? dropZones(pickDoc, backend, link, bring.dropping)
@@ -972,7 +974,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       {/* On a canvas with something on it to move round, while nothing takes it or the top's middle over; a phone's is
           moved by touch. */}
       {!narrow && !editing && !openNode && !review && !comparing && !port.picking && (items.length > 0 || cards.length > 0) && (
-        <NavHint store={store} rootRef={rootRef} busy={!!draft || !!link || selected.size > 0} />
+        <NavHint store={store} rootRef={rootRef} busy={!!draft || making.length > 0 || !!link || selected.size > 0} />
       )}
       {inspected && (
         <Inspector
@@ -1073,7 +1075,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         view={view}
         markTray={markTray}
         empty={empty}
-        drafting={draft !== null || making}
+        drafting={draft !== null || making.length > 0}
         navigation={navigation}
         showMinimap={!narrow && !editing}
         mapPictures={mapPictures}

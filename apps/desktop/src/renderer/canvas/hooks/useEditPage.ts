@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import * as act from '../../actions'
 import { explain } from '../../actions/commands'
 import { api } from '../../bridge'
-import { holds, personOf, useStore, type Store } from '../../store'
+import { drafterOf, holds, useStore, type Store } from '../../store'
 import { changed, register } from '../../unsaved'
 import {
   frames,
@@ -149,7 +149,7 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
   const node = useStore(store, (s) => s.doc.nodes[id])
   const doc = useMemo(() => readImage(node), [node])
   const run = useStore(store, (s) => s.runs.get(id))
-  const who = useStore(store, personOf)
+  const who = useStore(store, drafterOf)
   const stood = useMemo(() => (editing && doc ? standing(doc, editing) : null), [editing, doc])
   const seen = useRef<Seen | null>(null)
   /** The drafts of the person's this page has seen, by their steps' ids. */

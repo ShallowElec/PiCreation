@@ -30,7 +30,7 @@ import * as act from '../../actions'
 import { isNarrow, isSheet } from '../../narrow'
 import { goTo } from '../../pages'
 import { usePanel } from '../../panels'
-import { holds, NO_FOCUS, personOf, useStore, type PictureAsked, type Store } from '../../store'
+import { drafterOf, holds, NO_FOCUS, useStore, type PictureAsked, type Store } from '../../store'
 import { fitInto, toScreen, type Camera, type Rect } from '../camera'
 import { snippetDifference } from '../differences'
 import { availability, editable, padOf, type StepKinds } from '../EditLayer'
@@ -191,7 +191,7 @@ export function useEditMode(m: EditMode) {
       const item = itemsRef.current.get(node)
       if (!item || !canEdit(node)) return false
       const { p } = item
-      const who = personOf(store.state)
+      const who = drafterOf(store.state)
       const unavailable = availability(toolsOf(p, steps), store.state.backend)
       const focused = focus && depth
       // In 3D it is looked at as used. Flat, the tool left on it is taken up.

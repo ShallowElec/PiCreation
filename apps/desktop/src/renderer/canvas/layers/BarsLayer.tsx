@@ -1,20 +1,23 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react'
 import type { Draft, ModelPick } from '../../actions'
 import type { Store } from '../../store'
-import type { Rect } from '../camera'
 import { EditTool } from '../EditLayer'
+import { draftRect, type Guide } from '../geometry'
+import type { NotMade } from '../hooks/useDraft'
 import type { EditPage } from '../hooks/useEditPage'
-import type { Guide } from '../geometry'
 import type { GestureState } from '../hooks/usePointerGestures'
 import type { DropZones } from '../ImageNode'
 import { DraftCard } from '../NodeCard'
 import type { Picture } from './NodesLayer'
 
-/** The card of the new picture being written, the editing tools on the edited picture, and the snap guides. */
+const ignore = () => undefined
+
+/** The cards of the new picture being written and of those being made, the editing tools on the edited picture, and the snap guides. */
 export function BarsLayer({
   store,
   draft,
-  ghost,
+  notMade,
+  making = [],
   drop,
   takes,
   changeDraft,
@@ -28,7 +31,9 @@ export function BarsLayer({
 }: {
   store: Store
   draft: Draft | null
-  ghost: Rect | null
+  notMade?: NotMade | undefined
+  /** The new pictures the kernel is asked for, each a card as it was written until its picture stands in its place. */
+  making?: readonly Draft[]
   drop: DropZones | null
   takes: string | null
   changeDraft(update: (d: Draft) => Draft): void
@@ -46,19 +51,36 @@ export function BarsLayer({
   const edited = editing ? byId.get(editing.node) : undefined
   return (
     <>
-      {draft && ghost && (
-        <DraftCard
-          store={store}
-          draft={draft}
-          rect={ghost}
-          drop={drop}
-          takes={takes}
-          change={changeDraft}
-          create={finishDraft}
-          cancel={cancelDraft}
-          leave={leaveDraft}
-          runKey={draftRun}
-        />
+      {/* By its place, which a draft keeps, one asked for stays the card it was, and so does one written on again. */}
+      {[...(draft ? [draft] : []), ...making].map((d) =>
+        d === draft ? (
+          <DraftCard
+            key={`${d.at.x} ${d.at.y}`}
+            store={store}
+            draft={d}
+            rect={draftRect(d)}
+            drop={drop}
+            takes={takes}
+            notMade={notMade}
+            change={changeDraft}
+            create={finishDraft}
+            cancel={cancelDraft}
+            leave={leaveDraft}
+            runKey={draftRun}
+          />
+        ) : (
+          <DraftCard
+            key={`${d.at.x} ${d.at.y}`}
+            store={store}
+            draft={d}
+            rect={draftRect(d)}
+            making
+            change={ignore}
+            create={ignore}
+            cancel={ignore}
+            leave={ignore}
+          />
+        ),
       )}
       {/* Held up to compare, or on a result pointed at in the panel, the picture shows without it. */}
       {editing && edited?.frame && !editing.look.held && !editing.look.peek && (
