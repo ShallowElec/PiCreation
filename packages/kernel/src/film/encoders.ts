@@ -31,10 +31,12 @@ export const VIDEO_ENCODERS: Record<ExportFormat, VideoEncoder[]> = {
       args: ['-quality', 'quality', '-rc', 'cqp', '-qp_i', '19', '-qp_p', '19', '-qp_b', '21', '-pix_fmt', 'yuv420p'],
     },
     { name: 'h264_mf', codec: 'H.264', args: ['-rate_control', 'quality', '-quality', '80', '-pix_fmt', 'nv12'] },
-    // Intel Macs have no constant quality, which FFmpeg refuses there. A Mac without the hardware, as a virtual machine
-    // is, still has Apple's encoder in software: older Macs do not play the AV1 that would come next.
-    { name: 'h264_videotoolbox', codec: 'H.264', args: ['-allow_sw', '1', '-q:v', '65', '-pix_fmt', 'yuv420p'] },
+    // Intel Macs have no constant quality, which FFmpeg refuses there.
+    { name: 'h264_videotoolbox', codec: 'H.264', args: ['-q:v', '65', '-pix_fmt', 'yuv420p'] },
     { name: 'libx264', codec: 'H.264', args: ['-crf', '18', '-pix_fmt', 'yuv420p'] },
+    // A Mac without the hardware, as a virtual machine may be, still has Apple's encoder in software, and older Macs do not
+    // play the AV1 that would come next. It has no constant quality either; the rate it picks by itself looks as good.
+    { name: 'h264_videotoolbox', codec: 'H.264', args: ['-allow_sw', '1', '-pix_fmt', 'yuv420p'] },
     { name: 'libsvtav1', codec: 'AV1', args: ['-preset', '8', '-crf', '20', '-pix_fmt', 'yuv420p'] },
   ],
   webm: [

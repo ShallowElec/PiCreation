@@ -107,8 +107,8 @@ async function makeFilms(folder, home) {
   const [width, height, fps] = [1280, 720, 24]
   const plain = ['-f', 'lavfi', '-i', `color=navy:s=${width}x${height}:r=${fps}:d=1`]
   const captioned = ['-vf', "subtitles=captions.srt:force_style='Fontsize=12.7,Bold=1,Outline=1'"]
-  for (const { name, codec, args, format } of has) {
-    const film = `${name}.${format}`
+  for (const [n, { name, codec, args, format }] of has.entries()) {
+    const film = `${n}-${name}.${format}`
     await run('ffmpeg', [...plain, ...captioned, '-c:v', name, ...args, film])
     const shown = ['-show_entries', 'stream=codec_name,width,height:format=duration', '-of', 'json']
     const { streams, format: file } = JSON.parse((await run('ffprobe', [...shown, film])).stdout)
