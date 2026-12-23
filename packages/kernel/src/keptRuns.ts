@@ -14,6 +14,7 @@ import type { Job, NamedPlaces } from './backend'
 import { writeAtomic } from './project'
 import { originSchema, type FailedRun, type RunOrigin } from './runs'
 import { inputSchema, recipeSchema, resultSchema, type Result } from './shared/image'
+import { costSchema } from './shared/steps'
 import { failedStepSchema } from './shared/steps'
 
 export interface KeptRun {
@@ -29,13 +30,15 @@ export interface KeptRun {
   sent?: true
 }
 
+const priceSchema = costSchema.extend({ tier: z.string(), per: z.enum(['run', 'second', 'megapixel', 'hour']) })
+
 const keptSchema = z.object({
   job: z.object({ node: z.string(), recipe: recipeSchema, ownPrompt: z.string().optional(), inputs: z.array(inputSchema) }),
   results: z.array(resultSchema),
   index: z.int().min(0),
   state: z.json().optional(),
   origin: originSchema.optional(),
-  named: z.record(z.string(), z.string()).optional(),
+  named: z.record(z.string(), z.object({ backend: z.string(), model: z.string(), prices: z.array(priceSchema).optional() })).optional(),
   sent: z.literal(true).optional(),
 })
 

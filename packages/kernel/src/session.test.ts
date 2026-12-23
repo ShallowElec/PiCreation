@@ -1955,12 +1955,16 @@ describe('Session', () => {
       'a run of kind %s keeps its edit steps to where its checks named as it was started',
       async (kind) => {
         let place = 'local'
-        const { session, id, idle } = await edited([step('t', FREE)], {}, { ...backends, named: () => ({ upscale: place }) })
+        const { session, id, idle } = await edited(
+          [step('t', FREE)],
+          {},
+          { ...backends, named: () => ({ upscale: { backend: place, model: 'm' } }) },
+        )
         if (kind === 'steps') session.runSteps(id)
         else session.generate([id])
         place = 'cloud'
         await idle()
-        expect(named).toEqual({ upscale: 'local' })
+        expect(named).toEqual({ upscale: { backend: 'local', model: 'm' } })
       },
     )
 

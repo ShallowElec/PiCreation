@@ -1823,6 +1823,34 @@ describe('Backends', () => {
       })
     })
 
+    const costs = (amount: number): Partial<ModelChoice> => ({ prices: [{ tier: 'standard', per: 'run', amount, currency: 'USD' }] })
+    it.each<[string, ModelChoice, ModelChoice, string]>([
+      ['has raised its price', { ...cut('c'), ...costs(0.02) }, { ...cut('c'), ...costs(0.04) }, '「云端」已涨价。重试约 US$0.04'],
+      [
+        'offers only a dearer model by now',
+        { ...cut('c'), ...costs(0.02) },
+        { ...cut('d'), ...costs(0.04) },
+        '「云端」原来的模型不能再抠图。重试将改用「D」，约 US$0.04',
+      ],
+      [
+        'offers only another model by now, whose price it does not list',
+        cut('c'),
+        cut('d'),
+        '「云端」原来的模型不能再抠图。重试将改用「D」，约 US$0.04',
+      ],
+      ['offers another model by now that costs no more', { ...cut('c'), ...costs(0.04) }, { ...cut('d'), ...costs(0.04) }, 'ran on D'],
+      ['offers the same model, whose price it does not list', cut('c'), cut('c'), 'ran on C'],
+    ])('a run whose check named a platform that %s', async (_, first, then, outcome) => {
+      const generate = async (_backend: string, r: GenerateRequest) => Promise.reject(new Error(`ran on ${r.model.toUpperCase()}`))
+      const backends = tasks(
+        { active: [r], local: [], cloud: [first] },
+        { generate, check: async () => ({ ok: true, cost: { amount: 0.04, currency: 'USD' } }) },
+      )
+      const named = backends.named(recipe, undefined)
+      backends.catalog('cloud', offers([then], { cloud: true }))
+      await expect(backends.task(call({ named }), '/nowhere', new AbortController().signal, () => {})).rejects.toThrow(outcome)
+    })
+
     it('a task is refused as offered by none, not as still to come, once a backend that never reported has dropped out', async () => {
       const backends = tasks({ active: [r], cloud: [] }, { check: vi.fn() })
       backends.catalog('local', null)
@@ -2079,7 +2107,7 @@ describe('Backends', () => {
         recipe,
         OWNER_ACCOUNT,
         undefined,
-        { 'instruct-edit': 'cloud' },
+        backends.named(recipe, OWNER),
         spec,
         codec,
         new AbortController().signal,

@@ -785,7 +785,7 @@ describe('EditSteps.run', () => {
   })
 
   it('makes its engine tasks and instruction edits where the checks of the run named as it was started', async () => {
-    const named = { 'remove-background': 'local', 'instruct-edit': 'cloud' }
+    const named = { 'remove-background': { backend: 'local', model: 'l' }, 'instruct-edit': { backend: 'cloud', model: 'c' } }
     const went: unknown[] = []
     const steps: EditSteps = editSteps(
       {

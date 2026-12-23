@@ -25,7 +25,9 @@ describe('KeptRuns.open', () => {
       results: [],
       index: 0,
       origin: { actor: 'user:tok', account: 'ann', accountName: 'Ann' },
-      named: { 'remove-background': 'local' },
+      named: {
+        'remove-background': { backend: 'cloud', model: 'c', prices: [{ tier: 'high', per: 'run', amount: 0.04, currency: 'USD' }] },
+      },
     }
     const file = join(dir, 'runs.json')
     await writeFile(file, JSON.stringify([run, { job: { node: 'b' }, index: -1 }]))

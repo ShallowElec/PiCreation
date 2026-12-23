@@ -23,6 +23,7 @@ import {
   type ModelChoice,
   type ModelField,
   type Output,
+  type Price,
   type Progress,
   recipeFieldProblem,
   type RequestDescription,
@@ -100,8 +101,8 @@ export interface Job {
   account?: string
 }
 
-/** By task, the backend that takes it where nobody chose a model for it (`Backends.named`). */
-export type NamedPlaces = Record<string, string>
+/** By task, the backend that takes it where nobody chose a model for it, on which model, at what price (`Backends.named`). */
+export type NamedPlaces = Record<string, { backend: string; model: string; prices?: Price[] }>
 
 /**
  * One engine task, such as cutting a picture's subject out: what to do, the files it works on and the size of what it
@@ -114,7 +115,8 @@ export interface TaskCall {
   model?: string
   /**
    * What the checks named as the run this is of was started. A run goes where its check said: where another backend has
-   * to take the task by now, one that costs money is refused, with why and its price. Left out for a check of the person's.
+   * to take the task by now, or the one named asks more, what costs money is refused, with why and its price. Left out
+   * for a check of the person's.
    */
   named?: NamedPlaces
   /** What it makes; a picture unless said. */
@@ -254,6 +256,13 @@ interface Ready {
   catalog: BackendCatalog
   calls: BackendCalls
   credentials: Credentials
+}
+
+/** Whether `model` may cost more than what a check named: at a price higher than its, or at one of the two not known. */
+function mayCostMore(model: ModelChoice, was: NamedPlaces[string]): boolean {
+  if (!model.prices?.length || !was.prices?.length) return model.id !== was.model || !!model.prices?.length
+  const above = (p: Price) => (q: Price) => q.tier === p.tier && q.per === p.per && q.currency === p.currency && q.amount >= p.amount
+  return !model.prices.every((p) => was.prices!.some(above(p)))
 }
 
 /** What a task goes to, and what kept a backend tried before it from taking the task, if one could have. */
@@ -1513,7 +1522,9 @@ export class Backends {
     return Object.fromEntries(
       [...tasks].flatMap((task) => {
         const chosen = this.#choose({ task, recipe, width: 0, height: 0, ...(account === undefined ? {} : { account }) })
-        return typeof chosen === 'string' ? [] : [[task, chosen.ready.backend]]
+        if (typeof chosen === 'string') return []
+        const { id, prices } = chosen.model
+        return [[task, { backend: chosen.ready.backend, model: id, ...(prices ? { prices } : {}) }]]
       }),
     )
   }
@@ -1809,7 +1820,7 @@ export class Backends {
     let starting = this.starting()
     for (const [backend, id] of tries) {
       const catalog = backend === undefined ? undefined : this.#catalogs.get(backend)
-      if (id === undefined && catalog?.cloud && starting && call.named?.[call.task] !== backend) break
+      if (id === undefined && catalog?.cloud && starting && call.named?.[call.task]?.backend !== backend) break
       const model = able(backend, id)
       if (!backend || !catalog || !model) continue
       const why = (reason: string) => `「${this.#declared.find((d) => d.id === backend)?.name ?? backend}」能${verb}：${reason}`
@@ -1844,19 +1855,23 @@ export class Backends {
     return chosen
   }
 
-  /** Whether `chosen` costs money and is neither where the run's check named nor what the person chose. */
+  /** Whether `chosen` costs money, and is neither what the person chose nor where the run's check named at its price. */
   #unasked({ task, model: asked, named }: TaskCall, { ready, model }: Chosen): boolean {
     const paid = ready.catalog.cloud || this.#billed(ready.backend) || !!model.prices?.length
-    return paid && !asked && named !== undefined && named[task] !== ready.backend
+    const was = named?.[task]
+    return paid && !asked && named !== undefined && (was?.backend !== ready.backend || mayCostMore(model, was))
   }
 
   /** Why a run does not go on to `chosen`, `unasked` for: why what its check named cannot do it, and what trying again costs. */
-  #refusal({ task, named }: TaskCall, { ready, blocked }: Chosen, { cost }: CheckResult): string {
-    const nameOf = (id: string) => this.#declared.find((d) => d.id === id)?.name ?? id
+  #refusal({ task, named }: TaskCall, { ready, model, blocked }: Chosen, { cost }: CheckResult): string {
+    const nameOf = (id: string) => `「${this.#declared.find((d) => d.id === id)?.name ?? id}」`
     const verb = capabilityVerb(task)
     const was = named?.[task]
-    const why = blocked ?? (was === undefined ? `没有能${verb}的本机模型` : `「${nameOf(was)}」不能再${verb}`)
-    return `${why}。重试将改用「${nameOf(ready.backend)}」，${cost ? `约 ${money(cost)}` : '按其价格计费'}`
+    const price = cost ? `约 ${money(cost)}` : '按其价格计费'
+    if (was?.backend === ready.backend && was.model === model.id) return `${nameOf(was.backend)}已涨价。重试${price}`
+    if (was?.backend === ready.backend) return `${nameOf(was.backend)}原来的模型不能再${verb}。重试将改用「${model.name}」，${price}`
+    const why = blocked ?? (was === undefined ? `没有能${verb}的本机模型` : `${nameOf(was.backend)}不能再${verb}`)
+    return `${why}。重试将改用${nameOf(ready.backend)}，${price}`
   }
 
   /** Whether `backend` is a machine's that is paid for by the time. */
