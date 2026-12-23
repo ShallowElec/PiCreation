@@ -35,6 +35,7 @@ import { AgentsButton } from './AgentsButton'
 import { BillingPills } from './BillingPill'
 import { openSharing } from './ExportCard'
 import { LibraryPanel } from './LibraryPanel'
+import { PanelButton } from './PanelButton'
 import { QueuePill } from './QueuePill'
 import { Reveal } from './Reveal'
 import { ServerStatus } from './ServerStatus'
@@ -423,14 +424,13 @@ function PeopleSide({ store, film }: { store: Store; film: OpenFilm }) {
       <BillingPills store={store} />
       <ServerStatus store={store} />
       <QueuePill store={store} film={film} />
-      <button
-        type="button"
-        className={library ? 'home-nav-btn lit' : 'home-nav-btn'}
+      <PanelButton
+        open={library}
+        set={(open) => openPanel(store, 'left', open)}
+        className="home-nav-btn"
         aria-label="设定与素材"
         aria-description={lacking ? `${lacking} 项缺参考图` : undefined}
-        aria-expanded={library}
         data-tip={[...(tight ? ['设定与素材'] : []), ...(lacking ? [`${lacking} 项缺参考图`] : [])].join('：') || undefined}
-        onClick={() => openPanel(store, 'left', !library)}
       >
         <icon.Book />
         <span className="wide-word">设定与素材</span>
@@ -439,7 +439,7 @@ function PeopleSide({ store, film }: { store: Store; film: OpenFilm }) {
             {lacking}
           </Chip>
         )}
-      </button>
+      </PanelButton>
       <AgentsButton store={store} tight={tight} />
     </div>
   )

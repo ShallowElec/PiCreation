@@ -485,6 +485,16 @@ it.each<[string, { x: number; y: number } | null, string | undefined]>([
   expect(shown.focused()).toBe(focused)
 })
 
+it('without a shot offers only what works then, adding one with the page’s one bright button', () => {
+  draftHarness.initial = { title: '', script: '灯塔亮起', shots: [] }
+  const store = storyStore()
+  store.set({ workspace: 'board' })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  const bright = shown.tagged('button').flatMap(({ class: look }, i) => (look?.includes('primary') ? [shown.said()[i]] : []))
+  // The first is the view's menu, which is hidden.
+  expect([shown.said().slice(1), bright]).toEqual([['导入分镜', '添加镜头', '添加镜头', '回到剧本'], ['添加镜头']])
+})
+
 it('selects the shot whose row is pressed, whose 详情 then closes and opens the panel at the right', async () => {
   draftHarness.initial = { title: '', script: '', shots: ['s1', 's2'].map((id) => ({ ...makeShot({ action: id }), id })) }
   const store = storyStore()

@@ -130,8 +130,7 @@
 }
 
 .story-btn.quiet:hover:not(:disabled),
-.story-btn.quiet.active,
-.story-btn.active {
+.story-btn.quiet.active {
   background: var(--sr-s2);
   color: var(--sr-t1);
 }

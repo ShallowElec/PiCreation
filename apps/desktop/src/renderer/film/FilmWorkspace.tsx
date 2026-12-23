@@ -4,6 +4,7 @@ import { activeCut, activeEpisode, filmId, replaceEpisode, reviewFrame, type Epi
 import { pictureLength, sourceSchema, type Cut, type FilmSource, type FilmClip, type SoundClip } from '@picreation/kernel/shared/timeline'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type PointerEvent, type DragEvent } from 'react'
 import { api, randomId } from '../bridge'
+import { PanelButton } from '../chrome/PanelButton'
 import { SidePanel } from '../chrome/SidePanel'
 import * as icon from '../icons'
 import { held } from '../modal'
@@ -203,7 +204,8 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     setAsked('inspector')
     openPanel(store, 'right', false)
   }
-  const toggle = (section: Panel) => (panel === section ? closeSide() : show(section))
+  /** What the button of a section of the panel at the right carries. */
+  const opens = (section: Panel) => ({ open: panel === section, set: (open: boolean) => (open ? show(section) : closeSide()) })
   const saveAs = () => {
     if (readOnly) return
     const copy = { ...cut, id: randomId(), name: '剪辑 ' + (episode.cuts.length + 1) }
@@ -462,24 +464,22 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
           </select>
         )}
         <span className="film-spacer" />
-        <button
-          type="button"
-          className="film-tool"
-          aria-label="剪辑设置"
-          aria-pressed={panel === 'settings'}
-          onClick={() => toggle('settings')}
-        >
+        <PanelButton className="film-tool" aria-label="剪辑设置" {...opens('settings')}>
           {cut.width} × {cut.height} · {cut.fps} fps <icon.Settings />
-        </button>
-        <button className="film-tool" type="button" aria-pressed={panel === 'versions'} onClick={() => toggle('versions')}>
+        </PanelButton>
+        <PanelButton className="film-tool" {...opens('versions')}>
           版本与审阅{reviewCount > 0 && <b>{reviewCount}</b>}
-        </button>
+        </PanelButton>
         {own && <ExportButton store={store} readOnly={readOnly} empty={!length} onOpen={() => void showExport()} />}
-        {!side && (
-          <icon.IconButton label="展开检视器" onClick={() => show('inspector')}>
-            <icon.SidePanel />
-          </icon.IconButton>
-        )}
+        <PanelButton
+          className="icon-button"
+          aria-label="检视器"
+          data-tip={selected ? '检视器' : '先在时间线上选择片段'}
+          disabled={!selected}
+          {...opens('inspector')}
+        >
+          <icon.SidePanel />
+        </PanelButton>
       </div>
       <div className="film-upper">
         {library && (

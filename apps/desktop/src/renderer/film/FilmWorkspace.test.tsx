@@ -265,12 +265,12 @@ it('has one panel at the right: the clip selected, the settings of the cut with 
   const { shown } = cutPage('s3')
   const panels = () => shown.tagged('aside').map((aside) => aside['aria-label'])
   const seen = [panels()]
-  for (const press of ['版本与审阅', '关闭版本与审阅', '展开检视器', '剪辑设置']) {
+  for (const press of ['版本与审阅', '关闭版本与审阅', '检视器', '剪辑设置']) {
     await shown.click(press)
     seen.push(panels())
   }
   await shown.click('关闭剪辑设置')
-  await shown.click('展开检视器')
+  await shown.click('检视器')
   await shown.fire('pointerdown', 'film-lane')
   expect([...seen, panels()]).toEqual([['检视器'], ['版本与审阅'], [], ['检视器'], ['剪辑设置'], ['剪辑设置']])
 })

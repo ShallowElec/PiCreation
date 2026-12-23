@@ -33,8 +33,8 @@ const onWindow = vi.hoisted(() => {
 vi.mock('./ShotPanel', () => ({ ShotPanel: () => <section aria-label="镜头版本" /> }))
 afterEach(() => vi.restoreAllMocks())
 
-/** 分镜 or 剪辑 of the shots s1 and s2, each cut in, with s1 selected. */
-function filmPage(workspace: 'board' | 'edit') {
+/** 剧本, 分镜 or 剪辑 of the shots s1 and s2, each cut in, with s1 selected, under the pages' header. */
+function filmPage(workspace: 'script' | 'board' | 'edit') {
   vi.spyOn(api, 'listProjects').mockResolvedValue([])
   const episode = emptyEpisode('episode', '第 1 集')
   episode.story.shots = ['s1', 's2'].map((id) => ({ ...newShot({ action: id }), id }))
@@ -61,7 +61,7 @@ function filmPage(workspace: 'board' | 'edit') {
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   store.set({ workspace, focusShot: 's1' })
-  const page = mount(workspace === 'board' ? <StoryEditor store={store} mode="board" /> : <FilmWorkspace store={store} />)
+  const page = mount(workspace === 'edit' ? <FilmWorkspace store={store} /> : <StoryEditor store={store} mode={workspace} />)
   /** Presses `key` with the focus in what has class `at`, heard as in a browser until something stops it. */
   const press = async (key: string, at: string) => {
     let stopped = false
@@ -117,6 +117,26 @@ it.each<[string, 'board' | 'edit', string[], string, string[][]]>([
   }
   expect(shown).toEqual(seen)
   expect(store.state).toMatchObject({ workspace, focusShot: 's1' })
+})
+
+it.each<['script' | 'board' | 'edit', string]>([
+  ['script', '版本与建议'],
+  ['script', '导入分镜'],
+  ['board', '镜头详情'],
+  ['board', '详情'],
+  ['edit', '检视器'],
+  ['edit', '剪辑设置'],
+  ['edit', '版本与审阅'],
+])('on %s, %s shows whether what it opens is open, and closes it by a second press and by Escape on it', async (workspace, button) => {
+  const { store, page, press } = filmPage(workspace)
+  await page.settle(() => openPanel(store, 'right', false))
+  const isOpen = () => page.tagged('button')[page.said().indexOf(button)]?.['aria-expanded']
+  const seen = [isOpen()]
+  for (const act of [() => page.click(button), () => page.click(button), () => page.click(button), () => press('Escape', button)]) {
+    await act()
+    seen.push(isOpen())
+  }
+  expect(seen).toEqual([false, true, false, true, false])
 })
 
 it.each(['镜头 2 更多操作', '选片'])('a press on a row while %s is open closes that and selects the row', async (opened) => {

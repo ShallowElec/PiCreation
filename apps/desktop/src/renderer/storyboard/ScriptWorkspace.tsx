@@ -6,6 +6,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { OpenFilm } from '@picreation/kernel/shared/film'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { PanelButton } from '../chrome/PanelButton'
 import * as icon from '../icons'
 import type { StoryDraft, StoryShot } from './draft'
 import { findSourceRange, isSourceChanged, resolveShotMedia, shotDisplayNumber, shotRefStatus, ShotThumbImage } from './StoryEditor'
@@ -275,15 +276,10 @@ export function ScriptWorkspace({
               <span>复制指令</span>
             </button>
             {mayEdit && (
-              <button
-                type="button"
-                className={importOpen ? 'story-btn sm active' : 'story-btn sm'}
-                aria-expanded={importOpen}
-                onClick={onToggleImport}
-              >
+              <PanelButton className="story-btn sm" open={importOpen} set={onToggleImport}>
                 <icon.Import />
                 <span>导入分镜</span>
-              </button>
+              </PanelButton>
             )}
             {tools}
           </div>

@@ -174,7 +174,7 @@ it('× closes the details of a shot on 分镜, which stays selected, and the hea
   const shown = mount(<Page store={store} />)
   const details = () => [shown.headings().includes('镜头 2'), ...pages.board.selected(shown, store)]
   const seen = [details()]
-  for (const press of ['关闭镜头详情', '展开镜头详情']) {
+  for (const press of ['关闭镜头详情', '镜头详情']) {
     await shown.click(press)
     seen.push(details())
   }

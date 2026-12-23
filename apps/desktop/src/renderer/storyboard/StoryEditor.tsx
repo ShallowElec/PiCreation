@@ -15,6 +15,7 @@ import { toWorld } from '../canvas/camera'
 import type { View } from '../canvas/view'
 import { useFilm } from '../film/project'
 import { ProjectTools, SaveProblem } from '../film/ProjectTools'
+import { PanelButton } from '../chrome/PanelButton'
 import { agentAccessLabel, listAgentTokens } from '../chrome/settings/ExternalAgents'
 import { shotSettings } from '../film/shotMedia'
 import { StoryHistory } from '../film/StoryHistory'
@@ -584,16 +585,11 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   const drafts = episode.suggestions?.length ?? 0
   const tools =
     mode === 'script' ? (
-      <button
-        type="button"
-        className={side ? 'story-btn sm active' : 'story-btn sm'}
-        aria-expanded={side}
-        onClick={() => openPanel(store, 'right', !side)}
-      >
+      <PanelButton className="story-btn sm" open={side} set={(open) => openPanel(store, 'right', open)}>
         <icon.Clock />
         <span>版本与建议</span>
         {drafts > 0 && <b>{drafts}</b>}
-      </button>
+      </PanelButton>
     ) : (
       <ProjectTools store={store} editor={records} story={plan} {...(shotId ? { shotId } : {})} />
     )

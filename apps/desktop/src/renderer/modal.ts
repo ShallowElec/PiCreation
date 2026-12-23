@@ -122,7 +122,7 @@ export function useDismiss(inside: (target: Node) => boolean, close: () => void,
   }, [name, on])
 }
 
-/** For a panel beside a page: Escape with the focus in it closes it, once nothing is open over the page. */
+/** For a panel beside a page: Escape with the focus in it, or on its button, closes it, once nothing is open over the page. */
 export const closesOnEscape = (close: () => void) => (e: KeyEvent) => {
   if (e.key !== 'Escape' || e.nativeEvent.isComposing || held()) return
   // The canvas would let go of what is selected as well.

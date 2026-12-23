@@ -7,6 +7,7 @@ import type { ProjectDocument } from '@picreation/core'
 import type { OpenFilm } from '@picreation/kernel/shared/film'
 import { useCallback, useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { Flyout } from '../chrome/Flyout'
+import { PanelButton } from '../chrome/PanelButton'
 import { SidePanel } from '../chrome/SidePanel'
 import { Item } from '../chrome/ViewMenu'
 import * as icon from '../icons'
@@ -143,6 +144,8 @@ export function BoardWorkspace({
   const closeViewMenu = useCallback(() => setViewMenuOpen(false), [])
   const closeShotMenu = useCallback(() => setMenuShotId(null), [])
 
+  /** Without a shot the head has nothing to show, choose or put on the canvas, and the page's one bright button adds one. */
+  const any = plan.shots.length > 0
   const editable = mayEdit && !applying
   const canReorder = editable && filter === 'all'
   const linkedCount = plan.shots.filter((shot) => Boolean(linked(shot.id))).length
@@ -378,6 +381,16 @@ export function BoardWorkspace({
     onDetail(true)
   }
 
+  const renderDetailButton = (shot: StoryShot) => (
+    <PanelButton
+      className="story-btn xs quiet"
+      open={detailOpen && shot.id === detailShot?.id}
+      set={(open) => (open ? showDetail(shot.id) : onDetail(false))}
+    >
+      详情
+    </PanelButton>
+  )
+
   const shotProps = (shot: StoryShot, index: number) => ({
     ref: shot.id === detailShotId ? selectedRef : undefined,
     onClick: () => onSelectDetail(shot.id),
@@ -481,14 +494,7 @@ export function BoardWorkspace({
           </div>
           <div className="board-row-end">
             {shot.duration.trim() && <span className="sec-quiet mono">{formatDuration(shot.duration)}</span>}
-            <button
-              type="button"
-              className={selected && detailOpen ? 'story-btn xs quiet active' : 'story-btn xs quiet'}
-              aria-pressed={selected && detailOpen}
-              onClick={() => (selected && detailOpen ? onDetail(false) : showDetail(shot.id))}
-            >
-              详情
-            </button>
+            {renderDetailButton(shot)}
             {renderShotMenu(shot, index)}
           </div>
         </div>
@@ -509,14 +515,7 @@ export function BoardWorkspace({
           <span className="board-num mono">{num}</span>
           <div className="story-inline-row">
             {shot.duration.trim() && <span className="sec-quiet mono">{formatDuration(shot.duration)}</span>}
-            <button
-              type="button"
-              className={selected && detailOpen ? 'story-btn xs quiet active' : 'story-btn xs quiet'}
-              aria-pressed={selected && detailOpen}
-              onClick={() => (selected && detailOpen ? onDetail(false) : showDetail(shot.id))}
-            >
-              详情
-            </button>
+            {renderDetailButton(shot)}
             {renderShotMenu(shot, index)}
           </div>
         </header>
@@ -558,14 +557,7 @@ export function BoardWorkspace({
           <span className="board-num mono">{num}</span>
           <div className="story-inline-row">
             {shot.duration.trim() && <span className="sec-quiet mono">{formatDuration(shot.duration)}</span>}
-            <button
-              type="button"
-              className={selected && detailOpen ? 'story-btn xs quiet active' : 'story-btn xs quiet'}
-              aria-pressed={selected && detailOpen}
-              onClick={() => (selected && detailOpen ? onDetail(false) : showDetail(shot.id))}
-            >
-              详情
-            </button>
+            {renderDetailButton(shot)}
           </div>
         </header>
         {!hideStills && renderThumb(shot, index)}
@@ -878,7 +870,7 @@ export function BoardWorkspace({
             </div>
 
             <div className="board-actions">
-              <div className="board-view-wrap">
+              <div className="board-view-wrap" hidden={!any}>
                 <button
                   type="button"
                   className={viewDirty ? 'story-btn sm warn' : 'story-btn sm'}
@@ -964,15 +956,10 @@ export function BoardWorkspace({
               </div>
 
               {mayEdit && (
-                <button
-                  type="button"
-                  className={importOpen ? 'story-btn sm active' : 'story-btn sm'}
-                  aria-expanded={importOpen}
-                  onClick={onToggleImport}
-                >
+                <PanelButton className="story-btn sm" open={importOpen} set={onToggleImport}>
                   <icon.Import />
                   <span>导入分镜</span>
-                </button>
+                </PanelButton>
               )}
 
               {mayEdit && (
@@ -982,27 +969,22 @@ export function BoardWorkspace({
                 </button>
               )}
 
-              {tools}
+              {any && tools}
 
-              {plan.shots.length > 0 && unlinkedCount === 0 ? (
+              {!any ? null : unlinkedCount === 0 ? (
                 <button type="button" className="story-btn sm primary" onClick={onLocateAllCanvas}>
                   定位到画布
                 </button>
               ) : (
-                <button
-                  type="button"
-                  className="story-btn sm primary"
-                  disabled={!mayEdit || applying || plan.shots.length === 0}
-                  onClick={onApply}
-                >
+                <button type="button" className="story-btn sm primary" disabled={!mayEdit || applying} onClick={onApply}>
                   {applying ? '添加中…' : linkedCount > 0 ? `添加其余 ${unlinkedCount} 镜` : '添加到画布'}
                 </button>
               )}
 
-              {!detailOpen && plan.shots.length > 0 && (
-                <icon.IconButton label="展开镜头详情" onClick={() => onDetail(true)}>
+              {any && (
+                <PanelButton className="icon-button" open={detailOpen} set={onDetail} aria-label="镜头详情" data-tip="镜头详情">
                   <icon.SidePanel />
-                </icon.IconButton>
+                </PanelButton>
               )}
             </div>
           </header>
@@ -1031,7 +1013,7 @@ export function BoardWorkspace({
             </section>
           )}
 
-          {plan.shots.length === 0 ? (
+          {!any ? (
             <Card className="ui-empty">
               <h3>还没有镜头</h3>
               <p>手动添加镜头，或在剧本页选中文字添加</p>
@@ -1147,7 +1129,7 @@ export function BoardWorkspace({
         </section>
       </div>
 
-      {detailOpen && plan.shots.length > 0 && renderDetailPanel()}
+      {detailOpen && any && renderDetailPanel()}
     </main>
   )
 }
