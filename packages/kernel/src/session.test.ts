@@ -118,6 +118,7 @@ const backends: SessionBackends = {
       const { width, height, count, seed } = job.recipe
       if (width * height > 4e6) throw new Error('显存不足')
       for (let i = hooks.from?.index ?? 0; i < count; i++) {
+        hooks.signal.throwIfAborted()
         const file = join(dir, `made-${i}.png`)
         await writeFile(file, Uint8Array.of(0x89, 0x50, 0x4e, 0x47, i, Math.random() * 255))
         await hooks.made(i, {
@@ -440,6 +441,32 @@ describe('Session', () => {
     session.generate([a, b])
     expect(session.runs.states().map((r) => r.state)).toEqual(['running', state])
     await idle()
+  })
+
+  it.each([
+    ['fails', ['已生成 2 张，第 3 张失败：余额不足']],
+    ['is cancelled', []],
+  ])('leaves on the picture the two results paid for when the third of four %s', async (what, says) => {
+    const third = Promise.withResolvers<void>()
+    const { session, create, idle } = await open(APP_NODE_TYPES, {
+      ...backends,
+      runner: () => ({
+        generate: async (job, hooks) => {
+          await backends.runner(() => null).generate({ ...job, recipe: { ...job.recipe, count: 2 } }, hooks)
+          third.resolve()
+          if (what === 'fails') throw new Error('余额不足')
+          await new Promise((_, reject) => hooks.signal.addEventListener('abort', () => reject(new Error('cancelled'))))
+        },
+      }),
+    })
+    const id = create(params({ model: 'cloud', count: 4 }))
+    session.runs.start([id])
+    await third.promise
+    if (what === 'is cancelled') session.runs.cancel(id)
+    await idle()
+    expect(readImage(session.bus.document.nodes[id])?.results).toHaveLength(2)
+    expect(session.ledger.total()).toEqual([yuan(0.4)])
+    expect(session.runs.states().map((r) => r.state === 'failed' && r.message)).toEqual(says)
   })
 
   async function cancellingCloud(checkable = false, storageFailure = false) {
@@ -1553,8 +1580,8 @@ describe('Session', () => {
     session.runs.start([b], 'generate', { actor: 'user:b', account: 'b' })
     session.cancelAccount('a')
     await idle()
-    expect(readImage(session.bus.document.nodes[b])?.results).toHaveLength(2)
-    expect([a1, a2].map((node) => readImage(session.bus.document.nodes[node])?.results)).toEqual([[], []])
+    // The one under way had made the first of its two.
+    expect([a1, a2, b].map((node) => readImage(session.bus.document.nodes[node])?.results.length)).toEqual([1, 0, 2])
   })
 
   it('tells the backends a job’s models were used once for each request whose results it kept, and not for a failed one', async () => {

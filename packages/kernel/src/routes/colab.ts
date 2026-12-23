@@ -133,7 +133,8 @@ export function colabRoutes({ current, emit, prefs, dataDir, logs, machinePrefer
           })
           progress({ fraction: 0.95, phase: '保存图片' })
           const made = await colabResult(session, job, image, version, started)
-          session.finishGeneration({ job, results: [made] }, signal)
+          signal.throwIfAborted()
+          session.finishGeneration({ job, results: [made] })
         } finally {
           active = undefined
           changed()

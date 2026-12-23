@@ -858,7 +858,7 @@ export class Session {
     for (const kept of this.#kept.list()) {
       if (kept.sent && kept.state === undefined) {
         const { node } = kept.job
-        if (kept.results.length) this.finishGeneration(kept, new AbortController().signal)
+        if (kept.results.length) this.finishGeneration(kept)
         this.#kept.forget((n) => n !== node).catch(this.#keepError)
         // Every request was made, so its picture is whole: what was cut off came after, its edit steps, which stay out of
         // date for the card's generate button to run. Making the picture again would spend its time and money twice.
@@ -1069,10 +1069,17 @@ export class Session {
             if (spent) this.runs.spent(run, spent)
           },
         })
+      } catch (error) {
+        // What the requests before it made was paid for, so it stays when a later one fails or is cancelled.
+        if (!kept.results.length || !this.finishGeneration(kept) || signal.aborted) throw error
+        const { message, fixes = [], code } = error as Partial<RunFailure> & Error
+        const unit = kept.job.recipe.output === 'image' ? '张' : '个'
+        const said = `已生成 ${kept.results.length} ${unit}，第 ${kept.index + 1} ${unit}失败：${message}`
+        throw new RunFailure(said, fixes, undefined, code)
       } finally {
         await watch?.finish()
       }
-      if (!this.finishGeneration(kept, signal)) return
+      if (!this.finishGeneration(kept) || signal.aborted) return
       const chain = this.#staleChain(kept.job.node)
       // Sound has no edit steps, and a picture with none on has nothing more to run.
       if (typeof chain === 'string' || !chain.steps.length) return
@@ -1357,12 +1364,12 @@ export class Session {
   }
 
   /**
-   * Adds what a run made to its node, and counts it for the turn that started the run; whether it did. Cancelled
-   * meanwhile, or the node was deleted: the files stay in assets/ unused, and the turn made nothing.
+   * Adds what a run made to its node, and counts it for the turn that started the run; whether it did. When the node was
+   * deleted meanwhile the files stay in assets/ unused, and the turn made nothing.
    */
-  finishGeneration({ job, results, origin }: Pick<KeptRun, 'job' | 'results' | 'origin'>, signal: AbortSignal): boolean {
+  finishGeneration({ job, results, origin }: Pick<KeptRun, 'job' | 'results' | 'origin'>): boolean {
     const p = readImage(this.bus.document.nodes[job.node])
-    if (signal.aborted || this.#closed || !p) return false
+    if (this.#closed || !p) return false
     // A picture the same as one the node has, as a fixed seed makes again, is that one: shown, but not listed twice.
     const listed = [...p.results]
     let current: number | undefined
