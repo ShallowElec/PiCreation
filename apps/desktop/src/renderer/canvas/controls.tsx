@@ -40,8 +40,8 @@ function useCommitOnLeave<T>(draft: T, value: T, onCommit: (v: T) => void): void
  * Text that grows with what is written and sends it when the user leaves it. With `onSubmit`, Enter submits (after
  * sending) and Shift+Enter starts a new line. It takes the keys as it mounts with `autoFocus`, and each time `focus`
  * turns true, or into another word, once mounted. `onDraft` hears each change as it is written, before any is sent.
- * What others make of the text meanwhile takes nothing away from what is being written: `onCommit` is also given what
- * the text was as the person began.
+ * What others make of the text meanwhile takes nothing away from what is being written: both are also given what the
+ * text was as the person began.
  */
 export function Text({
   value,
@@ -63,7 +63,7 @@ export function Text({
   focus?: boolean | string
   className?: string
   onCommit: (v: string, was: string) => void
-  onDraft?: (v: string) => void
+  onDraft?: (v: string, was: string) => void
   onSubmit?: (v: string) => void
   onEscape?: () => void
 }) {
@@ -103,8 +103,9 @@ export function Text({
       // Descriptions mix Chinese, English and names a spelling dictionary does not know, so it would mark most words.
       spellCheck={false}
       onChange={(e) => {
-        setTyped({ draft: e.target.value, was: typed?.was ?? value })
-        onDraft?.(e.target.value)
+        const was = typed?.was ?? value
+        setTyped({ draft: e.target.value, was })
+        onDraft?.(e.target.value, was)
       }}
       onBlur={commit}
       onKeyDown={(e) => {

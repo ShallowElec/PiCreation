@@ -4,6 +4,7 @@ import { TEXT } from '@picreation/kernel/shared/text'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { anyArgs, openProject } from '../fakeProject'
+import { PromptField } from '../canvas/CardControls'
 import { mount } from '../fakeDom'
 import { resumeEdits, useFilm, type FilmEditor } from '../film/project'
 import { loadPage } from '../reload'
@@ -143,6 +144,24 @@ it.each([
   page.editor().answer('mine', page.editor().asked)
   await page.pass()
   expect([page.kept().prompt, page.editor().status]).toEqual(['灯塔灭了，船来了', 'saved'])
+})
+
+it('asks nothing of a prompt written after another changed it, though words were typed and put back before', async () => {
+  const page = open()
+  const prompt = () => {
+    const { recipe } = page.store.state.doc.nodes['p']!.params as ImageParams
+    return <PromptField store={page.store} id="p" recipe={recipe!} />
+  }
+  const field = mount(prompt())
+  await field.type('描述你想要的画面，回车生成', `${PROMPT}！`)
+  await field.type('描述你想要的画面，回车生成', PROMPT)
+  await field.fire('focusout', 'card2d-field')
+  page.theirs({ prompt: '海' })
+  field.show(prompt())
+  await field.type('描述你想要的画面，回车生成', '海风')
+  await field.fire('focusout', 'card2d-field')
+  await page.pass()
+  expect([page.kept().prompt, page.editor().status]).toEqual(['海风', 'saved'])
 })
 
 it('shows what the project has again once that refuses a change, whose words stay to be copied', async () => {

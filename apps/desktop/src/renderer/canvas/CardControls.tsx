@@ -610,8 +610,8 @@ export function PromptField({
   const shot = useStore(store, (s) => promptOf(s.doc, id, { ...recipe, prompt: '' }).text)
   const [typed, setTyped] = useState(text)
   useEffect(() => setTyped(text), [text])
-  /** The picture's own prompt as the person began to write: none while it follows its shot. */
-  const began = useRef<string>(undefined)
+  /** What the field showed as the person began to write, and the picture's own prompt then: none while it follows its shot. */
+  const began = useRef<{ text: string; prompt: string }>(undefined)
   const editing = useRef<State['promptDraft']>(null)
   useEffect(
     () => () => {
@@ -619,8 +619,8 @@ export function PromptField({
     },
     [store, id, text],
   )
-  const change = (written: string) => {
-    began.current ??= recipe.prompt
+  const change = (written: string, was: string) => {
+    if (began.current?.text !== was) began.current = { text: was, prompt: recipe.prompt }
     const next = written.trim() ? written : shot
     if (line) setTyped(next)
     if (!promptSource(store.state.doc, id)) return
@@ -628,7 +628,7 @@ export function PromptField({
     store.set({ promptDraft: editing.current })
   }
   const commit = (prompt: string) => {
-    act.setRecipe(store, id, { prompt }, { prompt: began.current ?? recipe.prompt })
+    act.setRecipe(store, id, { prompt }, { prompt: began.current?.prompt ?? recipe.prompt })
     began.current = undefined
     if (editing.current && editing.current === store.state.promptDraft) store.set({ promptDraft: null })
   }
