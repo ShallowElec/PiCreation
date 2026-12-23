@@ -21,6 +21,9 @@ const PARTS = ['', '-wal', '-shm']
 /** How many statements are kept ready: searches differ in their words and filters, so there is no end to theirs. */
 const PREPARED = 200
 
+/** What a person is told when the disk is full. */
+export const NO_ROOM = '磁盘空间不足，腾出空间后重试'
+
 /** What makes the tables, a step per version: an index of version n still needs the steps from n on. */
 export const VERSIONS: readonly string[] = [
   `
@@ -85,6 +88,8 @@ export const VERSIONS: readonly string[] = [
     -- that was said of it when the file turns up again, whose name it then takes if its own is empty.
     gone INTEGER,
     name TEXT NOT NULL,
+    -- Whether the person gave it that name, rather than its file.
+    named INTEGER NOT NULL DEFAULT 0,
     -- What it is sorted by among names (\`sortKey\`).
     by_name TEXT NOT NULL DEFAULT '',
     note TEXT NOT NULL DEFAULT '',
@@ -384,6 +389,8 @@ export class MaterialsIndex {
         this.#doubt = 'failed'
         this.#o.damaged()
       }
+      // SQLITE_FULL. Nothing is wrong with what was to be written.
+      if ((((error as { errcode?: number }).errcode ?? 0) & 0xff) === 13) throw new KernelError('unavailable', NO_ROOM, { cause: error })
       throw error
     }
   }
@@ -404,16 +411,18 @@ export class MaterialsIndex {
   /** Does `work` whole or not at all; within another, as a part of it. */
   transaction<T>(work: () => T): T {
     if (this.#db.isTransaction) return work()
-    this.#db.exec('BEGIN IMMEDIATE')
-    try {
-      const done = work()
-      this.#db.exec('COMMIT')
-      return done
-    } catch (error) {
-      // SQLite has rolled back by itself where the disk is full, for one.
-      if (this.#db.isTransaction) this.#db.exec('ROLLBACK')
-      throw error
-    }
+    return this.#watched(() => {
+      this.#db.exec('BEGIN IMMEDIATE')
+      try {
+        const done = work()
+        this.#db.exec('COMMIT')
+        return done
+      } catch (error) {
+        // SQLite has rolled back by itself where the disk is full, for one.
+        if (this.#db.isTransaction) this.#db.exec('ROLLBACK')
+        throw error
+      }
+    })
   }
 
   meta(name: string): number | null {

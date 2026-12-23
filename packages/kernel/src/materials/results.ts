@@ -10,6 +10,7 @@ import { setImmediate as nextTurn } from 'node:timers/promises'
 import type { NodeRecord } from '@picreation/core'
 import { migrate, type RawProject } from '../formats'
 import { ASSETS, readProjectFile } from '../project'
+import { projectKey } from '../projects'
 import type { ProjectSummary } from '../shared/api'
 import { kindOf, readImage, type Recipe, type Result } from '../shared/image'
 import type { ProjectCard } from '../shared/materials'
@@ -74,7 +75,9 @@ async function resultsOf({ key, dir }: ListedProject): Promise<Made[]> {
 
 export class ProjectResults {
   readonly #o: ProjectResultsOptions
-  #closed = false
+  #isOpen = false
+  /** The projects that were moved, from where and to where, of which the index has not heard. */
+  #moved: [from: string, to: string][] = []
   /** Where each project was found since the library was opened, by its id. */
   readonly #dirs = new Map<string, string>()
   /** Settles when the projects were looked through as often as was asked. */
@@ -90,10 +93,45 @@ export class ProjectResults {
   /** Goes on with an index that was just opened: where its projects are now, only looking through them tells. */
   open(): void {
     this.#o.index().run('UPDATE project SET there = 0')
+    this.#isOpen = true
+    this.#follow()
   }
 
   close(): void {
-    this.#closed = true
+    this.#isOpen = false
+  }
+
+  /**
+   * Hears that the project in the folder `from` is now in `to`, by which it has another id. Settles once what was kept of
+   * it leads there, or, while the library is not open, at once: it is seen to when that opens.
+   */
+  move(from: string, to: string): Promise<void> {
+    this.#moved.push([from, to])
+    // Not while it is being looked through: what is read of it goes by the id it had when that began.
+    this.#looking = this.#looking
+      .then(() => {
+        if (this.#isOpen) this.#follow()
+      })
+      .catch((error: unknown) => this.#o.warn(`could not follow a project from ${from} to ${to} in the library: ${messageOf(error)}`))
+    return this.#looking
+  }
+
+  /** Has the materials that came from the projects moved, and what is listed of those, lead to where they are. */
+  #follow(): void {
+    const index = this.#o.index()
+    // One that cannot be written now, as the disk is full, is tried again with the next look.
+    for (let next; (next = this.#moved[0]); this.#moved.shift()) {
+      const [before, id] = next.map(projectKey) as [string, string]
+      index.transaction(() => {
+        index.run('UPDATE source SET project = ? WHERE project = ?', id, before)
+        // One that was already found where it is has all its results, and those it had here go with the next look.
+        const moved = index.get<{ key: number }>('UPDATE OR IGNORE project SET id = ? WHERE id = ? RETURNING key', id, before)
+        if (moved) index.run("UPDATE result SET id = ? || substr(id, instr(id, '/')) WHERE project = ?", id, moved.key)
+      })
+      this.#dirs.delete(before)
+      this.#dirs.set(id, next[1])
+      this.#o.changed()
+    }
   }
 
   /** Whether the projects are being looked through, or about to be. */
@@ -108,7 +146,7 @@ export class ProjectResults {
       this.#looking = this.#looking
         .then(() => this.#lookNow())
         .catch((error: unknown) => {
-          if (!this.#closed) this.#o.warn(`could not look through the projects for what they made: ${messageOf(error)}`)
+          if (this.#isOpen) this.#o.warn(`could not look through the projects for what they made: ${messageOf(error)}`)
         })
     }
     return this.#looking
@@ -158,14 +196,15 @@ export class ProjectResults {
     this.#asked = false
     this.#at = true
     try {
+      this.#follow()
       const own = (await this.#o.projects()).filter((p) => p.owner === undefined && !p.missing && p.problem === undefined)
       for (const project of own) {
-        if (this.#closed) return
+        if (!this.#isOpen) return
         this.#dirs.set(project.key, project.dir)
         try {
           await this.#read(project)
         } catch (error) {
-          if (!this.#closed) this.#o.warn(`could not read ${project.dir} for what it made: ${messageOf(error)}`)
+          if (this.#isOpen) this.#o.warn(`could not read ${project.dir} for what it made: ${messageOf(error)}`)
         }
       }
       // Only now, so that what is in one that was moved is not read again.

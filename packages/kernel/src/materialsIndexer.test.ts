@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -117,6 +117,13 @@ describe('reading a picture', { timeout: 20_000 }, () => {
   ])('says why one cannot be read: %s', async (reason, bytes) => {
     const path = await file('坏的', Buffer.from(bytes, 'latin1'))
     await expect(indexer.read(path)).rejects.toMatchObject({ code: 'refused', message: reason })
+  })
+
+  it.runIf(process.platform === 'linux')('tells by the code of the system when there is no room for the small one', async () => {
+    const path = await file('傍晚.png', await evening().png().toBuffer())
+    const small = join(dir, 'small.webp')
+    await symlink('/dev/full', small)
+    await expect(indexer.read(path, small)).rejects.toMatchObject({ code: 'ENOSPC' })
   })
 
   it('hashes a file of any kind beside it, and tells by the code of the system why one cannot be', async () => {

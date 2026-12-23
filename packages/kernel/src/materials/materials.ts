@@ -34,7 +34,7 @@ import { isBroken } from '../materials-indexer/whole'
 import type { Oklab } from './colour'
 import { describe, dropUnused, enterFile, nameAfter, relate, sortNames, type FileBytes } from './entries'
 import { LinkedFolders } from './folders'
-import { halvesOf, MaterialsIndex, type Opened } from './indexFile'
+import { halvesOf, MaterialsIndex, NO_ROOM, type Opened } from './indexFile'
 import { countOf, details, problems, READABLE, savedSearches, search, stateOf } from './queries'
 import { ProjectResults, type ListedProject } from './results'
 import { formatAt } from './sniff'
@@ -127,6 +127,8 @@ interface Queue {
 }
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
+/** Whether a file could not be read for what is wrong with the computer now, not with the file. */
+const isHeldUp = (error: unknown) => ['unavailable', 'ENOSPC'].includes((error as { code?: string }).code ?? '')
 
 export class Materials {
   readonly folders: LinkedFolders
@@ -445,7 +447,7 @@ export class Materials {
         return readFile(place)
       })
     } catch (error) {
-      if (error instanceof KernelError && error.code === 'unavailable') return null
+      if (isHeldUp(error)) return null
       this.#o.warn(`could not make a picture ${width} wide of ${path} for the library: ${messageOf(error)}`)
       isHopeless = (await this.#where(hash, format)) === path
       return null
@@ -504,7 +506,7 @@ export class Materials {
     const { code, cause } = error as NodeJS.ErrnoException
     if (code === 'ENOENT') return '文件已经不在了，请重新添加'
     if (code === 'EACCES' || code === 'EPERM') return '没有读取这个文件的权限'
-    if (code === 'ENOSPC') return '磁盘空间不足，腾出空间后重试'
+    if (code === 'ENOSPC') return NO_ROOM
     const known = error instanceof KernelError
     if (!known || cause) this.#o.warn(`could not read ${path} for the library: ${messageOf(cause ?? error)}`)
     return known ? error.message : '读取时出错'
@@ -513,7 +515,10 @@ export class Materials {
   /** Takes the bytes of a file that `add` is to keep; answers the id it names them by. */
   async upload(body: AsyncIterable<Uint8Array>): Promise<string> {
     if (!this.#opened) throw this.#why
-    return receiveUpload(this.#incoming, body)
+    return receiveUpload(this.#incoming, body).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOSPC') throw new KernelError('unavailable', NO_ROOM, { cause: error })
+      throw error
+    })
   }
 
   /** Keeps files, in the 合集 `collection` if one is named, and answers what became of each. */
@@ -678,7 +683,7 @@ export class Materials {
     index.transaction(() => {
       const items = this.#items(ids)
       const list = JSON.stringify(items)
-      if (name !== undefined) index.run('UPDATE item SET name = ? WHERE key IN (SELECT value FROM json_each(?))', name, list)
+      if (name !== undefined) index.run('UPDATE item SET name = ?, named = 1 WHERE key IN (SELECT value FROM json_each(?))', name, list)
       if (note !== undefined) index.run('UPDATE item SET note = ? WHERE key IN (SELECT value FROM json_each(?))', note, list)
       for (const item of aspects ? items : []) {
         const kept = JSON.parse(index.get<{ aspects: string }>('SELECT aspects FROM item WHERE key = ?', item)!.aspects) as Aspect[]
@@ -729,14 +734,15 @@ export class Materials {
 
   /**
    * Deletes for good what has been in the 回收站 its time, with the 合集 deleted as long ago, and what no linked folder has
-   * had for as long.
+   * had for as long, but for that of which the person said something: a drive may be away for longer than that.
    */
   #expire(): Promise<void> {
     return this.#serially(async () => {
       const before = Date.now() - DELETED_KEPT_MS
       this.#index.run('DELETE FROM collection WHERE deleted < ?', before)
       const thrown = await this.#forget('item.deleted < $before', { before })
-      const lost = await this.#forget('item.gone < $before', { before })
+      const isPlain = "note = '' AND aspects = '[]' AND NOT named AND NOT EXISTS (SELECT 1 FROM member WHERE member.item = item.key)"
+      const lost = await this.#forget(`item.gone < $before AND ${isPlain}`, { before })
       if (thrown + lost > 0) this.#changed(false)
     })
   }
@@ -944,8 +950,8 @@ export class Materials {
         // Closing it ends what is being read, which is read again when it is next opened.
         if (!this.#opened || reason === queue.held) return
         // Nothing is wrong with the files: they wait, and tell for what.
-        this.#hold(queue, reason)
         this.#answer()
+        this.#hold(queue, reason)
         this.#changed(false)
         throw error
       } finally {
@@ -994,7 +1000,7 @@ export class Materials {
       })
     } catch (error) {
       // Whatever is wrong with this one, or if it was deleted meanwhile, those behind it are read all the same.
-      if (error instanceof KernelError && error.code === 'unavailable') throw error
+      if (isHeldUp(error)) throw error
       if ((await this.#where(hash, format)) === path)
         this.#opened?.run("UPDATE file SET state = 'failed', reason = ? WHERE hash = ?", this.#refusal(error, path), hash)
     } finally {

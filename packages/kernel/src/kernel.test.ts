@@ -16,6 +16,7 @@ import { Session } from './session'
 import { Shares } from './shares'
 import type { Channel, Session as SessionInfo } from './shared/api'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
+import type { MaterialDetail } from './shared/materials'
 import { currentValues, fieldPatch } from './shared/modelFields'
 import { defaultSettings } from './shared/prefs'
 import { newPictureRecipe } from './shared/standing'
@@ -731,6 +732,44 @@ it('renames a project that is not open in its own file, and leaves the open one 
     const listed = await kernel.listProjects()
     expect(listed.find((p) => p.dir === first)?.name).toBe('海边')
     expect(listed.find((p) => p.open)?.name).toBe('未命名项目 2')
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('has what 素材库 keeps of a project lead to where it was moved, at the next start if the app stopped in between', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const open = () => createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
+  let kernel = await open()
+  /** The projects as those kept materials name them. */
+  const named = async (...ids: string[]) =>
+    ((await kernel.dispatch('readMaterials', [ids])) as MaterialDetail[]).map((material) => material.sources[0]?.project?.key)
+  try {
+    const kept: string[] = []
+    for (const name of ['海', '灯塔']) {
+      await kernel.newProject()
+      const { dir: at } = (await kernel.session()).project
+      const { key } = (await kernel.listProjects()).find((project) => project.dir === at)!
+      const path = join(dir, `${name}.png`)
+      await writeFile(path, `\x89PNG${name}`, 'latin1')
+      const [added] = (await kernel.dispatch('addMaterials', [[{ path, how: 'result', project: { key, name, node: 'a' } }]])) as {
+        id: string
+      }[]
+      kept.push(added!.id)
+    }
+    const [sea, tower] = (await Promise.all(kept.map((id) => named(id)))).map(([key]) => key)
+    const dirOf = async (key: string | undefined) => (await kernel.listProjects()).find((project) => project.key === key)!.dir
+    const [first, second] = [await dirOf(sea), await dirOf(tower)]
+    await kernel.newProject()
+    await kernel.relocateProjects([first], join(dir, 'bigger'))
+    expect(await Promise.all((await named(...kept)).map(dirOf))).toEqual([join(dir, 'bigger', basename(first)), second])
+    const stopped = vi.spyOn(Shares.prototype, 'move').mockRejectedValueOnce(new Error('stopped'))
+    await expect(kernel.relocateProjects([second], join(dir, 'bigger'))).rejects.toThrow('stopped')
+    stopped.mockRestore()
+    await kernel.close()
+    kernel = await open()
+    expect(await Promise.all((await named(...kept)).map(dirOf))).toEqual([first, second].map((at) => join(dir, 'bigger', basename(at))))
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })

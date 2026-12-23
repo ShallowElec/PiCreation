@@ -10,6 +10,7 @@ import type { IndexerRequest } from '../materialsIndexer'
 import { newer, type Found } from '../runtimes'
 import { MATERIAL_FORMATS } from '../shared/materials'
 import { KernelError } from '../shared/rpc'
+import { NO_ROOM } from './indexFile'
 import type { FileFacts, MaterialsIndexer } from './materials'
 
 const isSince = (version: string) => (found: Found) => found.version !== undefined && !newer(version, found.version)
@@ -70,7 +71,7 @@ export interface FfmpegRuns {
 const BROKEN = '文件已损坏，无法读取'
 /** What FFmpeg says when a file cannot be read for another reason than damage, and what that is to the person. */
 const CAUSES: [says: RegExp, reason: string][] = [
-  [/no space left/i, '磁盘空间不足，腾出空间后重试'],
+  [/no space left/i, NO_ROOM],
   // A little over as many as it takes itself, it calls the size invalid.
   [/max pixel count|picture size \d{3,}x\d{3,} is invalid/i, '图片过大，最多支持 2.6 亿像素'],
   [/no decoder|not (yet )?(implemented|supported)|unsupported/i, '不支持这种编码'],
@@ -99,7 +100,8 @@ async function toolFor(runs: FfmpegRuns, path: string, small: string | undefined
     if (code === 0) return
     if (Date.now() - started >= timeoutMs) throw new KernelError('refused', `读取超过 ${LIMIT_MINUTES} 分钟，已跳过`)
     if (code === null) throw new KernelError('refused', '读取时出错', { cause: `${name} was ended` })
-    throw new KernelError('refused', reason ?? BROKEN, { cause: `${name}: ${tail.join(' | ')}` })
+    // Of a full disk, no file is the cause: they wait for room.
+    throw new KernelError(reason === NO_ROOM ? 'unavailable' : 'refused', reason ?? BROKEN, { cause: `${name}: ${tail.join(' | ')}` })
   }
 
   /** What the picture says that `input` names, which FFmpeg decodes from the file `of`, if that is named; null for none. */

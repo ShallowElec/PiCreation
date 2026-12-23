@@ -237,11 +237,16 @@ describe('whatever FFmpeg there is', () => {
   })
 
   it.each([
-    ['磁盘空间不足，腾出空间后重试', '[vost#0:0/tiff @ 0x564b] Error submitting a packet to the muxer: No space left on device', 0],
-    ['读取超过 10 分钟，已跳过', null, 10],
-  ])('says why a file could not be read: %s', async (reason, says, taking) => {
+    [
+      'unavailable',
+      '磁盘空间不足，腾出空间后重试',
+      '[vost#0:0/tiff @ 0x564b] Error submitting a packet to the muxer: No space left on device',
+      0,
+    ],
+    ['refused', '读取超过 10 分钟，已跳过', null, 10],
+  ])('says why a file could not be read, and has it wait when it is not to blame, %s: %s', async (code, reason, says, taking) => {
     ;[refused, minutes] = [says, taking]
-    await expect(read('图.psd')).rejects.toMatchObject({ code: 'refused', message: reason })
+    await expect(read('图.psd')).rejects.toMatchObject({ code, message: reason })
   })
 
   it.each([

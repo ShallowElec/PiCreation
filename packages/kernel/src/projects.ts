@@ -46,6 +46,9 @@ const MOVING_NAME = /^\.picreation-moving-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 const LEFT_MS = 7 * 24 * 60 * 60 * 1000
 const RECENT_LIMIT = 50
 
+/** What the project in the folder `dir` is known by where its path is nobody's business. Moved, it has another. */
+export const projectKey = (dir: string): string => createHash('sha256').update(dir).digest('hex').slice(0, 16)
+
 type FileIdentity = { dev: string; ino: string }
 type MoveRecord = {
   id: string
@@ -521,7 +524,7 @@ export class Projects {
       [...dirs].map(async (dir): Promise<ProjectSummary | null> => {
         const opened = recent.indexOf(dir)
         const about = {
-          key: createHash('sha256').update(dir).digest('hex').slice(0, 16),
+          key: projectKey(dir),
           dir,
           open: dir === open,
           ...(elsewhere(dir) ? { elsewhere: true as const } : {}),

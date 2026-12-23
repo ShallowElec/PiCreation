@@ -271,6 +271,45 @@ it('keeps a result with its recipe and where it was made, whatever becomes of it
   ])
 })
 
+it.each([
+  ['while the library is open', (from: string, to: string) => materials.results.move(from, to)],
+  [
+    'before the library opens',
+    async (from: string, to: string) => {
+      await materials.close()
+      await materials.results.move(from, to)
+      await materials.open()
+    },
+  ],
+])('leads to a project that is moved %s, from what was kept of it and from what is listed', async (_, move) => {
+  const project = await save('灯塔', { a: ['海边', result('雾.png', 2), result('浪.png', 1)] })
+  await settle()
+  const [kept] = (await materials.add([{ result: idOf('雾.png') }])) as { id: string }[]
+  const dir2 = join(dir, '别处')
+  await rename(project.dir, dir2)
+  await move(project.dir, dir2)
+  const key = createHash('sha256').update(dir2).digest('hex').slice(0, 16)
+  const card = { key, name: '灯塔', node: 'a' }
+  const listedAs = `${key}/a/${assetOf('浪.png')}`
+  expect(materials.details([kept!.id, listedAs])).toMatchObject([{ sources: [{ project: card }] }, { result: { project: card } }])
+  listed = [{ ...project, key, dir: dir2 }]
+  await settle()
+  expect([found(), idOf('浪.png')]).toEqual([['雾.png', '浪.png'], listedAs])
+  expect((await materials.file(assetOf('浪.png').slice(0, 64)))?.path).toBe(join(dir2, 'assets', assetOf('浪.png')))
+})
+
+it('leads from what was kept of a project to where it was moved, though it was found there before that was told', async () => {
+  const project = await save('灯塔', { a: ['海边', result('雾.png', 1)] })
+  await settle()
+  const [kept] = (await materials.add([{ result: idOf('雾.png') }])) as { id: string }[]
+  const moved = await save('别处', { a: ['海边', result('雾.png', 1)] })
+  listed = [moved]
+  await settle()
+  await materials.results.move(project.dir, moved.dir)
+  expect(materials.details([kept!.id])).toMatchObject([{ sources: [{ project: { key: moved.key } }] }])
+  expect([found(), idOf('雾.png')]).toEqual([['雾.png'], `${moved.key}/a/${assetOf('雾.png')}`])
+})
+
 it('keeps a result that was saved a moment ago, and says so when there is no such result', async () => {
   const { key } = await save('灯塔', { a: ['海边', result('雾.png', 1)] })
   const ids = ['雾.png', '浪.png'].map((name) => ({ result: `${key}/a/${assetOf(name)}` }))

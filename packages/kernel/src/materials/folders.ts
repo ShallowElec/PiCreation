@@ -61,6 +61,8 @@ interface Look {
   seen: Set<string>
   /** What could not be opened, so that nobody knows what is in it. */
   unread: string[]
+  /** How many files and folders were not found by the names they are listed under. */
+  unnamed: number
 }
 
 /** A file in a folder as the index has it, with the folder's path. */
@@ -113,6 +115,12 @@ async function isEmpty(path: string): Promise<boolean> {
   for await (const _ of await opendir(path)) return false
   return true
 }
+
+/**
+ * Whether the name of what is at `path` was in no encoding known here, as those in an old Chinese ZIP are on Linux: it is
+ * read with this sign in the place of what it says, and names nothing.
+ */
+const isGarbled = (path: string) => posix.basename(path).includes('\ufffd')
 
 /** Whether `path` is `at`, or in the folder `at`. */
 const isAt = (path: string, at: string) => at === '' || path === at || path.startsWith(`${at}/`)
@@ -281,7 +289,7 @@ export class LinkedFolders {
         const folder = await this.#there(key)
         if (!folder) continue
         // Nobody told what changed in one that was away.
-        const look: Look = { folder, at: folder.missing || paths.has('') ? [''] : [...paths], seen: new Set(), unread: [] }
+        const look: Look = { folder, at: folder.missing || paths.has('') ? [''] : [...paths], seen: new Set(), unread: [], unnamed: 0 }
         const began = Date.now()
         for (const at of look.at) await this.#walk(look, at)
         this.#conclude(look, began)
@@ -335,9 +343,10 @@ export class LinkedFolders {
   }
 
   /** Notes that a folder was looked through, and what is wrong with it. */
-  #conclude({ folder: { key, path }, at, unread }: Look, began: number): void {
+  #conclude({ folder: { key, path }, at, unread, unnamed }: Look, began: number): void {
     let reason = this.#unwatched.has(key) ? '不能实时更新，打开素材库时才更新' : null
     if (unread.length > 0) reason = `${unread.length} 项打不开`
+    if (unnamed > 0) reason = `${unread.length > 0 ? `${reason}，` : ''}${unnamed} 个文件的名称无法读取`
     const index = this.#o.index()
     if (at[0] === '') index.run('UPDATE folder SET looked = ?, reason = ? WHERE key = ? AND path = ?', began, reason, key, path)
     else if (reason) index.run('UPDATE folder SET reason = ? WHERE key = ? AND path = ?', reason, key, path)
@@ -381,13 +390,15 @@ export class LinkedFolders {
         seen.add(dir)
       } catch (error) {
         if (!isGone(error)) unread.push(dir)
+        else if (isGarbled(dir)) look.unnamed++
       }
       await this.#see(look, files)
     }
   }
 
   /** Looks at the files `paths` of a folder, at those of them that a 素材库 may take. */
-  async #see({ folder, seen, unread }: Look, paths: string[]): Promise<void> {
+  async #see(look: Look, paths: string[]): Promise<void> {
+    const { folder, seen, unread } = look
     const files = paths.filter(isTaken)
     for (let from = 0; from < files.length; from += BATCH) {
       const there: Sighting[] = []
@@ -395,6 +406,7 @@ export class LinkedFolders {
       for (const path of files.slice(from, from + BATCH))
         try {
           const file = await sightingOf(folder.path, path)
+          if (!file && isGarbled(path)) look.unnamed++
           // An empty one is only begun, or nothing.
           if (!file || (file.bytes === 0 && !isRecent(file))) continue
           seen.add(path)
@@ -555,9 +567,10 @@ export class LinkedFolders {
       const watched = [...this.#watchers.values()].reduce((sum, each) => sum + each.size, 0)
       if (watched >= WATCHED) throw new Error(`more than ${WATCHED} folders`)
       const watcher = watch(join(path, dir), { recursive: DEEP }, (type, name) => {
-        if (name === null) this.#hear(key, dir)
+        // By a garbled name nothing is found, so all that is beside it is looked at.
+        if (name === null || (type === 'rename' && isGarbled(name))) this.#hear(key, dir)
         // Of a folder, some systems tell that it changed whenever something in it did, which they tell as well.
-        else if (type === 'rename' || isTaken(name)) this.#hear(key, posix.join(dir, name.split(sep).join('/')))
+        else if (type === 'rename' || (isTaken(name) && !isGarbled(name))) this.#hear(key, posix.join(dir, name.split(sep).join('/')))
       })
       watchers.set(dir, watcher)
       watcher.on('error', (error) => {

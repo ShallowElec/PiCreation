@@ -106,6 +106,16 @@ describe('bringing files in', () => {
     expect(await readdir(join(dir, 'library', 'incoming'))).toEqual([])
   })
 
+  it('says that the disk is full when a file sent to it does not fit', async () => {
+    // As the write of it fails.
+    async function* body() {
+      yield bytesOf('海.png')
+      throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })
+    }
+    await expect(materials.upload(body())).rejects.toMatchObject({ code: 'unavailable', message: '磁盘空间不足，腾出空间后重试' })
+    expect(await readdir(join(dir, 'library', 'incoming'))).toEqual([])
+  })
+
   it.each([
     ['png', 'image', '\x89PNG\r\n'],
     ['jpg', 'image', '\xff\xd8\xff\xe1'],
@@ -150,7 +160,8 @@ describe('searching in words', () => {
   beforeEach(async () => {
     const night = save({ name: '夜色参考' })
     const harbour = save({ name: '港口', parent: night })
-    await keep('渡轮.png', { note: '傍晚的霓虹灯，海面反光', title: '天星小轮', page: 'https://example.com/star-ferry' })
+    const ferry = { title: '天星小轮', author: 'José がく', page: 'https://example.com/star-ferry' }
+    await keep('渡轮.png', { note: '傍晚的霓虹灯，海面反光', ...ferry })
     const offers = { models: [], capabilities: [], samplers: [], schedulers: [], controls: [] }
     const recipe = defaultRecipe({ model: 'm', tier: 'standard', width: 64, height: 64, count: 1 }, offers, '雨夜的霓虹街道，35mm 胶片')
     const rain = await keep('街道.png', { recipe })
@@ -176,6 +187,10 @@ describe('searching in words', () => {
     ['the page it came from', 'STAR-ferry', ['渡轮']],
     ['a file’s name with its extension', '渡轮.png', ['渡轮']],
     ['full-width letters as the plain ones', 'turner', ['红伞']],
+    ['a name with accents by its plain letters', 'jose', ['渡轮']],
+    ['plain letters by the ones with accents', 'Túrnér', ['红伞']],
+    ['kana with their marks', 'がく', ['渡轮']],
+    ['kana without marks as others', 'かく', []],
     ['signs that mean something to the index as themselves', '100%_', ['录音机']],
     ['a short sign of those', '%_', ['录音机']],
     ['a quotation mark', '"', []],
@@ -433,6 +448,40 @@ describe('reading files', () => {
     await allRead()
     expect([materials.state().failed, materials.details([bad])[0]?.width]).toEqual([0, 10])
   })
+
+  it.each([
+    ['its reader', () => void facts.set('海.png', Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }))],
+    ['the index', () => void made.set('海.png', { prompt: '海'.repeat(9_000), from: 'a file' })],
+  ])(
+    'waits while the disk is full for %s, says so of what is brought in, and goes on when a page opens the library once there is room',
+    async (_, fill) => {
+      const index = vi.spyOn(MaterialsIndex, 'open')
+      await materials.close()
+      materials = await opened()
+      const db = (await index.mock.results[0]!.value).index
+      index.mockRestore()
+      const read = Promise.withResolvers<void>()
+      facts.set(
+        '先.png',
+        read.promise.then(() => ({})),
+      )
+      const [first] = [await keep('先.png'), await keep('海.png')]
+      db.run(`PRAGMA max_page_count = ${db.get<{ page_count: number }>('PRAGMA page_count')!.page_count}`)
+      const reason = '磁盘空间不足，腾出空间后重试'
+      const note = '说'.repeat(9_000)
+      const long = await entry('长.png', { note })
+      expect(await materials.add([long])).toEqual([{ reason }])
+      expect(() => materials.change([first], { note })).toThrow(reason)
+      fill()
+      read.resolve()
+      await vi.waitFor(() => expect(materials.state()).toMatchObject({ failed: 0, held: [{ reason }] }))
+      db.run('PRAGMA max_page_count = 1000000')
+      facts.clear()
+      await materials.refresh()
+      await allRead()
+      expect([materials.state().failed, materials.problems(), (await materials.add([long]))[0]]).toMatchObject([0, [], { was: 'new' }])
+    },
+  )
 
   it('gives a reader as many files at a time as it takes, and goes on with pictures while videos are read', async () => {
     for (const name of ['一.mp4', '二.mp4', '三.mp4']) facts.set(name, new Promise(() => {}))

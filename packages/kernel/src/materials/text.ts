@@ -1,7 +1,16 @@
 /** Text as the index of a 素材库 holds it, to look in and to sort by. */
 
-/** Text as searches compare it: full-width letters as the plain ones, and all in lower case. */
-export const folded = (text: string): string => text.normalize('NFKC').toLowerCase()
+/**
+ * Text as searches compare it: full-width letters as the plain ones, all in lower case, and Latin, Greek and Cyrillic ones
+ * without their accents, which many people do not type. The marks of kana are others, and stay: が is another sound than か.
+ */
+export const folded = (text: string): string =>
+  text
+    .normalize('NFKC')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .normalize('NFC')
 
 /**
  * What the index keeps of the prompt a file names, and what a search looks in of any: nobody writes a longer one, but a

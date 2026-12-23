@@ -20,7 +20,6 @@ const send = (news: IndexerNews) => process.send?.(news)
 function reasonOf(message: string): string {
   if (/unsupported image format/i.test(message)) return '不支持这种图片'
   if (/pixel limit/i.test(message)) return '图片过大，最多支持 2.6 亿像素'
-  if (/no space left/i.test(message)) return '磁盘空间不足，腾出空间后重试'
   return '图片已损坏，无法读取'
 }
 
@@ -32,7 +31,8 @@ async function read({ path, small, width, of, squashed }: IndexerRequest): Promi
     return { facts: { ...facts, ...(original ? rightsOf(original.xmp, original.iptc) : rightsOf(xmp, iptc)) } }
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
-    return { reason: reasonOf(detail), detail }
+    // What it says for the system, whose code it leaves out.
+    return /no space left/i.test(detail) ? { code: 'ENOSPC', detail } : { reason: reasonOf(detail), detail }
   }
 }
 

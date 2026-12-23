@@ -1260,6 +1260,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     async moved(from, to) {
       await shares.move(from, to)
       await KeptRuns.move(dataDir, from, to)
+      await materials.results.move(from, to)
     },
     warn: (message) => logs.add('kernel', 'warn', message),
   })

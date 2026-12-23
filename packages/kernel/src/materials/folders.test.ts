@@ -155,6 +155,30 @@ it('shows what was in a folder that goes away while it is looked through', async
   expect(tiles()).toMatchObject([{ name: '海', away: true }])
 })
 
+it('forgets what no folder has had for 30 days, but nothing a person said something of', async () => {
+  const said: Record<string, MaterialChange> = {
+    note: { note: '反光' },
+    mark: { aspects: { add: ['light'] } },
+    name: { name: '夜色' },
+    collection: { collections: { add: [materials.saveCollection({ name: '参考' })] } },
+  }
+  const drive = [...Object.keys(said), 'plain']
+  for (const name of drive) await put(`硬盘/${name}.png`)
+  await link()
+  const ids = new Map(drive.map((name) => [name, idOf(name)]))
+  for (const [name, change] of Object.entries(said)) materials.change([ids.get(name)!], change)
+  await move('硬盘', '../硬盘')
+  await settle()
+  expect(names()).toEqual([])
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(Date.now() + 31 * 24 * 3_600_000)
+  await settle()
+  await move('../硬盘', '硬盘')
+  await settle()
+  expect(materials.details([...ids.values()]).map((item) => item.name)).toEqual(['note', 'mark', '夜色', 'collection'])
+  expect(tiles()).toHaveLength(5)
+})
+
 it('takes an empty folder on another drive than before for the place where its own was mounted', async () => {
   await put('海.png')
   await link()
@@ -223,6 +247,28 @@ it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     expect([names(), folders()[0]?.reason, materials.problems()]).toEqual([['灯塔', '锁住', '海'], undefined, [wrong]])
   },
 )
+
+// Elsewhere every name is in Unicode.
+it.runIf(process.platform === 'linux')('says how many names in a folder cannot be read, also of what comes while it is open', async () => {
+  /** The path of what is called 照片, as an old Chinese ZIP names it, with `end` behind that. */
+  const garbled = (end: string) => Buffer.concat([Buffer.from(`${root}/`), Buffer.from([0xd5, 0xd5, 0xc6, 0xac]), Buffer.from(end)])
+  for (const end of ['.png', '.txt']) await writeFile(garbled(end), bytesOf('照片.png'))
+  await mkdir(garbled(''))
+  // A name that has the sign itself is one like any other.
+  await put('海\ufffd.png')
+  await link()
+  const stands = () => [names(), folders()[0]?.reason]
+  expect(stands()).toEqual([['海\ufffd'], '2 个文件的名称无法读取'])
+  await rm(garbled('.png'))
+  await settle()
+  expect(stands()).toEqual([['海\ufffd'], '1 个文件的名称无法读取'])
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  await writeFile(garbled('.png'), bytesOf('照片.png'))
+  await vi.waitFor(async () => {
+    await vi.advanceTimersByTimeAsync(1_500)
+    expect(stands()).toEqual([['海\ufffd'], '2 个文件的名称无法读取'])
+  })
+})
 
 it('has files wait when none can be hashed, tells why, and goes on when a page opens the library', async () => {
   const reason = '无法启动读取文件的进程'
