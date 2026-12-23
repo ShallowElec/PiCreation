@@ -7,7 +7,7 @@ import { callOf } from '@picreation/kernel/shared/steps'
 import { NOTE, TEXT, textBox, TEXT_WORDS, type TextMode } from '@picreation/kernel/shared/text'
 import { createRef, type ComponentProps } from 'react'
 import { expect, it, vi } from 'vitest'
-import { stopRun } from '../actions'
+import { run, stopRun } from '../actions'
 import { api } from '../bridge'
 import { machineCard } from '../chrome/settings/MachineBilling'
 import { mount } from '../fakeDom'
@@ -832,6 +832,27 @@ it.each<[string, number | null, string]>([
   await page.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
   expect(String(page.tagged('button').find((a) => a.class === 'card2d-run')?.['data-tip']).trim()).toBe(tip)
+})
+
+it('重新生成 with a fixed seed agrees to pay only for the edit steps its button counts, not for a current one', async () => {
+  vi.useFakeTimers()
+  const cost = { amount: 0.04, currency: 'USD' }
+  const shown = { 'instruct-edit': fal }
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost })
+  vi.spyOn(api, 'checkSteps').mockResolvedValue(['s1', 's2'].map((id) => ({ id, costs: [cost], shown })))
+  const started = vi.spyOn(api, 'run').mockResolvedValue({})
+  const fixed = { ...recipe, seed: 314 }
+  const steps = [step('s1'), step('s2')]
+  const output = { asset: `${'b'.repeat(64)}.png`, width: 512, height: 384, made: { input: ASSET, step: callOf(step('s1')), seed: 1 } }
+  const made = { ...result, made: { recipe: fixed, inputs: [], seed: 314 } }
+  const node = picture({ recipe: fixed, results: [made], steps, outputs: { s1: output } } as unknown as Partial<ImageParams>)
+  const store = caughtUp(storeWith(node))
+  const page = mount(soloCard(store))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  await run(store, ['n1'])
+  const agreed = started.mock.calls.map(([, options]) => options?.shown?.['n1'])
+  expect({ said: page.text().includes('US$0.08'), agreed }).toEqual({ said: true, agreed: [{ s2: { places: shown, cost: [cost] } }] })
 })
 
 it.each<[string, number | null, boolean, string]>([
