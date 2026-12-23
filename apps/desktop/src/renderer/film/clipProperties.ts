@@ -1,7 +1,6 @@
 import { nextTimelineId } from '@picreation/kernel/shared/editCut'
 import {
   laidOut,
-  placeAfter,
   type Caption,
   type Cut,
   type DrawnSound,
@@ -39,8 +38,10 @@ export function markCaptionsForReview(cut: Cut, soundId: string): Cut {
 }
 
 export function splitCaption(cut: Cut, id: string, at: number): Cut | undefined {
-  const caption = cut.captions.find((item) => item.id === id)
-  if (!caption) return undefined
+  const laid = laidOut(cut).captions.get(id)
+  if (!laid) return undefined
+  // Split is what is shown of it. One that is left out keeps its place.
+  const { lead: _lead, trail: _trail, ...caption }: Caption = laid.played ?? laid.item
   if (!Number.isSafeInteger(at) || at <= 0 || at >= caption.text.length || caption.frames < 2) return undefined
   const before = caption.text.slice(0, at)
   const after = caption.text.slice(at)
@@ -49,7 +50,7 @@ export function splitCaption(cut: Cut, id: string, at: number): Cut | undefined 
   const next: Caption = {
     ...caption,
     id: nextTimelineId(cut, `caption-${caption.id}`),
-    start: placeAfter(caption.start, leftFrames),
+    start: typeof caption.start === 'number' ? caption.start + leftFrames : [caption.start[0], caption.start[1] + leftFrames],
     frames: caption.frames - leftFrames,
     text: after,
     review: true,
@@ -57,7 +58,7 @@ export function splitCaption(cut: Cut, id: string, at: number): Cut | undefined 
   return {
     ...cut,
     captions: cut.captions.flatMap((item) =>
-      item === caption ? [{ ...caption, text: before, frames: leftFrames, review: true }, next] : item,
+      item.id === id ? [{ ...caption, text: before, frames: leftFrames, review: true }, next] : item,
     ),
   }
 }

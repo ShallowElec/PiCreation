@@ -8,9 +8,9 @@ import {
   framesLeft,
   laidOut,
   pictureLength,
+  tied,
   type Caption,
   type Cut,
-  type CutPlace,
   type FilmClip,
   type FilmSource,
   type PlayedClip,
@@ -83,7 +83,7 @@ export function changeRate(cut: Cut, fps: number): Cut {
   const inPoint = ({ inFrame, speed = 1 }: { inFrame: number; speed?: number }, was: number, now: number) =>
     Math.ceil(exact(inFrame - was * speed) + now * speed - 0.5)
 
-  const { clips, sounds, captions } = laidOut(cut)
+  const { clips } = laidOut(cut)
   const changed = new Map<string, PlayedClip>()
   let end = 0
   for (const clip of clips.values()) {
@@ -109,41 +109,53 @@ export function changeRate(cut: Cut, fps: number): Cut {
     return n < 0 ? frames(n) : end + frames(n) - frames(pictureLength(cut))
   }
   /** Where `n` frames after `place` is now, counted from what that counts from. */
-  const at = (place: CutPlace, n = 0): number => {
+  const at = (place: SoundClip['start'], n = 0): number => {
     if (typeof place === 'number') return to(place + n)
-    const sound = sounds.get(place[0])
-    if (sound) return at(sound.item.start, place[1] + n) - at(sound.item.start)
-    const [clip, next, after] = [clips.get(place[0])!, changed.get(place[0])!, place[1] + n]
+    const sound = cut.sounds.find((item) => item.id === place[0])
+    if (sound) return at(sound.start, place[1] + n) - at(sound.start)
+    const [clip, next] = [clips.get(place[0])!, changed.get(place[0])!]
+    // One that lies behind its clip counts from the end of that.
+    const [was, now] = place[2] === 'apart' && place[1] >= 0 ? [clip.frames, next.frames] : [0, 0]
+    const after = was + place[1] + n
     // The frames of a clip that is left out are none of the cut's.
-    if (!clip.excluded || after < 0) return to(clip.start + after) - next.start
-    return after < clip.frames ? within(clip, after) : next.frames + to(clip.start + after - clip.frames) - next.start
+    if (!clip.excluded || after < 0) return to(clip.start + after) - next.start - now
+    return (after < clip.frames ? within(clip, after) : next.frames + to(clip.start + after - clip.frames) - next.start) - now
   }
-  const moved = <T extends SoundClip | Caption>({ item, start, played }: { item: T; start: number; played: unknown }): T => {
-    const now = at(item.start)
-    const length = played ? to(start + item.frames) - to(start) : at(item.start, item.frames) - now
-    const place: CutPlace = typeof item.start === 'number' ? now : [item.start[0], now]
-    return { ...item, start: place, frames: Math.max(1, length) }
+  const moved = ({ start, frames }: SoundClip | Caption) => {
+    const now = at(start)
+    const length = at(start, frames) - now
+    const [id, , ...keeps] = typeof start === 'number' ? [] : start
+    return { start: id === undefined ? now : [id, now, ...keeps], frames: frames > 0 ? Math.max(1, length) : length }
   }
-  /** What a sound plays, in step with the picture of the clip it is linked to, whose in-point is a whole frame too. */
-  const heard = ({ start, inFrame, speed, linked }: SoundClip) => {
+  /** What a sound plays, in step with the picture of the clip it belongs to, whose in-point is a whole frame too. */
+  const heard = ({ start, inFrame, speed }: SoundClip) => {
     if (inFrame === undefined) return {}
-    const [id, after] = typeof start === 'number' ? [undefined, start] : start
-    const clip = linked && id !== undefined ? clips.get(id) : undefined
+    const clip = clips.get(tied(start)?.[0] ?? '')
     const later = clip?.source?.kind === 'video' ? (changed.get(clip.id)!.inFrame - exact(clip.inFrame)) / clip.speed : 0
-    const next = inPoint({ inFrame, speed }, after, at(start) + later)
-    return { inFrame: linked || inFrame < 0 ? next : Math.max(0, next) }
+    const next = inPoint({ inFrame, speed }, typeof start === 'number' ? start : start[1], at(start) + later)
+    return { inFrame: clip || inFrame < 0 ? next : Math.max(0, next) }
   }
   return cutSchema.parse({
     ...cut,
     fps,
-    clips: [...changed.values()].map(({ start: _start, ...clip }) => clip),
-    sounds: [...sounds.values()].map((sound) => ({
+    clips: cut.clips.map((clip) => {
+      const { inFrame, frames, transitionFrames } = changed.get(clip.id)!
+      return { ...clip, inFrame, frames, transitionFrames }
+    }),
+    sounds: cut.sounds.map((sound) => ({
+      ...sound,
       ...moved(sound),
-      ...heard(sound.item),
-      fadeIn: frames(sound.item.fadeIn),
-      fadeOut: frames(sound.item.fadeOut),
+      ...heard(sound),
+      fadeIn: frames(sound.fadeIn),
+      fadeOut: frames(sound.fadeOut),
     })),
-    captions: [...captions.values()].map(moved),
+    captions: cut.captions.map(({ lead = 0, trail = 0, ...caption }) => {
+      const next = { ...caption, ...moved(caption) }
+      const [from, until] = [at(caption.start, -lead), at(caption.start, caption.frames + trail)]
+      const sooner = at(caption.start) - from
+      const longer = Math.max(1, until - from) - sooner - next.frames
+      return { ...next, ...(sooner && { lead: sooner }), ...(longer && { trail: longer }) }
+    }),
   })
 }
 

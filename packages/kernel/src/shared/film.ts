@@ -225,15 +225,14 @@ function valueOf({ type, item }: FilmPlace, params: Params): unknown {
 }
 
 /**
- * The cut a record holds, without what says nothing in it, as undoing one step among others can leave it: that a sound at
- * a frame of the cut is linked, and which sound a caption belongs to when that is gone.
+ * The cut a record holds, without what says nothing in it, as undoing one step among others can leave it: which sound a
+ * caption belongs to when that is gone.
  */
 function cutOf(id: string, cut: Omit<CutRecord, 'created'>): Cut {
   const sounds = new Set(cut.sounds.map((sound) => sound.id))
   return {
     id,
     ...cut,
-    sounds: cut.sounds.map(({ linked, ...sound }) => (linked && typeof sound.start !== 'number' ? { ...sound, linked } : sound)),
     captions: cut.captions.map(({ soundId, ...caption }) =>
       soundId !== undefined && sounds.has(soundId) ? { ...caption, soundId } : caption,
     ),

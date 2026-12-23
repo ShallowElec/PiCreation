@@ -49,13 +49,12 @@ describe('reading a film', () => {
     expect(readFilm(damaged)).toEqual({ film: readFilm(nodes).film, unreadable: ['cut/episode-1/cut-2', 'entity/lin'] })
   })
 
-  it('leaves out of a cut the links that say nothing, which undoing one step among others can leave', () => {
-    const sound = { id: 'w1', start: 3, frames: 24, track: 'music', source, inFrame: 0, volume: 1, fadeIn: 0, fadeOut: 0 }
+  it('leaves out of a caption a sound that is gone, which undoing one step among others can leave', () => {
     const caption = { id: 't1', start: 5, frames: 24, text: '起雾了' }
     const cut = { ...held(emptyCut('cut-1')), created: 1 }
-    const left = { ...cut, sounds: [{ ...sound, linked: true }], captions: [{ ...caption, soundId: 'gone' }] }
+    const left = { ...cut, captions: [{ ...caption, soundId: 'gone' }] }
     const { film } = readFilm(record('cut/episode-1/cut-1', left))
-    expect(film.episodes[0]!.cuts).toEqual([{ ...emptyCut('cut-1'), sounds: [sound], captions: [caption] }])
+    expect(film.episodes[0]!.cuts).toEqual([{ ...emptyCut('cut-1'), captions: [caption] }])
   })
 
   it('lists things in the order they were made, and exports newest first', () => {

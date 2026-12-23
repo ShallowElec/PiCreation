@@ -18,7 +18,7 @@ it('gives everything its frame of the cut, and a clip’s own sound the file of 
   const played = playedCut(
     cut({
       sounds: [
-        { ...sound, start: ['b', -6], linked: true },
+        { ...sound, start: ['b', -6, 'cut'] },
         { ...recorded, id: 'music', track: 'music', start: 10 },
       ],
       captions: [
@@ -33,7 +33,7 @@ it('gives everything its frame of the cut, and a clip’s own sound the file of 
     ['c', 96],
   ])
   expect(played.sounds).toEqual([
-    { ...sound, linked: true, start: 42, source: video, inFrame: 15, speed: 1.5 },
+    { ...sound, start: 42, source: video, inFrame: 15, speed: 1.5 },
     { ...recorded, id: 'music', track: 'music', start: 10, speed: 1 },
   ])
   expect(played.captions).toEqual([
@@ -43,18 +43,18 @@ it('gives everything its frame of the cut, and a clip’s own sound the file of 
 })
 
 it.each<[string, Cut['sounds'][number], object]>([
-  ['before the cut begins', { ...sound, start: ['a', -6], linked: true }, { start: 0, inFrame: 24, frames: 14 }],
-  ['before the file of its clip begins', { ...sound, start: ['b', -20], linked: true }, { start: 32, inFrame: 0, frames: 16 }],
+  ['before the cut begins', { ...sound, start: ['a', -6, 'cut'] }, { start: 0, inFrame: 24, frames: 14 }],
+  ['before the file of its clip begins', { ...sound, start: ['b', -20, 'cut'] }, { start: 32, inFrame: 0, frames: 16 }],
   ['before its own file begins', { ...recorded, start: 10, inFrame: -8, speed: 2 }, { start: 14, inFrame: 0, frames: 16 }],
-  ['after its file ends', { ...sound, start: ['b', 0], frames: 200, linked: true }, { start: 48, inFrame: 24, frames: 144 }],
+  ['after its file ends', { ...sound, start: ['b', 0, 'cut'], frames: 200 }, { start: 48, inFrame: 24, frames: 144 }],
 ])('plays nothing of a sound %s', (_, item, played) => {
   expect(playedCut(cut({ sounds: [item] })).sounds).toMatchObject([played])
 })
 
-it.each<[string, Partial<Cut>, Cut['captions'][number]['start']]>([
+it.each<[string, Partial<Cut>, Cut['sounds'][number]['start']]>([
   ['on the clip it begins over', { captions: [{ ...caption, start: 95 }] }, ['b', 47]],
   ['on the last clip, when it begins after that', { captions: [{ ...caption, start: 150 }] }, ['c', 54]],
-  ['on the clip it is linked to, however far from it', { sounds: [{ ...recorded, start: ['b', 60], linked: true }] }, ['b', 60]],
+  ['on the clip it belongs to, however far from it', { sounds: [{ ...recorded, start: ['b', 60, 'cut'] }] }, ['b', 60, 'cut']],
   ['on the sound it belongs to', { sounds: [{ ...recorded, start: 40 }], captions: [{ ...caption, start: 50, soundId: 's' }] }, ['s', 10]],
   ['at a frame of the cut, on a track that is not in sync', { sounds: [{ ...recorded, start: ['b', 2] }], sync: [] }, 50],
   ['at a frame of the cut, while no clip is played', { clips: [clip('a', { excluded: true })], captions: [{ ...caption, start: 7 }] }, 7],

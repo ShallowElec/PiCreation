@@ -277,7 +277,7 @@ describe('film render', () => {
     const value = cut(source, source, source)
     Object.assign(value.clips[0]!, { inFrame: 6, speed: 0.5 })
     const { source: _source, inFrame: _inFrame, ...sound } = value.sounds[0]!
-    value.sounds = [{ ...sound, start: ['a', 0], frames: 24, linked: true }]
+    value.sounds = [{ ...sound, start: ['a', 0, 'cut'], frames: 24, cutEnd: true }]
     const heard =
       'atrim=start=0.25:duration=0.5,asetpts=PTS-STARTPTS,atempo=0.5,volume=0.4,afade=t=in:st=0:d=0.125,afade=t=out:st=0.875:d=0.125'
     expect(await mixed(value)).toContain(heard)

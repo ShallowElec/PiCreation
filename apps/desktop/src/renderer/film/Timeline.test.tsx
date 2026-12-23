@@ -116,7 +116,7 @@ it('draws what is left out with its clip as it draws the clip', () => {
     { ...cut.clips[0]!, id: 'shot-2' },
   ]
   const sounds: Cut['sounds'] = [
-    { ...cut.sounds[0]!, start: ['shot-1', 20], linked: true },
+    { ...cut.sounds[0]!, start: ['shot-1', 20, 'picture'] },
     { ...cut.sounds[0]!, id: 'later', start: ['shot-2', 20] },
   ]
   const captions: Cut['captions'] = [

@@ -28,7 +28,7 @@ it('takes a file into the cut to its last whole frame, where its length times th
 
 it.each([25, 30, 60])('leaves a film of whole takes fit for export at %i frames per second, and back at 24', (fps) => {
   const ids = Array.from({ length: 20 }, (_, i) => `clip-${i}`)
-  const own = ids.map((id): SoundClip => ({ ...sound, id: `own-${id}`, start: [id, 0], frames: 121, linked: true }))
+  const own = ids.map((id): SoundClip => ({ ...sound, id: `own-${id}`, start: [id, 0, 'cut'], frames: 121, cutEnd: true }))
   const initial: Cut = {
     ...film(
       ids.map((id) => clip(id)),
@@ -56,8 +56,8 @@ it.each([25, 30, 60])('leaves no gap where a clip and its sounds were split, at 
   const initial = film(
     [clip('first', 0, 13), clip('second', 10, 80)],
     [
-      { ...sound, id: 'own', start: ['second', -6], frames: 80, linked: true },
-      { ...sound, id: 'slam', start: ['second', 5], frames: 50, source: take, inFrame: 15, linked: true },
+      { ...sound, id: 'own', start: ['second', -6, 'cut'], frames: 80 },
+      { ...sound, id: 'slam', start: ['second', 5, 'picture'], frames: 50, source: take, inFrame: 15 },
     ],
   )
   const { clips, sounds } = playedCut(changeRate(editCut(initial, { type: 'split', clip: 'second', at: 31, nextId: 'third' }), fps))
@@ -81,18 +81,36 @@ it.each([
   const frames = Math.floor(114 / speed)
   const initial = film(
     [clip('first', 0, 13), clip('second', 7, frames, speed)],
-    [{ ...sound, id: 'slam', start: ['second', 4], frames: 10, source: take, inFrame: 7 + 4 * speed, speed, linked: true }],
+    [{ ...sound, id: 'slam', start: ['second', 4, 'picture'], frames: 10, source: take, inFrame: 7 + 4 * speed, speed }],
   )
   const { clips, sounds } = playedCut(changeRate(initial, fps))
   const [picture, slam] = [clips[1]!, sounds[0]!]
   expect(Math.abs(slam.inFrame - picture.inFrame - (slam.start - picture.start) * speed)).toBeLessThanOrEqual(0.5)
 })
 
+it('keeps what a cut says of its sounds and captions besides their places', () => {
+  const at = (n: number): Cut => ({
+    ...film(
+      [clip('first', 0, 24 * n), { ...clip('second', 0, 48 * n), volume: 0.6 }],
+      [
+        { ...sound, id: 'own', start: ['second', 0, 'cut'], frames: 48 * n, cutEnd: true },
+        { ...sound, id: 'behind', start: ['second', 12 * n, 'apart'], frames: 24 * n, source: wav, inFrame: 4 * n },
+      ],
+    ),
+    fps: 24 * n,
+    captions: [
+      { id: 'said', start: ['own', 12 * n], frames: 24 * n, lead: 6 * n, trail: 4 * n, text: '船来了', soundId: 'own' },
+      { id: 'after', start: ['own', 48 * n], frames: 0, lead: -12 * n, trail: 36 * n, text: '到岸了', soundId: 'own' },
+    ],
+  })
+  expect(changeRate(at(1), 60)).toEqual(at(2.5))
+})
+
 it('changes what stands on a clip that is left out as it would with the clip', () => {
   const initial = film(
     [clip('first', 10, 41), clip('second', 10, 36), clip('third')],
     [
-      { ...sound, id: 'own', start: ['second', 0], frames: 36, linked: true },
+      { ...sound, id: 'own', start: ['second', 0, 'cut'], frames: 36, cutEnd: true },
       { ...sound, id: 'voice', start: ['second', 20], frames: 60, source: wav, inFrame: 5 },
     ],
   )

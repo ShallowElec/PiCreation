@@ -35,10 +35,15 @@ const trackSchema = z.enum(tracks)
  */
 const place = z.union([frame, z.tuple([id, offset])])
 export type CutPlace = z.infer<typeof place>
-/** The place `frames` after `start`, on the same item. */
-export const placeAfter = (start: CutPlace, frames: number): CutPlace =>
-  typeof start === 'number' ? Math.max(0, start + frames) : [start[0], start[1] + frames]
-const windowFields = { id, start: place, frames: length }
+/**
+ * A place of three says that the sound belongs to the clip, and what its start keeps to when the clip is edited: its distance
+ * from the `cut`, where the clip begins, as a J-cut does; or the frame of the `picture` it begins over. A person decides that by
+ * where they put it. One that lies wholly `apart` from the clip stays as far before it, or, not negative, behind its end.
+ */
+const soundPlace = z.union([place, z.tuple([id, offset, z.enum(['cut', 'picture', 'apart'])])])
+type SoundPlace = z.infer<typeof soundPlace>
+/** The place of a sound that belongs to a clip. */
+export const tied = (start: SoundPlace) => (typeof start !== 'number' && start.length === 3 ? start : undefined)
 
 // Frames are measured at the cut's fps, including in-points. Source durations retain their original seconds.
 export const clipSchema = z.strictObject({
@@ -61,7 +66,12 @@ export const clipSchema = z.strictObject({
 export type FilmClip = z.infer<typeof clipSchema>
 
 const soundSchema = z.strictObject({
-  ...windowFields,
+  id,
+  start: soundPlace,
+  /** None or fewer when an edit of its clip has left nothing of it, which comes back with the picture. */
+  frames: offset,
+  /** Whether its end keeps its distance from where its clip ends, and not to the picture it ends over. */
+  cutEnd: z.literal(true).optional(),
   track: z.enum(audioTracks),
   /**
    * What it plays, from which frame of that and how fast, 1 when it does not say. A clip's own sound has none of the three:
@@ -73,25 +83,21 @@ const soundSchema = z.strictObject({
   volume: gain,
   fadeIn: frame,
   fadeOut: frame,
-  /** Whether it belongs to the clip it stands on. */
-  linked: z.literal(true).optional(),
-  /**
-   * Whether its start or its end lies at the clip's own, outside the clip, or where a sound of the clip beside it goes on, only
-   * because an edit of the clip has put it there. It stays with its words, unlike a person's J- or L-cut, and as a start it is
-   * not heard before the clip.
-   */
-  looseStart: z.literal(true).optional(),
-  looseEnd: z.literal(true).optional(),
   transcript: z.string().optional(),
 })
 export type SoundClip = z.infer<typeof soundSchema>
-/** How many of its first frames a sound leaves out, waiting for its clip to begin. */
-export const waits = ({ looseStart, start }: SoundClip) => (looseStart && typeof start !== 'number' ? Math.max(0, -start[1]) : 0)
 
 const captionSchema = z.strictObject({
-  ...windowFields,
+  id,
+  /** On a sound, the place and the length of its words, none when it lies beside the sound. It is shown while they are heard. */
+  start: place,
+  frames: frame,
+  /** How much sooner than its words it is shown, and how much longer. One of them is negative when it lies beside the sound. */
+  lead: offset.optional(),
+  trail: offset.optional(),
   text: z.string(),
   soundId: id.optional(),
+  /** Whether a person has yet to check it. One of whose words a part is not heard is to be checked as well. */
   review: z.boolean().optional(),
 })
 export type Caption = z.infer<typeof captionSchema>
@@ -121,15 +127,18 @@ const checked = <T extends z.ZodType<Items>>(cut: T): T =>
     .refine(({ clips, sounds, captions }) => {
       const on = (items: { id: string }[]) => {
         const ids = new Set(items.map((item) => item.id))
-        return ({ start }: { start: CutPlace }) => typeof start === 'number' || ids.has(start[0])
+        return ({ start }: { start: SoundPlace }) => typeof start === 'number' || ids.has(start[0])
       }
       return sounds.every(on(clips)) && captions.every(on([...clips, ...sounds]))
     }, '找不到所在片段')
     .refine(
       ({ sounds }) =>
-        sounds.every(({ source, inFrame, linked, start }) => (source ? inFrame !== undefined : linked && typeof start !== 'number')),
+        sounds.every(({ source, inFrame, start, frames }) =>
+          tied(start) ? !source || inFrame !== undefined : source && inFrame !== undefined && frames > 0,
+        ),
       '声音缺少素材',
     )
+    .refine(({ captions }) => captions.every(({ frames, lead = 0, trail = 0 }) => frames + lead + trail > 0), '字幕短于一帧')
 /** A cut as it is stored and edited. Nothing in it is worked out from the rest: `playedCut` does that. */
 export const cutSchema = checked(z.strictObject({ id, ...cutFields }))
 export type Cut = z.infer<typeof cutSchema>
@@ -153,6 +162,10 @@ export function emptyCut(id: string, name = '剪辑 1'): Cut {
     sync: ['captions', 'dialogue', 'effects'],
   }
 }
+
+export const endOf = (item: { start: number; frames: number }) => item.start + item.frames
+/** The frame of what is at `item` that is nearest to `n`, or its end. */
+const within = (n: number, item: { start: number; frames: number }) => Math.min(Math.max(n, item.start), endOf(item))
 
 export function pictureLength(cut: Pick<Cut, 'clips'>): number {
   return cut.clips.reduce((end, clip) => end + (clip.excluded ? 0 : clip.frames), 0)
@@ -191,13 +204,13 @@ export function inPointAfter({ inFrame, speed = 1 }: Pick<SourceWindow, 'inFrame
 }
 
 export type PlayedClip = FilmClip & { start: number }
-export type PlayedSound = Omit<SoundClip, 'start' | 'source' | 'inFrame' | 'speed'> & {
+export type PlayedSound = Omit<SoundClip, 'start' | 'cutEnd' | 'source' | 'inFrame' | 'speed'> & {
   start: number
   source: FilmSource
   inFrame: number
   speed: number
 }
-export type PlayedCaption = Omit<Caption, 'start'> & { start: number }
+export type PlayedCaption = Omit<Caption, 'start' | 'lead' | 'trail'> & { start: number }
 /** A cut as it is played: every item at its frame of the cut, every sound with its file, and only what is seen or heard. */
 export interface PlayedCut extends Omit<Cut, 'clips' | 'sounds' | 'captions' | 'locked' | 'sync'> {
   clips: PlayedClip[]
@@ -209,58 +222,76 @@ export interface PlayedCut extends Omit<Cut, 'clips' | 'sounds' | 'captions' | '
 export type DrawnSound = Omit<PlayedSound, 'source'> & { source?: FilmSource }
 interface Laid<Item, Played, Drawn = Played> {
   item: Item
-  /** The frame its place asks for, which may lie before the cut begins. */
+  /** The frame its place asks for, which may lie before the cut begins, or before it is heard. */
   start: number
-  /** What is seen or heard of it, if anything is. */
+  /** What is seen or heard of it, unless it is left out with its clip. */
   played: Played | undefined
   /** It where the timeline shows it, also when it is left out. */
   drawn: Drawn
 }
 
-/** Every item of `cut` by its id, with where it begins. The one place where starts, files and in-points are worked out. */
+/** The clips that a sound of their own stands on. That is heard instead of them. */
+export const detached = (cut: Pick<Cut, 'sounds'>) =>
+  new Set(cut.sounds.flatMap(({ source, start }) => (source || typeof start === 'number' ? [] : [start[0]])))
+
+/**
+ * Every item of `cut` by its id, with where it begins. The one place where starts, files and in-points are worked out. A sound
+ * or a caption of which nothing is left is not among them: the picture it belongs to has been cut away, and brings it back.
+ */
 export function laidOut(cut: Cut) {
   const clips = new Map<string, PlayedClip>()
   const sounds = new Map<string, Laid<SoundClip, PlayedSound, DrawnSound>>()
   const captions = new Map<string, Laid<Caption, PlayedCaption>>()
+  const silent = detached(cut)
   let end = 0
   for (const clip of cut.clips) {
-    clips.set(clip.id, { ...clip, start: end })
+    clips.set(clip.id, { ...clip, ...(silent.has(clip.id) && { volume: 0 }), start: end })
     if (!clip.excluded) end += clip.frames
   }
-  const at = (place: CutPlace, frames: number, linked = false) => {
+  /** The frame a place asks for, and whether what is there is left out. None on a sound of which nothing is left. */
+  const at = (place: SoundPlace, frames: number) => {
     if (typeof place === 'number') return { start: place, out: false }
     const [id, after] = place
     const sound = sounds.get(id)
     if (sound) return { start: sound.start + after, out: !sound.played }
-    const clip = clips.get(id)!
-    // With a clip that is left out goes what is linked to it or ends by its end. What goes on starts where the clip was.
-    const out = clip.excluded === true && (linked || after + frames <= clip.frames)
-    return { start: clip.start + (clip.excluded && !out ? Math.max(0, after - clip.frames) : after), out }
-  }
-  /** What a sound plays, from the frame `after` of what counts from the in-point: a clip's own sound of its clip. */
-  const file = ({ source, inFrame = 0, speed = 1, start }: SoundClip) => {
-    if (source || typeof start === 'number') return { source, inFrame, speed, after: 0 }
-    const clip = clips.get(start[0])!
-    const video = clip.source?.kind === 'video' ? clip.source : undefined
-    return { source: video, inFrame: clip.inFrame, speed: clip.speed, after: start[1] }
+    const clip = clips.get(id)
+    if (!clip) return
+    const keeps = tied(place)?.[2]
+    // With a clip that is left out goes what belongs to it or ends by its end. What goes on starts where the clip was.
+    const out = clip.excluded === true && (keeps !== undefined || after + frames <= clip.frames)
+    if (clip.excluded && !out) return { start: clip.start + Math.max(0, after - clip.frames), out }
+    return { start: clip.start + after + (keeps === 'apart' && after >= 0 ? clip.frames : 0), out }
   }
   for (const item of cut.sounds) {
-    const { start, out } = at(item.start, item.frames, item.linked)
-    const { source, after, ...from } = file(item)
-    // Nothing is heard before the cut begins, or before the file does. A loose start waits for its clip.
-    const first = after + Math.max(0, -start, waits(item), Math.ceil((-from.inFrame - 1e-6) / from.speed) - after)
-    const inFrame = inPointAfter(from, first)
-    const frames = Math.min(item.frames - (first - after), framesLeft({ source, ...from, inFrame }, cut.fps))
-    const heard = { ...item, source, inFrame, speed: from.speed, start: start + first - after, frames }
-    const drawn = frames > 0 ? heard : { ...heard, start: Math.max(0, start), frames: item.frames }
-    sounds.set(item.id, { item, start, drawn, played: source && !out && frames > 0 ? { ...heard, source } : undefined })
+    const { cutEnd: _, ...sound } = item
+    const { start, out } = at(item.start, item.frames)!
+    const [id, after = 0, keeps] = tied(item.start) ?? []
+    const clip = id === undefined ? undefined : clips.get(id)
+    // What has no file is the clip's own sound, which plays the clip's in step with the picture.
+    const { inFrame = 0, speed = 1, ...of } = item.source || !clip ? item : clip
+    const source = item.source || of.source?.kind === 'video' ? of.source : undefined
+    const begun = item.source || !clip ? 0 : start - clip.start
+    // Nothing is heard before the cut begins, or before the file does. What keeps to the picture waits for it.
+    const first = Math.max(0, -start, keeps === 'picture' ? -after : 0, Math.ceil((-inFrame - 1e-6) / speed) - begun)
+    const from = { source, inFrame: inPointAfter({ inFrame, speed }, begun + first), speed }
+    const frames = Math.min(item.frames - first, framesLeft(from, cut.fps))
+    if (frames < 1 || (keeps === 'picture' && after >= clip!.frames)) continue
+    const drawn = { ...sound, ...from, start: start + first, frames }
+    sounds.set(item.id, { item, start, drawn, played: source && !out ? { ...drawn, source } : undefined })
   }
   for (const item of cut.captions) {
-    const { start, out } = at(item.start, item.frames)
-    const sound = item.soundId === undefined ? undefined : sounds.get(item.soundId)
-    const frames = item.frames + Math.min(0, start)
-    const drawn = { ...item, start: Math.max(0, start), frames: frames > 0 ? frames : item.frames }
-    captions.set(item.id, { item, start, drawn, played: !out && (!sound || sound.played) && frames > 0 ? drawn : undefined })
+    const { lead = 0, trail = 0, ...caption } = item
+    const place = at(item.start, item.frames)
+    if (!place) continue
+    const on = typeof item.start === 'number' ? undefined : sounds.get(item.start[0])?.drawn
+    // Its words, as far as they are heard.
+    const [from, to] = [place.start, place.start + item.frames].map((n) => (on ? within(n, on) : n)) as [number, number]
+    const [start, frames] = [from - lead, to - from + lead + trail]
+    const short = to - from < item.frames
+    if ((short && to === from) || start + frames <= 0) continue
+    const drawn = { ...caption, ...(short && { review: true }), start: Math.max(0, start), frames: frames + Math.min(0, start) }
+    const out = place.out || (item.soundId !== undefined && !sounds.get(item.soundId)?.played)
+    captions.set(item.id, { item, start, drawn, played: out ? undefined : drawn })
   }
   return { clips, sounds, captions }
 }
@@ -278,8 +309,8 @@ export function playedCut(cut: Cut): PlayedCut {
 }
 
 /**
- * `cut` with each sound and caption at the place it follows from now on, which changes nothing of what is played. A linked
- * sound stays on its clip. While captions are in `sync`, one that belongs to a sound stands on that. Anything else on a
+ * `cut` with each sound and caption at the place it follows from now on, which changes nothing of what is played. A sound that
+ * belongs to a clip stays on it. While captions are in `sync`, one that belongs to a sound stands on that. Anything else on a
  * track in `sync` stands on the clip it begins over, or on the last one when it begins after that; what is left, and all
  * of it while no clip is played, at a frame of the cut. What is left out keeps its place, to be back there with its clip.
  */
@@ -287,24 +318,32 @@ export function settled(cut: Cut): Cut {
   const { clips, sounds, captions } = laidOut(cut)
   const playing = [...clips.values()].filter((clip) => !clip.excluded)
   const over = (start: number, track: Track): CutPlace => {
-    const clip = cut.sync.includes(track) ? (playing.find((c) => start < c.start + c.frames) ?? playing.at(-1)) : undefined
+    const clip = cut.sync.includes(track) ? (playing.find((c) => start < endOf(c)) ?? playing.at(-1)) : undefined
     return clip ? [clip.id, start - clip.start] : start
   }
-  const keeps = ({ item: { start: place }, start, played }: Laid<SoundClip | Caption, unknown>) =>
-    !played || start < 0 || (typeof place !== 'number' && clips.get(place[0])?.excluded)
+  const keeps = (laid: Laid<{ start: SoundPlace }, unknown>) =>
+    !laid.played || laid.start < 0 || (typeof laid.item.start !== 'number' && clips.get(laid.item.start[0])?.excluded)
   return {
     ...cut,
-    sounds: [...sounds.values()].map((laid) => {
-      const { linked, speed = 1, ...rest } = laid.item
+    sounds: cut.sounds.map((sound) => {
+      const { cutEnd, speed = 1, ...rest } = sound
       const item = speed === 1 ? rest : { ...rest, speed }
-      if (linked && typeof item.start !== 'number') return { ...item, linked }
-      return keeps(laid) ? item : { ...item, start: over(laid.start, item.track) }
+      if (tied(item.start)) return cutEnd ? { ...item, cutEnd } : item
+      const laid = sounds.get(item.id)
+      return !laid || keeps(laid) ? item : { ...item, start: over(laid.start, item.track) }
     }),
-    captions: [...captions.values()].map((laid) => {
-      const { item, start } = laid
-      if (keeps(laid)) return item
+    captions: cut.captions.map((item) => {
+      const laid = captions.get(item.id)
       const sound = cut.sync.includes('captions') && item.soundId !== undefined ? sounds.get(item.soundId) : undefined
-      return { ...item, start: sound ? [sound.item.id, start - sound.start] : over(start, 'captions') }
+      const stays = sound && typeof item.start !== 'number' && item.start[0] === sound.item.id
+      if (!laid || stays || keeps(laid)) return item
+      const { start, frames, ...caption } = laid.drawn
+      if (!sound) return { ...caption, start: over(start, 'captions'), frames }
+      // Its words are what of it is over the sound.
+      const [from, to] = [within(start, sound.drawn), within(start + frames, sound.drawn)]
+      const [lead, trail] = [from - start, start + frames - to]
+      const words: CutPlace = [sound.item.id, from - sound.start]
+      return { ...caption, start: words, frames: to - from, ...(lead && { lead }), ...(trail && { trail }) }
     }),
   }
 }

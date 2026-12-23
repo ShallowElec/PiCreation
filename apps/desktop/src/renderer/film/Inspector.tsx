@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent
 import { nextTimelineId, type EditAction } from '@picreation/kernel/shared/editCut'
 import type { Take } from '@picreation/kernel/shared/film'
 import {
+  detached,
   framesLeft,
   inPointAfter,
   playedCut,
@@ -13,6 +14,7 @@ import {
   type PlayedCaption,
   type SoundClip,
   type SourceWindow,
+  tied,
   type Track,
 } from '@picreation/kernel/shared/timeline'
 import { markCaptionsForReview, selectedTimelineItem, soundName, splitCaption, tracksLocked } from './clipProperties'
@@ -228,7 +230,8 @@ export function Inspector({
     ])
   const updateCaption = (caption: PlayedCaption, patch: Partial<Caption>) =>
     applyChange({ ...cut, captions: cut.captions.map((item) => (item.id === caption.id ? { ...item, ...patch } : item)) }, captionTracks)
-  const setCaptionText = (caption: PlayedCaption, text: string) => updateCaption(caption, { text, review: true })
+  const writeCaption = (caption: PlayedCaption, text: string) =>
+    applyEdit({ type: 'writeCaption', caption: caption.id, text }, captionTracks)
   const importSoundCaptions = async (sound: DrawnSound, event: ChangeEvent<HTMLInputElement>) => {
     const file = event.currentTarget.files?.[0]
     event.currentTarget.value = ''
@@ -377,7 +380,7 @@ export function Inspector({
               min={0}
               max={4}
               step={0.05}
-              disabled={unavailable}
+              disabled={unavailable || detached(cut).has(clip.id)}
               onValue={(volume) => (volume < 0 || volume > 4 ? fail('音量范围为 0 到 4') : updateClip(clip, { volume }))}
             />
             <NumberField
@@ -516,8 +519,7 @@ export function Inspector({
   }
 
   const renderSound = (sound: DrawnSound) => {
-    const stored = cut.sounds.find((item) => item.id === sound.id)
-    const linkedTo = stored?.linked && typeof stored.start !== 'number' ? stored.start[0] : ''
+    const linkedTo = tied(cut.sounds.find((item) => item.id === sound.id)!.start)?.[0] ?? ''
     const captionLinks = cut.captions.filter((caption) => caption.soundId === sound.id)
     const unavailable = locked(...soundTracks(sound))
     const transcriptTracks = [...soundTracks(sound), ...(captionLinks.length ? captionTracks : [])]
@@ -549,7 +551,7 @@ export function Inspector({
       updateSound(sound, { track }, [track])
     }
     const duplicate = () => {
-      const { linked: _linked, source, ...copy } = sound
+      const { source, ...copy } = sound
       if (!source) return fail('声音缺少素材')
       const track = playedCut(cut)
         .sounds.filter((s) => s.track === sound.track)
@@ -743,7 +745,7 @@ export function Inspector({
             readOnly={unavailable}
             onChange={(event) => setTranscript(event.currentTarget.value)}
           />
-          {captionLinks.some((caption) => caption.review) && (
+          {playedCut(cut).captions.some((caption) => caption.soundId === sound.id && caption.review) && (
             <p className="film-inspector-warning" role="status">
               字幕待复核
             </p>
@@ -879,7 +881,7 @@ export function Inspector({
             aria-label="字幕文字"
             value={caption.text}
             readOnly={unavailable}
-            onChange={(event) => setCaptionText(caption, event.currentTarget.value)}
+            onChange={(event) => writeCaption(caption, event.currentTarget.value)}
             onSelect={(event) => setCaptionCaret((current) => ({ ...current, [caption.id]: event.currentTarget.selectionStart }))}
             onMouseUp={(event) => setCaptionCaret((current) => ({ ...current, [caption.id]: event.currentTarget.selectionStart }))}
           />
@@ -892,7 +894,9 @@ export function Inspector({
                 type="checkbox"
                 checked={Boolean(caption.review)}
                 disabled={unavailable}
-                onChange={(event) => updateCaption(caption, { review: event.currentTarget.checked })}
+                onChange={(event) =>
+                  event.currentTarget.checked ? updateCaption(caption, { review: true }) : writeCaption(caption, caption.text)
+                }
               />
               待复核
             </label>
