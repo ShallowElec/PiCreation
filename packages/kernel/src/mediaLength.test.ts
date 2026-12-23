@@ -76,8 +76,13 @@ it.each<[string, Buffer, number | undefined]>([
     undefined,
   ],
   [
+    'an MP4 behind boxes that take more than a page of it',
+    Buffer.concat([typed, zeros(8 * 2000).fill(box('free')), movie(track('vide', lasts(5063)))]),
+    5.063,
+  ],
+  [
     'an MP4 behind boxes without end, by nothing',
-    Buffer.concat([typed, ...Array.from({ length: 2000 }, () => box('free')), movie(track('vide', lasts(5063)))]),
+    Buffer.concat([typed, zeros(8 * 100_000).fill(box('free')), movie(track('vide', lasts(5063)))]),
     undefined,
   ],
   ['a WebM by its own unit', webm(element('4489', float(3042))), 3.042],
@@ -85,6 +90,7 @@ it.each<[string, Buffer, number | undefined]>([
   ['a WebM cut short, by nothing', webm(element('4489', float(3042))).subarray(0, -30), undefined],
   ['a WAV', wav(2500), 2.5],
   ['a WAV written as it streams, by what is there', wav(0xffffffff), 2.5],
+  ['a WAV cut short, by what is there', wav(9000), 2.5],
   ['an MP3 whose frames differ in size', Buffer.concat([frames(30), frames(10, true)]), 40 * FRAME],
   ['two MP3s joined, less what their encoder put round each', Buffer.concat([mp3(20), mp3(31)]), 49 * FRAME],
   ['an MP3 cut short, by the frames it has whole', frames(20).subarray(0, -9), 19 * FRAME],

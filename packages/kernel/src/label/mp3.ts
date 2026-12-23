@@ -20,6 +20,68 @@ function textOf(data: Buffer): string {
   return new TextDecoder(wide ? (big ? 'utf-16be' : 'utf-16le') : 'utf-8').decode(data.subarray(1)).replaceAll('\uFEFF', '')
 }
 
+/** The most that is read of the sound, over half an hour at 128 kbit. */
+const MOST = 32 * 1024 * 1024
+
+/** What the numbers in the header of a frame stand for, at the full rate and at half or a quarter of it. */
+const RATES = {
+  full: { kilobits: [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320], samples: 1152, mono: 17, stereo: 32 },
+  low: { kilobits: [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160], samples: 576, mono: 9, stereo: 17 },
+  hertz: [44_100, 48_000, 32_000],
+}
+
+/** The frame of an MP3 at `at`, by its header; undefined when none is there or, at a rate of its own, it tells no size. */
+function frameAt(data: Buffer, at: number): { size: number; samples: number; hertz: number; about: number } | undefined {
+  const bits = data.readUInt32BE(at)
+  const version = (bits >> 19) & 3
+  // Eleven bits to find it by, and the layer, which is the third.
+  if (bits >>> 21 !== 0x7ff || version === 1 || ((bits >> 17) & 3) !== 1) return undefined
+  const { kilobits, samples, mono, stereo } = version === 3 ? RATES.full : RATES.low
+  const rate = kilobits[(bits >> 12) & 15]
+  const hertz = (RATES.hertz[(bits >> 10) & 3] ?? 0) / (version === 3 ? 1 : version === 2 ? 2 : 4)
+  if (!rate || !hertz) return undefined
+  const size = Math.floor((samples * rate * 125) / hertz) + ((bits >> 9) & 1)
+  return { size, samples, hertz, about: at + 4 + (((bits >> 6) & 3) === 3 ? mono : stereo) }
+}
+
+/**
+ * The samples that a frame telling of the others takes off them, by where it does: those its encoder put before and after
+ * the sound; undefined for a frame of sound.
+ */
+function toldOff(data: Buffer, about: number): number | undefined {
+  if (!['Xing', 'Info'].includes(data.toString('latin1', about, about + 4))) return undefined
+  const has = data.readUInt32BE(about + 4)
+  // Each of four things before the encoder's name may be left out.
+  const encoder = about + 8 + [4, 4, 100, 4].reduce((sum, length, i) => sum + (has & (1 << i) ? length : 0), 0)
+  if (!['LAME', 'Lavf', 'Lavc'].includes(data.toString('latin1', encoder, encoder + 4))) return 0
+  const both = data.readUIntBE(encoder + 21, 3)
+  return (both >> 12) + (both & 0xfff)
+}
+
+/**
+ * By its frames, each of its own size, as nothing else says how many there are: a count in the first is missing from many
+ * files, and is that of the first part where several were joined. One cut short lasts as long as what is there.
+ */
+function soundSeconds(data: Buffer): number | undefined {
+  let [samples, hertz] = [0, 0]
+  for (let at = 0; at + 4 <= data.length;) {
+    const tag = data.toString('latin1', at, at + 3)
+    // A tag before the sound, with maybe a cover in it, has its length in four times seven bits.
+    if (tag === 'ID3') at += 10 + [6, 7, 8, 9].reduce((n, i) => n * 128 + data.readUInt8(at + i), 0)
+    else if (tag === 'TAG') at += 128
+    else {
+      const frame = frameAt(data, at)
+      if (!frame || (hertz && hertz !== frame.hertz)) return undefined
+      hertz = frame.hertz
+      if (at + frame.size > data.length) break
+      const off = toldOff(data, frame.about)
+      samples += off === undefined ? frame.samples : -off
+      at += frame.size
+    }
+  }
+  return samples / hertz
+}
+
 export async function mp3(file: FileHandle, size: number): Promise<Carrier> {
   const head = await read(file, 0, 10)
   const tagged = head.toString('latin1', 0, 3) === 'ID3'
@@ -53,6 +115,7 @@ export async function mp3(file: FileHandle, size: number): Promise<Carrier> {
     ...(label === undefined ? {} : { label }),
     credentials,
     generated,
+    seconds: async () => (size - sound > MOST ? undefined : soundSeconds(await read(file, sound, size - sound))),
     // Nothing in an MP3 says how long it is, so one cut off in its sound passes for a whole one.
     media() {
       if (sound > size) throw new Error('an MP3 cut off in its tag')

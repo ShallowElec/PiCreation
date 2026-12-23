@@ -5,7 +5,7 @@
  */
 import type { FileHandle } from 'node:fs/promises'
 import { labelAt } from '../shared/aiLabel'
-import { read, startOf, type Carrier } from './bytes'
+import { heads, PARTS, read, startOf, type Carrier } from './bytes'
 
 const ID = {
   segment: 0x18538067,
@@ -16,6 +16,9 @@ const ID = {
   cluster: 0x1f43b675,
   void: 0xec,
   crc: 0xbf,
+  info: 0x1549a966,
+  scale: 0x2ad7b1,
+  duration: 0x4489,
   tags: 0x1254c367,
   tag: 0x7373,
   targets: 0x63c0,
@@ -77,7 +80,7 @@ function elements(b: Buffer): { id: number; whole: Buffer; held: Buffer }[] {
   const found = []
   for (let at = 0; at < b.length;) {
     const { id, data, end } = elementAt(b, at, 0)
-    if (end > b.length) throw new Error('a damaged WebM')
+    if (end > b.length || found.length === PARTS) throw new Error('a damaged WebM')
     found.push({ id, whole: b.subarray(at, end), held: b.subarray(data, end) })
     at = end
   }
@@ -96,7 +99,8 @@ function labelIn(b: Buffer): string | undefined {
 }
 
 export async function webm(file: FileHandle, size: number): Promise<Carrier> {
-  const next = async (at: number) => elementAt(await read(file, at, 12), 0, at)
+  const headAt = heads(file, 12)
+  const next = async (at: number) => elementAt(await headAt(at), 0, at)
   let segment = await next(0)
   while (segment.id !== ID.segment) segment = await next(segment.end)
   let label: string | undefined
@@ -113,6 +117,16 @@ export async function webm(file: FileHandle, size: number): Promise<Carrier> {
   const seeks = index ? await read(file, index.data, index.end - index.data) : Buffer.alloc(0)
   return {
     ...(label === undefined ? {} : { label }),
+    async seconds() {
+      const about = parts.find((x) => x.id === ID.info)
+      // One written as it streams, whose size was not known then: nothing tells it from one cut short.
+      if (!about || segment.end > size) return undefined
+      const info = await read(file, about.data, about.end - about.data)
+      const [duration, scale] = [of(info, ID.duration)[0]?.held, of(info, ID.scale)[0]?.held]
+      if (!duration) return undefined
+      const units = duration.length === 4 ? duration.readFloatBE(0) : duration.readDoubleBE(0)
+      return (units * (scale ? numberIn(scale) : 1_000_000)) / 1e9
+    },
     media() {
       // A part whose length is not known, as a recorder leaves its clusters, ends past the file too.
       if (at !== size || (segment.end !== size && segment.end !== Infinity)) throw new Error('a WebM that does not end where its parts do')
