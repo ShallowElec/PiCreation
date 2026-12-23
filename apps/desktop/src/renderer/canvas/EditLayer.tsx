@@ -12,7 +12,7 @@ import { reasonInWords } from '../actions/commands'
 import { api } from '../bridge'
 import { useStore, type Store } from '../store'
 import { stateBox, type Rect } from './camera'
-import { CropFrame, turnCrop, turnOf, turnSize, unturnCrop, type Crop, type Turned } from './CropTool'
+import { CropFrame, shareAt, turnCrop, turnOf, turnSize, unturnCrop, type Crop, type Turned } from './CropTool'
 import { underWay } from './gesture'
 import type { EditPage } from './hooks/useEditPage'
 import { MaskTint, MaskTool } from './MaskTool'
@@ -490,6 +490,7 @@ function PadHandles({
   useEffect(() => setPad(value), [value])
   /** The side being dragged, whose border reads out beside its handle meanwhile. */
   const [dragged, setDragged] = useState<keyof Sides | null>(null)
+  const picture = useRef<HTMLDivElement>(null)
   const readout = useRef<HTMLSpanElement>(null)
   // A side dragged out under the step's settings or past the window would take its readout out of sight with it.
   useLayoutEffect(() => {
@@ -504,15 +505,17 @@ function PadHandles({
   // World units per picture pixel: the handles move in world units, the pad is kept in pixels.
   const k = rect.w / frame.width
   const drag = (side: keyof Sides) => (e: React.PointerEvent) => {
+    const on = picture.current
+    if (!on) return
     e.stopPropagation()
     const el = e.currentTarget as HTMLElement
     el.setPointerCapture(e.pointerId)
     setDragged(side)
-    const start = { x: e.clientX, y: e.clientY, pad }
-    const scale = el.getBoundingClientRect().width / el.offsetWidth || 1
+    const start = { ...shareAt(on, e), pad }
     const move = (m: PointerEvent) => {
-      const dx = (m.clientX - start.x) / scale / k
-      const dy = (m.clientY - start.y) / scale / k
+      const to = shareAt(on, m)
+      const dx = (to.x - start.x) * frame.width
+      const dy = (to.y - start.y) * frame.height
       const grow = { left: -dx, right: dx, top: -dy, bottom: dy }[side]
       setPad({ ...start.pad, [side]: Math.max(0, Math.round(start.pad[side] + grow)) })
     }
@@ -539,7 +542,7 @@ function PadHandles({
   }
   const outer = { left: -pad.left * k, top: -pad.top * k, right: -pad.right * k, bottom: -pad.bottom * k }
   return (
-    <div className="edit-tool pad-handles" style={style}>
+    <div ref={picture} className="edit-tool pad-handles" style={style}>
       {/* The added strips only, so the picture itself stays clear. */}
       <div className="pad-area" style={{ left: outer.left, right: outer.right, top: outer.top, height: pad.top * k }} />
       <div className="pad-area" style={{ left: outer.left, right: outer.right, bottom: outer.bottom, height: pad.bottom * k }} />

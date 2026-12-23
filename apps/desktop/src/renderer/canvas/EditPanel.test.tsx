@@ -543,6 +543,28 @@ it('tells the size a crop keeps, as its frame is dragged and once it is let go',
   expect(page.text()).toContain('尺寸200 × 300')
 })
 
+it.each([
+  ['crop', { type: 'crop', title: '裁剪范围' }, null, 'crop-handle', '200×300'],
+  ['border', { type: 'pad', title: '扩展' }, { left: 0, top: 0, right: 0, bottom: 0 }, 'pad-handle', '+200 px'],
+])('keeps a %s under the pointer while the picture still grows into its place', async (_, field, value, handle, says) => {
+  executed()
+  const { at } = await open({ steps: [paint({ area: value })], data: { defaults: { area: value }, settings: { area: field } }, hand: true })
+  const tool = mount(<EditTool page={at()!} rect={{ x: 0, y: 0, w: 400, h: 300 }} frame={at()!.link!.in!} />)
+  let zoom = 1
+  await tool.fire(
+    'pointerover',
+    'edit-tool',
+    {},
+    { getBoundingClientRect: () => ({ left: 0, top: 0, width: 400 * zoom, height: 300 * zoom }) },
+  )
+  const pointer = (type: string, clientX: number) => tool.fire(type, handle, { button: 0, pointerId: 1, clientX, clientY: 0 })
+  await pointer('pointerdown', 0)
+  zoom = 2
+  // Half the picture's width from its left edge, for the crop inwards and for the border outwards.
+  await pointer('pointermove', handle === 'crop-handle' ? 400 : -400)
+  expect(tool.text()).toBe(says)
+})
+
 it('leaves who may only look the picture’s states, results and words, without a button, a menu or a field to change', async () => {
   const step = paint({ text: '金色' })
   const [now, before] = [ran(step), ran(step, 'c')]

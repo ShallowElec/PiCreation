@@ -259,6 +259,15 @@ export function fitRatio(c: Crop | null, ratio: number, aspect: number): Crop | 
 }
 
 /**
+ * Where the pointer is on `picture`, in shares of its width and height. Measured anew at each move of a drag, as the
+ * camera may still be bringing the picture to its place when the drag begins.
+ */
+export function shareAt(picture: HTMLElement, { clientX, clientY }: { clientX: number; clientY: number }): { x: number; y: number } {
+  const box = picture.getBoundingClientRect()
+  return { x: (clientX - box.left) / box.width, y: (clientY - box.top) / box.height }
+}
+
+/**
  * The crop frame on the picture, `width`×`height` pixels, in world units over its box (`style`); `value` null keeps all
  * of it. Each drag is one change, so one undo puts it back.
  */
@@ -287,17 +296,18 @@ export function CropFrame({
 
   /** A press on `handle`, the frame inside (move) or the shade outside it (a new crop from the point pressed). */
   const press = (handle: Handle | 'move' | 'draw') => (e: React.PointerEvent<HTMLElement>) => {
-    const box = frame.current?.getBoundingClientRect()
-    if (e.button !== 0 || !box) return
+    const picture = frame.current
+    if (e.button !== 0 || !picture) return
     e.stopPropagation()
     const el = e.currentTarget
     el.setPointerCapture(e.pointerId)
-    const at = { x: (e.clientX - box.left) / box.width, y: (e.clientY - box.top) / box.height }
+    const at = shareAt(picture, e)
     const from = crop
     let now = from
     setDragging(true)
     const move = (m: PointerEvent) => {
-      now = draggedCrop(from, handle, at, (m.clientX - e.clientX) / box.width, (m.clientY - e.clientY) / box.height, aspect, ratio)
+      const to = shareAt(picture, m)
+      now = draggedCrop(from, handle, at, to.x - at.x, to.y - at.y, aspect, ratio)
       setCrop(now)
       setDragged(now)
     }
