@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Backend, JobContext, PluginContext, Progress } from '@picreation/plugin-api'
+import type { Backend, JobContext, ModelEntry, PluginContext, Progress } from '@picreation/plugin-api'
 import { inputPicture, png, requestFor } from '@picreation/provider-kit/testing'
 import { activate, WebUiBackend } from './index.ts'
 
@@ -363,18 +363,24 @@ describe('the AUTOMATIC1111 / Forge backend', () => {
     expect(backend.catalog().controls).toEqual([{ id: CONTROL, name: CONTROL, kinds: ['depth'], family: 'sd1' }])
   })
 
-  it('refuses a ControlNet for another base model, which the extension would leave out of the picture without a word', async () => {
+  it.each<[string, string, Partial<ModelEntry>[], string | undefined]>([
+    ['refuses an SD 1.5 one for a file the library read as SDXL', 'sd_xl_base_1.0', [{ architecture: 'sdxl' }], 'SDXL'],
+    // As the published SD 1.5 checkpoint AnythingXL_inkBase, whose name alone reads as SDXL.
+    ['takes an SD 1.5 one for a file it read as SD 1.5, whatever its name', 'sd_xl_base_1.0', [{ architecture: 'sd1' }], undefined],
+    ['takes one for a file it does not hold', 'sd_xl_base_1.0', [], undefined],
+    ['takes one for a file it holds two of by that name', 'sd_xl_base_1.0', [{ architecture: 'sdxl' }, { architecture: 'sd1' }], undefined],
+  ])('of ControlNet models %s', async (_, model, held, base) => {
     const { url } = await webui({ ...LISTS, 'GET /controlnet/control_types': () => controlTypes('none') })
-    const backend = new WebUiBackend(credentials({ url }))
+    const library = held.map((m, i) => ({ kind: 'model', path: `/models/${i}/${model}.safetensors`, ...m }) as ModelEntry)
+    const backend = new WebUiBackend(credentials({ url }), { library: () => library })
     await backend.refresh()
     const request = await requestFor({
-      model: 'sd_xl_base_1.0',
+      model,
       control: { adapter: CONTROL, kind: 'depth', path: await inputPicture(), strength: 1, start: 0, end: 1 },
     })
-    await expect(backend.check(request, { url })).resolves.toEqual({
-      ok: false,
-      reason: `ControlNet「${CONTROL}」用于 SD 1.5，不适用于 SDXL 模型`,
-    })
+    // The extension would leave it out of the picture without a word.
+    const refused = { ok: false, reason: `ControlNet「${CONTROL}」用于 SD 1.5，不适用于 ${base} 模型` }
+    await expect(backend.check(request, { url })).resolves.toEqual(base ? refused : { ok: true })
   })
 
   it.each([

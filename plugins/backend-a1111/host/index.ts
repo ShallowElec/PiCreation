@@ -18,6 +18,7 @@ import type {
   LogLevel,
   Made,
   ModelChoice,
+  ModelEntry,
   PluginContext,
   RunError,
 } from '@picreation/plugin-api'
@@ -182,12 +183,12 @@ const lorasOf = (answer: unknown): Choice[] =>
     .map(({ name, path }) => ({ id: name, name, ...(typeof path === 'string' ? { fileName: path.replace(/^.*[\\/]/, '') } : {}) }))
 
 /**
- * The base model a file called `name` is of or for, as the ControlNet extension reads it from there
- * (`StableDiffusionVersion.detect_from_model_name`), but for its `2.1`, which as often is a checkpoint's own version;
- * undefined when the name does not tell.
+ * The base model the ControlNet model called `name` is for, as the extension reads it from there too
+ * (`StableDiffusionVersion.detect_from_model_name`), but for its `2.1`, which as often is a file's own version;
+ * undefined when the name does not tell. A checkpoint's name is never read so: many of SD 1.5 have an `XL` in it.
  */
 function familyIn(name: string): string | undefined {
-  if (/sd1[456]|v1-[45]/i.test(name)) return 'sd1'
+  if (/sd1[456]/i.test(name)) return 'sd1'
   if (/sd21/i.test(name)) return 'sd2'
   if (/xl/i.test(name)) return 'sdxl'
 }
@@ -233,6 +234,8 @@ export interface Options {
   /** How often a run asks for its progress, in ms. */
   pollMs?: number
   log?(message: string, level: LogLevel): void
+  /** The app's model library, which may hold the files the WebUI lists. */
+  library?(): ModelEntry[]
 }
 
 export class WebUiBackend implements Backend {
@@ -241,6 +244,7 @@ export class WebUiBackend implements Backend {
   readonly #listeners = new Set<() => void>()
   readonly #pollMs: number
   readonly #log: (message: string, level: LogLevel) => void
+  readonly #library: () => ModelEntry[]
   #listed: Listed | null = null
   #problem: string | undefined = '正在连接 WebUI'
   #base = DEFAULT_URL
@@ -255,6 +259,7 @@ export class WebUiBackend implements Backend {
     this.#credentials = credentials
     this.#pollMs = options.pollMs ?? 1000
     this.#log = options.log ?? (() => {})
+    this.#library = options.library ?? (() => [])
   }
 
   catalog(): BackendCatalog {
@@ -348,6 +353,13 @@ export class WebUiBackend implements Backend {
     this.#log(`${path}: ${said}`, 'warn')
   }
 
+  /** What the model library read from the file of checkpoint `id`; undefined while it does not hold it, or two of its name. */
+  #architecture(id: string): string | undefined {
+    const file = this.#listed?.models.find((m) => m.id === id)?.fileName
+    const [entry, another] = this.#library().filter((m) => m.kind === 'model' && m.path.replace(/^.*[\\/]/, '') === file)
+    return another ? undefined : entry?.architecture
+  }
+
   /** Checks all request choices without reading a file or calling the server, for `check` and `generate` alike. */
   #validate(r: GenerateRequest): {
     sampler: Sampler | undefined
@@ -383,9 +395,10 @@ export class WebUiBackend implements Backend {
     if (control && !adapter) throw runError('WebUI 中没有所选 ControlNet 模型：刷新模型列表后重试', 'webui_control_missing')
     if (control && !adapter!.kinds.includes(control.kind))
       throw runError('所选 ControlNet 模型不支持这类控制图：请选择它列出的控制类型', 'webui_control_kind_missing')
-    // The extension refuses one made for another base model inside the run, which goes on without it and says nothing.
-    const [made, base] = [adapter?.family, familyIn(r.model)]
-    if (made && base && made !== base)
+    // The extension refuses one of SDXL with a model that is not, or the other way about, inside the run, which goes on
+    // without it and says nothing.
+    const [made, base] = [adapter?.family, control && this.#architecture(r.model)]
+    if (made && base && FAMILIES[base] && (made === 'sdxl') !== (base === 'sdxl'))
       throw runError(`ControlNet「${adapter!.name}」用于 ${FAMILIES[made]}，不适用于 ${FAMILIES[base]} 模型`, 'webui_control_family')
     if (
       control &&
@@ -528,7 +541,10 @@ export class WebUiBackend implements Backend {
 }
 
 export function activate(context: PluginContext): void {
-  const backend = new WebUiBackend(context.credentials, { log: (message, level) => context.log(message, level) })
+  const backend = new WebUiBackend(context.credentials, {
+    log: (message, level) => context.log(message, level),
+    library: () => context.models.list(),
+  })
   context.backends.register(backend)
   context.credentials.onChange(() => backend.refresh())
   void backend.refresh()
