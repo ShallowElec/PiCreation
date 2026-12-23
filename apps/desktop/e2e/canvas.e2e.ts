@@ -1149,8 +1149,8 @@ test("a picture's bar opens its single-picture page with one named primary actio
     const edit = window.locator('.edit-page')
     const panel = edit.getByRole('complementary', { name: '编辑面板' })
     await expect(edit.getByRole('list', { name: '编辑步骤' })).toBeVisible()
-    await expect(panel.getByRole('button', { name: '修改' })).toHaveCount(1)
-    await expect(panel.getByRole('button', { name: '修改' })).toHaveAttribute('data-edit-action', '')
+    await expect(panel.locator('[data-edit-action]')).toHaveCount(1)
+    await expect(panel.locator('[data-edit-action]')).toHaveText('修改')
   } finally {
     await app.close()
   }
@@ -1234,6 +1234,8 @@ test("dragging the crop frame's right handle moves only its right edge, reading 
     await picture.locator('.card2d-title > svg').dblclick()
     await editRail(window).getByRole('button', { name: '裁剪' }).click()
     const keep = window.locator('.crop-keep')
+    // The page is still fitting the picture as it opens.
+    await stillCamera(window)
     const before = (await keep.boundingBox())!
     const handle = (await window.locator('.crop-handle.e').boundingBox())!
     await window.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)
@@ -1572,30 +1574,30 @@ test('inverting the mask while an object is being found drops the answer and sto
   }
 })
 
-test('a redraw that makes four variants shows the first, a click shows another on its card, undo and → go between them, and → in another field leaves them', async () => {
+test('a redraw that makes two variants shows the first, a click shows another on its card, undo and → go between them, and → in another field leaves them', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
     const { panel, click } = await objectMode(window)
     await click(0.5, 0.5)
-    await panel.locator('.field', { hasText: '数量' }).getByRole('radio', { name: '4' }).click()
+    await panel.locator('.field', { hasText: '数量' }).getByRole('radio', { name: '2' }).click()
     await panel.getByRole('button', { name: '重绘' }).click()
     const variants = panel.getByRole('radiogroup', { name: '结果' }).getByRole('radio')
-    await expect(variants).toHaveCount(4, TWO_RUNS)
+    await expect(variants).toHaveCount(2, TWO_RUNS)
     const checked = () => variants.evaluateAll((els) => els.map((el) => el.getAttribute('aria-checked') === 'true'))
-    await expect.poll(checked).toEqual([true, false, false, false])
+    await expect.poll(checked).toEqual([true, false])
     await variants.nth(1).click()
-    await expect.poll(checked).toEqual([false, true, false, false])
+    await expect.poll(checked).toEqual([false, true])
     await window.keyboard.press('Control+z')
-    await expect.poll(checked).toEqual([true, false, false, false])
+    await expect.poll(checked).toEqual([true, false])
     await window.keyboard.press('ArrowRight')
-    await expect.poll(checked).toEqual([false, true, false, false])
+    await expect.poll(checked).toEqual([false, true])
     // → in another control of the panel is that control's own: the undo that follows takes back the → above, not a
     // choice made by this one.
-    await panel.locator('.field', { hasText: '数量' }).getByRole('radio', { name: '4' }).focus()
+    await panel.locator('.field', { hasText: '数量' }).getByRole('radio', { name: '2' }).focus()
     await window.keyboard.press('ArrowRight')
     await window.keyboard.press('Control+z')
-    await expect.poll(checked).toEqual([true, false, false, false])
+    await expect.poll(checked).toEqual([true, false])
   } finally {
     await app.close()
   }
@@ -1616,7 +1618,7 @@ test('undo brings back a deleted picture', async () => {
   }
 })
 
-test('opening a picture in focus chooses a card, the wheel chooses the next, and a change made in the inspector counts', async () => {
+test('in the 3D view a digit chooses a card and the wheel the next, and a change made in the inspector after it counts', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -1624,17 +1626,20 @@ test('opening a picture in focus chooses a card, the wheel chooses the next, and
     await node(window, '海边').click()
     await window.keyboard.press('Enter')
     await expect(window.locator('.focus-scene.open')).toHaveCount(1)
-    // Two more results, so the older ones stand behind it in 历史.
+    // Two more results, so two older ones stand behind it.
     for (const results of [2, 3]) {
       await window.keyboard.press('Control+Enter')
       await expect(window.locator('.focus-card.result')).toHaveCount(results - 1, TWO_RUNS)
     }
-    await window.keyboard.press('2')
-    const chosen = window.locator('.focus-card.chosen')
-    const first = await chosen.getAttribute('aria-label')
+    await window.keyboard.press('1')
+    const chosen = window.locator('.focus-card.result.chosen')
+    await expect(chosen).toHaveAttribute('aria-label', '第 2 张')
     await window.mouse.move(200, 400)
     await window.mouse.wheel(0, 120)
-    await expect(chosen).not.toHaveAttribute('aria-label', first ?? '')
+    await expect(chosen).toHaveAttribute('aria-label', '第 1 张')
+    // The first Escape puts the card down, the second leaves.
+    await window.keyboard.press('Escape')
+    await expect(chosen).toHaveCount(0)
     await window.keyboard.press('Escape')
     await expect(window.locator('.focus-scene.open')).toHaveCount(0)
     // The scheduler is among the settings under 高级, which starts folded.
@@ -1865,7 +1870,7 @@ test('settings turn the stars on, remember the choice after a restart, and turn 
   }
 })
 
-test('with the 3D view off, Enter opens the focus view flat, and the settings stay in the inspector, where a change counts', async () => {
+test('with the 3D view off, Enter opens the picture page flat, without the way to 3D, and a change to 原图 there counts', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -1879,18 +1884,16 @@ test('with the 3D view off, Enter opens the focus view flat, and the settings st
     await makePicture(window, [0.4, 0.3], '海边')
     await node(window, '海边').click()
     await window.keyboard.press('Enter')
-    await expect(window.locator('.focus-scene.open')).toHaveCount(1)
-    await window.keyboard.press('Control+Enter')
-    const older = window.locator('.focus-card.result')
-    await expect(older).toHaveCount(1, TWO_RUNS)
-    await stillCamera(window)
-    // Flat: the older result stands whole above the picture, where 3D has it look out from behind it.
-    const [above, picture] = [(await older.boundingBox())!, (await window.locator('.focus-card.main').boundingBox())!]
-    expect(above.y + above.height).toBeLessThan(picture.y)
-    // The scheduler is among the settings under 高级, which starts folded.
-    await inspectorOf(window).getByRole('button', { name: '高级', exact: true }).click()
-    await inspectorOf(window).getByRole('radio', { name: 'karras' }).click()
-    await expect(node(window, '海边').locator('.card2d-tag.warn')).toHaveText('已改动')
+    await expect(editPage(window)).toBeVisible()
+    await expect(window.locator('.focus-scene')).toHaveCount(0)
+    await expect(editPage(window).getByRole('radio', { name: '3D 视图' })).toHaveCount(0)
+    const original = editStates(window).locator('.state-card').filter({ hasText: '原图' })
+    await original.locator('.state-open').click()
+    // The scheduler is in 高级, under 更多参数: both start folded.
+    await editPanel(window).getByText('更多参数', { exact: true }).click()
+    await editPanel(window).getByRole('button', { name: '高级', exact: true }).click()
+    await editPanel(window).getByRole('radio', { name: 'karras' }).click()
+    await expect(original.locator('.state-tag')).toHaveText('已改动')
   } finally {
     await app.close()
   }

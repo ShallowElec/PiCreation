@@ -9,8 +9,7 @@ const statesOf = (window: Page) => window.getByRole('list', { name: '编辑步�
 async function openFlat(window: Page, name: string) {
   await node(window, name).click()
   await window.keyboard.press('e')
-  await expect(pageOf(window)).toBeVisible()
-  await expect(pageOf(window)).not.toHaveClass(/depth/)
+  await expect(pageOf(window).getByRole('radio', { name: '平面' })).toHaveAttribute('aria-checked', 'true')
 }
 
 test.describe.configure({ mode: 'parallel' })
@@ -41,7 +40,7 @@ test('typing an instruction and Ctrl Enter makes a state, whose action leaves th
     await window.keyboard.press('Control+Enter')
     await expect(statesOf(window).getByText('指令编辑', { exact: true })).toBeVisible(TWO_RUNS)
     await expect(panel.getByRole('button', { name: '修改', exact: true })).toBeVisible(TWO_RUNS)
-    const tool = pageOf(window).getByRole('navigation', { name: '编辑工具' }).getByRole('button', { name: '指令编辑' })
+    const tool = pageOf(window).getByRole('navigation', { name: '编辑工具' }).getByRole('button', { name: '指令编辑', exact: true })
     await expect(tool).toHaveAttribute('aria-pressed', 'false', TWO_RUNS)
     await tool.click()
     await expect(panel.getByLabel('修改内容')).toHaveValue('')
@@ -109,9 +108,11 @@ test('double-clicking media opens the picture page in 3D and its switch returns 
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.4], '灯塔')
     await node(window, '灯塔').locator('.card2d-media').dblclick()
-    await expect(pageOf(window)).toHaveClass(/depth/)
-    await pageOf(window).getByRole('button', { name: '平面' }).click()
-    await expect(pageOf(window)).not.toHaveClass(/depth/)
+    const depth = window.locator('.focus-scene.open')
+    await expect(depth).toHaveCount(1)
+    await pageOf(window).getByRole('radio', { name: '平面' }).click()
+    await expect(depth).toHaveCount(0)
+    await expect(pageOf(window)).toBeVisible()
   } finally {
     await app.close()
   }

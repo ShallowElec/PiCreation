@@ -157,7 +157,7 @@ test('Ctrl+0 brings the zoom back to actual size', async () => {
   }
 })
 
-test("in a picture's focus view, a digit chooses that group and the arrow keys step to the next card in it and back", async () => {
+test("in a picture's 3D view a digit chooses that card, the same one again puts it down, and Enter puts an older result in use", async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -165,19 +165,21 @@ test("in a picture's focus view, a digit chooses that group and the arrow keys s
     await expect(node(window, '海边')).toBeVisible()
     await node(window, '海边').click()
     await window.keyboard.press('Enter')
-    // Two more results, so the older ones stand behind it in 历史.
+    // Two more results, so two older ones stand behind it, the nearest first.
     for (const results of [2, 3]) {
       await window.keyboard.press('Control+Enter')
       await expect(window.locator('.focus-card.result')).toHaveCount(results - 1, TWO_RUNS)
     }
-    const chosen = window.locator('.focus-card.chosen')
+    const chosen = window.locator('.focus-card.result.chosen')
     await window.keyboard.press('2')
-    await expect(window.getByRole('navigation', { name: '聚焦分组' }).getByRole('button', { pressed: true })).toContainText('历史')
-    const first = await chosen.getAttribute('aria-label')
-    await window.keyboard.press('ArrowRight')
-    await expect(chosen).not.toHaveAttribute('aria-label', first ?? '')
-    await window.keyboard.press('ArrowLeft')
-    await expect(chosen).toHaveAttribute('aria-label', first ?? '')
+    await expect(chosen).toHaveAttribute('aria-label', '第 1 张')
+    await window.keyboard.press('2')
+    await expect(chosen).toHaveCount(0)
+    await window.keyboard.press('1')
+    await expect(chosen).toHaveAttribute('aria-label', '第 2 张')
+    await window.keyboard.press('Enter')
+    await expect(window.locator('.focus-card.result[aria-label="第 3 张"]')).toHaveCount(1)
+    await expect(window.locator('.focus-card.result[aria-label="第 2 张"]')).toHaveCount(0)
   } finally {
     await app.close()
   }

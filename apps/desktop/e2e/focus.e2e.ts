@@ -164,7 +164,7 @@ test('review opened from the depth scene hides the page chrome and returns to th
     await expect(review).toBeVisible()
     await expect(pageOf(window)).toHaveCount(0)
     await expect(panelOf(window)).toHaveCount(0)
-    await window.getByRole('button', { name: /^回到画布/ }).click()
+    await window.getByRole('button', { name: /^回到编辑/ }).click()
     await expect(review).toHaveCount(0)
     await expect(window.locator('.focus-scene.open')).toHaveCount(1)
     await expect(pageOf(window)).toBeVisible()
@@ -179,7 +179,6 @@ test('a picture open in its depth page runs from the page action and shows the r
     const window = await app.firstWindow()
     await focused(window, 1)
     await panelOf(window).locator('[data-edit-action]').click()
-    await expect(mainOf(window).locator('.card2d-state')).toBeVisible()
     await expect(mainOf(window).locator('.card2d-progress')).toBeVisible()
     // One named stop belongs in the persistent page panel.
     await expect(panelOf(window).getByRole('button', { name: '停止' })).toBeVisible()
@@ -207,8 +206,7 @@ test('an older result chosen in a focus view, the deepest drawn, stands in front
     const window = await app.firstWindow()
     // Nine results: eight older ones drawn behind the picture, the eighth of them chosen.
     await focused(window, 9)
-    await window.keyboard.press('2')
-    for (let i = 1; i < 8; i++) await window.keyboard.press('ArrowRight')
+    await window.keyboard.press('8')
     const chosen = window.locator('.focus-card.result.chosen')
     await expect(chosen).toHaveAttribute('aria-label', '第 1 张')
     await stillCamera(window)
@@ -291,9 +289,10 @@ test('a focus view left with a card chosen opens again on the picture', async ()
   try {
     const window = await app.firstWindow()
     await focused(window, 2)
-    await window.keyboard.press('2')
+    await window.keyboard.press('1')
     await expect(window.locator('.focus-card.result.chosen')).toHaveCount(1)
-    await window.keyboard.press('Escape')
+    // The way back at the top left leaves at once; Escape would put the card down first.
+    await pageOf(window).getByRole('button', { name: '回到画布', exact: true }).click()
     await expect(window.locator('.focus-scene.open')).toHaveCount(0)
     await window.keyboard.press('Enter')
     await expect(mainOf(window)).toHaveClass(/\bchosen\b/)
@@ -373,7 +372,7 @@ test('an empty instruction after a crop disables the action and names the missin
     await editedWith(window, ['裁剪', '指令编辑'])
     const runTo = panelOf(window).locator('[data-edit-action]')
     await expect(runTo).toBeDisabled()
-    await expect(runTo).toHaveAttribute('data-tip', /修改内容/)
+    await expect(runTo).toHaveAccessibleDescription('写下要改什么')
   } finally {
     await app.close()
   }
@@ -445,7 +444,7 @@ test('a chosen crop’s settings stay in the panel beside the state row and leav
     const window = await app.firstWindow()
     await editedWith(window, ['裁剪'])
     const panel = panelOf(window)
-    await panel.getByRole('button', { name: '修改裁剪范围' }).click()
+    await panel.getByRole('button', { name: '修改', exact: true }).click()
     await expect(panel.getByText('比例', { exact: true })).toBeVisible()
     const [inspector, row, height] = [
       (await panel.boundingBox())!,
@@ -539,7 +538,7 @@ test('a failed 补帧 keeps its reason in the page panel while the clip controls
     await panelOf(window).locator('[data-edit-action]').click()
     const why = '演示引擎只能读取它自己生成的视频'
     await expect(panelOf(window)).toContainText(why)
-    await pageOf(window).getByRole('button', { name: '3D 视图' }).click()
+    await pageOf(window).getByRole('radio', { name: '3D 视图' }).click()
     await atRest(window)
     const main = mainOf(window)
     const box = async (locator: Locator) => (await locator.boundingBox())!

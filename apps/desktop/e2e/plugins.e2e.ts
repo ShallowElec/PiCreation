@@ -333,6 +333,8 @@ test('a picture keeps a step whose plugin was removed, shown as a missing-plugin
     const window = await first.app.firstWindow()
     await editPicture(window, '灯塔')
     await addStep(window, '自带面板')
+    // A tool in the hand is no step yet: the first thing set makes it one.
+    await window.getByRole('complementary', { name: '编辑面板' }).getByRole('slider').press('ArrowRight')
     await expect(window.getByRole('list', { name: '编辑步骤' })).toContainText('自带面板')
   } finally {
     await first.app.close()
@@ -344,12 +346,13 @@ test('a picture keeps a step whose plugin was removed, shown as a missing-plugin
     await node(window, '灯塔').click()
     await window.keyboard.press('e')
     const row = window.getByRole('list', { name: '编辑步骤' })
-    await row.getByRole('button', { name: '未安装', exact: true }).click()
+    const card = row.locator('.state-card').filter({ hasText: '缺少插件' })
+    await card.locator('.state-open').click()
     const panel = window.getByRole('complementary', { name: '编辑面板' })
-    await expect(panel).toContainText('这个步骤来自未安装或已停用的插件。')
-    await row.locator('.state-card').filter({ hasText: '未安装' }).getByRole('button', { name: '更多' }).click()
+    await expect(panel).toContainText('未安装：插件「test.steps」，安装后恢复')
+    await card.getByRole('button', { name: '更多' }).click()
     await window.getByRole('menuitem', { name: '移除' }).click()
-    await expect(row).not.toContainText('未安装')
+    await expect(card).toHaveCount(0)
   } finally {
     await second.app.close()
   }
