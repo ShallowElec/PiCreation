@@ -244,6 +244,7 @@ export function cutProblems(cut: PlayedCut): CutProblem[] {
 
 /** The first track locked in `before` on which `after` holds something else, or the same at another time. */
 export function changedLock(before: Cut, after: Cut): Track | undefined {
+  if (!before.locked.length) return
   const [was, now] = [before, after].map((cut) => {
     const { clips, sounds, captions } = laidOut(cut)
     const shown = [...sounds.values(), ...captions.values()].map(({ drawn, played }) => ({ ...drawn, out: !played }))

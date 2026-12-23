@@ -3,6 +3,7 @@ import { activeCut, type Episode } from '@picreation/kernel/shared/film'
 import { kindOf, readImage, shownResult } from '@picreation/kernel/shared/image'
 import type { StoryDraft, StoryShot } from '@picreation/kernel/shared/story'
 import {
+  clipAt,
   cutSchema,
   fitsSource,
   framesLeft,
@@ -84,6 +85,9 @@ export function changeRate(cut: Cut, fps: number): Cut {
     Math.ceil(exact(inFrame - was * speed) + now * speed - 0.5)
 
   const { clips } = laidOut(cut)
+  const playing = [...clips.values()].filter((clip) => !clip.excluded)
+  const sounds = new Map(cut.sounds.map((sound) => [sound.id, sound]))
+  const length = pictureLength(cut)
   const changed = new Map<string, PlayedClip>()
   let end = 0
   for (const clip of clips.values()) {
@@ -104,14 +108,14 @@ export function changeRate(cut: Cut, fps: number): Cut {
   const within = (clip: PlayedClip, n: number) => Math.min(frames(clip.start + n) - frames(clip.start), changed.get(clip.id)!.frames)
   /** Where the frame `n` of the cut is now. */
   const to = (n: number): number => {
-    const clip = [...clips.values()].find((c) => !c.excluded && n >= c.start && n < c.start + c.frames)
-    if (clip) return changed.get(clip.id)!.start + within(clip, n - clip.start)
-    return n < 0 ? frames(n) : end + frames(n) - frames(pictureLength(cut))
+    if (n < 0) return frames(n)
+    const clip = clipAt(playing, n)
+    return clip ? changed.get(clip.id)!.start + within(clip, n - clip.start) : end + frames(n) - frames(length)
   }
   /** Where `n` frames after `place` is now, counted from what that counts from. */
   const at = (place: SoundClip['start'], n = 0): number => {
     if (typeof place === 'number') return to(place + n)
-    const sound = cut.sounds.find((item) => item.id === place[0])
+    const sound = sounds.get(place[0])
     if (sound) return at(sound.start, place[1] + n) - at(sound.start)
     const [clip, next] = [clips.get(place[0])!, changed.get(place[0])!]
     // One that lies behind its clip counts from the end of that.

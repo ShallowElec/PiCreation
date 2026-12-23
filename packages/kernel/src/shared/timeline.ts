@@ -167,6 +167,17 @@ export const endOf = (item: { start: number; frames: number }) => item.start + i
 /** The frame of what is at `item` that is nearest to `n`, or its end. */
 const within = (n: number, item: { start: number; frames: number }) => Math.min(Math.max(n, item.start), endOf(item))
 
+/** The first of `clips`, one after another, that ends after the frame `n`. A long cut has thousands, and asks for each item. */
+export function clipAt<T extends { start: number; frames: number }>(clips: readonly T[], n: number): T | undefined {
+  let [from, to] = [0, clips.length]
+  while (from < to) {
+    const middle = Math.floor((from + to) / 2)
+    if (n < endOf(clips[middle]!)) to = middle
+    else from = middle + 1
+  }
+  return clips[from]
+}
+
 export function pictureLength(cut: Pick<Cut, 'clips'>): number {
   return cut.clips.reduce((end, clip) => end + (clip.excluded ? 0 : clip.frames), 0)
 }
@@ -245,7 +256,7 @@ export function laidOut(cut: Pick<Cut, 'fps' | 'clips' | 'sounds' | 'captions'>)
   const silent = detached(cut)
   let end = 0
   for (const clip of cut.clips) {
-    clips.set(clip.id, { ...clip, ...(silent.has(clip.id) && { volume: 0 }), start: end })
+    clips.set(clip.id, { ...clip, volume: silent.has(clip.id) ? 0 : clip.volume, start: end })
     if (!clip.excluded) end += clip.frames
   }
   /** The frame a place asks for, and whether what is there is left out. None on a sound of which nothing is left. */
@@ -318,7 +329,7 @@ export function settled(cut: Cut): Cut {
   const { clips, sounds, captions } = laidOut(cut)
   const playing = [...clips.values()].filter((clip) => !clip.excluded)
   const over = (start: number, track: Track): CutPlace => {
-    const clip = cut.sync.includes(track) ? (playing.find((c) => start < endOf(c)) ?? playing.at(-1)) : undefined
+    const clip = cut.sync.includes(track) ? (clipAt(playing, start) ?? playing.at(-1)) : undefined
     return clip ? [clip.id, start - clip.start] : start
   }
   const keeps = (laid: Laid<{ start: SoundPlace }, unknown>) =>
@@ -326,6 +337,8 @@ export function settled(cut: Cut): Cut {
   return {
     ...cut,
     sounds: cut.sounds.map((sound) => {
+      // Most are as they should be, and a long cut has thousands.
+      if (tied(sound.start) && sound.speed !== 1) return sound
       const { cutEnd, speed = 1, ...rest } = sound
       const item = speed === 1 ? rest : { ...rest, speed }
       if (tied(item.start)) return cutEnd ? { ...item, cutEnd } : item
