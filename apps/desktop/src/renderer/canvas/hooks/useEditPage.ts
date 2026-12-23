@@ -41,7 +41,7 @@ import {
   type Seen,
   type StepDef,
 } from '../editPage'
-import { chooseMaskMode, type MaskMode } from '../MaskTool'
+import { chooseMaskMode, findsObject, type MaskMode } from '../MaskTool'
 import { isBusy, runMaking, type RunningState } from '../stepState'
 import { StepWriter, type Sending } from '../stepWriter'
 import type { Editing, EditingState } from './useEditMode'
@@ -254,12 +254,23 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
       const noted = !hand.fix && link.step.version === c.data.version
       return { ...next, step: own ? hand.id : step, had: noted ? new Map(e.had).set(hand.kind, had) : e.had }
     }
+    /** How often a tool was asked for: the last press counts, though one before it still waits for a stroke. */
+    let asked = 0
     const take = (kind: string) => {
+      const turn = ++asked
       const { page, kinds, who } = latest.current
       const [e, c] = [editingRef.current, kinds.get(kind)]
       if (!e || !page || !c || !holds(store.state, 'edit')) return
       const { doc, hand, own, link, writer } = page
       if (hand?.kind === kind && !hand.fix && (!own || atOnce(c))) return
+      const tool = toolIn(page.c)
+      if (tool && writer.waitsFor(tool.key) && !findsObject()) {
+        // The next tool takes the mask along, with the stroke just painted; one that cannot be stored keeps its tool.
+        void writer.stored(tool.key).then((all) => {
+          if (all && turn === asked && latest.current.page?.writer === writer) take(kind)
+        })
+        return
+      }
       const tried =
         hand && !own && link
           ? { kind: hand.kind, version: link.step.version, settings: { ...link.step.settings, ...writer.patch() }, after: page.step }

@@ -82,6 +82,11 @@ export function resizeBrush(by: -1 | 1): void {
   sizeBrush(Math.round((state.size + by * BRUSH.step) / BRUSH.step) * BRUSH.step)
 }
 
+/** The objects being looked for, among them those dropped since, until the engine answers. */
+let looking = 0
+/** Whether an object is being looked for, which the next act on the mask drops: only a mask being stored is waited for. */
+export const findsObject = (): boolean => looking > 0
+
 /** Whether a press takes away: as the strip is set, turned the other way while Alt is held. */
 const subtracting = (alt: boolean): boolean => state.erase !== alt
 
@@ -248,6 +253,8 @@ export function MaskTool({
   useLayoutEffect(() => {
     const size = `${width}×${height}`
     if (mask !== null && mask === stored.current && size === drawn.current) return
+    // What is still being stored is of the mask before, and would bring that back.
+    stores.current++
     stored.current = mask
     drawn.current = size
     endObject(object, asked)
@@ -282,7 +289,7 @@ export function MaskTool({
       stored.current = asset
       latest.current(asset)
     } catch (error) {
-      // A later store has all this one had.
+      // A later store has all this one had, or a mask from elsewhere took its place.
       if (n === stores.current) throw error
     }
   }
@@ -336,6 +343,7 @@ export function MaskTool({
     setPicked({ points: now.points, erase: now.erase })
     const n = ++asked.current
     update({ status: { text: '正在分析图片…', bad: false } })
+    looking++
     try {
       const found = await pixelsOf(await api.selectObject(source, now.points), width, height)
       if (n !== asked.current) return
@@ -348,6 +356,8 @@ export function MaskTool({
       setPicked({ points: now.points, erase: now.erase })
       update({ status: { text: reasonInWords(error), bad: true } })
       return
+    } finally {
+      looking--
     }
     await save()
   }

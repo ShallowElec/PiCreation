@@ -11,12 +11,15 @@ import { EditHead, HeldName } from './EditHead'
 import { EditTool, type StepKinds } from './EditLayer'
 import { EditPanel } from './EditPanel'
 import { useEditing } from './hooks/useEditMode'
+import { MarkStrip } from './MarkStrip'
+import { invertMask } from './MaskTool'
 import { markedPart, tilePart } from './PictureResults'
 import { StateRow } from './StateRow'
 import { keyHandlers } from './useCanvasKeys'
 import { View } from './view'
 
 vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
+vi.mock(import('./MaskTool'), async (original) => ({ ...(await original()), invertMask: vi.fn() }))
 
 vi.hoisted(() => {
   vi.stubGlobal('window', Object.assign(new EventTarget(), { HTMLIFrameElement: class {} }))
@@ -31,6 +34,7 @@ afterEach(() => {
 
 const asset = (n: string) => `${n.repeat(64)}.png`
 const KIND = 'test.steps:paint'
+const OTHER = 'test.steps:other'
 const recipe = defaultRecipe(
   { model: 'm', tier: 'high', width: 400, height: 300, count: 1 },
   { models: [], capabilities: [], samplers: [], schedulers: [], controls: [] },
@@ -53,6 +57,8 @@ interface Setup {
   /** The picture's words have changed since it was made. */
   changed?: boolean
   models?: object[]
+  /** What the plugin says of a second tool it has, `test.steps:other`. */
+  other?: object
   /** The step's plugin is not there any more. */
   gone?: boolean
 }
@@ -78,6 +84,8 @@ async function open({ steps = [paint({ text: '金色' })], data = {}, outputs = 
     },
   } as unknown as Contribution<'editSteps'>
   const kinds: StepKinds = new Map(more.gone ? [] : [[KIND, contribution]])
+  const other = { ...contribution, id: 'other', data: { ...contribution.data, ...more.other } }
+  if (more.other) (kinds as Map<string, typeof contribution>).set(OTHER, other)
   const made = more.changed && { made: { recipe, inputs: [], seed: 7 } }
   const results = [{ asset: asset('a'), width: 400, height: 300, ...made }]
   const node = {
@@ -138,6 +146,7 @@ async function open({ steps = [paint({ text: '金色' })], data = {}, outputs = 
             {null}
           </EditHead>
           {page.held !== null && <HeldName view={view} at={() => null} name={page.held} />}
+          <MarkStrip store={store} page={page} />
           <EditPanel store={store} page={page} kinds={kinds} />
           <StateRow store={store} id="p" chosen={page.at.card} open={page.do.look} />
         </div>
@@ -283,6 +292,46 @@ it('takes a press right after a stroke, and runs once the stroke is stored', asy
     stored.resolve()
   })
   expect(run.mock.calls.map(([node, step]) => [node, step])).toEqual([['p', 's']])
+})
+
+/** The tool that marks a part in hand, its mask `d` set, and a stroke still being stored: `end` stores mask `e`, or fails. */
+async function stroking() {
+  const opened = await open({ steps: [], data: MARKED, other: MARKED, state: null })
+  const { page, store, at } = opened
+  kernelOf(store)
+  await page.settle(() => at()!.do.take(KIND))
+  const { writer } = at()!
+  await page.settle(() => writer.set({ mask: asset('d') }))
+  const stroke = Promise.withResolvers<void>()
+  await page.settle(() => writer.wait('mask', stroke.promise, () => stroke.promise))
+  const end = (failed?: Error) =>
+    page.settle(() => {
+      if (failed) return stroke.reject(failed)
+      writer.set({ mask: asset('e') })
+      stroke.resolve()
+    })
+  return { ...opened, end }
+}
+
+it('turns the mask round with the stroke that is still being stored', async () => {
+  vi.mocked(invertMask).mockReset().mockResolvedValue(asset('f'))
+  const { page, at, end } = await stroking()
+  await page.click('反选')
+  expect(invertMask).not.toHaveBeenCalled()
+  await end()
+  expect(vi.mocked(invertMask).mock.calls.map(([mask]) => mask)).toEqual([asset('e')])
+  expect(at()!.link?.step.settings['mask']).toBe(asset('f'))
+})
+
+it.each<[string, Error | undefined, [string, string]]>([
+  ['with the stroke that is still being stored, once it is', undefined, [OTHER, 'e']],
+  ['not at all once that stroke is lost, which would leave with its tool', new Error('磁盘已满'), [KIND, 'd']],
+])('the next tool takes the mask along %s', async (_, failed, [kind, mask]) => {
+  const { page, at, end } = await stroking()
+  await page.settle(() => at()!.do.take(OTHER))
+  expect(at()!.hand?.kind).toBe(KIND)
+  await end(failed)
+  expect([at()!.hand?.kind, at()!.link?.step.settings['mask']]).toEqual([kind, asset(mask)])
 })
 
 it('makes no step when the object pressed for was not found, and says again what is missing', async () => {

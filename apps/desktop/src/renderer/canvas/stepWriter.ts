@@ -59,6 +59,12 @@ export class StepWriter {
   /** Whether a file for setting `key` is still being stored, so that it is set in a moment. */
   readonly waitsFor = (key: string): boolean => [...this.#files.values()].includes(key)
 
+  /** Waits for the files being stored now for setting `key`; false where one is not in the project. */
+  async stored(key: string): Promise<boolean> {
+    await Promise.allSettled([...this.#files.keys()].filter((file) => this.#files.get(file) === key))
+    return this.#lost?.key !== key
+  }
+
   readonly subscribe = (listener: () => void): (() => void) => {
     this.#listeners.add(listener)
     return () => void this.#listeners.delete(listener)

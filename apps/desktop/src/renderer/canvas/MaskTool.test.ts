@@ -61,6 +61,20 @@ it('reports a pending mask store and publishes its resulting asset only after th
   expect(onMask).toHaveBeenCalledExactlyOnceWith(mask)
 })
 
+it('does not bring back a mask cleared while its last stroke is being stored', async () => {
+  vi.stubGlobal('Image', class {})
+  const last = Promise.withResolvers<string>()
+  vi.spyOn(api, 'importImage').mockReturnValue(last.promise)
+  const onMask = vi.fn()
+  const { page, pointer, show } = brush(onMask)
+  show(`${'b'.repeat(64)}.png`)
+  await pointer('pointerdown', 1, 2)
+  await pointer('pointerup', 1, 2)
+  show(null)
+  await page.settle(() => last.resolve(`${'c'.repeat(64)}.png`))
+  expect(onMask).not.toHaveBeenCalled()
+})
+
 afterEach(() => {
   vi.restoreAllMocks()
   eraseMask(false)
@@ -97,12 +111,13 @@ function brush(onMask: (mask: string) => void = none, onStoring: (file: Promise<
     Object.assign(make(tag), tag === 'canvas' ? { getContext: () => context } : {}),
   )
   if (!vi.isMockFunction(api.importImage)) vi.spyOn(api, 'importImage').mockResolvedValue(`${'c'.repeat(64)}.png`)
-  const tool = createElement(MaskTool, { style: {}, width: 4, height: 4, source: 'a', mask: null, onMask, onStoring })
-  page.show(tool)
+  const show = (mask: string | null) =>
+    page.show(createElement(MaskTool, { style: {}, width: 4, height: 4, source: 'a', mask, onMask, onStoring }))
+  show(null)
   const pointer = (type: string, id: number, at: number, altKey = false) =>
     page.fire(type, 'mask-tool', { button: 0, buttons: 1, pointerId: id, clientX: at, clientY: at, altKey })
   const erase = (on: boolean) => eraseMask(on)
-  return { page, strokes, restored, pointer, erase }
+  return { page, strokes, restored, pointer, erase, show }
 }
 
 it('a press without a drag paints a disc as wide as the brush', async () => {

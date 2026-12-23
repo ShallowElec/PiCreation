@@ -3,7 +3,8 @@
  * part. With one that works on the whole picture as well it is one quiet button, 选区, which opens the ways to mark and,
  * pressed again, folds them and keeps the mark. While the picture runs it waits, dimmed.
  */
-import type { ReactNode } from 'react'
+import { useSyncExternalStore, type ReactNode } from 'react'
+import { readImage } from '@picreation/kernel/shared/image'
 import { SettingsText } from '../chrome/settings/sections'
 import { Area, Lasso, Minus, ObjectSelect, Pencil, Plus } from '../icons'
 import { useKeyOf } from '../registry'
@@ -11,7 +12,7 @@ import { useStore, type Store } from '../store'
 import { taskBlocker, toolIn } from './EditLayer'
 import { maskIn } from './editPage'
 import type { EditPage } from './hooks/useEditPage'
-import { BRUSH, eraseMask, invertMask, sizeBrush, useMaskTool, type MaskMode } from './MaskTool'
+import { BRUSH, eraseMask, findsObject, invertMask, sizeBrush, useMaskTool, type MaskMode } from './MaskTool'
 
 const WAYS: { mode: MaskMode; name: string; command: 'maskBrush' | 'maskLasso' | 'maskObject'; icon: ReactNode }[] = [
   { mode: 'brush', name: '画笔', command: 'maskBrush', icon: <Pencil /> },
@@ -24,12 +25,20 @@ export function MarkStrip({ store, page }: { store: Store; page: EditPage }) {
   const keyOf = useKeyOf(store)
   const cannotSelect = useStore(store, (s) => taskBlocker('segment', s.backend))
   const { link, c, writer } = page
+  // The panel says what was not stored and stores it again; turned round meanwhile, the mask would lack it.
+  const lost = useSyncExternalStore(writer.subscribe, writer.problem) !== undefined
   const tool = toolIn(c)
   if (page.at.marks === 'none' || !link || !tool || !c) return null
   const mask = maskIn(c, link.step.settings)
   const set = (mask: string | null) => writer.set({ [tool.key]: mask })
   const picture = link.in
-  const inverted = async () => picture && set(await invertMask(mask, picture.width, picture.height))
+  const inverted = async () => {
+    if (!picture || (!findsObject() && !(await writer.stored(tool.key)))) return
+    // As the step is by now: a stroke that was still being stored is in it.
+    const now = readImage(store.state.doc.nodes[page.node])?.steps.find((s) => s.id === link.step.id)
+    const settings = { ...link.step.settings, ...now?.settings, ...writer.patch() }
+    set(await invertMask(maskIn(c, settings), picture.width, picture.height))
+  }
   const open = page.at.marks === 'ways'
   return (
     <div className="edit-marks" role="toolbar" aria-label="选区" inert={open && page.at.pointer === 'arrow'}>
@@ -108,7 +117,7 @@ export function MarkStrip({ store, page }: { store: Store; page: EditPage }) {
             </>
           )}
           <i />
-          <button className="word" disabled={mask === null} onClick={() => writer.wait(tool.key, inverted(), inverted)}>
+          <button className="word" disabled={mask === null || lost} onClick={() => writer.wait(tool.key, inverted(), inverted)}>
             反选
           </button>
           <button className="word" disabled={mask === null} onClick={() => set(null)}>
