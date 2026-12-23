@@ -375,7 +375,8 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       const edit: FilmEdit = { put: [{ id: filmId('story-request', current.id), params: request }], remove: [] }
       const { rev, documentId } = store.state
       const outcome = await send('film.save', edit, undefined, rev, documentId)
-      if (!outcome.ok) {
+      // The project has one it could not write to its file, and `send` said so.
+      if (!outcome.ok && outcome.code !== 'unsaved') {
         setLocalError(outcome.code === 'stale' ? '项目已更新，请重试' : '保存失败，未提交')
         return false
       }
@@ -384,7 +385,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
         return false
       }
       setSubmittedRequest(request.id)
-      toast('等待助手处理')
+      if (outcome.ok) toast('等待助手处理')
       return true
     } finally {
       setBusy(false)
@@ -408,7 +409,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       const edit: FilmEdit = { put: [], remove: [filmId('story-request', current.id)] }
       const { rev, documentId } = store.state
       const outcome = await send('film.save', edit, undefined, rev, documentId)
-      if (!outcome.ok) {
+      if (!outcome.ok && outcome.code !== 'unsaved') {
         setLocalError(outcome.code === 'stale' ? '项目已更新，请重试' : '保存失败，未取消')
         return
       }
@@ -417,7 +418,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
         return
       }
       setSubmittedRequest(null)
-      toast('已取消请求')
+      if (outcome.ok) toast('已取消请求')
     } finally {
       setBusy(false)
     }

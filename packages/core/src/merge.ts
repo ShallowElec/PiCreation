@@ -24,8 +24,8 @@ export interface MergeOptions {
   prose?: readonly string[]
   /** Gives the text of prose that is to stand where `mine` changed it, for a caller that knows more of it than these three. */
   words?: (text: Clash) => unknown
-  /** Whether `theirs` may have what `mine` changed: then two changes to the same lines of a text are a clash, however separate. */
-  doubt?: boolean
+  /** Takes changes to a text that only touch for a clash too, for a caller to whom one may be about the other. */
+  touching?: boolean
   /** Leaves out what `mine` changed, so that it is `theirs` that comes back, but for what stands at a clash. */
   leave?: boolean
   /** Says what stands at a clash, as a rule one of its three values. */
@@ -253,7 +253,7 @@ function mergeWords(place: Place, base: string, mine: string, theirs: string, op
   for (const change of all) {
     const [from, to] = linesAt(base, change)
     const last = groups.at(-1)
-    if (last && (from < last.to || (options.doubt && from === last.to))) {
+    if (last && (from < last.to || (options.touching && from === last.to))) {
       last.to = Math.max(last.to, to)
       last.changes.push(change)
     } else groups.push({ from, to, changes: [change] })
@@ -264,10 +264,12 @@ function mergeWords(place: Place, base: string, mine: string, theirs: string, op
     const text = (kept: (change: Stretch, i: number) => boolean) => put(base, from, to, changes.filter(kept))
     merged += base.slice(at, from)
     at = to
-    const meet = options.doubt
-      ? changes.some((change) => their.has(change)) && changes.some((change) => !their.has(change))
-      : changes.some(({ start }, i) => i > 0 && start < changes[i - 1]!.end && !same(i))
-    if (meet) {
+    const meets = (change: Stretch, i: number) => {
+      const before = changes[i - 1]
+      if (!before || same(i)) return false
+      return change.start < before.end || (options.touching && change.start === before.end && their.has(change) !== their.has(before))
+    }
+    if (changes.some(meets)) {
       const lines = { base: base.slice(from, to), mine: text((change) => !their.has(change)), theirs: text((change) => their.has(change)) }
       merged += lines.mine === lines.theirs ? lines.mine : (options.clash({ ...place, ...lines }) as string)
     } else merged += text((change, i) => (options.leave ? their.has(change) : !same(i)))

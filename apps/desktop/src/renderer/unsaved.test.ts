@@ -28,6 +28,7 @@ function holding(words: string, ms?: number) {
   const save = async () => {
     await new Promise((resolve) => ms !== undefined && setTimeout(resolve, ms))
     held.words = ''
+    return true
   }
   forget.push(register({ left: () => held.words || undefined, save }))
   return held

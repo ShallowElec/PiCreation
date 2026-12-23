@@ -42,7 +42,8 @@ export interface Invocation {
   baseRev?: number
   /**
    * Of the sender's making, for this one invocation. Whoever heard no answer sends the same again under it: had it been
-   * run, it is answered as it was then and changes nothing. A refusal is not kept, as nothing came of that.
+   * run, it is answered as it was then and changes nothing. A refusal is not kept, as nothing came of that. One whose
+   * `baseRev` is from before the oldest answer still kept is refused as `forgotten`: it may have been run or not.
    */
   id?: string
   /** A single-use approval for a command the actor may not run on its own; `BusOptions.authorize` checks it. */
@@ -103,6 +104,7 @@ export type Outcome =
         | 'invalid_args'
         | 'denied'
         | 'stale'
+        | 'forgotten'
         | 'failed'
         | 'nothing_to_undo'
         | 'nothing_to_redo'
@@ -198,6 +200,13 @@ const TRAVELS = {
 /** How many invocations with an id are remembered: hours of several people's typing, for a page that is long without a connection. */
 const REMEMBERED = 10_000
 
+/** A number that tells `text` from another, but for one time in four billion. */
+function digest(text: string): number {
+  let sum = 0
+  for (let i = 0; i < text.length; i++) sum = Math.imul(sum, 31) + text.charCodeAt(i)
+  return sum | 0
+}
+
 /** Runs every change to the project document: validates it, applies it, records it for undo and broadcasts it. */
 export class CommandBus {
   readonly #commands = new Map<string, CommandDef>()
@@ -224,8 +233,10 @@ export class CommandBus {
    * them they hold the newest write by anyone but any one sender, which a stale write names (`Outcome.by`).
    */
   readonly #writers = new Map<string, [Writer] | [Writer, Writer]>()
-  /** What was answered to the last invocations with an id that were run, by their actor and that id, the oldest first. */
-  readonly #answered = new Map<string, Outcome>()
+  /** What the last invocations with an id that were run asked for and were answered, by their actor and that id, the oldest first. */
+  readonly #answered = new Map<string, { asked: number; outcome: Outcome }>()
+  /** The revision of the newest answer no longer kept. */
+  #forgotten = 0
   /** The answers of `#step`, until something they rest on changes. */
   readonly #steps = new Map<string, Step>()
   readonly #rules: Rules
@@ -297,12 +308,19 @@ export class CommandBus {
   }
 
   execute(invocation: Invocation): Outcome {
-    const { actor, id } = invocation
+    const { actor, id, command, args, baseRev = Infinity } = invocation
     if (id === undefined) return this.#run(invocation)
-    const key = JSON.stringify([actor, id])
-    const outcome = this.#answered.get(key) ?? this.#run(invocation)
-    if (outcome.ok) this.#answered.set(key, outcome)
-    if (this.#answered.size > REMEMBERED) this.#answered.delete(this.#answered.keys().next().value!)
+    const [key, asked] = [JSON.stringify([actor, id]), digest(JSON.stringify([command, args]))]
+    const answered = this.#answered.get(key)
+    if (answered) return answered.asked === asked ? answered.outcome : this.#fail('invalid_args', `${id} was another invocation`)
+    if (baseRev < this.#forgotten) return this.#fail('forgotten', `nobody knows any more whether ${id} was run`)
+    const outcome = this.#run(invocation)
+    if (outcome.ok) this.#answered.set(key, { asked, outcome })
+    const [oldest] = this.#answered
+    if (oldest && this.#answered.size > REMEMBERED) {
+      this.#forgotten = oldest[1].outcome.rev
+      this.#answered.delete(oldest[0])
+    }
     return outcome
   }
 

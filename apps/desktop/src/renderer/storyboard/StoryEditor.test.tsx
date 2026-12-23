@@ -239,6 +239,34 @@ it('queues one saved selection for a chosen editable external agent without chan
   expect(shown.text()).not.toContain('agent-id')
 })
 
+it('has a request submitted, and cancelled, that the project could not write to its file yet', async () => {
+  const script = '阿遥看向灯塔。'
+  draftHarness.initial = { title: '防波堤', script, shots: [] }
+  vi.spyOn(api, 'devices').mockResolvedValue([
+    { id: 'agent-id', name: 'Codex', kind: 'agent', scopes: ['view', 'edit'], expiresAt: null },
+  ] as never)
+  const store = storyStore({
+    document: savedStoryDocument('防波堤', script),
+    principal: { id: 'owner', name: '小林', kind: 'person', scopes: ['view', 'edit', 'admin'] },
+  })
+  const take = takeSaves(store).getMockImplementation()!
+  vi.spyOn(api, 'execute').mockImplementation(async (request) => {
+    const { rev } = await take(request)
+    return { ok: false, code: 'unsaved', message: '项目未保存到磁盘', rev }
+  })
+  const shown = mount(<StoryEditor store={store} mode="script" />)
+  await shown.fire('mouseup', 'script-editor', {}, { value: script, selectionStart: 0, selectionEnd: script.length })
+  await shown.click('请求分镜')
+  await vi.waitFor(() => expect(shown.text()).toContain('Codex'))
+  await shown.click('选择 Codex')
+  await shown.click('提交请求')
+  await vi.waitFor(() => expect(shown.text()).toContain('等待助手处理'))
+  expect(shown.text()).not.toContain('未提交')
+  await shown.click('取消请求')
+  await vi.waitFor(() => expect(shown.text()).not.toContain('等待助手处理'))
+  expect(shown.text()).not.toContain('未取消')
+})
+
 it('does not submit a stale selected source or overwrite a pending request', async () => {
   const script = '阿遥看向灯塔。'
   draftHarness.initial = { title: '防波堤', script, shots: [] }

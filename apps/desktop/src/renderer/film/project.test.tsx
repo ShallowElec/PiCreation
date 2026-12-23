@@ -116,7 +116,7 @@ function open({ scopes = ['view', 'edit'], dir = '/projects/tide' } = {}) {
     }
   }
   /** What goes wrong with the next saves the kernel takes, one each. */
-  const troubles: ('no answer' | 'no news' | 'disk full')[] = []
+  const troubles: ('no answer' | 'no news' | 'disk full' | 'refused' | 'forgotten')[] = []
   /** When the page sent each save. */
   const times: number[] = []
   const saves = vi.spyOn(api, 'execute').mockImplementation(async ({ command, args, baseRev, documentId, id }) => {
@@ -126,6 +126,8 @@ function open({ scopes = ['view', 'edit'], dir = '/projects/tide' } = {}) {
     if (documentId !== `start ${starts}`) return { ok: false, code: 'stale', rev: -1, message: '' }
     const trouble = troubles.shift()
     if (trouble === 'no answer' || trouble === 'no news') store.set({ online: false })
+    if (trouble === 'refused') return { ok: false, code: 'invalid_args', rev: bus.rev, message: '' }
+    if (trouble === 'forgotten') return { ok: false, code: 'forgotten', rev: bus.rev, message: '' }
     const outcome = bus.execute({ command, args, actor: 'user', baseRev: baseRev!, id: id! })
     if (trouble === 'no answer') throw new Error('connection lost')
     return trouble === 'disk full' && outcome.ok ? { ok: false, code: 'unsaved', rev: outcome.rev, message: '' } : outcome
@@ -278,6 +280,26 @@ it.each([
   }
 })
 
+it('keeps what one types beside the words a question is about where it was typed', async () => {
+  const page = await askedOf(script, ['灯灭了，', '灯又灭了，', ''], '船来了。')
+  await page.edit(written('灯又灭了，夜里，船来了。'))
+  await page.pass(2000)
+  expect(page.words()).toEqual(['灯又灭了，夜里，船来了。', '船来了。'])
+  act(() => page.read().answer('mine', page.read().asked))
+  await page.pass()
+  expect([page.words(), page.read().status]).toEqual([['灯又灭了，夜里，船来了。', '灯又灭了，夜里，船来了。'], 'saved'])
+})
+
+it('keeps the caret where one types as that ends a question and the others’ words come in', async () => {
+  const page = await askedOf(script, LIGHT, '\n\n船来了。')
+  const setSelectionRange = vi.fn()
+  const field = { selectionStart: 3, selectionEnd: 3, setSelectionRange }
+  Object.defineProperty(field, 'value', { get: () => page.words()[0] })
+  vi.stubGlobal('document', { ...document, activeElement: field })
+  await page.edit(written('灯灭着\n\n船来了。'))
+  expect([page.words()[0], page.read().asked, setSelectionRange.mock.lastCall]).toEqual(['灯闪着\n\n船来了。', [], [3, 3, undefined]])
+})
+
 it('shows in the question what one types into the words it is about, and takes no answer to it as it was before', async () => {
   const page = await askedOf(picture, ['灯灭着，船来了', '灯亮着，船来了', '雾很大'], '')
   const [before] = page.read().asked
@@ -341,9 +363,25 @@ it.each<[string, (page: ReturnType<typeof open>) => void, string]>([
   }
 })
 
+it('goes by the document where the project no longer knows whether it took a save', async () => {
+  for (const [theirs, asks] of [
+    ['夜里，灯塔亮了。大船来了。', []],
+    ['灯塔亮了。船走了。', ['灯塔亮了。船来了。']],
+  ] as const) {
+    const page = open()
+    page.troubles.push('no answer', 'forgotten')
+    await page.edit(written('灯塔亮了。船来了。'))
+    await page.pass(400)
+    page.others(written(theirs))
+    page.connect()
+    await page.pass(2000)
+    expect([page.read().asked.map(({ clash }) => clash.mine), storyIn(page.stored()).script]).toEqual([asks, theirs])
+  }
+})
+
 it.each([
   ['mine', '灯塔亮了。船来了。雾起了。'],
-  ['theirs', '灯塔亮了。船走了。'],
+  ['theirs', '灯塔亮了。船走了。雾起了。'],
 ] as const)(
   'asks whether %s stand where another wrote and, after a restart, nothing tells if the project had the words',
   async (whose, words) => {
@@ -357,8 +395,8 @@ it.each([
     page.connect()
     await page.pass(2000)
     expect([page.read().asked.map(({ clash }) => [clash.mine, clash.theirs]), storyIn(page.stored()).script]).toEqual([
-      [['灯塔亮了。船来了。雾起了。', '灯塔亮了。船走了。']],
-      '灯塔亮了。船走了。',
+      [['灯塔亮了。船来了。雾起了。', '灯塔亮了。船走了。雾起了。']],
+      '灯塔亮了。船走了。雾起了。',
     ])
     act(() => page.read().answer(whose, page.read().asked))
     await page.pass()
@@ -366,18 +404,32 @@ it.each([
   },
 )
 
-it('sends a save again while text is being composed, without any of it', async () => {
-  const page = open()
-  page.troubles.push('disk full')
-  await page.edit(written('灯塔亮了。船'))
-  await page.pass(400)
-  heard.get('compositionstart')!({ target: { isConnected: true } })
-  await page.edit(written('灯塔亮了。船lai'))
-  await page.pass(2000)
-  const [first, second] = page.saves.mock.calls.map(([request]) => request)
-  expect([page.saves.mock.calls.length, second]).toEqual([2, first])
-  heard.get('compositionend')!({})
-})
+it.each(['no answer', 'disk full'] as const)(
+  'sends a save again without what is being composed, and leaves that alone as it is answered, after %s',
+  async (trouble) => {
+    const page = open()
+    page.troubles.push(trouble)
+    await page.edit(written('灯塔亮了。船来了。'))
+    await page.pass(400)
+    page.disconnect()
+    page.others(written('灯塔亮了。'))
+    const answer = page.hold()
+    page.connect()
+    // Without an answer the page cannot tell that its words were saved and then deleted.
+    const shown = storyIn(page.read().film).script
+    heard.get('compositionstart')!({ target: { isConnected: true } })
+    await page.edit(written(`ye${shown}`))
+    await answer()
+    await page.pass(2000)
+    const [first, second] = page.saves.mock.calls.map(([request]) => request)
+    expect([page.saves.mock.calls.length, second, storyIn(page.read().film).script]).toEqual([2, first, `ye${shown}`])
+    await page.edit(written(`夜，${shown}`))
+    heard.get('compositionend')!({})
+    await page.pass(2000)
+    const words = '夜，灯塔亮了。'
+    expect([storyIn(page.read().film).script, storyIn(page.stored()).script, page.read().status]).toEqual([words, words, 'saved'])
+  },
+)
 
 it.each([
   ['the project', () => undefined],
@@ -425,6 +477,18 @@ it('tries a save that failed again after longer and longer pauses, and at once w
   expect([nameIn(page.stored()), page.read().status]).toEqual(['粗剪', 'saved'])
 })
 
+it('saves the rest while the project refuses one edit, which it is asked again after a pause', async () => {
+  const page = open()
+  page.troubles.push('refused')
+  await page.edit(named('粗剪'))
+  await page.edit(written('灯塔灭了。'))
+  await page.pass(400)
+  expect([nameIn(page.stored()), storyIn(page.stored()).script]).toEqual(['剪辑 1', '灯塔灭了。'])
+  expect(page.read()).toMatchObject({ status: 'failed', error: '保存失败，请重试' })
+  await page.pass(1000)
+  expect([nameIn(page.stored()), page.read().status]).toEqual(['粗剪', 'saved'])
+})
+
 it('saves within two seconds what someone types without a pause, while another changes the next shot every second', async () => {
   const page = open()
   for (let keys = 1; keys <= 60; keys++) {
@@ -444,6 +508,7 @@ it('neither sends text that is being composed nor shows what others wrote until 
   await page.edit(written('灯塔亮了。chuan'))
   page.others(pictured('s2', '起雾了'))
   await page.pass(5000)
+  expect(await act(page.read().flush)).toBe(false)
   expect([page.saves.mock.calls.length, storyIn(page.read().film).shots[1]!.action]).toEqual([0, ''])
   heard.get('compositionend')!({})
   await page.edit(written('灯塔亮了。船'))

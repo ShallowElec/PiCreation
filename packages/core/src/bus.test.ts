@@ -403,6 +403,18 @@ describe('CommandBus', () => {
     expect([prompted('owl', 'user').ok, bus.document.nodes[a]?.params]).toEqual([true, { prompt: 'owl' }])
   })
 
+  it('refuses an id that was another invocation’s, and one so old that nobody knows what came of it', () => {
+    const { bus, run, create } = setup()
+    const a = create()
+    const prompted = (id: string, prompt: string, baseRev: number) => run('node.setParams', { id: a, params: { prompt } }, { id, baseRev })
+    prompted('save-1', 'fox', 1)
+    expect(prompted('save-1', 'owl', 2)).toMatchObject({ ok: false, code: 'invalid_args' })
+    for (let i = 2; i <= 10_002; i++) prompted(`save-${i}`, 'owl', bus.rev)
+    const { rev } = bus
+    expect(prompted('save-1', 'fox', 1)).toMatchObject({ ok: false, code: 'forgotten', rev })
+    expect([prompted('save-10003', 'hen', rev).ok, bus.document.nodes[a]?.params]).toEqual([true, { prompt: 'hen' }])
+  })
+
   it('previews the later writes an undo keeps or deletes without changing the document', () => {
     const { bus, run, create } = setup()
     const agent = { actor: 'agent:s1', turn: 't1', turnLabel: 'Agent：换成夜景' } as const

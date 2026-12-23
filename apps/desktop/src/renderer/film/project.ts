@@ -68,10 +68,12 @@ class Writer {
   /** The page's copy of the project as far as it is taken in: not while text is being composed, which it would tear apart. */
   private seen: State
   private value?: Work
-  private composition?: { field: Node }
+  private composition?: { field: Node; ended?: true }
+  /** Has the answer to a save taken in, which waits for text that is being composed. */
+  private goOn?: () => void
   private saving?: Promise<void>
   private timer?: ReturnType<typeof setTimeout>
-  /** How often in a row a save failed, and whether the project said so or nothing was heard of it. */
+  /** How often in a row nothing could be saved, and whether the project said so or nothing was heard of it. */
   private failed = 0
   private trouble?: 'failed' | 'offline'
   /** Why the last edit was not taken. */
@@ -85,11 +87,12 @@ class Writer {
       this.composition = { field: target as Node }
     })
     window.addEventListener('compositionend', () => {
-      const ended = this.composition
+      const { composition } = this
+      if (composition) composition.ended = true
       // What was composed can come after this event.
-      setTimeout(() => this.composition === ended && this.composed())
+      setTimeout(() => this.composition === composition && this.composed())
     })
-    register({ left: this.left, save: async () => void (await this.flush()) })
+    register({ left: this.left, save: this.flush })
   }
 
   subscribe = (notify: () => void) => {
@@ -105,7 +108,14 @@ class Writer {
     const nodes = withRecords(doc.nodes, this.over)
     const { film, unreadable } = readFilm(nodes)
     const asked = this.edits.flatMap(({ clashes }) => clashes ?? [])
-    const status = asked.length ? 'conflict' : !this.edits.length ? 'saved' : !online ? 'offline' : (this.trouble ?? 'saving')
+    const refused = this.edits.some((edit) => edit.refused !== undefined)
+    const status = asked.length
+      ? 'conflict'
+      : !this.edits.length
+        ? 'saved'
+        : !online
+          ? 'offline'
+          : (this.trouble ?? (refused ? 'failed' : 'saving'))
     const says = {
       conflict: () => (asked.length > 1 ? `${asked.length} 处两边都改了` : `${clashName(nodes, asked[0]!)} 两边都改了`),
       offline: () => '未连接，改动已保留',
@@ -125,7 +135,9 @@ class Writer {
 
   private publish() {
     delete this.value
-    for (const notify of [...this.listeners]) notify()
+    keepCaret(() => {
+      for (const notify of [...this.listeners]) notify()
+    })
     this.keepOpen()
   }
 
@@ -162,7 +174,7 @@ class Writer {
     if (anew || (now.online && !before.online)) this.hurry()
     if (anew || now.doc !== before.doc) {
       this.lay()
-      keepCaret(() => this.publish())
+      this.publish()
     } else if (now.opened !== before.opened || now.online !== before.online) this.publish()
   }
 
@@ -177,13 +189,28 @@ class Writer {
 
   private composed() {
     delete this.composition
-    this.sync()
+    // An answer that waited is taken in ahead of what others wrote: it tells what that was made of.
+    if (this.goOn) this.goOn()
+    else this.sync()
+  }
+
+  /** Resolves once no text is being composed. */
+  private async uncomposed(): Promise<void> {
+    while (this.composing)
+      await new Promise<void>((goOn) => {
+        this.goOn = goOn
+        setTimeout(goOn, PAUSE)
+      })
+    delete this.goOn
   }
 
   /** Has everything that waits go now. */
   private hurry() {
     this.failed = 0
-    for (const edit of this.edits) edit.due = 0
+    for (const edit of this.edits) {
+      edit.due = 0
+      if (edit.refused) edit.refused = 0
+    }
   }
 
   /**
@@ -235,8 +262,8 @@ class Writer {
     const { project } = this.seen
     this.refused = ''
     this.hurry()
-    // Who asks for this has left the field it was composed in.
-    this.composed()
+    // Whoever asks for this has left the field, which ends what was being composed there.
+    if (this.composition?.ended) this.composed()
     await this.save()
     return this.edits.length === 0 && sameProject(project, this.seen.project)
   }
@@ -256,9 +283,21 @@ class Writer {
   /** The edit to send now: the oldest that can go, once one of them is due. */
   private next(): Edit | undefined {
     if (!this.store.state.online || isReloading() || this.edits.some(({ flight }) => flight?.stored)) return
+    const now = Date.now()
     // One sent before has nothing of what is being composed.
-    const ready = this.edits.filter((edit) => canGo(edit) && (edit.flight || !this.composing))
-    return ready.some(({ due }) => due <= Date.now()) ? ready[0] : undefined
+    const ready = this.ready().filter((edit) => (edit.flight || !this.composing) && (!edit.refused || edit.due <= now))
+    return ready.some(({ due }) => due <= now) ? ready[0] : undefined
+  }
+
+  /** The edits with something to save, but those that write a record one that was refused writes: they have its change too. */
+  private ready(): Edit[] {
+    const held = new Set<string>()
+    return this.edits.filter((edit) => {
+      const ids = [...edit.writes.keys()]
+      const waits = ids.some((id) => held.has(id))
+      if (waits || edit.refused !== undefined) for (const id of ids) held.add(id)
+      return !waits && canGo(edit)
+    })
   }
 
   /** Sends what is due, one edit after another. Whatever is due only later, or could not be saved, goes by itself then. */
@@ -270,7 +309,7 @@ class Writer {
       for (let edit = this.next(); edit; edit = this.next()) await this.sendOne(edit)
     } finally {
       delete this.saving
-      const due = Math.min(...this.edits.filter(canGo).map((edit) => edit.due))
+      const due = Math.min(...this.ready().map((edit) => edit.due))
       const wait = due - Date.now()
       // What is due and cannot go yet, as while text is being composed, is looked at again.
       if (this.store.state.online && due < Infinity) this.timer = setTimeout(this.sync, wait > 0 ? wait : PAUSE)
@@ -290,26 +329,38 @@ class Writer {
           return { ok: false, code: 'lost', rev: -1 } as const
         }),
     )
+    // Nobody remembers what came of it any more: the document tells, once the page has it as it is by now.
+    const isOver = !answer.ok && answer.code === 'forgotten' && (await this.store.received(documentId, answer.rev))
+    // What the answer tells can change the text, which would tear apart what is being composed in it.
+    await this.uncomposed()
+    const after = (failed: number) => Date.now() + Math.min(RETRY * 2 ** failed, LONGEST_RETRY)
     if (answer.ok) {
       this.failed = 0
       delete this.trouble
       if (this.seen.documentId === documentId) Object.assign(flight, { rev: answer.rev, stored: true })
-      await this.store.received(documentId, answer.rev)
     } else if (answer.code === 'stale' && answer.rev >= 0) {
       // Nothing of it was ever done, and the project is ahead of what it was made on.
       delete edit.flight
-      await this.store.received(documentId, answer.rev)
-    } else {
+    } else if (answer.code === 'forgotten') {
+      if (isOver) flight.over = true
+    } else if (answer.code === 'lost' || answer.code === 'unsaved' || answer.code === 'stale') {
       if (answer.code === 'unsaved') flight.rev = answer.rev
       // The project may have it after no answer, also to an earlier try before another project or kernel answers this one.
-      else if (answer.code !== 'lost' && !(again && answer.code === 'stale')) delete edit.flight
-      const pause = Math.min(RETRY * 2 ** this.failed++, LONGEST_RETRY)
-      for (const edit of this.edits) edit.due = Date.now() + pause
+      else if (answer.code === 'stale' && !again) delete edit.flight
+      const due = after(this.failed++)
+      for (const edit of this.edits) edit.due = due
       if (answer.code !== 'stale') this.trouble = answer.code === 'lost' ? 'offline' : 'failed'
+    } else {
+      // The project does not take this one, which is no reason to keep the others.
+      delete edit.flight
+      edit.due = after(edit.refused ?? 0)
+      edit.refused = (edit.refused ?? 0) + 1
     }
-    // An answer can come after the document that has it, and one that changed nothing brings none.
+    // The answer can come after the document that has the edit, and one that changed nothing brings none.
+    this.takeIn()
     this.lay()
     this.publish()
+    if (answer.ok || answer.code === 'stale') await this.store.received(documentId, answer.rev)
   }
 
   /**

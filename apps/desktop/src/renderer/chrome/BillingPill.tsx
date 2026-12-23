@@ -141,5 +141,8 @@ function ColabPill({ colab, gpu, now, store }: { colab: ColabStatus; gpu?: Colab
  * none at all for a page that never had a click. The desktop app asks natively as it quits instead (`quitGuard.ts`).
  */
 function useLeaveWarning(billing: boolean) {
-  useEffect(() => (shell || !billing ? undefined : register({ left: () => '仍有机器在计费', save: () => Promise.resolve() })), [billing])
+  useEffect(
+    () => (shell || !billing ? undefined : register({ left: () => '仍有机器在计费', save: () => Promise.resolve(true) })),
+    [billing],
+  )
 }

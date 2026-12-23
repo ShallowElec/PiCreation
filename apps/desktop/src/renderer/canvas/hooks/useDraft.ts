@@ -394,9 +394,13 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     return register({
       left: () => (isLeft() ? `新图片：${store.state.online ? '未保存' : '未连接'}` : undefined),
       save: async (leaving) => {
-        if (!leaving || !draftRef.current) return
-        await finishDraft(false)
-        refused = true
+        // It is in no project until it is left.
+        if (!leaving) return true
+        if (draftRef.current) {
+          await finishDraft(false)
+          refused = true
+        }
+        return !isLeft()
       },
     })
   }, [store, finishDraft])

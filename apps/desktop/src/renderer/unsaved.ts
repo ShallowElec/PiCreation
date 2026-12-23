@@ -5,8 +5,11 @@ import { isReloading, type Store } from './store'
 interface Unsaved {
   /** What is not saved and why, as a message says it; undefined when there is nothing. */
   left(): string | undefined
-  /** Saves it. The page is about to go when `leaving`, so what someone is still writing is saved as it is. */
-  save(leaving: boolean): Promise<void>
+  /**
+   * Saves it; resolves with whether nothing that belongs in the project is left. The page is about to go when `leaving`,
+   * so what someone is still writing is saved as it is.
+   */
+  save(leaving: boolean): Promise<boolean>
 }
 
 const kept = new Set<Unsaved>()
@@ -19,9 +22,14 @@ export function register(entry: Unsaved): () => void {
 
 const left = (): string[] => [...kept].flatMap((entry) => entry.left() ?? [])
 
-/** Saves everything, one after another: two that change one record would each take the other for someone else. */
-export async function saveAll(leaving = false): Promise<void> {
-  for (const entry of [...kept]) if (entry.left() !== undefined) await entry.save(leaving)
+/**
+ * Saves everything; resolves with what could not be, each with why. One after another: two that change one record would
+ * each take the other for someone else.
+ */
+export async function saveAll(leaving = false): Promise<string[]> {
+  const failed: string[] = []
+  for (const entry of [...kept]) if (entry.left() !== undefined && !(await entry.save(leaving))) failed.push(entry.left() ?? '')
+  return failed.filter(Boolean)
 }
 
 /** Sends what the field someone is in holds: many do so only as they are left. It gets the keys back, as the page may stay. */

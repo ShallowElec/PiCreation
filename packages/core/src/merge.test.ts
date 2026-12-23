@@ -140,10 +140,11 @@ it('takes the one the least was changed of where nothing tells, for whoever does
   expect(origin('海', '海边有灯', '海边有雾')).toBe('海边有灯')
 })
 
-it('takes any two changes to the same lines for a clash where one may be made of the other', () => {
+it('takes changes that only touch for a clash where one may be about the other, and no others in the line', () => {
   const clashes: Clash[] = []
   const clash = (met: Clash) => (clashes.push(met), met.mine)
-  const [base, mine, theirs] = ['雾\n下雨\n海', '雾\n下雨\n海，灯亮着', '大雾\n下雨\n海，灯']
-  expect(merge(base, mine, theirs, { prose: [''], doubt: true, clash })).toBe('大雾\n下雨\n海，灯亮着')
-  expect(clashes).toMatchObject([{ base: '海', mine: '海，灯亮着', theirs: '海，灯' }])
+  const [base, mine, theirs] = ['雾\n下雨\n海', '雾\n下雨\n海，灯亮着', '大雾\n下雨\n海，风停了']
+  expect(merge(base, mine, theirs, { prose: [''], touching: true, clash })).toBe('大雾\n下雨\n海，灯亮着')
+  expect(merge('海边有灯', '海边没有灯', '大海边有灯', { prose: [''], touching: true, clash })).toBe('大海边没有灯')
+  expect(clashes).toMatchObject([{ base: '海', mine: '海，灯亮着', theirs: '海，风停了' }])
 })

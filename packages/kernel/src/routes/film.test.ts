@@ -201,6 +201,20 @@ it('answers an edit its file has no room for as not saved, and once it is sent a
   expect(readFilm(file.document.nodes).film.episodes[0]!.name).toBe('启航')
 })
 
+it('answers an edit as not saved when its write fails while the next one’s is still going', async () => {
+  const { document, documentId, rev } = await kernel.session()
+  const renamed = (name: string) => {
+    const args = filmEdit(readFilm(document.nodes).film, replaceEpisode(film, { ...activeEpisode(film), name }), document.nodes, 1)
+    return kernel.execute({ command: 'film.save', args, documentId })
+  }
+  const next = Promise.withResolvers<void>()
+  const save = vi.spyOn(Project.prototype, 'save').mockRejectedValueOnce(new Error('磁盘已满')).mockReturnValueOnce(next.promise)
+  const [first, second] = [renamed('启航'), renamed('返航')]
+  expect(await first).toMatchObject({ ok: false, code: 'unsaved', rev: rev + 1 })
+  next.resolve()
+  expect([await second, save.mock.calls.length]).toMatchObject([{ ok: true, rev: rev + 2 }, 2])
+})
+
 it('rejects stale cut values, absent picture media and callers without the required scopes', async () => {
   const request = await output()
   await expect(kernel.dispatch('checkFilm', [{ ...request, cut: { ...cut, name: 'old copy' } }], {})).rejects.toMatchObject({

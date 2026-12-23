@@ -577,20 +577,27 @@ async function undone(store: Store, outcome: UndoOutcome | void): Promise<boolea
   return outcome.ok
 }
 
-/** Undoes the newest step, which what is still being typed is until it is saved. */
+/** Saves what is still being typed, which is the newest step. Whether all of it is one: to `travel` past the rest is no undo of it. */
+async function allSaved(travel: '撤销' | '重做'): Promise<boolean> {
+  const [left] = await saveAll()
+  if (left) toast(`${left}，未${travel}`)
+  return !left
+}
+
+/** Undoes the newest step. */
 export async function undo(store: Store): Promise<void> {
-  await saveAll()
+  if (!(await allSaved('撤销'))) return
   await undone(store, await noteSending(api.undo().catch(failed)))
 }
 
 /** Undoes the agent's turn `turn` wherever it is in history, leaving later steps; resolves with whether it did. */
 export async function undoTurn(store: Store, turn: string): Promise<boolean> {
-  await saveAll()
+  if (!(await allSaved('撤销'))) return false
   return undone(store, await noteSending(api.undoTurn(turn).catch(failed)))
 }
 
 export async function redo(store: Store): Promise<void> {
-  await saveAll()
+  if (!(await allSaved('重做'))) return
   const outcome = await noteSending(api.redo().catch(failed))
   if (outcome?.ok) await showChanged(store, outcome.result as Undone, outcome.rev)
   else if (outcome && outcome.code !== 'nothing_to_redo') toast(explain(outcome, '重做'))
