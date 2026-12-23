@@ -2,7 +2,7 @@ import type { Limits, PluginFix } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
 import type { GenerateHooks, Job, Runner } from '../backend'
 import { PluginError } from '../pluginHost'
-import { RunFailure } from '../runs'
+import { PluginGone, RunFailure } from '../runs'
 import type { GpuState, PluginSetting } from '../shared/api'
 import type { Recipe } from '../shared/image'
 import { fixesFor, gpuRunner, type Fix, type GpuRunDeps } from './fixes'
@@ -209,9 +209,12 @@ describe('gpuRunner', () => {
         job,
         hooks(() => undefined),
       )
-    const failure = await failing(new PluginError('显存不足', DIFFUSERS, 'out_of_memory', [LOW])).catch((e: unknown) => e)
+    const failure = await failing(new PluginError('显存不足', DIFFUSERS, 'out_of_memory', [LOW], 'CUDA oom')).catch((e: unknown) => e)
     expect(failure).toBeInstanceOf(RunFailure)
     expect(labels((failure as RunFailure).fixes)).toContain(LOW.label)
+    expect((failure as RunFailure).said).toBe('CUDA oom')
+    const killed = await failing(new PluginGone('「引擎甲」意外退出，可能是内存不足', 'exited')).catch((e: unknown) => e)
+    expect(killed).toEqual(new RunFailure('「引擎甲」意外退出，可能是内存不足', { code: 'exited' }))
     const other = new Error('网络断开')
     await expect(failing(other)).rejects.toBe(other)
   })

@@ -440,6 +440,7 @@ describe('a plugin tool through the plugin host', () => {
       library: () => {},
       status: () => {},
       log: () => {},
+      ownFolders: () => [],
       shared: () => ({ models: { dir, models: [] }, downloads: [], proxy: '' }),
       api: async (_, method, args) => (method === 'agentTools.execute' ? api.call(caller, method, args) : undefined),
       emit: () => {},

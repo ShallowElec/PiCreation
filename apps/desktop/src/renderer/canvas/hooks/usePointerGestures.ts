@@ -29,7 +29,7 @@ type Gesture =
 
 /** Controls with clicks of their own: the canvas neither captures the pointer there nor treats a double-click as its own. */
 export const UI =
-  'button, input, textarea, select, label, .prompt-full-preview, .bar, .draft-card, .making-card, .flyout, .corner, .edge-chip, .menu, .minimap, .zoom-cluster, .edit-bar, .edit-tool, .compare, .review, .scrub, .inspector, .add-panel, .context-menu, .focus-card, .focus-groups, .port-pop, .pick-banner, .start-ask'
+  'button, input, textarea, select, label, .prompt-full-preview, .said-box, .bar, .draft-card, .making-card, .flyout, .corner, .edge-chip, .menu, .minimap, .zoom-cluster, .edit-bar, .edit-tool, .compare, .review, .scrub, .inspector, .add-panel, .context-menu, .focus-card, .focus-groups, .port-pop, .pick-banner, .start-ask'
 /** How close, in screen pixels, an edge has to come to another's to snap to it. */
 const SNAP_EDGE = 8
 /** The last part of a pan drag, in ms, whose speed the canvas keeps when let go. */

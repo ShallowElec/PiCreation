@@ -9,7 +9,7 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { thumbUrl, type BackendInfo, type BackendModel, type EnvInfo, type GpuState } from '@picreation/kernel/shared/api'
+import { thumbUrl, type BackendInfo, type BackendModel, type EnvInfo, type GpuState, type PluginInfo } from '@picreation/kernel/shared/api'
 import { gb } from '@picreation/kernel/shared/gpu'
 import {
   canMake,
@@ -43,7 +43,7 @@ import { awayReason, MachineChip, RateChip, useMachines } from '../chrome/settin
 import { Again, Clock, Download, Engine, IconButton, Key, Link, Lock, Models, Off, Spark } from '../icons'
 import { capabilityTags, familyName, modelTitle, OWN_MACHINE, priceText, runSeconds } from '../labels'
 import { holds, useStore, type State, type Store } from '../store'
-import { jump } from '../places/places'
+import { jump, placeAt, type Where } from '../places/places'
 import { useCheck } from './hooks/useCheck'
 import { SearchField } from '../ui/inputs'
 import { BLOCKED, blockedTip, Chip, Stat, StateBadge } from '../ui/labels'
@@ -53,13 +53,14 @@ import { Meter } from '../ui/meters'
  * Why a run cannot go now, as its tip says it (`blockedTip` where a state of the app's set names it), what a blocked run
  * button says in its estimate's place (`label`), and what fixes it: a credential to fill in, an engine or platform to
  * set up, another backend, or another model or value of the recipe, or the default model in its place, which the run
- * button's menu offers (`swap`), as for a workflow its server's owner declined; or nothing the person does, as for one
- * that waits for the owner (`wait`).
+ * button's menu offers (`swap`), as for a workflow its server's owner declined, or the highest 质量 of the model, for
+ * one it has none of (`tier`), offered there too; or nothing the person does, as for one that waits for the owner
+ * (`wait`).
  */
 export interface PlaceBlocker {
   reason: string
   label: string
-  fix: 'choose' | 'key' | 'engine' | 'model' | 'swap' | 'wait'
+  fix: 'choose' | 'key' | 'engine' | 'model' | 'swap' | 'tier' | 'wait'
   /** The plugin whose credential or engine it is. */
   plugin?: string
   /**
@@ -128,6 +129,15 @@ export function runBlocker(info: BackendInfo, model: string, envs: readonly EnvI
   return { reason: '未选择运行位置', label: CHOOSE, fix: 'choose' }
 }
 
+/**
+ * Where the engine of `plugin` is seen to, and what a link there says: its card in 引擎与平台, or, once the plugin is off
+ * after its crashes, its page in 插件, the only place it is started again from.
+ */
+export const engineAt = (plugins: readonly PluginInfo[], plugin: string | undefined): { label: string; at: Where } =>
+  plugins.some((p) => p.id === plugin && p.state === 'struck')
+    ? { label: '去插件', at: placeAt('plugins', plugin) }
+    : { label: '去引擎与平台', at: placeAt('engine', plugin) }
+
 /** What the owner does to an engine in each state a workflow's badge says (`engineBlocker`), as a member is told. */
 const OWNER_DOES = { disconnected: '连接', uninstalled: '安装', stopped: '启动' } as const
 
@@ -144,7 +154,8 @@ function engineWay(manages: boolean, machine: string | undefined, plugin: string
  * install; 未安装 where it is not installed yet; 未启动 where it is and does not run. While it is under way, it says what
  * it is doing as its card does, in `placeBlocker`'s words: 「未安装：「ComfyUI」正在安装」 while it installs, a Python
  * environment it is built on included, and 「未启动：「ComfyUI」正在启动」 while it starts, busy starting its engine
- * included. An engine on a remote machine is there as its machine is, so it is never 未安装 here: it reads 未启动, its
+ * included. One whose plugin is off after its crashes says so, as its way is the plugin's page (`engineAt`). An engine on
+ * a remote machine is there as its machine is, so it is never 未安装 here: it reads 未启动, its
  * name naming the machine, 「未启动：这个工作流需要 ComfyUI（工作站）」, or 「未启动：「ComfyUI（工作站）」正在安装」 while a
  * build of it downloads there, as `placeBlocker` says, and its way is the machine's card, not the card of this
  * machine's engine of the same plugin. A page that does not manage the engines (`admin`), as a member's on a
@@ -169,17 +180,20 @@ export function engineBlocker(
     const engine = { state: 'disconnected' as const, why: disconnectedMachine(b) }
     return { reason: blockedTip(engine.state, engine.why), label: BLOCKED[engine.state], ...engineWay(manages, machine, b.plugin), engine }
   }
-  const addressed = state.plugins.plugins.find((p) => p.id === b.plugin)?.credentials.some((c) => c.type === 'text' && c.saved)
+  const plugin = state.plugins.plugins.find((p) => p.id === b.plugin)
+  const addressed = plugin?.credentials.some((c) => c.type === 'text' && c.saved)
   // The page's Python environments are its own machine's, as 引擎与平台 reads them.
   const now = engineState(b, machine === undefined ? state.envs.filter((e) => e.plugin === b.plugin) : [])
   const settled =
     machine !== undefined ? 'stopped' : addressed || now === 'unset' ? 'disconnected' : now === 'absent' ? 'uninstalled' : 'stopped'
   const engine: NonNullable<PlaceBlocker['engine']> =
-    now === 'starting'
-      ? { state: 'stopped', why: `「${b.name}」正在启动` }
-      : now === 'installing'
-        ? { state: machine === undefined ? 'uninstalled' : 'stopped', why: `「${b.name}」正在安装` }
-        : { state: settled, why: `这个工作流需要 ${b.name}${manages ? '' : `，请所有者${OWNER_DOES[settled]}`}` }
+    machine === undefined && plugin?.state === 'struck'
+      ? { state: 'stopped', why: `「${b.name}」多次崩溃，已停止运行${manages ? '' : '，请所有者启动'}` }
+      : now === 'starting'
+        ? { state: 'stopped', why: `「${b.name}」正在启动` }
+        : now === 'installing'
+          ? { state: machine === undefined ? 'uninstalled' : 'stopped', why: `「${b.name}」正在安装` }
+          : { state: settled, why: `这个工作流需要 ${b.name}${manages ? '' : `，请所有者${OWNER_DOES[settled]}`}` }
   return { reason: blockedTip(engine.state, engine.why), label: BLOCKED[engine.state], ...engineWay(manages, machine, b.plugin), engine }
 }
 

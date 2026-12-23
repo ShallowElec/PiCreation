@@ -53,6 +53,8 @@ export interface FakeComfy {
   play(queued: Queued): void | Promise<void>
   /** Sends a JSON message, or a binary frame, to a client's websocket. */
   send(client: string, message: Record<string, unknown> | Uint8Array): void
+  /** Ends a client's websocket, as a network that fails does; the workflow it queued goes on. */
+  drop(client: string): void
   close(): Promise<void>
 }
 
@@ -98,6 +100,7 @@ export async function fakeComfy(): Promise<FakeComfy> {
       const binary = message instanceof Uint8Array
       sockets.get(client)?.write(frame(binary ? Buffer.from(message) : Buffer.from(JSON.stringify(message)), binary ? 2 : 1))
     },
+    drop: (client) => void sockets.get(client)?.destroy(),
     close: () => {
       for (const socket of sockets.values()) socket.destroy()
       server.closeAllConnections()
