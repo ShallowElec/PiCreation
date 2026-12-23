@@ -229,7 +229,7 @@ async function stepsCost(store: Store, id: string, key: string, kinds: ReturnTyp
   }
 }
 
-/** What a failed run of a picture says where it shows: on its card, in its focus view and in the inspector's 状态. */
+/** What a failed run of a picture says where it shows: on its card, on its page and in the inspector's 状态. */
 export interface Failure {
   /**
    * Why it failed: when it stopped on an edit step, the step's name, with its blocker's word while that holds, and the
@@ -271,7 +271,7 @@ export function useFailure(store: Store, id: string, run: RunState | undefined):
 
 /**
  * The edit step picture `id`'s run `run` is on, by name and pass, and the time it has left (`runStepOf`), as its card,
- * its focus view and the inspector say it in place of the engine's phase. Its steps are checked, for the time the ones
+ * its page and the inspector say it in place of the engine's phase. Its steps are checked, for the time the ones
  * after it take, only while it runs them or makes the picture they come after.
  */
 export function useRunStep(store: Store, id: string, run: RunState | undefined): RunStep | undefined {

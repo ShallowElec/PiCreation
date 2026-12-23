@@ -85,8 +85,17 @@ describe('matchKey', () => {
     ['Enter in review', press('Enter'), on('review'), 'reviewPick'],
     ['→ in review', press('ArrowRight'), on('review'), 'reviewNext'],
     ['Mod++, which needs Shift on a US keyboard', press('+', { ...MOD, shiftKey: true }), on('canvas'), 'zoomIn'],
-    ['2 on the number pad in the depth view', press('2', { code: 'Numpad2' }), on('depth'), 'layer'],
-    ['2 on the number pad with NumLock off, which types ArrowDown', press('ArrowDown', { code: 'Numpad2' }), on('depth'), 'layerDown'],
+    ['⌥3 on the number pad', press('3', { code: 'Numpad3', altKey: true }), on('canvas'), 'savedView'],
+    [
+      '4 on the number pad with NumLock off, which types ArrowLeft',
+      press('ArrowLeft', { code: 'Numpad4' }),
+      on('canvas', 'edit'),
+      'previousStep',
+    ],
+    ['→ on a picture’s page in 3D, which goes to the next state', press('ArrowRight'), on('depth', 'edit'), 'nextStep'],
+    ['Enter on a picture’s page in 3D, which takes the older result chosen', press('Enter'), on('depth', 'edit'), 'focusUse'],
+    ['Mod+Enter on a picture’s page in 3D', press('Enter', MOD), on('depth', 'edit'), 'run'],
+    ['I on a picture’s page in 3D, which folds its panel', press('i'), on('depth', 'edit'), 'inspector'],
     ['Shift+P in the library', press('P', { shiftKey: true }), on('library'), 'library'],
     ['Mod+, which opens 设置, as in most apps', press(',', MOD), on('canvas', 'selection'), 'settings'],
     ['Mod+] on a selection, which brings it to the front', press(']', MOD), on('canvas', 'selection'), 'toFront'],
@@ -112,7 +121,7 @@ describe('matchKey', () => {
   })
 
   it.each([
-    ['a layer digit outside the depth view', press('1'), on('canvas', 'selection')],
+    ['a digit alone, which shows no saved view', press('1'), on('canvas', 'selection')],
     ['L with nothing selected', press('l'), on('canvas')],
     ['] outside edit mode', press(']'), on('canvas', 'selection')],
     ['Delete in the depth view', press('Delete'), on('depth')],

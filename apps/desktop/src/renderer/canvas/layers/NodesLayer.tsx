@@ -27,7 +27,7 @@ import { resolveNodeType } from '../nodeTypes'
 import { useView, type Pulse, type View } from '../view'
 import { inputsByNode } from '../wires'
 
-/** A picture on the canvas, with the box it takes and, while it is edited, the state its timeline shows. */
+/** A picture on the canvas, with the box it takes and, while it is edited, the state looked at. */
 export interface Picture {
   node: NodeRecord
   p: ImageParams
@@ -168,8 +168,8 @@ export function NodesLayer({
     for (const person of clients) if (person.principalId !== me) for (const id of person.selected) if (!by.has(id)) by.set(id, person)
     return by
   }, [clients, me])
-  // Node cards, whose tiers follow the zoom once it settles. The picture edited on its own is drawn as the picture alone,
-  // filling the editor; the one in focus stays a card, which its focus view covers.
+  // Node cards, whose tiers follow the zoom once it settles. The picture whose page is open is drawn as the picture alone,
+  // which its 3D view covers.
   const settled = useView(view, (v) => v.settledZoom)
   const inputs = useMemo(() => inputsByNode(doc.edges), [doc.edges])
   const feeding = useMemo(() => new Set(Object.values(doc.edges).map((e) => e.from.node)), [doc.edges])
@@ -186,7 +186,7 @@ export function NodesLayer({
   const pickedAway = (id: string) => !!picking && !picking.sources.has(id)
   // This layer draws again on its own as a zoom settles; what reads the tiers follows before the page is painted.
   useLayoutEffect(() => tiers.drew())
-  // Selected on its own, a picture is the one that opens in focus, where it shows its full file. Decoding that file now
+  // Selected on its own, a picture is the one whose page opens, where it shows its full file. Decoding that file now
   // keeps the decode out of the first frames of the camera's flight.
   const soloPicture = solo !== null && solo !== openNode && solo !== editing ? items.find((i) => i.node.id === solo) : undefined
   const soloResult = soloPicture && shownResult(soloPicture.p)

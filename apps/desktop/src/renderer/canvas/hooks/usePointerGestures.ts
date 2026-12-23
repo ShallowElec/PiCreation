@@ -30,7 +30,7 @@ type Gesture =
 
 /** Controls with clicks of their own: the canvas neither captures the pointer there nor treats a double-click as its own. */
 export const UI =
-  'button, input, textarea, select, label, .prompt-full-preview, .bar, .draft-card, .flyout, .corner, .edge-chip, .menu, .minimap, .zoom-cluster, .edit-page, .edit-tool, .compare, .review, .scrub, .inspector, .add-panel, .context-menu, .focus-card, .focus-groups, .port-pop, .pick-banner'
+  'button, input, textarea, select, label, .prompt-full-preview, .bar, .draft-card, .flyout, .corner, .edge-chip, .menu, .minimap, .zoom-cluster, .edit-page, .edit-tool, .compare, .review, .scrub, .inspector, .add-panel, .context-menu, .focus-card, .port-pop, .pick-banner'
 /** How close, in screen pixels, an edge has to come to another's to snap to it. */
 const SNAP_EDGE = 8
 /** The last part of a pan drag, in ms, whose speed the canvas keeps when let go. */
@@ -118,8 +118,10 @@ interface Gestures {
   pickingForDraft(): boolean
   startDraft(at: Point, inputs?: act.Draft['inputs'], recipe?: act.Draft['recipe']): void
   enterEdit(id: string): void
-  /** Opens picture `id`'s focus view, as a double-click on its media does. */
+  /** Opens picture `id`'s page in 3D where it can, as a double-click on its media does. */
   focus(id: string): void
+  /** Puts down the card chosen in the 3D view; false with none. */
+  putDown(): boolean
   scene: Scene
   setSelection(ids: ReadonlySet<string>): void
   setEdgeSelected(id: string | null): void
@@ -152,8 +154,20 @@ const CLICK_SLOP = 4
  */
 export function usePointerGestures(input: Gestures) {
   const { state, store, view, doc, rootRef, local, projects, placed, space, editingRef, draftRef } = input
-  const { finishDraft, pickingForDraft, startDraft, enterEdit, focus, scene, setSelection, setEdgeSelected, landing, wireAt, dragOut } =
-    input
+  const {
+    finishDraft,
+    pickingForDraft,
+    startDraft,
+    enterEdit,
+    focus,
+    putDown,
+    scene,
+    setSelection,
+    setEdgeSelected,
+    landing,
+    wireAt,
+    dragOut,
+  } = input
   const { items, cards, frames, byId, cardById, frameById, membersOfFrame, hidden, index, selected } = scene
   const { gestureRef, track, follow } = state
   /** The fingers on the canvas, two at most, in the order they went down. */
@@ -217,8 +231,9 @@ export function usePointerGestures(input: Gestures) {
       return
     }
     const at = local(e)
+    // Beside the cards of the 3D view: one step out at a time, as Escape goes, the last laying the picture flat.
     if (view.open) {
-      view.closeDepth()
+      if (!putDown()) view.closeDepth()
       return
     }
     // Editing one picture, the canvas only moves: the picture's own tools take the pointer before it gets here. The pan

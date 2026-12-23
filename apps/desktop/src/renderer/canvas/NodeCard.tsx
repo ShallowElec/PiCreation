@@ -518,10 +518,9 @@ function PictureCardView(props: CardProps) {
   // The 运行于 chooser, open while a run of a model not yet told where it runs asks first.
   const choosing = useState(false)
   // The 缺 N 项 menu, open while a run of a recipe that lacks a file or plugin shows what gets it instead. The card's run
-  // button is the selection's only one while it is selected alone and drawn in full, out of its focus view, which shows
-  // its own over the card; only then does the run key open the menu here.
-  const covered = useStore(store, (s) => s.focus.depth)
-  const needing = useNeeding(store, [id], solo && tier === 'full' && !covered)
+  // button is the selection's only one while it is selected alone and drawn in full; only then does the run key open the
+  // menu here.
+  const needing = useNeeding(store, [id], solo && tier === 'full')
   const made = p?.results[p.current]?.made?.provenance
   // What it lacks shows whether or not the menu is open: in its control row while that shows, else by its title.
   const lacked = useLacks(store, p?.recipe ?? null, made)?.needs.length ?? 0

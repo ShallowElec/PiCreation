@@ -1,14 +1,11 @@
 /**
- * How a picture's edit steps stand, in the words and tones every place that shows them uses: the timeline's cards and
- * panel, the inspector's list, the focus view's step cards, and a run's progress on the card and in the inspector.
+ * How a picture's edit steps stand, in the words and tones every place that shows them uses: the row of states, the
+ * page's panel, and a run's progress on the card and in the inspector.
  */
 import type { BackendInfo, Contribution, RunKind, RunState } from '@picreation/kernel/shared/api'
 import { currentResult, type ImageParams } from '@picreation/kernel/shared/image'
 import { isChanged, staleSteps, stepsOf, type Link, type StepCause, type StepCheck } from '@picreation/kernel/shared/steps'
 import { BLOCKED, stateTip } from '../ui/labels'
-
-/** The badge of a step that a run is on (`running`) or comes to later (`queued`), which the focus view draws as a dot. */
-type Busy = 'running' | 'queued'
 
 /**
  * What a step's state badge says of step `link`, its tone and its tip: how far `running`, the run on it, has got, why
@@ -23,9 +20,8 @@ export function stepBadge(
   failed?: string,
   queued?: boolean,
   behind?: boolean,
-): { text: string; tone: 'neutral' | 'warn' | 'danger'; tip?: string; busy?: Busy } | null {
-  if (link.step.on && running)
-    return { text: `${Math.round(running.state === 'running' ? running.progress * 100 : 0)}%`, tone: 'neutral', busy: 'running' }
+): { text: string; tone: 'neutral' | 'warn' | 'danger'; tip?: string } | null {
+  if (link.step.on && running) return { text: `${Math.round(running.state === 'running' ? running.progress * 100 : 0)}%`, tone: 'neutral' }
   if (!link.step.on) return { text: '已停用', tone: 'neutral' }
   // A step current now that the run comes to is out of date by then, as the run makes the picture it reads anew; so is
   // one on a picture `behind` its recipe or inputs, which the next run makes anew.
@@ -33,7 +29,7 @@ export function stepBadge(
   const blocked = blockerWords(check)
   if (blocked) return { text: blocked.word, tone: failingCause(check) || failed !== undefined ? 'danger' : 'neutral', tip: blocked.tip }
   if (failed !== undefined) return { text: '失败', tone: 'danger', tip: stateTip('失败', failed) }
-  if (queued) return { text: '排队中', tone: 'neutral', busy: 'queued' }
+  if (queued) return { text: '排队中', tone: 'neutral' }
   const word = stepWord(link, behind)
   const why = WHY_STALE[word]
   return { text: word, tone: link.output ? 'warn' : 'neutral', ...(why && { tip: stateTip(word, why) }) }

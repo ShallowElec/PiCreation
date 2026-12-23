@@ -1,10 +1,10 @@
 /**
  * The clusters along the canvas's top edge. At the left, the project: the way out to every project, its name, which a
  * click renames in place, 仅查看 on a page that may not edit it, and its menu; while the library shows, 所有项目 beside the
- * way back, the menu still the open project's; while a picture is open in its focus view, the way back to the canvas in
- * its place. At the right, the people and the money: who has the project open while someone else does and what the
- * project has spent against the budget, both left out above the projects, and the remote machines being paid for by
- * the time, which are never hidden.
+ * way back, the menu still the open project's; while results are compared or reviewed, the way back in its place. At
+ * the right, the people and the money: who has the project open while someone else does and what the project has spent
+ * against the budget, both left out above the projects, and the remote machines being paid for by the time, which are
+ * never hidden.
  */
 import type { Cost } from '@picreation/plugin-api'
 import { useCallback, useState, type CSSProperties, type MouseEvent } from 'react'
@@ -68,8 +68,8 @@ export function WorkspaceTabs({
 }
 
 /**
- * The way out of a picture's focus view or its edit view, in words where the project's cluster stands (design §6.1):
- * not Esc alone. `to` names where it goes.
+ * The way out of comparing or reviewing results, in words where the project's cluster stands (design §6.1): not Esc
+ * alone. `to` names where it goes.
  */
 export function FocusBack({ to = '画布', onClick }: { to?: string; onClick(): void }) {
   return (

@@ -61,15 +61,7 @@ export const APP_COMMANDS = [
   { id: 'redo', title: '重做', category: '通用', effect: 'edit', when: 'scope.edit' },
   { id: 'escape', title: '退出或取消选择', category: '通用', effect: 'read' },
   { id: 'openDepth', title: '聚焦所选图片', category: '聚焦', effect: 'read' },
-  // One digit per group of the focus view (the page's canvas/focus.ts), where ↑/↓ and ←/→ go through the group's cards
-  // and Enter takes the one chosen.
-  { id: 'layer', title: '跳到第 1–9 组', category: '聚焦', effect: 'read' },
-  { id: 'layerDown', title: '组里的下一张', category: '聚焦', effect: 'read' },
-  { id: 'layerUp', title: '组里的上一张', category: '聚焦', effect: 'read' },
-  { id: 'focusPrevious', title: '上一项', category: '聚焦', effect: 'read' },
-  { id: 'focusNext', title: '下一项', category: '聚焦', effect: 'read' },
   { id: 'focusUse', title: '设为当前', category: '聚焦', effect: 'edit', when: 'scope.edit' },
-  { id: 'runOpen', title: '生成这张图片', category: '聚焦', effect: 'run', when: 'scope.run' },
   { id: 'previousStep', title: '上一个步骤', category: '编辑', effect: 'read' },
   { id: 'nextStep', title: '下一个步骤', category: '编辑', effect: 'read' },
   { id: 'putToolAway', title: '完成', category: '编辑', effect: 'read' },
@@ -115,9 +107,10 @@ export type AppCommand = (typeof APP_COMMANDS)[number]['id']
 const bind = <C extends AppCommand>(command: C, keys: string[], when: string) => ({ command, keys, when })
 
 /**
- * The page's modes: `canvas` alone or with `selection` and `edit` (and `mask` while a mask step is chosen), or `depth`,
- * `library` or `review` instead of it. The edit view keeps `canvas` for the camera's keys, so a key that acts on the
- * canvas's pictures says `!edit`: there it would act on the picture being edited, or on others hidden behind it.
+ * The page's modes: `canvas` alone or with `selection` and `edit` (and `mask` while a mask step is chosen), `depth` with
+ * `edit` while a picture's page shows it in 3D, or `library` or `review` instead of them. The page of a picture shown flat
+ * keeps `canvas` for the camera's keys, so a key that acts on the canvas's pictures says `!edit`: there it would act on
+ * the picture whose page it is, or on others hidden behind it.
  */
 export const APP_KEYBINDINGS = [
   bind('fitAll', ['Shift+1'], 'canvas'),
@@ -138,9 +131,9 @@ export const APP_KEYBINDINGS = [
   bind('add', ['A'], 'canvas && !edit'),
   bind('selectTool', ['V'], 'canvas'),
   bind('panTool', ['H'], 'canvas'),
-  bind('inspector', ['I'], 'canvas'),
+  bind('inspector', ['I'], 'canvas || depth'),
   bind('editPicture', ['E'], 'selection || depth'),
-  bind('run', ['Mod+Enter'], 'canvas'),
+  bind('run', ['Mod+Enter'], 'canvas || depth'),
   bind('variant', ['Mod+D'], 'canvas && !edit'),
   // Shift+G for the grid of settings, as G alone is the review's grid; the add panel lists only the app's commands that
   // have a key.
@@ -164,19 +157,13 @@ export const APP_KEYBINDINGS = [
   bind('redo', ['Shift+Mod+Z', 'Mod+Y'], 'canvas || depth'),
   bind('escape', ['Escape'], 'canvas || depth || edit || library || selection || review'),
   bind('openDepth', ['Enter'], 'selection && !edit'),
-  bind('layer', ['1', '2', '3', '4', '5', '6', '7', '8', '9'], 'depth'),
-  bind('layerDown', ['ArrowDown'], 'depth'),
-  bind('layerUp', ['ArrowUp'], 'depth'),
-  bind('focusPrevious', ['ArrowLeft'], 'depth'),
-  bind('focusNext', ['ArrowRight'], 'depth'),
   bind('focusUse', ['Enter'], 'depth'),
-  bind('runOpen', ['Mod+Enter'], 'depth'),
   // Brackets, as image editors move a layer up and down with them; ⌥←/→ stay with the camera's history.
-  // The arrows go along the timeline, as they go through a picture's results on the canvas. The edit view is never
-  // open with the focus view, which ranks the same and has the arrows too; `!depth` says so.
-  bind('previousStep', ['ArrowLeft'], 'edit && !depth'),
-  bind('nextStep', ['ArrowRight'], 'edit && !depth'),
-  // Enter ends a tool that works at once, as an image editor ends a crop; `!depth` as for the arrows.
+  // The arrows go along the states, as they go through a picture's results on the canvas.
+  bind('previousStep', ['ArrowLeft'], 'edit'),
+  bind('nextStep', ['ArrowRight'], 'edit'),
+  // Enter ends a tool that works at once, as an image editor ends a crop. In 3D no tool is in hand, and Enter takes the
+  // older result chosen.
   bind('putToolAway', ['Enter'], 'edit && !depth'),
   bind('stepEarlier', ['['], 'edit'),
   bind('stepLater', [']'], 'edit'),

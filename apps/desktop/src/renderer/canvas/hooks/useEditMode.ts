@@ -32,7 +32,6 @@ import { availability, editable, padOf, type StepKinds } from '../EditLayer'
 import { editArea, handOf, inUse, maskIn, opensOn, toolsOf, type Place } from '../editPage'
 import { besides, bounds, cardFootprint, cardRoom, clearOf, freeOf, inspectorRest, pictureFootprint, writable } from '../geometry'
 import type { NodeActions } from '../ImageNode'
-import { motionOff } from '../../motion'
 import { moveStep } from '../StateRow'
 import { useEditPage } from './useEditPage'
 import type { Picture } from '../layers/NodesLayer'
@@ -122,6 +121,8 @@ interface EditMode {
   draftRef: DraftState['draftRef']
   /** No press is going on. */
   still: boolean
+  /** A picture opens in 3D: the 3D view is on in the settings, motion is not reduced and the window has the room. */
+  depth: boolean
   setSelection(ids: ReadonlySet<string>): void
   startDraft: DraftState['startDraft']
   /** The edit steps plugins contribute. */
@@ -145,6 +146,7 @@ export function useEditMode(m: EditMode) {
     ghost,
     draftRef,
     still,
+    depth,
     setSelection,
     startDraft,
     steps,
@@ -165,13 +167,12 @@ export function useEditMode(m: EditMode) {
   )
   const unfolded = useStore(store, (s) => !s.inspectorFolded)
   const viewport = useView(view, (v) => v.viewport)
-  const depth = useStore(store, (s) => s.preferences.depthView) && !motionOff() && !isNarrow()
   const canEdit = useCallback(
     (id: string) => {
       const item = itemsRef.current.get(id)
-      return !!item && editable(item.p, steps)
+      return !!item && editable(item.p)
     },
-    [itemsRef, steps],
+    [itemsRef],
   )
 
   const openPicture = useCallback(
@@ -215,22 +216,34 @@ export function useEditMode(m: EditMode) {
   )
   const openDepth = useCallback(
     (node: string) => {
-      if (isNarrow()) setSelection(new Set([node]))
-      else if (!openPicture({ node }, true)) {
-        setSelection(new Set([node]))
-        view.openFocus(node)
-      }
+      if (isNarrow() || !openPicture({ node }, true)) setSelection(new Set([node]))
     },
-    [openPicture, view, setSelection],
+    [openPicture, setSelection],
   )
-  const exitEdit = useCallback(() => {
-    const e = editingRef.current
-    if (!e) return
-    setEditing(null)
-    if (view.open) view.closeDepth(FLATTEN_MS, e.back)
-    else view.glide(e.back, FLATTEN_MS)
-    if (e.from) store.set({ workspace: e.from })
-  }, [view, store, editingRef, setEditing])
+  /** Puts the page away and goes back to where it was opened, or, with `stay`, to the canvas. */
+  const exitEdit = useCallback(
+    ({ stay = false } = {}) => {
+      const e = editingRef.current
+      if (!e) return
+      setEditing(null)
+      if (view.open) view.closeDepth(FLATTEN_MS, e.back)
+      else view.glide(e.back, FLATTEN_MS)
+      if (e.from && !stay) store.set({ workspace: e.from })
+    },
+    [view, store, editingRef, setEditing],
+  )
+  // Another page of the project takes the canvas away with the picture still open: the canvas comes back without it, and
+  // with the camera where it was before.
+  useEffect(
+    () => () => {
+      const e = editingRef.current
+      if (!e) return
+      view.setOpen(null)
+      view.setCamera(e.back)
+      store.set({ edited: null })
+    },
+    [view, store, editingRef],
+  )
   const toggleDepth = useCallback(() => {
     const e = editingRef.current
     if (!e || !depth) return
@@ -505,7 +518,6 @@ export function useEditMode(m: EditMode) {
     exitEdit,
     openPicture,
     toggleDepth,
-    depth,
     fitEdit,
     chooseStepBy,
     moveChosen,

@@ -223,7 +223,7 @@ export function resultDifferences(doc: ProjectDocument, id: string, result: Resu
  * marked against (`resultDifferences`). Its prompt is the picture's own, not joined with the words of a text that feeds
  * it, as 用这张的参数 sets the picture's own.
  */
-export function asRun(doc: ProjectDocument, id: string, recipe: Recipe): Result {
+function asRun(doc: ProjectDocument, id: string, recipe: Recipe): Result {
   // `differences` tells inputs apart by their picture and role, not by the file each shows, which a source may lack yet.
   const inputs = inputEdges(doc, id).map(({ edge, role }) => ({ role, node: edge.from.node, asset: '' }))
   const made = { recipe, inputs, seed: recipe.seed ?? undefined }

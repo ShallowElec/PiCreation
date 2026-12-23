@@ -97,7 +97,7 @@ it('a video whose result has no length shows the length its file gives once its 
   expect({ before, after: page.text() }).toEqual({ before: '0:00', after: '1:04' })
 })
 
-it('the picture edited shows only the state its timeline shows, with no older result behind it', () => {
+it('the picture edited shows only the state looked at, with no older result behind it', () => {
   const results = ['c', 'd', 'e'].map((c) => ({ asset: `${c.repeat(64)}.png`, width: 4, height: 4 }))
   const p = readImage({
     id: 'p',

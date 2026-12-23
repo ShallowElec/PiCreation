@@ -52,7 +52,7 @@ import { SearchPanel } from './SearchPanel'
 import { useServerTrouble } from './servers/Servers'
 import { ENGINE_LOGS } from './settings/Engine'
 import { SettingsText } from './settings/sections'
-import { FocusBack, PeopleCluster, presenceLabel, ProjectCluster, WorkspaceTabs } from './TopClusters'
+import { PeopleCluster, presenceLabel, ProjectCluster, WorkspaceTabs } from './TopClusters'
 import { Item } from './ViewMenu'
 
 /** The rail's panels, each by the command of the entry that opens it. */
@@ -112,7 +112,6 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const inLibrary = useStore(store, (s) => s.library || s.focus.library)
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
   const history = useStore(store, (s) => s.history)
-  const open = useView(view, (v) => v.open !== null)
   const doc = useStore(store, (s) => s.doc)
   const keyOf = useKeyOf(store)
   const tool = useStore(store, (s) => s.tool)
@@ -164,15 +163,15 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     setPanel(null)
     setAgentOpen(false)
   }, [away, library, home, inStory, setAgentOpen])
-  // The row is a way out of the canvas, taken once a place is left or a picture is edited or looked into; left unfolded,
+  // The row is a way out of the canvas, taken once a place is left or a picture's page is open; left unfolded,
   // it would wait over the canvas for a choice already made.
   const editing = edited !== null
   useEffect(() => {
     if (!away) setUnfolded(false)
   }, [away])
   useEffect(() => {
-    if (editing || open) setUnfolded(false)
-  }, [editing, open])
+    if (editing) setUnfolded(false)
+  }, [editing])
   const openLogs = useStore(store, (s) => s.openLogs)
   useEffect(() => {
     if (openLogs === false) return
@@ -380,8 +379,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
 
   const homes = (home: Home) => row.filter((item) => homeOf(item.key) === home)
   const more = homes('more')
-  // Tidying moves the canvas's cards, which a picture edited on its own or in focus hides.
-  const tidies = mayEdit && !library && !edited && !open
+  // Tidying moves the canvas's cards, which a picture's page hides.
+  const tidies = mayEdit && !library && !edited
   // With nothing in it, as while a picture is edited, the rail has no ⋯.
   const hasMore = more.length > 0 || tidies
   const lib = homes('project')[0]
@@ -464,11 +463,11 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   // The rail's groups, each with the line that ends it while it has something; a page that may not edit has fewer.
   const railGroups = [
     // Above the projects nothing is selected or added, and a drag always moves the sky: the tools give way to the ways to
-    // bring a project in. A picture looked into or edited on its own takes no new node either.
+    // bring a project in. A picture's page takes no new node either.
     library
       ? homes('tools').map((item, i) => rowButton(item, i, true))
       : [
-          mayEdit && !open && !edited && (
+          mayEdit && !edited && (
             <icon.IconButton key="add" label={`添加 ${keyOf('add')}`} onClick={() => store.set({ openAdd: true })}>
               <icon.Plus />
             </icon.IconButton>
@@ -495,12 +494,9 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     ),
     homes('history').map((item, i) => rowButton(item, i, true)),
   ].filter((group) => group.some(Boolean))
-  // Page tabs stay available over a picture. Leaving a depth view before switching means its canvas camera is still the
-  // one the person left, and `leavePicture` lets the canvas put an open picture page away before another workspace draws.
-  const selectWorkspace = (next: Workspace) => {
-    if (open) view.closeDepth()
-    store.set({ workspace: next, storyAt: null, ...(edited ? { leavePicture: true } : {}) })
-  }
+  // The tabs stay over a picture's page, which 画布 closes; another tab takes the canvas away, and its page with it.
+  const selectWorkspace = (next: Workspace) =>
+    store.set({ workspace: next, storyAt: null, leavePicture: edited !== null && next === 'canvas' })
 
   return (
     <>
@@ -528,9 +524,9 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
           </div>
           {/*
             It stays through clicks elsewhere, unlike a panel: what the project lacks is read while it is set right. It is
-            about the canvas, so a picture looked into, edited, compared or reviewed hides it until the canvas is back.
+            about the canvas, so a picture's page, a comparison or a review hides it until the canvas is back.
           */}
-          {!carded && !panel && !away && !library && !home && !inStory && !open && !edited && !covered && !quiet && imported && (
+          {!carded && !panel && !away && !library && !home && !inStory && !edited && !covered && !quiet && imported && (
             <ImportNotice store={store} view={view} report={imported} close={closeImported} />
           )}
         </div>
@@ -554,12 +550,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
               {panels}
             </nav>
           )}
-          {/* While a picture is edited, its edit view holds the way back here (EditLayer.tsx). */}
-          {covered || edited ? null : open ? (
-            <FocusBack onClick={() => view.closeDepth()} />
-          ) : (
-            <ProjectCluster store={store} back={back} onHome={goHome} />
-          )}
+          {/* A picture's page holds the way back here (EditHead.tsx). */}
+          {!covered && !edited && <ProjectCluster store={store} back={back} onHome={goHome} />}
           {!covered && !inLibrary && <WorkspaceTabs store={store} floating active="canvas" onSelect={selectWorkspace} />}
           <PeopleCluster store={store} people={homes('people')[0]?.label ?? null} />
         </>
@@ -792,10 +784,10 @@ function EndedRow({ id, name, gone, show }: { id: string; name: string | undefin
 
 /**
  * What a toast must not hide, along the bottom's middle where toasts show: the card selected, which a toast about it,
- * such as how to drag it out, is read beside; the Agent's receipt; the focus view's groups; and the bars of comparing
- * and reviewing.
+ * such as how to drag it out, is read beside; the Agent's receipt; the row of states on a picture's page; and the bars
+ * of comparing and reviewing.
  */
-const UNDER_TOASTS = '.node.selected, .draft-card, .flyout.receipt, .focus-groups, .focus-hint, .compare-foot, .review-foot'
+const UNDER_TOASTS = '.node.selected, .draft-card, .flyout.receipt, .states, .compare-foot, .review-foot'
 
 function Toasts({ store }: { store: Store }) {
   const toasts = useToasts()

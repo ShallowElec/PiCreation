@@ -2962,18 +2962,6 @@ body,
   }
 }
 
-/*
- * A focus view's bar holds the bottom's middle, and while its groups are empty, what fills them the two lines over it:
- * the line and its receipt go above both, 12 px clear.
- */
-#root:has(.focus-groups) .agent-dock {
-  bottom: 68px;
-}
-
-#root:has(.focus-hint) .agent-dock {
-  bottom: 120px;
-}
-
 .agent-dock .flyout.receipt {
   bottom: 52px;
   left: 0;
@@ -3319,12 +3307,6 @@ body,
   color: var(--sr-t1);
 }
 
-/* In a focus view: a history entry's picture, what made it, and the way to make it current again. */
-.inspector-still {
-  width: 100%;
-  border-radius: 10px;
-}
-
 .inspector-stats {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -3398,9 +3380,9 @@ body,
 }
 
 /*
- * The focus view (canvas/FocusScene.tsx): the picture looked into and its groups, in the world, so the camera's one
- * transform moves them all. Built while its picture is selected and shown once it opens; the cards around it leave the
- * scene meanwhile, so none stands in front of the older results, and a click beside the view goes back to the canvas.
+ * The 3D view of a picture's page (canvas/FocusScene.tsx): the picture and the cards around it, in the world, so the
+ * camera's one transform moves them all. Built while its picture is selected and shown once it opens; the canvas's other
+ * cards leave the scene meanwhile, so none stands in front of the older results.
  */
 .focus-scene {
   position: absolute;
@@ -3428,9 +3410,8 @@ body,
 }
 
 /*
- * Flattening into the editor, the groups slide out past the window's edges as the camera goes there: the inputs and their
- * wires to the left, the older results to the right and back, the plugins' cards down. The steps stay: the editor's
- * timeline takes their place along the bottom. Esc slides them back in.
+ * As the page lays the picture flat, what stands around it slides out past the window's edges as the camera goes there:
+ * the inputs and their wires to the left, the older results to the right and back, the plugins' cards down.
  */
 .focus-wires,
 .focus-card {
@@ -3467,19 +3448,13 @@ body,
   cursor: pointer;
 }
 
-.focus-card > img,
-.focus-card > .focus-empty {
+.focus-card > img {
   display: grid;
   place-items: center;
   width: 100%;
   height: 100%;
   border-radius: 11px;
   object-fit: cover;
-}
-
-.focus-empty-word {
-  color: var(--sr-t2);
-  font-size: 13px;
 }
 
 /*
@@ -3507,8 +3482,7 @@ body,
   opacity: 1;
 }
 
-/* A clip's play and pause sits at the picture's top right. In the one-picture page its old place over the scrubber
-   overlaps the bottom state row, whose active controls rightly take the pointer first. */
+/* A clip's play and pause, at the picture's top right: over its scrubber, the row of states would lie over it. */
 .focus-play {
   position: absolute;
   top: 8px;
@@ -3518,89 +3492,9 @@ body,
   background: #0e0c09c8;
 }
 
-/*
- * The picture's run button, under it as on its card; a failed run's reason is over the picture's foot (.focus-reason),
- * as a second line here would push the button onto the step cards: these controls keep their size on screen, so the
- * smaller the view, the more room a line takes in the world. The row's 10 px offset and 30 px height are focus.ts
- * RUN_ROW, which the step cards stand clear of. It is no wider than the room under the picture (--run-room, focus.ts
- * RUN_SIDE), so it stays clear of the inputs at its left, however low the lowest reaches.
- */
-.focus-run {
-  position: absolute;
-  left: 50%;
-  top: calc(100% + 10px);
-  translate: -50% 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  /* Its own width, not what is left of the picture's right of its middle, which would wrap the button's words. */
-  width: max-content;
-  max-width: var(--run-room, none);
-  cursor: default;
-  zoom: var(--control, 1);
-}
-
-/*
- * Over the foot of the picture, as wide as it and on two lines at most, its chips at the end of the last: the whole of it
- * shows in its tip, and the inspector's 状态 says it at length. It keeps its size on screen, as the run button does.
- */
-.focus-reason {
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: 8px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 6px 6px 12px;
-  border-radius: 12px;
-  background: var(--sr-err-soft);
-  color: var(--sr-t1);
-  font-size: 13px;
-  line-height: 18px;
-  cursor: default;
-  zoom: var(--control, 1);
-}
-
-/* A run the app was closed on did not fail: the row says so on a neutral fill. */
-.focus-reason.interrupted {
-  background: var(--sr-s3);
-}
-
-/*
- * Over a clip, above its play button (14 + 26 px on screen, .focus-play) and its length and scrubber (34 px of world, the
- * length 22 px tall 12 px up), as a card's band is (.card2d-over): this row's px are screen px (--control), so world px
- * are divided by --control.
- */
-.focus-card.main .clip-length ~ .focus-reason {
-  bottom: max(48px, calc(42px / var(--control, 1)));
-}
-
-.focus-reason-why {
-  flex: 1;
-  min-width: 0;
-}
-
-.focus-reason-text {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow-wrap: anywhere;
-}
-
-.focus-reason .chip {
-  flex: none;
-  height: 24px;
-  padding: 0 9px;
-  border-radius: 999px;
-  background: #ffffff10;
-}
-
-/* Tabs and names keep at least their size at 100 % on screen (FocusScene.tsx sets --ui). */
+/* Tabs keep at least their size at 100 % on screen (FocusScene.tsx sets --ui). */
 .focus-tab,
-.focus-corner,
-.focus-name {
+.focus-corner {
   zoom: var(--ui, 1);
 }
 
@@ -3617,7 +3511,7 @@ body,
   outline-offset: 3px;
 }
 
-/* A tab on a card's top edge: an input's role in its colour, the state the picture shows, a chosen older result's number. */
+/* A tab on a card's top edge: an input's role in its colour, a plugin card's title, a chosen older result's number. */
 .focus-tab {
   position: absolute;
   left: 10px;
@@ -3655,7 +3549,7 @@ body,
 
 /*
  * The chosen older result's top right corner: the chips for what it was made with differently, each with its icon and
- * name, then its number. As wide as they are, past a narrow card's left edge: held to a portrait card's width, the
+ * name, 设为当前, then its number. As wide as they are, past a narrow card's left edge: held to a portrait card's width, the
  * chips were squeezed to a character a line.
  */
 .focus-corner {
@@ -3677,6 +3571,25 @@ body,
   display: flex;
   gap: 3px;
   margin-bottom: 4px;
+}
+
+.focus-use {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  margin-bottom: 2px;
+  padding: 0 9px;
+  border-radius: 7px;
+  background: var(--sr-t1);
+  color: var(--sr-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.focus-use svg {
+  width: 13px;
+  height: 13px;
 }
 
 .focus-diff {
@@ -3735,70 +3648,6 @@ body,
   height: 100%;
 }
 
-/* A step's name and state under its card. */
-.focus-name {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: calc(100% + 6px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  color: var(--sr-t2);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.focus-state {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--sr-mute);
-}
-
-.focus-state.ok {
-  background: var(--sr-ok);
-}
-
-.focus-state.warn {
-  background: var(--sr-warn);
-}
-
-.focus-state.danger {
-  background: var(--sr-err);
-}
-
-/* The step a run is on is lit as the card's running badge is; one it comes to later is a ring, not yet filled. */
-.focus-state.running {
-  background: var(--sr-star);
-}
-
-.focus-state.queued {
-  background: none;
-  box-shadow: inset 0 0 0 1.5px var(--sr-t3);
-}
-
-/*
- * With motion reduced the camera cuts instead of flying, and the card that arrives is marked by a ring that closes in on
- * it: a change of size where it is, not a fade.
- */
-.focus-ring {
-  position: absolute;
-  inset: -2px;
-  border: 2px solid var(--sr-star);
-  border-radius: 14px;
-  pointer-events: none;
-  animation: focus-ring 200ms ease-out forwards;
-}
-
-@keyframes focus-ring {
-  from {
-    inset: -24px;
-    border-radius: 36px;
-  }
-}
-
 /* An older result's recipe, to read: a field it was made with differently is marked, its values then and now on hover. */
 .inspector-recipe {
   display: grid;
@@ -3823,109 +3672,6 @@ body,
   background: color-mix(in oklch, var(--sr-star) 14%, transparent);
 }
 
-/* A picture's edit steps, one row each: what it made and its name, which open it, then its state and its controls. */
-.inspector-steps {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 0 0 8px;
-  padding: 0;
-  list-style: none;
-}
-
-.inspector-steps li {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.inspector-steps li.off .inspector-step-open {
-  opacity: 0.5;
-}
-
-.inspector-step-open {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 3px;
-  border: 0;
-  border-radius: 8px;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-}
-
-.inspector-step-open:hover:not(:disabled) {
-  background: oklch(1 0 0 / 0.06);
-}
-
-.inspector-step-open img,
-.inspector-step-open .step-empty {
-  flex: none;
-  width: 32px;
-  height: 32px;
-  border-radius: 6px;
-  object-fit: cover;
-  box-shadow: inset 0 0 0 2px oklch(0.72 0.12 var(--hue));
-}
-
-/* Its name over its state, so the name keeps the row's width beside the controls. */
-.inspector-step-text {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  min-width: 0;
-}
-
-.inspector-step-name {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 前移 is 后移's chevron turned over. */
-.inspector-step-up svg {
-  rotate: 180deg;
-}
-
-/* The groups of the focus view along the bottom: a key, a name and a count each. */
-.focus-groups {
-  left: 50%;
-  bottom: 16px;
-  translate: -50% 0;
-  height: 40px;
-}
-
-/* With every group empty, what fills them, over the bar: in two short lines, as one line ran under the inspector. */
-.focus-hint {
-  position: absolute;
-  left: 50%;
-  bottom: calc(100% + 12px);
-  translate: -50% 0;
-  width: max-content;
-  max-width: min(420px, calc(100vw - 176px));
-  margin: 0;
-  color: var(--sr-t3);
-  font-size: 13px;
-  line-height: 1.5;
-  text-align: center;
-  text-wrap: balance;
-}
-
-/* Beside the inspector, centred in the room the focus view is fitted into: 88 px from the left, 368 from the right
-   (focus.ts), whose middle is 140 px left of the window's. */
-@media (min-width: 900px) {
-  .canvas:has(> .inspector) .focus-hint {
-    translate: calc(-50% - 140px) 0;
-    max-width: min(420px, calc(100vw - 456px));
-  }
-}
-
 /* The way back to the canvas, in words, where the project's name stands. */
 .focus-back {
   display: inline-flex;
@@ -3948,43 +3694,6 @@ body,
   font: inherit;
   font-size: 11px;
   font-weight: 400;
-}
-
-.focus-groups button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 12px;
-  border-radius: 999px;
-  color: var(--sr-t2);
-  font-size: 13px;
-}
-
-.focus-groups button[aria-disabled='true'] {
-  color: var(--sr-mute);
-  cursor: default;
-}
-
-.focus-groups button.on {
-  background: var(--sr-chip);
-  color: var(--sr-t1);
-}
-
-/* The group's key as a keycap, an outlined square, so it never reads as the filled round count after the name. */
-.focus-groups kbd {
-  box-sizing: border-box;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 4px;
-  border-radius: 4px;
-  box-shadow: inset 0 0 0 1px var(--sr-line-hi);
-  color: var(--sr-t3);
-  font: inherit;
-  font-size: 11px;
-  line-height: 18px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
 }
 
 /*
@@ -4056,22 +3765,6 @@ body,
 
   .canvas:has(> .inspector) :is(.minimap, .zoom-cluster) {
     display: none;
-  }
-
-  /*
-   * A focus view's groups stand above the sheet, as the view's picture and run button are fitted above them (focus.ts
-   * `focusArea`); the Agent's line keeps above them as it does without a sheet.
-   */
-  .canvas:has(> .inspector) .focus-groups {
-    bottom: calc(45% + 16px);
-  }
-
-  #root:has(.canvas > .inspector):has(.focus-groups) .agent-dock {
-    bottom: calc(45% + 68px);
-  }
-
-  #root:has(.canvas > .inspector):has(.focus-hint) .agent-dock {
-    bottom: calc(45% + 120px);
   }
 
   /* ⌄: the chevron points at the edge the sheet folds to. */

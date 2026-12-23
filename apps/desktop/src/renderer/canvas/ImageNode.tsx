@@ -1,8 +1,8 @@
 /**
  * The picture being edited on its own (EditLayer.tsx), drawn as the picture alone, filling the editor, where the cards
- * (NodeCard.tsx) draw every other: the state its timeline shows, alone, with no older result peeking out behind the
- * stage. A video shows its poster until the picture is hovered or selected, then plays muted, with a scrubber along its
- * bottom and its length in the corner. Its pieces (the video, the decoded source, the pulse) are the cards' too.
+ * (NodeCard.tsx) draw every other: the state looked at, alone, with no older result peeking out behind it. A video shows
+ * its poster until the picture is hovered or selected, then plays muted, with a scrubber along its bottom and its length
+ * in the corner. Its pieces (the video, the decoded source, the pulse) are the cards' too.
  */
 import type { NodeRecord } from '@picreation/core'
 import { NoiseVeil } from '@picreation/starry'
@@ -57,7 +57,7 @@ interface Props {
   zoom: number
   /** How much of it is drawn for its size on screen. It is being worked on, so never less than `thumb` (lodOf's `held`). */
   lod: Lod
-  /** Edited on its own: the state of the picture its timeline shows, instead of what its edit steps make of it. */
+  /** Edited on its own: the state of the picture looked at, instead of what its edit steps make of it. */
   show?: Frame | undefined
   /** A picture is being made on this machine's GPU: the veil's noise stands still. */
   quiet: boolean
@@ -290,7 +290,7 @@ function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, p
     height: rect.h,
   } as CSSProperties
 
-  // Out of date or not, the picture edited shows at full strength: its timeline says which steps are not made yet.
+  // Out of date or not, the picture edited shows at full strength: its row of states says which are not made yet.
   const shell = {
     className: `node ${lod}${selected ? ' selected' : ''}${currentLiked ? ' is-liked' : ''}${busy ? ' busy' : ''}${look === 'failed' ? ' failed' : ''}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}${dimmed ? ' dimmed' : ''}${agent ? ' agent' : ''}`,
     'data-node': node.id,
@@ -306,7 +306,7 @@ function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, p
           {/* Hidden while the veil covers it: with GPU compositing the picture can otherwise draw over the veil. */}
           {clip ? (
             <Clip
-              // Another video, such as another step's chosen on the timeline, plays from its own start.
+              // Another video, such as another step's, plays from its own start.
               key={clip.asset}
               result={clip}
               name={p.name}

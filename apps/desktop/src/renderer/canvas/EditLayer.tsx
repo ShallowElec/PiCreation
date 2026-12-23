@@ -11,7 +11,7 @@ import { resultsOf, type Link, type Size, type Step, type StepCheck, type Tool a
 import { inWords } from '../actions/commands'
 import { api } from '../bridge'
 import { useStore, type Store } from '../store'
-import type { Rect } from './camera'
+import { stateBox, type Rect } from './camera'
 import { CropFrame, turnCrop, turnOf, turnSize, unturnCrop, type Crop, type Turned } from './CropTool'
 import { underWay } from './gesture'
 import type { EditPage } from './hooks/useEditPage'
@@ -70,16 +70,10 @@ export interface Frame {
   mask?: string
 }
 
-/**
- * Whether picture `p` can be edited on its own: a picture always, a sound never, a video once a plugin turned on offers
- * a step that edits video or once it has steps, so a step whose plugin is off or gone can still be reached and deleted.
- */
-export function editable(p: ImageParams, kinds: StepKinds): boolean {
+/** Whether `p` opens in a page of its own: a picture and a video do, a sound has nothing to look at. */
+export function editable(p: ImageParams): boolean {
   const base = currentResult(p)
-  const media = base ? kindOf(base) : 'image'
-  if (media === 'image') return true
-  if (media !== 'video') return false
-  return p.steps.length > 0 || [...kinds.values()].some((c) => c.enabled && c.data.media.includes('video'))
+  return !base || kindOf(base) !== 'audio'
 }
 
 type Tool = 'mask' | 'pad' | 'crop' | 'trim'
@@ -225,9 +219,9 @@ const turnIn = (kinds: StepKinds, { step }: Link): Turned => turnOf(kinds.get(st
 
 /**
  * What the big picture shows looked at as `look` (`editFrame`, as `checks` tell) and where, the picture's box on the
- * canvas being `rect`, whose width it keeps. `rect` is the box it takes. `box`, set only while the result of a step whose tool is
- * in hand is held up to compare, is where that result is drawn: where its pixels really are, so the input's stay
- * put and only what the step added or cut away changes.
+ * canvas being `rect`. `rect` is the box it takes in that state's shape (`stateBox`). `box`, set only while the result of
+ * a step whose tool is in hand is held up to compare, is where that result is drawn: where its pixels really are, so the
+ * input's stay put and only what the step added or cut away changes.
  */
 export function editShown(
   p: ImageParams,
@@ -242,14 +236,14 @@ export function editShown(
   const tool = link && onInput(link, look, kinds) ? toolOf(kinds, link.step.kind) : undefined
   const input = link?.in
   if (!link?.fresh || !input || (tool?.type !== 'pad' && tool?.type !== 'crop')) {
-    return { frame, rect: { ...rect, h: (rect.w * frame.height) / frame.width } }
+    return { frame, rect: stateBox(rect, frame.height / frame.width) }
   }
   const value = link.step.settings[tool.key]
   const turn = turnIn(kinds, link)
   const { width, height } = turnSize(input, turn)
-  // World units per pixel of the input, which fills the box's width.
-  const k = rect.w / width
-  const at = { ...rect, h: height * k }
+  const at = stateBox(rect, height / width)
+  // World units per pixel of the input, which fills the box.
+  const k = at.w / width
   const [w, h] = [frame.width * k, frame.height * k]
   if (tool.type === 'pad') {
     const pad = (value as Sides | null) ?? { left: 0, top: 0 }
@@ -299,8 +293,8 @@ const checking = new WeakMap<object, Map<string, Promise<StepCheck[]>>>()
 
 /**
  * `checkSteps` of picture `id` as `key` (`stepChecksKey`) says it is, shared while under way: the card, the row of
- * states, the focus view and the run button of one picture each check its steps, and as their timers end together, the first
- * one's call answers them all. Once plugins change, the check is made anew. Its answer is kept for what is worked out at
+ * states, the page's panel and the run button of one picture each check its steps, and as their timers end together, the
+ * first one's call answers them all. Once plugins change, the check is made anew. Its answer is kept for what is worked out at
  * once (`knownStepChecks`).
  */
 export function checkStepsOnce(store: Store, id: string, key: string): Promise<StepCheck[]> {

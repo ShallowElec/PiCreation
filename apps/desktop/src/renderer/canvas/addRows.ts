@@ -144,7 +144,7 @@ const TEXT_TO_IMAGE = '从提示词生成图片'
 /** How many pictures on the canvas it lists at most. */
 const PICTURES = 8
 /** The app's commands that run from their keys alone: Escape and the digits read the key pressed, A opens this panel. */
-const KEYS_ONLY: ReadonlySet<string> = new Set(['escape', 'add', 'savedView', 'layer'])
+const KEYS_ONLY: ReadonlySet<string> = new Set(['escape', 'add', 'savedView'])
 
 /** What a picture is now: a video when its current result or its recipe is one. */
 function mediaOf(p: ImageParams): MediaKind {
@@ -402,7 +402,7 @@ const SELECT_FIRST = { image: '先选中一张图片', video: '先选中一个�
 
 /**
  * The edit steps that edit picture `node`'s kind of media; without one, all of them, each saying what to select: a
- * picture, or for a video step a video. Those no backend here can run say why, as the edit timeline's do.
+ * picture, or for a video step a video. Those no backend here can run say why, as the page's tools do.
  */
 function stepRows(s: AddSources, node: string | null): AddRow[] {
   const p = node ? readImage(s.doc.nodes[node]) : null

@@ -124,10 +124,10 @@ it.each([
   ],
 ] as const)('the held result of a step that works on its input lies where its pixels are: %s', (_, tool, area, size, box) => {
   const { p, kinds } = edited(tool, area, size)
-  const rect = { x: 10, y: 20, w: 200, h: 999 }
+  const rect = { x: 10, y: 20, w: 200, h: 150 }
   expect(editShown(p, { step: 's', held: true, inHand: true }, kinds, new Map(), rect)).toEqual({
     frame: expect.objectContaining({ asset: file(2) }),
-    rect: { ...rect, h: 150 },
+    rect,
     box,
   })
 })
@@ -173,34 +173,14 @@ it('a step whose tasks a ready backend offers, or that needs none, is available'
   expect(availability([removal, free], offering('remove-background')).size).toBe(0)
 })
 
-/** A step already on a video. */
-const trimmed = { id: 't', on: true, kind: 'test.steps:x', version: 1, settings: {} } as Step
-
-/** Steps of a plugin that edit `media`, turned on or off. */
-const editing = (media: 'image' | 'video', enabled = true): StepKinds =>
-  new Map([['test.steps:x', { enabled, data: { media: [media] } } as unknown as Contribution<'editSteps'>]])
-
 it.each([
-  ['a picture, with no step for it', 'image', editing('video', false), [], true],
-  ['a video, with no step for videos', 'video', editing('image'), [], false],
-  ['a video, with a step for videos', 'video', editing('video'), [], true],
-  ['a video, whose plugin with a step for videos is off', 'video', editing('video', false), [], false],
-  ['a video with a step, whose plugin is off', 'video', editing('video', false), [trimmed], true],
-  ['a sound, with a step for videos', 'audio', editing('video'), [], false],
-] as const)('%s can be edited on its own: %s', (_, kind, kinds, steps, can) => {
-  const result = {
-    ...(kind === 'image' ? {} : { kind }),
-    asset: `${'1'.repeat(64)}.${{ image: 'png', video: 'mp4', audio: 'mp3' }[kind]}`,
-    width: 400,
-    height: 300,
-  }
-  const p = readImage({
-    id: 'p',
-    type: IMAGE,
-    position: { x: 0, y: 0 },
-    params: { name: 'p', recipe: null, results: [result], current: 0, size: 260, steps },
-  })
-  expect(p && editable(p, kinds)).toBe(can)
+  ['image', 'png', true],
+  ['video', 'mp4', true],
+  ['audio', 'mp3', false],
+] as const)('a card with an %s has a page of its own: .%s, %s', (kind, extension, can) => {
+  const result = { kind, asset: `${'1'.repeat(64)}.${extension}`, width: 400, height: 300 }
+  const params = { name: 'p', recipe: null, results: [result], current: 0, size: 260, steps: [] }
+  expect(editable(readImage({ id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params })!)).toBe(can)
 })
 
 /** Step kinds of plugin `test.steps` for pictures, by id: what tool-bound field each has, and what engine tasks it needs. */

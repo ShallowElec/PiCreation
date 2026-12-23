@@ -78,7 +78,7 @@ export function useScene(
       Object.values(doc.nodes).flatMap((node) => {
         const p = readImage(node)
         if (!p) return []
-        // The picture being edited takes the shape of the state its timeline shows.
+        // The picture being edited takes the shape of the state looked at.
         const rect = nodeRect(node, p)
         const shown =
           at === node.id && edited && checks && step !== undefined

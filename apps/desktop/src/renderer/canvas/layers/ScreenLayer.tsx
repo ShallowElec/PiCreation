@@ -25,15 +25,14 @@ import type { ReviewState } from '../hooks/useReview'
 import { useView, type View } from '../view'
 
 /**
- * What is drawn flat on the window over the world: the minimap in its corner, over the zoom pill, the editing timeline
- * at the bottom, and on the stage comparing or reviewing, the selection box, the first-run constellation and the empty
+ * What is drawn flat on the window over the world: the minimap in its corner, over the zoom pill, the page of the
+ * picture open, and on the stage comparing or reviewing, the selection box, the first-run constellation and the empty
  * canvas's starters. Each of the three places is a mount of its own.
  */
 export function ScreenLayer({
   store,
   view,
   empty,
-  depth,
   drafting,
   navigation,
   showMinimap,
@@ -61,8 +60,6 @@ export function ScreenLayer({
   view: View
   /** The canvas has no pictures. */
   empty: boolean
-  /** A picture is open in depth. */
-  depth: boolean
   /** A new picture is being written. */
   drafting: boolean
   navigation: Navigation
@@ -107,10 +104,8 @@ export function ScreenLayer({
   return (
     <>
       <Mount id="canvas.screen.corner" store={store}>
-        {showMinimap && !empty && !depth && (
-          <Minimap store={store} view={view} navigation={navigation} pictures={mapPictures} frames={mapFrames} />
-        )}
-        {showMinimap && !depth && (
+        {showMinimap && !empty && <Minimap store={store} view={view} navigation={navigation} pictures={mapPictures} frames={mapFrames} />}
+        {showMinimap && (
           <ZoomCluster
             store={store}
             view={view}
@@ -145,7 +140,7 @@ export function ScreenLayer({
             commands={reviewing.commands}
             from={onScreen}
             viewport={view.viewport}
-            back={depth ? '聚焦' : '画布'}
+            back={page ? '编辑' : '画布'}
             onClosed={reviewing.closed}
           />
         )}

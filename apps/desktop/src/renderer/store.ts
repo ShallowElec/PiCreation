@@ -224,7 +224,7 @@ export interface State {
   foldedSections: readonly string[]
   /**
    * The picture whose 运行于 chooser in the inspector is open: a run that waits on where its model runs opens it, from the
-   * inspector's run button or from the picture's own in its focus view; null once closed.
+   * inspector's run button or from the one on the picture's page; null once closed.
    */
   choosingPlace: string | null
   /** The picture whose model chooser in the inspector is open, as a port its model cannot take opens it; null once closed. */

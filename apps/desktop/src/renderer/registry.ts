@@ -25,15 +25,15 @@ export interface PageContext {
 }
 
 /**
- * The context keys: `canvas` alone or with `selection` and `edit` (and `mask` while a mask step is chosen), or `review`,
- * `depth` or `library` instead of it; `downloads` while there are any; `scope.<scope>` for each scope the page's token
- * holds; `presence` while someone else is there.
+ * The context keys: `canvas` alone or with `selection` and `edit` (and `mask` while a mask step is chosen), `depth` with
+ * `edit` while a picture's page shows it in 3D, or `review` or `library` instead of them; `downloads` while there are
+ * any; `scope.<scope>` for each scope the page's token holds; `presence` while someone else is there.
  */
 export function whenContext(focus: Omit<Focus, 'comparing'>, page: PageContext): WhenContext {
   const mode = focus.review
     ? { review: true }
     : focus.depth
-      ? { depth: true }
+      ? { depth: true, edit: focus.edit }
       : focus.library
         ? { library: true }
         : { canvas: true, selection: focus.selection, edit: focus.edit, mask: focus.mask }

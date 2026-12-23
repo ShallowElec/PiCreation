@@ -134,7 +134,7 @@ export const editStepContributionSchema = z
      * their name and settings, and run as before.
      */
     retired: z.literal(true).optional(),
-    /** The card's colour on the timeline. */
+    /** Its colour. The app tells steps apart by picture and name, and draws none. */
     hue: z.int().min(0).max(359),
     /** The version of its settings; a runner whose settings change bumps it and migrates older ones. */
     version: z.int().min(1),

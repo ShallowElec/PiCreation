@@ -25,7 +25,6 @@ import { incoming } from './incoming'
 import { openSweep } from './Inspector'
 import { resizeBrush } from './MaskTool'
 import type { LibraryState } from './library/Library'
-import { HISTORY, INPUTS } from './focus'
 import { mapShown } from './minimapModel'
 import type { Navigation } from './navigation'
 import type { ReviewCommands } from './ReviewView'
@@ -37,8 +36,6 @@ export interface CanvasKeys {
   comparing: boolean
   drafting: boolean
   editing: boolean
-  /** The open picture's depth view stands in for the canvas, so only its own keys and undo work there. */
-  depth: boolean
   /** The library stands in for the canvas: only its own keys work there, so none reaches the project unseen. */
   library: boolean
   /** A stack is reviewed over the canvas, which steps back: only review's keys work. */
@@ -52,11 +49,13 @@ export interface CanvasKeys {
   /** Runs a plugin's command by its global id. */
   runCommand(id: string): void
   leaveDraft(): void
-  /** Cancels what the edit tool in hand is doing, a drag or a lasso, say (`cancelGesture`); false when it was doing nothing. */
+  /**
+   * Ends the innermost thing on the picture's page: what the tool in hand is doing, a drag or a lasso, say
+   * (`cancelGesture`), a card chosen in the 3D view, or the tool; false with none of them.
+   */
   dropTool(): boolean
   exitEdit(): void
   closeReview(): void
-  closeDepth(): void
   leaveLibrary(): void
   /** Folds the agent's prompt line, the last thing opened over the canvas; false when it was not open. */
   closeLine(): boolean
@@ -93,12 +92,11 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
         else if (k.drafting) k.leaveDraft()
         else if (k.editing) {
           if (!k.dropTool()) k.exitEdit()
-        } else if (k.depth) k.closeDepth()
-        else if (k.library) k.leaveLibrary()
+        } else if (k.library) k.leaveLibrary()
         else if (!k.closeLine()) k.deselect()
         return
       }
-      const submit = app && k.editing && (binding.command === 'run' || binding.command === 'runOpen')
+      const submit = app && k.editing && binding.command === 'run'
       if (isTyping(e.target) && !settings && !submit) return
       // Enter presses the button that has the focus, a chip opening its menu, say; flying into the picture selected as
       // well would do two things at once.
@@ -175,11 +173,8 @@ interface KeyTargets {
   edgeSelected: string | null
   setEdgeSelected(id: string | null): void
   setSelection(ids: ReadonlySet<string>): void
-  /**
-   * The focus view, while one is open: choose group `i`, step `by` through the chosen group's cards (from group `start`
-   * with none chosen), and take the card chosen.
-   */
-  focus: { group(i: number): void; step(by: -1 | 1, start: number): void; use(): void } | null
+  /** The 3D view, while one is open: put the older result chosen in use, and put a card chosen down; false with none. */
+  focus: { use(): void; putDown(): boolean } | null
   runPicture(id: string): void
   /** What runs the new picture being written, as its 生成 button does; null without one. */
   draftRun: RefObject<(() => void) | null>
@@ -189,7 +184,7 @@ interface KeyTargets {
   /** Opens picture `id` to edit; false when no step can edit it. */
   edit(id: string): boolean
   variant(id: string): void
-  /** Chooses the step before (-1) or after (1) the one chosen on the edited picture's timeline. */
+  /** Looks at the state before (-1) or after (1) the one looked at on the picture's page. */
   chooseStepBy(by: -1 | 1): void
   /** Moves the edited picture's chosen step one place earlier (-1) or later (1). */
   moveStep(by: -1 | 1): void
@@ -212,7 +207,7 @@ interface KeyTargets {
   bring: Pick<BringIn, 'bringIn' | 'busyElsewhere'>
 }
 
-type KeyHandler = 'handlers' | 'runCommand' | 'dropTool' | 'closeDepth' | 'leaveLibrary' | 'closeLine' | 'deselect' | 'copy' | 'paste'
+type KeyHandler = 'handlers' | 'runCommand' | 'dropTool' | 'leaveLibrary' | 'closeLine' | 'deselect' | 'copy' | 'paste'
 
 /** What each key command does on the canvas, and what copy, cut and paste do there. */
 export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
@@ -229,14 +224,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
     handlers: {
       undo: () => void act.undo(),
       redo: () => void act.redo(),
-      // The digit's place on the keyboard: that is what the binding matched.
-      layer: (e) => focus?.group(Number(e.code.at(-1)) - 1),
-      layerDown: () => focus?.step(1, INPUTS),
-      layerUp: () => focus?.step(-1, INPUTS),
-      focusPrevious: () => focus?.step(-1, HISTORY),
-      focusNext: () => focus?.step(1, HISTORY),
       focusUse: () => focus?.use(),
-      runOpen: () => (t.page ? t.pressBright() : view.open && t.runPicture(view.open.node)),
       previousStep: () => t.chooseStepBy(-1),
       nextStep: () => t.chooseStepBy(1),
       // Enter only ends what costs nothing: a run is asked for by ⌘/Ctrl+Enter or its button.
@@ -362,8 +350,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       settings: () => openPlace(store, 'settings'),
     },
     runCommand: act.runPluginCommand,
-    dropTool: () => cancelGesture() || !!t.page?.do.putAway(),
-    closeDepth: () => view.closeDepth(),
+    dropTool: () => cancelGesture() || !!focus?.putDown() || !!t.page?.do.putAway(),
     leaveLibrary: () => store.set({ library: false }),
     closeLine: () => {
       if (!store.state.agentLine) return false

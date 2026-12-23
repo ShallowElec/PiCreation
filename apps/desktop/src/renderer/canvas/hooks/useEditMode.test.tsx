@@ -23,7 +23,6 @@ import type { AddRow } from '../addRows'
 import { toScreen, type Camera, type Rect } from '../camera'
 import type { Picture } from '../layers/NodesLayer'
 import type { StepKinds } from '../EditLayer'
-import { focusState } from '../focus'
 import { View } from '../view'
 import { useAdding } from './useAdding'
 import { useDraft, type DraftState } from './useDraft'
@@ -133,6 +132,7 @@ function canvas(
       ghost,
       draftRef,
       still: true,
+      depth: true,
       setSelection: () => undefined,
       startDraft: () => undefined,
       steps,
@@ -144,11 +144,8 @@ function canvas(
     if (!edit.current) throw new Error('not mounted')
     return edit.current
   }
-  /** The focus view the canvas holds now, with `p` selected on its own. */
-  const held = () => {
-    const e = state.current?.editing
-    return focusState(view.open?.node ?? null, e?.focused ? null : (e ?? null), 'p')
-  }
+  /** Whether the canvas shows the 3D view, and whether the page is in it: not on its way out. */
+  const held = () => ({ open: view.open !== null, focused: state.current?.editing?.focused })
   /** A new picture being written at `rect`, or none, as once it is made or left. */
   const write = (rect: Rect | null) => {
     ghost = rect
@@ -188,17 +185,41 @@ it.each([3, 20])('returning to the canvas %i frames into a switch back to 3D res
   act(() => modes().toggleDepth())
   const into = view.flight
   frames(2)
-  expect(held()).toEqual({ id: 'p', open: true, leaving: true })
+  expect(held()).toEqual({ open: true, focused: false })
   frames(18)
   expect(view.open).toBeNull()
   expect(view.camera).not.toEqual(before)
   act(() => modes().toggleDepth())
   expect([into, view.flight]).toEqual([420, 420])
   frames(between)
-  expect(held()).toEqual({ id: 'p', open: true, leaving: false })
+  expect(held()).toEqual({ open: true, focused: true })
   act(() => modes().exitEdit())
   frames(20)
   expect({ open: view.open, after: view.camera }).toEqual({ open: null, after: before })
+})
+
+it.each([
+  ['in 3D', (modes: ReturnType<ReturnType<typeof canvas>['modes']>) => modes.openDepth('p')],
+  ['flat', (modes: ReturnType<ReturnType<typeof canvas>['modes']>) => void modes.enterEdit('p')],
+])('another tab taken over a picture’s page open %s closes the page and leaves the canvas’s camera as it was before it', (_, open) => {
+  const { store, view, modes, select } = canvas()
+  act(() => open(modes()))
+  frames(20)
+  const during = { camera: view.camera, edited: store.state.edited?.node }
+  act(() => select('p', true))
+  expect({ camera: view.camera, open: view.open, edited: store.state.edited }).toEqual({ camera: START, open: null, edited: null })
+  expect(during.camera).not.toEqual(START)
+})
+
+it.each([
+  ['its way back goes to the storyboard it was opened from', {}, 'board'],
+  ['the 画布 tab stays on the canvas', { stay: true }, 'canvas'],
+])('from a picture’s page, %s', (_, how, workspace) => {
+  const { store, modes } = canvas()
+  store.set({ workspace: 'canvas' })
+  act(() => void modes().openPicture({ node: 'p', from: 'board' }))
+  act(() => modes().exitEdit(how))
+  expect(store.state.workspace).toBe(workspace)
 })
 
 it('taking the crop tool in depth lays the picture flat without adding an empty step', () => {
@@ -666,6 +687,7 @@ function startedFrom(
       ghost: null,
       draftRef: { current: null },
       still: true,
+      depth: true,
       setSelection: () => undefined,
       startDraft,
       steps: new Map(),
@@ -844,6 +866,7 @@ function making(doc: ProjectDocument, backend: object, settings = {}) {
       ghost,
       draftRef,
       still: true,
+      depth: true,
       setSelection,
       startDraft,
       steps: new Map(),

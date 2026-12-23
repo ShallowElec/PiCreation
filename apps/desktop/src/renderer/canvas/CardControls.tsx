@@ -1871,7 +1871,7 @@ export function RunButton({
   const stopped = useStopped(store, id)
   const lacking = needs && `缺 ${needs.needs.length} 项：补齐后才能生成`
   const declined = blocked?.fix === 'swap'
-  // A run that stops at a step says where, as the edit view's 运行 N 个步骤 does, so its time is not taken for all of them.
+  // A run that stops at a step says where, as 全部更新 on the picture's page does, so its time is not taken for all of them.
   const stops = stop ? `；「${stop.name}」${stop.tip}` : ''
   const tip = blocked?.reason ?? lacking ?? input ?? refusal ?? `${label}${estimateTip(estimated, unknownCost)}${stops} ${key('run')}`
   if (busy) return null
