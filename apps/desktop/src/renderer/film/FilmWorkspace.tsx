@@ -15,13 +15,15 @@ import {
   type FilmClip,
   type FilmSource,
 } from '@picreation/kernel/shared/timeline'
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type DragEvent } from 'react'
-import { redo, undo } from '../actions'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type DragEvent } from 'react'
 import { api, randomId } from '../bridge'
-import { BillingPills } from '../chrome/BillingPill'
-import { WorkspaceTabs } from '../chrome/TopClusters'
+import { PanelButton } from '../chrome/PanelButton'
+import { SidePanel } from '../chrome/SidePanel'
 import * as icon from '../icons'
-import { holds, useStore, type Store, type Workspace } from '../store'
+import { held } from '../modal'
+import { goTo } from '../pages'
+import { openPanel, usePanel } from '../panels'
+import { chooseShot, holds, useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { Ring } from '../ui/meters'
 import { changeRate, fromBoard, makePicture, timecode } from './assemble'
@@ -31,13 +33,14 @@ import { Inspector } from './Inspector'
 import { ImportCaptions } from './ImportCaptions'
 import { Library } from './Library'
 import { Monitor } from './Monitor'
-import { elapsedFrames, shotToShow, visualSlices } from './playback'
+import { elapsedFrames, visualSlices } from './playback'
 import { useFilm, type FilmEditor } from './project'
-import { Episodes, SaveProblem } from './ProjectTools'
+import { SaveProblem } from './ProjectTools'
 import { Timeline } from './Timeline'
 import { Versions } from './Versions'
 import './workspace.css'
 
+/** What the panel at the right shows: what is selected, else one of the others until something is. */
 type Panel = 'inspector' | 'versions' | 'settings'
 const audioUrl = (s: FilmSource) => assetUrl(s.asset)
 const positions = new WeakMap<Store, Map<string, number>>()
@@ -120,36 +123,43 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const cut = activeCut(episode)
   const { story } = episode
   const doc = useStore(store, (s) => s.doc)
-  const project = useStore(store, (s) => s.project)
   const author = useStore(store, (s) => s.principal.name)
   const own = useStore(store, (s) => holds(s, 'own'))
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const mayTranscribe = useStore(store, (s) => !s.server && holds(s, 'own') && holds(s, 'run') && holds(s, 'edit'))
   const readOnly = !mayEdit || editor.closed.has(filmId('cut', episode.id, cut.id))
-  const [selected, setSelected] = useState<string>()
-  const [panel, setPanel] = useState<Panel>()
-  const [library, setLibrary] = useState(false)
+  const [asked, setAsked] = useState<Panel>('inspector')
+  const side = usePanel(store, 'right')
+  const library = usePanel(store, 'left')
+  const setLibrary = (open: boolean) => openPanel(store, 'left', open)
   const [dropTarget, setDropTarget] = useState<string>()
   const [ripple, setRipple] = useState(false)
   const exporting = useStore(store, (s) => s.exportDialog !== null && !s.exportDialog.record)
   const [playing, setPlaying] = useState(false)
   const [reverse, setReverse] = useState(false)
-  const [height, setHeight] = useState(32)
+  const [height, setHeight] = useState(38)
   const [markers, setMarkers] = useState<{ start?: number; end?: number }>({})
   const length = pictureLength(cut)
   const played = useMemo(() => playedCut(cut), [cut])
   const silent = useSilent(cut, mayEdit)
   const ranges = useMemo(() => visualSlices(played), [played])
   const key = store.state.documentId + '-' + episode.id
-  const [opened] = useState(() => {
-    const shot = store.state.focusShot
-    const start = ranges.find((s) => s.clip.shotId && s.clip.shotId === shot)?.start
-    return { shot, frame: start ?? positions.get(store)?.get(key) ?? 0 }
-  })
-  const [frame, setFrame] = useState(opened.frame)
-  // The shot is asked for once: an episode opened again has its playhead where it was left.
-  useEffect(() => store.set({ focusShot: undefined }), [store])
+  const [frame, setFrame] = useState(() => positions.get(store)?.get(key) ?? 0)
   const range = ranges.find((s) => s.start <= frame && frame < s.end)
+  const [begun] = useState(range?.clip.id)
+  const focusShot = useStore(store, (s) => s.focusShot)
+  const focusClip = useStore(store, (s) => s.focusClip)
+  const ofShot = focusShot ? ranges.find((s) => s.clip.shotId === focusShot) : undefined
+  // The clip, sound or caption chosen here, else the selected shot's clip, though it be left out of the film. Until
+  // something is chosen, the page begins with the clip that was under its playhead.
+  const selected = (
+    [...cut.clips, ...cut.sounds, ...cut.captions].find((item) => item.id === focusClip) ??
+    ofShot?.clip ??
+    cut.clips.find((c) => (focusShot === undefined ? c.id === begun : c.shotId === focusShot))
+  )?.id
+  // With nothing selected it shows the settings of the cut itself.
+  const panel = side ? (asked === 'inspector' && !selected ? 'settings' : asked) : undefined
+  const select = (id: string | undefined, shot = cut.clips.find((c) => c.id === id)?.shotId) => chooseShot(store, shot ?? null, id)
   const pause = useCallback(() => {
     setPlaying(false)
     setReverse(false)
@@ -161,6 +171,13 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     },
     [length, pause],
   )
+  // A shot chosen away from the timeline comes without its clip, which is chosen here then, with the playhead at it.
+  useLayoutEffect(() => {
+    if (!ofShot || focusClip !== undefined) return
+    select(ofShot.clip.id)
+    if (ofShot !== range) seek(ofShot.start)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- as another is chosen, not as the cut or the playhead changes
+  }, [focusShot, focusClip])
   useEffect(() => {
     const saved = positions.get(store) ?? new Map<string, number>()
     saved.set(key, frame)
@@ -197,7 +214,6 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     pause()
     if (next.activeCut !== episode.activeCut) {
       const to = activeCut(next)
-      setSelected(undefined)
       setFrame(Math.min(pictureLength(to), Math.round((frame * to.fps) / cut.fps)))
     }
     return editor.change(replaceEpisode(film, next))
@@ -211,7 +227,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     try {
       update(editCut(cut, action))
       if (action.type === 'addSound') {
-        setSelected(action.sound.id)
+        select(action.sound.id)
         seek(action.sound.start)
       }
       return true
@@ -221,21 +237,32 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     }
   }
   const jump = (id: string | undefined) => {
-    setSelected(id)
-    setPanel(id ? 'inspector' : undefined)
+    select(id)
+    setAsked('inspector')
     if (!id) return
     const { sounds, captions } = laidOut(cut)
     const match = ranges.find((s) => s.clip.id === id) ?? (sounds.get(id) ?? captions.get(id))?.drawn
     if (match) seek(match.start)
   }
-  const toggle = (section: Panel) => {
-    setPanel(panel === section ? undefined : section)
+  const show = (section: Panel) => {
+    setAsked(section)
+    openPanel(store, 'right', true)
   }
+  const closeSide = () => {
+    setAsked('inspector')
+    openPanel(store, 'right', false)
+  }
+  /** What the button of a section of the panel at the right carries. */
+  const opens = (section: Panel) => ({
+    side: 'right' as const,
+    open: panel === section,
+    set: (open: boolean) => (open ? show(section) : closeSide()),
+  })
   const saveAs = () => {
     if (readOnly) return
     const copy = { ...cut, id: randomId(), name: '剪辑 ' + (episode.cuts.length + 1) }
     void changeEpisode({ ...episode, cuts: [...episode.cuts, copy], activeCut: copy.id })
-    setPanel('versions')
+    show('versions')
   }
   const assemble = () => {
     try {
@@ -284,11 +311,11 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       } else {
         const clip = makePicture(cut.fps, source)
         update({ ...cut, clips: [...cut.clips, clip] })
-        setSelected(clip.id)
+        select(clip.id)
         setFrame(length)
       }
     }
-    setPanel('inspector')
+    setAsked('inspector')
   }
   const nextMissing = () => {
     const at = placeholders.findIndex((c) => c.id === selected)
@@ -328,7 +355,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     if (!editor.isCurrent(film)) throw new Error('剪辑已变更，请重试')
     const next = editCut(cut, { type: 'detachAudio', clip: clip.id, nextId: randomId() })
     update(next)
-    setSelected(next.sounds.find(({ source, start }) => !source && tied(start)?.[0] === clip.id)!.id)
+    select(next.sounds.find(({ source, start }) => !source && tied(start)?.[0] === clip.id)!.id)
   }
   const transcribe = async (sound: DrawnSound, language: 'auto' | 'zh' | 'en', signal: AbortSignal) => {
     if (!mayTranscribe || readOnly || !(await editor.flush())) throw new Error('请先保存剪辑')
@@ -359,8 +386,8 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     // A blank field stays in the inspector until the author types. It cannot be exported as an empty subtitle.
     const caption = { id: randomId(), text: '', start, frames: end - start, review: true }
     update({ ...cut, captions: [...cut.captions, caption] })
-    setSelected(caption.id)
-    setPanel('inspector')
+    select(caption.id)
+    show('inspector')
   }
   const split = () => {
     if (!range || frame === range.start) {
@@ -369,15 +396,16 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     }
     const nextId = randomId()
     edit({ type: 'split', clip: range.clip.id, at: frame - range.start, nextId })
-    setSelected(nextId)
+    select(nextId, range.clip.shotId)
   }
-  const go = async (next: Workspace, shot?: string | null, home = false) => {
+  const toBoard = () => {
     pause()
-    if (await editor.flush()) store.set({ workspace: next, storyAt: null, focusShot: shot ?? null, home, exportDialog: null })
+    void goTo(store, { workspace: 'board' })
   }
-  const travel = async (direction: 'undo' | 'redo') => {
-    pause()
-    if (await editor.flush()) await (direction === 'undo' ? undo(store) : redo(store))
+  /** 分镜 at the shot of clip `id`. */
+  const showShot = (id: string) => {
+    select(id)
+    toBoard()
   }
   const cutPoint = (forward: boolean) => {
     const points = ranges.map((s) => s.start)
@@ -394,6 +422,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       if (
         store.state.exportDialog ||
         store.state.place.place !== 'canvas' ||
+        held() ||
         e.defaultPrevented ||
         e.isComposing ||
         (e.target instanceof Element && e.target.closest('input,textarea,select,[contenteditable=true],[role=dialog]'))
@@ -402,14 +431,11 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       const key = e.key.toLowerCase()
       if (e.ctrlKey || e.metaKey) {
         if (key === 's' && e.shiftKey) saveAs()
-        else if (key === 'z' && !readOnly) void travel(e.shiftKey ? 'redo' : 'undo')
         else return
-      } else if (key === 'escape') {
-        if (panel) setPanel(undefined)
-        else setLibrary(false)
-        pause()
-      } else if (key === ' ' && !(e.target instanceof HTMLButtonElement)) play()
-      else if (key === 'j') {
+      } else if (key === ' ') {
+        // On a button too, which Enter presses: the focus is often on the one whose panel Escape just closed.
+        play()
+      } else if (key === 'j') {
         setPlaying(false)
         setReverse(true)
       } else if (key === 'k') pause()
@@ -424,7 +450,6 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       else if (key === 'c' && !readOnly) split()
       else if (key === 'b') setLibrary(!library)
       else if (key === 'r' && !readOnly) replace()
-      else if (key === 'v') setPanel(undefined)
       else if ((key === '[' || key === ']') && !readOnly && range && frame > range.start) {
         if (key === ']') edit({ type: 'rippleTrim', clip: range.clip.id, frames: frame - range.start })
         else if (edit({ type: 'trimStart', clip: range.clip.id, frames: range.end - frame })) seek(range.start)
@@ -439,41 +464,66 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     event.currentTarget.setPointerCapture(event.pointerId)
   }
   const chosen = cut.clips.find((c) => c.id === selected)
-  const shot = shotToShow(opened, frame, chosen, range?.clip)
   const placeholders = cut.clips.filter((c) => !c.excluded && !c.source)
   const loose = story.shots.filter((s) => !cut.clips.some((c) => c.shotId === s.id)).length
   const reviewCount = episode.reviews.filter((r) => r.cutId === cut.id && r.status === 'open').length
   return (
     <main className="film-workspace" aria-label="剪辑" onDragEnd={() => setDropTarget(undefined)}>
-      <header className="story-topbar">
-        <div className="story-topbar-left">
-          {own && (
-            <button type="button" className="project-home" onClick={() => void go('canvas', shot, true)}>
-              <icon.Back />
-              项目
-            </button>
-          )}
-          <span className="story-project-name">{project.name}</span>
-          <Episodes editor={editor} readonly={!mayEdit} />
-          <span className="film-save">
-            {!mayEdit ? '仅查看' : editor.status === 'saved' ? '已保存' : editor.status === 'saving' ? '正在保存' : '未保存'}
-          </span>
-        </div>
-        <WorkspaceTabs
-          active="edit"
-          onSelect={(next) => {
-            if (next !== 'edit') void go(next, shot)
-          }}
-        />
-        <div className="story-topbar-right">
-          <BillingPills store={store} />
-          <button className="film-tool" type="button" aria-pressed={panel === 'versions'} onClick={() => toggle('versions')}>
-            版本与审阅{reviewCount > 0 && <b>{reviewCount}</b>}
+      {/* Everything else about saving is the header's to say. */}
+      {editor.status === 'conflict' && <SaveProblem editor={editor} />}
+      <div className="film-commandbar">
+        <select aria-label="剪辑版本" value={cut.id} onChange={(e) => void changeEpisode({ ...episode, activeCut: e.target.value })}>
+          {episode.cuts.map((c) => (
+            <option value={c.id} key={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+        {!readOnly && (
+          <button type="button" className="film-tool" aria-label="另存版本" data-tip="另存版本" onClick={saveAs}>
+            <icon.Copy />
           </button>
-          {own && <ExportButton store={store} readOnly={readOnly} empty={!length} onOpen={() => void showExport()} />}
-        </div>
-      </header>
-      <SaveProblem editor={editor} />
+        )}
+        {loose > 0 && length > 0 && !readOnly && (
+          <button type="button" className="film-tool" onClick={assemble}>
+            添加 {loose} 镜
+          </button>
+        )}
+        {placeholders.length > 0 && (
+          <button
+            type="button"
+            className="film-tool film-alert"
+            aria-label={placeholders.length + ' 镜待补画面'}
+            data-tip="定位下一个缺少画面的镜头"
+            onClick={nextMissing}
+          >
+            {placeholders.length} 镜待补画面
+          </button>
+        )}
+        {library && chosen && !readOnly && (
+          <select aria-label="替换时长" value={ripple ? 'ripple' : 'keep'} onChange={(e) => setRipple(e.target.value === 'ripple')}>
+            <option value="keep">保持时长</option>
+            <option value="ripple">波纹替换</option>
+          </select>
+        )}
+        <span className="film-spacer" />
+        <PanelButton className="film-tool" aria-label="剪辑设置" {...opens('settings')}>
+          {cut.width} × {cut.height} · {cut.fps} fps <icon.Settings />
+        </PanelButton>
+        <PanelButton className="film-tool" {...opens('versions')}>
+          版本与审阅{reviewCount > 0 && <b>{reviewCount}</b>}
+        </PanelButton>
+        {own && <ExportButton store={store} readOnly={readOnly} empty={!length} onOpen={() => void showExport()} />}
+        <PanelButton
+          className="icon-button"
+          aria-label="检视器"
+          data-tip={selected ? '检视器' : '先在时间线上选择片段'}
+          disabled={!selected}
+          {...opens('inspector')}
+        >
+          <icon.SidePanel />
+        </PanelButton>
+      </div>
       <div className="film-upper">
         {library && (
           <Library
@@ -488,63 +538,6 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
           />
         )}
         <section className="film-program">
-          <div className="film-commandbar">
-            <button type="button" className="film-tool" aria-pressed={library} onClick={() => setLibrary(!library)}>
-              <icon.Folder />
-              素材
-            </button>
-            <select
-              aria-label="剪辑版本"
-              value={cut.id}
-              onChange={(e) => {
-                void changeEpisode({ ...episode, activeCut: e.target.value })
-                setSelected(undefined)
-              }}
-            >
-              {episode.cuts.map((c) => (
-                <option value={c.id} key={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-            {!readOnly && (
-              <button type="button" className="film-tool" aria-label="另存版本" data-tip="另存版本" onClick={saveAs}>
-                <icon.Copy />
-              </button>
-            )}
-            {loose > 0 && length > 0 && !readOnly && (
-              <button type="button" className="film-tool" onClick={assemble}>
-                添加 {loose} 镜
-              </button>
-            )}
-            {placeholders.length > 0 && (
-              <button
-                type="button"
-                className="film-tool film-alert"
-                aria-label={placeholders.length + ' 镜待补画面'}
-                data-tip="定位下一个缺少画面的镜头"
-                onClick={nextMissing}
-              >
-                {placeholders.length} 镜待补画面
-              </button>
-            )}
-            {library && chosen && !readOnly && (
-              <select aria-label="替换时长" value={ripple ? 'ripple' : 'keep'} onChange={(e) => setRipple(e.target.value === 'ripple')}>
-                <option value="keep">保持时长</option>
-                <option value="ripple">波纹替换</option>
-              </select>
-            )}
-            <span className="film-spacer" />
-            <button
-              type="button"
-              className="film-tool"
-              aria-label="剪辑设置"
-              aria-pressed={panel === 'settings'}
-              onClick={() => toggle('settings')}
-            >
-              {cut.width} × {cut.height} · {cut.fps} fps <icon.Settings />
-            </button>
-          </div>
           <div className="film-monitor-wrap" {...dropEvents(true)}>
             {dropTarget && (
               <span className="film-drop">{dropTarget === 'append' ? '追加到末尾' : ripple ? '波纹替换' : '替换画面 · 保持时长'}</span>
@@ -562,7 +555,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
                   选择画面
                 </button>
                 {range.clip.shotId && (
-                  <button type="button" className="film-tool" onClick={() => void go('board', range.clip.shotId)}>
+                  <button type="button" className="film-tool" onClick={() => showShot(range.clip.id)}>
                     查看分镜
                   </button>
                 )}
@@ -585,7 +578,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
                         导入素材
                       </button>
                     )}
-                    <button type="button" className="film-tool" onClick={() => void go('board')}>
+                    <button type="button" className="film-tool" onClick={toBoard}>
                       查看分镜
                     </button>
                   </div>
@@ -624,25 +617,24 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
           </div>
         </section>
         {panel === 'inspector' && selected && (
-          <>
-            <Inspector
-              cut={cut}
-              selected={selected}
-              onChange={update}
-              onEdit={edit}
-              readOnly={readOnly}
-              onShot={(id) => void go('board', id)}
-              onClose={() => setPanel(undefined)}
-              versions={chosen?.shotId ? shotVersions(doc, chosen.shotId).map(({ source }) => source) : []}
-              soundSources={film.materials.map((material) => material.source)}
-              onDetachAudio={detachAudio}
-              silent={silent}
-              {...(mayTranscribe ? { onTranscribe: transcribe } : {})}
-            />
-          </>
+          <Inspector
+            cut={cut}
+            selected={selected}
+            onChange={update}
+            onEdit={edit}
+            readOnly={readOnly}
+            onShot={() => showShot(selected)}
+            onClose={closeSide}
+            versions={chosen?.shotId ? shotVersions(doc, chosen.shotId).map(({ source }) => source) : []}
+            soundSources={film.materials.map((material) => material.source)}
+            onDetachAudio={detachAudio}
+            silent={silent}
+            {...(mayTranscribe ? { onTranscribe: transcribe } : {})}
+          />
         )}
         {panel === 'versions' && (
           <Versions
+            store={store}
             episode={episode}
             frame={frame}
             author={author}
@@ -655,80 +647,76 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
               void changeEpisode({ ...episode, activeCut: target.id })
               setFrame(Math.min(at, pictureLength(target)))
             }}
-            onClose={() => setPanel(undefined)}
+            onClose={closeSide}
           />
         )}
         {panel === 'settings' && (
-          <aside className="film-settings">
-            <header>
-              <b>剪辑设置</b>
-              <button type="button" className="film-tool" onClick={() => setPanel(undefined)}>
-                关闭
-              </button>
-            </header>
-            <label>
-              分辨率
-              <select
-                disabled={readOnly}
-                value={cut.width + 'x' + cut.height}
-                onChange={(e) => {
-                  const [width, height] = e.target.value.split('x').map(Number)
-                  update({ ...cut, width: width!, height: height! })
-                }}
-              >
-                {sizes.map(([w, h]) => (
-                  <option key={w + 'x' + h} value={w + 'x' + h}>
-                    {w} × {h}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              帧率
-              <select
-                aria-label="帧率"
-                value={cut.fps}
-                disabled={readOnly || cut.locked.length > 0}
-                onChange={(e) => {
-                  try {
-                    update(changeRate(cut, Number(e.target.value)))
-                  } catch (error) {
-                    message(error)
-                  }
-                }}
-              >
-                {[24, 25, 30, 48, 50, 60].map((f) => (
-                  <option key={f}>{f}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              字幕大小
-              <input
-                disabled={readOnly}
-                type="range"
-                min={1}
-                max={12}
-                step=".1"
-                value={cut.captionSize ?? 4.4}
-                onChange={(e) => update({ ...cut, captionSize: Number(e.target.value) })}
-              />
-            </label>
-            {!readOnly && <ImportCaptions key={cut.id} cut={cut} onChange={update} />}
-            {cut.clips
-              .filter((c) => c.excluded)
-              .map((c) => (
-                <button
-                  type="button"
-                  className="film-tool"
-                  key={c.id}
+          <SidePanel label="剪辑设置" name="剪辑设置" close={closeSide}>
+            <div className="film-settings">
+              <label>
+                分辨率
+                <select
                   disabled={readOnly}
-                  onClick={() => edit({ type: 'exclude', clip: c.id, excluded: false })}
+                  value={cut.width + 'x' + cut.height}
+                  onChange={(e) => {
+                    const [width, height] = e.target.value.split('x').map(Number)
+                    update({ ...cut, width: width!, height: height! })
+                  }}
                 >
-                  恢复「{c.name}」
-                </button>
-              ))}
-          </aside>
+                  {sizes.map(([w, h]) => (
+                    <option key={w + 'x' + h} value={w + 'x' + h}>
+                      {w} × {h}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                帧率
+                <select
+                  aria-label="帧率"
+                  value={cut.fps}
+                  disabled={readOnly || cut.locked.length > 0}
+                  onChange={(e) => {
+                    try {
+                      update(changeRate(cut, Number(e.target.value)))
+                    } catch (error) {
+                      message(error)
+                    }
+                  }}
+                >
+                  {[24, 25, 30, 48, 50, 60].map((f) => (
+                    <option key={f}>{f}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                字幕大小
+                <input
+                  disabled={readOnly}
+                  type="range"
+                  min={1}
+                  max={12}
+                  step=".1"
+                  value={cut.captionSize ?? 4.4}
+                  onChange={(e) => update({ ...cut, captionSize: Number(e.target.value) })}
+                />
+              </label>
+              {!readOnly && <ImportCaptions key={cut.id} store={store} cut={cut} onChange={update} />}
+              {cut.clips
+                .filter((c) => c.excluded)
+                .map((c) => (
+                  <button
+                    type="button"
+                    className="film-tool"
+                    key={c.id}
+                    disabled={readOnly}
+                    onClick={() => edit({ type: 'exclude', clip: c.id, excluded: false })}
+                  >
+                    恢复「{c.name}」
+                  </button>
+                ))}
+            </div>
+          </SidePanel>
         )}
       </div>
       <div
@@ -736,19 +724,19 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
         tabIndex={0}
         aria-label="调整时间线高度"
         aria-orientation="horizontal"
-        aria-valuemin={25}
+        aria-valuemin={30}
         aria-valuemax={60}
         aria-valuenow={height}
         className="film-size"
         onPointerDown={resize}
         onPointerMove={(e) => {
           if (e.currentTarget.hasPointerCapture(e.pointerId))
-            setHeight(Math.min(60, Math.max(25, 100 - (e.clientY / window.innerHeight) * 100)))
+            setHeight(Math.min(60, Math.max(30, 100 - (e.clientY / window.innerHeight) * 100)))
         }}
         onKeyDown={(e) => {
           if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
             e.preventDefault()
-            setHeight(Math.min(60, Math.max(25, height + (e.key === 'ArrowUp' ? 1 : -1))))
+            setHeight(Math.min(60, Math.max(30, height + (e.key === 'ArrowUp' ? 1 : -1))))
           }
         }}
       />
@@ -763,12 +751,6 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
                 </button>
                 <button type="button" className="film-tool" onClick={addCaption} disabled={!length}>
                   字幕
-                </button>
-                <button type="button" className="film-tool" aria-label="撤销" onClick={() => void travel('undo')}>
-                  <icon.Undo />
-                </button>
-                <button type="button" className="film-tool" aria-label="重做" onClick={() => void travel('redo')}>
-                  <icon.Redo />
                 </button>
               </>
             )

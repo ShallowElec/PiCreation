@@ -10,7 +10,7 @@ import { unreachable } from '@picreation/provider-kit'
 import { Starting } from './backend'
 import { isFull, reasonOf } from './diskFloor'
 import { CLOUD_GRACE_MS, PluginError } from './pluginHost'
-import { PluginGone, RunFailure, Unwatched } from './runs'
+import { jobRunsOn, PluginGone, RunFailure, Unwatched } from './runs'
 import { saidOf } from './said'
 import { KernelError } from './shared/rpc'
 import { inputsOf, mapInputs } from './shared/calls/worker'
@@ -213,7 +213,7 @@ export class PaidRequests {
     const id = known?.id ?? randomUUID()
     let record: PaidRequest | undefined
     // Unwatched, it runs on for the next opening; without the plugin of its edit step, for the step's next run.
-    const calledOff = () => signal.aborted && !(signal.reason instanceof Unwatched || signal.reason instanceof PluginGone)
+    const calledOff = () => signal.aborted && !jobRunsOn(signal.reason)
     const now = (change: Partial<PaidRequest>) => {
       if (!record) return
       record = { ...record, ...change, at: Date.now() }
@@ -245,7 +245,7 @@ export class PaidRequests {
       const said = `任务已完成并计费，但结果没有保存：${reasonOf(error, this.#served)}`
       if (record?.state !== undefined) return this.#lost(record, to, said, error)
       release()
-      return new RunFailure(said, { code: 'expired' })
+      return new RunFailure(said, { code: 'expired', said: saidOf(error) })
     }
     let pricing: Promise<void> | undefined
     const priced = (by = price) => {
@@ -321,8 +321,8 @@ export class PaidRequests {
         over()
         // Not over, but no longer watched: it goes on once the project is opened again.
         if (!record || this.#held || signal.reason instanceof Unwatched) return shown
-        // Its plugin writes nothing before the platform has made it.
-        if (error instanceof PluginError && isFull(error) && !calledOff()) {
+        // Its plugin writes nothing before the platform has made it, and says itself when it cannot have what that made.
+        if (error instanceof PluginError && (isFull(error) || error.code === 'unfetched') && !calledOff()) {
           this.#charge(record)
           now({ charged: true })
           return unstored(error)
@@ -359,7 +359,8 @@ export class PaidRequests {
     this.keep({ ...record, status: 'lost', at: Date.now(), ...(gone ? { gone } : {}) })
     const message = error instanceof Error ? error.message : String(error)
     const why = gone
-      ? `「${platform}」插件已停止，任务可能已经完成并计费`
+      ? // Which one is not said: it may be that of the edit step that asked for the job.
+        `插件已停止，「${platform}」的任务可能已经完成并计费`
       : unreachable(message)
         ? `与「${platform}」的连接中断，任务可能已经完成并计费`
         : shown instanceof Error

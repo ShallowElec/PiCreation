@@ -93,6 +93,9 @@ class FakeNode {
   removeEventListener(type: string, listener: (event: object) => void) {
     this.listeners[type] = this.listeners[type]?.filter((l) => l !== listener) ?? []
   }
+  contains(node: FakeNode | null): boolean {
+    return !!node && (node === this || this.contains(node.parentNode))
+  }
   get children(): FakeNode[] {
     return this.childNodes.filter((n) => n.nodeType === 1)
   }
@@ -194,6 +197,13 @@ export function mount(first: ReactNode) {
   })
   // The page is a desktop's: wide and tall, motion not reduced, so no media query the page asks about matches.
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }))
+  // There is no layout, so nothing is ever told of a change.
+  const Observer = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  for (const observer of ['ResizeObserver', 'MutationObserver']) if (!(observer in globalThis)) vi.stubGlobal(observer, Observer)
   if (!('innerWidth' in globalThis)) vi.stubGlobal('innerWidth', 1600)
   if (!('innerHeight' in globalThis)) vi.stubGlobal('innerHeight', 900)
   const page = new FakeNode('DIV')
@@ -235,13 +245,15 @@ export function mount(first: ReactNode) {
       if (!target || !locked(target)) send({ type: 'click', target, timeStamp: 0 })
     })
   /**
-   * Sends event `type`, a pointer's for instance, with `init` to the element of class `name`, or else the one read out
-   * by `name`, as the page would; `own` is what the element has by then, as a video its length once its metadata loads.
+   * Sends event `type`, a pointer's for instance, with `init` to the element of class `at`, or else the one labelled
+   * `at` or the button that shows it, as the page would; `own` is what the element has by then, as a video its length once its metadata loads.
    */
-  const fire = (type: string, name: string, init: object = {}, own: object = {}) =>
+  const fire = (type: string, at: string, init: object = {}, own: object = {}) =>
     act(async () => {
       const target =
-        elements().find((n) => n.attrs.class?.split(' ').includes(name)) ?? elements().find((n) => n.attrs['aria-label'] === name)
+        elements().find((n) => n.attrs.class?.split(' ').includes(at)) ??
+        elements().find((n) => n.attrs['aria-label'] === at) ??
+        buttons().find((b) => name(b) === at)
       if (target) Object.assign(target, own)
       send({ type, target, timeStamp: 0, ...init })
     })
@@ -268,7 +280,11 @@ export function mount(first: ReactNode) {
       props.onChange({ type: 'change', target: found, currentTarget: found })
     })
   /** What the field read out by `name`, or else the one with `name` as its hint, shows, as the page last set it. */
-  const valueOf = (name: string) => String((field(name).found as { value?: unknown }).value ?? '')
+  const valueOf = (name: string) => {
+    // A textarea React just made has its words as its default, which in a browser is its value until that is set.
+    const { value, defaultValue } = field(name).found as { value?: unknown; defaultValue?: unknown }
+    return String(value ?? defaultValue ?? '')
+  }
   /**
    * Presses `key` in the field read out by `name`, or else the one with `name` as its hint, as `type` types: to its
    * handler. Resolves to whether the handler kept the key from its browser default, such as typing a new line.

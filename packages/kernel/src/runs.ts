@@ -163,6 +163,9 @@ export class PluginGone extends Error {
   }
 }
 
+/** Whether a paid call ended for `reason` leaves its job to run on at its platform: nobody called that off. */
+export const jobRunsOn = (reason: unknown): boolean => reason instanceof Unwatched || reason instanceof PluginGone
+
 export interface RunHooks {
   /** The run for a node now, started by `origin`, or why it cannot run. */
   job(node: string, kind: RunKind, origin?: RunOrigin): Run | string
@@ -413,10 +416,11 @@ export class RunQueue {
         before.abort.abort(new Error('cancelled'))
       }
       if (this.has(node)) continue
-      this.#failed.delete(node)
       const seq = this.#next(node)
       const from = kind === 'generate' ? this.#hooks.madeFrom?.(node) : undefined
       const run = this.#hooks.job(node, kind, origin)
+      // Only now, as what the failed run had made (`partial`) is left out of the one that follows it.
+      this.#failed.delete(node)
       const made = from === undefined ? {} : { from }
       if (typeof run === 'string') this.#failed.set(node, { kind, message: run, seq, fixes: [], ...made })
       else {

@@ -50,7 +50,7 @@ import {
   Settings,
   Text as TextGlyph,
 } from '../icons'
-import { hueOf } from '../chrome/TopClusters'
+import { hueOf } from '../chrome/Header'
 import { RenameField } from '../chrome/ViewMenu'
 import { StartProgress } from '../firstRun/start'
 import { useHover } from '../hover'

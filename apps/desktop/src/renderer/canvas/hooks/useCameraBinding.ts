@@ -15,8 +15,6 @@ interface Binding {
   worldRef: RefObject<HTMLDivElement | null>
   /** The pictures as the canvas last rendered them, for the first framing. */
   itemsRef: RefObject<ReadonlyMap<string, { rect: Rect }>>
-  /** The camera of the project, which the star field follows even while the library shows. */
-  projectsRef: RefObject<{ projectCamera(): Camera }>
   /** How the camera looks into the picture open in focus, while one is built. */
   focus: FocusFrame | null
 }
@@ -48,7 +46,7 @@ const RELAYOUT_MS = 240
  * differently in each (shell.css).
  */
 export function useCameraBinding(b: Binding): CameraBinding {
-  const { view, project, rootRef, worldRef, itemsRef, projectsRef, focus } = b
+  const { view, project, rootRef, worldRef, itemsRef, focus } = b
   const sky = useContext(SkyContext)
   // The camera last applied, once the canvas has opened: where it starts, framed or as it was left, is no move.
   const placed = useRef<Camera | null>(null)
@@ -113,7 +111,7 @@ export function useCameraBinding(b: Binding): CameraBinding {
       // time, and none at all left lines a tenth as thick after a long zoom out.
       const drift = view.camera.z * inv.current
       if (settle.current === undefined || drift > DRIFT || drift < 1 / DRIFT) setInv(world)
-      sky.follow(projectsRef.current.projectCamera())
+      sky.follow(view.camera)
     }
     apply()
     let frame = 0
@@ -127,7 +125,7 @@ export function useCameraBinding(b: Binding): CameraBinding {
       cancelAnimationFrame(frame)
       unsubscribe()
     }
-  }, [view, worldRef, rootRef, projectsRef, focus, sky])
+  }, [view, worldRef, rootRef, focus, sky])
 
   useEffect(() => {
     const root = rootRef.current

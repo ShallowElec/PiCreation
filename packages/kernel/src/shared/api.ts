@@ -259,6 +259,7 @@ export const SETTLED: ReadonlySet<OpenRequest['status']> = new Set(['completed',
  */
 export const RUN_FAILURE_CODES = [
   'expired',
+  'unfetched',
   'out_of_memory',
   'memory_taken',
   'incompatible_tier',
@@ -656,15 +657,6 @@ export interface AppInfo {
   projects: string
 }
 
-/** A picture of a project's miniature, in the project's world units; `thumb` is the asset it shows small, if any. */
-export interface IslandItem {
-  x: number
-  y: number
-  w: number
-  h: number
-  thumb: string | null
-}
-
 /** One of a person's own projects, with the ids its recipes name models, LoRAs and VAEs by, as the 模型库 lists them. */
 export interface ProjectModels {
   name: string
@@ -713,10 +705,6 @@ export interface ProjectSummary {
    * pictures.
    */
   problem?: string
-  /** The box around all its pictures. */
-  bounds: { x: number; y: number; w: number; h: number }
-  /** Its largest and newest pictures, at most `LAYOUT_LIMIT`, as they sit on its canvas. */
-  layout: IslandItem[]
   /** The picture its card shows: the one its film opens with, else its newest; absent when it has none. */
   cover?: string
   /** The first words of its script, for a card with no picture to show. */
@@ -768,9 +756,6 @@ export interface Install {
   format: number
   at: number
 }
-
-/** How many pictures a project's miniature shows at most. */
-export const LAYOUT_LIMIT = 48
 
 /** One line of the app's log. */
 export interface LogEntry {

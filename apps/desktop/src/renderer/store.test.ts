@@ -5,7 +5,18 @@ import { PROTOCOL, type Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, type Recipe } from '@picreation/kernel/shared/image'
 import type { Draft } from './actions/image'
 import { api, client, start } from './bridge'
-import { connect, keepStart, onPluginEvent, removeNext, Store, type AwaitedStart, type StartDraft } from './store'
+import {
+  chooseShot,
+  connect,
+  keepShot,
+  keepStart,
+  keepUnsent,
+  onPluginEvent,
+  removeNext,
+  Store,
+  type AwaitedStart,
+  type StartDraft,
+} from './store'
 import { toast } from './toast'
 
 vi.mock(import('./toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
@@ -123,6 +134,92 @@ it.each<[string, StartDraft, [dir: string, account: string], StartDraft]>([
   const load = windowed()
   load('/a', 'ann').set({ start })
   expect(load(dir, account).state.start).toEqual(shown)
+})
+
+it.each<[string, string | null | undefined, string, string | null | undefined]>([
+  ['the shot selected', 's3', '/a', 's3'],
+  ['none after the person let go of it', null, '/a', null],
+  ['none chosen where none was', undefined, '/a', undefined],
+  ['none chosen in another project', 's3', '/b', undefined],
+])('a project opened again in this window has %s', (_, shot, dir, shown) => {
+  const kept = new Map<string, string>()
+  const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) }
+  /** The page as it loads with the project in `dir`. */
+  const load = (dir: string) => {
+    const session = { document: { nodes: {}, edges: {} }, rev: 0, runs: [], project: { name: '潮汐来信', dir } }
+    const store = new Store(session as unknown as Session, { state: 'idle' })
+    keepShot(store, storage)
+    return store
+  }
+  const left = load('/a')
+  if (shot !== undefined) chooseShot(left, shot)
+  expect(load(dir).state.focusShot).toBe(shown)
+})
+
+/** A device, by how a page loads on it with the project in `dir` for the person of `account`. */
+function device(stored?: string) {
+  const kept = new Map<string, string>(stored === undefined ? [] : [['picreation.unsent', stored]])
+  const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) }
+  return (dir: string, account: string) => {
+    const session = { document: { nodes: {}, edges: {} }, rev: 0, runs: [], project: { name: '潮汐来信', dir }, principal: { account } }
+    const store = new Store(session as unknown as Session, { state: 'idle' })
+    keepUnsent(store, storage)
+    return store
+  }
+}
+const DAY = 24 * 3_600_000
+
+it.each<[string, (page: Store) => void, [dir: string, account: string], object]>([
+  ['what was typed beside its pages and not sent', () => undefined, ['/a', 'ann'], { comment: '等潮水退去。' }],
+  ['it for 30 days', () => vi.setSystemTime(30 * DAY), ['/a', 'ann'], { comment: '等潮水退去。' }],
+  ['none of it after 30 days', () => vi.setSystemTime(30 * DAY + 1), ['/a', 'ann'], {}],
+  ['none of it once it was sent', (page) => page.set({ unsent: {} }), ['/a', 'ann'], {}],
+  ['none of it once the device was removed', (page) => page.set({ signedOut: 'removed' }), ['/a', 'ann'], {}],
+  ['it while the account is disabled', (page) => page.set({ signedOut: 'disabled' }), ['/a', 'ann'], { comment: '等潮水退去。' }],
+  ['it when nothing says why it is signed out', (page) => page.set({ signedOut: 'unsaid' }), ['/a', 'ann'], { comment: '等潮水退去。' }],
+  ['none of another project', () => undefined, ['/b', 'ann'], {}],
+  ['none of another person', () => undefined, ['/a', 'bob'], {}],
+])('a project opened again on this device has %s', (_, since, [dir, account], shown) => {
+  vi.useFakeTimers({ now: 0, toFake: ['Date'] })
+  onTestFinished(() => void vi.useRealTimers())
+  const load = device()
+  const page = load('/a', 'ann')
+  page.set({ unsent: { comment: '等潮水退去。' } })
+  since(page)
+  expect(load(dir, account).state.unsent).toEqual(shown)
+})
+
+it.each(['null', '[]', '{"ann"'])('keeps what is typed again on a device where what it kept is damaged: %s', (stored) => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const load = device(stored)
+  load('/a', 'ann').set({ unsent: { comment: '等潮水退去。' } })
+  expect(load('/a', 'ann').state.unsent).toEqual({ comment: '等潮水退去。' })
+})
+
+it('two windows on one project keep what is typed in either', () => {
+  const load = device()
+  const [one, other] = [load('/a', 'ann'), load('/a', 'ann')]
+  one.set({ unsent: { comment: '等潮水退去。' } })
+  other.set({ unsent: { setting: '灯塔' } })
+  expect(load('/a', 'ann').state.unsent).toEqual({ comment: '等潮水退去。', setting: '灯塔' })
+})
+
+it('a page someone else signs in to shows what they typed there themselves, and keeps the first person’s for them', async () => {
+  const load = device()
+  load('/a', 'bob').set({ unsent: { setting: '灯塔' } })
+  const page = load('/a', 'ann')
+  page.set({ unsent: { comment: '等潮水退去。' } })
+  const session = {
+    document: { nodes: {}, edges: {} },
+    rev: 0,
+    runs: [],
+    project: { name: '潮汐来信', dir: '/a' },
+    principal: { account: 'bob' },
+  }
+  vi.spyOn(api, 'session').mockResolvedValueOnce(session as unknown as Session)
+  vi.spyOn(console, 'warn').mockImplementationOnce(() => undefined)
+  await page.reload()
+  expect([page.state.unsent, load('/a', 'ann').state.unsent]).toEqual([{ setting: '灯塔' }, { comment: '等潮水退去。' }])
 })
 
 /** A start asked for in this window, which picture `p` waits on. */

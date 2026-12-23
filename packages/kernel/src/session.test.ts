@@ -590,7 +590,10 @@ describe('Session', () => {
     expect(states).toEqual([undefined])
   })
 
-  it('says what kind of failure left a job at its platform open, apart from the words for it', async () => {
+  it.each<[string, string, string, string]>([
+    ['left a job at its platform open', 'io', '结果无法写入', '结果无法写入'],
+    ['keeps what a job made from here', 'unfetched', '稍后重试', '任务已完成并计费，但结果没有保存：稍后重试'],
+  ])('says what kind of failure %s, apart from the words for it', async (_, code, words, message) => {
     const using: SessionBackends = {
       ...backends,
       laneOf: () => laneAt({ plugin: 'acme.cloud', cloud: true }),
@@ -599,7 +602,7 @@ describe('Session', () => {
           const call = hooks.paid!(0, { backend: 'cloud', plugin: 'acme.cloud', platform: '云平台' })
           await call.sending(yuan(0.6))
           call.submitted({ id: 'job' })
-          const error = new PluginError('结果无法写入', 'acme.cloud', 'io', [], 'EACCES')
+          const error = new PluginError(words, 'acme.cloud', code, [], 'EACCES')
           throw call.failed(error, error)
         },
       }),
@@ -609,9 +612,7 @@ describe('Session', () => {
     await idle()
     const [request] = session.openRequests(OWNER)
     expect(request).toMatchObject({ status: 'lost' })
-    expect(session.runs.states()).toMatchObject([
-      { state: 'failed', code: 'io', message: '结果无法写入', said: 'EACCES', request: request!.id },
-    ])
+    expect(session.runs.states()).toMatchObject([{ state: 'failed', code, message, said: 'EACCES', request: request!.id }])
   })
 
   it('goes on as before when it cannot close, as what became of a cancelled request cannot be written, until it can', async () => {

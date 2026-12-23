@@ -12,19 +12,18 @@ import * as act from '../actions'
 import { ACTION_MS } from '../actions/projects'
 import { api } from '../bridge'
 import { MenuAction, MenuItem } from '../canvas/controls'
+import { AgentsButton } from '../chrome/AgentsButton'
 import { BillingPills } from '../chrome/BillingPill'
+import { SERVER_ROLE } from '../chrome/Header'
 import { ServerStatus } from '../chrome/ServerStatus'
-import { listAgentTokens, type ListedToken } from '../chrome/settings/ExternalAgents'
-import { SERVER_ROLE } from '../chrome/TopClusters'
 import { CollaborationButton, useHosting } from '../collaboration/Collaboration'
 import { useOpenSample, useSample } from '../firstRun/sample'
 import * as icon from '../icons'
-import { jump, placeAt } from '../places/places'
 import { pickPath } from '../shell'
 import { holds, startWritten, useStore, type Store, type ToRemove } from '../store'
 import { toast } from '../toast'
 import { SearchField } from '../ui/inputs'
-import { Chip, Empty, StatusDot } from '../ui/labels'
+import { Chip, Empty } from '../ui/labels'
 import {
   filterOrganizedProjects,
   HOME_SORTS,
@@ -83,33 +82,6 @@ function writeView(key: string, view: HomeView): void {
   } catch {
     // View restoration is helpful but never worth blocking the project page.
   }
-}
-
-/** How long after its last call an external agent still counts as connected: it calls when it has work, over no session. */
-const CONNECTED_MS = 5 * 60_000
-
-/** The way to the external agents a person lets in, with a dot while one of them is at work. */
-function AgentsButton({ store }: { store: Store }) {
-  const onServer = useStore(store, (s) => s.server !== undefined)
-  const allowed = useStore(store, (s) => holds(s, onServer ? 'own' : 'admin'))
-  const [tokens, setTokens] = useState<ListedToken[]>([])
-  useEffect(() => {
-    if (!allowed) return
-    const read = () =>
-      void listAgentTokens(onServer).then(setTokens, (error: unknown) => console.warn('[home] could not list the external agents:', error))
-    read()
-    // An agent works from another window, so it is read again as the person comes back to this one.
-    window.addEventListener('focus', read)
-    return () => window.removeEventListener('focus', read)
-  }, [allowed, onServer])
-  if (!allowed) return null
-  const connected = tokens.some(({ lastUsedAt }) => lastUsedAt !== undefined && Date.now() - lastUsedAt < CONNECTED_MS)
-  return (
-    <button type="button" className="home-nav-btn" onClick={() => jump(store, placeAt('external-agents'))}>
-      {connected && <StatusDot tone="ok" label="已连接" />}
-      外部 Agent
-    </button>
-  )
 }
 
 /**
@@ -241,6 +213,7 @@ export function ProjectsHome({ store }: { store: Store }) {
   // Read anew as the connection comes back, for want of which it may not have been read.
   const online = useStore(store, (s) => s.online)
   useEffect(() => {
+    if (!online) return
     const { toRemove } = store.state
     if (toRemove) {
       store.set({ toRemove: null })
@@ -292,7 +265,7 @@ export function ProjectsHome({ store }: { store: Store }) {
    * there, where it could start a picture or press a button, so it ends here.
    */
   const enter = () => {
-    store.set({ home: false, library: false })
+    store.set({ home: false })
     const next = { capture: true, once: true }
     const end = (e: MouseEvent) => {
       e.preventDefault()

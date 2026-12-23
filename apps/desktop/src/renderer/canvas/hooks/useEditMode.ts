@@ -102,10 +102,10 @@ function restingRoom(root: HTMLElement, view: View, coming = false): { room: Rec
 const standsAt = (a: Camera, b: Camera): boolean => Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5 && Math.abs(a.z - b.z) < 1e-6
 
 /**
- * Where the edited picture fits on screen: centred, with the room the step's settings take on the right kept on the left
+ * Where the edited picture fits on screen: under the header and centred, with the room the step's settings take on the right kept on the left
  * too, so the picture never moves when a step is chosen and stays the middle of the window.
  */
-const editArea = ({ w, h }: Viewport): Rect => ({ x: EDIT_SIDE, y: 40, w: w - 2 * EDIT_SIDE, h: h - EDIT_BOTTOM - 72 })
+const editArea = ({ w, h }: Viewport): Rect => ({ x: EDIT_SIDE, y: 56, w: w - 2 * EDIT_SIDE, h: h - EDIT_BOTTOM - 88 })
 
 /**
  * Where the edited picture fits with a border being added round it while the inspector is open beside it: the middle of

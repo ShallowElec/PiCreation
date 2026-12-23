@@ -259,6 +259,7 @@ describe('a provider definition', () => {
       'its file is gone from the first address',
       { [RESULT]: [done, moved], [FILE]: { status: 403 }, 'GET files.demo.test/moved.mp4': { bytes: mp4() } },
     ],
+    ['its file is not there yet, twice', { [RESULT]: done, [FILE]: [{ status: 404 }, { status: 404 }, { bytes: mp4() }] }],
   ])('fetches what a job made though %s', async (_, routes) => {
     const heard: string[] = []
     const { made } = await runOn(await withResult(routes), video, { heard })
@@ -266,23 +267,26 @@ describe('a provider definition', () => {
     expect(heard).toEqual(['sending', 'submitted'])
   })
 
-  it.each<[string, Routes, string, number]>([
-    ['it does not know the job any more', { [GET]: missing }, 'missing', 32],
-    ['what the job made is gone', { [RESULT]: { status: 410, json: {} } }, 'expired', 32],
-    ['the file is gone from its new address too', { [RESULT]: done, [FILE]: { status: 404 } }, 'expired', 2],
-  ])('believes a platform only after a while that %s', async (_, routes, code, seconds) => {
+  const before: JobState = { operation: 'video', job: { id: 'job-1' } }
+  it.each<[string, Routes, string, JobState | undefined]>([
+    ['it does not know the job any more', { [GET]: missing }, 'missing', undefined],
+    ['what the job made is gone', { [RESULT]: { status: 410, json: {} } }, 'expired', undefined],
+    ['the file of a job just done is not to be had', { [RESULT]: done, [FILE]: { status: 403 } }, 'unfetched', undefined],
+    ['the file of a job sent before is not to be had', { [RESULT]: done, [FILE]: { status: 404 } }, 'unfetched', before],
+  ])('believes a platform only after half a minute that %s', async (_, routes, code, state) => {
     const heard: string[] = []
-    await expect(runOn(await withResult(routes), video, { heard })).rejects.toMatchObject({ code })
-    expect(heard).toEqual(['sending', 'submitted'])
-    expect(fake.waits.reduce((a, b) => a + b, 0) / 1000).toBe(seconds)
+    await expect(runOn(await withResult(routes), video, { heard, ...(state && { state }) })).rejects.toMatchObject({ code })
+    expect(heard).toEqual(state ? [] : ['sending', 'submitted'])
+    expect(fake.waits.reduce((a, b) => a + b, 0) / 1000).toBe(32)
   })
 
   it('says of a picture that came as an address, which is gone, that it was paid for', async () => {
-    fake = await fakeProvider({ 'POST api.demo.test/v1/images': { json: { data: [{ url: 'https://files.demo.test/p.png' }] } } })
+    fake = await fakeProvider({ 'POST api.demo.test/v1/images': { json: { data: [{ url: 'https://files.demo.test/p.png?sig=0f3c' }] } } })
     const { operations } = definition
     const image = { ...operations.image, outputs: { list: 'data[]', url: 'url' } }
     const backend = createProvider({ ...definition, operations: { ...operations, image } }, {}, fake)
-    await expect(runOn(backend, { model: 'pic' })).rejects.toMatchObject({ code: 'expired' })
+    const said = 'HTTP 404 from files.demo.test'
+    await expect(runOn(backend, { model: 'pic' })).rejects.toMatchObject({ code: 'expired', said })
   })
 
   it('stops waiting for a platform that has not answered for ten minutes, whose job can be picked up later', async () => {

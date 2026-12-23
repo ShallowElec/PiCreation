@@ -37,7 +37,7 @@ import {
 import * as act from '../actions'
 import { reason } from '../actions/commands'
 import { api } from '../bridge'
-import { FocusBack } from '../chrome/TopClusters'
+import { FocusBack } from '../chrome/Header'
 import { Back, BeforeAfter, CancelButton, ChevronDown, Eye, IconButton, Models, Off, RunButton, Stop, Trash } from '../icons'
 import { motionOff } from '../motion'
 import { useEditSteps } from '../registry'

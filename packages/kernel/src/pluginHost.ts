@@ -6,7 +6,7 @@ import { nothing, Starting } from './backend'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, TopicEvent, Topics } from './plugin-host/protocol'
 import { PluginApiError, type Payer, type PluginCaller } from './pluginApi'
 import { lacksMemory, pluginEnvironment, StartError } from './processes'
-import { PluginGone, Unwatched } from './runs'
+import { jobRunsOn, PluginGone, Unwatched } from './runs'
 import { saidBy, saidOf, shownSaid } from './said'
 import { STRUCK_REASON } from './shared/api'
 import { KernelError } from './shared/rpc'
@@ -299,7 +299,7 @@ export class PluginHost {
         const grace = why instanceof Unwatched && why.now ? 0 : CLOUD_GRACE_MS
         if (cloud) cancellation = setTimeout(() => this.#pending.get(call)?.reject(why as Error), grace)
         over.abort()
-        this.#send({ type: 'cancel', call, ...(cloud && why instanceof Unwatched ? { unwatched: true } : {}) })
+        this.#send({ type: 'cancel', call, ...(cloud && jobRunsOn(why) ? { unwatched: true } : {}) })
       }
       signal?.addEventListener('abort', abort, { once: true })
       const late =

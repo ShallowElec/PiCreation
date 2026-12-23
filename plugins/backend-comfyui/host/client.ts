@@ -208,7 +208,10 @@ export class Comfy {
       return await watch.images()
     } catch (error) {
       // One that went while the workflow was sent may have gone after ComfyUI took it.
-      if (!dropped(error)) throw error
+      if (!dropped(error)) {
+        if (follow.signal.aborted) this.#callOff(queued.prompt)
+        throw error
+      }
     } finally {
       watch.stop()
     }
@@ -288,6 +291,7 @@ export class Comfy {
   /**
    * Takes `prompt` off the queue if it is still waiting and stops it if it runs. An older ComfyUI stops whatever runs,
    * whichever id it is given, so it is asked for only while `prompt` is what runs: neither touches anyone else's work.
+   * And only once, as ComfyUI keeps that until a node looks, however long one takes to.
    */
   #callOff(prompt: string): void {
     const ask = <T>(path: string, body?: unknown) => this.json<T>(path, body, AbortSignal.timeout(SOCKET_OPEN_MS))
@@ -305,9 +309,10 @@ export class Comfy {
     try {
       return await this.#pickUp(queued, follow)
     } catch (error) {
-      // Its websocket, which calls it off from then on, may not have opened yet.
-      if (follow.signal.aborted) this.#callOff(queued.prompt)
-      if (!dropped(error)) throw error
+      if (!dropped(error)) {
+        if (follow.signal.aborted) this.#callOff(queued.prompt)
+        throw error
+      }
       return this.#goOn(queued, follow).catch((later: unknown) => {
         // One that was not there from the start did not stop during the run.
         const away = (error as Failure).code !== 'comfy_connection_lost' && (later as Partial<Failure>).code === 'comfy_stopped'
@@ -399,8 +404,8 @@ export class Comfy {
   }
 
   /**
-   * Follows one workflow on its client's websocket: reports its progress and previews, calls it off when the run is
-   * cancelled, and once it has ended reads what it made (`images`). `prompt` can change until the server has said it.
+   * Follows one workflow on its client's websocket: reports its progress and previews, and once it has ended reads what
+   * it made (`images`). `prompt` can change until the server has said it.
    */
   async #watch(queued: Queued, { signal, progress, preview }: Follow) {
     const socket = await this.#socket(queued.client, signal)
@@ -409,8 +414,6 @@ export class Comfy {
     progress(last)
     // Previews are written one after another, so an older one never lands over a newer one.
     let writing = Promise.resolve()
-    const cancel = () => this.#callOff(prompt)
-    signal.addEventListener('abort', cancel, { once: true })
     const ended = new Promise<void>((resolve, reject) => {
       signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true })
       socket.addEventListener('close', () => reject(lost()))
@@ -460,10 +463,7 @@ export class Comfy {
         })
         return imagesOf(history[prompt] ?? {})
       },
-      stop: () => {
-        signal.removeEventListener('abort', cancel)
-        socket.close()
-      },
+      stop: () => socket.close(),
     }
   }
 }
