@@ -66,6 +66,12 @@ export interface CanvasKeys {
 }
 
 /**
+ * Gives the keys' focus to the picture being edited once its tool is put away: left on the tool's button, a ring would
+ * show it as if it were still in hand.
+ */
+const toPicture = () => document.querySelector<HTMLElement>('.canvas.editing .node[tabindex]')?.focus({ preventScroll: true })
+
+/**
  * The canvas's keys, from the merged key table, and its clipboard. Typing in a field keeps its keys, except Escape. Returns whether
  * Space is held, which turns a left drag into a pan; `root` shows the panning cursor meanwhile.
  */
@@ -329,7 +335,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
         store.set({ openAdd: true })
       },
       selectTool: () => {
-        t.page?.do.putAway()
+        if (t.page?.do.putAway()) toPicture()
         store.set({ tool: 'select' })
       },
       panTool: () => store.set({ tool: 'pan' }),
@@ -350,7 +356,12 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       settings: () => openPlace(store, 'settings'),
     },
     runCommand: act.runPluginCommand,
-    dropTool: () => cancelGesture() || !!focus?.putDown() || !!t.page?.do.putAway(),
+    dropTool: () => {
+      if (cancelGesture() || focus?.putDown()) return true
+      if (!t.page?.do.putAway()) return false
+      toPicture()
+      return true
+    },
     leaveLibrary: () => store.set({ library: false }),
     closeLine: () => {
       if (!store.state.agentLine) return false

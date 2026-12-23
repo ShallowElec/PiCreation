@@ -109,6 +109,7 @@ test('a tool is put away before Escape leaves the page, and the header leaves th
     await window.keyboard.press('Escape')
     await expect(pageOf(window)).toBeVisible()
     await expect(rail.getByRole('button', { pressed: true })).toHaveCount(0)
+    await expect(node(window, '灯塔')).toBeFocused()
     await pageOf(window)
       .getByRole('button', { name: /回到画布/ })
       .click()

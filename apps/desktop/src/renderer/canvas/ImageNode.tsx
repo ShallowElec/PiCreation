@@ -303,6 +303,8 @@ function ImageNodeView({ node, p, rect, run, state, selected, zoom, lod, show, q
   const shell = {
     className: `node ${lod}${selected ? ' selected' : ''}${currentLiked ? ' is-liked' : ''}${busy ? ' busy' : ''}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}${dimmed ? ' dimmed' : ''}${agent ? ' agent' : ''}`,
     'data-node': node.id,
+    // Takes the keys' focus from a tool put away (`toPicture`).
+    tabIndex: -1,
     style,
     onPointerEnter: () => setHovered(true),
     onPointerLeave: () => setHovered(false),

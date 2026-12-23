@@ -215,13 +215,18 @@ it.each([false, true])('Escape cancels any gesture, puts away the tool and then 
     return null
   }
   const page = mount(createElement(Keys))
+  const focus = vi.fn()
+  vi.spyOn(document, 'querySelector').mockReturnValue({ focus } as unknown as Element)
   const modifiers = { metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, isComposing: false }
   const escape = () => window.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape', code: 'Escape', ...modifiers }))
   if (dragging) escape()
   expect(cancel).toHaveBeenCalledTimes(dragging ? 1 : 0)
   expect(putAway).not.toHaveBeenCalled()
+  expect(focus).not.toHaveBeenCalled()
   escape()
   expect(putAway).toHaveBeenCalledOnce()
+  // The button of the tool keeps no ring, as if it were still in hand.
+  expect(focus).toHaveBeenCalledOnce()
   expect(exitEdit).not.toHaveBeenCalled()
   escape()
   expect(exitEdit).toHaveBeenCalledOnce()

@@ -6029,6 +6029,11 @@ input.frame-name {
   box-shadow: none;
 }
 
+/* It has the keys' focus once its tool is put away: there is nothing else on the page a ring round it would tell it from. */
+.canvas.editing .node {
+  outline: none;
+}
+
 /* A field's name with a chip at its end, such as a crop's 比例 and 重置. */
 .step-field-head {
   display: flex;
