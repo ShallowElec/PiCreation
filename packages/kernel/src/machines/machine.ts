@@ -1085,6 +1085,8 @@ export class Machine {
       this.#capCheck()
       const update = this.#update
       if (update) void this.#prepare(update)
+      // What the person did while the machine was asked how it stands, such as cancelling a run.
+      await this.#flush(client)
       await follow
       throw new Unreachable('远程机器结束了连接')
     } catch (error) {

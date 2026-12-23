@@ -1436,6 +1436,31 @@ it('sends a cancel made while the connection was gone first once it is back', as
   expect((await events).at(-1)?.type).toBe('cancelled')
 })
 
+it('sends a cancel made while the machine is asked how it stands, before it counts as connected', async () => {
+  relay = await startRelay(server.port)
+  const c = await client()
+  const machine = await added(c)
+  const stop = new AbortController()
+  const { ran, done } = generate(c, job(400), { signal: stop.signal })
+  const events = ended(jobOf(await ran.handed))
+  const dispatch = worker.dispatch.bind(worker)
+  const asked = Promise.withResolvers<void>()
+  const answer = Promise.withResolvers<void>()
+  vi.spyOn(worker, 'dispatch').mockImplementation(async (name, args, ctx) => {
+    if (name === 'workerState') {
+      asked.resolve()
+      await answer.promise
+    }
+    return dispatch(name, args, ctx)
+  })
+  await c.machines.connect(machine.id)
+  await asked.promise
+  stop.abort(new Error('取消'))
+  await expect(done).rejects.toThrow('取消')
+  answer.resolve()
+  expect((await events).at(-1)?.type).toBe('cancelled')
+})
+
 it('sends a cancel again whose answer went as the person connected the machine anew', async () => {
   relay = await startRelay(server.port)
   const c = await client()
