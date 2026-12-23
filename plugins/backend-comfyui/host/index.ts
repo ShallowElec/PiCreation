@@ -365,7 +365,7 @@ export class ComfyBackend implements Backend {
           : []
       }),
     ]
-    const empty = 'ComfyUI 里没有模型：请把模型放进它的 models/checkpoints，或在插件设置中添加工作流文件夹'
+    const empty = 'ComfyUI 里没有模型：请把模型放进它的 models/checkpoints，或在「插件」中添加「工作流文件夹」'
     return {
       ready: !this.#problem && models.length > 0,
       ...(this.#problem ? { problem: this.#problem } : models.length ? {} : { problem: empty, noModels: true }),
@@ -437,7 +437,7 @@ export class ComfyBackend implements Backend {
     } catch (error) {
       problem = error instanceof Error ? error.message : String(error)
       if (!saved && this.#runner?.state().items.every((i) => i.state === 'available'))
-        problem = '未找到 ComfyUI：在「引擎与平台」中安装，或在插件设置中填写地址'
+        problem = '未找到 ComfyUI：在「引擎与平台」中安装，或填写「ComfyUI 地址」'
     }
     const files = [...(await this.#readWorkflows()), ...(offers ? await this.#savedApps(comfy) : [])]
     const templates = offers ? await this.#templatesOf(comfy) : []
@@ -984,7 +984,7 @@ export class ComfyBackend implements Backend {
     if (workflow) return workflow
     if (model.startsWith(SAVED)) throw new Error('找不到这个工作流：ComfyUI 里已没有保存它')
     if (DROPPED.test(model)) throw new Error('找不到这个工作流：拖入的工作流已被移除')
-    if (model.startsWith(WORKFLOW)) throw new Error('找不到这个工作流：它的文件夹已不在插件设置中')
+    if (model.startsWith(WORKFLOW)) throw new Error('找不到这个工作流：它的文件夹已不在「插件」的「工作流文件夹」中')
     if (model.startsWith(TEMPLATE)) throw new Error('找不到这个模板：ComfyUI 已不提供它')
     return undefined
   }

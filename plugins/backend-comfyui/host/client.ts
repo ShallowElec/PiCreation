@@ -105,14 +105,15 @@ export class Comfy {
     }).catch((error: unknown) => this.#cut(error, signal))
   }
 
+  #unreachable(): Error {
+    const where = serverName(this.base)
+    return failure(`无法连接到 ${where} 上的 ComfyUI：请确认它在运行，或在「引擎与平台」中填写「ComfyUI 地址」`, 'comfy_unreachable')
+  }
+
   /** Throws why a request, or its answer, was cut off: the server cannot be reached, unless `signal` called it off. */
   #cut(error: unknown, signal?: AbortSignal): never {
     if (signal?.aborted) throw error
-    const unreachable = failure(
-      `无法连接到 ${serverName(this.base)} 上的 ComfyUI：请确认它在运行，或在插件设置中填写它的地址`,
-      'comfy_unreachable',
-    )
-    throw Object.assign(unreachable, { cause: error })
+    throw Object.assign(this.#unreachable(), { cause: error })
   }
 
   /** The choices a node's input offers, such as the checkpoints CheckpointLoaderSimple can load. */
@@ -340,11 +341,7 @@ export class Comfy {
         outcome()
       }
       const failed = () => {
-        finish(() =>
-          reject(
-            failure(`无法连接到 ${serverName(this.base)} 上的 ComfyUI：请确认它在运行，或在插件设置中填写它的地址`, 'comfy_unreachable'),
-          ),
-        )
+        finish(() => reject(this.#unreachable()))
       }
       const stopped = () => {
         finish(() => {

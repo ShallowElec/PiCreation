@@ -83,7 +83,7 @@ const runError = (message: string, code: string): RunError => Object.assign(new 
 function failure(status: number, answer: Answer): WebUiError {
   const [message, code] =
     status === 401 || status === 403
-      ? ['WebUI 拒绝登录：在插件设置中检查「API 登录」', 'webui_auth']
+      ? ['WebUI 拒绝登录：在「引擎与平台」中检查「API 登录」', 'webui_auth']
       : status === 404 && !answer.said.includes(' not found')
         ? ['没有 WebUI 的 API：请确认它已用 --api 参数启动', 'webui_api_missing']
         : ['WebUI 出错，没有完成请求', 'webui_request_failed']
@@ -380,7 +380,7 @@ export class WebUiBackend implements Backend {
       throw runError(`WebUI 中没有调度器 ${r.scheduler}`, 'webui_scheduler_missing')
     if (r.vae) {
       if (!listed?.vaes) throw runError('WebUI 没有提供 VAE 列表，请移除 VAE 或更新 WebUI', 'webui_vae_unavailable')
-      if (!listed.vaes.some((vae) => vae.id === r.vae)) throw runError('WebUI 中没有所选 VAE：刷新模型列表后重试', 'webui_vae_missing')
+      if (!listed.vaes.some((vae) => vae.id === r.vae)) throw runError('WebUI 中没有所选 VAE：请重新选择 VAE', 'webui_vae_missing')
     }
     if (r.loras?.length && !listed?.loras) throw runError('WebUI 没有提供 LoRA 列表，请移除 LoRA 或更新 WebUI', 'webui_lora_unavailable')
     const loras = r.loras ?? []
@@ -392,7 +392,7 @@ export class WebUiBackend implements Backend {
     const control = r.control
     if (control && !listed?.controls) throw runError('WebUI 没有提供 ControlNet，请安装并启用 ControlNet 扩展', 'webui_control_unavailable')
     const adapter = control && listed?.controls?.adapters.find((offered) => offered.id === control.adapter)
-    if (control && !adapter) throw runError('WebUI 中没有所选 ControlNet 模型：刷新模型列表后重试', 'webui_control_missing')
+    if (control && !adapter) throw runError('WebUI 中没有所选 ControlNet 模型：请重新选择 ControlNet 模型', 'webui_control_missing')
     if (control && !adapter!.kinds.includes(control.kind))
       throw runError('所选 ControlNet 模型不支持这类控制图：请选择它列出的控制类型', 'webui_control_kind_missing')
     // The extension refuses one of SDXL with a model that is not, or the other way about, inside the run, which goes on
@@ -408,7 +408,7 @@ export class WebUiBackend implements Backend {
         control.start > control.end)
     )
       throw runError('ControlNet 的强度和生效范围无效', 'webui_control_invalid_settings')
-    if (r.references?.length) throw runError('当前 WebUI 连接未提供参考图支持：请选择不带参考图的配方', 'webui_unsupported_input')
+    if (r.references?.length) throw runError('当前 WebUI 不支持参考图：请移除参考图', 'webui_unsupported_input')
     return { sampler, scheduler, loras: selectedLoras, control }
   }
 
