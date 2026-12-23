@@ -150,7 +150,8 @@ test('in a 1024×640 window a row of eight states scrolls between the page’s e
       const settings = { brightness: 0, contrast: 0, saturation: 0 }
       const steps = Array.from({ length: 7 }, (_, i) => ({
         id: `s${i}`,
-        on: false,
+        // One to update, whose button takes its room from the row.
+        on: i === 0,
         kind: 'picreation.steps-basic:tone',
         version: 1,
         settings,
@@ -164,6 +165,7 @@ test('in a 1024×640 window a row of eight states scrolls between the page’s e
     await openFlat(window, '灯塔')
     const cards = statesOf(window)
     await expect(cards.getByRole('listitem')).toHaveCount(8)
+    await expect(pageOf(window).getByRole('button', { name: /^全部更新/ })).toBeVisible()
     /** The left and right edges on screen of the first element `selector` finds in the page. */
     const edges = async (selector: string) => {
       const box = (await pageOf(window).locator(selector).first().boundingBox())!
