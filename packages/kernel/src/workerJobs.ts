@@ -41,8 +41,10 @@ const INTERRUPTED = '远程机器重启时任务正在运行，已中断'
 const SAME_MODEL_MS = 60_000
 /** A job queued longer than this ends the same model's precedence, so nobody waits long for another's convenience. */
 const WAITED_MS = 2 * 60_000
-/** How long after the journal could not be written how a job went on is written again. */
+/** How long after a journal could not be written it is written again. */
 const AGAIN_MS = 5_000
+/** After how many refusals whoever follows a job hears that it ended, though its journal does not say so yet. */
+const HEARD_AFTER = 3
 /** How many jobs one account may have queued at once. */
 const QUEUED_MAX = 20
 
@@ -59,6 +61,9 @@ export const callerOf = (principal: Principal | undefined): Caller => ({
 })
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref())
+
+/** Whether a journal must have `event`, unlike how far a run is: it is synced to the disk, and written later if not now. */
+const lasting = (event: JobEvent): boolean => event.type !== 'progress' && event.type !== 'preview'
 
 /** An event as it is recorded, before it has its number and time. */
 type Happened = JobEvent extends infer E ? (E extends JobEvent ? Omit<E, 'seq' | 'at'> : never) : never
@@ -109,8 +114,12 @@ interface Job {
   acked?: number
   /** The store's files of what it made, by their index. */
   files: string[]
-  /** What was written of its journal, in order. */
+  /** What those following it may hear, in order: what its journal has, and an end it could not take yet. */
   events: JobEvent[]
+  /** What its journal still lacks, in order. */
+  unwritten: JobEvent[]
+  /** Whether that is being written again (`#again`). */
+  again: boolean
   next: number
   /** Its journal's writes, one after the other. */
   writing: Promise<void>
@@ -202,9 +211,7 @@ export class WorkerJobs {
     for (const job of loaded) {
       this.#jobs.set(job.id, job)
       this.#n = Math.max(this.#n, job.n + 1)
-      // Those after it wait no longer for a journal that cannot be written, nor does the worker's start.
-      if (job.status === 'running')
-        await Promise.race([this.#recordSurely(job, { type: 'interrupted', reason: INTERRUPTED }), wait(AGAIN_MS)])
+      if (job.status === 'running') await this.#recordSurely(job, { type: 'interrupted', reason: INTERRUPTED })
       if (job.status === 'queued') this.#queue.push(job)
     }
     this.#pump()
@@ -231,14 +238,14 @@ export class WorkerJobs {
       at: first.at,
       status: 'queued',
       files: [],
-      events: [],
-      next: 0,
+      events,
+      unwritten: [],
+      again: false,
+      next: (events.at(-1)?.seq ?? -1) + 1,
       writing: Promise.resolve(),
       listeners: new Set(),
     }
     for (const event of events) this.#apply(job, event)
-    job.events = events
-    job.next = (events.at(-1)?.seq ?? -1) + 1
     return job
   }
 
@@ -252,49 +259,74 @@ export class WorkerJobs {
   }
 
   /**
-   * Numbers `happened` and appends it to `job`'s journal, then tells those listening: a client never hears an event
-   * the journal could lose. A change of state is synced to the disk. The job's status changes at once, so a call
-   * right after sees it.
+   * Numbers `happened` and appends it to `job`'s journal, then tells those listening. The job's status changes at once, so
+   * a call right after sees it.
    */
   #record(job: Job, happened: Happened): Promise<void> {
-    return this.#write(job, this.#happened(job, happened))
+    const event = { ...happened, seq: job.next++, at: this.#deps.now() } as JobEvent
+    this.#apply(job, event)
+    job.unwritten.push(event)
+    return this.#write(job)
+  }
+
+  /** Records how `job` went on. A journal that cannot be written holds up nobody else's job, nor the worker: it is written later. */
+  async #recordSurely(job: Job, happened: Happened): Promise<void> {
+    await this.#record(job, happened).catch((error: unknown) => this.#again(job, error))
   }
 
   /**
-   * Records a change of state of a job that is under way, until it is written or the worker stops: whoever follows the
-   * job would wait for its end for good, as they never hear one the journal lacks.
+   * Writes `job`'s journal again after `error`, until it lacks nothing or the worker stops. Its end is heard once it was
+   * refused often enough, as whoever follows it would wait for good for a disk that nobody makes room on.
    */
-  async #recordSurely(job: Job, happened: Happened): Promise<void> {
-    const event = this.#happened(job, happened)
-    for (;;) {
-      try {
-        return await this.#write(job, event)
-      } catch (error) {
-        this.#deps.failed('could not record how a job went on, so it is tried again', error)
+  #again(job: Job, error: unknown): void {
+    this.#deps.failed('could not record how a job went on, so it is tried again', error)
+    if (job.again) return
+    job.again = true
+    void (async () => {
+      for (let refused = 1; job.unwritten.length && !this.#closed; refused++) {
+        if (refused >= HEARD_AFTER && ENDED.has(job.status)) this.#tell(job, job.unwritten)
         await wait(AGAIN_MS)
+        await this.#write(job).catch((error: unknown) => this.#again(job, error))
       }
-    }
+      job.again = false
+    })()
   }
 
-  #happened(job: Job, happened: Happened): JobEvent {
-    const event = { ...happened, seq: job.next++, at: this.#deps.now() } as JobEvent
-    this.#apply(job, event)
-    return event
-  }
-
-  #write(job: Job, event: JobEvent): Promise<void> {
-    const sync = event.type !== 'progress' && event.type !== 'preview'
+  /** Appends what `job`'s journal lacks, then tells those listening: but for `#again`, they hear nothing it could lose. */
+  #write(job: Job): Promise<void> {
     const written = job.writing.then(async () => {
+      const events = job.unwritten.splice(0)
+      const [first] = events
       // A run that ends because the worker is stopping stays running in the journal, so the next start says it was
       // interrupted rather than failed.
-      if (this.#closed) return
-      await appendWhole(this.#file(job.id), `${JSON.stringify(event)}\n`, { mode: 0o600, sync })
-      job.events.push(event)
-      for (const listener of job.listeners) listener(event)
+      if (!first || this.#closed) return
+      const lines = (some: JobEvent[]) => some.map((event) => `${JSON.stringify(event)}\n`).join('')
+      try {
+        await appendWhole(this.#file(job.id), lines(events), {
+          mode: 0o600,
+          sync: events.some(lasting),
+          // One that was taken away is written anew from its first line, which says what the job is.
+          start: () => lines(job.events.filter((event) => event.seq < first.seq)),
+        })
+      } catch (error) {
+        job.unwritten.unshift(...events.filter(lasting))
+        throw error
+      }
+      this.#tell(job, events)
     })
     // The next write goes ahead after one that failed; that one's caller hears why.
     job.writing = written.catch(() => undefined)
     return written
+  }
+
+  /** Has those following `job` hear `events`, each once. */
+  #tell(job: Job, events: JobEvent[]): void {
+    const heard = job.events.at(-1)?.seq ?? -1
+    for (const event of events) {
+      if (event.seq <= heard) continue
+      job.events.push(event)
+      for (const listener of job.listeners) listener(event)
+    }
   }
 
   #file(id: string): string {
@@ -343,6 +375,8 @@ export class WorkerJobs {
       status: 'queued',
       files: [],
       events: [],
+      unwritten: [],
+      again: false,
       next: 0,
       writing: Promise.resolve(),
       listeners: new Set(),
@@ -381,10 +415,11 @@ export class WorkerJobs {
   }
 
   async #run(job: Job): Promise<void> {
+    const running: Running = { job, stop: new AbortController(), gpuMs: 0 }
+    // Before anything is waited for, so no other job starts while a refusal is recorded.
+    this.#running = running
     const refused = this.#deps.refused?.(job.backend, job.request.model, job.account)
     if (refused !== undefined) return this.#recordSurely(job, { type: 'failed', reason: refused, gpuSeconds: 0 })
-    const running: Running = { job, stop: new AbortController(), gpuMs: 0 }
-    this.#running = running
     this.gpuChanged()
     await this.#recordSurely(job, { type: 'running' })
     const { signal } = running.stop
@@ -495,7 +530,7 @@ export class WorkerJobs {
     const job = this.#owned(id, caller)
     if (!job) return null
     for (const event of job.events) if (event.seq >= from) listener(event)
-    // From the events written, not the status, which changes before its event is: an acknowledgement follows the end.
+    // From the events heard, not the status, which changes before its event is: an acknowledgement follows the end.
     if (job.events.some((event) => ENDED.has(event.type as JobStatus))) {
       ended()
       return () => undefined
@@ -567,7 +602,7 @@ export class WorkerJobs {
   async ack(id: string, caller: Caller): Promise<void> {
     const job = this.#job(id, caller)
     if (!ENDED.has(job.status)) throw new KernelError('conflict', '任务还没结束')
-    if (job.acked === undefined) await this.#record(job, { type: 'acked' })
+    if (job.acked === undefined) await this.#recordSurely(job, { type: 'acked' })
   }
 
   /**
@@ -635,6 +670,7 @@ export class WorkerJobs {
       if (job.acked === undefined || now - job.acked <= ACKED_MS) continue
       this.#jobs.delete(job.id)
       await job.writing
+      job.unwritten = []
       await rm(this.#file(job.id), { force: true })
     }
     const referenced = new Set([...this.#jobs.values()].flatMap((job) => [...storedIn(job.request), ...job.files]))

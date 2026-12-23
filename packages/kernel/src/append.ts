@@ -1,16 +1,30 @@
 import { mkdir, open, truncate } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
+/** What `appendWhole` may be told: with `sync` the text is on the disk once it resolves; an empty file begins with `start`. */
+interface Append {
+  mode?: number
+  sync?: boolean
+  start?(): string
+}
+
 /**
  * Appends `text` to `file`, which is made when it is not there, or leaves the file as it was: of what does not fit on a full
- * disk a part is written, and the next line would go on from it. With `sync` it is on the disk once this resolves.
+ * disk a part is written, and the next line would go on from it.
  */
-export async function appendWhole(file: string, text: string, { mode, sync = false }: { mode?: number; sync?: boolean } = {}) {
-  const handle = await open(file, 'a', mode)
+export async function appendWhole(file: string, text: string, { mode, sync = false, start }: Append = {}): Promise<void> {
+  const handle = await open(file, 'a', mode).catch(async (error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error
+    // Its own folder alone: that of a project that is gone, as its disk was unplugged, is not made again in its place.
+    await mkdir(dirname(file)).catch((made: NodeJS.ErrnoException) => {
+      if (made.code !== 'EEXIST') throw made
+    })
+    return open(file, 'a', mode)
+  })
   try {
     const { size } = await handle.stat()
     try {
-      await handle.appendFile(text)
+      await handle.appendFile(size === 0 && start ? start() + text : text)
       if (sync) await handle.datasync()
     } catch (error) {
       // By its path, as Windows cuts no file open for appending only. Why the line failed says more than why this did.
@@ -18,7 +32,8 @@ export async function appendWhole(file: string, text: string, { mode, sync = fal
       throw error
     }
   } finally {
-    await handle.close()
+    // The text is in the file or cut off again by now: told of an error here, whoever adds it would add it once more.
+    await handle.close().catch(() => undefined)
   }
 }
 
@@ -52,11 +67,8 @@ export class Lines {
   async #write(): Promise<void> {
     const text = this.#unwritten
     if (!text) return
-    // Its own folder alone: that of a project that is gone, as its disk was unplugged, is not made again in its place.
-    await mkdir(dirname(this.#file)).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'EEXIST') throw error
-    })
-    await appendWhole(this.#file, text, this.#mode === undefined ? {} : { mode: this.#mode })
+    // On the disk at once, as some disks say only then, or as the file is closed, that a quota is used up.
+    await appendWhole(this.#file, text, { sync: true, ...(this.#mode === undefined ? {} : { mode: this.#mode }) })
     this.#unwritten = this.#unwritten.slice(text.length)
   }
 }
