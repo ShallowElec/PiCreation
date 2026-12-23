@@ -2,7 +2,7 @@
  * 原图 in the panel of a picture's page: with what it was made, to make it again, or, for a picture brought in, its file,
  * to put another in its place.
  */
-import { freshness, readImage, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
+import { freshness, promptOf, readImage, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { Picture } from '../icons'
 import { holds, useStore, type Store } from '../store'
@@ -89,9 +89,10 @@ export function OriginalPanel({ store, page, recipe }: { store: Store; page: Edi
 async function generate(store: Store, id: string): Promise<void> {
   const p = readImage(store.state.doc.nodes[id])
   if (!p?.recipe) return
-  const draft = store.state.promptDraft
+  const { doc, promptDraft: draft } = store.state
   const prompt = draft?.id === id ? draft.text : act.latestPrompt(store, id)
-  if (prompt !== p.recipe.prompt) await act.setRecipe(store, id, { prompt })
+  // A card of a shot goes on following it: its words are sent as the picture's own only once they say something else.
+  if (prompt !== promptOf(doc, id, p.recipe).text) await act.setRecipe(store, id, { prompt })
   await store.caughtUp()
   runOrFix(
     store,

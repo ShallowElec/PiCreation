@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
+import { storyOf } from '../storyboard/fakeStory'
 import { toast } from '../toast'
 import { EditHead, HeldName } from './EditHead'
 import { EditTool, type StepKinds } from './EditLayer'
@@ -387,6 +388,20 @@ it('says that the picture’s words changed on 原图 alone, as its steps stand 
     ['已改动 原图', '已改动：提示词已更改'],
     ['局部重绘：金色', '局部重绘：金色'],
   ])
+})
+
+it('shows on 原图 the words of the shot its card is of, and makes it again with those, still the shot’s', async () => {
+  const execute = executed()
+  const run = vi.spyOn(api, 'run').mockResolvedValue({})
+  const { page, store, later } = await open({ made: true, state: null, steps: [] })
+  const p = store.state.doc.nodes.p!
+  const params = { ...p.params, shotId: 's1', recipe: { ...recipe, prompt: '' } }
+  await page.settle(() => store.set({ doc: { nodes: { ...storyOf('s1', '船靠岸'), p: { ...p, params } }, edges: {} }, rev: 1 }))
+  await later()
+  const shown = page.valueOf('描述你想要的画面，回车生成')
+  await page.click('重新生成')
+  await later()
+  expect([shown, execute.mock.calls, run.mock.calls.map(([ids]) => ids)]).toEqual(['船靠岸', [], [['p']]])
 })
 
 const choice = (...options: [number, string][]) => ({ type: 'choice', options: options.map(([value, title]) => ({ value, title })) })
@@ -820,7 +835,7 @@ it('keeps what is being made off the state held up to compare', async () => {
 
 it('names the state held up in the corner of the picture, though its page begins below the window’s top', () => {
   const page = mount(<HeldName view={new View()} at={() => ({ x: 164, y: 112 })} name="原图" />)
-  expect(page.styleOf('edit-held')).toMatchObject({ '--x': '164px', '--y': '60px' })
+  expect(page.styleOf('edit-held')).toMatchObject({ '--x': '164px', '--y': '64px' })
 })
 
 it('brings the card of the state looked at back to the middle of a row that gets another width', async () => {
