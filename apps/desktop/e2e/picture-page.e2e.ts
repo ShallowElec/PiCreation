@@ -135,7 +135,7 @@ test('double-clicking media opens the picture page in 3D and its switch returns 
   }
 })
 
-test('in a 1024×640 window a row of eight states, wider than half the page, shows whole', async () => {
+test('in a 1024×640 window a row of eight states scrolls between the page’s edge and its zoom, the state looked at in sight', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -161,7 +161,26 @@ test('in a 1024×640 window a row of eight states, wider than half the page, sho
     await openFlat(window, '灯塔')
     const cards = statesOf(window)
     await expect(cards.getByRole('listitem')).toHaveCount(8)
-    expect(await cards.evaluate((row) => row.scrollWidth - row.clientWidth)).toBe(0)
+    /** The left and right edges on screen of the first element `selector` finds in the page. */
+    const edges = async (selector: string) => {
+      const box = (await pageOf(window).locator(selector).first().boundingBox())!
+      return [box.x, box.x + box.width] as const
+    }
+    const [row, stage, zoom] = [await edges('.states'), await edges('.edit-stage'), await edges('.edit-zoom')]
+    expect(row[0]).toBeGreaterThanOrEqual(stage[0])
+    expect(row[1]).toBeLessThanOrEqual(zoom[0])
+    /** Whether the card `selector` finds stands in the row with both its edges, give or take a pixel's rounding. */
+    const inSight = async (selector: string) => {
+      const [card, view] = [await edges(selector), await edges('.states-cards')]
+      return card[0] >= view[0] - 1 && card[1] <= view[1] + 1
+    }
+    await expect.poll(() => inSight('.state-card.on')).toBe(true)
+    await cards.hover()
+    await window.mouse.wheel(4000, 0)
+    await expect.poll(() => inSight('.state-card:last-child')).toBe(true)
+    await cards.getByRole('listitem').last().getByRole('button').first().click()
+    await expect(cards.getByRole('listitem').last()).toHaveClass(/\bon\b/)
+    await expect.poll(() => inSight('.state-card.on')).toBe(true)
   } finally {
     await app.close()
   }
