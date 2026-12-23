@@ -58,6 +58,9 @@ interface ShotRefStatus {
   label: string
 }
 
+/** Said where no answer came to a request, which the project may have. */
+const UNKNOWN = '未连接，提交状态待确认'
+
 /** Display number for a shot: explicit number when given, otherwise its 1-based position in the list. */
 export const shotDisplayNumber = (shot: Pick<StoryShot, 'number'>, index: number): string => shot.number.trim() || String(index + 1)
 
@@ -384,14 +387,14 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       }
       const edit: FilmEdit = { put: [{ id: filmId('story-request', current.id), params: request }], remove: [] }
       const { rev, documentId } = store.state
-      const outcome = await send('film.save', edit, undefined, rev, documentId)
+      const outcome = await send('film.save', edit, undefined, rev, documentId, randomId())
       // The project has one it could not write to its file, and `send` said so.
       if (!outcome.ok && outcome.code !== 'unsaved') {
-        setLocalError(outcome.code === 'stale' ? '项目已更新，请重试' : '保存失败，未提交')
+        setLocalError(outcome.code === 'stale' ? '项目已更新，请重试' : outcome.rev < 0 ? UNKNOWN : '保存失败，未提交')
         return false
       }
       if (!(await store.received(documentId, outcome.rev))) {
-        setLocalError('未连接，提交状态待确认')
+        setLocalError(UNKNOWN)
         return false
       }
       setSubmittedRequest(request.id)
@@ -418,13 +421,13 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       }
       const edit: FilmEdit = { put: [], remove: [filmId('story-request', current.id)] }
       const { rev, documentId } = store.state
-      const outcome = await send('film.save', edit, undefined, rev, documentId)
+      const outcome = await send('film.save', edit, undefined, rev, documentId, randomId())
       if (!outcome.ok && outcome.code !== 'unsaved') {
-        setLocalError(outcome.code === 'stale' ? '项目已更新，请重试' : '保存失败，未取消')
+        setLocalError(outcome.code === 'stale' ? '项目已更新，请重试' : outcome.rev < 0 ? UNKNOWN : '保存失败，未取消')
         return
       }
       if (!(await store.received(documentId, outcome.rev))) {
-        setLocalError('未连接，提交状态待确认')
+        setLocalError(UNKNOWN)
         return
       }
       setSubmittedRequest(null)

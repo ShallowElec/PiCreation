@@ -239,7 +239,8 @@ it('queues one saved selection for a chosen editable external agent without chan
   expect(shown.text()).not.toContain('agent-id')
 })
 
-it('has a request submitted, and cancelled, that the project could not write to its file yet', async () => {
+/** The script page with a storyboard request of its whole script about to be submitted, which `answer` answers. */
+async function requesting(answer: (take: () => Promise<number>, tries: number) => Promise<Awaited<ReturnType<typeof api.execute>>>) {
   const script = '阿遥看向灯塔。'
   draftHarness.initial = { title: '防波堤', script, shots: [] }
   vi.spyOn(api, 'devices').mockResolvedValue([
@@ -249,10 +250,13 @@ it('has a request submitted, and cancelled, that the project could not write to 
     document: savedStoryDocument('防波堤', script),
     principal: { id: 'owner', name: '小林', kind: 'person', scopes: ['view', 'edit', 'admin'] },
   })
-  const take = takeSaves(store).getMockImplementation()!
-  vi.spyOn(api, 'execute').mockImplementation(async (request) => {
-    const { rev } = await take(request)
-    return { ok: false, code: 'unsaved', message: '项目未保存到磁盘', rev }
+  const taken = takeSaves(store).getMockImplementation()!
+  const ids: (string | undefined)[] = []
+  vi.spyOn(api, 'execute').mockImplementation((request) => {
+    // The project does what it is sent twice under one id once.
+    const again = request.id !== undefined && ids.includes(request.id)
+    ids.push(request.id)
+    return answer(async () => (again ? store.state.rev : (await taken(request)).rev), ids.length)
   })
   const shown = mount(<StoryEditor store={store} mode="script" />)
   await shown.fire('mouseup', 'script-editor', {}, { value: script, selectionStart: 0, selectionEnd: script.length })
@@ -260,11 +264,30 @@ it('has a request submitted, and cancelled, that the project could not write to 
   await vi.waitFor(() => expect(shown.text()).toContain('Codex'))
   await shown.click('选择 Codex')
   await shown.click('提交请求')
+  return { store, shown, ids }
+}
+
+it('has a request submitted, and cancelled, that the project could not write to its file yet', async () => {
+  const { shown } = await requesting(async (take) => ({ ok: false, code: 'unsaved', message: '项目未保存到磁盘', rev: await take() }))
   await vi.waitFor(() => expect(shown.text()).toContain('等待助手处理'))
   expect(shown.text()).not.toContain('未提交')
   await shown.click('取消请求')
   await vi.waitFor(() => expect(shown.text()).not.toContain('等待助手处理'))
   expect(shown.text()).not.toContain('未取消')
+})
+
+it.each([
+  ['asks again under the same id where the answer to a request is lost, and has it submitted', 1, '等待助手处理'],
+  ['does not call a request unsubmitted that no answer tells of', 2, '未连接，提交状态待确认'],
+])('%s', async (_, lost, says) => {
+  const { shown, ids } = await requesting(async (take, tries) => {
+    const rev = await take()
+    if (tries <= lost) throw new TypeError('Failed to fetch')
+    return { ok: true, rev, result: null }
+  })
+  await vi.waitFor(() => expect(shown.text()).toContain(says))
+  expect(shown.text()).not.toContain('未提交')
+  expect([ids.length, new Set(ids).size, typeof ids[0]]).toEqual([2, 1, 'string'])
 })
 
 it('does not submit a stale selected source or overwrite a pending request', async () => {

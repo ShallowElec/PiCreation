@@ -172,7 +172,8 @@ export function runPluginCommand(id: string): void {
 
 /**
  * Runs a command as the person, or as plugin `plugin` for its page components, and says what went wrong. A person who
- * said no when asked first chose so, and a write sent with `baseRev` that is stale is its sender's to tell.
+ * said no when asked first chose so, and a write sent with `baseRev` that is stale is its sender's to tell. One with an
+ * `id` is sent once more when no answer comes: the project does it once all the same, and answers for it.
  */
 export async function send(
   command: string,
@@ -180,13 +181,26 @@ export async function send(
   plugin?: string,
   baseRev?: number,
   documentId?: string,
+  id?: string,
 ): Promise<Outcome | Declined | Unsaved> {
-  const request = { command, args, ...(baseRev === undefined ? {} : { baseRev }), ...(documentId === undefined ? {} : { documentId }) }
+  const request = {
+    command,
+    args,
+    ...(baseRev !== undefined && { baseRev }),
+    ...(documentId !== undefined && { documentId }),
+    ...(id !== undefined && { id }),
+  }
+  const execute = () => (plugin ? api.pluginExecute(plugin, request) : api.execute(request))
   const outcome = await noteSending(
-    (plugin ? api.pluginExecute(plugin, request) : api.execute(request)).catch((error: unknown) => {
-      failed(error)
-      return { ok: false, code: 'failed', message: String(error), rev: -1 } as const
-    }),
+    execute()
+      .catch((error: unknown) => {
+        if (id === undefined || error instanceof KernelError) throw error
+        return execute()
+      })
+      .catch((error: unknown) => {
+        failed(error)
+        return { ok: false, code: 'failed', message: String(error), rev: -1 } as const
+      }),
   )
   if (!outcome.ok && outcome.rev >= 0 && outcome.code !== 'declined' && !(outcome.code === 'stale' && baseRev !== undefined))
     toast(outcome.code === 'unsaved' ? outcome.message : explain(outcome))
