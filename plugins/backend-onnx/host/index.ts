@@ -128,6 +128,7 @@ class OnnxBackend implements Backend {
         name: model.name,
         tiers: ['turbo'],
         capabilities: [model.task],
+        processorOnly: true,
       })),
       capabilities: [],
       vaes: [],

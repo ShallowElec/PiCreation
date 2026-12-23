@@ -154,8 +154,8 @@ export interface SessionBackends {
   steps: Pick<EditSteps, 'check' | 'run' | 'contribution' | 'settingsProblem'>
   /** Runs an engine task on the model `Backends.task` chooses, into `dir`, an empty folder the session removes after. */
   task(call: TaskCall, dir: string, signal?: AbortSignal): Promise<Made>
-  /** Whether `task` would run `call`, what it would cost, and the model's id when an engine of this machine would. */
-  checkTask(call: TaskCall): Promise<CheckResult & { here?: string }>
+  /** Whether `task` would run `call`, what it would cost, and on which model and backend when that is this machine's. */
+  checkTask(call: TaskCall): Promise<CheckResult & { here?: Required<Pick<TaskCall, 'model' | 'on'>> }>
   newRecipe(): Recipe
   provenance(job: Job): Provenance | undefined
   /** A request of `job` made results the session kept, so the models it ran with were used now. */
@@ -733,9 +733,9 @@ export class Session {
     this.#looking?.abort()
     const { signal } = (this.#looking = new AbortController())
     const { ok, cost, here } = await this.#backends.checkTask(call)
-    if (!ok || cost || here === undefined || signal.aborted) return
+    if (!ok || cost?.amount || here === undefined || signal.aborted) return
     // An engine may refuse to look, and whatever else is wrong with it the click will say.
-    await this.#backends.task({ ...call, model: here }, dir, signal).catch(() => undefined)
+    await this.#backends.task({ ...call, ...here }, dir, signal).catch(() => undefined)
   }
 
   /**

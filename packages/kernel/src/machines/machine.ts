@@ -899,7 +899,8 @@ export class Machine {
 
   /**
    * `catalog` with each model priced at a server's rate by the hour, so a run of it is weighed by the spend gate before
-   * it starts and 运行于 shows the price. A billed machine's rate is not a price: it is what its owner pays for it.
+   * it starts and 运行于 shows the price; but for one that runs on the processor alone, which holds no GPU. A billed
+   * machine's rate is not a price: it is what its owner pays for it.
    */
   #priced(catalog: BackendCatalog): BackendCatalog {
     const rate = this.#serverRate
@@ -907,10 +908,9 @@ export class Machine {
     return {
       ...catalog,
       // A model with no tiers, as ComfyUI lists its checkpoints, is priced once.
-      models: catalog.models.map((m) => ({
-        ...m,
-        prices: (m.tiers.length ? m.tiers : ['']).map((tier) => ({ tier, per: 'hour', ...rate })),
-      })),
+      models: catalog.models.map((m) =>
+        m.processorOnly ? m : { ...m, prices: (m.tiers.length ? m.tiers : ['']).map((tier) => ({ tier, per: 'hour', ...rate })) },
+      ),
     }
   }
 
@@ -1811,7 +1811,8 @@ export class Machine {
     check: async (backend, request) => {
       const checked = await this.#ask<CheckResult>('backendCheck', backend, request)
       const rate = this.#d.kernelClient ? this.#serverRate : null
-      if (!rate) return checked
+      const known = this.#record.known?.find((b) => b.id === this.#remote(backend))
+      if (!rate || known?.catalog.models.find((m) => m.id === request.model)?.processorOnly) return checked
       // A server prices a picture at how long its model's pictures usually hold the GPU, which the worker knows.
       const seconds = await this.#connected().call<number>('estimateGpuSeconds', [request.model])
       return { ...checked, cost: costOf(rate, seconds) }

@@ -2239,17 +2239,21 @@ describe('Session', () => {
     expect(spend.spent(OWNER)).toEqual(spent)
   })
 
+  /** The model that selects here, and its engine. */
+  const SAM = { model: 'sam', on: 'onnx' }
+
   it.each([
-    ['an engine of this machine that charges nothing is asked, on the model that will answer', { ok: true, here: 'sam' }, ['sam']],
+    ['an engine of this machine that charges nothing is asked, on the model that will answer', { ok: true, here: SAM }, [SAM]],
+    ['one whose price comes to nothing is too', { ok: true, cost: yuan(0), here: SAM }, [SAM]],
     ['a platform or a remote machine is not', { ok: true }, []],
-    ['nor is a model with a price', { ok: true, cost: yuan(0.5), here: 'sam' }, []],
-  ])('of a look at a picture before the first click, %s', async (_, checked, models) => {
+    ['nor is a model with a price', { ok: true, cost: yuan(0.5), here: SAM }, []],
+  ])('of a look at a picture before the first click, %s', async (_, checked, places) => {
     const task = vi.fn<SessionBackends['task']>(async () => ({ outputs: [] }))
     const { session } = await open(APP_NODE_TYPES, { ...backends, task, checkTask: async () => checked })
     const mask = await session.selectObject(await photo(session), [], () => expect.fail('nothing was to be paid'), undefined)
-    expect({ mask, asked: task.mock.calls.map(([call]) => [call.model, call.params]) }).toEqual({
+    expect({ mask, asked: task.mock.calls.map(([{ model, on, params }]) => ({ model, on, params })) }).toEqual({
       mask: null,
-      asked: models.map((model) => [model, { points: [] }]),
+      asked: places.map((place) => ({ ...place, params: { points: [] } })),
     })
   })
 
@@ -2260,7 +2264,7 @@ describe('Session', () => {
       if (looks.length > 1) return Promise.resolve({ outputs: [] })
       return new Promise((_, reject) => signal!.addEventListener('abort', () => reject(new Error('cancelled'))))
     }
-    const { session } = await open(APP_NODE_TYPES, { ...backends, task, checkTask: async () => ({ ok: true, here: 'sam' }) })
+    const { session } = await open(APP_NODE_TYPES, { ...backends, task, checkTask: async () => ({ ok: true, here: SAM }) })
     const asset = await photo(session)
     const look = () => session.selectObject(asset, [], () => expect.fail('nothing was to be paid'), undefined)
     const first = look()

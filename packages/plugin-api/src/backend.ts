@@ -155,6 +155,8 @@ export interface ModelChoice extends Choice {
   seconds?: number
   /** What a run usually costs, per tier, when the provider charges a known price. */
   prices?: Price[]
+  /** It runs on the processor alone, so a server that charges for the time on its GPU charges nothing for it. */
+  processorOnly?: true
   /** More fields of its own; a catalog with a field of a type `recipeFields` does not take is refused, naming it. */
   fields?: ModelField[]
   /**

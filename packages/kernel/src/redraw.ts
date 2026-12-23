@@ -443,9 +443,9 @@ export interface EraseSpec {
 }
 
 /**
- * How far past the mask an erase reaches, as a share of the picture's longer side: over the first such width all goes,
- * since a mask seldom takes in the last of a thing's edge and what is left of it shows as a ghost, and over the next the
- * picture fades back in.
+ * How far past the mask an erase by a model that fills holes reaches, as a share of the picture's longer side: over the
+ * first such width all goes, since a mask seldom takes in the last of a thing's edge and what is left of it shows as a
+ * ghost, and over the next the picture fades back in.
  */
 const RIM = 0.01
 

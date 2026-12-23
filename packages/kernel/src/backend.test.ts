@@ -1717,21 +1717,21 @@ describe('Backends', () => {
         { active: [cut('a')], local: [cut('l')], cloud: [] },
         { recipe: { ...recipe, model: 'l' } },
         { model: 'L', backend: '本机' },
-        { here: 'l' },
+        { here: { model: 'l', on: 'local' } },
       ],
       [
         'the first local backend that can',
         { active: [r, cut('a')], local: [cut('l')], cloud: [] },
         {},
         { model: 'A', backend: '当前' },
-        { here: 'a' },
+        { here: { model: 'a', on: 'active' } },
       ],
       [
         'a local backend before a cloud one',
         { active: [r], local: [cut('l')], cloud: [cut('c')] },
         {},
         { model: 'L', backend: '本机' },
-        { here: 'l' },
+        { here: { model: 'l', on: 'local' } },
       ],
       ['a cloud backend when no other can', { active: [r], local: [], cloud: [cut('c')] }, {}, { model: 'C', backend: '云端' }, {}],
     ])('a task goes to %s, and its check names the model when that is on this machine', async (_, models, overrides, runs, here) => {
@@ -1795,12 +1795,21 @@ describe('Backends', () => {
       expect(await backends.checkTask(call({ ...asked, account: 'a' }))).toEqual({ ok: true, runs: { model: 'C', backend: '云端' } })
     })
 
+    it('the model and engine a check names can be asked for, though two offer the model and none was chosen for it', async () => {
+      const backends = tasks({ active: [r, cut('x')], local: [cut('x')], cloud: [] }, { check: async () => ({ ok: true }) })
+      const { here } = await backends.checkTask(call())
+      expect(await backends.checkTask(call(here))).toMatchObject({ ok: true, runs: { model: 'X', backend: '当前' } })
+    })
+
     it('a task stays on this computer where a remote machine has a better model for it', async () => {
       const calls = { check: vi.fn(async () => ({ ok: true })) } as Partial<BackendCalls>
       const backends = tasks({ active: [], local: [at('remove-background', 'here', 'turbo')], cloud: [] }, calls)
       const far = { ...backends.reported('local')!, models: [at('remove-background', 'there', 'high')] }
       backends.declare({ id: 'far', name: '机房', plugin: 'l', version: '1.0.0', machine: 'm-a' }, calls as BackendCalls, far)
-      expect(await backends.checkTask(call())).toMatchObject({ runs: { model: 'HERE', backend: '本机' }, here: 'here' })
+      expect(await backends.checkTask(call())).toMatchObject({
+        runs: { model: 'HERE', backend: '本机' },
+        here: { model: 'here', on: 'local' },
+      })
       const there = backends.info(undefined).models.find((m) => m.name === 'THERE')!.id
       expect(await backends.checkTask(call({ model: there }))).toEqual({ ok: true, runs: { model: 'THERE', backend: '机房' } })
     })

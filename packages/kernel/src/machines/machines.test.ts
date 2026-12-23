@@ -494,6 +494,24 @@ it.each([
   },
 )
 
+it('prices no picture of a model that runs on the processor of 服务器 alone, whatever its owner charges for the GPU', async () => {
+  const dispatch = worker.dispatch.bind(worker)
+  const told = vi.spyOn(worker, 'dispatch').mockImplementation(async (name, args, ctx) => {
+    const answer = await dispatch(name, args, ctx)
+    if (name !== 'serverState') return answer
+    const { backend, ...state } = answer as { backend: BackendInfo }
+    const models = backend.models.map((m) => (m.id === MODEL ? { ...m, processorOnly: true as const } : m))
+    return { ...state, backend: { ...backend, models } }
+  })
+  await charging({ amount: 4, currency: 'CNY' }, async () => {
+    const c = await onServer(['ivan'])
+    const pricesOf = (id: string) => c.backends.info(OWNER).models.find((m) => m.id === id && m.backend === 'fake@server')?.prices
+    await vi.waitFor(() => expect(pricesOf('moss-image-base')?.length).toBeGreaterThan(0), WAIT)
+    expect([pricesOf(MODEL), (await c.backends.check(job(2), () => null)).cost]).toEqual([undefined, undefined])
+  })
+  told.mockRestore()
+})
+
 it('prices nothing on 服务器 while its owner charges nothing for the GPU', async () => {
   const c = await onServer(['grace'])
   expect(c.backends.info(OWNER).models.find((m) => m.backend === 'fake@server')?.prices).toBeUndefined()

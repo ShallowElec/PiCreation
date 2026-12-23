@@ -111,6 +111,8 @@ export interface TaskCall {
   recipe: Recipe
   /** The model the user chose for the task; left out or '', the app chooses (`Backends.task`). */
   model?: string
+  /** The backend that runs that model, by id; left out, where the person chose to run it. */
+  on?: string
   /** What it makes; a picture unless said. */
   kind?: MediaKind
   media?: string[]
@@ -1483,11 +1485,13 @@ export class Backends {
   }
 
   /**
-   * Whether a task would run, what it would cost, and who would run it (`runs`), with the model's id when that is an
-   * engine of this machine (`here`); a task no backend can do now is refused with the reason, `uninstalled` where an
+   * Whether a task would run, what it would cost, and who would run it (`runs`), with the model and the backend by their
+   * ids when that is an engine of this machine (`here`), to ask for just that; a task no backend can do now is refused with the reason, `uninstalled` where an
    * engine here would once it is set up.
    */
-  async checkTask(call: TaskCall): Promise<CheckResult & { runs?: ModelOnBackend; here?: string; uninstalled?: true }> {
+  async checkTask(
+    call: TaskCall,
+  ): Promise<CheckResult & { runs?: ModelOnBackend; here?: Required<Pick<TaskCall, 'model' | 'on'>>; uninstalled?: true }> {
     const chosen = this.#choose(call)
     if (typeof chosen === 'string') {
       const uninstalled = !call.model && !this.starting() && this.#installable(call.task)
@@ -1499,7 +1503,7 @@ export class Backends {
     return {
       ...(await ready.calls.check(ready.backend, request, ready.credentials)),
       runs: this.#runs(ready.backend, model.name),
-      ...(here ? { here: model.id } : {}),
+      ...(here ? { here: { model: model.id, on: ready.backend } } : {}),
     }
   }
 
@@ -1803,7 +1807,7 @@ export class Backends {
     }
     if (call.model) {
       // A model the user chose is not swapped for another behind their back: it runs the task, or its reason shows.
-      const owner = this.#placeOf(call.model, call.account)
+      const owner = call.on ?? this.#placeOf(call.model, call.account)
       // Several backends offering it with none chosen is not a missing model: the person picks where it runs.
       if (owner === undefined) return this.#unplaced({ model: call.model, refs: call.recipe.refs })
       const model = this.#catalogs.get(owner)?.models.find((m) => m.id === call.model)
