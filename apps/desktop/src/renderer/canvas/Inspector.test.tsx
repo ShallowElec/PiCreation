@@ -500,6 +500,27 @@ it('运行于 of a ComfyUI workflow on a page that does not manage the engines a
   })
 })
 
+it('运行于 of a workflow whose engine’s plugin is off after its crashes opens that plugin, where it is started again', async () => {
+  const comfy = {
+    ...backend,
+    backends: [{ id: 'comfyui', name: 'ComfyUI', plugin: 'picreation.comfyui', ready: false, offers: {} }],
+  } as unknown as BackendInfo
+  const workflow = made({ model: 'workflow:x', refs: [{ kind: 'model', name: 'workflow:x', backend: 'comfyui', title: '工作流' }] })
+  const store = storeWith([picture('n1', workflow)], [], comfy)
+  store.set({
+    principal: { ...store.state.principal, scopes: ['view', 'edit', 'run', 'admin'] },
+    plugins: { plugins: [{ id: 'picreation.comfyui', state: 'struck', credentials: [] }], problems: [] } as unknown as Session['plugins'],
+  })
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  const place = page.tagged('button').find((b) => b.class === 'chip unavailable')
+  await page.click('去插件')
+  expect({ tip: place?.['data-tip'], place: store.state.place }).toEqual({
+    tip: '未启动：「ComfyUI」多次崩溃，已停止运行',
+    place: { ...placeAt('plugins', 'picreation.comfyui'), from: CANVAS },
+  })
+})
+
 it('运行于 of a workflow whose engine is on a remote machine opens that machine, with a way back to the canvas', async () => {
   const comfy = {
     ...backend,
@@ -2127,18 +2148,24 @@ it('no section of a picture’s inspector is named as one of its own fields is',
   }).toEqual({ fields: true, repeated: [] })
 })
 
-it('结果 shows how the current result was made, each a label over its value: its seed, its time and its cost', async () => {
-  const result = (seed: number, ms: number, amount: number) => ({
+it('结果 shows how the current result was made, each a label over its value: its seed, its time and its cost, and what it did not follow', async () => {
+  const result = (seed: number, ms: number, amount: number, note?: string) => ({
     asset: `${String(seed % 10).repeat(64)}.png`,
     width: 4,
     height: 3,
-    made: { recipe: made(), inputs: [], seed, ms, cost: { amount, currency: 'USD' } },
+    made: { recipe: made(), inputs: [], seed, ms, cost: { amount, currency: 'USD' }, ...(note ? { note } : {}) },
   })
   const node = picture('n1')
-  const params = { ...node.params, results: [result(7, 3000, 0.2), result(42, 8000, 0.1)], current: 1 }
+  const params = { ...node.params, results: [result(7, 3000, 0.2, '旧说明'), result(42, 8000, 0.1, 'ControlNet 没有生效')], current: 1 }
   const page = mount(inspector(storeWith([{ ...node, params }]), { kind: 'picture', id: 'n1' }))
   await page.settle()
-  expect(['种子42', '用时8.0 秒', '花费US$0.10', '种子7'].map((stat) => page.text().includes(stat))).toEqual([true, true, true, false])
+  const says = (texts: string[]) => texts.filter((text) => page.text().includes(text))
+  expect(says(['种子42', '用时8.0 秒', '花费US$0.10', 'ControlNet 没有生效', '种子7', '旧说明'])).toEqual([
+    '种子42',
+    '用时8.0 秒',
+    '花费US$0.10',
+    'ControlNet 没有生效',
+  ])
 })
 
 it.each([
@@ -2390,6 +2417,37 @@ it('offers the supported reference tier after a quality conflict without resubmi
   await page.settle()
   await page.click('改为最高质量')
   expect(execute.mock.calls).toEqual([[{ command: 'image.setRecipe', args: { id: 'n1', recipe: { tier: 'reference' } } }]])
+})
+
+it('a picture at a 质量 its model has none of shows the setting as 不支持, with the highest the model has one click away', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const page = mount(
+    inspector(storeWith([picture('n1', made({ model: 'half', tier: 'turbo' }))], [], leveled), { kind: 'picture', id: 'n1' }),
+  )
+  await page.settle()
+  const chip = page.tagged('button').find((b) => b['data-tip'] === '不支持：Half 没有质量「极速」')
+  expect([chip?.class, page.said().includes('极速不支持')]).toEqual(['chip warn', true])
+  await page.click('改为高质量')
+  expect(execute.mock.calls).toEqual([[{ command: 'image.setRecipe', args: { id: 'n1', recipe: { tier: 'high' } } }]])
+})
+
+it('全部生成 of pictures at a 质量 their model has none of offers the highest it has for all of them in one step', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const turbo = made({ model: 'half', tier: 'turbo' })
+  const page = mount(
+    inspector(storeWith([picture('a', turbo), picture('b', turbo)], [], leveled), {
+      kind: 'pictures',
+      ids: ['a', 'b'],
+      label: '已选 2 张',
+    }),
+  )
+  await page.settle()
+  await page.click('全部重新生成')
+  await page.click('改为高质量')
+  const high = (id: string) => ({ id, recipe: { tier: 'high' } })
+  expect(execute.mock.calls).toEqual([[{ command: 'image.setRecipes', args: { items: [high('a'), high('b')] } }]])
 })
 
 /** 参数网格 of a Base picture at 高 with models across and 质量 down, 最高 picked too, its model menu open. */

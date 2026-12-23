@@ -282,11 +282,12 @@ describe('a provider definition', () => {
   })
 
   it('says of a picture that came as an address, which is gone, that it was paid for', async () => {
-    fake = await fakeProvider({ 'POST api.demo.test/v1/images': { json: { data: [{ url: 'https://files.demo.test/p.png' }] } } })
+    fake = await fakeProvider({ 'POST api.demo.test/v1/images': { json: { data: [{ url: 'https://files.demo.test/p.png?sig=0f3c' }] } } })
     const { operations } = definition
     const image = { ...operations.image, outputs: { list: 'data[]', url: 'url' } }
     const backend = createProvider({ ...definition, operations: { ...operations, image } }, {}, fake)
-    await expect(runOn(backend, { model: 'pic' })).rejects.toMatchObject({ code: 'expired' })
+    const said = 'HTTP 404 from files.demo.test'
+    await expect(runOn(backend, { model: 'pic' })).rejects.toMatchObject({ code: 'expired', said })
   })
 
   const FILE_URL = 'https://files.demo.test/clip.mp4'
@@ -309,7 +310,8 @@ describe('a provider definition', () => {
     const backend = createProvider({ ...definition, operations: { ...operations, image } }, {}, { ...fake, fetch: refusing })
     const heard: string[] = []
     const failure: unknown = await runOn(backend, request, { heard }).catch((error: unknown) => error)
-    expect(failure).toMatchObject({ message: expect.stringContaining('无法访问') as unknown })
+    const said: unknown = expect.stringMatching(/^not sent to (https|gs):\/\/[\w.]+$/)
+    expect(failure).toMatchObject({ message: expect.stringContaining('无法访问') as unknown, said })
     expect((failure as { code?: string }).code).toBe(code)
     expect(heard).toEqual(says)
     // The one wait is before a job is first asked after.
