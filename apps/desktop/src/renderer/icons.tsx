@@ -682,6 +682,14 @@ export const Sound = ({ on }: { on: boolean }) => (
   </Icon>
 )
 
+/** One track heard alone: headphones, their band ending in the cups. */
+export const Headphones = () => (
+  <Icon>
+    <path d="M4.5 14.5V12a7.5 7.5 0 0 1 15 0v2.5" />
+    <path d="M4.5 14.5h2a1.5 1.5 0 0 1 1.5 1.5v2A1.5 1.5 0 0 1 6.5 19.5H6A1.5 1.5 0 0 1 4.5 18zM19.5 14.5h-2A1.5 1.5 0 0 0 16 16v2a1.5 1.5 0 0 0 1.5 1.5h.5a1.5 1.5 0 0 0 1.5-1.5z" />
+  </Icon>
+)
+
 /** Out of the app: an arrow rising out of a tray. */
 export const Export = () => (
   <Icon>

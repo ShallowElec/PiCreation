@@ -60,30 +60,6 @@
   width: 16px;
   height: 16px;
 }
-.film-solo-icon {
-  width: 14px;
-  height: 14px;
-  border: 1.5px solid currentColor;
-  border-radius: 7px 7px 4px 4px;
-  border-bottom-color: transparent;
-  position: relative;
-}
-.film-solo-icon::before,
-.film-solo-icon::after {
-  content: '';
-  position: absolute;
-  top: 6px;
-  width: 3px;
-  height: 5px;
-  border-radius: 2px;
-  background: currentColor;
-}
-.film-solo-icon::before {
-  left: -3px;
-}
-.film-solo-icon::after {
-  right: -3px;
-}
 .film-timeline-foot button:hover,
 .film-track-controls button:hover:not(:disabled),
 .film-track-controls button[aria-pressed='true'] {

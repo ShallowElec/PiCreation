@@ -1,6 +1,6 @@
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
-import { Eye, Link, Lock, Sound } from '../icons'
+import { Eye, Headphones, Link, Lock, Sound } from '../icons'
 import { cutProblems, pictureEnd, type EditAction } from '@picreation/kernel/shared/editCut'
 import type { Cut, FilmClip, FilmSource, Track } from '@picreation/kernel/shared/timeline'
 import './timeline.css'
@@ -229,7 +229,7 @@ function TrackControls({ cut, track, onChange, readOnly }: Pick<TimelineProps, '
           disabled={readOnly}
           onClick={() => toggle('solo')}
         >
-          <span className="film-solo-icon" aria-hidden="true" />
+          <Headphones />
         </button>
       )}
       {track !== 'picture' && (
