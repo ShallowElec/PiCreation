@@ -4,20 +4,20 @@
  */
 import { CommandError, defineCommand, type CommandBus, type ProjectDocument, type Transaction } from '@picreation/core'
 import { z } from 'zod'
-import { filmName, filmPlace, readFilm, replaceEpisode, type Episode, type FilmEdit, type JoinedShot } from './shared/film'
+import { filmName, filmPlace, readFilm, replaceEpisode, type Episode, type FilmEdit } from './shared/film'
 import { cutWithout } from './shared/followCut'
 import { NOTHING_OFFERED, readImage } from './shared/image'
 import { filmChange } from './shared/reviews'
 import { cutsWithout, withNextJoined, withShotLength, withShotMoved } from './shared/shotEdits'
 import { shotAt, shotPlaces, type ShotPlace } from './shared/shotPlaces'
-import { allCardsOf, joinedCards, keptWords, shotVersions } from './shared/shots'
+import { allCardsOf, joinsFollowed, keptWords, shotVersions } from './shared/shots'
 import { storySchema, type StoryShot } from './shared/story'
 
 /**
  * Stores and removes the records of a film an edit changed (`shared/film.ts` `filmEdit`). The cards of a shot that leaves
  * the storyboards with it keep its last words, as the document has them and not as whoever took it out last read them.
  */
-export function storeFilm(tx: Transaction, { put, remove, joined = [] }: FilmEdit): void {
+export function storeFilm(tx: Transaction, { put, remove }: FilmEdit): void {
   const before = tx.document
   const { nodes } = before
   const { unreadable } = readFilm(nodes)
@@ -27,15 +27,15 @@ export function storeFilm(tx: Transaction, { put, remove, joined = [] }: FilmEdi
     tx.put('nodes', { ...(nodes[id] ?? { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 } }), params })
   }
   for (const id of remove) tx.remove('nodes', id)
-  for (const card of joinedCards(tx.document.nodes, joined, Date.now())) tx.put('nodes', card)
+  for (const node of joinsFollowed(tx.document, Date.now())) tx.put('nodes', node)
   for (const card of keptWords(tx.document, () => before)) tx.put('nodes', card)
 }
 
 /** Stores what `change` makes of `episode`, as `doc` showed it. */
-function editEpisode(tx: Transaction, episode: Episode, change: Partial<Episode>, joined?: JoinedShot[], doc = tx.document): void {
+function editEpisode(tx: Transaction, episode: Episode, change: Partial<Episode>, doc = tx.document): void {
   const { film } = readFilm(doc.nodes)
   const edit = filmChange(doc, film, replaceEpisode(film, { ...episode, ...change }), NOTHING_OFFERED, Date.now())
-  storeFilm(tx, { ...edit, ...(joined && { joined }) })
+  storeFilm(tx, edit)
 }
 
 /** The shot `id`, or a refusal when no storyboard has it. */
@@ -113,7 +113,7 @@ function setShots(tx: Transaction, episode: Episode, shots: StoryShot[]): void {
   for (const { id, from, to } of Object.values(edges)) if (ids.has(from.node) || ids.has(to.node)) tx.remove('edges', id)
   for (const id of ids) tx.remove('nodes', id)
   const records = episode.shots.filter(({ id }) => !gone.has(id))
-  editEpisode(tx, episode, { story: { ...episode.story, shots }, shots: records, cuts }, undefined, doc)
+  editEpisode(tx, episode, { story: { ...episode.story, shots }, shots: records, cuts }, doc)
 }
 
 const deleteShots = defineCommand({
@@ -150,26 +150,25 @@ const joinNext = defineCommand({
   effect: 'edit',
   args: z.strictObject({ shot: z.string() }),
   run(tx, { shot }) {
-    const { episode, joined } = withNextJoined(tx.document, shotIn(tx, shot).episode, shot)
-    editEpisode(tx, episode, {}, joined)
+    editEpisode(tx, withNextJoined(tx.document, shotIn(tx, shot).episode, shot).episode, {})
   },
 })
 
-/** Stores the cards an undo has parted from their shots or brought back to them, as `keptWords` has them. */
+/** Stores the cards an undo has parted from their shots or brought back to them, as `joinsFollowed` and `keptWords` have them. */
 const keepWords = defineCommand({
   id: 'shot.keepWords',
   title: '保留分镜文字',
   effect: 'edit',
-  args: z.strictObject({ cards: z.array(z.strictObject({ id: z.string(), params: z.record(z.string(), z.json()) })) }),
-  run(tx, { cards }) {
-    for (const { id, params } of cards) tx.put('nodes', { ...tx.node(id), params })
+  args: z.strictObject({ nodes: z.array(z.strictObject({ id: z.string(), params: z.record(z.string(), z.json()) })) }),
+  run(tx, { nodes }) {
+    for (const { id, params } of nodes) tx.put('nodes', { ...tx.node(id), params })
   },
 })
 
 /**
- * Has the cards of a shot keep its last words, or follow it again, after an undo or redo on `bus` too: that puts back the
- * records of one step, and somebody else may have made a card of the shot since, or taken the shot out. It is a write of
- * the app's own, so the undo stays what it was and its redo what it would be.
+ * Has the cards of a shot be where that is, and keep its last words or follow it again, after an undo or redo on `bus` too:
+ * that puts back the records of one step, and somebody else may have made a card of the shot since, joined it or taken it
+ * out. It is a write of the app's own, so the undo stays what it was and its redo what it would be.
  */
 export function keepWordsOnUndo(bus: CommandBus): void {
   let before = bus.document
@@ -183,10 +182,12 @@ export function keepWordsOnUndo(bus: CommandBus): void {
     if (command !== 'undo' && command !== 'redo') return
     // Only a card it parted from the shot or brought back: any other may be without words as somebody emptied it since.
     const parted = (shot: string, card: string) => !was.nodes[card] || shotAt(was.nodes, shot) !== undefined
-    const kept = keptWords(now, (shot, card) => (parted(shot, card) ? last.get(shot) : undefined))
-    const cards = kept.map(({ id, params }) => ({ id, params }))
-    if (!cards.length) return
-    const outcome = bus.execute({ command: keepWords.id, args: { cards }, actor: 'system' })
+    const followed = joinsFollowed(now, Date.now())
+    const doc = followed.length ? { ...now, nodes: { ...now.nodes, ...Object.fromEntries(followed.map((node) => [node.id, node])) } } : now
+    const kept = keptWords(doc, (shot, card) => (parted(shot, card) ? last.get(shot) : undefined))
+    const nodes = [...followed, ...kept].map(({ id, params }) => ({ id, params }))
+    if (!nodes.length) return
+    const outcome = bus.execute({ command: keepWords.id, args: { nodes }, actor: 'system' })
     if (!outcome.ok) throw new Error(outcome.message)
   })
 }

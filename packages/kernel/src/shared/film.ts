@@ -49,8 +49,8 @@ export const filmRecords = {
     /** The card chosen to show the shot (`shots.ts` `shotShows`). */
     card: id.optional(),
     /**
-     * Every shot that was joined to this one, with the card that showed it (`shotPlaces.ts` `shotNow`): a clip or a comment of
-     * somebody who did not know can still name it.
+     * Every shot that was joined to this one, with the card that showed it (`shotPlaces.ts` `shotNow`): a clip, a comment or a
+     * card of somebody who did not know can still name it.
      */
     joined: z.array(z.strictObject({ shot: id, card: id.optional() })).optional(),
   }),
@@ -263,6 +263,27 @@ function cutOf(id: string, cut: Omit<CutRecord, 'created'>): StoredCut {
 }
 
 /**
+ * What a write made of a shot's record where others changed since which shots are joined to it: then no merge takes one of
+ * those out, nor the card named to show the shot, without which another's picture could. The storyboards tell which of them
+ * are shots of their own again (`shots.ts` `joinsFollowed`).
+ */
+export const restateJoins: Restate<NodeRecord> = (ends, versions) => {
+  const recordOf = ({ params }: NodeRecord) => params as z.infer<typeof filmRecords.shot>
+  const first = versions[0]!
+  const { card: named, joined: there = [] } = recordOf(versions.at(-1)!)
+  if (equal(there, recordOf(first).joined ?? [])) return ends
+  const say = (node: NodeRecord): NodeRecord => {
+    const { card: own, joined: had = [], ...params } = recordOf(node)
+    const isFirst = node === first
+    const card = isFirst ? named && own : (own ?? named)
+    const all = [...Map.groupBy([...there, ...had], ({ shot }) => shot).values()]
+    const joined = isFirst ? there : all.map((same) => same.find((one) => one.card !== undefined) ?? same[0]!)
+    return { ...node, params: { ...params, ...(card !== undefined && { card }), ...(joined.length && { joined }) } }
+  }
+  return [say(ends[0]), say(ends[1])]
+}
+
+/**
  * What a write made of a cut, with every start that nobody moved since written as in the last of `versions` (`Restate`). An
  * edit of the picture writes anew what stands on it, and one of a sound the captions there.
  */
@@ -450,7 +471,7 @@ export interface JoinedShot {
   to: string
 }
 
-/** What `film.save` takes: the records to store and the ids of those to remove. */
+/** What `film.save` takes: the records to store, the ids of those to remove, and the shots it makes one, which its step is named by. */
 export interface FilmEdit {
   put: { id: string; params: Params }[]
   remove: string[]

@@ -80,10 +80,10 @@ const saveFilm = defineCommand({
 })
 
 /** A page on a project others work in too, and the project's kernel. */
-function open({ scopes = ['view', 'edit'], dir = '/projects/tide' } = {}) {
+function open({ scopes = ['view', 'edit'], dir = '/projects/tide', nodes = {} as ProjectDocument['nodes'] } = {}) {
   const session = {
     documentId: 'start 1',
-    document: { nodes: {}, edges: {} },
+    document: { nodes, edges: {} },
     rev: 0,
     runs: [],
     principal: { scopes },
@@ -100,11 +100,13 @@ function open({ scopes = ['view', 'edit'], dir = '/projects/tide' } = {}) {
     bus = new CommandBus([saveFilm], { newId: () => '', onListenerError, ...(document ? { document } : {}) })
     bus.subscribe((broadcast) => store.state.online && store.update({ broadcast, history: {} } satisfies Update))
   }
-  start()
+  start({ nodes, edges: {} })
   const stored = () => readFilm(bus.document.nodes).film
   const write = (args: FilmEdit) => act(() => void bus.execute({ command: 'film.save', args, actor: 'user:other' }))
   /** Stores what someone else changes. */
   const others = (change: (film: Film) => Film) => write(filmEdit(stored(), change(stored()), bus.document.nodes, 1))
+  /** Has whoever else is there undo what they did last. */
+  const undoTheirs = () => act(() => void bus.undoByActor('user:other', { actor: 'user:other' }))
   const pass = (ms = 0) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
   const disconnect = () => act(() => store.set({ online: false }))
   /** Connects the page again, by now to the project in the folder `dir`. */
@@ -161,6 +163,7 @@ function open({ scopes = ['view', 'edit'], dir = '/projects/tide' } = {}) {
     store,
     write,
     others,
+    undoTheirs,
     stored,
     node,
     hold,
@@ -397,6 +400,58 @@ describe('two shots made one without a connection', () => {
       [],
       'saved',
     ])
+  })
+
+  /** Has the first shot be one with the one after it, whose picture is the card `a`. */
+  const joining = (film: Film) => {
+    const { episode } = withNextJoined({ nodes: {}, edges: {} }, film.episodes[0]!, 's1')
+    const shots = episode.shots.map((record) => ({ ...record, joined: record.joined!.map((one) => ({ card: 'a', ...one })) }))
+    return replaceEpisode(film, { ...episode, shots })
+  }
+  const withThird = (film: Film) =>
+    inEpisode(0, { story: { ...storyIn(film), shots: [...storyIn(film).shots, { ...storyIn(film).shots[1]!, id: 's3' }] } })(film)
+  type Page = Awaited<ReturnType<typeof open>>
+  it.each<[string, (page: Page) => void, (film: Film) => Film, (page: Page) => void, string[], string[]]>([
+    ['undo theirs as the next is joined here', (page) => page.others(joining), joining, (page) => page.undoTheirs(), ['s1', 's2'], ['s3']],
+    [
+      'join the next to them too as they are joined here',
+      () => undefined,
+      joining,
+      (page) => (page.others(joining), page.others(joining)),
+      ['s1'],
+      ['s3', 's2'],
+    ],
+  ])('are a question to nobody where others %s', async (_, before, mine, theirs, shots, joined) => {
+    const page = open()
+    page.others(withThird)
+    before(page)
+    page.disconnect()
+    await page.edit(mine)
+    theirs(page)
+    page.connect()
+    await page.pass(400)
+    expect([page.read().asked, page.read().status]).toEqual([[], 'saved'])
+    const [{ story, shots: records }] = page.stored().episodes as [Film['episodes'][number]]
+    expect([
+      story.shots.map(({ id }) => id),
+      page.read().film.episodes[0]!.shots.map((one) => one.joined?.map(({ shot }) => shot)),
+    ]).toEqual([shots, [joined]])
+    expect(records).toHaveLength(1)
+  })
+
+  it('are two again with the picture of either where one’s own words in the second stand', async () => {
+    const card = { id: 'a', type: 'image', position: { x: 0, y: 0 }, params: { name: '镜头 2', shotId: 's1' } }
+    const page = open({ nodes: { a: card } })
+    page.disconnect()
+    await page.edit(pictured('s2', '起雾了'))
+    page.others(joining)
+    page.connect()
+    await page.pass(400)
+    const shotOf = () => page.read().doc.nodes['a']?.params['shotId']
+    expect([page.read().asked.map(({ clash }) => clash.path), shotOf()]).toEqual([[['shots', 's2']], 's2'])
+    act(() => page.read().answer('mine', page.read().asked))
+    await page.pass(400)
+    expect([shotsIn(page.stored()).map(([id]) => id), shotOf(), page.read().status]).toEqual([['s1', 's2'], 's2', 'saved'])
   })
 
   it('wait as a whole for whoever made them so where others wrote in one of them, and are two again with the others’', async () => {

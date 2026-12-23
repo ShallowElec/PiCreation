@@ -3,8 +3,8 @@
  * them, and there is no other list. What the shot shows is worked out from them each time it is read, so the page, the
  * kernel and the agent tell the same, and a result that arrives is in the film by itself.
  */
-import type { NodeRecord, ProjectDocument } from '@picreation/core'
-import type { JoinedShot } from './film'
+import { equal, type NodeRecord, type ProjectDocument } from '@picreation/core'
+import { filmId, readFilm } from './film'
 import {
   inputEdges,
   kindOf,
@@ -19,7 +19,7 @@ import {
   type Recipe,
   type Result,
 } from './image'
-import { shotAt } from './shotPlaces'
+import { shotAt, shotNow } from './shotPlaces'
 import type { Output } from './steps'
 import type { FilmSource } from './timeline'
 
@@ -171,23 +171,50 @@ export const latestSince = (nodes: Nodes): number =>
   Object.values(nodes).reduce((latest, { params }) => Math.max(latest, Number(params['shotSince'] ?? 0)), 0)
 
 /**
- * The cards of the shots `joined` as those of the shots they are one with by now, after what these have and in the order
- * they had. Where somebody else's edit had such a shot stay, it keeps its cards.
+ * The nodes that `doc` has to hold otherwise for the cards of joined shots to be where the storyboards say, whoever joined
+ * them, kept one of them or undid that. Those of a shot that is gone are the joined shot's, after what that has and in the
+ * order they had, and it goes on showing its own. One that is there again has the card back that showed it, and counts as
+ * joined no more.
  */
-export function joinedCards(nodes: Nodes, joined: readonly JoinedShot[], now: number): NodeRecord[] {
-  if (!joined.length) return []
-  const moved: Record<string, NodeRecord> = {}
+export function joinsFollowed(doc: ProjectDocument, now: number): NodeRecord[] {
+  const { nodes } = doc
+  const records = readFilm(nodes).film.episodes.flatMap((episode) =>
+    episode.shots.flatMap((record) => (record.joined ? { episode, ...record, joined: record.joined } : [])),
+  )
+  if (!records.length) return []
+  const changed: Record<string, NodeRecord> = {}
+  const strays = Map.groupBy(Object.values(nodes), ({ params: { shotId } }) =>
+    typeof shotId === 'string' && !shotAt(nodes, shotId) ? shotId : undefined,
+  )
   let since = latestSince(nodes)
-  for (const { shot, to } of joined) {
-    if (shotAt(nodes, shot)) continue
-    const all = { ...nodes, ...moved }
-    const order = cardsOf(all, shot).map(({ id }) => id)
-    for (const node of allCardsOf(all, new Set([shot])).toSorted((a, b) => order.indexOf(a.id) - order.indexOf(b.id))) {
-      since = Math.max(since + 1, now)
-      moved[node.id] = { ...node, params: { ...node.params, shotId: to, shotSince: since } }
+  for (const { episode, id, card: named, joined } of records) {
+    let shown = named
+    const left = joined.flatMap(({ shot, card }) => {
+      if (shotAt(nodes, shot)) {
+        const node = card === undefined ? undefined : nodes[card]
+        if (node?.params['shotId'] === id) changed[node.id] = { ...node, params: { ...node.params, shotId: shot } }
+        return []
+      }
+      const to = shotNow(episode, shot).id
+      const cards = shotAt(nodes, to) ? (strays.get(shot) ?? []) : []
+      const order = cardsOf(nodes, shot).map((one) => one.id)
+      if (cards.length) shown ??= shotShows(doc, id)?.card
+      for (const node of cards.toSorted((a, b) => order.indexOf(a.id) - order.indexOf(b.id))) {
+        since = Math.max(since + 1, now)
+        changed[node.id] = { ...node, params: { ...node.params, shotId: to, shotSince: since } }
+      }
+      const shows = card ?? shotShows(doc, shot)?.card
+      return { shot, ...(shows !== undefined && { card: shows }) }
+    })
+    if (shown === named && equal(left, joined)) continue
+    const record = nodes[filmId('shot', episode.id, id)]!
+    const { joined: _, ...params } = record.params
+    changed[record.id] = {
+      ...record,
+      params: { ...params, ...(shown !== undefined && { card: shown }), ...(left.length && { joined: left }) },
     }
   }
-  return Object.values(moved)
+  return Object.values(changed)
 }
 
 /** The card of shot `shot` to go to on the canvas: the one that shows it, else the first that has yet to be made. */

@@ -465,16 +465,13 @@ describe('a shot joined to the one before it', () => {
     const film = setup([came(card('one', [file('1')]), 1), came(card('two', [file('2')], 's2'), 2)], {
       shots: [shot('s1'), shot('s2'), shot('s3')],
     })
-    const { nodes } = film.bus.document
-    const saved = [{ shot: 's3', to: 's2' }, ...withNextJoined(film.bus.document, film.episode(), 's1').joined]
-    const { film: before } = readFilm(nodes)
-    const after = replaceEpisode(before, { ...film.episode(), story: { ...film.episode().story, shots: [shot('s1')] } })
-    const edit = filmEdit(before, after, nodes, 1)
-    film.run('film.save', { put: [], remove: [], joined: saved })
-    expect(film.bus.document.nodes).toEqual(nodes)
+    const doc = film.bus.document
+    const edit = edited(film, withNextJoined(doc, withNextJoined(doc, film.episode(), 's2').episode, 's1').episode)
+    film.run('film.save', { put: edit.put.filter(({ id }) => id.startsWith('shot/')), remove: [] })
+    expect([film.shows('s1')?.card, film.shows('s2')?.card]).toEqual(['one', 'two'])
     makes(film, 'late', file('3', 'mp4'), 3, 'b', 's3')
-    const late = Object.keys(film.bus.document.nodes).find((id) => !nodes[id])
-    expect(film.run('film.save', { ...edit, joined: saved })).toMatchObject({ ok: true })
+    const late = Object.keys(film.bus.document.nodes).find((id) => film.bus.document.nodes[id]!.params['name'] === 'late')
+    expect(film.run('film.save', edit)).toMatchObject({ ok: true })
     expect(shotVersions(film.bus.document, 's1').map((version) => version.card)).toEqual(['one', 'two', late])
   })
 
@@ -522,6 +519,50 @@ describe('a shot joined to the one before it', () => {
       ['s2', two, 72],
       ['s3', three, 0],
     ])
+  })
+
+  type Step = (film: Film) => unknown
+  const join =
+    (who: string, id: string): Step =>
+    (film) =>
+      film.run('shot.join', { shot: id }, who)
+  const undo =
+    (who: string): Step =>
+    (film) =>
+      film.undo(who)
+  const deleteCard: Step = (film) => film.run('node.delete', { ids: ['2'] }, 'b')
+  /** Keeps shot 2, which somebody else has joined since, for the words one wrote in it. */
+  const keepsOwn: Step = (film) => {
+    const { story } = film.episode()
+    return film.edit({ story: { ...story, shots: story.shots.toSpliced(1, 0, shot('s2', { action: '船来了' })) } }, 'b')
+  }
+  const apart = ['s1 shows 1', 's2 shows 2', 's3 shows 3']
+  it.each<[string, Step[], string[]]>([
+    ['whose join is undone after another to it', [join('a', 's1'), join('b', 's1'), undo('a')], ['s1 shows 1, with s3', 's2 shows 2']],
+    ['whose join is undone after another to it, which then is too', [join('a', 's1'), join('b', 's1'), undo('a'), undo('b')], apart],
+    [
+      'whose join is undone after that of the one it came to',
+      [join('a', 's2'), join('b', 's1'), undo('a')],
+      ['s1 shows 1, with s2', 's3 shows 3'],
+    ],
+    ['whose join and that of the one it came to are undone', [join('a', 's2'), join('b', 's1'), undo('a'), undo('b')], apart],
+    ['that somebody keeps for what they wrote in it', [join('a', 's1'), keepsOwn], apart],
+    ['no more once whoever kept it undoes that', [join('a', 's1'), keepsOwn, undo('b')], ['s1 shows 1, with s2', 's3 shows 3']],
+    ['whose card comes back after the join', [deleteCard, join('a', 's1'), undo('b')], ['s1 shows 1, with s2', 's3 shows 3']],
+    ['whose card came back after a join that is undone', [deleteCard, join('a', 's1'), undo('b'), undo('a')], apart],
+  ])('has its picture with it, %s', (_, steps, shown) => {
+    // By itself a video shows a shot before a picture does.
+    const cards = ['1', '2'].map((n) => card(n, [file(n)], `s${n}`))
+    const film = setup([...cards, card('3', [file('3', 'mp4')], 's3')], { shots: [shot('s1'), shot('s2'), shot('s3')] })
+    for (const step of steps) expect(step(film)).toMatchObject({ ok: true })
+    const { story, shots } = film.episode()
+    const says = story.shots.map(({ id }) => {
+      const joined = shots.find((record) => record.id === id)?.joined?.map((one) => one.shot) ?? []
+      return `${id} shows ${film.shows(id)?.card}${joined.length ? `, with ${joined.join(' and ')}` : ''}`
+    })
+    expect(says).toEqual(shown)
+    const { nodes } = film.bus.document
+    expect(['1', '2', '3'].filter((id) => !story.shots.some((one) => one.id === nodes[id]?.params['shotId']))).toEqual([])
   })
 
   it('is in one list with those joined to it before, which goes with the shot they came to', () => {

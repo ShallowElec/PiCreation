@@ -9,6 +9,7 @@ import {
   filmProse,
   filmRecords,
   readFilm,
+  restateJoins,
   restateStarts,
   shownRecord,
   type FilmEdit,
@@ -141,7 +142,7 @@ function place(id: string, on: Held, mine: Held, theirs: Held, answered: Answer<
   // Frames counted at another rate are other frames, so then no number goes from one version to another.
   const rates = new Set([on, mine, theirs].flatMap((params) => params?.['fps'] ?? []))
   if (rates.size > 1 && counts(on, mine) && counts(on, theirs)) return whole()
-  const [was, my, their] = type === 'cut' && rates.size === 1 ? alike(on, mine, theirs) : [on, mine, theirs]
+  const [was, my, their] = type === 'shot' || (type === 'cut' && rates.size === 1) ? alike(type, on, mine, theirs) : [on, mine, theirs]
   const how = { prose: filmProse[type] ?? [], touching }
   const clashes: Clash[] = []
   const beside = (side: 'mine' | 'theirs') =>
@@ -164,11 +165,16 @@ function place(id: string, on: Held, mine: Held, theirs: Held, answered: Answer<
   return { shown, held, base, goes, clashes, waits: type === 'cut' && clashes.some(({ field }) => !how.prose.includes(field)) }
 }
 
-/** Three versions of a cut with every start nobody moved said one way, whichever clip each of them says it by. */
-function alike(on: Held, mine: Held, theirs: Held): Held[] {
+/**
+ * Three versions of a record, so said that nobody is asked about what nobody chose: a shot has all that were joined to it by
+ * either, and a cut has every start nobody moved said one way, whichever clip each of them says it by.
+ */
+function alike(type: 'shot' | 'cut', on: Held, mine: Held, theirs: Held): Held[] {
   if (!on || !mine || !theirs) return [on, mine, theirs]
   const node = (params: Held) => ({ params }) as NodeRecord
-  const [was, my] = restateStarts([node(on), node(mine)], [node(on), node(theirs)])
+  const first = node(on)
+  if (type === 'shot') return [...restateJoins([first, node(mine)], [first, node(theirs)]).map(({ params }) => params), theirs]
+  const [was, my] = restateStarts([first, node(mine)], [first, node(theirs)])
   const [same, their] = restateStarts([was, node(theirs)], [was, my])
   return [same.params, my.params, their.params]
 }
