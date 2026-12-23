@@ -191,7 +191,7 @@ export const startOf = (page: Page) => page.getByRole('region', { name: '开始'
  * Gives the canvas the keys on a project just opened empty, whose field for the first picture's words takes them as it
  * comes, once the engines and platforms have started.
  */
-export async function canvasKeys(page: Page): Promise<void> {
+async function canvasKeys(page: Page): Promise<void> {
   const field = startOf(page).getByRole('textbox', { name: '提示词', exact: true })
   await field.waitFor()
   await expect(field).toBeFocused()
