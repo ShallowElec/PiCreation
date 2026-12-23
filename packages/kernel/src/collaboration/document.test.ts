@@ -79,7 +79,8 @@ it.each([
 
 it.each<[string, string, Partial<Episode>]>([
   ['script', '起风了。', { story: { title: '灯塔', script: '起风了。', shots: [] } }],
-  ['cut', JSON.stringify(emptyCut('cut-1', '粗剪')), { cuts: [emptyCut('cut-1', '粗剪')] }],
+  // Emptied by hand it stays empty, and does not follow the storyboard again.
+  ['cut', JSON.stringify(emptyCut('cut-1', '粗剪')), { cuts: [{ ...emptyCut('cut-1', '粗剪'), edited: true }] }],
 ])('writes a member’s %s into the episode they were shown, and nothing else', async (kind, value, change) => {
   const at = session()
   const { film } = readFilm(at.bus.document.nodes)

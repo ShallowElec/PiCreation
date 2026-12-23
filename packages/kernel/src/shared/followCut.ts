@@ -71,7 +71,8 @@ export function followCut(doc: ProjectDocument, episode: Pick<Episode, 'story'>,
 /** `cut` as the project holds it, after an edit: without what only followed the shots, and with every start where it belongs. */
 export function storedCut({ follows, ...cut }: Cut): StoredCut {
   const stored = { ...settled(cut), clips: cut.clips.map((clip) => storedClip(clip, cut.fps)) }
-  const returned = !follows && cut.id === FIRST_CUT && cut.board && equal(stored.clips, boardClips(cut.board))
+  // Whoever takes out by hand all they had put in it does not ask for the storyboard's order again.
+  const returned = !follows && unedited(stored)
   return returned ? { ...stored, edited: true } : stored
 }
 

@@ -107,6 +107,30 @@ describe('a cut nobody has edited', () => {
     expect([seen(), film.cut().follows]).toEqual([before, undefined])
   })
 
+  it('does not follow it again by what a second person undoes, once a first has taken out by hand what they put in', () => {
+    const film = three()
+    film.editCut((cut) => ({ ...cut, sounds: [waves] }), 'b')
+    film.editCut((cut) => ({ ...cut, width: 1080 }))
+    film.editCut(act({ type: 'deleteSound', sound: 'waves' }), 'b')
+    film.undo()
+    expect(film.cut()).toMatchObject({ width: 1920, sounds: [] })
+    says(film, [shot('s3'), shot('s1')])
+    expect([clips(film), film.cut().follows]).toEqual([['s1', 's2', 's3'], undefined])
+  })
+
+  it('stays empty as the last of what was put in it before there was a storyboard is taken out by hand', () => {
+    const film = setup([], { shots: [] })
+    film.editCut((cut) => ({ ...cut, sounds: [waves] }))
+    says(film, [shot('s1')])
+    film.editCut(act({ type: 'deleteSound', sound: 'waves' }))
+    expect([clips(film), film.cut().follows]).toEqual([[], undefined])
+    film.undo()
+    film.undo()
+    film.undo()
+    says(film, [shot('s1')])
+    expect(clips(film)).toEqual(['s1'])
+  })
+
   it('does not follow it again as the only shot that made it another leaves', () => {
     const film = three()
     film.editCut(act({ type: 'moveClip', clip: 's2', to: 0 }))
