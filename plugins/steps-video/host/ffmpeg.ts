@@ -24,7 +24,7 @@ async function exec(
   f: Ffmpeg,
   program: 'ffmpeg' | 'ffprobe',
   args: string[],
-  options: { signal: CancelSignal; onLine?(line: string): void; env?: Record<string, string> },
+  options: { signal: CancelSignal; onLine?(line: string): void; onError?(line: string): void; env?: Record<string, string> },
 ): Promise<string[]> {
   const out: string[] = []
   const { code, tail } = await f.process.run({
@@ -34,7 +34,10 @@ async function exec(
     signal: options.signal,
     ...(options.env ? { env: options.env } : {}),
     onLine(stream, line) {
-      if (stream !== 'stdout') return
+      if (stream === 'stderr') {
+        options.onError?.(line)
+        return
+      }
       out.push(line)
       options.onLine?.(line)
     },
@@ -111,7 +114,7 @@ export function encodersOf(lines: string[]): string[] {
 }
 
 /** Listed again on each run: the kernel records the list with the component, but `components.need` gives only its path. */
-export async function encoders(f: Ffmpeg, signal: CancelSignal): Promise<string[]> {
+async function encoders(f: Ffmpeg, signal: CancelSignal): Promise<string[]> {
   return encodersOf(await exec(f, 'ffmpeg', ['-hide_banner', '-encoders'], { signal }))
 }
 
@@ -126,21 +129,43 @@ export function progressOf(line: string, duration: number): number | null {
   return us === undefined ? null : Math.min(1, Math.max(0, Number(us) / 1e6 / duration))
 }
 
-/** Runs ffmpeg with `args`, its progress as the share of an output `duration` seconds long. */
+/** Apple's own, on every Mac: in the chip, which takes no size above 4K, and else in software. */
+const APPLE = 'h264_videotoolbox'
+
+/**
+ * Runs ffmpeg with the arguments `argsFor` gives for the encoders it has, its progress as the share of an output
+ * `duration` seconds long. When Apple's encoder refuses the video, as it may a very large one, the next encoder starts
+ * over; what else fails would only fail again.
+ */
 export async function encode(
   f: Ffmpeg,
-  args: string[],
+  argsFor: (encoders: readonly string[]) => string[],
   job: { duration: number; signal: CancelSignal; progress(fraction: number): void },
 ): Promise<void> {
-  await exec(f, 'ffmpeg', ['-hide_banner', '-loglevel', 'error', '-nostats', '-progress', 'pipe:1', '-y', ...args], {
-    signal: job.signal,
-    // SVT-AV1 prints its banner and settings to stderr past -loglevel, which would fill the app's log on every cut.
-    env: { SVT_LOG: '1' },
-    onLine(line) {
-      const fraction = progressOf(line, job.duration)
-      if (fraction !== null) job.progress(fraction)
-    },
-  })
+  /** What Apple's encoder said went wrong; what the rest of ffmpeg says begins with another name. */
+  const refusals: string[] = []
+  const run = (among: readonly string[]) =>
+    exec(f, 'ffmpeg', ['-hide_banner', '-loglevel', 'error', '-nostats', '-progress', 'pipe:1', '-y', ...argsFor(among)], {
+      signal: job.signal,
+      // SVT-AV1 prints its banner and settings to stderr past -loglevel, which would fill the app's log on every cut.
+      env: { SVT_LOG: '1' },
+      onLine(line) {
+        const fraction = progressOf(line, job.duration)
+        if (fraction !== null) job.progress(fraction)
+      },
+      onError(line) {
+        if (line.startsWith(`[${APPLE} @`)) refusals.push(line)
+      },
+    })
+  const all = await encoders(f, job.signal)
+  const others = all.filter((name) => name !== APPLE)
+  try {
+    await run(all)
+  } catch (error) {
+    const next = VIDEO_ENCODERS.some(({ name }) => others.includes(name))
+    if (job.signal.aborted || !refusals.length || !next) throw error
+    await run(others)
+  }
 }
 
 /**
@@ -153,7 +178,7 @@ const VIDEO_ENCODERS: { name: string; args: string[] }[] = [
   // Nothing is tried out before a run, so this must hold with the encoder chip and without: Apple's encoder in software
   // refuses a constant quality. Left alone, the chip blurs fast movement; a bound on how coarse a frame may get gives it
   // the bits, and the software one only passes over it.
-  { name: 'h264_videotoolbox', args: ['-allow_sw', '1', '-qmax', '32'] },
+  { name: APPLE, args: ['-allow_sw', '1', '-qmax', '32'] },
   { name: 'libsvtav1', args: ['-crf', '24', '-preset', '8'] },
   { name: 'libvpx-vp9', args: ['-crf', '24', '-b:v', '0', '-row-mt', '1', '-deadline', 'good', '-cpu-used', '4'] },
 ]
