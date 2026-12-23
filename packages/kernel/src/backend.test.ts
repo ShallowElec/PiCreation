@@ -14,7 +14,7 @@ import type {
   ModelField,
 } from '@picreation/plugin-api'
 import sharp from 'sharp'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createProvider } from '@picreation/provider-kit'
 import { OWNER } from './auth'
 import { codec as realCodec, pictureSize } from './codec'
@@ -1864,6 +1864,13 @@ describe('Backends', () => {
       expect(await alone.checkTask(call({ model: 'a' }))).toMatchObject({ ok: true, runs: { model: 'A' } })
     })
 
+    it('a small tool goes to the free model of an engine that lists one with a price for it first', async () => {
+      const check = vi.fn(async () => ({ ok: true }))
+      const priced = { ...cut('a'), prices: [{ tier: 'standard', per: 'hour' as const, amount: 6, currency: 'CNY' }] }
+      const backends = tasks({ active: [r], local: [priced, cut('b')], cloud: [] }, { check })
+      expect(await backends.checkTask(call())).toMatchObject({ ok: true, runs: { model: 'B' } })
+    })
+
     it('a small tool goes to no machine paid for by the time by itself, though the picture was made there', async () => {
       const check = vi.fn(async () => ({ ok: true }))
       const backends = tasks({ active: [], local: [], cloud: [] }, { check })
@@ -1994,6 +2001,66 @@ describe('Backends', () => {
       }
       // Waiting for the dropped backend would take START_WAIT_MS, past the test's own time limit.
       await expect(backends.runner(files).generate(job([], { model: 'z' }), hooks)).rejects.toThrow('没有能运行「z」的引擎或平台')
+    })
+
+    describe('what a call costs, while the backend it goes to starts,', () => {
+      const PLATFORM = 'cloud:cloud:c'
+      const picture = { recipe: { ...recipe, model: PLATFORM } }
+      const signal = new AbortController().signal
+      afterEach(() => {
+        vi.useRealTimers()
+      })
+      /** Whether `wait` has ended, once all that was due has run. */
+      const ended = async (wait: Promise<void>) => {
+        const open = Symbol()
+        return (await Promise.race([wait, new Promise((resolve) => setImmediate(resolve, open))])) !== open
+      }
+
+      it.each([
+        ['a picture', picture],
+        ['a task', call({ model: PLATFORM })],
+      ])('is waited for with %s until that backend has said what it runs', async (_, asked) => {
+        const backends = tasks({ active: [r] }, {})
+        const wait = backends.priceable(asked, signal)
+        const before = await ended(wait)
+        backends.catalog('cloud', { ...backends.reported('active')!, cloud: true, models: [cut('c')] })
+        expect([before, await ended(wait)]).toEqual([false, true])
+      })
+
+      it.each([
+        ['the platform the person chose, of several', { active: [r] }, { [PLATFORM]: 'cloud' }, '云端 启动中，请稍后再试'],
+        ['the only one still starting', { active: [r], local: [] }, {}, '云端 启动中，请稍后再试'],
+        ['none of several that nobody chose', { active: [r] }, {}, '引擎启动中，请稍后再试'],
+      ])('is refused after 30 s, naming %s', async (_, models, choices, message) => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+        const backends = tasks(models, {})
+        backends.remember({ get: () => choices, save: async () => undefined })
+        const wait = backends.priceable(picture, signal)
+        const refused = expect(wait).rejects.toMatchObject({ code: 'unavailable', message })
+        await vi.advanceTimersByTimeAsync(29_999)
+        const before = await ended(wait)
+        await vi.advanceTimersByTimeAsync(1)
+        await refused
+        expect(before).toBe(false)
+      })
+
+      it('is not waited for once every backend has said what it runs, though none offers the model', async () => {
+        await expect(tasks({ active: [r], local: [], cloud: [] }, {}).priceable(picture, signal)).resolves.toBeUndefined()
+      })
+    })
+
+    it.each([
+      ['a platform', { cloud: [cut('c')] }, 'cloud:cloud:c', '云端'],
+      [
+        'an engine with a price',
+        { active: [{ ...r, prices: [{ tier: 'high', per: 'hour' as const, amount: 6, currency: 'CNY' }] }] },
+        'r',
+        '当前',
+      ],
+      ['no free engine', { active: [r] }, 'r', undefined],
+    ])('a picture nobody could price is named with %s', (_, models, model, platform) => {
+      const unpriced = tasks(models, {}).unpriced(job([], { model }))
+      expect(unpriced?.platform).toBe(platform)
     })
 
     it('a task gives the backend copies of its files in its plugin’s own folder, and moves what it makes into the folder it is given', async () => {

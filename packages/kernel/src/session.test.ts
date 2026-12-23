@@ -83,11 +83,15 @@ async function mp4(name: string, frames: number): Promise<string> {
   return path
 }
 
-/** Edit step kinds: one that costs ¥0.5 a run, as on a cloud model, one that cannot run, and one that is free. */
+/**
+ * Edit step kinds: one that costs ¥0.5 a run, as on a cloud model, one that cannot run, one that is free, and one on a
+ * platform whose price nobody knows.
+ */
 const PAID = 'test.steps:upscale'
 const BLOCKED = 'test.steps:paint'
 const FREE = 'test.steps:tone'
-const NAMES: Record<string, string> = { [PAID]: '放大', [BLOCKED]: '局部重绘', [FREE]: '调色' }
+const UNPRICED = 'test.steps:cut'
+const NAMES: Record<string, string> = { [PAID]: '放大', [BLOCKED]: '局部重绘', [FREE]: '调色', [UNPRICED]: '抠图' }
 
 /** What a run of `step` makes from `input`: one picture of the input's size, what it spent, and who drew in it. */
 type MakeStep = (step: Pick<Step, 'id' | 'kind'>, input: StepInput) => Promise<{ made: StepMade; spent: Cost[]; producer?: string }>
@@ -112,6 +116,7 @@ function stepsOf(make: MakeStep = makeOne): SessionBackends['steps'] {
       return job.steps.map((s) => ({
         id: s.id,
         costs: s.kind === PAID ? [yuan(0.5)] : [],
+        ...(s.kind === UNPRICED ? { unpriced: [{ ...OPEN, task: 'remove-background' }] } : {}),
         ...(s.kind === BLOCKED ? { blocker: '尚未涂抹需要重绘的区域' } : {}),
       }))
     },
@@ -151,6 +156,7 @@ const backends: SessionBackends = {
   check: async () => ({ ok: true, cost: yuan(0.25) }),
   priced: (job) => job.recipe.model === 'cloud',
   unpriced: (job) => (job.recipe.model === 'open' ? { ...OPEN, task: 'generate' } : undefined),
+  priceable: async () => undefined,
   blocked: () => null,
   offering: () => ({ models: [], backends: [] }),
   laneOf: () => LOCAL_LANE,
@@ -1058,6 +1064,68 @@ describe('Session', () => {
     expect(await session.estimate(id, 'generate', undefined, planned && { ...params().recipe!, ...planned })).toEqual({
       cost: expected,
       unpriced,
+    })
+  })
+
+  it('names for the budget the platform of an edit step whose price nobody knows, beside what the picture costs', async () => {
+    const { session, create } = await open()
+    const id = create({ ...params({ model: 'cloud' }), steps: [{ id: 's', on: true, kind: UNPRICED, version: 1, settings: {} }] })
+    expect(await session.estimate(id, 'generate', undefined)).toEqual({
+      cost: [yuan(0.5)],
+      unpriced: [{ ...OPEN, task: 'remove-background' }],
+    })
+  })
+
+  describe('a run weighed at ¥0.25 whose platform goes away as its turn comes', () => {
+    /**
+     * What becomes of such a run of `actor`, allowed `cap`, once the platform is back asking `now` a picture, a price
+     * nobody knows when null, or does not come back when undefined: what the person was asked, how many pictures it
+     * made and why it failed.
+     */
+    async function returned(actor: Actor, cap: number, now: number | null | undefined, answer: 'accept' | 'decline') {
+      const back = Promise.withResolvers<void>()
+      let price: number | null = 0.25
+      let away = false
+      const using: SessionBackends = {
+        ...backends,
+        check: async () => {
+          away = true
+          return { ok: true, ...(price === null ? {} : { cost: yuan(price) }) }
+        },
+        unpriced: () => ({ ...OPEN, task: 'generate' }),
+        priceable: () => (away ? back.promise : Promise.resolve()),
+      }
+      const { session, create, idle, runs } = await open(APP_NODE_TYPES, using)
+      const id = create(params({ count: 1, model: 'cloud' }))
+      const asked: string[] = []
+      const ask = async ({ message }: AskRequest) => {
+        asked.push(message ?? '')
+        return answer === 'accept' ? { action: answer, values: {} } : { action: answer }
+      }
+      const spend = new SpendGate({ session: () => session, budget: () => null, ask, warn: (m) => expect.fail(m) })
+      await spend.run({ actor, kind: 'generate', nodes: [id] }, { cap: yuan(cap), used: () => session.ledger.total() })
+      if (now === undefined) back.reject(new Error('fal 启动中，请稍后再试'))
+      else {
+        price = now
+        back.resolve()
+      }
+      await idle()
+      const [failed] = runs()
+      const why = failed?.state === 'failed' ? failed.message : undefined
+      return { asked, made: readImage(session.bus.document.nodes[id])?.results.length, why }
+    }
+    const MORE = '比原来的预计多花 ¥0.25，超出了允许它花的额度。'
+
+    it.each([
+      ['goes on at the same price', 'agent:a', 0.3, 0.25, 'decline', [], undefined],
+      ['goes on at another price within what its agent may spend, counted once', 'agent:a', 0.6, 0.5, 'decline', [], undefined],
+      ['is asked about past that, and goes on with a yes', 'agent:a', 0.3, 0.5, 'accept', [MORE], undefined],
+      ['makes nothing when that is declined', 'agent:a', 0.3, 0.5, 'decline', [MORE], '未生成：没有同意这笔花费'],
+      ['is asked about at a price nobody knows any more', 'agent:a', 1, null, 'accept', ['会用到 fal，价格未知。'], undefined],
+      ['makes nothing when the platform does not come back', 'agent:a', 1, undefined, 'accept', [], 'fal 启动中，请稍后再试'],
+      ['goes on at any price when the person started it', 'user', 0, 0.5, 'decline', [], undefined],
+    ] as const)('%s', async (_, actor, cap, now, answer, asked, why) => {
+      expect(await returned(actor, cap, now, answer)).toEqual({ asked, made: why === undefined ? 1 : 0, why })
     })
   })
 

@@ -29,7 +29,7 @@ import {
   type TaskRequest,
 } from '@picreation/plugin-api'
 import { explainIssues } from '@picreation/plugin-api/issues'
-import { ModelMissing, type Backends, type RunProgress } from './backend'
+import { ModelMissing, type Backends, type RunProgress, type TaskCall } from './backend'
 import type { Contributions } from './contributions'
 import type { Bitmap, Codec } from './edits'
 import type { StepRunScope } from './plugin-host/protocol'
@@ -130,7 +130,10 @@ export interface StepRuns {
 export interface EditStepsDeps {
   contributions: Pick<Contributions, 'get'>
   invoke: StepInvoke
-  backends: Pick<Backends, 'checkTask' | 'checkRedraw' | 'checkInstruct' | 'task' | 'redraw' | 'instruct' | 'erase' | 'producer'>
+  backends: Pick<
+    Backends,
+    'checkTask' | 'checkRedraw' | 'checkInstruct' | 'priceable' | 'task' | 'redraw' | 'instruct' | 'erase' | 'producer'
+  >
   /** The kernel's picture codec, with writing in the format a path's extension names. */
   codec: Codec & { write(bitmap: Bitmap, path: string): Promise<void> }
   /** The file to hand on for a project asset, a picture's upright; null when the project has none of that id. */
@@ -144,6 +147,8 @@ export interface EditStepsDeps {
 /** A plan or a migration is quick work; a plugin that takes longer is stuck, and its card says so. */
 const ASK_TIMEOUT_MS = 3_000
 const UNRESPONSIVE = '插件无响应'
+/** Why a call its model's check refuses without a reason is not made. */
+const CANNOT_RUN = '当前模型不能运行这一步：换一个模型'
 /** The tasks `ctx.redraw` runs, which a plan's calls for them are checked as: on the model that runs them, tile by tile. */
 const REDRAWS = new Set(['image-to-image', 'inpaint'])
 /** The task `ctx.redraw` runs in instruct mode, which a plan's calls for it are checked as: at the size it draws. */
@@ -197,6 +202,18 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 /** A failure of the plugin's, in words for the card. */
 const fault = (error: unknown) => (messageOf(error) === UNRESPONSIVE ? UNRESPONSIVE : `插件出错：${messageOf(error)}`)
 const inside = (dir: string, file: string) => resolve(file).startsWith(resolve(dir) + sep)
+
+/** Engine call `c` as the task the backends are asked about for `account`, drawing with `recipe` on media of `kind`. */
+const taskOf = (c: PlannedCall, recipe: Recipe, kind: StepMedia['kind'], account: string | undefined): TaskCall => ({
+  task: c.task,
+  recipe,
+  kind,
+  width: c.width,
+  height: c.height,
+  ...(c.model ? { model: c.model } : {}),
+  ...(c.duration === undefined ? {} : { duration: c.duration }),
+  ...(account === undefined ? {} : { account }),
+})
 
 /** A step ready to plan or run: whose it is, and the call its runner gets. */
 interface Prepared {
@@ -453,20 +470,28 @@ export class EditSteps implements StepRuns {
    * it is made, not as its plan said, since the plugin is not trusted to keep to the plan; what it costs is taken out of
    * what the run was weighed at, and only what is past that is weighed on its own: past the budget or what the starter
    * may spend, the person is asked, and a no fails the run with why. So is one at a price nobody knows that the run was
-   * not weighed with. It is checked only when the gate weighs it, as the person with no budget is held to nothing. What
-   * it cost the run records, as for any of its calls.
+   * not weighed with, and one whose check refuses it is not made. It is checked only when the gate weighs it, as the
+   * person with no budget is held to nothing, and only once who would run it has started, outside the gate, where the
+   * wait would hold up every other request. What it cost the run records, as for any of its calls.
    */
   async #paid<T>(scope: RunScope, call: PlannedCall, work: () => Promise<T>): Promise<T> {
     let done: { value: T } | undefined
     let unknown: Unpriced[] = []
+    const { recipe, input, origin, signal } = scope
+    const by = origin.account === undefined ? {} : { account: origin.account }
+    const asked = REDRAWS.has(call.task)
+      ? { recipe: call.model ? { ...recipe, model: call.model } : recipe, ...by }
+      : taskOf(call, recipe, input.kind, origin.account)
+    await this.#d.backends.priceable(asked, signal)
     await this.#d.spend.run({
-      ...scope.origin,
+      ...origin,
       kind: 'spend',
       title: `${scope.name}调用估算之外的模型`,
-      signal: scope.signal,
+      signal,
       estimate: async () => {
         const { room } = scope
-        const checked = await this.#price(call, scope.recipe, scope.origin.account, runFiles(scope), scope.input.kind)
+        const checked = await this.#price(call, recipe, origin.account, runFiles(scope), input.kind)
+        if (!checked.ok) throw new Error(checked.reason ?? CANNOT_RUN)
         const cost = callCost(call, checked)
         const past = unpaid(cost, room.cost)
         room.cost = unpaid(room.cost, cost)
@@ -564,7 +589,7 @@ export class EditSteps implements StepRuns {
           ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
           ...(refused
             ? {
-                blocker: refused.reason ?? '当前模型不能运行这一步：换一个模型',
+                blocker: refused.reason ?? CANNOT_RUN,
                 cause: refused.lacks ?? ('refused' as const),
               }
             : {}),
@@ -615,16 +640,7 @@ export class EditSteps implements StepRuns {
       const on = c.model ? { ...recipe, model: c.model } : recipe
       return this.#d.backends.checkRedraw(on, account, c, region, !!region || !!c.masked || c.task === 'inpaint')
     }
-    return this.#d.backends.checkTask({
-      task: c.task,
-      recipe,
-      kind,
-      width: c.width,
-      height: c.height,
-      ...(c.model ? { model: c.model } : {}),
-      ...(c.duration === undefined ? {} : { duration: c.duration }),
-      ...(account === undefined ? {} : { account }),
-    })
+    return this.#d.backends.checkTask(taskOf(c, recipe, kind, account))
   }
 
   /**

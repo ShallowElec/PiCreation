@@ -80,7 +80,7 @@ import { keepWordsOnUndo } from './shotCommands'
 import { undoTarget } from './undo'
 import type { KeptRun, KeptRuns } from './keptRuns'
 import type { Ledger } from './ledger'
-import { NOTHING, unpaid, type Estimate, type Spend } from './spend'
+import { NOTHING, unpaid, type Estimate, type Spend, type WeighMore } from './spend'
 import type { NodeTypes } from './nodeTypes'
 import type { Project } from './project'
 import type { Account } from './shared/calls/worker'
@@ -164,6 +164,8 @@ export interface SessionBackends {
   priced(job: Job): boolean
   /** What making `job`'s pictures leaves out of its cost, when nobody knows its price; see Backends.unpriced. */
   unpriced(job: Job): Unpriced | undefined
+  /** Waits until what a run of `asked` costs can be told, and refuses when that takes too long; see Backends.priceable. */
+  priceable(asked: Pick<Job, 'recipe' | 'account'>, signal: AbortSignal): Promise<void>
   /** Why a run of `recipe` for `account` would not start, so it is refused before it is queued; see Backends.blocked. */
   blocked(recipe: Recipe, account: string | undefined): string | null
   /** The models the backends list as `account` sees them, with what each takes, and what each backend offers (`Backends.info`). */
@@ -224,11 +226,14 @@ export class Session {
   /** What each run under way has put down in the ledger so far, by its node, which runs one thing at a time. */
   readonly #charged = new Map<string, Cost[]>()
   /**
-   * What the budget gate weighed a run at, for a generation the job it weighed (`job`), and for a run of edit steps the
-   * step it runs up to (all that are out of date when undefined) and whether it is free (`runSteps`), by its node, from
-   * when it is started until its job is made.
+   * What the budget gate weighed a run at, for a generation the job it weighed (`job`) and how it is weighed again
+   * (`more`), and for a run of edit steps the step it runs up to (all that are out of date when undefined) and whether it
+   * is free (`runSteps`), by its node, from when it is started until its job is made.
    */
-  readonly #weighed = new Map<string, { at: Estimate; until: string | undefined; free?: boolean; job?: Job | string }>()
+  readonly #weighed = new Map<
+    string,
+    { at: Estimate; until: string | undefined; free?: boolean; job?: Job | string; more?: WeighMore | undefined }
+  >()
   /** How many results the runs each turn started have added, by turn: a free run puts nothing in the ledger. */
   readonly #generated = new Map<string, number>()
   readonly #unsubscribe: () => void
@@ -559,12 +564,19 @@ export class Session {
    * what the budget gate weighed each at, by node; what its generation does not spend of that is left for its steps.
    * `jobs` are the jobs it weighed (`job`), which are queued as they were: a line drawn while the person was asked about
    * the cost was not weighed, so it is not sent, and the picture comes out of date. A picture runs after those of
-   * `nodes` it uses (`upstreamFirst`).
+   * `nodes` it uses (`upstreamFirst`). One that costs more when its turn comes than it was weighed at is weighed again by
+   * `more`, when given.
    */
-  generate(nodes: string[], origin?: RunOrigin, weighed = new Map<string, Estimate>(), jobs = new Map<string, Job | string>()): void {
+  generate(
+    nodes: string[],
+    origin?: RunOrigin,
+    weighed = new Map<string, Estimate>(),
+    jobs = new Map<string, Job | string>(),
+    more?: WeighMore,
+  ): void {
     for (const node of nodes) {
       const job = jobs.get(node)
-      this.#weighed.set(node, { at: weighed.get(node) ?? NOTHING, until: undefined, ...(job === undefined ? {} : { job }) })
+      this.#weighed.set(node, { at: weighed.get(node) ?? NOTHING, until: undefined, ...(job === undefined ? {} : { job }), more })
     }
     try {
       this.runs.start(upstreamFirst(this.bus.document, nodes), 'generate', origin)
@@ -621,14 +633,23 @@ export class Session {
     if (kind === 'steps') return this.#stepsCost(node, account, (links) => staleUpTo(links, until))
     const own = this.job(node, account)
     if (typeof own === 'string') return NOTHING
-    const job = forAccount(recipe ? { ...own, recipe } : own, account)
-    const cost = await estimate(job, this.#pricing)
-    const unknown = cost ? undefined : this.#backends.unpriced(job)
-    const made: Estimate = { cost: cost ? [cost] : [], unpriced: unknown ? [unknown] : [] }
+    const made = await this.#makingCost(forAccount(recipe ? { ...own, recipe } : own, account))
     // A picture about to be added has no steps of its own.
     if (recipe) return made
     const steps = await this.#stepsCost(node, account, (links) => links.filter((l) => l.step.on))
     return { cost: sumCosts([...made.cost, ...steps.cost]), unpriced: [...made.unpriced, ...steps.unpriced] }
+  }
+
+  /** What making `job`'s pictures would cost now, or that nobody knows it. */
+  async #makingCost(job: Job): Promise<Estimate> {
+    const cost = await estimate(job, this.#pricing)
+    const unknown = cost ? undefined : this.#backends.unpriced(job)
+    return { cost: cost ? [cost] : [], unpriced: unknown ? [unknown] : [] }
+  }
+
+  /** Waits until what a generation with `recipe` for `account` costs can be told; see Backends.priceable. */
+  priceable(recipe: Recipe, account: string | undefined, signal: AbortSignal): Promise<void> {
+    return this.#backends.priceable({ recipe, ...(account === undefined ? {} : { account }) }, signal)
   }
 
   /**
@@ -949,13 +970,13 @@ export class Session {
   }
 
   #generateRun(node: string, origin: RunOrigin | undefined): Run | string {
-    const job = this.#weighed.get(node)?.job ?? this.job(node, origin?.account)
+    const { at, job = this.job(node, origin?.account), more } = this.#weighed.get(node) ?? {}
     if (typeof job === 'string') return job
     const blocked = this.#backends.blocked(job.recipe, origin?.account)
     if (blocked) return blocked
     const kept: KeptRun = { job, results: [], index: 0, ...(origin ? { origin } : {}) }
     this.#keep(kept)
-    const run = this.#generate(kept, this.#weighed.get(node)?.at, true)
+    const run = this.#generate(kept, at, true, more)
     this.#price(kept, run)
     return run
   }
@@ -980,9 +1001,9 @@ export class Session {
    * then runs the node's edit steps that are on (`generate`), with what is left of `weighed` once the pictures are paid.
    * A `fresh` run, one just queued, reads again as it starts the pictures its inputs show and tells the queue so
    * (`RunQueue.madeFrom`), failing when one whose source is still there is no longer a picture; one picked up after a
-   * restart keeps its job.
+   * restart keeps its job. `more` weighs what it costs past `weighed` by then (`generate`).
    */
-  #generate(start: KeptRun, weighed = NOTHING, fresh = false): Run {
+  #generate(start: KeptRun, weighed = NOTHING, fresh = false, more?: WeighMore): Run {
     let kept = start
     const run: Run = async (signal, progress, preview) => {
       // A run ahead of it in the queue may have made a new picture it uses, so each input takes what its source shows
@@ -1012,6 +1033,14 @@ export class Session {
         progress({ fraction: 0 })
         return map
       })
+      if (more) {
+        // While it waited its platform may have gone away and come back with another price, or its model may run elsewhere.
+        await this.#backends.priceable(job, signal)
+        const now = await this.#makingCost(job)
+        const cost = unpaid(now.cost, weighed.cost).filter((c) => c.amount > 0)
+        const unpriced = now.unpriced.filter((call) => !weighed.unpriced.some((w) => w.on === call.on && w.model === call.model))
+        if (cost.length || unpriced.length) await more(job.node, weighed, { cost, unpriced }, signal)
+      }
       // The queue calls a run when it starts it, so each request's time counts from then or from the last one stored.
       // A monotonic clock, because the wall clock can step back mid-request and give a negative time.
       let since = performance.now()

@@ -34,6 +34,7 @@ function serve(answer: AskAnswer['action']) {
     },
     job: () => 'nothing runs',
     estimate: async () => NOTHING,
+    priceable: async () => undefined,
     charged: () => [],
     generate: () => {},
     runSteps: () => {},

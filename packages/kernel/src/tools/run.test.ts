@@ -54,6 +54,7 @@ const backends: SessionBackends = {
   check: async (job) => ({ ok: true, cost: yuan(job.recipe.model === 'penny' ? 0.003 : 0.25) }),
   priced: (job) => !['local', 'open'].includes(job.recipe.model),
   unpriced: (job) => (job.recipe.model === 'open' ? { task: 'generate', on: 'fal', model: 'open', platform: 'fal' } : undefined),
+  priceable: async () => undefined,
   blocked: () => null,
   offering: () => ({ models: [], backends: [] }),
   laneOf: () => LOCAL_LANE,
@@ -117,7 +118,7 @@ afterEach(async () => {
  * The run tools over a session with a picture of each of `models`, which the model knows as p1, p2… The person answers
  * questions as `answers` say, one each, in order; a yes takes each field's default unless `values` say otherwise.
  */
-async function setup(models: string[], o: { budget?: Cost; answers?: (AskAnswer['action'] | AskValues)[] } = {}) {
+async function setup(models: string[], o: { budget?: Cost; answers?: (AskAnswer['action'] | AskValues)[]; account?: string } = {}) {
   let ids = 0
   session = new Session(
     await Project.open(dir, 'p', '0.1.0'),
@@ -186,7 +187,14 @@ async function setup(models: string[], o: { budget?: Cost; answers?: (AskAnswer[
     error: unused,
     newId: unused,
   })
-  const caller = { actor: 'agent:a' as Actor, turn: 't1', client: 'tab', signal: new AbortController().signal, progress: () => undefined }
+  const caller = {
+    actor: 'agent:a' as Actor,
+    turn: 't1',
+    client: 'tab',
+    signal: new AbortController().signal,
+    progress: () => undefined,
+    ...(o.account === undefined ? {} : { account: o.account }),
+  }
   const call = (name: string, args: unknown = {}) => dispatcher.call(name, args, caller, { audience: 'builtin', tier: 'run' })
   await call('look')
   const plan = (items: string[]) => call('propose_plan', { summary: '画灯塔', steps: [{ text: '生成灯塔', effect: 'run', items }] })
@@ -213,6 +221,15 @@ describe('generate', () => {
       { type: 'costs', rows: [{ label: '生成灯塔', cost: [], unpriced: true }], total: [] },
       { type: 'text', text: 'fal 的价格未知，开始这些运行时可能还会再问。' },
     ])
+  })
+
+  it('says what it would cost, and in a plan, with the keys and choices of the person the agent works for', async () => {
+    const priced = vi.spyOn(backends, 'priceable')
+    const { call, plan } = await setup(['cloud'], { answers: ['accept'], account: 'ann' })
+    await plan(['p1'])
+    await call('generate', { items: ['p1'] })
+    expect(priced.mock.calls.filter(([asked]) => asked.account !== 'ann')).toEqual([])
+    expect(priced).toHaveBeenCalled()
   })
 
   it.each([

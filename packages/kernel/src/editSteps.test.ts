@@ -108,6 +108,7 @@ function budgeted(budget: number | null, answer: AskAnswer['action']) {
     },
     job: () => 'nothing runs',
     estimate: async () => NOTHING,
+    priceable: async () => undefined,
     charged: () => [],
     generate: () => {},
     runSteps: () => {},
@@ -152,7 +153,12 @@ function editSteps(
   return new EditSteps({
     contributions,
     invoke: invoker({ 'cut.plan': plan, ...handlers }),
-    backends: { checkTask: async () => ({ ok: true }), producer: () => 'PiCreation', ...backends } as EditStepsDeps['backends'],
+    backends: {
+      checkTask: async () => ({ ok: true }),
+      priceable: async () => undefined,
+      producer: () => 'PiCreation',
+      ...backends,
+    } as EditStepsDeps['backends'],
     codec,
     assetPath,
     requests,
@@ -642,6 +648,42 @@ describe('EditSteps.run', () => {
     expect([asked.length, task.mock.calls.length]).toEqual([asks, made])
     // What the run spent is what the session records, the calls past what it was weighed at with the rest.
     expect(store.mock.calls[0]?.[3]).toEqual(outcome === 'done' ? [usd(0.3 * calls)] : undefined)
+  })
+
+  it.each<[string, (steps: EditSteps, run: string) => Promise<unknown>, object]>([
+    ['an engine task', (steps, run) => steps.engine(PLUGIN, run, 'remove-background', { model: 'cloud' }), { model: 'cloud' }],
+    [
+      'a redraw, by the model it draws on',
+      (steps, run) => steps.redraw(PLUGIN, run, { input: join(ROOT, 'base.png'), prompt: '', strength: 0.5, seed: null, model: 'cloud' }),
+      { recipe: { ...recipe, model: 'cloud' } },
+    ],
+  ])('weighs %s of an agent’s step only once what it costs can be told', async (_, make, asked) => {
+    let told = false
+    const priceable = vi.fn(async () => void (told = true))
+    const check = async () => (told ? { ok: true, cost: usd(0.5) } : { ok: false, reason: '引擎启动中，稍后重试' })
+    const work = vi.fn()
+    const { gate, asked: questions } = budgeted(null, 'decline')
+    const steps: EditSteps = editSteps(
+      { 'cut.run': (args) => make(steps, (args[1] as StepRunScope).run) },
+      { priceable, checkTask: check, checkRedraw: check, task: work, redraw: work },
+      gate,
+    )
+    const hooks = { signal: new AbortController().signal, progress: () => {}, store: storing(), origin: { actor: 'agent:a' as const } }
+    await expect(steps.run(job([step('s')]), hooks)).rejects.toThrow(refused)
+    expect(priceable).toHaveBeenCalledWith(expect.objectContaining(asked), expect.any(AbortSignal))
+    expect([questions.map((q) => q.message), work.mock.calls]).toEqual([['预计花费 US$0.50。'], []])
+  })
+
+  it('does not make a call whose check refuses it, as what it costs is not known then', async () => {
+    const task = vi.fn()
+    const steps: EditSteps = editSteps(
+      { 'cut.run': (args) => steps.engine(PLUGIN, (args[1] as StepRunScope).run, 'remove-background', { model: 'cloud' }) },
+      { task, checkTask: async () => ({ ok: false, reason: '图片太大' }) },
+      budgeted(1, 'accept').gate,
+    )
+    const hooks = { signal: new AbortController().signal, progress: () => {}, store: storing(), origin: PERSON }
+    await expect(steps.run(job([step('s')]), hooks)).rejects.toThrow('图片太大')
+    expect(task).not.toHaveBeenCalled()
   })
 
   it('asks about a call at a price nobody knows only past those an agent’s run was weighed with', async () => {

@@ -134,6 +134,9 @@ function until(runs: RunQueue, done: () => boolean, ms: number, signal: AbortSig
 
 const labelOf = (actor: Actor) => (actor.startsWith('external:') ? '外部 Agent' : 'Agent')
 
+/** Who asks what a run would cost, for whom, and until when. */
+const asking = ({ actor, account, signal }: ToolContext) => ({ actor, signal, ...(account === undefined ? {} : { account }) })
+
 /** Why a plan was not approved, by how its question ended, for the model. */
 const NOT_APPROVED = {
   decline: 'Declined: do not proceed with this plan. Ask the person what to change.',
@@ -203,7 +206,7 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
       const gone = nodes.find((node) => !readImage(session.bus.document.nodes[node]))
       if (gone !== undefined)
         throw new KernelError('not-found', `${handles.of('p', gone)} is no longer on the canvas. Find it again with find_items.`)
-      const estimate = await options.spend.estimate({ actor: ctx.actor, kind: what, nodes })
+      const estimate = await options.spend.estimate({ ...asking(ctx), kind: what, nodes })
       return { text: [`Estimate: ${costText(estimate.cost, estimate.unpriced)}.`, ...(await startRuns(ctx, nodes, what))].join('\n') }
     },
   })
@@ -298,7 +301,7 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
       const costs = await Promise.all(
         steps.map((s) =>
           s.effect === 'run' && s.items?.length
-            ? options.spend.estimate({ actor, kind: s.what, nodes: s.items })
+            ? options.spend.estimate({ ...asking(ctx), kind: s.what, nodes: s.items })
             : Promise.resolve(NOTHING),
         ),
       )

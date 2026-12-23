@@ -34,6 +34,7 @@ const backends: SessionBackends = {
   check: unused,
   priced: () => true,
   unpriced: () => undefined,
+  priceable: async () => undefined,
   blocked: () => null,
   offering: () => ({ models: [], backends: [] }),
   laneOf: () => LOCAL_LANE,

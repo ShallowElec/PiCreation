@@ -8,6 +8,7 @@ import { COLAB_LANE } from './shared/calls/colab'
 import { defaultRecipe, IMAGE, type ImageParams, type Recipe } from './shared/image'
 import type { LedgerEntry } from './ledger'
 import { OWNER } from './auth'
+import { KernelError } from './shared/rpc'
 import type { Unpriced } from './shared/steps'
 import { NOTHING, SpendGate, type Allowance, type Estimate, type OutsideSpend, type SpendRequest, type Spending } from './spend'
 
@@ -89,6 +90,7 @@ function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Rec
       planned
         ? { cost: [yuan(planned.count)], unpriced: unpriced['planned'] ?? [] }
         : { cost: costs[`${kind}:${node}`] ?? [], unpriced: unpriced[`${kind}:${node}`] ?? [] },
+    priceable: async () => undefined,
     charged: (node) => charged[node] ?? [],
     runSteps: (node, _origin, at) => {
       queued.push(`steps:${node}`)
@@ -245,6 +247,30 @@ describe('SpendGate', () => {
       asked: message === undefined ? [] : [question],
       at: { cost, unpriced },
     })
+  })
+
+  it('weighs an agent’s run only once what it costs can be told, holding up nobody’s meanwhile', async () => {
+    const { session, queued } = project()
+    const told = Promise.withResolvers<void>()
+    const { spend, asked } = gate({ ...session, priceable: () => told.promise }, null)
+    const run = spend.run(agent(['a']))
+    await spend.run(user(['b']))
+    const before = [asked.length, ...queued]
+    told.resolve()
+    await run
+    expect([before, asked.length, queued]).toEqual([[0, 'b'], 1, ['b', 'a']])
+  })
+
+  it.each([
+    ['a run', agent(['a'])],
+    ['pictures about to be added', { ...agent([]), planned: [{ on: 'a', recipe: recipe(1) }] }],
+  ])('refuses an agent %s, and what it would cost, while its platform does not start', async (_, request) => {
+    const { session, queued } = project()
+    const starting = new KernelError('unavailable', 'fal 启动中，请稍后再试')
+    const { spend, asked } = gate({ ...session, priceable: () => Promise.reject(starting) }, null)
+    await expect(spend.run(request, allowance(10))).rejects.toBe(starting)
+    await expect(spend.estimate(request)).rejects.toBe(starting)
+    expect([asked, queued]).toEqual([[], []])
   })
 
   it('refuses an agent a platform at a price nobody knows while nobody is there to ask', async () => {
@@ -423,6 +449,18 @@ describe('SpendGate', () => {
     expect((await runs).map((r) => r.status)).toEqual(['fulfilled', 'rejected'])
     expect(asked).toHaveLength(1)
     expect(queued).toEqual(['a'])
+  })
+
+  it('counts a run under way whose platform has gone away at the cost the queue shows for it', async () => {
+    const { session } = project()
+    const away: Spending = {
+      ...session,
+      runs: { ...session.runs, states: () => [{ node: 'a', state: 'queued', kind: 'generate', cost: yuan(1) }] },
+      estimate: async (node, ...rest) => (node === 'a' ? NOTHING : session.estimate(node, ...rest)),
+    }
+    const { spend, asked } = gate(away, 1.5)
+    await spend.run(user(['b']))
+    expect(asked).toMatchObject([{ title: '生成后会超出预算' }])
   })
 
   it('counts what a run waiting on the person would spend against a run weighed meanwhile', async () => {

@@ -495,6 +495,8 @@ function redacted(value: unknown, secrets: string[], keep: ReadonlySet<string>):
 
 /** How long a run waits, in ms, for a backend that is still starting before it gives up. */
 const START_WAIT_MS = 20_000
+/** How long the budget gate waits, in ms, for a backend that is still starting to say what a run on it costs. */
+const PRICE_WAIT_MS = 30_000
 /** An estimate stops short of done: a run that takes longer than usual should not sit at 100 %. */
 const ESTIMATE_CAP = 0.95
 /** How often, in ms, the estimated progress of a run whose backend tells none moves on. */
@@ -1089,11 +1091,15 @@ export class Backends {
    * One busy that lists models has said which it runs; it is not ready, as its blockers say.
    */
   starting(): boolean {
-    const told = (backend: string) => {
-      const c = this.#catalogs.get(backend)
-      return this.#reported.has(backend) && !(c && !c.ready && !c.problem && c.busy !== undefined && c.models.length === 0)
-    }
-    return !this.#plugins || !this.#declared.every((d) => told(d.id))
+    return !this.#plugins || this.#untold().length > 0
+  }
+
+  /** The backends that have not said yet which models they run, as `starting` says. */
+  #untold(): DeclaredBackend[] {
+    return this.#declared.filter(({ id }) => {
+      const c = this.#catalogs.get(id)
+      return !this.#reported.has(id) || (c && !c.ready && !c.problem && c.busy !== undefined && c.models.length === 0)
+    })
   }
 
   /**
@@ -1514,10 +1520,15 @@ export class Backends {
     return { unpriced: { task, on: backend, model, platform: this.#runs(backend, model).backend } }
   }
 
-  /** Making the pictures of `job`, estimated at no cost, when that is a platform's call at a price nobody knows. */
+  /**
+   * Making the pictures of `job`, estimated at no cost, when that is a platform's call, or one of an engine with a price
+   * that told none, as while it is busy: nobody knows what it costs.
+   */
   unpriced(job: Job): Unpriced | undefined {
     const place = this.#placeOf(job.recipe.model, job.account)
-    return place === undefined ? undefined : this.#unpriced('generate', place, this.#now('model', job.recipe.model), { ok: true }).unpriced
+    if (place === undefined || !(this.#catalogs.get(place)?.cloud || this.priced(job))) return undefined
+    const model = this.#now('model', job.recipe.model)
+    return { task: 'generate', on: place, model, platform: this.#runs(place, model).backend }
   }
 
   /** Who runs a call: the model and its backend, by the names the user reads. */
@@ -2096,19 +2107,38 @@ export class Backends {
 
   /** Like #ready, but first waits for the backend if it has not started yet: a run asked for at launch is not lost. */
   async #started(signal: AbortSignal, recipe: Named, account: string | undefined, handed = false): Promise<Ready> {
-    await this.#settled(signal, () => {
-      const place = this.#placeOf(recipe.model, account)
-      return place !== undefined && this.#offering(recipe.model).includes(place)
-    })
+    await this.#settled(signal, () => this.#placed(recipe.model, account))
     return this.#ready(recipe, account, handed)
   }
 
+  /** Whether the backend `model` runs on for `account` has said it offers it. */
+  #placed(model: string, account: string | undefined): boolean {
+    const place = this.#placeOf(model, account)
+    return place !== undefined && this.#offering(model).includes(place)
+  }
+
   /**
-   * Waits until `found` holds or no backend is `starting`, for at most START_WAIT_MS: a backend that reports, or ends
-   * being busy, ready or with a problem, wakes it to look again.
+   * Waits until what `asked` costs can be told: until the backend a job's model, or the one a task would go to, has said
+   * what it runs. While that one starts there is no price to find, and none found would pass as free. Refuses, naming
+   * it, when that takes longer than PRICE_WAIT_MS. Nothing that offers the model is no reason to wait or refuse here:
+   * the run itself says so.
    */
-  async #settled(signal: AbortSignal, found: () => boolean): Promise<void> {
-    const deadline = Date.now() + START_WAIT_MS
+  async priceable(asked: TaskCall | Pick<Job, 'recipe' | 'account'>, signal: AbortSignal): Promise<void> {
+    const found = () => ('task' in asked ? typeof this.#choose(asked) !== 'string' : this.#placed(asked.recipe.model, asked.account))
+    await this.#settled(signal, found, PRICE_WAIT_MS)
+    if (found() || !this.starting()) return
+    const place = this.#placeOf(('task' in asked && asked.model) || asked.recipe.model, asked.account)
+    const untold = this.#untold()
+    const late = untold.find((d) => d.id === place) ?? (untold.length === 1 ? untold[0] : undefined)
+    throw new KernelError('unavailable', `${late ? `${late.name} ` : '引擎'}启动中，请稍后再试`)
+  }
+
+  /**
+   * Waits until `found` holds or no backend is `starting`, for at most `ms`: a backend that reports, or ends being busy,
+   * ready or with a problem, wakes it to look again.
+   */
+  async #settled(signal: AbortSignal, found: () => boolean, ms = START_WAIT_MS): Promise<void> {
+    const deadline = Date.now() + ms
     // Until every backend has said which models it runs, the one that offers the model may still be starting.
     while ((!this.#plugins || (!found() && this.starting())) && Date.now() < deadline && !signal.aborted) {
       await new Promise<void>((resolve) => {
