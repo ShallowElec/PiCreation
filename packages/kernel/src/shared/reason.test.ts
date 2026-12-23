@@ -4,6 +4,14 @@ import { KernelError } from './rpc'
 
 const failed = (code: string, message = `${code}: it failed, open '/run/media/ming/灯塔/project.json'`) =>
   Object.assign(new Error(message), { code })
+/** What `JSON.parse` says of `text`. */
+const parsing = (text: string): unknown => {
+  try {
+    return JSON.parse(text)
+  } catch (error) {
+    return error
+  }
+}
 
 it.each([
   ['ENOENT', '找不到要用的文件或文件夹，它可能已被移走或删除'],
@@ -70,6 +78,7 @@ it.each([
   ],
   ['an English sentence that names a file in Chinese', new Error('Input file is missing: /home/ming/图片/雾港.png'), undefined],
   ['one that quotes it', new Error("cannot use '雾 港.png'"), undefined],
+  ['a file’s own text that JSON.parse quotes', parsing('{"名字": 灯塔海边的图}'), undefined],
   ['nothing it knows', new Error('Unexpected token } in JSON'), undefined],
   ['nothing at all', undefined, undefined],
 ])('takes %s for words, or for none', (_, error, words) => {

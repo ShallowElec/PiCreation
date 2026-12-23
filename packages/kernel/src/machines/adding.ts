@@ -229,8 +229,7 @@ export class MachineDrafts {
       keys = await scanHostKeys(target.host, target.port)
     } catch (error) {
       // Its sentence already says what to check.
-      if (error instanceof HostUnreachable) throw new KernelError('unavailable', error.message)
-      throw because('读不到这台机器的主机密钥', error)
+      throw error instanceof HostUnreachable ? error : because('读不到这台机器的主机密钥', error)
     }
     const id = newMachineId()
     const { name, ...at } = target

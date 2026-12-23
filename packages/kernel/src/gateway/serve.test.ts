@@ -522,7 +522,7 @@ describe("the gateway's projects", () => {
   })
 
   it.each([
-    ['', '找不到显卡驱动', '找不到显卡驱动'],
+    ['', '找不到显卡驱动：/srv/app/driver.so', '找不到显卡驱动：driver.so'],
     [', but not in the system’s words', "Error: Cannot find module '/srv/app/kernel/dist/cli.js'", '项目已停止运行（1）'],
   ])("shows why a project's kernel did not start%s, and starts it again on 重试", async (_, printed, why) => {
     const { url, cookie, ids } = await serverWith(1)
@@ -536,7 +536,7 @@ describe("the gateway's projects", () => {
       { timeout: 4_000, interval: 50 },
     )
     expect(failed).toContain(why)
-    expect(failed).not.toContain('module')
+    expect(failed).not.toContain('/srv/app')
     vi.unstubAllEnvs()
     expect((await get(url, `/p/${ids[0]}/?retry=`, cookie, PAGE)).status).toBe(303)
     await opened(url, ids[0]!, cookie)
