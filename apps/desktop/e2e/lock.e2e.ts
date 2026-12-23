@@ -4,10 +4,12 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect } from '@playwright/test'
-import type { KernelReport } from '@picreation/kernel'
 import { catalogIn, newHome, test } from './app'
 
 const cli = fileURLToPath(new URL('../../../packages/kernel/dist/cli.js', import.meta.url))
+
+/** What the kernel says of its start: a `KernelReport`, whose module would have the whole kernel checked as E2E code. */
+type Report = { type: string }
 
 const kernels: ChildProcess[] = []
 test.afterEach(async () => {
@@ -20,12 +22,12 @@ test.afterEach(async () => {
 })
 
 /** Starts the built kernel on `home` as the app does; resolves with it and what it says of its start. */
-function startKernel(home: string, args: string[] = []): Promise<{ kernel: ChildProcess; report: KernelReport }> {
+function startKernel(home: string, args: string[] = []): Promise<{ kernel: ChildProcess; report: Report }> {
   const folders = ['--data', join(home, 'user-data'), '--projects', join(home, 'projects'), '--plugin-catalog', catalogIn(home)]
   const kernel = fork(cli, [...folders, ...args], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'], serialization: 'json' })
   kernels.push(kernel)
   return new Promise((resolve, reject) => {
-    kernel.on('message', (report: KernelReport) => {
+    kernel.on('message', (report: Report) => {
       if (report.type === 'ready' || report.type === 'failed') resolve({ kernel, report })
     })
     kernel.once('exit', (code) => reject(new Error(`the kernel exited with ${code}`)))
