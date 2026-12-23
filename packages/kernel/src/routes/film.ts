@@ -1,5 +1,5 @@
 /** Encode a saved cut. Pictures, audio and inspection frames never pass through the RPC as bytes or file paths. */
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -18,7 +18,7 @@ import { aiLabel, APP } from '../shared/aiLabel'
 import type { filmCalls } from '../shared/calls/film'
 import { filmId, readFilm, type FilmExport } from '../shared/film'
 import { KernelError, type ArgsOut, type Handlers } from '../shared/rpc'
-import { audible, pictureLength, type Cut, type FilmSource } from '../shared/timeline'
+import { audible, pictureLength, type FilmSource } from '../shared/timeline'
 import { pathCutter } from '../withoutPaths'
 
 type Output = ArgsOut<typeof filmCalls.exportFilm>[0]
@@ -71,14 +71,19 @@ function resolveAsset(s: Session) {
   }
 }
 
-/** The AI label of the film `id` of `cut`: the app's own, once a model made anything that is seen or heard in it. */
-async function filmLabel(s: Session, cut: Cut, id: string): Promise<string | undefined> {
+/**
+ * The AI label of a film: the app's own, once a model made anything that is seen or heard in it. Its id comes from what the
+ * film is made of and how, so the same film exported again is the same file, which the project holds once.
+ */
+async function filmLabel(s: Session, { cut, format, captions, mark }: Output): Promise<string | undefined> {
   const used = [...cut.clips.filter((clip) => !clip.excluded), ...cut.sounds.filter((sound) => audible(cut, sound.track))]
   const made = await s.labelOf(
     used.flatMap(({ source }) => source?.asset ?? []),
     { film: true },
   )
-  return made === undefined ? undefined : aiLabel(APP, id)
+  if (made === undefined) return undefined
+  const id = createHash('sha256').update(JSON.stringify([cut, format, captions, mark]))
+  return aiLabel(APP, id.digest('hex').slice(0, 32))
 }
 
 function rendering(processes: ProcessSupervisor, owner: ProcessOwner): FilmRuntime['process'] {
@@ -279,7 +284,7 @@ export function filmRoutes(
       const make = async ({ signal, progress }: FilmWork, heard = (process: FilmRuntime['process']) => process) => {
         const tools = await runtime(signal)
         await inFolder('film-', async (dir) => {
-          const label = await filmLabel(s, cut, id)
+          const label = await filmLabel(s, output)
           const as = { format, captions, label, mark: mark && label !== undefined }
           const used = { ...tools, process: heard(tools.process) }
           const rendered = await renderCut({ cut, dir, runtime: used, resolve: resolveAsset(s), ...as, signal, progress, room })

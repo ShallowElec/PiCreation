@@ -417,8 +417,20 @@ it.each([
   }
   film = { ...film, episodes: [{ ...activeEpisode(film), cuts: [cut] }] }
   await save()
-  const { id, video, stills } = await exported({ ...(await output()), format })
-  expect(await labelsOf([video, ...stills])).toEqual(Array(4).fill(labelled ? aiLabel(APP, id) : undefined))
+  const { video, stills } = await exported({ ...(await output()), format })
+  const [label, ...ofStills] = await labelsOf([video, ...stills])
+  expect([label?.includes(`"ContentProducer":"${APP}"`), ofStills]).toEqual([labelled || undefined, Array(3).fill(label)])
+})
+
+it.each(['mp4', 'webm'])('keeps a film with a label once, however often it is exported as %s', async (format) => {
+  const [clip, ...others] = cut.clips
+  const asset = await generated(await readFile(kernel.assetPath(clip!.source!.asset)!))
+  cut = { ...cut, clips: [{ ...clip!, source: { ...clip!.source!, asset } }, ...others] }
+  film = { ...film, episodes: [{ ...activeEpisode(film), cuts: [cut] }] }
+  await save()
+  const request = { ...(await output()), format }
+  const [first, second] = [await exported(request), await exported(request)]
+  expect([second.id === first.id, second.video.asset]).toEqual([false, first.video.asset])
 })
 
 it.each([
