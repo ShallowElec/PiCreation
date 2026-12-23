@@ -2,6 +2,7 @@
  * One call to a provider: written from its template, signed in, sent, and its answer read; an error answer becomes a
  * message for the user, and a "too many requests" is waited out and tried again a few times.
  */
+import { subscribe } from 'node:diagnostics_channel'
 import type { CancelSignal, Json, Progress } from '@picreation/plugin-api'
 import type { ProviderCall, ProviderDefinition } from './definition.ts'
 import { render, select } from './template.ts'
@@ -74,27 +75,22 @@ export class CallFailed extends Error {
   }
 
   /**
-   * The request makes nothing and costs nothing: the platform never got it, or said no. A proxy or gateway that gave up
-   * on the platform (502, 504, Cloudflare's 52x) does not know whether it took the request.
+   * The request makes nothing and costs nothing: the platform never got it, or said no. A platform that timed out (408),
+   * and a proxy or gateway that gave up on it (502, 504, Cloudflare's 52x), do not say whether it took the request.
    */
   get over(): boolean {
     const { status } = this
-    return status === undefined ? this.unsent : status !== 502 && status !== 504 && (status < 520 || status > 530)
+    return status === undefined ? this.unsent : ![408, 502, 504].includes(status) && (status < 520 || status > 530)
   }
 }
 
-/** The system's codes for a connection that was never made, Node's and its fetch's (undici's). */
-const NEVER_CONNECTED = new Set(['ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT'])
+/** The errors connections were not made for: no address, nobody there, no proxy to go through, no safe connection. */
+const NOT_CONNECTED = new WeakSet<object>()
+// A reset says the same, as `fetch` reports it, before the request left and after; only undici tells here which it was.
+subscribe('undici:client:connectError', (message) => NOT_CONNECTED.add((message as { error: Error }).error))
 
-/** Whether `error`, a fetch's, says that no connection was made: by its own code or that of what lies under it. */
-function neverConnected(error: unknown): boolean {
-  if (!(error instanceof Error)) return false
-  const { code } = error as Error & { code?: unknown }
-  if (typeof code === 'string') return NEVER_CONNECTED.has(code)
-  // A host with several addresses fails with every address's own error.
-  if (error instanceof AggregateError && error.errors.length) return error.errors.every(neverConnected)
-  return neverConnected(error.cause)
-}
+/** Whether `error`, a fetch's, says that the request never left, as no connection was made for it. */
+const neverConnected = (error: unknown): boolean => error instanceof Error && (NOT_CONNECTED.has(error) || neverConnected(error.cause))
 
 /**
  * Whether `message`, the error of a request a provider made, tells of the content, the account or the network rather
@@ -260,6 +256,8 @@ function retryAfter(response: Response): number | undefined {
 export interface Paid {
   sending(): Promise<void>
   ended(): void
+  /** What the request makes comes with its answer alone: there is no job to ask the platform about after. */
+  once: boolean
   /** The run's own signal, which ends the wait between two tries at once, where one half sent is let finish. */
   signal: CancelSignal
 }
@@ -295,8 +293,10 @@ export async function send(
       if (!(error instanceof CallFailed)) throw error
       failure = error
     }
-    if (failure.over) paid?.ended()
     const { status } = failure
+    // A platform that broke down over the picture itself, giving no reason, may have made it and charged for it.
+    const unclear = paid?.once === true && status === 500 && failure.passing
+    if (failure.over && !unclear) paid?.ended()
     const later = failure.message === MESSAGES.busy || (status === 503 && asked !== undefined)
     if (!later) throw failure
     // Without a Retry-After, back off exponentially, as the providers' guides ask.

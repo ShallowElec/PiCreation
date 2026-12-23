@@ -1,7 +1,9 @@
 import { truncate } from 'node:fs/promises'
+import { setGlobalProxyFromEnv } from 'node:http'
+import { createServer, type AddressInfo, type Server, type Socket } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createProvider } from './provider'
-import type { JobState } from '@picreation/plugin-api'
+import type { JobState, Json } from '@picreation/plugin-api'
 import { fakeProvider, inputPicture, mp4, png, requestFor, runOn, type FakeProvider, type Routes } from '../test/fake'
 
 /** A small provider: a sync image call and an async video job, with every template form in its bodies. */
@@ -71,11 +73,15 @@ const definition = {
 const picture = { json: { data: [{ b64: Buffer.from(png(8, 4)).toString('base64') }] } }
 
 let fake: FakeProvider
+const servers: Server[] = []
 const provider = async (routes: Routes) => {
   fake = await fakeProvider(routes)
   return createProvider(definition, {}, fake)
 }
-afterEach(() => fake?.close())
+afterEach(() => {
+  fake?.close()
+  for (const server of servers.splice(0)) server.close()
+})
 
 describe('a provider definition', () => {
   it('writes a request from its templates, leaving out what the request does not set', async () => {
@@ -163,6 +169,8 @@ describe('a provider definition', () => {
     ['refused', { [POST]: { status: 400, json: {} } }, ['sending', 'ended']],
     ['put off, then taken', { ...finished, [POST]: [{ status: 429, json: {} }, submitted] }, ['sending', 'ended', 'sending', 'submitted']],
     ['lost behind a gateway', { [POST]: { status: 504, json: {} } }, ['sending']],
+    ['given up on by the platform', { [POST]: { status: 408, json: {} } }, ['sending']],
+    ['not taken by a platform in trouble', { [POST]: { status: 500, json: {} } }, ['sending', 'ended']],
     ['taken, then failed', { [POST]: submitted, [GET]: { json: { status: 'failed' } } }, ['sending', 'submitted', 'ended']],
     ['taken, then not known', { [POST]: submitted, [GET]: { status: 404, json: {} } }, ['sending', 'submitted', 'ended']],
     ['taken, then the key refused', { [POST]: submitted, [GET]: { status: 401, json: {} } }, ['sending', 'submitted']],
@@ -173,14 +181,44 @@ describe('a provider definition', () => {
     expect(heard).toEqual(expected)
   })
 
-  it.each([
-    ['ECONNREFUSED', ['sending', 'ended']],
-    ['ECONNRESET', ['sending']],
-  ])('knows by %s whether a request without an answer reached the platform', async (code, expected) => {
-    const lost = new TypeError('fetch failed', { cause: Object.assign(new Error(code), { code }) })
-    const backend = createProvider(definition, {}, { fetch: () => Promise.reject(lost), wait: async () => {} })
+  /** What a server on this computer does with a connection once it hears something. */
+  const listening = async (hears: (socket: Socket) => void) => {
+    const server = createServer((socket) => socket.on('error', () => undefined).once('data', () => hears(socket)))
+    servers.push(server)
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    return `127.0.0.1:${(server.address() as AddressInfo).port}`
+  }
+  const reset = (socket: Socket) => socket.resetAndDestroy()
+  const drop = (socket: Socket) => socket.destroy()
+  const reply = (status: string) => (socket: Socket) => socket.end(`HTTP/1.1 ${status}\r\n\r\n`)
+
+  it.each<[string, { to?: (socket: Socket) => void; scheme?: string; proxy?: (socket: Socket) => void }, string[]]>([
+    ['nobody listens', {}, ['sending', 'ended']],
+    ['the connection is reset before it is safe', { to: reset, scheme: 'https' }, ['sending', 'ended']],
+    ['the connection cannot be made safe', { to: reply('200 OK'), scheme: 'https' }, ['sending', 'ended']],
+    ['the proxy cannot reach the platform', { proxy: reply('502 Bad Gateway') }, ['sending', 'ended']],
+    ['the proxy drops the connection', { proxy: drop }, ['sending', 'ended']],
+    ['the platform resets the connection after the request', { to: reset }, ['sending']],
+    ['the platform drops the connection after the request', { to: drop }, ['sending']],
+  ])('knows whether a request without an answer left: %s', async (_, { to, scheme = 'http', proxy }, expected) => {
+    const at = await listening(to ?? drop)
+    if (!to) await new Promise((closed) => servers.pop()?.close(closed))
+    const platform = proxy ? 'https://platform.example' : `${scheme}://${at}`
+    const direct = proxy && setGlobalProxyFromEnv({ HTTPS_PROXY: `http://${await listening(proxy)}` })
+    const backend = createProvider(definition, {}, { fetch: (_url, init) => fetch(platform, init), wait: async () => {} })
     const heard: string[] = []
     await expect(runOn(backend, video, { heard })).rejects.toThrow('无法连接平台')
+    direct?.()
+    expect(heard).toEqual(expected)
+  })
+
+  it.each<[string, Json, string[]]>([
+    ['nothing', {}, ['sending']],
+    ['that the content is refused', { error: { code: 'unsafe' } }, ['sending', 'ended']],
+  ])('does not take a platform in trouble to have made no picture when it says %s', async (_, json, expected) => {
+    const backend = await provider({ 'POST api.demo.test/v1/images': { status: 500, json } })
+    const heard: string[] = []
+    await expect(runOn(backend, { model: 'pic' }, { heard })).rejects.toThrow()
     expect(heard).toEqual(expected)
   })
 

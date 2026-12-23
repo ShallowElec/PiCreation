@@ -562,6 +562,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
         await job.sending?.(model && estimate(model, r))
       },
       ended: () => job.ended?.(),
+      once: !op.job,
       signal: job.signal,
     }
     // A request half sent when the run is called off is let end, so what became of it is known.
