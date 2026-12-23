@@ -30,7 +30,7 @@ export class Logs {
   readonly #push: (batch: LogBatch) => void
   readonly #keep: number
   readonly #fileBytes: number
-  /** A plugin's or engine's words as the log keeps them, for a line of the kernel's own that holds some. */
+  /** A plugin's or engine's words as the log keeps them, which a failed run's card says too. */
   readonly shown: (message: string) => string
   readonly #consoleKept: boolean
   readonly #entries: LogEntry[] = []

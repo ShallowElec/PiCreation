@@ -132,6 +132,8 @@ const forRun = ({ job, origin }: KeptRun): Job => forAccount(job, origin?.accoun
  * kept, what a job would be sent as, and how a picture's recipe is written into its file.
  */
 export interface SessionBackends {
+  /** What a run failed with as a page may show it (`RunHooks.shown`). */
+  shown?: (message: string) => string
   queryCancellation?: Backends['queryCancellation']
   runner(assetPath: (asset: string) => string | null): Runner
   /** The id a project names a model, LoRA, VAE or ControlNet by now, for one it may name it by from before; see Backends.current. */
@@ -271,6 +273,7 @@ export class Session {
     const report = throttleRuns(open(events.runs))
     this.runs = new RunQueue({
       accountNeeded,
+      ...(backends.shown ? { shown: backends.shown } : {}),
       job: (node, kind, origin) => {
         const run = kind === 'steps' ? this.#stepsRun(node, origin) : this.#generateRun(node, origin)
         if (typeof run !== 'string') this.#startedBy(node, origin)

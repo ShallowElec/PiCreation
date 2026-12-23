@@ -111,6 +111,11 @@ export interface RunHooks {
   cancelWaiting?(node: string): void
   changed(runs: RunState[]): void
   /**
+   * What a run failed with as its card may say it: a plugin that throws an error as it got it gives the computer's paths
+   * and keys with it, and so does the system (`shownWith`). Without it, the words stay as they are.
+   */
+  shown?(message: string): string
+  /**
    * What a generation of `node` is made from now, compared deeply (`madeFrom`): a failed generation keeps what it was
    * made from, and is listed only while that is still so. None for a node not made from anything.
    */
@@ -531,11 +536,12 @@ export class RunQueue {
       .run(running.abort.signal, progress, preview)
       .catch((error: unknown) => {
         const said = saidOf(error)
+        const message = error instanceof Error ? error.message : String(error)
         if (!running.abort.signal.aborted)
           this.#failed.set(job.node, {
             // A generation that made its picture and stopped on an edit step failed as a run of steps, retried on its own.
             kind: error instanceof RunFailure && error.step ? 'steps' : job.kind,
-            message: error instanceof Error ? error.message : String(error),
+            message: this.#hooks.shown?.(message) ?? message,
             seq: job.seq,
             fixes: error instanceof RunFailure ? error.fixes : [],
             ...(error instanceof RunFailure && error.code ? { code: error.code } : {}),

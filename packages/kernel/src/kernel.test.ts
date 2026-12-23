@@ -164,7 +164,7 @@ it('has no main backend: a backend named moss that has not reported holds back n
   }
 })
 
-it('logs what a plugin says, and what its run failed with, without the paths and keys in it', async () => {
+it('logs what a plugin says, and says on the card what its run failed with, without the paths and keys in it', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const manifest = {
     schemaVersion: 2,
@@ -204,7 +204,8 @@ it('logs what a plugin says, and what its run failed with, without the paths and
     const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
     if (!outcome.ok) throw new Error(outcome.message)
     await kernel.run([(outcome.result as { id: string }).id])
-    await sessionOnce(kernel, 'runs', ({ runs }) => runs.some((r) => r.state === 'failed'))
+    const { runs } = await sessionOnce(kernel, 'runs', ({ runs }) => runs.some((r) => r.state === 'failed'))
+    expect(runs).toMatchObject([{ message: 'cannot open a.png, token=••••' }])
     const lines = (await kernel.logs()).entries.map((e) => e.message)
     expect(lines).toEqual(expect.arrayContaining(['reads a.json, token=••••', '「灯塔」生成失败：cannot open a.png, token=••••']))
   } finally {
