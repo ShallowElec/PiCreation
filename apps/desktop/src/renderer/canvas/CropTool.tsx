@@ -80,6 +80,12 @@ const RATIOS: { name: string; of(aspect: number): number | null; turns?: true }[
   { name: '原比例', of: (aspect) => aspect },
 ]
 
+/** The size, in pixels, that crop `crop` (the whole picture for none) keeps of a picture of `width`×`height`. */
+export const cropSize = (crop: Crop | null, { width, height }: { width: number; height: number }) => ({
+  width: Math.round((crop ?? WHOLE).w * width),
+  height: Math.round((crop ?? WHOLE).h * height),
+})
+
 /** The shape of crop `crop` (the whole picture for none) of a picture `aspect` wide for each unit high, in pixels. */
 const shapeOf = (crop: Crop | null, aspect: number) => ((crop ?? WHOLE).w * aspect) / (crop ?? WHOLE).h
 
@@ -104,6 +110,15 @@ const setRatio = (name: string) => {
   for (const listener of listeners) listener()
 }
 const useRatio = (): string | null => useSyncExternalStore(subscribe, () => ratioName)
+
+// The crop a drag has got to, whose size the panel tells meanwhile: null for the whole picture, undefined while none is
+// dragged.
+let draggedTo: Crop | null | undefined
+const setDragged = (crop: Crop | null | undefined) => {
+  draggedTo = crop
+  for (const listener of listeners) listener()
+}
+export const useDraggedCrop = (): Crop | null | undefined => useSyncExternalStore(subscribe, () => draggedTo)
 
 /** The ratio named `name` for a picture of `aspect` (width over height), turned for an `upright` crop; null for none. */
 function ratioOf(name: string, aspect: number, upright: boolean): number | null {
@@ -263,10 +278,12 @@ export function CropFrame({
   const [crop, setCrop] = useState(value)
   useEffect(() => setCrop(value), [value])
   const [dragging, setDragging] = useState(false)
+  useEffect(() => () => setDragged(undefined), [])
   const frame = useRef<HTMLDivElement>(null)
   const aspect = width / height
   const ratio = ratioOf(heldRatio(useRatio(), value, aspect), aspect, upright(value, aspect))
   const kept = crop ?? WHOLE
+  const size = cropSize(crop, { width, height })
 
   /** A press on `handle`, the frame inside (move) or the shade outside it (a new crop from the point pressed). */
   const press = (handle: Handle | 'move' | 'draw') => (e: React.PointerEvent<HTMLElement>) => {
@@ -282,6 +299,7 @@ export function CropFrame({
     const move = (m: PointerEvent) => {
       now = draggedCrop(from, handle, at, (m.clientX - e.clientX) / box.width, (m.clientY - e.clientY) / box.height, aspect, ratio)
       setCrop(now)
+      setDragged(now)
     }
     const end = (keep: boolean) => () => {
       done()
@@ -290,6 +308,7 @@ export function CropFrame({
       el.removeEventListener('pointerup', up)
       el.removeEventListener('pointercancel', cancel)
       setDragging(false)
+      setDragged(undefined)
       // `draggedCrop` gives back `from` itself for a drag that changed nothing, so it adds no undo step.
       if (keep && now !== from) onCrop(now)
       else setCrop(value)
@@ -315,7 +334,7 @@ export function CropFrame({
         ))}
         {dragging && (
           <span className="crop-size">
-            {Math.round(kept.w * width)}×{Math.round(kept.h * height)}
+            {size.width}×{size.height}
           </span>
         )}
       </div>

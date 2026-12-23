@@ -8,7 +8,7 @@ import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { toast } from '../toast'
 import { EditHead, HeldName } from './EditHead'
-import type { StepKinds } from './EditLayer'
+import { EditTool, type StepKinds } from './EditLayer'
 import { EditPanel } from './EditPanel'
 import { useEditing } from './hooks/useEditMode'
 import { markedPart, tilePart } from './PictureResults'
@@ -431,6 +431,25 @@ it.each([true, false])('has one switch for the 3D view, which tells whether it i
   expect(switches.map((b) => [b['aria-label'], b['aria-pressed']])).toEqual([['3D 视图', on]])
   await head.click('3D 视图')
   expect(toggle).toHaveBeenCalledOnce()
+})
+
+it('tells the size a crop keeps, as its frame is dragged and once it is let go', async () => {
+  executed()
+  const data = { defaults: { crop: null }, settings: { crop: { type: 'crop', title: '裁剪范围' } } }
+  const checks = [check({ output: { width: 400, height: 300 } })]
+  const { page, at } = await open({ steps: [paint({ crop: null })], data, hand: true, checks })
+  expect(page.text()).toContain('尺寸400 × 300')
+  const tool = mount(<EditTool page={at()!} rect={{ x: 0, y: 0, w: 400, h: 300 }} frame={at()!.link!.in!} />)
+  const box = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 300 }) }
+  await tool.fire('pointerover', 'crop-frame', {}, box)
+  /** An event of the pointer that drags the frame's top left handle, `clientX` px in from the picture's corner. */
+  const pointer = (type: string, clientX: number) => tool.fire(type, 'crop-handle', { button: 0, pointerId: 1, clientX, clientY: 0 })
+  await pointer('pointerdown', 0)
+  await pointer('pointermove', 100)
+  expect(page.text()).toContain('尺寸300 × 300')
+  await pointer('pointermove', 200)
+  await pointer('pointerup', 200)
+  expect(page.text()).toContain('尺寸200 × 300')
 })
 
 it('leaves who may only look the picture’s states, results and words, without a button, a menu or a field to change', async () => {

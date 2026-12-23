@@ -14,7 +14,7 @@ import { holds, useStore, type Store } from '../store'
 import { blockedTip, Stat } from '../ui/labels'
 import { ImportedPanel, OriginalPanel } from './BasePicture'
 import { MenuAction } from './controls'
-import type { Crop } from './CropTool'
+import { cropSize, turnCrop, turnOf, turnSize, useDraggedCrop, type Crop } from './CropTool'
 import { Bright, BusyAction, PagePanel, Progress, StoppedOr } from './EditFoot'
 import { frames, inputSize, mediaOf, taskBlocker, toolIn, type FrameLink, type StepKinds } from './EditLayer'
 import { maskIn, resets, type StepDef } from './editPage'
@@ -42,7 +42,8 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   const mayRun = useStore(store, (s) => holds(s, 'run')) && mayEdit
   const backend = useStore(store, (s) => s.backend)
   const patch = useSyncExternalStore(writer.subscribe, writer.patch)
-  const field = toolIn(c)?.key
+  const tool = toolIn(c)
+  const field = tool?.key
   // A stroke just let go is set once it is stored: the button counts it as there, and its press waits for it.
   const storing = useSyncExternalStore(writer.subscribe, () => field !== undefined && writer.waitsFor(field))
   const pending = storing || Object.keys(patch).length > 0
@@ -82,8 +83,14 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   }
 
   const busy = !instant && isBusy(run)
-  const size = check?.output
-  const resized = size && link.in && (size.width !== link.in.width || size.height !== link.in.height)
+  // A crop tells what its frame keeps as it is dragged and at once when it is let go; the check answers a moment later.
+  const dragged = useDraggedCrop()
+  const cut = tool?.type === 'crop' ? (inputSize(links, checks.checks, step.id) ?? link.in) : undefined
+  const turned = turnOf(c?.data.settings ?? {}, settings)
+  const keeps = cut && cropSize(dragged === undefined ? turnCrop(settings[field!] as Crop | null, turned) : dragged, turnSize(cut, turned))
+  const settled = dragged === undefined && !pending && checks.checked
+  const size = settled ? (check?.output ?? keeps) : (keeps ?? check?.output)
+  const resized = size && (cut || (link.in && (size.width !== link.in.width || size.height !== link.in.height)))
   const foot = (
     <>
       {reason}
