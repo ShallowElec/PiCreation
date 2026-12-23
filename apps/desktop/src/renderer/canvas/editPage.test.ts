@@ -184,6 +184,13 @@ it.each<[string, string, Tried['settings'], string | null, boolean]>([
   expect(hand.start).toEqual({ area: back ? png('m') : null, text: '金色' })
 })
 
+it('a part marked with a tool earlier on this visit is back though another window left a tool that has none', () => {
+  const left: Step = { ...made, id: 'other', on: false, draft: 'me', kind: 'test.steps:instruct', settings: { area: null, text: '黄昏' } }
+  const had = new Map([['test.steps:redraw', { settings: { area: png('m'), text: '金色' }, after: null }]])
+  const hand = handOf(image([left]), tools, 'me', tools.get('test.steps:redraw')!, null, had)
+  expect(hand.start).toEqual({ area: png('m'), text: '金色' })
+})
+
 const redraw = tools.get('test.steps:redraw')!
 const mine = (id: string, text: string, kind = redraw.id, more: Partial<Step> = {}): Step => ({
   id,

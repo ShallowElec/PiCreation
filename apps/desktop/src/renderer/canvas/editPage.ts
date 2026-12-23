@@ -150,15 +150,17 @@ export interface Seen {
 /**
  * What was `seen` of tool `hand` of person `who`, brought up to picture `p`. A person has one draft, so what they set of
  * a tool in another window takes the place of this one's. A draft was undone when nothing took its place, neither another
- * nor a step that one became, or one this page has seen before (`known`), which only an undo brings back.
+ * nor a step that one became, or one this page has seen before (`known`), which only an undo brings back. The tool is as
+ * it was taken then: what was undone, sent again as its field closes, would take the place of the other window's draft.
  */
 export function seenOf(seen: Seen | null, p: ImageParams, who: string, hand: Hand | null, known: ReadonlySet<string>): Seen | null {
   if (!hand || hasStep(p, hand.id)) return seen
   const draft = draftOf(p, who)?.step
   const steps = stepsOf(p).length
   if (draft?.id === hand.id) return seen?.draft === draft && seen.steps === steps && !seen.lost ? seen : { draft, steps, lost: false }
-  if (seen?.draft.id !== hand.id || seen.lost || (draft ? known.has(draft.id) : steps <= seen.steps)) return seen
-  return { ...seen, lost: true }
+  if (seen?.draft.id !== hand.id || seen.lost) return seen
+  if (draft ? !known.has(draft.id) : steps > seen.steps) return { ...seen, lost: true }
+  return seen.draft.settings === hand.start ? seen : { ...seen, draft: { ...seen.draft, settings: hand.start } }
 }
 
 /** The fields that say what is done to one picture, and where in it; the others are how the tool is set. */
@@ -237,8 +239,9 @@ export function setOf(p: ImageParams, who: string, hand: Hand): Settings {
 /**
  * Tool `c` as person `who` takes it in hand on state `step` of picture `p`. What it was set to there is still there. Else
  * it takes along what it was set to on another state; or, new, what it had last on this visit (`had`, by kind), or in
- * the picture, without the words and the part of the picture of that time. The mask of the tool that was in hand or left
- * (`tried`) goes with it to where it marks the same part; from one that marks none, its own of this visit is back there.
+ * the picture, without the words and the part of the picture of that time. The mask of the tool that was in hand
+ * (`tried`), or the one another left, goes with it to where it marks the same part; else its own of this visit is back
+ * there, but not past a tool in hand that takes a mask and has none, whose mask was cleared.
  * One that works at once starts plain each time: another 调整 as the last was set would apply that twice.
  */
 export function handOf(
@@ -260,7 +263,8 @@ export function handOf(
   const own =
     left?.kind === kind && left.version === c.data.version ? left.settings : (before?.settings ?? (last && kept(c, last.settings)))
   const other = left && kinds.get(left.kind)
-  const marked = [toolIn(other)?.type === 'mask' && { c: other, ...left! }, before && { c, ...before }]
+  const says = tried ? toolIn(other)?.type === 'mask' : !!left && maskIn(other, left.settings) !== null
+  const marked = [says && { c: other, ...left! }, before && { c, ...before }]
     .filter((m) => !!m)
     .find((m) => carries(p, kinds, m.after, step))
   const mask = marked ? maskIn(marked.c, marked.settings) : null

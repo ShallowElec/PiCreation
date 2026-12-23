@@ -836,18 +836,33 @@ it('a press undone while it runs keeps the tool in hand, whose button brings wha
   expect([kernel.run.mock.calls.length, at()!.hand, at()!.at.card, kernel.step().draft]).toEqual([1, null, id, undefined])
 })
 
-it('puts a tool away once another window of the person’s took its draft’s place, says so, and has its words when taken again', async () => {
-  const { page, store, at } = await open({ steps: [], state: null, data: SEEDED })
+it('puts a tool away once another window of the person’s took its draft’s place, says so, and has its words and mask when taken again', async () => {
+  const masked = { defaults: { ...SEEDED.defaults, mask: null }, settings: { ...SEEDED.settings, mask: { type: 'mask' } } }
+  const { page, store, at } = await open({ steps: [], state: null, data: masked, other: masked })
   const kernel = kernelOf(store)
   await page.settle(() => at()!.do.take(KIND))
-  await page.settle(() => at()!.writer.set({ text: '金色' }))
-  await page.settle(() => kernel.change({ ...paint({}, 'other'), kind: 'test.steps:blur', on: false, draft: 'owner' }))
+  await page.settle(() => at()!.writer.set({ text: '金色', mask: asset('d') }))
+  await page.settle(() => kernel.change({ ...paint({ text: '黄昏', mask: null }, 'other'), kind: OTHER, on: false, draft: 'owner' }))
   const note = '已在另一个窗口修改'
   expect([at()!.hand, page.text().includes(note), kernel.step().id]).toEqual([null, true, 'other'])
   await page.settle(() => at()!.do.take(KIND))
   expect(page.text()).not.toContain(note)
   await page.settle(() => at()!.writer.set({ strength: 0.4 }))
-  expect(kernel.step().settings).toMatchObject({ text: '金色', strength: 0.4 })
+  expect(kernel.step().settings).toMatchObject({ text: '金色', strength: 0.4, mask: asset('d') })
+})
+
+it('leaves what another window of the person’s sets of a tool alone once the words typed here are undone', async () => {
+  const { page, store, at, later } = await open({ steps: [], state: null, data: SEEDED, other: SEEDED })
+  const kernel = kernelOf(store)
+  const theirs: Step = { ...paint({ text: '黄昏' }, 'theirs'), kind: OTHER, on: false, draft: 'owner' }
+  await page.settle(() => at()!.do.take(KIND))
+  await page.type('提示词', '金色')
+  await later()
+  expect(kernel.step().settings['text']).toBe('金色')
+  await page.settle(() => kernel.change(null))
+  await page.settle(() => kernel.change(theirs))
+  await later()
+  expect(kernel.step()).toEqual(theirs)
 })
 
 it('has a tool left and taken again empty once its words are undone', async () => {
