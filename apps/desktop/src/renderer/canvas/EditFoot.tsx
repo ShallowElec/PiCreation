@@ -114,8 +114,8 @@ export function BusyAction({ store, page: { run, node } }: { store: Store; page:
     <span className="edit-actions">
       <button
         className="edit-action quiet"
-        onClick={(e) => {
-          if (e.detail > 1 || performance.now() - came.current < STOPS_AFTER_MS) return
+        onClick={() => {
+          if (performance.now() - came.current < STOPS_AFTER_MS) return
           act.stopRun(store, node)
         }}
       >
