@@ -10,24 +10,22 @@
 import { open, type FileHandle } from 'node:fs/promises'
 import type { ModelFormat, ModelHeader } from '@picreation/plugin-api'
 
-export interface Header extends ModelHeader {
-  /** Whether the file is as long as its tensors take; not so for a copy or a download cut short. */
-  whole: boolean
-}
-
 /**
  * Read of a GGUF file at first: far more than a diffusion model's header, a few thousand tensors. A text encoder's holds
  * its vocabulary before its tensors, 6.1 MB in UMT5-XXL's, and may be longer; more is read then.
  */
 const GGUF_READ = 8 * 2 ** 20
-/** A header larger than this is not a real one; the safetensors format caps it at 100 MB. */
+/** No more of a file is read for its header; the safetensors format caps it at 100 MB. */
 const MAX_HEADER = 100 * 2 ** 20
 
+/** A header that goes on in a way not known here, such as a format's next version; the file may be as good as any. */
+const unknown = (): ModelHeader => ({ metadata: {}, tensors: new Map(), whole: true })
+
 /**
- * The header of the model file at `path`; null when it has none of `format`, as a web page saved under a model's name,
- * one that is damaged, or when the file ends within it, and for a format whose files are not opened.
+ * The header of the model file at `path`; null when the file is not of `format`, as a web page saved under a model's
+ * name, or ends within its header, and for a format whose files are not opened.
  */
-export async function readHeader(path: string, format: ModelFormat): Promise<Header | null> {
+export async function readHeader(path: string, format: ModelFormat): Promise<ModelHeader | null> {
   if (format !== 'gguf' && format !== 'safetensors') return null
   const file = await open(path)
   try {
@@ -44,10 +42,11 @@ async function readAt(file: FileHandle, position: number, bytes: number): Promis
   return buffer.subarray(0, bytesRead)
 }
 
-async function readSafetensors(file: FileHandle, size: number): Promise<Header | null> {
+async function readSafetensors(file: FileHandle, size: number): Promise<ModelHeader | null> {
   if (size < 8) return null
   const length = Number((await readAt(file, 0, 8)).readBigUInt64LE())
-  if (length < 2 || length > MAX_HEADER || 8 + length > size) return null
+  if (length < 2 || 8 + length > size) return null
+  if (length > MAX_HEADER) return unknown()
   let json: unknown
   try {
     json = JSON.parse((await readAt(file, 8, length)).toString('utf8'))
@@ -60,21 +59,23 @@ async function readSafetensors(file: FileHandle, size: number): Promise<Header |
   let end = 0
   for (const [name, info] of Object.entries(infos)) {
     tensors.set(name, Array.isArray(info?.shape) ? (info.shape as number[]) : [])
-    if (Array.isArray(info?.data_offsets)) end = Math.max(end, Number(info.data_offsets[1]))
+    const last: unknown = Array.isArray(info?.data_offsets) ? info.data_offsets[1] : undefined
+    if (typeof last === 'number') end = Math.max(end, last)
   }
   const metadata = Object.fromEntries(Object.entries(said ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string'))
   return { metadata, tensors, whole: 8 + length + end <= size }
 }
 
-async function readGguf(file: FileHandle, size: number): Promise<Header | null> {
+async function readGguf(file: FileHandle, size: number): Promise<ModelHeader | null> {
   for (let bytes = GGUF_READ; ; bytes *= 4) {
     const start = await readAt(file, 0, Math.min(bytes, size))
     try {
       return parseGguf(start, size)
     } catch (error) {
-      if (error instanceof SyntaxError) return null
-      if (!(error instanceof RangeError)) throw error
-      if (bytes >= size || bytes >= MAX_HEADER) return null
+      if (error instanceof SyntaxError) return unknown()
+      if (!(error instanceof PastEnd)) throw error
+      if (error.end > size) return null
+      if (bytes >= MAX_HEADER) return unknown()
     }
   }
 }
@@ -85,6 +86,9 @@ const UINT32 = 4
 const INT32 = 5
 const STRING = 8
 const ARRAY = 9
+
+/** ggml has 4 dimensions, yet Wan's and HunyuanVideo's files are published with 5 of their patch embedding's. */
+const MAX_RANK = 8
 
 /**
  * The bytes a block of ggml's tensor types takes, by number, and how many weights it holds: floats and integers one,
@@ -112,7 +116,17 @@ const BLOCKS: Record<number, [bytes: number, weights: number]> = {
   30: [2, 1],
 }
 
-/** Reads GGUF's little-endian fields in turn; one past the end of the buffer throws a RangeError. */
+/** A header goes on past what was read of the file, up to `end` at least. */
+class PastEnd extends Error {
+  readonly end: number
+
+  constructor(end: number) {
+    super(`the header goes on to byte ${end}`)
+    this.end = end
+  }
+}
+
+/** Reads GGUF's little-endian fields in turn; one past the end of the buffer throws `PastEnd`. */
 class Cursor {
   at = 0
   readonly #buffer: Buffer
@@ -124,7 +138,7 @@ class Cursor {
   /** Moves past `bytes`, which must have been read; where they start. */
   #skip(bytes: number): number {
     const at = this.at
-    if (at + bytes > this.#buffer.length) throw new RangeError('past the end of what was read')
+    if (at + bytes > this.#buffer.length) throw new PastEnd(at + bytes)
     this.at += bytes
     return at
   }
@@ -170,14 +184,16 @@ class Cursor {
 }
 
 /**
- * The header at the start of a GGUF file of `size` bytes; throws a RangeError when it goes on past `start`, and, as
- * JSON.parse does, a SyntaxError when it is damaged.
+ * The header at the start of a GGUF file of `size` bytes; null when it is none. Throws `PastEnd` when it goes on past
+ * `start`, and, as JSON.parse does, a SyntaxError for what cannot be read as GGUF is known here.
  */
-function parseGguf(start: Buffer, size: number): Header | null {
-  // Version 1 counted in 32 bits and has not been written since 2023.
-  if (start.length < 24 || start.toString('latin1', 0, 4) !== 'GGUF' || start.readUInt32LE(4) < 2) return null
+function parseGguf(start: Buffer, size: number): ModelHeader | null {
+  if (start.toString('latin1', 0, 4) !== 'GGUF') return null
   const cursor = new Cursor(start)
-  cursor.at = 8
+  cursor.at = 4
+  const version = cursor.u32()
+  // Version 1 counted in 32 bits, and a file for big-endian machines has its version the other way round.
+  if (version !== 2 && version !== 3) throw new SyntaxError(`GGUF version ${version}`)
   const count = cursor.u64()
   const pairs = cursor.u64()
   const metadata: Record<string, string> = {}
@@ -188,7 +204,7 @@ function parseGguf(start: Buffer, size: number): Header | null {
     const key = cursor.string()
     const value = cursor.value(cursor.u32())
     if (typeof value === 'string') metadata[key] = value
-    if (key === 'general.alignment' && typeof value === 'number') align = value
+    if (key === 'general.alignment' && typeof value === 'number' && value > 0) align = value
     if (key.startsWith('comfy.gguf.orig_shape.') && Array.isArray(value)) shapes.set(key.slice(22), value as number[])
   }
   const tensors = new Map<string, number[]>()
@@ -196,7 +212,7 @@ function parseGguf(start: Buffer, size: number): Header | null {
   for (let i = 0; i < count; i++) {
     const name = cursor.string()
     const rank = cursor.u32()
-    if (rank > 4) throw new SyntaxError(`tensor ${name} has ${rank} dimensions`)
+    if (rank > MAX_RANK) throw new SyntaxError(`tensor ${name} has ${rank} dimensions`)
     // ggml lists dimensions innermost first.
     const dims = Array.from({ length: rank }, () => cursor.u64()).reverse()
     const [bytes, weights] = BLOCKS[cursor.u32()] ?? [0, 1]

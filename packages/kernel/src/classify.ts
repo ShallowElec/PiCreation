@@ -22,8 +22,9 @@ export interface Classified {
   /** The parts an image or video model's file is known not to hold; absent when it holds them all or cannot be told. */
   lacks?: Part[]
   /**
-   * Whether a GGUF or safetensors file holds all its header says it does: not so for a copy or a download cut short, or
-   * for a file of another kind saved under its name. Absent for one of another format, which is not opened.
+   * Whether a GGUF or safetensors file holds all its header says it does: false only for one that shows it does not, a
+   * copy or a download cut short or a file of another kind saved under its name. Absent for one of another format, which
+   * is not opened.
    */
   whole?: boolean
 }

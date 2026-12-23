@@ -19,6 +19,7 @@ const entry = (path: string, rest: Partial<ModelEntry> = {}): ModelEntry => ({
 const tensors = (shapes: Record<string, number[]>, architecture?: string): ModelHeader => ({
   metadata: architecture ? { 'general.architecture': architecture } : {},
   tensors: new Map(Object.entries(shapes)),
+  whole: true,
 })
 
 const SDXL = entry('/m/sdxl.safetensors', { architecture: 'sdxl' })

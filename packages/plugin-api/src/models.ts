@@ -76,8 +76,10 @@ export interface ModelEntry {
 export interface ModelHeader {
   /** Its words on itself by key, such as a GGUF file's `general.architecture`. */
   metadata: Record<string, string>
-  /** Each tensor's shape, outermost first as PyTorch has it. */
+  /** Each tensor's shape, outermost first as PyTorch has it; none where the header goes on in a way the app cannot read. */
   tensors: Map<string, number[]>
+  /** False when the file is shorter than its tensors take, as a copy or a download cut short leaves it. */
+  whole: boolean
 }
 
 /**
@@ -105,7 +107,8 @@ export interface ModelLibrary {
   list(): ModelEntry[]
   /**
    * The header of the model file at `path`, for telling more of a file than the library does, such as which variant of
-   * its family it is; null for one of another format, and rejects for a file that cannot be read.
+   * its family it is; null for one that is not of `format` or ends within its header, and rejects for a file that
+   * cannot be read.
    */
   header(path: string, format: ModelFormat): Promise<ModelHeader | null>
   /** The models of a kind, of an architecture, or both. */
