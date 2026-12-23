@@ -5,7 +5,7 @@
  * files cleaned out of `assets/` as unused, in batches, for 30 days.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { renameSync } from 'node:fs'
+import { createReadStream, renameSync } from 'node:fs'
 import { copyFile, mkdir, open, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { emptyDocument, type ProjectDocument } from '@picreation/core'
@@ -92,6 +92,20 @@ function mediaExtension(bytes: Uint8Array): string | null {
 
 /** An AI label, or what makes one of what tells a file apart (`aiLabel`). */
 type Label = string | ((id: string) => string)
+
+/** The type of the picture, video or sound `file` by how it starts, which its asset id ends in. */
+async function typeOf(file: string): Promise<string> {
+  const handle = await open(file)
+  const head = new Uint8Array(12)
+  try {
+    await handle.read(head, 0, head.length, 0)
+  } finally {
+    await handle.close()
+  }
+  const ext = mediaExtension(head)
+  if (!ext) throw new Error('引擎返回的文件格式无法打开')
+  return ext
+}
 
 /** The asset id a workflow's JSON `text` is kept under (`Project.putSource`): the SHA-256 of its UTF-8 bytes. */
 export const sourceId = (text: string): string => `${createHash('sha256').update(text).digest('hex')}.json`
@@ -288,15 +302,7 @@ export class Project {
    * new one of the start of the file's hash.
    */
   async putFile(file: string, label?: Label): Promise<string> {
-    const handle = await open(file)
-    const head = new Uint8Array(12)
-    try {
-      await handle.read(head, 0, head.length, 0)
-    } finally {
-      await handle.close()
-    }
-    const ext = mediaExtension(head)
-    if (!ext) throw new Error('引擎返回的文件格式无法打开')
+    const ext = await typeOf(file)
     const temp = join(this.dir, ASSETS, `${randomUUID()}.tmp`)
     const labelled = label !== undefined && (await this.#labelled(file, temp, label))
     const id = `${await sha256Of(labelled ? temp : file)}.${ext}`
@@ -325,6 +331,30 @@ export class Project {
       this.#warn(`kept a file without its AI label: ${error instanceof Error ? error.message : String(error)}`)
       return false
     }
+  }
+
+  /**
+   * Moves `file` in, a film that may be too large for the disk to hold twice; returns its asset id. When `signal` stops it
+   * before, nothing of it is here.
+   */
+  async takeFile(file: string, signal: AbortSignal): Promise<string> {
+    const ext = await typeOf(file)
+    const id = `${await sha256Of(file, signal)}.${ext}`
+    signal.throwIfAborted()
+    const path = join(this.dir, ASSETS, id)
+    if (await exists(path)) return id
+    await rename(file, path).catch(async (error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
+      // It is on another disk.
+      const temp = `${path}.${randomUUID()}.tmp`
+      try {
+        await writeFile(temp, createReadStream(file), { signal })
+        await rename(temp, path)
+      } finally {
+        await rm(temp, { force: true })
+      }
+    })
+    return id
   }
 
   /**

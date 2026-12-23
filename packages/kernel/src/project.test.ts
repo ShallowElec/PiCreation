@@ -1,20 +1,40 @@
 import { createHash } from 'node:crypto'
+import type * as FsPromises from 'node:fs/promises'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { stacked } from '@picreation/core'
 import sharp from 'sharp'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FORMAT } from './formats'
 import { fileSays } from './label/file'
 import { Project } from './project'
 import { aiLabel, labelledPicture } from './shared/aiLabel'
+
+/** The file that is on another disk than the project, and what stops its copy from there once a part of it is written. */
+const far = vi.hoisted(() => ({ file: '', stop: undefined as AbortController | undefined }))
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof FsPromises>()
+  return {
+    ...fs,
+    rename: (async (from, to) => {
+      if (from === far.file) throw Object.assign(new Error('EXDEV: cross-device link not permitted, rename'), { code: 'EXDEV' })
+      await fs.rename(from, to)
+    }) as typeof fs.rename,
+    writeFile: (async (to, data, options) => {
+      if (far.stop) await fs.writeFile(to, 'a part')
+      far.stop?.abort()
+      await fs.writeFile(to, data, options)
+    }) as typeof fs.writeFile,
+  }
+})
 
 let dir: string
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-project-'))
 })
 afterEach(async () => {
+  Object.assign(far, { file: '', stop: undefined })
   await rm(dir, { recursive: true, force: true })
 })
 
@@ -148,6 +168,38 @@ describe('Project', () => {
       const { path, warned } = await stored(bytes)
       expect(Buffer.compare(await readFile(path), bytes)).toBe(0)
       expect([...new Set(warned)]).toEqual(said)
+    })
+  })
+
+  describe('takes in a film', () => {
+    let project: Project
+    let film: string
+    const bytes = Uint8Array.of(0x1a, 0x45, 0xdf, 0xa3, ...Array<number>(12).fill(7))
+    const held = async () => [await readdir(join(dir, 'assets')), (await readdir(dir)).includes('film.webm')]
+    beforeEach(async () => {
+      project = await Project.open(dir, 'p', '0.1.0')
+      film = join(dir, 'film.webm')
+      await writeFile(film, bytes)
+    })
+
+    it('without holding it twice', async () => {
+      const id = await project.takeFile(film, new AbortController().signal)
+      expect(await held()).toEqual([[id], false])
+    })
+
+    it('from another disk', async () => {
+      far.file = film
+      const id = await project.takeFile(film, new AbortController().signal)
+      expect(await readdir(join(dir, 'assets'))).toEqual([id])
+      expect(await readFile(project.assetPath(id)!)).toEqual(Buffer.from(bytes))
+    })
+
+    it.each(['before it is moved', 'while it is copied from another disk'])('leaving nothing of it when it is stopped %s', async (when) => {
+      const stop = new AbortController()
+      if (when === 'before it is moved') stop.abort()
+      else Object.assign(far, { file: film, stop })
+      await expect(project.takeFile(film, stop.signal)).rejects.toThrow('aborted')
+      expect(await held()).toEqual([[], true])
     })
   })
 
