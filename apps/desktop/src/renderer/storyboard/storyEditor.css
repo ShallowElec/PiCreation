@@ -905,6 +905,14 @@
   line-height: 1.62;
 }
 
+/* The words stand beside their picture here, in a column the panel narrows: all of them show, up to eight lines. */
+.board-row .shot-text-input {
+  field-sizing: content;
+  min-height: 2lh;
+  max-height: 8lh;
+  resize: none;
+}
+
 .shot-text-input:focus {
   background: oklch(0.2 0.009 64 / 0.75);
 }

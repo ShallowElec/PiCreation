@@ -75,6 +75,24 @@ test('做分镜 on an empty canvas opens 分镜 with one empty shot, whose 画�
   }
 })
 
+test('the 画面 of a shot in the list shows all its words, up to eight lines', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900))
+    await startOf(window).getByRole('button', { name: '做分镜', exact: true }).click()
+    const words = window.getByRole('main', { name: '分镜' }).getByLabel('画面')
+    const hidden = () => words.evaluate((field) => field.scrollHeight - field.clientHeight)
+    await words.fill('阿遥提着录音机跑向灯塔。'.repeat(9))
+    await expect.poll(hidden).toBe(0)
+    await words.fill('阿遥提着录音机跑向灯塔。'.repeat(60))
+    await expect.poll(hidden).toBeGreaterThan(0)
+    await leaveSaved(window)
+  } finally {
+    await app.close()
+  }
+})
+
 test('写剧本 on an empty canvas opens 剧本, which takes what is typed next after the words already there', async () => {
   const app = await launch()
   try {
