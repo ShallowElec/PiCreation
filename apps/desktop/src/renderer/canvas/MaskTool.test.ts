@@ -2,6 +2,7 @@ import { createElement } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
+import { endsInEdit } from '../unsaved'
 import { cancelGesture } from './gesture'
 import {
   BRUSH,
@@ -14,6 +15,7 @@ import {
   polygonMask,
   resizeBrush,
   sizeBrush,
+  useMaskTool,
 } from './MaskTool'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
@@ -57,6 +59,8 @@ it.each([
 })
 
 const none = () => undefined
+/** Resolves once the mask of the last stroke is packed and on its way into the project. */
+const packed = () => vi.waitFor(() => expect(api.storePicture).toHaveBeenCalled())
 
 it('reports a pending mask store and publishes its resulting asset only after that store finishes', async () => {
   const mask = `${'b'.repeat(64)}.png`
@@ -67,23 +71,86 @@ it('reports a pending mask store and publishes its resulting asset only after th
   const { page, pointer } = brush(onMask, onStoring)
   await pointer('pointerdown', 1, 2)
   await pointer('pointerup', 1, 2)
+  await packed()
   expect({ pending: onStoring.mock.calls.length, published: onMask.mock.calls }).toEqual({ pending: 1, published: [] })
   await page.settle(() => finish(mask))
   expect(onMask).toHaveBeenCalledExactlyOnceWith(mask, null)
 })
 
+it('says that a mask is too large where the memory left does not hold it', async () => {
+  vi.spyOn(api, 'storePicture').mockRejectedValue(new RangeError('Array buffer allocation failed'))
+  const onStoring = vi.fn()
+  const { pointer } = brush(none, onStoring)
+  await pointer('pointerdown', 1, 2)
+  await pointer('pointerup', 1, 2)
+  await expect(onStoring.mock.calls[0]![0]).rejects.toThrow('选区太大，内存不足')
+})
+
+/** The pictures the page loads from now on, in order, whose test says when each is there or failed. */
+function loads() {
+  const images: { src: string; onload(): void; onerror(): void }[] = []
+  const add = (img: (typeof images)[number]) => images.push(img)
+  vi.stubGlobal(
+    'Image',
+    class {
+      constructor() {
+        add(this as unknown as (typeof images)[number])
+      }
+    },
+  )
+  return images
+}
+
 it('does not bring back a mask cleared while its last stroke is being stored', async () => {
-  vi.stubGlobal('Image', class {})
+  const images = loads()
   const last = Promise.withResolvers<string>()
   vi.spyOn(api, 'storePicture').mockReturnValue(last.promise)
   const onMask = vi.fn()
   const { page, pointer, show } = brush(onMask)
   show(`${'b'.repeat(64)}.png`)
+  await page.settle(() => images[0]!.onload())
   await pointer('pointerdown', 1, 2)
   await pointer('pointerup', 1, 2)
+  await packed()
   show(null)
   await page.settle(() => last.resolve(`${'c'.repeat(64)}.png`))
   expect(onMask).not.toHaveBeenCalled()
+})
+
+it('takes no stroke before the mask of the step is drawn, which would be stored without it', async () => {
+  const images = loads()
+  const onStoring = vi.fn()
+  const { page, pointer, show, pictures } = brush(none, onStoring)
+  const press = async () => {
+    await pointer('pointerdown', 1, 2)
+    await pointer('pointerup', 1, 2)
+    return onStoring.mock.calls.length
+  }
+  show(`${'b'.repeat(64)}.png`)
+  const before = await press()
+  await page.settle(() => images[0]!.onload())
+  expect([before, pictures, await press()]).toEqual([0, images, 1])
+})
+
+it('draws a mask from elsewhere though something else is stored while it loads', async () => {
+  const images = loads()
+  const { page, show, pictures } = brush()
+  show(`${'b'.repeat(64)}.png`)
+  await page.settle(() => void endsInEdit({ name: '', card: 'p', place: 'p/s/mask', store: none as never }, Promise.resolve()))
+  await page.settle(() => images[0]!.onload())
+  expect(pictures).toEqual(images)
+})
+
+it('says that a mask did not load, and loads it again on the next press', async () => {
+  const images = loads()
+  const { page, pointer, show, pictures } = brush()
+  const strip = mount(createElement(() => useMaskTool().status?.text))
+  show(`${'b'.repeat(64)}.png`)
+  await page.settle(() => images[0]!.onerror())
+  expect(strip.text()).toBe('选区加载失败，点按图片重试')
+  await pointer('pointerdown', 1, 2)
+  await page.settle(() => images[1]!.onload())
+  expect([strip.text(), pictures, images[1]!.src]).toEqual(['', [images[1]], images[0]!.src])
 })
 
 it.each<[string, (tool: ReturnType<typeof brush>) => unknown]>([
@@ -121,6 +188,8 @@ function brush(onMask: (mask: string) => void = none, onStoring: (file: Promise<
   const strokes: { from: number[]; to: number[]; colour: string; radius?: number }[] = []
   /** What the canvas is told to hold again, by `putImageData`: the pixels it gave back, named by when it gave them. */
   const restored: string[] = []
+  /** The pictures drawn on it. */
+  const pictures: unknown[] = []
   let reads = 0
   const context = {
     strokeStyle: '',
@@ -132,6 +201,7 @@ function brush(onMask: (mask: string) => void = none, onStoring: (file: Promise<
     stroke: none,
     getImageData: () => ({ name: `read ${++reads}`, data: new Uint8ClampedArray(64), width: 4, height: 4 }),
     putImageData: ({ name }: { name: string }) => void restored.push(name),
+    drawImage: (picture: unknown) => void pictures.push(picture),
     moveTo: (x: number, y: number) => strokes.push({ from: [x, y], to: [], colour: context.strokeStyle }),
     lineTo: (x: number, y: number) => void (strokes.at(-1)!.to = [x, y]),
   }
@@ -146,7 +216,7 @@ function brush(onMask: (mask: string) => void = none, onStoring: (file: Promise<
   const pointer = (type: string, id: number, at: number, altKey = false) =>
     page.fire(type, 'mask-tool', { button: 0, buttons: 1, pointerId: id, clientX: at, clientY: at, altKey })
   const erase = (on: boolean) => eraseMask(on)
-  return { page, strokes, restored, pointer, erase, show }
+  return { page, strokes, restored, pictures, pointer, erase, show }
 }
 
 it('a press without a drag paints a disc as wide as the brush', async () => {
@@ -158,13 +228,13 @@ it('a press without a drag paints a disc as wide as the brush', async () => {
 })
 
 it('a stroke Escape cancels is rubbed out and never stored', async () => {
-  const onMask = vi.fn()
-  const { page, restored, pointer } = brush(onMask)
+  const onStoring = vi.fn()
+  const { page, restored, pointer } = brush(none, onStoring)
   await pointer('pointerdown', 1, 1)
   await pointer('pointermove', 1, 2)
   await page.settle(() => void cancelGesture())
   await pointer('pointerup', 1, 2)
-  expect({ restored, stored: onMask.mock.calls }).toEqual({ restored: ['read 1'], stored: [] })
+  expect({ restored, stored: onStoring.mock.calls }).toEqual({ restored: ['read 1'], stored: [] })
 })
 
 it('a stroke the pointer was taken from leaves no point behind: the next press paints only where it is', async () => {

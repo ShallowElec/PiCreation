@@ -172,11 +172,13 @@ function endObject(object: RefObject<Selecting | null>): void {
   dropSearch()
 }
 
-/** Stores mask `pixels` in the project as a PNG, until `over`; its asset id. */
-async function store(pixels: ImageData, over: AbortSignal): Promise<string> {
+/** Stores the mask whose pixels `read` gives in the project as a PNG, until `over`; its asset id. */
+async function store(read: () => ImageData, over: AbortSignal): Promise<string> {
   try {
-    return await api.storePicture(await maskPng(pixels), over)
+    return await api.storePicture(await maskPng(read()), over)
   } catch (error) {
+    // What a canvas or an array too large for the memory left throws.
+    if (error instanceof RangeError) throw new Error('选区太大，内存不足', { cause: error })
     // The panel and the header say why while it waits to be stored again. What 「详情」 opens goes in 日志 too.
     const { detail } = act.wordsOf(error)
     if (!over.aborted && detail !== undefined) act.logPage('mask', detail, 'warn')
@@ -192,7 +194,7 @@ export async function invertMask(mask: string | null, width: number, height: num
     out.data.fill(255 - data[i]!, i, i + 3)
     out.data[i + 3] = 255
   }
-  return store(out, new AbortController().signal)
+  return store(() => out, new AbortController().signal)
 }
 
 /**
@@ -239,6 +241,8 @@ export function MaskTool({
    */
   const stored = useRef<string | null>(null)
   const drawn = useRef('')
+  /** A mask from elsewhere until it is drawn, or `failed` to load: a stroke painted before would be stored without it. */
+  const loading = useRef<{ failed: boolean } | null>(null)
   const [isStoring, isUnstored] = [useIsStoring(file), useUnstored(file) !== undefined]
   /** Takes back the upload of the mask stored last: one ending after a later one would put back an older mask, or may never end. */
   const storing = useRef<AbortController | null>(null)
@@ -255,6 +259,24 @@ export function MaskTool({
   const ending = useRef<() => void>(() => undefined)
   const context = () => canvas.current?.getContext('2d', { willReadFrequently: true })
 
+  /** Draws mask `asset` once it has loaded, unless another is to be drawn by then. */
+  const load = (asset: string) => {
+    const img = new Image()
+    const now = { failed: false }
+    loading.current = now
+    img.onload = () => {
+      const el = canvas.current
+      if (loading.current !== now || !el) return
+      loading.current = null
+      el.getContext('2d')?.drawImage(img, 0, 0, el.width, el.height)
+    }
+    img.onerror = () => {
+      if (loading.current !== now || !canvas.current) return
+      now.failed = true
+      update({ status: { text: '选区加载失败，点按图片重试', bad: true } })
+    }
+    img.src = assetUrl(asset)
+  }
   // A mask from elsewhere (an undo, 清除 or 反选) is drawn afresh, and ends the object being selected.
   useLayoutEffect(() => {
     const size = `${width}×${height}`
@@ -266,18 +288,12 @@ export function MaskTool({
     drawn.current = size
     endObject(object)
     setPicked(null)
-    const ctx = canvas.current?.getContext('2d', { willReadFrequently: true })
+    loading.current = null
+    const ctx = context()
     if (!ctx) return
     ctx.fillStyle = '#000'
     ctx.fillRect(0, 0, width, height)
-    if (!mask) return
-    let current = true
-    const img = new Image()
-    img.onload = () => current && ctx.drawImage(img, 0, 0, width, height)
-    img.src = assetUrl(mask)
-    return () => {
-      current = false
-    }
+    if (mask) load(mask)
   }, [mask, width, height, isStoring, isUnstored])
   useEffect(() => {
     endObject(object)
@@ -294,7 +310,7 @@ export function MaskTool({
     const { signal } = storing.current
     const seen = stored.current
     try {
-      const asset = await store(el.getContext('2d')!.getImageData(0, 0, el.width, el.height), signal)
+      const asset = await store(() => el.getContext('2d')!.getImageData(0, 0, el.width, el.height), signal)
       if (signal.aborted) return
       stored.current = asset
       latest.current(asset, seen)
@@ -422,6 +438,13 @@ export function MaskTool({
       onPointerDown={(e) => {
         if (e.button !== 0) return
         e.stopPropagation()
+        if (loading.current) {
+          if (loading.current.failed && mask) {
+            dropSearch()
+            load(mask)
+          }
+          return
+        }
         if (mode === 'object') return pick(e)
         endObject(object)
         setPicked(null)

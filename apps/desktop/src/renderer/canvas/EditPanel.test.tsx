@@ -457,8 +457,17 @@ it.each([
   expect(vi.mocked(api.runSteps)).toHaveBeenCalledTimes(runs)
 })
 
+/** A picture the page loads, which is there at once. */
+class LoadedImage {
+  onload = () => undefined
+  decode = () => Promise.resolve()
+  set src(_: string) {
+    queueMicrotask(() => this.onload())
+  }
+}
+
 it('keeps every stroke painted while the project’s answers to the strokes before it are late', async () => {
-  vi.stubGlobal('Image', class {})
+  vi.stubGlobal('Image', LoadedImage)
   const { page, store, at } = await open({ steps: [], state: null, data: MARKED })
   const { execute, step } = kernelOf(store)
   const put = execute.getMockImplementation()!
@@ -496,7 +505,7 @@ it('keeps every stroke painted while the project’s answers to the strokes befo
  * masks of them, in order.
  */
 async function painting(of?: Step) {
-  vi.stubGlobal('Image', class {})
+  vi.stubGlobal('Image', LoadedImage)
   const models = [{ id: 'm', name: 'M', backend: 'one', tiers: [], capabilities: ['segment'] }]
   const opened = await open({ ...(of ? { steps: [of], hand: true } : { steps: [], state: null }), data: MARKED, models })
   const { page, store, at } = opened
@@ -563,12 +572,6 @@ async function finding() {
   const { page, tool } = opened
   const looking = Promise.withResolvers<string>()
   vi.spyOn(api, 'selectObject').mockReturnValue(looking.promise)
-  vi.stubGlobal(
-    'Image',
-    class {
-      decode = () => Promise.resolve()
-    },
-  )
   vi.stubGlobal('ImageData', class {})
   onTestFinished(() => chooseMaskMode('brush'))
   await page.click('选择对象')
