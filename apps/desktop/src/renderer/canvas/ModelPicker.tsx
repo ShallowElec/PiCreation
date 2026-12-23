@@ -24,6 +24,7 @@ import {
 } from '@picreation/kernel/shared/image'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { entryOf, type LibraryEntry } from '@picreation/kernel/shared/models'
+import { isFile } from '@picreation/kernel/shared/readiness'
 import {
   engineState,
   disconnectedMachine,
@@ -215,7 +216,8 @@ interface Row {
 
 /**
  * Why a row's model cannot run now, as a state of the app's set and why, with the plugin whose engine or key it is;
- * `lacking` when its backend lists things it still lacks, `why` being the first.
+ * `lacking` when its backend lists things it still lacks, `why` being the first, or, for a file, whose parts no engine
+ * is set up with, all of them and where to get them.
  */
 interface RowBlocker {
   state: 'unsupported' | 'uninstalled' | 'stopped' | 'key' | 'invalidKey' | 'pending' | 'denied' | 'disconnected' | 'lacking'
@@ -235,8 +237,9 @@ function rowBlocker(info: BackendInfo, envs: readonly EnvInfo[], row: Row): RowB
   if (b) return { ...b, state: b.state === 'elsewhere' ? 'unsupported' : b.refused ? 'invalidKey' : b.state }
   const [first] = row.model.lacking ?? []
   if (first === undefined) return null
+  if (isFile(row.model) && row.model.note) return { state: 'lacking', why: row.model.note }
   const plugin = info.backends.find((x) => x.id === row.model.backend)?.plugin
-  return { state: 'lacking', why: first, ...(plugin === undefined ? {} : { plugin }) }
+  return { state: 'lacking', why: `缺少：${first}`, ...(plugin === undefined ? {} : { plugin }) }
 }
 
 /** The models that can make what `recipe` makes, each once, as `info` lists them: its entry where it runs first. */
@@ -450,7 +453,7 @@ function ModelRow({
   onMachine(machine: string): void
 }) {
   const { model, places, drops, inputIssue } = row
-  const tip = !blocker ? undefined : blocker.state === 'lacking' ? `缺少：${blocker.why}` : blockedTip(blocker.state, blocker.why)
+  const tip = !blocker ? undefined : blocker.state === 'lacking' ? blocker.why : blockedTip(blocker.state, blocker.why)
   // A platform the last check did not reach may answer now, so its model stays a choice that says it may not.
   const away = blocker ? undefined : modelUnreached(info, model.id)
   // A place whose key is missing or refused runs nothing, so it is no place to count.

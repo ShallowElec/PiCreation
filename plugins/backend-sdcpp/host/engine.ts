@@ -22,6 +22,7 @@ import type {
   LibraryItem,
   LibraryState,
   LogLevel,
+  OfferedFile,
   PluginServices,
   ProcessService,
   Supervised,
@@ -142,7 +143,8 @@ export interface Engine {
 
 /**
  * The engine builds as library items: one per build this machine has, the recommended one marked. What is installed is
- * read from disk and what downloads from the queue, so both carry on through a restart; the build in use is kept in
+ * read from disk and what downloads from the queue, and a build is installed once its archive is there, whether it was
+ * asked for here or came with a model, so all of it carries on through a restart; the build in use is kept in
  * `engine/engine.json`.
  */
 export class Engines implements Library {
@@ -170,7 +172,11 @@ export class Engines implements Library {
     this.#active = await this.#saved()
     await rm(join(this.#root, '.staging'), { recursive: true, force: true })
     await this.#read()
-    this.#hooks.downloads.onProgress(() => this.#changed())
+    this.#hooks.downloads.onProgress((download) => {
+      this.#changed()
+      if (download.state === 'done') void this.#install()
+    })
+    void this.#install()
     // Without the GPUs' answer nothing is marked recommended; the builds can still be installed.
     void this.#hooks.devices().then(
       (devices) => {
@@ -203,6 +209,13 @@ export class Engines implements Library {
     if (active === undefined || typeof active === 'string') return active
     this.#hooks.log(`${file} names no engine folder, so no engine is in use`, 'warn')
     return undefined
+  }
+
+  /** The build this machine is to have, as a file of a model's download; none until its GPUs answer, or where none runs. */
+  needed(): OfferedFile | undefined {
+    const variant = this.#recommended
+    const asset = variant && this.#offered[variant]
+    return asset ? { ...this.#request(variant, asset), has: () => !!this.engine() || this.#unpacking.size > 0 } : undefined
   }
 
   /** The engine in use, when it is installed. */
@@ -281,40 +294,52 @@ export class Engines implements Library {
     await this.#hooks.engineChanged()
   }
 
-  download(id: string): void {
-    this.#failed.delete(id)
-    void this.#install(id.slice('engine:'.length) as Variant)
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error)
-        this.#hooks.log(`install of ${id} failed: ${message}`, 'error')
-        this.#failed.set(id, message)
-      })
-      .finally(() => this.#changed())
-    this.#changed()
-  }
-
-  async #install(variant: Variant): Promise<void> {
-    const asset = this.#offered[variant]
-    if (!asset) throw new Error('这台电脑上没有这个版本')
-    const tag = this.#release.tag
-    // The queue checks the archive against its SHA-256 and deletes it when it does not match.
-    const download = await this.#hooks.downloads.enqueue({
+  #request(variant: Variant, asset: Asset): OfferedFile {
+    const { tag } = this.#release
+    return {
       urls: [urlOf(tag, asset)],
       file: `engine/.downloads/${asset.name}`,
       into: 'data',
       name: `stable-diffusion.cpp ${tag}（${VARIANTS[variant].name}）`,
       size: asset.size,
       sha256: asset.sha256,
-    })
-    const done = await this.#hooks.downloads.finished(download).then(
-      () => true,
-      () => false,
-    )
-    // A download that failed or was cancelled says so in the queue.
-    if (!done) return
-    this.#unpacking.add(variant)
-    this.#changed()
-    const dir = `${tag}-${variant}`
+    }
+  }
+
+  download(id: string): void {
+    const variant = id.slice('engine:'.length) as Variant
+    const asset = this.#offered[variant]
+    if (!asset) return
+    this.#failed.delete(id)
+    // A download that fails says so in the queue.
+    void this.#hooks.downloads
+      .enqueue(this.#request(variant, asset))
+      .catch((error: unknown) => this.#fail(variant, error))
+      .finally(() => this.#changed())
+  }
+
+  #fail(variant: Variant, error: unknown): void {
+    const message = error instanceof Error ? error.message : String(error)
+    this.#hooks.log(`install of engine:${variant} failed: ${message}`, 'error')
+    this.#failed.set(`engine:${variant}`, message)
+  }
+
+  /** Installs every build whose archive is there: the queue gives a file its name once it is whole and its SHA-256 right. */
+  async #install(): Promise<void> {
+    for (const [variant, asset] of Object.entries(this.#offered) as [Variant, Asset][]) {
+      if (!(await exists(this.#archiveOf(asset))) || this.#unpacking.has(variant)) continue
+      this.#unpacking.add(variant)
+      this.#failed.delete(`engine:${variant}`)
+      this.#changed()
+      await this.#unpack(variant, asset)
+        .catch((error: unknown) => this.#fail(variant, error))
+        .finally(() => this.#unpacking.delete(variant))
+      this.#changed()
+    }
+  }
+
+  async #unpack(variant: Variant, asset: Asset): Promise<void> {
+    const dir = `${this.#release.tag}-${variant}`
     const staging = join(this.#root, '.staging', dir)
     try {
       await rm(staging, { recursive: true, force: true })
@@ -327,7 +352,6 @@ export class Engines implements Library {
       await rm(this.#archiveOf(asset), { force: true })
     } finally {
       await rm(staging, { recursive: true, force: true })
-      this.#unpacking.delete(variant)
     }
     const older = this.#installed.filter((e) => e.variant === variant && e.dir !== dir)
     await this.#read()

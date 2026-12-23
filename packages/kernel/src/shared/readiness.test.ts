@@ -77,6 +77,11 @@ const lacks: Offering = {
   models: [{ id: 'local:base', name: 'Base', tiers: [], backend: 'local', lacking: [KJ, UMT5] }],
   backends: [{ id: 'local', offers: nothing }],
 }
+/** `local:base` as the file `known` says, listed as lacking its text encoder. */
+const lacksPart = (known: { file: string } | { sha256: string }): Offering => ({
+  ...lacks,
+  models: [{ id: 'local:base', name: 'Base', tiers: [], backend: 'local', capabilities: [], lacking: ['Qwen3 4B'], ...known }],
+})
 
 describe('readiness', () => {
   it.each<[string, Recipe, Offering, Provenance | undefined, Plugin[], Readiness]>([
@@ -250,6 +255,22 @@ describe('readiness', () => {
           { kind: 'engine', what: UMT5, backend: 'local' },
         ],
       },
+    ],
+    [
+      'that what a model file lacks is a file too',
+      recipe({}),
+      lacksPart({ file: '/models/base.gguf' }),
+      undefined,
+      plugins,
+      { needs: [{ kind: 'engine', what: 'Qwen3 4B', backend: 'local', file: true }] },
+    ],
+    [
+      'that what a worker’s model file lacks is a file too, known here by its hash alone',
+      recipe({}),
+      lacksPart({ sha256: REMOTE }),
+      undefined,
+      plugins,
+      { needs: [{ kind: 'engine', what: 'Qwen3 4B', backend: 'local', file: true }] },
     ],
   ])('says %s', (_, r, offering, provenance, on, expected) => {
     expect(readiness(r, offering, library, on, provenance)).toEqual(expected)

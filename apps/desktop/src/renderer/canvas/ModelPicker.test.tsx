@@ -228,6 +228,25 @@ it('a model its engine lists as lacking things is folded away, counting them, wi
   })
 })
 
+it('a model file that lacks parts says all of them and where to get them, with no link to its engine', async () => {
+  const info = offeredBy({})
+  const note = '缺少 Qwen3 4B：在「模型库」中下载或导入'
+  const klein = {
+    id: 'k',
+    name: 'klein',
+    backend: 'b',
+    tiers: [''],
+    capabilities: ['text-to-image'],
+    file: '/k',
+    note,
+    lacking: ['Qwen3 4B'],
+  }
+  const page = modelMenu({ ...info, models: [...info.models, klein] } as BackendInfo, 'm')
+  await page.click('显示不可用的 1 个')
+  const row = page.tagged('button').find((b) => b['aria-label'] === 'klein')
+  expect({ tip: row?.['data-tip'], linked: page.said().includes('去引擎与平台') }).toEqual({ tip: note, linked: false })
+})
+
 it('a search finds a model that cannot run, greyed with its state, not 没有找到', async () => {
   const info = offeredBy({ cloud: true, missing: 'API 密钥' })
   const second = { id: 'n', name: 'Nimbus', backend: 'c', tiers: [''], capabilities: ['text-to-image'] }

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { localProcesses } from '@picreation/kernel/testing'
 import type { DownloadInfo, DownloadQueue, GpuDevice } from '@picreation/plugin-api'
 import { Engines, recommend, RELEASE, supervise, type Variant } from './engine.ts'
@@ -45,6 +45,7 @@ afterEach(async () => {
 /** A queue that downloads from `files` (by name) and, as the app's does, fails a file whose SHA-256 does not match. */
 function fakeQueue(dataDir: string, files: Record<string, string>): DownloadQueue {
   const downloads: (DownloadInfo & { done: Promise<void> })[] = []
+  const listeners = new Set<(download: DownloadInfo) => void>()
   return {
     enqueue: async (request) => {
       const file = join(dataDir, request.file)
@@ -70,19 +71,29 @@ function fakeQueue(dataDir: string, files: Record<string, string>): DownloadQueu
         await copyFile(source, file)
         info.state = 'done'
       })()
-      done.catch(() => {})
+      const heard = () => listeners.forEach((listener) => listener(info))
+      done.then(heard, heard)
       downloads.push(Object.assign(info, { done }))
       return info.id
     },
     finished: (id) => downloads.find((d) => d.id === id)!.done,
     list: () => downloads,
-    onProgress: () => () => {},
+    onProgress: (listener) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
     cancel: () => {},
   }
 }
 
-/** An engine library over a release with one CPU build: an archive holding the fake sd-server, listed with `sha256`. */
-async function setUp(sha256?: string) {
+/**
+ * An engine library over a release with one CPU build, an archive holding the fake sd-server, once it installed that or
+ * failed to: listed with `sha256`, `got` by a download asked for before the app started when true, else by what it does.
+ */
+async function setUp(
+  sha256?: string,
+  got: true | ((engines: Engines, queue: DownloadQueue) => void) = (engines) => engines.download('engine:cpu'),
+) {
   const root = await mkdtemp(join(tmpdir(), 'sdcpp-'))
   dirs.push(root)
   await mkdir(join(root, 'build'))
@@ -99,11 +110,16 @@ async function setUp(sha256?: string) {
     },
   }
   const dataDir = join(root, 'data')
+  if (got === true) {
+    await mkdir(join(dataDir, 'engine', '.downloads'), { recursive: true })
+    await copyFile(archive, join(dataDir, 'engine', '.downloads', 'sd-cpu.tar.gz'))
+  }
   let changed = 0
+  const queue = fakeQueue(dataDir, { 'sd-cpu.tar.gz': archive })
   const engines = new Engines(
     dataDir,
     {
-      downloads: fakeQueue(dataDir, { 'sd-cpu.tar.gz': archive }),
+      downloads: queue,
       archive: { extract: async (file, into) => void (await sh('tar', ['-xzf', file, '-C', into])) },
       devices: async () => [],
       engineChanged: async () => void changed++,
@@ -119,13 +135,17 @@ async function setUp(sha256?: string) {
       if (state === 'installed' || state === 'failed') resolve()
     }),
   )
-  engines.download('engine:cpu')
+  if (got !== true) got(engines, queue)
   await settled
   return { root, engines, changed: () => changed }
 }
 
-it('installs a build once the queue has its archive and makes it the engine in use', async () => {
-  const { engines, changed } = await setUp()
+it.each<[string, Parameters<typeof setUp>[1]]>([
+  ['it was asked for', undefined],
+  ['a model that needs an engine was', (engines, queue) => void vi.waitFor(() => queue.enqueue(engines.needed()!))],
+  ['it was, and the app stopped before unpacking it', true],
+])('installs a build once its archive is there and makes it the engine in use, when %s', async (_, got) => {
+  const { engines, changed } = await setUp(undefined, got)
   expect(engines.state().items).toEqual([
     expect.objectContaining({ id: 'engine:cpu', state: 'installed', active: true, recommended: true }),
   ])

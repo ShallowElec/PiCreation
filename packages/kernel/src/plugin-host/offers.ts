@@ -42,7 +42,7 @@ export function modelOffers({ models, downloads, dataDir, log }: OffersHost, lis
       return { state: 'downloading', size, progress: { fraction: Math.min(1, sum([...fetched.values()]) / size) } }
     }
     const missing = offer.files.filter((f) => !there(f))
-    if (!missing.length) return { state: 'installed', size: sizeOf(offer.files) }
+    if (!missing.length) return { state: 'installed', size: sizeOf(offer.files.filter((f) => f.into === 'models')) }
     const problem = refused.get(offer.id) ?? parts.find((d) => d.state === 'failed')?.problem
     return { size: sizeOf(missing), ...(problem ? { state: 'failed', problem } : { state: 'available' }) }
   }

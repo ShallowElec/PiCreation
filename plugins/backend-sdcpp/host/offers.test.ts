@@ -1,77 +1,119 @@
 import { join } from 'node:path'
 import { modelOffers } from '@picreation/kernel/testing'
 import { expect, it } from 'vitest'
-import type { DownloadInfo, DownloadRequest, GpuDevice, Library, ModelLibrary, PluginContext } from '@picreation/plugin-api'
+import type { DownloadInfo, DownloadRequest, GpuDevice, LibraryItem, ModelLibrary, OfferedFile } from '@picreation/plugin-api'
+import type { Engines } from './engine.ts'
 import { withOffers } from './offers.ts'
 
 const DIR = '/data/models'
+const GIB = 2 ** 30
+const ENGINE: OfferedFile = {
+  urls: ['https://example.com/sd.zip'],
+  file: 'engine/sd.zip',
+  into: 'data',
+  name: 'engine',
+  size: 40e6,
+  sha256: '',
+}
+const KLEIN = 'model:flux2-klein-4b'
 
-/** The plugin's library over no engine builds, on a machine with `devices` and a queue that keeps what it is asked. */
-function library(devices: GpuDevice[] = []) {
+interface Machine {
+  devices?: GpuDevice[] | undefined
+  /** Whether an engine is installed; none can be where it is null. */
+  engine?: boolean | null
+  /** How the engine's build stands. */
+  build?: Partial<LibraryItem>
+  /** What the plugin found in the model library. */
+  has?: string[]
+}
+
+/** The plugin's library on a machine, with a queue that keeps what it is asked. */
+async function library({ devices, engine = false, build = {}, has = [] }: Machine = {}) {
   const asked: DownloadRequest[] = []
   const queue: DownloadInfo[] = []
-  const models = { dir: DIR, list: () => [], onChange: () => () => {} }
   const downloads = {
     enqueue: async (request: DownloadRequest) => {
       asked.push(request)
-      queue.push({
-        ...request,
-        id: 'd1',
-        owner: 'sdcpp',
-        file: join(DIR, request.file),
-        group: request.group!.id,
-        state: 'running',
-        priority: 0,
-        bytes: 0,
-      })
-      return 'd1'
+      const at = { id: `d${asked.length}`, owner: 'sdcpp', file: join(DIR, request.file), group: request.group!.id }
+      queue.push({ name: request.name, ...at, state: 'running', priority: 0, bytes: 0 })
+      return at.id
     },
     list: () => queue,
     onProgress: () => () => {},
     cancel: () => {},
   }
-  const context = {
-    log: () => {},
-    gpu: { devices: () => Promise.resolve(devices) },
-    models: {
-      offers: (list: Parameters<ModelLibrary['offers']>[0]) => modelOffers({ dataDir: '/data', log: () => {}, models, downloads }, list),
-    },
-  } as unknown as PluginContext
-  const engines = { state: () => ({ items: [] }), onChange: () => () => {} } as unknown as Library
-  return { lib: withOffers(engines, context), asked }
+  const models = { dir: DIR, list: () => [], onChange: () => () => {} }
+  const host = { dataDir: '/data', log: () => {}, models, downloads }
+  const item = { id: 'engine:vulkan', kind: 'engine', name: 'engine', state: 'available', recommended: true, size: ENGINE.size, ...build }
+  const engines = {
+    state: () => ({ items: [item] }),
+    onChange: () => () => {},
+    needed: (): OfferedFile | undefined => (engine === null ? undefined : { ...ENGINE, has: () => engine }),
+  } as unknown as Engines
+  const gpus = Promise.resolve(devices)
+  const lib = withOffers(engines, { offers: (list) => modelOffers(host, list) } as ModelLibrary, gpus, {
+    has: (name) => has.includes(name),
+    onChange: () => () => {},
+  })
+  await gpus
+  return { asked, lib, item: (id: string) => lib.state().items.find((i) => i.id === id) }
 }
 
-const RTX: GpuDevice = {
-  index: 0,
-  name: 'RTX 4090',
-  vendor: 'nvidia',
-  driver: '580.95.05',
-  computeCapability: '8.9',
-  totalBytes: 24 * 2 ** 30,
-}
+const card = (gib: number): GpuDevice => ({ index: 0, name: 'RTX 4090', vendor: 'nvidia', driver: '580.95.05', totalBytes: gib * GIB })
+const mac = (gib: number): GpuDevice => ({ index: 0, name: 'Apple M4', vendor: 'apple', totalBytes: gib * GIB, unified: true })
 
-it.each([
+it.each<[string, string, GpuDevice[], boolean]>([
   ['recommends', 'without a GPU', [], true],
-  ['recommends', 'beside a GPU that shares the system memory', [{ ...RTX, unified: true }], true],
-  ['recommends', 'beside an NVIDIA GPU with less memory of its own than a starter plan needs', [{ ...RTX, totalBytes: 4 * 2 ** 30 }], true],
+  ['recommends', 'whose GPU shares the system memory', [mac(24)], true],
+  ['recommends', 'with an NVIDIA GPU of less memory than a starter plan needs', [card(4)], true],
   // A card sold as 6 GB reports a little less.
-  ['does not recommend', 'beside an NVIDIA GPU with the 6 GB a starter plan needs', [{ ...RTX, totalBytes: 6070 * 2 ** 20 }], false],
-  ['does not recommend', 'beside an NVIDIA GPU with more memory of its own', [RTX], false],
-])('%s its model to start with on a machine %s', async (_, _machine, devices: GpuDevice[], recommended) => {
-  const { lib } = library(devices)
-  await Promise.resolve()
-  expect(lib.state().items[0]?.recommended ?? false).toBe(recommended)
+  ['does not recommend', 'with an NVIDIA GPU of the 6 GB a starter plan needs', [card(5.93)], false],
+  ['does not recommend', 'with an NVIDIA GPU of more memory', [card(24)], false],
+])('%s Stable Diffusion 1.5 to start with on a machine %s', async (_, _machine, devices, recommended) => {
+  const { item } = await library({ devices })
+  expect(item('model:sd15-q8')?.recommended ?? false).toBe(recommended)
 })
 
-it('downloads Stable Diffusion 1.5 into the model library as the family it is, which its file does not say there', async () => {
-  const { lib, asked } = library()
-  lib.download('model:sd15-q8')
-  expect(asked).toEqual([
-    expect.objectContaining({
-      urls: [expect.stringMatching(/^https:\/\/huggingface\.co\/second-state\/.+\/resolve\/[0-9a-f]{40}\/.+-Q8_0\.gguf$/)],
-      into: 'models',
-      model: expect.objectContaining({ kind: 'model', architecture: 'sd1' }),
-    }),
-  ])
-  expect(lib.state().items[0]).toMatchObject({ state: 'downloading' })
+it.each<[string, string, Machine, boolean]>([
+  ['offers', 'with a card of 6 GB', { devices: [card(5.93)] }, true],
+  ['offers', 'with an AMD card of 8 GB', { devices: [{ index: 0, name: 'RX 7600', vendor: 'other', totalBytes: 8 * GIB }] }, true],
+  ['offers', 'with an Apple chip and 16 GB', { devices: [mac(16)] }, true],
+  ['offers', 'whose driver does not answer', {}, true],
+  ['does not offer', 'with a card of 4 GB', { devices: [card(4)] }, false],
+  ['does not offer', 'with an Apple chip and 8 GB', { devices: [mac(8)] }, false],
+  ['does not offer', 'without a card', { devices: [] }, false],
+  ['does not offer', 'no build of the engine runs on', { devices: [card(24)], engine: null }, false],
+])('%s FLUX.2 klein 4B on a machine %s', async (_, _machine, machine, offered) => {
+  expect(!!(await library(machine)).item(KLEIN)).toBe(offered)
+})
+
+it.each<[string, Machine, string[], number]>([
+  ['with its parts and the engine', {}, ['FLUX.2 klein 4B', 'Qwen3 4B', 'Flux.2 VAE', 'engine'], 5_247_178_964],
+  ['without the engine where one is installed', { engine: true }, ['FLUX.2 klein 4B', 'Qwen3 4B', 'Flux.2 VAE'], 5_207_178_964],
+  ['without the parts the model library has', { engine: true, has: ['Qwen3 4B', 'Flux.2 VAE'] }, ['FLUX.2 klein 4B'], 2_460_378_560],
+])('downloads FLUX.2 klein 4B as one, %s', async (_, machine, names, size) => {
+  const { lib, item, asked } = await library({ devices: [card(8)], ...machine })
+  expect(item(KLEIN)).toMatchObject({ state: 'available', size, licence: { commercial: true } })
+  lib.download(KLEIN)
+  await expect.poll(() => asked.map((r) => r.name)).toEqual(names)
+  expect(new Set(asked.map((r) => r.group!.id)).size).toBe(1)
+})
+
+it.each([KLEIN, 'model:sd15-q8'])('fetches the files of %s from a commit, with their size and SHA-256', async (id) => {
+  const { lib, asked } = await library({ devices: [card(8)], engine: true })
+  lib.download(id)
+  await expect.poll(() => asked.at(-1)?.name).toMatch(/VAE|1\.5/)
+  for (const request of asked) {
+    expect(request.urls).toEqual([
+      expect.stringMatching(/^https:\/\/huggingface\.co\/[^/]+\/[^/]+\/resolve\/[0-9a-f]{40}\/[^/]+\.(gguf|safetensors)$/),
+    ])
+    expect(request).toMatchObject({ into: 'models', size: expect.any(Number), sha256: expect.stringMatching(/^[0-9a-f]{64}$/) })
+  }
+})
+
+it('says on FLUX.2 klein 4B why the engine it came with could not be installed, once that is all it lacks', async () => {
+  const has = ['flux2', 'Qwen3 4B', 'Flux.2 VAE']
+  const build = { state: 'failed', problem: '磁盘空间不足' } as const
+  expect((await library({ devices: [card(8)], has, build })).item(KLEIN)).toMatchObject(build)
+  expect((await library({ devices: [card(8)], build })).item(KLEIN)).toMatchObject({ state: 'available' })
 })

@@ -108,7 +108,8 @@ describe('the models sd-server runs', () => {
         imageInputs: { mode: 'references', maxImages: 4 },
         takes: ['prompt', 'seed', 'size'],
         limits: { pixels: { native: 2 ** 20, max: 2 ** 20 } },
-        note: 'Flux.2 · 1.0 GB · 缺少 Qwen3 4B、Flux.2 VAE',
+        lacking: ['Qwen3 4B', 'Flux.2 VAE'],
+        note: '缺少 Qwen3 4B、Flux.2 VAE：在「模型库」中下载或导入',
       }),
     ])
   })
@@ -158,7 +159,7 @@ describe('the models sd-server runs', () => {
 
   it('lists a model whose parts are not in the library, naming the parts it lacks', () => {
     const found = choicesFrom([FLUX, CLIP_L], HEADERS)
-    expect(found.models[0]!.note).toContain('缺少 T5-XXL、Flux VAE')
+    expect(found.models[0]).toMatchObject({ lacking: ['T5-XXL', 'Flux VAE'], note: expect.stringContaining('缺少 T5-XXL、Flux VAE') })
     expect(found.runs.get(FLUX.path)!.missing).toEqual(['T5-XXL', 'Flux VAE'])
   })
 

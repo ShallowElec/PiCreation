@@ -10,6 +10,7 @@ import { expect, it, vi } from 'vitest'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { machineCard } from '../chrome/settings/MachineBilling'
+import { OFFERED } from '../chrome/settings/Models'
 import { mount } from '../fakeDom'
 import { awaitStart } from '../firstRun/start'
 import type { StartAsk } from '../firstRun/paths'
@@ -807,6 +808,20 @@ it('a card on a model its engine lists as lacking two things counts both, names 
     ways,
     place: store.state.place,
   }).toEqual({ rows: [true, true], ways: ['去引擎与平台', '去引擎与平台'], place: { ...placeAt('engine', 'p'), from: CANVAS } })
+})
+
+it('a card on a model file that lacks a part leads to where the 模型库 gets it', async () => {
+  const store = firstRun()
+  const backend = reported(true)
+  const klein = { ...model('klein', 'local'), file: '/models/klein.gguf', lacking: ['Qwen3 4B'] }
+  const listed = { ...backend, models: [...backend.models, klein] } as BackendInfo
+  const recipe = { ...defaultRecipe({ model: '', tier: 'high', width: 1024, height: 1024, count: 1 }, listed), model: 'klein' }
+  const params = { name: '雨夜', recipe, results: [], current: 0, size: 260 }
+  store.set({ backend: listed, doc: { nodes: { n: { id: 'n', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} } })
+  const page = await lacksOpen(store)
+  expect(page.text()).toContain('缺少：Qwen3 4B')
+  await page.click('去模型库')
+  expect(store.state.place).toEqual({ ...OFFERED, from: CANVAS })
 })
 
 it('a row of what a model lacks shows the model’s note on hover, as on a ComfyUI of the user’s own', async () => {

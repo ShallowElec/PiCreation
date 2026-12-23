@@ -37,6 +37,7 @@ import { addTriggers, dropTriggers, hasTrigger } from '@picreation/kernel/shared
 import * as act from '../actions'
 import { api } from '../bridge'
 import { useMachines } from '../chrome/settings/Machines'
+import { OFFERED } from '../chrome/settings/Models'
 import { PLUGIN_STATE } from '../chrome/settings/Plugins'
 import { Engine, Text } from '../icons'
 import { modelName, pickTier, priceText, runSeconds, tierName } from '../labels'
@@ -608,19 +609,30 @@ export function ModelWays({
  * while its engine, node packs or their model files are not set up, or lists as still lacking some: that engine in
  * the 引擎与平台, unfolded where its
  * node packs are. Never a download from the card, nor another model in its place, as the workflow is what the picture
- * is. It first closes the menu it is in (`close`), for the reasons SwapModel's ways do.
+ * is. What a model that is a `file` lacks is another file, had in the 获取模型 of the 模型库. It first closes the menu it
+ * is in (`close`), for the reasons SwapModel's ways do.
  */
-function EngineWay({ store, backend, close }: { store: Store; backend: string | undefined; close: () => void }) {
+function EngineWay({
+  store,
+  backend,
+  file,
+  close,
+}: {
+  store: Store
+  backend: string | undefined
+  file?: boolean | undefined
+  close: () => void
+}) {
   const plugin = useStore(store, (s) => s.backend.backends.find((b) => b.id === backend)?.plugin)
   return (
     <button
       className="link"
       onClick={() => {
         close()
-        jump(store, placeAt('engine', plugin))
+        jump(store, file ? OFFERED : placeAt('engine', plugin))
       }}
     >
-      去引擎与平台
+      {file ? '去模型库' : '去引擎与平台'}
     </button>
   )
 }
@@ -739,7 +751,7 @@ function NeedRow({
     ) : need.kind === 'field' ? (
       <RemovePart store={store} ids={pictures} part={need} close={close} />
     ) : need.kind === 'engine' ? (
-      <EngineWay store={store} backend={need.backend} close={close} />
+      <EngineWay store={store} backend={need.backend} file={need.file} close={close} />
     ) : need.here === 'offered' ? (
       link('使用本机文件', onUse)
     ) : engineSet !== undefined ? (

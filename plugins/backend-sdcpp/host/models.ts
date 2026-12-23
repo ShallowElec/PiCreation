@@ -302,6 +302,17 @@ export interface Found {
   models: ModelChoice[]
   /** By choice id. */
   runs: Map<string, Model>
+  /** What the library has of what a model runs with: the families of the models that run here, and the parts, by name. */
+  has: Set<string>
+}
+
+/** That a model runs only with the parts `missing`, and where they are had. */
+export const lacks = (missing: string[]) => `缺少 ${missing.join('、')}：在「模型库」中下载或导入`
+
+/** What a model of the library's family `id` asks for, in words, when the machine's `devices` are too small for it. */
+export function tooSmallFor(id: string, devices: GpuDevice[] | undefined): string | undefined {
+  const least = FAMILIES[id]?.least
+  return least && tooSmall(devices, least)
 }
 
 const READ: ReadonlySet<ModelKind> = new Set(['model', 'video', 'text-encoder', 'vae', 'other'])
@@ -331,7 +342,8 @@ function familyOf(m: ModelEntry, header: Header | undefined): { id?: string; fam
  * Without `devices`, as when a driver does not answer, none is too large.
  */
 export function choicesFrom(entries: ModelEntry[], headers: ReadonlyMap<string, Header> = new Map(), devices?: GpuDevice[]): Found {
-  const found: Found = { models: [], runs: new Map() }
+  const parts = new Map(Object.values(FAMILIES).flatMap((f) => f.parts.map((p) => [p, partOf(p, entries, headers)])))
+  const found: Found = { models: [], runs: new Map(), has: new Set([...parts].flatMap(([p, file]) => (file ? [p.name] : []))) }
   for (const m of entries) {
     const header = headers.get(m.path)
     const of = familyOf(m, header)
@@ -344,7 +356,7 @@ export function choicesFrom(entries: ModelEntry[], headers: ReadonlyMap<string, 
     const missing: string[] = []
     let bytes = m.size
     for (const part of unsupported ? [] : family.parts) {
-      const file = partOf(part, entries, headers)
+      const file = parts.get(part)
       if (!file) missing.push(part.name)
       else {
         args.push(part.option, file.path)
@@ -353,12 +365,15 @@ export function choicesFrom(entries: ModelEntry[], headers: ReadonlyMap<string, 
     }
     const { capabilities, imageInputs, takes, limits, steps, least } = family
     const needs = least && !unsupported ? tooSmall(devices, least) : undefined
-    const said = unsupported ? [`暂不支持 ${unsupported}`] : needs ? [needs] : missing.length ? [`缺少 ${missing.join('、')}`] : []
+    const lacking = !unsupported && !needs && missing.length > 0
+    const said = unsupported ? [`暂不支持 ${unsupported}`] : needs ? [needs] : []
+    if (id && !unsupported) found.has.add(id)
     found.models.push({
       id: m.path,
       name: m.card.name,
       tiers: ['standard'],
-      note: [family.name, gib(m.size), ...said].join(' · '),
+      note: lacking ? lacks(missing) : [family.name, gib(m.size), ...said].join(' · '),
+      ...(lacking ? { lacking: missing } : {}),
       file: m.path,
       ...(id ? { family: id } : {}),
       // One that does not run is listed for what it is, and no edit is to pick it as a model that can.
