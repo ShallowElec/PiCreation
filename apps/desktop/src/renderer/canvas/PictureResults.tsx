@@ -8,7 +8,7 @@ import { stillOf } from '@picreation/kernel/shared/image'
 import { choicesOf, isSame, type Size } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import { CountBadge } from '../ui/labels'
-import { maskIn } from './editPage'
+import { atOnce, maskIn } from './editPage'
 import { pixelsOf } from './MaskTool'
 import type { EditPage } from './hooks/useEditPage'
 
@@ -98,7 +98,8 @@ export function PictureResults({ page, mayEdit }: { page: EditPage; mayEdit: boo
         use: () => act.chooseVariant(node, link.step.id, r),
       }))
     : doc.results.map((r, at) => ({ r, on: at === doc.current, mask: null, use: () => act.setCurrent(node, at) })).reverse()
-  if (results.length < 2) return null
+  // What works at once has one result, the last: a strip would come and go over the sliders that are being moved.
+  if (results.length < 2 || (c && atOnce(c))) return null
   const choose = (i: number) => {
     const next = results[i]
     page.do.peek(null)

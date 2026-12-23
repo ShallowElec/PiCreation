@@ -506,7 +506,7 @@ it('choosing an older result restores that step’s variant, even when the origi
   const execute = executed()
   const step = paint({ text: '金色' })
   const [now, before] = [ran(step), ran(step, 'c')]
-  const { page } = await open({ outputs: { s: { ...now, variants: [now, before] } }, checks: [check()] })
+  const { page } = await open({ data: SEEDED, outputs: { s: { ...now, variants: [now, before] } }, checks: [check()] })
   await page.click('结果 2')
   expect(execute).toHaveBeenCalledWith({ command: 'image.chooseVariant', args: { id: 'p', step: 's', asset: before.asset } })
 })
@@ -518,9 +518,9 @@ it('of two results that are the same file, lights the one in use and chooses the
     return { ...result, made: { ...result.made, at } }
   }
   const [now, before] = [made('金色', 2), made('银色', 1)]
-  const { page } = await open({ outputs: { s: { ...now, variants: [now, before] } }, checks: [check()] })
+  const { page } = await open({ data: SEEDED, outputs: { s: { ...now, variants: [now, before] } }, checks: [check()] })
   const lit = page.tagged('button').filter((b) => String(b['aria-checked']) === 'true')
-  expect(lit.map((b) => b['aria-label'])).toEqual(['结果 1'])
+  expect(lit.flatMap((b) => b['aria-label'] ?? [])).toEqual(['结果 1'])
   await page.click('结果 2')
   expect(execute).toHaveBeenCalledWith({ command: 'image.chooseVariant', args: { id: 'p', step: 's', asset: before.asset, at: 1 } })
 })
@@ -548,6 +548,16 @@ it('stops no run by the end of the double click that started it', async () => {
   expect(stop).not.toHaveBeenCalled()
   await page.click('停止')
   expect(stop).toHaveBeenCalledOnce()
+})
+
+it('lists no results of a tool that works at once, whose strip would push the sliders down', async () => {
+  const step = paint({ text: '金色' })
+  const results = { ...ran(step), variants: [ran(step), ran(step, 'c')] }
+  const shown = async (data: object) => {
+    const { page } = await open({ steps: [step], data, outputs: { s: results }, checks: [check()] })
+    return page.said().includes('结果 2')
+  }
+  expect([await shown({}), await shown({ settings: { text: { type: 'text' }, seed: { type: 'seed' } } })]).toEqual([false, true])
 })
 
 it('lets a run held after a restart go on, or leave the queue', async () => {
