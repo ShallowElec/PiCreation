@@ -66,7 +66,7 @@ import type { Box, ModelOnBackend, Size } from './shared/steps'
 import type { Bitmap, Codec } from './edits'
 import { masked } from './masked'
 import type { PaidRequest, Platform } from './keptRuns'
-import type { PaidCall, Paying } from './paid'
+import type { PaidCall, Paying, Price } from './paid'
 import type { ProviderHealth } from './providerHealth'
 import type { RequestFolders } from './requestFolders'
 import { PluginGone } from './runs'
@@ -163,7 +163,7 @@ export interface GenerateHooks {
   /** Request `index` was handed to a machine or an engine that keeps its jobs; `state` finds it again. */
   submitted(index: number, state: JobState): void
   /** Follows request `index`, which may cost money at platform `to`; `request` is absent for the one `from` names. */
-  paid?(index: number, to: Platform, request?: GenerateRequest): PaidCall
+  paid?(index: number, to: Platform, request?: GenerateRequest, price?: Price): PaidCall
   /**
    * Takes what request `index` made, with the seed it used, before its files are deleted. A platform that tells no seed,
    * when none was sent, leaves it out: a made-up one would not make the picture again.
@@ -2076,7 +2076,7 @@ export class Backends {
                   )
               },
             },
-            collected ? () => collected : hooks.paid && ((to, r) => hooks.paid?.(i, to, r)),
+            collected ? () => collected : hooks.paid && ((to, r, price) => hooks.paid?.(i, to, r, price)),
           )
         } finally {
           clearInterval(ticking)
@@ -2157,14 +2157,21 @@ export class Backends {
    * hands it to the agent's model. One to a platform, which may cost money, is followed by what `pay` gives for it.
    */
   async #request(
-    { backend, catalog, calls, credentials }: Ready,
+    ready: Ready,
     request: GenerateRequest,
     call: Omit<Call, 'credentials' | 'paid'>,
-    pay?: (to: Platform, request: GenerateRequest) => PaidCall | undefined | ReturnType<Paying>,
+    pay?: (...asked: Parameters<Paying>) => PaidCall | undefined | ReturnType<Paying>,
   ): Promise<Made> {
+    const { backend, catalog, calls, credentials } = ready
     const declared = this.#declared.find((d) => d.id === backend)
     const record = declared?.generated ? this.#health?.record.bind(this.#health, declared.plugin, declared.version) : undefined
-    const paid = catalog.cloud && declared ? await pay?.(platform(declared, catalog), request) : undefined
+    // A check that cannot be made leaves the request without a price, which the budget is told of.
+    const price: Price = () =>
+      this.#checkPlan(ready, request).then(
+        ({ cost }) => cost,
+        () => undefined,
+      )
+    const paid = catalog.cloud && declared ? await pay?.(platform(declared, catalog), request, price) : undefined
     if (paid && 'made' in paid) return paid.made
     try {
       const state = paid?.state ?? call.state

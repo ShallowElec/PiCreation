@@ -12,7 +12,9 @@ import { explainIssues } from './issues'
  * fields and former ids, an imported recipe's model and plugin values, the request an export carries, and an engine's
  * page and editor. 0.7.2 adds a credential field's steps, a credential listener that the app waits for, the settings
  * a model takes and keeps fixed and whether its engine opens it, an imported model's name and what an import left
- * unread, and an exporter's recipe as text other tools read. 0.7.3 adds whether an importer keeps what it reads.
+ * unread, an exporter's recipe as text other tools read, and for what a request to a platform costs: the platform's page
+ * of jobs, a note before the request leaves and once it is over, how its job stands, and a run that is no longer watched
+ * though not cancelled. 0.7.3 adds whether an importer keeps what it reads.
  */
 export const API_VERSION = '0.7.3'
 

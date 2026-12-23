@@ -337,6 +337,31 @@ describe('SpendGate', () => {
     await expect(unbudgeted.run({ ...agent(['a']), actor: 'agent:other' as Actor }, allowance(1.5))).resolves.toEqual({})
   })
 
+  it.each<[string, SpendRequest, number | null, Partial<AskRequest>]>([
+    [
+      'the budget',
+      user(['a']),
+      100,
+      { title: '生成后可能超出预算', message: '队列中有 1 个待确认的任务价格未知，本项目的花费可能超出预算 ¥100.00。' },
+    ],
+    [
+      'what the agent that sent it was allowed',
+      agent(['a']),
+      null,
+      { message: '预计花费 ¥1.00。它还有待确认的任务价格未知，可能超出允许它花的额度。' },
+    ],
+  ])('asks about a run that fits %s while nobody knows the price of an open request', async (_, request, budget, words) => {
+    const { session, open } = project()
+    open.push({ origin: { actor: request.actor } })
+    const { spend, asked } = gate(session, budget, 'decline')
+    await expect(spend.run(request, allowance(100))).rejects.toMatchObject({ code: 'refused' })
+    const rows = [
+      { label: '待确认', cost: [], unpriced: true },
+      { label: '这次生成', cost: [yuan(1)] },
+    ]
+    expect(asked).toEqual([expect.objectContaining({ ...words, details: [{ type: 'costs', rows, total: [yuan(1)] }] })])
+  })
+
   it("counts nothing for a task under way on Google Colab, whatever its picture's own recipe costs", async () => {
     const { session, queued } = project([], 9)
     vi.spyOn(session.runs, 'states').mockReturnValue([{ node: 'b', state: 'queued', kind: 'generate', lane: COLAB_LANE }])

@@ -13,8 +13,11 @@ import { KernelError } from './shared/rpc'
 import { inputsOf, mapInputs } from './shared/calls/worker'
 import type { KeptRuns, PaidRequest, Platform } from './keptRuns'
 
+/** What the platform's plugin says a request would cost now; undefined when it has no price for it or cannot be asked. */
+export type Price = () => Promise<Cost | undefined>
+
 /** Follows one request to platform `to`, from before it leaves; asked for as `request` is ready to go. */
-export type Paying = (to: Platform, request: GenerateRequest) => Promise<PaidCall | Bought>
+export type Paying = (to: Platform, request: GenerateRequest, price: Price) => Promise<PaidCall | Bought>
 
 /** What a request made before, its files in the request's folder by now: it is not sent again. */
 interface Bought {
@@ -146,9 +149,17 @@ export class PaidRequests {
 
   /**
    * Follows `request` to platform `to` for the run `signal` cancels; with `known`, one that was sent before and whose job
-   * is collected. The record is written before the request leaves, and each change of it as it happens.
+   * is collected. The record is written before the request leaves, and each change of it as it happens. One whose plugin
+   * does not say what the request costs is put down at `price`.
    */
-  follow(about: About, to: Platform, request: GenerateRequest | undefined, signal: AbortSignal, known?: PaidRequest): Followed {
+  follow(
+    about: About,
+    to: Platform,
+    request: GenerateRequest | undefined,
+    signal: AbortSignal,
+    known?: PaidRequest,
+    price?: Price,
+  ): Followed {
     const id = known?.id ?? randomUUID()
     let record: PaidRequest | undefined
     // Unwatched, it runs on for the next opening; without the plugin of its edit step, for the step's next run.
@@ -178,10 +189,21 @@ export class PaidRequests {
         ...(cost ? { cost } : {}),
       }
     }
+    let pricing: Promise<void> | undefined
+    const priced = () => {
+      if (!record || record.cost) return
+      pricing ??= price?.().then((cost) => {
+        const kept = this.find(id)
+        if (!cost || !kept || this.#held) return
+        if (record) record = { ...record, cost }
+        this.keep({ ...kept, cost })
+      })
+    }
     if (known) {
       const { gone: _, ...rest } = known
       record = { ...rest, to: { ...known.to, ...to } }
       now({ status: calledOff() ? 'cancelling' : 'sent' })
+      priced()
     }
     signal.addEventListener('abort', cancelling, { once: true })
     return {
@@ -201,7 +223,7 @@ export class PaidRequests {
           throw new KernelError('unavailable', '任务记录无法保存，请求没有发出：检查磁盘空间后重试')
         }
         this.#changed()
-        if (!signal.aborted && !this.#held) return
+        if (!signal.aborted && !this.#held) return priced()
         release()
         throw signal.aborted ? (signal.reason as Error) : new Unwatched()
       },
@@ -209,9 +231,13 @@ export class PaidRequests {
         // A plugin made before `sending` was says only now that it sent something.
         record ??= start()
         now({ status: calledOff() ? 'cancelling' : 'sent', state })
+        priced()
       },
       ended: release,
-      finished: async (made) => (made.cost || !record?.cost ? made : { ...made, cost: record.cost }),
+      finished: async (made) => {
+        if (!made.cost) await pricing
+        return made.cost || !record?.cost ? made : { ...made, cost: record.cost }
+      },
       stored: (late = calledOff()) => {
         over()
         if (!record || !late) return record?.id

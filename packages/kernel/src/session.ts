@@ -752,8 +752,8 @@ export class Session {
           return checked.ok && checked.cost ? [checked.cost] : []
         },
         spend: async () => {
-          const work = this.#backends.task(call, dir, signal, async (to, request) => {
-            const followed = this.#paid.follow(about, to, request, signal)
+          const work = this.#backends.task(call, dir, signal, async (to, request, price) => {
+            const followed = this.#paid.follow(about, to, request, signal, undefined, price)
             return {
               ...followed,
               // A mask is of no use to anything later, so nothing is kept but what it cost, which the gate writes down.
@@ -788,14 +788,14 @@ export class Session {
 
   /**
    * What the requests may still cost that are open at their platforms and no run under way waits for, each with who sent
-   * it: as good as spent until the platform gives its final answer or the person takes the request off the list. What a
-   * run under way was sent is in its estimate.
+   * it: as good as spent until the platform gives its final answer or the person takes the request off the list. One
+   * without a `cost` has a price nobody knows. What a run under way was sent is in its estimate.
    */
-  openCosts(): { origin?: RunOrigin; cost: Cost }[] {
+  openCosts(): { origin?: RunOrigin; cost?: Cost }[] {
     return this.#paid.all().flatMap(({ status, late, origin, cost }) => {
       const beside = late && (status === 'sent' || status === 'cancelling')
       const open = beside || status === 'unknown' || status === 'lost' || status === 'stopped'
-      return open && cost ? [{ cost, ...(origin ? { origin } : {}) }] : []
+      return open ? [{ ...(cost ? { cost } : {}), ...(origin ? { origin } : {}) }] : []
     })
   }
 
@@ -1370,11 +1370,11 @@ export class Session {
             kept = { ...kept, index, state }
             this.#keep(kept)
           },
-          paid: (index, to, request) => {
+          paid: (index, to, request, price) => {
             const about = this.#sending(kept.job, index, origin)
             // An app from before paid requests were kept left a platform's job with its run.
             const known = index !== first ? undefined : (sent ?? this.#adopted(kept, to))
-            call = this.#paid.follow(about, to, request, signal, known)
+            call = this.#paid.follow(about, to, request, signal, known, price)
             return call
           },
           made: async (index, made) => {
@@ -1489,7 +1489,7 @@ export class Session {
     const before = this.#paid
       .all()
       .filter((r) => r.node === node && r.of?.kind === 'step' && r.of.step === step.id && ['made', 'sent', 'lost'].includes(r.status))
-    return async (to, request) => {
+    return async (to, request, price) => {
       const key = await requestKey(request)
       const same = before.filter((r) => r.of?.kind === 'step' && r.of.key === key && r.to?.backend === to.backend)
       // A step that asks for the same picture again with another seed wants another one; one that only collects takes it.
@@ -1501,7 +1501,7 @@ export class Session {
         return { made: await this.#unpacked(known.made, request.dir) }
       }
       const about = { title, node, of: { kind: 'step' as const, step: step.id, key }, ...(origin ? { origin } : {}) }
-      const call = this.#paid.follow(about, to, request, signal, known)
+      const call = this.#paid.follow(about, to, request, signal, known, price)
       return {
         ...call,
         finished: async (answer) => {

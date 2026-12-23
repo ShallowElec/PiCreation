@@ -165,6 +165,15 @@ it.each<[string, Partial<OpenRequest>, string, string, string[]]>([
   expect(known.filter((way) => offered.includes(way))).toEqual(ways)
 })
 
+it.each<[string, Partial<OpenRequest>]>([
+  ['约 ¥2.00', { cost: { amount: 2, currency: 'CNY' } }],
+  ['价格未知', {}],
+])('the queue shows what an open request may cost: %s', async (text, request) => {
+  const page = openRequest(request)
+  await page.click('队列：1 项待确认')
+  expect(page.text()).toContain(text)
+})
+
 it('the queue tells of a request whose card is deleted', async () => {
   const page = openRequest({ status: 'completed' }, undefined, 'deleted')
   await page.click('队列：1 项有结果')

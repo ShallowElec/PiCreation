@@ -33,17 +33,23 @@ const platform = {
 }
 const FRESH = { ...platform }
 
-/** The plugin of that platform. Its waits take a thousandth of their time, but for those that bound an answer. */
+/**
+ * The plugin of that platform. Its waits take a thousandth of their time, but for those that bound an answer. It sends
+ * for model S without a word, as a plugin made before `sending` was, and model U has no price.
+ */
 const plugin = (url: string) => `
 const { setTimeout } = globalThis
 globalThis.setTimeout = (fn, ms, ...args) => setTimeout(fn, ms >= 1000 && ms <= 30000 && ms !== 15000 ? ms / 1000 : ms, ...args)
 const make = (operation) => ({ operation })
 const price = [{ amount: 0.6 }]
-export const activate = (context) => context.backends.register(context.providers.define({
+const silent = (cloud) => ({ ...cloud, generate: (r, job) => cloud.generate(r, r.model === 's' ? { ...job, sending: undefined } : job) })
+export const activate = (context) => context.backends.register(silent(context.providers.define({
   schemaVersion: 1, id: 'cloud', baseUrl: '${url}', auth: { header: 'x-key', value: 'k' }, currency: 'USD',
   models: [
     { id: 'p', name: 'P', tiers: ['standard'], price, uses: { 'text-to-image': make('picture'), 'instruct-edit': make('picture') } },
     { id: 'v', name: 'V', tiers: ['standard'], price, uses: { 'text-to-video': make('video') } },
+    { id: 's', name: 'S', tiers: ['standard'], price, uses: { 'text-to-image': make('picture') } },
+    { id: 'u', name: 'U', tiers: ['standard'], unpriced: true, uses: { 'text-to-image': make('picture') } },
   ],
   operations: Object.fromEntries(['picture', 'video'].map((kind) => [kind, {
     submit: { url: 'jobs', json: { prompt: '{{prompt}}' } },
@@ -53,7 +59,7 @@ export const activate = (context) => context.backends.register(context.providers
     cancel: { method: 'PUT', url: 'jobs/{{job.id}}/cancel' },
     outputs: { list: 'outputs[]', base64: 'data' },
   }])),
-}, { response: (_, answer) => answer?.status === 'crash' ? process.exit(1) : answer }))
+}, { response: (_, answer) => answer?.status === 'crash' ? process.exit(1) : answer })))
 `
 
 let dir: string
@@ -130,21 +136,20 @@ const card = async (id: string) => readImage((await kernel.session()).document.n
 /** What the platform makes: a card's picture or video, or the picture of its edit step. */
 type Thing = 'picture' | 'video' | 'step'
 
-/** Adds a card for `thing`, of `count` pictures, once the platform's plugin runs; answers its id. */
-async function add(thing: Thing, count = 1): Promise<string> {
+/** Adds a card for `thing`, of `count` pictures by model `by`, once the platform's plugin runs; answers its id. */
+async function add(thing: Thing, count = 1, by = thing === 'video' ? 'V' : 'P'): Promise<string> {
   await soon(async () => {
     const { backend, plugins } = await kernel.session()
-    expect(backend.models).toHaveLength(2)
+    expect(backend.models).toHaveLength(4)
     expect(plugins.plugins.map((p) => p.state)).toEqual(['active', 'active'])
   })
   const { backend } = await kernel.session()
   const model = (name: string) => backend.models.find((m) => m.name === name)!.id
   const recipe: Recipe = { ...newPictureRecipe(defaultSettings([]), backend, '灯塔'), width: 64, height: 64, count }
-  const settings = { instruction: '黄昏', mask: null, model: model('P'), seed: null, count }
+  const settings = { instruction: '黄昏', mask: null, model: model(by), seed: null, count }
   const params: ImageParams = {
     name: '灯塔',
-    recipe:
-      thing === 'step' ? null : { ...recipe, model: model('P'), ...(thing === 'video' ? { output: 'video', model: model('V') } : {}) },
+    recipe: thing === 'step' ? null : { ...recipe, model: model(by), ...(thing === 'video' ? { output: 'video' } : {}) },
     results: thing === 'step' ? [{ asset: await kernel.importImage(png(64, 64)), width: 64, height: 64 }] : [],
     current: 0,
     size: 200,
@@ -157,9 +162,9 @@ async function add(thing: Thing, count = 1): Promise<string> {
 }
 
 const run = (thing: Thing, id: string) => (thing === 'step' ? kernel.runSteps(id) : kernel.run([id]))
-/** Orders `thing` on a card of its own, and answers the card's id once the platform has the order. */
-async function ordered(thing: Thing): Promise<string> {
-  const id = await add(thing)
+/** Orders `thing` by model `by` on a card of its own, and answers the card's id once the platform has the order. */
+async function ordered(thing: Thing, by?: string): Promise<string> {
+  const id = await add(thing, 1, by)
   await run(thing, id)
   await soon(async () =>
     expect((await kernel.session()).runs.find((r) => r.node === id)).toMatchObject({ state: 'running', phase: '生成中' }),
@@ -382,19 +387,26 @@ describe('a run the person cancels', () => {
   }, 60_000)
 })
 
-it('a job called off that its platform goes on with holds the budget until the person dismisses it', async () => {
-  const budget = { amount: 1, currency: 'USD' }
-  await kernel.savePreferences({ ...(await kernel.session()).preferences, budget })
-  platform.takesCancel = false
-  const id = await ordered('picture')
-  await kernel.cancel(id)
-  await soon(async () => expect(await open()).toMatchObject([{ status: 'stopped' }]))
-  // Nobody is at a page to say yes to going past it.
-  await expect(kernel.run([await add('picture')])).rejects.toThrow('未生成：需要确认花费')
-  await kernel.dismissRequest((await open())[0]!.id)
-  await ordered('picture')
-  expect(platform.orders).toBe(2)
-}, 60_000)
+it.each<[string, string, number, number | undefined]>([
+  ['at what its plugin said', 'P', 1, 0.6],
+  ['at what its model costs now when its plugin said nothing', 'S', 1, 0.6],
+  ['however large that is when nobody knows its price', 'U', 100, undefined],
+])(
+  'a job called off that its platform goes on with holds the budget until the person dismisses it, %s',
+  async (_, by, amount, cost) => {
+    await kernel.savePreferences({ ...(await kernel.session()).preferences, budget: { amount, currency: 'USD' } })
+    platform.takesCancel = false
+    const id = await ordered('picture', by)
+    await kernel.cancel(id)
+    await soon(async () => expect((await open()).map((r) => [r.status, r.cost?.amount])).toEqual([['stopped', cost]]))
+    // Nobody is at a page to say yes to going past it.
+    await expect(kernel.run([await add('picture')])).rejects.toThrow('未生成：需要确认花费')
+    await kernel.dismissRequest((await open())[0]!.id)
+    await ordered('picture')
+    expect(platform.orders).toBe(2)
+  },
+  60_000,
+)
 
 it('waits again for the job an edit step lost with no room left in the budget, as it costs nothing more', async () => {
   const id = await ordered('step')

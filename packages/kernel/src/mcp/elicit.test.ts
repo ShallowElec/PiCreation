@@ -51,7 +51,14 @@ describe('formOf', () => {
       ask({
         message: '预计花费 ¥2.00。',
         details: [
-          { type: 'costs', rows: [{ label: '这次生成', cost: cny(2) }], total: cny(3) },
+          {
+            type: 'costs',
+            rows: [
+              { label: '待确认', cost: [], unpriced: true },
+              { label: '这次生成', cost: cny(2) },
+            ],
+            total: cny(3),
+          },
           { type: 'steps', steps: [{ text: '生成灯塔', effect: 'run', cost: cny(2) }] },
           { type: 'link', label: '文档', url: 'https://example.com/docs' },
         ],
@@ -60,8 +67,9 @@ describe('formOf', () => {
     expect(form?.message.split('\n')).toEqual([
       '外部 Agent想生成「灯塔」',
       '预计花费 ¥2.00。',
+      '待确认：价格未知',
       '这次生成：¥2.00',
-      '合计：¥3.00',
+      '合计：¥3.00 + 价格未知',
       '· 生成灯塔（¥2.00）',
       '文档：https://example.com/docs',
       '接受即「允许生成」。',

@@ -748,7 +748,7 @@ function RequestRow({ store, request: r, mayRun, show }: { store: Store; request
         <Chip tip={`任务：${r.title}`}>{r.title}</Chip>
         {r.platform && <Chip tip={`平台：${r.platform}`}>{r.platform}</Chip>}
         <Chip tip={`时间：${requestTime.format(r.at)}`}>{requestTime.format(r.at)}</Chip>
-        {open && r.cost && <Chip tone="warn">约 {money(r.cost)}</Chip>}
+        {open && <Chip tone="warn">{r.cost ? `约 ${money(r.cost)}` : '价格未知'}</Chip>}
       </span>
       {mayRun && (
         <span className="run-actions">

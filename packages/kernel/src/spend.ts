@@ -114,8 +114,11 @@ export interface Spending {
   estimate(node: string, kind: RunKind, account: string | undefined, recipe?: Recipe, until?: string): Promise<Cost[]>
   /** What the run under way for `node` has put down in the ledger so far. */
   charged(node: string): Cost[]
-  /** What each request still open at its platform may cost that no run under way waits for, and who sent it. */
-  openCosts(): { origin?: RunOrigin; cost: Cost }[]
+  /**
+   * What each request still open at its platform may cost that no run under way waits for, and who sent it; without a
+   * `cost`, nobody knows its price.
+   */
+  openCosts(): { origin?: RunOrigin; cost?: Cost }[]
   /**
    * Makes pictures `nodes` again for `origin`, each with its edit steps after it; `weighed` is what the gate weighed
    * each at, by node, which its steps' engine calls use up of what its pictures did not, and `jobs` the jobs it weighed
@@ -400,7 +403,8 @@ export class SpendGate {
     const ours = goingNow.map((node) => session.runs.origin(node)?.actor === request.actor)
     const held = this.#held().filter((h) => theirs(h.account))
     const open = session.openCosts().filter((o) => theirs(o.origin?.account))
-    const unsettled = open.map((o) => o.cost)
+    const unsettled = open.flatMap((o) => o.cost ?? [])
+    const unknown = open.filter((o) => !o.cost)
     // Each run is weighed as the kind it is now: a generation that has stored its pictures and gone on to its edit steps
     // has only the steps still out of date to come, its pictures and the steps stored being spent already.
     const going =
@@ -419,26 +423,35 @@ export class SpendGate {
     const mine = [
       ...goingNow.flatMap((_, i) => (ours[i] ? toCome(i) : [])),
       ...held.flatMap((h) => (h.actor === request.actor ? h.cost : [])),
-      ...open.flatMap((o) => (o.origin?.actor === request.actor ? [o.cost] : [])),
+      ...open.flatMap((o) => (o.origin?.actor === request.actor ? (o.cost ?? []) : [])),
     ]
-    if (!past && (user || (allowance && within(left(allowance), [...mine, ...adds])))) return { ask: null, adds, each, more, jobs }
+    // Whether an amount holds cannot be told while part of what counts against it has no price, so the person says.
+    const doubt = !past && budget && unknown.length > 0
+    const allowed = allowance && within(left(allowance), [...mine, ...adds])
+    const unsure = allowed && unknown.some((o) => o.origin?.actor === request.actor)
+    if (!past && !doubt && (user || (allowed && !unsure))) return { ask: null, adds, each, more, jobs }
     const verb = verbOf(request)
     const node = request.kind === 'spend' ? request.targets?.[0] : (request.nodes[0] ?? request.planned?.[0]?.on)
     const asker = origin(request.actor, node)
     const name = node === undefined ? undefined : readImage(session.bus.document.nodes[node])?.name
+    const whole = this.#options.accountNeeded ? '你在本项目的花费' : '本项目的花费'
     const ask: AskRequest = {
-      title: past ? `${verb}后会超出预算` : `${asker.label}想${verb}${name ? `「${name}」` : ''}`,
+      title: past ? `${verb}后会超出预算` : doubt ? `${verb}后可能超出预算` : `${asker.label}想${verb}${name ? `「${name}」` : ''}`,
       message:
         past && budget
-          ? `${verb}后，${this.#options.accountNeeded ? '你在本项目的花费' : '本项目的花费'}预计达到 ${money(past)}，超出预算 ${money(budget)}。`
-          : `预计花费 ${list(adds)}${allowance ? '，超出了允许它花的额度' : ''}。`,
+          ? `${verb}后，${whole}预计达到 ${money(past)}，超出预算 ${money(budget)}。`
+          : doubt
+            ? `队列中有 ${unknown.length} 个待确认的任务价格未知，${whole}可能超出预算 ${money(budget)}。`
+            : unsure
+              ? `预计花费 ${list(adds)}。它还有待确认的任务价格未知，可能超出允许它花的额度。`
+              : `预计花费 ${list(adds)}${allowance ? '，超出了允许它花的额度' : ''}。`,
       details: [
         {
           type: 'costs',
           rows: [
             ...(spent.length ? [{ label: '已花费', cost: sumCosts(spent) }] : []),
             ...(under.length ? [{ label: '进行中', cost: sumCosts(under) }] : []),
-            ...(open.length ? [{ label: '待确认', cost: sumCosts(unsettled) }] : []),
+            ...(open.length ? [{ label: '待确认', cost: sumCosts(unsettled), ...(unknown.length ? { unpriced: true } : {}) }] : []),
             ...(request.kind === 'spend' && request.parts ? request.parts : [{ label: `这次${verb}`, cost: sumCosts(adds) }]),
           ],
           total: sumCosts([...spent, ...under, ...unsettled, ...adds]),
