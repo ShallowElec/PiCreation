@@ -53,6 +53,8 @@
 
 /* ---- the project: with too little room its longer words shorten, the reason a save failed first, the episode last ---- */
 
+/* The shrink factors lie so far apart that each gives way only after the one before: a pixel less already cuts a name. */
+
 .header-left {
   display: flex;
   align-items: center;
@@ -71,19 +73,19 @@
 }
 
 .header-left > :is(.header-project, .home-menu-button:has(.header-project)) {
-  flex: 0 1 auto;
+  flex: 0 1e4 auto;
   min-width: 56px;
   max-width: 320px;
 }
 
 .header-left > .home-menu-button:has(.header-episode) {
-  flex: 0 0.2 auto;
+  flex: 0 1 auto;
   min-width: 56px;
   max-width: 200px;
 }
 
 .header-left > .server-chip {
-  flex: 0 40 auto;
+  flex: 0 1e6 auto;
   display: flex;
   min-width: 112px;
 }
@@ -93,7 +95,7 @@
 }
 
 .header-left .save-why {
-  flex: 0 1000 auto;
+  flex: 0 1e8 auto;
   min-width: 0;
   max-width: 360px;
   color: var(--sr-t2);
