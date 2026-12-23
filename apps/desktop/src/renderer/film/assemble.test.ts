@@ -10,7 +10,7 @@ import {
   type SoundClip,
 } from '@picreation/kernel/shared/timeline'
 import { expect, it } from 'vitest'
-import { changeRate } from './assemble'
+import { changeRate, makePicture } from './assemble'
 
 // A take of 121 frames at 24 frames per second, which is not a whole number of them at any other rate.
 const take: FilmSource = { asset: 'a'.repeat(64) + '.mp4', kind: 'video', name: '渡轮', duration: 121 / 24 }
@@ -21,6 +21,10 @@ const clip = (id: string, inFrame = 0, frames = 121, speed = 1): FilmClip => ({
 })
 const sound = { track: 'dialogue', volume: 1, fadeIn: 0, fadeOut: 0 } as const
 const film = (clips: FilmClip[], sounds: SoundClip[]): Cut => ({ ...emptyCut('cut'), clips, sounds })
+
+it('takes a file into the cut to its last whole frame, where its length times the rate falls a hair short of that', () => {
+  expect(makePicture(25, { ...take, duration: 1.16 }).frames).toBe(29)
+})
 
 it.each([25, 30, 60])('leaves a film of whole takes fit for export at %i frames per second, and back at 24', (fps) => {
   const ids = Array.from({ length: 20 }, (_, i) => `clip-${i}`)

@@ -43,8 +43,7 @@ function sourceFor(shot: StoryShot, episode: Episode, doc: ProjectDocument): Fil
 export function makePicture(fps: number, source?: FilmSource, shot?: StoryShot): FilmClip {
   const match = shot?.duration.trim().match(/^(\d+(?:\.\d+)?)\s*(?:秒|s)?$/i)
   const seconds = (match ? Number(match[1]) : 0) || source?.duration || 3
-  const available = source?.duration ? Math.floor(source.duration * fps) : Infinity
-  const frames = Math.max(1, Math.min(Math.round(seconds * fps), available))
+  const frames = Math.max(1, Math.min(Math.round(seconds * fps), framesLeft({ source, inFrame: 0 }, fps)))
   return {
     id: randomId(),
     ...(shot ? { shotId: shot.id } : {}),

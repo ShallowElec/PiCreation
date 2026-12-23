@@ -138,6 +138,20 @@ it('cuts off a clip’s beginning up to the playhead with [ and goes back to whe
   expect(shown.tagged('button').map((button) => button['aria-label'])).toContain('灯塔，45 帧')
 })
 
+it('adds a sound to the cut to its last whole frame', async () => {
+  const store = page()
+  const source = { asset: asset('c', 'wav'), kind: 'audio' as const, name: '潮声', duration: 1.16 }
+  const edited = { ...film(), materials: [{ id: 'tide', source, tags: [], collection: '', origin: '', created: 1 }] }
+  edited.episodes[0]!.cuts[0]!.fps = 25
+  store.set({ doc: documentOf(edited) })
+  vi.spyOn(api, 'execute').mockReturnValue(new Promise(() => undefined))
+  const shown = mount(<FilmWorkspace store={store} />)
+  await shown.click('素材')
+  await shown.click('添加音频')
+  await shown.click('潮声')
+  expect(shown.valueOf('时长')).toBe('29')
+})
+
 it('detaches the sound of a clip as soon as its video is known to have one', async () => {
   const store = page()
   const edited = film()

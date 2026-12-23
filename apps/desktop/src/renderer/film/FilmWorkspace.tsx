@@ -2,6 +2,7 @@ import { assetUrl } from '@picreation/kernel/shared/api'
 import { editCut, type EditAction } from '@picreation/kernel/shared/editCut'
 import { activeCut, activeEpisode, filmId, replaceEpisode, type Episode } from '@picreation/kernel/shared/film'
 import {
+  framesLeft,
   laidOut,
   pictureLength,
   playedCut,
@@ -228,7 +229,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
         track,
         start: frame,
         inFrame: 0,
-        frames: Math.max(1, Math.floor(source.duration * cut.fps)),
+        frames: Math.max(1, framesLeft({ source, inFrame: 0 }, cut.fps)),
         volume: 1,
         fadeIn: 0,
         fadeOut: 0,
