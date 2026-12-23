@@ -74,7 +74,7 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   )
   // Not known in part, what it all costs is not known.
   const dearer = priced && asked && { ...priced, free: false, ...(asked.cost.length ? {} : { costs: [] }) }
-  const price = undone ? { costs: [], free: true, rate: null } : (dearer ?? priced)
+  const price = undone ? { costs: [], places: {}, free: true, rate: null } : (dearer ?? priced)
 
   // What works at once has nothing to start: its button ends it, whether the run of the last change is over or not.
   const instant = mayRun && page.instant && hand !== null && (!isBusy(run) || ofStep(page, step))
@@ -148,7 +148,7 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
           about={[asked && offerWords(asked), again && stopped && ORDERS_AGAIN].filter(Boolean).join('\n') || undefined}
           off={why}
           price={price}
-          onPress={() => void page.do.run(asked).catch(act.failed)}
+          onPress={() => void page.do.run({ ...price?.places, ...asked?.places }).catch(act.failed)}
         />
       )}
     </StoppedOr>

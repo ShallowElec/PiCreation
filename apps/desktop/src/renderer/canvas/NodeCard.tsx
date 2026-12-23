@@ -30,6 +30,7 @@ import {
 } from '@picreation/kernel/shared/image'
 import { CARD_CHROME } from '@picreation/kernel/shared/layout'
 import { pluginOf } from '@picreation/kernel/shared/nodeTypes'
+import type { ShownPlaces } from '@picreation/kernel/shared/places'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { staleSteps, stepsOf, type Link } from '@picreation/kernel/shared/steps'
 import { composePrompt, NOTE, readText, readWords, textBox, TEXT_WORDS } from '@picreation/kernel/shared/text'
@@ -657,7 +658,7 @@ function PictureCardView(props: CardProps) {
     run?.state !== 'failed' || !mayRun || onColab(run)
       ? undefined
       : run.kind === 'steps'
-        ? () => void act.retrySteps(store, run)
+        ? (shown?: ShownPlaces) => void act.retrySteps(store, run, shown)
         : p.recipe && !ran
           ? go
           : undefined

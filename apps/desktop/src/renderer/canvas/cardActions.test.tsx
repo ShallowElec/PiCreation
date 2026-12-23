@@ -303,23 +303,32 @@ it.each([
   expect(offered ? sent.mock.calls : null).toEqual(runs)
 })
 
-it('继续 says what the steps it runs cost together, up to the first that cannot run', async () => {
+it('继续 says what the steps it runs cost together, up to the first that cannot run, and carries the price of those alone', async () => {
   vi.useFakeTimers()
+  const sent = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  sent.mockClear()
   const store = stepped('灯塔', false)
   const { p } = store.state.doc.nodes as unknown as Record<'p', { params: { steps: { id: string }[] } }>
   const steps = ['a', 'b', 'c', 'd'].map((id) => ({ ...p.params.steps[0], id }))
   store.set({ doc: { nodes: { p: { ...p, params: { ...p.params, steps } } }, edges: {} } as never })
   const costs = [{ amount: 0.04, currency: 'USD' }]
   vi.spyOn(api, 'checkSteps').mockResolvedValue([
-    { id: 'a', costs },
-    { id: 'b', costs },
-    { id: 'c', costs, blocker: '还没有填写指令' },
-    { id: 'd', costs },
+    { id: 'a', costs, shown: {} },
+    { id: 'b', costs, shown: {} },
+    { id: 'c', costs, shown: {}, blocker: '还没有填写指令' },
+    { id: 'd', costs, shown: {} },
   ])
   const toolbar = mount(<CardTools store={store} id="p" verbs={{ variant: none, same: none, reference: none }} />)
   await toolbar.settle(() => vi.advanceTimersByTime(1000))
   vi.useRealTimers()
-  expect(toolbar.said().find((name) => name.startsWith('继续'))).toMatch(/^继续 约 US\$0\.08/)
+  const offered = toolbar.said().find((name) => name.startsWith('继续'))
+  await toolbar.click(offered!)
+  await toolbar.settle()
+  const shown = { places: {}, cost: costs }
+  expect([offered, sent.mock.calls]).toEqual([
+    expect.stringMatching(/^继续 约 US\$0\.08/),
+    [['p', null, { shown: { a: shown, b: shown } }]],
+  ])
 })
 
 it.each<[string, () => Promise<string | null>, 'given' | 'file']>([

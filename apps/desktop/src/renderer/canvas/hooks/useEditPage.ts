@@ -1,5 +1,6 @@
 import type { RunState } from '@picreation/kernel/shared/api'
 import { readImage, stepChain, type ImageParams } from '@picreation/kernel/shared/image'
+import type { ShownPlaces } from '@picreation/kernel/shared/places'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import { resultsOf, type Step, type Tool } from '@picreation/kernel/shared/steps'
 import { fieldBlocker } from '@picreation/plugin-api'
@@ -44,7 +45,7 @@ import {
   type StepDef,
 } from '../editPage'
 import { chooseMaskMode, findsObject, type MaskMode } from '../MaskTool'
-import { isBusy, placesOf, runMaking, stepName, type RunningState, type StepsOffer } from '../stepState'
+import { isBusy, runMaking, stepName, type RunningState } from '../stepState'
 import type { Editing, EditingState } from './useEditMode'
 
 type Settings = Step['settings']
@@ -120,10 +121,10 @@ interface EditActs {
   peek(asset: string | null): void
   /**
    * The bright button: runs the step the panel is about, and what is out of date before it. What a tool made before its
-   * press was undone is there still (`outputs`), and comes back without a run. The run carries what the panel says each
-   * step costs, or what `offer` does, where the press was of that.
+   * press was undone is there still (`outputs`), and comes back without a run. The run carries `shown`, where the button
+   * pressed says each step goes and what it costs.
    */
-  run(offer?: StepsOffer): Promise<void>
+  run(shown?: ShownPlaces): Promise<void>
   /** Puts the tool in hand away and looks at what it made, or says that another window's took its place; false with none in hand. */
   putAway(elsewhere?: boolean): boolean
 }
@@ -298,8 +299,8 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
       const e = editingRef.current
       if (e && page) put({ ...without(e, page), step })
     }
-    /** Runs step `step` of `page`, or the tool in hand it is of, as that step, at what `page` or `offer` says it costs. */
-    const start = async (page: EditPage, step: string, offer: StepsOffer | undefined) => {
+    /** Runs step `step` of `page`, or the tool in hand it is of, as that step, at what was `shown` of it. */
+    const start = async (page: EditPage, step: string, shown: ShownPlaces | undefined) => {
       const { who, kinds } = latest.current
       // However long the stroke takes to be stored, or the object to be found, the step is to run with it.
       while (isStoring(page.file)) await stored(page.file)
@@ -331,7 +332,7 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
       // Left up to compare, the state before would stand over what the run makes.
       const hand = editingRef.current?.hand
       change({ held: false, ...(hand?.id === step && { hand: { ...hand, ran: true } }) })
-      await act.runSteps(store, page.node, step, { again: true, shown: placesOf(page.checks.checks.values()), ...(offer && { offer }) })
+      await act.runSteps(store, page.node, step, { again: true, shown })
     }
     return {
       take,
@@ -364,13 +365,13 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
         return (at = Infinity) => held && at - from >= CLICK_MS && change({ held: false })
       },
       peek: (peek) => editingRef.current?.peek !== peek && change({ peek }),
-      async run(offer) {
+      async run(shown) {
         const { page } = latest.current
         const step = page?.link?.step.id
         if (!page || step === undefined || !holds(store.state, 'run') || pressed.has(step)) return
         pressed.add(step)
         try {
-          await start(page, step, offer)
+          await start(page, step, shown)
         } finally {
           pressed.delete(step)
         }

@@ -47,6 +47,7 @@ import {
   type Socket,
 } from '@picreation/kernel/shared/image'
 import { currentValues, fieldsProblem, listedModel } from '@picreation/kernel/shared/modelFields'
+import type { ShownPlaces } from '@picreation/kernel/shared/places'
 import { readiness } from '@picreation/kernel/shared/readiness'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { stepsOf } from '@picreation/kernel/shared/steps'
@@ -89,7 +90,7 @@ import { BLOCKED, blockedTip, ORDERS_AGAIN, Stat, Unavailable } from '../ui/labe
 import { Meter } from '../ui/meters'
 import { Chip, RunMenu, Text } from './controls'
 import { JoinItems } from './EdgeChip'
-import { useCheck, useEstimate, useFailure, useStepsCost } from './hooks/useCheck'
+import { useAgainCosts, useCheck, useEstimate, useFailure, useStepsCost } from './hooks/useCheck'
 import type { NodeActions } from './ImageNode'
 import {
   engineAt,
@@ -2375,10 +2376,11 @@ export function Failed({
   mayEdit: boolean
   actions: CardActions
   /**
-   * Runs again what failed; none where the card's run button already says 重试, or nothing can be made again. A job of an
-   * earlier run that was lost is waited for instead.
+   * Runs again what failed, at what the button says its edit steps cost and where they go (`shown`); none where the
+   * card's run button already says 重试, or nothing can be made again. A job of an earlier run that was lost is waited
+   * for instead.
    */
-  retry: (() => void) | undefined
+  retry: ((shown?: ShownPlaces) => void) | undefined
   /** The inspector is on this card: the card is the one selected. */
   inspected: boolean
   /** What else the band carries at the end of its chips, as the card's count of results. */
@@ -2388,6 +2390,7 @@ export function Failed({
   const failure = useFailure(store, id, run)
   const lost = useStore(store, (s) => (retry ? lostJob(s, id, run.kind) : undefined))
   const again = useStore(store, (s) => ordersAgain(s, run))
+  const costs = useAgainCosts(store, retry && run, failure)
   // Neither opens what is already on screen: while the inspector shows this card's 状态, it would do nothing.
   const shown = useStore(store, (s) => inspected && !s.inspectorFolded && !s.foldedSections.includes('状态'))
   const details = () => {
@@ -2408,8 +2411,8 @@ export function Failed({
         first={lost && <WaitAgain lost={lost} look="chip card2d-retry" />}
       />
       {retry && !lost && !failure?.stuck && !failure?.checking && (
-        <button className="chip card2d-retry" data-tip={again ? ORDERS_AGAIN : undefined} onClick={retry}>
-          {againWords(run, failure?.costs)}
+        <button className="chip card2d-retry" data-tip={again ? ORDERS_AGAIN : undefined} onClick={() => retry(failure?.places)}>
+          {againWords(run, costs)}
         </button>
       )}
       {!shown && !run.detail && (

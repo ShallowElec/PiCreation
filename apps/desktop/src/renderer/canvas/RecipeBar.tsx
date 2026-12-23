@@ -58,7 +58,16 @@ import { Chip, MenuItem, NameChip, NumberField } from './controls'
 import { type ModelCheck } from './hooks/useCheck'
 import { CatalogInstall } from './MissingNode'
 import { engineAt, placeName, runBlocker } from './ModelPicker'
-import { knownStepChecks, runStepOf, stepCheckAnswers, stepChecksKey, stepsSeconds, type RunStep } from './stepState'
+import {
+  knownStepChecks,
+  placesOf,
+  runStepOf,
+  stepCheckAnswers,
+  stepChecksKey,
+  stepsSeconds,
+  type RunStep,
+  type StepsCount,
+} from './stepState'
 
 /** Lengths and frame rates offered for a video model that does not say which it takes. */
 const DURATIONS = [3, 5, 8, 10]
@@ -1025,7 +1034,7 @@ export function checked(checks: ModelCheck[] | null, count: number): Estimated |
 export const aboutSeconds = (seconds: number): string => `约 ${Math.max(1, Math.round(seconds))} 秒`
 
 /** What a run of edit steps takes and costs. */
-export interface StepsPrice extends Estimated {
+export interface StepsPrice extends Estimated, StepsCount {
   /** Nothing it runs on is paid for: neither a platform nor a machine rented by the time. */
   free: boolean
   /** What the server's owner charges for an hour of its GPU, when it runs there for a member. */
@@ -1047,6 +1056,7 @@ export function useStepsPrice(store: Store, steps: readonly (StepCheck | undefin
   return {
     ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
     costs: sumCosts(checks.flatMap((c) => c.costs)),
+    places: placesOf(checks),
     free: at.every((b) => b !== undefined && !b.cloud && !b.billed),
     rate: at.some((b) => b?.machine === SERVER_MACHINE) ? charged : null,
   }
@@ -1120,7 +1130,7 @@ const againLabel = (run: Extract<RunState, { state: 'failed' }>): string => (run
 
 /**
  * What the button says that runs failed run `run` again: the price it stopped on, where it did, else its word, or
- * `word`, with what the edit steps it goes through cost together (`Failure.costs`).
+ * `word`, with what that costs together (`useAgainCosts`).
  */
 export const againWords = (run: Extract<RunState, { state: 'failed' }>, costs: Cost[] = [], word = againLabel(run)): string =>
   run.retry ? offerWords(run.retry) : [word, ...(costs.length ? [costs.map(money).join(' + ')] : [])].join(' · ')

@@ -67,8 +67,8 @@ interface Setup {
   other?: object
   /** The step's plugin is not there any more. */
   gone?: boolean
-  /** With 1 the changes are in that the tests before it sent, which a run started beside the page's button waits for. */
-  rev?: number
+  /** With 0 a change the test makes stays answered but not shown yet, as `executed` answers it. */
+  rev?: 0
 }
 
 const ran = (step: Step, name = 'b') => ({ asset: asset(name), width: 400, height: 300, made: { input: asset('a'), step: callOf(step) } })
@@ -114,7 +114,8 @@ async function open({ steps = [paint({ text: '金色' })], data = {}, outputs = 
     {
       document: { nodes: { p: node }, edges: {} },
       project: { dir: '/projects/sea' },
-      rev: more.rev ?? 0,
+      // The changes are in that this test and those before it sent (`executed`), which a run waits for.
+      rev: more.rev ?? 1,
       runs: more.run ? [more.run] : [],
       openRequests: more.requests ?? [],
       backend: {
@@ -654,7 +655,7 @@ it('tells the size a crop keeps, as its frame is dragged and once it is let go',
   executed()
   const data = { defaults: { crop: null }, settings: { crop: { type: 'crop', title: '裁剪范围' } } }
   const checks = [check({ output: { width: 400, height: 300 } })]
-  const { page, at } = await open({ steps: [paint({ crop: null })], data, hand: true, checks })
+  const { page, at } = await open({ steps: [paint({ crop: null })], data, hand: true, checks, rev: 0 })
   expect(page.text()).toContain('尺寸400 × 300')
   const tool = mount(<EditTool page={at()!} rect={{ x: 0, y: 0, w: 400, h: 300 }} frame={at()!.link!.in!} />)
   const box = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 300 }) }
@@ -965,7 +966,7 @@ it.each<[string, Setup]>([
   const costing = (amount: number) => [check({ shown: { 'instruct-edit': fal }, costs: [usd(amount)] })]
   const steps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
   const made = vi.spyOn(api, 'run').mockResolvedValue({})
-  const { page, store, later } = await open({ ...setup, checks: costing(0.04), rev: 1 })
+  const { page, store, later } = await open({ ...setup, checks: costing(0.04) })
   const stored = Promise.withResolvers<void>()
   void endsInEdit({ name: '抠图', place: 'x', store: () => stored.promise })
   const changed = [paint({ text: '四只小船' })]
@@ -980,6 +981,41 @@ it.each<[string, Setup]>([
   await page.settle()
   const carried = [...steps.mock.calls.map(([, , how]) => how?.shown), ...made.mock.calls.map(([, how]) => how?.shown?.['p'])]
   expect(carried).toEqual([{ s: atFal([usd(0.04)]) }])
+})
+
+/** Steps `q`, `r`, `s` and `t`, each paid at fal, and what the check of `blocked` says keeps it from running. */
+const paidSteps = (blocked?: string) => {
+  const ids = ['q', 'r', 's', 't']
+  const checks = ids.map((id) => check({ id, shown: { 'instruct-edit': fal }, costs: [usd(0.04)] }))
+  const steps = ids.map((id) => paint({ text: '金色' }, id))
+  return { steps, checks: checks.map((c) => (c.id === blocked ? { ...c, blocker: '显存不足', cause: 'refused' as const } : c)) }
+}
+it.each<[string, string, string | undefined, string | undefined, string[]]>([
+  ['全部更新US$0.04', 'only the step before the one that cannot run, as its price does', 'r', undefined, ['q']],
+  ['全部更新US$0.16', 'every step', undefined, undefined, ['q', 'r', 's', 't']],
+  ['重绘', 'the steps up to its own', undefined, undefined, ['q', 'r', 's']],
+  ['重绘', 'no price once its words were changed, while a step before it kept it from saying one', 'r', '银色', []],
+])('%s carries %s', async (button, _, blocked, text, carried) => {
+  executed().mockResolvedValue({ ok: true, rev: 0, result: null })
+  const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const { page, at } = await open(paidSteps(blocked))
+  await page.settle(() => void (text !== undefined && at()!.set.now({ text })))
+  await page.click(button)
+  await page.settle()
+  expect(run.mock.calls.map(([, , how]) => Object.keys(how?.shown ?? {}))).toEqual([carried])
+})
+
+it('更新前面的步骤 carries the price it says, of the steps before the one the page is on alone', async () => {
+  const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const paid = paidSteps()
+  const steps = paid.steps.map((s) => (s.id === 's' ? paint({ mask: null }) : s))
+  // They change its shape, so that the part to paint cannot be marked before they have run.
+  const checks = paid.checks.map((c) => ({ ...c, output: { width: 800, height: 300 } }))
+  const { page } = await open({ steps, checks, data: MARKED, hand: true })
+  const said = page.text().includes('更新前面的步骤US$0.08')
+  await page.click('更新前面的步骤')
+  await page.settle()
+  expect([said, run.mock.calls.map(([, until, how]) => [until, Object.keys(how?.shown ?? {})])]).toEqual([true, [['r', ['q', 'r']]]])
 })
 
 it('a step stopped as it costs more than was shown asks that price of the next press, which pays it', async () => {
@@ -1012,7 +1048,7 @@ it.each<[string, Setup]>([
   ],
 ])('a run offers the paid place for the step it is on, %s', async (_, setup) => {
   const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
-  const { page } = await open({ checks: [check()], rev: 1, ...setup })
+  const { page } = await open({ checks: [check()], ...setup })
   await page.click('改用 fal · US$0.04')
   await page.settle()
   const again = setup.outputs ? { again: true } : {}

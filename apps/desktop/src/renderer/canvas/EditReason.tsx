@@ -18,7 +18,7 @@ import { atOnce, type StepDef } from './editPage'
 import type { EditPage } from './hooks/useEditPage'
 import { priceText, priceTip, statusOf, SwapModel, useStepsPrice, WaitAgain, type StepsPrice } from './RecipeBar'
 import { Away, Instead, OfferButton, RunStatus, useAway } from './RunStatus'
-import { blockerWords, insteadUpTo, isBusy, placesOf, stepName } from './stepState'
+import { blockerWords, insteadUpTo, isBusy, stepName } from './stepState'
 
 export function Reason({
   store,
@@ -194,11 +194,7 @@ export function useStepReason(
     (waited ? (
       <WaitAgain lost={waited} look="link" />
     ) : (
-      <Way
-        label="更新前面的步骤"
-        price={price}
-        go={() => void act.runSteps(store, node, last.step.id, { shown: placesOf(checks.values()) })}
-      />
+      <Way label="更新前面的步骤" price={price} go={() => void act.runSteps(store, node, last.step.id, { shown: price?.places })} />
     ))
   const waits = page.hand && toolWaits(p, link, kinds, checks)
   if (waits && last)
@@ -244,7 +240,7 @@ export function useStepReason(
   const instead = insteadUpTo(links, checks, step.id, run)
   return (
     <Reason store={store} text={engine.why}>
-      {instead && <OfferButton store={store} offer={instead} onPress={() => void page.do.run(instead).catch(act.failed)} />}
+      {instead && <OfferButton store={store} offer={instead} onPress={() => void page.do.run(instead.places).catch(act.failed)} />}
     </Reason>
   )
 }

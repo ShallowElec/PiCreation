@@ -7,7 +7,7 @@ import { callOf } from '@picreation/kernel/shared/steps'
 import { NOTE, TEXT, textBox, TEXT_WORDS, type TextMode } from '@picreation/kernel/shared/text'
 import { createRef, type ComponentProps } from 'react'
 import { expect, it, vi } from 'vitest'
-import { stopRun } from '../actions'
+import { run, stopRun } from '../actions'
 import { api } from '../bridge'
 import { machineCard } from '../chrome/settings/MachineBilling'
 import { commandsOf, mount } from '../fakeDom'
@@ -822,7 +822,8 @@ it.each<[string, number | null, string]>([
 ])('a card whose edit step is current, with %s', async (_, seed, tip) => {
   vi.useFakeTimers()
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 20 })
-  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [], seconds: 20 }])
+  // On the picture it has, the steps after it are checked on what it made, which a new picture has it make again.
+  vi.spyOn(api, 'checkSteps').mockImplementation(async (_, options) => [{ id: 's1', costs: [], seconds: options?.anew ? 20 : 5 }])
   const fixed = { ...recipe, seed }
   const removed = step('s1')
   const output = { asset: `${'b'.repeat(64)}.png`, width: 512, height: 384, made: { input: ASSET, step: callOf(removed), seed: 1 } }
@@ -832,6 +833,72 @@ it.each<[string, number | null, string]>([
   await page.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
   expect(String(page.tagged('button').find((a) => a.class === 'card2d-run')?.['data-tip']).trim()).toBe(tip)
+})
+
+it('重新生成 with a fixed seed agrees to pay only for the edit steps its button counts, not for a current one', async () => {
+  vi.useFakeTimers()
+  const cost = { amount: 0.04, currency: 'USD' }
+  const shown = { 'instruct-edit': fal }
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost })
+  vi.spyOn(api, 'checkSteps').mockResolvedValue(['s1', 's2'].map((id) => ({ id, costs: [cost], shown })))
+  const started = vi.spyOn(api, 'run').mockResolvedValue({})
+  const fixed = { ...recipe, seed: 314 }
+  const steps = [step('s1'), step('s2')]
+  const output = { asset: `${'b'.repeat(64)}.png`, width: 512, height: 384, made: { input: ASSET, step: callOf(step('s1')), seed: 1 } }
+  const made = { ...result, made: { recipe: fixed, inputs: [], seed: 314 } }
+  const node = picture({ recipe: fixed, results: [made], steps, outputs: { s1: output } } as unknown as Partial<ImageParams>)
+  const store = caughtUp(storeWith(node))
+  const page = mount(soloCard(store))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  await run(store, ['n1'])
+  const agreed = started.mock.calls.map(([, options]) => options?.shown?.['n1'])
+  expect({ said: page.text().includes('US$0.08'), agreed }).toEqual({ said: true, agreed: [{ s2: { places: shown, cost: [cost] } }] })
+})
+
+it('Enter in the prompt agrees to the price its run button said, not to a higher one that comes in while the words are saved', async () => {
+  vi.useFakeTimers()
+  const usd = (amount: number) => ({ amount, currency: 'USD' })
+  const paid = (amount: number) => [{ id: 's1', costs: [usd(amount)], shown: { 'instruct-edit': fal } }]
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: usd(0.04) })
+  const checked = vi.spyOn(api, 'checkSteps').mockResolvedValue(paid(0.04))
+  const saving = Promise.withResolvers<Awaited<ReturnType<typeof api.execute>>>()
+  vi.spyOn(api, 'execute').mockReturnValue(saving.promise)
+  const started = vi.spyOn(api, 'run').mockResolvedValue({})
+  const store = caughtUp(storeWith(picture({ results: [], steps: [step('s1')] })))
+  const page = mount(soloCard(store, { actions: { ...actions, run: (id) => void run(store, [id]) } }))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  await page.type('描述你想要的画面，回车生成', '江上的渡轮')
+  await page.press('描述你想要的画面，回车生成', 'Enter')
+  checked.mockResolvedValue(paid(0.16))
+  const models = store.state.backend.models.map((m) => ({ ...m, prices: [{ ...usd(1), tier: '', per: 'hour' as const }] }))
+  await page.settle(() => store.set({ backend: { ...store.state.backend, models } }))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  const said = page.text().includes('US$0.20')
+  await page.settle(() => saving.resolve({ ok: true, rev: 1, result: null }))
+  const agreed = started.mock.calls.map(([, options]) => options?.shown?.['n1']?.['s1']?.cost)
+  expect({ said, agreed }).toEqual({ said: true, agreed: [[usd(0.04)]] })
+})
+
+it('a card’s run button agrees to no price of an edit step after one that cannot run, though that one is turned off before the press', async () => {
+  vi.useFakeTimers()
+  const cost = { amount: 0.04, currency: 'USD' }
+  const shown = { 'instruct-edit': fal }
+  const checks = ['s1', 's2', 's3'].map((id) => ({ id, costs: [cost], shown }))
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost })
+  vi.spyOn(api, 'checkSteps').mockResolvedValue(checks.map((c) => (c.id === 's2' ? { ...c, blocker: '显存不足' } : c)))
+  const started = vi.spyOn(api, 'run').mockResolvedValue({})
+  const at = (on: boolean) => picture({ results: [], steps: [step('s1'), { ...step('s2'), on }, step('s3')] })
+  const store = caughtUp(storeWith(at(true)))
+  const page = mount(soloCard(store))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  const said = page.text().includes('US$0.08')
+  await page.settle(() => store.set({ doc: { ...store.state.doc, nodes: { n1: at(false) } } }))
+  await run(store, ['n1'])
+  const agreed = started.mock.calls.map(([, options]) => Object.keys(options?.shown?.['n1'] ?? {}))
+  expect({ said, agreed }).toEqual({ said: true, agreed: [['s1']] })
 })
 
 it.each<[string, number | null, boolean, string]>([
@@ -1068,6 +1135,17 @@ it.each<[string, RunState[], { steps: string[][]; run: string[][] }]>([
   expect({ steps: runSteps.mock.calls, run: actions.run.mock.calls }).toEqual(made)
 })
 
+it('重试 of a failed generation on a card not selected names what the picture and the edit steps after it cost', async () => {
+  vi.useFakeTimers()
+  const cost = { amount: 0.04, currency: 'USD' }
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost })
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [cost] }])
+  const page = mount(card(storeWith(picture({ steps: [step('s1')] }), failedAs('generate'))))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect(page.said()).toContain('重试 · US$0.08')
+})
+
 const fal: NamedPlace = {
   backend: 'fal',
   name: 'fal',
@@ -1272,7 +1350,7 @@ it('重试 of failed edit steps names what they cost together up to the one pres
   await page.click('重试 · US$0.08')
   await page.settle()
   const shown = { places: onFal.places, cost }
-  expect(runSteps.mock.calls).toEqual([['n1', 's1', { shown: { added: shown, s1: shown, s2: shown } }]])
+  expect(runSteps.mock.calls).toEqual([['n1', 's1', { shown: { added: shown, s1: shown } }]])
 })
 
 it.each<[string, Partial<Store['state']>, boolean]>([

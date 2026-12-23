@@ -24,7 +24,7 @@ import type { StepDef } from './editPage'
 import { stepIcon } from './EditRail'
 import { aboutSeconds, priceText, priceTip, useStepsPrice, WaitAgain } from './RecipeBar'
 import { padRatio, type Sides } from './StepForm'
-import { blockerWords, isBusy, placesOf, queuedSteps, runningStep, stepBadge, stepName } from './stepState'
+import { blockerWords, isBusy, queuedSteps, runningStep, stepBadge, stepName } from './stepState'
 
 /** How far, in px, a card has to be dragged before it moves; less is a press that chooses it. */
 const DRAG_SLOP = 4
@@ -474,10 +474,9 @@ function UpdateAll({
   const tip = [blocked && `「${stepName(kinds, stale[stop]!.step.kind)}」${blocked}`, said.tip].filter(Boolean).join('\n') || undefined
   const off = held || stop === 0
   const update = async () => {
-    // The price the person pressed: one that comes while the changes below are stored was never shown to them.
-    const shown = placesOf(checks.values())
+    // At the price the person pressed: one that comes while their changes are stored was never shown to them.
     await store.settled()
-    await act.runSteps(store, id, undefined, { shown })
+    await act.runSteps(store, id, undefined, { shown: price?.places })
   }
   return (
     <button

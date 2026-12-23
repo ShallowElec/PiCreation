@@ -284,12 +284,13 @@ const backend = (
     downloading?: number
     runsOn?: Record<string, string>
     plugin?: PluginInfo['state']
+    price?: number
   } = {},
 ) => {
-  const { ready = true, starting, missing, downloading = 0, runsOn = {}, plugin = 'active' } = change
+  const { ready = true, starting, missing, downloading = 0, runsOn = {}, plugin = 'active', price = 1 } = change
   const library = { items: [{ id: 'engine', progress: downloading }] }
   const info = {
-    models: ready ? [{ id: 'm', backend: 'moss' }] : [],
+    models: ready ? [{ id: 'm', backend: 'moss', prices: [{ amount: price, currency: 'CNY', per: 'hour' }] }] : [],
     backends: [
       { id: 'moss', name: 'Moss', plugin: 'moss', ready, offers: {}, library, ...(starting && { starting }), ...(missing && { missing }) },
     ],
@@ -299,6 +300,8 @@ const backend = (
 }
 
 const stepped = picture([{ id: 's', on: true, kind: 'test.steps:x', version: 1, settings: {} }])
+const made = { input: asset('a'), step: callOf(stepped.steps[0]!) }
+const hasRun = picture(stepped.steps, { s: { asset: asset('b'), width: 5, height: 5, made } })
 
 it.each<[string | undefined, string, number]>([
   [undefined, '1.png', 1],
@@ -339,6 +342,8 @@ it.each([
     [generated('m'), backend({ runsOn: { m: 'moss' } })],
     [generated('m'), backend({ runsOn: { m: 'other' } })],
   ],
+  ['the owner of its server raises the price of its GPU', [generated('m'), backend()], [generated('m'), backend({ price: 2 })]],
+  ['one of them has run, whose file the next one reads', [stepped, backend()], [hasRun, backend()]],
   ['the last engine still starting has started', [generated('m'), backend({ starting: true })], [generated('m'), backend()]],
 ] as const)('checks a picture’s steps again when %s', (_, before, after) => {
   expect(stepChecksKey(...before)).not.toBe(stepChecksKey(...after))
