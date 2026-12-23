@@ -25,6 +25,7 @@ import {
   runRecipe,
   sameShot,
   shotPrompt,
+  stepChain,
   storedTextMode,
   takes,
   videoOf,
@@ -48,7 +49,7 @@ import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import type { DraggedModel } from '../canvas/incoming'
 import { besides, draftRect, nodeRect } from '../canvas/geometry'
-import { lastStepChecks, offerOf, placesOf, type StepsOffer } from '../canvas/stepState'
+import { dueChecks, lastStepChecks, offerOf, placesOf, remadeLinks, type StepsOffer } from '../canvas/stepState'
 import type { State, Store } from '../store'
 import { toast } from '../toast'
 import { createdId, failed, send, setRecipe, setRecipes, tell, type Refusal } from './commands'
@@ -372,8 +373,9 @@ export interface ModelPick {
 
 /**
  * Where the page last showed picture `id`'s edit steps go and what each costs, for a run of them to carry, so that it
- * costs no more than the person saw: with `anew`, for a run that makes the picture first, as that run's button said it;
- * for the `offer` they pressed, as that says. Its settings may have changed since, the words typed last coming in as
+ * costs no more than the person saw: of the steps the button's sum counts (`dueChecks`), as one after a step that cannot
+ * run is not in it; with `anew`, for a run that makes the picture first, as that run's button said it; for the `offer`
+ * they pressed, as that says. Its settings may have changed since, the words typed last coming in as
  * they press, say: the run checks the steps as they are then, and stops before one that costs more, naming its price.
  */
 export async function shownSteps(
@@ -382,8 +384,11 @@ export async function shownSteps(
   { offer, anew }: { offer?: StepsOffer; anew?: true } = {},
 ): Promise<ShownPlaces> {
   await store.settled()
-  const last = lastStepChecks(store.state.contributions.entries, id, anew)
-  return { ...placesOf(last?.checks.values() ?? []), ...offer?.places }
+  const { doc, contributions } = store.state
+  const p = readImage(doc.nodes[id])
+  const links = anew ? remadeLinks(doc, id) : p ? stepChain(p) : []
+  const last = lastStepChecks(contributions.entries, id, anew)
+  return { ...placesOf(last ? dueChecks(links, last.checks) : []), ...offer?.places }
 }
 
 /**

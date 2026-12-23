@@ -1081,6 +1081,33 @@ it.each(
   expect(sent).toEqual([carries === null ? undefined : { a: { places: { 'instruct-edit': fal }, cost: [usd(0.04 * carries)] } }])
 })
 
+it.each([
+  ['运行 or 继续', (store: Store) => act.runSteps(store, 'p')],
+  ['重试', (store: Store) => act.retrySteps(store, stopped)],
+  ['运行到这一步 or Enter', (store: Store) => applyStep(store, 'p', 'c')],
+  ['生成 or 全部更新', (store: Store) => act.run(store, ['p'])],
+])('%s carries the price of the steps before one that could not run, as its sum counts, not of those after', async (_, press) => {
+  const steps = ['a', 'b', 'c'].map(xStep)
+  const params = { ...unrun, steps }
+  const document = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
+  const principal = { scopes: ['view', 'edit', 'run'] }
+  const session = { document, rev: 0, runs: [], principal, contributions: { entries: [] }, ...backend() }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const paid = steps.map(({ id }) => ({ ...atFal(1), id }))
+  const blocked = paid.map((c) => (c.id === 'b' ? { ...c, blocker: '显存不足', cause: 'refused' as const } : c))
+  noteStepChecks(store.state.contributions.entries, 'p', stepChecksKey(params, store.state), blocked)
+  // It could run by the press, as once the memory is free again.
+  vi.spyOn(api, 'checkSteps').mockResolvedValue(paid)
+  const run = vi.spyOn(api, 'run').mockResolvedValue({})
+  const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  await press(store)
+  const sent = [
+    ...run.mock.calls.map(([, options]) => options?.shown?.['p']),
+    ...runSteps.mock.calls.map(([, , options]) => options?.shown),
+  ]
+  expect(sent.map((shown) => Object.keys(shown ?? {}))).toEqual([['a']])
+})
+
 it('the buttons that run several steps say in their tip what those cost together', async () => {
   const page = await timeline(
     [

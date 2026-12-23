@@ -240,11 +240,11 @@ async function stepsCost(store: Store, id: string, key: string, kinds: ReturnTyp
   const toCome = p && (pictureToCome(p) || (!same && fresh.size)) ? true : undefined
   const checks = await checkStepsOnce(store, id, steps, toCome)
   const run = checks.filter((c) => on.some((step) => step.id === c.id))
-  // What the run button says is what a press of it agrees to (`shownSteps`): not to steps it leaves out as the picture
-  // comes out the same, which run after all where it does not.
-  if (!toCome) noteStepChecks(entries, id, steps, run, true)
   const until = run.findIndex((c) => c.blocker !== undefined)
   const ran = until < 0 ? run : run.slice(0, until)
+  // What the run button says is what a press of it agrees to (`shownSteps`): not to steps it leaves out, as the picture
+  // comes out the same or one before them cannot run, which run after all where that is no longer so.
+  noteStepChecks(entries, id, steps, ran, true)
   const timed = ran.flatMap((c) => c.seconds ?? [])
   const blocked = run[until]
   const words = blockerWords(blocked)

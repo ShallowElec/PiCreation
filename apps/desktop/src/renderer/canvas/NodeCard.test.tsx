@@ -855,6 +855,26 @@ it('重新生成 with a fixed seed agrees to pay only for the edit steps its but
   expect({ said: page.text().includes('US$0.08'), agreed }).toEqual({ said: true, agreed: [{ s2: { places: shown, cost: [cost] } }] })
 })
 
+it('a card’s run button agrees to no price of an edit step after one that cannot run, though that one is turned off before the press', async () => {
+  vi.useFakeTimers()
+  const cost = { amount: 0.04, currency: 'USD' }
+  const shown = { 'instruct-edit': fal }
+  const checks = ['s1', 's2', 's3'].map((id) => ({ id, costs: [cost], shown }))
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost })
+  vi.spyOn(api, 'checkSteps').mockResolvedValue(checks.map((c) => (c.id === 's2' ? { ...c, blocker: '显存不足' } : c)))
+  const started = vi.spyOn(api, 'run').mockResolvedValue({})
+  const at = (on: boolean) => picture({ results: [], steps: [step('s1'), { ...step('s2'), on }, step('s3')] })
+  const store = caughtUp(storeWith(at(true)))
+  const page = mount(soloCard(store))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  const said = page.text().includes('US$0.08')
+  await page.settle(() => store.set({ doc: { ...store.state.doc, nodes: { n1: at(false) } } }))
+  await run(store, ['n1'])
+  const agreed = started.mock.calls.map(([, options]) => Object.keys(options?.shown?.['n1'] ?? {}))
+  expect({ said, agreed }).toEqual({ said: true, agreed: [['s1']] })
+})
+
 it.each<[string, number | null, boolean, string]>([
   ['a new seed for every run counts its edit step in its passes and its time', null, true, '30'],
   ['a fixed seed counts only the picture, as its step stays current and does not run', 314, false, '10'],

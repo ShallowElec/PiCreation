@@ -3,7 +3,7 @@
  * panel, the inspector's list, the focus view's step cards, and a run's progress on the card and in the inspector.
  */
 import type { Contribution, RunKind, RunState } from '@picreation/kernel/shared/api'
-import { currentResult, stepChain, sumCosts, type ImageParams } from '@picreation/kernel/shared/image'
+import { currentResult, readImage, remakesSame, stepChain, sumCosts, type ImageParams } from '@picreation/kernel/shared/image'
 import type { Offer, ShownPlaces } from '@picreation/kernel/shared/places'
 import { staleSteps, staleUpTo, type Link, type StepCause, type StepCheck } from '@picreation/kernel/shared/steps'
 import type { Cost } from '@picreation/plugin-api'
@@ -150,13 +150,26 @@ export const placesOf = (checks: Iterable<StepCheck>): ShownPlaces =>
   Object.fromEntries([...checks].flatMap((c) => (c.shown ? [[c.id, { places: c.shown, cost: c.costs }]] : [])))
 
 /**
- * What the steps of `links` that are out of date cost, up to step `until` when given, as `checks` say, before the first
- * that cannot run, where a run of them stops.
+ * What `checks` say of the steps of `links` that are out of date, up to step `until` when given, before the first that
+ * cannot run, where a run of them stops.
  */
-export function staleCosts(links: Link[], checks: ReadonlyMap<string, StepCheck>, until?: string): Cost[] {
+export function dueChecks(links: Link[], checks: ReadonlyMap<string, StepCheck>, until?: string): StepCheck[] {
   const due = staleUpTo(links, until).map((l) => checks.get(l.step.id))
   const stop = due.findIndex((check) => check?.blocker !== undefined)
-  return sumCosts((stop < 0 ? due : due.slice(0, stop)).flatMap((check) => check?.costs ?? []))
+  return (stop < 0 ? due : due.slice(0, stop)).flatMap((check) => check ?? [])
+}
+
+/** What the steps that `dueChecks` picks cost together. */
+export const staleCosts = (...due: Parameters<typeof dueChecks>): Cost[] => sumCosts(dueChecks(...due).flatMap((check) => check.costs))
+
+/**
+ * Picture `id`'s steps as a run that makes it again comes to them: all out of date, or, when it makes the same picture
+ * (`remakesSame`), as they are.
+ */
+export function remadeLinks(doc: State['doc'], id: string): Link[] {
+  const p = readImage(doc.nodes[id])
+  const links = p ? stepChain(p) : []
+  return remakesSame(doc, id) ? links : links.map((l) => ({ ...l, fresh: false }))
 }
 
 /** Whether run `run` waits for an engine to start (`RunState.waits`). */
@@ -285,7 +298,8 @@ const checking = new WeakMap<object, Map<string, Promise<StepCheck[]>>>()
  * `checkSteps` of picture `id` as `key` (`stepChecksKey`) says it is, shared while under way: the card, the timeline,
  * the focus view and the run button of one picture each check its steps, and as their timers end together, the first
  * one's call answers them all. Once plugins change, the check is made anew. Its answer is kept for what is worked out at
- * once (`knownStepChecks`). With `anew`, it is of the steps after a run that makes the picture first (`pictureToCome`).
+ * once (`knownStepChecks`). With `anew`, it is of the steps after a run that makes the picture first (`pictureToCome`),
+ * of which the run button keeps what it says.
  */
 export function checkStepsOnce(store: Store, id: string, key: string, anew?: true): Promise<StepCheck[]> {
   const plugins = store.state.contributions.entries
@@ -296,7 +310,7 @@ export function checkStepsOnce(store: Store, id: string, key: string, anew?: tru
     open.get(at) ??
     (anew ? api.checkSteps(id, { anew }) : api.checkSteps(id))
       .then((checks) => {
-        noteStepChecks(plugins, id, key, checks, anew)
+        if (!anew) noteStepChecks(plugins, id, key, checks)
         return checks
       })
       .finally(() => open.delete(at))
