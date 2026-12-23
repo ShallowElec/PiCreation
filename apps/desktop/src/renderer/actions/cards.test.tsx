@@ -12,7 +12,7 @@ import { loadPage } from '../reload'
 import { Store } from '../store'
 import { toast } from '../toast'
 import { reopen } from '../unsaved'
-import { setRecipe, undo } from './commands'
+import { setRecipe, setStep, undo } from './commands'
 import { run, runSteps } from './image'
 import { setText } from './text'
 
@@ -237,6 +237,15 @@ it('hands over the words not saved yet of a card someone else deletes', async ()
   await page.pass()
   expect(page.editor().status).toBe('saved')
   expect(vi.mocked(toast).mock.lastCall?.[3]).toContain('灯塔灭了')
+})
+
+it.each([
+  ['a step someone else removed', 'p', '步骤已删除，未保存的文字可在详情中复制', '「灯塔亮了」的编辑步骤'],
+  ['a step of a card someone else deleted', 'gone', '卡片已删除，未保存的文字可在详情中复制', '「卡片」的编辑步骤'],
+])('hands over the words written in %s', (_, card, says, place) => {
+  const page = open()
+  setStep(page.store, card, 's', () => ({ settings: { instruction: '把天空换成夜晚' } }), { settings: { instruction: '' } })
+  expect(vi.mocked(toast).mock.calls).toEqual([[says, 10_000, undefined, `${place}\n把天空换成夜晚`]])
 })
 
 it('says that a number not saved yet of a card someone else deletes is dropped', async () => {

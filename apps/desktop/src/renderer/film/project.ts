@@ -32,6 +32,13 @@ const [RETRY, LONGEST_RETRY] = [1000, 60_000]
 /** How long the toast that offers what was given up shows, in ms. */
 const GIVEN_UP_MS = 10_000
 
+/** Lets go of an edit of something someone deleted, which a toast says; its `words` the person can still copy. */
+export function letGoOf(deleted: '卡片' | '步骤', words: readonly string[]): void {
+  letGo()
+  if (words.length) toast(`${deleted}已删除，未保存的文字可在详情中复制`, GIVEN_UP_MS, undefined, words.join('\n\n'))
+  else toast(`${deleted}已删除，未保存的改动已丢弃`)
+}
+
 interface Work {
   /** The project's film with the edits not saved yet made on it, and what this page has open. */
   film: OpenFilm
@@ -260,10 +267,7 @@ class Writer {
         isLost = true
         words.push(...writtenIn(this.seen.doc.nodes, id, base, mine))
       }
-    if (!isLost) return
-    letGo()
-    if (words.length) toast('卡片已删除，未保存的文字可在详情中复制', GIVEN_UP_MS, undefined, words.join('\n\n'))
-    else toast('卡片已删除，未保存的改动已丢弃')
+    if (isLost) letGoOf('卡片', words)
   }
 
   /** Has the cards show the edits made on them, which all of the page reads from its copy of the project. */

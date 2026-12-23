@@ -27,13 +27,14 @@ import { tidyGrowing, tidyMoves, type Move, type TidyTarget } from '@picreation/
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import { assetsOf, namedHere, placed, settledIn, withoutSources, type Copied } from '../canvas/clipboard'
-import { changeCards, leftOfCards } from '../film/project'
+import { writtenIn } from '../film/names'
+import { changeCards, leftOfCards, letGoOf } from '../film/project'
 import { gridNames, howMany } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { stepFieldsOf } from '../registry'
 import { holds, noteSending, type State, type Store } from '../store'
 import { dismiss, toast } from '../toast'
-import { leftToCome, letGo, lostSoFar, saveAll } from '../unsaved'
+import { leftToCome, lostSoFar, saveAll } from '../unsaved'
 import { ASK_TO_EDIT } from '../ui/labels'
 import { explain, STEP_BY_STEP } from './refusal'
 
@@ -442,13 +443,15 @@ export function setSteps(store: Store, id: string, steps: Step[], was?: Step[]):
 
 /**
  * Changes step `step` of picture `id` as it is by now, `was` being what the person began on (`setSteps`). One removed
- * since does not come back, which a toast says.
+ * since does not come back, which a toast says, with what the person wrote in it to be copied.
  */
 export function setStep(store: Store, id: string, step: string, change: (now: Step) => Partial<Step>, was?: Partial<Step>): void {
-  const steps = readImage(store.state.doc.nodes[id])?.steps
+  const { nodes } = store.state.doc
+  const steps = readImage(nodes[id])?.steps
   if (!steps?.some((s) => s.id === step)) {
-    letGo()
-    toast('步骤已删除，未保存的改动已丢弃')
+    const before = { ...was, id: step } as Step
+    const words = was && writtenIn(nodes, `${id}#steps`, { steps: [before] }, { steps: [{ ...before, ...change(before) }] })
+    letGoOf(nodes[id] ? '步骤' : '卡片', words ?? [])
     return
   }
   const having = (part: (now: Step) => Partial<Step>) => steps.map((s) => (s.id === step ? { ...s, ...part(s) } : s))

@@ -72,7 +72,7 @@ const VALUES: Record<string, string> = {
 }
 /** The fields a person writes in, among those that hold text; the others hold a choice or an id. */
 const WORDS = new Set(
-  'script title name number action source people scene sound duration references size camera notes avoid text transcript prompt negative'.split(
+  'script title name number action source people scene sound duration references size camera notes avoid text transcript prompt negative instruction'.split(
     ' ',
   ),
 )
