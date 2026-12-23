@@ -20,7 +20,8 @@ describe('the room a model gets on a card', () => {
     [KLEIN, 10, undefined],
     [KLEIN, 9.8, 7],
     [KLEIN, 7.4, 5],
-    [KLEIN, 5.5, 4],
+    [KLEIN, 5.5, 5],
+    [KLEIN, 5.4, 4],
     [KLEIN, 5, 4],
     [QWEN, 24, undefined],
     [QWEN, 7.4, 5],
@@ -43,8 +44,8 @@ describe('the room a model gets on a card', () => {
 
 it.each([
   ['others took a little', 5.5, 0.9, true],
-  ['others took so much that its limit is lower', 7.4, 1.5, false],
-  ['others gave back so much that its limit is higher', 5.5, -1.5, false],
+  ['others took so much that its limit is lower', 7.4, 2, false],
+  ['others gave back so much that its limit is higher', 5.4, -1.5, false],
   ['others took much of a card with room for all of it still', 24, 5, true],
 ])('a server keeps its room when %s: with %f GB free and %f GB more in use, %s', (_, free, more, kept) => {
   const room = roomOn([card(64, 64 - free)], KLEIN)!

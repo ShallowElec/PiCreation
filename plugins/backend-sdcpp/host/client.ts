@@ -7,7 +7,7 @@
  */
 import type { CancelSignal } from '@picreation/plugin-api'
 import type { Server } from './engine.ts'
-import { GIB, gib } from './memory.ts'
+import { GIB, gib, type Short } from './memory.ts'
 
 export interface JobProgress {
   stage: string
@@ -49,14 +49,15 @@ const CARD_FULL =
 /** What it says when the computer's own memory does not hold what the card has no room for. */
 const RAM_FULL = /RAM \w+ capacity exceeded|^out of memory$/
 
-/** A run that needed `short` bytes more of the card's memory than it could have. */
+/** A run a part of which was `short` of memory on the card. */
 export class CardFull extends Error {
   /** The app's code for it (`RunError`). */
   readonly code = 'out_of_memory'
-  readonly short: number
+  readonly short: Short
 
-  constructor(short: number) {
-    super(`显存不足：还需 ${gib(short)}`)
+  constructor(short: Short) {
+    // Less than a tenth of a GB would read as none.
+    super(`显存不足：还需 ${gib(Math.max(short.card, short.limit, GIB / 10))}`)
     this.short = short
   }
 }
@@ -67,8 +68,7 @@ function explain(error: Job['error']): Error {
   const full = CARD_FULL.exec(message)
   if (full) {
     const [needed, allowed, free, left] = full.slice(1).map((mb) => Number(mb ?? Infinity) * 2 ** 20)
-    // Less than a tenth of a GB would read as none.
-    return new CardFull(Math.max(needed! - free!, allowed! - left!, GIB / 10))
+    return new CardFull({ card: needed! - free!, limit: allowed! - left! })
   }
   if (RAM_FULL.test(message)) return new Error('内存不足：关闭其他程序后重试')
   return new Error(`stable-diffusion.cpp 生成失败：${message}`)

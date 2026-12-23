@@ -447,7 +447,7 @@ describe('runs', () => {
     const { backend, work, programs } = await setUp('vulkan', KLEIN_PARTS, {}, [gpu])
     const limits: string[][] = []
     const servers: unknown[] = []
-    for (const used of [0.5, 0.75, 2.5]) {
+    for (const used of [0.5, 0.75, 3]) {
       gpu.usedBytes = used * GIB
       await draw(backend)
       limits.push((await argsOf(work)).slice(-2))
@@ -476,20 +476,29 @@ describe('runs', () => {
     await expect(draw(backend)).rejects.toMatchObject({ code: 'memory_taken', message: '显存不足：需要 5.0 GB，可用 3.7 GB' })
   })
 
-  it('says how much must be free when the card was too full for a picture, and measures it anew for the next', async () => {
-    // As sd.cpp words it for a part of the model it cannot get onto the card, with the limit it was given.
-    const error =
-      'flux segment 3/9 (double_blocks.2) failed during weight loading: execution engine cannot make enough memory available on CUDA0: ' +
-      'need 1412.00 MB device / 1500.00 MB budget, available 2100.00 MB device / 900.00 MB budget'
-    const gpu = card(2.5)
-    const { backend, work } = await setUp('vulkan', KLEIN_PARTS, { error }, [gpu])
-    await expect(draw(backend)).rejects.toMatchObject({ code: 'out_of_memory', message: '显存不足：需要 6.5 GB，可用 5.5 GB' })
+  it.each([
+    // What sd.cpp said of a run with three pictures under a limit of 4 GiB, and of one with four under 5.
+    ['the limit', 2.75, 'need 3843.33 MB device / 3526.34 MB budget, available 3521.10 MB device / 3036.05 MB budget', '5.6 GB，可用 5.2'],
+    [
+      'the card alone',
+      2.5,
+      'need 4770.33 MB device / 4500.59 MB budget, available 4661.42 MB device / 5120.00 MB budget',
+      '5.7 GB，可用 5.5',
+    ],
+  ])(
+    'says how much must be free when a picture was too much for %s, and measures the card anew for the next',
+    async (_, used, need, says) => {
+      const error = `flux segment 7/27 (flux.single_blocks.0) failed during weight preparation: execution engine cannot make enough memory available on CUDA0: ${need}`
+      const gpu = card(used)
+      const { backend, work } = await setUp('vulkan', KLEIN_PARTS, { error }, [gpu])
+      await expect(draw(backend)).rejects.toMatchObject({ code: 'out_of_memory', message: `显存不足：需要 ${says} GB` })
 
-    await writeFile(join(work, 'fake.json'), '{}')
-    gpu.usedBytes = 1.5 * GIB
-    await draw(backend)
-    expect((await argsOf(work)).slice(-2)).toEqual(['--max-vram', '5'])
-  })
+      await writeFile(join(work, 'fake.json'), '{}')
+      gpu.usedBytes = 1.5 * GIB
+      await draw(backend)
+      expect((await argsOf(work)).slice(-2)).toEqual(['--max-vram', '5'])
+    },
+  )
 
   it.each(['header', 'weights'])(
     'names the model file whose %s sd-server cannot read, at each try, its words after',
