@@ -398,6 +398,46 @@ a.link {
   min-width: 0;
 }
 
+/* What the engine said opens on a line of its own, and the chips stay where they were as it does. */
+.run-status:has(> .said) {
+  flex-wrap: wrap;
+}
+
+.said {
+  display: contents;
+}
+
+.said-box {
+  flex: 1 0 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 6px 6px 6px 10px;
+  border-radius: 8px;
+  background: var(--sr-s2);
+}
+
+.said-text {
+  max-height: 120px;
+  margin: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--sr-t2);
+  font:
+    11.5px/1.5 ui-monospace,
+    Menlo,
+    Consolas,
+    'Noto Sans Mono CJK SC',
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  cursor: text;
+}
+
 /* A run under way: its progress bar takes the room its time left and its cost leave. */
 .run-status > .bar-status:has(> .ui-meter) {
   flex: 1;
@@ -2136,6 +2176,26 @@ input.number {
 
 .flyout .run :is(.ui-meter, .run-room) {
   grid-column: 1 / -1;
+}
+
+/* Under its run's line, over the whole row. */
+.flyout .run .said {
+  display: grid;
+  grid-column: 1 / -1;
+  justify-items: start;
+  gap: 6px;
+}
+
+.flyout .run .said-box {
+  width: 100%;
+}
+
+/* What is known of an open request takes a full row rather than squeezing its state. */
+.flyout .run-request-text {
+  grid-column: 1 / -1;
+  color: var(--sr-t3);
+  font-size: 12px;
+  line-height: 1.45;
 }
 
 /*

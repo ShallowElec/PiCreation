@@ -132,6 +132,22 @@ it.each(Object.keys(PLACES))(
   },
 )
 
+it.each(Object.keys(PLACES))('the %s opens what the engine said in place behind 详情, to be copied', async (place) => {
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  const said = 'Traceback:\n  ValueError: no'
+  const store = storeWith(['view'])
+  store.set({ runs: new Map([['n', { ...FAILED, said }]]) })
+  const page = mount(PLACES[place]!(store))
+  expect(page.text()).not.toContain(said)
+  await page.click('详情')
+  expect(page.text()).toContain(said)
+  await page.click('复制')
+  expect(writeText).toHaveBeenCalledWith(said)
+  await page.click('详情')
+  expect(page.text()).not.toContain(said)
+})
+
 it.each(Object.keys(PLACES))('the %s offers no fixes to a page that may not run', (place) => {
   const page = mount(PLACES[place]!(storeWith(['view'])))
   expect(page.text()).toContain(SAID[place])
@@ -143,6 +159,22 @@ it('says a failure whose reason has a colon of its own with that one colon, besi
   const page = mount(<RunStatus store={storeWith(['view'])} status={statusOf(run, 'fresh')} run={run} className="bar-status" />)
   const badge = page.tagged('span').some((s) => s.class?.split(' ').includes('ui-status'))
   expect({ badge, text: page.text() }).toEqual({ badge: true, text: '失败测试云：模拟的生成失败' })
+})
+
+it.each([
+  ['names who sent it to anyone else', '由 小红 提交', { account: 'red', name: '小红' }],
+  ['says nothing of it to who sent it', '', { account: 'me', name: '我' }],
+])('a run lost at its platform, whose job only the person who sent it can fetch, %s', (_, said, startedBy) => {
+  const lost: RunState = { node: 'n', state: 'failed', kind: 'generate', message: '连接中断', interrupted: true, request: 'r1' }
+  const store = storeWith(['view', 'run'])
+  const card = store.state.doc.nodes['n']!
+  store.set({
+    server: { name: '工作室' } as never,
+    principal: { ...store.state.principal, account: 'me' },
+    doc: { ...store.state.doc, nodes: { n: { ...card, params: { ...(card.params as object), startedBy } } } },
+  })
+  const page = mount(<RunStatus store={store} status={{ text: lost.message, bad: true }} run={lost} className="bar-status" />)
+  expect(page.text()).toBe(`连接中断${said}`)
 })
 
 it('takes the page to the cap of a machine whose cap refused the run, instead of asking the kernel to fix it', async () => {

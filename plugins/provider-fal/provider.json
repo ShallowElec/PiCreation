@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "fal",
   "note": "fal.ai 云端：FLUX 图片模型与 Kling、MiniMax H3 Max 视频模型，按用量计费。",
+  "jobsUrl": "https://fal.ai/dashboard",
   "baseUrl": "https://queue.fal.run",
   "auth": { "header": "Authorization", "value": "Key {{credentials.apiKey}}" },
   "currency": "USD",

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { mkdtempSync } from 'node:fs'
 import { appendFile, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -54,7 +55,7 @@ interface Asked {
   signal: AbortSignal
   progress(progress: Progress): void
   /** Writes a file into a folder of its own and hands it over as an image the run made. */
-  make(bytes: string): Promise<void>
+  make(bytes: string, more?: Partial<Made>): Promise<void>
   fail(error: Error): void
 }
 
@@ -85,7 +86,7 @@ afterEach(async () => {
   vi.useRealTimers()
   vi.mocked(appendWhole).mockReset()
   failed.mockClear()
-  for (const jobs of open.splice(0)) jobs.close()
+  await Promise.all(open.splice(0).map((jobs) => jobs.close()))
   await rm(dir, { recursive: true, force: true })
 })
 
@@ -95,7 +96,8 @@ async function start(): Promise<WorkerJobs> {
     dir: join(dir, 'jobs'),
     store,
     run: async (backend, build, { signal, progress }, take) => {
-      const folder = await mkdtemp(join(dir, 'run-'))
+      // At once, as a run nobody waits for may start as its test ends, whose folder is then removed.
+      const folder = mkdtempSync(join(dir, 'run-'))
       const request = await build(folder)
       return new Promise((resolve, reject) => {
         signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true })
@@ -105,10 +107,10 @@ async function start(): Promise<WorkerJobs> {
           folder,
           signal,
           progress,
-          async make(bytes) {
+          async make(bytes, more) {
             const file = join(await mkdtemp(join(dir, 'out-')), 'picture.png')
             await writeFile(file, bytes)
-            const made: Made = { outputs: [{ kind: 'image', file, mime: 'image/png', width: 64, height: 64 }], seed: 7 }
+            const made: Made = { outputs: [{ kind: 'image', file, mime: 'image/png', width: 64, height: 64 }], seed: 7, ...more }
             take(made).then(resolve, reject)
           },
           fail: reject,
@@ -154,7 +156,7 @@ function events(jobs: WorkerJobs, id: string, from = 0): Promise<JobEvent[]> {
 
 /** Stops `jobs` as a worker stopping does, and starts another on the same folders. */
 async function restart(jobs: WorkerJobs): Promise<WorkerJobs> {
-  jobs.close()
+  await jobs.close()
   open.splice(open.indexOf(jobs), 1)
   return start()
 }
@@ -388,8 +390,27 @@ it.each<[string, (jobs: WorkerJobs) => Promise<{ ids: string[]; jobs: WorkerJobs
   const { ids, jobs } = await submit(await start())
   expect(new Set(ids).size).toBe(1)
   expect(jobs.list(C).jobs.map((job) => job.job)).toEqual([ids[0]])
-  // Started, so the test's folder is not removed while the run makes its own in it.
-  await run(0)
+})
+
+it('is closed only once the line it was writing is in the journal', async () => {
+  const jobs = await start()
+  await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  const running = await run(0)
+  const [writing, written] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  vi.mocked(appendWhole).mockImplementationOnce(() => {
+    writing.resolve()
+    return written.promise
+  })
+  running.progress({ fraction: 0.5 })
+  await writing.promise
+  const order: string[] = []
+  const closed = jobs.close().then(() => order.push('closed'))
+  // A close that waits for nothing is over within this turn of the event loop.
+  await new Promise((resolve) => setImmediate(resolve))
+  order.push('written')
+  written.resolve()
+  await closed
+  expect(order).toEqual(['written', 'closed'])
 })
 
 it('removes a queued job that is cancelled, journal and all', async () => {
@@ -542,6 +563,25 @@ it.each<[string, (running: Asked, jobs: WorkerJobs, id: string) => Promise<void>
   expect(used).toEqual([{ account: 'alice', job: id, gpuSeconds: 2, model: 'm', ended: clock, status }])
 })
 
+it('keeps a known backend failure category with its worker job', async () => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  const running = await run(0)
+  const ended = events(jobs, id)
+  running.fail(Object.assign(new Error('显存不够'), { code: 'out_of_memory' }))
+  await expect(ended).resolves.toContainEqual(expect.objectContaining({ type: 'failed', reason: '显存不够', code: 'out_of_memory' }))
+})
+
+it('does not send a plugin-specific backend failure category to a client', async () => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  const running = await run(0)
+  const ended = events(jobs, id)
+  running.fail(Object.assign(new Error('引擎失败'), { code: 'internal_engine_detail' }))
+  await expect(ended).resolves.toContainEqual(expect.objectContaining({ type: 'failed', reason: '引擎失败' }))
+  expect((await ended).find((event) => event.type === 'failed')).not.toHaveProperty('code')
+})
+
 it('stops a running job that is cancelled, which ends as cancelled', async () => {
   const jobs = await start()
   const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
@@ -577,8 +617,9 @@ it('hands out what a job made by the job and its index only', async () => {
   const jobs = await start()
   const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
   const ended = events(jobs, id)
-  await (await run(0)).make('picture')
-  expect((await ended).at(-1)).toMatchObject({ type: 'done', outputs: [{ index: 0, sha256: sha('picture'), size: 7 }] })
+  await (await run(0)).make('picture', { note: 'ControlNet 没有生效' })
+  const done = { type: 'done', outputs: [{ index: 0, sha256: sha('picture'), size: 7 }], seed: 7, note: 'ControlNet 没有生效' }
+  expect((await ended).at(-1)).toMatchObject(done)
   expect(jobs.output(id, 0, C)).toBe(sha('picture'))
   expect(jobs.output(id, 1, C)).toBeNull()
   expect(jobs.output('j-0000000000000000', 0, C)).toBeNull()

@@ -49,9 +49,7 @@ const setRecipes = defineCommand({
   id: 'image.setRecipes',
   title: '修改参数',
   effect: 'edit',
-  args: z.strictObject({
-    items: z.array(z.strictObject({ id: z.string(), recipe: z.record(z.string(), z.json()), name: z.string().optional() })).min(1),
-  }),
+  args: z.strictObject({ items: z.array(setRecipe.args).min(1) }),
   run(tx, { items }) {
     for (const { id, recipe, name } of items) mergeRecipe(tx, id, recipe, name)
   },

@@ -41,10 +41,10 @@ import { FocusBack } from '../chrome/Header'
 import { Back, BeforeAfter, CancelButton, ChevronDown, Eye, IconButton, Models, Off, RunButton, Stop, Trash } from '../icons'
 import { motionOff } from '../motion'
 import { useEditSteps } from '../registry'
-import { holds, useStore, type RailTool, type Store } from '../store'
+import { holds, lostJob, useStore, type RailTool, type Store } from '../store'
 import { toast } from '../toast'
 import { Switch } from '../ui/inputs'
-import { BLOCKED, Chip as Badge, Stat } from '../ui/labels'
+import { BLOCKED, blockedTip, Chip as Badge, Stat } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import type { Rect } from './camera'
 import { cancelLabel, Stopped, useStopped } from './CardControls'
@@ -53,7 +53,7 @@ import { CropFrame, type Crop } from './CropTool'
 import { underWay } from './gesture'
 import { MissingStep } from './MissingNode'
 import { MaskTint, MaskTool, useMaskTool } from './MaskTool'
-import { phaseOf, SwapModel } from './RecipeBar'
+import { awayTip, phaseOf, SwapModel, waitLabel, waitTip } from './RecipeBar'
 import { StepSettings, type Sides, type StepInputSize } from './StepForm'
 import {
   blockerWords,
@@ -462,7 +462,7 @@ export function checkStepsOnce(store: Store, id: string, key: string): Promise<S
  */
 export function useStepChecks(store: Store, id: string, p: ImageParams | null, kinds: StepKinds): StepChecks {
   const [state, setState] = useState(NOT_ASKED)
-  const key = useStore(store, (s) => p && stepChecksKey(p, s.backend))
+  const key = useStore(store, (s) => p && stepChecksKey(p, s))
   useEffect(() => {
     if (key === null) {
       setState(NOT_ASKED)
@@ -947,6 +947,8 @@ function Timeline({
   const runLabel = `运行 ${runnable.count} 个步骤`
   // A run that stops short of the steps that wait says where, so that what it makes is not taken for all of them.
   const runTip = runnable.stop ? `${runLabel}；「${kinds.get(runnable.stop.kind)?.data.name ?? MISSING}」${runnable.stop.tip}` : runLabel
+  // A job one of them lost is waited for alone; those after it run once it is there, at the price the button then says.
+  const lost = useStore(store, (s) => lostJob(s, id, 'steps'))
   const chosen = links.find((l) => l.step.id === step)
   const media = mediaOf(p)
   // A video's card shows its poster; a thumbnail is of a picture only.
@@ -1142,6 +1144,12 @@ function Timeline({
             <CancelButton onClick={() => act.stopRun(store, id)} />
           ) : stopped ? (
             <Stopped said={stopped} />
+          ) : lost ? (
+            <RunButton
+              label={`${waitLabel(lost)}：${waitTip(lost)}`}
+              {...(lost.away && { blocked: blockedTip('off', awayTip(lost)) })}
+              onClick={() => void api.reconnect(lost.id).catch(act.failed)}
+            />
           ) : (
             <RunButton
               label={runTip}

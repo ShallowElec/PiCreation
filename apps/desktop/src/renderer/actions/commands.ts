@@ -31,7 +31,7 @@ import { changeCards, leftOfCards } from '../film/project'
 import { gridNames, howMany } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { stepFieldsOf } from '../registry'
-import { holds, noteSending, type Store } from '../store'
+import { holds, noteSending, type State, type Store } from '../store'
 import { dismiss, toast } from '../toast'
 import { saveAll } from '../unsaved'
 import { ASK_TO_EDIT } from '../ui/labels'
@@ -441,6 +441,17 @@ export async function rewire(store: Store, edge: string, to: string, role: Socke
 const given = (patch: object) => Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined))
 
 /**
+ * The name of picture `p` once its recipe is `recipe`. A grid cell's follows its values, so a cell changed in place never
+ * names what it no longer is, until the user names it.
+ */
+function cellRenamed({ backend }: Pick<State, 'backend'>, p: ImageParams, recipe: Recipe): string {
+  if (!p.recipe || !p.gridAxes) return p.name
+  const names = gridNames(backend)
+  const now = cellName(recipe, p.gridAxes, backend, names)
+  return now !== null && p.name === cellName(p.recipe, p.gridAxes, backend, names) ? now : p.name
+}
+
+/**
  * Changes fields of picture `id`'s recipe. `was`, when given, holds what stood in those the person wrote in as they
  * began: what others wrote there since stays.
  */
@@ -452,24 +463,19 @@ export function setRecipe(store: Store, id: string, patch: Partial<Recipe>, was:
   const before = { ...p.recipe, ...was }
   const recipe: Recipe = { ...before, ...given(patch) }
   if (equal(before, recipe)) return
-  let { name } = p
   // The name follows the description until the user names the picture.
-  if (patch.prompt !== undefined && name === nameFromPrompt(p.recipe.prompt)) name = nameFromPrompt(patch.prompt)
-  else if (p.gridAxes) {
-    // A grid cell's name follows its values the same way, so a cell changed in place never names what it no longer is.
-    const { backend } = store.state
-    const names = gridNames(backend)
-    const now = cellName(recipe, p.gridAxes, backend, names)
-    if (now !== null && name === cellName(p.recipe, p.gridAxes, backend, names)) name = now
-  }
+  const follows = patch.prompt !== undefined && p.name === nameFromPrompt(p.recipe.prompt)
+  const name = follows ? nameFromPrompt(patch.prompt!) : cellRenamed(store.state, p, recipe)
   changeCards(store, [{ id, params: { recipe, name }, was: { recipe: before } }])
 }
 
 /** Sets each picture of `changes` to its recipe there, as one undo step: an edit of several selected at once. */
 export function setRecipes(store: Store, changes: { id: string; recipe: Recipe }[]): void {
-  const cards = changes.flatMap(({ id, recipe }) => {
-    const current = readImage(store.state.doc.nodes[id])?.recipe
-    return current ? [{ id, params: { recipe: { ...current, ...given(recipe) } } }] : []
+  const cards = changes.flatMap(({ id, recipe: next }) => {
+    const p = readImage(store.state.doc.nodes[id])
+    if (!p?.recipe) return []
+    const recipe = { ...p.recipe, ...given(next) }
+    return [{ id, params: { recipe, name: cellRenamed(store.state, p, recipe) } }]
   })
   changeCards(store, cards)
 }

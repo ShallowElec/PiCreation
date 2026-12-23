@@ -37,7 +37,9 @@ export function lacking(machine: { id: string; name: string; connected: boolean 
   const message = `「${machine.name}」上没有模型「${entry?.card.name ?? model}」`
   if (!entry || sourceOf(entry) === undefined) return new Error(message)
   const label = machine.connected ? `在 ${machine.name} 上下载（${sizeText(entry.size)}）` : '连接并下载'
-  return new RunFailure(message, [{ label, action: { kind: 'machineDownload', machine: machine.id, model: entry.id, size: entry.size } }])
+  return new RunFailure(message, {
+    fixes: [{ label, action: { kind: 'machineDownload', machine: machine.id, model: entry.id, size: entry.size } }],
+  })
 }
 
 /** A site's login as a download from it signs in: the site's name, and the headers sent to the download's origin. */

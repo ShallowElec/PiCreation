@@ -1,46 +1,63 @@
 /**
  * What the project has the machines and platforms do, on every page of a film: 生成中 N in the header while anything
- * runs, waits, is held or failed, and nothing otherwise. It opens the queue under it.
+ * runs, waits, is held or failed, or a paid request is left for the person to see to (待确认, 有结果), and nothing
+ * otherwise. It opens the queue under it.
  */
-import type { RunState } from '@picreation/kernel/shared/api'
+import { SETTLED, type OpenRequest, type RunState } from '@picreation/kernel/shared/api'
 import { onColab } from '@picreation/kernel/shared/calls/colab'
 import { activeCut, activeEpisode, type OpenFilm } from '@picreation/kernel/shared/film'
 import { money, readImage } from '@picreation/kernel/shared/image'
+import type { JobStatus } from '@picreation/plugin-api'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { useFailure, useRunStep } from '../canvas/hooks/useCheck'
-import { madeCount, phaseOf, useQueuePlace, waiting } from '../canvas/RecipeBar'
+import { againLabel, awayTip, madeCount, phaseOf, useQueuePlace, WaitAgain, waiting } from '../canvas/RecipeBar'
+import { OrderedBy } from '../canvas/RunStatus'
 import { useHover } from '../hover'
 import * as icon from '../icons'
 import { goTo } from '../pages'
 import { place, Popover } from '../popover'
-import { chooseShot, holds, useProjectSpent, useStore, type Store } from '../store'
-import { Chip, CountBadge, Stat, Status, StatusDot } from '../ui/labels'
+import { Said } from '../said'
+import { chooseShot, holds, lostJob, useProjectSpent, useStore, type Store } from '../store'
+import { Chip, CountBadge, ORDERS_AGAIN, Stat, Status, StatusDot, Unavailable, type Tone } from '../ui/labels'
 import { Meter, Ring } from '../ui/meters'
 import { comingText, countRuns, isPaused, laneName, mayContinue, queueText } from './queue'
 
-export function QueuePill({ store, film }: { store: Store; film: OpenFilm }) {
+/** The runs of the pictures there, but for one that ended on a request listed below them: that request's row tells it. */
+function useQueue(store: Store) {
   const runs = useStore(store, (s) => s.runs)
   const nodes = useStore(store, (s) => s.doc.nodes)
+  const requests = useStore(store, (s) => s.openRequests)
+  const told = new Set(requests.map((r) => r.id))
+  const list = [...runs.values()].filter((r) => nodes[r.node] && !(r.state === 'failed' && told.has(r.request ?? '')))
+  return { list, requests, empty: !list.length && !requests.length }
+}
+
+export function QueuePill({ store, film }: { store: Store; film: OpenFilm }) {
+  const { list, requests, empty } = useQueue(store)
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLSpanElement>(null)
   const close = useCallback(() => setOpen(false), [])
-  // Runs of pictures that are gone are not shown anywhere, so they are not counted either.
-  const list = [...runs.values()].filter((r) => nodes[r.node])
   // Emptied under the pointer, the queue stays until the pointer has left its rows, and this with it.
-  if (!open && list.length === 0) return null
+  if (!open && empty) return null
   const { running, queued, paused, failed, interrupted } = countRuns(list)
   const going = running + queued
-  const [word, count] = going
-    ? ['生成中', going]
-    : paused
-      ? ['已暂停', paused]
-      : failed
-        ? ['失败', failed]
-        : interrupted
-          ? ['已中断', interrupted]
-          : ['队列', '']
+  const unsettled = requests.filter((r) => !SETTLED.has(r.status)).length
+  const settled = requests.length - unsettled
+  const [word, count, tone]: [string, number | '', Tone] = going
+    ? ['生成中', going, 'neutral']
+    : unsettled
+      ? ['待确认', unsettled, 'warn']
+      : paused
+        ? ['已暂停', paused, 'warn']
+        : failed
+          ? ['失败', failed, 'danger']
+          : interrupted
+            ? ['已中断', interrupted, 'neutral']
+            : settled
+              ? ['有结果', settled, 'info']
+              : ['队列', '', 'neutral']
   const done = list.reduce((sum, r) => sum + (r.state === 'running' ? r.progress : 0), 0)
   /** Its shot, where the page shows it; else its card, on the canvas. */
   const show = (id: string) => {
@@ -54,7 +71,7 @@ export function QueuePill({ store, film }: { store: Store; film: OpenFilm }) {
     else goTo(store, { card: id })
   }
   const said = `${word} ${count}`.trim()
-  const each = queueText(list)
+  const each = [queueText(list), unsettled && `${unsettled} 项待确认`, settled && `${settled} 项有结果`].filter(Boolean).join('，')
   return (
     <span className="queue-pill" ref={root}>
       <button
@@ -66,9 +83,10 @@ export function QueuePill({ store, film }: { store: Store; film: OpenFilm }) {
         data-tip={open ? undefined : each}
         onClick={() => setOpen(!open)}
       >
-        {going ? <Ring value={done} max={going} /> : <StatusDot tone={failed && !paused ? 'danger' : paused ? 'warn' : 'neutral'} />}
+        {going ? <Ring value={done} max={going} /> : <StatusDot tone={tone} />}
         <span className={going ? 'wide-word' : 'queue-word'}>{word}</span>
         {count && <span className="queue-count">{count}</span>}
+        {unsettled > 0 && word !== '待确认' && <CountBadge count={unsettled} tone="warn" />}
         {failed > 0 && word !== '失败' && <CountBadge count={failed} tone="danger" />}
       </button>
       {open && (
@@ -88,14 +106,13 @@ export function QueuePill({ store, film }: { store: Store; film: OpenFilm }) {
 }
 
 /**
- * The queue: every run of the project's pictures, going, held or failed, what they cost, and what ends them. `show`
- * shows a row's picture.
+ * The queue: every run of the project's pictures, going, held or failed, what they cost, and what ends them, then the
+ * paid requests whose run is over. `show` shows a row's picture.
  */
 function QueuePanel({ store, close, show }: { store: Store; close: () => void; show(id: string): void }) {
-  const runs = useStore(store, (s) => s.runs)
+  const { list, requests, empty } = useQueue(store)
   const doc = useStore(store, (s) => s.doc)
   const mayRun = useStore(store, (s) => holds(s, 'run'))
-  const list = [...runs.values()].filter((r) => doc.nodes[r.node])
   const spent = useProjectSpent(store)
   const backend = useStore(store, (s) => s.backend)
   const going = list.filter((r) => r.state !== 'failed')
@@ -108,8 +125,8 @@ function QueuePanel({ store, close, show }: { store: Store; close: () => void; s
   // A queue that empties while it shows has nothing left to show, so it closes, once the pointer has left its rows,
   // where a click would otherwise land on the page behind.
   useEffect(() => {
-    if (list.length === 0 && !held) close()
-  }, [list.length, held, close])
+    if (empty && !held) close()
+  }, [empty, held, close])
   return (
     // The rows name what the keyboard begins at, which the head's actions, above them, are not: those end every run.
     <>
@@ -151,6 +168,9 @@ function QueuePanel({ store, close, show }: { store: Store; close: () => void; s
             <QueueRow key={r.node} store={store} run={r} mayRun={mayRun} mayContinue={paused.some((h) => h.node === r.node)} show={show} />
           ),
         )}
+        {requests.map((request) => (
+          <RequestRow key={request.id} store={store} request={request} mayRun={mayRun} show={show} />
+        ))}
       </div>
       {list.length > 0 && (
         <p className="library-facts spent">
@@ -166,6 +186,146 @@ function QueuePanel({ store, close, show }: { store: Store; close: () => void; s
   )
 }
 
+const requestTime = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+
+/** What is known of `request`: its state, and what that means for its money; `picture` is the name of its card, if there. */
+function requestText(
+  { status, platform, title, unfetched, missing }: OpenRequest,
+  picture: string | undefined,
+): { state: string; tone: Tone; text: string } {
+  const at = platform ? `「${platform}」` : '平台'
+  switch (status) {
+    case 'unknown':
+      if (missing) return { state: '找不到任务', tone: 'warn', text: `${at}已找不到这个任务，可能已经计费` }
+      return { state: '状态未知', tone: 'warn', text: `不确定${at}是否收到了这次请求，可能会计费` }
+    case 'lost':
+      if (unfetched) return { state: '结果未保存', tone: 'warn', text: '任务已完成并计费，结果还没有保存到项目' }
+      return { state: '连接中断', tone: 'warn', text: `与${at}的连接中断，任务可能已经完成并计费` }
+    case 'cancelling':
+      return { state: '正在取消', tone: 'warn', text: `正在等待${at}确认取消` }
+    case 'stopped':
+      return { state: '取消未确认', tone: 'warn', text: `已停止等待，${at}上的任务可能仍会计费` }
+    case 'made':
+      return { state: '已完成', tone: 'info', text: `任务已完成并计费，再次运行「${title}」时直接使用结果` }
+    case 'completed':
+      return {
+        state: '已完成',
+        tone: 'info',
+        text: picture === undefined ? '任务已完成并计费，结果在已删除的卡片上' : `任务已完成并计费，结果已保存到「${picture}」`,
+      }
+    case 'expired':
+      return { state: '结果已过期', tone: 'warn', text: '任务已完成并计费，但结果已无法取回' }
+    case 'failed':
+      return { state: '任务失败', tone: 'neutral', text: `${at}上的任务失败，没有生成结果` }
+  }
+}
+
+/**
+ * A request that cost money, or may, and whose run is over: what is known of it, and the one way on. A job its platform
+ * has is waited for again, at no cost; else the platform is asked about it, where it can be, or its own page of jobs
+ * opens. Taking it off the list only forgets it: nothing is cancelled at the platform.
+ */
+function RequestRow({ store, request: r, mayRun, show }: { store: Store; request: OpenRequest; mayRun: boolean; show(id: string): void }) {
+  const picture = readImage(useStore(store, (s) => (r.node === undefined ? undefined : s.doc.nodes[r.node])))
+  const name = picture ? picture.name || UNNAMED : undefined
+  // Its run, while its picture is as that was, says why it ended, and can be made anew.
+  const run = useStore(store, (s) => (r.node === undefined ? undefined : s.runs.get(r.node)))
+  const ended = run?.state === 'failed' && run.request === r.id ? run : undefined
+  const [asked, setAsked] = useState<JobStatus | 'asking' | null>(null)
+  const { state, tone, text } = requestText(r, name)
+  const ask = async () => {
+    setAsked('asking')
+    setAsked(
+      await api.checkRequest(r.id).catch((error: unknown) => {
+        act.failed(error)
+        return null
+      }),
+    )
+  }
+  const open = !SETTLED.has(r.status) && r.status !== 'cancelling'
+  return (
+    <div className="run">
+      {name !== undefined && r.node !== undefined ? (
+        <button className="link" data-first onClick={() => show(r.node ?? '')}>
+          {name}
+        </button>
+      ) : (
+        <span className="run-gone">{r.node === undefined ? r.title : '已删除的图片'}</span>
+      )}
+      <span className="run-state">
+        <Status tone={tone}>{state}</Status>
+        {r.node !== undefined && <Chip tip={`任务：${r.title}`}>{r.title}</Chip>}
+        {r.platform && <Chip tip={`平台：${r.platform}`}>{r.platform}</Chip>}
+        {r.by !== undefined && <Chip tip={`${r.by} 已不在这个项目中`}>由 {r.by} 提交</Chip>}
+        <Chip tip={`时间：${requestTime.format(r.at)}`}>{requestTime.format(r.at)}</Chip>
+        {open && !r.unfetched && <Chip tone="warn">{r.cost ? `约 ${money(r.cost)}` : '价格未知'}</Chip>}
+      </span>
+      {mayRun && (
+        <span className="run-actions">
+          {r.unsaved && (
+            <button className="link" onClick={() => void api.saveRequests().catch(act.failed)}>
+              重新保存
+            </button>
+          )}
+          {r.reconnects ? (
+            <WaitAgain lost={r} look="link" />
+          ) : r.checkable && r.away ? (
+            <Unavailable look="link" reason="off" why={awayTip(r)}>
+              查询平台
+            </Unavailable>
+          ) : r.checkable ? (
+            <button className="link" disabled={asked === 'asking'} onClick={() => void ask()}>
+              查询平台
+            </button>
+          ) : (
+            open &&
+            r.page && (
+              <a className="link" href={r.page} target="_blank" rel="noreferrer">
+                打开平台
+              </a>
+            )
+          )}
+          {r.status === 'unknown' && ended && (
+            <button
+              className="link"
+              data-tip={ORDERS_AGAIN}
+              onClick={() => void (ended.kind === 'steps' ? act.runSteps(store, ended.node) : act.runAnew(store, ended.node))}
+            >
+              重新生成
+            </button>
+          )}
+          {r.status === 'completed' && name !== undefined && (
+            <button className="link" onClick={() => show(r.node ?? '')}>
+              查看
+            </button>
+          )}
+          {r.status !== 'cancelling' && (
+            <button
+              className="link"
+              {...(open && { 'data-tip': '不会取消平台上的任务' })}
+              onClick={() => void api.dismissRequest(r.id).catch(act.failed)}
+            >
+              移出列表
+            </button>
+          )}
+        </span>
+      )}
+      <span className="run-request-text">
+        {[
+          ended?.message ?? text,
+          r.unsaved && '这条记录还没有保存，重新保存后再关闭项目',
+          asked === 'asking' && '正在查询平台',
+          asked === 'running' && r.checkable && '刚刚查询，平台仍在运行这个任务',
+          asked === 'completed' && r.homeless && '任务已完成并计费，撤销删除后可以取回结果',
+          asked === 'unknown' && r.checkable && '刚刚查询，平台没有给出任务状态',
+        ]
+          .filter(Boolean)
+          .join('。')}
+      </span>
+    </div>
+  )
+}
+
 /** What a queue row calls a picture with no name, as the canvas's other lists do. */
 const UNNAMED = '未命名'
 
@@ -173,7 +333,8 @@ const UNNAMED = '未命名'
  * One run in the queue: its picture, what it does, as its card says it (`phaseOf`), how many pictures it makes, what it
  * costs, where it runs and its place in that place's queue, and the action that ends it. A failure says it as the card
  * does, naming the edit step it stopped on (`useFailure`); one on a step that still cannot run offers 编辑 on that step
- * in place of 重试, which would stop on it again. One on Google Colab offers none, as it was not of the card's recipe.
+ * in place of 重试, which would stop on it again. With a job of its picture lost, 重新连接 waits for that. One on Google
+ * Colab offers none, as it was not of the card's recipe.
  */
 function QueueRow({
   store,
@@ -209,7 +370,8 @@ function QueueRow({
           ? '已暂停'
           : '排队中'
   const stopped = r.state === 'failed' && r.kind === 'steps' ? failure?.step : undefined
-  const retry = r.state === 'failed' && !onColab(r) && !(stopped !== undefined && (failure?.stuck || failure?.checking))
+  const lost = useStore(store, (s) => (r.state === 'failed' && !onColab(r) ? lostJob(s, r.node, r.kind) : undefined))
+  const retry = r.state === 'failed' && !lost && !onColab(r) && !(stopped !== undefined && (failure?.stuck || failure?.checking))
   /** The step's editor is on the canvas. */
   const edit = (step: string) => {
     goTo(store, {})
@@ -226,6 +388,7 @@ function QueueRow({
         {count !== undefined && <Chip tip={`数量 ${count}`}>×{count}</Chip>}
         {bad && <Status tone="danger">失败</Status>}
         {text}
+        <OrderedBy store={store} run={r} />
         {r.state === 'queued' && queue && <Chip tip={`排队位置：${queue.position}`}>第 {queue.position} 位</Chip>}
         {place && <Chip tip={`运行于：${place}`}>{place}</Chip>}
         {r.state !== 'failed' && r.cost && <Chip tone="warn">约 {money(r.cost)}</Chip>}
@@ -238,8 +401,13 @@ function QueueRow({
               <icon.Pencil />
             </icon.IconButton>
           )}
+          {lost && <WaitAgain lost={lost} look="link" />}
           {retry && (
-            <icon.IconButton label={bad ? '重试' : '重新生成'} small onClick={() => void act.run(store, [r.node])}>
+            <icon.IconButton
+              label={r.state === 'failed' && (bad || r.partial) ? againLabel(r) : '重新生成'}
+              small
+              onClick={() => void (r.kind === 'steps' ? act.runSteps(store, r.node) : act.run(store, [r.node]))}
+            >
               <icon.Again />
             </icon.IconButton>
           )}
@@ -254,6 +422,7 @@ function QueueRow({
           </icon.IconButton>
         </span>
       )}
+      {r.state === 'failed' && r.said && <Said text={r.said} />}
       {r.state === 'running' && !waiting(r) ? <Meter value={r.progress} progress /> : <span className="run-room" aria-hidden="true" />}
     </div>
   )

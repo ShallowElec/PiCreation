@@ -503,7 +503,7 @@ function summary(
   const shape = count > 1 ? [cols, rows, count] : rows > 1 ? [cols, rows] : []
   const total = `${cells.length * count} ${unit}`
   const runs = fitting(cells)
-  const { seconds, partial, costs, refused } = estimateSweep(runs, checks, count)
+  const { seconds, partial, costs, refused } = estimateSweep(runs, checks?.filter((c) => !c.unavailable) ?? null, count)
   const whys = cells.map((c) => {
     if (c.blocked) return null
     const no = refused.find(({ pick }) => pick.model === c.recipe.model && pick.tier === c.recipe.tier)

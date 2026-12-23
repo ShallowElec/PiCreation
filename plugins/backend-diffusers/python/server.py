@@ -470,7 +470,7 @@ def load(model, rid, vram="auto", p=None):
     except torch.cuda.OutOfMemoryError:
         raise
     except (OSError, ValueError, KeyError, RuntimeError) as error:
-        raise Failure("model", str(error)) from error
+        raise Failure("model", vendored("said").said(error)) from error
     loaded.key, loaded.pipe, loaded.scheduler = key, pipe, getattr(pipe, "scheduler", None)
     loaded.guider = getattr(pipe, "guider", None)
     return pipe
@@ -505,7 +505,7 @@ def use_loras(pipe, loras):
         except torch.cuda.OutOfMemoryError:
             raise
         except (OSError, ValueError, KeyError, RuntimeError) as error:
-            raise Failure("lora", f"{os.path.basename(lora['path'])}: {error}") from error
+            raise Failure("lora", f"{os.path.basename(lora['path'])}: {vendored('said').said(error)}") from error
         loaded.loras[lora["path"]] = name
     if loras:
         pipe.set_adapters([loaded.loras[lora["path"]] for lora in loras], [lora["strength"] for lora in loras])

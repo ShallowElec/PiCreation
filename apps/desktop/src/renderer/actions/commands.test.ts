@@ -12,6 +12,7 @@ import { TEXT, textBox } from '@picreation/kernel/shared/text'
 import { emptyCut } from '@picreation/kernel/shared/timeline'
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { api } from '../bridge'
+import { commandsOf } from '../fakeDom'
 import { Store, type State } from '../store'
 import { dismiss, toast } from '../toast'
 import { register } from '../unsaved'
@@ -26,6 +27,7 @@ import {
   removeCards,
   removeResult,
   setRecipe,
+  setRecipes,
   setSteps,
   tidy,
   undo,
@@ -95,10 +97,11 @@ it('shows a prompt as it is set, before and after the kernel answers, until othe
   await vi.waitFor(() => expect(prompt()).toBe('a dog'))
 })
 
-it.each([
-  ['the name the grid gave it follows the new model', '高 映射模型', '高 MOSS-Image SFT'],
-  ['a name typed by hand stays', '海边那张', undefined],
-])('a grid cell whose model changes: %s, in the same command as the model', async (_, name, renamed) => {
+it.each<[string, string, string | undefined, 'one' | 'several']>([
+  ['the name the grid gave it follows the new model', '高 映射模型', '高 MOSS-Image SFT', 'one'],
+  ['a name typed by hand stays', '海边那张', undefined, 'one'],
+  ['changed with others, its name follows too', '高 映射模型', '高 MOSS-Image SFT', 'several'],
+])('a grid cell whose model changes: %s, in the same command as the model', async (_, name, renamed, many) => {
   const node = picture('灯塔')
   const params = { ...(node.params as ImageParams), name, gridAxes: [{ kind: 'quality' as const }, { kind: 'model' as const }] }
   const session = {
@@ -114,12 +117,12 @@ it.each([
   ]
   store.set({ backend: { models, backends: [] } as unknown as BackendInfo })
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
-  setRecipe(store, 'p', { model: 'sft' })
+  const cell = { id: 'p', recipe: { model: 'sft' }, ...(renamed && { name: renamed }) }
+  if (many === 'one') setRecipe(store, 'p', { model: 'sft' })
+  else setRecipes(store, [{ id: 'p', recipe: { ...params.recipe!, tier: 'high', model: 'sft' } }])
   await vi.waitFor(() => expect(execute).toHaveBeenCalled())
   // One command is one undo step: undoing it puts back the model and the name together.
-  expect(execute.mock.calls.map(([{ command, args }]) => ({ command, args }))).toEqual([
-    { command: 'image.setRecipe', args: { id: 'p', recipe: { model: 'sft' }, ...(renamed && { name: renamed }) } },
-  ])
+  expect(commandsOf(execute)).toEqual([{ command: 'image.setRecipe', args: cell }])
 })
 
 const step = (id: string) => ({ id, on: true, kind: 'blur', version: 1, settings: {} }) as unknown as Step

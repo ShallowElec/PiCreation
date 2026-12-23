@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "google",
   "note": "Google Gemini 云端：Nano Banana 生成与编辑图片，Gemini Omni 生成视频，按用量计费。",
+  "jobsUrl": "https://aistudio.google.com/logs",
   "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
   "auth": { "header": "x-goog-api-key", "value": "{{credentials.apiKey}}" },
   "currency": "USD",

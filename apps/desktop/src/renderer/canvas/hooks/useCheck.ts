@@ -1,5 +1,5 @@
 import type { CheckResult, Cost } from '@picreation/plugin-api'
-import type { BackendInfo, RunState } from '@picreation/kernel/shared/api'
+import { leftOf, type BackendInfo, type RunState } from '@picreation/kernel/shared/api'
 import {
   currentResult,
   fitChange,
@@ -14,11 +14,12 @@ import {
 import { chain, failedStep } from '@picreation/kernel/shared/steps'
 import { useEffect, useMemo, useState } from 'react'
 import type * as act from '../../actions'
+import { reason } from '../../actions/commands'
 import { api } from '../../bridge'
 import { cardsSaved } from '../../film/project'
 import { modelName } from '../../labels'
 import { useEditSteps } from '../../registry'
-import { useStore, type Store } from '../../store'
+import { lostJob, useStore, type Store } from '../../store'
 import { BLOCKED, stateTip } from '../../ui/labels'
 import { checkStepsOnce, useStepChecks } from '../EditLayer'
 import { blockerWords, runStepOf, stepChecksKey, type RunStep } from '../stepState'
@@ -28,6 +29,8 @@ export interface ModelCheck {
   pick: act.ModelPick
   model: string
   result: CheckResult
+  /** The call failed before the backend could give a verdict; the result's reason says why where that is in words. */
+  unavailable?: true
 }
 
 /**
@@ -58,13 +61,14 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
   const recipe = own && runRecipe(doc, id, own)
   const key = recipe
     ? JSON.stringify([
+        id,
         recipe,
         others,
         inputEdges(doc, id).map((e) => [e.role, e.edge.from.node]),
         placesKey(backend, [recipe.model, ...others.map((o) => o.model)]),
       ])
     : ''
-  const [result, setResult] = useState<ModelCheck[] | null>(null)
+  const [result, setResult] = useState<{ key: string; checks: ModelCheck[] } | null>(null)
   useEffect(() => {
     if (!key || !recipe) return
     let live = true
@@ -74,16 +78,15 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
         i ? api.check(id, fitChange(recipe, pick, backend)) : cardsSaved(store, [id]).then(() => api.check(id)),
       )
       void Promise.allSettled(checked).then((settled) => {
-        // A check that cannot be made says why, as its model's refusal, beside the others; the picture's own check
-        // alone says nothing, and the run itself reports what goes wrong.
-        const checks = settled.flatMap((s, i) => {
-          const pick = picks[i] ?? { model: '', tier: '' }
+        if (!live) return
+        const checks = settled.map((s, i): ModelCheck => {
+          const pick = picks[i]!
           const model = modelName(backend, library, { ...pick, refs: recipe.refs })
-          if (s.status === 'fulfilled') return [{ pick, model, result: s.value }]
-          const reason = s.reason instanceof Error ? s.reason.message : String(s.reason)
-          return picks.length > 1 ? [{ pick, model, result: { ok: false, reason } }] : []
+          if (s.status === 'fulfilled') return { pick, model, result: s.value }
+          const why = reason(s.reason)
+          return { pick, model, result: { ok: false, ...(/\p{Script=Han}/u.test(why) ? { reason: why } : {}) }, unavailable: true }
         })
-        if (live) setResult(checks.length ? checks : null)
+        setResult({ key, checks })
       })
     }, CHECK_AFTER_MS)
     return () => {
@@ -92,25 +95,29 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` holds what the checks depend on
   }, [key, id])
-  return result
+  return result?.key === key ? result.checks : null
 }
 
 /**
  * What running each of pictures `ids` once, as it is, would take and cost all together, as their 全部生成 does: the
- * backends' checks summed, a picture's time and cost times how many it makes, with what its edit steps that the run
- * comes to after take and cost (`stepsCost`). Null until they have answered; a picture without a
- * recipe, or one its backend would not run, adds nothing, as its own run reports what keeps it from running.
+ * backends' checks summed, a picture's time and cost times how many it is still to make (`leftOf`), with what its edit
+ * steps that the run comes to after take and cost (`stepsCost`). Null until they have answered, and when none is to be
+ * made; a picture without a recipe, or one its backend would not run, adds nothing, as its own run reports what keeps it
+ * from running, and nor does one whose run only waits for a job that was lost (`lostJob`).
  */
 export function useEstimate(store: Store, ids: readonly string[]): { seconds?: number; costs: Cost[] } | null {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const kinds = useEditSteps(store)
+  const requests = useStore(store, (s) => s.openRequests)
   const recipes = ids.flatMap((id) => {
     const recipe = readImage(doc.nodes[id])?.recipe
-    return recipe ? [{ id, recipe }] : []
+    return recipe && !lostJob({ openRequests: requests }, id) ? [{ id, recipe }] : []
   })
   const stepsKeys = useStore(store, (s) => JSON.stringify(recipes.map(({ id }) => stepsCostKey(s, id))))
+  const left = useStore(store, (s) => recipes.map(({ id, recipe }) => leftOf(s.runs.get(id), recipe.count)).join())
   const key = JSON.stringify([
+    left,
     recipes.map(({ id, recipe }) => [
       id,
       recipe,
@@ -134,7 +141,7 @@ export function useEstimate(store: Store, ids: readonly string[]): { seconds?: n
         Promise.all(steps),
       ]).then(([settled, after]) => {
         const fine = settled.flatMap((s, i) =>
-          s.status === 'fulfilled' && s.value.ok ? [{ ...s.value, count: recipes[i]?.recipe.count ?? 1, steps: after[i] ?? NO_STEPS }] : [],
+          s.status === 'fulfilled' && s.value.ok ? [{ ...s.value, count: Number(left.split(',')[i]), steps: after[i] ?? NO_STEPS }] : [],
         )
         const timed = fine.flatMap(({ seconds, count, steps }) => (seconds === undefined ? [] : [seconds * count + (steps.seconds ?? 0)]))
         const costs = sumCosts(
@@ -149,7 +156,7 @@ export function useEstimate(store: Store, ids: readonly string[]): { seconds?: n
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` holds what the checks depend on
   }, [key])
-  return result
+  return recipes.length ? result : null
 }
 
 /**
@@ -162,7 +169,7 @@ export function useQueuedStepChecks(store: Store): void {
     JSON.stringify(
       [...s.runs.values()].flatMap((r) => {
         const p = r.state === 'queued' || r.state === 'running' ? readImage(s.doc.nodes[r.node]) : undefined
-        return p?.steps.some((step) => step.on) ? [[r.node, stepChecksKey(p, s.backend)]] : []
+        return p?.steps.some((step) => step.on) ? [[r.node, stepChecksKey(p, s)]] : []
       }),
     ),
   )
@@ -218,7 +225,7 @@ export function useStepsCost(store: Store, id: string): StepsEstimate {
  */
 function stepsCostKey(s: Store['state'], id: string): string | null {
   const p = readImage(s.doc.nodes[id])
-  return p?.steps.some((step) => step.on) ? `${remakesSame(s.doc, id)}\n${stepChecksKey(p, s.backend)}` : null
+  return p?.steps.some((step) => step.on) ? `${remakesSame(s.doc, id)}\n${stepChecksKey(p, s)}` : null
 }
 
 /**

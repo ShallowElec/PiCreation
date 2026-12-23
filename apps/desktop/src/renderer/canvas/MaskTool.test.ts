@@ -122,6 +122,7 @@ it.each([
     rev: 0,
     runs: [],
     backend: { models: [], backends: [] },
+    plugins: { plugins: [] },
     principal: { scopes: ['view', 'edit', 'run'] },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })

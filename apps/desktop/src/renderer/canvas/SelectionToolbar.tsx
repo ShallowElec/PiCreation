@@ -11,7 +11,7 @@ import * as act from '../actions'
 import * as icon from '../icons'
 import { useNarrow } from '../narrow'
 import { useKeyOf, useMenu } from '../registry'
-import { holds, useStore, type Store } from '../store'
+import { holds, lostJob, useStore, type Store } from '../store'
 import { toScreen, type Rect } from './camera'
 import { cardActions, lined, type CardAction, type PictureVerbs } from './cardActions'
 import { IconMenu, MenuAction } from './controls'
@@ -154,6 +154,7 @@ export function CardTools({ store, id, verbs }: { store: Store; id: string; verb
   useStore(store, (s) => holds(s, 'own'))
   useStore(store, (s) => s.backend)
   useStore(store, (s) => s.envs)
+  useStore(store, (s) => lostJob(s, id))
   useStore(store, (s) => s.preferences.exportFolder)
   const narrow = useNarrow()
   const key = useKeyOf(store)
