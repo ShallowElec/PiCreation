@@ -2099,6 +2099,19 @@ describe('Session', () => {
       expect(await session.checkSteps(id, undefined, { after: 'gone', step: tool })).toEqual([])
     })
 
+    it('keeps what a tool’s run made with its draft when the press was undone meanwhile, so running it again costs nothing', async () => {
+      const { session, id, idle, image } = await edited([], { model: 'cloud' })
+      const press = { command: 'image.putStep', args: { id, after: null, step: step('t', PAID) } }
+      session.execute({ ...press, args: { ...press.args, step: { ...step('t', PAID), on: false } } }, undefined)
+      session.execute(press, undefined)
+      session.runSteps(id, { actor: 'user' }, [], { until: 't' })
+      session.bus.undo({ actor: 'user' })
+      await idle()
+      expect([image()?.steps[0]?.draft, image()?.outputs['t'] !== undefined]).toEqual(['owner', true])
+      session.execute(press, undefined)
+      expect(await session.estimate(id, 'steps', undefined)).toEqual([])
+    })
+
     it('leaves the steps whose outputs are current out of the estimate', async () => {
       const { session, id, run } = await edited([step('a', PAID), step('b', PAID)], { model: 'cloud' })
       await run()

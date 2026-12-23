@@ -28,6 +28,7 @@ import {
   kindName,
   maskIn,
   pageOf,
+  sameResult,
   standing,
   toolsOf,
   withMask,
@@ -97,7 +98,10 @@ interface EditActs {
   compare(from: number): Release
   /** Shows result `asset` of the state looked at in the picture meanwhile; null shows the one in use again. */
   peek(asset: string | null): void
-  /** The bright button: runs the step the panel is about, and what is out of date before it. */
+  /**
+   * The bright button: runs the step the panel is about, and what is out of date before it. What a tool made before its
+   * press was undone is there still (`outputs`), and comes back without a run.
+   */
   run(): Promise<void>
   /** Puts the tool in hand away and looks at what it made; false with none in hand. */
   putAway(): boolean
@@ -205,6 +209,8 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
   )
 
   const acts = useMemo((): EditActs => {
+    /** The steps whose press of the button is on its way. */
+    const pressed = new Set<string>()
     /** Handlers may act again before React renders, so the ref goes along. */
     const put = (next: Editing) => {
       editingRef.current = next
@@ -234,8 +240,42 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
       const taken = handOf(doc, kinds, who, c, free.step, free.had, tried)
       put({ ...free, focused: false, hand: taken, marking: maskIn(c, taken.start) !== null })
     }
+    const look = (step: string | null) => {
+      const { page } = latest.current
+      const e = editingRef.current
+      if (e && page) put({ ...without(e, page), step })
+    }
+    /** Runs step `step` of `page`, or the tool in hand it is of, as that step. */
+    const start = async (page: EditPage, step: string) => {
+      const { who, kinds } = latest.current
+      if (!(await page.writer.flush())) return
+      const read = () => readImage(store.state.doc.nodes[page.node])
+      const p = read()
+      const made = p && !hasStep(p, step) && withTool(p, page, kinds, who).steps.find((s) => s.id === step)
+      // An object looked for where there is none leaves the part unmarked that the tool needs: there is no step to make.
+      if (made && page.c && fieldBlocker(page.c.data, made.settings)) return
+      if (made) {
+        const { documentId } = store.state
+        const outcome = await act.putStep(page.node, { after: page.step, step: made })
+        if (!outcome.ok) return
+        if (!(await store.received(documentId, outcome.rev))) {
+          if (store.state.documentId === documentId) throw new Error('连接已断开，还没有开始')
+          return
+        }
+      }
+      const now = read()
+      const link = now && stepChain(now).find((l) => l.step.id === step)
+      if (!link) return
+      if (link.fresh && made) return look(step)
+      if (link.fresh && page.c && sameResult(page.c, link.step.settings) !== undefined) return
+      // Left up to compare, the state before would stand over what the run makes.
+      const hand = editingRef.current?.hand
+      change({ held: false, ...(hand?.id === step && { hand: { ...hand, ran: true } }) })
+      await act.runSteps(page.node, step, link.fresh ? { again: true } : undefined)
+    }
     return {
       take,
+      look,
       fix() {
         const { page } = latest.current
         const step = page?.link?.step
@@ -244,11 +284,6 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
         if (page.hand) put(without(e, page))
         else
           put({ ...e, focused: false, hand: { kind: step.kind, id: step.id, start: step.settings, fix: true }, marking: true, peek: null })
-      },
-      look(step) {
-        const { page } = latest.current
-        const e = editingRef.current
-        if (e && page) put({ ...without(e, page), step })
       },
       mark: (marking) => change({ marking }),
       markWith(mode) {
@@ -270,30 +305,15 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
       },
       peek: (peek) => editingRef.current?.peek !== peek && change({ peek }),
       async run() {
-        const { page, who, kinds } = latest.current
+        const { page } = latest.current
         const step = page?.link?.step.id
-        if (!page || step === undefined || !holds(store.state, 'run') || !(await page.writer.flush())) return
-        const read = () => readImage(store.state.doc.nodes[page.node])
-        const p = read()
-        const made = p && !hasStep(p, step) && withTool(p, page, kinds, who).steps.find((s) => s.id === step)
-        // An object looked for where there is none leaves the part unmarked that the tool needs: there is no step to make.
-        if (made && page.c && fieldBlocker(page.c.data, made.settings)) return
-        if (made) {
-          const { documentId } = store.state
-          const outcome = await act.putStep(page.node, { after: page.step, step: made })
-          if (!outcome.ok) return
-          if (!(await store.received(documentId, outcome.rev))) {
-            if (store.state.documentId === documentId) throw new Error('连接已断开，还没有开始')
-            return
-          }
+        if (!page || step === undefined || !holds(store.state, 'run') || pressed.has(step)) return
+        pressed.add(step)
+        try {
+          await start(page, step)
+        } finally {
+          pressed.delete(step)
         }
-        const now = read()
-        const link = now && stepChain(now).find((l) => l.step.id === step)
-        if (!link) return
-        // Left up to compare, the state before would stand over what the run makes.
-        const hand = editingRef.current?.hand
-        change({ held: false, ...(hand?.id === step && { hand: { ...hand, ran: true } }) })
-        await act.runSteps(page.node, step, link.fresh ? { again: true } : undefined)
       },
       putAway() {
         const { page } = latest.current
@@ -312,7 +332,9 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
     return store.subscribe(() => {
       const busy = isBusy(store.state.runs.get(id))
       const { page } = latest.current
-      if (was && !busy && page?.hand?.ran && page.c && !atOnce(page.c)) acts.putAway()
+      const p = readImage(store.state.doc.nodes[id])
+      // Undone meanwhile, it is a tool to run again, whose button brings back what the run made.
+      if (was && !busy && page?.hand?.ran && page.c && !atOnce(page.c) && p && hasStep(p, page.hand.id)) acts.putAway()
       was = busy
     })
   }, [store, id, acts])

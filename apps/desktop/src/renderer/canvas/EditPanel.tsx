@@ -17,7 +17,7 @@ import { MenuAction } from './controls'
 import { cropSize, turnCrop, turnOf, turnSize, useDraggedCrop, type Crop } from './CropTool'
 import { Bright, BusyAction, PagePanel, Progress, StoppedOr } from './EditFoot'
 import { frames, inputSize, mediaOf, taskBlocker, toolIn, type FrameLink, type StepKinds } from './EditLayer'
-import { maskIn, resets, type StepDef } from './editPage'
+import { maskIn, resets, sameResult, type StepDef } from './editPage'
 import { stepIcon } from './EditRail'
 import { useStepReason } from './EditReason'
 import type { EditPage } from './hooks/useEditPage'
@@ -52,10 +52,14 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   // A step saved by an older version of its plugin shows as the plugin brings it up to date.
   const older = c && step.version !== c.data.version && check?.settings
   const settings = { ...(older ? stepSchema.shape.settings.parse(older) : step.settings), ...patch }
-  const price = useStepsPrice(
+  // What the tool made before its press was undone comes back as it is, for nothing.
+  const undone = !page.own && link.fresh && !pending
+  const toRun = undone ? [] : stepsToRun(links, { until: step.id, again: true })
+  const priced = useStepsPrice(
     store,
-    stepsToRun(links, { until: step.id, again: true }).flatMap((l) => checks.checks.get(l.step.id) ?? []),
+    toRun.flatMap((l) => checks.checks.get(l.step.id) ?? []),
   )
+  const price = undone ? { costs: [], free: true, rate: null } : priced
 
   // What works at once has nothing to start: its button ends it, whether the run of the last change is over or not.
   const instant = mayRun && page.instant && hand !== null && (!isBusy(run) || ofStep(page, step))
@@ -64,6 +68,7 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
 
   /** Why the button of a step of `c` would do nothing, or nothing new. */
   function offWhy(c: StepDef): string | undefined {
+    if (undone) return undefined
     if (!step.on) return blockedTip('off', '启用后才能运行')
     const required = fieldBlocker(c.data, storing ? { ...settings, [field!]: settings[field!] ?? true } : settings)
     if (required) return required
@@ -71,15 +76,14 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
     if (needed !== undefined) return needed
     if (checks.problem !== undefined) return `无法检查这一步：${checks.problem}`
     // What was checked before the last change says nothing of what is set now.
-    if (pending || !checks.checked) return undefined
+    if (pending) return undefined
+    const same = link.fresh ? sameResult(c, settings) : undefined
+    if (same !== undefined || !checks.checked) return same
     if (check?.blocker !== undefined) {
       if (check.cause === 'starting') return `${check.blocker}…`
       return check.cause === undefined ? check.blocker : blockerWords(check)?.tip
     }
-    if (!link.fresh) return undefined
-    const seed = Object.entries(c.data.settings).find(([, f]) => f.type === 'seed')?.[0]
-    if (seed === undefined) return '设置没变，结果会一样'
-    return typeof settings[seed] === 'number' ? '种子已固定，结果会一样' : undefined
+    return undefined
   }
 
   const busy = !instant && isBusy(run)

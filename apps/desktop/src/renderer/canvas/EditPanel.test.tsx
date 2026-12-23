@@ -43,7 +43,8 @@ interface Setup {
   /** What the plugin says of its step, over a step with words it needs. */
   data?: object
   outputs?: ImageParams['outputs']
-  checks?: StepCheck[] | Error
+  /** What the kernel answers, or that it has not yet. */
+  checks?: StepCheck[] | Error | 'asked'
   run?: RunState
   scopes?: string[]
   state?: string | null
@@ -122,6 +123,7 @@ async function open({ steps = [paint({ text: '金色' })], data = {}, outputs = 
   )
   const asked = vi.spyOn(api, 'checkSteps')
   if (checks instanceof Error) asked.mockRejectedValue(checks)
+  else if (checks === 'asked') asked.mockReturnValue(new Promise(() => undefined))
   else asked.mockResolvedValue(checks)
   vi.useFakeTimers()
   const view = new View()
@@ -235,6 +237,11 @@ it.each([
   ['the words it needs are missing', { steps: [paint({ text: '' })] }, '还没有提示词'],
   ['its engine is starting', { checks: [check({ blocker: '正在启动引擎', cause: 'starting' as const })] }, '正在启动引擎…'],
   ['nothing has changed since it ran', { outputs: { s: ran(paint({ text: '金色' })) } }, '设置没变，结果会一样'],
+  [
+    'nothing has changed since it ran, though it is still being checked',
+    { outputs: { s: ran(paint({ text: '金色' })) }, checks: 'asked' },
+    '设置没变，结果会一样',
+  ],
   [
     'its seed is fixed and nothing has changed',
     {
@@ -563,47 +570,86 @@ it.each<[string, string | null, RunState, string, boolean]>([
   expect(at()!.making !== undefined).toBe(over)
 })
 
-it('looks at what a tool made once its run ends, and the tool pressed again works on that, with its settings but no words', async () => {
-  const data = {
-    defaults: { text: '', strength: 1, seed: null },
-    settings: {
-      text: { type: 'text', title: '提示词' },
-      strength: { type: 'number', title: '重绘幅度', min: 0, max: 1 },
-      seed: { type: 'seed' },
-    },
-  }
-  const { page, store, at } = await open({ steps: [], state: null, data })
-  /** The kernel's part: the picture with `step`, a draft of who set something of it until it is run, and what it made. */
+const SEEDED = {
+  defaults: { text: '', strength: 1, seed: null },
+  settings: {
+    text: { type: 'text', title: '提示词' },
+    strength: { type: 'number', title: '重绘幅度', min: 0, max: 1 },
+    seed: { type: 'seed' },
+  },
+}
+
+/** The kernel's part for picture `p` of `store`: what is set of a tool is a draft of the person's until it is run. */
+function kernelOf(store: Store) {
   const change = (step: Step, more: object = {}) => {
     const { doc } = store.state
     const node = doc.nodes['p']!
     store.set({ doc: { ...doc, nodes: { p: { ...node, params: { ...node.params, steps: [step], ...more } } } } })
   }
-  vi.spyOn(api, 'execute').mockImplementation((sent) => {
+  const execute = vi.spyOn(api, 'execute').mockImplementation((sent) => {
     const { step, set } = sent.args as { step: Step; set?: string }
     change(set === undefined ? { ...step, on: true } : { ...step, draft: 'owner' })
     return Promise.resolve({ ok: true, rev: 0, result: null })
   })
-  vi.spyOn(api, 'runSteps').mockImplementation((_, step) => {
+  const run = vi.spyOn(api, 'runSteps').mockImplementation((_, step) => {
     store.set({ runs: new Map([['p', { ...onStep, step: { id: step!, index: 0, count: 1 } } as RunState]]) })
     return Promise.resolve()
   })
+  /** The run under way ends, having made a picture of `step`. */
+  const made = (step: Step) => {
+    change(step, { outputs: { [step.id]: ran(step) } })
+    store.set({ runs: new Map() })
+  }
+  return { change, made, execute, run, step: () => readImage(store.state.doc.nodes['p'])!.steps[0]! }
+}
+
+it('looks at what a tool made once its run ends, and the tool pressed again works on that, with its settings but no words', async () => {
+  const { page, store, at } = await open({ steps: [], state: null, data: SEEDED })
+  const kernel = kernelOf(store)
   await page.settle(() => at()!.do.take(KIND))
   await page.settle(() => at()!.writer.set({ text: '金色', strength: 0.4 }))
   await page.click('重绘')
-  const [step] = readImage(store.state.doc.nodes['p'])!.steps
-  expect([at()!.hand?.id, at()!.at.card]).toEqual([step!.id, step!.id])
-  await page.settle(() => {
-    change(step!, { outputs: { [step!.id]: ran(step!) } })
-    store.set({ runs: new Map() })
-  })
-  expect([at()!.hand, at()!.at.card]).toEqual([null, step!.id])
+  const step = kernel.step()
+  expect([at()!.hand?.id, at()!.at.card]).toEqual([step.id, step.id])
+  await page.settle(() => kernel.made(step))
+  expect([at()!.hand, at()!.at.card]).toEqual([null, step.id])
   await page.settle(() => at()!.do.take(KIND))
   expect([at()!.at.card, at()!.link?.in?.asset, at()!.link?.step.settings]).toEqual([
-    step!.id,
+    step.id,
     asset('b'),
     { text: '', strength: 0.4, seed: null },
   ])
+})
+
+it('a press undone while it runs keeps the tool in hand, whose button brings what the run made back for nothing', async () => {
+  const { page, store, at, button } = await open({ steps: [], state: null, data: SEEDED })
+  const kernel = kernelOf(store)
+  await page.settle(() => at()!.do.take(KIND))
+  await page.settle(() => at()!.writer.set({ text: '金色' }))
+  await page.click('重绘')
+  const { id } = kernel.step()
+  const draft: Step = { ...kernel.step(), draft: 'owner' }
+  await page.settle(() => kernel.change(draft))
+  await page.settle(() => kernel.made(draft))
+  expect([at()!.hand?.id, page.text().includes('预计花费免费'), button()!['aria-disabled']]).toEqual([id, true, undefined])
+  await page.click('重绘')
+  expect([kernel.run.mock.calls.length, at()!.hand, at()!.at.card, kernel.step().draft]).toEqual([1, null, id, undefined])
+})
+
+it('asks for another result of a step only where chance may make one', async () => {
+  const step = paint({ text: '金色', seed: null })
+  const { page, store } = await open({ steps: [step], data: SEEDED, outputs: { s: ran(step) }, checks: [check()] })
+  const { run } = kernelOf(store)
+  await page.click('重绘')
+  expect(run.mock.calls).toEqual([['p', 's', { again: true }]])
+})
+
+it('makes one step of a button pressed twice before the first press is answered', async () => {
+  const { page, store, at } = await open({ steps: [], state: null, data: SEEDED })
+  const { execute, run } = kernelOf(store)
+  await page.settle(() => at()!.do.take(KIND))
+  await page.settle(() => void [at()!.do.run(), at()!.do.run()])
+  expect([execute.mock.calls.length, run.mock.calls.length]).toEqual([1, 1])
 })
 
 it('keeps what is being made off the state held up to compare', async () => {

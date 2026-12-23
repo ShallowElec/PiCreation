@@ -24,7 +24,7 @@ export interface Hand {
   start: Settings
   /** It was taken to change a step the picture has, by that step's 修改, not to make the next. */
   fix?: true
-  /** Its button was pressed: the end of the run puts it away, and the step it made is looked at. */
+  /** Its button was pressed: the end of the run puts it away, and the step it made is looked at, unless the press was undone. */
   ran?: true
 }
 
@@ -109,6 +109,13 @@ export function fitRail({ groups, rest }: Rail, height: number): { groups: StepD
  */
 export const atOnce = ({ data }: StepDef): boolean =>
   !data.needs.length && !Object.values(data.settings).some((f) => f.type === 'model' || f.type === 'seed')
+
+/** Why a step of `c`, up to date with `settings`, would only make its result again; undefined when chance may make another. */
+export function sameResult({ data }: StepDef, settings: Settings): string | undefined {
+  const seed = Object.entries(data.settings).find(([, f]) => f.type === 'seed')?.[0]
+  if (seed === undefined) return '设置没变，结果会一样'
+  return typeof settings[seed] === 'number' ? '种子已固定，结果会一样' : undefined
+}
 
 /** What person `who` set a tool of picture `p` to before running it (`Step.draft`), and the step it comes after. */
 export function draftOf(p: ImageParams, who: string): { step: Step; after: string | null } | null {

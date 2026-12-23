@@ -101,6 +101,8 @@ export function useStepReason(
   if (isBusy(run)) return ran
   // The panel's body says what becomes of a step whose plugin is gone or off.
   if (!c?.enabled || !link) return null
+  // Nothing is in the way of what a tool made before its press was undone: it is there, and nothing runs for it.
+  if (!page.own && link.fresh && off === undefined) return ran
   if (!step.on)
     return (
       <Reason store={store} text="已停用：生成时跳过这一步">
