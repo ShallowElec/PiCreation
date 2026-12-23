@@ -114,6 +114,16 @@ it('keeps, down to format 5, the results of the run a step shows, and says how m
   expect({ kept, lost }).toEqual({ kept: { s: { ...result(4, 5, 4), variants: run } }, lost: ['1 个编辑步骤的旧结果'] })
 })
 
+it('keeps, down to format 5, the result a step’s present settings made, though another was chosen or made since', () => {
+  const { nodes, edges } = plain['document'] as ProjectDocument
+  const other = { ...adjust, settings: { ...adjust.settings, contrast: 0.5 } }
+  const result = (n: number, at: number, step: object) => ({ ...picture(n), made: { input: asset(2), step, at } })
+  const [now, since] = [result(4, 5, adjust), result(6, 9, other)]
+  const params = { ...nodes['a']!.params, steps: [{ id: 's', on: true, ...adjust }], outputs: { s: { ...since, variants: [since, now] } } }
+  const { file } = downgrade({ ...plain, document: { nodes: { ...nodes, a: { ...nodes['a']!, params } }, edges } }, 5)
+  expect((file['document'] as ProjectDocument).nodes['a']?.params['outputs']).toEqual({ s: now })
+})
+
 it('leaves out of format 5 what a tool was set to and did not run, and says so', () => {
   const { nodes, edges } = plain['document'] as ProjectDocument
   const step = { id: 's', on: true, ...adjust }

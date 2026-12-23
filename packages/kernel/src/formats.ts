@@ -9,6 +9,7 @@
 import { equal } from '@picreation/core'
 import { APP } from './shared/aiLabel'
 import { filmTypeNames } from './shared/film'
+import { IMAGE, readImage, stepChain } from './shared/image'
 import { FILM_TYPES, type FilmType } from './shared/nodeTypes'
 import { migrateOutput, migrateStep, oldSteps } from './shared/stepMigration'
 import { composePrompt, NOTE, replacesOwn, TEXT, TEXT_MODES, type TextMode } from './shared/text'
@@ -281,23 +282,28 @@ function to5(file: Json): { file: Json; lost: string[] } {
 }
 
 /**
- * A picture's edit steps as format 5 holds them: of all the results a step has, those of the run the chosen one is of,
- * and nothing of what a tool was set to and did not run (`Step.draft`).
+ * A picture's edit steps as format 5 holds them: of all the results a step has, those of the run the one in use is of,
+ * which an older app takes for the step's, and nothing of what a tool was set to and did not run (`Step.draft`).
  */
 function stepsTo5(params: Json, lose: (what: string) => void): Json {
-  const oneRun = (output: unknown): unknown => {
+  const p = readImage({ id: '', type: IMAGE, position: { x: 0, y: 0 }, params })
+  const inUse = new Map(p ? stepChain(p).map((l) => [l.step.id, l.used]) : [])
+  const madeAt = (v: unknown) => (isObject(v) && isObject(v['made']) ? v['made']['at'] : undefined)
+  const oneRun = (id: string, output: unknown): unknown => {
     if (!isObject(output) || !isObject(output['made']) || !Array.isArray(output['variants'])) return output
-    const { variants, ...chosen } = output
-    const { at } = output['made']
+    const { variants, ...named } = output
+    const used = inUse.get(id)
+    const chosen = variants.find((v) => used && isObject(v) && v['asset'] === used.asset && madeAt(v) === used.made.at) ?? named
+    const at = madeAt(chosen)
     const run = (variants as unknown[]).flatMap((v) => {
       if (!isObject(v) || !isObject(v['made'])) return [v]
       const { made: _made, ...result } = v
-      const { at: madeAt, seed } = v['made']
-      if (madeAt === at) return [seed === undefined ? result : { ...result, seed }]
+      const { seed } = v['made']
+      if (madeAt(v) === at) return [seed === undefined ? result : { ...result, seed }]
       lose('个编辑步骤的旧结果')
       return []
     })
-    return run.length > 1 ? { ...chosen, variants: run } : chosen
+    return run.length > 1 ? { ...(chosen as Json), variants: run } : chosen
   }
   const ran = (step: unknown): unknown[] => {
     if (!isObject(step) || step['draft'] === undefined) return [step]
@@ -307,7 +313,7 @@ function stepsTo5(params: Json, lose: (what: string) => void): Json {
   const { outputs, steps } = params
   return {
     ...params,
-    ...(isObject(outputs) ? { outputs: Object.fromEntries(Object.entries(outputs).map(([id, o]) => [id, oneRun(o)])) } : {}),
+    ...(isObject(outputs) ? { outputs: Object.fromEntries(Object.entries(outputs).map(([id, o]) => [id, oneRun(id, o)])) } : {}),
     ...(Array.isArray(steps) ? { steps: steps.flatMap(ran) } : {}),
   }
 }
