@@ -141,6 +141,22 @@ it('leaves what was changed and changed back meanwhile as it was last', async ()
   expect(asked.filter((url) => url.startsWith('rpc/openProject'))).toEqual(['a', 'b', 'a'].map((id) => `rpc/openProject ["${id}"]`))
 })
 
+it.each<[string, ('undo' | 'redo' | 'newProject')[]]>([
+  ['撤销 three times', ['undo', 'undo', 'undo']],
+  ['撤销, 重做 and 撤销', ['undo', 'redo', 'undo']],
+  ['the same again after 撤销', ['newProject', 'undo', 'newProject']],
+])('sends each of %s asked for while the kernel was gone, in turn', async (_, names) => {
+  const { bridge, opened, asked, up } = await dropped(503, STARTING)
+  const before = asked.length
+  const sent = names.map((name) => (name === 'newProject' ? bridge.api.newProject() : bridge.api[name](1)))
+  await vi.advanceTimersByTimeAsync(4000)
+  up()
+  opened.at(-1)?.['open']?.()
+  await Promise.all(sent)
+  const calls = asked.slice(before).filter((call) => call.startsWith('rpc/'))
+  expect(calls.map((call) => /^rpc\/(\w+)/.exec(call)?.[1])).toEqual(names)
+})
+
 it.each([
   ['at once when the kernel answers all the same', 200, {}, 0],
   ['at once when a server paused the project', 503, { error: '这个项目已暂停：重新打开页面', code: 'paused' }, 0],

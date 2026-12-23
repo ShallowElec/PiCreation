@@ -70,6 +70,8 @@ async function send(name: string, body: string): Promise<unknown> {
  * nothing yet is pressed more than once. Not an earlier one, or a value changed and changed back would stay changed.
  */
 const waiting = new Map<string, { body: string; answer: Promise<unknown> }>()
+/** The calls that take another back: each is a step of its own, and what is asked again after one is no repetition. */
+const TAKES_BACK = new Set(['undo', 'redo', 'undoCancelSoonDownload'])
 
 const call =
   (name: string) =>
@@ -78,6 +80,10 @@ const call =
     while (args.length && args.at(-1) === undefined) args.pop()
     const body = JSON.stringify(args)
     if (!gone) return send(name, body)
+    if (TAKES_BACK.has(name)) {
+      waiting.clear()
+      return there().then(() => send(name, body))
+    }
     const last = waiting.get(name)
     if (last?.body === body) return last.answer
     const asked = {
