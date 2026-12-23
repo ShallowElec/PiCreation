@@ -19,7 +19,7 @@ import { api, randomId } from '../bridge'
 import { isReloading } from '../reload'
 import { holds, noteSending, personOf, projectKey, type State, type Store } from '../store'
 import { toast } from '../toast'
-import { changed, register } from '../unsaved'
+import { changed, letGo, lostSoFar, register } from '../unsaved'
 import { keepCaret } from './caret'
 import { canGo, isTyping, join, lay, madeOn, paramsOf, settle, shownIn, withRecords } from './edits'
 import type { Asked, Edit, Held, Nodes, Write } from './edits'
@@ -376,12 +376,13 @@ class Writer {
   /** Saves what waits; whether the project has every edit by then. */
   flush = async (): Promise<boolean> => {
     const { project } = this.seen
+    const lost = lostSoFar()
     this.refused = ''
     this.hurry()
     // Whoever asks for this has left the field, which ends what was being composed there.
     if (this.composition?.ended) this.composed()
     await this.save()
-    return this.edits.length === 0 && sameProject(project, this.seen.project)
+    return this.edits.length === 0 && lostSoFar() === lost && sameProject(project, this.seen.project)
   }
 
   /** What waits and why, as a message says it. */
@@ -514,6 +515,7 @@ class Writer {
     } else if (answer.code !== 'declined' && [...edit.writes.keys()].every((id) => cardOf(id))) {
       // It would answer the same again: the card shows what the project has, and its words can still be copied.
       this.edits.splice(this.edits.indexOf(edit), 1)
+      letGo()
       const words = [...edit.writes].flatMap(([id, { base, mine }]) => writtenIn(this.seen.doc.nodes, id, base, mine))
       if (edit.writes.size) toast(explain(answer), GIVEN_UP_MS, undefined, words.join('\n\n') || undefined)
     } else {

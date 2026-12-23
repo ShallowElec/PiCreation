@@ -38,6 +38,12 @@ export function changed(): void {
   for (const listener of [...listeners]) listener()
 }
 
+let lost = 0
+/** Says that an edit was let go of unsaved, as the project refused it: what waits for it to be saved is not to go ahead. */
+export const letGo = (): void => void lost++
+/** How many were let go of so far. */
+export const lostSoFar = (): number => lost
+
 const entries = (withWindow: boolean) => [...kept].filter((entry) => withWindow || !entry.isOfWindow)
 
 /** The edits of the project that are not saved, each with why, and what is the window's own when `withWindow`. */

@@ -11,8 +11,8 @@ import { loadPage } from '../reload'
 import { Store } from '../store'
 import { toast } from '../toast'
 import { reopen } from '../unsaved'
-import { setRecipe } from './commands'
-import { run } from './image'
+import { setRecipe, undo } from './commands'
+import { run, runSteps } from './image'
 import { setText } from './text'
 
 vi.hoisted(() => {
@@ -169,9 +169,25 @@ it('shows what the project has again once that refuses a change, whose words sta
   page.troubles.push('refused')
   page.write('灯塔灭了')
   expect(page.shown().prompt).toBe('灯塔灭了')
-  await page.pass()
+  const [isSaved] = await Promise.all([page.editor().flush(), page.pass()])
+  expect(isSaved).toBe(false)
   expect([page.shown().prompt, page.editor().status]).toEqual([PROMPT, 'saved'])
   expect(vi.mocked(toast).mock.lastCall).toMatchObject(['操作未生效，请重试', 10_000, undefined, '「灯塔灭了」的提示词\n灯塔灭了'])
+})
+
+it.each([
+  ['生成', 'run', ({ store }: ReturnType<typeof open>) => run(store, ['p'])],
+  ['运行', 'runSteps', ({ store }: ReturnType<typeof open>) => runSteps(store, 'p')],
+  ['撤销', 'undo', ({ store }: ReturnType<typeof open>) => undo(store)],
+] as const)('does nothing at %s pressed right after a change the project refuses, which is no longer there', async (_, call, press) => {
+  const page = open()
+  const called = vi.spyOn(api, call).mockResolvedValue(undefined as never)
+  page.troubles.push('refused')
+  page.write('灯塔灭了')
+  await Promise.all([press(page), page.pass()])
+  expect([page.kept().prompt, called.mock.calls, told()]).toEqual([PROMPT, [], ['操作未生效，请重试']])
+  await press(page)
+  expect(called).toHaveBeenCalledOnce()
 })
 
 it('hands over the words not saved yet of a card someone else deletes', async () => {

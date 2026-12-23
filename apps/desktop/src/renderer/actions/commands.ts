@@ -33,7 +33,7 @@ import { jump, placeAt } from '../places/places'
 import { stepFieldsOf } from '../registry'
 import { holds, noteSending, type State, type Store } from '../store'
 import { dismiss, toast } from '../toast'
-import { saveAll } from '../unsaved'
+import { lostSoFar, saveAll } from '../unsaved'
 import { ASK_TO_EDIT } from '../ui/labels'
 import { explain, STEP_BY_STEP } from './refusal'
 
@@ -602,12 +602,13 @@ type Then = '撤销' | '重做' | '生成' | '运行' | '发送' | '导出' | '�
 
 /**
  * Saves what is still being typed, which is the newest step, before `then` goes by what the project holds. Whether all of
- * it is saved: with some of it left, `then` is not to happen, which a toast says.
+ * it is saved: with some of it left, `then` is not to happen, which a toast says, as one does of what was let go of.
  */
 export async function allSaved(then: Then): Promise<boolean> {
+  const lost = lostSoFar()
   const [left] = await saveAll()
   if (left) toast(`${left}，未${then}`)
-  return !left
+  return !left && lostSoFar() === lost
 }
 
 /**
@@ -615,10 +616,11 @@ export async function allSaved(then: Then): Promise<boolean> {
  * shows them. Without `then` no toast says that it does not.
  */
 export async function written(store: Store, ids: readonly string[], then?: Then): Promise<boolean> {
+  const lost = lostSoFar()
   if (leftOfCards(store, ids)) await saveAll()
   const left = leftOfCards(store, ids)
   if (left && then) toast(`${left}，未${then}`)
-  return !left
+  return !left && lostSoFar() === lost
 }
 
 /** Undoes the newest step. */
