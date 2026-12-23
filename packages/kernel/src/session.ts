@@ -964,7 +964,8 @@ export class Session {
       ...(modelName ? { modelName } : {}),
       edits: [],
     }
-    const label = this.#newLabel(provenance?.backend)
+    const producer = this.#producer(provenance?.backend)
+    const label = (id: string) => aiLabel(producer, id)
     const results: Result[] = []
     for (const output of made.outputs) {
       if (output.kind === 'image') await this.#backends.embed(output.file, output.mime, meta)
@@ -997,11 +998,11 @@ export class Session {
     return results
   }
 
-  /** What makes the AI label of a file `backend` made: by its plugin when that is a cloud platform's, else by the app. */
-  #newLabel(backend: Provenance['backend'] | undefined): (id: string) => string {
+  /** Whom the AI label of a file `backend` made names: its plugin when that is a cloud platform's, else the app. */
+  #producer(backend: Provenance['backend'] | undefined): string {
     const offering = this.#backends.offering(undefined)
     const cloud = 'backends' in offering && offering.backends.some((b) => b.id === backend?.id && b.cloud)
-    return (id) => aiLabel((cloud && backend?.plugin) || APP, id)
+    return (cloud && backend?.plugin) || APP
   }
 
   /**
@@ -1020,7 +1021,7 @@ export class Session {
         }))
       if (said && said.label !== undefined) return said.label
       const made = madeIn(this.bus.document, asset)
-      if (made) return this.#newLabel(made.backend)(asset.slice(0, 32))
+      if (made) return aiLabel(made.producer ?? this.#producer(made.backend), asset.slice(0, 32))
     }
     return undefined
   }
@@ -1140,7 +1141,7 @@ export class Session {
    * variants when it made more than one. Their AI label is that of the files the step read, which an edit does not take
    * away; else a new one, when `producer` made something new in them.
    */
-  async #storeOutput(made: StepMade, about: Omit<Output['made'], 'seed'>, producer: string | undefined): Promise<Output> {
+  async #storeOutput(made: StepMade, about: Omit<Output['made'], 'seed' | 'producer'>, producer: string | undefined): Promise<Output> {
     const read = await this.labelOf([about.input, ...referencedAssets([about.step.settings])])
     const label = read ?? (producer === undefined ? undefined : (id: string) => aiLabel(producer, id))
     const variants = await Promise.all(
@@ -1165,7 +1166,11 @@ export class Session {
     const [chosen] = variants
     if (!chosen) throw new Error('插件没有给出结果')
     const { seed, cost: _cost, ...media } = chosen
-    return { ...media, made: { ...about, ...(seed === undefined ? {} : { seed }) }, ...(variants.length > 1 ? { variants } : {}) }
+    return {
+      ...media,
+      made: { ...about, ...(seed === undefined ? {} : { seed }), ...(producer === undefined ? {} : { producer }) },
+      ...(variants.length > 1 ? { variants } : {}),
+    }
   }
 
   /**

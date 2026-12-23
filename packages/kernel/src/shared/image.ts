@@ -307,8 +307,9 @@ export const resultSchema = z.object({
   /** For video: the picture it shows when it is not playing, and in small. */
   poster: asset.optional(),
   /**
-   * How it was made, and what that cost; an imported picture has none. Results from before the app kept them have no
-   * `at` (when it was stored, in ms since the epoch), `ms` (how long its request took) or `provenance`.
+   * How it was made, and what that cost; of an imported picture only the settings its file tells, if any. Results from
+   * before the app kept them have no `at` (when it was stored, in ms since the epoch), `ms` (how long its request took)
+   * or `provenance`.
    */
   made: z
     .object({

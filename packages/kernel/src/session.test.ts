@@ -23,7 +23,6 @@ import {
   sumCosts,
   type ImageParams,
   type Offering,
-  type Result,
 } from './shared/image'
 import { currentValues } from './shared/modelFields'
 import { readiness } from './shared/readiness'
@@ -1541,21 +1540,40 @@ describe('Session', () => {
       expect(await fileOf(session, readImage(session.bus.document.nodes[id])?.outputs['a']?.asset)).toBe(named)
     })
 
-    const made = { recipe: params().recipe!, inputs: [], seed: 7, provenance: FAL }
-    it.each<[string, { made?: Result['made']; seed?: number }, string | undefined]>([
-      ['a cut-out of what a platform made', { made }, 'picreation.fal'],
-      ['a cut-out of a photo', {}, undefined],
-      ['a redraw of a photo', { seed: 7 }, 'PiCreation'],
-    ])('is told by the project for a file stored without one: %s', async (_, { seed, ...of }, producer) => {
-      const { session, create } = await open(APP_NODE_TYPES, onFal(true))
-      const [read, cut] = [await session.project.putAsset(picture()), await session.project.putAsset(picture())]
-      const output = {
-        asset: cut,
-        ...size,
-        made: { input: read, step: { kind: FREE, version: 1, settings: {} }, ...(seed ? { seed } : {}) },
-      }
-      create({ ...params(), results: [{ asset: read, ...size, ...of }], outputs: { a: output } })
-      expect(producerOf(await session.labelOf([cut]))).toBe(producer)
+    it('is told by the project for a video whose signed credentials leave no place for one, by who drew in it', async () => {
+      const file = join(dir, 'signed.mp4')
+      const c2pa = Buffer.from('d8fec3d61b0e483c92975828877ec481', 'hex')
+      await writeFile(file, Buffer.concat([Buffer.from('\0\0\0\x0cftypisom\0\0\0\x08moov\0\0\0\x18uuid'), c2pa]))
+      const outputs: StepMade['outputs'] = [{ path: file, kind: 'video', ...size, duration: 1 }]
+      const steps = stepsOf(async () => ({ made: { outputs }, spent: [], producer: 'picreation.fal' }))
+      const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, steps })
+      const asset = await session.project.putAsset(picture())
+      const id = create({ ...params(), recipe: null, results: [{ asset, ...size }], steps: [{ ...edit, settings: {} }] })
+      session.runSteps(id)
+      await idle()
+      const drawn = readImage(session.bus.document.nodes[id])!.outputs['a']!.asset
+      expect([await fileOf(session, drawn), producerOf(await session.labelOf([drawn]))]).toEqual([undefined, 'picreation.fal'])
+    })
+
+    const settings = { recipe: params().recipe, inputs: [], seed: 7 }
+    const [CUT_OUT, ADJUST] = ['picreation.step-background:remove-background', 'picreation.steps-basic:adjust']
+    const [UPSCALE, INSTRUCT] = ['picreation.steps-basic:upscale', 'picreation.step-instruct:instruct']
+    it.each<[string, { made?: object; kind: string; strength?: number }, string | undefined]>([
+      ['a cut-out of what a platform made', { made: { ...settings, provenance: FAL }, kind: CUT_OUT }, 'picreation.fal'],
+      ['a cut-out of a photo', { kind: CUT_OUT }, undefined],
+      ['a crop of a photo brought in with its settings', { made: settings, kind: ADJUST }, undefined],
+      ['a photo changed by words, with no seed told', { kind: INSTRUCT }, 'PiCreation'],
+      ['a photo enlarged with new detail', { kind: UPSCALE, strength: 0.3 }, 'PiCreation'],
+      ['a photo only enlarged', { kind: UPSCALE, strength: 0 }, undefined],
+    ])('is told by a project of format 5, whose files have none: %s', async (_, { made, kind, strength }, producer) => {
+      const [read, drawn] = [`${'a'.repeat(64)}.png`, `${'b'.repeat(64)}.png`]
+      const step = { kind, version: 1, settings: strength === undefined ? {} : { strength } }
+      const output = { asset: drawn, ...size, made: { input: read, step } }
+      const card = { ...params(), results: [{ asset: read, ...size, ...(made && { made }) }], outputs: { a: output } }
+      const document = { nodes: { n: { id: 'n', type: IMAGE, position: { x: 0, y: 0 }, params: card } }, edges: {} }
+      await writeFile(join(dir, 'project.json'), JSON.stringify({ version: 5, app: '0.1.1', name: 'p', document }))
+      const { session } = await open(APP_NODE_TYPES, onFal(true))
+      expect(producerOf(await session.labelOf([drawn]))).toBe(producer)
     })
   })
 

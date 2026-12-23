@@ -118,12 +118,12 @@ async function picture(name: string, made: Recipe | null, width = 64, height = 4
   return card(name, made, { asset: await kernel.importImage(new Uint8Array(png)), width, height }, at)
 }
 
-/** Adds a card that shows `file`, made from a recipe or, without one, imported; returns its id. */
-async function card(name: string, made: Recipe | null, file: Result, at = { x: 0, y: 0 }): Promise<string> {
+/** Adds a card that shows `file`, made from a recipe or, without one or not `ran`, imported; returns its id. */
+async function card(name: string, made: Recipe | null, file: Result, at = { x: 0, y: 0 }, ran = true): Promise<string> {
   const params: ImageParams = {
     name,
     recipe: made,
-    results: [{ ...file, ...(made ? { made: { recipe: made, inputs: [], seed: made.seed ?? 7 } } : {}) }],
+    results: [{ ...file, ...(made ? { made: { recipe: made, inputs: [], seed: made.seed ?? 7, ...(ran ? { at: 1 } : {}) } } : {}) }],
     current: 0,
     size: 260,
     steps: [],
@@ -202,6 +202,8 @@ describe('exporting pictures', () => {
         await picture('a', recipe('雾中灯塔', 11)),
         await card('b', recipe('雾中灯塔', 11), { asset: labelled, width: 64, height: 48 }),
         await picture('c', null),
+        // Brought in with its settings, which another tool wrote into it.
+        await card('d', recipe('雾中灯塔', 11), { asset: await kernel.importImage(png), width: 64, height: 48 }, { x: 0, y: 0 }, false),
       ]
       const own = readImage((await kernel.session()).document.nodes[ids[0]!])!.results[0]!.asset
       const out = await folder()
@@ -210,6 +212,7 @@ describe('exporting pictures', () => {
       expect((await Promise.all(files.map(fileSays))).map((said) => said.label)).toEqual([
         aiLabel(APP, own.slice(0, 32)),
         theirs,
+        undefined,
         undefined,
       ])
       const xmp = await Promise.all(files.slice(0, 2).map(async (file) => String((await sharp(file).metadata()).xmp)))
