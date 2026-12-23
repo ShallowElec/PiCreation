@@ -341,6 +341,31 @@ it.each<[string, (page: ReturnType<typeof open>) => void, string]>([
   }
 })
 
+it.each([
+  ['mine', '灯塔亮了。船来了。雾起了。'],
+  ['theirs', '灯塔亮了。船走了。'],
+] as const)(
+  'asks whether %s stand where another wrote and, after a restart, nothing tells if the project had the words',
+  async (whose, words) => {
+    const page = open()
+    page.troubles.push('no answer')
+    await page.edit(written('灯塔亮了。船来了。'))
+    await page.pass(400)
+    await page.edit(written('灯塔亮了。船来了。雾起了。'))
+    page.others(written('灯塔亮了。船走了。'))
+    page.restart()
+    page.connect()
+    await page.pass(2000)
+    expect([page.read().asked.map(({ clash }) => [clash.mine, clash.theirs]), storyIn(page.stored()).script]).toEqual([
+      [['灯塔亮了。船来了。雾起了。', '灯塔亮了。船走了。']],
+      '灯塔亮了。船走了。',
+    ])
+    act(() => page.read().answer(whose, page.read().asked))
+    await page.pass()
+    expect([storyIn(page.read().film).script, storyIn(page.stored()).script, page.read().status]).toEqual([words, words, 'saved'])
+  },
+)
+
 it('sends a save again while text is being composed, without any of it', async () => {
   const page = open()
   page.troubles.push('disk full')

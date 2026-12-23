@@ -50,6 +50,8 @@ interface Write {
   sent?: Held
   /** The same with what of it would be sent now. */
   next?: Held
+  /** Whether others may have made what they did of `mine`: nobody knows if the project had it. */
+  doubt?: boolean
 }
 
 /** A save on its way. Sent again it is the same, so that the answer tells of whichever of them came through. */
@@ -109,7 +111,7 @@ interface Placed {
 type Answer<T = Asked> = (clash: T) => 'mine' | 'theirs' | undefined
 
 /** Makes the edit that turned `on` into `mine` on `theirs`, another version of the record `id`. */
-function place(id: string, on: Held, mine: Held, theirs: Held, answer: Answer<Clash> = () => undefined): Placed {
+function place(id: string, on: Held, mine: Held, theirs: Held, answer: Answer<Clash> = () => undefined, doubt = false): Placed {
   if (equal(theirs, on)) return { shown: mine, held: mine, base: theirs, goes: mine, clashes: [], waits: false }
   if (equal(mine, on)) return { shown: theirs, held: theirs, base: theirs, goes: mine, clashes: [], waits: false }
   const { type } = filmPlace(id)!
@@ -128,6 +130,7 @@ function place(id: string, on: Held, mine: Held, theirs: Held, answer: Answer<Cl
   const beside = (side: 'mine' | 'theirs') =>
     merge(was, my, their, {
       prose,
+      doubt,
       clash: (clash) => {
         const said = answer(clash)
         if (!said && side === 'mine') clashes.push(clash)
@@ -139,8 +142,8 @@ function place(id: string, on: Held, mine: Held, theirs: Held, answer: Answer<Cl
   const fits = (params: Held) => params === undefined || filmRecords[type].safeParse(params).success
   if (clashes.some(({ path }) => path.length === 0) || !fits(shown) || !fits(held)) return whole()
   if (clashes.length === 0) return { shown, held, base: theirs, goes: my, clashes, waits: false }
-  const base = merge(was, my, their, { prose, leave: true, clash: (clash) => (answer(clash) ? clash.theirs : clash.base) }) as Held
-  const goes = merge(was, their, my, { prose, leave: true, clash: (clash) => clash.base }) as Held
+  const base = merge(was, my, their, { prose, doubt, leave: true, clash: (clash) => (answer(clash) ? clash.theirs : clash.base) }) as Held
+  const goes = merge(was, their, my, { prose, doubt, leave: true, clash: (clash) => clash.base }) as Held
   // What one edit does to a cut belongs together: with half of a split saved, it would show the same picture twice.
   return { shown, held, base, goes, clashes, waits: type === 'cut' && clashes.some(({ field }) => !prose.includes(field)) }
 }
@@ -157,13 +160,19 @@ function alike(on: Held, mine: Held, theirs: Held): Held[] {
 /**
  * Makes what turned `on` into `write.mine` anew on `now`. What came in since the last time first goes into all of it
  * alike, but for the place the person is asked about: else it would count as the others' answer there, words of one's own
- * that were saved meanwhile among them. `on` is given the version of `write.base` that has it.
+ * that were saved meanwhile among them. `on` says what the project had of it then: `write.base`, what was `sent`, or,
+ * where no answer tells, what the record itself does, as a `guess` while one can still come, and `certain` once none can.
  */
-function carry(id: string, write: Write, on: (stands: Held) => Held, now: Held, answer?: Answer<Clash>): Placed {
+function carry(id: string, write: Write, on: 'base' | 'sent' | 'guess' | 'certain', now: Held, answer?: Answer<Clash>) {
+  let { doubt = false } = write
   const stands = place(id, write.was, now, write.base).held
-  if (equal(stands, now)) return place(id, on(stands), write.mine, now, answer)
-  const { base, shown } = place(id, on(stands), write.mine, stands)
-  return place(id, base, shown, now, answer)
+  const had = (doubts?: () => void) =>
+    // A record that was not there before came of what was sent.
+    write.base ? (origin(write.base, write.sent, stands, doubts) as Held) : stands && write.sent
+  const made = on === 'guess' ? had() : on === 'certain' ? had(() => (doubt = true)) : write[on]
+  if (equal(stands, now)) return { ...place(id, made, write.mine, now, answer, doubt), doubt }
+  const { base, shown } = place(id, made, write.mine, stands, undefined, on === 'certain' && doubt)
+  return { ...place(id, base, shown, now, answer, doubt), doubt }
 }
 
 /** One's own deletion of what others changed, which the person is asked about as a whole. */
@@ -210,9 +219,10 @@ export function lay(edits: Edit[], nodes: Nodes, rev: number, answer?: Answer): 
   // What is asked says what stands on the screen, which later edits have a part in.
   for (const { flight, writes, clashes = [] } of edits)
     for (const one of flight ? [] : clashes) {
-      const { base, mine, was } = writes.get(one.id)!
+      const { base, mine, was, doubt } = writes.get(one.id)!
       const now = shown.get(one.id)
-      const same = now !== mine && place(one.id, base, now, was).clashes.find((clash) => isSame({ id: one.id, clash }, one))
+      const same =
+        now !== mine && place(one.id, base, now, was, undefined, doubt).clashes.find((clash) => isSame({ id: one.id, clash }, one))
       if (same) one.clash = { ...one.clash, mine: same.mine }
     }
   return shown
@@ -223,6 +233,8 @@ function layOnce(edits: Edit[], nodes: Nodes, rev: number, answer: Answer = () =
   const [shown, saved] = [new Map<string, Held>(), new Map<string, Held>()]
   /** The records in which nobody knows yet whether the project has what an edit so far made of them. */
   const unsure = new Set<string>()
+  /** The records in which one waits in doubt, and with it whatever later one is about the same lines. */
+  const doubtful = new Set<string>()
   /** What the project has where `writes` are the first to change it. */
   const first = (id: string, writes: Edit['writes']): Held => {
     const { base, mine } = writes.get(id)!
@@ -243,11 +255,12 @@ function layOnce(edits: Edit[], nodes: Nodes, rev: number, answer: Answer = () =
     if (flight && !flight.over && !(flight.stored && isHere)) {
       for (const [id, write] of writes) {
         // It stays as it was sent, but for an answer, which is about what stood there then.
-        const { base, shown: mine, clashes: asked } = place(id, write.base, write.mine, write.was, (clash) => answer({ id, clash }))
+        const said = (clash: Clash) => answer({ id, clash })
+        const { base, shown: mine, clashes: asked } = place(id, write.base, write.mine, write.was, said, write.doubt)
         Object.assign(write, { base, mine, sent: place(id, write.base, write.sent, base).shown })
         clashes.push(...asked.map((clash) => ({ id, clash })))
         // Until it is known, what stands there tells best whether that has it: only the screen goes by it.
-        const on = (stands: Held) => (isHere === undefined ? (origin([base, write.sent], stands) as Held) : isHere ? write.sent : base)
+        const on = isHere === undefined ? 'guess' : isHere ? 'sent' : 'base'
         shown.set(id, carry(id, write, on, shown.get(id)).shown)
         unsure.add(id)
       }
@@ -259,12 +272,13 @@ function layOnce(edits: Edit[], nodes: Nodes, rev: number, answer: Answer = () =
     for (const [id, write] of writes) {
       const [before, from] = [shown.get(id), saved.get(id)]
       // The answer to a save whose kernel is gone never comes: what stands there has to tell.
-      const on = (stands: Held) => (!flight ? write.base : flight.stored ? write.sent : (origin([write.base, write.sent], stands) as Held))
+      const on = !flight ? 'base' : flight.stored ? 'sent' : 'certain'
       const placed = carry(id, write, on, before, (clash) => answer({ id, clash }))
       clashes.push(...placed.clashes.map((clash) => ({ id, clash })))
-      const next = place(id, placed.base, placed.shown, from)
+      if (placed.doubt && placed.clashes.length) doubtful.add(id)
+      const next = place(id, placed.base, placed.shown, from, undefined, doubtful.has(id))
       if (next.clashes.length > placed.clashes.length) met.add(id)
-      writes.set(id, { base: placed.base, mine: placed.shown, was: before, next: next.goes })
+      writes.set(id, { base: placed.base, mine: placed.shown, was: before, next: next.goes, doubt: placed.doubt })
       waits ||= next.waits
       steps.set(id, { from, to: next.held })
       shown.set(id, placed.shown)

@@ -24,6 +24,8 @@ export interface MergeOptions {
   prose?: readonly string[]
   /** Gives the text of prose that is to stand where `mine` changed it, for a caller that knows more of it than these three. */
   words?: (text: Clash) => unknown
+  /** Whether `theirs` may have what `mine` changed: then two changes to the same lines of a text are a clash, however separate. */
+  doubt?: boolean
   /** Leaves out what `mine` changed, so that it is `theirs` that comes back, but for what stands at a clash. */
   leave?: boolean
   /** Says what stands at a clash, as a rule one of its three values. */
@@ -135,39 +137,47 @@ function weave(ids: readonly string[], from: readonly string[]): string[] {
 }
 
 /**
- * What of `versions` has become `stands`, part by part: the one that is still there, else of texts the one least was
- * changed of, else the first. It tells which of its changes a value has already, for whoever lost the answer to them.
+ * What `stands` was made of, part by part: `before`, or `after`, which a change made of that. It tells which of its
+ * changes a value has already, for whoever has no answer to them. Nothing tells it of a text that has neither the words
+ * the change put in nor their place as it was: then `doubt` is called and it is `before`, or, without `doubt`, the one
+ * the least was changed of.
  */
-export function origin(versions: readonly unknown[], stands: unknown): unknown {
-  const still = versions.findIndex((version) => equal(version, stands))
-  const there = versions.filter((version) => version !== undefined)
-  if (still >= 0 || there.length === 0) return versions[Math.max(still, 0)]
-  if (there.length === 1 || stands === undefined) return there[0]
-  if ([...there, stands].every(isPlainObject)) {
-    const [parts, now] = [there as Record<string, unknown>[], stands as Record<string, unknown>]
-    const keys = new Set(parts.flatMap(Object.keys))
-    const part = (key: string) =>
-      origin(
-        parts.map((version) => version[key]),
-        now[key],
-      )
-    return Object.fromEntries([...keys].map((key) => [key, part(key)]).filter(([, value]) => value !== undefined))
-  }
-  if (there.every(isItems) && isItems(stands)) {
-    const [parts, now] = [there.map(byId), byId(stands)]
-    const orders = parts.map((items) => [...items.keys()])
+export function origin(before: unknown, after: unknown, stands: unknown, doubt?: () => void): unknown {
+  if (equal(before, after) || equal(before, stands)) return before
+  if (equal(after, stands)) return after
+  if (isItems(before) && isItems(after) && isItems(stands)) {
+    const [was, my, now] = [byId(before), byId(after), byId(stands)]
+    const orders = [[...was.keys()], [...my.keys()]]
     const order = orders.reduce(weave, orders.find((ids) => sameOrder(ids, [...now.keys()])) ?? orders[0]!)
-    const part = (id: string) =>
-      origin(
-        parts.map((items) => items.get(id)),
-        now.get(id),
-      )
+    // One that was added has an id of its own, so where it stands it came of this change.
+    const part = (id: string) => (was.has(id) || !now.has(id) ? origin(was.get(id), my.get(id), now.get(id), doubt) : my.get(id))
     return order.map(part).filter((item) => item !== undefined)
   }
-  if (typeof stands !== 'string' || !there.every((version) => typeof version === 'string')) return there[0]
-  const changed = (text: string) => stretches(text, stands).reduce((sum, { start, end, text: put }) => sum + end - start + put.length, 0)
-  return there.reduce((least, text) => (changed(text) < changed(least) ? text : least))
+  if (isPlainObject(before) && isPlainObject(after) && isPlainObject(stands)) {
+    const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])]
+    const parts = keys.map((key) => [key, origin(before[key], after[key], stands[key], doubt)])
+    return Object.fromEntries(parts.filter(([, value]) => value !== undefined))
+  }
+  if (typeof before === 'string' && typeof after === 'string' && typeof stands === 'string') {
+    if (keeps(after, before, stands)) return after
+    if (keeps(before, after, stands)) return before
+    doubt?.()
+    const changed = (text: string) => stretches(text, stands).reduce((sum, { start, end, text: put }) => sum + end - start + put.length, 0)
+    if (!doubt && changed(after) < changed(before)) return after
+  }
+  return before
 }
+
+/** Whether `stands`, made of `text`, still has all of that in which `text` differs from `other`. */
+const keeps = (text: string, other: string, stands: string): boolean =>
+  stretches(text, other).every((own) =>
+    stretches(text, stands).every(({ start, end, text: put }) =>
+      // Where it has no words of its own, anything done at their place can be about them.
+      own.start < own.end
+        ? put.includes(text.slice(start, end)) || end <= own.start || start >= own.end
+        : end < own.start || start > own.start,
+    ),
+  )
 
 /** Where a text differs from another: `text` stands in the place of what the other has from `start` to `end`. */
 export interface Stretch {
@@ -243,7 +253,7 @@ function mergeWords(place: Place, base: string, mine: string, theirs: string, op
   for (const change of all) {
     const [from, to] = linesAt(base, change)
     const last = groups.at(-1)
-    if (last && from < last.to) {
+    if (last && (from < last.to || (options.doubt && from === last.to))) {
       last.to = Math.max(last.to, to)
       last.changes.push(change)
     } else groups.push({ from, to, changes: [change] })
@@ -254,7 +264,10 @@ function mergeWords(place: Place, base: string, mine: string, theirs: string, op
     const text = (kept: (change: Stretch, i: number) => boolean) => put(base, from, to, changes.filter(kept))
     merged += base.slice(at, from)
     at = to
-    if (changes.some(({ start }, i) => i > 0 && start < changes[i - 1]!.end && !same(i))) {
+    const meet = options.doubt
+      ? changes.some((change) => their.has(change)) && changes.some((change) => !their.has(change))
+      : changes.some(({ start }, i) => i > 0 && start < changes[i - 1]!.end && !same(i))
+    if (meet) {
       const lines = { base: base.slice(from, to), mine: text((change) => !their.has(change)), theirs: text((change) => their.has(change)) }
       merged += lines.mine === lines.theirs ? lines.mine : (options.clash({ ...place, ...lines }) as string)
     } else merged += text((change, i) => (options.leave ? their.has(change) : !same(i)))

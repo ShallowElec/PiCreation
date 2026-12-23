@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { merge, origin, type Clash } from './merge'
 
 /** A script whose text and whose shots' words are prose; the numbers of the shots are none. */
@@ -123,12 +123,27 @@ describe('merge', () => {
   })
 })
 
-it.each<[string, versions: unknown[], stands: unknown, value: unknown]>([
-  ['field by field', [shot('a', '雾', 1), shot('a', '灯', 2)], shot('a', '雾', 2), shot('a', '雾', 2)],
-  ['item by item of a list', [[a], [shot('a', '灯'), b]], [shot('a', '灯')], [shot('a', '灯')]],
-  ['by the text the least was changed of, where none is still there', ['海', '海边有灯'], '海边有雾', '海边有灯'],
-  ['by the first, where nothing tells', [1, 2], 3, 1],
-  ['by none, where there is none', [undefined, a], undefined, undefined],
-])('tells which of its versions a value was made of %s', (_, versions, stands, value) => {
-  expect(origin(versions, stands)).toEqual(value)
+it.each<[string, before: unknown, after: unknown, stands: unknown, had: unknown, inDoubt?: boolean]>([
+  ['field by field', shot('a', '雾', 1), shot('a', '灯', 2), shot('a', '雾', 2), shot('a', '雾', 2)],
+  ['item by item of a list', [a], [shot('a', '灯'), b], [shot('a', '灯')], [shot('a', '灯')]],
+  ['by an item that was added, whatever became of it', [a], [a, b], [a, shot('b', '灯')], [a, b]],
+  ['by its words, where more came around them', '海。', '海边有灯。', '夜里，海边有灯，很亮。', '海边有灯。'],
+  ['by their place, where it is as it was', '海边有灯。', '海边有灯亮着。', '夜里，海边有灯。', '海边有灯。'],
+  ['by nothing, where others wrote at their place', '海', '海边有灯', '海边有雾', '海', true],
+  ['by nothing, where others took some of them away', '', '灯亮着', '灯', '', true],
+])('tells which of the two a value was made of %s', (_, before, after, stands, had, inDoubt = false) => {
+  const doubt = vi.fn()
+  expect([origin(before, after, stands, doubt), doubt.mock.calls.length > 0]).toEqual([had, inDoubt])
+})
+
+it('takes the one the least was changed of where nothing tells, for whoever does not ask', () => {
+  expect(origin('海', '海边有灯', '海边有雾')).toBe('海边有灯')
+})
+
+it('takes any two changes to the same lines for a clash where one may be made of the other', () => {
+  const clashes: Clash[] = []
+  const clash = (met: Clash) => (clashes.push(met), met.mine)
+  const [base, mine, theirs] = ['雾\n下雨\n海', '雾\n下雨\n海，灯亮着', '大雾\n下雨\n海，灯']
+  expect(merge(base, mine, theirs, { prose: [''], doubt: true, clash })).toBe('大雾\n下雨\n海，灯亮着')
+  expect(clashes).toMatchObject([{ base: '海', mine: '海，灯亮着', theirs: '海，灯' }])
 })
