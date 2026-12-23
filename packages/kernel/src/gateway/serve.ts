@@ -48,7 +48,7 @@ import { parseArgs } from 'node:util'
 import { version } from '../../package.json'
 import { BUNDLE_LIMIT } from '../bundle'
 import { refusal } from '../auth'
-import { DISK_FULL } from '../diskFloor'
+import { DISK_FULL, reasonOf } from '../diskFloor'
 import type { FaultSink } from '../faults'
 import {
   attemptLimit,
@@ -1037,7 +1037,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     server.on('request', (req: IncomingMessage, res: ServerResponse) => {
       handle(req, res).catch((error: unknown) => {
         log(`${req.method} ${new URL(req.url ?? '/', 'http://gateway').pathname} failed: ${String(error)}`)
-        if (!res.headersSent) json(res, 500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
+        if (!res.headersSent) json(res, 500, { error: reasonOf(error), code: 'internal' })
         else res.end()
       })
     })

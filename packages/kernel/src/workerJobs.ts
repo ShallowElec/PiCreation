@@ -8,9 +8,11 @@
  * The queue takes turns between accounts, as one person's many jobs would otherwise shut out another's one (see `next`).
  */
 import { randomBytes } from 'node:crypto'
-import { link, mkdir, open, readdir, readFile, rm, truncate } from 'node:fs/promises'
+import { link, mkdir, readdir, readFile, rm, truncate } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { GenerateRequest, Made, Progress } from '@picreation/plugin-api'
+import { appendWhole } from './append'
+import { reasonOf } from './diskFloor'
 import type { FileStore } from './fileStore'
 import type { Principal } from './shared/auth'
 import { KernelError } from './shared/rpc'
@@ -39,6 +41,8 @@ const INTERRUPTED = '远程机器重启时任务正在运行，已中断'
 const SAME_MODEL_MS = 60_000
 /** A job queued longer than this ends the same model's precedence, so nobody waits long for another's convenience. */
 const WAITED_MS = 2 * 60_000
+/** How long after the journal could not be written how a job went on is written again. */
+const AGAIN_MS = 5_000
 /** How many jobs one account may have queued at once. */
 const QUEUED_MAX = 20
 
@@ -53,6 +57,8 @@ export const callerOf = (principal: Principal | undefined): Caller => ({
   client: principal?.id ?? 'owner',
   admin: !principal || principal.scopes.includes('admin'),
 })
+
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref())
 
 /** An event as it is recorded, before it has its number and time. */
 type Happened = JobEvent extends infer E ? (E extends JobEvent ? Omit<E, 'seq' | 'at'> : never) : never
@@ -79,6 +85,8 @@ export interface JobsDeps {
   turn(): string | undefined
   now(): number
   log(message: string): void
+  /** The worker could not do `what`, for `error`. */
+  failed(what: string, error: unknown): void
   /** A backend's words as a job's client hears them, as why it failed or its phase, which may name the worker's files. */
   told?(reason: string): string
   /** A job was queued, started or ended, or a queued one removed: whether the worker is `busy` may have changed. */
@@ -194,7 +202,9 @@ export class WorkerJobs {
     for (const job of loaded) {
       this.#jobs.set(job.id, job)
       this.#n = Math.max(this.#n, job.n + 1)
-      if (job.status === 'running') await this.#record(job, { type: 'interrupted', reason: INTERRUPTED })
+      // Those after it wait no longer for a journal that cannot be written, nor does the worker's start.
+      if (job.status === 'running')
+        await Promise.race([this.#recordSurely(job, { type: 'interrupted', reason: INTERRUPTED }), wait(AGAIN_MS)])
       if (job.status === 'queued') this.#queue.push(job)
     }
     this.#pump()
@@ -247,20 +257,38 @@ export class WorkerJobs {
    * right after sees it.
    */
   #record(job: Job, happened: Happened): Promise<void> {
+    return this.#write(job, this.#happened(job, happened))
+  }
+
+  /**
+   * Records a change of state of a job that is under way, until it is written or the worker stops: whoever follows the
+   * job would wait for its end for good, as they never hear one the journal lacks.
+   */
+  async #recordSurely(job: Job, happened: Happened): Promise<void> {
+    const event = this.#happened(job, happened)
+    for (;;) {
+      try {
+        return await this.#write(job, event)
+      } catch (error) {
+        this.#deps.failed('could not record how a job went on, so it is tried again', error)
+        await wait(AGAIN_MS)
+      }
+    }
+  }
+
+  #happened(job: Job, happened: Happened): JobEvent {
     const event = { ...happened, seq: job.next++, at: this.#deps.now() } as JobEvent
     this.#apply(job, event)
+    return event
+  }
+
+  #write(job: Job, event: JobEvent): Promise<void> {
     const sync = event.type !== 'progress' && event.type !== 'preview'
     const written = job.writing.then(async () => {
       // A run that ends because the worker is stopping stays running in the journal, so the next start says it was
       // interrupted rather than failed.
       if (this.#closed) return
-      const handle = await open(this.#file(job.id), 'a', 0o600)
-      try {
-        await handle.appendFile(`${JSON.stringify(event)}\n`)
-        if (sync) await handle.datasync()
-      } finally {
-        await handle.close()
-      }
+      await appendWhole(this.#file(job.id), `${JSON.stringify(event)}\n`, { mode: 0o600, sync })
       job.events.push(event)
       for (const listener of job.listeners) listener(event)
     })
@@ -354,11 +382,11 @@ export class WorkerJobs {
 
   async #run(job: Job): Promise<void> {
     const refused = this.#deps.refused?.(job.backend, job.request.model, job.account)
-    if (refused !== undefined) return this.#record(job, { type: 'failed', reason: refused, gpuSeconds: 0 })
+    if (refused !== undefined) return this.#recordSurely(job, { type: 'failed', reason: refused, gpuSeconds: 0 })
     const running: Running = { job, stop: new AbortController(), gpuMs: 0 }
     this.#running = running
     this.gpuChanged()
-    await this.#record(job, { type: 'running' })
+    await this.#recordSurely(job, { type: 'running' })
     const { signal } = running.stop
     const gpuSeconds = () => {
       this.#endTurn(running)
@@ -388,11 +416,11 @@ export class WorkerJobs {
     } catch (error) {
       const status = signal.aborted ? 'cancelled' : 'failed'
       const held = this.#used(job, gpuSeconds(), status)
-      if (status === 'cancelled') return this.#record(job, { type: status, gpuSeconds: held })
-      const reason = error instanceof Error ? error.message : String(error)
-      return this.#record(job, { type: status, reason: this.#deps.told?.(reason) ?? reason, gpuSeconds: held })
+      if (status === 'cancelled') return this.#recordSurely(job, { type: status, gpuSeconds: held })
+      const reason = reasonOf(error)
+      return this.#recordSurely(job, { type: status, reason: this.#deps.told?.(reason) ?? reason, gpuSeconds: held })
     }
-    await this.#record(job, { type: 'done', ...made, gpuSeconds: this.#used(job, gpuSeconds(), 'done') })
+    await this.#recordSurely(job, { type: 'done', ...made, gpuSeconds: this.#used(job, gpuSeconds(), 'done') })
   }
 
   /** Counts the `gpuSeconds` a job that ran held against its account, saying how it ended; answers them. */
@@ -422,9 +450,7 @@ export class WorkerJobs {
   #noted(job: Job, happened: Happened): void {
     // A preview read after the run ended belongs to no event.
     if (job.status !== 'running') return
-    this.#record(job, happened).catch((error: unknown) =>
-      this.#deps.log(`job ${job.id}: could not record ${happened.type}: ${String(error)}`),
-    )
+    this.#record(job, happened).catch((error: unknown) => this.#deps.failed(`could not record a job's ${happened.type}`, error))
   }
 
   /** Puts what a run made into the store, numbering its files in order, a video's poster after the video. */

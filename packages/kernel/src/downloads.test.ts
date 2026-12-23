@@ -138,8 +138,8 @@ async function open(
       deleted: (file) => deleted.push(file),
       kept: (folder) => folder === kept,
       ...(hashed ? { hashed } : {}),
-      error: (message) => {
-        throw new Error(message)
+      error: (what, error) => {
+        throw new Error(what, { cause: error })
       },
     },
     net,
@@ -225,8 +225,8 @@ describe('Downloads', () => {
       {
         changed() {},
         finished: async () => {},
-        error: (message) => {
-          throw new Error(message)
+        error: (what, error) => {
+          throw new Error(what, { cause: error })
         },
       },
       { download },

@@ -508,7 +508,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   // A worker's outputs outlive a restart, as its client may fetch them later, and sit on the data folder's disk.
   const requests = await RequestFolders.create(options.worker ? join(dataDir, 'requests') : undefined)
   const files = options.worker ? new FileStore(join(dataDir, 'store'), () => idle?.activity()) : null
-  const usage = options.worker ? new WorkerUsage(join(dataDir, 'usage.jsonl'), (message) => logs.add('kernel', 'warn', message)) : null
+  const usage = options.worker ? new WorkerUsage(join(dataDir, 'usage.jsonl'), (what, error) => logs.failed(what, error)) : null
   // Its clients read the rate again with the server's state, which they ask for when told it changed.
   const gpuRate = options.worker ? new GpuRate(join(dataDir, 'gpu-rate.json'), () => serverNews?.changed()) : null
   const workerClients = options.worker ? new WorkerClients(dataDir) : null
@@ -549,6 +549,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         turn: () => gpuArbiter.holders().find((holder) => holder.busy)?.plugin,
         now: Date.now,
         log: (message) => logs.add('kernel', 'warn', message),
+        failed: (what, error) => logs.failed(what, error),
         told,
         activity: () => {
           idle?.activity()
@@ -738,7 +739,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         plugins.models(shared.dir, shared.models)
       }
     },
-    (message) => logs.add('kernel', 'warn', message),
+    (message, error) => (error === undefined ? logs.add('kernel', 'warn', message) : logs.failed(message, error)),
     contributions,
     (folder) => queue.pending(folder),
     { folders: !clientOf },
@@ -777,7 +778,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
           .catch((error: unknown) => logs.add('kernel', 'warn', `could not look through the model folders: ${String(error)}`)),
       blocked: (file): Promise<string | undefined> => library.unreachable(file),
       hashed: (file, at): string | undefined => library.hashed(file, at),
-      error: (message) => logs.add('kernel', 'error', message),
+      error: (what, error) => logs.failed(what, error),
     },
     network,
   )

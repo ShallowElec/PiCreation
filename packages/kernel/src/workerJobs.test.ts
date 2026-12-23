@@ -4,13 +4,19 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import type { GenerateRequest, Made, Progress } from '@picreation/plugin-api'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { appendWhole } from './append'
 import { FileStore } from './fileStore'
 import type { Account, JobEvent, JobRequest } from './shared/calls/worker'
 import { WorkerJobs, type Caller } from './workerJobs'
 import type { UsageLine } from './workerUsage'
 
+// As it is, but for a test that has the journal refuse a line.
+vi.mock('./append', { spy: true })
+
 const HOUR = 3600_000
+/** Hears what the worker could not do. */
+const failed = vi.fn()
 /** Two kernel clients, and the admin. */
 const C: Caller = { client: 'c', admin: false }
 const D: Caller = { client: 'd', admin: false }
@@ -73,6 +79,8 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  vi.useRealTimers()
+  failed.mockClear()
   for (const jobs of open.splice(0)) jobs.close()
   await rm(dir, { recursive: true, force: true })
 })
@@ -108,6 +116,7 @@ async function start(): Promise<WorkerJobs> {
     turn: () => turn,
     now: () => clock,
     log: () => undefined,
+    failed,
     ended: (line) => used.push(line),
   })
   open.push(jobs)
@@ -173,6 +182,24 @@ it('replays a job from the event a client asks for, then sends what happens next
     [2, 'progress'],
     [3, 'done'],
   ])
+})
+
+it('tells a client how its job ended once the journal can be written again, as after a full disk', async () => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  const ended = events(jobs, id)
+  const running = await run(0)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const full = Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })
+  vi.mocked(appendWhole).mockRejectedValueOnce(full).mockRejectedValueOnce(full)
+  await running.make('picture')
+  await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce())
+  await vi.advanceTimersByTimeAsync(5_000)
+  await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(2))
+  await vi.advanceTimersByTimeAsync(5_000)
+  expect((await ended).at(-1)).toMatchObject({ type: 'done' })
+  // It is in the journal too, which the next start reads.
+  expect((await events(await restart(jobs), id)).at(-1)).toMatchObject({ type: 'done' })
 })
 
 it('keeps what a job made until a day after its client acknowledged it, then removes it', async () => {

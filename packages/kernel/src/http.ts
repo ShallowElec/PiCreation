@@ -76,6 +76,7 @@ import { ownFolder, shownEvent } from './ownFolder'
 import { isFor, isPersonChannel } from './personal'
 import { BUNDLE_LIMIT } from './bundle'
 import { codePage } from './codePage'
+import { isFull, NO_ROOM, reasonOf } from './diskFloor'
 import { accountOf, PRINCIPAL_HEADER, principalFor, refusal, REQUEST_HEADER } from './auth'
 import type { FileStore } from './fileStore'
 import type { Kernel } from './kernel'
@@ -562,6 +563,7 @@ export async function serve(
         return failCall(res, STATUS[code], code, error.message)
       }
       console.error('[rpc]', name, error)
+      if (isFull(error)) return failCall(res, STATUS.unavailable, 'unavailable', NO_ROOM)
       failCall(res, 500, 'internal', error instanceof Error ? error.message : String(error))
     }
   }
@@ -1051,7 +1053,7 @@ export async function serve(
   server.on('request', (req: IncomingMessage, res: ServerResponse) => {
     handle(req, res).catch((error: unknown) => {
       console.error('[http]', req.method, req.url, error)
-      if (!res.headersSent) fail(res, 500, error instanceof Error ? error.message : String(error))
+      if (!res.headersSent) fail(res, 500, reasonOf(error))
       else res.end()
     })
   })

@@ -17,6 +17,7 @@ import {
   type Outcome,
   type ProjectDocument,
 } from '@picreation/core'
+import { reasonOf } from './diskFloor'
 import { aiLabel, APP } from './shared/aiLabel'
 import type { History, PipelineInfo, Request, RunKind, RunState, SaveState, Update } from './shared/api'
 import type { Principal } from './shared/auth'
@@ -329,7 +330,7 @@ export class Session {
       void this.#lastWrite.then(
         () => settled({ state: 'saved' }),
         (error: unknown) => {
-          settled({ state: 'failed', reason: error instanceof Error ? error.message : String(error) })
+          settled({ state: 'failed', reason: reasonOf(error) })
           events.error(error)
         },
       )
@@ -715,8 +716,9 @@ export class Session {
     return sumCosts(this.#charged.get(node) ?? [])
   }
 
-  /** Waits for every save asked for so far, e.g. before the app quits or another project opens. */
+  /** Waits for every save asked for so far, e.g. before the app quits or another project opens; one that failed is tried again. */
   flush(): Promise<void> {
+    if (this.#saved.state === 'failed') this.#saveDocument()
     return Promise.all([this.project.saved(), this.#kept.saved(), this.ledger.saved()]).then(() => undefined)
   }
 
