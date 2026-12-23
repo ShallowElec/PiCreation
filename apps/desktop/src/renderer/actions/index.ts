@@ -57,6 +57,7 @@ export {
   patchDraft,
   pictureEdit,
   run,
+  runAnew,
   runSteps,
   runWithModels,
   startedAgain,

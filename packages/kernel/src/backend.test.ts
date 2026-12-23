@@ -2351,6 +2351,33 @@ describe('each person’s keys and choices', () => {
     expect([a.ok, b.ok]).toEqual([true, false])
   })
 
+  it('never hands a job sent to a platform to a replacement of its plugin for the same model', async () => {
+    const { backends, sent } = server({ a: 'sk-a' }, [M])
+    const from = { index: 0, sent: { to: { backend: 'cloud', plugin: 'previous', platform: '云端' } } }
+    await expect(backends.runner(files).generate({ ...job([]), account: 'a' }, { ...hooks(), from })).rejects.toThrow(
+      '「云端」插件没有在运行',
+    )
+    expect(sent).toEqual([])
+  })
+
+  it.each<[string, { plugin: string; key?: string }, string, unknown[][]]>([
+    [
+      'asks the platform’s own plugin where a job stands, with the key of whose it is',
+      { plugin: 'c', key: 'sk-a' },
+      'completed',
+      [['cloud', { id: 'r1' }, { apiKey: 'sk-a' }]],
+    ],
+    ['asks no replacement of the plugin a job was sent by', { plugin: 'other', key: 'sk-a' }, 'unknown', []],
+    ['asks nothing without a key', { plugin: 'c' }, 'unknown', []],
+  ])('%s', async (_, { plugin, key }, status, asked) => {
+    const query = vi.fn(async () => 'completed' as const)
+    const { backends } = server(key ? { a: key } : {}, [M])
+    backends.attach([{ id: 'cloud', name: '云端', plugin: 'c', version: '1.0.0' }], { query } as unknown as BackendCalls)
+    backends.catalog('cloud', offering(true, [M]))
+    expect(await backends.query({ backend: 'cloud', plugin, platform: '云端' }, { id: 'r1' }, 'a')).toBe(status)
+    expect(query.mock.calls).toEqual(asked)
+  })
+
   it.each([
     ['drops on a server’s kernel', true, {}],
     ['keeps on a single-user kernel', false, { 'workflow:/x/a.json': 'b@server' }],

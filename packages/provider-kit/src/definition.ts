@@ -113,6 +113,8 @@ const poll = z.strictObject({
   status: path,
   done: z.array(scalar),
   failed: z.array(scalar).default([]),
+  /** The provider has no such job, which it may also say with a 404. Said of a job it took, this may pass. */
+  unknown: z.array(scalar).default([]),
   /** The provider's safety check refused the job. */
   refused: z.array(scalar).default([]),
   /** Waiting for its turn, shown as 排队中 rather than 生成中. */
@@ -133,7 +135,10 @@ const operation = z.strictObject({
   poll: poll.optional(),
   /** Asked once the job is done, when the poll's answer does not hold the outputs. */
   result: call.optional(),
-  /** Asked when the user cancels a submitted job. */
+  /**
+   * Asked when the user cancels a submitted job that is still going, as its `poll` said just before: some platforms take
+   * it for a finished job as the wish to delete it. `poll` then tells whether it was cancelled, not this call's answer.
+   */
   cancel: call.optional(),
   outputs,
   /** The seed used, in `response` (the answer holding the outputs) or `job`. */
@@ -226,6 +231,8 @@ const providerSchema = z
     /** The backend's id, declared in the plugin's manifest. */
     id: z.string().regex(/^[a-z0-9-]+$/),
     note: z.string().optional(),
+    /** The platform's own page of the account's requests, or the nearest to it: see `BackendCatalog.jobsUrl`. */
+    jobsUrl: z.url({ protocol: /^https$/ }).optional(),
     /** The API's address, or one per region with the default first. */
     baseUrl: z.union([z.url(), z.record(z.string(), z.url())]),
     /** The credential that names the region, a key of `baseUrl`. */
@@ -292,3 +299,4 @@ export function readProvider(json: unknown, params?: z.core.ParseContext<z.core.
 export type ProviderModel = ProviderDefinition['models'][number]
 export type ProviderOperation = ProviderDefinition['operations'][string]
 export type ProviderCall = ProviderOperation['submit']
+export type ProviderPoll = NonNullable<ProviderOperation['poll']>

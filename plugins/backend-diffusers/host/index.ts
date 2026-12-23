@@ -246,21 +246,24 @@ class DiffusersBackend implements Backend {
   }
 
   async #make<T extends Answer>({ method, params }: ServerCall, { signal, progress }: JobContext): Promise<T> {
-    const server = await this.#ready()
-    if (signal.aborted) throw signal.reason
-    const started = server.request<T>(method, params, (event) => progress(progressOf(event)))
-    const cancel = () => void server.request('cancel', { id: started.id }).catch(() => undefined)
-    signal.addEventListener('abort', cancel, { once: true })
+    let cancel: (() => void) | undefined
     try {
+      const server = await this.#ready()
+      if (signal.aborted) throw signal.reason
+      const started = server.request<T>(method, params, (event) => progress(progressOf(event)))
+      cancel = () => void server.request('cancel', { id: started.id }).catch(() => undefined)
+      signal.addEventListener('abort', cancel, { once: true })
       const made = await started
       // Where the driver does not say what each process holds (Windows), this is how the kernel knows.
       this.#context.gpu.holding(made.reserved)
       return made
     } catch (error) {
       if (signal.aborted) throw signal.reason
-      throw error instanceof ServerError ? runError(error.code, error.message, error.data) : error
+      throw error instanceof ServerError
+        ? runError(error.code, error.message, error.data)
+        : runError('exited', error instanceof Error ? error.message : '', {})
     } finally {
-      signal.removeEventListener('abort', cancel)
+      if (cancel) signal.removeEventListener('abort', cancel)
     }
   }
 }

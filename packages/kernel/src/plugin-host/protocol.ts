@@ -66,8 +66,11 @@ export interface Topics extends SharedState {
 
 export type TopicEvent = { [T in keyof Topics]: { type: 'event'; topic: T; payload: Topics[T] } }[keyof Topics]
 
-/** What an `invoke` reports while it runs: `submitted` carries the state of a job handed to a provider. */
-export type ProgressKind = 'progress' | 'submitted'
+/**
+ * What an `invoke` reports while it runs: `submitted` carries the state of a job handed to a provider; `sending` that a
+ * paid request is about to leave, with its expected cost, and `ended` that it makes nothing (`JobContext`).
+ */
+export type ProgressKind = 'progress' | 'submitted' | 'sending' | 'ended'
 
 /** kernel → host. */
 export type KernelMessage =
@@ -78,9 +81,9 @@ export type KernelMessage =
    * answered by a `result` with the same `call`, after any number of `progress`.
    */
   | { type: 'invoke'; call: number; target: string; method: string; args: unknown[] }
-  /** Aborts the signal of the `invoke` with the same `call`. */
-  | { type: 'cancel'; call: number }
-  /** The answer to the `api` request with the same `request`; `code` says why the facade refused it. */
+  /** Aborts the signal of the `invoke` with the same `call`; `unwatched` when its job is to run on (`JobContext.signal`). */
+  | { type: 'cancel'; call: number; unwatched?: boolean }
+  /** The answer to the `api` or `progress` with the same `request`; `code` says why the facade refused it. */
   | { type: 'reply'; request: number; ok: true; value?: unknown }
   | { type: 'reply'; request: number; ok: false; error: string; code?: string }
   | TopicEvent
@@ -97,7 +100,8 @@ export type HostMessage =
   | { type: 'status'; state: 'failed'; reason: string }
   | { type: 'log'; level: LogLevel; message: string }
   | { type: 'alive' }
-  | { type: 'progress'; call: number; kind: ProgressKind; value: unknown }
+  /** With a `request`, the plugin goes on only once a `reply` with the same one says the kernel took note. */
+  | { type: 'progress'; call: number; kind: ProgressKind; value: unknown; request?: number }
   | { type: 'result'; call: number; ok: true; value: unknown }
   /**
    * `missing`: the plugin registered no such target, so the call never reached its code. `code` and `fixes` are those
