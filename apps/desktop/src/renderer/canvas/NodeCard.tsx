@@ -520,7 +520,7 @@ function PictureCardView(props: CardProps) {
   // its own over the card; only then does the run key open the menu here.
   const covered = useStore(store, (s) => s.focus.depth)
   const needing = useNeeding(store, [id], solo && tier === 'full' && !covered)
-  const made = p?.results[p.current]?.made?.provenance
+  const { provenance: made, note } = p?.results[p.current]?.made ?? {}
   // What it lacks shows whether or not the menu is open: in its control row while that shows, else by its title.
   const lacked = useLacks(store, p?.recipe ?? null, made)?.needs.length ?? 0
   // That its model cannot make its recipe as it stands shows the same way, as a grid's cell the model cannot make.
@@ -736,6 +736,13 @@ function PictureCardView(props: CardProps) {
           </div>
           {tier === 'full' && (
             <div className="card2d-body">
+              {/* What the result did not follow, one line whatever its length: it takes 24 px of the room below the card,
+                  which the control row leaves it while it does not show, and the gap to the next card while it does. */}
+              {note && (
+                <p className="quiet card2d-note" data-tip={note}>
+                  {note}
+                </p>
+              )}
               {recipe && (
                 <CardInputs
                   store={store}

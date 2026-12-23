@@ -1231,6 +1231,29 @@ describe('Session', () => {
     expect([p?.results.length, p?.current]).toEqual([1, 0])
   })
 
+  it('keeps with each result what its run did not follow, and nothing with one that followed all', async () => {
+    const notes = ['ControlNet 没有生效', undefined]
+    const noted: SessionBackends = {
+      ...backends,
+      runner: (...at) => {
+        const runner = backends.runner(...at)
+        return {
+          generate: (job, hooks) => {
+            const note = notes.shift()
+            return runner.generate(job, { ...hooks, made: (i, made) => hooks.made(i, { ...made, ...(note ? { note } : {}) }) })
+          },
+        }
+      },
+    }
+    const { session, create, idle } = await open(APP_NODE_TYPES, noted)
+    const id = create(params({ count: 1 }))
+    for (let i = 0; i < 2; i++) {
+      session.generate([id])
+      await idle()
+    }
+    expect(readImage(session.bus.document.nodes[id])?.results.map((r) => r.made?.note)).toEqual(['ControlNet 没有生效', undefined])
+  })
+
   it('shows about what a priced run will cost once it is queued, then what it has spent as each picture comes', async () => {
     const { session, create, idle, reported } = await open()
     session.runs.start([create(params({ model: 'cloud' }))])

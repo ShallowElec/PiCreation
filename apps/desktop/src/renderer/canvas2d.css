@@ -516,6 +516,14 @@ body,
   padding: 9px 12px 10px;
 }
 
+/* What the picture above did not follow of its request (`Made.note`), cut to a line. */
+.card2d-note {
+  overflow: hidden;
+  line-height: 16px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .card2d-line {
   display: flex;
   align-items: center;

@@ -315,6 +315,11 @@ export interface Made {
    * machine, which is billed by the time.
    */
   gpuSeconds?: number
+  /**
+   * What the result did not follow of the request, for a run that worked all the same: one sentence for the user, such as
+   * 「ControlNet 没有生效：它可能不适用于这个模型」. It shows with the result, not as a failure.
+   */
+  note?: string
 }
 
 export interface Progress {

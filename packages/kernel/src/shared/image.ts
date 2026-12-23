@@ -324,6 +324,8 @@ export const resultSchema = z.object({
       /** Absent when the backend told none and none was sent, as a platform that draws its own. */
       seed: z.int().optional(),
       cost: costSchema.optional(),
+      /** What it did not follow of `recipe`, in words for the user (plugin-api's `Made.note`). */
+      note: z.string().optional(),
       at: z.int().nonnegative().optional(),
       ms: z.number().nonnegative().optional(),
       provenance: provenanceSchema.optional(),

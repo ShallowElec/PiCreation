@@ -43,6 +43,7 @@ import type { PythonEnvs } from './pythonEnvs'
 import { discoverPlugins, fileInside, type FoundPlugin, type PluginProblem } from './plugins'
 import type { PrefsStore } from './prefs'
 import { newer } from './runtimes'
+import { shownSaid } from './said'
 import { OWNER } from './auth'
 import { KeychainNeeded, type SecretStore, type Secrets, type Vault } from './secrets'
 import type { KeyVault } from './ssh/keys'
@@ -131,6 +132,7 @@ const MADE = z
     seed: z.int().optional(),
     cost: COST.optional(),
     gpuSeconds: z.number().nonnegative().optional(),
+    note: z.string().trim().optional(),
   })
   .passthrough()
 const PROGRESS = z
@@ -465,7 +467,8 @@ export class PluginManager {
           if (!result.outputs.length) throw progressError
           this.#o.logs.add('kernel', 'warn', `${backend} ${progressError.message}`)
         }
-        return result
+        // It is kept with the result, so it goes wherever the project does.
+        return result.note ? { ...result, note: shownSaid(result.note, this.#o.ownFolders()) } : result
       },
       describe: async (backend, request) =>
         (await onHost(backend, (host) => host.invoke(`backend:${backend}`, 'describe', [request]))) as RequestDescription | null,

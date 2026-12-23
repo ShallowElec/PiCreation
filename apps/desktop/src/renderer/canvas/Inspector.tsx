@@ -975,26 +975,29 @@ function FocusInspector({ store, id, card, deselect }: Props & { id: string; car
 /**
  * How a result was made, each a label over its value: its seed when `seed` is set and it has one, how long it took and
  * what it cost, in the words of a run's estimate (`Estimate`); or that it was imported. A history card leaves the seed
- * to its 生成参数, which marks it when it differs.
+ * to its 生成参数, which marks it when it differs. Under them, what it did not follow of its request.
  */
 function MadeStats({ store, made, seed = false }: { store: Store; made: Result['made']; seed?: boolean }) {
   const backend = useStore(store, (s) => s.backend)
   return (
-    <div className="inspector-stats">
-      {made ? (
-        <>
-          {seed && made.seed !== undefined && (
-            <Stat label="种子" mono>
-              {made.seed}
-            </Stat>
-          )}
-          {made.ms !== undefined && <Stat label="用时">{(made.ms / 1000).toFixed(1)} 秒</Stat>}
-          <Stat label="花费">{made.cost ? money(made.cost) : madeFree(backend, made) ? '免费' : '价格未知'}</Stat>
-        </>
-      ) : (
-        <Stat label="来源">导入</Stat>
-      )}
-    </div>
+    <>
+      <div className="inspector-stats">
+        {made ? (
+          <>
+            {seed && made.seed !== undefined && (
+              <Stat label="种子" mono>
+                {made.seed}
+              </Stat>
+            )}
+            {made.ms !== undefined && <Stat label="用时">{(made.ms / 1000).toFixed(1)} 秒</Stat>}
+            <Stat label="花费">{made.cost ? money(made.cost) : madeFree(backend, made) ? '免费' : '价格未知'}</Stat>
+          </>
+        ) : (
+          <Stat label="来源">导入</Stat>
+        )}
+      </div>
+      {made?.note && <p className="quiet">{made.note}</p>}
+    </>
   )
 }
 

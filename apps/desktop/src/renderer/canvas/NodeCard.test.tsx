@@ -117,6 +117,17 @@ it.each<[string, Partial<ImageParams>, Freshness, string]>([
   expect(said(page)).toContain(says)
 })
 
+it('a card says under its picture what the result shown did not follow, and nothing of another result', async () => {
+  const note = 'ControlNet 没有生效：它可能不适用于这个模型'
+  const results = [{ ...result, made: { ...made(), note } }, result]
+  const told = async (current: number) => {
+    const page = mount(card(storeWith(picture({ results, current }))))
+    await page.settle()
+    return page.text().includes(note)
+  }
+  expect([await told(0), await told(1)]).toEqual([true, false])
+})
+
 it.each<[Freshness, string]>([
   ['stale-recipe', '提示词或参数已更改'],
   ['stale-inputs', '输入图片已更改'],

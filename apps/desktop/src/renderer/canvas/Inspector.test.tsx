@@ -2066,18 +2066,24 @@ it('no section of a picture’s inspector is named as one of its own fields is',
   }).toEqual({ fields: true, repeated: [] })
 })
 
-it('结果 shows how the current result was made, each a label over its value: its seed, its time and its cost', async () => {
-  const result = (seed: number, ms: number, amount: number) => ({
+it('结果 shows how the current result was made, each a label over its value: its seed, its time and its cost, and what it did not follow', async () => {
+  const result = (seed: number, ms: number, amount: number, note?: string) => ({
     asset: `${String(seed % 10).repeat(64)}.png`,
     width: 4,
     height: 3,
-    made: { recipe: made(), inputs: [], seed, ms, cost: { amount, currency: 'USD' } },
+    made: { recipe: made(), inputs: [], seed, ms, cost: { amount, currency: 'USD' }, ...(note ? { note } : {}) },
   })
   const node = picture('n1')
-  const params = { ...node.params, results: [result(7, 3000, 0.2), result(42, 8000, 0.1)], current: 1 }
+  const params = { ...node.params, results: [result(7, 3000, 0.2, '旧说明'), result(42, 8000, 0.1, 'ControlNet 没有生效')], current: 1 }
   const page = mount(inspector(storeWith([{ ...node, params }]), { kind: 'picture', id: 'n1' }))
   await page.settle()
-  expect(['种子42', '用时8.0 秒', '花费US$0.10', '种子7'].map((stat) => page.text().includes(stat))).toEqual([true, true, true, false])
+  const says = (texts: string[]) => texts.filter((text) => page.text().includes(text))
+  expect(says(['种子42', '用时8.0 秒', '花费US$0.10', 'ControlNet 没有生效', '种子7', '旧说明'])).toEqual([
+    '种子42',
+    '用时8.0 秒',
+    '花费US$0.10',
+    'ControlNet 没有生效',
+  ])
 })
 
 it.each([

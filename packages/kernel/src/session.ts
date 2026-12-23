@@ -1103,6 +1103,7 @@ export class Session {
           // A document holds JSON, which has no undefined: a platform that told no seed leaves the key out.
           ...(made.seed === undefined ? {} : { seed: made.seed }),
           ...(share ? { cost: share } : {}),
+          ...(made.note ? { note: made.note } : {}),
           at,
           ms,
           ...(provenance ? { provenance } : {}),

@@ -62,6 +62,9 @@ export const callerOf = (principal: Principal | undefined): Caller => ({
   admin: !principal || principal.scopes.includes('admin'),
 })
 
+/** What a job made, as its journal holds it: its files in the store. */
+type Kept = Pick<Extract<JobEvent, { type: 'done' }>, 'outputs' | 'seed' | 'cost' | 'note'>
+
 /** An event as it is recorded, before it has its number and time. */
 type Happened = JobEvent extends infer E ? (E extends JobEvent ? Omit<E, 'seq' | 'at'> : never) : never
 
@@ -372,7 +375,7 @@ export class WorkerJobs {
       this.#endTurn(running)
       return running.gpuMs / 1000
     }
-    let made: { outputs: JobOutput[]; seed?: number; cost?: Made['cost'] }
+    let made: Kept
     try {
       made = await this.#deps.run(
         job.backend,
@@ -444,7 +447,7 @@ export class WorkerJobs {
   }
 
   /** Puts what a run made into the store, numbering its files in order, a video's poster after the video. */
-  async #keep(made: Made): Promise<{ outputs: JobOutput[]; seed?: number; cost?: Made['cost'] }> {
+  async #keep(made: Made): Promise<Kept> {
     let index = 0
     const keep = async (file: string): Promise<JobFile> => ({ index: index++, ...(await this.#deps.store.keep(file)) })
     const outputs: JobOutput[] = []
@@ -455,7 +458,12 @@ export class WorkerJobs {
         outputs.push({ ...video, ...kept, poster: await keep(poster) })
       } else outputs.push({ ...output, ...kept } as JobOutput)
     }
-    return { outputs, ...(made.seed !== undefined ? { seed: made.seed } : {}), ...(made.cost ? { cost: made.cost } : {}) }
+    return {
+      outputs,
+      ...(made.seed !== undefined ? { seed: made.seed } : {}),
+      ...(made.cost ? { cost: made.cost } : {}),
+      ...(made.note ? { note: made.note } : {}),
+    }
   }
 
   /**

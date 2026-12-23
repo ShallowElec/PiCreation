@@ -302,6 +302,7 @@ const jobEvent = z.discriminatedUnion('type', [
     outputs: z.array(jobOutput),
     seed: z.number().optional(),
     cost: z.object({ amount: z.number(), currency: z.string() }).optional(),
+    note: z.string().optional(),
     gpuSeconds: z.number().nonnegative(),
   }),
   z.object({
@@ -2084,6 +2085,7 @@ export class Machine {
       outputs,
       ...(done.seed === undefined ? {} : { seed: done.seed }),
       ...(done.cost ? { cost: done.cost } : {}),
+      ...(done.note ? { note: done.note } : {}),
       gpuSeconds: done.gpuSeconds,
     }
   }

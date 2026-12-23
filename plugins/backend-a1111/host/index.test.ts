@@ -363,15 +363,47 @@ describe('the AUTOMATIC1111 / Forge backend', () => {
     expect(backend.catalog().controls).toEqual([{ id: CONTROL, name: CONTROL, kinds: ['depth'], family: 'sd1' }])
   })
 
+  it.each<[string, number, Handler | undefined, boolean]>([
+    ['nothing of one whose control map came back', 2, () => ({}), false],
+    ['one that came back without its control map', 1, () => ({ sd_vae: 'Automatic' }), true],
+    ['nothing where the WebUI is set to return no control map', 1, () => ({ control_net_no_detectmap: true }), false],
+    ['nothing where the WebUI does not tell how it is set', 1, undefined, false],
+  ])('says of a finished run that ControlNet had no part in it: %s', async (_, images, options, told) => {
+    const picture = Buffer.from(PICTURE).toString('base64')
+    const { url } = await webui({
+      ...LISTS,
+      'GET /controlnet/control_types': () => controlTypes('none'),
+      'POST /sdapi/v1/txt2img': () => ({ images: Array(images).fill(picture), info: '{"seed":1}' }),
+      ...(options ? { 'GET /sdapi/v1/options': options } : {}),
+    })
+    const backend = new WebUiBackend(credentials({ url }), { pollMs: 0 })
+    await backend.refresh()
+    const request = await requestFor({
+      model: 'dreamshaper_8',
+      control: { adapter: CONTROL, kind: 'depth', path: await inputPicture(), strength: 1, start: 0, end: 1 },
+    })
+    const { outputs, note } = await backend.generate(request, job({ url }).context)
+    expect({ outputs: outputs.length, note }).toEqual({
+      outputs: 1,
+      note: told ? 'ControlNet 没有生效：它可能不适用于这个模型' : undefined,
+    })
+  })
+
   it.each<[string, string, Partial<ModelEntry>[], string | undefined]>([
     ['refuses an SD 1.5 one for a file the library read as SDXL', 'sd_xl_base_1.0', [{ architecture: 'sdxl' }], 'SDXL'],
+    [
+      'refuses one for a file it lists by another copy',
+      'sd_xl_base_1.0',
+      [{ architecture: 'sdxl', path: '/models/base.safetensors', copies: ['/webui/sd_xl_base_1.0.safetensors'] }],
+      'SDXL',
+    ],
     // As the published SD 1.5 checkpoint AnythingXL_inkBase, whose name alone reads as SDXL.
     ['takes an SD 1.5 one for a file it read as SD 1.5, whatever its name', 'sd_xl_base_1.0', [{ architecture: 'sd1' }], undefined],
     ['takes one for a file it does not hold', 'sd_xl_base_1.0', [], undefined],
     ['takes one for a file it holds two of by that name', 'sd_xl_base_1.0', [{ architecture: 'sdxl' }, { architecture: 'sd1' }], undefined],
   ])('of ControlNet models %s', async (_, model, held, base) => {
     const { url } = await webui({ ...LISTS, 'GET /controlnet/control_types': () => controlTypes('none') })
-    const library = held.map((m, i) => ({ kind: 'model', path: `/models/${i}/${model}.safetensors`, ...m }) as ModelEntry)
+    const library = held.map((m, i) => ({ kind: 'model', path: `/models/${i}/${model}.safetensors`, copies: [], ...m }) as ModelEntry)
     const backend = new WebUiBackend(credentials({ url }), { library: () => library })
     await backend.refresh()
     const request = await requestFor({

@@ -356,8 +356,29 @@ export class WebUiBackend implements Backend {
   /** What the model library read from the file of checkpoint `id`; undefined while it does not hold it, or two of its name. */
   #architecture(id: string): string | undefined {
     const file = this.#listed?.models.find((m) => m.id === id)?.fileName
-    const [entry, another] = this.#library().filter((m) => m.kind === 'model' && m.path.replace(/^.*[\\/]/, '') === file)
+    const [entry, another] = this.#library().filter(
+      (m) => m.kind === 'model' && [m.path, ...m.copies].some((path) => path.replace(/^.*[\\/]/, '') === file),
+    )
     return another ? undefined : entry?.architecture
+  }
+
+  /**
+   * Whether the ControlNet extension skipped a run it was asked to take part in: it returns the control map after the
+   * picture once it ran, and one that fails, as for a model of another family, only prints why while the run goes on. The
+   * WebUI may be set to return no control map (`control_net_no_detectmap`, which Forge ignores); then, or when it does not
+   * say, there is no telling.
+   */
+  async #skippedControl(server: Server, images: string[]): Promise<boolean> {
+    if (images.length > 1) return false
+    try {
+      const options = await call<Record<string, unknown> | null>(server, '/sdapi/v1/options', {
+        signal: AbortSignal.timeout(LIST_TIMEOUT_MS),
+      })
+      return !options?.['control_net_no_detectmap']
+    } catch (error) {
+      this.#note('/sdapi/v1/options', error)
+      return false
+    }
   }
 
   /** Checks all request choices without reading a file or calling the server, for `check` and `generate` alike. */
@@ -396,7 +417,7 @@ export class WebUiBackend implements Backend {
     if (control && !adapter!.kinds.includes(control.kind))
       throw runError('所选 ControlNet 模型不支持这类控制图：请选择它列出的控制类型', 'webui_control_kind_missing')
     // The extension refuses one of SDXL with a model that is not, or the other way about, inside the run, which goes on
-    // without it and says nothing.
+    // without it (`#skippedControl`); told before the run where the files say so.
     const [made, base] = [adapter?.family, control && this.#architecture(r.model)]
     if (made && base && FAMILIES[base] && (made === 'sdxl') !== (base === 'sdxl'))
       throw runError(`ControlNet「${adapter!.name}」用于 ${FAMILIES[made]}，不适用于 ${FAMILIES[base]} 模型`, 'webui_control_family')
@@ -509,7 +530,12 @@ export class WebUiBackend implements Backend {
         }
       }
       const size = picture.size ?? { width: r.width, height: r.height }
-      return { outputs: [{ kind: 'image', file, mime: picture.mime, ...size }], ...(seed === undefined ? {} : { seed }) }
+      const skipped = r.control && (await this.#skippedControl(server, answer.images))
+      return {
+        outputs: [{ kind: 'image', file, mime: picture.mime, ...size }],
+        ...(seed === undefined ? {} : { seed }),
+        ...(skipped ? { note: 'ControlNet 没有生效：它可能不适用于这个模型' } : {}),
+      }
     } catch (error) {
       if (job.signal.aborted) throw job.signal.reason
       throw told(error, this.#listed?.models.find((m) => m.id === r.model)?.fileName ?? r.model, !!r.vae)
