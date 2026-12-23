@@ -16,6 +16,11 @@ export interface Carrier {
   /** It says there, or a picture in its XMP, that a model made it or part of it (`saysGenerated`). */
   generated?: boolean
   /**
+   * The seconds it lasts, as its own tables have it; of a picture none. One cut short, or not all described by what is
+   * read here, says nothing rather than something wrong, and may throw why.
+   */
+  seconds?(): number | undefined | Promise<number | undefined>
+  /**
    * Where its media is, as its own tables say: the start of the first and of the last chunk of each track; of a picture
    * all but what a label changes. Throws why when the file is not understood to its last byte: its parts do not fill it, a
    * chunk lies outside its media, or it holds something not known here, which may name places in the file.
@@ -33,6 +38,23 @@ export async function read(file: FileHandle, at: number, length: number): Promis
   if (length > MOST) throw new Error('a table too large to be one')
   const { buffer, bytesRead } = await file.read(Buffer.alloc(length), 0, length, at)
   return buffer.subarray(0, bytesRead)
+}
+
+/** Far more parts than a film has one after another: in fragments of a frame each, half an hour has as many. */
+export const PARTS = 100_000
+const PAGE = 4096
+
+/**
+ * Reads the heads of the parts of `file`, of `length` bytes each and in turn, a page at a time: a damaged file, or one made
+ * to keep the app busy, may hold nothing but parts of a few bytes. Throws where there are more than a film has.
+ */
+export function heads(file: FileHandle, length: number): (at: number) => Promise<Buffer> {
+  let [page, from, count] = [Buffer.alloc(0) as Buffer, 0, 0]
+  return async (at) => {
+    if (++count > PARTS) throw new Error('more parts than a film has')
+    if (at + length > from + page.length) [page, from] = [await read(file, at, PAGE), at]
+    return page.subarray(at - from, at - from + length)
+  }
 }
 
 /**

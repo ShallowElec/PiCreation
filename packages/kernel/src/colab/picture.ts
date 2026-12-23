@@ -6,7 +6,7 @@ import { loadSharp } from '../loadSharp'
 import type { Session } from '../session'
 import { aiLabel, APP, labelledPicture } from '../shared/aiLabel'
 import type { ColabPreview } from '../shared/calls/colab'
-import { isPictureAsset, readImage, runRecipe, shownAsset, type Result } from '../shared/image'
+import { isPictureAsset, promptOf, readImage, runRecipe, shownAsset, type Result } from '../shared/image'
 import { KernelError } from '../shared/rpc'
 import { colabSd15Recipe as sd } from './recipe'
 
@@ -31,8 +31,10 @@ export function confirmedJob(session: Session, review: ColabPreview): Job {
   const { node, asset, seed, prompt } = review
   const current = colabPicture(session, node, asset, seed)
   if (current.seed !== seed || current.prompt !== prompt) throw new KernelError('conflict', '生成参数已更改，请重新确认')
+  const { text, follows } = promptOf(session.bus.document, node)
   return {
     node,
+    ...(follows && { followed: text }),
     recipe: {
       output: 'image',
       prompt,
@@ -104,6 +106,7 @@ export async function colabResult(session: Session, job: Job, image: Uint8Array,
     height: sd.height,
     made: {
       recipe: job.recipe,
+      ...(job.followed === undefined ? {} : { followed: job.followed }),
       inputs: job.inputs,
       ...(job.recipe.seed === null ? {} : { seed: job.recipe.seed }),
       at: Date.now(),

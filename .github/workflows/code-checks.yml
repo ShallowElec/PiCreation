@@ -1,7 +1,7 @@
 name: Code checks
 
-# On every pull request, two jobs in parallel: lint, formatting, types, unit tests and unused code; and the built
-# app's E2E tests. `gh workflow run code-checks.yml --ref <branch>` runs them on a branch with no pull request, for a
+# On every pull request, in parallel: lint, formatting, types, unit tests and unused code; and the built app's E2E
+# tests, in two parts. `gh workflow run code-checks.yml --ref <branch>` runs them on a branch with no pull request, for a
 # fix that lands in a feature branch instead of its own PR; E2E then blocks as it does into main.
 # A failing E2E run does not block a PR into phase/* (it leaves a warning) and does block a PR into main.
 # Duplicated code (jscpd) is reported for the reviewer; jscpd exits 0 when it finds clones.
@@ -40,11 +40,15 @@ jobs:
       - name: Duplicated code (report only)
         run: pnpm dup
 
-  e2e:
-    name: E2E
+  e2e-part:
+    name: E2E part ${{ matrix.part }}
     runs-on: ubuntu-latest
-    # The suite's own run is 9-14 minutes on a hosted runner; 15 left no room for install, build and a slow runner.
+    # The whole suite is 20-24 minutes on a hosted runner, so each part takes about half of that, and the build.
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -59,7 +63,7 @@ jobs:
       # Each worker starts its own Xvfb on Linux (apps/desktop/e2e/app.ts).
       # Step-level, not job-level: continue-on-error on the job still reports a red check.
       - id: e2e
-        run: pnpm test:e2e
+        run: pnpm test:e2e --shard=${{ matrix.part }}/2
         continue-on-error: ${{ startsWith(github.base_ref, 'phase/') }}
       - name: Report non-blocking E2E failure
         if: steps.e2e.outcome == 'failure'
@@ -73,6 +77,18 @@ jobs:
       - if: ${{ !cancelled() && steps.e2e.outcome == 'failure' }}
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-test-results
+          name: e2e-test-results-${{ matrix.part }}
           path: apps/desktop/test-results
           retention-days: 14
+
+  # The one check the rules of `main` ask for, whatever the number of parts.
+  e2e:
+    name: E2E
+    needs: e2e-part
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.e2e-part.result }}

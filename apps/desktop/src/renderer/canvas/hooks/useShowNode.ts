@@ -1,4 +1,5 @@
 import { readImage, type ImageParams } from '@picreation/kernel/shared/image'
+import { cardOfShot } from '@picreation/kernel/shared/shots'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useStore, type Store } from '../../store'
 import type { Rect } from '../camera'
@@ -7,7 +8,7 @@ import { NOTHING } from './useScene'
 
 /**
  * The canvas's selection. Other pages take the canvas's place, so it starts as what was selected when the canvas was
- * left, of which `useScene` leaves out what is gone since. What such a page was at wins: a shot has its first card
+ * left, of which `useScene` leaves out what is gone since. What such a page was at wins: a shot has the card it shows
  * selected, as 分镜's 定位 finds it, unless one of its cards still is, and a shot with no card leaves nothing selected. So
  * does a node such a page asks for, which is selected once the camera is there: a card selected before would turn the
  * camera back to itself on the way.
@@ -18,7 +19,7 @@ export const useSelection = (store: Store) =>
     if (showNode) return NOTHING
     const ofShot = (id: string) => readImage(doc.nodes[id])?.shotId === focusShot
     if (!focusShot || [...selected].some(ofShot)) return selected
-    const card = Object.keys(doc.nodes).find(ofShot)
+    const card = cardOfShot(doc, focusShot)
     return card === undefined ? NOTHING : new Set([card])
   })
 

@@ -161,15 +161,7 @@ function SharedTimeline({
           <Monitor cut={played} frame={Math.max(0, Math.min(frame, length - 1))} playing={playing} onSeek={setFrame} onPause={pause} />
         )}
         {selected && (
-          <Inspector
-            cut={cut}
-            selected={selected}
-            onChange={update}
-            onEdit={edit}
-            readOnly={!editable}
-            onClose={() => select(undefined)}
-            takes={[]}
-          />
+          <Inspector cut={cut} selected={selected} onChange={update} onEdit={edit} readOnly={!editable} onClose={() => select(undefined)} />
         )}
       </div>
       <Timeline

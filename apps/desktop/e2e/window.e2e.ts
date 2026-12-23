@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { draftAt, launch, newHome, node, test, unfoldPlaces } from './app'
+import { draftAt, launch, newHome, node, startAgain, test, unfoldPlaces } from './app'
 
 test('opens one window titled PiCreation whose enabled star field resizes its canvas', async () => {
   const app = await launch()
@@ -52,6 +52,23 @@ test('a kernel that dies is started again under the window, which then sends wha
     await window.keyboard.press('Enter')
     await expect(lost).toHaveCount(0, { timeout: 20_000 })
     await expect(node(window, '沙漠')).toBeVisible({ timeout: 10_000 })
+    expect(app.windows()).toHaveLength(1)
+  } finally {
+    await app.close()
+  }
+})
+
+test('starting the app again ends that start, and the app that runs brings its one window to the front', async () => {
+  const home = newHome()
+  const app = await launch(home)
+  try {
+    // Which window is in front is up to a window manager, which Xvfb has none of: what the app does is ask.
+    const focused = app.evaluate(({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows()[0]!
+      return new Promise<boolean>((resolve) => (window.focus = () => resolve(true)))
+    })
+    expect(await startAgain(home)).toBe(0)
+    expect(await focused).toBe(true)
     expect(app.windows()).toHaveLength(1)
   } finally {
     await app.close()
