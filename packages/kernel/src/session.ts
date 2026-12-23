@@ -1361,7 +1361,8 @@ export class Session {
 
   /**
    * Queues a run that waits for the job of `request` and takes what it made; or answers why it cannot. A picture's goes
-   * to its card, and an edit step's to the step, whose other requests are not made.
+   * to its card, and an edit step's to the step, whose other requests are not made. The edit steps after it run as far as
+   * they are free.
    */
   #goOn(request: PaidRequest): string | undefined {
     const { id, node, of, to, origin } = request
@@ -1414,9 +1415,7 @@ export class Session {
       this.#paid.unfollowed(request.id)
     }
     if (signal.aborted) return
-    const chain = this.#chainToRun(node)
-    if (typeof chain !== 'string' && chain.steps.length)
-      await this.#runChain(node, request.origin, chain, { weighed: [], named: NOWHERE, free: true }, signal, progress)
+    await this.#runFree(node, request.origin, signal, progress)
     const { count } = of.job.recipe
     const made = of.index + 1
     // Going on by itself would spend what nobody weighed.
@@ -1834,7 +1833,7 @@ export class Session {
    * A `fresh` run, one just queued, reads again as it starts the pictures its inputs show and tells the queue so
    * (`RunQueue.madeFrom`), failing when one whose source is still there is no longer a picture; one picked up after a
    * restart keeps its job. One picked up with a request to fetch, which a restart cut off, makes nothing after that but
-   * steps that are free, and leaves the rest held (`#hold`). What the places of its edit steps ask comes as `quoted`.
+   * the steps that are free, and leaves the rest held (`#hold`). What the places of its edit steps ask comes as `quoted`.
    */
   #generate(start: KeptRun, weighed: Cost[] = [], fresh = false, quoted?: Promise<RunPlaces>): Run {
     let kept = start
@@ -1946,16 +1945,19 @@ export class Session {
       if (!this.finishGeneration(kept, kept.results.length - unseen) || signal.aborted) return
       await known
       const { node, recipe } = kept.job
-      const chain = fetches && kept.index < recipe.count ? null : this.#chainToRun(node)
-      // Sound has no edit steps, and a picture with none on has nothing more to run.
-      if (chain && typeof chain !== 'string' && chain.steps.length) {
-        const paid = kept.results.flatMap((r) => r.made?.cost ?? [])
-        // The picture it made was the run's first pass, which its progress through the steps counts.
-        const counted: typeof progress = (p) => progress(p.step ? { ...p, step: { ...p.step, base: true } } : p)
-        const how = { weighed: unpaid(this.#held.get(node)?.weighed ?? weighed, paid), named: kept.named ?? NOWHERE }
-        await this.#runChain(node, kept.origin, chain, fetches ? { weighed: [], named: NOWHERE, free: true } : how, signal, counted)
+      // The picture it made was the run's first pass, which its progress through the steps counts.
+      const counted: typeof progress = (p) => progress(p.step ? { ...p, step: { ...p.step, base: true } } : p)
+      if (fetches) {
+        if (kept.index >= recipe.count) await this.#runFree(node, kept.origin, signal, counted)
+        if (!signal.aborted) this.#hold(restOf(kept), run)
+        return
       }
-      if (fetches && !signal.aborted) this.#hold(restOf(kept), run)
+      const chain = this.#chainToRun(node)
+      // Sound has no edit steps, and a picture with none on has nothing more to run.
+      if (typeof chain === 'string' || !chain.steps.length) return
+      const paid = kept.results.flatMap((r) => r.made?.cost ?? [])
+      const how = { weighed: unpaid(this.#held.get(node)?.weighed ?? weighed, paid), named: kept.named ?? NOWHERE }
+      await this.#runChain(node, kept.origin, chain, how, signal, counted)
     }
     return run
   }
@@ -2180,6 +2182,7 @@ export class Session {
     return async (signal, progress) => {
       try {
         await this.#runChain(node, origin, chain, { ...how, named: (await quoted) ?? NOWHERE }, signal, progress)
+        if (collects && !signal.aborted) await this.#runFree(node, origin, signal, progress)
       } finally {
         for (const r of this.#paid.all()) if (r.node === node && r.of?.kind === 'step') this.#paid.unfollowed(r.id)
       }
@@ -2217,6 +2220,13 @@ export class Session {
     return { p, input, steps: steps.map((l) => l.step) }
   }
 
+  /** Runs the steps of picture `node` that are out of date as far as they are free, for a run nobody weighed them for. */
+  async #runFree(node: string, origin: RunOrigin | undefined, signal: AbortSignal, progress: Parameters<Run>[1]): Promise<void> {
+    const chain = this.#chainToRun(node)
+    if (typeof chain === 'string' || !chain.steps.length) return
+    await this.#runChain(node, origin, chain, { weighed: [], named: NOWHERE, free: true }, signal, progress)
+  }
+
   /**
    * Runs `chain` of picture `node` for `origin`, weighed at `weighed` and going to `named`, and `free` or not, as `#stepsRun` says; one that
    * `collects` makes nothing but what its steps were sent before (`#goOn`).
@@ -2252,11 +2262,10 @@ export class Session {
         ...(origin?.account === undefined ? {} : { account: origin.account }),
         ...(named.shown && !free && !collects ? { named: agreed(steps, named) } : {}),
       })
-      const stop = checks.findIndex((c) => c.blocker !== undefined)
+      // A free run ends before the first that calls an engine or costs anything, or cannot run, and fails nothing: nobody
+      // asked for that one now. It stays out of date, for its run button.
+      const stop = checks.findIndex((c) => c.blocker !== undefined || (free && (c.runs?.length || c.costs.length || c.waits)))
       const runnable = stop < 0 ? steps : steps.slice(0, stop)
-      // A free run ends here, running nothing and failing nothing, once a step it would run calls an engine or costs
-      // anything: the page found them free, and they may have changed since. They stay out of date, for their run button.
-      if (free && checks.slice(0, runnable.length).some((c) => c.runs?.length || c.costs.length || c.waits)) return
       if (runnable.length && runnable.length !== steps.length) starting(runnable.length)
       await this.#backends.steps.run(
         { ...job, steps: runnable, input },
@@ -2311,7 +2320,7 @@ export class Session {
         },
       )
       const { blocker, retry } = checks[stop] ?? {}
-      if (blocker !== undefined) throw new RunFailure(blocker, { retry })
+      if (blocker !== undefined && !free) throw new RunFailure(blocker, { retry })
     } catch (error) {
       this.#ends(node, signal)
       const failed = steps[at]

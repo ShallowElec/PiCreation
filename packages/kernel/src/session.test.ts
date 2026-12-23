@@ -1596,6 +1596,39 @@ describe('Session', () => {
     await idle()
   })
 
+  it('an edit step whose job is fetched after its run ended is followed by the free steps after it, up to one that costs', async () => {
+    const steps: SessionBackends['steps'] = {
+      ...stepsOf(),
+      run: async (job, hooks) => {
+        let input = job.input
+        for (const one of job.steps) {
+          const { made, spent } = await makeOne(one, input)
+          if (spent.length) {
+            const call = await hooks.pay(one)(ACME, { seed: 1 } as GenerateRequest, async () => undefined)
+            if ('made' in call) throw new Error('nothing was made before')
+            if (call.state === undefined) {
+              await call.sending(yuan(0.5))
+              call.submitted({ job: 1 })
+              throw call.failed(new Error('断开'), new Error('断开'))
+            }
+            const file = made.outputs[0]!.path
+            await call.finished?.({ outputs: [{ kind: 'image', file, mime: 'image/png', width: 96, height: 64 }], cost: yuan(0.5) })
+          }
+          input = await hooks.store(one, made, input.asset, spent)
+        }
+      },
+    }
+    const { session, create, idle, runs } = await open(APP_NODE_TYPES, { ...backends, steps })
+    const chain = [PAID, FREE, PAID].flatMap((kind, i) => step(kind).map((one) => ({ ...one, id: `s${i}` })))
+    const id = create({ ...params(), results: [{ asset: await photo((await open()).session), width: 96, height: 64 }], steps: chain })
+    session.runSteps(id)
+    await idle()
+    session.reconnect(OWNER, session.openRequests(OWNER)[0]!.id)
+    await idle()
+    const made = Object.keys(readImage(session.bus.document.nodes[id])!.outputs)
+    expect({ made, runs: runs(), spent: session.ledger.total() }).toEqual({ made: ['s0', 's1'], runs: [], spent: [yuan(0.5)] })
+  })
+
   it.each([
     ['a paid request', true],
     ['its engine, with no request', false],
@@ -1720,6 +1753,13 @@ describe('Session', () => {
     ['its other pictures wait', 3, [], [{ kind: 'generate', partial: { made: 1, of: 3 } }], 0],
     ['its edit step, which an engine draws, waits', 1, step('test.steps:draw'), [{ kind: 'steps' }], 0],
     ['its edit step, which calls no engine, runs', 1, step(FREE), [], 1],
+    [
+      'its edit step that calls no engine runs, and the one after it, which an engine draws, waits',
+      1,
+      [FREE, 'test.steps:draw'].flatMap((kind, i) => step(kind).map((one) => ({ ...one, id: `s${i}` }))),
+      [{ kind: 'steps' }],
+      1,
+    ],
   ])('fetches what an engine of this computer was making as the app was killed, and then %s', async (_, count, steps, held, edited) => {
     // The engine is there again by the time the person lets the rest go.
     const engine: SessionBackends = {
@@ -2515,6 +2555,7 @@ describe('Session', () => {
       ['runs a step that calls no engine and costs nothing', FREE, backends, ['a']],
       ['runs no step that costs something, and spends nothing', PAID, backends, []],
       ['runs no step that calls an engine, though it costs nothing', FREE, onEngine, []],
+      ['runs no step that cannot run, and fails nothing', BLOCKED, backends, []],
     ])('a free run of edit steps, as an instant one is, %s', async (_, kind, using, made) => {
       const { session, id, idle, image } = await edited([step('a', kind)], {}, using)
       session.runSteps(id, undefined, [], { until: 'a', free: true })
