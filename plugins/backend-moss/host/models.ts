@@ -88,8 +88,8 @@ export interface Found {
   controls: ControlChoice[]
   /** LoRAs that make reference pictures work (an edit adapter); the first is added when references are used. */
   edits: string[]
-  /** Files the engine cannot use, with why, for the log. */
-  skipped: string[]
+  /** Why the engine cannot use a file, by its path. */
+  skipped: Map<string, string>
 }
 
 /** Generic file names that say nothing; such a file is named after its folder. */
@@ -130,7 +130,7 @@ export function tiersFor(tiers: string[], dit: string | null | undefined, encode
  * takes a text encoder file (an INT8 one when there is) and a VAE file (the small one when there is).
  */
 export function choicesFrom(bundles: Bundle[], inspected: (Inspected & { size: number })[], card?: number): Found {
-  const found: Found = { models: [], sources: new Map(), vaes: [], loras: [], controls: [], edits: [], skipped: [] }
+  const found: Found = { models: [], sources: new Map(), vaes: [], loras: [], controls: [], edits: [], skipped: new Map() }
   for (const { path } of bundles.filter((b) => b.complete)) {
     found.models.push({
       id: path,
@@ -143,7 +143,7 @@ export function choicesFrom(bundles: Bundle[], inspected: (Inspected & { size: n
     found.sources.set(path, { bundle: path })
   }
   const usable = inspected.filter((file) => {
-    if (!file.loadable && file.kind !== 'unknown' && file.kind !== 'text_encoder') found.skipped.push(`${file.path}: ${file.note ?? ''}`)
+    if (!file.loadable && file.kind !== 'unknown' && file.kind !== 'text_encoder') found.skipped.set(file.path, file.note ?? '')
     return file.loadable
   })
   const encoders = usable.filter((f) => f.kind === 'text_encoder')
@@ -161,12 +161,12 @@ export function choicesFrom(bundles: Bundle[], inspected: (Inspected & { size: n
     const bundle = bundleFor(file.path, bundles)
     const missing = !bundle ? '模型包（分词器和配置）' : bundle.complete ? null : !encoder ? '文本编码器文件' : !vae ? 'VAE 文件' : null
     if (missing) {
-      found.skipped.push(`${file.path}：单文件 DiT 缺少${missing}`)
+      found.skipped.set(file.path, `单文件 DiT 缺少${missing}`)
       continue
     }
     const tiers = tiersFor(file.tiers ?? [], file.precision, bundle!.complete ? 'bf16' : encoder!.precision, card)
     if (file.tiers?.length && !tiers.length) {
-      found.skipped.push(`${file.path}: 这张显卡不能运行 ${file.precision ?? ''} 权重`)
+      found.skipped.set(file.path, `这张显卡不能运行 ${file.precision ?? ''} 权重`)
       continue
     }
     const note = [file.precision, gib(file.size)].filter(Boolean).join(' · ')

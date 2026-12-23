@@ -373,7 +373,7 @@ class MossBackend implements Backend {
         }),
         capability,
       )
-      for (const line of this.#found.skipped) this.#context.log(`skipped ${line}`)
+      for (const [file, why] of this.#found.skipped) this.#context.log(`skipped ${file}: ${why}`)
     } catch (error) {
       // The engine died while it read the files and did not start again; a problem it had already is why, logged when
       // it was found, not again at each rescan that runs into it.

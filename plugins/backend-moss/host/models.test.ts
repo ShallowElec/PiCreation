@@ -85,7 +85,7 @@ describe('choicesFrom', () => {
   it('leaves out a DiT that borrows a bundle without weights when there is no text encoder file', () => {
     const found = choicesFrom([{ path: '/m/config', complete: false }], [file('/m/moss.safetensors', { kind: 'dit' })])
     expect(found.models).toEqual([])
-    expect(found.skipped[0]).toContain('文本编码器')
+    expect(found.skipped.get('/m/moss.safetensors')).toContain('文本编码器')
   })
 
   it('names the file of each choice, and MOSS-Image as the family of its models', () => {
@@ -113,7 +113,7 @@ describe('choicesFrom', () => {
   it('leaves out files the engine cannot load, and says why', () => {
     const found = choicesFrom(bundles, [file('/m/other.safetensors', { kind: 'lora', loadable: false, note: 'a LoRA for another model' })])
     expect(found.loras).toEqual([])
-    expect(found.skipped).toEqual(['/m/other.safetensors: a LoRA for another model'])
+    expect([...found.skipped]).toEqual([['/m/other.safetensors', 'a LoRA for another model']])
   })
 
   it('offers a control adapter with the kinds of control image it takes', () => {
@@ -153,5 +153,5 @@ it('leaves out a model that no tier runs on this card, and says why', () => {
     8.9,
   )
   expect(found.models.map((m) => m.id)).toEqual(['/m/sft'])
-  expect(found.skipped).toEqual(['/m/sft_nvfp4.safetensors: 这张显卡不能运行 nvfp4 权重'])
+  expect([...found.skipped]).toEqual([['/m/sft_nvfp4.safetensors', '这张显卡不能运行 nvfp4 权重']])
 })
