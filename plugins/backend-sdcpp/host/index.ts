@@ -60,6 +60,19 @@ interface Running {
   room?: Room
   program: Supervised
   ready(): Promise<Server>
+  /** A model file it said it could not read. */
+  unreadable?: string
+}
+
+/**
+ * The model file sd-server names as it gives up reading it: its header as it starts, or its weights, which it loads in
+ * the first run.
+ */
+const UNREADABLE =
+  /(?:read tensor data failed: |invalid (?:safetensor file|model source) )'(.+?)'(?::|\s*$)|failed to open '(.+?)' with GGUFReader/m
+const unreadableIn = (text: string): string | undefined => {
+  const named = UNREADABLE.exec(text)
+  return named?.[1] ?? named?.[2]
 }
 
 export function activate(context: PluginContext): void {
@@ -288,7 +301,18 @@ class SdcppBackend implements Backend {
     const limit = room?.limit === undefined ? [] : ['--max-vram', String(room.limit)]
     const folder = loras.length ? ['--lora-model-dir', await this.#folderOf(loras)] : []
     const server = supervise(this.#context.process, engine, join(this.#context.dataDir, 'work'), [...args, ...folder, ...limit])
-    this.#running = { dir: engine.dir, model: asked, ...(room ? { room } : {}), program: server.program, ready: () => server.ready() }
+    const next: Running = {
+      dir: engine.dir,
+      model: asked,
+      ...(room ? { room } : {}),
+      program: server.program,
+      ready: () => server.ready(),
+    }
+    server.program.onLine((_, line) => {
+      const file = unreadableIn(line)
+      if (file) next.unreadable = file
+    })
+    this.#running = next
     return server.ready()
   }
 
@@ -364,6 +388,15 @@ class SdcppBackend implements Backend {
     return Object.assign(new Error(tooLittle(neededFor(room, error.short), room.free)), { code: error.code })
   }
 
+  /** `error`, a run's failure, as one of the model file the server could not read when it named one; its own words follow. */
+  #unread(error: unknown): unknown {
+    const running = this.#running
+    const said = error instanceof Error ? error.message : String(error)
+    const file = running?.unreadable ?? unreadableIn(said)
+    delete running?.unreadable
+    return file === undefined ? error : new Error(`模型文件「${basename(file)}」可能不完整或已损坏：重新下载\n${said}`)
+  }
+
   /**
    * Another runtime needs the GPU: the server stops, which frees all it held. The kernel grants a turn to one plugin at
    * a time, so no run of this one is on the GPU now.
@@ -437,7 +470,7 @@ class SdcppBackend implements Backend {
       // Where the driver does not say what each process holds (Windows), this is how the kernel knows.
       if (gpu) this.#context.gpu.holding(Math.min(model.bytes, (this.#running?.room?.limit ?? Infinity) * GIB))
     } catch (error) {
-      throw error instanceof CardFull ? await this.#full(error) : error
+      throw error instanceof CardFull ? await this.#full(error) : this.#unread(error)
     } finally {
       await this.#settle()
       lease?.release()

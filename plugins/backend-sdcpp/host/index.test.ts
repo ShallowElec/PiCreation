@@ -480,6 +480,17 @@ describe('runs', () => {
     expect((await argsOf(work)).slice(-2)).toEqual(['--max-vram', '5'])
   })
 
+  it.each(['header', 'weights'])(
+    'names the model file whose %s sd-server cannot read, at each try, its words after',
+    async (unreadable) => {
+      const { backend } = await setUp('cpu', [SDXL], { unreadable })
+      for (let i = 0; i < 2; i++)
+        await expect(backend.generate(request({}), job())).rejects.toThrow(
+          /^模型文件「sdxl\.safetensors」可能不完整或已损坏：重新下载\n(sd-server 已退出|stable-diffusion\.cpp 生成失败)/,
+        )
+    },
+  )
+
   it.each([
     ['WebM, keeping it', 'webm', false],
     ['AVI, encoding it with FFmpeg', 'avi', true],
