@@ -2,7 +2,7 @@
  * What the panels of a picture's page share: the panel that folds to a bar, and what stands at its foot, the one bright
  * button or, in its place, what stops the run under way, and how far that is.
  */
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { mayContinue } from '../chrome/queue'
@@ -82,12 +82,25 @@ export function Bright({
   )
 }
 
+/** How long, in ms, 停止 takes no press after it came: it stands where the button was, and the end of a double click there is no stop. */
+const STOPS_AFTER_MS = 500
+
 /** Stops the run under way, or takes it out of the queue; one held after a restart goes on with the bright button. */
 export function BusyAction({ store, page: { run, node } }: { store: Store; page: EditPage }) {
   const held = useStore(store, (s) => run !== undefined && mayContinue(s, run))
+  const came = useRef(Infinity)
+  useEffect(() => {
+    came.current = performance.now()
+  }, [])
   return (
     <span className="edit-actions">
-      <button className="edit-action quiet" onClick={() => act.stopRun(store, node)}>
+      <button
+        className="edit-action quiet"
+        onClick={(e) => {
+          if (e.detail > 1 || performance.now() - came.current < STOPS_AFTER_MS) return
+          act.stopRun(store, node)
+        }}
+      >
         <Stop />
         {run?.state === 'queued' ? cancelLabel(run) : '停止'}
       </button>

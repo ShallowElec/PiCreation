@@ -537,6 +537,19 @@ it('shows queued work and offers one stop action', async () => {
   expect(page.said().filter((name) => name === '取消排队')).toHaveLength(1)
 })
 
+it('stops no run by the end of the double click that started it', async () => {
+  const stop = vi.spyOn(api, 'cancel').mockResolvedValue(undefined)
+  const { page, store, later } = await open({ checks: [check()] })
+  await page.settle(() => store.set({ runs: new Map([['p', onStep]]) }))
+  await page.click('停止')
+  await later()
+  await later()
+  await page.fire('click', 'quiet', { detail: 2 })
+  expect(stop).not.toHaveBeenCalled()
+  await page.click('停止')
+  expect(stop).toHaveBeenCalledOnce()
+})
+
 it('lets a run held after a restart go on, or leave the queue', async () => {
   const go = vi.spyOn(api, 'continueRuns').mockResolvedValue(undefined)
   const { page } = await open({ checks: [check()], run: { node: 'p', state: 'queued', kind: 'steps', paused: true } })
