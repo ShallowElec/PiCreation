@@ -20,9 +20,10 @@ import type {
   Progress,
 } from '@picreation/plugin-api'
 import { Engine, EngineError, type EngineEvent } from './engine.ts'
+import { explain, REFUSED, told, unsupportedCard } from './failure.ts'
 import { MossLibrary } from './library.ts'
 import { BUNDLE, choicesFrom, fromLibrary, type Found, type Inspected } from './models.ts'
-import { engineParams, errorCode, explainError, phaseName, type EngineParams } from './request.ts'
+import { engineParams, phaseName, type EngineParams } from './request.ts'
 
 /** The protocol this plugin speaks (MossInfer's docs/server-protocol.md). */
 const PROTOCOL = 2
@@ -44,19 +45,12 @@ interface Hello {
   version: string
   capabilities: Record<string, boolean>
   values: Record<string, string[]>
+  /** The cards of this computer, the one it loads models on first; left out by an engine that cannot list them. */
+  probe?: { devices?: { compute_capability?: string; supported?: boolean; unsupported_reason?: string }[] }
 }
-
-/** Keeps the protocol category while replacing an engine-only message with an actionable, safe one. */
-const userError = (code: string, message: string) => {
-  const classified = errorCode(code, message)
-  return new EngineError(classified, explainError(classified, message))
-}
-
-const asUserError = (error: unknown): unknown => (error instanceof EngineError ? userError(error.code, error.message) : error)
 
 /** These check refusals depend on the final request or files, unlike momentary GPU availability. */
-const blocksRun = (code: string): boolean =>
-  ['incompatible_tier', 'invalid_params', 'invalid_argument', 'not_supported', 'model'].includes(code)
+const blocksRun = (code: string): boolean => ['invalid_params', 'invalid_argument', 'not_supported', 'model'].includes(code)
 
 const exists = (path: string) =>
   access(path).then(
@@ -93,7 +87,11 @@ const startEngine = (context: PluginContext, path: string) =>
 
 /** Asks a started server what it is, and refuses one that speaks another protocol version. */
 async function hello(engine: Engine): Promise<Hello> {
-  const hello = await engine.request<Hello & { protocol_version: number }>('hello', { client: 'PiCreation', protocol_version: PROTOCOL })
+  const hello = await engine.request<Hello & { protocol_version: number }>('hello', {
+    client: 'PiCreation',
+    protocol_version: PROTOCOL,
+    devices: true,
+  })
   if (hello.protocol_version !== PROTOCOL) throw new Error(`引擎协议版本为 ${hello.protocol_version}，需要版本 ${PROTOCOL}`)
   return hello
 }
@@ -143,6 +141,8 @@ class MossBackend implements Backend {
   #generation = 0
   /** Bumped by every scan, so a scan started after another wins. */
   #scans = 0
+  /** What the engine said to the last check it refused. */
+  #refusal = ''
   /** Settles when the run under way has ended, however it ended. */
   #run: Promise<void> = Promise.resolve()
 
@@ -262,7 +262,20 @@ class MossBackend implements Backend {
     }
     if (stale()) return
     this.#phase = undefined
+    const card = this.#card
+    if (card?.supported === false) {
+      const said = card.unsupported_reason ?? ''
+      this.#problem = unsupportedCard(said) ?? 'MOSS 本地引擎不支持这张显卡'
+      this.#context.log(`moss-server: ${said}`, 'error')
+      this.#changed()
+      return
+    }
     await this.#scan(stale)
+  }
+
+  /** The card the engine loads models on, as it names it. */
+  get #card() {
+    return this.#hello?.probe?.devices?.[0]
   }
 
   async #start(path: string): Promise<Engine> {
@@ -297,7 +310,9 @@ class MossBackend implements Backend {
     this.#engine = null
     const path = await findEngine(this.library.engine(), this.#context.settings.get('enginePath'))
     if (!path) throw new Error('未找到引擎 moss-server')
-    return this.#start(path)
+    return this.#start(path).catch((error: unknown) => {
+      throw new EngineError('start', error instanceof Error ? error.message : String(error))
+    })
   }
 
   /** Finds the models again after files came or went, with the engine that runs now. */
@@ -333,7 +348,7 @@ class MossBackend implements Backend {
         const inspected = await engine
           .request<Inspected>('inspect', { path: f.path })
           .catch((error: unknown): Inspected | undefined =>
-            error instanceof EngineError && error.code !== 'busy'
+            error instanceof EngineError && error.code !== 'busy' && error.code !== 'exited'
               ? { path: f.path, kind: 'unknown', loadable: false, note: String(error) }
               : undefined,
           )
@@ -348,14 +363,17 @@ class MossBackend implements Backend {
       await writeFile(cacheFile, JSON.stringify(cache)).catch((error: unknown) =>
         this.#context.log(`could not keep the inspect cache: ${String(error)}`, 'warn'),
       )
+      const capability = await this.#capability()
+      if (stale()) return
       this.#found = choicesFrom(
         bundles,
         files.flatMap((f) => {
           const inspected = cache[key(f)]
           return inspected ? [{ ...inspected, size: f.size }] : []
         }),
+        capability,
       )
-      for (const line of this.#found.skipped) this.#context.log(`skipped ${line}`)
+      for (const [file, why] of this.#found.skipped) this.#context.log(`skipped ${file}: ${why}`)
     } catch (error) {
       // The engine died while it read the files and did not start again; a problem it had already is why, logged when
       // it was found, not again at each rescan that runs into it.
@@ -371,6 +389,15 @@ class MossBackend implements Backend {
       }
     }
     this.#tell(files.flatMap((f) => (cache[key(f)]?.loadable ? [cache[key(f)]!] : [])))
+  }
+
+  /**
+   * The compute capability of the card the engine loads models on (8.9 of an RTX 40), which decides the tiers they run
+   * at: as the engine names it, or for one that does not, as the driver does.
+   */
+  async #capability(): Promise<number | undefined> {
+    const named = this.#card?.compute_capability ?? (await this.#context.gpu.devices())[0]?.computeCapability
+    return named === undefined ? undefined : Number(named)
   }
 
   /** Tells the library what the engine found the files it can load to be, where the library had it otherwise. */
@@ -406,20 +433,25 @@ class MossBackend implements Backend {
           error: { code: string; message: string } | null
           plan: { estimate?: { total_s?: number } } | null
         }>('check', { load: params.load, generate: params.generate })
-        if (!result.ok)
-          return {
-            ok: false,
-            reason: result.error
-              ? explainError(result.error.code, result.error.message)
-              : '引擎不支持这项操作：请换一个模型或运行位置后重试',
-          }
+        const { code, message: said } = result.error ?? { code: 'not_supported', message: '' }
+        // A check counts what the engine's own loaded model holds as taken, which the run itself has the use of.
+        if (!result.ok && code !== 'out_of_memory') {
+          this.#logRefusal(said)
+          return { ok: false, reason: explain(code, said, params, REFUSED).message }
+        }
         const seconds = result.plan?.estimate?.total_s
         return { ok: true, ...(seconds !== undefined ? { seconds } : {}) }
       } catch (error) {
-        if (!(error instanceof EngineError && error.code === 'busy') || attempt >= 5) throw asUserError(error)
+        if (!(error instanceof EngineError && error.code === 'busy') || attempt >= 5) throw told(error, params)
         await new Promise((resolve) => setTimeout(resolve, 300))
       }
     }
+  }
+
+  /** Keeps what the engine said to a check in the log, once for a card that is checked again at each change of it. */
+  #logRefusal(said: string): void {
+    if (said && said !== this.#refusal) this.#context.log(`moss-server: ${said}`)
+    this.#refusal = said
   }
 
   async generate(r: GenerateRequest, job: JobContext): Promise<Made> {
@@ -427,7 +459,7 @@ class MossBackend implements Backend {
     const label = this.#found.models.find((m) => m.id === r.model)?.name ?? r.model
     const lease = await this.#context.gpu.acquire({ label, signal: job.signal })
     const made = this.#make(r, params, job).catch((error: unknown) => {
-      throw asUserError(error)
+      throw told(error, params)
     })
     // Only waited on: how the run ended is its caller's to hear.
     this.#run = made.then(
@@ -447,11 +479,13 @@ class MossBackend implements Backend {
     if (signal.aborted) throw signal.reason as Error
     await this.#checkRun(engine, load, generate)
     if (signal.aborted) throw signal.reason as Error
-    if (!engine.alive) throw new EngineError('exited', 'MOSS 引擎已退出')
     const loadKey = JSON.stringify(load)
     if (this.#loaded !== loadKey) {
       this.#loaded = null
-      await engine.request('load', load)
+      await engine.request('load', load).catch((error: unknown) => {
+        if (error instanceof EngineError) this.#distrust(engine, error.code)
+        throw error
+      })
       this.#loaded = loadKey
       if (signal.aborted) throw signal.reason as Error
     }
@@ -475,8 +509,7 @@ class MossBackend implements Backend {
           else {
             const error = event['error'] as { code?: string; message?: string } | undefined
             const code = error?.code ?? 'error'
-            // After a CUDA error the engine cannot be trusted; the next run starts a fresh one.
-            if (code === 'cuda') void engine.stop()
+            this.#distrust(engine, code)
             reject(new EngineError(code, error?.message ?? '生成失败'))
           }
         }
@@ -494,6 +527,11 @@ class MossBackend implements Backend {
     })
   }
 
+  /** After a CUDA error the engine cannot be trusted: the next run starts a fresh one. */
+  #distrust(engine: Engine, code: string): void {
+    if (code === 'cuda') void engine.stop()
+  }
+
   /**
    * The final request can differ from the UI preview (for example after adding the edit LoRA), so check this exact
    * load/generate pair on the engine that will run it. Only documented request, model, and compatibility refusals are
@@ -505,12 +543,11 @@ class MossBackend implements Backend {
     try {
       const result = await engine.request<{ ok: boolean; error: { code: string; message: string } | null }>('check', { load, generate })
       if (result.ok || !result.error) return
-      const code = errorCode(result.error.code, result.error.message)
-      if (blocksRun(code)) throw new EngineError(code, result.error.message)
+      const { code, message } = result.error
+      if (blocksRun(code)) throw new EngineError(code, message)
     } catch (error) {
-      if (!engine.alive) throw new EngineError('exited', 'MOSS 引擎已退出')
       // Some older builds advertise the method but reject it at the protocol level.
-      if (error instanceof EngineError && ['busy', 'invalid_method', 'method_not_found', 'out_of_memory'].includes(error.code)) return
+      if (error instanceof EngineError && ['busy', 'method_not_found', 'out_of_memory'].includes(error.code)) return
       throw error
     }
   }

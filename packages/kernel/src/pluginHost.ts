@@ -2,11 +2,12 @@ import { fork, type ChildProcess } from 'node:child_process'
 import { extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { BackendCatalog, Credentials, LibraryState, LogLevel, PluginFix } from '@picreation/plugin-api'
-import { nothing } from './backend'
+import { nothing, Starting } from './backend'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, TopicEvent, Topics } from './plugin-host/protocol'
 import { PluginApiError, type Payer, type PluginCaller } from './pluginApi'
-import { pluginEnvironment } from './processes'
-import { PluginGone, Unwatched } from './runs'
+import { lacksMemory, pluginEnvironment } from './processes'
+import { jobRunsOn, PluginGone, Unwatched } from './runs'
+import { saidBy, saidOf, shownSaid } from './said'
 import { STRUCK_REASON } from './shared/api'
 import { KernelError } from './shared/rpc'
 
@@ -28,6 +29,8 @@ export const SETTLE_MS = 30_000
 export const CLOUD_GRACE_MS = 15_000
 /** How long a call may go unanswered when its caller does not say, so a plugin that hangs cannot stall what waits on it. */
 export const INVOKE_TIMEOUT_MS = 60_000
+/** Told of a call a platform charges for, which nobody answers any more: trying it again could be paid for twice. */
+const MAYBE_SENT = '这次生成可能已经提交，请先查看结果或平台账单'
 /** How long the process may take to say that it is alive, asked once a call was not answered in time. */
 const ALIVE_WITHIN_MS = 10_000
 /**
@@ -59,6 +62,8 @@ export interface HostEvents {
   status(): void
   /** A line for the app's log: from the plugin, under its id, or about its process, under `kernel`. */
   log(source: string, level: LogLevel, message: string): void
+  /** The folders an engine's words may name that a page and the log are told no name of (`shownSaid`). */
+  ownFolders(): string[]
   /** What a process starts with: the model library, the download queue and the proxy, as they are now. */
   shared(): SharedState
   /**
@@ -85,18 +90,21 @@ export class NoTarget extends Error {
 
 /**
  * A plugin's call failed with a `code` that says why (plugin-api's RunError), and the fixes it offers that have the
- * contract's form; whether they name settings of `plugin`'s own is for whoever shows them to check.
+ * contract's form; whether they name settings of `plugin`'s own is for whoever shows them to check. `said` is what its
+ * engine said, as a page may show it (`shownSaid`).
  */
 export class PluginError extends Error {
   override name = 'PluginError'
   readonly plugin: string
   readonly code: string
   readonly fixes: PluginFix[]
+  readonly said: string | undefined
 
-  constructor(message: string, plugin: string, code: string, fixes: unknown) {
+  constructor(message: string, plugin: string, code: string, fixes: unknown, said?: string) {
     super(message)
     this.plugin = plugin
     this.code = code
+    this.said = said
     // The plugin's process says what it likes; only the fixes of the form the contract gives are kept.
     this.fixes = (Array.isArray(fixes) ? fixes : []).filter(
       (f): f is PluginFix =>
@@ -149,6 +157,10 @@ interface Pending {
   account?: string
   /** Aborts once the call is answered, cancelled or out of time. */
   over: AbortSignal
+  /** The backend called, by the name people know it by; none for another target. */
+  engine?: string
+  /** It may have sent a request a platform charges for. */
+  cloud?: boolean
 }
 
 /**
@@ -214,7 +226,7 @@ export class PluginHost {
     this.#quitting = true
     clearTimeout(this.#restart)
     for (const done of [...this.#settled]) done(this.#status)
-    this.#drop(new PluginGone(reason), restarts ? 'restarts' : null)
+    this.#drop(() => new PluginGone(reason), restarts ? 'restarts' : null)
     return this.#halt()
   }
 
@@ -266,6 +278,7 @@ export class PluginHost {
     { signal, progress, timeoutMs = INVOKE_TIMEOUT_MS, spend, account, cloud }: InvokeOptions = {},
   ): Promise<unknown> {
     const call = nextCall++
+    const engine = this.#plugin.backends.find((b) => target === `backend:${b.id}`)?.name
     return new Promise((resolve, reject) => {
       // A job at a platform is still sent to the plugin when it was called off before that, for the plugin to cancel.
       if (signal?.aborted && !cloud) {
@@ -275,7 +288,7 @@ export class PluginHost {
       // A call sent nowhere would never be answered, nor rejected by the next crash or stop; nor would one sent to a
       // process being stopped.
       if (this.#quitting || !this.#child?.connected) {
-        reject(new PluginGone('插件没有在运行'))
+        reject(this.#comingUp() ?? new PluginGone(this.#status.state === 'struck' ? STRUCK_REASON : '插件没有在运行'))
         return
       }
       // Ends what the plugin asks while answering, such as a question about a spend, once nobody waits for the answer.
@@ -286,7 +299,7 @@ export class PluginHost {
         const grace = why instanceof Unwatched && why.now ? 0 : CLOUD_GRACE_MS
         if (cloud) cancellation = setTimeout(() => this.#pending.get(call)?.reject(why as Error), grace)
         over.abort()
-        this.#send({ type: 'cancel', call, ...(cloud && why instanceof Unwatched ? { unwatched: true } : {}) })
+        this.#send({ type: 'cancel', call, ...(cloud && jobRunsOn(why) ? { unwatched: true } : {}) })
       }
       signal?.addEventListener('abort', abort, { once: true })
       const late =
@@ -319,6 +332,8 @@ export class PluginHost {
         ...(spend ? { spend } : {}),
         ...(account === undefined ? {} : { account }),
         over: over.signal,
+        ...(engine === undefined ? {} : { engine }),
+        ...(cloud ? { cloud } : {}),
       })
       this.#send({ type: 'invoke', call, target, method, args })
       if (signal?.aborted) abort()
@@ -339,7 +354,11 @@ export class PluginHost {
         'error',
         `plugin ${id} did not say within ${ALIVE_WITHIN_MS / 1000} s that it is alive, so its process is ended`,
       )
-      this.#drop(new KernelError('unavailable', `插件「${this.#name}」停止响应，正在重启`), 'restarts')
+      this.#drop(
+        (name, cloud) =>
+          new PluginGone(cloud ? `「${name}」停止响应，正在重新启动。${MAYBE_SENT}` : `插件「${this.#name}」停止响应，正在重启`),
+        'restarts',
+      )
       child.kill('SIGKILL')
     }, ALIVE_WITHIN_MS)
     this.#send({ type: 'ask' })
@@ -365,7 +384,7 @@ export class PluginHost {
       clearTimeout(this.#unheard)
       this.#unheard = undefined
       this.#events.exited(this.#plugin.id)
-      this.#exited(code ?? signal ?? 'unknown')
+      this.#exited(code ?? signal ?? 'unknown', child.killed)
     })
     this.#send({ type: 'init', plugin: this.#plugin, shared: this.#events.shared() })
   }
@@ -412,14 +431,8 @@ export class PluginHost {
       case 'result': {
         const pending = this.#pending.get(message.call)
         if (message.ok) pending?.resolve(message.value)
-        else
-          pending?.reject(
-            message.missing
-              ? new NoTarget(message.error)
-              : typeof message.code === 'string'
-                ? new PluginError(message.error, id, message.code, message.fixes)
-                : new Error(message.error),
-          )
+        // One still activating has not registered all it will.
+        else pending?.reject(message.missing ? (this.#comingUp() ?? new NoTarget(message.error)) : this.#failure(message, pending.engine))
         break
       }
     }
@@ -440,6 +453,19 @@ export class PluginHost {
       () => answer({ type: 'reply', request, ok: true }),
       (error: unknown) => answer({ type: 'reply', request, ok: false, error: error instanceof Error ? error.message : String(error) }),
     )
+  }
+
+  /**
+   * The error a failed call of the plugin's ends in. What `engine`, the backend called, said goes to the log too, as a
+   * page may show it: there the plugin's sentence stands for it.
+   */
+  #failure({ error, code, fixes, said }: Extract<HostMessage, { type: 'result'; ok: false }>, engine: string | undefined): Error {
+    const { id } = this.#plugin
+    const words = saidBy(said)
+    if (typeof code !== 'string' && words === undefined) return new Error(error)
+    const shown = words === undefined ? undefined : shownSaid(words, this.#events.ownFolders())
+    if (shown !== undefined && engine !== undefined) this.#events.log(id, 'warn', `「${engine}」的原文：${shown}`)
+    return new PluginError(error, id, typeof code === 'string' ? code : 'engine_error', fixes, shown)
   }
 
   /**
@@ -464,7 +490,15 @@ export class PluginHost {
         const message = error instanceof Error ? error.message : String(error)
         if (request === undefined) return this.#events.log(this.#plugin.id, 'error', `${method} failed: ${message}`)
         this.#events.log('kernel', 'info', `${this.#plugin.id}: ${method} failed: ${message}`)
-        answer({ type: 'reply', request, ok: false, error: message, ...(error instanceof PluginApiError ? { code: error.code } : {}) })
+        const said = saidOf(error)
+        answer({
+          type: 'reply',
+          request,
+          ok: false,
+          error: message,
+          ...(error instanceof PluginApiError ? { code: error.code } : {}),
+          ...(said === undefined ? {} : { said }),
+        })
       },
     )
   }
@@ -475,12 +509,20 @@ export class PluginHost {
     this.#events.status()
   }
 
+  /** What a call the plugin cannot take yet is told while its process starts, or waits to start again after a crash. */
+  #comingUp(): Starting | undefined {
+    const { state } = this.#status
+    if (this.#quitting || (state !== 'starting' && state !== 'crashed')) return undefined
+    return new Starting(`正在启动「${this.#name}」`)
+  }
+
   /**
-   * Rejects the calls under way with `error`, and takes the plugin's backends away: for good, or until it has started
-   * again if it `restarts`, or leaves them not ready with the reason a `catalog` of nothing gives.
+   * Rejects the calls under way, each with what `why` makes of the engine it was made to, or of the plugin, and takes the
+   * plugin's backends away: for good, or until it has started again if it `restarts`, or leaves them not ready with the
+   * reason a `catalog` of nothing gives.
    */
-  #drop(error: Error, then: 'restarts' | BackendCatalog | null = null): void {
-    for (const pending of this.#pending.values()) pending.reject(error)
+  #drop(why: (name: string, cloud: boolean) => PluginGone, then: 'restarts' | BackendCatalog | null = null): void {
+    for (const pending of this.#pending.values()) pending.reject(why(pending.engine ?? this.#name, !!pending.cloud))
     this.#pending.clear()
     for (const { id } of this.#plugin.backends) {
       if (then === 'restarts') this.#events.restarting(id)
@@ -489,19 +531,30 @@ export class PluginHost {
     }
   }
 
-  #exited(code: number | string): void {
+  /** The process exited with `code`, or by the signal of that name; `ended` when the kernel ended it (`#ask`). */
+  #exited(code: number | string, ended: boolean): void {
     if (this.#quitting) return
     const now = Date.now()
     this.#crashes = [...this.#crashes.filter((at) => now - at < CRASH_WINDOW_MS), now]
     const { id } = this.#plugin
     if (this.#crashes.length >= STRIKE_CRASHES) {
       // In the words of its row on the plugins page, rather than as gone, which reads as still starting.
-      this.#drop(new PluginGone(STRUCK_REASON), nothing(STRUCK_REASON))
+      this.#drop(
+        (name, cloud) => new PluginGone(cloud ? `「${name}」多次意外退出，已停止运行。${MAYBE_SENT}` : STRUCK_REASON),
+        nothing(STRUCK_REASON),
+      )
       this.#events.log('kernel', 'error', `plugin ${id} exited with code ${code}; ${STRIKE_CRASHES} crashes in 10 min, so it stays off`)
       this.#setStatus({ state: 'struck' })
       return
     }
-    this.#drop(new PluginGone('插件进程意外退出，正在重启'), 'restarts')
+    // What a run says stays with its picture, so it has to hold once the plugin is back.
+    this.#drop((name, cloud) => {
+      if (cloud) return new PluginGone(`「${name}」意外退出，正在重新启动。${MAYBE_SENT}`)
+      // The computer's memory, not the GPU's, which `out_of_memory` would offer to free.
+      if (!ended && lacksMemory(code))
+        return new PluginGone(`「${name}」意外退出，可能是内存不足，会自动重新启动，请关闭占用内存的程序后重试`, 'exited')
+      return new PluginGone(`「${name}」意外退出，会自动重新启动，可以再试一次`)
+    }, 'restarts')
     const restartIn = Math.min(BACKOFF_MS * 2 ** (this.#crashes.length - 1), MAX_BACKOFF_MS)
     this.#events.log('kernel', 'warn', `plugin ${id} exited with code ${code}; restarting in ${restartIn / 1000} s`)
     this.#setStatus({ state: 'crashed', restartIn })

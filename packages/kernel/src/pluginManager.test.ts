@@ -222,6 +222,7 @@ async function start(
     dataDir: data,
     pluginDirs: [join(dir, 'plugins')],
     project: () => join(dir, 'projects', 'p'),
+    ownFolders: () => [dir],
     requests,
     vault: { load: async () => ({}), save: async () => {} },
     prefs,
@@ -448,6 +449,19 @@ describe('PluginManager', () => {
     ).rejects.toThrow(`引擎${part}返回的数据无效`)
   })
 
+  it('hands on what a result did not follow without the paths it names and cut short, as the result keeps it', async () => {
+    const source = `export function activate(context) {
+  context.backends.register({ id: 'a', catalog: () => ${CATALOG}, onCatalog: () => {},
+    generate: async () => ({ outputs: [], note: '没有用上 /home/ann/secret/pose.png '.repeat(100) }),
+  })
+}`
+    const { calls } = await start({ a: source })
+    const context = { credentials: {}, signal: new AbortController().signal, progress: () => {}, submitted: () => {} }
+    await expect(calls.generate('a', REQUEST, context)).resolves.toMatchObject({
+      note: '没有用上 pose.png '.repeat(100).slice(0, 200),
+    })
+  })
+
   it('keeps what a plugin made, and the job it named, without the fields that are not what they should be', async () => {
     const source = `export function activate(context) {
   context.backends.register({ id: 'a', catalog: () => ${CATALOG}, onCatalog: () => {},
@@ -561,7 +575,7 @@ describe('PluginManager', () => {
     const { calls } = await start()
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     const pid = await pidOf(calls)
-    await expect(calls.check('a', REQUEST, {})).rejects.toThrow('插件进程意外退出，正在重启')
+    await expect(calls.check('a', REQUEST, {})).rejects.toThrow('「a」意外退出，会自动重新启动，可以再试一次')
     expect(states()).toEqual({ 'test.a': 'crashed', 'test.b': 'active' })
     expect(plugins?.info().plugins.find((p) => p.id === 'test.a')?.restartIn).toBe(1_000)
     vi.advanceTimersByTime(1_000)
@@ -576,7 +590,7 @@ describe('PluginManager', () => {
     const { backends, calls } = await start()
     await expect.poll(() => backendA(backends)?.ready, { timeout: 10_000 }).toBe(true)
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
-    await expect(calls.check('a', REQUEST, {})).rejects.toThrow('插件进程意外退出，正在重启')
+    await expect(calls.check('a', REQUEST, {})).rejects.toThrow('「a」意外退出，会自动重新启动，可以再试一次')
     expect(backendA(backends)).toMatchObject({ ready: false, starting: true })
     vi.advanceTimersByTime(1_000)
     await expect.poll(() => backendA(backends)?.ready, { timeout: 10_000 }).toBe(true)
@@ -648,7 +662,7 @@ describe('PluginManager', () => {
 
   it('a plugin’s programs stop when its process crashes', async () => {
     const pid = await program()
-    await expect(plugins!.pluginCall('test.proc', 'crash', [])).rejects.toThrow('插件进程意外退出')
+    await expect(plugins!.pluginCall('test.proc', 'crash', [])).rejects.toThrow('「test.proc」意外退出，会自动重新启动，可以再试一次')
     await expect.poll(() => alive(pid), { timeout: 10_000 }).toBe(false)
   })
 

@@ -119,6 +119,17 @@ it.each<[string, Partial<ImageParams>, Freshness, string]>([
   expect(said(page)).toContain(says)
 })
 
+it('a card says under its picture what the result shown did not follow, and nothing of another result', async () => {
+  const note = 'ControlNet 没有生效：它可能不适用于这个模型'
+  const results = [{ ...result, made: { ...made(), note } }, result]
+  const told = async (current: number) => {
+    const page = mount(card(storeWith(picture({ results, current }))))
+    await page.settle()
+    return page.text().includes(note)
+  }
+  expect([await told(0), await told(1)]).toEqual([true, false])
+})
+
 it.each<[Freshness, string]>([
   ['stale-recipe', '提示词或参数已更改'],
   ['stale-inputs', '输入图片已更改'],
@@ -559,19 +570,34 @@ it('a card of the sample board says nothing of what it lacks while nothing can r
   })
 })
 
-it('a picture at a 质量 its model has none of says 不支持 on its run button, which opens the model chooser instead of running', async () => {
+it('a picture at a 质量 its model has none of says so on its 质量, and its run button offers the highest the model has instead of running', async () => {
+  // An open menu fits itself into the window and closes on Escape.
+  Object.assign(window, { innerWidth: 1600, innerHeight: 900, addEventListener: () => undefined, removeEventListener: () => undefined })
   actions.run.mockClear()
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
-  const store = storeWith(picture({ recipe: { ...recipe, tier: 'turbo' } }))
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  execute.mockClear()
+  // A bf16 MOSS model saved at 高, opened on a card that runs it at 最高 alone; another backend, which it does not run
+  // on, lists it at 极速.
+  const listed = (at: string, tier: string) => ({ ...backend.models[0], backend: at, tiers: [tier] })
+  const alone = { ...backend, models: [listed('b', 'reference'), listed('c', 'turbo')], runsOn: { m: 'b' } }
+  const store = storeWith(picture({ recipe: { ...recipe, tier: 'high' } }), [], undefined, alone)
   const page = mount(soloCard(store))
   await page.settle()
-  const tip = page.tagged('button').find((b) => b.class === 'card2d-run')?.['data-tip']
+  const tip = '不支持：SDXL 没有质量「高」'
+  const said = page.tagged('button').flatMap((b) => (b['data-tip'] === tip ? [b.class] : []))
   await page.fire('click', 'card2d-run')
   await page.settle()
-  expect({ tip, chosen: store.state.choosingModel, ran: actions.run.mock.calls }).toEqual({
-    tip: '不支持：SDXL 没有质量「极速」',
-    chosen: 'n1',
+  const clicked = execute.mock.calls.length
+  const ways = page.text().match(/改为.{1,2}质量/g)
+  await page.click('改为最高质量')
+  expect({ said, clicked, ways, chosen: store.state.choosingModel, ran: actions.run.mock.calls, sent: execute.mock.calls }).toEqual({
+    said: ['chip warn', 'card2d-run'],
+    clicked: 0,
+    ways: ['改为最高质量'],
+    chosen: null,
     ran: [],
+    sent: [[{ command: 'image.setRecipes', args: { items: [{ id: 'n1', recipe: { tier: 'reference' } }] } }]],
   })
 })
 
@@ -609,6 +635,20 @@ it('a picture whose model takes no prompt runs from its run button without askin
   await page.fire('click', 'card2d-run')
   await page.settle()
   expect({ asked: actions.askPrompt.mock.calls, ran: actions.run.mock.calls }).toEqual({ asked: [], ran: [['n1']] })
+})
+
+it('a check that fails while the engines start reads as that, and leaves the picture to be run, which waits for them', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'check').mockRejectedValue(new Error('正在启动引擎'))
+  actions.run.mockClear()
+  const page = mount(
+    soloCard(storeWith(picture({ recipe: { ...recipe, prompt: '海边的灯塔' } }), [], undefined, { ...backend, starting: true })),
+  )
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect(page.tagged('button').find((a) => a.class === 'card2d-run')?.['data-tip']).toBe('未启动：正在启动引擎')
+  await page.fire('click', 'card2d-run')
+  expect(actions.run).toHaveBeenCalledWith('n1')
 })
 
 it.each([
@@ -1001,15 +1041,15 @@ it.each<[string, 'generate' | 'steps', { steps: string[][]; run: string[][] }]>(
 })
 
 it.each<'generate' | 'steps'>(['generate', 'steps'])(
-  'a failed card with an earlier job lost waits for that in place of 重试: %s',
+  'a failed card with an earlier job lost offers to wait for that in place of 重试, before its fixes: %s',
   async (kind) => {
     const reconnect = vi.spyOn(api, 'reconnect').mockResolvedValue(undefined as never)
     reconnect.mockClear()
-    const store = storeWith(picture(), failedAs(kind))
+    const store = storeWith(picture(), [{ node: 'n1', state: 'failed', kind, message: '显存不足', fixes: [{ label: '降低尺寸' }] }])
     store.set({ openRequests: [{ id: 'r1', title: '生成', node: 'n1', kind, at: 1, status: 'lost', reconnects: true }] })
     const page = mount(card(store))
     await page.settle()
-    expect(page.said()).not.toContain('重试')
+    expect(page.said().filter((b) => ['重试', '重新连接', '降低尺寸'].includes(b))).toEqual(['重新连接', '降低尺寸'])
     await page.click('重新连接')
     expect(reconnect.mock.calls).toEqual([['r1']])
   },
@@ -1055,13 +1095,19 @@ it('a card whose run the app was closed on says 已中断 rather than 失败, an
   })
 })
 
-it('详情 of a failed run selects its card and opens the inspector at 状态', async () => {
+it.each<[string, string | undefined, (page: ReturnType<typeof mount>) => Promise<void>]>([
+  ['详情 of a failed run whose engine said nothing', undefined, (page) => page.click('详情')],
+  ['the line of a failed run, whose 详情 opens what its engine said', 'CUDA out of memory', (page) => page.fire('click', 'card2d-reason')],
+])('%s selects its card and opens the inspector at 状态', async (_, said, press) => {
   actions.select.mockClear()
-  const store = storeWith(picture(), failedAs('generate'))
+  const store = storeWith(
+    picture(),
+    failedAs('generate').map((run) => ({ ...run, ...(said && { said }) })),
+  )
   store.set({ inspectorFolded: true, foldedSections: ['状态', '模型'] })
   const page = mount(card(store))
   await page.settle()
-  await page.click('详情')
+  await press(page)
   expect({ selected: actions.select.mock.calls, folded: store.state.inspectorFolded, sections: store.state.foldedSections }).toEqual({
     selected: [['n1']],
     folded: false,

@@ -7,9 +7,11 @@ import { createHash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import type { Cost, GenerateRequest, JobState, Made } from '@picreation/plugin-api'
 import { unreachable } from '@picreation/provider-kit'
+import { Starting } from './backend'
 import { isFull, reasonOf } from './diskFloor'
 import { CLOUD_GRACE_MS, PluginError } from './pluginHost'
-import { PluginGone, RunFailure, Unwatched } from './runs'
+import { jobRunsOn, PluginGone, RunFailure, Unwatched } from './runs'
+import { saidOf } from './said'
 import { KernelError } from './shared/rpc'
 import { inputsOf, mapInputs } from './shared/calls/worker'
 import type { KeptRuns, PaidRequest, Platform } from './keptRuns'
@@ -151,6 +153,9 @@ export class PaidRequests {
     const request = this.find(id)
     if (this.#held || !request) return error
     if (request.status === 'cancelling') this.keep({ ...request, status: 'stopped', at: Date.now() })
+    // Still on its way as the plugin of its edit step went: what becomes of it is written down once it is answered.
+    if (request.status === 'sending' && request.to && error instanceof PluginGone)
+      return new RunFailure(stopped(request.to), { request: id })
     if (request.status !== 'sent') return error
     return request.to && error !== undefined
       ? this.#lost(request, request.to, error, error)
@@ -211,7 +216,7 @@ export class PaidRequests {
     const id = known?.id ?? randomUUID()
     let record: PaidRequest | undefined
     // Unwatched, it runs on for the next opening; without the plugin of its edit step, for the step's next run.
-    const calledOff = () => signal.aborted && !(signal.reason instanceof Unwatched || signal.reason instanceof PluginGone)
+    const calledOff = () => signal.aborted && !jobRunsOn(signal.reason)
     const now = (change: Partial<PaidRequest>) => {
       if (!record) return
       record = { ...record, ...change, at: Date.now() }
@@ -243,7 +248,7 @@ export class PaidRequests {
       const said = `任务已完成并计费，但结果没有保存：${reasonOf(error, this.#served)}`
       if (record?.state !== undefined) return this.#lost(record, to, said, error)
       release()
-      return new RunFailure(said, { code: 'expired' })
+      return new RunFailure(said, { code: 'expired', said: saidOf(error) })
     }
     let pricing: Promise<void> | undefined
     const priced = (by = price) => {
@@ -332,7 +337,7 @@ export class PaidRequests {
             this.#charge(record)
             release()
           }
-          return new RunFailure(shown instanceof Error ? shown.message : String(shown), { code: error.code })
+          return new RunFailure(shown instanceof Error ? shown.message : String(shown), { code: error.code, said: error.said })
         }
         if (calledOff()) {
           now({ status: 'stopped' })
@@ -341,30 +346,38 @@ export class PaidRequests {
         if (error instanceof PluginError && error.code === 'missing') {
           // Kept with its job, which the platform can be asked about once more.
           now({ status: 'unknown' })
-          return new RunFailure(`「${to.platform}」已找不到这个任务，可能已经计费`, { request: id })
+          return new RunFailure(`「${to.platform}」已找不到这个任务，可能已经计费`, { said: error.said, request: id })
         }
         if (record.state !== undefined) return this.#lost(record, to, shown, error)
         now({ status: 'unknown' })
-        return new RunFailure(unsure(to), { request: id })
+        return new RunFailure(unsure(to), { said: saidOf(error), request: id })
       },
     }
   }
 
   /** The run of `record` ended on `error` without its platform's final answer; what it shows says so. */
-  #lost(record: PaidRequest, { platform }: Platform, shown: unknown, error: unknown): RunFailure {
-    const gone = error instanceof PluginGone
+  #lost(record: PaidRequest, to: Platform, shown: unknown, error: unknown): RunFailure {
+    // One that is starting again went as well: its job goes on once it is there.
+    const gone = error instanceof PluginGone || error instanceof Starting
     this.keep({ ...record, status: 'lost', at: Date.now(), ...(gone ? { gone } : {}) })
     const message = error instanceof Error ? error.message : String(error)
     const why = gone
-      ? `「${platform}」插件已停止，任务可能已经完成并计费`
+      ? stopped(to)
       : unreachable(message)
-        ? `与「${platform}」的连接中断，任务可能已经完成并计费`
+        ? `与「${to.platform}」的连接中断，任务可能已经完成并计费`
         : shown instanceof Error
           ? shown.message
           : String(shown)
-    return new RunFailure(why, { code: error instanceof PluginError ? error.code : undefined, request: record.id })
+    return new RunFailure(why, {
+      code: error instanceof PluginError ? error.code : undefined,
+      said: saidOf(error),
+      request: record.id,
+    })
   }
 }
+
+/** What is said of a job whose plugin went. Which one is not said, as it may be that of the edit step that asked for the job. */
+const stopped = (to: Platform): string => `插件已停止，「${to.platform}」的任务可能已经完成并计费`
 
 /** What is said of a request whose answer never came. */
 export const unsure = (to: Pick<Platform, 'platform'> | undefined): string =>

@@ -22,6 +22,7 @@ import {
   type RunState,
 } from './shared/api'
 import { failedAt, type FailedStep, type Link } from './shared/steps'
+import { saidOf } from './said'
 import type { Account } from './shared/calls/worker'
 import { KernelError } from './shared/rpc'
 
@@ -65,6 +66,8 @@ interface Failing {
   /** The step a run of edit steps stopped on, which the queue names. */
   step?: FailedStep | undefined
   code?: string | undefined
+  /** What the engine said, as a page may show it (`shownSaid`). */
+  said?: string | undefined
   /** The paid request it ended on, which stays open (`PaidRequest`), by id. */
   request?: string | undefined
   /** What it made before that; the node's next run makes the rest. */
@@ -79,15 +82,17 @@ export class RunFailure extends Error {
   readonly fixes: Fix[]
   readonly step: FailedStep | undefined
   readonly code: RunFailureCode | undefined
+  readonly said: string | undefined
   readonly request: string | undefined
   readonly partial: PartlyMade | undefined
   readonly interrupted: boolean
 
-  constructor(message: string, { fixes = [], step, code, request, partial, interrupted }: Failing = {}) {
+  constructor(message: string, { fixes = [], step, code, said, request, partial, interrupted }: Failing = {}) {
     super(message)
     this.fixes = fixes
     this.step = step
     this.code = code === undefined ? undefined : failureCode.parse(code)
+    this.said = said
     this.request = request
     this.partial = partial
     // Its job may be done all the same.
@@ -135,10 +140,22 @@ export class Unwatched extends Error {
   }
 }
 
-/** A call to a plugin ended because its process did: stopped, turned off, updated, or crashed. */
+/**
+ * A call to a plugin ended because its process did: stopped, turned off, updated, or crashed. `code` says why where the
+ * kernel can tell, as for one the system ended when the computer ran out of memory.
+ */
 export class PluginGone extends Error {
   override name = 'PluginGone'
+  readonly code: RunFailureCode | undefined
+
+  constructor(message: string, code?: RunFailureCode) {
+    super(message)
+    this.code = code
+  }
 }
+
+/** Whether a paid call ended for `reason` leaves its job to run on at its platform: nobody called that off. */
+export const jobRunsOn = (reason: unknown): boolean => reason instanceof Unwatched || reason instanceof PluginGone
 
 export interface RunHooks {
   /** The run for a node now, started by `origin`, or why it cannot run. */
@@ -153,6 +170,11 @@ export interface RunHooks {
   /** A restored job may already be running at its provider while waiting here. */
   cancelWaiting?(node: string): void
   changed(runs: RunState[]): void
+  /**
+   * What a run failed with as its card may say it: a plugin that throws an error as it got it gives the computer's paths
+   * and keys with it, and so does the system (`shownWith`). Without it, the words stay as they are.
+   */
+  shown?(message: string): string
   /**
    * What a generation of `node` is made from now, compared deeply (`madeFrom`): a failed generation keeps what it was
    * made from, and is listed only while that is still so. None for a node not made from anything.
@@ -205,6 +227,7 @@ export interface FailedRun {
   kind: RunKind
   message: string
   code?: RunFailureCode
+  said?: string
   step?: FailedStep
   lane?: Lane
   from?: unknown
@@ -303,13 +326,14 @@ export class RunQueue {
         ...(held ? { held } : {}),
       })
     }
-    for (const [node, { kind, message, code, fixes, step, lane, interrupted, request, partial }] of this.#holding())
+    for (const [node, { kind, message, code, said, fixes, step, lane, interrupted, request, partial }] of this.#holding())
       states.push({
         node,
         state: 'failed',
         kind,
         message,
         ...(code ? { code } : {}),
+        ...(said ? { said } : {}),
         ...(fixes.length ? { fixes: fixes.map(shownFix) } : {}),
         ...(step ? { step } : {}),
         ...(lane ? { lane } : {}),
@@ -425,11 +449,12 @@ export class RunQueue {
    * long gone.
    */
   failures(): FailedRun[] {
-    return [...this.#failed].map(([node, { kind, message, code, step, lane, from, interrupted, request, partial }]) => ({
+    return [...this.#failed].map(([node, { kind, message, code, said, step, lane, from, interrupted, request, partial }]) => ({
       node,
       kind,
       message,
       ...(code ? { code } : {}),
+      ...(said ? { said } : {}),
       ...(step ? { step } : {}),
       ...(lane ? { lane } : {}),
       ...(from === undefined ? {} : { from }),
@@ -604,14 +629,17 @@ export class RunQueue {
     running.ended = job
       .run(running.abort.signal, progress, preview)
       .catch((error: unknown) => {
+        const said = saidOf(error)
+        const message = reasonOf(error, this.#hooks.accountNeeded)
         if (!running.abort.signal.aborted)
           this.#failed.set(job.node, {
             // A generation that made its picture and stopped on an edit step failed as a run of steps, retried on its own.
             kind: error instanceof RunFailure && error.step ? 'steps' : job.kind,
-            message: reasonOf(error, this.#hooks.accountNeeded),
+            message: this.#hooks.shown?.(message) ?? message,
             seq: job.seq,
             fixes: error instanceof RunFailure ? error.fixes : [],
             ...(error instanceof RunFailure && error.code ? { code: error.code } : {}),
+            ...(said === undefined ? {} : { said }),
             ...shownLane(job),
             ...(job.from === undefined ? {} : { from: job.from }),
             ...(error instanceof RunFailure && error.step ? { step: error.step } : {}),

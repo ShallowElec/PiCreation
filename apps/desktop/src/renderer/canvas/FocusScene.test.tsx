@@ -205,6 +205,7 @@ function scene(doc: ProjectDocument, session: Partial<Session> = {}, actions = {
       rev: 0,
       runs: [],
       preferences: {},
+      plugins: { plugins: [] },
       contributions: { entries: [] },
       downloads: { downloads: [] },
       principal: { scopes: ['view', 'edit', 'run'] },

@@ -23,7 +23,7 @@ import type {
   RequestDescription,
 } from '@picreation/plugin-api'
 import { z } from 'zod'
-import type { BackendCalls, Backends, Call } from '../backend'
+import { STARTING, type BackendCalls, type Backends, type Call } from '../backend'
 import { DISK_FULL, NO_ROOM } from '../diskFloor'
 import type { RemoteImporter } from '../imageFormats'
 import type { HeldModel } from '../modelLibrary'
@@ -305,9 +305,16 @@ const jobEvent = z.discriminatedUnion('type', [
     outputs: z.array(jobOutput),
     seed: z.number().optional(),
     cost: z.object({ amount: z.number(), currency: z.string() }).optional(),
+    note: z.string().optional(),
     gpuSeconds: z.number().nonnegative(),
   }),
-  z.object({ seq: count, type: z.enum(['failed', 'interrupted']), reason: z.string(), code: failureCode.optional() }),
+  z.object({
+    seq: count,
+    type: z.enum(['failed', 'interrupted']),
+    reason: z.string(),
+    code: failureCode.optional(),
+    said: z.string().optional(),
+  }),
   z.object({ seq: count, type: z.enum(['queued', 'running', 'preview', 'cancelled', 'acked']) }),
 ])
 /**
@@ -482,7 +489,7 @@ function knownOf(info: BackendInfo, versions: Record<string, string>): KnownBack
         ready: b.ready,
         // One not reported yet has no catalog there, so its problem is only the worker's word for starting, which names
         // no place and so fits a server as well as a remote machine: as what it is busy with, it reads as starting.
-        ...(b.starting ? { busy: b.problem ?? '引擎启动中' } : b.problem ? { problem: b.problem } : {}),
+        ...(b.starting ? { busy: b.problem ?? STARTING } : b.problem ? { problem: b.problem } : {}),
         // What it is busy with, as while it starts its engine, so it reads as starting here as on its own machine.
         ...(b.busy ? { busy: b.busy } : {}),
         ...(b.engine ? { engine: b.engine } : {}),
@@ -2048,7 +2055,9 @@ export class Machine {
             else if (event.type === 'done') return await this.#outputs(client, job, event, request, signal)
             else if (event.type === 'failed' || event.type === 'interrupted') {
               const reason = event.reason === NO_ROOM ? this.#diskFull() : event.reason
-              throw event.type === 'failed' && event.code ? new RunFailure(reason, { code: event.code }) : new Error(reason)
+              throw event.type === 'failed' && (event.code || event.said)
+                ? new RunFailure(reason, { code: event.code, said: event.said })
+                : new Error(reason)
             } else if (event.type === 'cancelled') {
               // A job cancelled as the machine was taken away ends its run with the reason for that.
               throw new Error(this.#gone ?? '远程机器上的任务被取消了')
@@ -2108,6 +2117,7 @@ export class Machine {
       outputs,
       ...(done.seed === undefined ? {} : { seed: done.seed }),
       ...(done.cost ? { cost: done.cost } : {}),
+      ...(done.note ? { note: done.note } : {}),
       gpuSeconds: done.gpuSeconds,
     }
   }

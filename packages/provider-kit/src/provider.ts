@@ -448,7 +448,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
 
   /** A run's end that `code` names for the app (`RunError`). */
   const ending = (code: 'expired' | 'missing' | 'unfetched', cause: unknown) =>
-    Object.assign(new CallFailed(MESSAGES[code], { cause }), { code })
+    Object.assign(new CallFailed(MESSAGES[code], { cause }), { code, ...(cause instanceof FileGone && { said: cause.message }) })
 
   /** Follows a submitted job until it ends and answers what holds its outputs; cancels it at the platform when called off. */
   async function follow(f: Following): Promise<Json> {
@@ -495,7 +495,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
   /** As `resultOf`, asked once more about a job that was done, for a new address of its file; `persist` asks again. */
   async function resultAgain(f: Following, signal: CancelSignal): Promise<Json> {
     const answer = await look(f, signal, f.job)
-    if (standing(f.poll, answer).status !== 'completed') throw new FileGone()
+    if (standing(f.poll, answer).status !== 'completed') throw new FileGone('the job is not completed any more')
     return f.op.result ? call(f.name, f.op.result, f.vars, signal, waits(f.job)) : answer
   }
 
@@ -534,7 +534,8 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
   /** The file at `request`'s address. */
   async function download(request: { url: URL; init: RequestInit }, signal: CancelSignal): Promise<Uint8Array> {
     const response = await answered(net, request.url, request.init, signal)
-    if ([403, 404, 410].includes(response.status)) throw new FileGone()
+    // Its address may be signed, so only where it is is told.
+    if ([403, 404, 410].includes(response.status)) throw new FileGone(`HTTP ${response.status} from ${request.url.host}`)
     if (!response.ok) throw new CallFailed(`下载结果失败，稍后重试（状态码 ${response.status}）`, { status: response.status })
     const bytes = await response.arrayBuffer().catch((error: unknown) => {
       if (signal.aborted) throw signal.reason

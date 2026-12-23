@@ -45,6 +45,7 @@ import { discoverPlugins, fileInside, type FoundPlugin, type PluginProblem } fro
 import type { PrefsStore } from './prefs'
 import { PluginGone } from './runs'
 import { newer } from './runtimes'
+import { shownSaid } from './said'
 import { OWNER } from './auth'
 import { KeychainNeeded, type SecretStore, type Secrets, type Vault } from './secrets'
 import type { KeyVault } from './ssh/keys'
@@ -76,6 +77,8 @@ const EVENT_GAP_MS = 50
 const MAX_WAITING_BYTES = 1024 * 1024
 /** A topic names what an event is about, such as `job`, not one per item: that is what the payload is for. */
 const MAX_TOPIC_LENGTH = 128
+/** The most of a run's note that is kept: a card shows one line of it. */
+const MAX_NOTE_LENGTH = 200
 
 /** A local backend's check may first start its engine, which has READY_TIMEOUT_MS to come up, then check as usual. */
 const CHECK_TIMEOUT_MS = READY_TIMEOUT_MS + INVOKE_TIMEOUT_MS
@@ -131,6 +134,7 @@ const MADE = z
     seed: spared(z.int()),
     cost: spared(COST),
     gpuSeconds: spared(z.number().nonnegative()),
+    note: spared(z.string().trim()),
   })
   .passthrough()
 const PROGRESS = z
@@ -266,6 +270,8 @@ export interface PluginManagerOptions {
   served?: boolean
   /** The open project's folder, whose pictures go to plugins by path; null while none is open. */
   project(): string | null
+  /** The folders whose names say whose they are, which no page reads in an engine's words (`HostEvents.ownFolders`). */
+  ownFolders(): string[]
   /** Which plugins an agent wrote need repair, which their settings show. */
   health?: Pick<ProviderHealth, 'failing' | 'forget'>
   /** Where the kernel makes the folders of the calls it hands to plugins. */
@@ -390,6 +396,7 @@ export class PluginManager {
       library: (backend, state) => backends.library(backend, state),
       status: () => options.changed(this.info()),
       log: (source, level, message) => logs.add(source, level, message),
+      ownFolders: options.ownFolders,
       shared: () => ({ models: { dir: library.dir, models: library.list() }, downloads: queue.list(), proxy: options.net().proxy }),
       api: async (plugin, method, args, call, during) => api.call({ ...this.#caller(plugin, call), ...during }, method, args),
       emit: (plugin, topic, payload) => this.#emit(plugin, topic, payload),
@@ -462,7 +469,8 @@ export class PluginManager {
           if (!result.outputs.length) throw progressError
           this.#o.logs.add('kernel', 'warn', `${backend} ${progressError.message}`)
         }
-        return result
+        // It is kept with the result, so it goes wherever the project does. One too long is no reason to lose the picture.
+        return result.note ? { ...result, note: shownSaid(result.note, this.#o.ownFolders()).slice(0, MAX_NOTE_LENGTH) } : result
       },
       describe: async (backend, request) =>
         (await onHost(backend, (host) => host.invoke(`backend:${backend}`, 'describe', [request]))) as RequestDescription | null,

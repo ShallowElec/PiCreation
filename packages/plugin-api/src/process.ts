@@ -85,7 +85,11 @@ export interface Supervised {
   write(line: string): void
   /** Hears each line it writes, without its line break, cut at 1,048,576 characters; returns how to stop. */
   onLine(listener: (stream: 'stdout' | 'stderr', line: string) => void): () => void
-  /** Hears every end of it, whether it crashed, failed to start or was stopped, with why; returns how to stop. */
+  /**
+   * Hears every end of it, whether it crashed, failed to start or was stopped, with why; returns how to stop. The first
+   * line of why is the app's, and says 可能是内存不足 where Linux killed it, as it does when the computer's memory runs
+   * out; the lines below it are the program's last ones.
+   */
   onExit(listener: (error: Error) => void): () => void
   /** Asks it to stop as `stop` says, and resolves once it has exited. */
   stop(): Promise<void>

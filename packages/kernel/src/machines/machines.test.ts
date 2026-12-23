@@ -1849,12 +1849,13 @@ async function lyingWorker(
       return res.write(':\n\n')
     }
     if (url.startsWith('/jobs/j-0000000000000000/events')) {
-      const done = terminal ?? {
+      const done = {
         seq: 0,
         at: 0,
         type: 'done',
         outputs: outputs.map((o) => ({ ...(o as object), sha256, size: bytes.length })),
         gpuSeconds,
+        ...terminal,
       }
       return res.writeHead(200, { 'content-type': 'text/event-stream' }).end(`event: job\ndata: ${JSON.stringify(done)}\n\n`)
     }
@@ -1884,13 +1885,29 @@ it.each([
   ['new_worker_code', 'engine_error'],
 ])('keeps a worker failure with category %s readable without local GPU fixes', async (code, expected) => {
   const c = await client()
-  const liar = await lyingWorker([], 1, { seq: 0, at: 0, type: 'failed', reason: '显存不足', code, gpuSeconds: 1 })
+  const liar = await lyingWorker([], 1, { seq: 0, at: 0, type: 'failed', reason: '显存不足', code, said: 'CUDA oom', gpuSeconds: 1 })
   relay = await startRelay(Number(new URL(liar.url).port))
   try {
     await added(c)
     const error = await generate(c, job(1)).done.catch((error: unknown) => error)
     expect(error).toBeInstanceOf(RunFailure)
-    expect(error).toMatchObject({ message: '显存不足', code: expected, fixes: [] })
+    expect(error).toMatchObject({ message: '显存不足', code: expected, said: 'CUDA oom', fixes: [] })
+  } finally {
+    await liar.close()
+  }
+})
+
+it('hands on what a picture made on a machine did not follow of its request', async () => {
+  const c = await client()
+  const liar = await lyingWorker([{ kind: 'image', mime: 'image/png', width: 64, height: 64, index: 0 }], 1, {
+    note: 'ControlNet 没有生效',
+  })
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    await added(c)
+    const { ran, done } = generate(c, job(1))
+    await done
+    expect(ran.made).toMatchObject([{ note: 'ControlNet 没有生效' }])
   } finally {
     await liar.close()
   }

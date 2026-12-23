@@ -14,6 +14,7 @@ import type { GenerateRequest, Made, Progress } from '@picreation/plugin-api'
 import { appendWhole } from './append'
 import { reasonOf } from './diskFloor'
 import type { FileStore } from './fileStore'
+import { saidOf } from './said'
 import type { Principal } from './shared/auth'
 import { KernelError } from './shared/rpc'
 import {
@@ -66,6 +67,9 @@ export const callerOf = (principal: Principal | undefined): Caller => ({
   client: principal?.id ?? 'owner',
   admin: !principal || principal.scopes.includes('admin'),
 })
+
+/** What a job made, as its journal holds it: its files in the store. */
+type Kept = Pick<Extract<JobEvent, { type: 'done' }>, 'outputs' | 'seed' | 'cost' | 'note'>
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref())
 
@@ -444,7 +448,7 @@ export class WorkerJobs {
       this.#endTurn(running)
       return running.gpuMs / 1000
     }
-    let made: { outputs: JobOutput[]; seed?: number; cost?: Made['cost'] }
+    let made: Kept
     try {
       made = await this.#deps.run(
         job.backend,
@@ -469,12 +473,14 @@ export class WorkerJobs {
       const status = signal.aborted ? 'cancelled' : 'failed'
       const held = this.#used(job, gpuSeconds(), status)
       if (status === 'cancelled') return this.#recordSurely(job, { type: status, gpuSeconds: held })
-      const reason = reasonOf(error)
+      const told = (text: string) => this.#deps.told?.(text) ?? text
       const code = failureCode(error)
+      const said = saidOf(error)
       return this.#recordSurely(job, {
         type: status,
-        reason: this.#deps.told?.(reason) ?? reason,
+        reason: told(reasonOf(error)),
         ...(code ? { code } : {}),
+        ...(said === undefined ? {} : { said: told(said) }),
         gpuSeconds: held,
       })
     }
@@ -512,7 +518,7 @@ export class WorkerJobs {
   }
 
   /** Puts what a run made into the store, numbering its files in order, a video's poster after the video. */
-  async #keep(made: Made): Promise<{ outputs: JobOutput[]; seed?: number; cost?: Made['cost'] }> {
+  async #keep(made: Made): Promise<Kept> {
     let index = 0
     const keep = async (file: string): Promise<JobFile> => ({ index: index++, ...(await this.#deps.store.keep(file)) })
     const outputs: JobOutput[] = []
@@ -523,7 +529,12 @@ export class WorkerJobs {
         outputs.push({ ...video, ...kept, poster: await keep(poster) })
       } else outputs.push({ ...output, ...kept } as JobOutput)
     }
-    return { outputs, ...(made.seed !== undefined ? { seed: made.seed } : {}), ...(made.cost ? { cost: made.cost } : {}) }
+    return {
+      outputs,
+      ...(made.seed !== undefined ? { seed: made.seed } : {}),
+      ...(made.cost ? { cost: made.cost } : {}),
+      ...(made.note ? { note: made.note } : {}),
+    }
   }
 
   /**

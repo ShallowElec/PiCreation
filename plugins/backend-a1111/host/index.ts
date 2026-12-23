@@ -18,14 +18,22 @@ import type {
   LogLevel,
   Made,
   ModelChoice,
+  ModelEntry,
   PluginContext,
   RunError,
 } from '@picreation/plugin-api'
+import { answerOf, explain, type Answer } from './failure.ts'
 
 const DEFAULT_URL = 'http://127.0.0.1:7860'
 /** How often the WebUI is asked what it offers, so one started or changed after the app is noticed. */
 const REFRESH_MS = 30_000
 const LIST_TIMEOUT_MS = 10_000
+/**
+ * The ControlNet extension's types that do nothing with a control picture as it is: they take what a preprocessor makes
+ * of it (CLIP or face embeddings, the picture with its mask cut out), which is no picture a card can bring. A T2I
+ * adapter for depth, canny or pose maps is listed under those types too.
+ */
+const NEEDS_PREPROCESSOR = new Set(['ip-adapter', 'instant-id', 'inpaint', 'reference', 'revision', 't2i-adapter'])
 
 interface Server {
   base: string
@@ -49,50 +57,73 @@ function serverName(base: string): string {
   }
 }
 
+/** The WebUI answered with an error of `status`; `answer` is its own words. */
 class WebUiError extends Error {
   readonly status: number
   readonly code: string
-  constructor(status: number, message: string, code: string) {
+  readonly answer: Answer
+  constructor(status: number, message: string, code: string, answer: Answer) {
     super(message)
     this.status = status
     this.code = code
+    this.answer = answer
+  }
+
+  get said(): string {
+    return this.answer.said
   }
 }
 
 const runError = (message: string, code: string): RunError => Object.assign(new Error(message), { code })
 
-/** A WebUI can put paths, tracebacks and extension details in its error body, which are neither safe nor actionable here. */
-function failure(status: number): WebUiError {
-  if (status === 401 || status === 403) return new WebUiError(status, 'WebUI 拒绝登录：在插件设置中检查「API 登录」', 'webui_auth')
-  if (status === 404) return new WebUiError(status, '没有 WebUI 的 API：请确认它已用 --api 参数启动', 'webui_api_missing')
-  if (status === 400 || status === 422)
-    return new WebUiError(status, 'WebUI 拒绝了请求：检查模型、采样器和输入图片后重试', 'webui_invalid_request')
-  if (status >= 500) return new WebUiError(status, 'WebUI 执行失败：检查模型、显存和 WebUI 日志', 'webui_execution')
-  return new WebUiError(status, `WebUI 请求失败（状态码 ${status}）：请检查 WebUI 是否可用`, 'webui_request_failed')
+/**
+ * What an error answer to any call means; one to a run is told from its words (`explain`). A 404 is a route the WebUI
+ * does not have, unless it names what was not found on one it has (`Init image not found`).
+ */
+function failure(status: number, answer: Answer): WebUiError {
+  const [message, code] =
+    status === 401 || status === 403
+      ? ['WebUI 拒绝登录：在「引擎与平台」中检查「API 登录」', 'webui_auth']
+      : status === 404 && !answer.said.includes(' not found')
+        ? ['没有 WebUI 的 API：请确认它已用 --api 参数启动', 'webui_api_missing']
+        : ['WebUI 出错，没有完成请求', 'webui_request_failed']
+  return new WebUiError(status, message, code, answer)
+}
+
+/** `error` of a run on `model` as the app shows it: the exception that ended it, in words. */
+function told(error: unknown, model: string, vae: boolean): unknown {
+  if (!(error instanceof WebUiError) || error.code !== 'webui_request_failed') return error
+  const { code, message } = explain(error.answer, model, vae)
+  return Object.assign(new Error(message), { code, said: error.said })
 }
 
 /** Calls the API and reads its JSON answer; a failure says what went wrong in words for the user. */
 async function call<T>(server: Server, path: string, options: { body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
   const { body, signal } = options
+  const late = () => (signal?.reason as Error | undefined)?.name === 'TimeoutError'
+  const timeout = () => runError(`WebUI 在 ${LIST_TIMEOUT_MS / 1000} 秒内没有响应，将自动重试`, 'webui_timeout')
   const response = await fetch(`${server.base}${path}`, {
     method: body === undefined ? 'GET' : 'POST',
     headers: { ...server.headers, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     ...(signal ? { signal } : {}),
   }).catch((error: unknown) => {
+    if (late()) throw timeout()
     if (signal?.aborted) throw error
     throw runError(`无法连接到 ${serverName(server.base)} 上的 WebUI：请确认它已用 --api 参数启动`, 'webui_unreachable')
   })
-  if (!response.ok) throw failure(response.status)
+  if (!response.ok) throw failure(response.status, answerOf(response.status, await response.text()))
   try {
     return (await response.json()) as T
   } catch {
-    throw runError('WebUI 返回的数据格式无效：请更新 WebUI 或检查反向代理', 'webui_invalid_response')
+    throw late() ? timeout() : runError('WebUI 返回的数据格式无效：请更新 WebUI 或检查反向代理', 'webui_invalid_response')
   }
 }
 
-function listOf<T>(value: unknown, name: string): T[] {
-  if (!Array.isArray(value)) throw runError(`WebUI 返回的${name}格式无效：请更新 WebUI 或检查反向代理`, 'webui_invalid_response')
+/** `value` as the list `name`, whose entries all have the texts `keys`. */
+function listOf<T>(value: unknown, name: string, keys: (keyof T)[]): T[] {
+  if (!Array.isArray(value) || value.some((entry: T) => keys.some((key) => typeof entry?.[key] !== 'string')))
+    throw runError(`WebUI 返回的${name}格式无效：请更新 WebUI 或检查反向代理`, 'webui_invalid_response')
   return value as T[]
 }
 
@@ -115,7 +146,6 @@ interface Vae {
 }
 interface Lora {
   name: string
-  alias?: string
   path?: string
 }
 /** What the WebUI offers, with the checkpoint title each model id is loaded by. */
@@ -124,34 +154,56 @@ interface Listed {
   titles: Map<string, string>
   samplers: Sampler[]
   schedulers: Scheduler[]
-  /** `null` means this older WebUI does not have the optional endpoint. */
+  /** `null` means this WebUI does not have the optional endpoint, or it failed. */
   vaes: Choice[] | null
-  vaeNames: Set<string>
   loras: Choice[] | null
-  loraNames: Map<string, string>
-  controls: ControlChoice[] | null
+  controls: Controls | null
+}
+interface Controls {
+  adapters: ControlChoice[]
+  /** The preprocessor that leaves a control picture as it is, as this WebUI spells it: `none`, or on Forge `None`. */
+  noop: string
 }
 
-/** An extra-network name is placed in `<lora:name:weight>`, whose delimiters must never come from a server response. */
-const safeLoraName = (name: unknown): name is string => typeof name === 'string' && !!name && !/[<>:\r\n]/.test(name)
+const vaesOf = (answer: unknown): Choice[] =>
+  listOf<Vae>(answer, 'VAE 列表', ['model_name', 'filename']).map((vae) => ({
+    id: vae.model_name,
+    name: vae.model_name.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, ''),
+    fileName: vae.filename.replace(/^.*[\\/]/, ''),
+  }))
 
-interface ListedLora extends Choice {
-  prompt: string
+/**
+ * A LoRA goes by its file's name, which the WebUI finds one file by. The alias it also lists is the name it was trained
+ * under, which several files may share: one of them, or none, would be loaded. The name is placed in `<lora:name:weight>`,
+ * whose delimiters must never come from a server response.
+ */
+const lorasOf = (answer: unknown): Choice[] =>
+  listOf<Lora>(answer, 'LoRA 列表', ['name'])
+    .filter(({ name }) => name && !/[<>:\r\n]/.test(name))
+    .map(({ name, path }) => ({ id: name, name, ...(typeof path === 'string' ? { fileName: path.replace(/^.*[\\/]/, '') } : {}) }))
+
+/**
+ * The base model the ControlNet model called `name` is for, as the extension reads it from there too
+ * (`StableDiffusionVersion.detect_from_model_name`), but for its `2.1`, which as often is a file's own version;
+ * undefined when the name does not tell. A checkpoint's name is never read so: many of SD 1.5 have an `XL` in it.
+ */
+function familyIn(name: string): string | undefined {
+  if (/sd1[456]/i.test(name)) return 'sd1'
+  if (/sd21/i.test(name)) return 'sd2'
+  if (/xl/i.test(name)) return 'sdxl'
 }
+const FAMILIES: Record<string, string> = { sd1: 'SD 1.5', sd2: 'SD 2', sdxl: 'SDXL' }
 
-function loraOf(lora: Lora): ListedLora | null {
-  const prompt = safeLoraName(lora.alias) ? lora.alias : safeLoraName(lora.name) ? lora.name : null
-  return prompt ? { id: lora.name, name: prompt, prompt, ...(lora.path ? { fileName: lora.path.replace(/^.*[\\/]/, '') } : {}) } : null
-}
-
-/** The extension tells us exactly which named model accepts each control type; file names are never inferred. */
-function controlsOf(value: unknown): ControlChoice[] {
+/** The extension tells which named model accepts each control type; only the base model is read from a name. */
+function controlsOf(value: unknown): Controls {
   if (!value || typeof value !== 'object' || !('control_types' in value) || !value.control_types || typeof value.control_types !== 'object')
     throw runError('ControlNet 返回的控制类型格式无效：请更新扩展或检查反向代理', 'webui_invalid_response')
   const models = new Map<string, Set<string>>()
-  for (const [type, offered] of Object.entries(value.control_types as Record<string, { model_list?: unknown }>)) {
+  let noop = 'none'
+  for (const [type, offered] of Object.entries(value.control_types as Record<string, { model_list?: unknown; module_list?: unknown }>)) {
     const kind = type.toLowerCase()
-    if (kind === 'all' || !/^[a-z0-9_-]+$/.test(kind)) continue
+    if (Array.isArray(offered?.module_list)) noop = offered.module_list.find((m) => String(m).toLowerCase() === 'none') ?? noop
+    if (kind === 'all' || NEEDS_PREPROCESSOR.has(kind) || !/^[a-z0-9_-]+$/.test(kind)) continue
     if (!offered || !Array.isArray(offered.model_list) || offered.model_list.some((model) => typeof model !== 'string' || !model))
       throw runError('ControlNet 返回的模型列表格式无效：请更新扩展或检查反向代理', 'webui_invalid_response')
     for (const model of offered.model_list) {
@@ -162,7 +214,11 @@ function controlsOf(value: unknown): ControlChoice[] {
       models.set(model, kinds)
     }
   }
-  return [...models].map(([id, kinds]) => ({ id, name: id.replace(/^.*[\\/]/, ''), kinds: [...kinds].sort() }))
+  const adapters = [...models].map(([id, kinds]) => {
+    const family = familyIn(id)
+    return { id, name: id.replace(/^.*[\\/]/, ''), kinds: [...kinds].sort(), ...(family ? { family } : {}) }
+  })
+  return { adapters, noop }
 }
 
 /** What a picture's bytes are, by their first bytes, and a PNG's size from its header. */
@@ -178,6 +234,8 @@ export interface Options {
   /** How often a run asks for its progress, in ms. */
   pollMs?: number
   log?(message: string, level: LogLevel): void
+  /** The app's model library, which may hold the files the WebUI lists. */
+  library?(): ModelEntry[]
 }
 
 export class WebUiBackend implements Backend {
@@ -186,11 +244,14 @@ export class WebUiBackend implements Backend {
   readonly #listeners = new Set<() => void>()
   readonly #pollMs: number
   readonly #log: (message: string, level: LogLevel) => void
+  readonly #library: () => ModelEntry[]
   #listed: Listed | null = null
   #problem: string | undefined = '正在连接 WebUI'
   #base = DEFAULT_URL
   /** Bumped by every refresh, so a slower earlier one does not overwrite a later one. */
   #refreshes = 0
+  /** What each route that failed said last. */
+  readonly #noted = new Map<string, string>()
   /** The newest refresh, which every one it replaced settles with. */
   #newest: Promise<void> = Promise.resolve()
 
@@ -198,6 +259,7 @@ export class WebUiBackend implements Backend {
     this.#credentials = credentials
     this.#pollMs = options.pollMs ?? 1000
     this.#log = options.log ?? (() => {})
+    this.#library = options.library ?? (() => [])
   }
 
   catalog(): BackendCatalog {
@@ -207,12 +269,12 @@ export class WebUiBackend implements Backend {
       ...(this.#problem ? { problem: this.#problem } : listed?.models.length ? {} : { problem: 'WebUI 里没有模型' }),
       note: `使用 ${this.#base} 上的 AUTOMATIC1111 或 Forge WebUI 生成图片。`,
       models: listed?.models ?? [],
-      capabilities: ['text-to-image', 'image-to-image', 'inpaint', ...(listed?.controls?.length ? (['control'] as const) : [])],
+      capabilities: ['text-to-image', 'image-to-image', 'inpaint', ...(listed?.controls?.adapters.length ? (['control'] as const) : [])],
       vaes: listed?.vaes ?? [],
       loras: listed?.loras ?? [],
       samplers: listed?.samplers.map((s) => s.name) ?? [],
       schedulers: listed?.schedulers.map((s) => s.name) ?? [],
-      controls: listed?.controls ?? [],
+      controls: listed?.controls?.adapters ?? [],
     }
   }
 
@@ -237,71 +299,43 @@ export class WebUiBackend implements Backend {
     let listed: Listed | null = null
     let problem: string | undefined
     try {
-      const optional = <T>(path: string) =>
-        call<T>(server, path, { signal }).catch((error: unknown) => {
-          if (error instanceof WebUiError && error.status === 404) return null
-          throw error
-        })
+      /** What an optional route answered, as `read` takes it: one that fails takes only its own choices with it. */
+      const optional = async <T>(path: string, read: (answer: unknown) => T): Promise<T | null> => {
+        try {
+          return read(await call(server, path, { signal }))
+        } catch (error) {
+          if (!(error instanceof WebUiError && error.status === 404)) this.#note(path, error)
+          return null
+        }
+      }
       const [models, samplers, schedulers, vaes, loras, controls] = await Promise.all([
-        call<SdModel[]>(server, '/sdapi/v1/sd-models', { signal }),
-        call<Sampler[]>(server, '/sdapi/v1/samplers', { signal }),
+        call(server, '/sdapi/v1/sd-models', { signal }),
+        call(server, '/sdapi/v1/samplers', { signal }),
         // WebUIs before 1.9 have no schedulers: their samplers carry the schedule in their names.
-        call<Scheduler[]>(server, '/sdapi/v1/schedulers', { signal }).catch((error: unknown) => {
-          if (error instanceof WebUiError && error.status === 404) return []
-          throw error
-        }),
-        optional<Vae[]>('/sdapi/v1/sd-vae'),
-        optional<Lora[]>('/sdapi/v1/loras'),
-        optional<unknown>('/controlnet/control_types'),
+        optional('/sdapi/v1/schedulers', (answer) => listOf<Scheduler>(answer, '调度器列表', ['name'])),
+        optional('/sdapi/v1/sd-vae', vaesOf),
+        optional('/sdapi/v1/loras', lorasOf),
+        optional('/controlnet/control_types', controlsOf),
       ])
-      const knownModels = listOf<SdModel>(models, '模型列表')
-      const knownSamplers = listOf<Sampler>(samplers, '采样器列表')
-      const knownSchedulers = listOf<Scheduler>(schedulers, '调度器列表')
-      if (knownModels.some((m) => typeof m.title !== 'string' || typeof m.model_name !== 'string' || typeof m.filename !== 'string'))
-        throw runError('WebUI 返回的模型列表格式无效：请更新 WebUI 或检查反向代理', 'webui_invalid_response')
-      if (knownSamplers.some((s) => typeof s.name !== 'string') || knownSchedulers.some((s) => typeof s.name !== 'string'))
-        throw runError('WebUI 返回的采样器或调度器列表格式无效：请更新 WebUI 或检查反向代理', 'webui_invalid_response')
-      const knownVaes = vaes === null ? null : listOf<Vae>(vaes, 'VAE 列表')
-      const knownLoras = loras === null ? null : listOf<Lora>(loras, 'LoRA 列表')
-      if (knownVaes?.some((vae) => typeof vae.model_name !== 'string' || typeof vae.filename !== 'string'))
-        throw runError('WebUI 返回的 VAE 列表格式无效：请更新 WebUI 或检查反向代理', 'webui_invalid_response')
-      if (
-        knownLoras?.some(
-          (lora) =>
-            typeof lora.name !== 'string' ||
-            (lora.alias !== undefined && typeof lora.alias !== 'string') ||
-            (lora.path !== undefined && typeof lora.path !== 'string'),
-        )
-      )
-        throw runError('WebUI 返回的 LoRA 列表格式无效：请更新 WebUI 或检查反向代理', 'webui_invalid_response')
+      const knownModels = listOf<SdModel>(models, '模型列表', ['title', 'model_name', 'filename'])
+      const knownSamplers = listOf<Sampler>(samplers, '采样器列表', ['name'])
       // A checkpoint goes by its file's name, which is what the WebUI writes into a picture's parameters as `Model`,
       // so an imported picture finds it again; two of the same name in different folders go by their whole path.
       const named = knownModels.map((m) => ({ ...m, id: m.filename.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '') }))
       const ids = named.map((m) => (named.filter((o) => o.id === m.id).length > 1 ? m.model_name : m.id))
-      const offeredLoras =
-        knownLoras?.flatMap((lora) => {
-          const offered = loraOf(lora)
-          return offered ? [offered] : []
-        }) ?? []
       listed = {
         // The WebUI may run on another machine, so its files go by their names, which the library matches.
         models: ids.map((id, i) => ({ id, name: id, tiers: [], fileName: knownModels[i]!.filename.replace(/^.*[\\/]/, '') })),
         titles: new Map(ids.map((id, i) => [id, knownModels[i]!.title])),
         samplers: knownSamplers,
-        schedulers: knownSchedulers,
-        vaes:
-          knownVaes?.map((vae) => ({
-            id: vae.model_name,
-            name: vae.model_name.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, ''),
-            fileName: vae.filename.replace(/^.*[\\/]/, ''),
-          })) ?? null,
-        vaeNames: new Set(knownVaes?.map((vae) => vae.model_name)),
-        loras: knownLoras === null ? null : offeredLoras.map(({ prompt: _, ...lora }) => lora),
-        loraNames: new Map(offeredLoras.map((lora) => [lora.id, lora.prompt])),
-        controls: controls === null ? null : controlsOf(controls),
+        schedulers: schedulers ?? [],
+        vaes,
+        loras,
+        controls,
       }
     } catch (error) {
       problem = error instanceof Error ? error.message : String(error)
+      this.#note('/sdapi/v1/sd-models', error)
     }
     if (refresh !== this.#refreshes) return this.#newest
     const before = JSON.stringify(this.catalog())
@@ -309,6 +343,43 @@ export class WebUiBackend implements Backend {
     this.#listed = listed
     this.#problem = problem
     if (JSON.stringify(this.catalog()) !== before) for (const listener of this.#listeners) listener()
+  }
+
+  /** Logs what the WebUI said when `path` failed, once for a route asked again every REFRESH_MS that fails alike. */
+  #note(path: string, error: unknown): void {
+    const said = error instanceof WebUiError ? error.said : String(error)
+    if (this.#noted.get(path) === said) return
+    this.#noted.set(path, said)
+    this.#log(`${path}: ${said}`, 'warn')
+  }
+
+  /** What the model library read from the file of checkpoint `id`; undefined while it does not hold it, or two of its name. */
+  #architecture(id: string): string | undefined {
+    const file = this.#listed?.models.find((m) => m.id === id)?.fileName
+    const [entry, another] = this.#library().filter(
+      (m) => m.kind === 'model' && [m.path, ...m.copies].some((path) => path.replace(/^.*[\\/]/, '') === file),
+    )
+    return another ? undefined : entry?.architecture
+  }
+
+  /**
+   * Whether the ControlNet extension skipped a run it was asked to take part in: AUTOMATIC1111's returns the control map
+   * after the picture once it ran, and when it fails, as for a model of another family, only prints why while the run
+   * goes on. There is no telling when the WebUI is set to return no control map (`control_net_no_detectmap`, which Forge
+   * ignores) or does not say, nor on Forge when it cannot load the adapter: it returns the map before it tries, and only
+   * prints that it failed.
+   */
+  async #skippedControl(server: Server, images: string[]): Promise<boolean> {
+    if (images.length > 1) return false
+    try {
+      const options = await call<Record<string, unknown> | null>(server, '/sdapi/v1/options', {
+        signal: AbortSignal.timeout(LIST_TIMEOUT_MS),
+      })
+      return !options?.['control_net_no_detectmap']
+    } catch (error) {
+      this.#note('/sdapi/v1/options', error)
+      return false
+    }
   }
 
   /** Checks all request choices without reading a file or calling the server, for `check` and `generate` alike. */
@@ -330,24 +401,27 @@ export class WebUiBackend implements Backend {
     if (r.scheduler && listed?.schedulers.length && !scheduler)
       throw runError(`WebUI 中没有调度器 ${r.scheduler}`, 'webui_scheduler_missing')
     if (r.vae) {
-      if (!listed?.vaes) throw runError('此 WebUI 未提供 VAE 列表：升级 WebUI 后重试', 'webui_vae_unavailable')
-      if (!listed.vaeNames.has(r.vae)) throw runError('WebUI 中没有所选 VAE：刷新模型列表后重试', 'webui_vae_missing')
+      if (!listed?.vaes) throw runError('WebUI 没有提供 VAE 列表，请移除 VAE 或更新 WebUI', 'webui_vae_unavailable')
+      if (!listed.vaes.some((vae) => vae.id === r.vae)) throw runError('WebUI 中没有所选 VAE：请重新选择 VAE', 'webui_vae_missing')
     }
-    if (r.loras?.length && !listed?.loras) throw runError('此 WebUI 未提供 LoRA 列表：升级 WebUI 后重试', 'webui_lora_unavailable')
+    if (r.loras?.length && !listed?.loras) throw runError('WebUI 没有提供 LoRA 列表，请移除 LoRA 或更新 WebUI', 'webui_lora_unavailable')
     const loras = r.loras ?? []
     const selectedLoras = loras.map((lora) => {
-      const name = listed?.loraNames.get(lora.id)
-      if (!name) throw runError('WebUI 中没有所选 LoRA：刷新模型列表后重试', 'webui_lora_missing')
+      if (!listed?.loras?.some((offered) => offered.id === lora.id)) throw runError(`WebUI 中没有 LoRA「${lora.id}」`, 'webui_lora_missing')
       if (!Number.isFinite(lora.strength)) throw runError('LoRA 强度必须是有限数字', 'webui_lora_invalid_strength')
-      return `<lora:${name}:${lora.strength}>`
+      return `<lora:${lora.id}:${lora.strength}>`
     })
     const control = r.control
-    if (control && !listed?.controls)
-      throw runError('此 WebUI 未提供 ControlNet：安装并启用 ControlNet 扩展后重试', 'webui_control_unavailable')
-    const adapter = control && listed?.controls?.find((offered) => offered.id === control.adapter)
-    if (control && !adapter) throw runError('WebUI 中没有所选 ControlNet 模型：刷新模型列表后重试', 'webui_control_missing')
+    if (control && !listed?.controls) throw runError('WebUI 没有提供 ControlNet，请安装并启用 ControlNet 扩展', 'webui_control_unavailable')
+    const adapter = control && listed?.controls?.adapters.find((offered) => offered.id === control.adapter)
+    if (control && !adapter) throw runError('WebUI 中没有所选 ControlNet 模型：请重新选择 ControlNet 模型', 'webui_control_missing')
     if (control && !adapter!.kinds.includes(control.kind))
       throw runError('所选 ControlNet 模型不支持这类控制图：请选择它列出的控制类型', 'webui_control_kind_missing')
+    // The extension refuses one of SDXL with a model that is not, or the other way about, inside the run, which goes on
+    // without it (`#skippedControl`); told before the run where the files say so.
+    const [made, base] = [adapter?.family, control && this.#architecture(r.model)]
+    if (made && base && FAMILIES[base] && (made === 'sdxl') !== (base === 'sdxl'))
+      throw runError(`ControlNet「${adapter!.name}」用于 ${FAMILIES[made]}，不适用于 ${FAMILIES[base]} 模型`, 'webui_control_family')
     if (
       control &&
       (![control.strength, control.start, control.end].every(Number.isFinite) ||
@@ -356,7 +430,7 @@ export class WebUiBackend implements Backend {
         control.start > control.end)
     )
       throw runError('ControlNet 的强度和生效范围无效', 'webui_control_invalid_settings')
-    if (r.references?.length) throw runError('当前 WebUI 连接未提供参考图支持：请选择不带参考图的配方', 'webui_unsupported_input')
+    if (r.references?.length) throw runError('当前 WebUI 不支持参考图：请移除参考图', 'webui_unsupported_input')
     return { sampler, scheduler, loras: selectedLoras, control }
   }
 
@@ -390,7 +464,9 @@ export class WebUiBackend implements Backend {
       save_images: false,
       // Kept loaded afterwards: loading a checkpoint takes longer than most runs.
       override_settings: { sd_model_checkpoint: listed?.titles.get(r.model) ?? r.model, ...(r.vae ? { sd_vae: r.vae } : {}) },
-      override_settings_restore_afterwards: false,
+      // A VAE is put back: left set, it would go into every later picture that names none, here and in the WebUI. That
+      // sets the checkpoint back too, but only by name; the one loaded stays.
+      override_settings_restore_afterwards: !!r.vae,
       ...(r.init ? { init_images: [await base64(r.init.path)], denoising_strength: r.init.strength } : {}),
       // Inpainting starts from the picture under the mask ("original") and works on the whole picture at its size.
       ...(r.mask ? { mask: await base64(r.mask), inpainting_fill: 1, inpaint_full_res: false, mask_blur: 4 } : {}),
@@ -403,7 +479,7 @@ export class WebUiBackend implements Backend {
                     enabled: true,
                     image: await base64(control.path),
                     // PiCreation gives this adapter an already-made control image, so no preprocessor is guessed.
-                    module: 'none',
+                    module: listed?.controls?.noop,
                     model: control.adapter,
                     weight: control.strength,
                     guidance_start: control.start,
@@ -455,10 +531,15 @@ export class WebUiBackend implements Backend {
         }
       }
       const size = picture.size ?? { width: r.width, height: r.height }
-      return { outputs: [{ kind: 'image', file, mime: picture.mime, ...size }], ...(seed === undefined ? {} : { seed }) }
+      const skipped = r.control && (await this.#skippedControl(server, answer.images))
+      return {
+        outputs: [{ kind: 'image', file, mime: picture.mime, ...size }],
+        ...(seed === undefined ? {} : { seed }),
+        ...(skipped ? { note: 'ControlNet 没有生效：它可能不适用于这个模型' } : {}),
+      }
     } catch (error) {
       if (job.signal.aborted) throw job.signal.reason
-      throw error
+      throw told(error, this.#listed?.models.find((m) => m.id === r.model)?.fileName ?? r.model, !!r.vae)
     } finally {
       job.signal.removeEventListener('abort', interrupt)
     }
@@ -487,7 +568,10 @@ export class WebUiBackend implements Backend {
 }
 
 export function activate(context: PluginContext): void {
-  const backend = new WebUiBackend(context.credentials, { log: (message, level) => context.log(message, level) })
+  const backend = new WebUiBackend(context.credentials, {
+    log: (message, level) => context.log(message, level),
+    library: () => context.models.list(),
+  })
   context.backends.register(backend)
   context.credentials.onChange(() => backend.refresh())
   void backend.refresh()

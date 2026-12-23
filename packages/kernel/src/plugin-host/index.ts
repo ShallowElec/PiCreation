@@ -89,10 +89,14 @@ const waiting = new Map<string, { resolve(): void; reject(error: Error): void }[
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 /** What a plugin's error says besides its message (plugin-api's RunError), so it crosses to the kernel with it. */
-function detailsOf(error: unknown): { code?: string; fixes?: unknown[] } {
+function detailsOf(error: unknown, secrets: string[]): { code?: string; fixes?: unknown[]; said?: string } {
   if (!(error instanceof Error)) return {}
-  const { code, fixes } = error as Error & { code?: unknown; fixes?: unknown }
-  return { ...(typeof code === 'string' ? { code } : {}), ...(Array.isArray(fixes) ? { fixes } : {}) }
+  const { code, fixes, said } = error as Error & { code?: unknown; fixes?: unknown; said?: unknown }
+  return {
+    ...(typeof code === 'string' ? { code } : {}),
+    ...(Array.isArray(fixes) ? { fixes } : {}),
+    ...(typeof said === 'string' ? { said: masked(said, secrets) } : {}),
+  }
 }
 /**
  * What lies under a plugin's error, outermost first: the system's own errors under the plugin's, such as `fetch failed`
@@ -643,7 +647,7 @@ async function invoke({ call, target, method, args }: Extract<KernelMessage, { t
       const said = failure ? `${failure.words}（${failure.code}）` : `${messageOf(error)}（${causes.map(messageOf).join(': ')}）`
       send({ type: 'log', level, message: `${callWords(target, method)}失败：${masked(said, secrets)}` })
     }
-    send({ type: 'result', call, ok: false, error: masked(messageOf(error), secrets), ...detailsOf(error) })
+    send({ type: 'result', call, ok: false, error: masked(messageOf(error), secrets), ...detailsOf(error, secrets) })
   } finally {
     calls.delete(call)
   }
@@ -731,7 +735,10 @@ process.on('message', (data: KernelMessage) => {
       requests.delete(data.request)
       if (data.ok) asked?.resolve(data.value)
       // The code travels with the error so the plugin can tell a refusal of its call from a failure of the work.
-      else asked?.reject(Object.assign(new Error(data.error), data.code ? { code: data.code } : {}))
+      else
+        asked?.reject(
+          Object.assign(new Error(data.error), data.code ? { code: data.code } : {}, data.said === undefined ? {} : { said: data.said }),
+        )
       break
     }
     case 'event':
