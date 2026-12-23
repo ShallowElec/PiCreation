@@ -34,6 +34,7 @@ Examples:
 - "把这组都换成夜景": `edit_recipes {"items": ["p1","p2","p3","p4"], "prompt": {"append": ", at night"}}`; then generate them if the person wants results.
 - "用这张当参考再画一张猫": `create_pictures {"pictures": [{"prompt": "a cat", "inputs": [{"from": "p5", "role": "reference"}]}]}`.
 - "镜头 3 再出一版夜景": `create_pictures {"pictures": [{"prompt": "a lighthouse at night", "variantOf": "p3"}], "beside": ["p3"]}`: it is for the same shot and keeps the model, size, LoRAs and inputs of `p3`. Leave out of `prompt` the words a text adds to that of `p3`: it adds them to the new one too, and the answer names it.
+- "让镜头 3 动起来": `create_pictures {"pictures": [{"output": "video", "inputs": [{"from": "p3", "role": "first"}]}], "beside": ["p3"]}`: without a prompt it follows the shot's words, and without a size or length it takes those of the film and the shot.
 - "这几张都加上同一段风格：水彩，柔和的光": `edit_texts {"texts": [{"create": "水彩，柔和的光", "feeds": ["p1","p2","p3"]}]}`; to put it first in one of them, `connect {"links": [{"from": "x1", "to": "p2", "role": "prompt", "join": "before"}]}`.
 - "比较这三张": `show {"items": ["p1","p2","p3"], "compare": true}`.
 - "放大一倍": `edit_steps {"item": "p3", "ops": [{"add": "upscale", "settings": {"factor": 2}}]}`; to run it at once, `edit_picture {"picture": "p3", "add": [{"step": "picreation.steps-basic:upscale", "settings": {"factor": 2}}], "run": true}`.
