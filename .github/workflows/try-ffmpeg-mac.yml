@@ -1,0 +1,63 @@
+name: Try FFmpeg for macOS
+
+# Throwaway: large videos in the steps, the material library's FFmpeg tests, and a JPEG XL. Lives only on tmp/mac-ffmpeg-*.
+on:
+  push:
+    branches: ['tmp/mac-ffmpeg-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  large:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/picreation/ffmpeg
+          key: try-ffmpeg-mac-${{ hashFiles('apps/desktop/scripts/ffmpeg-mac.mjs') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: brew install autoconf automake libtool meson
+      - run: node apps/desktop/scripts/ffmpeg-mac.mjs
+      - name: JPEG XL by the system
+        if: ${{ !cancelled() }}
+        run: |
+          sw_vers -productVersion
+          sips -s format png .github/small.jxl --out small.png; echo "sips: exit $?"
+          sips -g pixelWidth -g pixelHeight -g format small.png || true
+          apps/desktop/dist/ffmpeg/ffmpeg -v error -i .github/small.jxl -f null - ; echo "our ffmpeg: exit $?"
+      - name: Sizes
+        if: ${{ !cancelled() }}
+        timeout-minutes: 12
+        run: bash .github/try-large.sh
+      - name: The material library's FFmpeg tests
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: |
+          export PATH=$GITHUB_WORKSPACE/apps/desktop/dist/ffmpeg:$PATH; command -v ffmpeg
+          pnpm exec vitest run --reporter=verbose packages/kernel/src/materials/ffmpeg.test.ts
+      - name: A large trim, and the steps again
+        if: ${{ !cancelled() }}
+        timeout-minutes: 12
+        working-directory: plugins/steps-video
+        run: |
+          export PATH=$GITHUB_WORKSPACE/apps/desktop/dist/ffmpeg:$PATH
+          node --test test/trim.mjs test/engine.mjs test/try.mjs
+          node --test test/large.mjs
