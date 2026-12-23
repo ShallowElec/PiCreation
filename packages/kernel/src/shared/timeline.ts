@@ -137,6 +137,11 @@ const cutFields = {
    * taken out stays here, so that it is not offered again.
    */
   board: board.optional(),
+  /**
+   * Somebody has edited its clips and brought them back to what they were by hand, which does not make them the storyboard's
+   * again. Any other edit shows in what the cut holds.
+   */
+  edited: z.literal(true).optional(),
   sounds: z.array(soundSchema),
   captions: z.array(captionSchema),
   locked: z.array(trackSchema),
@@ -170,7 +175,8 @@ const checked = <T extends z.ZodType<Items>>(cut: T): T =>
     )
     .refine(({ captions }) => captions.every(({ frames, lead = 0, trail = 0 }) => frames + lead + trail > 0), '字幕短于一帧')
 /** A cut as it is edited, every clip with what it plays. Where things are in it is worked out from it: `playedCut` does that. */
-export const cutSchema = checked(z.strictObject({ id, ...cutFields, clips: z.array(clipSchema) }))
+/** `follows` says that it is what the storyboard says, as nobody has edited it. That is worked out, and never stored. */
+export const cutSchema = checked(z.strictObject({ id, ...cutFields, clips: z.array(clipSchema), follows: z.literal(true).optional() }))
 export type Cut = z.infer<typeof cutSchema>
 const storedFields = { ...cutFields, clips: z.array(storedClipSchema) }
 const storedCut = z.strictObject({ id, ...storedFields })

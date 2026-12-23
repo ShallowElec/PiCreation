@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { Components } from '../components'
+import { card, shot } from '../fakeFilm'
 import { fakeFfmpeg } from '../film/fakeFfmpeg'
 import { fileSays, labelFile } from '../label/file'
 import { whiteOf } from '../label/testing'
@@ -11,7 +12,7 @@ import { activeEpisode, emptyEpisode, filmEdit, openFilm, readFilm, replaceEpiso
 import type { FilmJob } from '../shared/filmExport'
 import { storedCut } from '../shared/followCut'
 import type { Principal } from '../shared/auth'
-import type { Cut, FilmSource } from '../shared/timeline'
+import { emptyCut, type Cut, type FilmSource } from '../shared/timeline'
 import { createKernel, type Kernel } from '../kernel'
 import { loadSharp } from '../loadSharp'
 import { ProcessSupervisor } from '../processes'
@@ -342,6 +343,22 @@ it('exports saved image sources, writes decoded inspection stills and keeps the 
   const reopened = await saved()
   expect(reopened.exports).toHaveLength(1)
   expect(reopened.exports[0]?.video.asset).toBe(record.video.asset)
+})
+
+it('checks and exports a cut nobody has edited as the storyboard has its shots by then', async () => {
+  const shots = ['s1', 's2'].map((id) => shot(id, { duration: '1s' }))
+  const board = { ...activeEpisode(film), story: { title: '', script: '', shots }, cuts: [{ ...emptyCut('cut-1'), width: 64, height: 36 }] }
+  film = replaceEpisode(film, board)
+  await save()
+  const cards = shots.map(({ id }, i) => ({ key: id, ...card(id, [sources[i]!.asset], id) }))
+  const nodes = cards.map(({ key, type, position, params }) => ({ key, type, position, params }))
+  expect(await kernel.execute({ command: 'canvas.paste', args: { nodes, edges: [] } })).toMatchObject({ ok: true })
+  const request = await output()
+  expect(request.cut.clips).toEqual([])
+  expect(await kernel.dispatch('checkFilm', [request], { principal: owner })).toMatchObject({ errors: [], durationFrames: 48 })
+  expect(await exported(request)).toMatchObject({ cutId: 'cut-1', frames: 48 })
+  await save(replaceEpisode(film, { ...board, story: { ...board.story, shots: [{ ...shots[0]!, duration: '2s' }] } }))
+  expect(await kernel.dispatch('checkFilm', [request], { principal: owner })).toMatchObject({ errors: [], durationFrames: 48 })
 })
 
 it('exports cropped video cuts with cross-cut sound and selected SRT captions from decoded media', async () => {

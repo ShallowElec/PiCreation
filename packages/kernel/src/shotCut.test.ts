@@ -1,7 +1,8 @@
 /** A film's cut beside its storyboard and the cards of its shots, on the real bus with the app's commands. */
 import { describe, expect, it } from 'vitest'
-import { card, file, setting, setup, shot, starts } from './fakeFilm'
-import { boardOf, shotRuns, storedCut, takeShots } from './shared/followCut'
+import { card, file, recipe, setting, setup, shot, starts } from './fakeFilm'
+import { reviewFrame, reviewPlace } from './shared/film'
+import { boardOf, cutWithout, followAgain, shotRuns, storedCut, takenOut, takeShots } from './shared/followCut'
 import { NOTHING_OFFERED } from './shared/image'
 import { editCut, type EditAction } from './shared/editCut'
 import { shotVersions } from './shared/shots'
@@ -27,6 +28,12 @@ const waves = {
 const [lin, hall] = [setting('lin', '林晚', 'character'), setting('hall', '候船室', 'place')]
 /** Three shots of three seconds each, the first with a picture. */
 const three = () => setup([card('picture', [file('1')])], { shots: [shot('s1', { action: '起雾' }), shot('s2'), shot('s3')] })
+/** A video for shot `id`, which `account` brings in. */
+const makes = (film: Film, id: string, asset: string, duration: number, account?: string, shotId = 's1') => {
+  const made = card(id, [asset], shotId)
+  const params = { ...made.params, results: [{ ...(made.params['results'] as object[])[0], duration }] }
+  film.run('canvas.paste', { nodes: [{ key: 'one', type: made.type, position: made.position, params }], edges: [] }, account)
+}
 
 describe('a cut nobody has edited', () => {
   it('has the shots of the storyboard as they are by now, and is not stored', () => {
@@ -45,35 +52,102 @@ describe('a cut nobody has edited', () => {
     expect(Object.keys(film.bus.document.nodes).filter((id) => id.startsWith('cut/'))).toEqual([])
   })
 
-  it('goes on following it once its size is set, which any other edit ends', () => {
-    /** Every field of a cut that says something else than which shots it took. A new one counts as an edit too. */
-    const edits: Required<Omit<StoredCut, 'id' | 'name' | 'fps' | 'width' | 'height' | 'board' | 'clips'>> = {
+  it('goes on following it however it is named, sized and listened to, which anything put in it or locked ends', () => {
+    /** Every other field of a cut. Of a new one somebody has to say here which it is. */
+    const kept: Required<Omit<StoredCut, 'id' | 'board' | 'edited' | 'clips' | 'sounds' | 'captions' | 'locked'>> = {
+      ...{ name: '粗剪', fps: 24, width: 1080, height: 1920, language: '国语', captionSize: 5 },
+      ...{ muted: ['music'], solo: ['music'], sync: [] },
+    }
+    const edits: Pick<StoredCut, 'sounds' | 'captions' | 'locked'> = {
       sounds: [waves],
       captions: [{ id: 't1', start: 0, frames: 24, text: '起雾了' }],
       locked: ['music'],
-      muted: ['music'],
-      solo: ['music'],
-      sync: [],
-      language: '国语',
-      captionSize: 5,
     }
     expect(Object.keys(cutRecordSchema.shape).sort()).toEqual(
-      [...Object.keys(edits), 'name', 'fps', 'width', 'height', 'board', 'clips', 'created'].sort(),
+      [...Object.keys({ ...kept, ...edits }), 'board', 'edited', 'clips', 'created'].sort(),
     )
-    for (const edit of [{ width: 1080, height: 1920 }, ...Object.entries(edits).map(([key, value]) => ({ [key]: value }))]) {
+    const after = (edit: Partial<Cut>) => {
       const film = three()
       film.editCut((cut) => ({ ...cut, ...edit }))
       says(film, [shot('s2')])
-      expect([Object.keys(edit), clips(film)]).toEqual([Object.keys(edit), 'width' in edit ? ['s2'] : ['s1', 's2', 's3']])
+      return [clips(film), film.cut().follows]
     }
+    expect(after(kept)).toEqual([['s2'], true])
+    for (const [key, value] of Object.entries(edits))
+      expect([key, ...after({ [key]: value })]).toEqual([key, ['s1', 's2', 's3'], undefined])
   })
 
-  it('follows it again once every edit of it is taken back, by itself or by hand', () => {
+  it.each<[string, (cut: Cut) => Cut, (cut: Cut) => Cut]>([
+    ['the order', act({ type: 'moveClip', clip: 's1', to: 2 }), act({ type: 'moveClip', clip: 's1', to: 0 })],
+    ['a length', act({ type: 'rippleTrim', clip: 's1', frames: 48 }), act({ type: 'rippleTrim', clip: 's1', frames: 72 })],
+    ['a sound', (cut) => ({ ...cut, sounds: [waves] }), act({ type: 'deleteSound', sound: 'waves' })],
+    ['a lock', (cut) => ({ ...cut, locked: ['picture'] }), (cut) => ({ ...cut, locked: [] })],
+    ['all of it', (cut) => ({ ...cut, clips: cut.clips.filter(({ id }) => id === 's1') }), act({ type: 'rippleDelete', clip: 's1' })],
+  ])('follows it again when %s is taken back by an undo, and not by hand', (_, edit, back) => {
     const film = three()
-    film.editCut(act({ type: 'moveClip', clip: 's1', to: 2 }))
-    film.editCut(act({ type: 'moveClip', clip: 's1', to: 0 }))
-    says(film, [shot('s2'), shot('s1')])
-    expect(clips(film)).toEqual(['s2', 's1'])
+    const seen = () => film.cut().clips.map(({ id, frames }) => [id, frames])
+    const changes = () => {
+      says(film, [shot('s3'), shot('s1'), shot('s2')])
+      makes(film, 'video', file('2', 'mp4'), 5)
+    }
+    film.editCut(edit)
+    film.undo()
+    changes()
+    expect(seen()).toEqual([
+      ['s3', 72],
+      ['s1', 120],
+      ['s2', 72],
+    ])
+    film.editCut(edit)
+    film.editCut(back)
+    const before = seen()
+    says(film, [shot('new'), ...film.episode().story.shots.toReversed()])
+    makes(film, 'other', file('3', 'mp4'), 6, undefined, 's2')
+    expect([seen(), film.cut().follows]).toEqual([before, undefined])
+  })
+
+  it('does not follow it again as the only shot that made it another leaves', () => {
+    const film = three()
+    film.editCut(act({ type: 'moveClip', clip: 's2', to: 0 }))
+    film.run('shot.delete', { shots: ['s2'] })
+    says(film, [shot('s3'), shot('s1')])
+    expect(clips(film)).toEqual(['s1', 's3'])
+  })
+
+  it('follows it again when somebody asks for that, which one undo takes back', () => {
+    const film = three()
+    film.editCut((cut) => ({ ...cut, name: '粗剪', width: 1080, muted: ['music'], sounds: [waves], clips: cut.clips.slice(1) }))
+    says(film, [shot('new'), shot('s1')])
+    const before = film.bus.document
+    film.edit({ cuts: [followAgain(film.episode().cuts[0]!)] })
+    expect(film.cut()).toMatchObject({ name: '粗剪', width: 1080, muted: ['music'], sounds: [] })
+    expect([clips(film), film.cut().follows]).toEqual([['new', 's1'], true])
+    film.undo()
+    expect(film.bus.document).toEqual(before)
+  })
+
+  it('has a comment go with the clip it is on, which a split leaves where it was', () => {
+    const film = three()
+    const place = reviewPlace(film.cut(), 168)
+    expect(place).toEqual({ time: 7, clip: { id: 's3', time: 1 } })
+    makes(film, 'video', file('2', 'mp4'), 5)
+    expect(reviewFrame(place, film.cut())).toBe(120 + 72 + 24)
+    film.editCut(act({ type: 'split', clip: 's3', at: 12, nextId: 's3-b' }))
+    expect(reviewFrame(place, film.cut())).toBe(120 + 72 + 24)
+    // Trimmed shorter than that it is on the last frame, and without its clip at its time.
+    film.editCut(act({ type: 'rippleDelete', clip: 's3-b' }))
+    says(film, [...film.episode().story.shots, shot('new')])
+    film.editCut((cut) => takeShots(film.bus.document, film.episode(), cut, NOTHING_OFFERED))
+    expect(reviewFrame(place, film.cut())).toBe(120 + 72 + 11)
+    film.editCut(act({ type: 'exclude', clip: 's3' }))
+    expect([reviewFrame(place, film.cut()), reviewPlace(film.cut(), 9999)]).toEqual([168, { time: 9999 / 24 }])
+  })
+
+  it('is as long for whoever knows nothing of the models as the video asked for will be', () => {
+    const waiting = card('video')
+    const film = setup([{ ...waiting, params: { ...waiting.params, recipe: { ...recipe, output: 'video', duration: 8 } } }])
+    film.edit({ shots: [{ id: 's1', references: [], card: 'video' }] })
+    expect(film.cut().clips[0]!.frames).toBe(192)
   })
 })
 
@@ -131,11 +205,6 @@ describe('a clip of a shot', () => {
     const film = three()
     film.editCut((cut) => ({ ...cut, sounds: [waves] }))
     return film
-  }
-  const makes = (film: Film, id: string, asset: string, duration: number, account?: string) => {
-    const made = card(id, [asset])
-    const params = { ...made.params, results: [{ ...(made.params['results'] as object[])[0], duration }] }
-    film.run('canvas.paste', { nodes: [{ key: 'one', type: made.type, position: made.position, params }], edges: [] }, account)
   }
 
   it('plays the video the shot has got, at its place and length, and the picture again as it was trimmed', () => {
@@ -302,6 +371,8 @@ describe('a shot taken out of the storyboard', () => {
     // Its lock is of what the shot has nothing to do with.
     film.editCut((cut) => ({ ...cut, sounds: [], captions: [], clips: cut.clips.slice(1), locked: ['picture'] }), 'a', 1)
     const before = bus.document
+    const [s1] = episode().story.shots
+    expect(takenOut(bus.document, episode(), (cut) => cutWithout(bus.document, cut, [s1!]))).toEqual({ clips: 1, sounds: 1, captions: 2 })
     expect(film.run('shot.delete', { shots: ['s1'] })).toMatchObject({ ok: true })
     expect([Object.keys(bus.document.nodes), Object.keys(bus.document.edges)]).toEqual([
       expect.not.arrayContaining(['one', 'voice', 'shot/episode-1/s1']),
@@ -378,5 +449,59 @@ describe('a shot joined to the one before it', () => {
     expect(film.bus.document.edges).toEqual(before.edges)
     film.undo()
     expect(film.bus.document).toEqual(before)
+  })
+
+  /** Shots of 3 s, the second a video with its own sound taken apart, a voice, its caption and a sound that stands on it. */
+  const heard = () => {
+    const film = setup([card('one', [file('1')]), card('two', [file('3', 'mp4')], 's2')], {
+      shots: [shot('s1'), shot('s2', { duration: '3s', held: true }), shot('s3')],
+    })
+    const voice = { ...sound, asset: file('4', 'wav'), duration: 2 }
+    film.editCut((cut) => ({ ...cut, sounds: [{ ...waves, id: 'voice', track: 'dialogue', start: 84, frames: 36, source: voice }] }))
+    film.editCut(act({ type: 'linkSound', sound: 'voice', clip: 's2' }))
+    film.editCut(act({ type: 'detachAudio', clip: 's2', nextId: 'own' }))
+    film.editCut(act({ type: 'trimSound', sound: 'own', frames: 24 }))
+    film.editCut((cut) => ({
+      ...cut,
+      sounds: [...cut.sounds, { ...waves, start: 100, frames: 10 }],
+      captions: [
+        { id: 'said', start: 84, frames: 36, text: '船来了', soundId: 'voice' },
+        { id: 'after', start: 150, frames: 20, text: '第二天' },
+      ],
+    }))
+    return film
+  }
+  const played = (film: Film) => {
+    const { sounds, captions } = playedCut(film.cut())
+    return Object.fromEntries([...sounds, ...captions].map(({ id, start, frames }) => [id, [start, frames]]))
+  }
+
+  it('hands its clip what is heard and written over it, which is played as it was, for as long as that needs', () => {
+    const film = heard()
+    const [before, was] = [film.bus.document, played(film)]
+    expect(was).toEqual({ voice: [84, 36], own: [72, 24], waves: [100, 10], said: [84, 36], after: [150, 20] })
+    expect(film.run('shot.join', { shot: 's1' })).toMatchObject({ ok: true })
+    expect(film.cut().clips.map(({ id, frames }) => [id, frames])).toEqual([
+      ['s1', 120],
+      ['s3', 72],
+    ])
+    // The next shot, with what stands on it, comes where nothing is left to hear.
+    expect(played(film)).toEqual({ ...was, after: [126, 20] })
+    expect(film.cut().sounds.map(({ id, start, source }) => [id, typeof start !== 'number' && start[0], source?.asset])).toEqual([
+      ['voice', 's1', file('4', 'wav')],
+      ['own', 's1', file('3', 'mp4')],
+      ['waves', 's1', file('5', 'wav')],
+    ])
+    film.undo()
+    expect(film.bus.document).toEqual(before)
+  })
+
+  it('has its clip where only that is in the cut, which goes on as it was', () => {
+    const film = heard()
+    film.editCut(act({ type: 'rippleDelete', clip: 's1' }))
+    const was = played(film)
+    film.run('shot.join', { shot: 's1' })
+    expect(film.cut().clips).toMatchObject([{ id: 's2', shotId: 's1', source: { asset: file('3', 'mp4') } }, { id: 's3' }])
+    expect([played(film), boardOf(film.episode(), film.cut())]).toEqual([was, { lacking: [], gone: [] }])
   })
 })

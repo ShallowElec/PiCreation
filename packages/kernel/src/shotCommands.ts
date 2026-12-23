@@ -4,12 +4,12 @@
  */
 import { CommandError, defineCommand, type CommandBus, type ProjectDocument, type Transaction } from '@picreation/core'
 import { z } from 'zod'
-import { changedLock, lockText, withFrames, withoutShots, type Said } from './shared/editCut'
+import { changedLock, lockText, withFrames, withJoined } from './shared/editCut'
 import { filmEdit, filmName, filmPlace, readFilm, replaceEpisode, type Episode, type FilmEdit } from './shared/film'
-import { clipsInCut, followCut, framesOf, moveShot, storedCut, unedited } from './shared/followCut'
-import { kindOf, NOTHING_OFFERED, readImage } from './shared/image'
+import { clipsInCut, cutWithout, followCut, framesOf, moveShot, storedCut, unedited } from './shared/followCut'
+import { NOTHING_OFFERED, readImage } from './shared/image'
 import { canMergeShots, mergeShots } from './shared/joinShots'
-import { lengthText, linesOf, withLength } from './shared/shotLength'
+import { lengthText, withLength } from './shared/shotLength'
 import { shotAt, shotPlaces, type ShotPlace } from './shared/shotPlaces'
 import { allCardsOf, cardsOf, keptWords, shotShows, shotVersions } from './shared/shots'
 import { storySchema, type StoryShot } from './shared/story'
@@ -89,12 +89,14 @@ function changedCut(doc: ProjectDocument, episode: Episode, stored: StoredCut, c
   return storedCut(next)
 }
 
-/** The cuts of `episode` without its shots `gone` and what is `said` in them. One nobody has edited is without them by itself. */
-const cutsWithout = (doc: ProjectDocument, episode: Episode, gone: ReadonlySet<string>, said: Said): StoredCut[] =>
+/** The cuts of `episode` after `change`, which takes its shots `gone` out. One nobody has edited is without them by itself. */
+const cutsWithout = (doc: ProjectDocument, episode: Episode, gone: ReadonlySet<string>, change: (cut: Cut) => Cut): StoredCut[] =>
   episode.cuts.map((stored) => {
     if (unedited(stored)) return stored
-    const { board, ...cut } = changedCut(doc, episode, stored, (cut) => withoutShots(cut, gone, said))
-    return { ...cut, ...(board && { board: board.filter(({ id }) => !gone.has(id)) }) }
+    return changedCut(doc, episode, stored, (cut) => {
+      const { board, ...next } = change(cut)
+      return { ...next, ...(board && { board: board.filter(({ id }) => !gone.has(id)) }) }
+    })
   })
 
 /** Puts shot `shot` after the shot `after`, or first. */
@@ -151,14 +153,9 @@ function setShots(tx: Transaction, episode: Episode, shots: StoryShot[]): void {
   const kept = new Set(shots.map(({ id }) => id))
   const out = episode.story.shots.filter(({ id }) => !kept.has(id))
   const gone = new Set(out.map(({ id }) => id))
-  const cards = allCardsOf(nodes, gone)
-  const made = cards.flatMap((card) => readImage(card)?.results ?? [])
-  const said = {
-    voices: new Set(made.flatMap((result) => (kindOf(result) === 'audio' ? result.asset : []))),
-    words: new Set(out.flatMap(({ sound }) => linesOf(sound).map(({ words }) => words))),
-  }
-  const cuts = cutsWithout(tx.document, episode, gone, said)
-  const ids = new Set(cards.map(({ id }) => id))
+  const doc = tx.document
+  const cuts = cutsWithout(doc, episode, gone, (cut) => cutWithout(doc, cut, out))
+  const ids = new Set(allCardsOf(nodes, gone).map(({ id }) => id))
   for (const { id, from, to } of Object.values(edges)) if (ids.has(from.node) || ids.has(to.node)) tx.remove('edges', id)
   for (const id of ids) tx.remove('nodes', id)
   editEpisode(tx, episode, { story: { ...episode.story, shots }, shots: episode.shots.filter(({ id }) => !gone.has(id)), cuts })
@@ -192,8 +189,8 @@ const replaceShots = defineCommand({
 })
 
 /**
- * Joins the shot after `shot` to it, with its cards, their lines and what it is bound to. The film goes on showing what
- * `shot` showed, and has no clip of the other any more.
+ * Joins the shot after `shot` to it, with its cards, their lines, what it is bound to and what is heard over it. The film goes
+ * on showing what `shot` showed, and has no clip of the other any more, unless that is the only one of the two it has.
  */
 const joinNext = defineCommand({
   id: 'shot.join',
@@ -211,7 +208,7 @@ const joinNext = defineCommand({
     const { card: nextNamed } = shotIn(tx, next.id)
     const shows = (id: string, card: string | undefined) =>
       cardsOf(doc.nodes, id).some((one) => one.id === card) ? card : shotShows(doc, id)?.card
-    const cuts = cutsWithout(doc, episode, new Set([next.id]), { voices: new Set(), words: new Set() })
+    const cuts = cutsWithout(doc, episode, new Set([next.id]), (cut) => withJoined(cut, first.id, next.id))
     const seen = cardsOf(doc.nodes, next.id).map(({ id }) => id)
     const cards = allCardsOf(doc.nodes, new Set([next.id])).toSorted((a, b) => seen.indexOf(a.id) - seen.indexOf(b.id))
     let since = latestSince(doc)

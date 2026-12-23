@@ -1,3 +1,4 @@
+import type { NodeRecord } from '@picreation/core'
 import { thumbUrl, type Session } from '@picreation/kernel/shared/api'
 import { filmEdit, filmPlace, openFilm, readFilm, type Episode, type Film, type FilmEdit } from '@picreation/kernel/shared/film'
 import { storedCut } from '@picreation/kernel/shared/followCut'
@@ -489,7 +490,7 @@ it('supports list/grid/strip layouts, direct prose edits without requiring shot 
 
 describe('beside a cut somebody has edited', () => {
   /** A board of two shots, opened at one, whose cut has the first in one clip of 2 s and the second in two. */
-  const edited = (focusShot = 's1') => {
+  const edited = (focusShot = 's1', { voice = false } = {}) => {
     const shots = ['s1', 's2'].map((id) => ({ ...makeShot({ duration: '5s' }), id }))
     draftHarness.initial = { title: '', script: '', shots }
     const clips = [
@@ -497,9 +498,18 @@ describe('beside a cut somebody has edited', () => {
       { id: 'b', frames: 30 },
       { id: 'c', frames: 42 },
     ].map((clip, i) => ({ ...makePicture(24), ...clip, shotId: i ? 's2' : 's1' }))
-    const cuts = [storedCut({ ...emptyCut('cut-1'), clips })]
+    const source = { asset: `${'c'.repeat(64)}.wav`, kind: 'audio' as const, name: '船要开了', duration: 1 }
+    const sound = { id: 'voice', start: 60, frames: 24, track: 'dialogue' as const, source, inFrame: 0, volume: 1, fadeIn: 0, fadeOut: 0 }
+    const heard = { sounds: [sound], captions: [{ id: 'said', start: 60, frames: 24, text: '船要开了', soundId: 'voice' }] }
+    const cuts = [storedCut({ ...emptyCut('cut-1'), clips, ...(voice && heard) })]
     const { nodes } = savedStoryDocument('', '', { story: { title: '', script: '', shots }, cuts })
-    const store = storyStore({ document: { nodes: { ...nodes, one: pictureNode('one', '镜头 1', asset('a'), 's1') }, edges: {} } })
+    const cards: Record<string, NodeRecord> = { one: pictureNode('one', '镜头 1', asset('a'), 's1') }
+    if (voice) {
+      const { params, ...node } = pictureNode('two', '镜头 2', source.asset, 's2')
+      const result = { kind: 'audio', asset: source.asset, width: 512, height: 128, duration: 1 }
+      cards['two'] = { ...node, params: { ...params, results: [result], current: 0 } }
+    }
+    const store = storyStore({ document: { nodes: { ...nodes, ...cards }, edges: {} } })
     store.set({ workspace: 'board', focusShot })
     return { execute: takeCommands(), shown: mount(<StoryEditor store={store} mode="board" />) }
   }
@@ -532,6 +542,21 @@ describe('beside a cut somebody has edited', () => {
     const { shown } = edited()
     await shown.click('删除镜头')
     expect(shown.text()).toContain('删除镜头 1，同时删除 1 张卡片和 1 个剪辑片段？')
+  })
+
+  it('says of the voice and the captions of a shot that they go with it', async () => {
+    const { shown } = edited('s2', { voice: true })
+    await shown.click('删除镜头')
+    expect(shown.text()).toContain('删除镜头 2，同时删除 1 张卡片、2 个剪辑片段、1 段声音和 1 条字幕？')
+  })
+
+  it('asks before it joins two shots that are both in the cut, naming the clips that go, and not what stays to be heard', async () => {
+    const { execute, shown } = edited('s1', { voice: true })
+    await shown.click('合并下一镜')
+    expect(execute).not.toHaveBeenCalled()
+    expect(shown.text()).toContain('合并镜头 1 和 2，同时删除 2 个剪辑片段？')
+    await shown.click('合并')
+    expect(execute).toHaveBeenCalledExactlyOnceWith({ command: 'shot.join', args: { shot: 's1' } })
   })
 })
 

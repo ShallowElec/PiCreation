@@ -409,6 +409,37 @@ export function withFrames(cut: Cut, id: string, frames: number): Cut {
   return settled(carrying(before, index, { ...longer, inFrame: inPointIn(longer, clip.source, cut.fps) }, 0))
 }
 
+/**
+ * `cut` once the shot `next` is one with `first`, which was before it. What is heard and written over the clips of `next` goes to
+ * the last clip of `first`, behind what that has. The clip gets as long as this needs, and at most as long as they were together.
+ * Where no clip of `first` plays, those of `next` are the joined shot's, and go on playing what they do.
+ */
+export function withJoined(cut: Cut, first: string, next: string): Cut {
+  const gone = new Set(cut.clips.flatMap(({ id, shotId }) => (shotId === next ? id : [])))
+  if (!gone.size) return cut
+  const others = cut.clips.filter(({ id }) => !gone.has(id))
+  const on = others.findLast(({ shotId, excluded }) => shotId === first && !excluded)
+  if (!on) {
+    const keeping = ({ follows, ...clip }: FilmClip) => ({ ...clip, ...(follows && !clip.source && { follows }), shotId: first })
+    return { ...cut, clips: cut.clips.map((clip) => (gone.has(clip.id) ? keeping(clip) : clip)) }
+  }
+  const behind = cut.clips.filter(({ id }) => gone.has(id))
+  const before = settled({ ...settled(cut), clips: others.toSpliced(others.indexOf(on) + 1, 0, ...behind) })
+  const { clips, sounds, captions } = laidOut(before)
+  const { start } = clips.get(on.id)!
+  const over = [...clips.values()].filter(({ id, excluded }) => gone.has(id) && !excluded)
+  const moving = [...sounds.values(), ...captions.values()].filter(
+    ({ item, played }) => played && over.some(({ id }) => typeof item.start !== 'number' && item.start[0] === id),
+  )
+  const linked = moving.flatMap(({ item: { id, start } }) => (tied(start) ? id : []))
+  const most = over.reduce((frames, clip) => frames + clip.frames, on.frames)
+  const frames = Math.min(most, Math.max(on.frames, ...moving.map(({ drawn }) => endOf(drawn) - start)))
+  const free = linked.reduce((cut, sound) => applied(cut, { type: 'unlinkSound', sound }), before)
+  const longer = over.reduce((cut, clip) => moved(cut, clip.id, (n) => [on.id, clip.start - start + n]), withFrames(free, on.id, frames))
+  const joined = settled(withoutClips(longer, gone))
+  return settled(linked.reduce((cut, sound) => applied(cut, { type: 'linkSound', sound, clip: on.id }), joined))
+}
+
 /** Applies one non-destructive, frame-accurate editorial operation. */
 export function editCut(cut: Cut, action: EditAction): Cut {
   const before = settled(cut)

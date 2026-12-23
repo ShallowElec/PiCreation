@@ -4,15 +4,15 @@
  * another until somebody edits it. `followCut` leads from what is stored to what is seen, `storedCut` back.
  */
 import { equal, type ProjectDocument } from '@picreation/core'
+import { withoutShots } from './editCut'
 import { FIRST_CUT, type Episode } from './film'
-import type { Offering } from './image'
-import { shotLength } from './shotLength'
+import { kindOf, NOTHING_OFFERED, readImage, type Offering } from './image'
+import { linesOf, shotLength } from './shotLength'
 import { shotAt } from './shotPlaces'
-import { shotShows } from './shots'
+import { allCardsOf, shotShows } from './shots'
 import type { StoryShot } from './story'
 import {
   boardClips,
-  emptyCut,
   framesLeft,
   inPointIn,
   settled,
@@ -25,13 +25,12 @@ import {
 } from './timeline'
 
 /**
- * Whether nobody has edited `cut` yet: its record holds nothing but the shots it took. Its name, its size and its frame rate
+ * Whether nobody has edited `cut` yet: it holds nothing but the shots it took. Its name, its size and which tracks are heard
  * may be set all the same. Only the cut an episode starts with follows the storyboard; one saved beside it is a list of its own.
  */
-export function unedited(cut: StoredCut): boolean {
-  if (cut.id !== FIRST_CUT) return false
-  const { id, name, fps, width, height, board } = cut
-  return equal(cut, { ...emptyCut(id, name), fps, width, height, ...(board && { board }), clips: boardClips(board ?? []) })
+export function unedited({ id, edited, board = [], clips, sounds, captions, locked }: StoredCut): boolean {
+  if (id !== FIRST_CUT || edited || sounds.length || captions.length || locked.length) return false
+  return equal(clips, boardClips(board))
 }
 
 /** For how many frames `shot` is in a cut that takes it. As long as its video, it is not a frame longer that the file lacks. */
@@ -62,7 +61,7 @@ export function followCut(doc: ProjectDocument, episode: Pick<Episode, 'story'>,
     ? episode.story.shots.map((shot) => ({ id: shot.id, frames: framesOf(doc, shot, offering, fps) }))
     : undefined
   const clips = (board ? boardClips(board) : stored.clips).map((clip) => clipOf(doc, clip, fps))
-  const cut: Cut = { ...stored, ...(board?.length && { board }), clips }
+  const cut: Cut = { ...stored, ...(board && { follows: true, ...(board.length && { board }) }), clips }
   const known = last.get(stored)
   if (known && equal(known, cut)) return known
   last.set(stored, cut)
@@ -70,8 +69,15 @@ export function followCut(doc: ProjectDocument, episode: Pick<Episode, 'story'>,
 }
 
 /** `cut` as the project holds it, after an edit: without what only followed the shots, and with every start where it belongs. */
-export function storedCut(cut: Cut): StoredCut {
-  return { ...settled(cut), clips: cut.clips.map((clip) => storedClip(clip, cut.fps)) }
+export function storedCut({ follows, ...cut }: Cut): StoredCut {
+  const stored = { ...settled(cut), clips: cut.clips.map((clip) => storedClip(clip, cut.fps)) }
+  const returned = !follows && cut.id === FIRST_CUT && cut.board && equal(stored.clips, boardClips(cut.board))
+  return returned ? { ...stored, edited: true } : stored
+}
+
+/** `cut`, the one an episode starts with, as before anybody edited it: it has the storyboard's shots and nothing else. */
+export function followAgain({ board: _board, edited: _edited, ...cut }: StoredCut): StoredCut {
+  return { ...cut, clips: [], sounds: [], captions: [], locked: [] }
 }
 
 function storedClip({ follows, ...clip }: FilmClip, fps: number): StoredClip {
@@ -181,9 +187,30 @@ export function clipsInCut(doc: ProjectDocument, id: string): readonly StoredCli
   return clips ? (clips.get(id) ?? []) : undefined
 }
 
-/** How many clips of `shots` go with them from the cuts of `episode`: one nobody has edited holds none of its own. */
-export const clipsOf = ({ cuts }: Pick<Episode, 'cuts'>, shots: ReadonlySet<string>): number =>
-  cuts.flatMap((cut) => (unedited(cut) ? [] : cut.clips.filter(({ shotId }) => shotId !== undefined && shots.has(shotId)))).length
+/** `cut` without `shots`: without their clips, and without what is said in them, wherever that lies. */
+export function cutWithout(doc: ProjectDocument, cut: Cut, shots: readonly StoryShot[]): Cut {
+  const ids = new Set(shots.map(({ id }) => id))
+  const made = allCardsOf(doc.nodes, ids).flatMap((card) => readImage(card)?.results ?? [])
+  return withoutShots(cut, ids, {
+    voices: new Set(made.flatMap((result) => (kindOf(result) === 'audio' ? result.asset : []))),
+    words: new Set(shots.flatMap(({ sound }) => linesOf(sound).map(({ words }) => words))),
+  })
+}
+
+/** How much `change` takes out of the cuts of `episode` that somebody has edited, for the question before it. */
+export function takenOut(
+  doc: ProjectDocument,
+  episode: Episode,
+  change: (cut: Cut) => Cut,
+): Record<'clips' | 'sounds' | 'captions', number> {
+  const cuts = episode.cuts.flatMap((stored) => (unedited(stored) ? [] : followCut(doc, episode, stored, NOTHING_OFFERED)))
+  const out = (list: 'clips' | 'sounds' | 'captions') =>
+    cuts.reduce((sum, cut) => {
+      const left = new Set(change(cut)[list].map(({ id }) => id))
+      return sum + cut[list].filter(({ id }) => !left.has(id)).length
+    }, 0)
+  return { clips: out('clips'), sounds: out('sounds'), captions: out('captions') }
+}
 
 /** How long a shot runs in the film, which is what the storyboard shows. */
 export interface ShotRuns {

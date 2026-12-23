@@ -1,8 +1,8 @@
 import { equal } from '@picreation/core'
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { editCut, type EditAction } from '@picreation/kernel/shared/editCut'
-import { activeCut, activeEpisode, filmId, replaceEpisode, reviewFrame, type Episode } from '@picreation/kernel/shared/film'
-import { boardOf, followCut, storedCut, takeShots } from '@picreation/kernel/shared/followCut'
+import { activeCut, activeEpisode, FIRST_CUT, filmId, replaceEpisode, reviewFrame, type Episode } from '@picreation/kernel/shared/film'
+import { boardOf, followAgain, followCut, storedCut, takeShots } from '@picreation/kernel/shared/followCut'
 import { shotVersions } from '@picreation/kernel/shared/shots'
 import {
   framesLeft,
@@ -20,6 +20,7 @@ import {
 } from '@picreation/kernel/shared/timeline'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type DragEvent } from 'react'
 import { api, randomId } from '../bridge'
+import { IconMenu, MenuAction } from '../canvas/controls'
 import { PanelButton } from '../chrome/PanelButton'
 import { SidePanel } from '../chrome/SidePanel'
 import * as icon from '../icons'
@@ -28,6 +29,7 @@ import { goTo } from '../pages'
 import { openPanel, usePanel } from '../panels'
 import { chooseShot, holds, useStore, type Store } from '../store'
 import { toast } from '../toast'
+import { Chip } from '../ui/labels'
 import { Ring } from '../ui/meters'
 import { changeRate, makePicture, timecode } from './assemble'
 import { ExportDialog, OTHERS_EXPORT } from './ExportDialog'
@@ -192,9 +194,10 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   }, [store, key, frame])
   useEffect(() => {
     pause()
-    setFrame((f) => Math.min(f, length))
     setMarkers({})
-  }, [length, cut.id, key, pause])
+  }, [cut.id, cut.fps, key, pause])
+  // A cut that gets longer or shorter as a video arrives plays on.
+  useEffect(() => setFrame((f) => Math.min(f, length)), [length])
   useEffect(() => {
     if (!reverse) return
     let request = 0
@@ -385,7 +388,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   }
   const addCaption = () => {
     const start = markers.start ?? frame
-    const end = markers.end ?? Math.min(start + cut.fps * 2, length)
+    const end = Math.min(markers.end ?? start + cut.fps * 2, length)
     if (start >= end || cut.locked.includes('captions')) {
       toast(cut.locked.includes('captions') ? '字幕轨已锁定' : '请在画面范围内添加字幕')
       return
@@ -485,10 +488,26 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
             </option>
           ))}
         </select>
+        {cut.follows && length > 0 && <Chip tip="画面按分镜排列，编辑后不再跟随">跟随分镜</Chip>}
         {!readOnly && (
           <button type="button" className="film-tool" aria-label="另存版本" data-tip="另存版本" onClick={saveAs}>
             <icon.Copy />
           </button>
+        )}
+        {!readOnly && cut.id === FIRST_CUT && !cut.follows && story.shots.length > 0 && (
+          <IconMenu label="更多" icon={<icon.More />}>
+            {(close) => (
+              <MenuAction
+                icon={<icon.Shots />}
+                label="重新跟随分镜"
+                {...(cut.locked.length > 0 && { disabled: '先解锁所有轨道' })}
+                onPick={() => {
+                  close()
+                  void changeEpisode({ ...episode, cuts: episode.cuts.map((c) => (c === stored ? followAgain(c) : c)) })
+                }}
+              />
+            )}
+          </IconMenu>
         )}
         {board.lacking.length > 0 && length > 0 && !readOnly && (
           <button type="button" className="film-tool" onClick={() => assemble(board.lacking)}>

@@ -7,7 +7,8 @@ import type { ProjectDocument } from '@picreation/core'
 import { activeEpisode, filmId, openFilm, readFilm, type FilmEdit, type OpenFilm } from '@picreation/kernel/shared/film'
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import { kindOf, readImage, shownResult, stillOf } from '@picreation/kernel/shared/image'
-import { clipsOf, shotRuns } from '@picreation/kernel/shared/followCut'
+import { withJoined } from '@picreation/kernel/shared/editCut'
+import { cutWithout, shotRuns, takenOut } from '@picreation/kernel/shared/followCut'
 import { canMergeShots } from '@picreation/kernel/shared/joinShots'
 import { readSeconds, shotLength, withLength } from '@picreation/kernel/shared/shotLength'
 import { allCardsOf, shotShows, type Version } from '@picreation/kernel/shared/shots'
@@ -558,16 +559,22 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       setLocalError(checked.reason)
       return
     }
-    void editShots('shot.join', { shot: id })
+    const run = () => void editShots('shot.join', { shot: id })
+    const lost = alsoGone(0, (cut) => withJoined(cut, current.id, next.id))
+    if (!lost) return run()
+    const numbers = `${shotDisplayNumber(current, index)} 和 ${shotDisplayNumber(next, index + 1)}`
+    setPendingConfirm({ text: `合并镜头 ${numbers}${lost}？`, actionLabel: '合并', danger: true, run })
   }
 
-  /** What leaves the project with `shots` besides them, for the question before. */
-  const goesWith = (shots: readonly StoryShot[]) => {
-    const ids = new Set(shots.map(({ id }) => id))
-    const [cards, clips] = [allCardsOf(doc.nodes, ids).length, clipsOf(episode, ids)]
-    const gone = [...(cards ? [`${cards} 张卡片`] : []), ...(clips ? [`${clips} 个剪辑片段`] : [])]
-    return gone.length ? `，同时删除 ${gone.join('和 ')}` : ''
+  /** What is deleted besides, for the question before: `cards`, and what `change` takes out of the cuts. */
+  const alsoGone = (cards: number, change: Parameters<typeof takenOut>[2]) => {
+    const { clips, sounds, captions } = takenOut(doc, episode, change)
+    const gone = Object.entries({ 张卡片: cards, 个剪辑片段: clips, 段声音: sounds, 条字幕: captions })
+    const said = gone.flatMap(([what, count]) => (count ? `${count} ${what}` : []))
+    return said.length ? `，同时删除 ${said.join('、').replace(/、([^、]+)$/, '和 $1')}` : ''
   }
+  const goesWith = (shots: readonly StoryShot[]) =>
+    alsoGone(allCardsOf(doc.nodes, new Set(shots.map(({ id }) => id))).length, (cut) => cutWithout(doc, cut, shots))
 
   const removeShot = (shot: StoryShot, index: number) => {
     if (!mayEdit || busy) return
