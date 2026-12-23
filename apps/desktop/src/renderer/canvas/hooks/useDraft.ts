@@ -18,7 +18,7 @@ import {
 import { composePrompt, readText, replacesOwn, TEXT_OUT } from '@picreation/kernel/shared/text'
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
 import * as act from '../../actions'
-import { api, randomId } from '../../bridge'
+import { randomId } from '../../bridge'
 import { mayContinue } from '../../chrome/queue'
 import { modelName } from '../../labels'
 import { covered } from '../../modal'
