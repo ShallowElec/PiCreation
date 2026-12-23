@@ -40,14 +40,34 @@ it.each([
   // Values a name says are secret.
   ['{"api_key": "sk-123", "token=abc"}', '{"api_key": "••••", "token=••••"}'],
   ['authToken=ghi, "refreshToken": "def", HF_TOKEN=abc', 'authToken=••••, "refreshToken": "••••", HF_TOKEN=••••'],
-  ["password='p w d', x-api-key: jkl", "password='••••', x-api-key: ••••"],
+  ["password='p w d', x-api-key: jkl456", "password='••••', x-api-key: ••••"],
+  ['{"api_key": "abc\\"def", "a": 1}', '{"api_key": "••••", "a": 1}'],
+  // What follows such a name in a sentence is none.
+  ['Missing token: set HF_TOKEN', 'Missing token: set HF_TOKEN'],
+  ['EOS token: 2, max_length: 77', 'EOS token: 2, max_length: 77'],
+  ['Invalid HTTP Authorization: Expected "Key <key>", top up', 'Invalid HTTP Authorization: Expected "Key <key>", top up'],
+  ['Invalid cookie: sign in again', 'Invalid cookie: sign in again'],
+  // Who is at the computer, and in whose home folder.
+  ['USER=ann LOGNAME=ann python main.py', 'USER=•••• LOGNAME=•••• python main.py'],
+  ['ann@gpu01: Permission denied, ann@10.0.0.5:/x', '••••@gpu01: Permission denied, ••••@10.0.0.5:/x'],
+  ['npm warn deprecated glob@7.2.3: use 9, sd@sha256:0f3c', 'npm warn deprecated glob@7.2.3: use 9, sd@sha256:0f3c'],
   // Keys on their own, by how they start.
   ['Invalid token hf_AbCdEfGhIjKlMnOpQr passed', 'Invalid token •••• passed'],
   ['Incorrect API key provided: sk-proj-abc123. See', 'Incorrect API key provided: ••••. See'],
   ['the tokenizer’s max_token length is 77', 'the tokenizer’s max_token length is 77'],
   ['hf_hub_download and sk-learn need pip', 'hf_hub_download and sk-learn need pip'],
+  // Its limits: what nothing marks as a secret, or a sentence might as well say.
+  ['password is hunter2, pwd=hunter2', 'password is hunter2, pwd=hunter2'],
+  ["auth=('ann', 'pw'), password: correcthorse", "auth=('ann', 'pw'), password: correcthorse"],
 ])('shows %j as %j', (said, shown) => {
   expect(shownSaid(said, [homedir(), '/data/kernel'])).toBe(shown)
+})
+
+it('shows what is shown already as it is', () => {
+  const said = `GET https://ann:pw@a.example.com/b?c=1 from ann@gpu01: 401, token=abc, Authorization: Basic YTpi, ${homedir()}/x.png`
+  const shown = shownSaid(said, [homedir()])
+  expect(shown).not.toBe(said)
+  expect(shownSaid(shown, [homedir()])).toBe(shown)
 })
 
 it.each([
@@ -56,6 +76,9 @@ it.each([
   ['X-Amz-', undefined],
   ['eyJ', undefined],
   ['?a=', '?…'],
+  ['cookie:', 'cookie:••••'],
+  ['token: ', undefined],
+  ['ann@', undefined],
 ])('shows a line of %j 60 000 times over without stalling', (part, shown) => {
   const said = part.repeat(60_000)
   expect(shownSaid(said, [])).toBe(shown ?? said)

@@ -48,6 +48,8 @@ it.each([
   ["Permission denied: '/home/zhangsan'", "Permission denied: '<folder>'"],
   ['could not create /Users/zhangsan/ (disk full)', 'could not create <folder> (disk full)'],
   ["Access is denied: 'C:\\\\Users\\\\Zhang San'", "Access is denied: '<folder>'"],
+  ["cannot list /mnt/c/Users/zhangsan or '/mnt/c/Users/Zhang San'", "cannot list <folder> or '<folder>'"],
+  ['cannot list /mnt/c/Users/张三', 'cannot list <folder>'],
   ['cannot open C:\\Users\\Zhang San: access denied', 'cannot open <folder>: access denied'],
   ['cannot open C:\\Users\\Zhang San\\x.png', 'cannot open x.png'],
   // A folder's name with a space, which nothing but the path going on tells.
@@ -60,6 +62,9 @@ it.each([
   // Its limits: a folder with a space and no file in it, and the words before a later file.
   ['cannot list /run/media/zhang san/disk', 'cannot list zhang san/disk'],
   ['searched /data/models and loras/x.safetensors', 'searched x.safetensors'],
+  // And a Windows folder at a drive's top, or a home in lower case with a space.
+  ["cannot list 'E:\\Zhang San'", "cannot list 'Zhang San'"],
+  ['C:\\Users\\zhang san is not accessible', '<folder> san is not accessible'],
   // A share.
   ['open file://nas/ann/x.png', 'open x.png'],
   ['//nas/ann/models/x.gguf not found', 'x.gguf not found'],

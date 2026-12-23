@@ -33,13 +33,17 @@ const SPACED = String.raw`${WORD}(?: ${WORD}){1,3}/(?:${WORD}(?: ${WORD}){0,3}/)
  */
 const PATH = String.raw`${PATH_START}(?:(?:file://[\w.-]*)?~?/(?!/)|(?<!:)//(?=[\w.-]+/))(?:(?:${NAMED}*/)+(?:${SPACED})?)?${ASCII_NAMED}*`
 
+/** Where home folders are, on a drive of Windows too as WSL names it. */
+const HOMES = String.raw`/(?:home|(?:mnt/[A-Za-z]/)?Users)`
 /** A home folder named itself, whose name is its owner's: in quotes, where it may hold spaces. */
-const QUOTED_HOME = String.raw`(["'])(?:[A-Za-z]:[\\/]+Users[\\/]+|/(?:home|Users)/)[^"'\\/\n]+[\\/]*\1`
+const QUOTED_HOME = String.raw`(["'])(?:[A-Za-z]:[\\/]+Users[\\/]+|${HOMES}/)[^"'\\/\n]+[\\/]*\1`
 /** One on Windows without quotes: its first word and those after it that start as a name does. */
 const WINDOWS_HOME = String.raw`(?<![A-Za-z0-9])(?:file:/{2,3})?[A-Za-z]:[\\/]+Users[\\/]+(?=(?<name>[^\\/:*?|<>${ENDS}${WIDE_PUNCTUATION}]+(?: [A-Z][^\\/:*?|<>${ENDS}${WIDE_PUNCTUATION}]*)*))\k<name>(?![^\\/:*?"'<>|\r\n${WIDE_PUNCTUATION}]*[\\/]+[^${ENDS}${WIDE_PUNCTUATION}])[\\/]*`
 /** One elsewhere whose name starts in another script than ASCII, which `PATH` leaves outside it. */
-const OTHER_HOME = String.raw`${PATH_START}(?:file://)?/(?:home|Users)/(?=[^\x00-\x7F])${NAMED}+(?!/*${NAMED})/*`
+const OTHER_HOME = String.raw`${PATH_START}(?:file://)?${HOMES}/(?=[^\x00-\x7F])${NAMED}+(?!/*${NAMED})/*`
 const HOME = new RegExp(`${QUOTED_HOME}|${WINDOWS_HOME}|${OTHER_HOME}`, 'g')
+/** A whole path that is a home folder or a share itself. */
+const HOME_OR_SHARE = new RegExp(`^(?:${HOMES}|//[^/]+)/+[^/]+$`)
 /**
  * The folders of a Windows path, up to its last part: a drive's or a share's, `C:\\…` in Python's quotes too. A `:` or a
  * quote ends them, so a folder's name may hold spaces, as `C:\Users\Li Wei\` does; before a `/`, which stands between
@@ -118,7 +122,7 @@ export function pathCutter(folders: readonly string[]): (text: string) => string
       const parts = bare.split('/').filter((part) => part !== '' && part !== '~')
       // A path whose last part is in another script, as in `/data/模型`, ends at the `/` before it; that part stays.
       if (run.endsWith('/') && parts.length > 0 && OTHER_SCRIPT.test(named.charAt(at + run.length))) return ''
-      if (known.includes(bare) || (parts.length === 2 && /^\/(?:\/|(?:home|Users)\/)/.test(bare))) return A_FOLDER + after
+      if (known.includes(bare) || HOME_OR_SHARE.test(bare)) return A_FOLDER + after
       return parts.length < 2 ? run : parts.at(-1) + after
     })
   }
