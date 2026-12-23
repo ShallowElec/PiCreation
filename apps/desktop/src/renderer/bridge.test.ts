@@ -161,6 +161,18 @@ const partOf = (url: string) =>
 const lostConnection = () => Promise.reject(new TypeError('network error'))
 const timedOut = () => Promise.resolve(new Response('<html>A timeout occurred</html>', { status: 524 }))
 
+it.each<[string, () => Promise<Response>, number]>([
+  ['the kernel refuses at once', () => Promise.resolve(Response.json(STARTING, { status: 503 })), 0],
+  ['that gets no answer after a second, by when a page that was being left is gone', lostConnection, 1000],
+])('fails a call %s', async (_, answer, after) => {
+  vi.useFakeTimers()
+  vi.stubGlobal('fetch', answer)
+  const asked = Date.now()
+  const failed = api.newProject().catch(() => Date.now() - asked)
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(await failed).toBe(after)
+})
+
 it.each([
   [
     'on a server in parts, again from the part the gateway lacks after a request failed',

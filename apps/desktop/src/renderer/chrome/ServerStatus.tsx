@@ -20,7 +20,7 @@ export function ServerStatus({ store }: { store: Store }) {
     </>
   )
   return (
-    <div className="billing-pill server-status" role="status">
+    <div className="billing-pill" role="status">
       {owner ? (
         <button className="billing-pill-main" data-tip={`${tip}。在「服务器」中查看`} onClick={() => jump(store, placeAt('server'))}>
           {shown}

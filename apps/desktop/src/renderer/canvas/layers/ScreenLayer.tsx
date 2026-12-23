@@ -1,5 +1,4 @@
 import { Activity, type RefObject } from 'react'
-import { FirstRun } from '../../firstRun/FirstRun'
 import { ZoomCluster } from '../../chrome/ViewMenu'
 import { holds, useStore, type Store } from '../../store'
 import { toScreen, type Point, type Rect } from '../camera'
@@ -19,15 +18,14 @@ import { mapShown, type MapFrame, type MapPicture } from '../minimapModel'
 import { Mount } from '../Mount'
 import type { Navigation } from '../navigation'
 import { ReviewView } from '../ReviewView'
-import { Starters } from '../Starters'
-import { starterRows, type AddRow } from '../addRows'
+import { Starters, type Starting } from '../Starters'
 import type { ReviewState } from '../hooks/useReview'
 import { useView, type View } from '../view'
 
 /**
  * What is drawn flat on the window over the world: the minimap in its corner, over the zoom pill, the page of the
- * picture open, and on the stage comparing or reviewing, the selection box, the first-run constellation and the empty
- * canvas's starters. Each of the three places is a mount of its own.
+ * picture open, and on the stage comparing or reviewing, the selection box and what an empty canvas starts with. Each of
+ * the three places is a mount of its own.
  */
 export function ScreenLayer({
   store,
@@ -51,16 +49,13 @@ export function ScreenLayer({
   rectOf,
   marquee,
   marqueeRef,
-  onboarding,
-  onboardingDone,
-  onFirstPicture,
-  starters,
+  starting,
 }: {
   store: Store
   view: View
-  /** The canvas has no pictures. */
+  /** The canvas holds nothing. */
   empty: boolean
-  /** A new picture is being written. */
+  /** A new picture is being written, or made. */
   drafting: boolean
   navigation: Navigation
   /** The corner may hold the minimap, open or folded: not while the library shows, nor on a phone's small screen. */
@@ -83,11 +78,8 @@ export function ScreenLayer({
   marquee: { start: Point; now: Point } | null
   /** The box's element, which the pointer's moves size directly (usePointerGestures). */
   marqueeRef: RefObject<HTMLDivElement | null>
-  onboarding: boolean | null
-  onboardingDone(): void
-  onFirstPicture(): void
-  /** What the empty canvas's starters add, as the add panel's rows; and the add panel, opened at `at` on screen. */
-  starters: { pick(row: AddRow): void; add(at: Point): void; story(at: Point): void }
+  /** What an empty canvas starts with (Starters). */
+  starting: Starting
 }) {
   const folded = useStore(store, (s) => s.inspectorFolded)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
@@ -146,22 +138,13 @@ export function ScreenLayer({
           />
         )}
         {box && <div ref={marqueeRef} className="marquee" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />}
-        {onboarding && (
+        {/* Steps aside for a new picture, and is as it was once that goes without being made. */}
+        {empty && (
           <Activity mode={drafting ? 'hidden' : 'visible'}>
-            <FirstRun
-              store={store}
-              onDone={onboardingDone}
-              onFirstPicture={onFirstPicture}
-              onImport={() => {
-                const row = starterRows(store.state).find((candidate) => candidate.action.do === 'import')
-                if (row) starters.pick(row)
-              }}
-            />
+            <div className="start-room">
+              <Starters store={store} {...starting} />
+            </div>
           </Activity>
-        )}
-        {/* Not while it is unknown whether the map shows instead, which would come up in their place a moment later. */}
-        {empty && !drafting && onboarding === false && (
-          <Starters store={store} pick={starters.pick} add={starters.add} story={starters.story} />
         )}
       </Mount>
     </>

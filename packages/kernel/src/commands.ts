@@ -1,11 +1,10 @@
 /** Commands the app adds to the core's: edits to pictures, and edits of several records that undo as one step. */
-import { CommandError, defineCommand, equal, removeAt, type Transaction } from '@picreation/core'
+import { CommandError, defineCommand, equal, removeAt, type ProjectDocument, type Transaction } from '@picreation/core'
 import { stepTitles, type EditStepContribution } from '@picreation/plugin-api'
 import { z } from 'zod'
+import { filmName, filmPlace, filmTypeNames, readFilm, type FilmEdit } from './shared/film'
 import { readFrame } from './shared/frame'
-import { STORY, storySchema } from './shared/story'
-import { emptyFilm, filmSchema, openEpisode } from './shared/film'
-import { FILM } from './shared/nodeTypes'
+import { FILM_TYPES } from './shared/nodeTypes'
 import { PROMPT, readImage, stepChain, storedTextMode } from './shared/image'
 import { choicesOf, stepsOf, toolSchema, type Step } from './shared/steps'
 import { TEXT_MODES, TEXT_OUT, type TextMode } from './shared/text'
@@ -424,64 +423,45 @@ const arrange = defineCommand({
   },
 })
 
-function writeRecord(tx: Transaction, id: typeof STORY | typeof FILM, params: Record<string, unknown>) {
-  const node = tx.document.nodes[id]
-  if (!node) tx.add('nodes', { id, type: id, position: { x: 0, y: 0 }, params })
-  else {
-    if (node.type !== id) throw new CommandError('保存失败，项目中有同名记录')
-    tx.put('nodes', { ...node, params })
-  }
+/** What an edit of a film changed, as its undo step's name: 编辑剧本, 编辑分镜, 编辑剪辑, 编辑设定. */
+function filmLabel({ put, remove }: FilmEdit, before: ProjectDocument): string {
+  const ids = [...put.map((record) => record.id), ...remove]
+  const type = FILM_TYPES.find((type) => ids.some((id) => filmPlace(id)?.type === type))!
+  if (type !== 'story') return `编辑${filmTypeNames[type]}`
+  const words = put.some(
+    ({ id, params }) =>
+      filmPlace(id)?.type === type && ['title', 'script'].some((key) => params[key] !== (before.nodes[id]?.params[key] ?? '')),
+  )
+  return words ? '编辑剧本' : '编辑分镜'
 }
 
-const saveStory = defineCommand({
-  id: 'story.save',
-  title: '编辑剧本与分镜',
-  effect: 'edit',
-  args: storySchema.extend({ episodeId: z.string().optional() }),
-  run(tx, { episodeId, ...draft }) {
-    const current = tx.document.nodes[FILM]?.params['activeEpisode'] ?? emptyFilm().activeEpisode
-    if (episodeId !== undefined && current !== episodeId) throw new CommandError('剧集已切换，请重新打开')
-    writeRecord(tx, STORY, draft)
-  },
-})
+const filmRecord = z.string().refine((id) => filmPlace(id) !== null, 'not the id of a film record')
 
+/** Stores and removes the records of a film an edit changed (`shared/film.ts` `filmEdit`), as one step. */
 const saveFilm = defineCommand({
   id: 'film.save',
   title: '编辑影片',
+  label: filmLabel,
   effect: 'edit',
-  args: z.strictObject({ film: filmSchema, story: storySchema.optional() }),
-  run(tx, { film, story }) {
-    const previous = tx.document.nodes[FILM]?.params['activeEpisode'] ?? emptyFilm().activeEpisode
-    if (film.activeEpisode !== previous) throw new CommandError('剧集已切换，请重新打开')
-    writeRecord(tx, FILM, film)
-    if (story) writeRecord(tx, STORY, story)
-  },
-})
-
-const switchEpisode = defineCommand({
-  id: 'film.switch',
-  title: '切换剧集',
-  effect: 'edit',
-  args: z.strictObject({ id: z.string().min(1).max(256), name: z.string().trim().min(1).max(128).optional() }),
-  run(tx, { id, name }) {
-    const film = filmSchema.parse(tx.document.nodes[FILM]?.params ?? emptyFilm())
-    const story = storySchema.parse(tx.document.nodes[STORY]?.params ?? { title: '', script: '', shots: [] })
-    let next
-    try {
-      next = openEpisode(film, story, id, name)
-    } catch (error) {
-      throw new CommandError(error instanceof Error ? error.message : '切换剧集失败')
+  args: z.strictObject({
+    put: z.array(z.strictObject({ id: filmRecord, params: z.record(z.string(), z.json()) })),
+    remove: z.array(filmRecord),
+  }),
+  run(tx, { put, remove }) {
+    const { nodes } = tx.document
+    const { unreadable } = readFilm(nodes)
+    for (const { id, params } of put) {
+      // Whoever sent this was shown none of what is stored there, and would lose it without knowing.
+      if (unreadable.includes(id)) throw new CommandError(`无法读取${filmName(nodes, id)}`)
+      tx.put('nodes', { ...(nodes[id] ?? { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 } }), params })
     }
-    writeRecord(tx, FILM, next.film)
-    writeRecord(tx, STORY, next.story)
+    for (const id of remove) tx.remove('nodes', id)
   },
 })
 
 /** The app's commands, which name changes of steps in the undo history by what `kindOf` says of their kinds. */
 export const appCommands = (kindOf: StepKindOf) => [
-  saveStory,
   saveFilm,
-  switchEpisode,
   setRecipe,
   setRecipes,
   setSteps(kindOf),

@@ -1,3 +1,4 @@
+import { createRef } from 'react'
 import { expect, it, vi } from 'vitest'
 import { mount } from './fakeDom'
 import { covered } from './modal'
@@ -141,6 +142,56 @@ it.each([
 ])('a key in an open menu moves the focus: %s', (_, key, at, to) => {
   const { element, focused } = menu(4, at)
   expect([moveInMenu(element, key), focused.row]).toEqual([true, to])
+})
+
+/** A menu open at a button, the focus in its field 名称, typed in, which Enter leaves; `told` hears what happens to each. */
+async function typing() {
+  const told: string[] = []
+  const field = createRef<HTMLInputElement>()
+  const button = {
+    querySelector: () => ({ focus: () => told.push('button focused') }),
+    contains: () => false,
+    getBoundingClientRect: () => box(0, 0, 0, 0),
+  }
+  const page = mount(
+    <Popover
+      anchor={{ current: button as unknown as HTMLElement }}
+      where={() => ({ x: 0, top: 0, height: 100 })}
+      className="menu"
+      close={() => told.push('closed')}
+    >
+      <input ref={field} aria-label="名称" onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
+    </Popover>,
+  )
+  const blur = () => {
+    told.push('field left')
+    Object.assign(document, { activeElement: document.body })
+  }
+  Object.assign(field.current!, { blur, matches: () => false })
+  Object.assign(field.current!.parentNode!, {
+    contains: (node: unknown) => node === field.current,
+    querySelectorAll: () => [field.current],
+  })
+  Object.assign(document, { activeElement: field.current })
+  await page.settle(() => onWindow.keydown?.forEach((listener) => listener({ key: 'a' })))
+  return { page, told }
+}
+
+it.each<[string, (page: ReturnType<typeof mount>) => Promise<void>, string[]]>([
+  ['a press outside, which leaves the focus to the page', (page) => page.tell('pointerdown', { target: document.body }), []],
+  ['Tab, which goes on from its button', (page) => page.fire('keydown', '名称', { key: 'Tab' }), ['button focused']],
+])('a menu closed by %s, has its field left first, which keeps what was typed', async (_, close, after) => {
+  const { page, told } = await typing()
+  await close(page)
+  page.show(null)
+  expect(told).toEqual(['field left', 'closed', ...after])
+})
+
+it('a menu that closes as its field lets go of the focus on Enter gives that back to its button, which the key does not press', async () => {
+  const { page, told } = await typing()
+  await page.fire('keydown', '名称', { key: 'Enter', preventDefault: () => told.push('key ended') })
+  page.show(null)
+  expect(told).toEqual(['field left', 'key ended', 'button focused'])
 })
 
 // The canvas still waits under an open menu to compare the pictures made with several models (canvas/awaiting.ts),

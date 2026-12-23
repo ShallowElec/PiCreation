@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { stun } from '../collaboration/trust'
 import type { PeerRoom, PeerUpdate } from '../shared/calls/collaboration'
 import { collaborationRoutes } from './collaboration'
@@ -118,6 +118,20 @@ it('ends every room that belongs to a disconnected desktop', async () => {
   await routes.disconnected('desktop')
 
   expect(fake.rooms.every((room) => room.leave.mock.calls.length === 1)).toBe(true)
+})
+
+it('waits no more than 5 s, as the kernel closes, for a service that does not answer', async () => {
+  const routes = serve()
+  await routes.handlers.peerHost('edit', caller)
+  fake.rooms[0]?.leave.mockReturnValue(new Promise(() => undefined))
+  vi.useFakeTimers()
+  onTestFinished(() => void vi.useRealTimers())
+
+  const closed = vi.fn()
+  void routes.close().then(closed)
+  await vi.advanceTimersByTimeAsync(5_000)
+
+  expect(closed).toHaveBeenCalledOnce()
 })
 
 it('closes a new invitation if the owner switches projects during address resolution', async () => {

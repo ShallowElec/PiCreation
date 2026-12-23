@@ -132,10 +132,11 @@ function gone(lock: string, holder: Holder | null, shared: boolean): boolean {
 
 /**
  * Makes this process the holder of lock file `lock` until the function returned is called; throws `Held` while
- * another holds it. `shared` is for a folder other machines may use too (see the top of this file).
+ * another holds it. `shared` is for a folder other machines may use too (see the top of this file), a project's, which
+ * has to be there: where it is gone, its disk not mounted say, one made here would stand in its place.
  */
 export async function takeLock(lock: string, shared: boolean): Promise<() => Promise<void>> {
-  await mkdir(dirname(lock), { recursive: true })
+  if (!shared) await mkdir(dirname(lock), { recursive: true })
   const text = await mine()
   const finished = `${lock}.${randomUUID()}`
   await writeFile(finished, text, { mode: 0o600 })

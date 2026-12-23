@@ -15,6 +15,7 @@ import type { Ledger } from './ledger'
 import type { RunOrigin } from './runs'
 import type { RunKind, RunState } from './shared/api'
 import type { AskAnswer, AskOrigin, AskRequest } from './shared/ask'
+import { onColab } from './shared/calls/colab'
 import { money, pastBudget, readImage, sumCosts, type Recipe } from './shared/image'
 import { KernelError } from './shared/rpc'
 import type { StepsRun } from './shared/steps'
@@ -200,9 +201,10 @@ interface Estimated {
   jobs: Map<string, Job | string>
 }
 
-/** What a weighing priced besides its total; nothing, for one that priced nothing. */
+/** What a weighing priced besides its total; `each` has every picture it lets start. */
 type Priced = Pick<Estimated, 'each' | 'more' | 'jobs'>
-const unpriced = (): Priced => ({ each: new Map(), more: [], jobs: new Map() })
+/** Of a request that is not weighed, which may start all its `nodes`. */
+const unpriced = (nodes: string[] = []): Priced => ({ each: new Map(nodes.map((node) => [node, []])), more: [], jobs: new Map() })
 
 /**
  * A request weighed: it may start, or the person is asked first. `adds` is what it was weighed at, none when it was not
@@ -267,9 +269,10 @@ export class SpendGate {
     const verdict = await this.#approve(session, request, allowance, (adds, { each, jobs }) => {
       // The person agreed to spend on the project they were shown, not on one opened while they were asked.
       if (this.#options.session() !== session) throw new KernelError('refused', `未${verb}：询问期间打开了另一个项目`)
+      // Not all of `request.nodes`: one queued or running was left out of the weighing, and may have ended since.
       if (request.kind === 'spend') outside = this.#spend(session, request, adds)
-      else if (request.kind === 'steps') for (const node of request.nodes) session.runSteps(node, origin, each.get(node) ?? [], request)
-      else session.generate(request.nodes, origin, each, jobs)
+      else if (request.kind === 'steps') for (const [node, cost] of each) session.runSteps(node, origin, cost, request)
+      else session.generate([...each.keys()], origin, each, jobs)
     })
     if (!verdict.ok) throw new KernelError('refused', verdict.reason)
     await outside
@@ -369,12 +372,12 @@ export class SpendGate {
 
   async #weigh(session: Spending, request: SpendRequest | OutsideSpend, allowance?: Allowance): Promise<Weighed> {
     // A free run spends nothing, as the run itself makes sure (`Spending.runSteps`), so there is nothing to weigh.
-    if (request.kind === 'steps' && request.free) return { ask: null, adds: [], ...unpriced() }
+    if (request.kind === 'steps' && request.free) return { ask: null, adds: [], ...unpriced(request.nodes) }
     const user = isPerson(request.actor)
     const account = whose(request)
     const budget = this.#options.budget(account)
     // With no budget the person is held to nothing, so nothing is checked: a check can take seconds.
-    if (user && !budget) return { ask: null, adds: [], ...unpriced() }
+    if (user && !budget) return { ask: null, adds: [], ...unpriced(request.kind === 'spend' ? [] : request.nodes) }
     const { own, each, more, jobs } = await this.#estimate(session, request)
     const adds = [...own, ...more]
     // A free run needs no grant either: weighed again once added, its pictures are still free.
@@ -386,7 +389,8 @@ export class SpendGate {
     // a question answered meanwhile moves its cost from held to under way, and read apart it would be in neither.
     // On a server, another person's runs and holds weigh on their budget, not this one's.
     const theirs = (of: string | undefined) => !this.#options.accountNeeded || of === account
-    const goingRuns = goingStates(session).filter(({ node }) => theirs(session.runs.origin(node)?.account))
+    // A task on Google Colab has no price, while its picture's own recipe, which the estimates below are of, may have one.
+    const goingRuns = goingStates(session).filter((r) => !onColab(r) && theirs(session.runs.origin(r.node)?.account))
     const goingNow = goingRuns.map((r) => r.node)
     const ours = goingNow.map((node) => session.runs.origin(node)?.actor === request.actor)
     const held = this.#held().filter((h) => theirs(h.account))
@@ -475,5 +479,5 @@ export class SpendGate {
 const whose = (request: Spender): string => request.account ?? OWNER
 
 /** The runs queued or running, each as the kind it is now. */
-const goingStates = (session: Spending): RunState[] => session.runs.states().filter((r) => r.state !== 'failed')
+const goingStates = (session: Spending) => session.runs.states().filter((r) => r.state !== 'failed')
 const goingNodes = (session: Spending): string[] => goingStates(session).map((r) => r.node)

@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import type * as FsPromises from 'node:fs/promises'
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -10,10 +11,9 @@ import { PrefsPersons } from './person'
 import { PrefsStore } from './prefs'
 import { lockProject } from './lock'
 import { MOVING_NOW, Projects } from './projects'
-import { activeEpisode, emptyFilm } from './shared/film'
+import { emptyEpisode, filmEdit, filmPlace, readFilm } from './shared/film'
 import { defaultRecipe, IMAGE } from './shared/image'
-import { FILM } from './shared/nodeTypes'
-import { STORY } from './shared/story'
+import { emptyCut } from './shared/timeline'
 import { Workspace } from './workspace'
 
 // Lets a test put a folder on another disk, which rename cannot move a folder onto or off, have copying there end
@@ -82,6 +82,8 @@ function newLibrary(moveJournal?: string): Projects {
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'picreation-projects-'))
   folder = join(root, 'projects')
+  // Where the tests move projects to, as a folder a person chose, which the library does not make.
+  for (const name of ['bigger', 'other disk']) await mkdir(join(root, name))
   open = null
   heard = []
   disk.other = undefined
@@ -158,11 +160,40 @@ it('lists the folders holding a project in a folder, and none in one that is gon
   expect([await library.projectsIn(before), await library.projectsIn(join(root, 'gone'))]).toEqual([[a], []])
 })
 
+it.each<[string, (gone: string) => Promise<unknown>]>([
+  ['makes no new project', () => library.make(OWNER, '1.2.3')],
+  ['brings none back from the trash', () => library.restore('A-20261222120000', OWNER)],
+  ['moves none there', async (gone) => library.relocate([await project(join(folder, 'A'))], gone, OWNER)],
+])('%s while the projects folder the person chose is gone, saying so, and does not make it', async (_, asked) => {
+  const gone = join(root, '作品')
+  workspace.projects = gone
+  await expect(asked(gone)).rejects.toMatchObject({ code: 'folder-gone', message: '找不到项目文件夹「作品」' })
+  expect(existsSync(gone)).toBe(false)
+})
+
+it('makes the app’s own projects folder when it is not there', async () => {
+  expect([await library.make(OWNER, '1.2.3'), await readdir(folder)]).toEqual([join(folder, '未命名项目'), ['未命名项目']])
+})
+
 it('marks a recent whose folder is gone as missing', async () => {
   const gone = await project(join(root, 'elsewhere', 'D'))
   await library.opened(gone, OWNER)
   await rm(gone, { recursive: true })
   expect(await library.list(OWNER)).toMatchObject([{ dir: gone, missing: true }])
+})
+
+it('calls a recent that is gone or cannot be read what it was called when last listed', async () => {
+  const gone = await project(join(root, '未命名项目 3'), '海边灯塔')
+  const damaged = await project(join(root, '未命名项目 4'), '旧城')
+  await library.opened(damaged, OWNER)
+  await library.opened(gone, OWNER)
+  await library.list(OWNER)
+  await rm(gone, { recursive: true })
+  await writeFile(join(damaged, 'project.json'), '{')
+  // Told apart from the file last listed by its time, which a quick rewrite can leave the same.
+  const later = new Date(Date.now() + 60_000)
+  await utimes(join(damaged, 'project.json'), later, later)
+  expect((await library.list(OWNER)).map((p) => p.name)).toEqual(['海边灯塔', '旧城'])
 })
 
 it('forgets a recent without touching its folder', async () => {
@@ -192,76 +223,50 @@ it('caps an island layout at 48 pictures', async () => {
   expect(summary?.layout.every((item) => item.thumb !== null && assets.has(item.thumb))).toBe(true)
 })
 
-it('summarizes the active episode and uses its selected take as the project cover', async () => {
-  const film = emptyFilm()
-  const episode = activeEpisode(film)
-  const chosen = asset(71)
-  episode.takes.push({
-    id: 'take-1',
-    shotId: 'shot-1',
-    source: { asset: chosen, kind: 'image', name: '选定画面' },
-    created: 1,
-    references: [],
-    notes: '',
-    by: '',
-  })
-  episode.shots.push({ id: 'shot-1', references: [], selected: 'take-1' })
-  episode.cuts[0]!.clips.push({
+it('summarizes every episode and uses the first take chosen as the project cover', async () => {
+  const { film } = readFilm({})
+  const blank = { number: '', action: '', source: '', people: '', scene: '', sound: '', duration: '', references: '', imageIds: [] }
+  const source = (n: number) => ({ asset: asset(n), kind: 'image' as const, name: '画面' })
+  const clip = {
     id: 'clip-1',
     name: '镜头 1',
-    source: { asset: asset(72), kind: 'image', name: '时间线画面' },
+    source: source(72),
     inFrame: 0,
     frames: 48,
     speed: 1,
-    fit: 'cover',
-    transition: 'cut',
+    fit: 'cover' as const,
+    transition: 'cut' as const,
     transitionFrames: 0,
     volume: 1,
-  })
-  film.episodes.push({ ...episode, id: 'episode-2', name: '第 2 集', story: { title: '', script: '', shots: [] } })
-  const nodes: NodeRecord[] = [
+  }
+  const cuts = [{ ...emptyCut('cut-1'), clips: [clip] }]
+  const story = (...ids: string[]) => ({ title: '潮汐来信', script: '', shots: ids.map((id) => ({ id, ...blank })) })
+  const take = { id: 'take-1', shotId: 'shot-3', source: source(71), created: 1, references: [], notes: '', by: '' }
+  const episodes = [
+    { ...film.episodes[0]!, cuts, story: story('shot-1', 'shot-2') },
     {
-      id: STORY,
-      type: STORY,
-      position: { x: 0, y: 0 },
-      params: {
-        title: '潮汐来信',
-        script: '',
-        shots: [
-          {
-            id: 'shot-1',
-            number: '1',
-            action: '',
-            source: '',
-            people: '',
-            scene: '',
-            sound: '',
-            duration: '',
-            references: '',
-            imageIds: [],
-          },
-          {
-            id: 'shot-2',
-            number: '2',
-            action: '',
-            source: '',
-            people: '',
-            scene: '',
-            sound: '',
-            duration: '',
-            references: '',
-            imageIds: [],
-          },
-        ],
-      },
+      ...emptyEpisode('episode-2', '第 2 集'),
+      cuts,
+      story: story('shot-3'),
+      takes: [take],
+      shots: [{ id: 'shot-3', references: [], selected: 'take-1' }],
     },
-    { id: FILM, type: FILM, position: { x: 0, y: 0 }, params: film },
-    picture(73, 1),
   ]
-  await project(join(folder, 'Series'), '潮汐来信', nodes)
+  const records = filmEdit(film, { ...film, episodes }, {}, 1).put.map(({ id, params }): NodeRecord => {
+    return { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params }
+  })
+  await project(join(folder, 'Series'), '潮汐来信', [...records, picture(73, 1)])
 
   const [summary] = await library.list(OWNER)
-  expect(summary).toMatchObject({ cover: chosen, shots: 2, duration: 2, episodes: 2 })
+  expect(summary).toMatchObject({ cover: asset(71), shots: 3, duration: 4, episodes: 2, pictures: 1 })
+})
+
+it('tells when each project was made, which saving it leaves as it was', async () => {
+  const dir = await project(join(folder, 'A'))
+  const { birthtimeMs: made } = await stat(dir)
+  await rm(join(dir, 'project.json'))
+  await project(dir, 'Saved again')
+  expect(await library.list(OWNER)).toMatchObject([{ name: 'Saved again', created: made }])
 })
 
 it('reads a project again once its file changed', async () => {
@@ -325,6 +330,12 @@ it('refuses to trash a project while it is copied to another disk, saying it mov
   }
   await library.relocate([a], join(root, 'other disk'), OWNER)
   expect(said).toBe(MOVING_NOW)
+})
+
+it('refuses to trash a project while an export reads it, and trashes it after', async () => {
+  const a = await project(join(folder, 'A'))
+  const said = await library.exporting(a, () => library.trash(a, OWNER).catch((error: unknown) => (error as Error).message))
+  expect([said, await library.trash(a, OWNER)]).toEqual(['请等待导出完成', { batch: expect.stringMatching(/^A-/) }])
 })
 
 it.each([
@@ -470,6 +481,14 @@ const ELSEWHERE_LOCK = '4242\nanother-machine\n0\n工作室\n'
 it.each([
   ['the open one', async () => (open = await project(join(folder, 'A')))],
   ['one no longer there', () => Promise.resolve(join(folder, 'Gone'))],
+  [
+    'one an export reads',
+    async () => {
+      const a = await project(join(folder, 'A'))
+      void library.exporting(a, () => new Promise(() => undefined))
+      return a
+    },
+  ],
   [
     'one another computer has open',
     async () => {

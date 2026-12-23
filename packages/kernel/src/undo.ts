@@ -7,6 +7,7 @@
 import type { Actor, CommandBus, Conflict, ProjectDocument, Travel, UndoTarget } from '@picreation/core'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import type { UndoOutcome } from './shared/calls/document'
+import { filmName, filmPlace } from './shared/film'
 
 export interface UndoParts {
   /** The open project's bus. It is looked up again after the question, since another project may have opened meanwhile. */
@@ -84,8 +85,12 @@ export async function undoAsking(
   return undo({ actor, baseRev: seen, ...meant })
 }
 
-/** A record the undo deletes, as the person knows it: a picture or frame by its name, a line by the two it joins. */
+/**
+ * A record the undo deletes, as the person knows it: a picture or frame by its name, a line by the two it joins, a part
+ * of the film by what it is.
+ */
 function named(doc: ProjectDocument, { table, id }: Conflict): string {
+  if (filmPlace(id)) return filmName(doc.nodes, id)
   const name = (node: string) => {
     const value = doc.nodes[node]?.params.name
     return typeof value === 'string' && value !== '' ? `「${value}」` : '未命名图片'

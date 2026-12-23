@@ -1,3 +1,4 @@
+import { pictureLabel } from '@picreation/kernel/shared/aiLabel'
 import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
 import { SOURCE_BYTES } from '@picreation/kernel/shared/calls/assets'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
@@ -6,7 +7,7 @@ import { api } from '../bridge'
 import { Store } from '../store'
 import { toast } from '../toast'
 import * as files from './files'
-import { importPictures, replacePicture } from './incoming'
+import { importPictures, pngOf, replacePicture } from './incoming'
 
 // The store reads the page's window and location at import, which unit tests do not have.
 vi.hoisted(() => {
@@ -110,4 +111,22 @@ it('replaces an imported original while preserving earlier results and edit step
     args: { id: 'p', asset: replacement, width: 12, height: 9 },
     documentId: store.state.documentId,
   })
+})
+
+it('a picture drawn as a PNG keeps the AI label its file carries', async () => {
+  // As much of a PNG as the label goes by: how it starts, and its header chunk's type.
+  const drawn = new Uint8Array(33)
+  drawn.set([0x89, 0x50, 0x4e, 0x47])
+  drawn.set([0x49, 0x48, 0x44, 0x52], 12)
+  vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1, close: () => undefined }))
+  vi.stubGlobal(
+    'OffscreenCanvas',
+    class {
+      getContext = () => ({ drawImage: () => undefined })
+      convertToBlob = async () => new Blob([drawn])
+    },
+  )
+  const label = '{"Label":"1","ContentProducer":"acme.cloud"}'
+  expect(await pictureLabel(await pngOf(new Blob([`<x:AIGC>${label}</x:AIGC>`])))).toBe(label)
+  expect(await pngOf(new Blob(['a photo']))).toEqual(drawn)
 })

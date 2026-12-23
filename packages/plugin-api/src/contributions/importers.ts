@@ -19,6 +19,11 @@ export const importers = defineKind({
         mime: z.array(z.string().regex(/^[a-z]+\/[a-z0-9.+-]+$/, 'a file type such as image/png')).min(1),
         /** Lower is asked first; importers without one are asked after those with one. */
         order: z.number().optional(),
+        /**
+         * Whether reading a file keeps or lists something of it, such as its workflow as a model. The app reads files in
+         * the background only through importers that say `false`; one that does not say counts as keeping.
+         */
+        keeps: z.boolean().optional(),
       }),
     )
     .refine(uniqueIds, 'each importer needs an id of its own'),

@@ -2,16 +2,33 @@ import type { Actor, NodeRecord, Outcome } from '@picreation/core'
 import type { BackendInfo, History, Session } from '@picreation/kernel/shared/api'
 import type { Scope } from '@picreation/kernel/shared/auth'
 import { logsCalls } from '@picreation/kernel/shared/calls/logs'
+import { emptyEpisode, filmEdit, filmPlace, readFilm, type Opened } from '@picreation/kernel/shared/film'
 import { defaultRecipe, IMAGE, type ImageParams } from '@picreation/kernel/shared/image'
 import { intersects } from '@picreation/kernel/shared/layout'
 import { invalidParams } from '@picreation/kernel/shared/nodeTypes'
 import { invalidSettings, type Step } from '@picreation/kernel/shared/steps'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import { TEXT, textBox } from '@picreation/kernel/shared/text'
+import { emptyCut } from '@picreation/kernel/shared/timeline'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
-import { Store } from '../store'
+import { Store, type State } from '../store'
 import { dismiss, toast } from '../toast'
-import { connect, failed, keepLiked, latestPrompt, logFrom, paste, removeCards, removeResult, setRecipe, setSteps, tidy } from './commands'
+import {
+  connect,
+  failed,
+  keepLiked,
+  latestPrompt,
+  logFrom,
+  paste,
+  redo,
+  removeCards,
+  removeResult,
+  setRecipe,
+  setSteps,
+  tidy,
+  undo,
+} from './commands'
 import { createText } from './text'
 
 vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn(), dismiss: vi.fn() }))
@@ -307,6 +324,33 @@ it('pasting a card whose result was made from a workflow file in no project send
   expect(nodes[0]?.params.results[0]?.made?.recipe).not.toHaveProperty('source')
 })
 
+it.each<[string, 'undo' | 'redo', Outcome, string[]]>([
+  [
+    'an undo beside later edits how many it kept',
+    'undo',
+    { ok: true, result: { label: '编辑剪辑', kept: 2, nodes: [] }, rev: 3 },
+    ['已撤销「编辑剪辑」，之后改过的 2 处保留'],
+  ],
+  ['an undo that kept nothing no word', 'undo', { ok: true, result: { label: '编辑剪辑', kept: 0, nodes: [] }, rev: 3 }, []],
+  [
+    'an undo that does not go with later edits which step stays',
+    'undo',
+    { ok: false, code: 'conflict', label: '编辑剪辑', message: '', rev: 3 },
+    ['无法撤销「编辑剪辑」：之后有人改过同一处'],
+  ],
+  [
+    'a redo that does not go with later edits which step stays away',
+    'redo',
+    { ok: false, code: 'conflict', label: '编辑剪辑', message: '', rev: 3 },
+    ['无法重做「编辑剪辑」：之后有人改过同一处'],
+  ],
+])('tells of %s', async (_, travel, outcome, told) => {
+  const { store } = stepsPage()
+  vi.spyOn(api, travel).mockResolvedValue(outcome)
+  await { undo, redo }[travel](store)
+  expect(vi.mocked(toast).mock.calls.map(([text]) => text)).toEqual(told)
+})
+
 /** What the page of a person who may edit the project holds, as 撤销 on a notice asks. */
 const EDITS = { scopes: ['view', 'edit', 'run'] }
 
@@ -548,6 +592,24 @@ it.each<[string, Error, unknown[]]>([
   expect(vi.mocked(toast).mock.calls).toEqual([said])
 })
 
+it('a call refused as the projects folder is gone says so once however often it is asked, with 更改文件夹, which opens the setting', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  vi.mocked(toast).mockReturnValueOnce(7)
+  const store = new Store({ runs: [], principal: { scopes: ['own'] } } as unknown as Session, { state: 'idle' })
+  logFrom(store)
+  const gone = new KernelError('folder-gone', '找不到项目文件夹「作品」')
+  failed(gone)
+  failed(gone)
+  const [said, , action] = vi.mocked(toast).mock.calls[1] ?? []
+  action?.run()
+  expect({ said, offered: action?.label, replaced: vi.mocked(dismiss).mock.calls, open: store.state.place }).toEqual({
+    said: '找不到项目文件夹「作品」',
+    offered: '更改文件夹',
+    replaced: [[7]],
+    open: { place: 'settings', section: 'general', setting: 'projects', from: { place: 'canvas' } },
+  })
+})
+
 /** A page whose token holds `scopes`, as `logPage` asks whether it may write the log. */
 const pageWith = (scopes: Scope[]) => logFrom(new Store({ runs: [], principal: { scopes } } as unknown as Session, { state: 'idle' }))
 
@@ -577,4 +639,43 @@ it('a failed call whose English error is longer than 日志 takes reaches it cut
     taken: true,
     words: `${'x'.repeat(3999)}…`,
   })
+})
+
+/** A page on a film of two episodes with two cuts each, of which it has the first open. */
+function filmPage(workspace: State['workspace']): Store {
+  const { film } = readFilm({})
+  const cuts = [emptyCut('cut-1'), emptyCut('cut-2')]
+  const review = { id: 'n1', cutId: 'cut-2', created: 1, time: 0, text: '太暗', author: '', assignee: '', status: 'open' as const }
+  const episodes = [
+    { ...film.episodes[0]!, cuts, reviews: [review] },
+    { ...emptyEpisode('two', '第 2 集'), cuts },
+  ]
+  const nodes = filmEdit(film, { ...film, episodes }, {}, 1).put.map(({ id, params }) => {
+    return { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params }
+  })
+  const document = { nodes: Object.fromEntries(nodes.map((node) => [node.id, node])), edges: {} }
+  const session = { documentId: 'opening', document, rev: 1, runs: [], principal: EDITS }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  store.set({ workspace })
+  return store
+}
+
+const FIRST_OPEN: Opened = { cuts: {} }
+
+it.each<[string, State['workspace'], string[], Opened]>([
+  ['a cut of another episode opens both', 'edit', ['cut/two/cut-2'], { episode: 'two', cuts: { two: 'cut-2' } }],
+  ['the script of another episode opens that', 'script', ['story/two'], { episode: 'two', cuts: {} }],
+  ['a comment on another cut opens that', 'edit', ['review/episode-1/n1'], { episode: 'episode-1', cuts: { 'episode-1': 'cut-2' } }],
+  ['what is open, among more, opens nothing else', 'board', ['story/two', 'story/episode-1'], FIRST_OPEN],
+  ['what all episodes share opens nothing else', 'edit', ['entity/lin'], FIRST_OPEN],
+  ['another episode opens nothing on the canvas', 'canvas', ['story/two'], FIRST_OPEN],
+])('an undo or a redo of %s', async (_, workspace, nodes, opened) => {
+  const outcome = { ok: true as const, result: { label: '编辑剪辑', kept: 0, nodes }, rev: 1 }
+  vi.spyOn(api, 'undo').mockResolvedValue(outcome)
+  vi.spyOn(api, 'redo').mockResolvedValue(outcome)
+  for (const travel of [undo, redo]) {
+    const store = filmPage(workspace)
+    await travel(store)
+    expect(store.state.opened).toEqual(opened)
+  }
 })

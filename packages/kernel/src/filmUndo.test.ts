@@ -1,0 +1,718 @@
+/** People and an agent in one film, on the real bus with the app's commands: what one takes back leaves the others' work. */
+import { builtinCommands, CommandBus, equal, type Invocation } from '@picreation/core'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { APP_NODE_TYPES } from './appManifest'
+import { appCommands } from './commands'
+import { NodeTypes } from './nodeTypes'
+import { Project } from './project'
+import type { AskRequest } from './shared/ask'
+import { editCut, planClipRanges, type EditAction } from './shared/editCut'
+import { emptyEpisode, filmEdit, readFilm, replaceEpisode, type Entity, type Episode, type Film } from './shared/film'
+import type { StoryDraft } from './shared/story'
+import { emptyCut, type Cut, type FilmClip } from './shared/timeline'
+import { undoAsking } from './undo'
+
+type Edit = (film: Film) => Film
+const types = new NodeTypes(APP_NODE_TYPES)
+
+/** A film that people have open on a server, each under their own account. */
+function setup() {
+  let time = 0
+  const bus = new CommandBus([...builtinCommands, ...appCommands(() => null)], {
+    newId: () => 'unused',
+    onListenerError: (error) => {
+      throw error
+    },
+    check: (changes, document) => types.check(changes, document),
+    basis: (node) => types.basis(node),
+    restate: (node) => types.restate(node),
+    shown: (node, document) => types.shown(node, document),
+  })
+  const asked: AskRequest[] = []
+  /** The film `nodes` hold, each record of which its type must accept. */
+  const film = (nodes = bus.document.nodes) => {
+    expect(Object.values(nodes).flatMap((node) => types.validate(node) ?? [])).toEqual([])
+    return readFilm(nodes).film
+  }
+  /** Stores an edit as the page of `account` does. */
+  const edit = (account: string, change: Edit, by: Partial<Invocation> = {}) => {
+    const args = filmEdit(film(), change(film()), bus.document.nodes, ++time)
+    const outcome = bus.execute({ command: 'film.save', args, actor: `user:${account}`, account, ...by })
+    if (!outcome.ok) throw new Error(outcome.message)
+  }
+  const undo = (account: string, { turn, agree = true }: { turn?: string; agree?: boolean } = {}) => {
+    const ask = (request: AskRequest) => {
+      asked.push(request)
+      return Promise.resolve(agree ? { action: 'accept' as const, values: {} } : { action: 'decline' as const })
+    }
+    return undoAsking({ bus: () => bus, ask, account }, `user:${account}`, undefined, turn, bus.rev)
+  }
+  const redo = (account: string) => bus.redoByAccount(account, { actor: `user:${account}` })
+  /** The film as the project's file holds it. */
+  const reopened = async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'picreation-film-undo-'))
+    try {
+      await (await Project.open(dir, '片子', '1.0.0')).save(bus.document)
+      return film((await Project.open(dir, '片子', '1.0.0')).document.nodes)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+  return { bus, asked, film, edit, undo, redo, reopened }
+}
+
+const inEpisode =
+  (change: (episode: Episode) => Partial<Episode>, at = 0): Edit =>
+  (film) =>
+    replaceEpisode(film, { ...film.episodes[at]!, ...change(film.episodes[at]!) })
+const inStory = (change: (story: StoryDraft) => Partial<StoryDraft>, at?: number) =>
+  inEpisode(({ story }) => ({ story: { ...story, ...change(story) } }), at)
+const inCut = (change: (cut: Cut) => Partial<Cut>, at?: number) =>
+  inEpisode(({ cuts: [first, ...others] }) => ({ cuts: [{ ...first!, ...change(first!) }, ...others] }), at)
+const inEntity =
+  (change: (entity: Entity) => Partial<Entity>): Edit =>
+  (film) => ({ ...film, entities: film.entities.map((entity) => ({ ...entity, ...change(entity) })) })
+const newCut = (id: string, name: string) => inEpisode(({ cuts }) => ({ cuts: [...cuts, emptyCut(id, name)] }))
+const added =
+  (episode: Episode): Edit =>
+  (film) => ({ ...film, episodes: [...film.episodes, episode] })
+const changed = <T extends { id: string }>(items: T[], id: string, change: Partial<T>) =>
+  items.map((item) => (item.id === id ? { ...item, ...change } : item))
+const without = <T extends { id: string }>(items: T[], id: string) => items.filter((item) => item.id !== id)
+const ids = (items: { id: string }[]) => items.map((item) => item.id)
+
+const source = { asset: `${'a'.repeat(64)}.png`, kind: 'image' as const, name: '海面' }
+const clip = (id: string): FilmClip => {
+  return { id, name: id, inFrame: 0, frames: 24, speed: 1, fit: 'cover', transition: 'cut', transitionFrames: 0, volume: 1 }
+}
+const shot = (id: string, action = '') => {
+  return { id, action, number: '', source: '', people: '', scene: '', sound: '', duration: '', references: '', imageIds: [] }
+}
+const take = (id: string) => ({ id, shotId: 's1', source, created: 1, references: [], notes: '', by: '' })
+const version = (id: string) => ({ id, created: 1, notes: '', avoid: '', references: [], variant: '' })
+const entity = (id: string, name: string): Entity => ({
+  id,
+  name,
+  kind: 'character',
+  current: 'v1',
+  revisions: [version('v1'), version('v2')],
+})
+const sound = { id: 'w1', start: 0, frames: 24, track: 'dialogue' as const, source, inFrame: 0, volume: 1, fadeIn: 0, fadeOut: 0 }
+const caption = { id: 't1', start: 0, frames: 24, text: '起雾了' }
+/** Where each sound and caption of `cut` stands: how many frames after the first of which clip. */
+const standing = (cut: Cut) => {
+  const clips = planClipRanges(cut)
+  const on = ({ start }: { start: number }) => clips.find((clip) => start < clip.end) ?? clips.at(-1)!
+  return new Map([...cut.sounds, ...cut.captions].map((item) => [item.id, { clip: on(item).id, after: item.start - on(item).start }]))
+}
+
+const words = (film: Film) => film.episodes.map((episode) => [episode.name, episode.story.script, episode.cuts[0]!.name])
+
+describe('taking back an edit of a film others work in', () => {
+  it('leaves an episode that someone else has written in, and every episode its own script', async () => {
+    const { asked, edit, undo, redo, reopened } = setup()
+    edit(
+      'a',
+      inStory(() => ({ script: 'A 的第一集' })),
+    )
+    edit('a', added(emptyEpisode('two', '夜航')))
+    edit(
+      'b',
+      inStory(() => ({ script: 'B 的第二集' }), 1),
+    )
+    edit(
+      'b',
+      inCut(() => ({ name: '粗剪' }), 1),
+    )
+    const first = ['第 1 集', 'A 的第一集', '剪辑 1']
+    expect(await undo('a')).toMatchObject({ ok: true })
+    expect(words(await reopened())).toEqual([first, ['第 2 集', 'B 的第二集', '粗剪']])
+    expect(redo('a')).toMatchObject({ ok: true })
+    expect(words(await reopened())).toEqual([first, ['夜航', 'B 的第二集', '粗剪']])
+    expect(asked).toEqual([])
+  })
+
+  it.each<[string, Edit, Edit]>([
+    ['剪辑「预告片」', newCut('cut-2', '预告片'), inEpisode(({ cuts }) => ({ cuts: changed(cuts, 'cut-2', { clips: [clip('c1')] }) }))],
+    ['设定「林晚」', (film) => ({ ...film, entities: [entity('lin', '林晚')] }), inEntity(() => ({ current: 'v2' }))],
+  ])('asks before it takes away %s with what someone else put in it, and keeps it when told to', async (name, made, filled) => {
+    const { asked, edit, film, undo, reopened } = setup()
+    edit('a', made)
+    edit('b', filled)
+    const before = film()
+    expect(await undo('a', { agree: false })).toMatchObject({ ok: false, code: 'declined' })
+    expect(asked).toMatchObject([{ title: '撤销这一步会删掉别人之后改过的 1 处', details: [{ text: name }] }])
+    expect(await reopened()).toEqual(before)
+  })
+
+  it.each<[string, Edit, Edit, object, unknown]>([
+    [
+      'leaves the script someone has gone on writing from one’s first line, and says so',
+      inStory(() => ({ script: '第一行' })),
+      inStory(({ script }) => ({ script: `${script}\n后面都是 B 写的` })),
+      { ok: false, code: 'conflict', label: '编辑剧本' },
+      [['第 1 集', '第一行\n后面都是 B 写的', '剪辑 1：']],
+    ],
+    [
+      'gives the first cut its name back and leaves the clip someone has put in it',
+      inCut(() => ({ name: '预告片' })),
+      inCut(() => ({ clips: [clip('c1')] })),
+      { ok: true, result: { kept: 0 } },
+      [['第 1 集', '', '剪辑 1：c1']],
+    ],
+    [
+      'takes away the second cut and leaves the clip someone has put in the first',
+      newCut('cut-2', '剪辑 2'),
+      inCut(() => ({ clips: [clip('c1')] })),
+      { ok: true, result: { kept: 0 } },
+      [['第 1 集', '', '剪辑 1：c1']],
+    ],
+    [
+      'takes away the second cut and leaves the first at the rate someone has given it',
+      newCut('cut-2', '剪辑 2'),
+      inCut(() => ({ fps: 48 })),
+      { ok: true, result: { kept: 0 } },
+      [['第 1 集', '', '剪辑 1：']],
+    ],
+    [
+      'takes away the second cut and leaves the first beside the third someone has added',
+      newCut('cut-2', '剪辑 2'),
+      newCut('cut-3', '剪辑 3'),
+      { ok: true, result: { kept: 0 } },
+      [['第 1 集', '', '剪辑 1：', '剪辑 3：']],
+    ],
+    [
+      'takes away the second episode and leaves the name someone has given the first',
+      added(emptyEpisode('two', '夜航')),
+      inEpisode(() => ({ name: '潮声' })),
+      { ok: true, result: { kept: 0 } },
+      [['潮声', '', '剪辑 1：']],
+    ],
+  ])('%s, without a question', async (_, a, b, outcome, left) => {
+    const { asked, bus, edit, film, undo } = setup()
+    edit('a', a)
+    edit('b', b)
+    expect(await undo('a')).toMatchObject(outcome)
+    const shown = film().episodes.map(({ name, story, cuts }) => [
+      name,
+      story.script,
+      ...cuts.map((cut) => `${cut.name}：${ids(cut.clips).join()}`),
+    ])
+    expect(shown).toEqual(left)
+    expect(asked).toEqual([])
+    // Everything was there before anyone stored it, so nothing is stored once both have taken back all they did.
+    await undo('b')
+    await undo('a')
+    expect(bus.document.nodes).toEqual({})
+  })
+
+  /** Whose undo it is, what comes of it, and the first episode's name, script and clips after it. */
+  type Undo = [person: string, outcome: object, left: [name: string, script: string, clips: Record<string, number>]]
+  const typed = (words: string) => inStory(({ script }) => ({ script: script + words }))
+  const [done, refused] = [
+    { ok: true, result: { kept: 0 } },
+    { ok: false, code: 'conflict' },
+  ]
+
+  it.each<[string, [person: string, edit: Edit][], Undo[]]>([
+    [
+      'the script someone has typed on in',
+      [
+        ['a', typed('起雾')],
+        ['a', typed('了，')],
+        ['b', typed('灯灭了。')],
+      ],
+      [
+        ['a', refused, ['第 1 集', '起雾了，灯灭了。', {}]],
+        ['b', done, ['第 1 集', '起雾了，', {}]],
+        ['a', done, ['第 1 集', '起雾', {}]],
+      ],
+    ],
+    [
+      'what one typed after an older step, which goes back alone',
+      [
+        ['c', typed('海边')],
+        ['a', inEpisode(() => ({ name: '潮声' }))],
+        ['a', typed('起雾')],
+        ['a', typed('了，')],
+        ['b', typed('灯灭了。')],
+      ],
+      [
+        ['a', done, ['第 1 集', '海边起雾了，灯灭了。', {}]],
+        ['b', done, ['第 1 集', '海边起雾了，', {}]],
+        ['a', done, ['第 1 集', '海边起雾', {}]],
+      ],
+    ],
+    [
+      'a clip someone has trimmed',
+      [
+        ['b', inCut(() => ({ clips: [clip('c1')] }))],
+        ['a', inCut((cut) => editCut(cut, { type: 'rippleTrim', clip: 'c1', frames: 12 }))],
+      ],
+      [
+        ['b', refused, ['第 1 集', '', { c1: 12 }]],
+        ['a', done, ['第 1 集', '', { c1: 24 }]],
+        ['b', done, ['第 1 集', '', {}]],
+      ],
+    ],
+  ])('leaves %s, and takes it back once they have taken back theirs', async (_, edits, undos) => {
+    const { edit, film, undo } = setup()
+    for (const [person, change] of edits) edit(person, change)
+    for (const [person, outcome, left] of undos) {
+      expect(await undo(person)).toMatchObject(outcome)
+      const { name, story, cuts } = film().episodes[0]!
+      expect([name, story.script, Object.fromEntries(cuts[0]!.clips.map((item) => [item.id, item.frames]))]).toEqual(left)
+    }
+  })
+
+  it('takes back the rest of an agent’s turn once the person has taken back what they wrote over it', async () => {
+    const { bus, edit, film, undo } = setup()
+    const agent = { actor: 'external:claude', turn: 't1' } as const
+    edit('a', typed('起雾了，'), agent)
+    edit('a', (all) => ({ ...all, entities: [entity('lin', '林晚')] }), agent)
+    edit('a', typed('灯灭了。'))
+    expect(await undo('a', { turn: 't1' })).toMatchObject({ ok: true, result: { kept: 1 } })
+    expect(film()).toMatchObject({ episodes: [{ story: { script: '起雾了，灯灭了。' } }], entities: [] })
+    await undo('a')
+    expect(film().episodes[0]!.story.script).toBe('起雾了，')
+    await undo('a')
+    expect(bus.document.nodes).toEqual({})
+  })
+
+  it('still asks about a clip in a cut whose own undo was refused', async () => {
+    const { asked, edit, undo } = setup()
+    const inSecond = (change: Partial<Cut>) => inEpisode(({ cuts }) => ({ cuts: changed(cuts, 'cut-2', change) }))
+    edit('a', newCut('cut-2', '预告片'))
+    edit('b', inSecond({ clips: [clip('c1')] }))
+    edit('c', inSecond({ fps: 48 }))
+    expect(await undo('b')).toMatchObject(refused)
+    await undo('c')
+    expect(await undo('a', { agree: false })).toMatchObject({ code: 'declined' })
+    expect(asked).toHaveLength(1)
+  })
+
+  it('brings one’s first line back beside the title someone has given the script since it was undone', async () => {
+    const { bus, edit, film, undo, redo } = setup()
+    edit(
+      'a',
+      inStory(() => ({ script: '第一行' })),
+    )
+    await undo('a')
+    expect(bus.document.nodes).toEqual({})
+    edit(
+      'b',
+      inStory(() => ({ title: '海边' })),
+    )
+    expect(redo('a')).toMatchObject({ ok: true })
+    expect(film().episodes[0]!.story).toMatchObject({ title: '海边', script: '第一行' })
+  })
+
+  it('takes back only one’s last edit of a cut in which someone else has changed another clip since', async () => {
+    const { edit, film, undo } = setup()
+    edit(
+      'a',
+      inCut(() => ({ clips: [clip('c1'), clip('c2')] })),
+    )
+    for (const frames of [30, 40, 50])
+      edit(
+        'a',
+        inCut(({ clips }) => ({ clips: changed(clips, 'c1', { frames }) })),
+      )
+    edit(
+      'b',
+      inCut(({ clips }) => ({ clips: changed(clips, 'c2', { frames: 99 }) })),
+    )
+    await undo('a')
+    const frames = () => film().episodes[0]!.cuts[0]!.clips.map((item) => item.frames)
+    expect(frames()).toEqual([40, 99])
+    await undo('a')
+    expect(frames()).toEqual([30, 99])
+  })
+
+  it.each<[string, EditAction, object]>([
+    ['put a caption on the next', { type: 'addCaption', caption: { ...caption, id: 't2', start: 24 } }, { w1: 72, t1: 72, t2: 48 }],
+    ['trimmed the one before it', { type: 'rippleTrim', clip: 'c0', frames: 14 }, { w1: 62, t1: 62 }],
+  ])('brings a deleted clip back with every sound and caption still on its own, after someone has %s', async (_, since, starts) => {
+    const { edit, film, undo } = setup()
+    const clips = ['c0', 'c1', 'c2', 'c3'].map(clip)
+    edit(
+      'c',
+      inCut(() => ({ clips, sounds: [{ ...sound, start: 72 }], captions: [{ ...caption, start: 72 }] })),
+    )
+    edit(
+      'a',
+      inCut((cut) => editCut(cut, { type: 'rippleDelete', clip: 'c1' })),
+    )
+    edit(
+      'b',
+      inCut((cut) => editCut(cut, since)),
+    )
+    expect(await undo('a')).toMatchObject({ ok: true, result: { kept: 0 } })
+    const { sounds, captions } = film().episodes[0]!.cuts[0]!
+    expect(Object.fromEntries([...sounds, ...captions].map((item) => [item.id, item.start]))).toEqual(starts)
+  })
+
+  it.each<[string, Cut['sync'], (cut: Cut) => Partial<Cut>]>([
+    [
+      'moved to another clip and reworded',
+      ['captions'],
+      ({ captions }) => ({ captions: changed(captions, 't1', { start: 27, text: '雾散了' }) }),
+    ],
+    ['taken out of sync with the picture', ['captions'], () => ({ sync: [] })],
+    ['brought into sync with the picture', [], () => ({ sync: ['captions'] })],
+  ])('keeps a caption one has %s where someone put it since, and every other in its place', async (_, sync, change) => {
+    const { edit, film, undo } = setup()
+    const captions = [
+      { ...caption, start: 5 },
+      { ...caption, id: 't2', start: 30 },
+    ]
+    const was = { clips: [clip('c1'), clip('c2')], captions, sync }
+    edit(
+      'c',
+      inCut(() => was),
+    )
+    edit('a', inCut(change))
+    edit(
+      'b',
+      inCut((cut) => ({ captions: changed(cut.captions, 't1', { start: 34 }) })),
+    )
+    expect(await undo('a')).toMatchObject({ ok: true, result: { kept: 1 } })
+    expect(film().episodes[0]!.cuts[0]).toMatchObject({ ...was, captions: changed(captions, 't1', { start: 34 }) })
+  })
+
+  const act = (action: EditAction) => inCut((cut) => editCut(cut, action))
+  const named = inEpisode(() => ({ name: '潮声' }))
+  const mine: [string, EditAction][] = [
+    ['a caption one added', { type: 'addCaption', caption: { ...caption, id: 't2', start: 60 } }],
+    ['a caption one moved', { type: 'moveCaption', caption: 't1', start: 60 }],
+    ['a sound one added', { type: 'addSound', sound: { ...sound, start: 60 } }],
+  ]
+  const [split, trim]: EditAction[] = [
+    { type: 'split', clip: 'c2', at: 6, nextId: 'c4' },
+    { type: 'rippleTrim', clip: 'c1', frames: 40 },
+  ]
+  const theirs: [string, EditAction[]][] = [
+    ['split the clip under it', [split!]],
+    ['put another clip under it', [{ type: 'moveClip', clip: 'c3', to: 1 }]],
+    ['rolled the cut past it', [{ type: 'roll', left: 'c1', frames: 24 }]],
+    ['trimmed the clip before it and split its own', [trim!, split!]],
+  ]
+  it.each(mine.flatMap(([what, own]) => theirs.map(([how, since]) => [what, how, own, since] as const)))(
+    'takes back %s after someone has %s, and leaves only their edit',
+    async (_what, _how, own, since) => {
+      const [{ edit, film, undo, redo }, alone] = [setup(), setup()]
+      const start = inCut(() => ({ clips: ['c1', 'c2', 'c3'].map((id) => ({ ...clip(id), frames: 48 })), captions: [caption] }))
+      for (const page of [edit, alone.edit]) {
+        page('c', start)
+        page('a', named)
+      }
+      const before = film()
+      edit('a', act(own))
+      for (const action of since) for (const page of [edit, alone.edit]) page('b', act(action))
+      const both = film()
+      expect(await undo('a')).toMatchObject({ ok: true, result: { kept: 0 } })
+      expect(film()).toEqual(alone.film())
+      redo('a')
+      expect(film()).toEqual(both)
+      await undo('a')
+      for (let i = 0; i < since.length; i++) await undo('b')
+      expect(film()).toEqual(before)
+    },
+  )
+
+  it('takes back the captions of an agent’s turn after the person has moved a clip under them', async () => {
+    const { edit, film, undo } = setup()
+    const names = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6']
+    const clips = names.map(clip)
+    const captions = names.map((id, i) => ({ ...caption, id: `t-${id}`, start: i * 24 + 6 }))
+    const start = inCut(() => ({ clips }))
+    edit('a', start)
+    const before = film()
+    for (const each of captions) edit('a', act({ type: 'addCaption', caption: each }), { actor: 'external:claude', turn: 't1' })
+    edit('a', act({ type: 'moveClip', clip: 'c1', to: 4 }))
+    expect(await undo('a', { turn: 't1' })).toMatchObject({ ok: true, result: { kept: 0 } })
+    expect(film().episodes[0]!.cuts[0]).toMatchObject({ clips: ['c2', 'c3', 'c4', 'c5', 'c1', 'c6'].map(clip), captions: [] })
+    await undo('a')
+    expect(film()).toEqual(before)
+  })
+
+  it('says once that no edit of a cut goes back at the rate someone has given it, and takes all back once that is undone', async () => {
+    const { edit, film, undo } = setup()
+    const [start, rate] = [inCut(() => ({ clips: [clip('c1')] })), inCut(() => ({ fps: 48 }))]
+    edit('c', start)
+    edit('a', named)
+    for (const frames of [20, 16, 12]) edit('a', act({ type: 'rippleTrim', clip: 'c1', frames }))
+    edit('b', rate)
+    expect(await undo('a')).toMatchObject(refused)
+    expect(await undo('a')).toMatchObject(done)
+    const [now] = film().episodes
+    expect([now!.name, now!.cuts[0]!.clips[0]!.frames]).toEqual(['第 1 集', 12])
+    await undo('b')
+    for (const frames of [16, 20, 24]) {
+      await undo('a')
+      expect(film().episodes[0]!.cuts[0]!.clips).toEqual([{ ...clip('c1'), frames }])
+    }
+  })
+
+  it('leaves each sound and caption the step did not move on its clip, after any mix of edits, and redoes the step', async () => {
+    let checked = 0
+    for (let seed = 1; seed <= 30; seed++) {
+      let state = seed
+      const int = (below: number) => (state = (state * 48271) % 2147483647) % below
+      const pick = <T>(items: readonly T[]) => items[int(items.length)]!
+      const { edit, film, undo, redo } = setup()
+      const cut = () => film().episodes[0]!.cuts[0]!
+      const clips = Array.from({ length: 12 }, (_, i) => clip(`c${i}`))
+      const sounds = [1, 5, 9].map((i) => ({ ...sound, id: `w${i}`, start: i * 24 }))
+      const captions = [2, 6, 10].map((i) => ({ ...caption, id: `t${i}`, start: i * 24 + 6 }))
+      edit(
+        'x',
+        inCut(() => ({ clips, sounds, captions })),
+      )
+      const moved = { a: new Set<string>(), b: new Set<string>(), c: new Set<string>() }
+      const anyone = () => pick(['a', 'b', 'c'] as const)
+      for (let i = 12; i < 24; i++) {
+        const [who, was, start] = [anyone(), cut(), int(300)]
+        const { id, frames } = pick(was.clips.filter((item) => !item.excluded && item.frames > 1))
+        const half = Math.ceil(frames / 2)
+        const action = pick<EditAction>([
+          { type: 'rippleDelete', clip: id },
+          { type: 'rippleTrim', clip: id, frames: half },
+          { type: 'exclude', clip: id },
+          { type: 'split', clip: id, at: half, nextId: `c${i}` },
+          { type: 'moveClip', clip: id, to: int(was.clips.length) },
+          { type: 'addCaption', caption: { ...caption, id: `t${i}`, start } },
+          { type: 'moveCaption', caption: pick(was.captions).id, start },
+          { type: 'moveSound', sound: pick(was.sounds).id, start },
+        ])
+        const now = editCut(was, action)
+        edit(
+          who,
+          inCut(() => now),
+        )
+        expect(cut()).toEqual(now)
+        const before = standing(was)
+        for (const [item, place] of standing(now)) if (!equal(place, before.get(item))) moved[who].add(item)
+      }
+      const [who, was] = [anyone(), cut()]
+      await undo(who)
+      const starts = new Map(planClipRanges(cut()).map((item) => [item.id, item.start]))
+      const left = new Map([...cut().sounds, ...cut().captions].map((item) => [item.id, item.start]))
+      for (const [item, place] of standing(was)) {
+        if (moved[who].has(item)) continue
+        expect(left.get(item)).toBe(starts.get(place.clip)! + place.after)
+        checked++
+      }
+      redo(who)
+      expect(cut()).toEqual(was)
+    }
+    expect(checked).toBeGreaterThan(100)
+  })
+
+  it.each<[string, Edit, number]>([
+    [
+      'at the rate one gave it',
+      inCut(({ clips }) => ({ fps: 48, clips: clips.map((item) => ({ ...item, frames: item.frames * 2 })) })),
+      96,
+    ],
+    ['with the clip one added', inCut(({ clips }) => ({ clips: [...clips, clip('c3')] })), 48],
+  ])('leaves a cut %s once someone has put a caption there, and says so', async (_, a, start) => {
+    const { edit, film, undo } = setup()
+    edit(
+      'c',
+      inCut(() => ({ clips: [clip('c1'), clip('c2')] })),
+    )
+    edit('a', a)
+    edit(
+      'b',
+      inCut(() => ({ captions: [{ ...caption, start }] })),
+    )
+    const before = film()
+    expect(await undo('a')).toMatchObject({ ok: false, code: 'conflict', label: '编辑剪辑' })
+    expect(film()).toEqual(before)
+  })
+
+  it('takes back an agent’s proposal, the first thing in the film, and nothing made since', async () => {
+    const { asked, edit, film, undo } = setup()
+    const suggestion = { id: 'g1', created: 1, by: 'external:claude', title: '', source: '', shots: [shot('s9')], notes: '' }
+    edit(
+      'a',
+      inEpisode(() => ({ suggestions: [suggestion] })),
+      { actor: 'external:claude', turn: 't1' },
+    )
+    edit(
+      'a',
+      inCut(() => ({ name: '第三版粗剪' })),
+    )
+    edit('a', (all) => ({ ...all, entities: [entity('lin', '林晚')] }))
+    edit('a', added(emptyEpisode('two', '归港')))
+    const { episodes, entities } = film()
+    expect(await undo('a', { turn: 't1' })).toMatchObject({ ok: true })
+    const { suggestions: _, ...first } = episodes[0]!
+    expect(film()).toEqual({ episodes: [first, episodes[1]], entities, materials: [] })
+    expect(asked).toEqual([])
+  })
+
+  const start: Edit = (film) => ({
+    episodes: [
+      {
+        ...film.episodes[0]!,
+        story: { title: '海边', script: '灯塔亮了。', shots: [shot('s1'), shot('s2')] },
+        history: [],
+        suggestions: [{ id: 'g1', created: 1, by: 'external:claude', title: '', source: '', shots: [shot('s3')], notes: '' }],
+        cuts: [
+          {
+            ...emptyCut('cut-1'),
+            clips: [clip('c1'), clip('c2')],
+            sounds: [sound],
+            captions: [{ ...caption, soundId: 'w1' }],
+          },
+        ],
+        takes: [take('k1'), take('k2')],
+        shots: [{ id: 's1', references: [], selected: 'k1' }],
+        reviews: [{ id: 'n1', cutId: 'cut-1', created: 1, time: 0, text: '太暗', author: 'a', assignee: '', status: 'open' }],
+      },
+    ],
+    entities: [entity('lin', '林晚')],
+    materials: [{ id: 'm1', source, tags: [], collection: '', origin: '', created: 1 }],
+  })
+
+  it.each<[string, Edit, Edit, (film: Film, episode: Episode) => unknown, unknown]>([
+    [
+      'a rewritten script, under a shot described since',
+      inStory(() => ({ script: 'A 的剧本' })),
+      inStory(({ shots }) => ({ shots: changed(shots, 's1', { action: 'B' }) })),
+      (_, { story }) => [story.script, story.shots.map((s) => s.action)],
+      ['灯塔亮了。', ['B', '']],
+    ],
+    [
+      'a new shot, under one added after it',
+      inStory(({ shots }) => ({ shots: [...shots, shot('s4')] })),
+      inStory(({ shots }) => ({ shots: [...shots, shot('s5')] })),
+      (_, { story }) => ids(story.shots),
+      ['s1', 's2', 's5'],
+    ],
+    [
+      'a new shot someone has described since, which stays whole',
+      inStory(({ shots }) => ({ shots: [shot('s4'), ...shots] })),
+      inStory(({ shots }) => ({ shots: changed(shots, 's4', { action: 'B' }) })),
+      (_, { story }) => story.shots.map((s) => [s.id, s.action]),
+      [
+        ['s4', 'B'],
+        ['s1', ''],
+        ['s2', ''],
+      ],
+    ],
+    [
+      'an accepted proposal, under a script rewritten since',
+      inEpisode(({ story, suggestions }) => ({
+        story: { ...story, shots: [...story.shots, ...suggestions![0]!.shots] },
+        suggestions: [],
+      })),
+      inStory(() => ({ script: 'B 的剧本' })),
+      (_, { story, suggestions }) => [story.script, ids(story.shots), ids(suggestions!)],
+      ['B 的剧本', ['s1', 's2'], ['g1']],
+    ],
+    [
+      'a deleted clip, under another trimmed since',
+      inCut((cut) => editCut(cut, { type: 'rippleDelete', clip: 'c1' })),
+      inCut((cut) => editCut(cut, { type: 'rippleTrim', clip: 'c2', frames: 12 })),
+      (_, { cuts }) => cuts[0]!.clips.map((c) => [c.id, c.frames]),
+      [
+        ['c1', 24],
+        ['c2', 12],
+      ],
+    ],
+    [
+      'a caption tied to a new sound, when the sound it was tied to before is gone since',
+      inCut(({ sounds, captions }) => ({
+        sounds: [...sounds, { ...sound, id: 'w2' }],
+        captions: changed(captions, 't1', { soundId: 'w2' }),
+      })),
+      inCut(({ sounds }) => ({ sounds: without(sounds, 'w1') })),
+      (_, { cuts }) => [cuts[0]!.sounds, cuts[0]!.captions],
+      [[], [caption]],
+    ],
+    [
+      'a take chosen, when the one chosen before is gone since',
+      inEpisode(({ shots }) => ({ shots: changed(shots, 's1', { selected: 'k2' }) })),
+      inEpisode(({ takes }) => ({ takes: without(takes, 'k1') })),
+      (_, { takes, shots }) => [ids(takes), shots],
+      [['k2'], [{ id: 's1', references: [] }]],
+    ],
+    [
+      'a new take someone has chosen since',
+      inEpisode(({ takes }) => ({ takes: [...takes, take('k3')] })),
+      inEpisode(({ shots }) => ({ shots: changed(shots, 's1', { selected: 'k3' }) })),
+      (_, { takes, shots }) => [ids(takes), shots],
+      [['k1', 'k2'], [{ id: 's1', references: [] }]],
+    ],
+    [
+      'a new character someone has given a shot since',
+      (film) => ({ ...film, entities: [...film.entities, entity('sea', '海')] }),
+      inEpisode(({ shots }) => ({ shots: changed(shots, 's1', { references: [{ entityId: 'sea', revisionId: 'v1' }] }) })),
+      ({ entities }, { shots }) => [ids(entities), shots[0]!.references],
+      [['lin'], []],
+    ],
+    [
+      'a character’s version in use, when the one used before is gone since: the character stays as it is',
+      inEntity(() => ({ current: 'v2' })),
+      inEntity(({ revisions }) => ({ revisions: without(revisions, 'v1') })),
+      ({ entities }) => [entities[0]!.current, ids(entities[0]!.revisions)],
+      ['v2', ['v2']],
+    ],
+    [
+      'a deleted version of a character, under a new name',
+      inEntity(({ revisions }) => ({ revisions: without(revisions, 'v2') })),
+      inEntity(() => ({ name: '林晚秋' })),
+      ({ entities }) => [entities[0]!.name, ids(entities[0]!.revisions)],
+      ['林晚秋', ['v1', 'v2']],
+    ],
+    [
+      'an answered comment, reworded since',
+      inEpisode(({ reviews }) => ({ reviews: changed(reviews, 'n1', { status: 'approved' }) })),
+      inEpisode(({ reviews }) => ({ reviews: changed(reviews, 'n1', { text: '还是太暗' }) })),
+      (_, { reviews }) => reviews.map((review) => [review.status, review.text]),
+      [['open', '还是太暗']],
+    ],
+    [
+      'the tags of a picture that someone has taken from the library since',
+      (film) => ({ ...film, materials: changed(film.materials, 'm1', { tags: ['海'] }) }),
+      (film) => ({ ...film, materials: [] }),
+      ({ materials }) => materials,
+      [],
+    ],
+    [
+      'a saved version of the script, under another',
+      inEpisode(({ story, history }) => ({ history: [...history, { id: 'h1', name: '一稿', created: 1, story }] })),
+      inEpisode(({ story, history }) => ({ history: [...history, { id: 'h2', name: '二稿', created: 2, story }] })),
+      (_, { history }) => ids(history),
+      ['h2'],
+    ],
+    [
+      'the episode’s name, under a new episode',
+      inEpisode(() => ({ name: '潮声' })),
+      added(emptyEpisode('two', '夜航')),
+      ({ episodes }) => episodes.map((episode) => episode.name),
+      ['第 1 集', '夜航'],
+    ],
+  ])('takes back %s; redone, and with the later edit undone, it stands alone', async (_, a, b, read, left) => {
+    const { edit, film, undo, redo } = setup()
+    edit('c', start)
+    edit('a', a)
+    edit('b', b)
+    const both = film()
+    await undo('a')
+    expect(read(film(), film().episodes[0]!)).toEqual(left)
+    redo('a')
+    expect(film()).toEqual(both)
+    await undo('b')
+    const alone = setup()
+    alone.edit('c', start)
+    alone.edit('a', a)
+    expect(film()).toEqual(alone.film())
+  })
+})

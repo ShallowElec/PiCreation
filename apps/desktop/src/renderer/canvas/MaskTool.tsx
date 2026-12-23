@@ -10,7 +10,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { assetUrl } from '@picreation/kernel/shared/api'
 import type { ObjectPoint } from '@picreation/kernel/shared/calls/document'
 import * as act from '../actions'
-import { inWords } from '../actions/commands'
+import { reasonInWords } from '../actions/commands'
 import { api } from '../bridge'
 import { underWay } from './gesture'
 import { useView, type View } from './view'
@@ -346,7 +346,7 @@ export function MaskTool({
       // The object stays as its last answer drew it; a click that found nothing is not one of its points.
       now.points = now.points.filter((q) => q !== point)
       setPicked({ points: now.points, erase: now.erase })
-      update({ status: { text: inWords(error), bad: true } })
+      update({ status: { text: reasonInWords(error), bad: true } })
       return
     }
     await save()

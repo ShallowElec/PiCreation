@@ -133,11 +133,7 @@ export function ProjectBar({ island, library }: { island: Island; library: Libra
             <icon.Close />
           </icon.IconButton>
         ) : (
-          <icon.IconButton
-            label={p.open ? '删除：先打开其他项目' : '删除'}
-            disabled={p.open}
-            onClick={() => void act.projects.trash(p, library.refresh).catch(act.failed)}
-          >
+          <icon.IconButton label={p.open ? '删除：先打开其他项目' : '删除'} disabled={p.open} onClick={() => library.trash(p)}>
             <icon.Trash />
           </icon.IconButton>
         )}

@@ -108,6 +108,7 @@ function refusal(outcome: Extract<Outcome, { ok: false }>): KernelError {
     case 'nothing_to_undo':
     case 'nothing_to_redo':
     case 'other_step':
+    case 'conflict':
       throw new Error(`${outcome.code}: ${outcome.message}`)
   }
 }
@@ -584,14 +585,14 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
 
   /**
    * Where new pictures of `sizes` go: beside the pictures `beside` in turn, each clear of those placed before it; else
-   * around the middle of the free part of the view of the caller's page, or of the page used last, clear of what floats
-   * over it; with no page, beside all there is.
+   * around the middle of the free part of the view of the caller's page, or of the page their person used last, clear of
+   * what floats over it; with no page, beside all there is.
    */
   function place(ctx: ToolContext, sizes: { w: number; h: number }[], beside: string[] | undefined) {
     const doc = ctx.session.bus.document
     const taken = cardRects(doc)
     const near = beside?.map((id) => nodeRect(doc.nodes[id]!, pictureOf(ctx, id)))
-    const page = (ctx.client === undefined ? undefined : views.of(ctx.client)) ?? views.active()
+    const page = (ctx.client === undefined ? undefined : views.of(ctx.client)) ?? views.active(personOf(ctx))
     if (page && !near) {
       const { x, y, width, height } = page.view.free ?? page.view.viewport
       return placeAround(sizes, { x: x + width / 2, y: y + height / 2 }, taken, { x, y, w: width, h: height })
@@ -992,7 +993,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     source: 'builtin',
     async run({ items, compare }, ctx) {
       if (compare && (items.length < 2 || items.length > 4)) throw new KernelError('invalid', 'compare takes 2 to 4 pictures.')
-      const client = ctx.client ?? views.active()?.client
+      const client = ctx.client ?? views.active(personOf(ctx))?.client
       if (client === undefined) throw new KernelError('unavailable', 'No page is open to show them on.')
       if (!views.command({ client, kind: compare ? 'compare' : 'focus', nodes: items }))
         throw new KernelError('unavailable', 'The page is not open any more.')

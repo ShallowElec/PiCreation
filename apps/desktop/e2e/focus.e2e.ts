@@ -1,7 +1,7 @@
 import { readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, type Locator, type Page } from '@playwright/test'
-import { aimInput, draftAt, launch, makePicture, newHome, node, stillCamera, test, TWO_RUNS } from './app'
+import { aimInput, draftAt, launch, makePicture, newHome, node, openSample, stillCamera, test, TWO_RUNS } from './app'
 
 /** The page's persistent tool or state panel at the right edge. */
 const panelOf = (window: Page) => window.getByRole('complementary', { name: '编辑面板' })
@@ -490,7 +490,7 @@ test('in a 1024×640 window a failed 抠图 stays in the edit panel, whose actio
     const window = await app.firstWindow()
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
     await expect.poll(() => window.evaluate(() => innerHeight)).toBe(640)
-    await window.getByRole('region', { name: '从这里开始' }).getByRole('button', { name: '打开示例项目' }).click()
+    await openSample(window)
     await window.locator('.import-notice').getByRole('button', { name: '关闭' }).click()
     await stillCamera(window)
     await node(window, '白瓷花瓶').locator('.card2d-media').click()

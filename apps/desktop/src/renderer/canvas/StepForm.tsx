@@ -171,7 +171,7 @@ function StepField({
           {/* The words a step cannot do without take the keys as it is taken in hand. */}
           <span className="step-words" onBlur={onLeave}>
             <Text
-              label={f.title}
+              name={f.title}
               value={typeof value === 'string' ? value : ''}
               placeholder={f.placeholder}
               autoFocus={'required' in f && area === undefined}

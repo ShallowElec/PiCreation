@@ -9,13 +9,13 @@ import { loadSharp } from '../loadSharp'
 import type { KernelParts } from '../parts'
 import { Project, PROJECT_FILE, parseProjectFile, sourceId } from '../project'
 import type { RawProject } from '../formats'
-import { filmSchema } from '../shared/film'
-import { FILM } from '../shared/nodeTypes'
+import { readFilm } from '../shared/film'
 import type { FilmSource } from '../shared/timeline'
 import type { assetsCalls } from '../shared/calls/assets'
 import { defaultRecipe, kindOf, readImage, type Recipe } from '../shared/image'
 import { applyRefs } from '../shared/refs'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
+import { asBroughtIn } from '../upright'
 
 /** The file type of a stored picture, by its extension. */
 const PICTURE_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' }
@@ -67,7 +67,7 @@ export function assetsRoutes({
   }
 
   return {
-    importUrl: async (url) => current().project.putAsset(await fetchPicture(url)),
+    importUrl: async (url) => current().project.putAsset(await asBroughtIn(await fetchPicture(url))),
     async pictureInfo(asset, ctx) {
       const path = current().project.assetPath(asset)
       if (!path) throw new KernelError('not-found', `no asset ${asset}`)
@@ -114,13 +114,11 @@ export function assetsRoutes({
       const add = ({ nodeId: _, ...value }: FilmSource) => {
         if (!items.has(value.asset)) items.set(value.asset, value)
       }
-      const film = filmSchema.safeParse(doc.nodes[FILM]?.params)
-      if (film.success) {
-        for (const m of film.data.materials) add(m.source)
-        for (const e of film.data.episodes) {
-          for (const t of e.takes) add(t.source)
-          for (const f of e.exports) add(f.video)
-        }
+      const { film } = readFilm(doc.nodes)
+      for (const m of film.materials) add(m.source)
+      for (const e of film.episodes) {
+        for (const t of e.takes) add(t.source)
+        for (const f of e.exports) add(f.video)
       }
       for (const node of Object.values(doc.nodes)) {
         const p = readImage(node)
@@ -193,7 +191,7 @@ export function assetsRoutes({
 export function importImage({ current }: KernelParts): (bytes: Uint8Array) => Promise<string> {
   return async (bytes) => {
     if (!(bytes instanceof Uint8Array)) throw new KernelError('invalid', 'expected the picture as bytes')
-    return current().project.putAsset(bytes)
+    return current().project.putAsset(await asBroughtIn(bytes))
   }
 }
 

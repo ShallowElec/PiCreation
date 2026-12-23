@@ -60,13 +60,14 @@ export function useWheel({ view, store, rootRef, focusStep, projectsRef, local }
       }
       last = e.timeStamp
       if (e.target instanceof Element && e.target.closest(OWN_WHEEL)) return
-      // The first-run map, taller than a small window has room for, scrolls under the wheel to what it holds below; a
-      // pinch still zooms the canvas, as it would zoom the page.
-      const map = e.target instanceof Element ? e.target.closest('.first-run') : null
-      if (map && map.scrollHeight > map.clientHeight && !e.ctrlKey && !e.metaKey) return
-      // So do the words of the text selected when they run past its card. Any other card's leave the wheel to the
-      // canvas, so moving round the canvas never stops at a card the pointer happens to cross.
-      const words = e.target instanceof Element ? e.target.closest('.card2d.text.selected .card2d-words > *, .prompt-full-preview') : null
+      // What an empty canvas starts with, taller than a small window has room for, scrolls under the wheel to what it
+      // holds below; a pinch still zooms the canvas, as it would zoom the page.
+      const start = e.target instanceof Element ? e.target.closest('.starters') : null
+      if (start && start.scrollHeight > start.clientHeight && !e.ctrlKey && !e.metaKey) return
+      // So do the words of a first picture that run past their field, and of the text selected past its card. Any other
+      // card's leave the wheel to the canvas, so moving round the canvas never stops at a card the pointer happens to cross.
+      const words =
+        e.target instanceof Element ? e.target.closest('.start-words, .card2d.text.selected .card2d-words > *, .prompt-full-preview') : null
       if (words && words.scrollHeight > words.clientHeight && !e.ctrlKey && !e.metaKey) return
       // Comparing zooms the compared pictures, and reviewing covers the canvas: either way the canvas behind stays where it was.
       if (e.target instanceof Element && e.target.closest('.compare, .review')) {

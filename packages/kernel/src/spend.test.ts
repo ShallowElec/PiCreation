@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { RunOrigin } from './runs'
 import type { RunKind } from './shared/api'
 import type { AskAnswer, AskRequest } from './shared/ask'
+import { COLAB_LANE } from './shared/calls/colab'
 import { defaultRecipe, IMAGE, type ImageParams, type Recipe } from './shared/image'
 import type { LedgerEntry } from './ledger'
 import { OWNER } from './auth'
@@ -243,6 +244,27 @@ describe('SpendGate', () => {
   })
 
   it.each([
+    ['generation', 'generate', ['a']],
+    ['run of edit steps', 'steps', ['steps:a']],
+  ] as const)(
+    'starts no %s of a picture left out of the weighing, whose run ended while the person was asked',
+    async (_, kind, started) => {
+      const { session, queued } = project(['b'])
+      const spend = new SpendGate({
+        session: () => session,
+        budget: () => yuan(0.1),
+        warn: (message) => expect.fail(message),
+        ask: async () => {
+          queued.splice(0)
+          return { action: 'accept', values: {} }
+        },
+      })
+      await spend.run(user(['a', 'b'], { kind }))
+      expect(queued).toEqual(started)
+    },
+  )
+
+  it.each([
     ['costs nothing', agent(['s']), undefined, 0.1],
     ['fits what it was allowed and the budget', agent(['a']), allowance(2, 1), 5],
   ])('starts an agent’s run that %s without asking', async (_, request, allowed, budget) => {
@@ -289,6 +311,14 @@ describe('SpendGate', () => {
     await session.ledger.add({ at: 0, actor: 'user', kind: 'run', title: '生成', cost: [yuan(0.6)], estimated: false })
     await spend.run(user(['b']))
     expect([queued, asked]).toEqual([['a', 'b'], []])
+  })
+
+  it("counts nothing for a task under way on Google Colab, whatever its picture's own recipe costs", async () => {
+    const { session, queued } = project([], 9)
+    vi.spyOn(session.runs, 'states').mockReturnValue([{ node: 'b', state: 'queued', kind: 'generate', lane: COLAB_LANE }])
+    const { spend, asked } = gate(session, 10)
+    await spend.run(user(['a']))
+    expect([queued, asked]).toEqual([['a'], []])
   })
 
   it.each([

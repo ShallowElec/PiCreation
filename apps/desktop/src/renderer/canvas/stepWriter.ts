@@ -1,5 +1,5 @@
 import type { Step } from '@picreation/kernel/shared/steps'
-import { inWords } from '../actions/commands'
+import { reasonInWords } from '../actions/commands'
 import { randomId } from '../bridge'
 
 type Settings = Step['settings']
@@ -103,7 +103,7 @@ export class StepWriter {
     this.#tell()
     void file
       .catch((error: unknown) => {
-        this.#lost = { key, why: inWords(error), again }
+        this.#lost = { key, why: reasonInWords(error), again }
         this.#tell()
       })
       .finally(() => {
@@ -141,7 +141,7 @@ export class StepWriter {
         const left = Object.entries(this.#patch).filter(([key, value]) => !(key in settings) || settings[key] !== value)
         this.#keep(left.length ? Object.fromEntries(left) : NONE)
       } catch (error) {
-        this.#refused = inWords(error)
+        this.#refused = reasonInWords(error)
         this.#unsent = { ...settings, ...this.#unsent }
         this.#tell()
       }

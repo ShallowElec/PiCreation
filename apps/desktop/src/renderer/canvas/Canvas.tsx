@@ -16,7 +16,8 @@ import { howMany } from '../labels'
 import { motionOff } from '../motion'
 import { quietSparkles } from '../sparkle'
 import { useEditSteps, useKeymap, useWhenContext } from '../registry'
-import { opensOnMap } from '../firstRun/stage'
+import { useAble } from '../firstRun/able'
+import { awaitStart } from '../firstRun/start'
 import { useNarrow } from '../narrow'
 import { holds, useStore, type Store } from '../store'
 import { toast } from '../toast'
@@ -44,6 +45,7 @@ import { PickBanner, PortPopover, WireLabels } from './Ports'
 import { SelectionBar } from './SelectionBar'
 import { NavHint } from './NavHint'
 import { CardTools, MoreMenu, SelectionToolbar } from './SelectionToolbar'
+import { importRow } from './addRows'
 import { useAdding } from './hooks/useAdding'
 import { useBringIn } from './hooks/useBringIn'
 import { useQueuedStepChecks } from './hooks/useCheck'
@@ -66,8 +68,6 @@ import { inputPort, invalidWires, lines, portName, Wires } from './wires'
 
 /** No wire flows. */
 const NO_FLOW: ReadonlySet<string> = new Set()
-/** What the first picture is suggested to be, ready to send with Enter or change, unless words of a closed draft are kept. */
-const FIRST_PROMPT = '黄昏时分海边的灯塔，温暖的光线'
 /** World px past its media that a card's title row, at its tallest (compact), and its prompt reach. */
 const CARD_REACH = 2 * CARD_CHROME.top
 /**
@@ -115,23 +115,16 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const [comparing, setComparing] = useState<Compared[] | null>(null)
   const compareNodes = useCallback((ids: string[]) => setComparing(ids.map((node) => ({ node }))), [])
   const comparingRef = useRef<unknown>(comparing)
-  /**
-   * The first-run star map: shown when this project is empty and nothing can make a picture, which is known once the
-   * backends have started, and the person may change it (`opensOnMap`); it hides itself when done. A person who can
-   * already make pictures needs only the empty canvas's hint.
-   */
-  const starting = useStore(store, (s) => !!s.backend.starting)
-  const [onboarding, setOnboarding] = useState<boolean | null>(null)
-  useEffect(() => {
-    if (onboarding !== null || starting) return
-    const { backend, doc } = store.state
-    setOnboarding(opensOnMap(backend, doc, holds(store.state, 'edit')))
-  }, [starting, onboarding, store])
-
   const scene = useScene(doc, page, selection, view, steps)
   const { items, byId, cards, cardById, frames, frameById, membersOfFrame, hidden, index, selected, solo, soloFrame } = scene
   const itemsRef = useRef(byId)
   itemsRef.current = byId
+  const able = useAble(store)
+  const empty = items.length === 0 && cards.length === 0 && frames.length === 0
+  /** Whether the canvas ever held anything while open, and whether it was empty with nothing to make a picture with. */
+  const past = useRef({ held: false, unable: false })
+  if (!empty) past.current.held = true
+  else if (able === false) past.current.unable = true
   // Review's 做同款 and 用作参考 are a picture's verbs, which the edit mode further down makes.
   const verbsRef = useRef<((id: string) => PictureVerbs) | null>(null)
   const reviewing = useReview(store, itemsRef, verbsRef)
@@ -159,6 +152,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     draftRun,
     setSelection,
     ghost,
+    making,
     changeDraft,
     feedDraft,
     cancelDraft,
@@ -178,7 +172,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     elsewhere: !!(openNode || editing || comparing || review),
     compare: compareNodes,
     pulse: (id) => view.pulse(id),
-    firstPicture: onboarding === true,
+    firstPicture: empty && past.current.unable,
   })
 
   // A text being written in is drawn, and its lines and toolbar placed, as tall as its words so far, which the document
@@ -538,6 +532,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     menuPaste,
   })
   const opened = adding.opened
+  /** The middle of the window, a little up, for a first picture with its controls under it. */
+  const middle = () => toWorld(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 - 40 })
   // What the canvas adds and its right-click menus open on: the canvas itself, not a picture looked into, edited,
   // compared or reviewed, the library, or a new picture being written.
   const plain = () => !view.open && !projectsRef.current.shown && !editingRef.current && !comparingRef.current && !draftRef.current
@@ -1100,8 +1096,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       <ScreenLayer
         store={store}
         view={view}
-        empty={items.length === 0 && cards.length === 0 && !projects.shown}
-        drafting={draft !== null}
+        empty={empty && !projects.shown}
+        drafting={draft !== null || making}
         navigation={navigation}
         showMinimap={!projects.shown && !narrow && !editing}
         mapPictures={mapPictures}
@@ -1122,19 +1118,27 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         rectOf={rectOf}
         marquee={gesture?.kind === 'marquee' ? gesture : null}
         marqueeRef={gestureState.marquee}
-        onboarding={!projects.shown && onboarding}
-        onboardingDone={() => setOnboarding(false)}
-        onFirstPicture={() =>
-          startDraft(toWorld(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 - 40 }), [], undefined, undefined, FIRST_PROMPT)
-        }
-        starters={{
-          // In the middle of the window, as the add panel A opens does.
-          pick: (row) => {
-            const { w, h } = view.viewport
-            adding.pick({ kind: 'add', at: { x: w / 2, y: h / 2 }, world: center(), from: { from: 'canvas' } }, row)
+        starting={{
+          able,
+          // Emptied since, the canvas keeps the keys, for ⌘Z to bring back what went.
+          fresh: !past.current.held,
+          runKey: draftRun,
+          make: (recipe) => {
+            startDraft(middle(), [], recipe)
+            void finishDraft(true)
           },
-          add: (at) => adding.add(at, { from: 'canvas' }, center()),
-          story: (at) => adding.story(at, center()),
+          wait: (prompt, ask) => {
+            startDraft(middle(), [], act.newRecipe(store, prompt))
+            awaitStart(store, ask)
+          },
+          script: () => store.set({ workspace: 'script', storyAt: center() }),
+          board: () => store.set({ workspace: 'board', firstShot: true }),
+          // In the middle of the window, as the add panel A opens does.
+          add: () => {
+            const { w, h } = view.viewport
+            adding.pick({ kind: 'add', at: { x: w / 2, y: h / 2 }, world: center(), from: { from: 'canvas' } }, importRow)
+          },
+          paste: (e) => keys.paste(e),
         }}
       />
     </div>

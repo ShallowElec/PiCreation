@@ -72,6 +72,8 @@ const madeSchema = z.object({
   cost: costSchema.optional(),
   /** When the run was stored, in ms since the epoch, which its results share; none from before the app kept it. */
   at: z.int().nonnegative().optional(),
+  /** Who made something new in it, as an AI label names them; absent when nobody did, as in a crop or a cut-out. */
+  producer: z.string().optional(),
 })
 const resultSchema = madeMedia.extend({ made: madeSchema })
 /** One picture or video a step made. */

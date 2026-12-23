@@ -30,7 +30,7 @@ const island = (more: Partial<ProjectSummary> = {}) =>
     },
   }) as unknown as Island
 
-const library = (editable = true) => ({ rename: vi.fn(), share: vi.fn(), open: vi.fn(), forget: vi.fn(), refresh: vi.fn(), editable })
+const library = (editable = true) => ({ rename: vi.fn(), share: vi.fn(), open: vi.fn(), forget: vi.fn(), trash: vi.fn(), editable })
 
 it('marks a project another person shared with their name, and leaves renaming and sharing it to them', async () => {
   const lib = library()

@@ -110,7 +110,7 @@ function UndoRedo({ store }: { store: Store }) {
         small
         label={history.undo ? `撤销「${history.undo}」 ${keyOf('undo')}` : '撤销'}
         disabled={!history.undo}
-        onClick={() => void act.undo()}
+        onClick={() => void act.undo(store)}
       >
         <Undo />
       </IconButton>
@@ -118,7 +118,7 @@ function UndoRedo({ store }: { store: Store }) {
         small
         label={history.redo ? `重做「${history.redo}」 ${keyOf('redo')}` : '重做'}
         disabled={!history.redo}
-        onClick={() => void act.redo()}
+        onClick={() => void act.redo(store)}
       >
         <Redo />
       </IconButton>

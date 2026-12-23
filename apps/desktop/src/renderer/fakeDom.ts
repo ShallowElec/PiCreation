@@ -41,8 +41,15 @@ function stubFrames(): void {
 
 stubFrames()
 
-/** The element `focus` was last called on. */
+/** The element `focus` was last called on, until it is left with `blur`. */
 const keyboard: { focused: FakeNode | null } = { focused: null }
+
+/** Has React hear, at the root it listens on, that `node` was left. */
+function tellLeft(node: FakeNode): void {
+  let at = node
+  while (at.parentNode) at = at.parentNode
+  for (const listener of at.listeners['focusout'] ?? []) listener({ type: 'focusout', target: node, timeStamp: 0 })
+}
 
 class FakeNode {
   childNodes: FakeNode[] = []
@@ -144,13 +151,29 @@ class FakeNode {
   focus = () => {
     keyboard.focused = this
   }
+  // A field left on Enter, which keeps what it holds as it hears it was left.
+  blur = () => {
+    if (keyboard.focused !== this) return
+    keyboard.focused = null
+    tellLeft(this)
+  }
   showModal = () => {
     this.setAttribute('open', '')
     this.focus()
   }
   close = () => this.removeAttribute('open')
   // Nor is any text selected: a field that selects what it holds as it gets the keys, as a slider's value does, does not.
+  // Where the page puts a field's caret is kept.
   select = () => undefined
+  value?: string
+  defaultValue?: string
+  caret?: number
+  get textLength() {
+    return (this.value ?? this.defaultValue ?? '').length
+  }
+  setSelectionRange = (at: number) => {
+    this.caret = at
+  }
   getContext = () => new Proxy({}, { get: () => () => undefined })
   toBlob(done: (blob: Blob) => void) {
     done(new Blob([], { type: 'image/png' }))
@@ -169,6 +192,7 @@ export function mount(first: ReactNode) {
     body,
     // The root takes the custom properties a page sets on it, such as how tall the corner is; a query finds nothing.
     documentElement: new FakeNode('HTML'),
+    querySelector: () => null,
     querySelectorAll: () => [],
     // No cookie, as in a page the gateway marked with none.
     cookie: '',
@@ -290,6 +314,13 @@ export function mount(first: ReactNode) {
       if (!target) throw new Error(`Nothing has the focus to hear ${key}`)
       send({ type: 'keydown', target, key, timeStamp: 0, preventDefault: () => undefined })
     })
+  /** What has the keyboard's focus, by the name it is read out by; undefined while nothing on the page has it. */
+  const focused = () => {
+    const { focused } = keyboard
+    return focused && elements().includes(focused) ? name(focused) : undefined
+  }
+  /** Where the page last put the caret in the field that has the keyboard's focus. */
+  const caret = () => keyboard.focused?.caret
   /** Sends `event` of `type` to what listens on the document, as a browser sends where the focus goes. */
   const tell = (type: string, event: object) =>
     act(async () => {
@@ -300,5 +331,24 @@ export function mount(first: ReactNode) {
   /** The attributes of each element brought into view so far, and how often it was. */
   const scrolled = () => elements().flatMap((n) => (n.scrolledIntoView ? [{ attrs: n.attrs, times: n.scrolledIntoView }] : []))
   show(first)
-  return { show, said, links, tagged, headings, styleOf, text, click, fire, type, valueOf, press, key, tell, settle, scrolled }
+  return {
+    show,
+    said,
+    links,
+    tagged,
+    headings,
+    styleOf,
+    text,
+    click,
+    fire,
+    type,
+    valueOf,
+    press,
+    key,
+    focused,
+    caret,
+    tell,
+    settle,
+    scrolled,
+  }
 }

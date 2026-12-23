@@ -1,16 +1,33 @@
 import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { API_VERSION, type ModelEntry } from '@picreation/plugin-api'
 import sharp, { type Sharp } from 'sharp'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { contactSheet } from './delivery'
 import { extract } from './extract'
+import { lies, photo, UPRIGHT } from './fakePhoto'
 import { createKernel, type Kernel } from './kernel'
+import { fileSays } from './label/file'
+import { whiteOf } from './label/testing'
+import { aiLabel, APP, labelledPicture } from './shared/aiLabel'
 import type { BackendInfo, RunState } from './shared/api'
-import { NAMING, type ExportOptions } from './shared/delivery'
-import { defaultRecipe, fitChange, fitRecipe, IMAGE, inputEdges, PROMPT, readImage, type ImageParams, type Recipe } from './shared/image'
+import { NAMING, type ExportOptions, type SheetOptions } from './shared/delivery'
+import {
+  defaultRecipe,
+  fitChange,
+  fitRecipe,
+  IMAGE,
+  inputEdges,
+  PROMPT,
+  readImage,
+  type ImageParams,
+  type Recipe,
+  type Result,
+} from './shared/image'
 import { TEXT, TEXT_OUT } from './shared/text'
 import { readiness } from './shared/readiness'
 import { importRecipes, recipeFile } from './shared/recipe'
@@ -94,16 +111,23 @@ const recipe = (prompt: string, seed: number): Recipe => ({
   seed,
 })
 
-/** Adds a picture of `width`×`height` that was made from a recipe (or imported, without one); returns its id. */
-async function picture(name: string, made: Recipe | null, width = 64, height = 48, at = { x: 0, y: 0 }): Promise<string> {
-  const png = await sharp({ create: { width, height, channels: 3, background: '#c0603a' } })
-    .png()
-    .toBuffer()
-  const asset = await kernel.importImage(new Uint8Array(png))
+/**
+ * Adds a picture that shows `width`×`height`, in one colour unless `file` is given, that was made from a recipe (or
+ * imported, without one); returns its id.
+ */
+async function picture(name: string, made: Recipe | null, width = 64, height = 48, at = { x: 0, y: 0 }, file?: Sharp): Promise<string> {
+  // A project keeps a file once, so one brought in must not be the same as one that was made.
+  const drawn = file ?? sharp({ create: { width, height, channels: 3, background: made ? '#c0603a' : '#3ac060' } })
+  const png = await drawn.png().toBuffer()
+  return card(name, made, { asset: await kernel.importImage(new Uint8Array(png)), width, height }, at)
+}
+
+/** Adds a card that shows `file`, made from a recipe or, without one or not `ran`, imported; returns its id. */
+async function card(name: string, made: Recipe | null, file: Result, at = { x: 0, y: 0 }, ran = true): Promise<string> {
   const params: ImageParams = {
     name,
     recipe: made,
-    results: [{ asset, width, height, ...(made ? { made: { recipe: made, inputs: [], seed: made.seed ?? 7 } } : {}) }],
+    results: [{ ...file, ...(made ? { made: { recipe: made, inputs: [], seed: made.seed ?? 7, ...(ran ? { at: 1 } : {}) } } : {}) }],
     current: 0,
     size: 260,
     steps: [],
@@ -121,6 +145,7 @@ const options = (pictures: string[], o: Partial<ExportOptions> = {}): ExportOpti
   size: { kind: 'original' },
   naming: NAMING.name,
   metadata: false,
+  mark: false,
   ...o,
 })
 
@@ -142,6 +167,17 @@ describe('exporting pictures', () => {
     expect(result).toEqual({ files: 1, bytes: (await readFile(join(out, file ?? ''))).length, folder: out })
   })
 
+  it.each([
+    [{ kind: 'original' }, '40×20'],
+    [{ kind: 'long', px: 20 }, '20×10'],
+    [{ kind: 'scale', factor: 2 }, '80×40'],
+  ] as const)('writes a photo as it shows, not as the camera stored it, at the size asked for (%j)', async (size, shown) => {
+    const id = await picture('照片', null, 40, 20, { x: 0, y: 0 }, photo(6))
+    const out = await folder()
+    await kernel.exportPictures(options([id], { size }), out, 'job')
+    expect(await lies(join(out, (await readdir(out))[0] ?? ''))).toEqual({ ...UPRIGHT, size: shown })
+  })
+
   it('embeds the recipe as PNG text, and as XMP in JPEG and WebP, only when asked', async () => {
     const id = await picture('塔', recipe('雾中灯塔', 11))
     const read = async (format: ExportOptions['format'], metadata: boolean) => {
@@ -156,8 +192,145 @@ describe('exporting pictures', () => {
     for (const format of ['jpeg', 'webp'] as const) expect((await read(format, true)).xmp?.toString()).toContain('雾中灯塔')
     for (const format of ['png', 'jpeg', 'webp'] as const) {
       const bare = await read(format, false)
-      expect([bare.comments, bare.xmp, bare.exif, bare.icc]).toEqual([undefined, undefined, undefined, undefined])
+      expect([bare.comments, bare.exif, bare.icc]).toEqual([undefined, undefined, undefined])
+      expect(bare.xmp?.toString()).not.toContain('雾中灯塔')
     }
+  })
+
+  it.each([
+    ['png', true],
+    ['png', false],
+    ['jpeg', true],
+    ['jpeg', false],
+    ['webp', true],
+    ['webp', false],
+  ] as const)(
+    'says once in a %s file that a model made it, with its recipe or not (%s), and says nothing of a photo',
+    async (format, metadata) => {
+      const png = await sharp({ create: { width: 64, height: 48, channels: 3, background: '#38c' } })
+        .png()
+        .toBuffer()
+      const source = 'http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia'
+      const elsewhere = await sharp(png).jpeg().withXmp(`<x:xmpmeta xmlns:x="adobe:ns:meta/">${source}</x:xmpmeta>`).toBuffer()
+      const theirs = aiLabel('acme.cloud', 'theirs')
+      const labelled = await kernel.importImage(await labelledPicture(png, theirs))
+      const ids = [
+        // Its file is from before files were labelled: only the project knows.
+        await picture('a', recipe('雾中灯塔', 11)),
+        await card('b', recipe('雾中灯塔', 11), { asset: labelled, width: 64, height: 48 }),
+        await picture('c', null),
+        // Brought in with its settings, which another tool wrote into it.
+        await card('d', recipe('雾中灯塔', 11), { asset: await kernel.importImage(png), width: 64, height: 48 }, { x: 0, y: 0 }, false),
+        // It says itself that a model made it, but not whose, which is not the app's to say.
+        await card('e', null, { asset: await kernel.importImage(elsewhere), width: 64, height: 48 }),
+      ]
+      const own = readImage((await kernel.session()).document.nodes[ids[0]!])!.results[0]!.asset
+      const out = await folder()
+      await kernel.exportPictures(options(ids, { format, metadata }), out, 'job')
+      const files = (await readdir(out)).sort().map((name) => join(out, name))
+      expect((await Promise.all(files.map(fileSays))).map((said) => said.label)).toEqual([
+        aiLabel(APP, own.slice(0, 32)),
+        theirs,
+        undefined,
+        undefined,
+        undefined,
+      ])
+      const xmp = await Promise.all(files.slice(0, 2).map(async (file) => String((await sharp(file).metadata()).xmp)))
+      expect(xmp.map((text) => text.split('Label').length - 1)).toEqual([1, 1])
+    },
+  )
+
+  it('labels a sound the project holds without a label in the copy, and counts one whose file takes none', async () => {
+    const chunk = (type: string, text = '') => {
+      const data = Buffer.from(text)
+      const size = Buffer.alloc(4)
+      size.writeUInt32LE(data.length)
+      return Buffer.concat([Buffer.from(type), size, data])
+    }
+    const sound = async (name: string, made: boolean, ...chunks: Buffer[]) => {
+      const wav = Buffer.concat([chunk('RIFF', 'WAVE'), ...chunks])
+      wav.writeUInt32LE(wav.length - 8, 4)
+      const asset = await kernel.importMedia(Readable.from(wav))
+      return card(name, made ? recipe('海浪', 3) : null, { asset, kind: 'audio', width: 64, height: 48, duration: 1 })
+    }
+    // Content credentials are signed over the file, so storing it changed nothing.
+    const signed = (words: string) => chunk('C2PA', `digitalsourcetype/trainedAlgorithmicMedia ${words}`)
+    const ids = [
+      await sound('a', true, chunk('data', '海浪')),
+      await sound('b', true, signed('证书'), chunk('data', '海浪')),
+      await sound('c', true, chunk('fmt ')),
+      // Brought in, so the signature of whoever made it stays good.
+      await sound('d', false, signed('来件'), chunk('data', '海浪')),
+    ]
+    const out = await folder()
+    expect(await kernel.exportPictures(options(ids), out, 'job')).toMatchObject({ files: 4, unlabelled: 1 })
+    const said = await Promise.all(['a.wav', 'b.wav', 'c.wav', 'd.wav'].map((name) => fileSays(join(out, name))))
+    expect(said.map(({ label }) => label && (JSON.parse(label) as { ContentProducer: string }).ContentProducer)).toEqual([
+      APP,
+      APP,
+      undefined,
+      undefined,
+    ])
+  })
+
+  it.each([
+    [320, 240],
+    [1280, 960],
+  ])('measures 「AI 生成」 on the picture itself, though the project has it down at %i × %i', async (width, height) => {
+    const file = await sharp({ create: { width: 640, height: 480, channels: 3, background: '#275' } })
+      .png()
+      .toBuffer()
+    const id = await card('a', recipe('雾中灯塔', 11), { asset: await kernel.importImage(new Uint8Array(file)), width, height })
+    const out = await folder()
+    await kernel.exportPictures(options([id], { mark: true }), out, 'job')
+    const part = expect.closeTo(0.05, 2)
+    expect(await whiteOf(join(out, 'a.png'))).toMatchObject({ high: part, right: part, bottom: part })
+  })
+
+  it('shows 「AI 生成」 at the bottom right of a picture stored on its side as that shows', async () => {
+    const stored = sharp({ create: { width: 480, height: 640, channels: 3, background: '#275' } }).withMetadata({ orientation: 6 })
+    const id = await card('a', recipe('雾中灯塔', 11), {
+      asset: await kernel.importImage(new Uint8Array(await stored.jpeg().toBuffer())),
+      width: 640,
+      height: 480,
+    })
+    const out = await folder()
+    await kernel.exportPictures(options([id], { mark: true }), out, 'job')
+    const part = expect.closeTo(0.05, 2)
+    expect(await whiteOf(join(out, 'a.png'))).toMatchObject({ high: part, right: part, bottom: part })
+    expect(await sharp(join(out, 'a.png')).metadata()).toMatchObject({ width: 640, height: 480 })
+  })
+
+  it.each([{ kind: 'original' }, { kind: 'long', px: 480 }, { kind: 'scale', factor: 2 }] as const)(
+    'shows 「AI 生成」 at the bottom right of a picture that a model made, a twentieth of its shorter side high, at the size %j',
+    async (size) => {
+      const ids = [await picture('a', recipe('雾中灯塔', 11), 640, 480), await picture('b', null, 640, 480)]
+      const seen = async (mark: boolean) => {
+        const out = await folder()
+        await kernel.exportPictures(options(ids, { size, mark }), out, 'job')
+        return Promise.all(['a.png', 'b.png'].map((name) => whiteOf(join(out, name))))
+      }
+      const part = expect.closeTo(0.05, 2)
+      expect(await seen(true)).toMatchObject([{ high: part, right: part, bottom: part }, undefined])
+      expect(await seen(false)).toEqual([undefined, undefined])
+    },
+  )
+
+  it('changes nothing in the project, whatever the files say and show', async () => {
+    const id = await picture('塔', recipe('雾中灯塔', 11), 640, 480)
+    const project = async () => {
+      const { document, rev } = await kernel.session()
+      const assets = dirname(kernel.assetPath(readImage(document.nodes[id])!.results[0]!.asset)!)
+      const files = (await readdir(assets)).sort()
+      return { document, rev, files, bytes: await Promise.all(files.map((name) => readFile(join(assets, name)))) }
+    }
+    const before = await project()
+    for (const on of [true, false]) await kernel.exportPictures(options([id], { mark: on, metadata: on }), await folder(), 'job')
+    await kernel.saveSheet(
+      { pictures: [{ node: id }], title: '', columns: 1, tile: 96, background: 'dark', format: 'png', mark: true },
+      await folder(),
+    )
+    expect(await project()).toEqual(before)
   })
 
   it('names files by the naming rule, and never writes over a file already in the folder', async () => {
@@ -281,15 +454,16 @@ describe('a picture made by a backend that describes what it ran', () => {
 })
 
 describe('made pictures', () => {
-  it('carry their recipe and seed in the file, which importing it reads back', async () => {
-    const made = fitRecipe(
-      { ...defaultRecipe({ model: '', tier: '', width: 128, height: 96, count: 1 }, backend, '雾中灯塔'), seed: 42 },
-      backend,
-    )
+  /** Runs a new card with `changes` to its recipe, over `init` when given; gives its recipe and the file of its result. */
+  async function run(changes: Partial<Recipe>, init?: string): Promise<{ made: Recipe; asset: string }> {
+    const plain = defaultRecipe({ model: '', tier: '', width: 128, height: 96, count: 1 }, backend, '雾中灯塔')
+    const made = fitRecipe({ ...plain, ...changes }, backend)
     const params: ImageParams = { name: '塔', recipe: made, results: [], current: 0, size: 260, steps: [], outputs: {} }
     const created = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 2000 }, params } })
     if (!created.ok) throw new Error(created.message)
     const id = (created.result as { id: string }).id
+    if (init)
+      await kernel.execute({ command: 'edge.connect', args: { from: { node: init, port: 'image' }, to: { node: id, port: 'init' } } })
     let seen = false
     const done = new Promise<RunState[]>((resolve) =>
       kernel.on('runs', (runs) => {
@@ -299,9 +473,18 @@ describe('made pictures', () => {
     )
     await kernel.run([id])
     await done
-    const result = readImage((await kernel.session()).document.nodes[id])?.results[0]
-    const info = await kernel.pictureInfo(result?.asset ?? '')
-    expect(info).toMatchObject({ importer: 'PiCreation 生成参数', recipe: { ...made, seed: 42 } })
+    return { made, asset: readImage((await kernel.session()).document.nodes[id])?.results[0]?.asset ?? '' }
+  }
+
+  it('carry their recipe and seed in the file, which importing it reads back', async () => {
+    const { made, asset } = await run({ seed: 42 })
+    expect(await kernel.pictureInfo(asset)).toMatchObject({ importer: 'PiCreation 生成参数', recipe: { ...made, seed: 42 } })
+  })
+
+  it('are drawn over a photo as it shows, not as the camera stored it', async () => {
+    const taken = await picture('照片', null, 40, 20, { x: 0, y: 0 }, photo(6))
+    const { asset } = await run({ width: 128, height: 64, strength: 0 }, taken)
+    expect(await lies(kernel.assetPath(asset) ?? '')).toEqual({ ...UPRIGHT, size: '128×64' })
   })
 })
 
@@ -311,7 +494,7 @@ describe('contact sheets', () => {
     const sheet = async (columns: number, tile: number) => {
       const out = await folder()
       await kernel.saveSheet(
-        { pictures: ids.map((node) => ({ node })), title: '海边', columns, tile, background: 'white', format: 'png' },
+        { pictures: ids.map((node) => ({ node })), title: '海边', columns, tile, background: 'white', format: 'png', mark: false },
         out,
       )
       const [file] = await readdir(out)
@@ -328,6 +511,64 @@ describe('contact sheets', () => {
     expect((await sheet(3, 400)).width).toBeGreaterThan(1200)
   })
 
+  it('shows a photo stored on its side as the same one stored upright', async () => {
+    const pixels = async (orientation: number) => {
+      const path = join(await folder(), 'photo.png')
+      await photo(orientation).png().toFile(path)
+      const shown = { kind: 'image' as const, name: '照片', asset: '', path, width: 40, height: 20, recipe: null, edits: [] }
+      const options: SheetOptions = { pictures: [], title: '海边', columns: 1, tile: 200, background: 'white', format: 'png', mark: false }
+      return sharp(await contactSheet([shown], options, new Date(0)))
+        .raw()
+        .toBuffer()
+    }
+    const [turned, upright] = [await pixels(6), await pixels(1)]
+    // Where two colours meet, one enlarged along its other side first comes out a little otherwise.
+    expect(turned.some((value, i) => Math.abs(value - (upright[i] ?? 0)) > 200)).toBe(false)
+  })
+
+  it.each([
+    ['a label of its own with a picture in it that a model made', recipe('a', 1), APP],
+    ['none when all of its pictures were brought in', null, undefined],
+  ])('have %s', async (_, made, producer) => {
+    const ids = [await picture('照片', null), await picture('图', made)]
+    const out = await folder()
+    await kernel.saveSheet(
+      { pictures: ids.map((node) => ({ node })), title: '', columns: 2, tile: 96, background: 'white', format: 'webp', mark: false },
+      out,
+    )
+    const { label } = await fileSays(join(out, (await readdir(out))[0]!))
+    expect(label && (JSON.parse(label) as { ContentProducer: string }).ContentProducer).toBe(producer)
+  })
+
+  /** The file of a sheet of pictures `ids` that shows 「AI 生成」 where it should, or that nobody asked for it. */
+  async function sheetOf(ids: string[], mark: boolean): Promise<Buffer> {
+    const out = await folder()
+    const pictures = ids.map((node) => ({ node }))
+    await kernel.saveSheet({ pictures, title: '海边', columns: 2, tile: 320, background: 'dark', format: 'png', mark }, out)
+    return readFile(join(out, (await readdir(out))[0]!))
+  }
+
+  it('show 「AI 生成」 in a strip of its own below the pictures when a model made any of them', async () => {
+    const ids = [await picture('照片', null), await picture('图', recipe('a', 1))]
+    const [plain, marked] = [await sheetOf(ids, false), await sheetOf(ids, true)]
+    const { width, height } = await sharp(plain).metadata()
+    const above = await sharp(marked).extract({ left: 0, top: 0, width, height }).raw().toBuffer()
+    expect(above.equals(await sharp(plain).raw().toBuffer())).toBe(true)
+    // What the sheet has anyway is covered, which leaves the strip.
+    const cover = { create: { width, height, channels: 3, background: 'black' } } as const
+    const strip = await sharp(marked)
+      .composite([{ input: cover, gravity: 'north' }])
+      .png()
+      .toBuffer()
+    // At least a twentieth of the sheet's shorter side, but for the soft edge of the letters.
+    expect((await whiteOf(strip))?.high).toBeGreaterThan(0.048)
+  })
+
+  it('show no 「AI 生成」 when all of their pictures were brought in', async () => {
+    const ids = [await picture('照片', null), await picture('图', null)]
+    expect((await sheetOf(ids, true)).equals(await sheetOf(ids, false))).toBe(true)
+  })
+
   it('names a model missing from the library as the recipe does, never by its hash', async () => {
     const sha256 = 'e'.repeat(64)
     const made = { ...recipe('a', 3), model: `sha256:${sha256}`, refs: [{ kind: 'model' as const, name: 'Juggernaut XL', sha256 }] }
@@ -336,7 +577,7 @@ describe('contact sheets', () => {
     const composite = vi.spyOn(sharp.prototype as Sharp, 'composite')
     try {
       await kernel.saveSheet(
-        { pictures: [{ node: id }], title: '', columns: 1, tile: 400, background: 'white', format: 'png' },
+        { pictures: [{ node: id }], title: '', columns: 1, tile: 400, background: 'white', format: 'png', mark: false },
         await folder(),
       )
       const svg = composite.mock.calls.flatMap(([layers]) => layers ?? []).map((l) => String(l.input))
@@ -355,7 +596,7 @@ describe('contact sheets', () => {
     const composite = vi.spyOn(sharp.prototype as Sharp, 'composite')
     try {
       await kernel.saveSheet(
-        { pictures: [{ node: id }], title: '', columns: 1, tile: 320, background: 'white', format: 'png' },
+        { pictures: [{ node: id }], title: '', columns: 1, tile: 320, background: 'white', format: 'png', mark: false },
         await folder(),
       )
       const svg = composite.mock.calls.flatMap(([layers]) => layers ?? []).map((l) => String(l.input))
@@ -375,6 +616,7 @@ describe('contact sheets', () => {
       tile: 1024,
       background: 'dark' as const,
       format: 'webp' as const,
+      mark: false,
     }
     await expect(kernel.saveSheet(o, await folder())).rejects.toThrow(/过大/)
   })

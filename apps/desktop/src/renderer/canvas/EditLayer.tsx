@@ -8,7 +8,7 @@ import { stepKind, type MediaKind } from '@picreation/plugin-api'
 import { capabilityVerb, type BackendInfo, type Contribution } from '@picreation/kernel/shared/api'
 import { currentResult, kindOf, shownResult, stepChain, type ImageParams } from '@picreation/kernel/shared/image'
 import { resultsOf, type Link, type Size, type Step, type StepCheck, type Tool as HeldTool } from '@picreation/kernel/shared/steps'
-import { inWords } from '../actions/commands'
+import { reasonInWords } from '../actions/commands'
 import { api } from '../bridge'
 import { useStore, type Store } from '../store'
 import { stateBox, type Rect } from './camera'
@@ -348,7 +348,7 @@ export function useStepChecks(store: Store, id: string, p: ImageParams | null, k
       const answer = tool ? api.checkSteps(id, tool) : checkStepsOnce(store, id, key)
       answer.then(
         (list) => current && setState({ checks: new Map(list.map((c) => [c.id, c])), key }),
-        (error: unknown) => current && setState({ checks: new Map(), problem: inWords(error), key }),
+        (error: unknown) => current && setState({ checks: new Map(), problem: reasonInWords(error), key }),
       )
     }, CHECK_AFTER_MS)
     return () => {

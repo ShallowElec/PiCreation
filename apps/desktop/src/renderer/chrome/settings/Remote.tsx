@@ -201,7 +201,7 @@ function RemoteSettings({ store, security }: { store: Store; security: Security 
                       className="link bad"
                       onClick={() => {
                         setRevoking(null)
-                        void api.revokeDevice(d.id).then(refresh, act.failed)
+                        void api.revokeDevice(d.id).catch(act.failed).then(refresh)
                       }}
                     >
                       确认撤销

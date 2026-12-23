@@ -6,6 +6,7 @@
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { createServer } from 'node:net'
+import { getPriority, setPriority } from 'node:os'
 import { basename, dirname, isAbsolute } from 'node:path'
 import type { Readable } from 'node:stream'
 import { z } from 'zod'
@@ -89,6 +90,8 @@ const READY_REQUEST_MS = 2_000
 const GRACE_MS = 5_000
 /** After the terminate signal, a program still running is killed. */
 const KILL_AFTER_MS = 10_000
+/** How long the end of one that was killed is waited for: it comes at once, or never when the program hangs in a driver. */
+const GONE_MS = 5_000
 const RESTART = { initialMs: 1_000, maxMs: 60_000, stableMs: 60_000 }
 
 /**
@@ -142,7 +145,7 @@ function freePort(): Promise<number> {
 }
 
 /** Whether `settled` settles within `ms`; the timer is cleared either way, so it holds nothing open. */
-async function within(settled: Promise<unknown>, ms: number): Promise<boolean> {
+export async function within(settled: Promise<unknown>, ms: number): Promise<boolean> {
   let timer: NodeJS.Timeout | undefined
   const late = new Promise<false>((resolve) => {
     timer = setTimeout(() => resolve(false), ms)
@@ -205,6 +208,15 @@ export const runSpecSchema = z.strictObject({ ...baseSpec, timeoutMs })
 export interface ProcessOwner {
   /** The plugin's id, which its programs' log lines go under. */
   id: string
+  /** How much its programs give way to others, as `nice` counts it, up to 19; as much as the kernel when not given. */
+  nice?: number
+  /** What the log is to say for a line of theirs; the line itself when not given. */
+  words?(line: string): string
+  /**
+   * Whether what its programs say is kept in the tail alone, which names what failed: going through a damaged file, a
+   * program says thousands of lines.
+   */
+  quiet?: true
 }
 
 export interface ProcessDeps {
@@ -240,6 +252,19 @@ interface Launched {
   stdinError?: Error
 }
 
+/**
+ * Has `child` give way to others as much as `nice` counts. Before it has threads of its own: on Linux each has a priority,
+ * the one of the thread that made it.
+ */
+export function giveWay(child: ChildProcess, nice: number, warn: (message: string) => void): void {
+  try {
+    // A kernel that gives way itself may not have its programs give way less.
+    if (child.pid !== undefined) setPriority(child.pid, Math.max(nice, getPriority()))
+  } catch (error) {
+    warn(`runs at the usual priority: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
 /** Whether it has not ended yet. */
 const running = (l: Launched) => l.child.exitCode === null && l.child.signalCode === null && l.child.pid !== undefined
 
@@ -256,20 +281,19 @@ function terminate(child: ChildProcess, log: (message: string) => void): void {
 
 /**
  * Asks `l` to stop as `stop` says and resolves once it exited: the stop line, then stdin closed, which a server that
- * exits when its parent is gone also takes as the sign; then the terminate signal, then the kill.
+ * exits when its parent is gone also takes as the sign; then the terminate signal, then the kill. One whose end does not
+ * come even then is left behind, or the kernel would never close.
  */
 async function end(l: Launched, stop: ProcessSpec['stop'], log: (message: string) => void): Promise<void> {
-  if (!running(l)) {
-    await l.ended
-    return
+  if (running(l)) {
+    if (stop?.line !== undefined && !l.stdinError) l.child.stdin?.write(`${stop.line}\n`)
+    l.child.stdin?.end()
+    if (stop?.line === undefined || !(await within(l.ended, stop.graceMs ?? GRACE_MS))) {
+      terminate(l.child, log)
+      if (!(await within(l.ended, KILL_AFTER_MS))) l.child.kill('SIGKILL')
+    }
   }
-  if (stop?.line !== undefined && !l.stdinError) l.child.stdin?.write(`${stop.line}\n`)
-  l.child.stdin?.end()
-  if (stop?.line === undefined || !(await within(l.ended, stop.graceMs ?? GRACE_MS))) {
-    terminate(l.child, log)
-    if (!(await within(l.ended, KILL_AFTER_MS))) l.child.kill('SIGKILL')
-  }
-  await l.ended
+  await within(l.ended, GONE_MS)
 }
 
 /** Why `name` ended, for the user. */
@@ -304,7 +328,7 @@ class Launcher {
   }
 
   log(level: LogLevel, message: string): void {
-    this.#deps.log(this.#owner.id, level, message)
+    this.#deps.log(this.#owner.id, level, this.#owner.words?.(message) ?? message)
   }
 
   /** Base environment, then the Net service's, then the libraries' folders, then the spec's own. */
@@ -334,6 +358,7 @@ class Launcher {
       if (!exitHooked) process.on('exit', killLive)
       exitHooked = true
       live.add(child)
+      if (this.#owner.nice !== undefined) giveWay(child, this.#owner.nice, (message) => this.log('warn', `${name}: ${message}`))
     }
     void ended.then(() => live.delete(child))
     // A write to a program that is going away fails (EPIPE) before its exit is seen; the next write says so.
@@ -345,7 +370,7 @@ class Launcher {
       const kept = text.slice(0, KEPT_LINE)
       l.tail.push(kept)
       if (l.tail.length > TAIL) l.tail.shift()
-      this.log(stderrLevel(kept, options?.stderr), `${name}: ${kept}`)
+      if (!this.#owner.quiet) this.log(stderrLevel(kept, options?.stderr), `${name}: ${kept}`)
     })
     return l
   }
@@ -507,8 +532,8 @@ export class SupervisedProcess {
       launched.stopped ? this.#stopped() : this.#failed(launched.ending ?? endedText(this.name, outcome), launched.tail),
     )
     const first = await Promise.race([this.#readiness(launched).then(() => null), gone])
-    // Readiness also ends when the program does; then why it ended is the answer.
-    if (first || !running(launched)) throw first ?? (await gone)
+    // Readiness also ends when the program does, or was to as its time was up; then why it ended is the answer.
+    if (first || launched.ending !== undefined || !running(launched)) throw first ?? (await gone)
     this.#upSince = this.#now()
     this.#set('ready')
     return this.#port === undefined ? {} : { port: this.#port }
@@ -700,7 +725,7 @@ export class ProcessSupervisor {
     await Promise.all(entries.flatMap((e) => (e instanceof SupervisedProcess && e.gpu ? [e.stop()] : [])))
   }
 
-  /** Stops every program of `owner`'s, as its process stopped or crashed; resolves once all have exited. */
+  /** Stops every program of `owner`'s, as its process stopped or crashed; resolves once all have exited or were left behind. */
   stopOwner(owner: string): Promise<void> {
     const entries = this.#owners.get(owner)
     this.#owners.delete(owner)

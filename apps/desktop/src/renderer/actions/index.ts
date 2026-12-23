@@ -19,6 +19,7 @@ export {
   paste,
   putStep,
   reason,
+  reasonInWords,
   redo,
   removable,
   remove,
@@ -30,6 +31,7 @@ export {
   runPluginCommand,
   savePreferences,
   saveSettings,
+  setAiMark,
   setCurrent,
   setRecipe,
   setRecipes,
@@ -49,6 +51,7 @@ export {
   createVariant,
   draftTextMode,
   fallbackModel,
+  hearDraft,
   modelRecipe,
   newRecipe,
   NODE_SIZE,
@@ -87,5 +90,5 @@ export {
   updateFromCatalog,
   type CatalogOffer,
 } from './plugins'
-export { importedReport, projects } from './projects'
+export { beforeOpening, importedReport, projects } from './projects'
 export { sites } from './sites'

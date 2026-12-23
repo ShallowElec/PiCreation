@@ -110,7 +110,6 @@ export function useAdding(a: Adding) {
 
   /** Opens the add panel at `at` on screen, or by `by`, adding at `world`, or where `at` is when not given. */
   const add = (at: Point, from: AddFrom, world = toWorld(view.camera, at), by?: Rect) => setOpened({ kind: 'add', at, world, from, by })
-  const story = (at: Point, world = toWorld(view.camera, at)) => store.set({ workspace: 'script', storyAt: world })
 
   /** A right-click let go at `at` on screen, on `target`. */
   const context = (at: Point, target: Element) => {
@@ -291,5 +290,5 @@ export function useAdding(a: Adding) {
     ]
   }
 
-  return { opened, add, story, context, pick, close, cardEntries, wireEntries, pasteBlocked }
+  return { opened, add, context, pick, close, cardEntries, wireEntries, pasteBlocked }
 }

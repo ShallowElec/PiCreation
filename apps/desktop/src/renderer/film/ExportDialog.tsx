@@ -4,14 +4,24 @@
  */
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { activeCut, type Episode, type FilmExport } from '@picreation/kernel/shared/film'
-import type { CaptionExport, ExportFormat, FilmJob, FilmPreflight } from '@picreation/kernel/shared/filmExport'
+import {
+  filmUnderWay,
+  type CaptionExport,
+  type ExportFormat,
+  type FilmIssue,
+  type FilmJob,
+  type FilmPreflight,
+} from '@picreation/kernel/shared/filmExport'
 import { audible, pictureLength, type Cut } from '@picreation/kernel/shared/timeline'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as act from '../actions'
 import { api } from '../bridge'
+import { runtimeAt } from '../chrome/settings/Components'
 import { useEscapeBack } from '../modal'
+import { jump } from '../places/places'
 import { holds, useStore, type Store } from '../store'
-import { Chip } from '../ui/labels'
+import { Switch } from '../ui/inputs'
+import { Chip, Unavailable } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { exportRecord, exportUnderWay, mayCancel } from './exports'
 import './exportDialog.css'
@@ -37,6 +47,10 @@ const captionOptions: readonly { value: CaptionExport; label: string }[] = [
 ]
 
 const underWay: Record<FilmJob['kind'], string> = { export: '正在导出', transcribe: '正在转写', detach: '正在分离原声' }
+/** What a job under way is at. */
+const stateOf = ({ state, kind }: FilmJob) => (state === 'queued' ? '排队中' : underWay[kind])
+/** What an export in the queue waits for. */
+export const OTHERS_EXPORT = '服务器正在导出其他成片'
 
 const duration = (frames: number, fps: number) => {
   const seconds = frames / fps
@@ -185,7 +199,7 @@ function Preflight({
           ))}
         </div>
       ) : (
-        <p className="film-export-ok">预检通过</p>
+        preflight && <p className="film-export-ok">预检通过</p>
       )}
     </section>
   )
@@ -193,15 +207,19 @@ function Preflight({
 
 function UnderWay({ job }: { job: FilmJob }) {
   return (
-    <section className="film-export-preflight" aria-label={underWay[job.kind]}>
+    <section className="film-export-preflight" aria-label={stateOf(job)}>
       <div className="film-export-preflight-head">
         <div>
-          <strong>{underWay[job.kind]}</strong>
+          <strong>{stateOf(job)}</strong>
           <small>{job.cut}</small>
         </div>
         <span>{formats.find((format) => format.value === job.output?.format)?.label}</span>
       </div>
-      {job.kind === 'export' && <Meter progress label="进度" valueText={`${job.progress}%`} value={job.progress} max={100} />}
+      {job.state === 'queued' ? (
+        <p className="film-export-note">{OTHERS_EXPORT}</p>
+      ) : (
+        job.kind === 'export' && <Meter progress label="进度" valueText={`${job.progress}%`} value={job.progress} max={100} />
+      )}
     </section>
   )
 }
@@ -261,6 +279,30 @@ function Inspection({ record, label }: { record: FilmExport; label: string }) {
   )
 }
 
+/** Whether the check found no FFmpeg, which pressing 导出 again does not bring, unlike room on the disk. */
+const lacksFfmpeg = (issue: FilmIssue): issue is FilmIssue & { code: 'uninstalled' | 'disconnected' } =>
+  issue.code === 'uninstalled' || issue.code === 'disconnected'
+
+/** The way to install FFmpeg, which only the machine's owner can go. */
+function InstallWay({ store, onClose }: { store: Store; onClose(): void }) {
+  const label = '去引擎与平台'
+  if (!holds(store.state, 'admin'))
+    return (
+      <Unavailable look="link" reason="owner" why="请所有者安装 FFmpeg">
+        {label}
+      </Unavailable>
+    )
+  const go = () => {
+    onClose()
+    jump(store, runtimeAt(store.state, 'ffmpeg'))
+  }
+  return (
+    <button type="button" className="link" onClick={go}>
+      {label}
+    </button>
+  )
+}
+
 /** What an export is set up, followed and looked at in, which holds the keys over whatever is under it. */
 function Frame({ size, onClose, children }: { size?: string; onClose(): void; children: ReactNode }) {
   const close = useRef<HTMLButtonElement>(null)
@@ -302,15 +344,17 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
   const cut = activeCut(episode)
   const doc = useStore(store, (s) => s.doc)
   const job = useStore(store, (s) => s.filmJob)
-  const running = job?.state === 'running' ? job : undefined
+  const ongoing = filmUnderWay(job) ? job : undefined
   const exporting = useStore(store, exportUnderWay)?.id
+  const editable = holds(store.state, 'edit')
   const [chosen, setChosen] = useState<Output>({ format: 'mp4', captions: 'none' })
+  const mark = useStore(store, (s) => s.preferences.aiMark)
   const [preflight, setPreflight] = useState<FilmPreflight | null>(null)
-  const [checking, setChecking] = useState(true)
+  const [checking, setChecking] = useState(editable)
   const [problem, setProblem] = useState<string | null>(null)
   // The export looked at: the one under way, through to its record, or one chosen from 记录.
   const [at, setAt] = useState<string | null>(null)
-  const editable = holds(store.state, 'edit')
+  const online = useStore(store, (s) => s.serverState?.online)
   const payload = useMemo(
     () => ({ documentId: store.state.documentId, episodeId: episode.id, cut, ...chosen }),
     [cut, episode.id, chosen, store.state.documentId],
@@ -322,7 +366,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
     [at, doc, history],
   )
   const records = shown && !history.includes(shown) ? [shown, ...history] : history
-  const output = running?.output ?? chosen
+  const output = ongoing?.output ?? chosen
 
   // Another cut brings records of its own. The project's last export is looked at first when it failed and was of this cut,
   // for why; one under way, whichever cut it is of, is looked at until it ends. The episodes' cuts share their ids.
@@ -334,10 +378,10 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
   useEffect(() => {
     if (exporting) setAt(exporting)
   }, [exporting, episode.id, cut.id])
-  const busy = running !== undefined
+  const busy = ongoing !== undefined
   useEffect(() => {
     // Nothing can start meanwhile, and the check would try the encoder the export is using.
-    if (busy) return
+    if (busy || !editable) return
     let live = true
     setChecking(true)
     setProblem(null)
@@ -357,7 +401,8 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
     return () => {
       live = false
     }
-  }, [payload, busy])
+    // `online`: a server that has the FFmpeg is asked anew once it is back.
+  }, [payload, busy, editable, online])
 
   const selectIssue = (id: string | undefined) => {
     if (!id) return
@@ -376,7 +421,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
       const latest = await api.checkFilm(payload)
       setPreflight(latest)
       if (latest.errors.length) return
-      const { id } = await api.exportFilm(payload)
+      const { id } = await api.exportFilm({ ...payload, mark })
       setAt(id)
     } catch (error) {
       setProblem(errorText(error))
@@ -384,7 +429,10 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
       setChecking(false)
     }
   }
-  const blocked = checking || busy || !editable || !preflight || Boolean(preflight.errors.length)
+  // The server's disk may have room again once 导出 is pressed, which checks anew.
+  const wrong = preflight?.errors.some(({ code }) => code !== 'room')
+  const blocked = checking || busy || !preflight || wrong
+  const lacking = checking ? undefined : preflight?.errors.find(lacksFfmpeg)
 
   return (
     <Frame size={`${cut.width} × ${cut.height} · ${cut.fps} fps`} onClose={onClose}>
@@ -398,11 +446,23 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
             disabled={busy}
             onChange={(captions) => choose('captions', captions)}
           />
+          <div className="film-export-switch">
+            AI 标识
+            <Switch
+              checked={ongoing?.output?.mark ?? mark}
+              label="AI 标识"
+              disabled={busy}
+              onChange={(on) => {
+                act.setAiMark(store, on)
+                setAt(null)
+              }}
+            />
+          </div>
         </div>
         {shown ? (
           <Inspection record={shown} label={shown.id === job?.id ? '刚导出' : '历史'} />
-        ) : running ? (
-          <UnderWay job={running} />
+        ) : ongoing ? (
+          <UnderWay job={ongoing} />
         ) : (
           <Preflight
             cut={cut}
@@ -420,7 +480,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
           <label className="film-export-history">
             记录
             <select aria-label="导出记录" value={shown?.id ?? ''} onChange={(event) => setAt(event.target.value || null)}>
-              <option value="">{running ? underWay[running.kind] : '当前方案 · 预检'}</option>
+              <option value="">{ongoing ? stateOf(ongoing) : '当前方案 · 预检'}</option>
               {records.map((record) => (
                 <option key={record.id} value={record.id}>
                   {new Date(record.created).toLocaleString('zh-CN', { hour12: false })} · {recordSummary(record)}
@@ -430,10 +490,21 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
           </label>
         )}
         <span />
-        {running && mayCancel(store.state, running) ? (
-          <button type="button" className="pill" onClick={() => void api.cancelFilm(running.id).catch(act.failed)}>
+        {ongoing && mayCancel(store.state, ongoing) ? (
+          <button type="button" className="pill" onClick={() => void api.cancelFilm(ongoing.id).catch(act.failed)}>
             取消
           </button>
+        ) : !editable ? (
+          <Unavailable look="pill primary" reason="viewer" why="向所有者申请编辑">
+            导出
+          </Unavailable>
+        ) : lacking ? (
+          <>
+            {lacking.code === 'uninstalled' && <InstallWay store={store} onClose={onClose} />}
+            <Unavailable look="pill primary" reason={lacking.code} why={lacking.message}>
+              导出
+            </Unavailable>
+          </>
         ) : (
           <button type="button" className="pill primary" disabled={blocked} onClick={() => void start()}>
             导出

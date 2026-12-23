@@ -4,6 +4,7 @@ import { open } from 'node:fs/promises'
 import type { Job } from '../backend'
 import { loadSharp } from '../loadSharp'
 import type { Session } from '../session'
+import { aiLabel, APP, labelledPicture } from '../shared/aiLabel'
 import type { ColabPreview } from '../shared/calls/colab'
 import { isPictureAsset, readImage, runRecipe, shownAsset, type Result } from '../shared/image'
 import { KernelError } from '../shared/rpc'
@@ -83,14 +84,20 @@ export async function colabInput(session: Session, asset: string): Promise<Uint8
 
 /** Decode before importing: the bytes returned by a notebook are untrusted. */
 export async function colabResult(session: Session, job: Job, image: Uint8Array, version: string, started: number): Promise<Result> {
-  const invalid = () => new KernelError('invalid', 'Colab 返回的图片无效')
+  const invalid = () => new KernelError('invalid', 'Google Colab 返回的图片无效')
+  // Of a picture cut short, sharp tells which of its bytes are wrong, which is nothing to show.
+  const undecodable = () => {
+    throw invalid()
+  }
   if (image.byteLength > sd.outputLimit || !image.byteLength) throw invalid()
   const sharp = await loadSharp()
   const picture = sharp(image, { limitInputPixels: sd.width * sd.height, failOn: 'warning' })
-  const meta = await picture.metadata()
+  const meta = await picture.metadata().catch(undecodable)
   if (meta.format !== 'png' || meta.width !== sd.width || meta.height !== sd.height || (meta.pages ?? 1) !== 1 || meta.channels !== 3)
     throw invalid()
-  const asset = await session.project.putAsset(await picture.png().toBuffer())
+  const png = await picture.png().toBuffer().catch(undecodable)
+  const label = aiLabel(APP, createHash('sha256').update(png).digest('hex').slice(0, 32))
+  const asset = await session.project.putAsset(await labelledPicture(png, label))
   return {
     asset,
     width: sd.width,

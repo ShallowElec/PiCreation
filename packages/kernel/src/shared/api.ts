@@ -34,6 +34,7 @@ import { downloadsCalls } from './calls/downloads'
 import { filesCalls } from './calls/files'
 import { firstRunCalls } from './calls/firstRun'
 import { logsCalls } from './calls/logs'
+import { materialsCalls } from './calls/materials'
 import { modelsCalls } from './calls/models'
 import { pluginsCalls } from './calls/plugins'
 import { projectCalls } from './calls/project'
@@ -47,6 +48,7 @@ import type { ExportProgress, ShareInfo } from './delivery'
 import type { FilmJob } from './filmExport'
 import type { ProjectRole } from './gateway'
 import type { Input, Provenance, Recipe } from './image'
+import type { MaterialsState } from './materials'
 import type { DownloadsState, ModelSearch, ModelsState } from './models'
 import type { CallTable, ClientCalls } from './rpc'
 import type { FailedStep, Step } from './steps'
@@ -249,8 +251,10 @@ export type RunState =
   /**
    * `kind` is what the run that failed did, so a generation's failure is never put on an edit step. `fixes` are what
    * the kernel can do about the failure, each `applyFix(node, index)` away, then the run goes again; one with a
-   * `machine` is the person's to do on that machine's card, which the page opens instead. `step` is the edit step a
-   * run of steps stopped on; none when it stopped before reaching one, such as on a picture with nothing to edit.
+   * `machine` is the person's to do on that machine's card, and one with a `url` at that address in their browser, which
+   * the page opens instead. `step` is the edit step a run of steps stopped on; none when it stopped before reaching one,
+   * such as on a picture with nothing to edit.
+   * `lane` is where it was, as for a queued run; absent too for one refused before it was queued.
    * `interrupted` says the app stopped the run, as one it was closed on, rather than that it failed: pages show it apart
    * from a failure, with `message` in the status form, and offer to make the picture again rather than to retry.
    */
@@ -259,8 +263,9 @@ export type RunState =
       state: 'failed'
       kind: RunKind
       message: string
-      fixes?: { label: string; machine?: string }[]
+      fixes?: { label: string; machine?: string; url?: string }[]
       step?: FailedStep
+      lane?: RunLane
       interrupted?: true
     }
 
@@ -342,6 +347,8 @@ export interface Preferences {
   advanced: boolean
   /** The folder an export card saved to last, which its 保存到上次的文件夹 saves to again; empty until one has. */
   exportFolder: string
+  /** Exports show 「AI 生成」 on what a model made, as their AI 标识 was last left. */
+  aiMark: boolean
   /**
    * The projects folder before the person last changed it, whose projects 设置 offers to bring along until it holds none
    * or the person dismisses it; empty when there is none.
@@ -479,9 +486,9 @@ export interface ContributionsState {
 }
 
 /**
- * A runtime the app or a plugin provides to plugins. `system` was found on the machine (and is never removed by the
- * app), `installed` was downloaded by the app or its plugin, `update` is downloaded with a newer version out (`latest`),
- * `missing` is neither and is downloaded when a plugin needs it or the user asks.
+ * A runtime the app or a plugin provides to plugins. `bundled` came with the app, `system` was found on the machine (and
+ * neither is ever removed by the app), `installed` was downloaded by the app or its plugin, `update` is downloaded with a
+ * newer version out (`latest`), `missing` is none of these and is downloaded when a plugin needs it or the user asks.
  */
 export interface ComponentInfo {
   id: ComponentId
@@ -493,10 +500,10 @@ export interface ComponentInfo {
   cuda?: number
   /** What it is for, in words for the user. */
   purpose: string
-  /** Under what licence the app's download of it comes, in words for the user. */
+  /** Under what licence the app's own copy of it comes, in words for the user. */
   licence?: string
   /** `unavailable`: it cannot run on this machine (see `problem`), e.g. a CUDA library without a new enough driver. */
-  state: 'system' | 'installed' | 'missing' | 'downloading' | 'update' | 'failed' | 'unavailable'
+  state: 'bundled' | 'system' | 'installed' | 'missing' | 'downloading' | 'update' | 'failed' | 'unavailable'
   /** Where to fix what keeps it `unavailable`, such as NVIDIA's driver page. */
   link?: string
   /** The program, or for a library the folder that holds it. */
@@ -585,6 +592,8 @@ export interface ProjectSummary {
   name: string
   /** When its project.json was last written, in ms since the epoch. */
   modified: number
+  /** When its folder was made, in ms since the epoch; absent once that is gone. */
+  created?: number
   /** Its place among the projects opened last, 0 being the one opened most recently; absent when not among them. */
   opened?: number
   pictures: number
@@ -602,6 +611,8 @@ export interface ProjectSummary {
   owner?: string
   /** On a server, with `owner`: whether the person may change the project shared with them, or only look at it. */
   role?: ProjectRole
+  /** On a server, the person's own, which they shared with others. */
+  shared?: true
   /** A project opened before whose folder is gone; it has nothing else to show. */
   missing?: boolean
   /**
@@ -613,11 +624,13 @@ export interface ProjectSummary {
   bounds: { x: number; y: number; w: number; h: number }
   /** Its largest and newest pictures, at most `LAYOUT_LIMIT`, as they sit on its canvas. */
   layout: IslandItem[]
-  /** A still the project selected for its home cover, when it has one. */
+  /** The picture its card shows: the one its film opens with, else its newest; absent when it has none. */
   cover?: string
-  /** Shots in the open episode's valid storyboard. */
+  /** The first words of its script, for a card with no picture to show. */
+  words?: string
+  /** Shots in its storyboards, those of all its episodes together. */
   shots?: number
-  /** Duration in seconds of the open episode's active cut, when it has playable pictures. */
+  /** Seconds its episodes run, each by its first cut, when there are pictures to play. */
   duration?: number
   /** How many episodes the project has, omitted for a standalone episode. */
   episodes?: number
@@ -870,6 +883,7 @@ export const CALLS = {
   ...backendsCalls,
   ...pluginsCalls,
   ...modelsCalls,
+  ...materialsCalls,
   ...downloadsCalls,
   ...componentsCalls,
   ...filesCalls,
@@ -959,10 +973,17 @@ export const EVENTS = {
   /** New log lines, a few times a second at most. */
   log: machine<LogBatch>('admin'),
   models: machine<ModelsState>('view'),
+  /** How 素材库 stands, once a second at most while its files are read. */
+  materials: person<MaterialsState>('own'),
   /** The queue, a few times a second at most while something downloads. */
   downloads: machine<DownloadsState>('admin'),
   /** The remote machines, as `machinesList` answers, after any of them changed; none while `remoteMachines` is off. */
   machines: machine<MachinesState>('admin'),
+  /**
+   * Google Colab was added or removed, or a task there took, gives back or gave back its GPU. A page that shows it asks
+   * again (`colabStatus`), as that answers only the owner's own pages on this computer.
+   */
+  colab: machine<null>('admin'),
   /** Each step of installing the worker on a machine being added, as it begins, ends or fails (`machineInstall`). */
   machineInstall: machine<MachineInstallStep>('admin'),
   /** Each step of opening a machine to several people or updating its server, as it begins, ends or fails. */
@@ -1026,10 +1047,17 @@ export interface Hello {
  */
 /** A picture, video or sound, served by the kernel with ranges for seeking; ids are hashes of the bytes, so the URL never changes what it shows. */
 export const assetUrl = (asset: string): string => `assets/${asset}`
-/** A WebP of an asset `width` pixels wide at most, for pictures shown small; made on first use and kept. */
-export const thumbUrl = (asset: string, width: ThumbWidth = 256): string => `thumbs/${width}/${asset}`
+/**
+ * A WebP of an asset `width` pixels wide at most, for pictures shown small; made on first use and kept. A browser keeps
+ * what an address showed for good, so `v` goes up when they are made otherwise: from 2 on, photos stand upright.
+ */
+export const thumbUrl = (asset: string, width: ThumbWidth = 256): string => `thumbs/${width}/${asset}?v=2`
 /** `thumbUrl` of a picture in another project of the last `listProjects`, which names that project by its `key`. */
-export const libraryThumbUrl = (key: string, asset: string, width: ThumbWidth): string => `library/${key}/thumbs/${width}/${asset}`
+export const libraryThumbUrl = (key: string, asset: string, width: ThumbWidth): string => `library/${key}/${thumbUrl(asset, width)}`
+/** The file `hash` of 素材库 (`MaterialTile.hash`), served as `assetUrl` serves an asset. */
+export const materialUrl = (hash: string): string => `materials/${hash}/file`
+/** A WebP of a picture of 素材库, as `thumbUrl` of an asset. */
+export const materialThumbUrl = (hash: string, width: ThumbWidth): string => `materials/${hash}/thumbs/${width}`
 /** An icon file of plugin `plugin` that its manifest or a site of it names, by its path in the plugin folder. */
 export const pluginIconUrl = (plugin: string, path: string): string =>
   `plugins/${encodeURIComponent(plugin)}/icons/${path.split('/').map(encodeURIComponent).join('/')}`

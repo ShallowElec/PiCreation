@@ -69,7 +69,7 @@ export function Episodes({ editor, readonly, before }: { editor: FilmEditor; rea
               <button
                 key={e.id}
                 type="button"
-                disabled={pending || readonly || e.id === episode.id}
+                disabled={pending || e.id === episode.id}
                 aria-current={e.id === episode.id ? 'true' : undefined}
                 onClick={() => void choose(e.id)}
               >
@@ -136,9 +136,11 @@ export function SaveProblem({ editor }: { editor: FilmEditor }) {
           </button>
         </>
       ) : (
-        <button type="button" onClick={() => void editor.flush()}>
-          重试
-        </button>
+        editor.status === 'failed' && (
+          <button type="button" onClick={() => void editor.flush()}>
+            重试
+          </button>
+        )
       )}
     </div>
   )
@@ -279,7 +281,6 @@ export function ProjectTools({
                 store={store}
                 film={editor.film}
                 showSettings={panel === 'references'}
-                {...(story ? { story } : {})}
                 readOnly={readonly}
                 {...(focus ? { shotId: focus } : {})}
                 onChange={editor.change}

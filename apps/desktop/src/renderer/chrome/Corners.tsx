@@ -11,11 +11,13 @@
  * (BillingPill.tsx), and a mark on the star while a question waits for an answer in its card (ask/AskCard.tsx), a
  * provider plugin an agent wrote needs repair, or the server last chosen cannot be reached. The agent's line
  * (agent/PromptLine.tsx) grows along the bottom's middle. The first page of a project just imported shows what it lacks
- * (ImportNotice.tsx); the sample board's, while nothing can run, only once a card of it is run (`quietSample`).
+ * (ImportNotice.tsx); the sample board's, while nothing can run, only once a card of it is run (`quietSample`). On the
+ * project page there is only the star and what unfolds from it.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
+import { onColab } from '@picreation/kernel/shared/calls/colab'
 import { anyCanRun, money, readImage } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import type { RunState } from '@picreation/kernel/shared/api'
@@ -149,7 +151,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
             ? `${starName}：${waiting} 个请求等待批准`
             : starName
   const toggle = (p: Panel) => setPanel((current) => (current === p ? null : p))
-  // While the backends are starting none is known to be unable to run; while the first-run map is up, it says so.
+  // While the backends are starting none is known to be unable to run; while the canvas shows the ways to start, they say so.
   const noBackend = useStore(store, (s) => !s.backend.starting && !s.firstRun && !anyCanRun(s.backend))
   const place = useStore(store, (s) => s.place.place)
   const away = place !== 'canvas'
@@ -163,12 +165,12 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     setPanel(null)
     setAgentOpen(false)
   }, [away, library, home, inStory, setAgentOpen])
-  // The row is a way out of the canvas, taken once a place is left or a picture's page is open; left unfolded,
-  // it would wait over the canvas for a choice already made.
+  // The row is a way out of the canvas, taken once a place or the project page is left or a picture's page is open; left
+  // unfolded, it would wait over the canvas for a choice already made.
   const editing = edited !== null
   useEffect(() => {
     if (!away) setUnfolded(false)
-  }, [away])
+  }, [away, home])
   useEffect(() => {
     if (editing) setUnfolded(false)
   }, [editing])
@@ -242,13 +244,13 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     undo: {
       label: history.undo ? `撤销「${history.undo}」 ${keyOf('undo')}` : '撤销',
       icon: <icon.Undo />,
-      onClick: () => void act.undo(),
+      onClick: () => void act.undo(store),
       disabled: !history.undo,
     },
     redo: {
       label: history.redo ? `重做「${history.redo}」 ${keyOf('redo')}` : '重做',
       icon: <icon.Redo />,
-      onClick: () => void act.redo(),
+      onClick: () => void act.redo(store),
       disabled: !history.redo,
     },
     search: { label: `搜索 ${keyOf('search')}`, icon: <icon.Search />, onClick: () => toggle('search'), on: panel === 'search' },
@@ -500,37 +502,35 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
 
   return (
     <>
-      {(!home || away) && (
-        <div ref={setCorner} className={workspace === 'edit' && !away ? 'corner film-corner' : 'corner'}>
-          <button
-            className={`star${unfolded ? ' unfolded' : ''}${failed ? ' bad' : active > paused || agentRunning ? ' busy' : ''}${updates.state === 'ready' || asking || repair || serverTrouble || waiting ? ' marked' : ''}`}
-            aria-expanded={unfolded}
-            aria-label={starTip}
-            data-tip={unfolded ? undefined : starTip}
-            // In a place too it unfolds the row, so another place is one click away; Escape and the place's head go back.
-            onClick={() => {
-              setUnfolded(!unfolded)
-              setPanel(null)
-              setAgentOpen(false)
-            }}
-          >
-            <icon.Star size={22} />
-          </button>
-          {/* They are the top right's, and the star's while a place hides the canvas's clusters. */}
-          {away && <BillingPills store={store} />}
-          {away && <ServerStatus store={store} />}
-          <div className={`unfold${unfolded ? ' shown' : ''}`} aria-hidden={!unfolded}>
-            {homes('places').map((item, i) => rowButton(item, i))}
-          </div>
-          {/*
-            It stays through clicks elsewhere, unlike a panel: what the project lacks is read while it is set right. It is
-            about the canvas, so a picture's page, a comparison or a review hides it until the canvas is back.
-          */}
-          {!carded && !panel && !away && !library && !home && !inStory && !edited && !covered && !quiet && imported && (
-            <ImportNotice store={store} view={view} report={imported} close={closeImported} />
-          )}
+      <div ref={setCorner} className={workspace === 'edit' && !away && !home ? 'corner film-corner' : 'corner'}>
+        <button
+          className={`star${unfolded ? ' unfolded' : ''}${failed ? ' bad' : active > paused || agentRunning ? ' busy' : ''}${updates.state === 'ready' || asking || repair || serverTrouble || waiting ? ' marked' : ''}`}
+          aria-expanded={unfolded}
+          aria-label={starTip}
+          data-tip={unfolded ? undefined : starTip}
+          // In a place too it unfolds the row, so another place is one click away; Escape and the place's head go back.
+          onClick={() => {
+            setUnfolded(!unfolded)
+            setPanel(null)
+            setAgentOpen(false)
+          }}
+        >
+          <icon.Star size={22} />
+        </button>
+        {/* They are the top right's, and the star's while a place hides the canvas's clusters. */}
+        {away && <BillingPills store={store} />}
+        {away && <ServerStatus store={store} />}
+        <div className={`unfold${unfolded ? ' shown' : ''}`} aria-hidden={!unfolded}>
+          {homes('places').map((item, i) => rowButton(item, i))}
         </div>
-      )}
+        {/*
+          It stays through clicks elsewhere, unlike a panel: what the project lacks is read while it is set right. It is
+          about the canvas, so a picture's page, a comparison or a review hides it until the canvas is back.
+        */}
+        {!carded && !panel && !away && !library && !home && !inStory && !edited && !covered && !quiet && imported && (
+          <ImportNotice store={store} view={view} report={imported} close={closeImported} />
+        )}
+      </div>
       {!away && !home && !inStory && (
         <>
           {!covered && !edited && (
@@ -651,7 +651,7 @@ const UNNAMED = '未命名'
  * One run in the queue: its picture, what it does, as its card says it (`phaseOf`), how many pictures it makes, what it
  * costs, where it runs and its place in that place's queue, and the action that ends it. A failure says it as the card
  * does, naming the edit step it stopped on (`useFailure`); one on a step that still cannot run offers 编辑 on that step
- * in place of 重试, which would stop on it again.
+ * in place of 重试, which would stop on it again. One on Google Colab offers none, as it was not of the card's recipe.
  */
 function QueueRow({
   store,
@@ -687,7 +687,7 @@ function QueueRow({
           ? '已暂停'
           : '排队中'
   const stopped = r.state === 'failed' && r.kind === 'steps' ? failure?.step : undefined
-  const retry = r.state === 'failed' && !(stopped !== undefined && (failure?.stuck || failure?.checking))
+  const retry = r.state === 'failed' && !onColab(r) && !(stopped !== undefined && (failure?.stuck || failure?.checking))
   // A run the app was closed on did not fail: no failure's colour or badge, and making it again is no retry.
   const bad = r.state === 'failed' && !r.interrupted
   return (
