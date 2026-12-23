@@ -55,13 +55,15 @@ test('going to another page while a picture is open finds the canvas as it was b
     await node(window, '海边').click()
     const at = await stillCamera(window)
     await window.keyboard.press('e')
-    await expect(window.getByRole('list', { name: '编辑步骤' })).toBeVisible()
+    // Not its row of states, which the inspector on the canvas has too.
+    const page = window.locator('.edit-page')
+    await expect(page).toBeVisible()
     const views = window.getByRole('navigation', { name: '视图' })
     await views.getByRole('button', { name: '剧本', exact: true }).click()
     await expect(window.getByRole('main', { name: '剧本', exact: true })).toBeVisible()
     await views.getByRole('button', { name: '画布', exact: true }).click()
     await expect(node(window, '海边')).toBeVisible()
-    await expect(window.getByRole('list', { name: '编辑步骤' })).toHaveCount(0)
+    await expect(page).toHaveCount(0)
     expect(await stillCamera(window)).toEqual(at)
   } finally {
     await app.close()
