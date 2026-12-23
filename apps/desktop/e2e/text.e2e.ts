@@ -1,6 +1,18 @@
 import { expect, type Page } from '@playwright/test'
 import { aimInput, cameraOf, launch, makePicture, node, stillCamera, test, TWO_RUNS } from './app'
 
+/**
+ * Shows all cards, and waits for the camera to have gone there and stopped. The fit first waits for the words just
+ * written to be saved, so the camera may stand still for a moment before it starts; a press then takes hold of whatever
+ * has come under the pointer.
+ */
+async function showAll(window: Page) {
+  const before = await stillCamera(window)
+  await window.keyboard.press('Shift+Digit1')
+  await expect.poll(() => cameraOf(window)).not.toEqual(before)
+  await stillCamera(window)
+}
+
 test('a prompt snippet made at one picture’s port adds its words after a second picture’s prompt, which a run then draws from', async () => {
   const app = await launch()
   try {
@@ -20,7 +32,7 @@ test('a prompt snippet made at one picture’s port adds its words after a secon
     await window.keyboard.type('水彩')
     await expect(text.locator('.card2d-field')).toHaveValue('水彩')
     await window.keyboard.press('Escape')
-    await window.keyboard.press('Shift+Digit1')
+    await showAll(window)
     await text.locator('.card2d-out').hover()
     await window.mouse.down()
     await aimInput(window, cabin, 'prompt')
@@ -62,7 +74,7 @@ test('a text’s line let go on empty canvas drops a new picture the text adds t
     const text = window.locator('.card2d.text')
     await expect(text.locator('.card2d-field')).toBeFocused()
     await window.keyboard.press('Escape')
-    await window.keyboard.press('Shift+Digit1')
+    await showAll(window)
     await text.locator('.card2d-out').hover()
     const box = await text.boundingBox()
     if (!box) throw new Error('the text is not on the canvas')

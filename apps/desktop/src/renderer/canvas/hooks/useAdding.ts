@@ -14,7 +14,8 @@ import { toWorld, type Point, type Rect } from '../camera'
 import { cardRect, clearSpot, seenIn } from '../geometry'
 import { cardActions, lined, type CardAction, type PictureVerbs, type SelectionVerbs } from '../cardActions'
 import { inputRoleChoices } from '../EdgeChip'
-import { newStep } from '../EditLayer'
+import { kindName } from '../editPage'
+import type { PictureAsked } from '../../store'
 import { incoming, type Incoming } from '../incoming'
 import type { Navigation } from '../navigation'
 import type { CanvasKeys } from '../useCanvasKeys'
@@ -43,8 +44,7 @@ interface Adding {
   setEdgeSelected(id: string | null): void
   startDraft: DraftState['startDraft']
   bring: Pick<BringIn, 'bringIn' | 'inView'>
-  enterEdit(id: string): void
-  chooseStep(step: string): void
+  openPicture(asked: PictureAsked): void
   /** What picture `id` can be made to do, as its toolbar does it, or its right-click menu at `menu` on screen. */
   verbs(id: string, menu?: Point): PictureVerbs
   /** What several pictures selected can be made to do, as the selection bar does it. */
@@ -197,13 +197,7 @@ export function useAdding(a: Adding) {
         if (id) setSelection(new Set([id]))
       })
     } else if (action.do === 'step') {
-      const p = readImage(store.state.doc.nodes[action.node])
-      const step = newStep(action.step)
-      if (p) {
-        act.setSteps(store, action.node, [...p.steps, step])
-        a.enterEdit(action.node)
-        a.chooseStep(step.id)
-      }
+      a.openPicture({ node: action.node, tool: kindName(action.step) })
     } else if (action.do === 'command') {
       // The app's commands run as their keys do; none listed reads which key it was.
       const handler = action.app ? Object.entries(keys.handlers).find(([id]) => id === action.id)?.[1] : undefined

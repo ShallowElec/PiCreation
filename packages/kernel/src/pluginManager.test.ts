@@ -248,6 +248,7 @@ async function start(
       assetPath: async () => null,
       requests,
       spend: { run: () => Promise.reject(new Error('not used')) },
+      failure: (error) => error,
     }),
     processes: new ProcessSupervisor({
       log: (source, level, message) => logs.add(source, level, message),

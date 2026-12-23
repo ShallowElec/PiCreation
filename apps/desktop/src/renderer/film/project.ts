@@ -13,7 +13,7 @@ import {
 } from '@picreation/kernel/shared/film'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
-import { cardOf, commandFor, commandOf, partsOf } from '../actions/cards'
+import { cardOf, commandFor, commandOf, partsOf, withParts } from '../actions/cards'
 import { explain } from '../actions/refusal'
 import { api, randomId } from '../bridge'
 import { isReloading } from '../reload'
@@ -280,7 +280,10 @@ class Writer {
       const node = nodes[id]
       if (!node) continue
       const told = this.told.get(node) ?? node
-      const params = Object.assign({ ...told.params }, ...(made.get(id) ?? []).map((part) => this.over.get(part))) as NodeRecord['params']
+      const params = withParts(
+        told.params,
+        (made.get(id) ?? []).map((part) => this.over.get(part)),
+      ) as NodeRecord['params']
       if (equal(params, told.params)) nodes[id] = told
       else if (told === node || !equal(params, node.params)) {
         nodes[id] = { ...told, params }

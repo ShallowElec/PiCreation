@@ -7,6 +7,7 @@
  */
 import type { ImportReport, Navigation, ProjectSummary } from '@picreation/kernel/shared/api'
 import { BUNDLE_EXTENSION, EXPORTING_NOW } from '@picreation/kernel/shared/calls/bundle'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import { api, randomId, uploadProject } from '../bridge'
 import { bytes } from '../chrome/settings/primitives'
 import { dropHomeProject, homeOrganizationKey } from '../home/home'
@@ -64,12 +65,16 @@ async function go(answer: Navigation | null): Promise<void> {
   loadPage(answer.navigate)
 }
 
-/** Opens the first project of `dirs` that opens, which one another copy of the app has open does not, else a new one. */
+/**
+ * Opens the first project of `dirs` that opens, which one another copy of the app has open does not, else a new one.
+ * None does while the one to remove cannot be left (`unavailable`), as the person was just asked.
+ */
 async function openAny(dirs: readonly string[]): Promise<Navigation | null> {
   for (const dir of dirs)
     try {
       return await api.openProject(dir)
     } catch (error) {
+      if (error instanceof KernelError && error.code === 'unavailable') throw error
       console.warn(`[projects] could not open ${dir} in place of the project to remove:`, error)
     }
   return api.newProject()
@@ -188,16 +193,22 @@ export const projects = {
     if (p.open) store.set({ project: { ...store.state.project, name } })
   },
 
-  /** The desktop app asks for a folder to write the file into; a browser downloads it. */
+  /**
+   * The desktop app asks for a folder to write the file into; a browser downloads it. The open project is exported with
+   * what was just made here in it, such as a stroke still being stored.
+   */
   async export({ dir, name, open }: Listed): Promise<void> {
-    if (open && !(await allSaved('导出'))) return
+    const ready = () => (open ? allSaved('导出') : Promise.resolve(true))
     if (!shell) {
-      const fetched = api.exportProject({ dir }).then(({ download: url }) => void (url && download(url)))
+      const fetched = ready().then(async (all) => {
+        const { download: url } = all ? await api.exportProject({ dir }) : {}
+        if (url) download(url)
+      })
       // Where it fails nothing opens either, once: the next page would not show why.
       return fetched.finally(beforeOpening(() => fetched))
     }
     const folder = await shell.pickPath('folder', '导出到哪个文件夹')
-    if (folder) await exported({ job: randomId(), folder, dir, name })
+    if (folder && (await ready())) await exported({ job: randomId(), folder, dir, name })
   },
 
   /**
@@ -262,9 +273,11 @@ export const projects = {
     })
   },
 
-  /** Moves the open project's unused files to its trash; `counted` counts them again, after the move and after 撤销. */
+  /**
+   * Moves the open project's unused files to its trash, once those of what was just made here are known to be used;
+   * `counted` counts them again, after the move and after 撤销.
+   */
   async clean(counted: () => void): Promise<void> {
-    // The kernel sees no file as used that only an edit it does not have names.
     if (!(await allSaved('清理'))) return
     const { batch, count, bytes: size } = await api.cleanUnused()
     counted()

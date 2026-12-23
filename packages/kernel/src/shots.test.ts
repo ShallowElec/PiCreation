@@ -59,7 +59,7 @@ function setup(nodes: NodeRecord[], { edges = [], shots = [shot('s1'), shot('s2'
   }
   const table = <T extends { id: string }>(items: T[]) => Object.fromEntries(items.map((item) => [item.id, item]))
   let made = 0
-  const bus = new CommandBus([...builtinCommands, ...appCommands(() => undefined)], {
+  const bus = new CommandBus([...builtinCommands, ...appCommands(() => null)], {
     newId: () => `new-${++made}`,
     document: { nodes: table([story, ...nodes]), edges: table(edges) },
     onListenerError: (error) => {

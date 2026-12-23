@@ -31,7 +31,7 @@ import {
 import { CARD_CHROME } from '@picreation/kernel/shared/layout'
 import { pluginOf } from '@picreation/kernel/shared/nodeTypes'
 import { roleHue } from '@picreation/kernel/shared/roles'
-import { staleSteps, type Link } from '@picreation/kernel/shared/steps'
+import { staleSteps, stepsOf, type Link } from '@picreation/kernel/shared/steps'
 import { composePrompt, NOTE, readText, readWords, textBox, TEXT_WORDS } from '@picreation/kernel/shared/text'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import { recipeTriggers } from '@picreation/kernel/shared/triggers'
@@ -122,6 +122,7 @@ import {
 import type { NodeTypeView } from './nodeTypes'
 import { InputPorts } from './Ports'
 import { runLook } from './runLook'
+import { Instead } from './RunStatus'
 import { blockerWords, type RunStep } from './stepState'
 import { useRunStep } from './hooks/useCheck'
 import { DRAFT, ownWordsShown, type NotMade } from './hooks/useDraft'
@@ -288,6 +289,12 @@ function RunBadge({
       </span>
     )
   if (run?.state !== 'running') return null
+  if (run.waits)
+    return (
+      <span className="card2d-state running waits" data-tip={run.waits.why}>
+        <span>{run.waits.why}</span>
+      </span>
+    )
   const left = (step ?? run).etaSeconds
   const eta = left !== undefined && left >= 1 ? Math.ceil(left) : null
   const late = overdue(run, left)
@@ -323,14 +330,15 @@ function RunDot({ run, step, queue }: { run: RunState | undefined; step: RunStep
       : look === 'paused'
         ? PAUSED
         : run.state === 'running' && state !== 'queued'
-          ? `${phaseOf(run, step)} ${Math.round(run.progress * 100)}%`
+          ? (run.waits?.why ?? `${phaseOf(run, step)} ${Math.round(run.progress * 100)}%`)
           : `排队中${queue ? `：第 ${queue.position} 位` : ''}`
   return <span className={`card2d-state dot ${state}`} role="img" aria-label={said} data-tip={said} />
 }
 
 /**
  * The state of picture `id`'s run over its media, on its card and in its focus view alike, as design §3 keeps it always
- * visible: the live preview, the badge and the progress along the bottom. The badge is in words; a `dot` on a card at
+ * visible: the live preview, the badge, under it what the person may press instead of waiting for an engine to start
+ * (`Instead`), clear of the run's stop, and the progress along the bottom. The badge is in words; a `dot` on a card at
  * `compact`; and none on a card too narrow on screen for its title to read (`Drawn`), where the bar alone says it.
  */
 export function RunOverlay({
@@ -354,6 +362,12 @@ export function RunOverlay({
       )}
       {badge === 'words' && <RunBadge run={run} step={step} queue={queue} count={count} />}
       {badge === 'dot' && <RunDot run={run} step={step} queue={queue} />}
+      {badge === 'words' && run?.state === 'running' && run.waits && (
+        // On the picture's card, whose click chooses it.
+        <span className="card2d-instead" onClick={(e) => e.stopPropagation()}>
+          <Instead store={store} id={id} run={run} />
+        </span>
+      )}
       {(run?.state === 'running' || run?.state === 'queued') && (
         <span className="card2d-progress">
           <i style={{ width: `${run.state === 'running' && !waiting(run) ? Math.round(run.progress * 100) : 0}%` }} />
@@ -517,10 +531,9 @@ function PictureCardView(props: CardProps) {
   // The 运行于 chooser, open while a run of a model not yet told where it runs asks first.
   const choosing = useState(false)
   // The 缺 N 项 menu, open while a run of a recipe that lacks a file or plugin shows what gets it instead. The card's run
-  // button is the selection's only one while it is selected alone and drawn in full, out of its focus view, which shows
-  // its own over the card; only then does the run key open the menu here.
-  const covered = useStore(store, (s) => s.focus.depth)
-  const needing = useNeeding(store, [id], solo && tier === 'full' && !covered)
+  // button is the selection's only one while it is selected alone and drawn in full; only then does the run key open the
+  // menu here.
+  const needing = useNeeding(store, [id], solo && tier === 'full')
   const { provenance: made, note } = p?.results[p.current]?.made ?? {}
   // What it lacks shows whether or not the menu is open: in its control row while that shows, else by its title.
   const lacked = useLacks(store, p?.recipe ?? null, made)?.needs.length ?? 0
@@ -643,7 +656,7 @@ function PictureCardView(props: CardProps) {
     run?.state !== 'failed' || !mayRun || onColab(run)
       ? undefined
       : run.kind === 'steps'
-        ? () => void act.runSteps(store, id)
+        ? () => void act.retrySteps(store, run)
         : p.recipe && !ran
           ? go
           : undefined
@@ -928,7 +941,7 @@ function Badges({
  * making them again, a warning that what the picture shows is behind them, as 已改动 says of its recipe.
  */
 function StepsTag({ store, id, p, busy, compact }: { store: Store; id: string; p: ImageParams; busy: boolean; compact: boolean }) {
-  const count = p.steps.length
+  const count = stepsOf(p).length
   const stale = staleSteps(stepChain(p))
   if (stale.length && !busy) return <StaleSteps store={store} id={id} p={p} stale={stale} compact={compact} />
   return count ? (

@@ -30,6 +30,7 @@ import { builtinAgent, type AgentState } from '@picreation/kernel/shared/agent'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
 import { actorOf, type Presence, type PrincipalInfo, type Scope } from '@picreation/kernel/shared/auth'
+import { OWNER } from '@picreation/kernel/shared/calls/worker'
 import { openedSchema, type FilmExport, type Opened } from '@picreation/kernel/shared/film'
 import type { FilmJob } from '@picreation/kernel/shared/filmExport'
 import type { DiskInfo, JoinInfo } from '@picreation/kernel/shared/gateway'
@@ -238,8 +239,10 @@ export interface State {
   agentLine: boolean
   /** A node to select and glide to, as a row of the queue asks; null once done. */
   showNode: string | null
-  /** A picture to open in the edit view at an edit step, as a failed row of the queue asks; null once done. */
-  editNode: { node: string; step: string } | null
+  /** A picture whose page to open (`openPicture`), as a failed row of the queue or a shot asks; null once done. */
+  editNode: PictureAsked | null
+  /** The picture's page is to close, as the header's 画布 asks while one is open; false once done. */
+  leavePicture: boolean
   /**
    * Nodes to bring into sight, as the agent's prompt line asks for what a turn made, clear of `clear`, a box on the page
    * such as the receipt's; null once done.
@@ -259,11 +262,8 @@ export interface State {
    * pointer, so it hears the double-click, not the name; null once done.
    */
   renameNode: string | null
-  /**
-   * What a left drag on the canvas does: select, pan as Space held does, or, while a picture is edited, work the chosen
-   * step's tool on it (`edit`, one of the rail's edit tools). One at a time, so the rail lights one. Not saved.
-   */
-  tool: 'select' | 'pan' | 'edit'
+  /** What a left drag on the canvas does: select, or pan as Space held does. Not saved. */
+  tool: 'select' | 'pan'
   /**
    * The inspector is folded to a tab on the window's right edge, and stays so for every selection until
    * opened again. A view setting, not saved.
@@ -275,7 +275,7 @@ export interface State {
   opened: Opened
   /**
    * The picture whose 运行于 chooser in the inspector is open: a run that waits on where its model runs opens it, from the
-   * inspector's run button or from the picture's own in its focus view; null once closed.
+   * inspector's run button or from the one on the picture's page; null once closed.
    */
   choosingPlace: string | null
   /** The picture whose model chooser in the inspector is open, as a port its model cannot take opens it; null once closed. */
@@ -330,15 +330,8 @@ export interface State {
    * cleared by its 取消 or once the machine is added. Not saved.
    */
   machineDraft: { name: string; command: string }
-  /** The picture being edited and the step chosen on its timeline, as the canvas last drew. */
+  /** The picture whose page is open and the state it shows, by its step, as the canvas last drew. */
   edited: { node: string; step: string | null } | null
-  /**
-   * The edit tool the tool rail asked for, which the editor chooses a step for and takes up, adding one of kind `kind`
-   * if the picture has none (else one only when a single kind can); null once done.
-   */
-  pickTool: { tool: RailTool; kind?: string } | null
-  /** An edit tool asked for that several kinds of step could be added for: the rail offers them beside it. */
-  offerTool: RailTool | null
   /**
    * Each picture whose run the person just stopped or took out of the queue, by id, with what its run buttons say in
    * their place for a moment once it has (`act.stopRun`), so the stop confirms itself and a second click lands on no new
@@ -352,8 +345,16 @@ export type Workspace = 'canvas' | 'script' | 'board' | 'edit'
 /** Of each page the panels the person opened or closed, and whether they show. */
 export type Panels = Partial<Record<Workspace, Partial<Record<'left' | 'right', boolean>>>>
 
-/** The edit tools of the tool rail: three ways to draw a mask, and the crop, the extended edges and the trim. */
-export type RailTool = 'brush' | 'lasso' | 'object' | 'crop' | 'pad' | 'trim'
+/** A picture whose page to open, and what it opens on where one asks for that. */
+export interface PictureAsked {
+  node: string
+  /** A state to look at: the one a step made, or null for the picture as made. */
+  state?: string | null
+  /** A tool to take in hand, by its step's kind. */
+  tool?: string
+  /** The page one comes from, where leaving the picture goes back to; the canvas for none. */
+  from?: 'board' | 'edit'
+}
 
 export interface SentPrompt {
   turn: string
@@ -511,6 +512,7 @@ export class Store {
       agentLine: false,
       showNode: null,
       editNode: null,
+      leavePicture: false,
       bringIntoSight: null,
       openAdd: false,
       writeText: null,
@@ -534,8 +536,6 @@ export class Store {
       promptDraft: null,
       refusedPick: null,
       edited: null,
-      pickTool: null,
-      offerTool: null,
       stopped: new Map(),
     }
   }
@@ -783,6 +783,9 @@ type VisitStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 /** Whose what a window keeps is: on a server someone else may sign in here next. */
 export const personOf = ({ principal }: Pick<State, 'principal'>) => principal.account ?? principal.id
 
+/** Whose drafts of edit steps (`Step.draft`) are the person's: their account's, the owner's where there are none. */
+export const drafterOf = ({ principal }: Pick<State, 'principal'>): string => principal.account ?? OWNER.id
+
 /**
  * Takes what `storage` kept of how the person started the open project, then keeps it there as it changes: what they
  * wrote on its empty canvas (`State.start`), while that holds words, the start its picture waits on
@@ -940,6 +943,18 @@ export const holds = (state: Pick<State, 'principal'>, scope: Scope): boolean =>
  */
 export const lostJob = (state: Pick<State, 'openRequests'>, id: string, kind: RunKind = 'generate'): OpenRequest | undefined =>
   state.openRequests.findLast((r) => r.node === id && r.kind === kind && r.reconnects)
+
+/** The same of one of edit steps `links` of picture `id`, which running them would order, and pay for, again. */
+export const lostStep = (
+  state: Pick<State, 'openRequests'>,
+  id: string,
+  links: readonly { step: { id: string } }[],
+): OpenRequest | undefined => state.openRequests.findLast((r) => r.node === id && r.reconnects && links.some((l) => l.step.id === r.step))
+
+/** Whether running again what failed as `run` orders anew what its platform charged for already, or may have. */
+export const ordersAgain = (state: Pick<State, 'openRequests'>, run: RunState | undefined): boolean =>
+  run?.state === 'failed' &&
+  (run.code === 'expired' || (run.request !== undefined && !state.openRequests.some((r) => r.id === run.request && r.status === 'failed')))
 
 /** Who started the last run of picture `node`, when that is someone else, whom only a server has. */
 function otherStarter({ principal, server }: Pick<State, 'principal' | 'server'>, node: NodeRecord | undefined): string | undefined {

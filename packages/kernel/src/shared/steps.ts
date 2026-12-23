@@ -1,14 +1,15 @@
 /**
- * The edits a picture goes through after it is made, in order, left to right on its timeline. Each step is of a kind
- * some plugin contributes (`<plugin>:<step>`, see plugin-api's contributions/editSteps.ts), with its settings at the
- * version of that step's settings they were saved at. They belong to the picture and change nothing in place: each
- * step reads the output of the step before it (the first reads the picture's current result) and writes an output of
- * its own, so a step can be changed, turned off, moved or removed, and only the steps after it run again. The canvas,
- * and every line leaving the picture, see the last output.
+ * The edits a picture goes through after it is made, in order. Each step is of a kind some plugin contributes
+ * (`<plugin>:<step>`, see plugin-api's contributions/editSteps.ts), with its settings at the version of that step's
+ * settings they were saved at. They belong to the picture and change nothing in place: each step reads the result in use
+ * of the step before it (the first reads the picture's current result) and adds results of its own to those it has, so
+ * a step can be changed, turned off, moved or removed, and only the steps after it run again. The canvas, and every line
+ * leaving the picture, see the last step's result in use.
  */
-import type { Cost } from '@picreation/plugin-api'
+import type { Cost, EditStepContribution } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { RunState } from './api'
+import type { EngineWait, Offer, StepPlaces } from './places'
 
 const picture = z.string().regex(/^[0-9a-f]{64}\.(png|jpg|webp)$/)
 /** What a step reads or makes: a picture or a video. */
@@ -24,8 +25,50 @@ const callSchema = z.object({
 })
 export type StepCallRecord = z.infer<typeof callSchema>
 
-export const stepSchema = z.object({ id: z.string().min(1), on: z.boolean(), ...callSchema.shape })
+export const stepSchema = z.object({
+  id: z.string().min(1),
+  on: z.boolean(),
+  /**
+   * Set on what a person's tool is set to before it runs, which is no step yet: their account, `owner` on one's own
+   * computer. Each person has one in a picture at most, which is off and stands after the step the tool works on; only
+   * their own pages show it, and all that lists, counts, copies or exports a picture's steps leaves it out (`stepsOf`).
+   */
+  draft: z.string().min(1).optional(),
+  ...callSchema.shape,
+})
 export type Step = z.infer<typeof stepSchema>
+
+/** The edit steps of a picture, in order, without the drafts of its people (`Step.draft`). */
+export const stepsOf = ({ steps }: { steps: Step[] }): Step[] => steps.filter((s) => s.draft === undefined)
+
+/** A step as `placeAfter` reads it, one a page sent, of which nothing is checked yet, too. */
+type Placed = { id?: unknown; draft?: unknown }
+
+/** Where in `steps` one goes that comes after step `after`, or first: past the drafts that stand there; -1 when `after` is none of them. */
+export function placeAfter(steps: readonly Placed[], after: string | null): number {
+  let at = after === null ? 0 : steps.findIndex((s) => s.id === after) + 1
+  if (at === 0 && after !== null) return -1
+  while (steps[at]?.draft !== undefined) at++
+  return at
+}
+
+/**
+ * The steps `next` of a picture whose steps were `had`, with the drafts of those (`Step.draft`): each after the step it
+ * stood after, or the nearest before that one still there.
+ */
+export function withDrafts<T extends Placed>(next: readonly T[], had: readonly (T & { id: string })[]): T[] {
+  const [all, kept] = [[...next], new Set(next.map((s) => s.id))]
+  let after: string | null = null
+  for (const s of had) {
+    if (s.draft !== undefined) all.splice(placeAfter(all, after), 0, s)
+    else if (kept.has(s.id)) after = s.id
+  }
+  return all
+}
+
+/** A step a tool would add to a picture after its step `after`, or before the first, for `checkSteps` to answer for. */
+export const toolSchema = z.strictObject({ after: z.string().nullable(), step: stepSchema })
+export type Tool = z.infer<typeof toolSchema>
 
 /** Why a step's settings cannot be kept, in the words the page shows as they are: the first issue. */
 export const invalidSettings = (why: string): string => `步骤设置无效：${why}`
@@ -46,25 +89,105 @@ const madeMedia = z.object({
   poster: picture.optional(),
 })
 
+/** What a run of a step made its results from, so a change to either shows them out of date, and what that cost. */
+const madeSchema = z.object({
+  input: media,
+  step: callSchema,
+  seed,
+  /** What the run cost, all its results together. */
+  cost: costSchema.optional(),
+  /** When the run was stored, in ms since the epoch, which its results share; none from before the app kept it. */
+  at: z.int().nonnegative().optional(),
+  /** Who made something new in it, as an AI label names them; absent when nobody did, as in a crop or a cut-out. */
+  producer: z.string().optional(),
+})
+const resultSchema = madeMedia.extend({ made: madeSchema })
+/** One picture or video a step made. */
+export type StepResult = z.infer<typeof resultSchema>
+
 /**
- * A step's output, with what it was made from, so a change to either shows it out of date, and what that cost. Its own
- * fields are the variant chosen; `variants` are all that the step's last run made, when it made more than one.
+ * What a step's runs made. Its own fields are the result chosen: the newest run's first, until the person chooses
+ * another. `variants` are all its results, that one too, newest first, once there is more than one; one with no `made`
+ * is from before runs added to those before them: it is of the output's run, with a seed of its own.
  */
-export const outputSchema = madeMedia.extend({
-  /** `at` is when it was stored, in ms since the epoch; outputs from before the app kept it have none. */
-  made: z.object({
-    input: media,
-    step: callSchema,
-    seed,
-    /** What the run of the step cost, all its variants together. */
-    cost: costSchema.optional(),
-    at: z.int().nonnegative().optional(),
-    /** Who made something new in it, as an AI label names them; absent when nobody did, as in a crop or a cut-out. */
-    producer: z.string().optional(),
-  }),
-  variants: z.array(madeMedia.extend({ seed, cost: costSchema.optional() })).optional(),
+export const outputSchema = resultSchema.extend({
+  variants: z.array(madeMedia.extend({ made: madeSchema.optional(), seed })).optional(),
 })
 export type Output = z.infer<typeof outputSchema>
+
+/** All the results a step has, newest first, each with what it was made from. */
+export function resultsOf(output: Output | undefined): StepResult[] {
+  if (!output?.variants) return output ? [output] : []
+  const { seed: _seed, ...run } = output.made
+  return output.variants.map(({ made, seed, ...result }) => ({
+    ...result,
+    made: made ?? { ...run, ...(seed === undefined ? {} : { seed }) },
+  }))
+}
+
+/** Whether results `a` and `b` of one step are the same one: two runs may have made the same file, with other settings. */
+export const isSame = (a: StepResult, b: StepResult | undefined): boolean => a.asset === b?.asset && a.made.at === b.made.at
+
+/** The first result of each run whose results `output` has, newest first: its `made` says what that run cost. */
+export const runsOf = (output: Output | undefined): StepResult[] =>
+  resultsOf(output).filter((r, i, all) => all.findIndex((other) => other.made.at === r.made.at) === i)
+
+/**
+ * `output` with what a run just made before the results it has, the first of it chosen. A result that comes back as the
+ * same file from the same call takes the older one's place.
+ */
+export function withResults(output: Output | undefined, made: readonly [StepResult, ...StepResult[]]): Output {
+  const all = [...made, ...resultsOf(output)]
+  const twice = (a: StepResult, b: StepResult) => a.asset === b.asset && a.made.input === b.made.input && same(a.made.step, b.made.step)
+  const variants = all.filter((r, i) => all.findIndex((other) => twice(r, other)) === i)
+  return { ...made[0], ...(variants.length > 1 ? { variants } : {}) }
+}
+
+/**
+ * Whether a change to a step of a contribution runs by itself: it calls no engine and no model and leaves nothing to
+ * chance. Told from the kind alone, so the page's foot is known before anything is checked and never turns into another.
+ */
+export const worksAtOnce = ({ needs, settings }: Pick<EditStepContribution, 'needs' | 'settings'>): boolean =>
+  !needs.length && !Object.values(settings).some((f) => f.type === 'model' || f.type === 'seed')
+
+/**
+ * `output` with the results of the newest run on each input alone, and those that go (`left`), as do those made from a
+ * picture the steps before it let go of (`gone`), but for what it read last. A step that works at once makes a file with
+ * every move of a slider, and makes it again for nothing; one that cost something stays.
+ */
+export function newestOnly(output: Output, gone: ReadonlySet<string> = new Set()): { output: Output; left: StepResult[] } {
+  const all = resultsOf(output)
+  const stays = ({ made }: StepResult) => {
+    if (made.cost !== undefined) return true
+    return all.find((o) => o.made.input === made.input)?.made.at === made.at && (made.input === output.made.input || !gone.has(made.input))
+  }
+  const kept = all.filter(stays)
+  const { variants: _variants, ...chosen } = output
+  return { output: { ...chosen, ...(kept.length > 1 ? { variants: kept } : {}) }, left: all.filter((r) => !stays(r)) }
+}
+
+/** The one of `results` that step `link` as it is now made of what it reads now, while another stands for it. */
+export const madeAsNow = (link: Link, results: readonly StepResult[]): StepResult | undefined =>
+  link.used === undefined || isChanged(link)
+    ? results.find((r) => r.made.input === link.input && same(r.made.step, callOf(link.step)))
+    : undefined
+
+/** `output` with `change` applied to the call each of its results was made with; `output` itself when that changes none. */
+export function mapCalls(output: Output, change: (call: StepCallRecord) => StepCallRecord): Output {
+  let changed = false
+  const mapped = <M extends Output['made']>(made: M): M => {
+    const step = change(made.step)
+    if (step === made.step) return made
+    changed = true
+    return { ...made, step }
+  }
+  const next = {
+    ...output,
+    made: mapped(output.made),
+    ...(output.variants ? { variants: output.variants.map((v) => (v.made ? { ...v, made: mapped(v.made) } : v)) } : {}),
+  }
+  return changed ? next : output
+}
 
 /** The settings of `step` without those that name a project's file (`assets`, such as a painted mask), set to null. */
 export function withoutFiles(step: Step, assets: readonly string[]): Step {
@@ -97,7 +220,10 @@ export interface StepCheck {
    */
   cause?: StepCause
   output?: { width: number; height: number; duration?: number }
-  /** What its engine calls would cost, by currency. */
+  /**
+   * What its engine calls would cost, by currency. This, its time and who runs them are told of a step that only lacks a
+   * setting too, as far as they are known without it.
+   */
   costs: Cost[]
   /** About how long its engine calls would take, in seconds, one after another; left out when no check tells. */
   seconds?: number
@@ -105,6 +231,12 @@ export interface StepCheck {
   runs?: ModelOnBackend[]
   /** What the user should know of how it will run, such as a region drawn smaller than it is. */
   note?: string
+  /** A run of it waits for an engine to start before it goes anywhere, and what the person may press instead. */
+  waits?: EngineWait
+  /** Where its engine calls go and what they ask there, which a run the person starts carries (`runSteps`). */
+  shown?: StepPlaces
+  /** For a run's own check: what trying again costs, where that is more than the person was shown, which is its `blocker`. */
+  retry?: Offer
   /** Its settings brought to the contribution's version, when they were saved at an older one: what the panel shows. */
   settings?: Record<string, unknown>
 }
@@ -135,10 +267,12 @@ export function sizeBlocker(size: Size): string | null {
 
 export interface Link {
   step: Step
-  /** The picture it reads: the result before it, or null when that does not exist yet. */
+  /** The picture it reads: the result before it, or null when the picture itself has none. */
   input: string | null
   output: Output | undefined
-  /** It has an output made from its input as it is now, with its settings as they are now. */
+  /** Its result in use, which the picture and the steps after it go by: one made from the picture it reads. */
+  used: StepResult | undefined
+  /** Its result in use was made with its settings as they are now, and so was that of every step on before it. */
   fresh: boolean
 }
 
@@ -146,19 +280,42 @@ export interface Link {
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 /**
- * The picture's steps in order, each with the picture it reads, its output, and whether that output is current.
- * `base` is the picture's current result; a step that is off passes its input on unchanged.
+ * The result of a step in use, of those made from `input`: the one chosen, when the step's present `call` made it, else
+ * the newest that call made, else the one chosen, else the newest. So changed settings leave the picture as it is until
+ * they run, and a picture put back before the step brings back what was made from it. The output only names the one
+ * chosen: an undo of the choice, once the step ran again, leaves the new file there beside the old one's size and call.
+ */
+function usedOf(output: Output | undefined, input: string, call: StepCallRecord): StepResult | undefined {
+  const made = resultsOf(output)
+  const chosen = made.find((r) => isSame(r, output)) ?? made.find((r) => r.asset === output?.asset)
+  const from = [...(chosen ? [chosen] : []), ...made].filter((r) => r.made.input === input)
+  return from.find((r) => same(r.made.step, call)) ?? from[0]
+}
+
+/**
+ * The picture's steps in order, each with the picture it reads, its result in use, and whether that is current. `base`
+ * is the picture's current result; a step that is off, or has nothing made from its input, passes that on unchanged.
  */
 export function chain(base: string | null, steps: Step[], outputs: Record<string, Output>): Link[] {
   let input = base
+  let current = true
   return steps.map((step) => {
     const output = outputs[step.id]
-    const fresh = !!output && !!input && output.made.input === input && same(output.made.step, callOf(step))
-    const link = { step, input, output, fresh }
-    if (step.on) input = fresh && output ? output.asset : null
+    const used = input === null ? undefined : usedOf(output, input, callOf(step))
+    const link = { step, input, output, used, fresh: current && used !== undefined && same(used.made.step, callOf(step)) }
+    if (step.on) {
+      input = used?.asset ?? input
+      current = link.fresh
+    }
     return link
   })
 }
+
+/** The results of step `link` made from the picture it reads now, newest first: those one of which can be chosen. */
+export const choicesOf = (link: Link): StepResult[] => resultsOf(link.output).filter((r) => r.made.input === link.input)
+
+/** Whether step `link` has other settings now than its result in use was made with. */
+export const isChanged = (link: Link): boolean => link.used !== undefined && !same(link.used.made.step, callOf(link.step))
 
 /** The steps that are on and not current, in order: what running the picture's edits would do. */
 export const staleSteps = (links: Link[]): Link[] => links.filter((l) => l.step.on && !l.fresh)
@@ -176,16 +333,15 @@ export interface FailedStep {
 export const failedStepSchema = z.object({ id: z.string(), input: z.string(), call: callSchema }) satisfies z.ZodType<FailedStep>
 
 /**
- * The step of `links` that a run of them stopped on (`failed`), while nothing it depends on has changed: it is the first
- * out of date, as the steps before it were stored as they were made, and still reads the picture it read with the call
- * it ran. Once that step reads another picture or has other settings, or another step comes before it, it is
+ * The step of `links` that a run of them stopped on (`failed`), while nothing it depends on has changed: it is on and
+ * still reads the picture it read with the call it ran. Once it reads another picture or has other settings, it is
  * waiting to run again, not failed; an undo that brings it back makes it the failed one again. Without `failed`, as for
  * a run that stopped before reaching a step, the first step out of date.
  */
 export function failedAt(links: Link[], failed: FailedStep | undefined): Link | undefined {
-  const link = staleSteps(links)[0]
-  if (!link || !failed) return link
-  return failed.id === link.step.id && failed.input === link.input && same(failed.call, callOf(link.step)) ? link : undefined
+  if (!failed) return staleSteps(links)[0]
+  const link = links.find((l) => l.step.id === failed.id)
+  return link?.step.on && failed.input === link.input && same(failed.call, callOf(link.step)) ? link : undefined
 }
 
 /**
@@ -198,29 +354,25 @@ export function failedStep(links: Link[], run: RunState | undefined): { step: st
   return link && { step: link.step.id, message: run.message }
 }
 
-/**
- * The steps out of date that a run up to step `until` goes through: those of `staleSteps` up to it and it; all of them
- * without `until`, none when no step is `until`.
- */
-export function staleUpTo(links: Link[], until?: string): Link[] {
-  if (until === undefined) return staleSteps(links)
-  const last = links.findIndex((l) => l.step.id === until)
-  return staleSteps(links.slice(0, last + 1))
+/** Which of a picture's steps a run is asked for, and how it runs them. */
+export interface StepsRun {
+  /** The step it stops at, instead of the last out of date. */
+  until?: string
+  /** That step runs even when it is current, for more results of it. */
+  again?: true
+  /** It spends nothing: it runs none of the steps once one of them calls an engine or costs anything. */
+  free?: true
 }
 
-/**
- * What the picture shows, and what lines leaving it carry: the output of the last step that is on, as long as every
- * step on before it is current; otherwise the last current one before the first that is not.
- */
-export function shown<T extends { asset: string; width: number; height: number }>(
+/** The steps a run goes through, in order: those out of date, and with `again` the one it stops at; none for an `until` not there. */
+export function stepsToRun(links: Link[], { until, again }: StepsRun = {}): Link[] {
+  if (until === undefined) return staleSteps(links)
+  const last = links.findIndex((l) => l.step.id === until)
+  return links.slice(0, last + 1).filter((l, i) => l.step.on && (!l.fresh || (again && i === last)))
+}
+
+/** What the picture shows, and what lines leaving it carry: the last result in use of a step that is on, else `base`. */
+export const shown = <T extends { asset: string; width: number; height: number }>(
   base: T | undefined,
   links: Link[],
-): T | Output | undefined {
-  let last: T | Output | undefined = base
-  for (const link of links) {
-    if (!link.step.on) continue
-    if (!link.fresh || !link.output) break
-    last = link.output
-  }
-  return last
-}
+): T | StepResult | undefined => links.findLast((l) => l.step.on && l.used)?.used ?? base

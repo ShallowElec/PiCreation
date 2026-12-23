@@ -2,6 +2,7 @@
 import { equal, isPlainObject } from '@picreation/core'
 import { filmPlace, type FilmEdit } from '@picreation/kernel/shared/film'
 import { nameFromPrompt } from '@picreation/kernel/shared/image'
+import { stepsOf, withDrafts, type Step } from '@picreation/kernel/shared/steps'
 import type { Held } from '../film/edits'
 
 /**
@@ -19,15 +20,26 @@ const parts = Object.keys(PARTS) as (keyof typeof PARTS)[]
 /** The card whose part the record `id` is; undefined for a record of the film. */
 export const cardOf = (id: string): string | undefined => (filmPlace(id) ? undefined : id.slice(0, id.lastIndexOf('#')))
 
-/** The records a card's `params` are to the writer, by their ids. A picture's name goes with its recipe, which it can follow. */
+/**
+ * The records a card's `params` are to the writer, by their ids. A picture's name goes with its recipe, which it can
+ * follow. What people's tools are set to is in none, as it is no step yet (`Step.draft`).
+ */
 export function partsOf(card: string, params: Record<string, unknown>): Record<string, Record<string, unknown>> {
+  const valueOf = (key: string) => (key === 'steps' ? stepsOf({ steps: params[key] as Step[] }) : params[key])
   const isIn = (key: string, part: string) => key in params && (key !== 'name' || !!params['recipe'] === (part === 'recipe'))
   return Object.fromEntries(
     parts.map((part) => [
       `${card}#${part}`,
-      Object.fromEntries(PARTS[part].filter((key) => isIn(key, part)).map((key) => [key, params[key]])),
+      Object.fromEntries(PARTS[part].filter((key) => isIn(key, part)).map((key) => [key, valueOf(key)])),
     ]),
   )
+}
+
+/** A card's `params` with `parts`, the records of it that edits are made on, in their places. */
+export function withParts(params: Record<string, unknown>, parts: readonly Held[]): Record<string, unknown> {
+  const all = Object.assign({ ...params }, ...parts) as Record<string, unknown>
+  if (all['steps'] === params['steps']) return all
+  return { ...all, steps: withDrafts(all['steps'] as Step[], params['steps'] as Step[]) }
 }
 
 /** The fields of a card that hold prose, as `Clash.field` names them. */

@@ -1,9 +1,9 @@
 /**
  * What is not the canvas sits in clusters around it, each entry of menu `star.row` (the app's first, APP_MENUS, then
  * plugins', less what the page's token may not do) by its home (homes.ts). A rail at the left holds the tools (添加,
- * 选择, 平移; the edit tools while a picture is edited), the search, the agent and liked only, undo and redo, and ⋯ for
- * the rest, plugins' entries with it, opening its panels beside it. The view is the zoom pill's under the minimap
- * (ViewMenu.tsx); the project, the queue, the people and the money are the header's (Header.tsx).
+ * 选择, 平移), the search, the agent and liked only, undo and redo, and ⋯ for the rest, plugins' entries with it, opening
+ * its panels beside it. The view is the zoom pill's under the minimap (ViewMenu.tsx); the project, the queue, the people
+ * and the money are the header's (Header.tsx).
  * The star in the bottom-left corner unfolds into the places beside the canvas (the model library, whose icon counts the
  * downloads, engines and platforms, whose icon counts the log's new lines, plugins, settings, and 成员 for a server's
  * owner; places/Stage.tsx); in a place it leads back to the canvas, and so does any entry that acts on the canvas,
@@ -27,12 +27,11 @@ import { AskCard } from '../ask/AskCard'
 import { toWorld } from '../canvas/camera'
 import { Mount } from '../canvas/Mount'
 import { type Navigation } from '../canvas/navigation'
-import { useView, type View } from '../canvas/view'
+import type { View } from '../canvas/view'
 import { stayed } from '../modal'
 import { CANVAS, jump, openPlace, PLACE_NAMES, placeAt, type Away } from '../places/places'
 import { backToLocal, servers, shell } from '../shell'
 import * as icon from '../icons'
-import { EditTools } from './EditTools'
 import { useKeyOf, useMenu } from '../registry'
 import { holds, quietSample, useStore, type Store } from '../store'
 import { dismiss, hold, keep, useToasts } from '../toast'
@@ -41,7 +40,6 @@ import { countRuns } from './queue'
 import { ServerStatus } from './ServerStatus'
 import { DeliveryHost, openDelivery } from './ExportCard'
 import { Flyout } from './Flyout'
-import { FocusBack } from './Header'
 import { homeOf, type Home } from './homes'
 import { ImportNotice } from './ImportNotice'
 import { overlapsAny } from './overlap'
@@ -104,7 +102,6 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const workspace = useStore(store, (s) => s.workspace)
   const inStory = workspace !== 'canvas'
   const history = useStore(store, (s) => s.history)
-  const open = useView(view, (v) => v.open !== null)
   const doc = useStore(store, (s) => s.doc)
   const keyOf = useKeyOf(store)
   const tool = useStore(store, (s) => s.tool)
@@ -150,15 +147,15 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     setPanel(null)
     setAgentOpen(false)
   }, [away, home, inStory, setAgentOpen])
-  // The row is a way out of the canvas, taken once a place or the project page is left or a picture is edited or looked
-  // into; left unfolded, it would wait over the canvas for a choice already made.
+  // The row is a way out of the canvas, taken once a place or the project page is left or a picture's page is open; left
+  // unfolded, it would wait over the canvas for a choice already made.
   const editing = edited !== null
   useEffect(() => {
     if (!away) setUnfolded(false)
   }, [away, home])
   useEffect(() => {
-    if (editing || open) setUnfolded(false)
-  }, [editing, open])
+    if (editing) setUnfolded(false)
+  }, [editing])
   const openLogs = useStore(store, (s) => s.openLogs)
   useEffect(() => {
     if (openLogs === false) return
@@ -328,8 +325,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
 
   const homes = (home: Home) => row.filter((item) => homeOf(item.key) === home)
   const more = homes('more')
-  // Tidying moves the canvas's cards, which a picture edited on its own or in focus hides.
-  const tidies = mayEdit && !edited && !open
+  // Tidying moves the canvas's cards, which a picture's page hides.
+  const tidies = mayEdit && !edited
   // With nothing in it, as while a picture is edited, the rail has no ⋯.
   const hasMore = more.length > 0 || tidies
 
@@ -401,9 +398,9 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   )
   // The rail's groups, each with the line that ends it while it has something; a page that may not edit has fewer.
   const railGroups = [
-    // A picture looked into or edited on its own takes no new node.
+    // A picture's page takes no new node.
     [
-      mayEdit && !open && !edited && (
+      mayEdit && !edited && (
         <icon.IconButton key="add" label={`添加 ${keyOf('add')}`} onClick={() => store.set({ openAdd: true })}>
           <icon.Plus />
         </icon.IconButton>
@@ -421,16 +418,13 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
         </button>
       )),
     ],
-    // While a picture is edited the rail's middle holds the edit tools, as an image editor's tool bar does.
-    edited
-      ? [<EditTools key="edit" store={store} edited={edited} />]
-      : homes('find').map((item, i) =>
-          item.key === 'search' && panel === 'search' ? (
-            <SearchPanel key={item.key} store={store} view={view} close={close} label={item.label} field={searchField} style={{}} />
-          ) : (
-            rowButton(item, i, true)
-          ),
-        ),
+    homes('find').map((item, i) =>
+      item.key === 'search' && panel === 'search' ? (
+        <SearchPanel key={item.key} store={store} view={view} close={close} label={item.label} field={searchField} style={{}} />
+      ) : (
+        rowButton(item, i, true)
+      ),
+    ),
     homes('history').map((item, i) => rowButton(item, i, true)),
   ].filter((group) => group.some(Boolean))
 
@@ -459,15 +453,15 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
         </div>
         {/*
           It stays through clicks elsewhere, unlike a panel: what the project lacks is read while it is set right. It is
-          about the canvas, so a picture looked into, edited, compared or reviewed hides it until the canvas is back.
+          about the canvas, so a picture's page, a comparison or a review hides it until the canvas is back.
         */}
-        {!carded && !panel && !away && !home && !inStory && !open && !edited && !covered && !quiet && imported && (
+        {!carded && !panel && !away && !home && !inStory && !edited && !covered && !quiet && imported && (
           <ImportNotice store={store} view={view} report={imported} close={closeImported} />
         )}
       </div>
       {!away && !home && !inStory && (
         <>
-          {!covered && (
+          {!covered && !edited && (
             <nav className="rail cluster" aria-label="工具">
               {railGroups.map((group, i) => [...group, (i < railGroups.length - 1 || hasMore) && <hr key={`end${i}`} />])}
               {hasMore && (
@@ -484,8 +478,6 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
               {panels}
             </nav>
           )}
-          {/* While a picture is edited, its edit view holds the way back here (EditLayer.tsx). */}
-          {!covered && open && <FocusBack onClick={() => view.closeDepth()} />}
         </>
       )}
       {!home && !inStory && <div className="agent-dock">{prompt}</div>}
@@ -504,10 +496,10 @@ const PLACE_ITEMS: ReadonlySet<string> = new Set<AppCommand>(['models', 'engines
 
 /**
  * What a toast must not hide, along the bottom's middle where toasts show: the card selected, which a toast about it,
- * such as how to drag it out, is read beside; the Agent's receipt; the focus view's groups; and the bars of comparing
- * and reviewing.
+ * such as how to drag it out, is read beside; the Agent's receipt; the row of states on a picture's page; and the bars
+ * of comparing and reviewing.
  */
-const UNDER_TOASTS = '.node.selected, .draft-card, .flyout.receipt, .focus-groups, .focus-hint, .compare-foot, .review-foot'
+const UNDER_TOASTS = '.node.selected, .draft-card, .flyout.receipt, .states, .compare-foot, .review-foot'
 
 function Toasts({ store }: { store: Store }) {
   const toasts = useToasts()

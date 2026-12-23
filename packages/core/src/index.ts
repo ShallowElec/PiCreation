@@ -9,7 +9,7 @@ export {
   type UndoTarget,
 } from './bus'
 export { builtinCommands, removeAt } from './builtins'
-export { defineCommand, type Actor, type CommandDef, type Effect } from './commands'
+export { defineCommand, type Actor, type CommandDef, type Effect, type Sender } from './commands'
 export {
   emptyDocument,
   equal,

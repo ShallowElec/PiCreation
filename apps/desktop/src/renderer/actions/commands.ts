@@ -21,14 +21,13 @@ import { PAGE_LINE } from '@picreation/kernel/shared/calls/logs'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import type { Declined, Unsaved, UndoOutcome } from '@picreation/kernel/shared/calls/document'
-import type { Step } from '@picreation/kernel/shared/steps'
+import type { Step, StepResult, Tool } from '@picreation/kernel/shared/steps'
 import { cellName } from '@picreation/kernel/shared/sweep'
 import { tidyGrowing, tidyMoves, type Move, type TidyTarget } from '@picreation/kernel/shared/tidy'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import { assetsOf, namedHere, placed, settledIn, withoutSources, type Copied } from '../canvas/clipboard'
-import { writtenIn } from '../film/names'
-import { changeCards, leftOfCards, letGoOf } from '../film/project'
+import { changeCards, leftOfCards } from '../film/project'
 import { gridNames, howMany } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { stepFieldsOf } from '../registry'
@@ -181,8 +180,9 @@ export async function runPluginCommand(id: string): Promise<void> {
 /**
  * Runs a command as the person, or as plugin `plugin` for its page components, and says what went wrong. A person who
  * said no when asked first chose so, and a write sent with `baseRev` that is stale is its sender's to tell. One with an
- * `id` is sent once more when no answer comes: the project does it once all the same, and answers for it. What went wrong
- * is a toast's to say, or `refused`'s, for a card that shows it itself.
+ * `id` is sent once more when no answer comes: the project does it once all the same, and answers for it. The writes of
+ * one `visit`, an id made when the caret goes into a field, undo as one step. What went wrong is a toast's to say, or
+ * `refused`'s, for a card that shows it itself.
  */
 export async function send(
   command: string,
@@ -191,6 +191,7 @@ export async function send(
   baseRev?: number,
   documentId?: string,
   id?: string,
+  visit?: string,
   refused?: (why: Refusal) => void,
 ): Promise<Outcome | Declined | Unsaved> {
   const request = {
@@ -199,6 +200,7 @@ export async function send(
     ...(baseRev !== undefined && { baseRev }),
     ...(documentId !== undefined && { documentId }),
     ...(id !== undefined && { id }),
+    ...(visit !== undefined && { visit }),
   }
   const execute = () => (plugin ? api.pluginExecute(plugin, request) : api.execute(request))
   const outcome = await noteSending(
@@ -212,7 +214,7 @@ export async function send(
           console.error(error)
           refused(worded(error, 'canvas'))
         } else failed(error)
-        return { ok: false, code: 'failed', message: String(error), rev: -1 } as const
+        return { ok: false, code: 'failed', message: reasonInWords(error), rev: -1 } as const
       }),
   )
   if (!outcome.ok && outcome.rev >= 0 && outcome.code !== 'declined' && !(outcome.code === 'stale' && baseRev !== undefined))
@@ -442,24 +444,19 @@ export function setSteps(store: Store, id: string, steps: Step[], was?: Step[]):
 }
 
 /**
- * Changes step `step` of picture `id` as it is by now, `was` being what the person began on (`setSteps`). One removed
- * since does not come back, which a toast says, with what the person wrote in it to be copied.
+ * Puts what the tool in the hand of person `by` is set to into picture `id`, as their draft or, on, as the step it
+ * becomes (`image.putStep`). `set` names the setting that changed, `visit` as in `send`.
  */
-export function setStep(store: Store, id: string, step: string, change: (now: Step) => Partial<Step>, was?: Partial<Step>): void {
-  const { nodes } = store.state.doc
-  const steps = readImage(nodes[id])?.steps
-  if (!steps?.some((s) => s.id === step)) {
-    const before = { ...was, id: step } as Step
-    const words = was && writtenIn(nodes, `${id}#steps`, { steps: [before] }, { steps: [{ ...before, ...change(before) }] })
-    letGoOf(nodes[id] ? '步骤' : '卡片', words ?? [])
-    return
-  }
-  const having = (part: (now: Step) => Partial<Step>) => steps.map((s) => (s.id === step ? { ...s, ...part(s) } : s))
-  setSteps(store, id, having(change), was && having(() => was))
-}
+export const putStep = (id: string, args: Tool & { set?: string }, visit?: string) =>
+  send('image.putStep', { id, ...args }, undefined, undefined, undefined, undefined, visit)
 
-/** Shows variant `variant` of what step `step` of picture `id` made last, as one undo step. */
-export const chooseVariant = (id: string, step: string, variant: number) => send('image.chooseVariant', { id, step, variant })
+/** Changes `settings` of step `step` of picture `id`, of the settings' `version`, and keeps the rest; `visit` as in `send`. */
+export const setStep = (id: string, step: string, version: number, settings: Step['settings'], visit?: string) =>
+  send('image.setStep', { id, step, version, settings }, undefined, undefined, undefined, undefined, visit)
+
+/** Chooses `result` of step `step` of picture `id`, and gives the step back what made it, as one undo step. */
+export const chooseVariant = (id: string, step: string, { asset, made: { at } }: StepResult) =>
+  send('image.chooseVariant', { id, step, asset, ...(at === undefined ? {} : { at }) })
 
 /**
  * Moves line `edge` to arrive at picture `to` in `role`; the picture it comes from stays. A line already in a socket that

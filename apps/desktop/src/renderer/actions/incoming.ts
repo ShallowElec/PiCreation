@@ -11,8 +11,9 @@ import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import { nodeRect, placeAround } from '../canvas/geometry'
 import type { Source } from '../canvas/incoming'
-import type { Store } from '../store'
+import { holds, type Store } from '../store'
 import { toast } from '../toast'
+import { chooseFile } from './files'
 import { connect, failed, send } from './commands'
 import { allRects, NODE_SIZE } from './image'
 
@@ -52,6 +53,22 @@ async function bring(source: Source): Promise<{ asset: string; name: string }> {
   }
   const file = decodeURIComponent(new URL(url).pathname.split('/').pop() ?? '').replace(/\.[^.]+$/, '')
   return { asset: await api.importUrl(url), name: file || '网页图片' }
+}
+
+/** Asks for a file to put in the place of imported picture `id` (`image.replace`), and says what keeps it out. */
+export async function replacePicture(store: Store, id: string): Promise<void> {
+  if (!holds(store.state, 'edit')) return
+  const documentId = store.state.documentId
+  const file = await chooseFile('.png,.jpg,.jpeg,.webp')
+  if (!file || !holds(store.state, 'edit') || store.state.documentId !== documentId) return
+  try {
+    const { asset } = await bring({ file })
+    const { width, height } = await api.pictureInfo(asset)
+    // Another project may have been opened while the file was read: the kernel refuses a command for this one then.
+    await send('image.replace', { id, asset, width, height }, undefined, undefined, documentId)
+  } catch (error) {
+    failed(error)
+  }
 }
 
 /** Whether `source` is a JSON file, such as a workflow: by its type, or by its name where the system gives it none. */

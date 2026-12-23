@@ -27,6 +27,7 @@ import {
   sameShot,
   shotPrompt,
   shownAsset,
+  stepChain,
   storedTextMode,
   takes,
   videoOf,
@@ -35,6 +36,8 @@ import {
   type Role,
   type Socket,
 } from '@picreation/kernel/shared/image'
+import type { ShownPlaces } from '@picreation/kernel/shared/places'
+import { stepsOf } from '@picreation/kernel/shared/steps'
 import { FRAME, frameBox, readFrame } from '@picreation/kernel/shared/frame'
 import { NODE_SIZE, pictureFootprint } from '@picreation/kernel/shared/layout'
 import { frameAroundCards } from '@picreation/kernel/shared/tidy'
@@ -49,6 +52,7 @@ import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import type { DraggedModel } from '../canvas/incoming'
 import { besides, draftRect, nodeRect } from '../canvas/geometry'
+import { lastStepChecks, offerOf, placesOf, type StepsOffer } from '../canvas/stepState'
 import type { State, Store } from '../store'
 import { toast } from '../toast'
 import { allSaved, createdId, failed, send, setRecipe, setRecipes, tell, written, type Refusal } from './commands'
@@ -248,7 +252,7 @@ async function addPicture(
   ask?: string,
   refused?: (why: Refusal) => void,
 ): Promise<string | null> {
-  const add = (command: string, args: unknown) => send(command, args, undefined, undefined, undefined, ask, refused)
+  const add = (command: string, args: unknown) => send(command, args, undefined, undefined, undefined, ask, undefined, refused)
   if (!lines.length && params.shotId === undefined) return createdId(await add('node.create', { type: IMAGE, position, params }))
   const outcome = await add('canvas.paste', {
     nodes: [{ key: NEW, type: IMAGE, position, params }],
@@ -378,11 +382,13 @@ export type RunsWith = ReturnType<typeof runsWith>
 /** What card `id` is run with: its recipe with the words that feed it, the pictures it reads, and its edit steps. */
 export function runsWith(doc: ProjectDocument, id: string) {
   const p = readImage(doc.nodes[id])
-  if (!p?.recipe) return { steps: p?.steps }
+  // What another person's tool is set to is no part of the picture yet (`Step.draft`).
+  const steps = p && stepsOf(p)
+  if (!p?.recipe) return { steps }
   // The project leaves these out of a recipe it saves where they say nothing, which is no change of it.
   const { source, plugins = {}, modelFields = {}, ...recipe } = runRecipe(doc, id, p.recipe)
   const file = source?.model === recipe.model ? source : undefined
-  return { recipe: { ...recipe, file, plugins, modelFields }, inputs: currentInputs(doc, id), steps: p.steps }
+  return { recipe: { ...recipe, file, plugins, modelFields }, inputs: currentInputs(doc, id), steps }
 }
 
 /**
@@ -432,13 +438,13 @@ export function watchChanges<T>(
  * prompt of its own is made with the words of its shot, so the film's edits are saved first. Nothing starts, which a
  * toast says, while some of it cannot be or the page is not connected, nor where someone else changed it meanwhile:
  * nobody pays for what they have not seen. What the person sets while it waits is run too. Of a picture just made of
- * `draft`, `ids` are what feeds it. `may`, asked once all is saved, can say no too, and why.
+ * `draft`, `ids` are what feeds it.
  */
 async function ready(
   store: Store,
   ids: readonly string[],
   then: '生成' | '运行' = '生成',
-  { draft, may }: { draft?: Draft; may?: (() => Promise<boolean>) | undefined } = {},
+  { draft }: { draft?: Draft } = {},
 ): Promise<boolean> {
   const { isChanged, stop } = watchChanges(store, (doc) =>
     ids.map((id) => (draft ? (readText(doc.nodes[id])?.text ?? shownAsset(doc, id)) : runsWith(doc, id))),
@@ -450,7 +456,6 @@ async function ready(
   try {
     if (isFilmed && !(await allSaved(then))) return false
     if (!(await written(store, ids, then))) return false
-    if (may && store.state.online && !(await may())) return false
   } finally {
     stop()
   }
@@ -461,19 +466,39 @@ async function ready(
 }
 
 /**
- * Starts the given pictures, with `options` as the kernel's `run` takes them; null, said in a toast, when the kernel
- * did not take them.
+ * Where the page last showed picture `id`'s edit steps go and what each costs, for a run of them to carry, so that it
+ * costs no more than the person saw: with `anew`, for a run that makes the picture first, as that run's button said it.
+ * Read as they press, before anything is waited for: a price that comes in meanwhile was never shown to them. Its settings
+ * may have changed since, the words typed last coming in with the press, say: the run checks the steps as they are then,
+ * and stops before one that costs more, naming its price.
  */
-const started = (ids: string[], options?: Parameters<typeof api.run>[1]): Promise<{ grant?: string } | null> =>
-  api.run(ids, options).catch((error: unknown) => {
+const shownSteps = (store: Store, id: string, anew?: true): ShownPlaces =>
+  placesOf(lastStepChecks(store.state.contributions.entries, id, anew)?.checks.values() ?? [])
+
+/** The same of all of pictures `ids`, for a run that makes them, after which their edit steps run. */
+function shownRun(store: Store, ids: readonly string[]): { shown?: Record<string, ShownPlaces> } {
+  const shown = ids.flatMap((id) => {
+    const steps = readImage(store.state.doc.nodes[id])?.steps.length ? shownSteps(store, id, true) : {}
+    return Object.keys(steps).length ? [[id, steps] as const] : []
+  })
+  return shown.length ? { shown: Object.fromEntries(shown) } : {}
+}
+
+/** Starts the given pictures, with `options` as the kernel's `run` takes them; null, said in a toast, when it did not take them. */
+async function started(ids: string[], options: Parameters<typeof api.run>[1] = {}): Promise<{ grant?: string } | null> {
+  try {
+    return await api.run(ids, Object.keys(options).length ? options : undefined)
+  } catch (error) {
     failed(error)
     return null
-  })
+  }
+}
 
 /** Starts the given pictures; imported ones are skipped, since there is nothing to make. */
 export async function run(store: Store, ids: string[]): Promise<void> {
   const runnable = ids.filter((id) => readImage(store.state.doc.nodes[id])?.recipe)
-  if (runnable.length && (await ready(store, runnable))) await started(runnable)
+  const shown = shownRun(store, runnable)
+  if (runnable.length && (await ready(store, runnable))) await started(runnable, shown)
 }
 
 /** Starts picture `id`, just made of `draft`: what feeds it can still wait to be saved. */
@@ -484,24 +509,47 @@ export async function runDraft(store: Store, id: string, draft: Draft): Promise<
 
 /** Makes picture `id` anew though a job of it that was lost may be done, which stays in the queue's list. */
 export async function runAnew(store: Store, id: string): Promise<void> {
-  if (await ready(store, [id])) await started([id], { anew: true })
+  const shown = shownRun(store, [id])
+  if (await ready(store, [id])) await started([id], { ...shown, anew: true })
 }
 
 /**
- * Runs picture `id`'s edit steps that are out of date, in order, up to step `until` when given, if they `may` (`ready`);
- * it shows in the runs like making a picture. `free`, as an instant run sends it, has the kernel run them only while they
- * spend nothing.
+ * Runs picture `id`'s edit steps that are out of date, in order, up to step `until` when given; it shows in the runs
+ * like making a picture. `again` has it run `until` even when that is current, for more results, as
+ * the `offer` the person pressed does. It carries where the page showed they go and what they ask there (`shownSteps`),
+ * with what the offer says: `shown`, for a caller that shows them itself. `free`, as an instant run sends it, has the
+ * kernel run them only while they spend nothing.
  */
 export async function runSteps(
   store: Store,
   id: string,
   until?: string,
-  { free, may }: { free?: true; may?: (() => Promise<boolean>) | undefined } = {},
+  { free, again, shown, offer }: { free?: true; again?: true; shown?: ShownPlaces; offer?: StepsOffer } = {},
 ): Promise<void> {
-  if (!(await (free ? written(store, [id]) : ready(store, [id], '运行', { may })))) return
-  const sent = until === undefined ? api.runSteps(id) : free ? api.runSteps(id, until, { free }) : api.runSteps(id, until)
+  const places = free ? {} : { ...(shown ?? shownSteps(store, id)), ...offer?.places }
+  if (!(await (free ? written(store, [id]) : ready(store, [id], '运行')))) return
+  const p = again || offer ? readImage(store.state.doc.nodes[id]) : null
+  const current = p && stepChain(p).some((l) => l.step.id === until && l.fresh)
+  const options = {
+    ...(free && { free }),
+    ...(current && { again: true as const }),
+    ...(Object.keys(places).length && { shown: places }),
+  }
+  const sent = Object.keys(options).length
+    ? api.runSteps(id, until ?? null, options)
+    : until === undefined
+      ? api.runSteps(id)
+      : api.runSteps(id, until)
   await sent.catch(failed)
 }
+
+/**
+ * Runs the edit steps again that failed run `run` stopped in: up to the one it was asked to go up to, though it is
+ * current, as that is one the person asked more results of; or where its
+ * button names a price (`RunState.retry`), which is of the step it stopped on, up to that.
+ */
+export const retrySteps = (store: Store, { node, step, until, retry }: Extract<RunState, { state: 'failed' }>): Promise<void> =>
+  retry && step ? runSteps(store, node, step.id, { offer: offerOf(retry, step.id) }) : runSteps(store, node, until, { again: true })
 
 /**
  * Cancels `runs`, those that wait first, once the kernel has them all out of the queue the ones under way: a run that
@@ -580,6 +628,7 @@ export async function applyFix(store: Store, id: string, index: number): Promise
  */
 export async function runWithModels(store: Store, id: string, others: ModelPick[]): Promise<string[]> {
   const isCut = watchConnection(store)
+  const shown = shownRun(store, [id])
   // A picture just drafted, and the lines into it, may not have reached the page's copy yet.
   if (store.state.online) await store.caughtUp()
   if (isCut() || !(await ready(store, [id]))) return []
@@ -621,7 +670,7 @@ export async function runWithModels(store: Store, id: string, others: ModelPick[
     }
     return { key: `beside-${i}`, type: IMAGE, position, params }
   })
-  const first = await started([id], { planned })
+  const first = await started([id], { ...shown, planned })
   if (!first) return []
   const edges = nodes.flatMap(({ key }) => sameInputs(store.state.doc, id, key))
   const outcome = await send('canvas.paste', { nodes, edges })

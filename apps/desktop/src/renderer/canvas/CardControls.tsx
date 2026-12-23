@@ -49,6 +49,7 @@ import {
 import { currentValues, fieldsProblem, listedModel } from '@picreation/kernel/shared/modelFields'
 import { readiness } from '@picreation/kernel/shared/readiness'
 import { roleHue } from '@picreation/kernel/shared/roles'
+import { stepsOf } from '@picreation/kernel/shared/steps'
 import { composePrompt, readText, replacesOwn, type TextMode } from '@picreation/kernel/shared/text'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import * as act from '../actions'
@@ -82,7 +83,7 @@ import { bestTier, lacksTier, modelTitle, tierName, toTier } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { useKeyOf } from '../registry'
 import { awaitStart, StartMenu } from '../firstRun/start'
-import { lostJob, quietSample, useProjectSpent, useStore, type State, type Store } from '../store'
+import { lostJob, ordersAgain, quietSample, useProjectSpent, useStore, type State, type Store } from '../store'
 import { toast } from '../toast'
 import { BLOCKED, blockedTip, ORDERS_AGAIN, Stat, Unavailable } from '../ui/labels'
 import { Meter } from '../ui/meters'
@@ -102,7 +103,7 @@ import {
   type PlaceBlocker,
 } from './ModelPicker'
 import {
-  againLabel,
+  againWords,
   awayTip,
   checked,
   declared,
@@ -518,7 +519,13 @@ export function runAll(
   if (store.state.quietSample) store.set({ quietSample: false })
   const { runnable, blocked } = runnableOf(store, ids)
   if (runnable.length) {
-    void act.run(store, runnable)
+    // One with a lost job waits for that, as its own button does: run, it would order another once the job has come.
+    const lost = runnable.flatMap((id) => lostJob(store.state, id) ?? [])
+    for (const { id } of lost) void api.reconnect(id).catch(act.failed)
+    void act.run(
+      store,
+      runnable.filter((id) => !lost.some((r) => r.node === id)),
+    )
     return
   }
   const first = blocked[0]
@@ -1822,7 +1829,7 @@ function SetRun({ store, ids, going }: { store: Store; ids: readonly string[]; g
   const { blocked } = runnableOf(store, ids)
   const counted = ids.filter((id) => {
     const p = readImage(doc.nodes[id])
-    return p && (runs.has(id) || ((p.recipe || p.steps.length > 0) && !blocked.includes(id)))
+    return p && (runs.has(id) || ((p.recipe || stepsOf(p).length > 0) && !blocked.includes(id)))
   })
   // Done once it has a result and no run of it waits, goes or has failed.
   const done = counted.filter((id) => {
@@ -1997,7 +2004,7 @@ export function RunGo({
 }
 
 /** What RunGo's button says of picture `id`, and what it goes by: its word, its estimate and what keeps it from running. */
-function useRunGo(
+export function useRunGo(
   store: Store,
   id: string,
   recipe: Recipe,
@@ -2017,8 +2024,7 @@ function useRunGo(
     : inputLabel
       ? { word: inputLabel, estimate: null }
       : { word: label, estimate, ...(badge && { badge }) }
-  // What a request of the last run was, or may have been, charged for is charged for again.
-  const again = run?.state === 'failed' && run.kind === 'generate' && (run.code === 'expired' || run.request !== undefined)
+  const again = useStore(store, (s) => ordersAgain(s, run)) && run?.kind === 'generate'
   const left = leftOf(run, recipe.count)
   const rest = left < recipe.count && `只生成剩余的 ${left} ${recipe.output === 'image' ? '张' : '段'}`
   const does = [rest, again && ORDERS_AGAIN].filter(Boolean).join('，')
@@ -2027,7 +2033,7 @@ function useRunGo(
 }
 
 /** RunGo's button, from what `said` of it (`useRunGo`); `lacksApart`, without its 缺 N 项, which a bare row shows apart. */
-function RunButton({
+export function RunButton({
   store,
   id,
   run,
@@ -2056,7 +2062,7 @@ function RunButton({
   const lacking = needs && `缺 ${needs.needs.length} 项：补齐后才能生成`
   const declined = blocked?.fix === 'swap'
   const offTier = blocked?.fix === 'tier'
-  // A run that stops at a step says where, as the edit view's 运行 N 个步骤 does, so its time is not taken for all of them.
+  // A run that stops at a step says where, as 全部更新 on the picture's page does, so its time is not taken for all of them.
   const stops = stop ? `；「${stop.name}」${stop.tip}` : ''
   const tip = blocked?.reason ?? lacking ?? input ?? refusal?.tip ?? `${label}${about}${stops} ${key('run')}`
   if (busy) return null
@@ -2381,6 +2387,7 @@ export function Failed({
   const model = useStore(store, (s) => modelNameOf(s, id))
   const failure = useFailure(store, id, run)
   const lost = useStore(store, (s) => (retry ? lostJob(s, id, run.kind) : undefined))
+  const again = useStore(store, (s) => ordersAgain(s, run))
   // Neither opens what is already on screen: while the inspector shows this card's 状态, it would do nothing.
   const shown = useStore(store, (s) => inspected && !s.inspectorFolded && !s.foldedSections.includes('状态'))
   const details = () => {
@@ -2401,8 +2408,8 @@ export function Failed({
         first={lost && <WaitAgain lost={lost} look="chip card2d-retry" />}
       />
       {retry && !lost && !failure?.stuck && !failure?.checking && (
-        <button className="chip card2d-retry" data-tip={run.code === 'expired' ? ORDERS_AGAIN : undefined} onClick={retry}>
-          {againLabel(run)}
+        <button className="chip card2d-retry" data-tip={again ? ORDERS_AGAIN : undefined} onClick={retry}>
+          {againWords(run, failure?.costs)}
         </button>
       )}
       {!shown && !run.said && (

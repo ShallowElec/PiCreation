@@ -137,6 +137,16 @@ it.each([
   expect(mount(<Header store={page({ at })} />).headings()).toEqual([name])
 })
 
+it('画布 leads back to the canvas from a picture’s page, and does nothing on the canvas itself', async () => {
+  const store = page()
+  const shown = mount(<Header store={store} />)
+  await shown.click('画布')
+  const onCanvas = store.state.leavePicture
+  await shown.settle(() => store.set({ edited: { node: 'p', step: null } }))
+  await shown.click('画布')
+  expect([onCanvas, store.state.leavePicture]).toEqual([false, true])
+})
+
 it('goes to the page pressed', async () => {
   const store = page()
   const shown = mount(<Header store={store} />)
@@ -318,6 +328,16 @@ it('leads to the notice about what is not saved, which says more and has the way
   await shown.click('未保存')
   release()
   expect([found.mock.lastCall, focus.mock.calls.length]).toEqual([['.film-save-issue'], 1])
+})
+
+it('saves again what no notice is about, as what was typed on a picture’s page', async () => {
+  const save = vi.fn(() => Promise.resolve(true))
+  const release = register({ left: () => '局部重绘：磁盘已满', save, hasFailed: () => true })
+  const shown = mount(<Header store={page()} />)
+  vi.spyOn(document, 'querySelector').mockReturnValue(null)
+  await shown.click('未保存')
+  release()
+  expect(save).toHaveBeenCalledOnce()
 })
 
 it('writes a project’s file again on 重试', async () => {

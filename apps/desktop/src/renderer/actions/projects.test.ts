@@ -1,5 +1,6 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe } from '@picreation/kernel/shared/image'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { Shell } from '../../shared/shell'
 import type * as Bridge from '../bridge'
@@ -49,7 +50,7 @@ vi.mock('../bridge', () => ({
   randomId: () => 'job-1',
   api: {
     exportProject: vi.fn(),
-    cleanUnused: vi.fn(),
+    cleanUnused: vi.fn(() => Promise.resolve({ count: 0, bytes: 0 })),
     importProject: vi.fn(() => Promise.resolve({ navigate: '/p/fedcba9876543210/' })),
     forgetProject: vi.fn(() => Promise.resolve()),
     openProject: vi.fn(() => Promise.resolve(null)),
@@ -163,6 +164,14 @@ it.each([
   expect(api.newProject).toHaveBeenCalledTimes(made)
 })
 
+it('opens none in place of the open project once that cannot be left, so the person is asked about it once', async () => {
+  vi.mocked(api.openProject).mockClear().mockRejectedValueOnce(new KernelError('unavailable', '更改还没有保存：磁盘空间不足'))
+  vi.mocked(api.newProject).mockClear()
+  const project = { key: 'k', dir: '/projects/灯塔', name: '灯塔', forget: false, keyed: false }
+  await expect(projects.removeOpen(project, ['/projects/a', '/projects/b'])).rejects.toThrow('更改还没有保存')
+  expect([vi.mocked(api.openProject).mock.calls, vi.mocked(api.newProject).mock.calls]).toEqual([[['/projects/a']], []])
+})
+
 const harbor = { dir: '/projects/harbor', name: '雾港', open: true }
 /**
  * Has the desktop app's window export the open project into /out, asking the kernel as the page does, which goes on until
@@ -211,6 +220,28 @@ it('does not delete the open project while it is being exported, nor opens anoth
   const removing = projects.removeOpen({ key: 'k', dir, name, forget: false, keyed: false }, ['/projects/a'])
   await expect(removing).rejects.toThrow('请等待导出完成')
   expect(api.openProject).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['导出', () => projects.export(harbor), 'exportProject'],
+  ['清理', () => projects.clean(() => undefined), 'cleanUnused'],
+] as const)('%s waits for what is still being saved here, and says what could not be', async (then, act, asked) => {
+  vi.mocked(api.exportProject).mockResolvedValue({})
+  const call = vi.mocked(api[asked]).mockClear()
+  const saving = Promise.withResolvers<boolean>()
+  const made = '局部重绘：正在保存'
+  const forget = register({ left: () => made, save: () => saving.promise })
+  const first = act()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const before = call.mock.calls.length
+  saving.resolve(true)
+  await first
+  expect([before, call.mock.calls.length]).toEqual([0, 1])
+  forget()
+  const drop = register({ left: () => made, save: () => Promise.resolve(false) })
+  await act()
+  drop()
+  expect([call.mock.calls.length, vi.mocked(toast).mock.lastCall?.[0]]).toEqual([1, `${made}，未${then}`])
 })
 
 it.each<[string, (answer: PromiseWithResolvers<{ download: string }>) => void, string[]]>([

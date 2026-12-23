@@ -55,6 +55,11 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Numbers that change or stand in columns, in the text's own face: beside Chinese the other leaves wide gaps. */
+.ui-digits {
+  font-variant-numeric: tabular-nums;
+}
+
 /* ---- labels ---- */
 
 .ui-chip {

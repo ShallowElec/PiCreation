@@ -21,7 +21,7 @@ const types = new NodeTypes(APP_NODE_TYPES)
 /** A film that people have open on a server, each under their own account. */
 function setup() {
   let time = 0
-  const bus = new CommandBus([...builtinCommands, ...appCommands(() => undefined)], {
+  const bus = new CommandBus([...builtinCommands, ...appCommands(() => null)], {
     newId: () => 'unused',
     onListenerError: (error) => {
       throw error

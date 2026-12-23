@@ -409,7 +409,7 @@ function CatalogTab({ store, read, installable }: { store: Store; read: ReturnTy
                   <small className="bad">已封禁：{e.blocked}</small>
                 ) : (
                   <span className="library-facts">
-                    <Stat label="标识" mono>
+                    <Stat label="标识" code>
                       {e.id}
                     </Stat>
                     {e.license && <Stat label="许可证">{e.license}</Stat>}

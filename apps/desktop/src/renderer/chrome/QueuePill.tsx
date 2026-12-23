@@ -12,14 +12,14 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { useFailure, useRunStep } from '../canvas/hooks/useCheck'
-import { againLabel, awayTip, madeCount, phaseOf, useQueuePlace, WaitAgain, waiting } from '../canvas/RecipeBar'
+import { againWords, awayTip, madeCount, phaseOf, useQueuePlace, WaitAgain, waiting } from '../canvas/RecipeBar'
 import { OrderedBy } from '../canvas/RunStatus'
 import { useHover } from '../hover'
 import * as icon from '../icons'
 import { goTo } from '../pages'
 import { place, Popover } from '../popover'
 import { Said } from '../said'
-import { chooseShot, holds, lostJob, useProjectSpent, useStore, type Store } from '../store'
+import { chooseShot, holds, lostJob, ordersAgain, useProjectSpent, useStore, type Store } from '../store'
 import { Chip, CountBadge, ORDERS_AGAIN, Stat, Status, StatusDot, Unavailable, type Tone } from '../ui/labels'
 import { Meter, Ring } from '../ui/meters'
 import { comingText, countRuns, isPaused, laneName, mayContinue, queueText } from './queue'
@@ -194,12 +194,12 @@ function requestText(
   picture: string | undefined,
 ): { state: string; tone: Tone; text: string } {
   const at = platform ? `「${platform}」` : '平台'
+  if (unfetched) return { state: '结果未保存', tone: 'warn', text: '任务已完成并计费，结果还没有保存到项目' }
   switch (status) {
     case 'unknown':
       if (missing) return { state: '找不到任务', tone: 'warn', text: `${at}已找不到这个任务，可能已经计费` }
       return { state: '状态未知', tone: 'warn', text: `不确定${at}是否收到了这次请求，可能会计费` }
     case 'lost':
-      if (unfetched) return { state: '结果未保存', tone: 'warn', text: '任务已完成并计费，结果还没有保存到项目' }
       return { state: '连接中断', tone: 'warn', text: `与${at}的连接中断，任务可能已经完成并计费` }
     case 'cancelling':
       return { state: '正在取消', tone: 'warn', text: `正在等待${at}确认取消` }
@@ -231,6 +231,7 @@ function RequestRow({ store, request: r, mayRun, show }: { store: Store; request
   // Its run, while its picture is as that was, says why it ended, and can be made anew.
   const run = useStore(store, (s) => (r.node === undefined ? undefined : s.runs.get(r.node)))
   const ended = run?.state === 'failed' && run.request === r.id ? run : undefined
+  const again = useFailure(store, r.node ?? '', ended)
   const [asked, setAsked] = useState<JobStatus | 'asking' | null>(null)
   const { state, tone, text } = requestText(r, name)
   const ask = async () => {
@@ -289,9 +290,9 @@ function RequestRow({ store, request: r, mayRun, show }: { store: Store; request
             <button
               className="link"
               data-tip={ORDERS_AGAIN}
-              onClick={() => void (ended.kind === 'steps' ? act.runSteps(store, ended.node) : act.runAnew(store, ended.node))}
+              onClick={() => void (ended.kind === 'steps' ? act.retrySteps(store, ended) : act.runAnew(store, ended.node))}
             >
-              重新生成
+              {againWords(ended, again?.costs, '重新生成')}
             </button>
           )}
           {r.status === 'completed' && name !== undefined && (
@@ -365,17 +366,18 @@ function QueueRow({
     r.state === 'failed'
       ? (failure?.line ?? r.message)
       : r.state === 'running' && !waiting(r)
-        ? `${phaseOf(r, step)} ${Math.round(r.progress * 100)}%`
+        ? (r.waits?.why ?? `${phaseOf(r, step)} ${Math.round(r.progress * 100)}%`)
         : isPaused(r)
           ? '已暂停'
           : '排队中'
   const stopped = r.state === 'failed' && r.kind === 'steps' ? failure?.step : undefined
   const lost = useStore(store, (s) => (r.state === 'failed' && !onColab(r) ? lostJob(s, r.node, r.kind) : undefined))
   const retry = r.state === 'failed' && !lost && !onColab(r) && !(stopped !== undefined && (failure?.stuck || failure?.checking))
-  /** The step's editor is on the canvas. */
+  const again = useStore(store, (s) => ordersAgain(s, r))
+  /** The picture's page is on the canvas. */
   const edit = (step: string) => {
     goTo(store, {})
-    store.set({ editNode: { node: r.node, step } })
+    store.set({ editNode: { node: r.node, state: step } })
   }
   // A run the app was closed on did not fail: no failure's colour or badge, and making it again is no retry.
   const bad = r.state === 'failed' && !r.interrupted
@@ -404,9 +406,9 @@ function QueueRow({
           {lost && <WaitAgain lost={lost} look="link" />}
           {retry && (
             <icon.IconButton
-              label={r.state === 'failed' && (bad || r.partial) ? againLabel(r) : '重新生成'}
+              label={`${againWords(r, failure?.costs, bad || r.partial ? undefined : '重新生成')}${again ? `：${ORDERS_AGAIN}` : ''}`}
               small
-              onClick={() => void (r.kind === 'steps' ? act.runSteps(store, r.node) : act.run(store, [r.node]))}
+              onClick={() => void (r.kind === 'steps' ? act.retrySteps(store, r) : act.run(store, [r.node]))}
             >
               <icon.Again />
             </icon.IconButton>

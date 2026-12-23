@@ -137,6 +137,8 @@ describe('a provider definition', () => {
     expect(again.submitted).toEqual([])
     expect(fake.received.filter((r) => r.method === 'POST')).toHaveLength(1)
     expect(again.made.outputs).toHaveLength(1)
+    // It may cost another price by now, and the app knows what it was sent at.
+    expect(again.made.cost).toBeUndefined()
   })
 
   it.each([
@@ -281,33 +283,69 @@ describe('a provider definition', () => {
     expect(fake.waits.reduce((a, b) => a + b, 0) / 1000).toBe(32)
   })
 
-  it('says of a picture that came as an address, which is gone, that it was paid for', async () => {
-    fake = await fakeProvider({ 'POST api.demo.test/v1/images': { json: { data: [{ url: 'https://files.demo.test/p.png?sig=0f3c' }] } } })
-    const { operations } = definition
-    const image = { ...operations.image, outputs: { list: 'data[]', url: 'url' } }
-    const backend = createProvider({ ...definition, operations: { ...operations, image } }, {}, fake)
-    const said = 'HTTP 404 from files.demo.test'
-    await expect(runOn(backend, { model: 'pic' })).rejects.toMatchObject({ code: 'expired', said })
+  it.each<[string, Routes[string], string]>([
+    ['cannot be reached for ten minutes', { status: 500 }, '无法连接平台'],
+    ['is refused in words of its own', { status: 451 }, '下载结果失败'],
+    ['is none', { bytes: new Uint8Array() }, '结果文件无效'],
+  ])('says that a job is done and paid for, and can be fetched again, when its file %s', async (_, file, message) => {
+    const heard: string[] = []
+    const failure = expect(runOn(await withResult({ [RESULT]: done, [FILE]: file }), video, { heard })).rejects
+    await failure.toMatchObject({ code: 'unfetched', message: expect.stringContaining(message) as unknown })
+    expect(heard).toEqual(['sending', 'submitted'])
+  })
+
+  /** The provider, whose pictures come with the answer to their request, by address `url`. */
+  const byAddress = {
+    ...definition,
+    operations: { ...definition.operations, image: { ...definition.operations.image, outputs: { list: 'data[]', url: 'url' } } },
+  }
+  const PICTURE = 'GET files.demo.test/p.png'
+  const answered = (url = 'https://files.demo.test/p.png'): Routes => ({
+    'POST api.demo.test/v1/images': { json: { data: [{ url }] } },
+    [PICTURE]: { bytes: png(8, 4) },
+  })
+
+  it('fetches a picture its platform gave an address for, which was not to be had there, later and for nothing', async () => {
+    let status = 403
+    fake = await fakeProvider({ ...answered(), [PICTURE]: () => ({ status, bytes: png(8, 4) }) })
+    const backend = createProvider(byAddress, {}, fake)
+    const submitted: JobState[] = []
+    await expect(runOn(backend, { model: 'pic' }, { submitted })).rejects.toMatchObject({
+      code: 'unfetched',
+      said: 'HTTP 403 from files.demo.test',
+    })
+    const state = submitted[0]!
+    await expect(backend.query!(state, {})).resolves.toBe('completed')
+    status = 200
+    const { made } = await runOn(backend, { model: 'pic' }, { state })
+    expect(made).toEqual({ outputs: [expect.objectContaining({ width: 8, height: 4 })] })
+    expect(fake.received.filter((r) => r.method === 'POST')).toHaveLength(1)
+  })
+
+  it('goes on trying for a picture that came with no job as the run is called off', async () => {
+    const abort = new AbortController()
+    fake = await fakeProvider({ ...answered(), [PICTURE]: [{ status: 404 }, { status: 503 }, { bytes: png(8, 4) }] })
+    const wait: FakeProvider['wait'] = (ms, signal) => {
+      abort.abort(new Error('cancelled'))
+      return fake.wait(ms, signal)
+    }
+    const { made } = await runOn(createProvider(byAddress, {}, { ...fake, wait }), { model: 'pic' }, { signal: abort.signal })
+    expect(made.outputs).toHaveLength(1)
   })
 
   const FILE_URL = 'https://files.demo.test/clip.mp4'
   it.each<[string, { model: string }, string, string, string | undefined, string[]]>([
     ['a request', { model: 'pic' }, 'api.demo.test', FILE_URL, undefined, ['sending', 'ended']],
-    ['the file of a picture', { model: 'pic' }, 'files.demo.test', FILE_URL, 'expired', ['sending']],
+    ['the file of a picture', { model: 'pic' }, 'files.demo.test', FILE_URL, 'unfetched', ['sending', 'submitted']],
     ['the file of a job', video, 'files.demo.test', FILE_URL, 'unfetched', ['sending', 'submitted']],
-    ['an address that is none of the web', { model: 'pic' }, '', 'gs://files/p.png', 'expired', ['sending']],
+    ['an address that is none of the web', { model: 'pic' }, '', 'gs://files/p.png', 'unfetched', ['sending', 'submitted']],
   ])('says at once why the app does not send for %s', async (_, request, host, url, code, says) => {
-    fake = await fakeProvider({
-      ...finished,
-      'POST api.demo.test/v1/images': { json: { data: [{ url }] } },
-    })
+    fake = await fakeProvider({ ...finished, ...answered(url) })
     const refusing: typeof fetch = async (input, init) => {
       if (new URL(String(input)).host === host) throw new NotAllowed('无法访问这个网站')
       return fake.fetch(input, init)
     }
-    const { operations } = definition
-    const image = { ...operations.image, outputs: { list: 'data[]', url: 'url' } }
-    const backend = createProvider({ ...definition, operations: { ...operations, image } }, {}, { ...fake, fetch: refusing })
+    const backend = createProvider(byAddress, {}, { ...fake, fetch: refusing })
     const heard: string[] = []
     const failure: unknown = await runOn(backend, request, { heard }).catch((error: unknown) => error)
     const said: unknown = expect.stringMatching(/^not sent to (https|gs):\/\/[\w.]+$/)
@@ -315,22 +353,25 @@ describe('a provider definition', () => {
     expect((failure as { code?: string }).code).toBe(code)
     expect(heard).toEqual(says)
     // The one wait is before a job is first asked after.
-    expect(fake.waits).toEqual(says.includes('submitted') ? [2000] : [])
+    expect(fake.waits).toEqual(request === video ? [2000] : [])
   })
 
-  it.each<[string, Routes[string]]>([
-    ['cannot be fetched', { status: 503 }],
-    ['is not there yet', { status: 404 }],
-  ])('ends a run called off while it waits for a file that %s', async (_, reply) => {
+  it.each<[string, Routes[string], string, string | undefined]>([
+    ['called off while it waits for a file that cannot be fetched, as paid for', { status: 503 }, 'Error', 'unfetched'],
+    ['called off while it waits for a file that is not there yet, as paid for', { status: 404 }, 'Error', 'unfetched'],
+    ['no longer watched while it waits for a file, as that', { status: 404 }, 'Unwatched', undefined],
+  ])('ends a run %s', async (_, reply, name, code) => {
     const abort = new AbortController()
+    const reason = Object.assign(new Error('cancelled'), { name })
     fake = await fakeProvider({ ...finished, [FILE]: reply })
     // The wait after the job's own first is the one between two tries for its file.
     const wait: FakeProvider['wait'] = (ms, signal) => {
-      if (fake.waits.length) abort.abort(new Error('cancelled'))
+      if (fake.waits.length) abort.abort(reason)
       return fake.wait(ms, signal)
     }
     const backend = createProvider(definition, {}, { ...fake, wait })
-    await expect(runOn(backend, video, { signal: abort.signal })).rejects.toThrow('cancelled')
+    const failure: unknown = await runOn(backend, video, { signal: abort.signal }).catch((error: unknown) => error)
+    expect({ code: (failure as { code?: string }).code, itself: failure === reason }).toEqual({ code, itself: code === undefined })
     expect(fake.waits).toHaveLength(2)
   })
 

@@ -29,7 +29,7 @@ import { useKeymap, useKeyOf, useWhenContext } from '../registry'
 import { holds, useProjectSpent, useStore, type Store, type Workspace } from '../store'
 import { BLOCKED, blockedTip, Chip, Stat, Status, Unavailable, type Tone } from '../ui/labels'
 import { Meter } from '../ui/meters'
-import { useFailedSave } from '../unsaved'
+import { saveAll, useFailedSave } from '../unsaved'
 import { AgentsButton } from './AgentsButton'
 import { BillingPills } from './BillingPill'
 import { openSharing } from './ExportCard'
@@ -51,8 +51,14 @@ const PAGES: readonly [Workspace, string][] = [
 export function Header({ store }: { store: Store }) {
   const editor = useFilm(store)
   const page = useStore(store, (s) => s.workspace)
+  const editing = useStore(store, (s) => s.edited !== null)
   const people = useRef<HTMLDivElement>(null)
   const tight = useTight(people, MOST_TIGHT)
+  const turnTo = (id: Workspace) => {
+    if (id !== page) goTo(store, { workspace: id })
+    // A picture's page is on 画布, which so leads back to the canvas from it.
+    else if (editing) store.set({ leavePicture: true })
+  }
   return (
     <>
       <header className="frame-header">
@@ -60,12 +66,7 @@ export function Header({ store }: { store: Store }) {
         <ProjectSide store={store} editor={editor} away={tight} />
         <nav className="header-pages" aria-label="视图">
           {PAGES.map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              aria-current={page === id ? 'page' : undefined}
-              onClick={() => page !== id && goTo(store, { workspace: id })}
-            >
+            <button key={id} type="button" aria-current={page === id ? 'page' : undefined} onClick={() => turnTo(id)}>
               {label}
             </button>
           ))}
@@ -360,7 +361,11 @@ function FailedSave({ store, editor }: { store: Store; editor: FilmEditor }) {
           className="home-nav-btn"
           aria-description={unsaved}
           data-tip={unsaved}
-          onClick={() => document.querySelector<HTMLElement>('.film-save-issue')?.focus()}
+          onClick={() => {
+            const issue = document.querySelector<HTMLElement>('.film-save-issue')
+            if (issue) issue.focus()
+            else void saveAll()
+          }}
         >
           <Status tone="danger">未保存</Status>
         </button>

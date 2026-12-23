@@ -17,6 +17,7 @@ export {
   likeResult,
   move,
   paste,
+  putStep,
   reason,
   reasonInWords,
   redo,
@@ -65,6 +66,7 @@ export {
   patchDraft,
   pictureEdit,
   picturesAt,
+  retrySteps,
   run,
   runAnew,
   runDraft,
@@ -81,7 +83,7 @@ export {
   type RecipeEdit,
   type RunsWith,
 } from './image'
-export { importPictures, placeIncoming } from './incoming'
+export { importPictures, placeIncoming, replacePicture } from './incoming'
 export {
   bringProjects,
   copyImage,

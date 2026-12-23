@@ -1,8 +1,8 @@
 // A project kernel as the gateway's tests run it: started with a project kernel's arguments, it reports ready over
 // IPC and answers every request with the launch token by echoing it as JSON, with its arguments, the worker's address, the token in
 // its `--worker-token-file`, its `--plugin-catalog` and its `--sample-board`, except `<base>events` and `GET <base>mcp`, event streams
-// that send one event at once, with the id the gateway gave the request, and never end, `POST <base>busy`, whose JSON `{ runs, turns, films, exports }` it reports as its
-// runs, agent turns, film jobs and exports under way, `POST <base>shares`, whose JSON array it reports as its share links' ids, and
+// that send one event at once, with the id the gateway gave the request, and never end, `POST <base>busy`, whose JSON `{ runs, turns, films, exports, unsaved }` it reports as its
+// runs, agent turns, film jobs and exports under way and whether its changes could not be saved, `POST <base>shares`, whose JSON array it reports as its share links' ids, and
 // `POST <base>ask`, whose JSON it asks the gateway (`GatewayLink`), answering `{ value }` or `{ error }`; an array of
 // asks it sends at once, as a kernel serving two pages may, and answers an array. An ask whose `request` is `'this'`
 // cites the request it came in, by the id the gateway gave it. As a kernel keeps a site's offers,

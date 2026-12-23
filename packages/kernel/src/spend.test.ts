@@ -138,6 +138,27 @@ function outside(actor: Actor, estimate: number, actual: Cost[] | undefined, don
 
 describe('SpendGate', () => {
   it.each([
+    ['no budget', null],
+    ['a budget it would not fit in', 1.5],
+  ])('orders nothing in place of a lost job that came while another run was weighed, with %s', async (_, budget) => {
+    const priced = Promise.withResolvers<Cost[]>()
+    let lost: string | undefined = 'r1'
+    const ordered: string[] = []
+    const session: Spending = {
+      ...project().session,
+      estimate: () => priced.promise,
+      lostJob: (node) => (node === 'b' ? lost : undefined),
+      generate: (nodes, _origin, _weighed, _jobs, { waiting }) => void ordered.push(...nodes.filter((node) => !waiting.has(node))),
+    }
+    const { spend, asked } = gate(session, budget)
+    const runs = [spend.run(agent(['a']), allowance(5)), spend.run(user(['b']))]
+    lost = undefined
+    priced.resolve([yuan(1)])
+    await Promise.all(runs)
+    expect({ ordered, asked }).toEqual({ ordered: ['a'], asked: [] })
+  })
+
+  it.each([
     ['a picture not under way', user(['a']), [], [yuan(1)]],
     ['nothing for a picture already queued or running', user(['a', 'b']), ['b'], [yuan(1)]],
     ['a picture asked for twice once', user(['a', 'a']), [], [yuan(1)]],
@@ -229,7 +250,7 @@ describe('SpendGate', () => {
     const free = vi.spyOn(session, 'runSteps')
     const { spend, asked } = gate(session, 0.1)
     await spend.run(user(['a'], { kind: 'steps', until: 's', free: true }))
-    expect({ asked, queued, free: free.mock.calls.map((c) => c[4]) }).toEqual({ asked: [], queued: ['steps:a'], free: [true] })
+    expect({ asked, queued, free: free.mock.calls.map((c) => c[3].free) }).toEqual({ asked: [], queued: ['steps:a'], free: [true] })
   })
 
   it('starts nothing when another project opened while the person was asked', async () => {

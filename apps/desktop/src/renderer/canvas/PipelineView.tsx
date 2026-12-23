@@ -20,6 +20,7 @@ import {
   takes,
   type Role,
 } from '@picreation/kernel/shared/image'
+import { stepsOf } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { cardsSaved } from '../film/project'
@@ -230,7 +231,7 @@ export function PipelineView({ store, id }: { store: Store; id: string }) {
   const result = older ? p?.current : undefined
   // What it runs with: its own recipe with the words of a text that feeds it joined, which change on the text and the line.
   const made = older ? [older.recipe, older.inputs] : recipe && [runRecipe(doc, id, recipe), currentInputs(doc, id)]
-  const key = recipe ? JSON.stringify([made, result, p.steps, placesKey(backend, [(older?.recipe ?? recipe).model])]) : ''
+  const key = recipe ? JSON.stringify([made, result, stepsOf(p), placesKey(backend, [(older?.recipe ?? recipe).model])]) : ''
   const [shown, setShown] = useState<{ info: PipelineInfo } | { error: string } | null>(null)
   const [raw, setRaw] = useState(false)
   // `key` changes with what the kernel works the pipeline out from, so the kernel is asked again then.
