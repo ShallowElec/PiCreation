@@ -1,11 +1,14 @@
 /** Who holds what the window's project does not have yet, so that all of it can be saved before the page is gone. */
 import { useSyncExternalStore } from 'react'
+import { loadPage } from './reload'
 
 interface Unsaved {
   /** What is not saved and why, as a message says it; undefined when there is nothing. */
   left(): string | undefined
   /** Saves it; resolves with whether nothing of it is left. */
   save(): Promise<boolean>
+  /** Keeps it for the page that loads next, which goes on with it once the same project is open (`reopen`). */
+  keep?(): void
   /** Whether a save did not get it into the project, so that it waits for the connection, another try or the person. */
   hasFailed?(): boolean
   /**
@@ -68,6 +71,13 @@ export function leaveField(): void {
   const field = document.activeElement as HTMLElement | null
   field?.blur()
   field?.focus({ preventScroll: true })
+}
+
+/** Loads the page of a paused project anew, where nothing can be saved: what waits goes on from there. */
+export function reopen(): void {
+  leaveField()
+  for (const entry of kept) entry.keep?.()
+  loadPage()
 }
 
 /** What the person is asked before edits are given up: `then` says what comes instead of them. */

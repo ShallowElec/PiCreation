@@ -1,0 +1,191 @@
+import { defineCommand, type NodeRecord } from '@picreation/core'
+import { defaultRecipe, IMAGE, nameFromPrompt, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
+import { TEXT } from '@picreation/kernel/shared/text'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { api } from '../bridge'
+import { anyArgs, openProject } from '../fakeProject'
+import { mount } from '../fakeDom'
+import { resumeEdits, useFilm, type FilmEditor } from '../film/project'
+import { loadPage } from '../reload'
+import { Store } from '../store'
+import { toast } from '../toast'
+import { reopen } from '../unsaved'
+import { setRecipe } from './commands'
+import { run } from './image'
+import { setText } from './text'
+
+vi.hoisted(() => {
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+vi.mock('../toast', () => ({ toast: vi.fn() }))
+vi.mock('../reload', () => ({ isReloading: () => false, loadPage: vi.fn() }))
+vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.mocked(toast).mockClear()
+})
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+const commands = [
+  defineCommand({
+    id: 'image.setRecipe',
+    title: '编辑参数',
+    effect: 'edit',
+    args: anyArgs<{ id: string; recipe: Partial<Recipe>; name?: string }>(),
+    run(tx, { id, recipe, name }) {
+      const node = tx.document.nodes[id]!
+      const params = node.params as ImageParams
+      tx.put('nodes', { ...node, params: { ...params, recipe: { ...params.recipe!, ...recipe }, ...(name && { name }) } })
+    },
+  }),
+  defineCommand({
+    id: 'node.setParams',
+    title: '编辑',
+    effect: 'edit',
+    args: anyArgs<{ id: string; params: NodeRecord['params'] }>(),
+    run(tx, { id, params }) {
+      const node = tx.document.nodes[id]!
+      tx.put('nodes', { ...node, params: { ...node.params, ...params } })
+    },
+  }),
+  defineCommand({ id: 'node.delete', title: '删除', effect: 'edit', args: anyArgs<string>(), run: (tx, id) => tx.remove('nodes', id) }),
+]
+
+const PROMPT = '灯塔亮了，船来了'
+const backend = { models: [], capabilities: [], samplers: [], schedulers: [], controls: [] }
+
+/** A page on a project with picture `p`, made with `PROMPT`, which text `t` feeds; `editor` says how its edits are. */
+function open() {
+  const recipe = defaultRecipe({ model: 'm', tier: 'high', width: 64, height: 64, count: 1 }, backend, PROMPT)
+  const params: ImageParams = { name: nameFromPrompt(PROMPT), recipe, results: [], current: 0, size: 256, steps: [], outputs: {} }
+  const p: NodeRecord = { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params }
+  const t: NodeRecord = { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '片段', text: '水彩' } }
+  const e = { id: 'e', from: { node: 't', port: 'text' }, to: { node: 'p', port: 'prompt' } }
+  const session = { principal: { id: 'me', scopes: ['view', 'edit', 'run'] }, project: { dir: '/projects/tide', name: '潮汐' }, backend }
+  const page = openProject(commands, { nodes: { p, t }, edges: { e } }, session)
+  let editor!: FilmEditor
+  function Page() {
+    editor = useFilm(page.store)
+    return null
+  }
+  mount(<Page />)
+  const read = ({ name, recipe }: ImageParams) => ({ name, prompt: recipe!.prompt, count: recipe!.count })
+  return {
+    ...page,
+    editor: () => editor,
+    /** Writes `prompt` in the picture's field, begun when it said `was`. */
+    write: (prompt: string, was = PROMPT) => setRecipe(page.store, 'p', { prompt }, { prompt: was }),
+    /** What someone else sets in the picture's recipe. */
+    theirs: (recipe: Partial<Recipe>) =>
+      page.others('image.setRecipe', { id: 'p', recipe, ...(recipe.prompt && { name: nameFromPrompt(recipe.prompt) }) }),
+    shown: () => read(page.store.state.doc.nodes['p']!.params as ImageParams),
+    kept: () => read(page.nodes()['p']!.params as ImageParams),
+  }
+}
+const told = () => vi.mocked(toast).mock.calls.map(([text]) => text)
+
+it.each<[string, string, (page: ReturnType<typeof open>) => unknown, (page: ReturnType<typeof open>) => unknown, string]>([
+  ['its prompt', '「灯塔灭了」', (page) => page.write('灯塔灭了'), (page) => page.kept().prompt, '灯塔灭了'],
+  [
+    'the text that feeds it',
+    '「片段」',
+    ({ store }) => setText(store, 't', '油画', '水彩'),
+    ({ nodes }) => nodes()['t']!.params['text'],
+    '油画',
+  ],
+])('runs a picture on %s as changed without a connection only once the project has it', async (_, card, change, kept, words) => {
+  const page = open()
+  const ran: unknown[] = []
+  vi.spyOn(api, 'run').mockImplementation(async () => (ran.push(kept(page)), {}))
+  page.disconnect()
+  change(page)
+  void run(page.store, ['p'])
+  await page.pass(5000)
+  expect([ran, told()]).toEqual([[], [`${card}：未连接，未生成`]])
+  page.connect()
+  void run(page.store, ['p'])
+  await page.pass()
+  expect([ran, page.saves.mock.calls.length]).toEqual([[words], 1])
+})
+
+it('makes a change on what others changed of the same card since, and asks nothing', async () => {
+  const page = open()
+  page.disconnect()
+  page.write('夜里，灯塔亮了，船来了')
+  page.theirs({ count: 4, prompt: `${PROMPT}，雾起了` })
+  page.others('node.setParams', { id: 'p', params: { name: '封面' } })
+  page.connect()
+  await page.pass()
+  const both = { name: '封面', prompt: '夜里，灯塔亮了，船来了，雾起了', count: 4 }
+  expect([page.shown(), page.kept(), page.editor().status]).toEqual([both, both, 'saved'])
+})
+
+it.each([
+  ['before it is sent', (page: ReturnType<typeof open>) => page.disconnect()],
+  ['while it is being written', () => undefined],
+])('asks about a prompt others changed at the same place %s, and runs nothing until it is said', async (_, lose) => {
+  const page = open()
+  const ran = vi.spyOn(api, 'run').mockResolvedValue({})
+  lose(page)
+  if (!page.store.state.online) page.write('灯塔灭了，船来了')
+  page.theirs({ prompt: '灯塔闪着，船来了' })
+  if (page.store.state.online) page.write('灯塔灭了，船来了')
+  page.connect()
+  await page.pass()
+  expect([page.shown().prompt, page.kept().prompt, page.editor().asked.length]).toEqual(['灯塔灭了，船来了', '灯塔闪着，船来了', 1])
+  await run(page.store, ['p'])
+  expect([ran.mock.calls, told()]).toEqual([[], ['「灯塔灭了」：两边都改了，未生成']])
+  page.editor().answer('mine', page.editor().asked)
+  await page.pass()
+  expect([page.kept().prompt, page.editor().status]).toEqual(['灯塔灭了，船来了', 'saved'])
+})
+
+it('shows what the project has again once that refuses a change, whose words stay to be copied', async () => {
+  const page = open()
+  page.troubles.push('refused')
+  page.write('灯塔灭了')
+  expect(page.shown().prompt).toBe('灯塔灭了')
+  await page.pass()
+  expect([page.shown().prompt, page.editor().status]).toEqual([PROMPT, 'saved'])
+  expect(vi.mocked(toast).mock.lastCall).toMatchObject(['操作未生效，请重试', 10_000, undefined, '「灯塔灭了」的提示词\n灯塔灭了'])
+})
+
+it('hands over the words not saved yet of a card someone else deletes', async () => {
+  const page = open()
+  page.disconnect()
+  page.write('灯塔灭了')
+  page.others('node.delete', 'p')
+  page.connect()
+  await page.pass()
+  expect(page.editor().status).toBe('saved')
+  expect(vi.mocked(toast).mock.lastCall?.[3]).toContain('灯塔灭了')
+})
+
+it('goes on with what waits after 重新打开 loads the page anew', async () => {
+  const page = open()
+  const session = new Map<string, string>()
+  vi.stubGlobal('sessionStorage', {
+    getItem: (key: string) => session.get(key) ?? null,
+    setItem: (key: string, value: string) => void session.set(key, value),
+    removeItem: (key: string) => void session.delete(key),
+  })
+  page.disconnect()
+  page.write('灯塔灭了')
+  reopen()
+  expect(loadPage).toHaveBeenCalled()
+  const { doc, ...state } = page.store.state
+  const next = new Store({ ...state, runs: [], document: { ...doc, nodes: page.nodes() } } as never, { state: 'idle' })
+  page.saves.mockClear()
+  resumeEdits(next)
+  await page.pass()
+  expect(next.state.doc.nodes['p']!.params).toMatchObject({ name: '灯塔灭了', recipe: { prompt: '灯塔灭了' } })
+  expect(page.saves.mock.calls.map(([{ command, args }]) => [command, args])).toEqual([
+    ['image.setRecipe', { id: 'p', recipe: { prompt: '灯塔灭了' }, name: '灯塔灭了' }],
+  ])
+  expect(session.size).toBe(0)
+})

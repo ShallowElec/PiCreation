@@ -31,10 +31,11 @@ import { stepChecksKey } from './stepState'
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
+vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
 
 const picture = (model: string): ImageParams => {
   const recipe = defaultRecipe(

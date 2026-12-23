@@ -167,7 +167,7 @@ function SavedViews({
                 label="视图名称"
                 done={(name) => {
                   setRenaming(null)
-                  if (name && name !== v.name) void act.rename(v.id, name)
+                  if (name && name !== v.name) act.rename(store, v.id, name)
                 }}
               />
             ) : (

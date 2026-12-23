@@ -12,7 +12,6 @@ export {
   joinText,
   keepLiked,
   keepLikedBlocker,
-  latestPrompt,
   like,
   likeResult,
   move,
@@ -38,12 +37,14 @@ export {
   tidy,
   undo,
   undoTurn,
+  written,
 } from './commands'
 export { components, downloads, envs, gpu, library, models } from './library'
 export {
   allRects,
   applyFix,
   cancelRuns,
+  continueRuns,
   createPicture,
   createSweep,
   createVariant,
@@ -80,7 +81,7 @@ export {
   pasteRecipes,
 } from './files'
 export { frameOver, group, setFrame } from './frame'
-export { createNote, createText, latestText, setText, textFor } from './text'
+export { createNote, createText, setText, textFor } from './text'
 export { saveView } from './views'
 export {
   catalogOffer,

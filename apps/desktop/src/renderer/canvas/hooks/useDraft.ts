@@ -18,7 +18,6 @@ import {
 import { composePrompt, readText, replacesOwn, TEXT_OUT } from '@picreation/kernel/shared/text'
 import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
 import * as act from '../../actions'
-import { api } from '../../bridge'
 import { mayContinue } from '../../chrome/queue'
 import { modelName } from '../../labels'
 import { covered } from '../../modal'
@@ -37,6 +36,9 @@ import { NOTHING } from './useScene'
 /** The node the new picture's card stands for on the canvas, as its `data-node`, so its ports respond as a card's do. */
 export const DRAFT = 'draft'
 
+/** The words of text `id`. */
+const wordsOf = (store: Store, id: string): string => readText(store.state.doc.nodes[id])?.text ?? ''
+
 /**
  * Whether draft `d` shows its own words: a text that feeds it on a line whose words take their place hides them, as on a
  * picture made the same as one under such a line (做同款), and they are written in that text instead. Hidden, they are
@@ -44,7 +46,7 @@ export const DRAFT = 'draft'
  */
 export function ownWordsShown(store: Store, d: act.Draft): boolean {
   const text = d.inputs.find((i) => i.role === PROMPT)?.from
-  return text === undefined || !replacesOwn(act.latestText(store, text), act.draftTextMode(d))
+  return text === undefined || !replacesOwn(wordsOf(store, text), act.draftTextMode(d))
 }
 
 /**
@@ -416,7 +418,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
   const runPicture = (id: string) => {
     const run = runs.get(id)
     // One held after a restart goes on, as its card's 继续 does.
-    if (run && mayContinue(store.state, run)) return void api.continueRuns([id]).catch(act.failed)
+    if (run && mayContinue(store.state, run)) return void act.continueRuns(store, [id])
     const state = run?.state
     if (state === 'queued' || state === 'running') return toast(state === 'queued' ? '已在排队' : '正在生成')
     // Reached by the keys, as a card's run button stops before it: what it lacks opens in the menu its click opens.
@@ -442,7 +444,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       // takes words, as a closed draft's do, and not into the picture, which they would name and go out with.
       const prompted = text !== undefined || takes(store.state.backend, d.recipe).prompt
       const own = act.draftPrompt(store.state.doc, d)
-      const words = text ? composePrompt(own, act.latestText(store, text), act.draftTextMode(d)) : prompted ? own : ''
+      const words = text ? composePrompt(own, wordsOf(store, text), act.draftTextMode(d)) : prompted ? own : ''
       const hidden = !prompted && d.recipe.prompt.trim() ? d.recipe.prompt : ''
       if (start) {
         const inputs = d.inputs.map((input) => input.role)

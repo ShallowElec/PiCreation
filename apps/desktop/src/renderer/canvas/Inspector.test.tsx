@@ -6,7 +6,7 @@ import type { LibraryEntry } from '@picreation/kernel/shared/models'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createSweep } from '../actions/image'
 import { api } from '../bridge'
-import { mount } from '../fakeDom'
+import { commandsOf, mount } from '../fakeDom'
 import { machineCard } from '../chrome/settings/MachineBilling'
 import { CANVAS, placeAt } from '../places/places'
 import { keepFolds, Store } from '../store'
@@ -46,6 +46,7 @@ vi.hoisted(() => {
   vi.stubGlobal('innerWidth', 1920)
   vi.stubGlobal('innerHeight', 1080)
 })
+vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
 
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
@@ -614,20 +615,18 @@ it('several pictures that differ in 张数 say 混合 there, and a count picked 
   const mixed = page.said().filter((b) => b === '混合').length
   await page.click('混合')
   await page.click('2 张')
-  expect([mixed, execute.mock.calls]).toEqual([
+  expect([mixed, commandsOf(execute)]).toEqual([
     1,
     [
-      [
-        {
-          command: 'image.setRecipes',
-          args: {
-            items: [
-              { id: 'a', recipe: { count: 2 } },
-              { id: 'b', recipe: { count: 2 } },
-            ],
-          },
+      {
+        command: 'image.setRecipes',
+        args: {
+          items: [
+            { id: 'a', recipe: { count: 2 } },
+            { id: 'b', recipe: { count: 2 } },
+          ],
         },
-      ],
+      },
     ],
   ])
 })
@@ -760,7 +759,7 @@ it('several pictures of different models say 混合 under 模型, and a model pi
   await page.click('混合')
   await page.click('Qwen')
   const picked = expect.objectContaining({ model: 'q' }) as unknown
-  expect(execute.mock.calls.map(([call]) => call)).toEqual([
+  expect(commandsOf(execute)).toEqual([
     {
       command: 'image.setRecipes',
       args: {
@@ -1088,20 +1087,18 @@ it('what several pictures lack is listed once, and 使用本机文件 puts it in
   await page.click('缺 1 项')
   const swaps = page.said().includes('换成默认模型')
   await page.click('使用本机文件')
-  expect({ swaps, sent: execute.mock.calls }).toEqual({
+  expect({ swaps, sent: commandsOf(execute) }).toEqual({
     swaps: false,
     sent: [
-      [
-        {
-          command: 'image.setRecipes',
-          args: {
-            items: [
-              { id: 'a', recipe: { model: 'm', refs: [] } },
-              { id: 'b', recipe: { model: 'm', refs: [] } },
-            ],
-          },
+      {
+        command: 'image.setRecipes',
+        args: {
+          items: [
+            { id: 'a', recipe: { model: 'm', refs: [] } },
+            { id: 'b', recipe: { model: 'm', refs: [] } },
+          ],
         },
-      ],
+      },
     ],
   })
 })
@@ -1122,9 +1119,9 @@ it('全部重新生成 of pictures whose workflow its server’s owner declined 
   const clicked = execute.mock.calls.length
   await page.click('换成默认模型')
   const swapped = (id: string) => ({ id, recipe: expect.objectContaining({ model: 'm' }) })
-  expect({ clicked, sent: execute.mock.calls }).toEqual({
+  expect({ clicked, sent: commandsOf(execute) }).toEqual({
     clicked: 0,
-    sent: [[{ command: 'image.setRecipes', args: { items: [swapped('a'), swapped('b')] } }]],
+    sent: [{ command: 'image.setRecipes', args: { items: [swapped('a'), swapped('b')] } }],
   })
 })
 
@@ -1139,7 +1136,7 @@ it('a model nothing here offers, which several pictures lack, is listed once, an
   await page.click('缺 1 项')
   await page.click('换成默认模型')
   const swapped = (id: string) => ({ id, recipe: expect.objectContaining({ model: 'm' }) })
-  expect(execute.mock.calls).toEqual([[{ command: 'image.setRecipes', args: { items: [swapped('a'), swapped('b')] } }]])
+  expect(commandsOf(execute)).toEqual([{ command: 'image.setRecipes', args: { items: [swapped('a'), swapped('b')] } }])
 })
 
 it('an older result chosen in a picture’s focus view is made the current one again by 设为当前', async () => {
@@ -1217,7 +1214,7 @@ it('an edit step chosen in a focus view shows its settings in the inspector, whi
   await page.type('要改成什么', '换成雪天')
   const said = page.said()
   // A description is sent once it is left: here, as the inspector closes.
-  page.show(null)
+  await page.settle(() => page.show(null))
   expect({ said, sent: execute.mock.calls.at(-1)?.[0] }).toEqual({
     said: expect.arrayContaining(['启用这一步', '编辑这一步']),
     sent: expect.objectContaining({
@@ -1364,8 +1361,7 @@ it('a picture showing an older result made from other settings shows them under 
 
 /**
  * The panel of picture `n1`, and of its older result's card in its focus view, with the description that result was
- * made from: one each, as the page keeps a description it sent for a picture until its copy shows it, which a test's
- * copy never does.
+ * made from.
  */
 const panels: [string, Inspected, string][] = [
   ['in its panel', { kind: 'picture', id: 'n1' }, '雪山'],
@@ -1380,7 +1376,7 @@ it.each(
       older,
       '海边的灯塔',
       [],
-      [[{ command: 'image.setRecipe', args: { id: 'n1', recipe: { prompt: older } } }]],
+      [{ command: 'image.setRecipe', args: { id: 'n1', recipe: { prompt: older } } }],
     ],
     [
       `${where} is greyed while only an input it was made from differs, which is no part of its recipe`,
@@ -1395,7 +1391,7 @@ it.each(
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   const page = mount(inspector(olderShown(own, inputs, older), inspected))
   await page.click('用这张的参数')
-  expect(execute.mock.calls).toEqual(sent)
+  expect(commandsOf(execute)).toEqual(sent)
 })
 
 it('an older result made from what the picture runs now, though another run made the newest, shows no 这张的参数', () => {
@@ -1684,7 +1680,7 @@ it('a plugin’s recipe fields follow the app’s, under the plugin’s name, by
   const section = page.text().slice(page.text().indexOf('风格插件') + '风格插件'.length)
   await page.click('油画')
   expect([said.indexOf('对比与网格') < said.indexOf('风格插件'), section.indexOf('风格') < section.indexOf('颗粒')]).toEqual([true, true])
-  expect(execute.mock.calls.map(([request]) => request)).toEqual([
+  expect(commandsOf(execute)).toEqual([
     { command: 'image.setRecipe', args: { id: 'n1', recipe: { plugins: { 'acme.style': { style: 'oil' } } } } },
   ])
 })
@@ -1775,7 +1771,7 @@ it.each<[string, Contribution[], BackendInfo, Partial<Recipe>, Partial<Recipe>]>
     const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
     const marked = page.tagged('span').flatMap((a) => (a.class?.split(' ').includes('differs') ? [a['data-tip']] : []))
     await page.click('用这张的参数')
-    expect({ marked, sent: execute.mock.calls.map(([request]) => request) }).toEqual({
+    expect({ marked, sent: commandsOf(execute) }).toEqual({
       marked: ['风格：油画 → 水墨'],
       sent: [{ command: 'image.setRecipe', args: { id: 'n1', recipe: { plugins: then.plugins } } }],
     })
@@ -1829,7 +1825,7 @@ it('changing a model field is one undoable step', async () => {
   const { page } = flowed({ model: 'flow' })
   await page.settle()
   await page.click('油画')
-  expect(execute.mock.calls.map(([request]) => request)).toEqual([
+  expect(commandsOf(execute)).toEqual([
     {
       command: 'image.setRecipe',
       args: {
@@ -1867,16 +1863,9 @@ it('a value for a field the model no longer has counts as missing and can be rem
   await page.click('缺 1 项')
   const row = page.text().includes('缺少：工作流已没有输入「第二种子」')
   await page.click('移除')
-  expect({ row, sent: execute.mock.calls.map(([request]) => request) }).toEqual({
+  expect({ row, sent: commandsOf(execute) }).toEqual({
     row: true,
-    sent: [
-      {
-        command: 'image.setRecipes',
-        args: {
-          items: [{ id: 'n1', recipe: expect.objectContaining({ plugins: { 'acme.flow': {} }, modelFields: { 'acme.flow': {} } }) }],
-        },
-      },
-    ],
+    sent: [{ command: 'image.setRecipe', args: { id: 'n1', recipe: { plugins: { 'acme.flow': {} }, modelFields: { 'acme.flow': {} } } } }],
   })
 })
 
@@ -2494,9 +2483,9 @@ it.each([
       badge: page.tagged('span').some((s) => s['data-tip'] === `缺 1 项：模型库里没有这个 ${kind}`),
     }
     await page.click(`移除这个 ${kind}`)
-    expect({ shown, sent: execute.mock.calls.map(([call]) => call) }).toEqual({
+    expect({ shown, sent: commandsOf(execute) }).toEqual({
       shown: { name: true, weight: true, badge: true },
-      sent: [{ command: 'image.setRecipes', args: { items: [{ id: 'n1', recipe: expect.objectContaining({ refs: [] }) }] } }],
+      sent: [{ command: 'image.setRecipe', args: { id: 'n1', recipe: expect.objectContaining({ refs: [] }) } }],
     })
   },
 )

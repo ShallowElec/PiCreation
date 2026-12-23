@@ -36,6 +36,7 @@ import {
 import * as act from '../actions'
 import { reason } from '../actions/commands'
 import { api } from '../bridge'
+import { cardsSaved } from '../film/project'
 import { FocusBack } from '../chrome/Header'
 import { Back, BeforeAfter, CancelButton, ChevronDown, Eye, IconButton, Models, Off, RunButton, Stop, Trash } from '../icons'
 import { motionOff } from '../motion'
@@ -410,8 +411,6 @@ export function dropOrder(middles: readonly number[], from: number, x: number): 
 /** How far, in px, a card has to be dragged before it moves; less is a click that chooses it. */
 const DRAG_SLOP = 4
 
-const setSteps = (store: Store, id: string, steps: Step[]) => void act.setSteps(store, id, steps)
-
 /** A slider or a brush stroke sends one change after another; the steps are checked once they settle. */
 const CHECK_AFTER_MS = 150
 
@@ -444,8 +443,8 @@ export function checkStepsOnce(store: Store, id: string, key: string): Promise<S
   const at = `${id}\n${key}`
   const asked =
     open.get(at) ??
-    api
-      .checkSteps(id)
+    cardsSaved(store, [id])
+      .then(() => api.checkSteps(id))
       .then((checks) => {
         noteStepChecks(plugins, id, key, checks)
         return checks
@@ -573,15 +572,12 @@ function StepOf({ store, id, p, step }: { store: Store; id: string; p: ImagePara
       cannotSelect={taskBlocker('segment', backend)}
       failed={failed?.step === step ? failed.message : undefined}
       behind={behind}
-      onChange={(patch) =>
-        act.setSteps(
-          store,
-          id,
-          p.steps.map((s) => (s.id === step ? { ...s, ...patch } : s)),
-        )
-      }
+      onChange={(patch, was) => {
+        const having = (part: Partial<Step>) => p.steps.map((s) => (s.id === step ? { ...s, ...part } : s))
+        act.setSteps(store, id, having(patch), was && having(was))
+      }}
       onRemove={() =>
-        setSteps(
+        act.setSteps(
           store,
           id,
           p.steps.filter((s) => s.id !== step),
@@ -657,7 +653,7 @@ function StepRows({ store, id, p, open }: { store: Store; id: string; p: ImagePa
   const queued = queuedSteps(links, run, same)
   const failed = failedStep(links, run)
   const { offered, unable } = addable(p, kinds, backend)
-  const change = (steps: Step[] | null) => steps && setSteps(store, id, steps)
+  const change = (steps: Step[] | null) => steps && act.setSteps(store, id, steps)
   return (
     <>
       {links.length > 0 && (
@@ -801,13 +797,14 @@ function runBefore(links: Link[], checks: ReadonlyMap<string, StepCheck>, step: 
  */
 export async function applyStep(store: Store, id: string, step: string): Promise<void> {
   if (!holds(store.state, 'run')) return
+  if (!(await act.written(store, [id], '运行'))) return
   await store.settled()
   const checks = new Map((await api.checkSteps(id)).map((c) => [c.id, c]))
   const p = readImage(store.state.doc.nodes[id])
   const now = p && runTo(frames(p).links, checks, step, store.state.runs.get(id))
   if (!now) return
   if (now.blocked) toast(now.blocked.tip)
-  else await act.runSteps(id, step)
+  else await act.runSteps(store, id, step)
 }
 
 /** The most pixels a step that makes a picture larger than it reads may make and still run by itself (`instant`). */
@@ -863,9 +860,9 @@ function useLiveStep(
     else if (live && seen.current.key !== key) {
       seen.current = { step: link.step.id, key }
       // The kernel, not this page, holds it to spending nothing.
-      void act.runSteps(id, link.step.id, { free: true })
+      void act.runSteps(store, id, link.step.id, { free: true })
     }
-  }, [id, live, key, link])
+  }, [store, id, live, key, link])
 }
 
 /** The order of a picture's steps, as one string. */
@@ -962,7 +959,7 @@ function Timeline({
 
   const add = (c: Contribution<'editSteps'>) => {
     const created = newStep(c)
-    setSteps(store, id, insertStep(p.steps, step, created))
+    act.setSteps(store, id, insertStep(p.steps, step, created))
     onStep(created.id)
   }
   const change = (sid: string, patch: Partial<Step>) =>
@@ -973,7 +970,7 @@ function Timeline({
     )
   const move = (sid: string, by: -1 | 1) => {
     const next = moveStep(p.steps, sid, by)
-    if (next) setSteps(store, id, next)
+    if (next) act.setSteps(store, id, next)
   }
 
   const row = useRef<HTMLDivElement>(null)
@@ -1022,13 +1019,12 @@ function Timeline({
       const settled = () => setDrag((d) => (d === settling ? null : d))
       if (order) {
         // One command for the whole move, so one undo puts the cards back. If it fails, the cards go back to their places.
-        void act
-          .setSteps(
-            store,
-            id,
-            order.map((i) => steps[i]!),
-          )
-          .finally(settled)
+        act.setSteps(
+          store,
+          id,
+          order.map((i) => steps[i]!),
+        )
+        settled()
         return
       }
       // Nothing to send: the drag ends once the dragged card is back in its place. The others were there or glide back
@@ -1054,7 +1050,7 @@ function Timeline({
     el.addEventListener('pointercancel', cancel)
   }
   const remove = (sid: string) => {
-    setSteps(
+    act.setSteps(
       store,
       id,
       p.steps.filter((s) => s.id !== sid),
@@ -1150,7 +1146,7 @@ function Timeline({
             <RunButton
               label={runTip}
               {...(runnable.blocked === undefined ? {} : { blocked: runnable.blocked })}
-              onClick={() => void act.runSteps(id)}
+              onClick={() => void act.runSteps(store, id)}
             />
           ))}
       </div>
@@ -1278,21 +1274,19 @@ function StepCard({
 }
 
 /**
- * Runs picture `id`'s steps up to step `step`, as 运行到这一步 does, once `sending` is in: the change last sent from the
- * panel, such as the text of a field the press on the button took the focus from, which the run has to read. Greyed
- * (`blocked`) as the page last checked the steps, they are checked again first, as that change may be what they lacked.
+ * Runs picture `id`'s steps up to step `step`, as 运行到这一步 does. Greyed (`blocked`) as the page last checked the
+ * steps, they are checked again first: the text of a field the press on the button took the focus from may be what they
+ * lacked.
  */
-async function runUpTo(store: Store, id: string, step: string, blocked: boolean, sending: Promise<void>): Promise<void> {
-  if (!holds(store.state, 'run')) return
-  await sending
+async function runUpTo(store: Store, id: string, step: string, blocked: boolean): Promise<void> {
+  if (!holds(store.state, 'run') || !(await act.written(store, [id], '运行'))) return
   if (blocked) {
-    await store.caughtUp()
     const checks = new Map((await api.checkSteps(id)).map((c) => [c.id, c]))
     const p = readImage(store.state.doc.nodes[id])
     const now = p && runTo(frames(p).links, checks, step, store.state.runs.get(id))
     if (!now || now.blocked !== undefined) return
   }
-  await act.runSteps(id, step)
+  await act.runSteps(store, id, step)
 }
 
 /** The chosen step's settings, above the timeline, with what it would make, who runs it and what that costs. */
@@ -1344,14 +1338,13 @@ function StepPanel({
   failed: string | undefined
   /** The picture is behind its recipe or inputs (`stepWord`). */
   behind: boolean
-  /** Sends the change; resolves once the kernel has answered. */
-  onChange(patch: Partial<Step>): Promise<void>
+  /** `was` is what stood in place of what the person wrote as they began. */
+  onChange(patch: Partial<Step>, was?: Partial<Step>): void
   onRemove(): void
 }) {
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const step = link.step
   const blocker = check?.blocker ?? problem
-  const sending = useRef<Promise<void>>(Promise.resolve())
   // The model field's chooser names the model the step runs on, so the facts do not name it again.
   const chooser = !!kind && Object.values(kind.data.settings).some((f) => f.type === 'model')
   // What the mask tool is doing on the picture, such as looking for an object, comes before the step's own status.
@@ -1406,7 +1399,7 @@ function StepPanel({
                 disabled={before.busy}
                 aria-disabled={before.blocked === undefined ? undefined : 'true'}
                 {...(beforeTip === undefined ? {} : { 'data-tip': beforeTip, 'aria-description': beforeTip })}
-                onClick={() => void runUpTo(store, id, before.step, before.blocked !== undefined, sending.current).catch(act.failed)}
+                onClick={() => void runUpTo(store, id, before.step, before.blocked !== undefined).catch(act.failed)}
               >
                 运行前面的步骤
                 {before.blocked && (
@@ -1428,8 +1421,9 @@ function StepPanel({
             check={check}
             models={models}
             cannotSelect={cannotSelect}
-            onChange={(patch) => {
-              sending.current = onChange({ version: kind.data.version, settings: { ...settings, ...patch } as Step['settings'] })
+            onChange={(patch, was) => {
+              const having = (part: object) => ({ settings: { ...settings, ...part } as Step['settings'] })
+              onChange({ version: kind.data.version, ...having(patch) }, was && having(was))
             }}
           />
         ) : (
@@ -1505,7 +1499,7 @@ function StepPanel({
             aria-label="运行到这一步"
             aria-disabled={runTo.blocked === undefined ? undefined : 'true'}
             {...(runTo.blocked === undefined ? {} : { 'data-tip': runTo.blocked.tip, 'aria-description': runTo.blocked.tip })}
-            onClick={() => void runUpTo(store, id, step.id, runTo.blocked !== undefined, sending.current).catch(act.failed)}
+            onClick={() => void runUpTo(store, id, step.id, runTo.blocked !== undefined).catch(act.failed)}
           >
             运行到这一步
             {runTo.blocked && (
@@ -1617,7 +1611,7 @@ export function EditTool({
   const input = frames(p).links.find((l) => l.step.id === s.id)?.in
   const value = s.settings[tool.key]
   const set = (v: unknown) =>
-    setSteps(
+    act.setSteps(
       store,
       id,
       p.steps.map((x) => (x.id === s.id ? { ...x, settings: { ...x.settings, [tool.key]: v } as Step['settings'] } : x)),

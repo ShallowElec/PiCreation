@@ -15,6 +15,7 @@ import { chain, failedStep } from '@picreation/kernel/shared/steps'
 import { useEffect, useMemo, useState } from 'react'
 import type * as act from '../../actions'
 import { api } from '../../bridge'
+import { cardsSaved } from '../../film/project'
 import { modelName } from '../../labels'
 import { useEditSteps } from '../../registry'
 import { useStore, type Store } from '../../store'
@@ -69,7 +70,10 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
     let live = true
     const timer = setTimeout(() => {
       const picks = [{ model: recipe.model, tier: recipe.tier }, ...others]
-      void Promise.allSettled(picks.map((pick, i) => api.check(id, i ? fitChange(recipe, pick, backend) : undefined))).then((settled) => {
+      const checked = picks.map((pick, i) =>
+        i ? api.check(id, fitChange(recipe, pick, backend)) : cardsSaved(store, [id]).then(() => api.check(id)),
+      )
+      void Promise.allSettled(checked).then((settled) => {
         // A check that cannot be made says why, as its model's refusal, beside the others; the picture's own check
         // alone says nothing, and the run itself reports what goes wrong.
         const checks = settled.flatMap((s, i) => {
@@ -125,7 +129,10 @@ export function useEstimate(store: Store, ids: readonly string[]): { seconds?: n
         const at = stepsCostKey(store.state, id)
         return at === null ? Promise.resolve(NO_STEPS) : stepsCost(store, id, at, kinds).catch(() => NO_STEPS)
       })
-      void Promise.all([Promise.allSettled(recipes.map(({ id }) => api.check(id))), Promise.all(steps)]).then(([settled, after]) => {
+      void Promise.all([
+        Promise.allSettled(recipes.map(({ id }) => cardsSaved(store, [id]).then(() => api.check(id)))),
+        Promise.all(steps),
+      ]).then(([settled, after]) => {
         const fine = settled.flatMap((s, i) =>
           s.status === 'fulfilled' && s.value.ok ? [{ ...s.value, count: recipes[i]?.recipe.count ?? 1, steps: after[i] ?? NO_STEPS }] : [],
         )

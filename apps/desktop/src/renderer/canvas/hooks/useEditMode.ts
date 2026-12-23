@@ -315,7 +315,7 @@ export function useEditMode(m: EditMode) {
       const e = editingRef.current
       const p = e?.step ? readImage(store.state.doc.nodes[e.node]) : null
       const next = e?.step && p ? moveStep(p.steps, e.step, by) : null
-      if (e && next) void act.setSteps(store, e.node, next)
+      if (e && next) act.setSteps(store, e.node, next)
     },
     [store, editingRef],
   )
@@ -344,7 +344,7 @@ export function useEditMode(m: EditMode) {
     }
     if ('add' in to) {
       const created = newStep(to.add)
-      void act.setSteps(store, e.node, insertStep(p.steps, e.step, created))
+      act.setSteps(store, e.node, insertStep(p.steps, e.step, created))
       chooseStep(created.id)
     } else chooseStep(to.choose)
     if (asked.tool === 'brush' || asked.tool === 'lasso' || asked.tool === 'object') {

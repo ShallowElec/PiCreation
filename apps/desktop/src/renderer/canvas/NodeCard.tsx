@@ -233,7 +233,7 @@ function CardName({ store, id, name }: { store: Store; id: string; name: string 
       label="名称"
       done={(next) => {
         store.set({ renameNode: null })
-        if (next && next !== name) void act.rename(id, next)
+        if (next && next !== name) act.rename(store, id, next)
       }}
     />
   )
@@ -642,7 +642,7 @@ function PictureCardView(props: CardProps) {
     run?.state !== 'failed' || !mayRun || onColab(run)
       ? undefined
       : run.kind === 'steps'
-        ? () => void act.runSteps(id)
+        ? () => void act.runSteps(store, id)
         : p.recipe && !ran
           ? go
           : undefined
@@ -754,7 +754,7 @@ function PictureCardView(props: CardProps) {
                   <PromptWith
                     store={store}
                     target={solo ? id : undefined}
-                    onMode={mayEdit ? (mode) => void act.joinText(id, mode) : undefined}
+                    onMode={mayEdit ? (mode) => act.joinText(store, id, mode) : undefined}
                     from={fromText}
                     mode={storedTextMode(node)}
                     prompt={words}
@@ -1059,7 +1059,6 @@ export function DraftCard({
     <Text
       className="card2d-field"
       value={words}
-      blank={act.draftPrompt(doc, { ...draft, recipe: { ...recipe, prompt: '' } })}
       placeholder="描述你想要的画面，回车生成"
       focus
       onCommit={setPrompt}
@@ -1274,7 +1273,6 @@ export function DraftCard({
               <Triggers
                 words={recipeTriggers(offersFor(backend, recipe.model).loras, library, recipe.loras)}
                 prompt={words}
-                latestPrompt={() => words}
                 setPrompt={setPrompt}
               />
             )}
@@ -1523,15 +1521,9 @@ export const TextCard = memo(function TextCard({
                 value={text.text}
                 placeholder={hint}
                 autoFocus={writing}
-                onCommit={(next) => {
-                  const draft = store.state.growing
-                  void act
-                    .setText(store, id, next)
-                    .then(() => store.caughtUp())
-                    .then(() => {
-                      // Written on since, the field's newer draft keeps its height.
-                      if (draft && store.state.growing === draft) store.set({ growing: null })
-                    })
+                onCommit={(next, was) => {
+                  act.setText(store, id, next, was)
+                  store.set({ growing: null })
                 }}
                 onDraft={grow}
                 onEscape={() => (document.activeElement as HTMLElement | null)?.blur()}

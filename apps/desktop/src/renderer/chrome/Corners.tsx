@@ -310,7 +310,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const row = useMenu(store, 'star.row').flatMap((command): RowItem[] => {
     const id = contributionId(command)
     if (command.plugin !== APP)
-      return [{ key: id, label: command.data.title, icon: <icon.Plugin />, onClick: () => act.runPluginCommand(id) }]
+      return [{ key: id, label: command.data.title, icon: <icon.Plugin />, onClick: () => void act.runPluginCommand(id) }]
     const item = app[id as AppCommand]
     return item ? [{ key: id, ...item }] : []
   })

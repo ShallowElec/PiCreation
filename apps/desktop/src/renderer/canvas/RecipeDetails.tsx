@@ -15,6 +15,7 @@ import {
   offersFor,
   outputName,
   PROMPT,
+  promptOf,
   promptSource,
   readImage,
   stillOf,
@@ -101,7 +102,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
   const p = readImage(doc.nodes[id])
   if (!p?.recipe) return null
   const recipe = p.recipe
-  const set = (patch: Parameters<typeof act.setRecipe>[2]) => void act.setRecipe(store, id, patch)
+  const set = (patch: Parameters<typeof act.setRecipe>[2]) => act.setRecipe(store, id, patch)
   const inputs = inputEdges(doc, id)
   const inputSpec = modelInputs(backend, recipe.model, recipe.output)
   const text = promptSource(doc, id)
@@ -115,9 +116,9 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
   )
   const vaes = byFamily(offers.vaes, family, all, recipe.vae)
   // A LoRA's trigger words come and go with it in the same change, so one undo takes back both. The description goes
-  // along only when the words change it, built on the latest text, so typing sent a moment before is not undone.
+  // along only when the words change it.
   const setLoras = (loras: Recipe['loras'], rewrite: (prompt: string) => string) => {
-    const before = act.latestPrompt(store, id)
+    const before = promptOf(store.state.doc, id).text
     const prompt = rewrite(before)
     set(prompt === before ? { loras } : { loras, prompt })
   }

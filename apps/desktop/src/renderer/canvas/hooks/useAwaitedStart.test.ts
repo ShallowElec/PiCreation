@@ -12,10 +12,11 @@ import { AwaitedPicture } from './useAwaitedStart'
 
 // The page in a browser, whose modules read the window and location at import.
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
+vi.mock(import('../../unsaved'), async (original) => (await import('../../fakeUnsaved')).forgetful(await original()))
 
 const sketch = { id: 'sketch', name: 'sketch', backend: 'local', tiers: ['high'], capabilities: ['text-to-image'] }
 
@@ -36,6 +37,8 @@ function waiting(recipe: object, { of = {}, nodes = {}, rev = 0 } = {}) {
     models: { models: [] },
     plugins: { plugins: [] },
     settings: { model: '', tier: '', width: 1024, height: 1024, count: 1 },
+    project: { dir: '/projects/sea' },
+    principal: { scopes: ['view', 'edit', 'run'] },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   store.set({ awaitingStart: { ask: 1, call: 'taken', picture: 'a' } })
@@ -73,6 +76,6 @@ it.each<[string, string, Partial<StoryShot>, number, number]>([
   const now = backend(true, [makes('film', [4, 8, 12]), clip])
   await page.settle(() => store.set({ backend: now, settings: { ...store.state.settings, model: 'film' } }))
   expect(execute.mock.calls).toMatchObject([
-    [{ command: 'image.setRecipes', args: { items: [{ id: 'a', recipe: { model: 'film', duration: seconds } }] } }],
+    [{ command: 'image.setRecipe', args: { id: 'a', recipe: { model: 'film', duration: seconds } } }],
   ])
 })

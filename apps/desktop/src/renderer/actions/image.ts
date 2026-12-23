@@ -45,7 +45,7 @@ import type { DraggedModel } from '../canvas/incoming'
 import { besides, nodeRect } from '../canvas/geometry'
 import type { State, Store } from '../store'
 import { toast } from '../toast'
-import { allSaved, createdId, failed, send, setRecipe, setRecipes } from './commands'
+import { allSaved, createdId, failed, send, setRecipe, setRecipes, written } from './commands'
 
 export { NODE_SIZE }
 
@@ -59,14 +59,14 @@ export const newRecipe = (store: Store, prompt = ''): Recipe => newPictureRecipe
 export const fallbackModel = (state: Pick<State, 'settings' | 'backend'>): string => newPictureRecipe(state.settings, state.backend).model
 
 /** Pictures `ids` made with the fallback model instead, each fitted to it, as one step to undo. */
-export function swapModel(store: Store, ids: readonly string[]): Promise<void> {
+export function swapModel(store: Store, ids: readonly string[]): void {
   const { doc, backend } = store.state
   const model = fallbackModel(store.state)
   const changes = ids.flatMap((id) => {
     const recipe = readImage(doc.nodes[id])?.recipe
     return recipe ? [{ id, recipe: fitChange(recipe, { model }, backend) }] : []
   })
-  return setRecipes(store, changes)
+  setRecipes(store, changes)
 }
 
 /**
@@ -88,7 +88,8 @@ export function modelRecipe(store: Store, { ref, model }: DraggedModel): Recipe 
 
 /** What the control row changes: the recipe of a picture in the project, or of a new picture not made yet. */
 export interface RecipeEdit {
-  set(patch: Partial<Recipe>): void
+  /** `was` holds what stood in the fields of `patch` as the person began to write in them (`setRecipe`). */
+  set(patch: Partial<Recipe>, was?: Partial<Recipe>): void
   /** The roles its inputs feed it in, which a model picked must take. */
   roles(doc: ProjectDocument): Role[]
   /** Every input socket, including a shared prompt, when the editor has it. */
@@ -97,7 +98,7 @@ export interface RecipeEdit {
 
 /** The control row's edit of picture `id`'s recipe in the project. */
 export const pictureEdit = (store: Store, id: string): RecipeEdit => ({
-  set: (patch) => void setRecipe(store, id, patch),
+  set: (patch, was) => setRecipe(store, id, patch, was),
   roles: (doc) => inputEdges(doc, id).map((e) => e.role),
   inputs: (doc) => connectedSockets(doc, id),
 })
@@ -234,7 +235,12 @@ export async function createPicture(store: Store, draft: Draft, start: boolean):
   const use = draft.moves !== undefined && takesOver(doc, recipe.output, inputs, draft.moves)
   const id = await addPicture(position, params, lines, use)
   // Not waited for: the kernel may ask the person first, for as long as they take, and the picture is there already.
-  if (id && start) void worded(params).then((ready) => (ready ? started([id]) : null))
+  if (id && start)
+    void ready(
+      store,
+      inputs.map(({ from }) => from),
+      [params],
+    ).then((may) => (may ? started([id]) : null))
   return id
 }
 
@@ -265,7 +271,7 @@ export const allRects = (store: Store) => cardRects(store.state.doc)
  * inputs, a text's words joining its prompt as they join the original's.
  */
 export async function createVariant(store: Store, id: string): Promise<string | null> {
-  if (!(await worded(readImage(store.state.doc.nodes[id])))) return null
+  if (!(await ready(store, [id]))) return null
   const node = store.state.doc.nodes[id]
   const p = readImage(node)
   if (!node || !p?.recipe) return null
@@ -295,11 +301,18 @@ export interface ModelPick {
 }
 
 /**
- * Whether what cards `made` are made with is saved. One without a prompt of its own is made with the words of its shot,
- * so the film's edits are saved first, and nothing starts, which a toast says, while some of them cannot be.
+ * Whether what cards `ids` are made with is saved, `made` as they are: what was set on them, and the words that feed
+ * them. One without a prompt of its own is made with the words of its shot, so the film's edits are saved first.
+ * Nothing starts, which a toast says, while some of it cannot be.
  */
-const worded = async (...made: readonly (ImageParams | null)[]): Promise<boolean> =>
-  !made.some((p) => p?.shotId !== undefined && !p.recipe?.prompt.trim()) || allSaved('生成')
+async function ready(
+  store: Store,
+  ids: readonly string[],
+  made: readonly (ImageParams | null)[] = ids.map((id) => readImage(store.state.doc.nodes[id])),
+): Promise<boolean> {
+  const isFilmed = made.some((p) => p?.shotId !== undefined && !p.recipe?.prompt.trim())
+  return (!isFilmed || (await allSaved('生成'))) && written(store, ids, '生成')
+}
 
 /**
  * Starts the given pictures, with `options` as the kernel's `run` takes them; null, said in a toast, when the kernel
@@ -313,16 +326,16 @@ const started = (ids: string[], options?: Parameters<typeof api.run>[1]): Promis
 
 /** Starts the given pictures; imported ones are skipped, since there is nothing to make. */
 export async function run(store: Store, ids: string[]): Promise<void> {
-  const read = (id: string) => readImage(store.state.doc.nodes[id])
-  const runnable = ids.filter((id) => read(id)?.recipe)
-  if (runnable.length && (await worded(...runnable.map(read)))) await started(runnable)
+  const runnable = ids.filter((id) => readImage(store.state.doc.nodes[id])?.recipe)
+  if (runnable.length && (await ready(store, runnable))) await started(runnable)
 }
 
 /**
  * Runs picture `id`'s edit steps that are out of date, in order, up to step `until` when given; it shows in the runs
  * like making a picture. `free`, as an instant run sends it, has the kernel run them only while they spend nothing.
  */
-export async function runSteps(id: string, until?: string, options?: { free: true }): Promise<void> {
+export async function runSteps(store: Store, id: string, until?: string, options?: { free: true }): Promise<void> {
+  if (!(await written(store, [id], options ? undefined : '运行'))) return
   const sent = until === undefined ? api.runSteps(id) : options ? api.runSteps(id, until, options) : api.runSteps(id, until)
   await sent.catch(failed)
 }
@@ -337,6 +350,11 @@ export async function cancelRuns(runs: readonly RunState[]): Promise<void> {
   await cancel((s) => s === 'queued')
     .then(() => cancel((s) => s !== 'queued'))
     .catch(failed)
+}
+
+/** Lets the runs of pictures `ids`, held since a restart, go on. */
+export async function continueRuns(store: Store, ids: string[]): Promise<void> {
+  if (await ready(store, ids)) await api.continueRuns(ids).catch(failed)
 }
 
 /** How long a run's buttons say 已停止 in their place once the person's stop has ended it. */
@@ -388,7 +406,7 @@ export function stopRun(store: Store, id: string): void {
 
 /** Makes fix `index` of those picture `id`'s failed run lists, such as a smaller size, and runs it again. */
 export async function applyFix(store: Store, id: string, index: number): Promise<void> {
-  if (await worded(readImage(store.state.doc.nodes[id]))) await api.applyFix(id, index).catch(failed)
+  if (await ready(store, [id])) await api.applyFix(id, index).catch(failed)
 }
 
 /**
@@ -400,7 +418,7 @@ export async function applyFix(store: Store, id: string, index: number): Promise
 export async function runWithModels(store: Store, id: string, others: ModelPick[]): Promise<string[]> {
   // A picture just drafted, and the lines into it, may not have reached the page's copy yet.
   await store.caughtUp()
-  if (!(await worded(readImage(store.state.doc.nodes[id])))) return []
+  if (!(await ready(store, [id]))) return []
   const node = store.state.doc.nodes[id]
   const p = readImage(node)
   if (!node || !p?.recipe) return []
@@ -474,7 +492,7 @@ export async function createSweep(
     return recipe && runRecipe(store.state.doc, id, recipe).prompt
   }
   const said = says()
-  if (!(await worded(readImage(store.state.doc.nodes[id])))) return null
+  if (!(await ready(store, [id]))) return null
   const { doc } = store.state
   const node = doc.nodes[id]
   const p = readImage(node)

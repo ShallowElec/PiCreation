@@ -3,7 +3,7 @@ import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { defaultRecipe, IMAGE, type Recipe } from '@picreation/kernel/shared/image'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
-import { mount } from '../fakeDom'
+import { commandsOf, mount } from '../fakeDom'
 import { View } from '../canvas/view'
 import { CANVAS, placeAt } from '../places/places'
 import { Store } from '../store'
@@ -29,6 +29,7 @@ vi.hoisted(() => {
   vi.stubGlobal('requestAnimationFrame', (draw: FrameRequestCallback) => frames.push(draw))
   vi.stubGlobal('cancelAnimationFrame', () => undefined)
 })
+vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
 const nextFrame = () => frames.splice(0).forEach((draw) => draw(0))
 // Nothing is laid out, so whether the notice covers what it must not hide is what a test says.
 const covering = vi.hoisted(() => ({ now: false }))
@@ -113,7 +114,7 @@ it('names each missing model on one line with one action, which puts the default
   expect(page.said()).toEqual(['关闭', '换成默认模型'])
   await page.click('换成默认模型')
   const swapped = (id: string) => ({ id, recipe: expect.objectContaining({ model: 'mine' }) })
-  expect(execute.mock.calls).toEqual([[{ command: 'image.setRecipes', args: { items: [swapped('a'), swapped('b')] } }]])
+  expect(commandsOf(execute)).toEqual([{ command: 'image.setRecipes', args: { items: [swapped('a'), swapped('b')] } }])
 })
 
 const ROOM = 'm-aaaaaaaaaa'
@@ -162,9 +163,9 @@ it('offers to run a model only a remote machine holds there before 换成默认�
   const said = page.said()
   await page.click('改到 机房 运行')
   const taken = (id: string) => ({ id, recipe: expect.objectContaining({ model: 'sdxl-base' }) })
-  expect({ said, sent: execute.mock.calls, ran: runOn.mock.calls }).toEqual({
+  expect({ said, sent: commandsOf(execute), ran: runOn.mock.calls }).toEqual({
     said: ['关闭', '改到 机房 运行', '换成默认模型'],
-    sent: [[{ command: 'image.setRecipes', args: { items: [taken('a'), taken('b')] } }]],
+    sent: [{ command: 'image.setRecipes', args: { items: [taken('a'), taken('b')] } }],
     ran: [['sdxl-base', `gpu@${ROOM}`]],
   })
 })
@@ -192,10 +193,10 @@ it.each([
     const said = page.said()
     await page.click(`移除这个 ${label}`)
     const items = ['a', 'b', 'c'].map((id) => ({ id, recipe: removed }))
-    expect({ said, links: page.links(), sent: execute.mock.calls }).toEqual({
+    expect({ said, links: page.links(), sent: commandsOf(execute) }).toEqual({
       said: ['关闭', `移除这个 ${label}`],
       links: [],
-      sent: [[{ command: 'image.setRecipes', args: { items } }]],
+      sent: [{ command: 'image.setRecipes', args: { items } }],
     })
   },
 )

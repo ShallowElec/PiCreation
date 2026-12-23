@@ -48,6 +48,7 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('HTMLElement', class {})
 })
+vi.mock(import('../../unsaved'), async (original) => (await import('../../fakeUnsaved')).forgetful(await original()))
 
 /** The frames asked for and not yet drawn, by their ids; `frames(n)` draws n of them, 50 ms apart on the page's clock. */
 let asked = new Map<number, (now: number) => void>()
@@ -108,6 +109,7 @@ function canvas(
       document: { nodes: { p: node }, edges: {} },
       rev: 0,
       backend: { models: [], backends: [] },
+      principal: { scopes: ['view', 'edit', 'run'] },
     } as unknown as Session,
     { state: 'idle' },
   )
@@ -231,7 +233,7 @@ it('a focus view takes 420 ms to flatten into the editor, and 420 ms to come bac
   expect([into, view.flight]).toEqual([420, 420])
 })
 
-it('the tool rail’s 裁剪, on a picture with no step that crops, adds the one kind of step that does, chooses it and takes its tool up', () => {
+it('the tool rail’s 裁剪, on a picture with no step that crops, adds the one kind of step that does, chooses it and takes its tool up', async () => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   const crop = {
     plugin: 'test.steps',
@@ -241,7 +243,7 @@ it('the tool rail’s 裁剪, on a picture with no step that crops, adds the one
   }
   const { store, modes, editing } = canvas(new Map([['test.steps:adjust', crop as unknown as Contribution<'editSteps'>]]))
   act(() => void modes().enterEdit('p'))
-  act(() => store.set({ pickTool: { tool: 'crop' } }))
+  await act(async () => store.set({ pickTool: { tool: 'crop' } }))
   const sent = execute.mock.calls.at(-1)?.[0] as { args: { steps: { id: string; kind: string }[] } } | undefined
   expect({
     steps: sent?.args.steps.map((s) => s.kind),

@@ -1,5 +1,4 @@
-import { CommandBus, defineCommand, type CommandDef, type ProjectDocument } from '@picreation/core'
-import type { Session, Update } from '@picreation/kernel/shared/api'
+import { defineCommand } from '@picreation/core'
 import {
   activeEpisode,
   emptyEpisode,
@@ -19,9 +18,10 @@ import { projects } from '../actions/projects'
 import { api } from '../bridge'
 import { LeaveQuestion } from '../chrome/LeaveQuestion'
 import { mount } from '../fakeDom'
+import { anyArgs, openProject } from '../fakeProject'
 import { goTo } from '../pages'
 import { saveToLeave } from '../leave'
-import { keepOpened, Store } from '../store'
+import { keepOpened } from '../store'
 import { toast } from '../toast'
 import { useFilm, type FilmEditor } from './project'
 import { SaveProblem } from './SaveProblem'
@@ -69,7 +69,7 @@ const saveFilm = defineCommand({
   id: 'film.save',
   title: '编辑影片',
   effect: 'edit',
-  args: { safeParse: (data: unknown) => ({ success: true, data }) } as unknown as CommandDef<FilmEdit>['args'],
+  args: anyArgs<FilmEdit>(),
   run(tx, { put, remove }) {
     for (const { id, params } of put) tx.put('nodes', { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params })
     for (const id of remove) tx.remove('nodes', id)
@@ -78,70 +78,16 @@ const saveFilm = defineCommand({
 
 /** A page on a project others work in too, and the project's kernel. */
 function open({ scopes = ['view', 'edit'], dir = '/projects/tide' } = {}) {
-  const session = {
-    documentId: 'start 1',
-    document: { nodes: {}, edges: {} },
-    rev: 0,
-    runs: [],
-    principal: { scopes },
-    project: { dir, name: '潮汐' },
-  }
-  const store = new Store(session as unknown as Session, { state: 'idle' })
-  let [bus, starts] = [undefined as unknown as CommandBus, 0]
-  /** Starts the kernel, with revisions of its own; the page hears of what changes while it is connected. */
-  const start = (document?: ProjectDocument) => {
-    starts++
-    const onListenerError = (error: unknown) => {
-      throw error
-    }
-    bus = new CommandBus([saveFilm], { newId: () => '', onListenerError, ...(document ? { document } : {}) })
-    bus.subscribe((broadcast) => store.state.online && store.update({ broadcast, history: {} } satisfies Update))
-  }
-  start()
-  const stored = () => readFilm(bus.document.nodes).film
-  const write = (args: FilmEdit) => act(() => void bus.execute({ command: 'film.save', args, actor: 'user:other' }))
+  const session = { principal: { scopes }, project: { dir, name: '潮汐' } }
+  const { nodes, others: ask, ...project } = openProject([saveFilm], undefined, session)
+  const stored = () => readFilm(nodes()).film
+  const write = (args: FilmEdit) => ask('film.save', args)
   /** Stores what someone else changes. */
-  const others = (change: (film: Film) => Film) => write(filmEdit(stored(), change(stored()), bus.document.nodes, 1))
-  const pass = (ms = 0) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
-  const disconnect = () => act(() => store.set({ online: false }))
-  /** Connects the page again, by now to the project in the folder `dir`. */
-  const connect = (dir = store.state.project.dir) =>
-    act(() => {
-      store.set({ online: true })
-      store.set({ doc: bus.document, rev: bus.rev, documentId: `start ${starts}`, project: { ...store.state.project, dir } })
-    })
-
-  let reached = Promise.resolve()
-  /** Holds back what the page sends until the function it returns is called. */
-  const hold = () => {
-    let release!: () => void
-    reached = new Promise((resolve) => (release = resolve))
-    return async () => {
-      release()
-      await pass()
-    }
-  }
-  /** What goes wrong with the next saves the kernel takes, one each. */
-  const troubles: ('no answer' | 'no news' | 'disk full' | 'refused' | 'forgotten')[] = []
-  /** When the page sent each save. */
-  const times: number[] = []
-  const saves = vi.spyOn(api, 'execute').mockImplementation(async ({ command, args, baseRev, documentId, id }) => {
-    times.push(Date.now())
-    await reached
-    if (!store.state.online) throw new Error('not connected')
-    if (documentId !== `start ${starts}`) return { ok: false, code: 'stale', rev: -1, message: '' }
-    const trouble = troubles.shift()
-    if (trouble === 'no answer' || trouble === 'no news') store.set({ online: false })
-    if (trouble === 'refused') return { ok: false, code: 'invalid_args', rev: bus.rev, message: '' }
-    if (trouble === 'forgotten') return { ok: false, code: 'forgotten', rev: bus.rev, message: '' }
-    const outcome = bus.execute({ command, args, actor: 'user', baseRev: baseRev!, id: id! })
-    if (trouble === 'no answer') throw new Error('connection lost')
-    return trouble === 'disk full' && outcome.ok ? { ok: false, code: 'unsaved', rev: outcome.rev, message: '' } : outcome
-  })
+  const others = (change: (film: Film) => Film) => write(filmEdit(stored(), change(stored()), nodes(), 1))
   others(() => twoEpisodes)
   let editor!: FilmEditor
   function Page() {
-    editor = useFilm(store)
+    editor = useFilm(project.store)
     return null
   }
   const { show } = mount(<Page />)
@@ -151,27 +97,7 @@ function open({ scopes = ['view', 'edit'], dir = '/projects/tide' } = {}) {
     await act(async () => void (taken = await editor.change((open) => ({ ...open, ...change(open) }))))
     return taken
   }
-  const restart = () => start(bus.document)
-  const close = () => show(null)
-  const node = (id: string) => bus.document.nodes[id]
-  return {
-    store,
-    write,
-    others,
-    stored,
-    node,
-    hold,
-    troubles,
-    times,
-    saves,
-    edit,
-    pass,
-    disconnect,
-    connect,
-    restart,
-    close,
-    read: () => editor,
-  }
+  return { ...project, write, others, stored, node: (id: string) => nodes()[id], edit, close: () => show(null), read: () => editor }
 }
 
 const source = { asset: `${'a'.repeat(64)}.png`, kind: 'image' as const, name: '海面' }

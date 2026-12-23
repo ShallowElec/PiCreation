@@ -320,21 +320,8 @@ export function CompareMenu({
   })
 }
 
-/**
- * The trigger words of the recipe's LoRAs: one the description has can be taken out of it, one it lacks put back. A click
- * builds on the description as last written (`latestPrompt`), which can be newer than `prompt`.
- */
-export function Triggers({
-  words,
-  prompt,
-  latestPrompt,
-  setPrompt,
-}: {
-  words: string[]
-  prompt: string
-  latestPrompt(): string
-  setPrompt(prompt: string): void
-}) {
+/** The trigger words of the recipe's LoRAs: one the description has can be taken out of it, one it lacks put back. */
+export function Triggers({ words, prompt, setPrompt }: { words: string[]; prompt: string; setPrompt(prompt: string): void }) {
   if (!words.length) return null
   return (
     <div className="triggers">
@@ -343,21 +330,12 @@ export function Triggers({
         hasTrigger(prompt, word) ? (
           <span key={word} className="trigger">
             {word}
-            <button
-              aria-label={`从提示词移除「${word}」`}
-              data-tip="从提示词移除"
-              onClick={() => setPrompt(dropTriggers(latestPrompt(), [word]))}
-            >
+            <button aria-label={`从提示词移除「${word}」`} data-tip="从提示词移除" onClick={() => setPrompt(dropTriggers(prompt, [word]))}>
               ×
             </button>
           </span>
         ) : (
-          <button
-            key={word}
-            className="trigger missing"
-            data-tip="加回提示词"
-            onClick={() => setPrompt(addTriggers(latestPrompt(), [word]))}
-          >
+          <button key={word} className="trigger missing" data-tip="加回提示词" onClick={() => setPrompt(addTriggers(prompt, [word]))}>
             + {word}
           </button>
         ),
@@ -503,7 +481,7 @@ const shortHash = (ref: ModelRef) => ref.autov2 ?? (ref.sha256 ? autoV2(ref.sha2
 export function SwapModel({
   store,
   ids,
-  put = () => void act.swapModel(store, ids),
+  put = () => act.swapModel(store, ids),
   close = () => undefined,
 }: {
   store: Store
@@ -667,7 +645,7 @@ export function RemovePart({
       const recipe = readImage(doc.nodes[id])?.recipe
       return recipe ? [{ id, recipe: without(recipe, part) }] : []
     })
-    void act.setRecipes(store, changes)
+    act.setRecipes(store, changes)
   }
   return (
     <button className="link" {...(part.kind === 'vae' ? { 'data-tip': '改用模型自带的 VAE' } : {})} onClick={remove}>

@@ -1,5 +1,5 @@
 /** Sending commands to the kernel and saying what went wrong, plus the graph edits that are one command each. */
-import type { Actor, Outcome, Undone } from '@picreation/core'
+import { equal, type Actor, type Outcome, type Undone } from '@picreation/core'
 import {
   cardRects,
   connectBlocker,
@@ -7,7 +7,6 @@ import {
   nameFromPrompt,
   OUT,
   PROMPT,
-  promptOf,
   readImage,
   replacedLine,
   type ImageParams,
@@ -28,6 +27,7 @@ import { tidyGrowing, tidyMoves, type Move, type TidyTarget } from '@picreation/
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import { assetsOf, namedHere, placed, settledIn, withoutSources, type Copied } from '../canvas/clipboard'
+import { changeCards, leftOfCards } from '../film/project'
 import { gridNames, howMany } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { stepFieldsOf } from '../registry'
@@ -35,28 +35,7 @@ import { holds, noteSending, type Store } from '../store'
 import { dismiss, toast } from '../toast'
 import { saveAll } from '../unsaved'
 import { ASK_TO_EDIT } from '../ui/labels'
-
-/**
- * The kernel's refusals of what a write leaves that are worded for the user, by their opening: a node's params, named
- * by its type (`invalidParams`), and a picture's steps' settings (`invalidSettings`).
- */
-const WORDED = /^[^：]*(参数|设置)无效：/
-
-/** Why 撤销 on a notice took nothing back: the step it names is no longer the one undo would take back. */
-const STEP_BY_STEP = '之后又改过项目，请用工具栏的「撤销」逐步撤销'
-
-/** A failure in words for the user, of `travel` where it differs; the core's own messages are for developers and stay in the log. */
-function explain(outcome: Extract<Outcome, { ok: false }>, travel: '撤销' | '重做' = '撤销'): string {
-  if (outcome.code === 'invalid_args' && WORDED.test(outcome.message)) return outcome.message
-  // A command of the app that refuses says why in the user's words, such as of a version that is gone by now.
-  if (outcome.code === 'failed' && /\p{Script=Han}/u.test(outcome.message)) return outcome.message
-  if (outcome.code === 'stale') return '项目刚被改过，请再试一次'
-  if (outcome.code === 'other_step') return STEP_BY_STEP
-  if (outcome.code === 'conflict') return `无法${travel}「${outcome.label}」：之后有人改过同一处`
-  if (outcome.code === 'denied') return `没有权限：${outcome.message}`
-  console.warn('[command]', outcome.code, outcome.message)
-  return '操作未生效，请重试'
-}
+import { explain, STEP_BY_STEP } from './refusal'
 
 /** Why a call to the kernel or the shell failed, without Electron's "Error invoking remote method" wrapping. */
 export function reason(error: unknown): string {
@@ -176,8 +155,8 @@ export function saveSettings(store: Store, patch: Partial<Settings>): void {
 }
 
 /** Runs a plugin's command by its global id; what it changes in the document arrives as every change does. */
-export function runPluginCommand(id: string): void {
-  void api.runPluginCommand(id).catch(failed)
+export async function runPluginCommand(id: string): Promise<void> {
+  if (await allSaved('运行')) await api.runPluginCommand(id).catch(failed)
 }
 
 /**
@@ -279,7 +258,7 @@ export async function connect(store: Store, from: string, to: string, role: Sock
 export const disconnect = (store: Store, edge: string) => sendSeen(store, 'edge.disconnect', { id: edge })
 
 /** Has the words of the text feeding picture `id` go before, after or in place of its own prompt. */
-export const joinText = (id: string, mode: TextMode) => send('node.setParams', { id, params: { textMode: mode } })
+export const joinText = (store: Store, id: string, mode: TextMode) => changeCards(store, [{ id, params: { textMode: mode } }])
 
 /** Likes (or unlikes) the current result of each of these pictures, as one undo step. */
 export async function like(store: Store, ids: string[], liked: boolean): Promise<void> {
@@ -430,10 +409,12 @@ export async function keepLiked(store: Store, id: string): Promise<void> {
   await removeResults(store, id, unliked, (sent) => `已删除 ${sent.length} ${isVideo(p) ? '段' : '张'}未喜欢的结果`)
 }
 
-/** Replaces picture `id`'s edit steps: adding, changing, moving, turning off and removing one all come here. */
-export async function setSteps(store: Store, id: string, steps: Step[]): Promise<void> {
-  if (!readImage(store.state.doc.nodes[id])) return
-  await sendSeen(store, 'image.setSteps', { id, steps })
+/**
+ * Replaces picture `id`'s edit steps: adding, changing, moving, turning off and removing one all come here. `was`, when
+ * given, are the steps as they were when the person began on what they wrote.
+ */
+export function setSteps(store: Store, id: string, steps: Step[], was?: Step[]): void {
+  if (readImage(store.state.doc.nodes[id])) changeCards(store, [{ id, params: { steps }, was: was && { steps: was } }])
 }
 
 /** Shows variant `variant` of what step `step` of picture `id` made last, as one undo step. */
@@ -456,63 +437,41 @@ export async function rewire(store: Store, edge: string, to: string, role: Socke
   await send('edge.rewire', { id: edge, to: { node: to, port: role }, ...(replace && { replace }) })
 }
 
-/**
- * The description each picture was last sent with, until the page's copy of the document shows it: the kernel answers
- * a command before it broadcasts the change, so for a moment the document still holds the older text.
- */
-const sentPrompts = new Map<string, string>()
-
-/** The prompt picture `id` has of its own as last written. */
-const latestOwn = (id: string, recipe: Recipe): string => sentPrompts.get(id) ?? recipe.prompt
+/** The fields of `patch` that are not left out. */
+const given = (patch: object) => Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined))
 
 /**
- * What picture `id` says as last written, by its own prompt or its shot's words (`promptOf`). A change that rewrites it,
- * such as adding a LoRA's trigger words, starts from this, so it builds on typing sent a moment before rather than
- * undoing it.
+ * Changes fields of picture `id`'s recipe. `was`, when given, holds what stood in those the person wrote in as they
+ * began: what others wrote there since stays.
  */
-export function latestPrompt(store: Store, id: string): string {
-  const { doc } = store.state
-  const recipe = readImage(doc.nodes[id])?.recipe
-  return recipe ? promptOf(doc, id, { ...recipe, prompt: latestOwn(id, recipe) }).text : ''
-}
-
-export async function setRecipe(store: Store, id: string, patch: Partial<Recipe>): Promise<void> {
-  const p = readImage(store.state.doc.nodes[id])
-  if (!p?.recipe) return
-  const current: Recipe = { ...p.recipe, prompt: latestOwn(id, p.recipe) }
-  if (Object.entries(patch).every(([k, v]) => JSON.stringify(current[k as keyof Recipe]) === JSON.stringify(v))) return
-  // Only the fields that changed go to main, which merges them into its own copy of the recipe.
-  const args: { id: string; recipe: Partial<Recipe>; name?: string } = { id, recipe: patch }
+export function setRecipe(store: Store, id: string, patch: Partial<Recipe>, was: Partial<Recipe> = {}): void {
+  const node = store.state.doc.nodes[id]
+  const p = readImage(node)
+  // The card can be gone by the time its field is left, which the person is then told, with their words.
+  if (!p?.recipe) return void (node || changeCards(store, [{ id, params: { recipe: patch } }]))
+  const before = { ...p.recipe, ...was }
+  const recipe: Recipe = { ...before, ...given(patch) }
+  if (equal(before, recipe)) return
+  let { name } = p
   // The name follows the description until the user names the picture.
-  if (patch.prompt !== undefined && p.name === nameFromPrompt(p.recipe.prompt)) args.name = nameFromPrompt(patch.prompt)
+  if (patch.prompt !== undefined && name === nameFromPrompt(p.recipe.prompt)) name = nameFromPrompt(patch.prompt)
   else if (p.gridAxes) {
     // A grid cell's name follows its values the same way, so a cell changed in place never names what it no longer is.
     const { backend } = store.state
     const names = gridNames(backend)
-    const now = cellName({ ...current, ...patch }, p.gridAxes, backend, names)
-    if (now !== null && p.name === cellName(p.recipe, p.gridAxes, backend, names)) args.name = now
+    const now = cellName(recipe, p.gridAxes, backend, names)
+    if (now !== null && name === cellName(p.recipe, p.gridAxes, backend, names)) name = now
   }
-  const { prompt } = patch
-  if (prompt !== undefined) sentPrompts.set(id, prompt)
-  await send('image.setRecipe', args)
-  if (prompt !== undefined)
-    void store.caughtUp().then(() => {
-      if (sentPrompts.get(id) === prompt) sentPrompts.delete(id)
-    })
+  changeCards(store, [{ id, params: { recipe, name }, was: { recipe: before } }])
 }
 
-/**
- * Sets each picture of `changes` to its recipe there, as one undo step: an edit of several selected at once. Only the
- * fields that differ go to main, and a picture none differ in is left out.
- */
-export async function setRecipes(store: Store, changes: { id: string; recipe: Recipe }[]): Promise<void> {
-  const items = changes.flatMap(({ id, recipe }) => {
+/** Sets each picture of `changes` to its recipe there, as one undo step: an edit of several selected at once. */
+export function setRecipes(store: Store, changes: { id: string; recipe: Recipe }[]): void {
+  const cards = changes.flatMap(({ id, recipe }) => {
     const current = readImage(store.state.doc.nodes[id])?.recipe
-    if (!current) return []
-    const changed = Object.entries(recipe).filter(([k, v]) => JSON.stringify(current[k as keyof Recipe]) !== JSON.stringify(v))
-    return changed.length ? [{ id, recipe: Object.fromEntries(changed) }] : []
+    return current ? [{ id, params: { recipe: { ...current, ...given(recipe) } } }] : []
   })
-  if (items.length) await send('image.setRecipes', { items })
+  changeCards(store, cards)
 }
 
 /**
@@ -536,7 +495,7 @@ export async function paste(store: Store, copied: Copied, at: { x: number; y: nu
 }
 
 export const setCurrent = (id: string, index: number) => send('image.setCurrent', { id, index })
-export const rename = (id: string, name: string) => send('node.setParams', { id, params: { name } })
+export const rename = (store: Store, id: string, name: string) => changeCards(store, [{ id, params: { name } }])
 export const move = (moves: { id: string; position: { x: number; y: number } }[]) => send('node.move', { moves })
 export const remove = (ids: string[]) => send('node.delete', { ids })
 /** Puts the cards of `ids` on top of the others or under them, keeping their order among themselves. */
@@ -632,14 +591,27 @@ async function undone(store: Store, outcome: UndoOutcome | void): Promise<boolea
   return outcome.ok
 }
 
-/**
+/** What does not happen while something is not saved. */
+type Then = '撤销' | '重做' | '生成' | '运行' | '发送' | '导出' | '分享' | '清理' | '打开'
+
 /**
  * Saves what is still being typed, which is the newest step, before `then` goes by what the project holds. Whether all of
  * it is saved: with some of it left, `then` is not to happen, which a toast says.
  */
-export async function allSaved(then: '撤销' | '重做' | '生成' | '导出' | '清理'): Promise<boolean> {
+export async function allSaved(then: Then): Promise<boolean> {
   const [left] = await saveAll()
   if (left) toast(`${left}，未${then}`)
+  return !left
+}
+
+/**
+ * The same of cards `ids` and what feeds them alone, for what goes by those: whether the project has them as the page
+ * shows them. Without `then` no toast says that it does not.
+ */
+export async function written(store: Store, ids: readonly string[], then?: Then): Promise<boolean> {
+  if (leftOfCards(store, ids)) await saveAll()
+  const left = leftOfCards(store, ids)
+  if (left && then) toast(`${left}，未${then}`)
   return !left
 }
 

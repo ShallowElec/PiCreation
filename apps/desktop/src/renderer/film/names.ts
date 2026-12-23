@@ -1,7 +1,13 @@
-/** What the page calls the parts of a film's records and what is in them, for telling a person where two changed the same. */
-import { isItems, isPlainObject } from '@picreation/core'
+/** What the page calls the parts of a film's records and of cards, and what is in them, for telling a person what waits. */
+import { equal, isItems, isPlainObject } from '@picreation/core'
+import type { BackendInfo } from '@picreation/kernel/shared/api'
 import { filmId, filmName, filmPlace, filmTypeNames, readFilm } from '@picreation/kernel/shared/film'
-import { paramsOf, type Asked, type Nodes } from './edits'
+import { RECIPE_TITLES } from '@picreation/kernel/shared/image'
+import type { TextMode } from '@picreation/kernel/shared/text'
+import { cardOf, unnamed } from '../actions/cards'
+import { joinName } from '../canvas/wires'
+import { tierName } from '../labels'
+import { paramsOf, type Asked, type Held, type Nodes } from './edits'
 
 const PARTS: Record<string, string> = {
   script: '剧本',
@@ -48,6 +54,8 @@ const PARTS: Record<string, string> = {
   avoid: '避免项',
   tags: '标签',
 }
+/** The same of a card, but for its recipe (`RECIPE_TITLES`). */
+const CARD_PARTS: Record<string, string> = { name: '名称', text: '文字', textMode: '连接方式', steps: '编辑步骤', w: '宽度', h: '高度' }
 const ITEMS: Record<string, string> = { shots: '镜头', clips: '片段', sounds: '声音', captions: '字幕', revisions: '版本' }
 const VALUES: Record<string, string> = {
   contain: '适配',
@@ -62,11 +70,21 @@ const VALUES: Record<string, string> = {
   effects: '音效',
   music: '音乐',
 }
+/** The fields a person writes in, among those that hold text; the others hold a choice or an id. */
+const WORDS = new Set(
+  'script title name number action source people scene sound duration references size camera notes avoid text transcript prompt negative'.split(
+    ' ',
+  ),
+)
+/** What the app keeps of a story, made of what stands in it too. */
+const COPIES = new Set(['story-version', 'suggestion', 'story-request'])
 const FRAMES = new Set(['frames', 'start', 'inFrame', 'transitionFrames', 'fadeIn', 'fadeOut'])
 const SHARES = new Set(['volume', 'zoom'])
 
-/** A record as a message names it, with its episode only where there are several. */
+/** A record as a message names it, with its episode only where there are several; of a card's part, the card. */
 export function recordName(nodes: Nodes, id: string): string {
+  const card = cardOf(id)
+  if (card) return `「${String(paramsOf(nodes, card)?.['name'] ?? '卡片')}」`
   const name = filmName(nodes, id)
   const { episode, type } = filmPlace(id)!
   return episode && type !== 'episode' && readFilm(nodes).film.episodes.length === 1 ? name.replace(/^「[^」]*」的/, '') : name
@@ -84,25 +102,38 @@ const itemsOf = (nodes: Nodes, id: string, list: string) => {
   return isItems(items) ? items : []
 }
 
-/** The part of the film a clash is about, as a message names it: 镜头 3 的画面, 剪辑「预告片」的片段「海面」的时长. */
-export function clashName(nodes: Nodes, { id, clash }: Asked): string {
-  const { type, episode } = filmPlace(id)!
+/** The part of a card at `path`: 提示词, 模型, 编辑步骤. */
+function cardPart([part = '', key = '', ...inner]: readonly string[]): string {
+  if (part !== 'recipe') return CARD_PARTS[part] ?? '设置'
+  const title = (RECIPE_TITLES as Record<string, string | { title: string; fields: Record<string, string> }>)[key]
+  return typeof title === 'string' ? title : (title?.fields[inner.at(-1) ?? ''] ?? title?.title ?? '参数')
+}
+
+/** The part of the film or of a card a clash is about, as a message names it: 镜头 3 的画面, 剪辑「预告片」的片段「海面」的时长. */
+export const clashName = (nodes: Nodes, { id, clash }: Asked): string => placeName(nodes, id, clash.path, clash.mine ?? clash.theirs)
+
+/** The place `path` of the record `id`, with `value` there. */
+function placeName(nodes: Nodes, id: string, path: readonly string[], value?: unknown): string {
   const record = recordName(nodes, id)
-  const [list = '', item, ...inner] = clash.path
+  const place = filmPlace(id)
+  if (!place) return `${record}的${cardPart(path)}`
+  const { type, episode } = place
+  const [list = '', item, ...inner] = path
   if (!list) return type === 'story' ? record.replace('剧本', filmTypeNames.story) : record
   const part = PARTS[inner.at(-1) ?? item ?? list] ?? '设置'
   if (!(list in ITEMS)) return type === 'story' ? record.replace('剧本', part) : `${record}的${part}`
   if (!item) return type === 'story' ? record.replace('剧本', '镜头顺序') : `${record}的${ITEMS[list]}顺序`
-  const word = wordOf(itemsOf(nodes, id, list).find((one) => one.id === item) ?? clash.mine ?? clash.theirs)
+  const word = wordOf(itemsOf(nodes, id, list).find((one) => one.id === item) ?? value)
   const whole = type === 'story' ? recordName(nodes, filmId('shot', episode!, item)) : `${record}的${ITEMS[list]}${word && `「${word}」`}`
   return inner.length ? `${whole}${/\d$/.test(whole) ? ' ' : ''}的${part}` : whole
 }
 
 /** What one of the two has there, as a message says it. */
-export function clashValue(nodes: Nodes, { id, clash }: Asked, whose: 'mine' | 'theirs'): string {
+export function clashValue(nodes: Nodes, { id, clash }: Asked, whose: 'mine' | 'theirs', backend: Pick<BackendInfo, 'models'>): string {
   const { path } = clash
   const field = path.at(-1) ?? ''
   const value = clash[whose]
+  if (cardOf(id)) return cardValue(path, clash.base, value, backend)
   if (value === undefined) return path.length % 2 === 0 ? '已删除' : '无'
   if (path.length === 1 && field in ITEMS) {
     const [was, items] = [clash.base as string[], itemsOf(nodes, id, field)]
@@ -119,4 +150,34 @@ export function clashValue(nodes: Nodes, { id, clash }: Asked, whose: 'mine' | '
   // A place on a clip is the clip and the frame of it.
   if (field === 'start' && Array.isArray(value)) return say(value[1])
   return (Array.isArray(value) ? value.map(say).filter(Boolean).join('、') : say(value)) || (isPlainObject(value) ? '已修改' : '空')
+}
+
+function cardValue(path: readonly string[], base: unknown, value: unknown, { models }: Pick<BackendInfo, 'models'>): string {
+  const field = path.at(-1) ?? ''
+  if (value === undefined) return path[0] === 'steps' && path.length === 2 ? '已删除' : '无'
+  if (field === 'steps' && path.length === 1) return (value as string[]).map((id) => (base as string[]).indexOf(id) + 1).join('、')
+  if (field === 'seed' && value === null) return '随机'
+  if (typeof value === 'boolean') return value ? '开' : '关'
+  if (typeof value === 'number') return String(value)
+  if (typeof value !== 'string') return '已修改'
+  const names: Record<string, () => string> = {
+    model: () => models.find(({ id }) => id === value)?.name ?? value,
+    tier: () => tierName(value),
+    textMode: () => joinName[value as TextMode],
+  }
+  return (names[field]?.() ?? value.trim()) || '空'
+}
+
+/** The words an edit wrote that turned the record `id` from `base` into `mine`: each text whole, under the place it is in. */
+export function writtenIn(nodes: Nodes, id: string, base: Held, mine: Held): string[] {
+  if (COPIES.has(filmPlace(id)?.type ?? '')) return []
+  const words = (path: readonly string[], was: unknown, is: unknown): string[] => {
+    if (equal(was, is)) return []
+    if (typeof is === 'string') return WORDS.has(path.at(-1)!) && is.trim() ? [`${placeName(nodes, id, path)}\n${is}`] : []
+    if (isItems(is)) return is.flatMap((item) => words([...path, item.id], isItems(was) && was.find((one) => one.id === item.id), item))
+    if (!isPlainObject(is)) return []
+    return Object.entries(is).flatMap(([key, value]) => words([...path, key], isPlainObject(was) ? was[key] : undefined, value))
+  }
+  // The name a picture has of its prompt is nothing anyone wrote.
+  return words([], unnamed(base), unnamed(mine))
 }

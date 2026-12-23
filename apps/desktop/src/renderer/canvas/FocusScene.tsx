@@ -288,7 +288,7 @@ function FocusFailed({
         <span className="focus-reason-text">{why}</span>
       </span>
       {run.kind === 'steps' && mayRun && !failure?.stuck && !failure?.checking && (
-        <button className="chip" onClick={() => void act.runSteps(id)}>
+        <button className="chip" onClick={() => void act.runSteps(store, id)}>
           重试
         </button>
       )}

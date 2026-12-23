@@ -9,7 +9,7 @@ import { expect, it, vi } from 'vitest'
 import { stopRun } from '../actions'
 import { api } from '../bridge'
 import { machineCard } from '../chrome/settings/MachineBilling'
-import { mount } from '../fakeDom'
+import { commandsOf, mount } from '../fakeDom'
 import { CANVAS, placeAt } from '../places/places'
 import { Store } from '../store'
 import { storyOf } from '../storyboard/fakeStory'
@@ -18,10 +18,11 @@ import { DraftCard, OtherCard, PictureCard, TextCard } from './NodeCard'
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
 // checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
+vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
 
 // A plugin's page module, which draws its `box` nodes and counts how often it has, imported already: React reads a
 // settled promise's value at once.
@@ -465,7 +466,7 @@ it('the count stepper asks for one more picture per run', async () => {
   const page = mount(soloCard(storeWith()))
   await page.settle()
   await page.click('多一张')
-  expect(execute).toHaveBeenCalledWith({ command: 'image.setRecipe', args: { id: 'n1', recipe: { count: 2 } } })
+  expect(commandsOf(execute)).toContainEqual({ command: 'image.setRecipe', args: { id: 'n1', recipe: { count: 2 } } })
 })
 
 it.each<[string, RunState[], () => (page: ReturnType<typeof mount>) => Promise<unknown>]>([
@@ -1254,18 +1255,16 @@ it.each<[string, 'waiting' | 'declined', string, string, string | undefined]>([
   await rest.settle()
   const page = mount(soloCard(storeWith(picture(), [], scopes, heldBack(approval))))
   await page.settle()
-  const run = page.tagged('button').find((b) => b.class === 'card2d-run')
+  const run = [page.tagged('button').find((b) => b.class === 'card2d-run')?.['data-tip'], page.text().includes(word)]
   await page.fire('click', 'card2d-run')
   await page.settle()
   const offered = page.said().includes('换成默认模型')
   const clicked = execute.mock.calls.length
   if (offered) await page.click('换成默认模型')
-  const sent = execute.mock.calls.map(
-    ([command]) => (command as { args: { items: { recipe: { model?: string } }[] } }).args.items[0]?.recipe.model,
-  )
+  const sent = execute.mock.calls.map(([{ args }]) => (args as { recipe: { model?: string } }).recipe.model)
   expect({
     title: warnings(rest, word),
-    run: [run?.['data-tip'], page.text().includes(word)],
+    run,
     ran: actions.run.mock.calls,
     offered,
     clicked,
@@ -1764,7 +1763,7 @@ it('a text’s card shows its words, and sends what is written in it once the ca
   await page.settle(() => page.show(text(true)))
   await page.type('写下可复用的提示词', '雨中灯塔')
   await page.settle(() => page.show(text(false)))
-  expect({ shown, sent: execute.mock.calls.at(-1)?.[0] }).toEqual({
+  expect({ shown, sent: commandsOf(execute).at(-1) }).toEqual({
     shown: true,
     sent: { command: 'node.setParams', args: { id: 't1', params: { text: '雨中灯塔' } } },
   })
@@ -2063,8 +2062,7 @@ it('typing updates the full prompt before blur without sending a project edit', 
 
 it('a refused edit leaves the next run’s full prompt at the saved wording', async () => {
   const store = fed('after', '阴天')
-  vi.spyOn(store, 'caughtUp').mockResolvedValue(undefined)
-  vi.spyOn(api, 'execute').mockResolvedValue({ ok: false, code: 'declined', rev: 0 } as never)
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: false, code: 'failed', message: '找不到这张图', rev: 0 })
   const page = mount(soloCard(store, { wired: 'prompt:e1' }))
   await page.type('描述你想要的画面，回车生成', '江上的渡轮')
   expect(page.text()).toContain('江上的渡轮，阴天')
@@ -2112,9 +2110,7 @@ it('the card can change the join without editing its own prompt or the shared sn
   const page = mount(soloCard(fed('after'), { wired: 'prompt:e1' }))
   await page.click('加在后面')
   await page.click('加在前面')
-  expect(execute.mock.calls.map(([call]) => call)).toEqual([
-    { command: 'node.setParams', args: { id: 'n1', params: { textMode: 'before' } } },
-  ])
+  expect(commandsOf(execute)).toEqual([{ command: 'node.setParams', args: { id: 'n1', params: { textMode: 'before' } } }])
 })
 
 it('a card offers an on-demand prompt snippet button, expands 完整提示词 only when linked, and flags legacy prompts on promptless workflows', async () => {

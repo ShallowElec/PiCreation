@@ -3,7 +3,8 @@ import { mount } from '../fakeDom'
 import { ConnectionNotice, ProjectClosed, SignedOut, StartFailed } from './ConnectionNotice'
 
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 

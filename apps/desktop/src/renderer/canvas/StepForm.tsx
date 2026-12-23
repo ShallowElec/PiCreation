@@ -81,7 +81,8 @@ export function StepSettings({
   models: Offered
   /** Why no backend can select an object for a mask now, when none can. */
   cannotSelect: string | undefined
-  onChange(patch: Settings): void
+  /** `was` holds what a field of words had as the person began to write in it. */
+  onChange(patch: Settings, was?: Settings): void
 }) {
   // The models the check says the step runs on, which 自动 resolves to.
   const resolved = [...new Set(check?.runs?.map((r) => r.model))].join('、')
@@ -136,7 +137,8 @@ function StepForm({
   /** The model, or models, the step runs on as its check says; empty while not known. */
   resolved: string
   cannotSelect: string | undefined
-  onChange(patch: Settings): void
+  /** `was` holds what a field of words had as the person began to write in it. */
+  onChange(patch: Settings, was?: Settings): void
 }) {
   // The mask's ways to draw are lit only while its tool is in hand, as the rail's are: 选择 or 平移 put both down.
   const inHand = useStore(store, (s) => s.tool === 'edit')
@@ -153,7 +155,7 @@ function StepForm({
           resolved={resolved}
           cannotSelect={cannotSelect}
           inHand={inHand}
-          onChange={(value) => onChange({ [key]: value })}
+          onChange={(value, was) => (was === undefined ? onChange({ [key]: value }) : onChange({ [key]: value }, { [key]: was }))}
         />
       ))}
     </>
@@ -179,7 +181,7 @@ function StepField({
   resolved: string
   cannotSelect: string | undefined
   inHand: boolean
-  onChange(value: unknown): void
+  onChange(value: unknown, was?: unknown): void
 }) {
   switch (f.type) {
     case 'text':
@@ -294,7 +296,7 @@ const Reset = ({ disabled, onClick }: { disabled: boolean; onClick(): void }) =>
 type Plain = Extract<StepField, { type: 'text' | 'number' | 'boolean' | 'choice' }>
 
 /** A field of a kind every form has, as a step's panel and the inspector's plugin fields draw it. */
-export function PlainField({ field: f, value, onChange }: { field: Plain; value: unknown; onChange(value: unknown): void }) {
+export function PlainField({ field: f, value, onChange }: { field: Plain; value: unknown; onChange(value: unknown, was?: unknown): void }) {
   switch (f.type) {
     case 'text':
       return (

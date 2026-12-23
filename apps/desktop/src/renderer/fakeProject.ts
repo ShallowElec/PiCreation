@@ -1,0 +1,69 @@
+/** For the page's tests: a project others work in too, with its kernel, and the page that has it open. */
+import { CommandBus, type CommandDef, type ProjectDocument } from '@picreation/core'
+import type { Session, Update } from '@picreation/kernel/shared/api'
+import { act } from 'react'
+import { vi } from 'vitest'
+import { api } from './bridge'
+import { Store } from './store'
+
+/** Arguments a command takes as they are. */
+export const anyArgs = <A>() => ({ safeParse: (data: unknown) => ({ success: true, data }) }) as unknown as CommandDef<A>['args']
+
+/** The project holds `document` and takes `commands`; the page's session says what else `session` does. */
+export function openProject(commands: readonly Pick<CommandDef, 'id'>[], document?: ProjectDocument, session: object = {}) {
+  const empty: ProjectDocument = { nodes: {}, edges: {} }
+  const given = { documentId: 'start 1', document: document ?? empty, rev: 0, runs: [], ...session }
+  const store = new Store(given as unknown as Session, { state: 'idle' })
+  let [bus, starts] = [undefined as unknown as CommandBus, 0]
+  /** Starts the kernel, with revisions of its own; the page hears of what changes while it is connected. */
+  const start = (document?: ProjectDocument) => {
+    starts++
+    const onListenerError = (error: unknown) => {
+      throw error
+    }
+    bus = new CommandBus(commands as unknown as CommandDef[], { newId: () => '', onListenerError, ...(document ? { document } : {}) })
+    bus.subscribe((broadcast) => store.state.online && store.update({ broadcast, history: {} } satisfies Update))
+  }
+  start(document)
+  /** Does what someone else asks for. */
+  const others = (command: string, args: unknown) => act(() => void bus.execute({ command, args, actor: 'user:other' }))
+  const pass = (ms = 0) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+  const disconnect = () => act(() => store.set({ online: false }))
+  /** Connects the page again, by now to the project in the folder `dir`. */
+  const connect = (dir = store.state.project.dir) =>
+    act(() => {
+      store.set({ online: true })
+      store.set({ doc: bus.document, rev: bus.rev, documentId: `start ${starts}`, project: { ...store.state.project, dir } })
+    })
+
+  let reached = Promise.resolve()
+  /** Holds back what the page sends until the function it returns is called. */
+  const hold = () => {
+    let release!: () => void
+    reached = new Promise((resolve) => (release = resolve))
+    return async () => {
+      release()
+      await pass()
+    }
+  }
+  /** What goes wrong with the next saves the kernel takes, one each. */
+  const troubles: ('no answer' | 'no news' | 'disk full' | 'refused' | 'forgotten')[] = []
+  /** When the page sent each save. */
+  const times: number[] = []
+  const saves = vi.spyOn(api, 'execute').mockImplementation(async ({ command, args, baseRev, documentId, id }) => {
+    times.push(Date.now())
+    await reached
+    if (!store.state.online) throw new Error('not connected')
+    if (documentId !== `start ${starts}`) return { ok: false, code: 'stale', rev: -1, message: '' }
+    const trouble = troubles.shift()
+    if (trouble === 'no answer' || trouble === 'no news') store.set({ online: false })
+    if (trouble === 'refused') return { ok: false, code: 'invalid_args', rev: bus.rev, message: '' }
+    if (trouble === 'forgotten') return { ok: false, code: 'forgotten', rev: bus.rev, message: '' }
+    const outcome = bus.execute({ command, args, actor: 'user', baseRev: baseRev!, id: id! })
+    if (trouble === 'no answer') throw new Error('connection lost')
+    return trouble === 'disk full' && outcome.ok ? { ok: false, code: 'unsaved', rev: outcome.rev, message: '' } : outcome
+  })
+  const restart = () => start(bus.document)
+  const nodes = () => bus.document.nodes
+  return { store, nodes, others, pass, disconnect, connect, restart, hold, troubles, times, saves }
+}

@@ -99,14 +99,15 @@ describe('image.setRecipes', () => {
       },
     })
     const items = [
-      { id: 'a', recipe: { count: 2, tier: 'low' } },
+      { id: 'a', recipe: { count: 2, tier: 'low' }, name: '海面' },
       { id: 'b', recipe: { count: 2 } },
     ]
     expect(bus.execute({ command: 'image.setRecipes', args: { items }, actor: 'user' })).toMatchObject({ ok: true })
     const a = readImage(bus.document.nodes['a'])?.recipe
-    const set = { counts: counts(bus), tier: a?.tier, prompt: a?.prompt }
+    const names = ['a', 'b'].map((id) => bus.document.nodes[id]?.params['name'])
+    const set = { counts: counts(bus), tier: a?.tier, prompt: a?.prompt, names }
     bus.undo({ actor: 'user' })
-    expect([set, counts(bus)]).toEqual([{ counts: [2, 2], tier: 'low', prompt: '灯塔' }, [1, 3]])
+    expect([set, counts(bus)]).toEqual([{ counts: [2, 2], tier: 'low', prompt: '灯塔', names: ['海面', 'b'] }, [1, 3]])
   })
 })
 

@@ -1,4 +1,4 @@
-import { equal } from '@picreation/core'
+import { equal, type NodeRecord } from '@picreation/core'
 import {
   activeCut,
   activeEpisode,
@@ -11,16 +11,19 @@ import {
   readFilm,
   type OpenFilm,
 } from '@picreation/kernel/shared/film'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
+import { cardOf, commandFor, commandOf, partsOf } from '../actions/cards'
+import { explain } from '../actions/refusal'
 import { api, randomId } from '../bridge'
 import { isReloading } from '../reload'
-import { holds, noteSending, type State, type Store } from '../store'
+import { holds, noteSending, personOf, projectKey, type State, type Store } from '../store'
 import { toast } from '../toast'
 import { changed, register } from '../unsaved'
 import { keepCaret } from './caret'
 import { canGo, isTyping, join, lay, madeOn, paramsOf, settle, shownIn, withRecords } from './edits'
-import type { Asked, Edit, Held, Nodes } from './edits'
-import { clashName, recordName } from './names'
+import type { Asked, Edit, Held, Nodes, Write } from './edits'
+import { clashName, recordName, writtenIn } from './names'
 
 /** How long typing waits for the next key, and at most, before it is saved, in ms. */
 const [PAUSE, LONGEST_PAUSE] = [350, 2000]
@@ -42,22 +45,42 @@ interface Work {
   closed: ReadonlySet<string>
 }
 
-/** The names of records in a message, the first few of many. */
-const listed = (nodes: Nodes, ids: readonly string[]): string =>
-  ids
-    .slice(0, 3)
-    .map((id) => recordName(nodes, id))
-    .join('、') + (ids.length > 3 ? `等 ${ids.length} 项` : '')
+/** The names of records in a message, the first few of many; a card is named once for all its parts. */
+function listed(nodes: Nodes, ids: readonly string[]): string {
+  const names = [...new Set(ids.map((id) => recordName(nodes, id)))]
+  return names.slice(0, 3).join('、') + (names.length > 3 ? `等 ${names.length} 项` : '')
+}
 
 /** Whether two sessions are of one project: its kernel names it by a folder, or a server's by its owner and its name. */
 const sameProject = (a: State['project'], b: State['project']) =>
   a.dir || b.dir ? a.dir === b.dir : a.owner === b.owner && a.name === b.name
 
+/** What a person sets on a card: the params that are others now, and what stood in their place as they began. */
+export interface CardChange {
+  id: string
+  params: Record<string, unknown>
+  was?: Record<string, unknown> | undefined
+}
+
+/** What waits as a page keeps it for the next one: whose it is, and by which kernel those on their way were sent. */
+interface Kept {
+  by: string
+  documentId: string
+  edits: (Pick<Edit, 'due' | 'since' | 'flight' | 'refused' | 'goes'> & { writes: [string, Write][] })[]
+}
+
+/** A record an edit made `mine` of `on`, which the page showed then. */
+interface Made {
+  id: string
+  on: Held
+  mine: Held
+}
+
 /**
- * The page's one writer of the film, script and shots among it, which outlives the page's parts. What a person does
- * shows at once and is kept as a change (`edits.ts`): it is made on whatever the project holds by now, and saved as such.
- * So nothing others do, no lost answer and no kernel that starts again is a reason to refuse it. Only where someone else
- * changed the same, that part of it waits for the person.
+ * The page's one writer of the film, script and shots among it, and of what people set on cards, which outlives the
+ * page's parts. What a person does shows at once and is kept as a change (`edits.ts`): it is made on whatever the
+ * project holds by now, and saved as such. So nothing others do, no lost answer and no kernel that starts again is a
+ * reason to refuse it. Only where someone else changed the same, that part of it waits for the person.
  */
 class Writer {
   private readonly store: Store
@@ -66,6 +89,9 @@ class Writer {
   private readonly edits: Edit[] = []
   /** The records those write, with them made on them. */
   private over: ReadonlyMap<string, Held> = new Map()
+  /** The cards that show edits, and of each such node the one the project has in its place. */
+  private shown: readonly string[] = []
+  private readonly told = new WeakMap<NodeRecord, NodeRecord>()
   /** The page's copy of the project as far as it is taken in: not while text is being composed, which it would tear apart. */
   private seen: State
   private value?: Work
@@ -93,7 +119,8 @@ class Writer {
       // What was composed can come after this event.
       setTimeout(() => this.composition === composition && this.composed())
     })
-    register({ left: this.left, save: this.flush, hasFailed: () => !['saved', 'saving'].includes(this.snapshot().status) })
+    const hasFailed = () => !['saved', 'saving'].includes(this.snapshot().status)
+    register({ left: this.left, save: this.flush, keep: this.keep, hasFailed })
   }
 
   subscribe = (notify: () => void) => {
@@ -109,14 +136,7 @@ class Writer {
     const nodes = withRecords(doc.nodes, this.over)
     const { film, unreadable } = readFilm(nodes)
     const asked = this.edits.flatMap(({ clashes }) => clashes ?? [])
-    const refused = this.edits.some((edit) => edit.refused !== undefined)
-    const status = asked.length
-      ? 'conflict'
-      : !this.edits.length
-        ? 'saved'
-        : !online
-          ? 'offline'
-          : (this.trouble ?? (refused ? 'failed' : 'saving'))
+    const status = asked.length ? 'conflict' : !this.edits.length ? 'saved' : !online ? 'offline' : this.waiting()
     const says = {
       conflict: () => (asked.length > 1 ? `${asked.length} 处两边都改了` : `${clashName(nodes, asked[0]!)} 两边都改了`),
       offline: () => '未连接，改动已保留',
@@ -134,7 +154,13 @@ class Writer {
     }
   }
 
+  /** What saving is at while the page is connected. */
+  private waiting() {
+    return this.trouble ?? (this.edits.some((edit) => edit.refused !== undefined) ? 'failed' : 'saving')
+  }
+
   private publish() {
+    this.show()
     delete this.value
     keepCaret(() => {
       for (const notify of [...this.listeners]) notify()
@@ -151,16 +177,17 @@ class Writer {
     if (!this.listeners.size) return
     const { opened } = this.seen
     const { id, activeCut } = activeEpisode(this.snapshot().film)
-    if ((opened.episode ?? id) !== id || (opened.cuts[id] ?? activeCut) !== activeCut) this.show(id, activeCut)
+    if ((opened.episode ?? id) !== id || (opened.cuts[id] ?? activeCut) !== activeCut) this.turnTo(id, activeCut)
   }
 
-  private show(episode: string, cut: string) {
+  private turnTo(episode: string, cut: string) {
     this.store.set({ opened: { episode, cuts: { ...this.store.state.opened.cuts, [episode]: cut } } })
   }
 
   /** Goes on with what the page's copy of the project holds by now. */
   private readonly sync = () => {
-    if (!this.composing) this.takeIn()
+    if (this.composing) this.show()
+    else this.takeIn()
     if (this.edits.length > 0) void this.save()
   }
 
@@ -181,7 +208,67 @@ class Writer {
   }
 
   private lay() {
-    this.over = lay(this.edits, this.seen.doc.nodes, this.seen.rev)
+    this.dropDeleted()
+    this.over = lay(this.edits, this.records(), this.seen.rev)
+  }
+
+  /** Card `id` as the project has it, as far as that is taken in. */
+  private card(id: string): NodeRecord | undefined {
+    const node = this.seen.doc.nodes[id]
+    return node && (this.told.get(node) ?? node)
+  }
+
+  /** What the project has, with the parts of the cards that edits write as records of their own. */
+  private records(): Nodes {
+    const { nodes } = this.seen.doc
+    const cards = new Set(this.edits.flatMap(({ writes }) => [...writes.keys()].flatMap((id) => cardOf(id) ?? [])))
+    const parts = [...cards].flatMap((id) => Object.entries(partsOf(id, this.card(id)?.params ?? {})))
+    return parts.length ? { ...nodes, ...Object.fromEntries(parts.map(([id, params]) => [id, { params }])) } : nodes
+  }
+
+  /** The record `id` with the edits made on it. */
+  private now(id: string): Held {
+    const card = cardOf(id)
+    if (!card) return paramsOf(this.snapshot().nodes, id)
+    return this.over.get(id) ?? partsOf(card, this.card(card)?.params ?? {})[id]
+  }
+
+  /** Lets go of what waits of cards that are gone, whose words the person can still copy. */
+  private dropDeleted() {
+    const words: string[] = []
+    for (const { flight, writes } of this.edits)
+      for (const [id, { base, mine }] of writes) {
+        const card = cardOf(id)
+        if (!card || this.card(card)) continue
+        writes.delete(id)
+        if (!flight?.stored) words.push(...writtenIn(this.seen.doc.nodes, id, base, mine))
+      }
+    if (words.length) toast('卡片已删除，未保存的文字可在详情中复制', GIVEN_UP_MS, undefined, words.join('\n\n'))
+  }
+
+  /** Has the cards show the edits made on them, which all of the page reads from its copy of the project. */
+  private show() {
+    const { doc } = this.store.state
+    const made = Map.groupBy(this.over.keys(), (id) => cardOf(id) ?? '')
+    made.delete('')
+    const nodes = { ...doc.nodes }
+    for (const id of new Set([...this.shown, ...made.keys()])) {
+      const node = nodes[id]
+      if (!node) continue
+      const told = this.told.get(node) ?? node
+      const params = Object.assign({ ...told.params }, ...(made.get(id) ?? []).map((part) => this.over.get(part))) as NodeRecord['params']
+      if (equal(params, told.params)) nodes[id] = told
+      else if (told === node || !equal(params, node.params)) {
+        nodes[id] = { ...told, params }
+        this.told.set(nodes[id], told)
+      }
+    }
+    this.shown = [...made.keys()]
+    if (Object.keys(nodes).every((id) => nodes[id] === doc.nodes[id])) return
+    const shows = { ...doc, nodes }
+    // It came from here, so nothing in it is to be taken in.
+    if (this.seen === this.store.state) this.seen = { ...this.seen, doc: shows }
+    this.store.set({ doc: shows })
   }
 
   /** Whether text is being composed. A field that left the page meanwhile says no end to it. */
@@ -223,36 +310,53 @@ class Writer {
     if (typeof next === 'function') return this.change(next(this.snapshot().film))
     const { put, remove } = filmEdit(from.film, next, from.nodes, Date.now())
     const made = [...put, ...remove.map((id) => ({ id, params: undefined }))]
-    if (made.length && !this.take(made, from.nodes)) return false
+    if (made.length && !this.take(made.map(({ id, params }) => ({ id, on: shownIn(from.nodes, id, params), mine: params })))) return false
     const { id, activeCut } = activeEpisode(next)
-    if (id !== from.film.activeEpisode || activeCut !== from.film.episodes.find((e) => e.id === id)?.activeCut) this.show(id, activeCut)
+    if (id !== from.film.activeEpisode || activeCut !== from.film.episodes.find((e) => e.id === id)?.activeCut) this.turnTo(id, activeCut)
     return true
   }
 
-  /** Takes the records an edit made of those in `from`; whether it may. */
-  private take(made: { id: string; params: Held }[], from: Nodes): boolean {
+  /**
+   * Takes what people set on cards, each part one command saves as an edit of its own. A field sends its words as it is
+   * left, so none waits for the next key.
+   */
+  changeCards = (changes: readonly CardChange[]): boolean => {
+    const { nodes } = this.store.state.doc
+    const made = changes.flatMap(({ id, params, was }): Made[] => {
+      const now = { ...nodes[id]?.params, ...was }
+      const [on, mine] = [partsOf(id, now), partsOf(id, { ...now, ...params })]
+      return Object.keys(mine).flatMap((part) => (equal(on[part], mine[part]) ? [] : [{ id: part, on: on[part], mine: mine[part] }]))
+    })
+    return !made.length || this.take(made)
+  }
+
+  /** Takes the records an edit made; whether it may. */
+  private take(made: readonly Made[]): boolean {
     const { nodes, closed } = this.snapshot()
     if (!holds(this.store.state, 'edit') || made.some(({ id }) => closed.has(id))) return false
     this.refused = ''
     const writes: Edit['writes'] = new Map()
-    for (const { id, params } of made) {
-      const issues = params && filmRecords[filmPlace(id)!.type].safeParse(params).error?.issues
+    for (const { id, on, mine: params } of made) {
+      const place = filmPlace(id)
+      const issues = params && place && filmRecords[place.type].safeParse(params).error?.issues
       if (issues) {
         this.refused = issues[0]?.message ?? '请检查影片设置'
         this.publish()
         return false
       }
-      const base = shownIn(nodes, id, params)
-      // What came in since the page showed `from` stays.
-      const mine = nodes === from ? params : madeOn(id, shownIn(from, id, params), params, base)
-      writes.set(id, { base, mine, was: base })
+      // What came in since the page showed `on` stays. A field of a card is written in for long, so there others can have
+      // changed the same meanwhile, which the person is asked about.
+      const base = place ? shownIn(nodes, id, params) : on
+      writes.set(id, { base, mine: place ? madeOn(id, on, params, base) : params, was: base })
     }
     const now = Date.now()
-    const edit: Edit = { writes, due: now }
-    if (isTyping(edit)) Object.assign(edit, { since: now, due: now + PAUSE })
-    const last = join(this.edits, edit)
-    if (last) last.due = last.since === undefined ? now : Math.min(edit.due, last.since + LONGEST_PAUSE)
-    else this.edits.push(edit)
+    for (const [command, all] of Map.groupBy(writes, ([id]) => commandFor(id))) {
+      const edit: Edit = { writes: new Map(all), due: now }
+      if (command === 'film' && isTyping(edit)) Object.assign(edit, { since: now, due: now + PAUSE })
+      const last = join(this.edits, edit)
+      if (last) last.due = last.since === undefined ? now : Math.min(edit.due, last.since + LONGEST_PAUSE)
+      else this.edits.push(edit)
+    }
     this.lay()
     this.publish()
     void this.save()
@@ -271,11 +375,45 @@ class Writer {
   }
 
   /** What waits and why, as a message says it. */
-  private readonly left = (): string | undefined => {
+  private readonly left = (): string | undefined => this.why(this.edits.flatMap(({ writes }) => [...writes.keys()]))
+
+  private why(ids: readonly string[]): string | undefined {
+    if (!ids.length) return undefined
+    const { nodes, asked } = this.snapshot()
+    const isAsked = asked.some(({ id }) => ids.includes(id))
+    const why = { offline: '未连接', failed: '保存失败', saving: '正在保存' }[this.seen.online ? this.waiting() : 'offline']
+    return `${listed(nodes, ids)}：${isAsked ? '两边都改了' : why}`
+  }
+
+  /** The same of cards `ids` alone, and of those with a line into them, whose words a run of them takes. */
+  leftOf = (ids: readonly string[]): string | undefined => {
     if (!this.edits.length) return undefined
-    const { nodes, status } = this.snapshot()
-    const why = { offline: '未连接', conflict: '两边都改了', failed: '保存失败', saving: '正在保存', saved: '' }[status]
-    return `${listed(nodes, [...new Set(this.edits.flatMap(({ writes }) => [...writes.keys()]))])}：${why}`
+    const feeds = Object.values(this.seen.doc.edges).flatMap(({ from, to }) => (ids.includes(to.node) ? [from.node] : []))
+    const read = new Set([...ids, ...feeds])
+    return this.why(this.edits.flatMap(({ writes }) => [...writes.keys()].filter((id) => read.has(cardOf(id) ?? ''))))
+  }
+
+  private readonly keep = () => {
+    if (!this.edits.length) return
+    const edits = this.edits.map(({ writes, met: _met, clashes: _clashes, ...edit }) => ({ ...edit, writes: [...writes] }))
+    const kept: Kept = { by: personOf(this.seen), documentId: this.seen.documentId, edits }
+    sessionStorage.setItem(projectKey('unsaved', this.seen), JSON.stringify(kept))
+  }
+
+  /** Goes on with what the page before this one kept. */
+  resume() {
+    const key = projectKey('unsaved', this.seen)
+    const kept = JSON.parse(sessionStorage.getItem(key) ?? 'null') as Kept | null
+    if (kept?.by !== personOf(this.seen)) return
+    sessionStorage.removeItem(key)
+    for (const { writes, ...edit } of kept.edits) {
+      if (edit.flight && kept.documentId !== this.seen.documentId) edit.flight.over = true
+      this.edits.push({ ...edit, writes: new Map(writes) })
+    }
+    this.hurry()
+    this.lay()
+    this.publish()
+    void this.save()
   }
 
   private save(): Promise<void> {
@@ -324,12 +462,13 @@ class Writer {
     const flight = (edit.flight ??= { id: randomId(), baseRev: rev })
     if (!again) for (const write of edit.writes.values()) write.sent = write.next
     const answer = await noteSending(
-      api
-        .execute({ command: 'film.save', args: { ...edit.goes! }, id: flight.id, baseRev: flight.baseRev, documentId })
-        .catch((error: unknown) => {
-          console.warn('[film] no answer to a save:', error)
-          return { ok: false, code: 'lost', rev: -1 } as const
-        }),
+      api.execute({ ...commandOf(edit.goes!), id: flight.id, baseRev: flight.baseRev, documentId }).catch((error: unknown) => {
+        // Refused before any command ran, as a recipe is whose file the project does not have.
+        if (error instanceof KernelError && error.code === 'invalid')
+          return { ok: false, code: 'failed', message: error.message, rev: -1 } as const
+        console.warn('[film] no answer to a save:', error)
+        return { ok: false, code: 'lost', rev: -1 } as const
+      }),
     )
     // Nobody remembers what came of it any more: the document tells, once the page has it as it is by now.
     const isOver = !answer.ok && answer.code === 'forgotten' && (await this.store.received(documentId, answer.rev))
@@ -352,6 +491,11 @@ class Writer {
       const due = after(this.failed++)
       for (const edit of this.edits) edit.due = due
       if (answer.code !== 'stale') this.trouble = answer.code === 'lost' ? 'offline' : 'failed'
+    } else if (answer.code !== 'declined' && [...edit.writes.keys()].every((id) => cardOf(id))) {
+      // It would answer the same again: the card shows what the project has, and its words can still be copied.
+      this.edits.splice(this.edits.indexOf(edit), 1)
+      const words = [...edit.writes].flatMap(([id, { base, mine }]) => writtenIn(this.seen.doc.nodes, id, base, mine))
+      if (edit.writes.size) toast(explain(answer), GIVEN_UP_MS, undefined, words.join('\n\n') || undefined)
     } else {
       // The project does not take this one, which is no reason to keep the others.
       delete edit.flight
@@ -370,15 +514,14 @@ class Writer {
    * question did not show. What one gives up can be brought back for a while.
    */
   answer = (whose: 'mine' | 'theirs', asked: readonly Asked[]) => {
-    const { nodes: before, asked: now } = this.snapshot()
-    const ids = [...this.over.keys()]
+    const { asked: now } = this.snapshot()
+    const before = [...this.over.keys()].map((id) => [id, this.now(id)] as const)
     const still = asked.filter((one) => now.some((other) => equal(one, other)))
-    this.over = settle(this.edits, this.seen.doc.nodes, this.seen.rev, still, whose)
+    this.over = settle(this.edits, this.records(), this.seen.rev, still, whose)
     this.publish()
     void this.save()
-    const { nodes } = this.snapshot()
-    const given = ids.map((id) => ({ id, params: paramsOf(before, id) })).filter(({ id, params }) => !equal(params, paramsOf(nodes, id)))
-    if (whose === 'theirs' && given.length) toast('已改用对方的', GIVEN_UP_MS, { label: '撤销', run: () => void this.take(given, nodes) })
+    const given = before.map(([id, mine]) => ({ id, on: this.now(id), mine })).filter(({ on, mine }) => !equal(on, mine))
+    if (whose === 'theirs' && given.length) toast('已改用对方的', GIVEN_UP_MS, { label: '撤销', run: () => void this.take(given) })
   }
 
   /** Opens the episode `id` on this page, making it first when it is given a name; resolves with whether it is open. */
@@ -403,6 +546,28 @@ function writerOf(store: Store): Writer {
   writers.set(store, writer)
   return writer
 }
+
+/** Has the page go on with the edits the one before it could not save. */
+export const resumeEdits = (store: Store): void => writerOf(store).resume()
+
+/** Sets params of cards, which show at once and are saved as soon as they can be; whether the person may. */
+export const changeCards = (store: Store, changes: readonly CardChange[]): boolean => writerOf(store).changeCards(changes)
+
+/** Resolves once the project has cards `ids`, and what feeds them, as the page shows them: the kernel answers by what it has. */
+export async function cardsSaved(store: Store, ids: readonly string[]): Promise<void> {
+  const writer = writers.get(store)
+  if (!writer?.leftOf(ids)) return
+  await new Promise<void>((resolve) => {
+    const stop = writer.subscribe(() => {
+      if (writer.leftOf(ids)) return
+      stop()
+      resolve()
+    })
+  })
+}
+
+/** What people set on cards `ids`, or on those that feed them, that the project does not have yet, with why. */
+export const leftOfCards = (store: Store, ids: readonly string[]): string | undefined => writers.get(store)?.leftOf(ids)
 
 export function useFilm(store: Store) {
   const writer = writerOf(store)

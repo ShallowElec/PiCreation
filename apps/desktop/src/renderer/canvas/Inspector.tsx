@@ -379,7 +379,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
     <Panel
       store={store}
       icon={video ? <Film /> : <Picture />}
-      name={<Rename name={p.name} mayEdit={mayEdit} rename={(name) => void act.rename(id, name)} />}
+      name={<Rename name={p.name} mayEdit={mayEdit} rename={(name) => act.rename(store, id, name)} />}
       deselect={deselect}
       foot={foot}
     >
@@ -645,7 +645,7 @@ function RecipeSections({
   // The model chooser, open while a port the model cannot take asks for another model (chooseModel).
   const modelChosen = useStore(store, (s) => s.choosingModel === id)
   const choosingModel = [modelChosen, (open: boolean) => store.set({ choosingModel: open ? id : null })] as const
-  const set = (patch: Partial<Recipe>) => void act.setRecipe(store, id, patch)
+  const set = (patch: Partial<Recipe>, was?: Partial<Recipe>) => act.setRecipe(store, id, patch, was)
   const fit = (patch: Partial<Recipe>) => set(fitChange(recipe, patch, backend))
   // A run refused for a model picked in 对比 flashes 对比, whose menu marks the model.
   const refused = useRefusedPick(store, id, others)
@@ -677,12 +677,7 @@ function RecipeSections({
   const own = (
     <>
       <PromptField store={store} id={id} recipe={recipe} asked {...(go ? { run: go } : {})} />
-      <Triggers
-        words={recipeTriggers(offers.loras, library, recipe.loras)}
-        prompt={text}
-        latestPrompt={() => act.latestPrompt(store, id)}
-        setPrompt={(prompt) => set({ prompt })}
-      />
+      <Triggers words={recipeTriggers(offers.loras, library, recipe.loras)} prompt={text} setPrompt={(prompt) => set({ prompt })} />
     </>
   )
   return (
@@ -694,7 +689,7 @@ function RecipeSections({
               <PromptWith
                 store={store}
                 target={id}
-                onMode={locked ? undefined : (mode) => void act.joinText(id, mode)}
+                onMode={locked ? undefined : (mode) => act.joinText(store, id, mode)}
                 from={source.edge.from.node}
                 mode={source.mode}
                 prompt={text}
@@ -713,7 +708,7 @@ function RecipeSections({
                 className="card2d-field"
                 value={recipe.negative}
                 placeholder="例如：文字、水印"
-                onCommit={(negative) => set({ negative })}
+                onCommit={(negative, was) => set({ negative }, { negative: was })}
               />,
             )}
         </Section>
@@ -882,7 +877,7 @@ function FocusInspector({ store, id, card, deselect }: Props & { id: string; car
         <Panel
           store={store}
           icon={<TextGlyph />}
-          name={<Rename name={text.name} mayEdit={mayEdit} rename={(name) => void act.rename(card.from, name)} />}
+          name={<Rename name={text.name} mayEdit={mayEdit} rename={(name) => act.rename(store, card.from, name)} />}
           deselect={deselect}
           foot={
             mayEdit && (
@@ -894,7 +889,7 @@ function FocusInspector({ store, id, card, deselect }: Props & { id: string; car
           }
         >
           <Section store={store} name="提示词片段" locked={!mayEdit}>
-            <Text value={text.text} placeholder="写一段提示词" onCommit={(words) => void act.setText(store, card.from, words)} />
+            <Text value={text.text} placeholder="写一段提示词" onCommit={(words, was) => act.setText(store, card.from, words, was)} />
           </Section>
         </Panel>
       )
@@ -1139,7 +1134,7 @@ function UseSettings({ store, id, made, used }: { store: Store; id: string; made
       }
       onClick={() => {
         used?.()
-        void act.setRecipe(store, id, patch)
+        act.setRecipe(store, id, patch)
       }}
     >
       <Copy />
@@ -1168,7 +1163,7 @@ function StepSection({ store, id, step, deselect, editStep }: Props & { id: stri
             checked={on}
             label="启用这一步"
             onChange={(checked) =>
-              void act.setSteps(
+              act.setSteps(
                 store,
                 id,
                 p.steps.map((s) => (s.id === step ? { ...s, on: checked } : s)),
@@ -1241,7 +1236,7 @@ function SharedFields({
   const shared = same((r) => r.model)
   const model = shared ? backend.models.find((m) => m.id === first.model) : undefined
   const set = (patch: Partial<Recipe>) =>
-    void act.setRecipes(
+    act.setRecipes(
       store,
       recipes.map(({ id, recipe }) => ({ id, recipe: fitChange(recipe, patch, backend) })),
     )
@@ -1322,7 +1317,7 @@ function FrameInspector({ store, frame, deselect, actions }: Props & { frame: Ex
     <Panel
       store={store}
       icon={<Frame />}
-      name={<Rename name={frame.name} mayEdit={mayEdit} rename={(name) => void act.setFrame(frame.id, { name })} />}
+      name={<Rename name={frame.name} mayEdit={mayEdit} rename={(name) => act.setFrame(store, frame.id, { name })} />}
       mark={<CountBadge count={frame.members.length} />}
       deselect={deselect}
       foot={mayRun && frame.members.length > 0 && <RunAll store={store} ids={frame.members} actions={actions} />}

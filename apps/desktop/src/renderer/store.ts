@@ -740,7 +740,7 @@ const startKey = (dir: string) => `picreation.start.${dir}`
 type VisitStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
 /** Whose what a window keeps is: on a server someone else may sign in here next. */
-const personOf = ({ principal }: State) => principal.account ?? principal.id
+export const personOf = ({ principal }: Pick<State, 'principal'>) => principal.account ?? principal.id
 
 /**
  * Takes what `storage` kept of how the person started the open project, then keeps it there as it changes: what they

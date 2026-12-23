@@ -144,20 +144,21 @@ function openInEngine(store: Store, id: string, recipe: Recipe): CardAction | nu
   const standing = page ? null : placeBlocker(info, envs, recipe.model, b.id)
   const state = page?.state ?? (standing?.refused ? 'invalidKey' : standing && NOT_OPEN[standing.state])
   const why = page?.why ?? standing?.why
-  const open = () =>
-    void api.engineEdit(id).then(({ url }) => {
-      const refused = pageBlocked(b, url, server)
-      if (refused) return void toast(blockedTip(refused.state, refused.why))
-      window.open(url, '_blank', 'noopener')
-      toast(`已在 ${engine} 中打开`)
-    }, act.failed)
+  const open = async () => {
+    if (!(await act.written(store, [id], '打开'))) return
+    const { url } = await api.engineEdit(id)
+    const refused = pageBlocked(b, url, server)
+    if (refused) return void toast(blockedTip(refused.state, refused.why))
+    window.open(url, '_blank', 'noopener')
+    toast(`已在 ${engine} 中打开`)
+  }
   return {
     id: 'openInEngine',
     label: `在 ${engine} 中打开`,
     group: 'export',
     icon: <icon.ExternalLink />,
     ...(state ? { disabled: blockedTip(state, why), badge: BLOCKED[state] } : {}),
-    run: open,
+    run: () => void open().catch(act.failed),
   }
 }
 
@@ -242,7 +243,7 @@ export function cardActions(
         about: '只运行待更新的编辑步骤',
         icon: <icon.Play playing={false} />,
         bar: true,
-        run: () => void act.runSteps(first),
+        run: () => void act.runSteps(store, first),
       },
     one &&
       mayEdit &&

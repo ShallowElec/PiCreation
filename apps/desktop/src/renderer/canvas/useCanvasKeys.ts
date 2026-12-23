@@ -343,7 +343,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       library: () => goTo(store, { home: true }),
       settings: () => openPlace(store, 'settings'),
     },
-    runCommand: act.runPluginCommand,
+    runCommand: (id) => void act.runPluginCommand(id),
     // A tool merely in hand is part of the step chosen in the editor, not a level of its own: Escape leaves the editor.
     dropTool: cancelGesture,
     closeDepth: () => view.closeDepth(),

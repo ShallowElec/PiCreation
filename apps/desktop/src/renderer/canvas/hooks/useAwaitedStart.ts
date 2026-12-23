@@ -29,8 +29,7 @@ export function useAwaitedStart(store: Store, run: (id: string) => void): void {
         // As its draft would: its own old length is not that of its shot.
         const { [waiting]: _own, ...nodes } = doc.nodes
         const recipe = act.startedAgain(p.recipe, fitted, (r) => shotRecipe({ ...doc, nodes }, p.shotId, r, backend))
-        await act.setRecipes(store, [{ id: waiting, recipe }])
-        await store.caughtUp()
+        act.setRecipes(store, [{ id: waiting, recipe }])
       }
       run(waiting)
     })()

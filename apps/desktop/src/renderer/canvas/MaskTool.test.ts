@@ -4,7 +4,7 @@ import type { Step } from '@picreation/kernel/shared/steps'
 import { createElement, Fragment } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
-import { mount } from '../fakeDom'
+import { commandsOf, mount } from '../fakeDom'
 import { Store } from '../store'
 import { EditBar, EditTool } from './EditLayer'
 import { cancelGesture } from './gesture'
@@ -13,10 +13,11 @@ import { MaskPanel, MaskTool, mergeObject, polygonMask, resizeBrush } from './Ma
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
+vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
 
 const path = (...xy: number[]) => Array.from({ length: xy.length / 2 }, (_, i) => ({ x: xy[2 * i]!, y: xy[2 * i + 1]! }))
 
@@ -147,11 +148,9 @@ it.each([
   // The kernel's word of another change to the step, made while the mask was on its way to the project.
   await page.settle(() => store.set({ doc: doc({ area: null, count: 4 }) }))
   await page.settle(() => stored(mask))
-  expect(execute).toHaveBeenCalledExactlyOnceWith({
-    command: 'image.setSteps',
-    args: { id: 'p', steps: [{ ...step, settings: { area: mask, count: 4 } }] },
-    baseRev: 0,
-  })
+  expect(commandsOf(execute)).toEqual([
+    { command: 'image.setSteps', args: { id: 'p', steps: [{ ...step, settings: { area: mask, count: 4 } }] } },
+  ])
 })
 
 afterEach(() => vi.restoreAllMocks())

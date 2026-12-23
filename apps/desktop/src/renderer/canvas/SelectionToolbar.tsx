@@ -96,7 +96,7 @@ export function MoreMenu({
               label={command.data.title}
               onPick={() => {
                 close()
-                act.runPluginCommand(contributionId(command))
+                void act.runPluginCommand(contributionId(command))
               }}
             />
           ))}

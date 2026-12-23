@@ -2,6 +2,7 @@ import { ASK_OWNER, SIGNED_OUT } from '@picreation/kernel/shared/gateway'
 import type { ReactNode } from 'react'
 import type { SignedOutFor } from '../bridge'
 import { signOut } from '../shell'
+import { reopen } from '../unsaved'
 
 /**
  * The page's link to its kernel when it is not whole, at the top of the page: lost while the page tries again, with
@@ -13,7 +14,7 @@ export function ConnectionNotice({ online, paused, reconnect }: { online: boolea
     return (
       <p className="offline" role="alert">
         这个项目已暂停
-        <button type="button" onClick={() => location.reload()}>
+        <button type="button" onClick={reopen}>
           重新打开
         </button>
       </p>

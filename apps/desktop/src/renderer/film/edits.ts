@@ -1,6 +1,7 @@
 /**
- * The edits of a film that wait to be saved. Each holds what it was made of and what it became, record by record, so
- * that it is a change and no copy: it can be made anew on whatever the project holds by now.
+ * The edits of a film and of cards that wait to be saved. Each holds what it was made of and what it became, record by
+ * record, so that it is a change and no copy: it can be made anew on whatever the project holds by now. The parts of a
+ * card are records like those of a film (`actions/cards.ts`).
  */
 import { equal, isItems, isPlainObject, merge, origin, stretches, type Clash, type NodeRecord } from '@picreation/core'
 import {
@@ -13,6 +14,7 @@ import {
   shownRecord,
   type FilmEdit,
 } from '@picreation/kernel/shared/film'
+import { CARD_PROSE, cardOf, changesOf, named, unnamed } from '../actions/cards'
 
 /** What a record holds; undefined where there is no such record. */
 export type Held = Record<string, unknown> | undefined
@@ -25,13 +27,15 @@ export const shownIn = (nodes: Nodes, id: string, like: Held): Held => paramsOf(
 /** The nodes that stand for records not stored yet, one for each version, so that `readFilm` checks each once. */
 const made = new WeakMap<object, object>()
 
-/** `nodes` with `records` in place of theirs. */
+/** `nodes` with those of `records` that are of a film in place of theirs. */
 export function withRecords(nodes: Nodes, records: ReadonlyMap<string, Held>): Nodes {
   const all: Record<string, unknown> = { ...nodes }
   for (const [id, params] of records) {
+    const place = filmPlace(id)
+    if (!place) continue
     if (!params) delete all[id]
     else {
-      const node = made.get(params) ?? { id, type: filmPlace(id)!.type, params }
+      const node = made.get(params) ?? { id, type: place.type, params }
       made.set(params, node)
       all[id] = node
     }
@@ -40,7 +44,7 @@ export function withRecords(nodes: Nodes, records: ReadonlyMap<string, Held>): N
 }
 
 /** What an edit made of one record. */
-interface Write {
+export interface Write {
   /** The record without the edit. */
   base: Held
   mine: Held
@@ -116,7 +120,15 @@ type Answer<T = Asked> = (clash: T) => 'mine' | 'theirs' | undefined
 function place(id: string, on: Held, mine: Held, theirs: Held, answer: Answer<Clash> = () => undefined, touching = false): Placed {
   if (equal(theirs, on)) return { shown: mine, held: mine, base: theirs, goes: mine, clashes: [], waits: false }
   if (equal(mine, on)) return { shown: theirs, held: theirs, base: theirs, goes: mine, clashes: [], waits: false }
-  const { type } = filmPlace(id)!
+  const type = filmPlace(id)?.type
+  if (!type) {
+    const [was, my, their] = [on, mine, theirs].map(unnamed)
+    if (was !== on || my !== mine || their !== theirs) {
+      const placed = place(id, was, my, their, answer, touching)
+      const [shown, held, base, goes] = [placed.shown, placed.held, placed.base, placed.goes].map(named)
+      return { ...placed, shown, held, base, goes }
+    }
+  }
   const whole = (): Placed => {
     const clash = { path: [], field: '', base: on, mine, theirs }
     const said = answer(clash)
@@ -127,7 +139,7 @@ function place(id: string, on: Held, mine: Held, theirs: Held, answer: Answer<Cl
   const rates = new Set([on, mine, theirs].flatMap((params) => params?.['fps'] ?? []))
   if (rates.size > 1 && counts(on, mine) && counts(on, theirs)) return whole()
   const [was, my, their] = type === 'cut' && rates.size === 1 ? alike(on, mine, theirs) : [on, mine, theirs]
-  const how = { prose: filmProse[type] ?? [], touching }
+  const how = { prose: type ? (filmProse[type] ?? []) : CARD_PROSE, touching }
   const clashes: Clash[] = []
   const beside = (side: 'mine' | 'theirs') =>
     merge(was, my, their, {
@@ -140,13 +152,15 @@ function place(id: string, on: Held, mine: Held, theirs: Held, answer: Answer<Cl
     }) as Held
   const shown = beside('mine')
   const held = clashes.length > 0 ? beside('theirs') : shown
-  const fits = (params: Held) => params === undefined || filmRecords[type].safeParse(params).success
+  const fits = (params: Held) => !params || !type || filmRecords[type].safeParse(params).success
   if (clashes.some(({ path }) => path.length === 0) || !fits(shown) || !fits(held)) return whole()
   if (clashes.length === 0) return { shown, held, base: theirs, goes: my, clashes, waits: false }
   const base = merge(was, my, their, { ...how, leave: true, clash: (clash) => (answer(clash) ? clash.theirs : clash.base) }) as Held
   const goes = merge(was, their, my, { ...how, leave: true, clash: (clash) => clash.base }) as Held
-  // What one edit does to a cut belongs together: with half of a split saved, it would show the same picture twice.
-  return { shown, held, base, goes, clashes, waits: type === 'cut' && clashes.some(({ field }) => !how.prose.includes(field)) }
+  // What one edit does to a cut belongs together: with half of a split saved, it would show the same picture twice. So
+  // does what it sets on a card: a model comes with the size and the values it takes.
+  const isOne = type === 'cut' || !type
+  return { shown, held, base, goes, clashes, waits: isOne && clashes.some(({ field }) => !how.prose.includes(field)) }
 }
 
 /** Three versions of a cut with every start nobody moved said one way, whichever clip each of them says it by. */
@@ -244,9 +258,10 @@ function layOnce(edits: Edit[], nodes: Nodes, rev: number, answer: Answer = () =
   /** What the project has where `writes` are the first to change it. */
   const first = (id: string, writes: Edit['writes']): Held => {
     const { base, mine } = writes.get(id)!
-    if (nodes[id] || !base || !mine) return paramsOf(nodes, id)
+    const place = filmPlace(id)
+    if (nodes[id] || !base || !mine || !place) return paramsOf(nodes, id)
     // What was changed is not stored: the film shows it by itself, as before it ever was, or it went with its episode.
-    const { episode } = filmPlace(id)!
+    const { episode } = place
     const itself = shownIn(withRecords(nodes, shown), id, mine)
     const isThere = (film: Nodes) => readFilm(film).film.episodes.some((e) => e.id === episode)
     return !episode || writes.get(filmId('episode', episode))?.mine || isThere(nodes) || equal(base, itself) ? itself : undefined
@@ -300,7 +315,7 @@ function layOnce(edits: Edit[], nodes: Nodes, rev: number, answer: Answer = () =
         saved.set(id, to)
         // An edit can leave a record as it is shown and yet have it stored, as another cut does the first one.
         if (equal(from, to) && (nodes[id] || !to)) continue
-        if (to) edit.goes.put.push({ id, params: to })
+        if (to) edit.goes.put.push({ id, params: from && cardOf(id) ? changesOf(from, to) : to })
         else edit.goes.remove.push(id)
       }
     }

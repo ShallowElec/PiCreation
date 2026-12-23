@@ -346,17 +346,16 @@ export function recipeStop(state: Reads, recipe: Recipe, made?: Provenance): Pla
 
 /**
  * Whether picture `id` has no words to be made from: it runs with words (`wordsTaken`), and its prompt joined with those
- * of the text that feeds it, as last written (`latestPrompt`, `latestText`: a field left a moment ago has sent them but
- * the document may not show them yet), is blank. The kernel refuses such a run (`runBlocker` of the document), so it is
- * stopped before it is queued to fail.
+ * of the text that feeds it is blank. The kernel refuses such a run (`runBlocker` of the document), so it is stopped
+ * before it is queued to fail.
  */
 function wordless(store: Store, id: string): boolean {
   const { doc, backend } = store.state
   const recipe = readImage(doc.nodes[id])?.recipe
   if (!recipe || !wordsTaken(doc, id, recipe, backend)) return false
   const source = promptSource(doc, id)
-  const own = act.latestPrompt(store, id)
-  return !(source ? composePrompt(own, act.latestText(store, source.edge.from.node), source.mode) : own).trim()
+  const own = promptOf(doc, id).text
+  return !(source ? composePrompt(own, source.text.text, source.mode) : own).trim()
 }
 
 /** Input conflict or missing required input for `recipe` on a known model; null when the model is absent or inputs fit. */
@@ -561,9 +560,10 @@ export function PromptField({
   }, [asking, store])
   const text = useStore(store, (s) => promptOf(s.doc, id, recipe).text)
   const shot = useStore(store, (s) => promptOf(s.doc, id, { ...recipe, prompt: '' }).text)
-  // What was typed last, so the line shows it in the moment between leaving the field and the document having it.
   const [typed, setTyped] = useState(text)
   useEffect(() => setTyped(text), [text])
+  /** The picture's own prompt as the person began to write: none while it follows its shot. */
+  const began = useRef<string>(undefined)
   const editing = useRef<State['promptDraft']>(null)
   useEffect(
     () => () => {
@@ -572,20 +572,17 @@ export function PromptField({
     [store, id, text],
   )
   const change = (written: string) => {
+    began.current ??= recipe.prompt
     const next = written.trim() ? written : shot
     if (line) setTyped(next)
     if (!promptSource(store.state.doc, id)) return
     editing.current = next === text ? null : { id, text: next }
     store.set({ promptDraft: editing.current })
   }
-  const commit = async (prompt: string) => {
-    const draft = editing.current
-    await act.setRecipe(store, id, { prompt })
-    if (draft) {
-      await store.caughtUp()
-      // A rejected edit never changes the prompt. Do not present it as the next run's.
-      if (draft === store.state.promptDraft) store.set({ promptDraft: null })
-    }
+  const commit = (prompt: string) => {
+    act.setRecipe(store, id, { prompt }, { prompt: began.current ?? recipe.prompt })
+    began.current = undefined
+    if (editing.current && editing.current === store.state.promptDraft) store.set({ promptDraft: null })
   }
   // A textarea scrolls its own padding, so a field that shows a set number of lines takes its padding from this wrapper
   // instead, which leaves no part of the next line showing under the last.
@@ -594,12 +591,11 @@ export function PromptField({
       <Text
         className="card2d-field"
         value={text}
-        blank={shot}
         focus={asking}
         placeholder="描述你想要的画面，回车生成"
-        onCommit={(prompt) => void commit(prompt)}
+        onCommit={commit}
         onDraft={change}
-        onSubmit={(prompt) => void act.setRecipe(store, id, { prompt }).then(run)}
+        onSubmit={() => run?.()}
         onEscape={() => (document.activeElement as HTMLElement | null)?.blur()}
       />
       {/* A textarea cannot end a line with an ellipsis, so the line at rest is drawn over it; a click goes through. */}
@@ -614,7 +610,7 @@ export function PromptField({
           className="prompt-restore"
           aria-label="恢复为分镜文字"
           data-tip={line ? '恢复为分镜文字' : undefined}
-          onClick={() => void act.setRecipe(store, id, { prompt: '' })}
+          onClick={() => act.setRecipe(store, id, { prompt: '' })}
         >
           <Undo />
           {!line && '恢复为分镜文字'}
@@ -1569,7 +1565,7 @@ export function LacksMenu({
         state={needs}
         shown={shown}
         pictures={() => [id]}
-        onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))}
+        onUse={() => needs.fill && act.setRecipe(store, id, needs.fill)}
       />
     )
   )
@@ -1641,7 +1637,7 @@ export function RunSummary({
           state={needs}
           shown={needing}
           pictures={() => [id]}
-          onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))}
+          onUse={() => needs.fill && act.setRecipe(store, id, needs.fill)}
         />
       )}
       <BudgetLeft store={store} />
@@ -1827,7 +1823,7 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
             state={{ needs }}
             shown={[needing[0] && !declined && !starts, needing[1]]}
             pictures={(need) => lacking.filter((l) => l.needs.some((n) => JSON.stringify(n) === JSON.stringify(need))).map((l) => l.id)}
-            onUse={() => void act.setRecipes(store, fills)}
+            onUse={() => act.setRecipes(store, fills)}
           />
         )}
         <BudgetLeft store={store} />
@@ -1960,7 +1956,7 @@ function RunButton({
           state={needs}
           shown={shown}
           pictures={() => [id]}
-          onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))}
+          onUse={() => needs.fill && act.setRecipe(store, id, needs.fill)}
         />
       )}
       {declined && model !== undefined && <DeclinedMenu store={store} anchor={at} shown={shown} rows={[{ model, ids: [id] }]} />}
@@ -2267,7 +2263,7 @@ export const cancelLabel = (run: RunState | undefined): string =>
  */
 export function BusyRun({ store, id, run, actions }: { store: Store; id: string; run: RunState | undefined; actions: CardActions }) {
   const held = useStore(store, (s) => run !== undefined && mayContinue(s, run))
-  const go = () => void api.continueRuns([id]).catch(act.failed)
+  const go = () => void act.continueRuns(store, [id])
   if (held)
     return (
       <span className="card2d-go">

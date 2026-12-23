@@ -1,5 +1,6 @@
 import { emptyEpisode, filmEdit, filmPlace, readFilm, type Film } from '@picreation/kernel/shared/film'
 import { emptyCut, type FilmClip } from '@picreation/kernel/shared/timeline'
+import type { BackendInfo } from '@picreation/kernel/shared/api'
 import { expect, it } from 'vitest'
 import { clashName, clashValue } from './names'
 
@@ -20,6 +21,7 @@ const clip: FilmClip = {
   volume: 1,
 }
 const { film } = readFilm({})
+const backend = { models: [{ id: 'm', name: 'SDXL' }] } as unknown as BackendInfo
 const episode = {
   ...emptyEpisode('episode-1', '第 1 集'),
   story: { title: '', script: '海面很静。', shots: [shot('s1'), shot('s2', '7')] },
@@ -27,7 +29,7 @@ const episode = {
 }
 const nodesOf = (stored: Film) =>
   Object.fromEntries(filmEdit(film, stored, {}, 1).put.map(({ id, params }) => [id, { id, type: filmPlace(id)!.type, params }]))
-const nodes = nodesOf({ ...film, episodes: [episode] })
+const nodes = { ...nodesOf({ ...film, episodes: [episode] }), p: { id: 'p', type: 'image', params: { name: '海边' } } }
 const [story, cut] = ['story/episode-1', 'cut/episode-1/cut-1']
 
 it.each<[string, path: string[], mine: unknown, theirs: unknown, [name: string, mine: string, theirs: string], base?: unknown]>([
@@ -43,9 +45,12 @@ it.each<[string, path: string[], mine: unknown, theirs: unknown, [name: string, 
   [cut, ['clips', 'c1', 'transition'], 'fade', 'dissolve', ['剪辑「预告片」的片段「海面」的转场', '淡入淡出', '叠化']],
   [cut, ['captions', 'k1', 'start'], ['c1', 5], ['c1', 9], ['剪辑「预告片」的字幕「雾来了」的开始', '5 帧', '9 帧']],
   [cut, ['muted'], ['dialogue', 'music'], [], ['剪辑「预告片」的轨道静音', '对白、音乐', '空']],
+  ['p#recipe', ['recipe', 'prompt'], '海面起雾', '', ['「海边」的提示词', '海面起雾', '空']],
+  ['p#recipe', ['recipe', 'model'], 'm', '', ['「海边」的模型', 'SDXL', '空']],
+  ['p#rest', ['text'], '水彩', '油画', ['「海边」的文字', '水彩', '油画']],
 ])('says of %s %j what both changed and to what', (id, path, mine, theirs, said, base) => {
   const asked = { id, clash: { path, field: path.filter((_, i) => i % 2 === 0).join('.'), base, mine, theirs } }
-  expect([clashName(nodes, asked), clashValue(nodes, asked, 'mine'), clashValue(nodes, asked, 'theirs')]).toEqual(said)
+  expect([clashName(nodes, asked), clashValue(nodes, asked, 'mine', backend), clashValue(nodes, asked, 'theirs', backend)]).toEqual(said)
 })
 
 it('says the episode too where there are several', () => {

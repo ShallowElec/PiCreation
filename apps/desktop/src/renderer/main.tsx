@@ -19,6 +19,7 @@ import { keepDrafts } from './canvas/hooks/useDraft'
 import { ExportRecord } from './film/ExportDialog'
 import { followExports } from './film/exports'
 import { FilmWorkspace } from './film/FilmWorkspace'
+import { resumeEdits } from './film/project'
 import { SaveProblem } from './film/SaveProblem'
 import { reconnect } from './bridge'
 import { ConnectionNotice, ProjectClosed, SignedOut, StartFailed } from './chrome/ConnectionNotice'
@@ -107,6 +108,7 @@ store.set({ quietSample: imported?.sample === true })
 // leads to opens on it.
 logFrom(store)
 saveBeforeLeaving(store)
+resumeEdits(store)
 keepDrafts(store)
 followExports(store, localStorage)
 hearExports()

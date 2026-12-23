@@ -33,6 +33,7 @@ const onWindow = vi.hoisted(() => {
   vi.stubGlobal('HTMLElement', class {})
   return heard
 })
+vi.mock(import('../../unsaved'), async (original) => (await import('../../fakeUnsaved')).forgetful(await original()))
 
 vi.mock(import('../../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
 
@@ -62,6 +63,8 @@ const storeOf = (nodes: Record<string, NodeRecord>) => {
     runs: [],
     backend: { models: [], samplers: [], schedulers: [], controls: [] },
     settings: { model: '', tier: '', width: 1024, height: 1024, count: 1 },
+    project: { dir: '/projects/sea' },
+    principal: { scopes: ['view', 'edit', 'run'] },
   }
   return new Store(session as unknown as Session, { state: 'idle' })
 }
@@ -382,19 +385,16 @@ it('a draft waiting on a start, left by a click elsewhere, leaves it to the pict
     models: { models: [] } as never,
     plugins: { plugins: [] } as never,
   })
-  // The kernel makes the picture and changes its recipe, which the page's copy then shows.
+  let rev = store.state.rev
+  // The kernel makes the picture and changes its recipe, which it tells the page.
   vi.spyOn(api, 'execute').mockImplementation(async ({ command, args }) => {
-    const { doc } = store.state
-    if (command === 'node.create') {
-      const { position, params } = args as Pick<NodeRecord, 'position' | 'params'>
-      store.set({ doc: { ...doc, nodes: { a: { id: 'a', type: IMAGE, position, params } } } })
-      return { ok: true, rev: 1, result: { id: 'a' } }
-    }
-    const [{ recipe }] = (args as { items: [{ recipe: Partial<Recipe> }] }).items
-    const node = doc.nodes.a!
-    const params = node.params as ImageParams
-    store.set({ doc: { ...doc, nodes: { a: { ...node, params: { ...params, recipe: { ...params.recipe!, ...recipe } } } } } })
-    return { ok: true, rev: 1, result: null }
+    const made = args as Pick<NodeRecord, 'position' | 'params'>
+    const { params } = store.state.doc.nodes.a ?? made
+    const recipe = { ...(params as ImageParams).recipe, ...(args as { recipe?: Partial<Recipe> }).recipe } as Recipe
+    const after: NodeRecord = { id: 'a', type: IMAGE, position: { x: 0, y: 0 }, params: { ...params, recipe } }
+    rev += 1
+    store.update({ broadcast: { rev, actor: 'user', command, changes: [{ table: 'nodes', id: 'a', after }] }, history: {} })
+    return { ok: true, rev, result: { id: 'a' } }
   })
   const run = vi.spyOn(api, 'run').mockResolvedValue({})
   let seen = {} as Seen

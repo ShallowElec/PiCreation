@@ -118,7 +118,15 @@ function QueuePanel({ store, close, show }: { store: Store; close: () => void; s
         {mayRun && (
           <span className="queue-actions">
             {paused.length > 0 && (
-              <button className="link" onClick={() => void api.continueRuns(paused.map((r) => r.node)).catch(act.failed)}>
+              <button
+                className="link"
+                onClick={() =>
+                  void act.continueRuns(
+                    store,
+                    paused.map((r) => r.node),
+                  )
+                }
+              >
                 继续全部
               </button>
             )}
@@ -236,7 +244,7 @@ function QueueRow({
             </icon.IconButton>
           )}
           {mayContinue && (
-            <icon.IconButton label="继续" small onClick={() => void api.continueRuns([r.node]).catch(act.failed)}>
+            <icon.IconButton label="继续" small onClick={() => void act.continueRuns(store, [r.node])}>
               <icon.Play playing={false} />
             </icon.IconButton>
           )}
