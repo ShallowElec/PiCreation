@@ -53,16 +53,35 @@
         padding: 4px 10px;
         cursor: pointer;
       }
+      #feedback {
+        display: grid;
+        gap: 8px;
+        margin-top: 20px;
+        max-width: 36rem;
+      }
+      #feedback pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      #feedback textarea {
+        font: inherit;
+        padding: 8px;
+        min-height: 6em;
+      }
+      #feedback a {
+        color: var(--ink);
+      }
     </style>
   </head>
   <body>
     <main>
       <h1>记住的登录信息选择</h1>
       <div id="decisions"></div>
+      <section id="feedback"></section>
     </main>
     <script type="module">
       import { mount } from './options.ts'
-      void mount(document.querySelector('#decisions'))
+      void mount(document.querySelector('#decisions'), document.querySelector('#feedback'))
     </script>
   </body>
 </html>

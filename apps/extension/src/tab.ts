@@ -7,7 +7,7 @@
 import { onHosts, SITE_ANSWER_LIMIT, siteAnswer, type SiteAnswer, type SiteShellRule, type SiteStep } from '@picreation/kernel/shared/sites'
 import { statusProblem } from '@picreation/kernel/shared/http'
 import type { Pairing } from './kernel'
-import { kernel } from './kernel'
+import { kernel, LookupFailure } from './kernel'
 
 /** The rounds of requests a page may take, as many as a site rule may ask for, so a rule cannot keep the popup busy. */
 const ROUNDS = 4
@@ -54,11 +54,10 @@ async function answerInTab(tabId: number, rule: SiteShellRule, url: string): Pro
   if (!onHosts(url, rule.hosts)) throw new Error(`${host} 不是 ${rule.name} 的地址`)
   const [injection] = await chrome.scripting.executeScript({ target: { tabId }, func: fetchInTab, args: [url, SITE_ANSWER_LIMIT] })
   const read = injection?.result
-  if (!read) throw new Error(`无法读取 ${host}`)
-  if ('error' in read) throw new Error(`无法读取 ${host}：${read.error}`)
-  return siteAnswer(
-    new Response(read.text, { status: read.status }),
-    (status) => new Error(statusProblem(host, status, '：可能需要先登录')),
+  if (!read) throw new LookupFailure(`无法读取 ${host}`)
+  if ('error' in read) throw new LookupFailure(`无法读取 ${host}：${read.error}`)
+  return siteAnswer(new Response(read.text, { status: read.status }), (status) =>
+    status >= 500 ? new LookupFailure(statusProblem(host, status)) : new Error(statusProblem(host, status, '：可能需要先登录')),
   )
 }
 

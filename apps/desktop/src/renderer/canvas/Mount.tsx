@@ -4,6 +4,7 @@
  * small mark that says why and opens the log, and tries once more when the document next changes, which may have
  * changed what it draws from.
  */
+import { beginDiagnostic } from '../diagnostics'
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { logPage } from '../actions/commands'
@@ -60,6 +61,7 @@ class Boundary extends Component<Props & { rev: number }, State> {
   }
 
   override componentDidCatch(error: unknown, info: ErrorInfo) {
+    beginDiagnostic('render_failed')()
     console.error(`[mount ${this.props.id}]`, error, info.componentStack)
     const message = error instanceof Error ? error.message : String(error)
     logPage(`mount ${this.props.id}`, message)

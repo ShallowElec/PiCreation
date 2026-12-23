@@ -4,6 +4,7 @@
  * secret in `<data>/admin.secret`; they are not in `CALLS`, so no page and no plugin's page code can.
  */
 import { z } from 'zod'
+import { feedbackCommand, type FeedbackView } from './calls/feedback'
 import type { RunState } from './api'
 import type { Principal } from './auth'
 import { SCOPES } from './auth'
@@ -92,6 +93,7 @@ export interface Work {
 
 // The scope is never checked here: whoever holds the admin secret is the owner at this machine.
 export const ADMIN_CALLS = {
+  feedback: call('admin', feedbackCommand).returns<FeedbackView>(),
   /**
    * Makes a token; the token is in this answer only and never stored. An agent's comes with how its MCP client reaches
    * the kernel, when the kernel knows (the CLI serving it does). The path is the agent configuration an install makes

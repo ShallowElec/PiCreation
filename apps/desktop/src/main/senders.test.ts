@@ -22,6 +22,7 @@ function shellFor(shown: Shown) {
 }
 
 const DESKTOP_ONLY = [
+  'feedback',
   'setRemote',
   'setLanShare',
   'pair',

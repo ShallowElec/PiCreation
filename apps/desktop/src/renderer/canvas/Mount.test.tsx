@@ -2,6 +2,7 @@ import type { Session } from '@picreation/kernel/shared/api'
 import { expect, it, vi } from 'vitest'
 import { logFrom } from '../actions/commands'
 import { api } from '../bridge'
+import { watchFailures } from '../diagnostics'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { Mount } from './Mount'
@@ -24,11 +25,15 @@ it('a part of the canvas that failed to draw says so in Chinese, its English for
   const logged = vi.spyOn(api, 'logPageError').mockResolvedValue(undefined)
   const store = new Store({ runs: [], principal: { scopes: ['view', 'admin'] } } as unknown as Session, { state: 'idle' })
   logFrom(store)
+  const report = vi.fn()
+  watchFailures('grant', report)
   const page = mount(
     <Mount id="canvas.world.nodes" store={store}>
       <Broken />
     </Mount>,
   )
+  watchFailures(undefined, report)
+  expect(report.mock.calls).toEqual([[{ action: 'failure', lease: 'grant', kind: 'render_failed' }]])
   const said = page.said()
   await page.click('界面出错：这部分没能显示，点按查看日志')
   expect({

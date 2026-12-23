@@ -129,10 +129,20 @@
         flex: none;
         color: var(--quiet);
       }
+      #sharing {
+        padding: 0 16px 12px;
+      }
+      #sharing label {
+        display: block;
+      }
+      #sharing a {
+        color: var(--accent);
+      }
     </style>
   </head>
   <body>
     <main></main>
+    <aside id="sharing"></aside>
     <script type="module">
       import { mount } from './popup.ts'
       mount(document.querySelector('main'))

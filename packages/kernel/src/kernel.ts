@@ -87,6 +87,7 @@ import type { Principal } from './shared/auth'
 import { applyNet, downloadsRoutes } from './routes/downloads'
 import { filesRoutes } from './routes/files'
 import { firstRunRoutes } from './routes/firstRun'
+import { Feedback } from './feedback'
 import { logsRoutes } from './routes/logs'
 import { collaborationRoutes } from './routes/collaboration'
 import { machinesRoutes } from './routes/machines'
@@ -564,6 +565,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   /** Something the user should hear about when a page first loads, such as why their last project did not open. */
   let notice: string | undefined
 
+  const feedback = await Feedback.open(dataDir, version)
   const logs = new Logs((batch) => emit('log', batch), { file: join(dataDir, 'logs', 'kernel.log') })
   const mirrorRules = new RuleFiles((problem) => logs.add('kernel', 'warn', `left out a mirror rule: ${problem}`))
   const nodeTypes = new NodeTypes(APP_NODE_TYPES)
@@ -854,6 +856,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   /** The plugins were looked for, which the bundle waits for: machines connect before, and one made then would lack them. */
   const discovered = Promise.withResolvers<void>()
   const plugins: PluginManager = new PluginManager({
+    struck: () => feedback.kernel()?.record('plugin_disabled'),
     dataDir,
     base,
     builtIn: options.builtInPlugins,
@@ -1299,6 +1302,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       }
     : undefined
   const parts: KernelParts = {
+    feedback,
     version,
     base,
     dataDir,
@@ -1408,6 +1412,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ),
     ...deliveryRoutes(parts, prepared),
     ...logsRoutes(parts),
+    feedback: (command, ctx) => feedback.handle(command, ctx),
     ...machinesRoutes(parts),
     ...collaboration.handlers,
     ...askRoutes(parts),
@@ -1610,6 +1615,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     logged: () => logs.close(),
     admin: (name, args) => admin.dispatch(name, args, {}),
     async close(next = () => undefined) {
+      feedback.close()
       /** Waits for `work`. One that fails holds up none after it, which let go of locks and files of their own. */
       const part = async (name: string, work: unknown) => {
         next(name)

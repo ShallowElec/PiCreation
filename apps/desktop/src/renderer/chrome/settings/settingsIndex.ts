@@ -98,6 +98,12 @@ const animations = Object.fromEntries(
 ) as Record<`still.${AnimationId}`, SettingDef>
 
 export const SETTINGS = {
+  feedback: {
+    section: 'general',
+    label: '帮助与反馈',
+    note: '反馈问题、查看回复或管理故障诊断。',
+    synonyms: ['崩溃', '隐私', 'Shitfind', 'GitHub'],
+  },
   updateChannel: {
     section: 'general',
     label: '更新通道',

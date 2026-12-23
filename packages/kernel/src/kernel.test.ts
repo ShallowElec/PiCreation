@@ -13,6 +13,7 @@ import { createKernel, type Kernel } from './kernel'
 import { KeptRuns, type KeptRun } from './keptRuns'
 import { Ledger } from './ledger'
 import { LOCK } from './lock'
+import { Project } from './project'
 import { Session } from './session'
 import { Shares } from './shares'
 import type { Channel, Session as SessionInfo } from './shared/api'
@@ -1498,4 +1499,49 @@ describe('a plugin command', () => {
       await rm(dir, { recursive: true, force: true })
     }
   })
+})
+
+it('keeps a failed save visible to the user and reports just its category under the original kernel grant', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  vi.stubEnv('SHITFIND_PROJECT_KEY', 'pk_test')
+  const reports: string[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url !== 'https://shitfind.com/v1/feedback') throw new Error('unexpected request')
+    reports.push(String(init.body))
+    return Response.json({ accepted: true, deduplicated: false, id: '019b0eee-4c51-7134-b004-82d41f60c394' }, { status: 202 })
+  })
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
+  const choose = (enabled: boolean) => kernel.admin('feedback', [{ action: 'consent', enabled: false, kernel: enabled }])
+  const save = async () => {
+    const failed = Promise.withResolvers<string>()
+    const off = kernel.on('error', (message) => failed.resolve(message))
+    try {
+      vi.spyOn(Project.prototype, 'save').mockRejectedValueOnce(new Error('private-canary'))
+      const result = await kernel.execute({
+        command: 'node.create',
+        args: { type: 'text', position: { x: 0, y: 0 }, params: { name: 'private-name', text: 'private-text' } },
+      })
+      expect(result).toMatchObject({ ok: true })
+      expect(await failed.promise).toContain('private-canary')
+    } finally {
+      off()
+    }
+  }
+  try {
+    await save()
+    expect(reports).toHaveLength(0)
+    await choose(true)
+    await save()
+    expect(reports).toHaveLength(1)
+    expect(reports[0]).not.toContain('private')
+    expect(JSON.parse(reports[0]!)).toMatchObject({ error: { kind: 'save_failed' }, context: { platform: 'kernel' } })
+    await choose(false)
+    await save()
+    expect(reports).toHaveLength(1)
+  } finally {
+    await kernel.close()
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+    await rm(dir, { recursive: true, force: true })
+  }
 })

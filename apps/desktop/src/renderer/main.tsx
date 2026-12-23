@@ -19,6 +19,7 @@ import { FilmWorkspace } from './film/FilmWorkspace'
 import { reconnect } from './bridge'
 import { ConnectionNotice, ProjectClosed, SignedOut, StartFailed } from './chrome/ConnectionNotice'
 import { Corners } from './chrome/Corners'
+import { FeedbackPrompt } from './chrome/Feedback'
 import { CollaborationProvider } from './collaboration/Collaboration'
 import { FileBrowser } from './chrome/FileBrowser'
 import { ProjectsHome } from './home/ProjectsHome'
@@ -70,6 +71,7 @@ function App({ store }: { store: Store }) {
       <ExportRecord store={store} />
       <FileBrowser root={root} />
       <ConnectionNotice online={online} paused={paused} reconnect={reconnect} />
+      <FeedbackPrompt store={store} />
       <Tips />
     </OnServer>
   )

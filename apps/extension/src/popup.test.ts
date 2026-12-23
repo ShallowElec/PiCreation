@@ -152,3 +152,17 @@ it('offers to pair again at the kept address when the kernel cannot be reached',
   expect(view).toEqual({ kind: 'note', text: `连不上 ${KERNEL}（Failed to fetch）。${UNREACHABLE}`, repair: KERNEL })
   expect(stored.pairing).toEqual({ address: KERNEL, token: 'pc_ext_secret' })
 })
+
+it.each([
+  [true, 503, 1],
+  [false, 503, 0],
+  [true, 403, 0],
+])('limits diagnostics to failed lookups under the current grant (%s, HTTP %s)', async (enabled, status, count) => {
+  paired()
+  answers['/rpc/feedback'] = () => json({ configured: true, enabled, lease: enabled ? 'grant' : undefined, receipts: [] })
+  answers['/rpc/siteRules'] = () => json([RULE])
+  answers['/rpc/siteStep'] = () => json({ error: 'private model or URL' }, status)
+  expect(await opened()).toMatchObject({ kind: 'note', text: 'private model or URL' })
+  const messages = kernelCalls.filter((c) => c.path === '/rpc/feedback').map((c) => c.body)
+  expect(messages).toEqual([[{ action: 'info' }], ...(count ? [[{ action: 'failure', lease: 'grant', kind: 'extension_failed' }]] : [])])
+})

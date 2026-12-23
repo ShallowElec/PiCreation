@@ -93,6 +93,7 @@ beforeEach(() => {
     const path = new URL(input).pathname
     if (path === '/pair') return Response.json({ token: 'pc_ext_other', expiresAt: null })
     const [first] = JSON.parse(String(init.body)) as [unknown]
+    if (path === '/rpc/feedback') return Response.json({ configured: false, enabled: null, receipts: [] })
     if (path === '/rpc/siteRules') return Response.json([CIVITAI, HF])
     if (path === '/rpc/siteStep') {
       const rule = tabUrl.includes('civitai') ? CIVITAI : HF

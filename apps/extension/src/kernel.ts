@@ -3,6 +3,7 @@
  * storage, and the calls of the `sites` scope, the only ones that token may make. The token is the extension's only
  * credential there; a site's login goes along with a download only as the user agreed for that site (`consent.ts`).
  */
+import type { feedbackCalls } from '@picreation/kernel/shared/calls/feedback'
 import type { sitesCalls } from '@picreation/kernel/shared/calls/sites'
 import type { ClientCalls } from '@picreation/kernel/shared/rpc'
 import { onHosts, type SiteShellRule } from '@picreation/kernel/shared/sites'
@@ -24,7 +25,10 @@ export class Unpaired extends Error {
   }
 }
 
-type SiteCalls = Pick<ClientCalls<typeof sitesCalls>, 'siteRules' | 'siteStep' | 'downloadModel' | 'captureDownload'>
+export class LookupFailure extends Error {}
+
+type SiteCalls = Pick<ClientCalls<typeof sitesCalls>, 'siteRules' | 'siteStep' | 'downloadModel' | 'captureDownload'> &
+  ClientCalls<typeof feedbackCalls>
 
 const PAIRING = 'pairing'
 const RULES = 'siteRules'
@@ -77,6 +81,7 @@ async function post(origin: string, path: string, body: unknown, token?: string)
     throw error
   }
   const why = (answer as { error?: unknown } | null)?.error
+  if (response.status >= 500) throw new LookupFailure(typeof why === 'string' ? why : `PiCreation 出错（状态码 ${response.status}）`)
   if (!response.ok) throw new Error(typeof why === 'string' ? why : `PiCreation 出错（状态码 ${response.status}）`)
   return answer
 }
@@ -108,6 +113,7 @@ export function kernel(paired: Pairing): SiteCalls {
     }
   }
   return {
+    feedback: (command) => call('feedback', [command]),
     siteRules: () => call('siteRules', []),
     siteStep: (...args) => call('siteStep', args),
     downloadModel: (...args) => call('downloadModel', args),

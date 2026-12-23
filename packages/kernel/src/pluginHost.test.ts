@@ -140,13 +140,15 @@ describe('PluginHost', () => {
 
   it('restarts a crashed plugin after a backoff that doubles, and strikes it at the third crash within ten minutes', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
-    const host = await start(CRASHES, events())
+    const struck = vi.fn()
+    const host = await start(CRASHES, events({ struck }))
     const status = () => expect.poll(() => host.status(), { timeout: 10_000 })
     await status().toEqual({ state: 'crashed', restartIn: 1_000 })
     vi.advanceTimersByTime(1_000)
     await status().toEqual({ state: 'crashed', restartIn: 2_000 })
     vi.advanceTimersByTime(2_000)
     await status().toEqual({ state: 'struck' })
+    expect(struck).toHaveBeenCalledOnce()
   })
 
   it('gives the backends of a plugin it strikes the reason the plugins page gives, rather than none', async () => {

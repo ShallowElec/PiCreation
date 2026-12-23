@@ -52,6 +52,7 @@ export interface HostEvents {
   library(backend: string, state: LibraryState | null): void
   /** The plugin started, failed, crashed or was struck; see `status`. */
   status(): void
+  struck?(): void
   /** A line for the app's log: from the plugin, under its id, or about its process, under `kernel`. */
   log(source: string, level: LogLevel, message: string): void
   /** What a process starts with: the model library, the download queue and the proxy, as they are now. */
@@ -440,6 +441,7 @@ export class PluginHost {
       this.#drop(new Error(STRUCK_REASON), nothing(STRUCK_REASON))
       this.#events.log('kernel', 'error', `plugin ${id} exited with code ${code}; ${STRIKE_CRASHES} crashes in 10 min, so it stays off`)
       this.#setStatus({ state: 'struck' })
+      this.#events.struck?.()
       return
     }
     this.#drop(new Error('插件进程意外退出，正在重启'), 'restarts')

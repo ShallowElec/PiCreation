@@ -308,6 +308,7 @@ export interface PluginManagerOptions {
   spend: PluginApiServices['spend']
   /** The plugins or where one stands changed. */
   changed(plugins: Plugins): void
+  struck?(): void
   /** A plugin's event for its pages, checked and throttled. */
   event(event: PluginEvent): void
 }
@@ -382,6 +383,7 @@ export class PluginManager {
       restarting: (backend) => backends.restarting(backend),
       library: (backend, state) => backends.library(backend, state),
       status: () => options.changed(this.info()),
+      struck: options.struck,
       log: (source, level, message) => logs.add(source, level, message),
       shared: () => ({ models: { dir: library.dir, models: library.list() }, downloads: queue.list(), proxy: options.net().proxy }),
       api: async (plugin, method, args, call, during) => api.call({ ...this.#caller(plugin, call), ...during }, method, args),

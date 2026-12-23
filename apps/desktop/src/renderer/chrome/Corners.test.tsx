@@ -384,6 +384,22 @@ it('a failed run’s queue row offers 重试 and 移除 as icon buttons, each na
   expect(page.text()).not.toMatch(/重试|移除/)
 })
 
+it('opens Help and feedback from a failed queue row without attaching its error text', async () => {
+  let store: Store | undefined
+  const page = queued(1, { node: 'n1', state: 'failed', kind: 'generate', message: '显存不足' }, (next) => {
+    store = next
+  })
+  await page.click('队列：1 项失败')
+  await page.click('反馈此问题')
+  expect(store?.state.place).toMatchObject({ ...placeAt('general'), setting: 'feedback' })
+})
+
+it('does not offer feedback for a run interrupted by closing the app', async () => {
+  const page = queued(1, { node: 'n1', state: 'failed', kind: 'generate', interrupted: true, message: '已中断' })
+  await page.click('队列')
+  expect(page.said()).not.toContain('反馈此问题')
+})
+
 it('a failed task on Google Colab offers 移除 in its queue row but no 重试, which would run the card’s own recipe', async () => {
   const page = queued(1, { node: 'n1', state: 'failed', kind: 'generate', message: '网络已断开，请重试', lane: COLAB_LANE })
   await page.click('队列：1 项失败')

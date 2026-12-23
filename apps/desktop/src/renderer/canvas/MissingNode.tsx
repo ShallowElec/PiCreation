@@ -4,6 +4,7 @@
  * step whose plugin does not provide it, which offers the same ways out.
  */
 import type { NodeRecord } from '@picreation/core'
+import { beginDiagnostic } from '../diagnostics'
 import { Component, useEffect, useState, type ErrorInfo, type ReactNode } from 'react'
 import * as act from '../actions'
 import { api } from '../bridge'
@@ -169,6 +170,7 @@ export class NodeBoundary extends Component<BoundaryProps, { failed: boolean }> 
   }
 
   override componentDidCatch(error: unknown, info: ErrorInfo) {
+    beginDiagnostic('render_failed')()
     console.error(`[node ${this.props.node.id}]`, error, info.componentStack)
   }
 

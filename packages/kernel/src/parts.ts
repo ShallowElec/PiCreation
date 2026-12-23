@@ -9,6 +9,7 @@ import type { Components } from './components'
 import type { Contributions } from './contributions'
 import type { Downloads } from './downloads'
 import type { EditSteps } from './editSteps'
+import type { Feedback } from './feedback'
 import type { GatewayLink } from './gatewayLink'
 import type { GpuArbiter } from './gpu/arbiter'
 import type { GpuMonitor } from './gpu/monitor'
@@ -48,6 +49,7 @@ import type { Views } from './views'
 import type { Workspace } from './workspace'
 
 export interface KernelParts {
+  feedback: Feedback
   version: string
   /** The path the kernel is served under, which the addresses it hands out start with. */
   base: string

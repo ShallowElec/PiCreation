@@ -4,6 +4,7 @@
  * is relative, so it resolves against the page's base: the kernel's routes are under it, at `/` on a desktop and at
  * `/p/<project>/` on a server.
  */
+import { beginDiagnostic } from './diagnostics'
 import { CHANNELS, PROTOCOL, RPC_CALLS, type Api, type Channel, type Hello } from '@picreation/kernel/shared/api'
 import { UPLOAD_PART, type SignedOutWhy } from '@picreation/kernel/shared/gateway'
 import { CLIENT_HEADER, KernelError, PAUSED_CODE, type ErrorCode } from '@picreation/kernel/shared/rpc'
@@ -245,6 +246,7 @@ const onServer = async () => (await api.session()).server !== undefined
  * `PART_TRIES` requests failed in a row.
  */
 async function inParts(path: string, body: Blob): Promise<Response> {
+  const failedUpload = beginDiagnostic('upload_failed')
   const id = randomId()
   const count = Math.ceil(body.size / UPLOAD_PART)
   const to = encodeURIComponent(new URL(path, document.baseURI).pathname)
@@ -274,7 +276,10 @@ async function inParts(path: string, body: Blob): Promise<Response> {
       n += 1
       failed = 0
     } catch (error) {
-      if (++failed >= PART_TRIES) throw error
+      if (++failed >= PART_TRIES) {
+        if (!(error instanceof Error && error.name === 'AbortError')) failedUpload()
+        throw error
+      }
       lost = true
     }
   }

@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { PROTOCOL } from '@picreation/kernel/shared/api'
 import { UPLOAD_PART } from '@picreation/kernel/shared/gateway'
+import { watchFailures } from './diagnostics'
 import { api, start, uploadPluginArchive, uploadProject } from './bridge'
 
 afterEach(() => {
@@ -194,7 +195,14 @@ it.each([
     if (cut) return cut()
     return Promise.resolve(url.includes('/uploads/') && part === undefined ? Response.json([0, 1]) : Response.json({ upload: 'u1' }))
   })
-  expect(await uploadProject(largeFile(3))).toBe('u1')
+  const report = vi.fn()
+  watchFailures('current', report)
+  try {
+    expect(await uploadProject(largeFile(3))).toBe('u1')
+    expect(report).not.toHaveBeenCalled()
+  } finally {
+    watchFailures(undefined, report)
+  }
   expect(requests).toEqual(sent)
 })
 
@@ -272,4 +280,52 @@ it('distinguishes a kernel error message from a lost event stream while saving',
   stream.dispatchEvent(new Event('error'))
   expect(connections).toEqual(['offline'])
   expect(reported).not.toHaveBeenCalled()
+})
+
+it('captures only the terminal upload failure, without filenames or requests, and ignores an old grant', async () => {
+  const reached = Promise.withResolvers<void>()
+  const report = vi.fn()
+  const lost = Promise.withResolvers<Response>()
+  let calls = 0
+  vi.stubGlobal('document', { baseURI: 'http://kernel/p/private/' })
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url === 'rpc/session') return Response.json({ server: { name: 'private' } })
+    if (!url.includes('/uploads/')) return Response.json({})
+    if (++calls === 3) {
+      reached.resolve()
+      return lost.promise
+    }
+    return timedOut()
+  })
+  try {
+    watchFailures('old', report)
+    const first = uploadProject(largeFile(3))
+    await reached.promise
+    watchFailures(undefined, report)
+    watchFailures('current', report)
+    lost.resolve(await timedOut())
+    await expect(first).rejects.toThrow('524')
+    expect(report).not.toHaveBeenCalled()
+    await expect(uploadProject(largeFile(3))).rejects.toThrow('524')
+    expect(report.mock.calls).toEqual([[{ action: 'failure', lease: 'current', kind: 'upload_failed', duration: expect.any(Number) }]])
+    expect(calls).toBe(6)
+  } finally {
+    watchFailures(undefined, report)
+  }
+})
+
+it('keeps a cancelled upload out of automatic diagnostics', async () => {
+  const report = vi.fn()
+  vi.stubGlobal('document', { baseURI: 'http://kernel/p/private/' })
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url === 'rpc/session') return Response.json({ server: {} })
+    throw new DOMException('cancelled', 'AbortError')
+  })
+  watchFailures('grant', report)
+  try {
+    await expect(uploadProject(largeFile(3))).rejects.toMatchObject({ name: 'AbortError' })
+    expect(report).not.toHaveBeenCalled()
+  } finally {
+    watchFailures(undefined, report)
+  }
 })
