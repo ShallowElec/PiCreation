@@ -399,6 +399,13 @@ describe('ProcessSupervisor', () => {
     expect([out, tail, log.mock.calls]).toEqual([['19'], ['Header missing'], []])
   })
 
+  it('has a program give way to all others as its spec asks', async () => {
+    const out: string[] = []
+    const spec = { name: 'small', command: process.execPath, args: ['-e', 'console.log(os.getPriority())'], nice: 19 }
+    await start().run(A, 'h', spec, (stream, line) => stream === 'stdout' && out.push(line))
+    expect(out).toEqual(['19'])
+  })
+
   it('unlocked installs are logged', async () => {
     const logged: [string, LogLevel, string][] = []
     const processes = start({ log: (...line) => logged.push(line) })

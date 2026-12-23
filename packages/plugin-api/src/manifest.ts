@@ -13,8 +13,8 @@ import { explainIssues } from './issues'
  * page and editor. 0.7.2 adds a credential field's steps, a credential listener that the app waits for, the settings
  * a model takes and keeps fixed and whether its engine opens it, an imported model's name and what an import left
  * unread, an exporter's recipe as text other tools read, what a model a library offers can do and whether its download
- * is paused, a model that runs on the processor alone, the task `erase` with a redraw's mode for it, and the task
- * `depth`. 0.7.3 adds whether an importer keeps what it reads.
+ * is paused, a model that runs on the processor alone, a program that gives way to others, the task `erase` with a
+ * redraw's mode for it, and the task `depth`. 0.7.3 adds whether an importer keeps what it reads.
  */
 export const API_VERSION = '0.7.3'
 

@@ -25,6 +25,8 @@ export interface ProcessSpec {
    * gets the proxy and, for each, the variables of the mirror the Net service chose. An unknown id adds nothing.
    */
   net?: string[]
+  /** How much it gives way to other programs, as `nice` counts it, up to 19; as much as the kernel when left out. */
+  nice?: number
   /** Shared libraries it loads, each needed first and its folder put where the system's loader looks. */
   components?: ComponentId[]
   /** Finds a free port on 127.0.0.1 for it, which replaces `{port}` in `args`. */

@@ -201,6 +201,8 @@ class OnnxBackend implements Backend {
       // so a path in any language crosses the pipes intact whatever the system's code page.
       args: ['-I', '-B', '-u', '-X', 'utf8', SCRIPT],
       log: { stderr: 'python' },
+      // A person works on beside it.
+      nice: 10,
     })
     const server = this.#server
     // Until a server being stopped is gone it still counts as ready, and would take a task with it.

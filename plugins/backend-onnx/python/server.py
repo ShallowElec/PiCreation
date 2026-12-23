@@ -40,17 +40,6 @@ def send(message):
         protocol.write(json.dumps(message, ensure_ascii=False) + "\n")
 
 
-def give_way():
-    """Lets every other program go first: a person works on beside this."""
-    if sys.platform == "win32":
-        import ctypes
-
-        below_normal = 0x4000
-        ctypes.windll.kernel32.SetPriorityClass(ctypes.c_void_p(-1), below_normal)
-    else:
-        os.nice(10)
-
-
 # The requests not answered yet, by id, and those waiting for their turn.
 open_runs = {}
 waiting = queue.Queue()
@@ -81,7 +70,6 @@ def work():
 
 
 def main():
-    give_way()
     threading.Thread(target=work, daemon=True).start()
     for line in sys.stdin:
         request = json.loads(line)
