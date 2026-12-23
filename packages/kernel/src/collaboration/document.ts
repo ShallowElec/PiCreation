@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { equal } from '@picreation/core'
 import type { Session } from '../session'
 import { peerDocument, type PeerItem } from '../shared/calls/collaboration'
 import {
@@ -21,7 +22,10 @@ import { readWords } from '../shared/text'
 
 export const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 
-const unique = (sources: readonly FilmSource[]) => [...new Map(sources.map((source) => [JSON.stringify(source), source])).values()]
+const unique = (sources: readonly FilmSource[]) =>
+  [...Map.groupBy(sources, ({ asset }) => asset).values()].flatMap((same) =>
+    same.filter((source, i) => same.findIndex((other) => equal(other, source)) === i),
+  )
 const sourceOf = (node: ReturnType<typeof readImage>): FilmSource | undefined => {
   if (!node) return
   const shown = shownResult(node)
