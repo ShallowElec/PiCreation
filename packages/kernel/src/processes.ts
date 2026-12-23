@@ -142,7 +142,7 @@ function freePort(): Promise<number> {
 }
 
 /** Whether `settled` settles within `ms`; the timer is cleared either way, so it holds nothing open. */
-async function within(settled: Promise<unknown>, ms: number): Promise<boolean> {
+export async function within(settled: Promise<unknown>, ms: number): Promise<boolean> {
   let timer: NodeJS.Timeout | undefined
   const late = new Promise<false>((resolve) => {
     timer = setTimeout(() => resolve(false), ms)

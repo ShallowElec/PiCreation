@@ -1,6 +1,6 @@
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { editCut, type EditAction } from '@picreation/kernel/shared/editCut'
-import { activeCut, activeEpisode, filmId, replaceEpisode, type Episode } from '@picreation/kernel/shared/film'
+import { activeCut, activeEpisode, filmId, replaceEpisode, reviewFrame, type Episode } from '@picreation/kernel/shared/film'
 import {
   framesLeft,
   laidOut,
@@ -15,6 +15,7 @@ import {
 import { useCallback, useEffect, useMemo, useState, type PointerEvent, type DragEvent } from 'react'
 import { redo, undo } from '../actions'
 import { api, randomId } from '../bridge'
+import { BillingPills } from '../chrome/BillingPill'
 import { WorkspaceTabs } from '../chrome/TopClusters'
 import * as icon from '../icons'
 import { holds, useStore, type Store, type Workspace } from '../store'
@@ -27,7 +28,7 @@ import { Inspector } from './Inspector'
 import { ImportCaptions } from './ImportCaptions'
 import { Library } from './Library'
 import { Monitor } from './Monitor'
-import { elapsedFrames, visualSlices } from './playback'
+import { elapsedFrames, shotToShow, visualSlices } from './playback'
 import { useFilm, type FilmEditor } from './project'
 import { Episodes, SaveProblem } from './ProjectTools'
 import { Timeline } from './Timeline'
@@ -104,9 +105,14 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const played = useMemo(() => playedCut(cut), [cut])
   const ranges = useMemo(() => visualSlices(played), [played])
   const key = store.state.documentId + '-' + episode.id
-  const [frame, setFrame] = useState(
-    () => ranges.find((s) => s.clip.shotId && s.clip.shotId === store.state.focusShot)?.start ?? positions.get(store)?.get(key) ?? 0,
-  )
+  const [opened] = useState(() => {
+    const shot = store.state.focusShot
+    const start = ranges.find((s) => s.clip.shotId && s.clip.shotId === shot)?.start
+    return { shot, frame: start ?? positions.get(store)?.get(key) ?? 0 }
+  })
+  const [frame, setFrame] = useState(opened.frame)
+  // The shot is asked for once: an episode opened again has its playhead where it was left.
+  useEffect(() => store.set({ focusShot: undefined }), [store])
   const range = ranges.find((s) => s.start <= frame && frame < s.end)
   const pause = useCallback(() => {
     setPlaying(false)
@@ -162,13 +168,8 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   }
   const update = (next: Cut) => {
     if (readOnly) return
-    const episodeNext = { ...episode, cuts: episode.cuts.map((c) => (c.id === cut.id ? next : c)) }
-    if (next.fps !== cut.fps) {
-      const scale = (f: number) => Math.round((f * next.fps) / cut.fps)
-      episodeNext.reviews = episode.reviews.map((r) => (r.cutId === cut.id ? { ...r, frame: scale(r.frame) } : r))
-      setFrame(scale(frame))
-    }
-    void changeEpisode(episodeNext)
+    if (next.fps !== cut.fps) setFrame(Math.round((frame * next.fps) / cut.fps))
+    void changeEpisode({ ...episode, cuts: episode.cuts.map((c) => (c.id === cut.id ? next : c)) })
   }
   const edit = (action: EditAction) => {
     try {
@@ -334,7 +335,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     edit({ type: 'split', clip: range.clip.id, at: frame - range.start, nextId })
     setSelected(nextId)
   }
-  const go = async (next: Workspace, shot?: string, home = false) => {
+  const go = async (next: Workspace, shot?: string | null, home = false) => {
     pause()
     if (await editor.flush()) store.set({ workspace: next, storyAt: null, focusShot: shot ?? null, home, exportDialog: null })
   }
@@ -402,6 +403,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     event.currentTarget.setPointerCapture(event.pointerId)
   }
   const chosen = cut.clips.find((c) => c.id === selected)
+  const shot = shotToShow(opened, frame, chosen, range?.clip)
   const placeholders = cut.clips.filter((c) => !c.excluded && !c.source)
   const loose = story.shots.filter((s) => !cut.clips.some((c) => c.shotId === s.id)).length
   const reviewCount = episode.reviews.filter((r) => r.cutId === cut.id && r.status === 'open').length
@@ -410,7 +412,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       <header className="story-topbar">
         <div className="story-topbar-left">
           {own && (
-            <button type="button" className="project-home" onClick={() => void go('canvas', undefined, true)}>
+            <button type="button" className="project-home" onClick={() => void go('canvas', shot, true)}>
               <icon.Back />
               项目
             </button>
@@ -424,10 +426,11 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
         <WorkspaceTabs
           active="edit"
           onSelect={(next) => {
-            if (next !== 'edit') void go(next, chosen?.shotId ?? range?.clip.shotId)
+            if (next !== 'edit') void go(next, shot)
           }}
         />
         <div className="story-topbar-right">
+          <BillingPills store={store} />
           <button className="film-tool" type="button" aria-pressed={panel === 'versions'} onClick={() => toggle('versions')}>
             版本与审阅{reviewCount > 0 && <b>{reviewCount}</b>}
           </button>
@@ -610,9 +613,10 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
             onChange={changeEpisode}
             onSeek={seek}
             onReview={(review, target) => {
-              if (target.id === cut.id) return seek(review.frame)
+              const at = reviewFrame(review, target.fps)
+              if (target.id === cut.id) return seek(at)
               void changeEpisode({ ...episode, activeCut: target.id })
-              setFrame(Math.min(review.frame, pictureLength(target)))
+              setFrame(Math.min(at, pictureLength(target)))
             }}
             onClose={() => setPanel(undefined)}
           />
@@ -645,6 +649,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
             <label>
               帧率
               <select
+                aria-label="帧率"
                 value={cut.fps}
                 disabled={readOnly || cut.locked.length > 0}
                 onChange={(e) => {

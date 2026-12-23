@@ -212,7 +212,7 @@ a.link {
 }
 
 /*
- * The canvas is a 3D scene only while a picture is open in focus or the camera swings in or out of it. Flat, the scene
+ * The canvas is a 3D scene only while a picture is open in focus or the camera flies in or out of it. Flat, the scene
  * made every picture a layer of its own, and its perspective kept the compositor from drawing only what is on screen:
  * after a zoom in it drew whole layers many times the window's size at once.
  */
@@ -4853,8 +4853,8 @@ input.number {
   box-shadow: 0 0 0 4px var(--sr-ok-soft);
 }
 
-/* The server's state has no button at its end, so it is as wide on the right as on the left. */
-.server-status {
+/* A pill without a button at its end, as the server's state, is as wide on the right as on the left. */
+.billing-pill:not(:has(> .icon-button)) {
   padding-right: 14px;
 }
 

@@ -3,7 +3,7 @@
  * that thing alone. A record's id says what it is: its type, the episode it belongs to and the item. `readFilm` puts the
  * records together as the `Film` the interface works with, and `filmEdit` takes an edit of one apart again.
  */
-import { equal } from '@picreation/core'
+import { equal, type NodeRecord, type Restate } from '@picreation/core'
 import { z } from 'zod'
 import { isFilmType, type FilmType } from './nodeTypes'
 import { storySchema, type StoryDraft } from './story'
@@ -56,7 +56,8 @@ export const filmRecords = {
   review: z.strictObject({
     cutId: id,
     created,
-    frame: z.int().nonnegative(),
+    /** Seconds from the start of the cut (`reviewFrame`), so that the comment stays at its moment whatever the cut's rate. */
+    time: z.number().nonnegative(),
     text: z.string(),
     author: z.string(),
     assignee: z.string(),
@@ -239,6 +240,44 @@ function cutOf(id: string, cut: Omit<CutRecord, 'created'>): Cut {
   }
 }
 
+/**
+ * What a write made of a cut, with every start that nobody moved since written as in the last of `versions` (`Restate`). A
+ * start goes by the clip under it, so an edit of the picture can write it anew though it reads the same frame.
+ */
+export const restateStarts: Restate<NodeRecord> = ([before, after], versions) => {
+  const starts = versions.map(startsOf)
+  const say = (node: NodeRecord, other: NodeRecord): NodeRecord => {
+    // What the write left as it was is no part of it.
+    const same = new Set<unknown>(itemsOf(other))
+    const anew = <T extends CutRecord['sounds' | 'captions'][number]>(item: T): T => {
+      if (same.has(item)) return item
+      let start: CutPlace = item.start
+      for (const [i, version] of starts.entries()) {
+        if (equal(start, starts.at(-1)!.get(item.id)?.place)) break
+        const [was, now] = [starts[i - 1]?.get(item.id), version.get(item.id)]
+        if (was && now && was.frame === now.frame && equal(start, was.place)) start = now.place
+      }
+      return start === item.start ? item : { ...item, start }
+    }
+    const { sounds, captions } = node.params as CutRecord
+    return { ...node, params: { ...node.params, sounds: sounds.map(anew), captions: captions.map(anew) } }
+  }
+  return [say(before, after), say(after, before)]
+}
+
+const itemsOf = ({ params }: NodeRecord) => [...(params as CutRecord).sounds, ...(params as CutRecord).captions]
+const placed = new WeakMap<NodeRecord, ReadonlyMap<string, { place: CutPlace; frame: number }>>()
+
+/** Every start in the record of a cut, as it is written and as the frame it reads. */
+function startsOf(node: NodeRecord) {
+  const known = placed.get(node)
+  if (known) return known
+  const clips = new Map(planClipRanges(node.params as CutRecord).map((clip) => [clip.id, clip.start]))
+  const starts = new Map(itemsOf(node).map(({ id, start }) => [id, { place: start, frame: frameAt(start, clips) }]))
+  placed.set(node, starts)
+  return starts
+}
+
 export interface FilmRead {
   film: Film
   /** The ids of the records left out, as their types refuse what they hold. */
@@ -331,6 +370,9 @@ export function openFilm(film: Film, opened: Opened): OpenFilm {
   })
   return { ...film, episodes, activeEpisode: (episodes.find((e) => e.id === opened.episode) ?? episodes[0]!).id }
 }
+
+/** The frame a comment is on in its cut, which runs at `fps`. */
+export const reviewFrame = ({ time }: Review, fps: number): number => Math.round(time * fps)
 
 export const activeEpisode = (film: OpenFilm) => film.episodes.find((e) => e.id === film.activeEpisode)!
 export const activeCut = (episode: Episode) => episode.cuts.find((c) => c.id === episode.activeCut)!

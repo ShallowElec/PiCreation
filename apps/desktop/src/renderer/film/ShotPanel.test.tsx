@@ -1,9 +1,10 @@
 import type { Session } from '@picreation/kernel/shared/api'
+import { COLAB_LANE } from '@picreation/kernel/shared/calls/colab'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import type { OpenFilm } from '@picreation/kernel/shared/film'
 import type { StoryDraft } from '@picreation/kernel/shared/story'
 import { act } from 'react'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { ShotPanel } from './ShotPanel'
@@ -422,6 +423,32 @@ it('requires confirmation before retrying only failed shot nodes', async () => {
   expect(actions.run).not.toHaveBeenCalled()
   await page.click('确认')
   expect(actions.run).toHaveBeenCalledWith(props.store, ['node-1'])
+})
+
+describe('a failed task on Google Colab, which running the card again would not retry,', () => {
+  /** The panel as the card's task on Google Colab failed, and the runs of `others`, further cards of the shot. */
+  const failing = (shotId: string | undefined, ...others: string[]) => {
+    const failure = (id: string, more = {}) => [id, { node: id, state: 'failed', kind: 'generate', message: '', ...more }] as const
+    const state = {
+      ...rawStore.state,
+      doc: { nodes: Object.fromEntries([node.id, ...others].map((id) => [id, { ...node, id }])), edges: {} },
+      runs: new Map([failure(node.id, { lane: COLAB_LANE }), ...others.map((id) => failure(id))]),
+    }
+    return render({ store: { state } as never, shotId })
+  }
+
+  it.each([undefined, 's1'])('is counted, with no retry offered (shot: %s)', (shotId) => {
+    const { page } = failing(shotId)
+    expect(page.text()).toContain('生成失败 · 1 个')
+    expect(page.said()).not.toContain('重试失败')
+  })
+
+  it.each([undefined, 's1'])('is left out as the other failures are retried (shot: %s)', async (shotId) => {
+    const { page, props } = failing(shotId, 'node-2')
+    await page.click('重试失败')
+    await page.click('确认')
+    expect(actions.run).toHaveBeenCalledExactlyOnceWith(props.store, ['node-2'])
+  })
 })
 
 it('uses the list position for an unnumbered shot without repeating its full action', () => {

@@ -68,7 +68,8 @@ export class FilmJobs {
         return made
       },
       (error: unknown) => {
-        tell(signal.aborted ? { state: 'cancelled' } : { state: 'failed', error: error instanceof Error ? error.message : String(error) })
+        if (signal.aborted) tell({ state: this.#closed ? 'interrupted' : 'cancelled' })
+        else tell({ state: 'failed', error: error instanceof Error ? error.message : String(error) })
         throw signal.aborted ? new KernelError('refused', `已取消${NAMES[job.kind]}`) : error
       },
     )
@@ -86,6 +87,11 @@ export class FilmJobs {
   /** Stops the job `account` started. */
   cancelAccount(account: string): void {
     if (this.#job?.by.id === account) void this.#stop()
+  }
+
+  /** Goes on telling of `last`, the last job of the project open before, when the opening of this one interrupted it. */
+  follow(last: FilmJob | null): void {
+    if (last?.state === 'interrupted') this.#job = last
   }
 
   /** Stops the job and starts no other, as its project closes; resolves once its files are gone. */

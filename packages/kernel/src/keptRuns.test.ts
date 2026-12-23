@@ -40,7 +40,7 @@ describe('KeptRuns.move', () => {
       throw error
     }
     const run = { job: { node: 'a', recipe, inputs: [] }, results: [], index: 0 }
-    const failure = { node: 'b', kind: 'generate' as const, message: '显存不足' }
+    const failure = { node: 'b', kind: 'generate' as const, message: '显存不足', lane: { id: 'machine:m-aaaaaaaaaa', slots: 1 } }
     await mkdir(join(dir, 'runs'))
     const kept = await KeptRuns.open(KeptRuns.fileOf(dir, '/old/海报'), damaged)
     await kept.set(run)

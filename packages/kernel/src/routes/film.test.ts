@@ -109,7 +109,7 @@ async function exported(request: object): Promise<FilmExport> {
   return (await saved()).exports.find((record) => record.id === id)!
 }
 
-/** An FFmpeg that encodes no picture until `finish`, until it is stopped or until `fail`. `encoding` tells when it got there. */
+/** An FFmpeg that encodes no picture until `finish` or until it is stopped. `encoding` tells when it got there. */
 function heldFfmpeg() {
   const encoding = Promise.withResolvers<void>()
   const going = Promise.withResolvers<void>()
@@ -123,7 +123,7 @@ function heldFfmpeg() {
     }
     return runtime.process.run({ name, command, args, ...(cwd ? { cwd } : {}), onLine })
   })
-  return { encoding: encoding.promise, finish: going.resolve, fail: going.reject }
+  return { encoding: encoding.promise, finish: going.resolve }
 }
 
 /** An export that waits in its encoding. */
@@ -420,14 +420,22 @@ it('does one film job at a time, and counts it as work until it ends', async () 
   expect(busy).toHaveBeenLastCalledWith({ runs: 0, turns: 0, films: 0 })
 })
 
-it('ends an export and removes its files when another project opens', async () => {
-  await exporting()
+it('ends an export and removes its files when another project opens, and tells the pages there', async () => {
+  const { job } = await exporting()
   // By that name the next kernel would know it as this one's, had this one been killed.
   expect(await temporary()).toEqual([expect.stringMatching(/^picreation-/)])
   const end = ended()
   await kernel.dispatch('newProject', [], { principal: owner })
-  expect(await end).toMatchObject({ state: 'cancelled' })
+  expect(await end).toMatchObject({ state: 'interrupted' })
   expect(await temporary()).toEqual([])
+  expect((await kernel.session()).filmJob).toMatchObject({ id: job.id, cut: '验片', state: 'interrupted' })
+})
+
+it('tells the pages of another project nothing of an export that ended before it opened', async () => {
+  const { finish } = await exporting()
+  finish()
+  await ended()
+  await kernel.dispatch('newProject', [], { principal: owner })
   expect((await kernel.session()).filmJob).toBeNull()
 })
 
@@ -436,7 +444,7 @@ it('closes a project without waiting for the FFmpeg its export is having downloa
   await kernel.dispatch('exportFilm', [await output()], { principal: owner })
   const end = ended()
   await kernel.dispatch('newProject', [], { principal: owner })
-  expect(await end).toMatchObject({ state: 'cancelled' })
+  expect(await end).toMatchObject({ state: 'interrupted' })
 })
 
 it('cancels an export at once while the encoder being tried for it never answers', async () => {

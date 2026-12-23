@@ -5,10 +5,17 @@ import { Room } from '../collaboration/room'
 import { collaborationVault, projectKey } from '../collaboration/storage'
 import { checkService, fingerprint, inspect, inviteLink, pinned, stun, type Review } from '../collaboration/trust'
 import type { KernelParts } from '../parts'
+import { within } from '../processes'
 import type { Keychain, Vault } from '../secrets'
 import type { Session } from '../session'
 import type { PeerRoom, PeerSettings, collaborationCalls } from '../shared/calls/collaboration'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
+
+/**
+ * How long a closing kernel waits for the service to end its rooms. One that does not answer is given up on after 45 s,
+ * by when the kernel must have stopped (`stopping.ts`). A room it was not told of expires there.
+ */
+const CLOSE_MS = 5_000
 
 /** A single local controller. Only the desktop holding the device identity may start or sign for its link. */
 export function collaborationRoutes({ current, dataDir, proxy, views }: KernelParts, clients: Clients, keychain?: Keychain) {
@@ -304,9 +311,12 @@ export function collaborationRoutes({ current, dataDir, proxy, views }: KernelPa
       if (review?.client === client) review = undefined
       await leaveByClient(client)
     },
-    close: async () => {
+    close: () => {
       closed = true
-      for (const room of [...active.keys()]) await leave(room)
+      const left = async () => {
+        for (const room of [...active.keys()]) await leave(room)
+      }
+      return within(left(), CLOSE_MS)
     },
   }
 }

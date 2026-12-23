@@ -90,7 +90,7 @@ const store = await connect({ imported: imported !== null }).catch((error: unkno
 store.set({ quietSample: imported?.sample === true })
 // The page's own lines go to the log only from a page that may write it, which its store tells.
 logFrom(store)
-followExports(store)
+followExports(store, localStorage)
 let updating = ''
 // Motion preferences reach every animation through one module; CSS reads whether anything moves from the page. The
 // shell hears the update preferences only when they change, since telling it starts a check.

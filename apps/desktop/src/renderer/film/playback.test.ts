@@ -1,6 +1,15 @@
 import { expect, it } from 'vitest'
 import { playedCut, type Cut } from '@picreation/kernel/shared/timeline'
-import { activeCaptions, activeSounds, activeVisuals, mediaVolume, previewLength, soundSourceTime, visualSourceTime } from './playback'
+import {
+  activeCaptions,
+  activeSounds,
+  activeVisuals,
+  mediaVolume,
+  previewLength,
+  shotToShow,
+  soundSourceTime,
+  visualSourceTime,
+} from './playback'
 
 const asset = (extension: string) => `${'a'.repeat(64)}.${extension}`
 const stored = (): Cut => ({
@@ -94,4 +103,15 @@ it('keeps cut duration free of excluded clips and clamps browser gain without ch
   expect(mediaVolume(2.5)).toBe(1)
   expect(mediaVolume(-1)).toBe(0)
   expect(activeSounds({ ...timeline, sounds: [{ ...timeline.sounds[0]!, volume: 2.5 }] }, 18)[0]?.volume).toBe(1.25)
+})
+
+it.each<[string, string | null | undefined, number, string | undefined, string | null]>([
+  ['the shot the page was opened at, not cut in yet, while nobody moved the playhead', 's9', 0, undefined, 's9'],
+  ['none where the page was opened at none, as from a reference card', null, 0, undefined, null],
+  ['the shot under the playhead of an episode opened on the page', undefined, 0, undefined, 's1'],
+  ['the shot under a playhead that moved', 's9', 24, undefined, 's1'],
+  ['the shot of the chosen clip', 's9', 0, 's3', 's3'],
+])('hands on %s', (_, asked, frame, chosen, shot) => {
+  const clip = (shotId: string) => ({ ...cut().clips[0]!, shotId })
+  expect(shotToShow({ shot: asked, frame: 0 }, frame, chosen ? clip(chosen) : undefined, clip('s1'))).toBe(shot)
 })

@@ -9,6 +9,8 @@ import type { View } from '../view'
 
 interface Binding {
   view: View
+  /** The folder of the project open. */
+  project: string
   rootRef: RefObject<HTMLDivElement | null>
   worldRef: RefObject<HTMLDivElement | null>
   /** The pictures as the canvas last rendered them, for the first framing. */
@@ -19,12 +21,10 @@ interface Binding {
   focus: FocusFrame | null
 }
 
-/** Where the camera goes to look into a picture: about its middle, to a flat camera, tilting or not. */
+/** Where the camera goes to look into a picture. */
 export interface FocusFrame {
   node: string
-  centre: Point
   to(viewport: Viewport): Camera
-  tilted: boolean
 }
 
 export interface CameraBinding {
@@ -42,19 +42,20 @@ const DRIFT = 1.4
 const RELAYOUT_MS = 240
 
 /**
- * Keeps the world layer, the sky behind the stage and the viewport in step with the camera, and frames the pictures
- * once when the canvas first shows. The canvas is `in-depth` while a picture is open, and `moving` from a move of the
- * camera until it has been still for SETTLE_MS; the styles draw the world differently in each (shell.css).
+ * Keeps the world layer, the sky behind the stage and the viewport in step with the camera, and frames the pictures when
+ * the canvas first shows a project; from then on it opens where it was left. The canvas is `in-depth` while a picture is
+ * open, and `moving` from a move of the camera until it has been still for SETTLE_MS; the styles draw the world
+ * differently in each (shell.css).
  */
 export function useCameraBinding(b: Binding): CameraBinding {
-  const { view, rootRef, worldRef, itemsRef, projectsRef, focus } = b
+  const { view, project, rootRef, worldRef, itemsRef, projectsRef, focus } = b
   const sky = useContext(SkyContext)
-  // The camera last applied, once the first framing has placed it: that framing is where the canvas starts, not a move.
+  // The camera last applied, once the canvas has opened: where it starts, framed or as it was left, is no move.
   const placed = useRef<Camera | null>(null)
   const settle = useRef<ReturnType<typeof setTimeout>>(undefined)
   // The --inv last written: 1 / the zoom it was written for.
   const inv = useRef(0)
-  // The flat camera the open picture's focus view was last drawn from.
+  // The camera the open picture's focus view was last drawn from.
   const shownFocus = useRef<{ node: string; camera: Camera } | null>(null)
   useEffect(() => () => clearTimeout(settle.current), [])
 
@@ -92,10 +93,7 @@ export function useCameraBinding(b: Binding): CameraBinding {
       const open = view.open
       const target = open && focus?.node === open.node ? targetOf(focus) : null
       shownFocus.current = target && focus ? { node: focus.node, camera: target } : null
-      world.style.transform =
-        open && focus && target
-          ? focusTransform(view.camera, target, focus.centre, open.depth, view.viewport, open.swing, focus.tilted)
-          : worldTransform(view.camera)
+      world.style.transform = open && target ? focusTransform(view.camera, target, open.depth, view.viewport) : worldTransform(view.camera)
       world.style.setProperty('--depth', String(open?.depth ?? 0))
       const root = rootRef.current
       root?.classList.toggle('in-depth', !!open)
@@ -138,10 +136,13 @@ export function useCameraBinding(b: Binding): CameraBinding {
     resize()
     const observer = new ResizeObserver(resize)
     observer.observe(root)
-    view.setCamera(framing(bounds([...itemsRef.current.values()].map((i) => i.rect)), view.viewport))
+    if (view.framed !== project) {
+      view.framed = project
+      view.setCamera(framing(bounds([...itemsRef.current.values()].map((i) => i.rect)), view.viewport))
+    }
     placed.current = view.camera
     return () => observer.disconnect()
-  }, [view, rootRef, itemsRef])
+  }, [view, project, rootRef, itemsRef])
 
   const local = useCallback(
     (e: { clientX: number; clientY: number }): Point => {

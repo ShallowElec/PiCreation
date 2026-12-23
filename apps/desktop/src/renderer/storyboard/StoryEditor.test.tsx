@@ -122,6 +122,9 @@ const nodesOf = ({ put }: FilmEdit) =>
   Object.fromEntries(put.map(({ id, params }) => [id, { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params }]))
 const storedFilm = (film: Film) => nodesOf(filmEdit(emptyFilm, film, {}, 1))
 
+/** Where the canvas was left, at a card and a shot, which what is shown on it next takes the place of. */
+const leftAt = { selected: new Set(['before']), focusShot: 's9' }
+
 function savedStoryDocument(title: string, script: string, over: Partial<Episode> = {}) {
   const episode = { ...emptyFilm.episodes[0]!, name: '第一场', story: { title, script, shots: [] }, ...over }
   return { nodes: storedFilm({ ...emptyFilm, episodes: [episode] }), edges: {} }
@@ -527,9 +530,10 @@ it('shows real linked canvas thumbnails with error fallback and turns primary CT
   draftHarness.linked = vi.fn((id: string) => (id === 's1' ? 'node-1' : 'node-2'))
   shown.show(<StoryEditor store={store} mode="board" />)
   expect(shown.said()).toContain('定位到画布')
+  store.set(leftAt)
   await shown.click('定位到画布')
   expect(draftHarness.flush).toHaveBeenCalledOnce()
-  expect(store.state.workspace).toBe('canvas')
+  expect(store.state).toMatchObject({ workspace: 'canvas', selected: new Set(['node-1', 'node-2']), focusShot: null })
 })
 
 it('blocks leaving when flush fails, offers retry, and requires confirmation before reload on conflict', async () => {
@@ -759,9 +763,10 @@ it('locks the workspace content with inert during apply/leaving and unlocks for 
   expect('inert' in (shown.tagged('div').find((d) => d.class === 'story-content') ?? {})).toBe(false)
 
   draftHarness.apply = vi.fn(async () => ['node-1'])
+  store.set(leftAt)
   await shown.click('添加到画布')
   expect(draftHarness.apply).toHaveBeenCalledOnce()
-  expect(store.state.workspace).toBe('canvas')
+  expect(store.state).toMatchObject({ workspace: 'canvas', selected: new Set(['node-1']), focusShot: null })
 })
 
 it('prefers generated canvas output over reference preview, keeps reference preview for ungenerated linked cards, and labels references distinctly in both board and script', async () => {
@@ -820,7 +825,41 @@ it('prefers generated canvas output over reference preview, keeps reference prev
 
   // Clicking the reference preview in board still locates the linked pending card on canvas.
   shown.show(<StoryEditor store={store} mode="board" />)
+  store.set(leftAt)
   await shown.click('定位镜头 1 到画布')
-  expect(store.state.workspace).toBe('canvas')
-  expect(store.state.showNode).toBe('pending-1')
+  expect(store.state).toMatchObject({ workspace: 'canvas', showNode: 'pending-1', focusShot: null })
+})
+
+it.each(['剪辑', '画布', '项目'])('hands the shot pressed in the script on to %s, not the one the page was opened at', async (tab) => {
+  draftHarness.initial = {
+    title: '潮声',
+    script: '',
+    shots: [
+      { ...makeShot({ action: '防波堤' }), id: 's3' },
+      { ...makeShot({ action: '灯塔' }), id: 's7' },
+    ],
+  }
+  const store = storyStore()
+  store.set({ focusShot: 's3' })
+  const shown = mount(<StoryEditor store={store} mode="script" />)
+  await shown.click(shown.said().find((name) => name.includes('灯塔'))!)
+  await shown.click(tab)
+  expect(store.state.focusShot).toBe('s7')
+})
+
+it.each([
+  ['opens the shot of the card chosen on the canvas and offers settings for it', 's1', true],
+  ['opens no shot the episode lacks, such as one of another, and offers settings for none', 's9', false],
+])('%s', async (_, focusShot, has) => {
+  const revision = { id: 'r1', created: 1, notes: '', avoid: '', references: [], variant: '' }
+  const entity = { id: 'lin', name: '林遥', kind: 'character' as const, current: 'r1', revisions: [revision] }
+  draftHarness.initial = { title: '潮声', script: '', shots: [{ ...makeShot({ action: '码头' }), id: 's1' }] }
+  vi.spyOn(api, 'listProjects').mockResolvedValue([])
+  const store = storyStore({ document: { nodes: storedFilm({ ...emptyFilm, entities: [entity] }), edges: {} } })
+  store.set({ workspace: 'board', focusShot })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  const open = shown.tagged('aside').some((aside) => aside['aria-label'] === '镜头详情')
+  await shown.click('设定与素材')
+  await shown.click('设定')
+  expect([open, shown.said().includes('用于此镜')]).toEqual([has, has])
 })
