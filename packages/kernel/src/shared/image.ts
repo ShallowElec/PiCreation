@@ -75,6 +75,12 @@ type AllOffered = {
   backends: { id: string; offers: Offers; machine?: string; cloud?: boolean }[]
 }
 
+/**
+ * No models at all, where what is worked out has to follow from the document alone: a video that is yet to be made is then
+ * as long as its shot asks for.
+ */
+export const NOTHING_OFFERED: Offering = { models: [], backends: [] }
+
 /** What tells what a model can do: one backend's catalog, or every backend's models with their capabilities. */
 type Catalog = Pick<BackendCatalog, 'models' | 'capabilities'> | AllOffered
 

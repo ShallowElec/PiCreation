@@ -1,11 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import { nextTimelineId, type EditAction } from '@picreation/kernel/shared/editCut'
+import { lengthText } from '@picreation/kernel/shared/shotLength'
+import type { Version } from '@picreation/kernel/shared/shots'
 import {
   detached,
   framesLeft,
   inPointAfter,
   laidOut,
   playedCut,
+  shortBy,
   type Caption,
   type Cut,
   type DrawnSound,
@@ -35,7 +38,7 @@ export interface InspectorProps {
   onShot?(id: string): void
   onClose(): void
   /** What the selected clip's shot has made, in the order 分镜 numbers its versions. */
-  versions?: readonly FilmSource[]
+  versions?: readonly Pick<Version, 'source' | 'inUse'>[]
   /** Project-owned audio choices. The current source remains selectable if it was later removed from the library. */
   soundSources?: readonly FilmSource[]
   onDetachAudio?(clip: FilmClip): Promise<void>
@@ -297,7 +300,9 @@ export function Inspector({
     const unavailable = locked(...clipTracks)
     const rangeless = unavailable || clip.source?.kind !== 'video'
     const sourceOut = inPointAfter(clip, clip.frames)
-    const version = versions.findIndex(({ asset }) => asset === clip.source?.asset)
+    const version = versions.findIndex(({ source }) => source.asset === clip.source?.asset)
+    const inUse = versions.findIndex(({ inUse }) => inUse)
+    const short = shortBy(clip, cut.fps)
     const setSourceIn = (value: number) => {
       if (!Number.isInteger(value) || value < 0) return fail('源入点必须是非负帧')
       applyEdit({ type: 'trimStart', clip: clip.id, frames: lengthFrom(clip, value, cut.fps) }, clipTracks)
@@ -337,6 +342,18 @@ export function Inspector({
             disabled={rangeless}
             onValue={(speed) => applyEdit({ type: 'setSpeed', clip: clip.id, speed }, clipTracks)}
           />
+          {short > 0 && (
+            <>
+              <p className="film-inspector-warning" role="status">
+                素材短 {lengthText(short / cut.fps)}，停在最后一帧
+              </p>
+              <ActionRow>
+                <button type="button" disabled={unavailable} onClick={() => applyEdit({ type: 'cutToSource', clip: clip.id }, clipTracks)}>
+                  缩短到素材长度
+                </button>
+              </ActionRow>
+            </>
+          )}
         </Section>
         <Section title="画面调整">
           <Field label="适配">
@@ -430,18 +447,21 @@ export function Inspector({
         </Section>
         {versions.length > 0 && (
           <Section title="版本">
-            <Field label="使用中">
+            <Field label={clip.follows ? '跟随镜头' : '锁定版本'}>
               <select
                 aria-label="版本"
-                value={version}
+                value={clip.follows ? 'follow' : version}
                 disabled={unavailable}
                 onChange={(event) => {
-                  const source = versions[Number(event.currentTarget.value)]
-                  if (source) applyEdit({ type: 'replaceTake', clip: clip.id, source }, clipTracks)
+                  const follows = event.currentTarget.value === 'follow'
+                  const source = versions[follows ? inUse : Number(event.currentTarget.value)]?.source
+                  if (follows) applyEdit({ type: 'followShot', clip: clip.id, ...(source && { source }) }, clipTracks)
+                  else if (source) applyEdit({ type: 'replaceTake', clip: clip.id, source }, clipTracks)
                 }}
               >
-                {version < 0 && <option value={-1}>当前：{clip.source?.name ?? '无素材'}</option>}
-                {versions.map((source, i) => (
+                <option value="follow">{inUse < 0 ? '跟随镜头' : `使用中：版本 ${inUse + 1}`}</option>
+                {!clip.follows && version < 0 && <option value={-1}>当前：{clip.source?.name ?? '无素材'}</option>}
+                {versions.map(({ source }, i) => (
                   <option value={i} key={source.nodeId + source.asset}>
                     版本 {i + 1}
                   </option>

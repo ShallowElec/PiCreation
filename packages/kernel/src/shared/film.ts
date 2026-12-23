@@ -8,8 +8,8 @@ import { z } from 'zod'
 import { isFilmType, type FilmType } from './nodeTypes'
 import { storySchema, type StoryDraft } from './story'
 import { suggestionSchema, type StorySuggestion } from './storySuggestions'
-import { cutRecordSchema, emptyCut, laidOut, settled, sourceSchema, tied } from './timeline'
-import type { Cut, CutRecord, DrawnSound, PlayedClip, SoundClip } from './timeline'
+import { boardClips, cutRecordSchema, emptyCut, laidOut, sourceSchema, tied } from './timeline'
+import type { CutRecord, DrawnSound, PlayedClip, SoundClip, StoredCut } from './timeline'
 
 const id = z.string().min(1).max(256)
 const title = z.string().trim().min(1).max(128)
@@ -122,7 +122,8 @@ export interface Episode {
   history: Item<'story-version'>[]
   suggestions?: StorySuggestion[]
   storyRequest?: z.infer<(typeof filmRecords)['story-request']>
-  cuts: Cut[]
+  /** As they are stored: what one plays is worked out from the storyboard and the cards (`followCut.ts`). */
+  cuts: StoredCut[]
   /** The cut open: the first, unless whoever reads the film has another open (`openFilm`). */
   activeCut: string
   shots: Item<'shot'>[]
@@ -143,7 +144,7 @@ const SHARED: ReadonlySet<FilmType> = new Set(['entity', 'material'])
 
 /** The episode a film and the cut an episode start with. Whoever writes to one first gives it the same id. */
 const FIRST_EPISODE = 'episode-1'
-const FIRST_CUT = 'cut-1'
+export const FIRST_CUT = 'cut-1'
 
 /** The id of the record of `type` for what `path` leads to: the episode, the item, or the one and then the other. */
 export const filmId = (type: FilmType, ...path: string[]): string => [type, ...path].join('/')
@@ -222,7 +223,7 @@ function valueOf({ type, item }: FilmPlace, params: Params): unknown {
  * The cut a record holds, without what says nothing in it, as undoing one step among others can leave it: which sound a
  * caption belongs to when that is gone.
  */
-function cutOf(id: string, cut: Omit<CutRecord, 'created'>): Cut {
+function cutOf(id: string, cut: Omit<CutRecord, 'created'>): StoredCut {
   const sounds = new Set(cut.sounds.map((sound) => sound.id))
   return {
     id,
@@ -259,11 +260,12 @@ export const restateStarts: Restate<NodeRecord> = ([before, after], versions) =>
 
 const itemsOf = ({ params }: NodeRecord) => [...(params as CutRecord).sounds, ...(params as CutRecord).captions]
 
-/** A start as it is written, the frame of the cut it reads, and the clip or the sound it stands on. */
+/** A start as it is written, the frame of the cut it reads, the clip or the sound it stands on, and the clip that has the file of that. */
 interface Standing {
   place: SoundClip['start']
   frame: number
   on: PlayedClip | DrawnSound | undefined
+  clip: PlayedClip | undefined
   clips: ReadonlyMap<string, PlayedClip>
 }
 
@@ -274,18 +276,31 @@ function stayed(was: Standing, now: Standing): boolean {
   if (from !== to && (!from || !to || (was.clips.has(to) && now.clips.has(from)))) return false
   if (was.frame === now.frame) return true
   const [a, b] = [was.on, now.on]
+  if (!a || a.id !== b?.id) return false
+  const [first, then] = inPoints(was, now)
   // While its clip stays as it was, another place on it is another picture.
-  if (!a || a.id !== b?.id || (a.inFrame === b.inFrame && a.frames === b.frames && a.speed === b.speed)) return false
+  if (first === then && a.frames === b.frames && a.speed === b.speed) return false
   // In-points are whole frames of the file, and places whole frames of the cut.
-  const off = Math.abs(pictureAt(b, now.frame) - pictureAt(a, was.frame))
+  const off = Math.abs(pictureAt(b, now.frame, then) - pictureAt(a, was.frame, first))
   return off < 1 || off <= b.speed / 2
 }
 
-/** The frame of its file that `item` shows or plays at a frame of the cut. A still has none, and counts back from its end. */
-const pictureAt = (item: PlayedClip | DrawnSound, frame: number) =>
-  item.source && item.source.kind !== 'image'
-    ? item.inFrame + (frame - item.start) * item.speed
-    : (frame - item.start - item.frames) * item.speed
+/**
+ * From which frame of its file on what `was` and `now` stand on plays; none for a still. The record of a cut does not say
+ * which version a clip that follows its shot plays: it is the one in which that was trimmed in between, if it was.
+ */
+function inPoints(was: Standing, now: Standing): (number | undefined)[] {
+  const [a, b] = [was.clip, now.clip]
+  if (!a || !b || a.source || b.source)
+    return [was, now].map(({ on }) => (on!.source && on!.source.kind !== 'image' ? on!.inFrame : undefined))
+  const at = (clip: PlayedClip, file: string) => clip.trims?.[file] ?? clip.from ?? 0
+  const file = Object.keys({ ...a.trims, ...b.trims }).find((file) => at(a, file) !== at(b, file))
+  return [was, now].map(({ on, clip }) => (file === undefined ? undefined : at(clip!, file) + (on!.start - clip!.start) * clip!.speed))
+}
+
+/** The frame of its file that `item` shows or plays at a frame of the cut, from its in-point on. A still counts back from its end. */
+const pictureAt = (item: PlayedClip | DrawnSound, frame: number, inPoint: number | undefined) =>
+  inPoint === undefined ? (frame - item.start - item.frames) * item.speed : inPoint + (frame - item.start) * item.speed
 
 const placed = new WeakMap<NodeRecord, ReadonlyMap<string, Standing>>()
 
@@ -293,10 +308,13 @@ const placed = new WeakMap<NodeRecord, ReadonlyMap<string, Standing>>()
 function startsOf(node: NodeRecord) {
   const known = placed.get(node)
   if (known) return known
-  const { clips, sounds, captions } = laidOut(node.params as CutRecord)
+  const cut = node.params as CutRecord
+  const { clips, sounds, captions } = laidOut({ ...cut, clips: cut.clips.map((clip) => ({ name: '', inFrame: 0, ...clip })) })
   const standing = ({ item: { start: place }, start: frame }: { item: { start: SoundClip['start'] }; start: number }): Standing => {
     const id = typeof place === 'number' ? '' : place[0]
-    return { place, frame, on: clips.get(id) ?? sounds.get(id)?.drawn, clips }
+    const sound = sounds.get(id)
+    const clip = clips.get(sound && !sound.item.source ? tied(sound.item.start)![0] : id)
+    return { place, frame, on: clips.get(id) ?? sound?.drawn, clip, clips }
   }
   const starts = new Map([...sounds, ...captions].map(([id, laid]) => [id, standing(laid)]))
   placed.set(node, starts)
@@ -348,7 +366,7 @@ function assemble(records: readonly Read[]): FilmRead {
   const episodes = places.map(({ id }, i): Episode => {
     const name = (own(id)?.value as { name: string } | undefined)?.name ?? `第 ${i + 1} 集`
     const empty = emptyEpisode(id, name)
-    const stored = list<Cut>('cut', id)
+    const stored = list<StoredCut>('cut', id)
     const cuts = stored.length ? stored : empty.cuts
     const suggestions = list<StorySuggestion>('suggestion', id)
     const [storyRequest] = list<NonNullable<Episode['storyRequest']>>('story-request', id)
@@ -422,7 +440,7 @@ function recordsOf(film: Film): Map<string, Params> {
     add('story-version', [episode.id], episode.history)
     add('suggestion', [episode.id], episode.suggestions ?? [])
     add('shot', [episode.id], episode.shots)
-    add('cut', [episode.id], episode.cuts.map(settled))
+    add('cut', [episode.id], episode.cuts)
     add('review', [episode.id], episode.reviews)
     add('export', [episode.id], episode.exports)
   }
@@ -432,7 +450,7 @@ function recordsOf(film: Film): Map<string, Params> {
 /**
  * What the film `nodes` hold shows by itself in the place of a record whenever they do not hold it, as that record would
  * hold it: an episode has a script and, until a cut of it is stored, a first cut, a film without a stored episode has a
- * first one, and a shot is bound to nothing.
+ * first one, and a shot is bound to nothing. The first cut has the clips of the storyboard that its record says it took.
  */
 export function shownRecord({ id, params }: { id: string; params: Params }, nodes: Nodes): Params | undefined {
   const place = filmPlace(id)
@@ -443,7 +461,9 @@ export function shownRecord({ id, params }: { id: string; params: Params }, node
   if (first && Object.values(others).some((node) => (node as { type?: unknown }).type === 'episode')) return undefined
   const episode = readFilm(others).film.episodes.find((e) => e.id === place.episode) ?? emptyEpisode(place.episode!, '')
   const shown = recordsOf({ episodes: [episode], entities: [], materials: [] }).get(id)
-  return shown && 'created' in params ? { ...shown, created: params['created'] } : shown
+  const { board } = place.type === 'cut' ? (params as CutRecord) : {}
+  const taken = board && { board, clips: boardClips(board) }
+  return shown && 'created' in params ? { ...shown, ...taken, created: params['created'] } : shown
 }
 
 /** The records to write to `nodes` for an edit that made `to` of `from`: what it changed and nothing else. */

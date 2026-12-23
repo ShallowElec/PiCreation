@@ -2,10 +2,12 @@ import { builtinCommands, CommandBus, type Invocation } from '@picreation/core'
 import { expect, it } from 'vitest'
 import { APP_NODE_TYPES } from '../appManifest'
 import { appCommands } from '../commands'
+import { card, file, setup, shot } from '../fakeFilm'
 import { NodeTypes } from '../nodeTypes'
 import type { Session } from '../session'
 import { emptyEpisode, filmEdit, filmPlace, readFilm, replaceEpisode, type Episode } from '../shared/film'
-import { emptyCut } from '../shared/timeline'
+import { editCut } from '../shared/editCut'
+import { emptyCut, type Cut } from '../shared/timeline'
 import { peerMedia, snapshot, writeItem } from './document'
 
 const project = '22222222-2222-4222-8222-222222222222'
@@ -29,6 +31,14 @@ const episode = (id: string, name: string, n: string) => {
     cuts: [{ ...emptyCut('cut-1', name), clips: [{ ...clip, transition: 'cut' as const }] }],
   }
 }
+const host = (bus: CommandBus) =>
+  ({
+    documentId: '11111111-1111-4111-8111-111111111111',
+    project: { name: '潮汐来信' },
+    bus,
+    execute: (request: Invocation) => bus.execute({ ...request, actor: 'user:peer' }),
+    written: () => Promise.resolve(),
+  }) as unknown as Session
 /** A film of two episodes on the real bus, with the records of `damaged` as its file held them. */
 const session = (damaged: Record<string, Record<string, unknown>> = {}) => {
   const { film } = readFilm({})
@@ -49,13 +59,7 @@ const session = (damaged: Record<string, Record<string, unknown>> = {}) => {
     },
     check: (changes, document) => types.check(changes, document),
   })
-  return {
-    documentId: '11111111-1111-4111-8111-111111111111',
-    project: { name: '潮汐来信' },
-    bus,
-    execute: (request: Invocation) => bus.execute({ ...request, actor: 'user:peer' }),
-    written: () => Promise.resolve(),
-  } as unknown as Session
+  return host(bus)
 }
 
 it.each([
@@ -82,6 +86,20 @@ it.each<[string, string, Partial<Episode>]>([
   const item = snapshot(at, project, opened).items.find((item) => item.kind === kind)!
   await writeItem(at, 'bob', item, value, opened)
   expect(readFilm(at.bus.document.nodes).film).toEqual(replaceEpisode(film, { ...film.episodes[1]!, ...change }))
+})
+
+it('shows a peer what the shots play in a cut nobody has edited, and stores only their trim of it', async () => {
+  const film = setup([card('picture', [file('1')])], { shots: [shot('s1'), shot('s2')] })
+  const at = host(film.bus)
+  const item = snapshot(at, project, { cuts: {} }).items.find((item) => item.kind === 'cut')!
+  const shown = JSON.parse(item.value) as Cut
+  expect(shown.clips).toMatchObject([{ id: 's1', source: { asset: file('1') }, frames: 72 }, { id: 's2' }])
+  const trimmed = editCut(shown, { type: 'rippleTrim', clip: 's1', frames: 24 })
+  await writeItem(at, 'bob', item, JSON.stringify(trimmed), { cuts: {} })
+  expect(film.episode().cuts[0]!.clips[0]).toEqual({
+    ...{ id: 's1', shotId: 's1', frames: 24, speed: 1, volume: 1 },
+    ...{ fit: 'cover', transition: 'cut', transitionFrames: 0 },
+  })
 })
 
 it.each<[string, string, Record<string, unknown>, string, string]>([

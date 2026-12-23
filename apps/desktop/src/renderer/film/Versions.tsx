@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
-import { laidOut, type Cut, type DrawnSound, type FilmClip } from '@picreation/kernel/shared/timeline'
+import { laidOut, type Cut, type DrawnSound, type FilmClip, type StoredCut } from '@picreation/kernel/shared/timeline'
 import { reviewFrame, type Episode, type Review } from '@picreation/kernel/shared/film'
+import { storedCut } from '@picreation/kernel/shared/followCut'
 import { randomId } from '../bridge'
 import { timecode } from './assemble'
 import { soundName } from './clipProperties'
@@ -91,6 +92,7 @@ const reviewLabel: Record<Review['status'], string> = { open: '待修改', chang
 
 export function Versions({
   episode,
+  seen,
   frame,
   author,
   readOnly,
@@ -100,13 +102,15 @@ export function Versions({
   onClose,
 }: {
   episode: Episode
+  /** A cut of the episode with what its clips play. */
+  seen(cut: StoredCut): Cut
   frame: number
   author: string
   readOnly: boolean
   onChange(episode: Episode): Promise<boolean>
   onSeek(frame: number): void
   /** Lets the editor open the version the review is of before it seeks to the review's time. */
-  onReview?(review: Review, cut: Cut): void
+  onReview?(review: Review, cut: StoredCut): void
   onClose(): void
 }) {
   const active = episode.cuts.find((cut) => cut.id === episode.activeCut)!
@@ -156,7 +160,8 @@ export function Versions({
   const duplicate = async () => {
     const trimmed = draft.name.trim()
     if (!trimmed) return setError('请输入版本名称')
-    const copy: Cut = { ...active, id: randomId(), name: trimmed, ...(draft.language.trim() ? { language: draft.language.trim() } : {}) }
+    const language = draft.language.trim()
+    const copy = storedCut({ ...seen(active), id: randomId(), name: trimmed, ...(language && { language }) })
     if (await save({ ...episode, cuts: [...episode.cuts, copy], activeCut: copy.id })) setCompareId(active.id)
   }
   const rename = async () => {
@@ -175,7 +180,7 @@ export function Versions({
       clearDraft(active.id)
   }
   const compare = episode.cuts.find((cut) => cut.id === compareId) ?? active
-  const differences = useMemo(() => compareCuts(active, compare), [active, compare])
+  const differences = useMemo(() => compareCuts(seen(active), seen(compare)), [seen, active, compare])
   const reviews = episode.reviews.filter((review) => scope === 'all' || review.cutId === active.id)
   const addReview = async () => {
     const text = comment.trim()

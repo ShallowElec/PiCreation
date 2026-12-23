@@ -9,6 +9,7 @@ import { whiteOf } from '../label/testing'
 import { aiLabel, APP } from '../shared/aiLabel'
 import { activeEpisode, emptyEpisode, filmEdit, openFilm, readFilm, replaceEpisode, type FilmExport, type OpenFilm } from '../shared/film'
 import type { FilmJob } from '../shared/filmExport'
+import { storedCut } from '../shared/followCut'
 import type { Principal } from '../shared/auth'
 import type { Cut, FilmSource } from '../shared/timeline'
 import { createKernel, type Kernel } from '../kernel'
@@ -185,7 +186,7 @@ beforeEach(async () => {
     sync: [],
   }
   film = openFilm(readFilm({}).film, { cuts: {} })
-  film = replaceEpisode(film, { ...activeEpisode(film), cuts: [cut] })
+  film = replaceEpisode(film, { ...activeEpisode(film), cuts: [storedCut(cut)] })
   await save()
 })
 
@@ -203,7 +204,7 @@ it('rejects stale cut values, absent picture media and callers without the requi
   const empty = { ...cut, clips: [] }
   const current = {
     ...film,
-    episodes: film.episodes.map((episode) => (episode.id === film.activeEpisode ? { ...episode, cuts: [empty] } : episode)),
+    episodes: film.episodes.map((episode) => (episode.id === film.activeEpisode ? { ...episode, cuts: [storedCut(empty)] } : episode)),
   }
   await save(current)
   film = current
@@ -213,7 +214,7 @@ it('rejects stale cut values, absent picture media and callers without the requi
   const missing = { ...cut, clips: [{ ...cut.clips[0]!, source: { ...sources[0]!, asset: `${'f'.repeat(64)}.png` } }] }
   const missingFilm = {
     ...film,
-    episodes: film.episodes.map((episode) => (episode.id === film.activeEpisode ? { ...episode, cuts: [missing] } : episode)),
+    episodes: film.episodes.map((episode) => (episode.id === film.activeEpisode ? { ...episode, cuts: [storedCut(missing)] } : episode)),
   }
   await save(missingFilm)
   film = missingFilm
@@ -239,7 +240,10 @@ it('says among the check’s problems that this computer has no FFmpeg', async (
 
 it('works on the cut it is sent, whichever episode and cut anyone has open', async () => {
   const other = { ...cut, id: 'cut-2', name: '预告片', clips: cut.clips.slice(1) }
-  await save({ ...film, episodes: [...film.episodes, { ...emptyEpisode('two', '第 2 集'), cuts: [cut, other], activeCut: 'cut-2' }] })
+  await save({
+    ...film,
+    episodes: [...film.episodes, { ...emptyEpisode('two', '第 2 集'), cuts: [storedCut(cut), storedCut(other)], activeCut: 'cut-2' }],
+  })
   const request = { ...(await output()), episodeId: 'two', cut: other }
   await expect(kernel.dispatch('checkFilm', [request], { principal: owner })).resolves.toMatchObject({ errors: [] })
   await expect(kernel.dispatch('checkFilm', [{ ...request, episodeId: film.activeEpisode }], { principal: owner })).rejects.toMatchObject({
@@ -262,9 +266,10 @@ it('transcribes only saved sounds and requires explicit generation access and a 
       source: { asset, name: 'Father', kind: 'audio', duration: 1 },
     },
   ]
+  film = replaceEpisode(film, { ...activeEpisode(film), cuts: [storedCut(cut)] })
   await save()
-  const { documentId, episodeId } = await output()
-  const request = { documentId, episodeId, cut, soundId: 'voice', language: 'zh' }
+  const { documentId, episodeId, cut: saved } = await output()
+  const request = { documentId, episodeId, cut: saved, soundId: 'voice', language: 'zh' }
   const transcribe = (changes: Partial<typeof request>, principal = owner) =>
     kernel.dispatch('transcribeFilmSound', [{ ...request, ...changes }, 'asr'], { principal })
   await expect(transcribe({}, { ...owner, scopes: ['own', 'edit', 'view'] })).rejects.toMatchObject({ code: 'forbidden' })
@@ -278,6 +283,7 @@ it('has Whisper hear the part of a video that a sound at another speed plays', a
   const asset = await media(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]))
   const source: FilmSource = { asset, name: '渡轮', kind: 'video', duration: 5 }
   cut.sounds = [{ id: 'voice', start: 0, inFrame: 24, frames: 24, speed: 0.5, track: 'dialogue', volume: 1, fadeIn: 0, fadeOut: 0, source }]
+  film = replaceEpisode(film, { ...activeEpisode(film), cuts: [storedCut(cut)] })
   await save()
   const models = join(root, 'data', 'models', 'whisper')
   await mkdir(models, { recursive: true })
@@ -289,8 +295,8 @@ it('has Whisper hear the part of a video that a sound at another speed plays', a
       for (const option of ['model', 'language', 'destination', 'format', 'use_gpu', 'queue']) onLine('stdout', `   ${option} <string>`)
     return { code: 0, tail: [] }
   })
-  const { documentId, episodeId } = await output()
-  const request = { documentId, episodeId, cut, soundId: 'voice', language: 'zh' }
+  const { documentId, episodeId, cut: saved } = await output()
+  const request = { documentId, episodeId, cut: saved, soundId: 'voice', language: 'zh' }
   expect(await kernel.dispatch('transcribeFilmSound', [request, 'asr'], { principal: owner })).toContain('潮声')
   expect(run.mock.lastCall![2].args.join(' ')).toContain(`-ss 1 -t 0.5 -i ${kernel.assetPath(asset)}`)
 })
@@ -308,7 +314,7 @@ it('warns before delivering reviewed captions but not when captions are omitted'
   film = {
     ...film,
     episodes: film.episodes.map((episode) =>
-      episode.id === film.activeEpisode ? { ...episode, cuts: [cut], activeCut: cut.id } : episode,
+      episode.id === film.activeEpisode ? { ...episode, cuts: [storedCut(cut)], activeCut: cut.id } : episode,
     ),
   }
   await save()
@@ -366,7 +372,7 @@ it('exports cropped video cuts with cross-cut sound and selected SRT captions fr
   film = {
     ...film,
     episodes: film.episodes.map((episode) =>
-      episode.id === film.activeEpisode ? { ...episode, cuts: [cut], activeCut: cut.id } : episode,
+      episode.id === film.activeEpisode ? { ...episode, cuts: [storedCut(cut)], activeCut: cut.id } : episode,
     ),
   }
   await save()
@@ -415,7 +421,7 @@ it.each([
     sounds: [{ ...sound, start: out ? ['out', 0, 'cut'] : 0, source: { asset, kind: 'audio', duration: 1, name: '对白' } }],
     muted: muted ? ['dialogue'] : [],
   }
-  film = { ...film, episodes: [{ ...activeEpisode(film), cuts: [cut] }] }
+  film = { ...film, episodes: [{ ...activeEpisode(film), cuts: [storedCut(cut)] }] }
   await save()
   const { video, stills } = await exported({ ...(await output()), format })
   const [label, ...ofStills] = await labelsOf([video, ...stills])
@@ -426,7 +432,7 @@ it.each(['mp4', 'webm'])('keeps a film with a label once, however often it is ex
   const [clip, ...others] = cut.clips
   const asset = await generated(await readFile(kernel.assetPath(clip!.source!.asset)!))
   cut = { ...cut, clips: [{ ...clip!, source: { ...clip!.source!, asset } }, ...others] }
-  film = { ...film, episodes: [{ ...activeEpisode(film), cuts: [cut] }] }
+  film = { ...film, episodes: [{ ...activeEpisode(film), cuts: [storedCut(cut)] }] }
   await save()
   const request = { ...(await output()), format }
   const [first, second] = [await exported(request), await exported(request)]
@@ -442,7 +448,7 @@ it.each([
   const source = clip!.source!
   const asset = made ? await generated(await readFile(kernel.assetPath(source.asset)!)) : source.asset
   cut = { ...cut, width: 640, height: 360, clips: [{ ...clip!, source: { ...source, asset } }, ...others] }
-  film = { ...film, episodes: [{ ...activeEpisode(film), cuts: [cut] }] }
+  film = { ...film, episodes: [{ ...activeEpisode(film), cuts: [storedCut(cut)] }] }
   await save()
   const { stills } = await exported({ ...(await output()), mark })
   expect((await whiteOf(kernel.assetPath(stills[0]!.asset)!)) !== undefined).toBe(shown)
@@ -469,7 +475,7 @@ it('tells whoever may edit whether a video has a sound to detach, and when it ca
 it('exports the cut as it was when started, and keeps what was edited meanwhile', async () => {
   const { job, finish } = await exporting()
   const shorter = { ...cut, name: '更晚的剪辑', clips: cut.clips.slice(0, 1) }
-  await save({ ...film, episodes: [{ ...activeEpisode(film), cuts: [shorter] }] })
+  await save({ ...film, episodes: [{ ...activeEpisode(film), cuts: [storedCut(shorter)] }] })
   finish()
   expect(await ended()).toMatchObject({ state: 'done', progress: 100 })
   const { cuts, exports } = await saved()

@@ -1,0 +1,184 @@
+/**
+ * How a cut follows the storyboard. What it stores is what somebody changed in it: a clip of a shot plays what the shot
+ * shows, unless a version is kept in it on purpose, and the first cut of an episode is the storyboard's shots one after
+ * another until somebody edits it. `followCut` leads from what is stored to what is seen, `storedCut` back.
+ */
+import { equal, type ProjectDocument } from '@picreation/core'
+import { FIRST_CUT, type Episode } from './film'
+import type { Offering } from './image'
+import { shotLength } from './shotLength'
+import { shotAt } from './shotPlaces'
+import { shotShows } from './shots'
+import type { StoryShot } from './story'
+import {
+  boardClips,
+  emptyCut,
+  framesLeft,
+  inPointIn,
+  settled,
+  trimsOf,
+  type Cut,
+  type FilmClip,
+  type FilmSource,
+  type StoredClip,
+  type StoredCut,
+} from './timeline'
+
+/**
+ * Whether nobody has edited `cut` yet: its record holds nothing but the shots it took. Its name, its size and its frame rate
+ * may be set all the same. Only the cut an episode starts with follows the storyboard; one saved beside it is a list of its own.
+ */
+function unedited(cut: StoredCut): boolean {
+  if (cut.id !== FIRST_CUT) return false
+  const { id, name, fps, width, height, board } = cut
+  return equal(cut, { ...emptyCut(id, name), fps, width, height, ...(board && { board }), clips: boardClips(board ?? []) })
+}
+
+/** For how many frames `shot` is in a cut that takes it. As long as its video, it is not a frame longer that the file lacks. */
+function framesOf(doc: ProjectDocument, shot: StoryShot, offering: Offering, fps: number): number {
+  const { seconds } = shotLength(doc, shot, offering)
+  const frames = Math.round(seconds * fps)
+  const source = shotShows(doc, shot.id)?.source
+  const whole = source?.duration !== undefined && seconds <= source.duration
+  return Math.max(1, whole ? Math.min(frames, framesLeft({ source, inFrame: 0 }, fps)) : frames)
+}
+
+function clipOf(doc: ProjectDocument, stored: StoredClip, fps: number): FilmClip {
+  const { name, source: kept, inFrame = 0, follows: _, ...clip } = stored
+  if (clip.shotId === undefined) return { ...clip, name: name ?? kept?.name ?? '空镜头', ...(kept && { source: kept }), inFrame }
+  const shot = shotAt(doc.nodes, clip.shotId)?.shot
+  const source: FilmSource | undefined = kept ?? shotShows(doc, clip.shotId)?.source
+  const plays = { ...clip, name: shot?.action || shot?.source || source?.name || '空镜头', ...(source && { source }) }
+  return kept ? { ...plays, inFrame } : { ...plays, follows: true, inFrame: inPointIn(clip, source, fps) }
+}
+
+/** What a stored cut came to last. A change of the document that is none of the cut then gives the same object. */
+const last = new WeakMap<StoredCut, Cut>()
+
+/** `stored`, a cut of `episode`, as it is seen, played, edited and exported: every clip with its name, its file and its in-point. */
+export function followCut(doc: ProjectDocument, episode: Pick<Episode, 'story'>, stored: StoredCut, offering: Offering): Cut {
+  const { fps } = stored
+  const board = unedited(stored)
+    ? episode.story.shots.map((shot) => ({ id: shot.id, frames: framesOf(doc, shot, offering, fps) }))
+    : undefined
+  const clips = (board ? boardClips(board) : stored.clips).map((clip) => clipOf(doc, clip, fps))
+  const cut: Cut = { ...stored, ...(board?.length && { board }), clips }
+  const known = last.get(stored)
+  if (known && equal(known, cut)) return known
+  last.set(stored, cut)
+  return cut
+}
+
+/** `cut` as the project holds it, after an edit: without what only followed the shots, and with every start where it belongs. */
+export function storedCut(cut: Cut): StoredCut {
+  return { ...settled(cut), clips: cut.clips.map((clip) => storedClip(clip, cut.fps)) }
+}
+
+function storedClip({ follows, ...clip }: FilmClip, fps: number): StoredClip {
+  if (clip.shotId === undefined) return clip
+  const { name: _name, source, inFrame, ...rest } = clip
+  if (!follows) return { ...rest, ...(source && { source }), inFrame }
+  const trims = trimsOf(clip, fps)
+  return { ...rest, ...(trims && { trims }) }
+}
+
+/**
+ * The shots of `episode` that `cut` has not taken yet, and the clips in it whose shot the storyboard no longer has, which go
+ * on playing what they did. A shot whose clip somebody has taken out is not missing.
+ */
+export function boardOf({ story }: Pick<Episode, 'story'>, cut: Pick<Cut, 'board' | 'clips'>): { lacking: StoryShot[]; gone: FilmClip[] } {
+  const there = new Set(story.shots.map(({ id }) => id))
+  const taken = new Set([...(cut.board ?? []).map(({ id }) => id), ...cut.clips.map(({ shotId }) => shotId)])
+  return {
+    lacking: story.shots.filter(({ id }) => !taken.has(id)),
+    gone: cut.clips.filter(({ shotId }) => shotId !== undefined && !there.has(shotId)),
+  }
+}
+
+/** `items` with `item` for the shot `shot` of `order`: behind those of the shot before it that has any, else ahead of the next's. */
+export function besideShots<T>(
+  items: readonly T[],
+  item: readonly T[],
+  of: (item: T) => string | undefined,
+  shot: string,
+  order: readonly string[],
+): T[] {
+  const at = order.indexOf(shot)
+  const places = (shots: readonly string[], place: (id: string) => number) => {
+    for (const id of shots) {
+      const found = place(id)
+      if (found >= 0) return found
+    }
+  }
+  const before = places(order.slice(0, at).reverse(), (id) => items.findLastIndex((other) => of(other) === id))
+  const index = before === undefined ? places(order.slice(at + 1), (id) => items.findIndex((other) => of(other) === id)) : before + 1
+  return items.toSpliced(index ?? items.length, 0, ...item)
+}
+
+/** `cut` with the shots it lacks, or those of `ids`, each after the shot before it. What stands on the clips goes on doing so. */
+export function takeShots(
+  doc: ProjectDocument,
+  episode: Pick<Episode, 'story'>,
+  cut: Cut,
+  offering: Offering,
+  ids: readonly string[] = boardOf(episode, cut).lacking.map(({ id }) => id),
+): Cut {
+  if (cut.locked.includes('picture')) throw new Error('画面轨已锁定')
+  const { shots } = episode.story
+  const order = shots.map(({ id }) => id)
+  let { clips, board = [] } = cut
+  const used = new Set([...cut.clips, ...cut.sounds, ...cut.captions].map(({ id }) => id))
+  const unused = (id: string) => {
+    let free = id
+    for (let n = 2; used.has(free); n++) free = `${id}-${n}`
+    used.add(free)
+    return free
+  }
+  for (const shot of shots) {
+    if (!ids.includes(shot.id)) continue
+    const taken = { id: shot.id, frames: framesOf(doc, shot, offering, cut.fps) }
+    const [clip] = boardClips([taken])
+    clips = besideShots(clips, [{ ...clipOf(doc, clip!, cut.fps), id: unused(shot.id) }], ({ shotId }) => shotId, shot.id, order)
+    board = besideShots(
+      board.filter(({ id }) => id !== shot.id),
+      [taken],
+      ({ id }) => id,
+      shot.id,
+      order,
+    )
+  }
+  return { ...cut, clips, board }
+}
+
+type Clips = ReadonlyMap<string, readonly StoredClip[]>
+/** The clips that play in a cut somebody has edited, by their shot; the storyboard asks for each of its shots. */
+const playing = new WeakMap<StoredCut, Clips | null>()
+
+/** The clips shot `id` has in the first cut of its episode; undefined while that follows the storyboard. */
+export function clipsInCut(doc: ProjectDocument, id: string): readonly StoredClip[] | undefined {
+  const cut = shotAt(doc.nodes, id)?.episode.cuts[0]
+  if (!cut) return undefined
+  let clips = playing.get(cut)
+  if (clips === undefined) {
+    const played = cut.clips.filter((clip) => clip.shotId !== undefined && !clip.excluded)
+    playing.set(cut, (clips = unedited(cut) ? null : Map.groupBy(played, ({ shotId }) => shotId!)))
+  }
+  return clips ? (clips.get(id) ?? []) : undefined
+}
+
+/** How long a shot runs in the film, which is what the storyboard shows. */
+export interface ShotRuns {
+  seconds: number
+  /** How many clips it has in the first cut. Their sum is no length to set from the storyboard. */
+  clips: number
+  /** The seconds are those of that cut, which somebody edited, and not what the shot asks for (`shotLength`). */
+  inCut: boolean
+}
+
+/** How long `shot` runs, as it stands on its page or in `doc`: in the first cut of its episode once somebody has edited that. */
+export function shotRuns(doc: ProjectDocument, shot: Parameters<typeof shotLength>[1], offering: Offering): ShotRuns {
+  const clips = clipsInCut(doc, shot.id)
+  const { fps } = shotAt(doc.nodes, shot.id)?.episode.cuts[0] ?? {}
+  if (!clips?.length || !fps) return { seconds: shotLength(doc, shot, offering).seconds, clips: clips ? 0 : 1, inCut: false }
+  return { seconds: clips.reduce((sum, { frames }) => sum + frames, 0) / fps, clips: clips.length, inCut: true }
+}

@@ -36,7 +36,7 @@ test('exports a two-shot episode with inspected previews after switching episode
 
     await views.getByRole('button', { name: '剪辑', exact: true }).click()
     const editor = page.getByRole('main', { name: '剪辑' })
-    await editor.getByRole('button', { name: '添加 2 个镜头', exact: true }).click()
+    // The cut has the storyboard's shots by itself.
     await expect(editor.locator('.film-video')).toHaveCount(2)
     await expect(editor.locator('.film-video').first()).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
     await editor.getByRole('button', { name: '播放', exact: true }).click()

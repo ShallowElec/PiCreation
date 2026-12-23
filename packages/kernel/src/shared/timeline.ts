@@ -1,4 +1,7 @@
-/** An edit owns its source ranges. Changing a canvas selection never changes a cut. */
+/**
+ * A cut and what is in it. As it is stored, a clip of a shot says nothing of what it plays (`StoredCut`); `followCut.ts`
+ * works that out, and everything that plays, draws, edits or exports takes the cut it gives (`Cut`).
+ */
 import { z } from 'zod'
 import { MEDIA_ID } from './mediaId'
 
@@ -56,7 +59,13 @@ export const clipSchema = z.strictObject({
   shotId: id.optional(),
   name: z.string(),
   source: sourceSchema.optional(),
+  /** It plays what its shot shows by now. One that does not keeps a version on purpose, or is no shot's. */
+  follows: z.literal(true).optional(),
   inFrame: frame,
+  /** The in-point it was trimmed to in each version of its shot, by the version's file. */
+  trims: z.record(asset, frame).optional(),
+  /** The in-point in a version it was not trimmed in; the beginning when it says none. */
+  from: frame.optional(),
   frames: length,
   speed,
   fit: z.enum(['contain', 'cover']),
@@ -69,6 +78,13 @@ export const clipSchema = z.strictObject({
   excluded: z.boolean().optional(),
 })
 export type FilmClip = z.infer<typeof clipSchema>
+
+/**
+ * A clip as its cut's record holds it. One of a shot has the shot's name, and without a `source` it follows the shot: what
+ * it plays and from which frame is worked out from what the shot shows.
+ */
+const storedClipSchema = clipSchema.omit({ follows: true }).partial({ name: true, inFrame: true })
+export type StoredClip = z.infer<typeof storedClipSchema> & { follows?: never }
 
 const soundSchema = z.strictObject({
   id,
@@ -107,12 +123,20 @@ const captionSchema = z.strictObject({
 })
 export type Caption = z.infer<typeof captionSchema>
 
+const board = z
+  .array(z.strictObject({ id, frames: length }))
+  .refine((shots) => new Set(shots.map((shot) => shot.id)).size === shots.length, '镜头重复')
+
 const cutFields = {
   name: z.string().trim().min(1).max(128),
   fps: z.int().min(1).max(120),
   width: z.int().min(16).max(7680).multipleOf(2),
   height: z.int().min(16).max(7680).multipleOf(2),
-  clips: z.array(clipSchema),
+  /**
+   * The shots of the storyboard this cut has taken so far, each with the length it had then. One whose clips a person has
+   * taken out stays here, so that it is not offered again.
+   */
+  board: board.optional(),
   sounds: z.array(soundSchema),
   captions: z.array(captionSchema),
   locked: z.array(trackSchema),
@@ -122,7 +146,7 @@ const cutFields = {
   language: z.string().optional(),
   captionSize: z.number().min(1).max(15).optional(),
 }
-type Items = z.infer<z.ZodObject<Pick<typeof cutFields, 'clips' | 'sounds' | 'captions'>>>
+type Items = z.infer<z.ZodObject<Pick<typeof cutFields, 'sounds' | 'captions'>>> & { clips: { id: string }[] }
 const checked = <T extends z.ZodType<Items>>(cut: T): T =>
   cut
     .refine(({ clips, sounds, captions }) => {
@@ -145,14 +169,19 @@ const checked = <T extends z.ZodType<Items>>(cut: T): T =>
       '声音缺少素材',
     )
     .refine(({ captions }) => captions.every(({ frames, lead = 0, trail = 0 }) => frames + lead + trail > 0), '字幕短于一帧')
-/** A cut as it is stored and edited. Nothing in it is worked out from the rest: `playedCut` does that. */
-export const cutSchema = checked(z.strictObject({ id, ...cutFields }))
+/** A cut as it is edited, every clip with what it plays. Where things are in it is worked out from it: `playedCut` does that. */
+export const cutSchema = checked(z.strictObject({ id, ...cutFields, clips: z.array(clipSchema) }))
 export type Cut = z.infer<typeof cutSchema>
+const storedFields = { ...cutFields, clips: z.array(storedClipSchema) }
+const storedCut = z.strictObject({ id, ...storedFields })
+/** A cut as the project holds it. The compiler lets nobody play one, nor store one that was worked out. */
+export type StoredCut = Omit<z.infer<typeof storedCut>, 'clips'> & { clips: StoredClip[] }
+export const storedCutSchema: z.ZodType<StoredCut, StoredCut> = checked(storedCut)
 /** What a cut's record holds: its id is the record's own, and `created` keeps its place among the episode's cuts. */
-export const cutRecordSchema = checked(z.strictObject({ ...cutFields, created: z.int().nonnegative() }))
-export type CutRecord = z.infer<typeof cutRecordSchema>
+export const cutRecordSchema = checked(z.strictObject({ ...storedFields, created: z.int().nonnegative() }))
+export type CutRecord = Omit<StoredCut, 'id'> & { created: number }
 
-export function emptyCut(id: string, name = '剪辑 1'): Cut {
+export function emptyCut(id: string, name = '剪辑 1'): Omit<Cut, 'clips'> & { clips: [] } {
   return {
     id,
     name,
@@ -168,6 +197,19 @@ export function emptyCut(id: string, name = '剪辑 1'): Cut {
     sync: ['captions', 'dialogue', 'effects'],
   }
 }
+
+/** The clips a cut has of `board`, as they are stored, until somebody edits it. Each has its shot's id, so two pages name it alike. */
+export const boardClips = (board: NonNullable<StoredCut['board']>): StoredClip[] =>
+  board.map(({ id, frames }) => ({
+    id,
+    shotId: id,
+    frames,
+    speed: 1,
+    fit: 'cover',
+    transition: 'cut',
+    transitionFrames: 0,
+    volume: 1,
+  }))
 
 export const endOf = (item: { start: number; frames: number }) => item.start + item.frames
 /** The frame of what is at `item` that is nearest to `n`, or its end. */
@@ -201,10 +243,18 @@ export function sourceEnd({ inFrame, frames, speed = 1 }: SourceWindow): number 
   return inFrame + frames * speed
 }
 
-/** For how many frames of the cut its file goes on from the in-point, give or take a sample. A still never ends. */
+/** How many frames at `fps` a file has, give or take a sample. A still never ends. */
+const framesIn = (source: FilmSource | undefined, fps: number) =>
+  source?.duration === undefined || source.kind === 'image' ? Infinity : (source.duration + 1 / 48_000) * fps
+
+/** For how many frames of the cut its file goes on from the in-point. */
 export function framesLeft({ source, inFrame, speed = 1 }: Omit<SourceWindow, 'frames'>, fps: number): number {
-  if (source?.duration === undefined || source.kind === 'image') return Infinity
-  return Math.floor(((source.duration + 1 / 48_000) * fps - inFrame) / speed)
+  return Math.floor((framesIn(source, fps) - inFrame) / speed)
+}
+
+/** How many frames of it have nothing to play, as its file ends before: a clip holds its last picture for as long. */
+export function shortBy(item: SourceWindow, fps: number): number {
+  return Math.max(0, item.frames - Math.max(0, framesLeft(item, fps)))
 }
 
 /** Whether its file is long enough for a clip or a sound; one of unknown length is. */
@@ -218,6 +268,26 @@ export function fitsSource(item: SourceWindow, fps: number): boolean {
  */
 export function inPointAfter({ inFrame, speed = 1 }: Pick<SourceWindow, 'inFrame' | 'speed'>, frames: number): number {
   return inFrame + Math.floor(frames * speed + 1e-6)
+}
+
+/**
+ * The in-point of a clip of a shot in `source`, a version of that: where it was trimmed to in it, or else as in one never
+ * trimmed. When the file is too short for the clip from there on, it begins as much sooner as it can.
+ */
+export function inPointIn(
+  clip: Pick<FilmClip, 'trims' | 'from' | 'frames' | 'speed'>,
+  source: FilmSource | undefined,
+  fps: number,
+): number {
+  if (source?.kind !== 'video') return 0
+  const asked = clip.trims?.[source.asset] ?? clip.from ?? 0
+  return Math.max(0, Math.min(asked, Math.floor(framesIn(source, fps) - clip.frames * clip.speed)))
+}
+
+/** The in-points of `clip`, a shot's, in the versions it was trimmed in, that of the one it plays among them. */
+export function trimsOf({ trims, source, inFrame, ...clip }: FilmClip, fps: number): FilmClip['trims'] {
+  if (source?.kind !== 'video' || inPointIn({ ...clip, trims }, source, fps) === inFrame) return trims
+  return { ...trims, [source.asset]: inFrame }
 }
 
 export type PlayedClip = FilmClip & { start: number }

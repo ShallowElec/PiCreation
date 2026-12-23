@@ -1,6 +1,7 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import { emptyEpisode, filmEdit, filmPlace, readFilm, type Film, type FilmExport } from '@picreation/kernel/shared/film'
 import type { FilmJob } from '@picreation/kernel/shared/filmExport'
+import { storedCut } from '@picreation/kernel/shared/followCut'
 import { emptyCut } from '@picreation/kernel/shared/timeline'
 import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -347,7 +348,8 @@ it('tells of an export that the opening of another project ended once the page h
 /** 剪辑 opened at shot `focusShot`, with the shots s1, s3 and s8 cut in, three seconds of each, and a second episode. */
 function cutPage(focusShot: string) {
   const shots = film()
-  shots.episodes[0]!.cuts[0]!.clips = ['s1', 's3', 's8'].map((shotId) => ({ ...makePicture(24), shotId }))
+  const clips = ['s1', 's3', 's8'].map((shotId) => ({ ...makePicture(24), shotId }))
+  shots.episodes[0]!.cuts = [storedCut({ ...emptyCut('cut'), clips })]
   shots.episodes.push(emptyEpisode('second', '第 2 集'))
   const store = page(job({ state: 'done' }))
   store.set({ doc: documentOf(shots), workspace: 'edit', focusShot })

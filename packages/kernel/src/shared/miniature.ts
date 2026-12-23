@@ -6,7 +6,8 @@
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import { LAYOUT_LIMIT, type ProjectSummary } from './api'
 import { activeCut, filmId, readFilm, type Episode } from './film'
-import { IMAGE, isPictureAsset, isVideo, nodeRect, readImage, shownResult, stillOf } from './image'
+import { followCut } from './followCut'
+import { IMAGE, isPictureAsset, isVideo, nodeRect, NOTHING_OFFERED, readImage, shownResult, stillOf } from './image'
 import { shotShows } from './shots'
 import { pictureLength, type FilmSource } from './timeline'
 
@@ -82,7 +83,7 @@ export function filmSummary(doc: ProjectDocument): Pick<ProjectSummary, 'cover' 
       const shown = shotShows(doc, id)
       return shown && stillIn(shown.source)
     })
-  const cuts = episodes.map(activeCut)
+  const cuts = episodes.map((episode) => followCut(doc, episode, activeCut(episode), NOTHING_OFFERED))
   const clips = cuts.flatMap((cut) => cut.clips.filter((clip) => !clip.excluded))
   const exports = episodes.flatMap((episode) => episode.exports.filter((e) => e.cutId === episode.activeCut))
   const cover =
