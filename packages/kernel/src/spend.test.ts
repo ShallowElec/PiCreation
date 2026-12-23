@@ -609,6 +609,42 @@ describe('SpendGate on a server', () => {
     return { spend, asked }
   }
   const person = (account: string, nodes: string[]): SpendRequest => ({ actor: `user:${account}`, account, kind: 'generate', nodes })
+  /** A project with a run held after a restart on a, that 小李 started, and one on b that `b` did; `going` are those let go. */
+  function heldRuns() {
+    const going: [string, Cost[]][] = []
+    const people: Record<string, RunOrigin> = {
+      a: { actor: 'user:li', account: 'li', accountName: '小李' },
+      b: { actor: 'user:b', account: 'b' },
+    }
+    const session: Spending = {
+      ...project().session,
+      runs: {
+        states: () => Object.keys(people).map((node) => ({ node, state: 'queued', kind: 'generate', paused: true })),
+        origin: (node) => people[node],
+      },
+      estimate: async () => [yuan(1)],
+      continueRuns: (_nodes, _account, weighed) => void going.push(...weighed),
+    }
+    return { session, going }
+  }
+
+  it.each([
+    ['继续', 'held'],
+    ['生成', 'generate'],
+    ['运行', 'steps'],
+  ] as const)('refuses %s on a run held after a restart to anyone but who started it, whom it names', async (verb, kind) => {
+    const { session, going } = heldRuns()
+    const asked = serverGate(session, { b: 10 }).spend.run({ ...person('b', ['a']), kind })
+    await expect(asked).rejects.toMatchObject({ code: 'forbidden', message: `未${verb}：小李 提交的任务已暂停，只有本人能继续` })
+    expect(going).toEqual([])
+  })
+
+  it('lets only the held runs of the person go that asks for them with those of others, and weighs no other', async () => {
+    const { session, going } = heldRuns()
+    const { spend, asked } = serverGate(session, { b: 1.5 })
+    await spend.run({ ...person('b', ['a', 'b']), kind: 'held' })
+    expect({ going, asked }).toEqual({ going: [['b', [yuan(1)]]], asked: [] })
+  })
   const spentBy = (account: string, amount: number): LedgerEntry => ({
     at: 0,
     actor: `user:${account}`,

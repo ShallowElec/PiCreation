@@ -312,6 +312,8 @@ export class SpendGate {
     if (this.#options.accountNeeded && request.account === undefined)
       throw new KernelError('unavailable', `未${verb}：没有指明花费记在谁名下`)
     const session = this.#options.session()
+    const others = request.kind === 'spend' ? [] : heldByOthers(session, request)
+    if (others.length) throw new KernelError('forbidden', `未${verb}：${others.join('、')} 提交的任务已暂停，只有本人能继续`)
     const { actor, turn, account, accountName } = request
     const origin: RunOrigin = {
       actor,
@@ -385,7 +387,7 @@ export class SpendGate {
     const { nodes, kind, planned = [] } = request
     // A picture already queued or running is not queued again, so it adds nothing; it counts once, as under way.
     const going = goingStates(session, request).map((r) => r.node)
-    const held = session.runs.states().filter((r) => isHeldOf(request, r))
+    const held = session.runs.states().filter((r) => isHeldOf(session, request, r))
     const fresh = kind === 'held' ? held.map((r) => r.node) : [...new Set(nodes)].filter((node) => !going.includes(node))
     // Taken in the same step as the estimates below read the document, so the jobs queued are the ones priced.
     const jobs = new Map(kind === 'generate' ? fresh.map((node) => [node, session.job(node, request.account)]) : [])
@@ -596,9 +598,23 @@ const whose = (request: Spender): string => request.account ?? OWNER
 const shownOf = (request: SpendRequest, node: string): ShownPlaces | undefined =>
   request.shown?.[node] ?? (isPerson(request.actor) ? {} : undefined)
 
+/** Whose the held run `run` of a picture of `request` is: its own person's, who alone may let it go, or someone else's. */
+const heldOf = (session: Spending, request: SpendRequest, run: RunState): 'own' | 'theirs' | undefined => {
+  if (run.state !== 'queued' || !run.paused || !request.nodes.includes(run.node)) return undefined
+  return (session.runs.origin(run.node)?.account ?? OWNER) === whose(request) ? 'own' : 'theirs'
+}
+
 /** Whether `run` is a held one that `request` lets go on. */
-const isHeldOf = (request: SpendRequest | OutsideSpend, run: RunState) =>
-  request.kind === 'held' && run.state === 'queued' && !!run.paused && request.nodes.includes(run.node)
+const isHeldOf = (session: Spending, request: SpendRequest | OutsideSpend, run: RunState) =>
+  request.kind === 'held' && heldOf(session, request, run) === 'own'
+
+/** The people, by name, who started the held runs of the pictures of `request`, when each of those has one of someone else's. */
+const heldByOthers = (session: Spending, request: SpendRequest): string[] => {
+  const held = session.runs.states().filter((r) => heldOf(session, request, r) === 'theirs')
+  if (held.length < new Set(request.nodes).size) return []
+  const starters = held.map((r) => session.runs.origin(r.node))
+  return [...new Set(starters.map((o) => o?.accountName ?? o?.account ?? OWNER))]
+}
 
 /**
  * The runs queued or running, each as the kind it is now, but for those that give way to `request` once it starts and
@@ -606,7 +622,7 @@ const isHeldOf = (request: SpendRequest | OutsideSpend, run: RunState) =>
  */
 const goingStates = (session: Spending, request: SpendRequest | OutsideSpend) =>
   session.runs.states().filter((r) => {
-    if (r.state === 'failed' || isHeldOf(request, r)) return false
+    if (r.state === 'failed' || isHeldOf(session, request, r)) return false
     const shown = request.kind === 'steps' && request.nodes.includes(r.node) ? shownOf(request, r.node) : undefined
     return r.state === 'queued' || !shown || !givesWay(r.waits, shown)
   })
