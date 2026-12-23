@@ -42,7 +42,10 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   const mayRun = useStore(store, (s) => holds(s, 'run')) && mayEdit
   const backend = useStore(store, (s) => s.backend)
   const patch = useSyncExternalStore(writer.subscribe, writer.patch)
-  const pending = Object.keys(patch).length > 0
+  const field = toolIn(c)?.key
+  // A stroke just let go is set once it is stored: the button counts it as there, and its press waits for it.
+  const storing = useSyncExternalStore(writer.subscribe, () => field !== undefined && writer.waitsFor(field))
+  const pending = storing || Object.keys(patch).length > 0
   const { links } = frames(page.p)
   const check = checks.checks.get(step.id)
   // A step saved by an older version of its plugin shows as the plugin brings it up to date.
@@ -61,7 +64,7 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   /** Why the button of a step of `c` would do nothing, or nothing new. */
   function offWhy(c: StepDef): string | undefined {
     if (!step.on) return blockedTip('off', '启用后才能运行')
-    const required = fieldBlocker(c.data, settings)
+    const required = fieldBlocker(c.data, storing ? { ...settings, [field!]: settings[field!] ?? true } : settings)
     if (required) return required
     const needed = c.data.needs.map((task) => taskBlocker(task, backend)).find((word) => word !== undefined)
     if (needed !== undefined) return needed

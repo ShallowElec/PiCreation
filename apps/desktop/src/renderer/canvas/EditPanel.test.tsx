@@ -257,6 +257,40 @@ it.each([
   },
 )
 
+const MARKED = {
+  defaults: { mask: null, seed: null },
+  settings: { mask: { type: 'mask', required: '在图上涂出要重绘的部分' }, seed: { type: 'seed' } },
+}
+it('takes a press right after a stroke, and runs once the stroke is stored', async () => {
+  executed().mockResolvedValue({ ok: true, rev: 0, result: null })
+  const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const checks = [check({ blocker: '在图上涂出要重绘的部分' })]
+  const { page, at } = await open({ steps: [paint({ mask: null })], data: MARKED, hand: true, checks })
+  const stored = Promise.withResolvers<void>()
+  await page.settle(() => at()!.writer.wait('mask', stored.promise, () => stored.promise))
+  expect(page.text()).not.toContain('在图上涂出')
+  await page.click('重绘')
+  expect(run).not.toHaveBeenCalled()
+  await page.settle(() => {
+    at()!.writer.set({ mask: asset('d') })
+    stored.resolve()
+  })
+  expect(run.mock.calls.map(([node, step]) => [node, step])).toEqual([['p', 's']])
+})
+
+it('makes no step when the object pressed for was not found, and says again what is missing', async () => {
+  const execute = executed()
+  const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const { page, at } = await open({ steps: [], data: MARKED, state: null })
+  await page.settle(() => at()!.do.take(KIND))
+  const looking = Promise.withResolvers<void>()
+  await page.settle(() => at()!.writer.wait('mask', looking.promise, () => looking.promise))
+  await page.click('重绘')
+  await page.settle(() => looking.resolve())
+  expect([execute.mock.calls.length, run.mock.calls.length]).toEqual([0, 0])
+  expect(page.text()).toContain('在图上涂出要重绘的部分')
+})
+
 it('says that words typed right before their step was left did not get into the project, as its panel is gone by then', async () => {
   vi.mocked(toast).mockClear()
   vi.spyOn(api, 'execute').mockRejectedValue(new Error('磁盘已满'))

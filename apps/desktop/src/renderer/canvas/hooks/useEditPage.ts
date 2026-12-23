@@ -1,6 +1,7 @@
 import type { RunState } from '@picreation/kernel/shared/api'
 import { readImage, stepChain, type ImageParams } from '@picreation/kernel/shared/image'
 import { resultsOf, stepsOf, type Step } from '@picreation/kernel/shared/steps'
+import { fieldBlocker } from '@picreation/plugin-api'
 import { useEffect, useMemo, useRef } from 'react'
 import * as act from '../../actions'
 import { explain } from '../../actions/commands'
@@ -276,6 +277,8 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
         const made = p && !hasStep(p, step) && withTool(p, page, kinds, who).steps.find((s) => s.id === step)
         if (made) {
           const { documentId } = store.state
+        // An object looked for where there is none leaves the part unmarked that the tool needs: there is no step to make.
+        if (made && page.c && fieldBlocker(page.c.data, made.settings)) return
           const outcome = await act.putStep(page.node, { by: who, after: page.step, step: made })
           if (!outcome.ok) return
           if (!(await store.received(documentId, outcome.rev))) {

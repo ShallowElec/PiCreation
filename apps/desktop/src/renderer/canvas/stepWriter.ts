@@ -37,7 +37,8 @@ export class StepWriter {
   #unsent = NONE
   #visit: string | undefined
   #timer: ReturnType<typeof setTimeout> | undefined
-  readonly #files = new Set<Promise<unknown>>()
+  /** Files being stored, each with the setting it is for. */
+  readonly #files = new Map<Promise<unknown>, string>()
   #lost: Lost | undefined
   #refused: string | undefined
   readonly #listeners = new Set<() => void>()
@@ -54,6 +55,9 @@ export class StepWriter {
 
   /** Why something set here is not in the document, in words for the person; undefined while all of it is or goes there. */
   readonly problem = (): string | undefined => this.#lost?.why ?? this.#refused
+
+  /** Whether a file for setting `key` is still being stored, so that it is set in a moment. */
+  readonly waitsFor = (key: string): boolean => [...this.#files.values()].includes(key)
 
   readonly subscribe = (listener: () => void): (() => void) => {
     this.#listeners.add(listener)
@@ -95,13 +99,17 @@ export class StepWriter {
    */
   wait(key: string, file: Promise<unknown>, again: () => Promise<unknown>): void {
     // A new mask can cancel an outstanding object selection. Only the run waits for it, never the next setting.
-    this.#files.add(file)
+    this.#files.set(file, key)
+    this.#tell()
     void file
       .catch((error: unknown) => {
         this.#lost = { key, why: inWords(error), again }
         this.#tell()
       })
-      .finally(() => this.#files.delete(file))
+      .finally(() => {
+        this.#files.delete(file)
+        this.#tell()
+      })
   }
 
   /** Sends what is left, and what failed once more, and waits for all of it; whether the page's document has everything set here. */
@@ -115,7 +123,7 @@ export class StepWriter {
     let last
     do {
       last = this.#sending.last
-      await Promise.allSettled([last, ...this.#files])
+      await Promise.allSettled([last, ...this.#files.keys()])
     } while (last !== this.#sending.last || this.#files.size)
     return this.#patch === NONE && !this.#lost
   }
