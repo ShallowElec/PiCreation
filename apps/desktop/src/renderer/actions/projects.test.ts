@@ -5,7 +5,7 @@ import type { Shell } from '../../shared/shell'
 import type * as Bridge from '../bridge'
 import { api } from '../bridge'
 import { browse } from '../chrome/FileBrowser'
-import { keepStart, Store } from '../store'
+import { keepStart, keepUnsent, Store } from '../store'
 import { toast } from '../toast'
 import { hearExports, projects } from './projects'
 
@@ -20,13 +20,15 @@ const { link, local, server } = vi.hoisted(() => {
   vi.stubGlobal('window', Object.assign(new EventTarget(), { HTMLIFrameElement: class {}, picreationShell: shell }))
   vi.stubGlobal('document', { baseURI: 'https://gpu.example.com/p/0123456789abcdef/', createElement: () => link })
   vi.stubGlobal('location', { hostname: 'gpu.example.com', assign: () => undefined })
-  const kept = new Map<string, string>()
-  vi.stubGlobal('sessionStorage', {
-    getItem: (key: string) => kept.get(key) ?? null,
-    setItem: (key: string, value: string) => void kept.set(key, value),
-    removeItem: (key: string) => void kept.delete(key),
-    clear: () => kept.clear(),
-  })
+  for (const storage of ['sessionStorage', 'localStorage']) {
+    const kept = new Map<string, string>()
+    vi.stubGlobal(storage, {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => void kept.set(key, value),
+      removeItem: (key: string) => void kept.delete(key),
+      clear: () => kept.clear(),
+    })
+  }
   return { link, local: { shell: undefined as Shell | undefined }, server: shell }
 })
 beforeEach(() => {
@@ -65,13 +67,14 @@ it('a project file picked in a window on a server is uploaded from this computer
   expect(browse).not.toHaveBeenCalled()
 })
 
-it('what was written on a deleted project’s empty canvas is not in a new one of its folder, and is back with 撤销', async () => {
-  /** The words on the empty canvas of the project in /projects/a, as a page that opens it has them. */
+it('what was written in a deleted project and not sent is not in a new one of its folder, and is back with 撤销', async () => {
+  /** The words on the empty canvas of the project in /projects/a and beside its pages, as a page that opens it has them. */
   const words = () => {
     const session = { document: { nodes: {}, edges: {} }, rev: 0, runs: [], project: { dir: '/projects/a' }, principal: { id: 'p' } }
     const store = new Store(session as unknown as Session, { state: 'idle' })
     keepStart(store, sessionStorage)
-    return { store, prompt: store.state.start.recipe?.prompt }
+    keepUnsent(store, localStorage)
+    return { store, kept: [store.state.start.recipe?.prompt, store.state.unsent] }
   }
   const recipe = defaultRecipe(
     { model: 'm', tier: '', width: 1024, height: 1024, count: 1 },
@@ -79,12 +82,12 @@ it('what was written on a deleted project’s empty canvas is not in a new one o
     '海边的灯塔',
   )
   const { store } = words()
-  store.set({ start: { recipe } })
+  store.set({ start: { recipe }, unsent: { comment: '等潮水退去。' } })
   await projects.trash(store, { key: 'a', dir: '/projects/a', name: '未命名项目' }, () => undefined)
-  const deleted = words().prompt
+  const deleted = words().kept
   vi.mocked(toast).mock.lastCall?.[2]?.run()
-  await vi.waitFor(() => expect(words().prompt).toBe('海边的灯塔'))
-  expect(deleted).toBeUndefined()
+  await vi.waitFor(() => expect(words().kept).toEqual(['海边的灯塔', { comment: '等潮水退去。' }]))
+  expect(deleted).toEqual([undefined, {}])
 })
 
 /** Takes project 灯塔 off the list; returns what the library was told to hide and show. */

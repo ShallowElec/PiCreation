@@ -319,8 +319,8 @@ export class PaidRequests {
         over()
         // Not over, but no longer watched: it goes on once the project is opened again.
         if (!record || this.#held || signal.reason instanceof Unwatched) return shown
-        // Its plugin writes nothing before the platform has made it.
-        if (error instanceof PluginError && isFull(error) && !calledOff()) {
+        // Its plugin writes nothing before the platform has made it, and says itself when it cannot have what that made.
+        if (error instanceof PluginError && (isFull(error) || error.code === 'unfetched') && !calledOff()) {
           this.#charge(record)
           now({ charged: true })
           return unstored(error)

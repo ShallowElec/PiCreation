@@ -372,16 +372,10 @@ describe('camera history', () => {
     expect(backs).toBe(HISTORY_LIMIT - 1)
   })
 
-  it('records nothing while the library shows, and starts again for another project', () => {
-    const { view, nav } = setup()
+  it('starts again for another project', () => {
+    const { nav } = setup()
     nav.goTo(A)
     nav.goTo(B)
-    nav.setScope(null)
-    view.move({ x: 9000, y: 9000, z: 0.1 })
-    vi.advanceTimersByTime(SETTLE_MS)
-    nav.back()
-    expect(view.camera).toEqual({ x: 9000, y: 9000, z: 0.1 })
-    nav.setScope('project')
     expect(nav.canBack).toBe(true)
     nav.setScope('another')
     expect([nav.canBack, nav.canForward]).toEqual([false, false])

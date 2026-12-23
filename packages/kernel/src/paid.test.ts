@@ -37,6 +37,8 @@ const platform = {
   stuck: 0,
   /** The status it answers with when asked for what a job made. */
   made: 200,
+  /** The status it answers with at the address of what a job made; 0 while its answer holds the file itself. */
+  file: 0,
   /** It knows the jobs it took. */
   knows: true,
   /** What it waits for before it answers an order. */
@@ -70,7 +72,7 @@ export const activate = (context) => context.backends.register(silent(context.pr
     poll: { call: { url: 'jobs/{{job.id}}' }, max: 10, status: 'status', done: ['completed'], failed: ['cancelled'] },
     result: { url: 'made/' + kind },
     cancel: { method: 'PUT', url: 'jobs/{{job.id}}/cancel' },
-    outputs: { list: 'outputs[]', base64: 'data' },
+    outputs: { list: 'outputs[]', base64: 'data', url: 'url' },
   }])) },
 }, { response: (_, answer) => answer?.status === 'crash' ? process.exit(1) : answer })))
 `
@@ -99,7 +101,10 @@ beforeEach(async () => {
       res.end(JSON.stringify(json))
     }
     const [, of, id = '', verb] = (req.url ?? '').split('/')
-    const made = (video = false) => ({ outputs: [{ data: Buffer.from(video ? mp4() : png(64, 64)).toString('base64') }] })
+    const bytes = (video: boolean) => Buffer.from(video ? mp4() : png(64, 64))
+    const made = (video = false) => ({
+      outputs: [platform.file ? { url: `http://${req.headers.host}/file/${id}` } : { data: bytes(video).toString('base64') }],
+    })
     if (req.method === 'POST') platform.orders++
     const order = platform.orders
     if (platform.drops > 0) {
@@ -114,6 +119,9 @@ beforeEach(async () => {
       platform.cancels++
       if (platform.takesCancel) cancelled.add(id)
       answer({})
+    } else if (of === 'file') {
+      res.writeHead(platform.file)
+      res.end(bytes(id === 'video'))
     } else if (of === 'made' && platform.made !== 200) answer({ error: 'no' }, platform.made)
     else if (of === 'made') answer(made(id === 'video'))
     else if (!platform.knows) answer({ error: 'no such job' }, 404)
@@ -339,6 +347,23 @@ describe.each(things)('a %s ordered from a platform is ordered once and arrives'
         })
         await back()
         await kernel.reconnect(request.id)
+      },
+    ],
+    [
+      'when its file is refused from the moment it is done, as by a proxy, once the person has it fetched again',
+      async (id) => {
+        Object.assign(platform, { file: 403, says: 'completed' })
+        const { id: request, unfetched } = await lost(id)
+        expect({ unfetched, said: (await failure())?.message, spent: (await kernel.session()).spent }).toEqual({
+          unfetched: true,
+          said: '任务已完成并计费，但结果没有保存：平台没有提供结果文件，可能已过期：稍后重试，或在队列中移出列表',
+          spent: [{ amount: 0.6, currency: 'USD' }],
+        })
+        // Still refused the next time, it is there to be fetched once more, at no other cost.
+        await kernel.reconnect(request)
+        expect(await lost(id)).toMatchObject({ id: request, unfetched: true })
+        platform.file = 200
+        await kernel.reconnect(request)
       },
     ],
     [
@@ -637,13 +662,15 @@ describe('opening another project while a platform is still making a picture', (
   }, 60_000)
 })
 
-it.each<[string, Partial<typeof platform>, string, number]>([
-  ['lost', { stuck: 3 }, '已生成 3 张，第 4 张未生成', 4],
-  ['refused', { refuses: 3 }, '已生成 2 张，第 3 张失败：平台拒绝了请求（状态码 400）', 5],
+it.each<[string, string, Partial<typeof platform>, string, number, number | null]>([
+  ['lost', 'no budget', { stuck: 3 }, '已生成 3 张，第 4 张未生成', 4, null],
+  ['lost', 'no more in the budget', { stuck: 3 }, '已生成 3 张，第 4 张未生成', 4, 2.4],
+  ['refused', 'no budget', { refuses: 3 }, '已生成 2 张，第 3 张失败：平台拒绝了请求（状态码 400）', 5, null],
+  ['refused', 'no more in the budget', { refuses: 3 }, '已生成 2 张，第 3 张失败：平台拒绝了请求（状态码 400）', 5, 2.4],
 ])(
-  'a run of four pictures whose third was %s says which were not made, and makes and pays for those alone as it runs again',
-  async (_, trouble, message, orders) => {
-    const budget = { amount: 2.4, currency: 'USD' }
+  'a run of four pictures whose third was %s says which were not made, and makes and pays for those alone as it runs again, with %s',
+  async (_, __, trouble, message, orders, amount) => {
+    const budget = amount === null ? null : { amount, currency: 'USD' }
     await kernel.savePreferences({ ...(await kernel.session()).preferences, budget })
     const id = await add('picture', 4)
     Object.assign(platform, { says: 'completed', ...trouble })

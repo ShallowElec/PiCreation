@@ -490,9 +490,9 @@ it('a picture in its focus view whose edit step lost its job waits for that job,
 })
 
 it.each([
-  ['may have charged for it', 'unknown', ORDERS_AGAIN],
-  ['made nothing of it', 'failed', undefined],
-] as const)('重试 of an edit step whose platform %s says whether it is paid for again', async (_, status, tip) => {
+  ['may have charged for it', 'unknown', true],
+  ['made nothing of it', 'failed', false],
+] as const)('重试 of an edit step whose platform %s says whether it is paid for again', async (_, status, warns) => {
   vi.spyOn(api, 'checkSteps').mockResolvedValue([])
   const page = scene(docOf(1, 0, ['s1']), {
     runs: [{ node: 'p', state: 'failed', kind: 'steps', message: '连接中断', request: 'r1' }],
@@ -500,7 +500,8 @@ it.each([
     backend: { models: [], backends: [], runsOn: {} },
   } as unknown as Partial<Session>)
   await page.settle()
-  expect(page.tagged('button').find((b) => b.class === 'chip' && b.children === '重试')?.['data-tip']).toBe(tip)
+  const warned = page.tagged('button').some((b) => b['data-tip'] === ORDERS_AGAIN)
+  expect({ retry: page.said().includes('重试'), warned }).toEqual({ retry: true, warned: warns })
 })
 
 /** Picture `p` in its focus view, whose run of its edit step `s1`, 裁剪, failed on a blocker its check still has. */

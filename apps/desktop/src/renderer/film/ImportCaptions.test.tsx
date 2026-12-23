@@ -1,6 +1,8 @@
+import type { Session } from '@picreation/kernel/shared/api'
 import { expect, it, vi } from 'vitest'
 import type { Cut } from '@picreation/kernel/shared/timeline'
 import { mount } from '../fakeDom'
+import { Store } from '../store'
 import { ImportCaptions } from './ImportCaptions'
 
 vi.hoisted(() => {
@@ -28,7 +30,8 @@ const cut: Cut = {
 
 function render(current = cut) {
   const onChange = vi.fn()
-  return { onChange, page: mount(<ImportCaptions cut={current} onChange={onChange} />) }
+  const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
+  return { store, onChange, page: mount(<ImportCaptions store={store} cut={current} onChange={onChange} />) }
 }
 
 it('checks pasted subtitle content before importing it and preserves multiline text', async () => {
@@ -79,11 +82,15 @@ it('shows locked and timing errors without modifying the cut', async () => {
 })
 
 it('invalidates a prepared preview when the cut changes before confirmation', async () => {
-  const { onChange, page } = render()
+  const { store, onChange, page } = render()
   await page.type('字幕内容', '1\n00:00:00,000 --> 00:00:01,000\n潮声')
   await page.click('检查字幕')
   page.show(
-    <ImportCaptions cut={{ ...cut, fps: 30, clips: [{ ...cut.clips[0]!, frames: 48 }], locked: ['captions'] }} onChange={onChange} />,
+    <ImportCaptions
+      store={store}
+      cut={{ ...cut, fps: 30, clips: [{ ...cut.clips[0]!, frames: 48 }], locked: ['captions'] }}
+      onChange={onChange}
+    />,
   )
   await page.settle()
 

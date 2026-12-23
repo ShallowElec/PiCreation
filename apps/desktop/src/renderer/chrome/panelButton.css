@@ -1,0 +1,6 @@
+/* Pressed is a step up from any bar's hover, so a press shows at once, under the pointer. */
+button.panel-button[aria-expanded='true'],
+button.panel-button[aria-expanded='true']:hover:not(:disabled) {
+  background: var(--sr-s4);
+  color: var(--sr-t1);
+}

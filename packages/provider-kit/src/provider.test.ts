@@ -2,6 +2,7 @@ import { truncate } from 'node:fs/promises'
 import { setGlobalProxyFromEnv } from 'node:http'
 import { createServer, type AddressInfo, type Server, type Socket } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { NotAllowed } from './http'
 import { createProvider } from './provider'
 import type { JobState, Json } from '@picreation/plugin-api'
 import { fakeProvider, inputPicture, mp4, png, requestFor, runOn, type FakeProvider, type Routes } from '../test/fake'
@@ -259,6 +260,7 @@ describe('a provider definition', () => {
       'its file is gone from the first address',
       { [RESULT]: [done, moved], [FILE]: { status: 403 }, 'GET files.demo.test/moved.mp4': { bytes: mp4() } },
     ],
+    ['its file is not there yet, twice', { [RESULT]: done, [FILE]: [{ status: 404 }, { status: 404 }, { bytes: mp4() }] }],
   ])('fetches what a job made though %s', async (_, routes) => {
     const heard: string[] = []
     const { made } = await runOn(await withResult(routes), video, { heard })
@@ -266,15 +268,17 @@ describe('a provider definition', () => {
     expect(heard).toEqual(['sending', 'submitted'])
   })
 
-  it.each<[string, Routes, string, number]>([
-    ['it does not know the job any more', { [GET]: missing }, 'missing', 32],
-    ['what the job made is gone', { [RESULT]: { status: 410, json: {} } }, 'expired', 32],
-    ['the file is gone from its new address too', { [RESULT]: done, [FILE]: { status: 404 } }, 'expired', 2],
-  ])('believes a platform only after a while that %s', async (_, routes, code, seconds) => {
+  const before: JobState = { operation: 'video', job: { id: 'job-1' } }
+  it.each<[string, Routes, string, JobState | undefined]>([
+    ['it does not know the job any more', { [GET]: missing }, 'missing', undefined],
+    ['what the job made is gone', { [RESULT]: { status: 410, json: {} } }, 'expired', undefined],
+    ['the file of a job just done is not to be had', { [RESULT]: done, [FILE]: { status: 403 } }, 'unfetched', undefined],
+    ['the file of a job sent before is not to be had', { [RESULT]: done, [FILE]: { status: 404 } }, 'unfetched', before],
+  ])('believes a platform only after half a minute that %s', async (_, routes, code, state) => {
     const heard: string[] = []
-    await expect(runOn(await withResult(routes), video, { heard })).rejects.toMatchObject({ code })
-    expect(heard).toEqual(['sending', 'submitted'])
-    expect(fake.waits.reduce((a, b) => a + b, 0) / 1000).toBe(seconds)
+    await expect(runOn(await withResult(routes), video, { heard, ...(state && { state }) })).rejects.toMatchObject({ code })
+    expect(heard).toEqual(state ? [] : ['sending', 'submitted'])
+    expect(fake.waits.reduce((a, b) => a + b, 0) / 1000).toBe(32)
   })
 
   it('says of a picture that came as an address, which is gone, that it was paid for', async () => {
@@ -283,6 +287,49 @@ describe('a provider definition', () => {
     const image = { ...operations.image, outputs: { list: 'data[]', url: 'url' } }
     const backend = createProvider({ ...definition, operations: { ...operations, image } }, {}, fake)
     await expect(runOn(backend, { model: 'pic' })).rejects.toMatchObject({ code: 'expired' })
+  })
+
+  const FILE_URL = 'https://files.demo.test/clip.mp4'
+  it.each<[string, { model: string }, string, string, string | undefined, string[]]>([
+    ['a request', { model: 'pic' }, 'api.demo.test', FILE_URL, undefined, ['sending', 'ended']],
+    ['the file of a picture', { model: 'pic' }, 'files.demo.test', FILE_URL, 'expired', ['sending']],
+    ['the file of a job', video, 'files.demo.test', FILE_URL, 'unfetched', ['sending', 'submitted']],
+    ['an address that is none of the web', { model: 'pic' }, '', 'gs://files/p.png', 'expired', ['sending']],
+  ])('says at once why the app does not send for %s', async (_, request, host, url, code, says) => {
+    fake = await fakeProvider({
+      ...finished,
+      'POST api.demo.test/v1/images': { json: { data: [{ url }] } },
+    })
+    const refusing: typeof fetch = async (input, init) => {
+      if (new URL(String(input)).host === host) throw new NotAllowed('无法访问这个网站')
+      return fake.fetch(input, init)
+    }
+    const { operations } = definition
+    const image = { ...operations.image, outputs: { list: 'data[]', url: 'url' } }
+    const backend = createProvider({ ...definition, operations: { ...operations, image } }, {}, { ...fake, fetch: refusing })
+    const heard: string[] = []
+    const failure: unknown = await runOn(backend, request, { heard }).catch((error: unknown) => error)
+    expect(failure).toMatchObject({ message: expect.stringContaining('无法访问') as unknown })
+    expect((failure as { code?: string }).code).toBe(code)
+    expect(heard).toEqual(says)
+    // The one wait is before a job is first asked after.
+    expect(fake.waits).toEqual(says.includes('submitted') ? [2000] : [])
+  })
+
+  it.each<[string, Routes[string]]>([
+    ['cannot be fetched', { status: 503 }],
+    ['is not there yet', { status: 404 }],
+  ])('ends a run called off while it waits for a file that %s', async (_, reply) => {
+    const abort = new AbortController()
+    fake = await fakeProvider({ ...finished, [FILE]: reply })
+    // The wait after the job's own first is the one between two tries for its file.
+    const wait: FakeProvider['wait'] = (ms, signal) => {
+      if (fake.waits.length) abort.abort(new Error('cancelled'))
+      return fake.wait(ms, signal)
+    }
+    const backend = createProvider(definition, {}, { ...fake, wait })
+    await expect(runOn(backend, video, { signal: abort.signal })).rejects.toThrow('cancelled')
+    expect(fake.waits).toHaveLength(2)
   })
 
   it('stops waiting for a platform that has not answered for ten minutes, whose job can be picked up later', async () => {

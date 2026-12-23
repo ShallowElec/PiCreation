@@ -40,18 +40,17 @@ function clientView(
 }
 
 /**
- * What the page reports now, with `free` the part of the window, in screen px, nothing floats over; or null when it has
- * nothing to report: offline, the kernel keeps no view of a page without a stream; in the library, the camera is the
- * library's, so its rect matches nothing in the project.
+ * What the page reports now, with `free` the part of the window, in screen px, nothing floats over; or null offline, as
+ * the kernel keeps no view of a page without a stream.
  */
 export function reportOf(
-  state: Pick<State, 'online' | 'focus' | 'opened'>,
+  state: Pick<State, 'online' | 'opened'>,
   view: Pick<View, 'camera' | 'viewport' | 'open'>,
   free: Rect | null,
   selection: Iterable<string>,
   focused: boolean,
 ): ClientView | null {
-  if (!state.online || state.focus.library) return null
+  if (!state.online) return null
   return clientView(view.camera, view.viewport, free, selection, view.open?.node, state.opened, focused)
 }
 
@@ -62,8 +61,8 @@ export interface CommandTargets {
   goTo(rect: Rect, o: { pulse?: string }): void
   /** Compares those of `ids` that can be compared. */
   compare(ids: string[]): void
-  /** What covers the plain canvas now: the library, another scene (depth, an edit, a draft), or nothing. */
-  covered(): 'library' | 'scene' | null
+  /** Another scene covers the plain canvas now: depth, an edit, a review, a draft. */
+  covered(): boolean
 }
 
 /**
@@ -73,12 +72,9 @@ export interface CommandTargets {
  */
 export function onViewCommand({ client: to, kind, nodes }: ViewCommand, self: string, t: CommandTargets): void {
   if (to !== self) return
-  const covered = t.covered()
-  // The library's camera is not the project's: the project's rects mean nothing there.
-  if (covered === 'library') return
   const ids = [...new Set(nodes)]
   if (kind === 'compare') {
-    if (covered === null) t.compare(ids)
+    if (!t.covered()) t.compare(ids)
     return
   }
   const box = bounds(ids.flatMap((id) => t.rectOf(id) ?? []))
@@ -142,13 +138,12 @@ interface Reported {
 
 /**
  * Reports this tab's view when the camera settles, the selection or what is open of the film changes, the Agent's line
- * opens or closes, the window gains or loses the focus, the connection comes back and the canvas is back from the
- * library. A page that may not edit does not: it needs `edit`.
+ * opens or closes, the window gains or loses the focus and the connection comes back. A page that may not edit does
+ * not: it needs `edit`.
  */
 export function useViewReport({ store, view, selected, free }: Reported): void {
   const may = useStore(store, (s) => s.principal.scopes.includes('edit'))
   const online = useStore(store, (s) => s.online)
-  const library = useStore(store, (s) => s.focus.library)
   // The line takes room at the bottom of the window, which what the agent then adds keeps out of.
   const agentLine = useStore(store, (s) => s.agentLine)
   const opened = useStore(store, (s) => s.opened)
@@ -160,7 +155,7 @@ export function useViewReport({ store, view, selected, free }: Reported): void {
     if (!may) return
     let focused = document.hasFocus()
     const report = reporter(() => {
-      // The stream coming back and the flight back from the library report again.
+      // The stream coming back reports again.
       const shown = reportOf(store.state, view, latest.current.free(), latest.current.selected, focused)
       if (!shown) return
       api.reportView(shown).catch((error: unknown) => console.error('[view] could not report:', error))
@@ -184,8 +179,8 @@ export function useViewReport({ store, view, selected, free }: Reported): void {
   }, [may, store, view])
 
   useEffect(() => {
-    if (online && !library) reporting.current?.changed()
-  }, [selected, online, library, agentLine, opened])
+    if (online) reporting.current?.changed()
+  }, [selected, online, agentLine, opened])
 }
 
 /** Reports the canvas's view (`useViewReport`) and acts on the kernel's view commands for this tab, which need `edit` too. */

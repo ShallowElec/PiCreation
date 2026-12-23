@@ -1,6 +1,4 @@
 .film-tool,
-.episode-button,
-.episode-menu button,
 .film-save-issue button {
   display: inline-flex;
   align-items: center;
@@ -14,170 +12,19 @@
   white-space: nowrap;
   flex-shrink: 0;
 }
-.episode-button {
-  max-width: 152px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.film-tool svg,
-.episode-button svg,
-.episode-menu svg {
+.film-tool svg {
   width: 15px;
   height: 15px;
   flex: none;
-}
-.episode-button svg {
-  width: 12px;
 }
 .film-tool b {
   color: var(--sr-star);
   font-variant-numeric: tabular-nums;
 }
 .film-tool:is(:hover, [aria-pressed='true']),
-.episode-button:hover,
-.episode-menu button:hover,
 .film-save-issue button:hover {
   background: var(--sr-s2);
   color: var(--sr-t1);
-}
-.episode-anchor {
-  position: relative;
-  display: inline-flex;
-  flex: none;
-}
-.episode-menu {
-  position: absolute;
-  top: calc(100% + 9px);
-  left: 0;
-  background: var(--sr-s1);
-  box-shadow: 0 12px 34px #0009;
-  z-index: 102;
-  width: 218px;
-  max-height: 60vh;
-  overflow: auto;
-  display: flex;
-  flex-direction: column;
-  padding: 5px;
-  border: 1px solid var(--sr-s3);
-  border-radius: 10px;
-}
-.episode-menu button {
-  justify-content: flex-start;
-  text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.episode-menu button[aria-current='true'] {
-  color: var(--sr-star);
-}
-.episode-menu form {
-  display: flex;
-  gap: 4px;
-  padding: 4px;
-}
-.episode-menu input {
-  min-width: 0;
-  background: var(--sr-void);
-  border-radius: 4px;
-  padding: 5px;
-  font-size: 13px;
-}
-button.film-dismiss {
-  position: fixed;
-  inset: 0;
-  z-index: 101;
-  background: transparent;
-  cursor: default;
-}
-.production-drawer {
-  position: fixed;
-  right: 0;
-  top: 48px;
-  bottom: 0;
-  display: flex;
-  z-index: 150;
-  box-shadow: -12px 0 44px #0006;
-}
-.production-drawer[hidden] {
-  display: none;
-}
-.production-drawer > .film-dismiss {
-  z-index: -1;
-}
-.film-history-drawer {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  width: min(390px, calc(100vw - 28px));
-  min-width: 0;
-}
-.production-drawer .film-history-drawer .story-history {
-  position: relative;
-  right: 0;
-  top: 0;
-  bottom: 0;
-  width: auto;
-  border-radius: 0;
-  border-width: 0 0 0 1px;
-}
-.film-agent-access {
-  position: relative;
-  z-index: 1;
-  border-left: 1px solid oklch(0.975 0.014 85 / 0.12);
-  border-bottom: 1px solid oklch(0.975 0.014 85 / 0.08);
-  background: var(--sr-s0, #110e0b);
-}
-.film-agent-access > button {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  min-height: 34px;
-  padding: 0 14px;
-  border: 0;
-  color: var(--sr-t2);
-  background: transparent;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.film-agent-access > button:hover,
-.film-agent-access > button[aria-expanded='true'] {
-  color: var(--sr-t1);
-  background: var(--sr-s1);
-}
-.film-agent-access > button small {
-  margin-left: auto;
-  overflow: hidden;
-  color: var(--sr-t3);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.film-agent-access-list {
-  display: grid;
-  gap: 6px;
-  padding: 7px 14px 9px;
-  border-top: 1px solid oklch(0.975 0.014 85 / 0.08);
-}
-.film-agent-access-list article {
-  display: grid;
-  gap: 2px;
-}
-.film-agent-access-list small,
-.film-agent-access-list span {
-  color: var(--sr-t3);
-}
-.film-agent-access-list span {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.film-agent-access-list .link {
-  justify-self: start;
-  padding: 0;
-  border: 0;
-  color: var(--sr-star);
-  background: transparent;
-  font: inherit;
-  cursor: pointer;
 }
 .film-save-issue {
   position: fixed;
@@ -194,19 +41,4 @@ button.film-dismiss {
   padding: 7px 15px;
   box-shadow: 0 8px 30px #0009;
   border-radius: 10px;
-}
-.workspace-tabs .episode-anchor {
-  margin-left: 4px;
-  border-left: 1px solid var(--sr-s3);
-}
-@media (max-width: 1320px) {
-  .film-tool > span {
-    display: none;
-  }
-  .episode-button {
-    max-width: 90px;
-  }
-  .workspace-tabs .workspace-tab {
-    padding-inline: 10px;
-  }
 }

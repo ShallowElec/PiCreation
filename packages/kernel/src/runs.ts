@@ -363,10 +363,11 @@ export class RunQueue {
       throw new KernelError('invalid', 'a run must name the account it is for')
     for (const node of nodes) {
       if (this.has(node)) continue
-      this.#failed.delete(node)
       const seq = this.#next(node)
       const from = kind === 'generate' ? this.#hooks.madeFrom?.(node) : undefined
       const run = this.#hooks.job(node, kind, origin)
+      // Only now, as what the failed run had made (`partial`) is left out of the one that follows it.
+      this.#failed.delete(node)
       const made = from === undefined ? {} : { from }
       if (typeof run === 'string') this.#failed.set(node, { kind, message: run, seq, fixes: [], ...made })
       else {
