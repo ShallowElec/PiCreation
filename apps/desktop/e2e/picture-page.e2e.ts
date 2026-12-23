@@ -5,6 +5,9 @@ const pageOf = (window: Page) => window.locator('.edit-page')
 const panelOf = (window: Page) => window.getByRole('complementary', { name: '编辑面板' })
 const statesOf = (window: Page) => window.getByRole('list', { name: '编辑步骤' })
 
+/** What a step's card says from when its run is asked for until it is done. */
+const UNDER_WAY = /未运行|待更新|排队中|%/
+
 /** Opens a picture with the page's flat view, which E promises. */
 async function openFlat(window: Page, name: string) {
   await node(window, name).click()
@@ -49,13 +52,21 @@ test('typing an instruction and Ctrl Enter makes a state, whose action leaves th
   }
 })
 
-test('a painted selection and rapidly typed instruction become one state, and a second run keeps two results', async () => {
+test('a part painted and words typed right before the run make one step, which keeps both its results and is made again of another 原图', async () => {
+  // Five runs, one after another.
+  test.slow()
   const app = await launch()
   try {
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.4], '灯塔')
     await openFlat(window, '灯塔')
     const page = pageOf(window)
+    const panel = panelOf(window)
+    const original = statesOf(window).getByRole('button', { name: '原图' })
+    const results = panel.getByRole('region', { name: '结果' }).getByRole('radio')
+    await original.click()
+    await panel.getByRole('button', { name: '重新生成' }).click()
+    await expect(results).toHaveCount(2, TWO_RUNS)
     const rail = page.getByRole('navigation', { name: '编辑工具' })
     await rail.getByRole('button', { name: '局部重绘' }).click()
     await page.getByRole('button', { name: '画笔' }).click()
@@ -66,16 +77,21 @@ test('a painted selection and rapidly typed instruction become one state, and a 
     await window.mouse.down()
     await window.mouse.move(box.x + box.width * 0.65, box.y + box.height * 0.6, { steps: 6 })
     await window.mouse.up()
-    const panel = panelOf(window)
-    const words = panel.getByLabel('提示词')
-    await words.fill('把灯塔涂成金色')
+    await panel.getByLabel('提示词').fill('把灯塔涂成金色')
     await window.keyboard.press('Control+Enter')
     await expect(statesOf(window)).toContainText('局部重绘', TWO_RUNS)
-    await panel.getByRole('button', { name: '重绘' }).click()
-    const results = panel.getByRole('region', { name: '结果' }).getByRole('radio')
+    await expect(statesOf(window)).not.toContainText(UNDER_WAY, TWO_RUNS)
+    await panel.getByRole('button', { name: '重绘', exact: true }).click()
     await expect(results).toHaveCount(2, TWO_RUNS)
     await results.nth(1).click()
     await expect(results.nth(1)).toHaveAttribute('aria-checked', 'true')
+    await original.click()
+    await results.nth(1).click()
+    await expect(statesOf(window)).toContainText('待更新')
+    const update = page.getByRole('button', { name: /^全部更新/ })
+    await update.click()
+    await expect(statesOf(window)).not.toContainText(UNDER_WAY, TWO_RUNS)
+    await expect(update).toHaveCount(0)
   } finally {
     await app.close()
   }
