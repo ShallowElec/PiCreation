@@ -212,10 +212,6 @@ interface Following {
   job: JobContext
   /** Aborts CANCEL_MS after the run is called off (`graceAfter`). */
   grace: AbortSignal
-  /** It was submitted by a run before this one. */
-  resumed: boolean
-  /** That job was done before this run first saw it, maybe long ago, so its files may have been taken away since. */
-  old?: true
 }
 
 /**
@@ -442,7 +438,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     const { poll, job } = f
     let interval = poll.every
     try {
-      for (let before = f.resumed; ; before = false) {
+      for (;;) {
         await net.wait(interval * 1000, job.signal)
         const answer = await persist(job, job.signal, () => look(f, job.signal, job))
         const { status, reason } = standing(poll, answer)
@@ -450,10 +446,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
           job.ended?.()
           throw new Error(reason)
         }
-        if (status === 'completed') {
-          if (before) f.old = true
-          return await resultOf(f, answer, job.signal)
-        }
+        if (status === 'completed') return await resultOf(f, answer, job.signal)
         job.progress({ phase: among(poll.queued, first(answer, poll.status)) ? '排队中' : '生成中' })
         interval = Math.min(poll.max, interval * 1.5)
       }
@@ -637,7 +630,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
         vars['job'] = found
         job.submitted({ operation: name, job: found })
       }
-      following = { name, op, poll: op.poll, vars, job, grace, resumed: !!resumed }
+      following = { name, op, poll: op.poll, vars, job, grace }
       answer = await follow(following)
     }
     job.progress({ phase: '下载结果' })
@@ -648,8 +641,8 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
       return saved(op, answer, r, job, grace)
     }).catch((error: unknown) => {
       if (!gone(error)) throw error
-      // Paid for either way. What a job made just now is still at its platform, whatever keeps it from here, as a proxy may.
-      throw ending(following && !following.old ? 'unfetched' : 'expired', error)
+      // Paid for either way. A refused file may be gone, or only kept from here, as by a proxy: a job can be asked again.
+      throw ending(following ? 'unfetched' : 'expired', error)
     })
     const where = { response: answer, job: found }
     const seed = op.seed ? Number(first(where, op.seed)) : NaN

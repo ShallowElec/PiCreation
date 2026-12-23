@@ -53,7 +53,7 @@ export const MESSAGES = {
   stalled: '平台长时间没有回应：检查网络或代理后重试',
   expired: '任务已完成并计费，但结果已过期，无法取回',
   // Shown after the kernel's own words, that the job is done and paid for but not saved.
-  unfetched: '平台暂时没有提供结果文件，稍后重试',
+  unfetched: '平台没有提供结果文件，可能已过期：稍后重试，或在队列中移出列表',
   missing: '平台已找不到这个任务，可能已经计费',
 }
 
