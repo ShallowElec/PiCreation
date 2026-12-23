@@ -1,17 +1,21 @@
-import { equal, type NodeRecord } from '@picreation/core'
+import { equal, type NodeRecord, type ProjectDocument } from '@picreation/core'
 import {
   activeCut,
   activeEpisode,
   emptyEpisode,
-  filmEdit,
   filmId,
   filmPlace,
   filmRecords,
   openFilm,
   readFilm,
+  replaceEpisode,
+  type Episode,
+  type JoinedShot,
   type OpenFilm,
 } from '@picreation/kernel/shared/film'
+import { filmChange } from '@picreation/kernel/shared/reviews'
 import { KernelError } from '@picreation/kernel/shared/rpc'
+import { joinsFollowed } from '@picreation/kernel/shared/shots'
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
 import { cardOf, commandFor, commandOf, partsOf, withParts } from '../actions/cards'
 import { explain } from '../actions/refusal'
@@ -44,6 +48,8 @@ interface Work {
   film: OpenFilm
   /** The records it was read from, so what an edit of it was made on is known. */
   nodes: Nodes
+  /** The project with those, for what a shot shows and how long it is. */
+  doc: ProjectDocument
   status: 'saved' | 'saving' | 'offline' | 'failed' | 'conflict'
   error: string
   /** Where someone else changed the same as an edit that waits: the person is to say what stands there. */
@@ -75,7 +81,7 @@ export interface CardChange {
 /** What waits as a page keeps it for the next one, and by which kernel those on their way were sent. */
 interface Kept {
   documentId: string
-  edits: (Pick<Edit, 'due' | 'since' | 'flight' | 'refused' | 'goes'> & { writes: [string, Write][] })[]
+  edits: (Pick<Edit, 'due' | 'since' | 'joined' | 'flight' | 'refused' | 'goes'> & { writes: [string, Write][] })[]
 }
 
 /** A record an edit made `mine` of `on`, which the page showed then. */
@@ -142,7 +148,9 @@ class Writer {
 
   private read(): Work {
     const { doc, opened, online } = this.seen
-    const nodes = withRecords(doc.nodes, this.over)
+    const laid = withRecords(doc.nodes, this.over) as ProjectDocument['nodes']
+    const followed = joinsFollowed({ ...doc, nodes: laid }, Date.now())
+    const nodes = followed.length ? { ...laid, ...Object.fromEntries(followed.map((node) => [node.id, node])) } : laid
     const { film, unreadable } = readFilm(nodes)
     const asked = this.edits.flatMap(({ clashes }) => clashes ?? [])
     const status = asked.length ? 'conflict' : !this.edits.length ? 'saved' : !online ? 'offline' : this.waiting()
@@ -156,6 +164,7 @@ class Writer {
     return {
       film: openFilm(film, opened),
       nodes,
+      doc: { ...doc, nodes },
       status,
       error: says[status]() || this.refused || (unreadable.length ? `无法读取${listed(nodes, unreadable)}` : ''),
       asked,
@@ -337,14 +346,22 @@ class Writer {
    * Takes an edit: the film made of the one `from` shows, or what to make of the film as it is now. What it opens, anyone
    * may; what it changes needs `edit`. Resolves with whether it was taken: then it shows, and is saved as soon as it can be.
    */
-  change = async (next: OpenFilm | ((film: OpenFilm) => OpenFilm), from = this.snapshot()): Promise<boolean> => {
+  change = async (next: OpenFilm | ((film: OpenFilm) => OpenFilm), from = this.snapshot(), joined?: JoinedShot[]): Promise<boolean> => {
     if (typeof next === 'function') return this.change(next(this.snapshot().film))
-    const { put, remove } = filmEdit(from.film, next, from.nodes, Date.now())
-    const made = [...put, ...remove.map((id) => ({ id, params: undefined }))]
-    if (made.length && !this.take(made.map(({ id, params }) => ({ id, on: shownIn(from.nodes, id, params), mine: params })))) return false
+    const { put, remove } = filmChange(from.doc, from.film, next, this.seen.backend, Date.now())
+    const records = [...put, ...remove.map((id) => ({ id, params: undefined }))]
+    const made = records.map(({ id, params }) => ({ id, on: shownIn(from.nodes, id, params), mine: params }))
+    if (made.length && !this.take(made, joined)) return false
     const { id, activeCut } = activeEpisode(next)
     if (id !== from.film.activeEpisode || activeCut !== from.film.episodes.find((e) => e.id === id)?.activeCut) this.turnTo(id, activeCut)
     return true
+  }
+
+  /** Takes what `edit` makes of the episode open now, and of the shots it makes one; whatever that refuses, it throws. */
+  changeEpisode = (edit: (doc: ProjectDocument, episode: Episode) => { episode: Episode; joined?: JoinedShot[] }): Promise<boolean> => {
+    const now = this.snapshot()
+    const { episode, joined } = edit(now.doc, activeEpisode(now.film))
+    return this.change(replaceEpisode(now.film, episode), now, joined)
   }
 
   /**
@@ -365,8 +382,8 @@ class Writer {
     return false
   }
 
-  /** Takes the records an edit made; whether it may. */
-  private take(made: readonly Made[]): boolean {
+  /** Takes the records an edit made, and the shots it makes one; whether it may. */
+  private take(made: readonly Made[], joined: JoinedShot[] = []): boolean {
     const { nodes, closed } = this.snapshot()
     if (!holds(this.store.state, 'edit') || made.some(({ id }) => closed.has(id))) return false
     this.refused = ''
@@ -386,7 +403,7 @@ class Writer {
     }
     const now = Date.now()
     for (const [command, all] of Map.groupBy(writes, ([id]) => commandFor(id))) {
-      const edit: Edit = { writes: new Map(all), due: now }
+      const edit: Edit = { writes: new Map(all), due: now, ...(command === 'film' && joined.length && { joined }) }
       if (command === 'film' && isTyping(edit)) Object.assign(edit, { since: now, due: now + PAUSE })
       const last = join(this.edits, edit)
       if (last) last.due = last.since === undefined ? now : Math.min(edit.due, last.since + LONGEST_PAUSE)
@@ -566,11 +583,13 @@ class Writer {
     const { asked: now } = this.snapshot()
     const before = [...this.over.keys()].map((id) => [id, this.now(id)] as const)
     const still = asked.filter((one) => now.some((other) => equal(one, other)))
+    const joined = this.edits.flatMap((edit) => edit.joined ?? [])
     this.over = settle(this.edits, this.records(), this.seen.rev, still, whose)
     this.publish()
     void this.save()
     const given = before.map(([id, mine]) => ({ id, on: this.now(id), mine })).filter(({ on, mine }) => !equal(on, mine))
-    if (whose === 'theirs' && given.length) toast('已改用对方的', GIVEN_UP_MS, { label: '撤销', run: () => void this.take(given) })
+    const parted = joined.filter((one) => !this.edits.some((edit) => edit.joined?.includes(one)))
+    if (whose === 'theirs' && given.length) toast('已改用对方的', GIVEN_UP_MS, { label: '撤销', run: () => void this.take(given, parted) })
   }
 
   /** Opens the episode `id` on this page, making it first when it is given a name; resolves with whether it is open. */
@@ -631,6 +650,6 @@ export function useFilm(store: Store) {
     }
   }, [])
   const isCurrent = useCallback((film: OpenFilm) => here.current && writer.isCurrent(film), [writer])
-  return { ...value, change, open: writer.open, flush: writer.flush, answer: writer.answer, isCurrent }
+  return { ...value, change, changeEpisode: writer.changeEpisode, open: writer.open, flush: writer.flush, answer: writer.answer, isCurrent }
 }
 export type FilmEditor = ReturnType<typeof useFilm>

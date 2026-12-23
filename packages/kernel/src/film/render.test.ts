@@ -86,6 +86,15 @@ describe('film render', () => {
     )
   })
 
+  it('exports a clip whose version is too short for it, and says by how much its last picture is held', async () => {
+    const source = video(media('mp4', 'c'))
+    const value = cut(source, source, sound(media('wav', 'd')))
+    value.clips[0]!.frames = 36
+    const { errors, warnings } = await preflightCut(value, async () => '/approved/media')
+    expect(errors).toEqual([])
+    expect(warnings).toEqual([{ code: 'source-range', message: '素材比镜头短 0.5s，最后一帧会停住', item: 'a' }])
+  })
+
   it('does not block an export on a muted sound and warns about unreviewed subtitle delivery', async () => {
     const source = video(media('mp4', 'c'))
     const value = cut(source, source, sound(media('wav', 'd')))
@@ -762,6 +771,7 @@ describe('real FFmpeg export', () => {
     },
     { what: 'whose times are rounded, as WebM does', file: 'rounded.webm', rate: 24, moves: 48, from: 0, frames: 3, seen: [0, 1, 2] },
     { what: 'that stands still in the clip', file: 'still.mp4', rate: 24, moves: 6, from: 30, frames: 10, seen: [5, 5, 5] },
+    { what: 'that ends before the clip', file: 'short.mp4', rate: 24, moves: 48, from: 44, frames: 9, seen: [44, 47, 47] },
   ])('shows what a player does of a video $what', async ({ file, rate, moves, from, frames, seen }) => {
     const path = join(directory, file)
     // Each picture is lighter than the one before it, over and over.

@@ -7,6 +7,7 @@ import { filmPlace, filmTypeNames, type FilmEdit } from './shared/film'
 import { readFrame } from './shared/frame'
 import { FILM_TYPES } from './shared/nodeTypes'
 import { keptRecipe, PROMPT, readImage, stepChain, storedTextMode, type Recipe } from './shared/image'
+import { latestSince } from './shared/shots'
 import { choicesOf, placeAfter, stepsOf, toolSchema, withDrafts, type Step } from './shared/steps'
 import { TEXT_MODES, TEXT_OUT, type TextMode } from './shared/text'
 import { shotCommands, storeFilm, takeOver } from './shotCommands'
@@ -327,10 +328,6 @@ const connectText = defineCommand({
   },
 })
 
-/** The latest time a card of `document` came to its shot. The next one's is later, though the clock may have been set back. */
-const latestSince = (document: ProjectDocument): number =>
-  Object.values(document.nodes).reduce((latest, { params }) => Math.max(latest, Number(params['shotSince'] ?? 0)), 0)
-
 /**
  * Adds copied pictures and the connections among them, as one step: undo takes the whole paste back. Each pasted
  * picture has a `key` that the connections use to name it, since its id is only made here. A connection may also come
@@ -361,7 +358,7 @@ const paste = defineCommand({
   label: ({ nodes, edges }) => (nodes.length === 1 && !edges.length && nodes[0]?.params['shotId'] !== undefined ? '添加卡片' : '粘贴'),
   run(tx, { nodes, edges, use = [] }) {
     const ids = new Map<string, string>()
-    let since = latestSince(tx.document)
+    let since = latestSince(tx.document.nodes)
     for (const { key, type, position, params } of nodes) {
       const id = tx.newId()
       ids.set(key, id)
@@ -434,7 +431,8 @@ const arrange = defineCommand({
 })
 
 /** What an edit of a film changed, as its undo step's name: 编辑剧本, 编辑分镜, 编辑剪辑, 编辑设定. */
-function filmLabel({ put, remove }: FilmEdit, before: ProjectDocument): string {
+function filmLabel({ put, remove, joined }: FilmEdit, before: ProjectDocument): string {
+  if (joined?.length) return '合并镜头'
   const ids = [...put.map((record) => record.id), ...remove]
   const type = FILM_TYPES.find((type) => ids.some((id) => filmPlace(id)?.type === type))!
   if (type !== 'story') return `编辑${filmTypeNames[type]}`
@@ -456,6 +454,7 @@ const saveFilm = defineCommand({
   args: z.strictObject({
     put: z.array(z.strictObject({ id: filmRecord, params: z.record(z.string(), z.json()) })),
     remove: z.array(filmRecord),
+    joined: z.array(z.strictObject({ shot: z.string(), to: z.string() })).optional(),
   }),
   run: storeFilm,
 })

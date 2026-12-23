@@ -27,6 +27,8 @@ export function openProject(commands: readonly Pick<CommandDef, 'id'>[], documen
   start(document)
   /** Does what someone else asks for. */
   const others = (command: string, args: unknown) => act(() => void bus.execute({ command, args, actor: 'user:other' }))
+  /** Has whoever else is there undo what they did last. */
+  const undoTheirs = () => act(() => void bus.undoByActor('user:other', { actor: 'user:other' }))
   const pass = (ms = 0) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
   const disconnect = () => act(() => store.set({ online: false }))
   /** Connects the page again, by now to the project in the folder `dir`. */
@@ -65,5 +67,5 @@ export function openProject(commands: readonly Pick<CommandDef, 'id'>[], documen
   })
   const restart = () => start(bus.document)
   const nodes = () => bus.document.nodes
-  return { store, nodes, others, pass, disconnect, connect, restart, hold, troubles, times, saves }
+  return { store, nodes, others, undoTheirs, pass, disconnect, connect, restart, hold, troubles, times, saves }
 }

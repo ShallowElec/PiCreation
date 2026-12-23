@@ -8,6 +8,7 @@ import type { documentCalls } from '../shared/calls/document'
 import type { Principal } from '../shared/auth'
 import { readImage } from '../shared/image'
 import { KernelError, type Handlers } from '../shared/rpc'
+import { cardsTakenOut } from '../shotCommands'
 import { undoAsking, type UndoParts } from '../undo'
 import { DEFAULT_NET } from '../shared/prefs'
 
@@ -182,12 +183,12 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
 
 /**
  * The pictures `request` deletes, or deletes results of, that someone other than the person `account` started
- * (`startedBy`), with that person's name. Those are the commands that delete pictures by name: `node.delete` and
- * `image.removeResults`.
+ * (`startedBy`), with that person's name. Those are the commands that delete pictures by name, `node.delete` and
+ * `image.removeResults`, and those that take a shot's pictures out with it.
  */
 function othersPictures(doc: ProjectDocument, { command, args }: Request, account: string): { name: string; by: string }[] {
   const named = args as { ids?: unknown; id?: unknown } | null
-  const ids = command === 'node.delete' ? named?.ids : command === 'image.removeResults' ? [named?.id] : undefined
+  const ids = command === 'node.delete' ? named?.ids : command === 'image.removeResults' ? [named?.id] : cardsTakenOut(doc, command, args)
   if (!Array.isArray(ids)) return []
   return ids.flatMap((id) => {
     const p = typeof id === 'string' ? readImage(doc.nodes[id]) : null

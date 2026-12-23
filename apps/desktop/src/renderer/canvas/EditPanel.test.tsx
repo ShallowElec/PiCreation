@@ -9,7 +9,7 @@ import { commandsOf, mount } from '../fakeDom'
 import { Store } from '../store'
 import { storyOf } from '../storyboard/fakeStory'
 import { toast } from '../toast'
-import { left, saveAll } from '../unsaved'
+import { endsInEdit, left, saveAll } from '../unsaved'
 import { EditHead, HeldName } from './EditHead'
 import { EditTool, type StepKinds } from './EditLayer'
 import { EditPanel } from './EditPanel'
@@ -867,6 +867,30 @@ it.each<[string, StepCheck[] | 'asked', string | undefined, object | undefined]>
   await page.click('重绘')
   await page.settle()
   expect(run.mock.calls.map(([, , options]) => options?.shown)).toEqual([shown])
+})
+
+it.each<[string, Setup]>([
+  ['全部更新US$0.04', {}],
+  ['重新生成', { state: null, made: true }],
+])('%s carries the price it was pressed at, not a dearer one that comes while a mask is still being stored', async (name, setup) => {
+  const costing = (amount: number) => [check({ shown: { 'instruct-edit': fal }, costs: [usd(amount)] })]
+  const steps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const made = vi.spyOn(api, 'run').mockResolvedValue({})
+  const { page, store, later } = await open({ ...setup, checks: costing(0.04), rev: 1 })
+  const stored = Promise.withResolvers<void>()
+  void endsInEdit('抠图', stored.promise)
+  const changed = [paint({ text: '四只小船' })]
+  await page.click(name)
+  vi.mocked(api.checkSteps).mockResolvedValue(costing(0.16))
+  const { doc } = store.state
+  const node = doc.nodes['p']!
+  await page.settle(() => store.set({ doc: { ...doc, nodes: { p: { ...node, params: { ...node.params, steps: changed } } } } }))
+  await later()
+  expect([page.said().includes('全部更新US$0.16'), steps.mock.calls, made.mock.calls]).toEqual([true, [], []])
+  await page.settle(() => stored.resolve())
+  await page.settle()
+  const carried = [...steps.mock.calls.map(([, , how]) => how?.shown), ...made.mock.calls.map(([, how]) => how?.shown?.['p'])]
+  expect(carried).toEqual([{ s: atFal([usd(0.04)]) }])
 })
 
 it('a step stopped as it costs more than was shown asks that price of the next press, which pays it', async () => {
