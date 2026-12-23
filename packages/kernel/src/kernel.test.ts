@@ -1066,6 +1066,44 @@ it('renames a project that is not open in its own file, and leaves the open one 
   }
 })
 
+it('has what 素材库 keeps of a project lead to where it was moved, at the next start if the app stopped in between', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const open = () => createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
+  let kernel = await open()
+  const kept: string[] = []
+  /** The folders of the projects that those lead to. */
+  const leads = async () => {
+    const projects = await kernel.listProjects()
+    const keys = (await kernel.readMaterials(kept)).map((material) => material.sources[0]?.project?.key)
+    return keys.map((key) => projects.find((project) => project.key === key)?.dir)
+  }
+  try {
+    for (const name of ['海', '灯塔']) {
+      await kernel.newProject()
+      const { key } = (await kernel.listProjects()).find((project) => project.open)!
+      const path = join(dir, `${name}.png`)
+      await writeFile(path, `\x89PNG${name}`, 'latin1')
+      const [added] = await kernel.addMaterials([{ path, how: 'result', project: { key, name, node: 'a' } }])
+      kept.push((added as { id: string }).id)
+    }
+    const [first, second] = (await leads()) as [string, string]
+    const bigger = join(dir, 'bigger')
+    await mkdir(bigger)
+    await kernel.newProject()
+    await kernel.relocateProjects([first], bigger)
+    expect(await leads()).toEqual([join(bigger, basename(first)), second])
+    const stopped = vi.spyOn(Shares.prototype, 'move').mockRejectedValueOnce(new Error('stopped'))
+    await expect(kernel.relocateProjects([second], bigger)).rejects.toThrow('stopped')
+    stopped.mockRestore()
+    await kernel.close()
+    kernel = await open()
+    expect(await leads()).toEqual([first, second].map((at) => join(bigger, basename(at))))
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it.each<[string, (kernel: Kernel, before: string, dir: string) => Promise<string | undefined>]>([
   [
     'the app moves it',
@@ -1083,7 +1121,7 @@ it.each<[string, (kernel: Kernel, before: string, dir: string) => Promise<string
       return to
     },
   ],
-])('takes the share links and the failures kept for a project along to the folder it is in now when %s', async (_, move) => {
+])('takes the share links, the failures and what 素材库 keeps of a project along to the folder it is in now when %s', async (_, move) => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const dataDir = join(dir, 'data')
   const kernel = await createKernel({ dataDir, projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
@@ -1096,6 +1134,10 @@ it.each<[string, (kernel: Kernel, before: string, dir: string) => Promise<string
     if (!outcome.ok) throw new Error(outcome.message)
     const node = (outcome.result as { id: string }).id
     const share = await kernel.createShare([{ node }], '分享')
+    const openKey = async () => (await kernel.listProjects()).find((project) => project.open)!.key
+    const path = join(dir, '海.png')
+    await writeFile(path, '\x89PNG', 'latin1')
+    const [added] = await kernel.addMaterials([{ path, how: 'result', project: { key: await openKey(), name: '灯塔', node } }])
     await kernel.newProject()
     // As a run of the picture failed before the project was closed.
     const kept = await KeptRuns.open(KeptRuns.fileOf(dataDir, before), (error) => {
@@ -1107,6 +1149,8 @@ it.each<[string, (kernel: Kernel, before: string, dir: string) => Promise<string
       [share.id],
       [{ node, state: 'failed', kind: 'generate', message: '显存不足' }],
     ])
+    const [material] = await kernel.readMaterials([(added as { id: string }).id])
+    expect(material?.sources[0]?.project?.key).toBe(await openKey())
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })

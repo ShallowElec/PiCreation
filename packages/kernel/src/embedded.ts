@@ -157,6 +157,26 @@ export async function embeddedRecipe(
 }
 
 /**
+ * The prompt of the recipe the picture in `file`, of type `mime`, carries, empty for one without, and the name of the
+ * importer that read it; null when none finds one. For a picture nobody has asked to make anew, so only importers that
+ * keep nothing of what they read are asked.
+ */
+export async function embeddedPrompt(
+  formats: Pick<ImageFormats, 'read'>,
+  file: string,
+  mime: string,
+): Promise<{ prompt: string; from: string } | null> {
+  const promptOf = (answer: unknown) => {
+    const found = importedSchema.parse(answer)
+    if ('settings' in found) return { prompt: found.settings.prompt }
+    const own = recipeSchema.safeParse(found.recipe)
+    return own.success ? { prompt: own.data.prompt } : null
+  }
+  const read = await formats.read(file, mime, promptOf, { keepsNothing: true })
+  return read && { ...read.value, from: read.by }
+}
+
+/**
  * The recipe `text`, a file of type `mime` brought in without a picture and named `name`, carries, such as a workflow
  * (`fromAnswer`, `alone`), as the project would keep it as `asset`, for `account` (`embeddedRecipe`); null when no
  * importer finds one.

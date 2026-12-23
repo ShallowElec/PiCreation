@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { get as getPlain, request } from 'node:http'
 import { get } from 'node:https'
 import { tmpdir } from 'node:os'
@@ -20,6 +20,8 @@ import type { AskRequest, PendingAsk } from './shared/ask'
 import { ROLES, type Presence, type Principal, type Scope } from './shared/auth'
 import {
   CALLS,
+  materialThumbUrl,
+  materialUrl,
   PROTOCOL,
   type BackendInfo,
   type ContributionsState,
@@ -32,6 +34,7 @@ import {
   type Update,
 } from './shared/api'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
+import type { MaterialsPage, MaterialsState } from './shared/materials'
 import { DEFAULT_NET } from './shared/prefs'
 import { call as defineCall, CLIENT_HEADER, KernelError, PATH_KEYWORD } from './shared/rpc'
 import { Unreachable } from './machines/client'
@@ -472,6 +475,73 @@ describe('the HTTP layer', () => {
     expect((await thumb(listed!.key, 'project.json')).status).toBe(404)
   })
 
+  it('takes a file for 素材库, tells its pages, and serves it by its hash whole, in ranges and small', async () => {
+    const wide = await sharp({ create: { width: 600, height: 300, channels: 3, background: '#a06030' } })
+      .png()
+      .toBuffer()
+    const { upload } = (await (await fetch(`${base}/materials`, { method: 'POST', headers: auth, body: wide })).json()) as {
+      upload: string
+    }
+    const hash = createHash('sha256').update(wide).digest('hex')
+    await nextEvent<MaterialsState>(
+      'materials',
+      (state) => state.counts.all > 0,
+      async () =>
+        expect((await call('addMaterials', [{ upload, name: '沙丘.png' }])).body).toEqual([{ id: expect.any(String), was: 'new' }]),
+    )
+    expect((await call('queryMaterials', { text: '沙丘' })).body).toMatchObject({ tiles: [{ name: '沙丘', hash }], total: 1 })
+    const at = (path: string, headers = {}) => fetch(`${base}/${path}`, { headers: { ...auth, ...headers } })
+    const whole = await at(materialUrl(hash))
+    expect([whole.headers.get('content-type'), Buffer.from(await whole.arrayBuffer())]).toEqual(['image/png', wide])
+    const part = await at(materialUrl(hash), { range: 'bytes=10-19' })
+    expect([part.status, Buffer.from(await part.arrayBuffer())]).toEqual([206, wide.subarray(10, 20)])
+    const small = await at(materialThumbUrl(hash, 256))
+    expect((await sharp(Buffer.from(await small.arrayBuffer())).metadata()).width).toBe(256)
+    for (const none of [materialUrl('0'.repeat(64)), 'materials/index.sqlite']) expect((await at(none)).status).toBe(404)
+    // One that is not there now may be soon.
+    const later = await at(materialThumbUrl('0'.repeat(64), 256))
+    expect([later.status, later.headers.get('cache-control')]).toEqual([404, 'no-store'])
+  })
+
+  it('serves the files of a folder linked to 素材库 from there, and what small picture it has while the folder is away', async () => {
+    const [folder, elsewhere] = [join(dir, 'linked'), join(dir, 'elsewhere')]
+    await mkdir(folder)
+    const grass = await sharp({ create: { width: 2000, height: 10, channels: 3, background: '#206040' } })
+      .png()
+      .toBuffer()
+    await writeFile(join(folder, '草地.png'), grass)
+    // A file written just now would be left alone for a moment.
+    await utimes(join(folder, '草地.png'), 1, 1)
+    const hash = createHash('sha256').update(grass).digest('hex')
+    const id = (await call('linkMaterials', folder)).body
+    const stands = (state: object) =>
+      vi.waitFor(async () => expect((await call('openMaterials')).body).toMatchObject({ left: 0, folders: [state] }), { timeout: 4_000 })
+    const at = (path: string) => fetch(`${base}/${path}`, { headers: auth })
+    await stands({ id, path: folder, count: 1 })
+    expect(Buffer.from(await (await at(materialUrl(hash))).arrayBuffer())).toEqual(grass)
+    await rename(folder, elsewhere)
+    await stands({ missing: true, count: 1 })
+    expect((await at(materialUrl(hash))).status).toBe(404)
+    const small = await at(materialThumbUrl(hash, 1024))
+    expect([small.headers.get('cache-control'), (await sharp(await small.arrayBuffer()).metadata()).width]).toEqual(['no-store', 512])
+    await call('relocateMaterials', id, elsewhere)
+    await stands({ path: elsewhere, count: 1 })
+    expect((await at(materialThumbUrl(hash, 1024))).headers.get('cache-control')).toContain('immutable')
+    await call('unlinkMaterials', id)
+    expect((await call('openMaterials')).body).toMatchObject({ folders: [] })
+  })
+
+  it('serves an SVG of 素材库 so that no script in it runs when it is opened by itself', async () => {
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')
+    const { upload } = (await (await fetch(`${base}/materials`, { method: 'POST', headers: auth, body: svg })).json()) as { upload: string }
+    await call('addMaterials', [{ upload }])
+    const { headers } = await fetch(`${base}/${materialUrl(createHash('sha256').update(svg).digest('hex'))}`, { headers: auth })
+    expect([headers.get('content-type'), headers.get('content-security-policy')]).toEqual([
+      'image/svg+xml',
+      expect.stringMatching(/^default-src 'none';.*\bsandbox$/),
+    ])
+  })
+
   it('serves the skills MCP offers as files with the token, and no other file', async () => {
     const skill = await fetch(`${base}/skills/picreation/SKILL.md`, { headers: auth })
     expect([skill.status, skill.headers.get('content-type'), await skill.text()]).toEqual([
@@ -540,6 +610,27 @@ describe('the HTTP layer', () => {
       () => call('run', [id]),
     )
     expect(made(update)).toMatchObject({ width: 256, height: 256 })
+  })
+
+  it('finds in 素材库 what a run made in the open project, and keeps it when asked', { timeout: 20_000 }, async () => {
+    const params = picture('雾中的灯塔', await backendReady)
+    const created = await call('execute', { command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    const node = (created.body as { result: { id: string } }).result.id
+    await call('run', [node])
+    const result = await vi.waitFor(
+      async () => {
+        await call('openMaterials')
+        const { tiles } = (await call('queryMaterials', { in: 'results', text: '雾中的灯塔' })).body as MaterialsPage
+        expect(tiles).toMatchObject([{ name: '雾中的灯塔', state: 'ready', width: 256 }])
+        return tiles[0]!
+      },
+      { timeout: 15_000, interval: 100 },
+    )
+    expect((await fetch(`${base}/${materialUrl(result.hash)}`, { headers: auth })).status).toBe(200)
+    const [kept] = (await call('addMaterials', [{ result: result.id }])).body as { id: string }[]
+    expect((await call('readMaterials', [kept!.id])).body).toMatchObject([
+      { name: '雾中的灯塔', recipe: { prompt: '雾中的灯塔' }, sources: [{ how: 'result', project: { node } }] },
+    ])
   })
 
   it('gives pages what a plugin logs, with its level, on the event stream and when asked', { timeout: 20_000 }, async () => {
@@ -842,6 +933,13 @@ describe('tokens and their scopes', () => {
     await (await openStream(undefined, token)).close()
   })
 
+  it('keeps 素材库 from someone the project is only shared with', async () => {
+    const { token } = await makeToken([...ROLES.editor])
+    const headers = { authorization: `Bearer ${token}` }
+    expect((await fetch(`${base}/materials`, { method: 'POST', headers, body: PNG })).status).toBe(403)
+    expect((await fetch(`${base}/${materialUrl('0'.repeat(64))}`, { headers })).status).toBe(403)
+  })
+
   it.each([
     [['view', 'edit'], 'node.create', 200],
     [['view', 'run'], 'node.create', 403],
@@ -1133,6 +1231,7 @@ describe('a gateway naming the person a request is for', () => {
   const outside = join(tmpdir(), 'elsewhere')
   /** Every call that takes a path on the kernel's machine, with that path outside the person's folder. */
   const PATH_CALLS: [string, keyof typeof CALLS, unknown[]][] = [
+    ['addMaterials', 'addMaterials', [[{ upload: '00000000-0000-4000-8000-000000000000' }, { path: join(outside, 'x.png') }]]],
     [
       'exportPictures',
       'exportPictures',
@@ -1147,9 +1246,11 @@ describe('a gateway naming the person a request is for', () => {
     ['importModels', 'importModels', [[outside]]],
     ['importProject', 'importProject', [{ path: join(outside, 'x.picreation') }]],
     ['installPlugin', 'installPlugin', [outside]],
+    ['linkMaterials', 'linkMaterials', [outside]],
     ['listFolder', 'listFolder', [outside]],
     ['moveModels', 'moveModels', [['m'], outside]],
     ['moveProjects', 'moveProjects', [outside]],
+    ['relocateMaterials', 'relocateMaterials', ['00000000-0000-4000-8000-000000000000', outside]],
     ['relocateProjects', 'relocateProjects', [[outside], outside]],
     ['projectsIn', 'projectsIn', [outside]],
     ['openProject', 'openProject', [outside]],

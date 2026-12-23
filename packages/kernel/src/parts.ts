@@ -21,6 +21,7 @@ import type { Machines } from './machines/machines'
 import type { MachineModels } from './machines/models'
 import type { MachineServing } from './machines/serving'
 import type { ServerTunnels } from './machines/tunnels'
+import type { Materials } from './materials/materials'
 import type { Grants } from './permissions'
 import type { ModelLibrary } from './modelLibrary'
 import type { Net } from './net/service'
@@ -96,6 +97,8 @@ export interface KernelParts {
   /** The tunnels to servers the desktop app reaches over SSH. */
   tunnels: ServerTunnels
   library: ModelLibrary
+  /** 素材库 of the person at this computer; not open on a server or a worker. */
+  materials: Materials
   queue: Downloads
   /** The downloads as pages see them: this machine's queue, then each remote machine's. */
   downloads(): DownloadsState
