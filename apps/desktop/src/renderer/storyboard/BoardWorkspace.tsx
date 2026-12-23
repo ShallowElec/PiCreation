@@ -112,6 +112,7 @@ export function BoardWorkspace({
   const importId = useId()
   const sizesId = useId()
   const movesId = useId()
+  const unreadId = useId()
   const [viewMenuOpen, setViewMenuOpen] = useState(false)
   const [menuShotId, setMenuShotId] = useState<string | null>(null)
   const [caretByShot, setCaretByShot] = useState<Record<string, number>>({})
@@ -597,6 +598,7 @@ export function BoardWorkspace({
     const num = shotDisplayNumber(detailShot, detailIndex)
     const linkedId = linked(detailShot.id)
     const versions = shotVersions(doc, detailShot.id)
+    const length = lengthOf(detailShot)
     const selectedRefs = new Set(detailShot.imageIds)
     const refStatus = shotRefStatus(detailShot, validChoiceIds, film)
 
@@ -635,11 +637,14 @@ export function BoardWorkspace({
               <span>时长</span>
               <input
                 aria-label="时长"
-                placeholder={lengthText(lengthOf(detailShot).seconds)}
+                aria-invalid={length.unread || undefined}
+                aria-describedby={length.unread ? unreadId : undefined}
+                placeholder={lengthText(length.seconds)}
                 readOnly={!mayEdit}
-                value={detailShot.held ? detailShot.duration : ''}
+                value={length.held || length.unread ? detailShot.duration : ''}
                 onChange={(event) => onSetLength(detailShot.id, event.target.value)}
               />
+              {length.unread && <span id={unreadId}>{`无法识别，按 ${lengthText(length.seconds)} 计算`}</span>}
             </label>
             <label className="detail-field">
               <span>景别</span>

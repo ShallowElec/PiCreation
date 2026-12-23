@@ -7,6 +7,16 @@ import type { StoryShot } from './story'
 const CLOCK = /^(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)$/
 const UNITS = /^(?:(\d+(?:\.\d+)?)(?:分钟?|min(?:ute)?s?|m|'|′))?(?:(\d+(?:\.\d+)?)(?:秒钟?|s(?:ec(?:ond)?s?)?|"|''|′′)?)?$/
 
+const NUMERALS = '零一二三四五六七八九'
+
+/** 三, 两, 十二 or 二十五 in figures, wherever `text` has them; 两三 is no one number, and stays. */
+const inFigures = (text: string): string =>
+  text.replace(/[一二两三四五六七八九十零]+/gu, (numerals) => {
+    const [read, tens, ten, units = '零'] = /^(?:([^十]?)(十))?([^十])?$/u.exec(numerals.replace('两', '二')) ?? []
+    if (read === undefined) return numerals
+    return String((ten ? NUMERALS.indexOf(tens || '一') * 10 : 0) + NUMERALS.indexOf(units))
+  })
+
 /** 0:05, 5, 5s, 5 秒, 1:30, 1 分 30 秒 or 1'30" in seconds; NaN for what is none of them. */
 function timeOf(text: string): number {
   const [, hours = 0, minutes, seconds] = CLOCK.exec(text) ?? []
@@ -20,9 +30,7 @@ function timeOf(text: string): number {
  * 0:03-0:06 are from one time to another, so both are 3 s.
  */
 function readSeconds(text: string): number | undefined {
-  const plain = text
-    .normalize('NFKC')
-    .toLowerCase()
+  const plain = inFigures(text.normalize('NFKC').toLowerCase())
     .replace(/\s|左右/gu, '')
     .replace(/^(?:大?约|~)/u, '')
   const [first = '', last, ...more] = plain.split(/[-–—~〜至到]/u)
@@ -64,6 +72,8 @@ export interface ShotLength {
   seconds: number
   /** Somebody set it, so it stays as it is when the video or the words change. */
   held: boolean
+  /** What stands for its length says none, so another is in its place. */
+  unread: boolean
   /** The second at which the last line ends; 0 when nothing is said. Past `seconds` it runs into the next shot. */
   said: number
 }
@@ -82,11 +92,12 @@ export function shotLength(
   const given = readSeconds(shot.duration)
   const spoken = linesOf(shot.sound).map(({ words }, i) => (i ? BETWEEN : 0) + (voices[i] ?? secondsToSay(words)))
   const said = Math.round(spoken.reduce((end, seconds) => end + seconds, 0) * 1000) / 1000
-  if (shot.held && given !== undefined) return { seconds: given, held: true, said }
+  if (shot.held && given !== undefined) return { seconds: given, held: true, unread: false, said }
+  const unread = given === undefined && shot.duration.trim() !== ''
   const video = videoSeconds(doc, shot.id, offering)
-  if (video !== undefined) return { seconds: video, held: false, said }
+  if (video !== undefined) return { seconds: video, held: false, unread, said }
   const needed = said && Math.ceil(Math.round((said + AFTER) * 1000) / 500) / 2
-  return { seconds: Math.max(given ?? PLAIN, needed), held: false, said }
+  return { seconds: Math.max(given ?? PLAIN, needed), held: false, unread, said }
 }
 
 /** `seconds` as a shot's length is written. */

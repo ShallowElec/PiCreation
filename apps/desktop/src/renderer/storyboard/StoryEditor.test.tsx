@@ -478,6 +478,20 @@ it('has a shot be as long as its lines until somebody types a length, and again 
   expect(draftHarness.latest?.shots[0]).not.toHaveProperty('held')
 })
 
+it.each([
+  ['typed', { duration: '3秒12帧', held: true as const }],
+  ['in a shot table', { duration: '3秒12帧' }],
+])('marks a length %s that it cannot read, and says which one counts', async (_, length) => {
+  draftHarness.initial = { title: '', script: '', shots: [makeShot({ sound: '林晚：船要开了，我们得走了，快一点。', ...length })] }
+  const store = storyStore()
+  store.set({ workspace: 'board' })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  await shown.click('详情')
+  expect(shown.valueOf('时长')).toBe('3秒12帧')
+  expect(shown.tagged('input').find((input) => input['aria-label'] === '时长')?.['aria-invalid']).toBe(true)
+  expect(shown.text()).toContain('无法识别，按 4.5s 计算')
+})
+
 it('splits a shot at the text caret while preserving the existing canvas linkage', async () => {
   draftHarness.initial = {
     title: '潮声',
