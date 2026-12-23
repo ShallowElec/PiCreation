@@ -22,6 +22,15 @@ function exitNow(code: number): void {
 }
 
 /**
+ * Has the process go on when whoever read what it prints is gone, as a server's gateway is that was killed: it still has
+ * its last save to make and its locks to let go. Node's console passes over the first line that cannot be written, and
+ * the next one ends the process.
+ */
+export function outliveReaders(): void {
+  for (const output of [process.stdout, process.stderr]) output.on('error', () => undefined)
+}
+
+/**
  * Runs `stop`, which tells `next` each part before it waits for it, then ends the process: with 0, or with 1 when it
  * failed or took `MOST_S`, `log` having said which part it was. `logged` resolves once what was said is in the log's file.
  */

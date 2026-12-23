@@ -12,10 +12,15 @@
  * one that has not exited a minute later is killed, as a kernel that hangs would hold its slot, and the gateway's close,
  * for good. The kernel that takes its place waits at most 30 s for it, and fails with why after that.
  *
+ * Off Windows a kernel leads a process group of its own, which is killed once it has exited: one that was killed itself
+ * leaves its programs running, its FFmpeg beside that of the project whose turn is next. Ctrl+C at the gateway's
+ * terminal so reaches no kernel, and each stops as the gateway tells it to.
+ *
  * Each kernel gets the gateway's IPC channel and stops when it goes, as the gateway's own children; a gateway started
  * again waits for the lock on a kernel's folder (`dataFolderHeld`) before it starts the folder's kernel anew. Over the
  * channel a kernel asks the gateway what is not its own to answer (`GatewayLink`, `KernelsOptions.asked`): a person's
- * state, the other projects, and the calls an owner's page makes on the server's worker as its admin (`workerAdmin.ts`).
+ * state, the other projects, and the calls an owner's page makes on the server's worker as its admin (`workerAdmin.ts`);
+ * and it asks for the server's turn to export a film (`FilmTurns`).
  */
 import { fork, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -23,10 +28,11 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { KernelReport, ShellMessage } from '../cli'
-import type { GatewayAnswer, GatewayAsk } from '../gatewayLink'
+import type { GatewayAnswer, GatewayAsk, TurnAsk } from '../gatewayLink'
 import type { Busy } from '../kernel'
 import { dataFolderHeld } from '../lock'
 import { KernelError } from '../shared/rpc'
+import { FilmTurns } from './filmTurns'
 import type { ProjectEntry } from './projects'
 
 export type KernelState =
@@ -59,8 +65,8 @@ export interface KernelsOptions {
   log(line: string): void
   /** The time in ms, for when calls were made; `Date.now` unless a test moves it. */
   now?: () => number
-  /** Answers what the kernel of `project` asks; a `KernelError` it throws is the kernel's to pass on. */
-  asked(project: ProjectEntry, ask: GatewayAsk): Promise<GatewayAnswer>
+  /** Answers what the kernel of `project` asks besides turns; a `KernelError` it throws is the kernel's to pass on. */
+  asked(project: ProjectEntry, ask: Exclude<GatewayAsk, TurnAsk>): Promise<GatewayAnswer>
   /** Hears the ids of the share links of `project`, as its kernel reports them at start and after each change. */
   shared(project: ProjectEntry, ids: string[]): void
   /**
@@ -101,6 +107,7 @@ export class Kernels {
   readonly #o: KernelsOptions
   readonly #now: () => number
   readonly #kernels = new Map<string, Kernel>()
+  readonly #filmTurns = new FilmTurns()
   /** The kernels being stopped, by project, until they exited: one of a project starts only after. */
   readonly #stopping = new Map<string, Promise<void>>()
   /** What every kernel is told once it is ready (`announce`). */
@@ -240,9 +247,14 @@ export class Kernels {
     return done
   }
 
-  /** Whether a kernel exports or transcribes a film, which works this machine without the worker knowing. */
-  filming(): boolean {
-    return [...this.#kernels.values()].some((kernel) => kernel.busy.films > 0)
+  /** How many film jobs the kernels have under way, which work this machine without the worker knowing. */
+  films(): number {
+    return [...this.#kernels.values()].reduce((sum, { busy }) => sum + busy.films, 0)
+  }
+
+  /** Has no other film exported, as the server stops soon: an export that waits, or is asked for later, ends with `why`. */
+  closeFilms(why: string): void {
+    this.#filmTurns.close(why)
   }
 
   /** Stops the kernels idle for `idleMs`; the gateway calls it every minute. */
@@ -355,6 +367,8 @@ export class Kernels {
       serialization: 'json',
       env: { ...process.env, PICREATION_TOKEN: token },
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+      // On Windows it would open a console window of its own.
+      detached: process.platform !== 'win32',
     })
     kernel.child = child
     kernel.exited = new Promise((resolve) => child.once('exit', () => resolve()))
@@ -383,9 +397,11 @@ export class Kernels {
         this.#o.shared(kernel.project, report.ids)
       } else if (report.type === 'busy') {
         kernel.busy = report
+        if (!report.films) this.#filmTurns.end(kernel)
       } else if (report.type === 'ask') {
-        const { id: asked } = report
-        this.#o.asked(kernel.project, report.ask).then(
+        const { id: asked, ask } = report
+        const answer: Promise<GatewayAnswer> = ask.op === 'filmTurn' ? this.#filmTurns.wait(kernel) : this.#o.asked(kernel.project, ask)
+        answer.then(
           (value) => this.#send(kernel, { type: 'answer', id: asked, value }),
           (error: unknown) => {
             if (!(error instanceof KernelError)) this.#o.log(`could not answer the kernel of project ${id}: ${String(error)}`)
@@ -404,8 +420,17 @@ export class Kernels {
       }
     })
     child.on('error', (error) => this.#o.log(`the kernel of project ${id}: ${error.message}`))
+    // Its last messages, an ask for a turn among them, may come after its exit, but not after this.
+    child.once('disconnect', () => this.#filmTurns.end(kernel))
     child.once('exit', (code, signal) => {
       clearTimeout(late)
+      try {
+        if (child.pid && process.platform !== 'win32') process.kill(-child.pid, 'SIGKILL')
+      } catch (error) {
+        // Most leave nothing running.
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH')
+          this.#o.log(`could not end what the kernel of project ${id} left running: ${String(error)}`)
+      }
       for (const waiting of kernel.waiting.values()) waiting.reject(new KernelError('unavailable', '项目已停止运行：重新打开'))
       kernel.waiting.clear()
       if (kernel.state.phase === 'starting') this.#fail(kernel, kernel.lastLine || `项目已停止运行（${code ?? signal}）`)
