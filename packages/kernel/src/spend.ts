@@ -6,25 +6,34 @@
  * account's the request names: on a server, where several people spend in one project, each is held to their own.
  */
 import { randomUUID } from 'node:crypto'
-import type { Actor, ProjectDocument } from '@picreation/core'
+import { equal, type Actor, type ProjectDocument } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import type { AskVia } from './ask'
 import { isPerson, OWNER } from './auth'
 import type { Job } from './backend'
 import type { Ledger } from './ledger'
 import type { RunOrigin } from './runs'
-import type { RunKind, RunState } from './shared/api'
+import type { RunKind, RunState, TaskPlace } from './shared/api'
 import type { AskAnswer, AskOrigin, AskRequest } from './shared/ask'
 import { onColab } from './shared/calls/colab'
 import { money, pastBudget, readImage, sumCosts, type Recipe } from './shared/image'
 import { KernelError } from './shared/rpc'
-import type { Unpriced } from './shared/steps'
+import type { Hourly, Listed, Unpriced } from './shared/steps'
 
 /** What a run is expected to cost. */
 export interface Estimate {
   cost: Cost[]
   /** Its calls on a platform at a price nobody knows, one for each, which `cost` leaves out. */
   unpriced: Unpriced[]
+  /** Its requests to models that charge by the hour, whose part of `cost` moves by itself. */
+  hourly?: Hourly[]
+  /** The two parts of a generation's. */
+  generation?: { making: Making; steps: Estimate }
+}
+
+/** What making a picture is expected to cost, and where it is made; no place while nothing offers its model. */
+export interface Making extends Estimate {
+  at?: Listed
 }
 
 export const NOTHING: Estimate = { cost: [], unpriced: [] }
@@ -202,6 +211,33 @@ export const unpaid = (costs: Cost[], paid: Cost[]): Cost[] =>
     amount: Math.max(0, c.amount - (sumCosts(paid).find((p) => p.currency === c.currency)?.amount ?? 0)),
   }))
 
+const samePlace = (a: TaskPlace, b: TaskPlace) => a.on === b.on && a.model === b.model
+
+/**
+ * What `asked` comes to past what was `agreed` to, and what it leaves of that. As many requests at the same price by
+ * the hour were agreed to, whatever one is expected to take by now.
+ */
+export function beyond(agreed: Estimate, asked: Estimate): { past: Estimate; left: Estimate } {
+  const hourly = (agreed.hourly ?? []).map((h) => ({ ...h }))
+  let [room, cost] = [agreed.cost, asked.cost]
+  const times = (each: Cost, n: number): Cost[] => [{ ...each, amount: each.amount * n }]
+  for (const { requests, each, ...at } of asked.hourly ?? []) {
+    const same = hourly.find((h) => samePlace(h, at) && equal(h.prices, at.prices) && h.requests >= requests)
+    if (!same) continue
+    same.requests -= requests
+    room = unpaid(room, times(same.each, requests))
+    cost = unpaid(cost, times(each, requests))
+  }
+  const unpriced = [...agreed.unpriced]
+  const unknown = asked.unpriced.filter((call) => {
+    const known = unpriced.findIndex((u) => samePlace(u, call))
+    if (known >= 0) unpriced.splice(known, 1)
+    return known < 0
+  })
+  const past = unpaid(cost, room).filter((c) => c.amount > 1e-9)
+  return { past: { cost: past, unpriced: unknown }, left: { cost: unpaid(room, cost), unpriced, hourly } }
+}
+
 /** What an actor may still spend of its allowance; what it spent in other currencies cannot be weighed against it. */
 const left = ({ cap, used }: Allowance): Cost[] => [
   { ...cap, amount: cap.amount - used().reduce((sum, c) => sum + (c.currency === cap.currency ? c.amount : 0), 0) },
@@ -242,10 +278,14 @@ const notWeighed = (nodes: string[] = []): Priced => ({
   more: NOTHING,
   jobs: new Map(),
 })
-const together = (parts: Estimate[]): Estimate => ({
-  cost: parts.flatMap((p) => p.cost),
-  unpriced: parts.flatMap((p) => p.unpriced),
-})
+export function together(parts: Estimate[]): Estimate {
+  const hourly = parts.flatMap((p) => p.hourly ?? [])
+  return {
+    cost: parts.flatMap((p) => p.cost),
+    unpriced: parts.flatMap((p) => p.unpriced),
+    ...(hourly.length ? { hourly } : {}),
+  }
+}
 
 /**
  * A request weighed: it may start, or the person is asked first. `adds` is what it was weighed at, none when it was not
@@ -256,7 +296,7 @@ type Weighed = ({ ask: null; adds: Cost[] } | { ask: AskRequest; hold: Hold }) &
 export class SpendGate {
   readonly #options: SpendOptions
   /** Grants for planned pictures, each holding what it was given until it is used or runs out. */
-  readonly #grants = new Map<string, Hold & { unpriced: Unpriced[]; expires: number }>()
+  readonly #grants = new Map<string, Hold & Estimate & { expires: number }>()
   /** Requests the person is being asked about, each holding what it would spend until they answer. */
   readonly #asking = new Set<Hold>()
   /** Outside spends under way, each holding its estimate until what it cost is in the ledger. */
@@ -453,7 +493,7 @@ export class SpendGate {
     // With no budget the person is held to nothing, so nothing is checked: a check can take seconds.
     if (user && !budget) return { ask: null, adds: [], ...notWeighed(request.kind === 'spend' ? [] : request.nodes) }
     const { own, each, more, jobs } = await this.#estimate(session, request)
-    const { cost: adds, unpriced } = together([own, more])
+    const { cost: adds, unpriced, hourly = [] } = together([own, more])
     // The person at a page read 价格未知 on what they pressed. An agent or a plugin names a platform for them, and no
     // amount it was allowed covers a price nobody knows, so they are asked, unless they said yes to that call before.
     const unknown = user ? [] : unpriced.filter((call) => !this.#options.agreed?.(account, call))
@@ -462,7 +502,7 @@ export class SpendGate {
     if (
       request.kind !== 'spend' &&
       request.grant !== undefined &&
-      this.#use(request.grant, request.actor, { cost: adds, unpriced: unknown })
+      this.#use(request.grant, request.actor, { cost: adds, unpriced: unknown, hourly })
     )
       return { ask: null, adds, each, more: NOTHING, jobs }
     // What runs under way will cost is as good as spent, though it is in no result yet; so is what is held for runs
@@ -574,8 +614,8 @@ export class SpendGate {
     const grant = this.#grants.get(id)
     if (!grant || grant.actor !== actor) return false
     this.#grants.delete(id)
-    const known = asked.unpriced.every((call) => grant.unpriced.some((given) => given.on === call.on && given.model === call.model))
-    return grant.expires > Date.now() && known && within(grant.cost, asked.cost)
+    const { past } = beyond(grant, asked)
+    return grant.expires > Date.now() && !past.cost.length && !past.unpriced.length
   }
 }
 

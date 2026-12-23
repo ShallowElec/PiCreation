@@ -52,7 +52,11 @@ const backends: SessionBackends = {
     },
   }),
   check: async (job) => ({ ok: true, cost: yuan(job.recipe.model === 'penny' ? 0.003 : 0.25) }),
-  priced: (job) => !['local', 'open'].includes(job.recipe.model),
+  listed: ({ recipe: { model } }) => ({
+    on: 'fal',
+    model,
+    prices: ['local', 'open'].includes(model) ? [] : [{ tier: '', per: 'run', ...yuan(model === 'penny' ? 0.003 : 0.25) }],
+  }),
   unpriced: (job) => (job.recipe.model === 'open' ? { task: 'generate', on: 'fal', model: 'open', platform: 'fal' } : undefined),
   priceable: async () => undefined,
   blocked: () => null,

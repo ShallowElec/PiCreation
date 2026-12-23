@@ -30,7 +30,7 @@ const unused = () => {
 const backends: SessionBackends = {
   runner: () => ({ generate: unused }),
   check: unused,
-  priced: () => false,
+  listed: () => undefined,
   unpriced: () => undefined,
   priceable: async () => undefined,
   blocked: () => null,

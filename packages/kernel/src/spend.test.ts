@@ -588,6 +588,23 @@ describe('SpendGate', () => {
     await spend.run(user(['b'], { grant, planned: [{ on: 'a', recipe: recipe(3) }] }))
     expect(asked).toHaveLength(2)
   })
+
+  it('starts planned pictures with their grant though one on their server is expected to cost more by now', async () => {
+    const { session } = project()
+    let cost = 1
+    const estimate = async () => {
+      const each = yuan(cost++)
+      return {
+        cost: [each],
+        unpriced: [],
+        hourly: [{ on: 'far', model: 'm', prices: [{ tier: '', per: 'hour' as const, ...yuan(6) }], requests: 1, each }],
+      }
+    }
+    const { spend, asked } = gate({ ...session, estimate }, 0.5)
+    const { grant } = await spend.run(user([], { planned: [{ on: 'a', recipe: recipe(1) }] }))
+    await spend.run(user(['b'], { grant }))
+    expect(asked).toHaveLength(1)
+  })
 })
 
 describe('SpendGate on a server', () => {

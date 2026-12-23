@@ -40,7 +40,7 @@ const backends: SessionBackends = {
     passes: unused,
   }),
   check: unused,
-  priced: () => false,
+  listed: () => undefined,
   unpriced: () => undefined,
   priceable: async () => undefined,
   blocked: () => null,

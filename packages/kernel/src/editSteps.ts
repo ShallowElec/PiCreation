@@ -42,13 +42,14 @@ import {
   costSchema,
   invalidSettings,
   sizeBlocker,
+  type Hourly,
   type Lack,
   type ModelOnBackend,
   type StepCause,
   type StepCheck,
   type Unpriced,
 } from './shared/steps'
-import { NOTHING, unpaid, type Estimate, type SpendGate } from './spend'
+import { beyond, NOTHING, together, type Estimate, type SpendGate } from './spend'
 
 /** A step as a picture keeps it: which plugin's step it is, and its settings, at the version they were saved at. */
 export interface ContributedStep {
@@ -311,8 +312,7 @@ export class EditSteps implements StepRuns {
   async run(job: StepJob & { input: StepInput }, hooks: StepHooks): Promise<void> {
     const steps = job.steps.filter((s) => s.on)
     let input = job.input
-    const { cost, unpriced } = hooks.weighed ?? NOTHING
-    const room: Estimate = { cost, unpriced: [...unpriced] }
+    const room: Estimate = { ...(hooks.weighed ?? NOTHING) }
     for (const [i, step] of steps.entries()) {
       const path = await this.#d.assetPath(input.asset)
       if (!path) throw new Error('要编辑的图在项目里找不到了')
@@ -489,16 +489,12 @@ export class EditSteps implements StepRuns {
       title: `${scope.name}调用估算之外的模型`,
       signal,
       estimate: async () => {
-        const { room } = scope
         const checked = await this.#price(call, recipe, origin.account, runFiles(scope), input.kind)
         if (!checked.ok) throw new Error(checked.reason ?? CANNOT_RUN)
-        const cost = callCost(call, checked)
-        const past = unpaid(cost, room.cost)
-        room.cost = unpaid(room.cost, cost)
-        const weighed = room.unpriced.findIndex((u) => u.on === checked.unpriced?.on && u.model === checked.unpriced.model)
-        if (weighed >= 0) room.unpriced.splice(weighed, 1)
-        else if (checked.unpriced) unknown = [checked.unpriced]
-        return past
+        const { past, left } = beyond(scope.room, callEstimate(call, checked))
+        Object.assign(scope.room, left)
+        unknown = past.unpriced
+        return past.cost
       },
       unpriced: () => unknown,
       spend: async () => {
@@ -574,8 +570,7 @@ export class EditSteps implements StepRuns {
     try {
       const results = await Promise.all(plan.calls.map((c) => this.#price(c, job.recipe, job.account, files, kind)))
       const refused = results.find((r) => !r.ok)
-      const costs = sumCosts(plan.calls.flatMap((c, i) => callCost(c, results[i] ?? {})))
-      const unpriced = results.flatMap((r) => r.unpriced ?? [])
+      const { cost, unpriced, hourly = [] } = together(plan.calls.map((c, i) => callEstimate(c, results[i] ?? {})))
       const timed = plan.calls.flatMap((c, i) => callSeconds(c, results[i] ?? {}))
       const runs = results
         .flatMap((r) => (r.runs ? [r.runs] : []))
@@ -584,8 +579,9 @@ export class EditSteps implements StepRuns {
       return {
         check: {
           ...base,
-          costs,
+          costs: sumCosts(cost),
           ...(unpriced.length ? { unpriced } : {}),
+          ...(hourly.length ? { hourly } : {}),
           ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
           ...(refused
             ? {
@@ -628,7 +624,7 @@ export class EditSteps implements StepRuns {
     account: string | undefined,
     files: { paths: string[]; dir?: string },
     kind: StepMedia['kind'],
-  ): Promise<CheckResult & { runs?: ModelOnBackend; unpriced?: Unpriced; note?: string; lacks?: Lack }> {
+  ): Promise<CheckResult & { runs?: ModelOnBackend; unpriced?: Unpriced; hourly?: Hourly[]; note?: string; lacks?: Lack }> {
     if (REDRAWS.has(c.task) || c.task === INSTRUCT) {
       // A mask painted before a step ahead of it changed size is drawn through at this size, as a run's would be.
       let mask = c.mask ? await this.#d.codec.read(readable(files, c.mask)) : null
@@ -750,8 +746,14 @@ function splitKind(kind: string): [string, string] {
 }
 
 /** What engine call `c` costs by its check: a call that makes several variants at once is charged for each of them. */
-const callCost = (c: PlannedCall, checked: Pick<CheckResult, 'cost'>): Cost[] =>
-  checked.cost ? [{ ...checked.cost, amount: checked.cost.amount * (c.count ?? 1) }] : []
+const callEstimate = (
+  { count = 1 }: PlannedCall,
+  { cost, unpriced, hourly }: Pick<CheckResult, 'cost'> & { unpriced?: Unpriced; hourly?: Hourly[] },
+): Estimate => ({
+  cost: cost ? [{ ...cost, amount: cost.amount * count }] : [],
+  unpriced: unpriced ? [unpriced] : [],
+  hourly: (hourly ?? []).map((h) => ({ ...h, requests: h.requests * count })),
+})
 
 /** How long engine call `c` takes by its check: a call's variants are drawn one after another, as a picture's count is. */
 const callSeconds = (c: PlannedCall, checked: Pick<CheckResult, 'seconds'>): number[] =>

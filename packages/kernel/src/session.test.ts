@@ -30,7 +30,8 @@ import {
 import { currentValues } from './shared/modelFields'
 import { readiness } from './shared/readiness'
 import { cellName } from './shared/sweep'
-import { callOf, type Step, type Unpriced } from './shared/steps'
+import { callOf, type Listed, type Step, type Unpriced } from './shared/steps'
+import type { Job } from './backend'
 import type { StepHooks, StepInput, StepJob } from './editSteps'
 import type { SessionBackends } from './session'
 import { APP_NODE_TYPES } from './appManifest'
@@ -133,6 +134,13 @@ function stepsOf(make: MakeStep = makeOne): SessionBackends['steps'] {
   }
 }
 
+/** Where `job` goes, at `price` a run for model `cloud`, the only one with a price. */
+const listed = ({ recipe: { model } }: Job, price: Cost): Listed => ({
+  on: 'fal',
+  model,
+  prices: model === 'cloud' ? [{ tier: '', per: 'run', ...price }] : [],
+})
+
 /**
  * A backend that makes each picture at once, as bytes the project takes for a PNG, and refuses more than 4 MP. Model
  * `cloud` has a price: a check says ¥0.25 a picture, and each picture then costs ¥0.2.
@@ -154,7 +162,7 @@ const backends: SessionBackends = {
     },
   }),
   check: async () => ({ ok: true, cost: yuan(0.25) }),
-  priced: (job) => job.recipe.model === 'cloud',
+  listed: (job) => listed(job, yuan(0.25)),
   unpriced: (job) => (job.recipe.model === 'open' ? { ...OPEN, task: 'generate' } : undefined),
   priceable: async () => undefined,
   blocked: () => null,
@@ -1061,7 +1069,7 @@ describe('Session', () => {
   ])('estimates for the budget %s', async (_, own, planned, expected, unpriced: Unpriced[] = []) => {
     const { session, create } = await open()
     const id = create(params(own))
-    expect(await session.estimate(id, 'generate', undefined, planned && { ...params().recipe!, ...planned })).toEqual({
+    expect(await session.estimate(id, 'generate', undefined, planned && { ...params().recipe!, ...planned })).toMatchObject({
       cost: expected,
       unpriced,
     })
@@ -1070,28 +1078,47 @@ describe('Session', () => {
   it('names for the budget the platform of an edit step whose price nobody knows, beside what the picture costs', async () => {
     const { session, create } = await open()
     const id = create({ ...params({ model: 'cloud' }), steps: [{ id: 's', on: true, kind: UNPRICED, version: 1, settings: {} }] })
-    expect(await session.estimate(id, 'generate', undefined)).toEqual({
+    expect(await session.estimate(id, 'generate', undefined)).toMatchObject({
       cost: [yuan(0.5)],
       unpriced: [{ ...OPEN, task: 'remove-background' }],
     })
   })
 
+  it('names for the budget the requests that go to a server charging by the hour, its edit steps’ among them', async () => {
+    const at: Listed = { on: 'far', model: 'cloud', prices: [{ tier: '', per: 'hour', ...yuan(3) }] }
+    const steps = { ...stepsOf(), check: async () => [{ id: 's', costs: [yuan(0.1)], hourly: [{ ...at, requests: 1, each: yuan(0.1) }] }] }
+    const { session, create } = await open(APP_NODE_TYPES, { ...backends, listed: () => at, steps })
+    const id = create({ ...params({ model: 'cloud' }), steps: [{ id: 's', on: true, kind: PAID, version: 1, settings: {} }] })
+    const { hourly } = await session.estimate(id, 'generate', undefined)
+    expect(hourly).toEqual([
+      { ...at, requests: 2, each: yuan(0.25) },
+      { ...at, requests: 1, each: yuan(0.1) },
+    ])
+  })
+
   describe('a run weighed at ¥0.25 whose platform goes away as its turn comes', () => {
     /**
-     * What becomes of such a run of `actor`, allowed `cap`, once the platform is back asking `now` a picture, a price
-     * nobody knows when null, or does not come back when undefined: what the person was asked, how many pictures it
-     * made and why it failed.
+     * What becomes of such a run of `actor`, allowed `cap`, once the platform is back, where a picture is expected to
+     * cost `now`, nobody knows what when null, and `price` is listed; or does not come back when `now` is undefined:
+     * what the person was asked, how many pictures it made and why it failed.
      */
-    async function returned(actor: Actor, cap: number, now: number | null | undefined, answer: 'accept' | 'decline') {
+    async function returned(
+      actor: Actor,
+      cap: number,
+      now: number | null | undefined,
+      answer: 'accept' | 'decline',
+      price: number | null = now ?? null,
+    ) {
       const back = Promise.withResolvers<void>()
-      let price: number | null = 0.25
+      let [cost, asks]: (number | null)[] = [0.25, 0.25]
       let away = false
       const using: SessionBackends = {
         ...backends,
         check: async () => {
           away = true
-          return { ok: true, ...(price === null ? {} : { cost: yuan(price) }) }
+          return { ok: true, ...(cost == null ? {} : { cost: yuan(cost) }) }
         },
+        listed: (job) => ({ ...listed(job, yuan(asks ?? 0)), ...(asks == null ? { prices: [] } : {}) }),
         unpriced: () => ({ ...OPEN, task: 'generate' }),
         priceable: () => (away ? back.promise : Promise.resolve()),
       }
@@ -1106,7 +1133,7 @@ describe('Session', () => {
       await spend.run({ actor, kind: 'generate', nodes: [id] }, { cap: yuan(cap), used: () => session.ledger.total() })
       if (now === undefined) back.reject(new Error('fal 启动中，请稍后再试'))
       else {
-        price = now
+        ;[cost, asks] = [now, price]
         back.resolve()
       }
       await idle()
@@ -1115,6 +1142,13 @@ describe('Session', () => {
       return { asked, made: readImage(session.bus.document.nodes[id])?.results.length, why }
     }
     const MORE = '比原来的预计多花 ¥0.25，超出了允许它花的额度。'
+
+    it.each([
+      ['at the same price, however much more a picture is expected to come to there by now', 0.5],
+      ['at the same price, though what a picture comes to there cannot be told now', null],
+    ])('goes on without asking %s', async (_, now) => {
+      expect(await returned('agent:a', 0.3, now, 'decline', 0.25)).toEqual({ asked: [], made: 1, why: undefined })
+    })
 
     it.each([
       ['goes on at the same price', 'agent:a', 0.3, 0.25, 'decline', [], undefined],
@@ -2359,15 +2393,17 @@ describe('Session', () => {
       })
 
       it.each([
-        ['what the picture cost', 'cloud', 0.55],
-        ['the picture’s own call at a price nobody knows', 'open', 0.5],
-      ])('hands the steps what the budget gate approved for the run less %s, so the person is asked once', async (_, model, left) => {
-        const { session, id, idle, image } = await edited([step('u', PAID)], { model })
+        ['what the picture cost', 'cloud', 0.25, 0.55],
+        ['the picture’s own call at a price nobody knows', 'open', 0.25, 0.5],
+        ['the picture’s part of it when it cost more than that', 'cloud', 0.1, 0.5],
+      ])('hands the steps what the budget gate approved for the run less %s, so the person is asked once', async (_, model, each, left) => {
+        const checked = { ...backends, check: async () => ({ ok: true, cost: yuan(each) }) }
+        const { session, id, idle, image } = await edited([step('u', PAID)], { model }, checked)
         const ask = vi.fn(async () => ({ action: 'accept', values: {} }) as const)
         const spend = new SpendGate({ session: () => session, budget: () => yuan(0.4), ask, warn: (m) => expect.fail(m) })
         await spend.run({ actor: 'user', kind: 'generate', nodes: [id] })
         await idle()
-        // Weighed at ¥0.25 for the picture of `cloud` and ¥0.5 for the step; the picture cost ¥0.2.
+        // Weighed at `each` for the picture of `cloud` and ¥0.5 for the step; the picture cost ¥0.2.
         expect([ask.mock.calls.length, weighed, image()?.outputs['u']?.made.step.kind]).toEqual([
           1,
           { cost: [yuan(left)], unpriced: [] },

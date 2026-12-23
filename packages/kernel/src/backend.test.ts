@@ -1919,6 +1919,24 @@ describe('Backends', () => {
       expect(checks.flatMap((c) => c.unpriced ?? [])).toEqual(named.map((task) => ({ task, on, model: id, platform: '云端' })))
     })
 
+    it('each check of a call to a server charging by the hour names how many requests it makes there, and at which price', async () => {
+      const prices = [{ tier: 'high', per: 'hour' as const, amount: 6, currency: 'CNY' }]
+      const model: ModelChoice = { ...cut('m'), prices, limits: { pixels: { native: 512 * 512, max: 512 * 512 } } }
+      model.capabilities = ['text-to-image', 'image-to-image', 'instruct-edit', 'remove-background']
+      const each = { amount: 0.5, currency: 'CNY' }
+      const backends = tasks({ active: [], local: [model] }, { check: async () => ({ ok: true, cost: each }) })
+      const checks = await Promise.all([
+        backends.checkRedraw({ ...recipe, model: 'm' }, OWNER, { width: 1024, height: 512 }, null),
+        backends.checkInstruct(recipe, OWNER, 'm', { width: 64, height: 64 }, null),
+        backends.checkTask(call({ model: 'm' })),
+      ])
+      const [tiled, ...rest] = checks.map((c) => c.hourly)
+      const at = { on: 'local', model: 'm', prices, each }
+      expect(tiled).toEqual([{ ...at, requests: checks[0].cost!.amount / each.amount }])
+      expect(tiled![0]!.requests).toBeGreaterThan(1)
+      expect(rest).toEqual([[{ ...at, requests: 1 }], [{ ...at, requests: 1 }]])
+    })
+
     it('the model and engine a check names can be asked for, though two offer the model and none was chosen for it', async () => {
       const backends = tasks({ active: [r, cut('x')], local: [cut('x')], cloud: [] }, { check: async () => ({ ok: true }) })
       const { here } = await backends.checkTask(call())

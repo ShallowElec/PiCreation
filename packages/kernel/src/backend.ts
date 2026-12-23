@@ -62,8 +62,9 @@ import { currentValues, droppedWords, fieldsProblem } from './shared/modelFields
 import { NEED_KIND, readiness } from './shared/readiness'
 import { KernelError } from './shared/rpc'
 import { costsNothing, engineProblem, modelForTask, notApproved, ownMachine, pageElsewhere, SMALL_TOOLS } from './shared/standing'
-import type { Box, Lack, ModelOnBackend, Size, Unpriced } from './shared/steps'
+import type { Box, Hourly, Lack, Listed, ModelOnBackend, Size, Unpriced } from './shared/steps'
 import type { Bitmap, Codec } from './edits'
+import { byTheHour } from './estimate'
 import { masked } from './masked'
 import type { ProviderHealth } from './providerHealth'
 import type { RequestFolders } from './requestFolders'
@@ -1133,13 +1134,18 @@ export class Backends {
   }
 
   /**
-   * Whether the model of `job` has a price where the job goes, the backend it runs on for its account: the same model
-   * may be free on another backend, which must not let a run skip the spend gate that is then charged.
+   * Where `job` goes, the backend its model runs on for its account, with the prices listed there: the same model may be
+   * free on another backend, which must not let a run skip the spend gate that is then charged. Undefined while that
+   * backend does not offer it.
    */
-  priced(job: Job): boolean {
-    const place = this.#placeOf(job.recipe.model, job.account)
-    const now = this.#now('model', job.recipe.model)
-    return place !== undefined && !!this.#catalogOf(place).models.find((m) => m.id === now)?.prices?.length
+  listed({ recipe, account }: Job): Listed | undefined {
+    const place = this.#placeOf(recipe.model, account)
+    return place === undefined ? undefined : this.#listedAt(place, this.#now('model', recipe.model))
+  }
+
+  #listedAt(on: string, model: string): Listed | undefined {
+    const offered = this.#catalogs.get(on)?.models.find((m) => m.id === model)
+    return offered && { on, model, prices: offered.prices ?? [] }
   }
 
   /**
@@ -1468,7 +1474,7 @@ export class Backends {
     size: Size,
     mask: Bitmap | Box | null,
     masked = mask !== null,
-  ): Promise<CheckResult & { runs?: ModelOnBackend; unpriced?: Unpriced }> {
+  ): Promise<CheckResult & { runs?: ModelOnBackend; unpriced?: Unpriced; hourly?: Hourly[] }> {
     const ready = this.#ready(recipe, account)
     const { backend, catalog } = ready
     const model = this.#now('model', recipe.model)
@@ -1508,15 +1514,17 @@ export class Backends {
     const timed = results.flatMap(({ result, n }) => (result.seconds === undefined ? [] : [result.seconds * n]))
     const seconds = timed.length ? timed.reduce((a, b) => a + b, 0) : undefined
     const all: CheckResult = { ok: true, ...(cost ? { cost } : {}), ...(seconds === undefined ? {} : { seconds }) }
-    return { ...all, runs, ...this.#unpriced(masked ? 'inpaint' : 'image-to-image', backend, model, all) }
+    return { ...all, runs, ...this.#priceKind(masked ? 'inpaint' : 'image-to-image', backend, model, all, plan.length) }
   }
 
   /**
-   * Engine task `task` on `model` at `backend`, as `checked`, for a platform that tells no cost: one charges without it
-   * too, so it is no free call. None for any other.
+   * What is to know of the cost of engine task `task` on `model` at `backend`, `checked` for all its `requests`: that a
+   * platform tells none, as one charges without it too, so it is no free call; or that it goes by the hour.
    */
-  #unpriced(task: string, backend: string, model: string, checked: CheckResult): { unpriced?: Unpriced } {
-    if (!checked.ok || checked.cost || !this.#catalogs.get(backend)?.cloud) return {}
+  #priceKind(task: string, backend: string, model: string, checked: CheckResult, requests = 1): { unpriced?: Unpriced; hourly?: Hourly[] } {
+    if (!checked.ok) return {}
+    if (checked.cost) return byTheHour(this.#listedAt(backend, model), requests, checked.cost)
+    if (!this.#catalogs.get(backend)?.cloud) return {}
     return { unpriced: { task, on: backend, model, platform: this.#runs(backend, model).backend } }
   }
 
@@ -1526,7 +1534,7 @@ export class Backends {
    */
   unpriced(job: Job): Unpriced | undefined {
     const place = this.#placeOf(job.recipe.model, job.account)
-    if (place === undefined || !(this.#catalogs.get(place)?.cloud || this.priced(job))) return undefined
+    if (place === undefined || !(this.#catalogs.get(place)?.cloud || this.listed(job)?.prices.length)) return undefined
     const model = this.#now('model', job.recipe.model)
     return { task: 'generate', on: place, model, platform: this.#runs(place, model).backend }
   }
@@ -1542,9 +1550,15 @@ export class Backends {
    * with the reason, and how the engine here stands that `lacks` for it, as one does for a small tool nobody named a
    * platform for, where it is nothing the call asks.
    */
-  async checkTask(
-    call: TaskCall,
-  ): Promise<CheckResult & { runs?: ModelOnBackend; unpriced?: Unpriced; here?: Required<Pick<TaskCall, 'model' | 'on'>>; lacks?: Lack }> {
+  async checkTask(call: TaskCall): Promise<
+    CheckResult & {
+      runs?: ModelOnBackend
+      unpriced?: Unpriced
+      hourly?: Hourly[]
+      here?: Required<Pick<TaskCall, 'model' | 'on'>>
+      lacks?: Lack
+    }
+  > {
     const chosen = this.#choose(call)
     if (typeof chosen === 'string') {
       const setUp = !call.model && !this.starting() && (SMALL_TOOLS.has(call.task) || this.#installable(call.task))
@@ -1557,7 +1571,7 @@ export class Backends {
     return {
       ...checked,
       runs: this.#runs(ready.backend, model.name),
-      ...this.#unpriced(call.task, ready.backend, model.id, checked),
+      ...this.#priceKind(call.task, ready.backend, model.id, checked),
       ...(here ? { here: { model: model.id, on: ready.backend } } : {}),
     }
   }
@@ -1661,7 +1675,7 @@ export class Backends {
     model: string | undefined,
     size: Size,
     mask: Bitmap | Box | null,
-  ): Promise<CheckResult & { runs?: ModelOnBackend; unpriced?: Unpriced; note?: string }> {
+  ): Promise<CheckResult & { runs?: ModelOnBackend; unpriced?: Unpriced; hourly?: Hourly[]; note?: string }> {
     const call: TaskCall = {
       task: 'instruct-edit',
       recipe,
@@ -1682,7 +1696,7 @@ export class Backends {
     const result = await this.#checkPlan(chosen.ready, taskRequest(task, chosen.ready.catalog, on, ''))
     const { backend } = chosen.ready
     const runs = this.#runs(backend, on.name)
-    return { ...result, runs, ...this.#unpriced(call.task, backend, on.id, result), ...(plan.note ? { note: plan.note } : {}) }
+    return { ...result, runs, ...this.#priceKind(call.task, backend, on.id, result), ...(plan.note ? { note: plan.note } : {}) }
   }
 
   /**

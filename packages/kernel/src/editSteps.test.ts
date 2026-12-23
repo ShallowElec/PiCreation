@@ -650,6 +650,47 @@ describe('EditSteps.run', () => {
     expect(store.mock.calls[0]?.[3]).toEqual(outcome === 'done' ? [usd(0.3 * calls)] : undefined)
   })
 
+  it.each([
+    ['nothing about as many calls as it was weighed with', 2, 6, 0],
+    ['about one past those', 3, 6, 1],
+    ['about one once the server’s price has gone up', 2, 9, 1],
+  ])('asks %s to a server, where each is expected to cost more than the one before', async (_, calls, rate, asks) => {
+    const plan = [{ task: 'remove-background', width: 1024, height: 768, count: 2 }]
+    let [price, each] = [6, 0.5]
+    const checkTask = async () => {
+      const cost = usd((each += 0.1))
+      return {
+        ok: true,
+        cost,
+        hourly: [{ on: 'far', model: 'cut', prices: [{ tier: '', per: 'hour' as const, ...usd(price) }], requests: 1, each: cost }],
+      }
+    }
+    const { gate, asked } = budgeted(null, 'decline')
+    const steps: EditSteps = editSteps(
+      {
+        'cut.plan': () => ({ output: { width: 1024, height: 768 }, calls: plan }),
+        'cut.run': async (args) => {
+          for (let i = 0; i < calls; i++) await steps.engine(PLUGIN, (args[1] as StepRunScope).run, 'remove-background', {})
+          return doubles(args)
+        },
+      },
+      { task: async () => ({ outputs: [] }), checkTask },
+      gate,
+    )
+    const [check] = await steps.check(job([step('s')]))
+    price = rate
+    const weighed = { cost: check!.costs, unpriced: [], hourly: check!.hourly! }
+    const hooks = {
+      signal: new AbortController().signal,
+      progress: () => {},
+      store: storing(),
+      origin: { actor: 'agent:a' as const },
+      weighed,
+    }
+    await steps.run(job([step('s')]), hooks).catch(() => undefined)
+    expect(asked).toHaveLength(asks)
+  })
+
   it.each<[string, (steps: EditSteps, run: string) => Promise<unknown>, object]>([
     ['an engine task', (steps, run) => steps.engine(PLUGIN, run, 'remove-background', { model: 'cloud' }), { model: 'cloud' }],
     [

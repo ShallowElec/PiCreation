@@ -32,7 +32,7 @@ const NO_CUTOUT = '没有能去除背景的模型'
 const backends: SessionBackends = {
   runner: () => ({ generate: unused }),
   check: unused,
-  priced: () => true,
+  listed: ({ recipe: { model } }) => ({ on: 'fal', model, prices: [{ tier: '', per: 'run', amount: 0.25, currency: 'CNY' }] }),
   unpriced: () => undefined,
   priceable: async () => undefined,
   blocked: () => null,

@@ -85,7 +85,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
       current: (kind, id) => backends.current(kind, id),
       starting: () => backends.starting(),
       check: (job, assetPath) => backends.check(job, assetPath),
-      priced: (job) => backends.priced(job),
+      listed: (job) => backends.listed(job),
       unpriced: (job) => backends.unpriced(job),
       priceable: (asked, signal) => backends.priceable(asked, signal),
       blocked: (recipe, account) => backends.blocked(recipe, account),

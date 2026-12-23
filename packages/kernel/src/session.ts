@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import {
   builtinCommands,
   CommandBus,
+  equal,
   type Actor,
   type Change,
   type Effect,
@@ -56,6 +57,7 @@ import {
   shown,
   staleUpTo,
   type Link,
+  type Listed,
   type Output,
   type Step,
   type StepCallRecord,
@@ -74,13 +76,13 @@ import { referencedAssets, unusedFiles, type AssetFile } from './assetUsage'
 import { fileSays } from './label/file'
 import { madeIn } from './label/made'
 import { appCommands } from './commands'
-import { estimate, type Pricing } from './estimate'
+import { byTheHour, estimate, type Pricing } from './estimate'
 import { throttleRuns } from './runsThrottle'
 import { keepWordsOnUndo } from './shotCommands'
 import { undoTarget } from './undo'
 import type { KeptRun, KeptRuns } from './keptRuns'
 import type { Ledger } from './ledger'
-import { NOTHING, unpaid, type Estimate, type Spend, type WeighMore } from './spend'
+import { beyond, NOTHING, together, unpaid, type Estimate, type Making, type Spend, type WeighMore } from './spend'
 import type { NodeTypes } from './nodeTypes'
 import type { Project } from './project'
 import type { Account } from './shared/calls/worker'
@@ -161,7 +163,8 @@ export interface SessionBackends {
   /** Whether a backend has yet to report, so an id `current` does not know may still be one it offers; see Backends.starting. */
   starting(): boolean
   check(job: Job, assetPath: (asset: string) => string | null): Promise<CheckResult>
-  priced(job: Job): boolean
+  /** Where a generation goes, with the prices listed there; see Backends.listed. */
+  listed(job: Job): Listed | undefined
   /** What making `job`'s pictures leaves out of its cost, when nobody knows its price; see Backends.unpriced. */
   unpriced(job: Job): Unpriced | undefined
   /** Waits until what a run of `asked` costs can be told, and refuses when that takes too long; see Backends.priceable. */
@@ -254,7 +257,7 @@ export class Session {
   /** How the project's file stands, as last told the pages, for a page that opens after. */
   #saved: SaveState = { state: 'saved' }
   readonly #pricing: Pricing = {
-    priced: (job) => this.#backends.priced(job),
+    priced: (job) => !!this.#backends.listed(job)?.prices.length,
     check: (job) => this.#backends.check(job, (asset) => this.project.assetPath(asset)),
   }
 
@@ -637,14 +640,21 @@ export class Session {
     // A picture about to be added has no steps of its own.
     if (recipe) return made
     const steps = await this.#stepsCost(node, account, (links) => links.filter((l) => l.step.on))
-    return { cost: sumCosts([...made.cost, ...steps.cost]), unpriced: [...made.unpriced, ...steps.unpriced] }
+    const all = together([made, steps])
+    return { ...all, cost: sumCosts(all.cost), generation: { making: made, steps } }
   }
 
-  /** What making `job`'s pictures would cost now, or that nobody knows it. */
-  async #makingCost(job: Job): Promise<Estimate> {
+  /** What making `job`'s pictures would cost now, or that nobody knows it, and where they would be made. */
+  async #makingCost(job: Job): Promise<Making> {
+    const at = this.#backends.listed(job)
     const cost = await estimate(job, this.#pricing)
     const unknown = cost ? undefined : this.#backends.unpriced(job)
-    return { cost: cost ? [cost] : [], unpriced: unknown ? [unknown] : [] }
+    return {
+      cost: cost ? [cost] : [],
+      unpriced: unknown ? [unknown] : [],
+      ...byTheHour(at, job.recipe.count, cost),
+      ...(at ? { at } : {}),
+    }
   }
 
   /** Waits until what a generation with `recipe` for `account` costs can be told; see Backends.priceable. */
@@ -661,15 +671,14 @@ export class Session {
     const run = new Set(p ? which(stepChain(p)).map((l) => l.step.id) : [])
     // Most pictures have no steps, and a check of none still reads the picture.
     if (!run.size) return NOTHING
-    const cost: Cost[] = []
-    const unpriced: Unpriced[] = []
+    const parts: Estimate[] = []
     for (const check of await this.checkSteps(node, account).catch(() => [])) {
       if (!run.has(check.id)) continue
       if (check.blocker) break
-      cost.push(...check.costs)
-      unpriced.push(...(check.unpriced ?? []))
+      parts.push({ cost: check.costs, unpriced: check.unpriced ?? [], hourly: check.hourly ?? [] })
     }
-    return { cost: sumCosts(cost), unpriced }
+    const all = together(parts)
+    return { ...all, cost: sumCosts(all.cost) }
   }
 
   /**
@@ -998,13 +1007,15 @@ export class Session {
 
   /**
    * Makes a job's pictures from where `kept` got to, keeping each step on disk, and adds them to its node at the end;
-   * then runs the node's edit steps that are on (`generate`), with what is left of `weighed` once the pictures are paid.
+   * then runs the node's edit steps that are on (`generate`), with their part of `weighed` and what the pictures left.
    * A `fresh` run, one just queued, reads again as it starts the pictures its inputs show and tells the queue so
    * (`RunQueue.madeFrom`), failing when one whose source is still there is no longer a picture; one picked up after a
-   * restart keeps its job. `more` weighs what it costs past `weighed` by then (`generate`).
+   * restart keeps its job. `more` weighs what it costs past `weighed` by then (`generate`), once its place or the prices
+   * listed there have changed.
    */
   #generate(start: KeptRun, weighed = NOTHING, fresh = false, more?: WeighMore): Run {
     let kept = start
+    const { making, steps }: NonNullable<Estimate['generation']> = weighed.generation ?? { making: NOTHING, steps: NOTHING }
     const run: Run = async (signal, progress, preview) => {
       // A run ahead of it in the queue may have made a new picture it uses, so each input takes what its source shows
       // now. Its recipe and its lines stay as queued: the budget gate weighed them and the queue checked their roles, and
@@ -1036,10 +1047,12 @@ export class Session {
       if (more) {
         // While it waited its platform may have gone away and come back with another price, or its model may run elsewhere.
         await this.#backends.priceable(job, signal)
-        const now = await this.#makingCost(job)
-        const cost = unpaid(now.cost, weighed.cost).filter((c) => c.amount > 0)
-        const unpriced = now.unpriced.filter((call) => !weighed.unpriced.some((w) => w.on === call.on && w.model === call.model))
-        if (cost.length || unpriced.length) await more(job.node, weighed, { cost, unpriced }, signal)
+        // What was agreed to is the place with the prices it lists. What a run is expected to cost there moves by itself, as
+        // a server's does with every picture it ends, and a check can fail; neither is a reason to ask again.
+        if (!equal(this.#backends.listed(job), making.at)) {
+          const { past } = beyond(making, await this.#makingCost(job))
+          if (past.cost.length || past.unpriced.length) await more(job.node, weighed, past, signal)
+        }
       }
       // The queue calls a run when it starts it, so each request's time counts from then or from the last one stored.
       // A monotonic clock, because the wall clock can step back mid-request and give a negative time.
@@ -1073,9 +1086,9 @@ export class Session {
       // Sound has no edit steps, and a picture with none on has nothing more to run.
       if (typeof chain === 'string' || !chain.steps.length) return
       const paid = kept.results.flatMap((r) => r.made?.cost ?? [])
+      const left = { ...steps, cost: sumCosts([...steps.cost, ...unpaid(making.cost, paid)]) }
       // The picture it made was the run's first pass, which its progress through the steps counts.
       const counted: typeof progress = (p) => progress(p.step ? { ...p, step: { ...p.step, base: true } } : p)
-      const left = { cost: unpaid(weighed.cost, paid), unpriced: weighed.unpriced.filter((call) => call.task !== 'generate') }
       await this.#runChain(kept.job.node, kept.origin, chain, left, false, signal, counted)
     }
     return run

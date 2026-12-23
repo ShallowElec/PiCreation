@@ -6,7 +6,7 @@
  * its own, so a step can be changed, turned off, moved or removed, and only the steps after it run again. The canvas,
  * and every line leaving the picture, see the last output.
  */
-import type { Cost } from '@picreation/plugin-api'
+import type { Cost, Price } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { RunState, TaskPlace } from './api'
 
@@ -86,6 +86,20 @@ export interface Unpriced extends TaskPlace {
   platform: string
 }
 
+/** A model on a backend, with the prices it lists there: where a run goes, as whoever agrees to its cost agrees to it. */
+export interface Listed extends TaskPlace {
+  prices: Price[]
+}
+
+/**
+ * Requests to a model that charges by the hour, about `each` for one of them: that goes by how long the model's last
+ * ones took, so it moves with every one that ends while the price stays the same.
+ */
+export interface Hourly extends Listed {
+  requests: number
+  each: Cost
+}
+
 /** Why a step cannot run, by kind, when it is not a setting it lacks (`StepCheck.cause`). */
 export type StepCause = 'refused' | 'fault' | 'missing' | Lack | 'waiting'
 
@@ -116,6 +130,8 @@ export interface StepCheck {
   costs: Cost[]
   /** Those of them at a price nobody knows, which `costs` leaves out. */
   unpriced?: Unpriced[]
+  /** Those of them that go to models charging by the hour, whose part of `costs` moves by itself. */
+  hourly?: Hourly[]
   /** About how long its engine calls would take, in seconds, one after another; left out when no check tells. */
   seconds?: number
   /** Who runs its engine calls: each model and the backend it runs on, once. */
