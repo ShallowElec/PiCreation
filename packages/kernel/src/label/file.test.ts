@@ -190,12 +190,23 @@ describe('fileSays', () => {
     expect(await fileSays(await fileOf(mp4({ inside: [inside] })))).toEqual(says)
   })
 
-  const manifest = Buffer.from('d8fec3d61b0e483c92975828877ec481', 'hex')
-  it.each([
-    ['an MP4', mp4({ after: [box('uuid', manifest, 'signed')] })],
-    ['a WAV', wav(undefined, riff('data', SAMPLES), riff('C2PA', 'signed'))],
-    ['an MP3', mp3(4, frame('GEOB', 'application/c2pa\0\0\0signed'))],
-  ])('tells that %s carries content credentials', async (_, bytes) => {
-    expect(await fileSays(await fileOf(bytes))).toEqual({ credentials: true })
+  const c2pa = Buffer.from('d8fec3d61b0e483c92975828877ec481', 'hex')
+  /** What a manifest says of how its file was made, as CBOR: the length of each text before it, and the next key right after. */
+  const source = (type: string) => {
+    const url = `http://cv.iptc.org/newscodes/digitalsourcetype/${type}`
+    return `qdigitalSourceTypex${String.fromCharCode(url.length)}${url}kdescription`
+  }
+  describe.each<[string, (manifest: string) => Buffer, object]>([
+    ['an MP4', (manifest) => mp4({ after: [box('uuid', c2pa, manifest)] }), { credentials: true }],
+    ['a WAV', (manifest) => wav(undefined, riff('data', SAMPLES), riff('C2PA', manifest)), { credentials: true }],
+    ['an MP3', (manifest) => mp3(4, frame('GEOB', `application/c2pa\0\0\0${manifest}`)), { credentials: true }],
+    ['a picture', (manifest) => Buffer.from(`\x89PNG\r\n\x1a\n${manifest}`, 'latin1'), {}],
+  ])('tells of %s that carries content credentials', (_, signed, says) => {
+    it.each(['trainedAlgorithmicMedia', 'compositeWithTrainedAlgorithmicMedia'])('that a model made it: %s', async (type) => {
+      expect(await fileSays(await fileOf(signed(source(type))))).toEqual({ ...says, generated: true })
+    })
+    it.each(['digitalCapture', 'computationalCapture', 'algorithmicMedia'])('nothing of a model: %s', async (type) => {
+      expect(await fileSays(await fileOf(signed(source(type))))).toEqual(says)
+    })
   })
 })

@@ -6,7 +6,7 @@
  */
 import type { FileHandle } from 'node:fs/promises'
 import { labelAt } from '../shared/aiLabel'
-import { read, startOf, u32, type Carrier } from './bytes'
+import { read, saysGenerated, startOf, u32, type Carrier } from './bytes'
 
 interface Box {
   type: string
@@ -91,6 +91,7 @@ export async function mp4(file: FileHandle, size: number): Promise<Carrier> {
   let movie: Pick<Box, 'at' | 'end'> | undefined
   let unknown: string | undefined
   let credentials = false
+  let generated = false
   const mdats: Pick<Box, 'data' | 'end'>[] = []
   for (let at = 0; at < size;) {
     const head = await read(file, at, 24)
@@ -105,7 +106,10 @@ export async function mp4(file: FileHandle, size: number): Promise<Carrier> {
     if (type === 'moov' && short !== 1 && !movie) movie = { at, end }
     else if (!PLAIN.has(type)) unknown ??= type
     if (type === 'mdat') mdats.push({ data: at + (short === 1 ? 16 : 8), end })
-    if (type === 'uuid' && head.subarray(8).equals(C2PA)) credentials = true
+    if (type === 'uuid' && head.subarray(8).equals(C2PA)) {
+      credentials = true
+      generated ||= saysGenerated(await read(file, at, length))
+    }
     at = end
   }
   if (!movie) throw new Error('an MP4 without a moov box')
@@ -129,6 +133,7 @@ export async function mp4(file: FileHandle, size: number): Promise<Carrier> {
   return {
     ...(labels[0] === undefined ? {} : { label: labels[0] }),
     credentials,
+    generated,
     media() {
       if (unknown) throw new Error(`an MP4 with ${unknown} beside its moov`)
       return tables(moov, top)

@@ -4,7 +4,7 @@
  */
 import type { FileHandle } from 'node:fs/promises'
 import { labelAt } from '../shared/aiLabel'
-import { endOf, read, startOf, type Carrier } from './bytes'
+import { endOf, read, saysGenerated, startOf, type Carrier } from './bytes'
 
 /** Whether nobody knew a length as it was written, ahead of a sound that was still being made. */
 const unknown = (length: number) => length === 0 || length === 0xffffffff
@@ -12,6 +12,7 @@ const unknown = (length: number) => length === 0 || length === 0xffffffff
 export async function wav(file: FileHandle, size: number): Promise<Carrier> {
   let label: string | undefined
   let credentials = false
+  let generated = false
   let sound: { at: number; end: number; open: boolean } | undefined
   let at = 12
   // Where the last chunk ends, before the byte that pads one of an odd length.
@@ -24,7 +25,10 @@ export async function wav(file: FileHandle, size: number): Promise<Carrier> {
     const open = type === 'data' && unknown(length)
     end = open ? size : at + 8 + length
     if (type === 'AIGC') label ??= labelAt((await read(file, at + 8, length)).toString())
-    if (type === 'C2PA') credentials = true
+    if (type === 'C2PA') {
+      credentials = true
+      generated ||= saysGenerated(await read(file, at + 8, length))
+    }
     if (type === 'data') sound ??= { at, end, open }
     at = end + ((end - at) % 2)
   }
@@ -33,6 +37,7 @@ export async function wav(file: FileHandle, size: number): Promise<Carrier> {
   return {
     ...(label === undefined ? {} : { label }),
     credentials,
+    generated,
     media() {
       // With the length of the sound not known, that of the whole says nothing: some write it as if there were none.
       const told = !unknown(whole) && !sound?.open

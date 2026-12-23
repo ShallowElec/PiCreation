@@ -227,24 +227,28 @@ describe('exporting pictures', () => {
       size.writeUInt32LE(data.length)
       return Buffer.concat([Buffer.from(type), size, data])
     }
-    const sound = async (name: string, ...chunks: Buffer[]) => {
+    const sound = async (name: string, made: boolean, ...chunks: Buffer[]) => {
       const wav = Buffer.concat([chunk('RIFF', 'WAVE'), ...chunks])
       wav.writeUInt32LE(wav.length - 8, 4)
       const asset = await kernel.importMedia(Readable.from(wav))
-      return card(name, recipe('海浪', 3), { asset, kind: 'audio', width: 64, height: 48, duration: 1 })
+      return card(name, made ? recipe('海浪', 3) : null, { asset, kind: 'audio', width: 64, height: 48, duration: 1 })
     }
     // Content credentials are signed over the file, so storing it changed nothing.
+    const signed = (words: string) => chunk('C2PA', `digitalsourcetype/trainedAlgorithmicMedia ${words}`)
     const ids = [
-      await sound('a', chunk('data', '海浪')),
-      await sound('b', chunk('C2PA', '证书'), chunk('data', '海浪')),
-      await sound('c', chunk('fmt ')),
+      await sound('a', true, chunk('data', '海浪')),
+      await sound('b', true, signed('证书'), chunk('data', '海浪')),
+      await sound('c', true, chunk('fmt ')),
+      // Brought in, so the signature of whoever made it stays good.
+      await sound('d', false, signed('来件'), chunk('data', '海浪')),
     ]
     const out = await folder()
-    expect(await kernel.exportPictures(options(ids), out, 'job')).toMatchObject({ files: 3, unlabelled: 1 })
-    const said = await Promise.all(['a.wav', 'b.wav', 'c.wav'].map((name) => fileSays(join(out, name))))
+    expect(await kernel.exportPictures(options(ids), out, 'job')).toMatchObject({ files: 4, unlabelled: 1 })
+    const said = await Promise.all(['a.wav', 'b.wav', 'c.wav', 'd.wav'].map((name) => fileSays(join(out, name))))
     expect(said.map(({ label }) => label && (JSON.parse(label) as { ContentProducer: string }).ContentProducer)).toEqual([
       APP,
       APP,
+      undefined,
       undefined,
     ])
   })

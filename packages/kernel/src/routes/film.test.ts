@@ -352,18 +352,28 @@ async function generated(bytes: Uint8Array) {
   return media(await readFile(labelled))
 }
 
+/** WAV `bytes` with content credentials that name `type` as how it was made. */
+function withCredentials(bytes: Uint8Array, type: string): Uint8Array {
+  const manifest = Buffer.from(`digitalSourceType http://cv.iptc.org/newscodes/digitalsourcetype/${type}`.padEnd(90))
+  const signed = Buffer.concat([bytes, Buffer.from('C2PA'), Buffer.of(manifest.length, 0, 0, 0), manifest])
+  signed.writeUInt32LE(signed.length - 8, 4)
+  return signed
+}
+
 /** The AI label of each file. */
 const labelsOf = (files: FilmSource[]) => Promise.all(files.map(async ({ asset }) => (await fileSays(kernel.assetPath(asset)!)).label))
 
 it.each([
   { what: 'a picture a model made', format: 'webm', picture: true, labelled: true },
   { what: 'a voice a model made', format: 'mp4', voice: true, labelled: true },
+  { what: 'a voice with credentials that say so, and no card,', format: 'mp4', signed: 'trainedAlgorithmicMedia', labelled: true },
+  { what: 'a voice with a recorder’s credentials', format: 'mp4', signed: 'digitalCapture', labelled: false },
   { what: 'a voice a model made, on a muted track', format: 'mp4', voice: true, muted: true, labelled: false },
   { what: 'only what was brought in', format: 'webm', labelled: false },
-])('a film with $what is labelled, and its stills are: $labelled', async ({ format, picture, voice, muted, labelled }) => {
+])('a film with $what is labelled, and its stills are: $labelled', async ({ format, picture, voice, signed, muted, labelled }) => {
   const [clip, ...others] = cut.clips
   const made = picture && (await generated(await readFile(kernel.assetPath(clip!.source!.asset)!)))
-  const asset = voice ? await generated(wav()) : await media(wav())
+  const asset = voice ? await generated(wav()) : await media(signed ? withCredentials(wav(), signed) : wav())
   const sound = { id: 'voice', start: 0, frames: 24, track: 'dialogue' as const, inFrame: 0, volume: 1, fadeIn: 0, fadeOut: 0 }
   cut = {
     ...cut,

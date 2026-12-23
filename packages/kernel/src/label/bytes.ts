@@ -13,6 +13,8 @@ export interface Carrier {
   label?: string
   /** It carries content credentials (C2PA), which say how it was made and are signed over the file's bytes. */
   credentials?: boolean
+  /** It says there, or a picture in its XMP, that a model made it or part of it (`saysGenerated`). */
+  generated?: boolean
   /**
    * Where its media is, as its own tables say: the start of the first and of the last chunk of each track. Throws why when
    * the file is not understood to its last byte: its parts do not fill it, a chunk lies outside its media, or it holds
@@ -32,6 +34,14 @@ export async function read(file: FileHandle, at: number, length: number): Promis
   const { buffer, bytesRead } = await file.read(Buffer.alloc(length), 0, length, at)
   return buffer.subarray(0, bytesRead)
 }
+
+/**
+ * Whether `bytes`, a file's content credentials or a picture, say that a model made it or part of it: by a digital source
+ * type of IPTC's (cv.iptc.org/newscodes/digitalsourcetype), which stands in the manifest as plain text (C2PA Technical
+ * Specification 2.2, §18.14). To be signed says nothing of it: a camera signs too, as `digitalCapture`, say.
+ */
+export const saysGenerated = (bytes: Buffer): boolean =>
+  bytes.includes('digitalsourcetype/trainedAlgorithmicMedia') || bytes.includes('digitalsourcetype/compositeWithTrainedAlgorithmicMedia')
 
 export function u32(n: number): Buffer {
   const bytes = Buffer.alloc(4)

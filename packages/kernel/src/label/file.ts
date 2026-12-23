@@ -7,7 +7,7 @@ import { createReadStream, createWriteStream } from 'node:fs'
 import { open, rm, type FileHandle } from 'node:fs/promises'
 import { pipeline } from 'node:stream/promises'
 import { labelledPicture, pictureLabel } from '../shared/aiLabel'
-import { read, type Carrier, type Piece } from './bytes'
+import { read, saysGenerated, type Carrier, type Piece } from './bytes'
 import { mp3 } from './mp3'
 import { mp4 } from './mp4'
 import { wav } from './wav'
@@ -40,6 +40,7 @@ async function picture(file: FileHandle, size: number): Promise<Carrier> {
   const label = await pictureLabel(bytes)
   return {
     ...(label === undefined ? {} : { label }),
+    generated: saysGenerated(bytes),
     // A picture names no place in its file, so nothing in it can lead astray.
     media: () => [],
     write: async (value) => [await labelledPicture(bytes, value)],
@@ -57,8 +58,12 @@ async function reading<T>(path: string, work: (carrier: Carrier, file: FileHandl
 }
 
 /** What the file at `path` says of how it was made. */
-export const fileSays = (path: string): Promise<Pick<Carrier, 'label' | 'credentials'>> =>
-  reading(path, ({ label, credentials }) => ({ ...(label === undefined ? {} : { label }), ...(credentials ? { credentials } : {}) }))
+export const fileSays = (path: string): Promise<Pick<Carrier, 'label' | 'credentials' | 'generated'>> =>
+  reading(path, ({ label, credentials, generated }) => ({
+    ...(label === undefined ? {} : { label }),
+    ...(credentials ? { credentials } : {}),
+    ...(generated ? { generated } : {}),
+  }))
 
 async function* joined(path: string, pieces: Piece[]): AsyncGenerator<Uint8Array> {
   for (const piece of pieces) {
