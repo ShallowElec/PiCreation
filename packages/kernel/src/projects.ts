@@ -236,6 +236,14 @@ async function copyAcross(from: string, to: string, warn: (message: string) => v
   )
 }
 
+/** The cards and lines of a project file but for what is no record at all; what each holds is for its reader to check. */
+function recordsOf(document: unknown): ProjectDocument {
+  const records = (table: unknown) =>
+    Object.fromEntries(Object.entries(isObject(table) ? table : {}).filter(([, record]) => isObject(record)))
+  const { nodes, edges } = isObject(document) ? document : {}
+  return { nodes: records(nodes), edges: records(edges) } as ProjectDocument
+}
+
 export interface ProjectsOptions {
   workspace: Workspace
   /** A private, local-only record of same-volume renames that stopped before their related state followed. */
@@ -795,9 +803,8 @@ export class Projects {
     let shown: Omit<Contents, 'name' | 'format' | 'app' | 'problem' | 'bytes'>
     try {
       file = JSON.parse(text) as RawProject
-      const { document } = migrate(file)
-      const nodes = isObject(document) && isObject(document['nodes']) ? document['nodes'] : {}
-      shown = { ...miniatureOf(Object.values(nodes)), ...filmSummary(nodes) }
+      const doc = recordsOf(migrate(file)['document'])
+      shown = { ...miniatureOf(Object.values(doc.nodes)), ...filmSummary(doc) }
     } catch (error) {
       return { ...this.#about(file), pictures: 0, videos: 0, bytes: 0, bounds: NOWHERE, layout: [], problem: messageOf(error) }
     }

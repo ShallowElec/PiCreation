@@ -7,7 +7,7 @@ import { VIEW } from './savedView'
 
 /**
  * The records a film is stored as (`film.ts`), one for each thing people edit. An edit of several is named after the first
- * of them here: a take made for a shot and chosen there is an edit of the shot.
+ * of them here.
  */
 export const FILM_TYPES = [
   'story',
@@ -16,7 +16,6 @@ export const FILM_TYPES = [
   'material',
   'episode',
   'shot',
-  'take',
   'review',
   'story-version',
   'suggestion',

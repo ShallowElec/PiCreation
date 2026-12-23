@@ -52,7 +52,7 @@ export function mergeCurrentProject(
   project: State['project'],
   doc: ProjectDocument,
 ): ProjectSummary[] {
-  const live = { ...miniatureOf(Object.values(doc.nodes)), ...filmSummary(doc.nodes) }
+  const live = { ...miniatureOf(Object.values(doc.nodes)), ...filmSummary(doc) }
   let found = false
   const merged = summaries.map((item) => {
     if (item.dir !== project.dir) return item.open ? { ...item, open: false } : item

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { activeEpisode, replaceEpisode, type Episode, type OpenFilm } from '@picreation/kernel/shared/film'
+import { withLength } from '@picreation/kernel/shared/shotLength'
 import type { StoryDraft, StoryShot } from '@picreation/kernel/shared/story'
 import type { StorySuggestion } from '@picreation/kernel/shared/storySuggestions'
 import { newShot } from '../storyboard/draft'
@@ -32,8 +33,10 @@ const cloneShots = (story: StoryDraft, suggestion: StorySuggestion, shots: reado
         ? { start: range.start + local, end: range.start + local + shot.source.length }
         : undefined
     if (local >= 0) from = local + shot.source.length
-    const { id: _id, anchor: _anchor, ...copy } = shot
-    return { ...copy, id: newShot().id, imageIds: [...shot.imageIds], ...(anchor ? { anchor } : {}) }
+    const { id: before, anchor: _anchor, ...copy } = shot
+    // An agent proposes no length to hold a shot to, but may leave one as somebody set it.
+    const held = story.shots.some((live) => live.id === before && live.held && live.duration === shot.duration)
+    return { ...copy, id: newShot().id, imageIds: [...shot.imageIds], ...(anchor && { anchor }), ...(held && { held }) }
   })
 }
 const backup = (story: StoryDraft, name = `自动备份 ${stamp()}`) => ({ id: id(), name, created: Date.now(), story })
@@ -167,10 +170,11 @@ export function StoryHistory({
   }
   const editing = selected && draft?.id === selected.id ? draft : selected
   const updateDraft = (patch: Partial<StorySuggestion>) => setDraft({ ...(editing ?? selected!), ...patch })
-  const updateDraftShot = (shotId: string, patch: Partial<StoryShot>) => {
+  const editDraftShot = (shotId: string, edit: (shot: StoryShot) => StoryShot) => {
     if (!editing) return
-    updateDraft({ shots: editing.shots.map((shot) => (shot.id === shotId ? { ...shot, ...patch } : shot)) })
+    updateDraft({ shots: editing.shots.map((shot) => (shot.id === shotId ? edit(shot) : shot)) })
   }
+  const updateDraftShot = (shotId: string, patch: Partial<StoryShot>) => editDraftShot(shotId, (shot) => ({ ...shot, ...patch }))
   const toggleShot = (shot: string) =>
     setPicked((current) => {
       const next = new Set(current)
@@ -412,7 +416,7 @@ export function StoryHistory({
                     value={shot.duration}
                     disabled={readOnly}
                     placeholder="时长"
-                    onChange={(event) => updateDraftShot(shot.id, { duration: event.target.value })}
+                    onChange={(event) => editDraftShot(shot.id, (edited) => withLength(edited, event.target.value))}
                   />
                   <input
                     aria-label={`候选镜头 ${index + 1} 声音`}
