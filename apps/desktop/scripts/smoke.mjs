@@ -1,12 +1,14 @@
 // Checks the app `pnpm dist` left unpacked in dist/ on this OS, the way it ships: the kernel on the bundled Node loads
 // sharp and looks for the runtimes (CUDA included, which must report no GPU rather than throw), and the packaged
 // executable opens its canvas, on Windows with no console window beside it. On macOS the FFmpeg that comes with the app
-// also makes a film with every encoder an export may use. Exits non-zero naming the step that failed.
+// also makes a film with every encoder an export may use, and the kernel exports films with an AI label with it. Exits
+// non-zero naming the step that failed.
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as wait } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { _electron as electron } from '@playwright/test'
@@ -66,6 +68,7 @@ function startKernel(resources, home) {
     join(resources, 'kernel', 'dist', 'cli.js'),
     ...['--data', join(home, 'data'), '--projects', join(home, 'projects')],
     ...['--builtin-plugins', join(resources, 'plugins'), '--fake-backend'],
+    ...(mac ? ['--ffmpeg', join(resources, 'ffmpeg')] : []),
   ]
   const kernel = spawn(node, args, { stdio: ['ignore', 'pipe', 'inherit'] })
   const ready = new Promise((resolve, reject) => {
@@ -95,12 +98,33 @@ async function call(address, path, init = {}) {
   return body
 }
 
+/** A call to the kernel with `args`, and what it answers. */
+async function rpc(address, name, ...args) {
+  const init = { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(args) }
+  return JSON.parse((await call(address, `/rpc/${name}`, init)).toString('utf8'))
+}
+
+/** The size and frame rate of the films made here. */
+const [width, height, fps] = [1280, 720, 24]
+
+/** Runs the programs in `folder` on files in `cwd`. */
+const programs = (folder, cwd) => (program, args, options) =>
+  promisify(execFile)(join(folder, program), ['-v', 'error', ...args], { cwd, ...options })
+
+/** How many pixels of `film` clearly differ between the moments `a` and `b`, in seconds. */
+async function differing(run, film, a, b) {
+  const raw = ['-pix_fmt', 'gray', '-f', 'rawvideo', '-']
+  const { stdout: grey } = await run('ffmpeg', ['-i', film, ...raw], { encoding: 'buffer', maxBuffer: Infinity })
+  const frame = (at) => grey.subarray(at * fps * width * height, (at * fps + 1) * width * height)
+  const later = frame(b)
+  return frame(a).filter((value, i) => Math.abs(value - later[i]) > 64).length
+}
+
 /**
- * Makes a second of film with its captions burnt in by each encoder an export may use that the FFmpeg in `folder` has,
- * reads it back, and returns the encoders' names.
+ * Makes a second of film with its captions burnt in by each encoder an export may use that this FFmpeg has, reads it back,
+ * and returns the encoders' names.
  */
-async function makeFilms(folder, home) {
-  const run = (program, args, options) => promisify(execFile)(join(folder, program), ['-v', 'error', ...args], { cwd: home, ...options })
+async function makeFilms(run, home) {
   const { stdout: about } = await run('ffmpeg', ['-version'])
   if (/--enable-(gpl|nonfree)/.test(about)) throw new Error(`its licence is not one the app may ship:\n${about}`)
   const { stdout: list } = await run('ffmpeg', ['-encoders'])
@@ -111,7 +135,6 @@ async function makeFilms(folder, home) {
   const encoders = Object.entries(VIDEO_ENCODERS).flatMap(([format, all]) => all.map((encoder) => ({ ...encoder, format })))
   const has = encoders.filter(({ name }) => names.includes(name))
   await writeFile(join(home, 'captions.srt'), CAPTIONS)
-  const [width, height, fps] = [1280, 720, 24]
   const plain = ['-f', 'lavfi', '-i', `color=navy:s=${width}x${height}:r=${fps}:d=1`]
   const captioned = ['-vf', "subtitles=captions.srt:force_style='Fontsize=12.7,Bold=1,Outline=1'"]
   for (const [n, { name, codec, args, format }] of has.entries()) {
@@ -124,14 +147,57 @@ async function makeFilms(folder, home) {
     const read = `${streams[0].codec_name} ${streams[0].width}x${streams[0].height} ${Number(file.duration).toFixed(1)} s`
     const asked = `${codec.toLowerCase().replace('.', '')} ${width}x${height} 1.0 s`
     if (read !== asked) throw new Error(`${film} is ${read}, not ${asked}`)
-    const raw = ['-pix_fmt', 'gray', '-f', 'rawvideo', '-']
-    const { stdout: grey } = await run('ffmpeg', ['-i', film, ...raw], { encoding: 'buffer', maxBuffer: Infinity })
-    const frame = (n) => grey.subarray(n * width * height, (n + 1) * width * height)
-    const later = frame(fps * 0.75)
-    const differ = frame(fps * 0.25).filter((value, i) => Math.abs(value - later[i]) > 64).length
+    const differ = await differing(run, film, 0.25, 0.75)
     if (differ < 500) throw new Error(`${film} does not show its captions: only ${differ} pixels differ between the two`)
   }
   return has.map(({ name }) => name)
+}
+
+/**
+ * Has the kernel export a video that says a model made it as an MP4, and that MP4 as a WebM, each with 「AI 生成」 on it,
+ * and reads the label of both. The kernel labels the second only if it can read what FFmpeg wrote into the first.
+ */
+async function exportLabelled(run, address, home) {
+  const seconds = 4
+  const inputs = [`color=navy:s=${width}x${height}:r=${fps}:d=${seconds}`, `sine=d=${seconds}`].flatMap((input) => [
+    '-f',
+    'lavfi',
+    '-i',
+    input,
+  ])
+  const label = ['-movflags', 'use_metadata_tags', '-metadata', 'AIGC={"Label":"1","ContentProducer":"model"}']
+  await run('ffmpeg', [...inputs, '-c:v', 'mpeg4', ...label, 'made.mp4'])
+  const made = await call(address, '/media', { method: 'POST', body: await readFile(join(home, 'made.mp4')) })
+  let { id: asset } = JSON.parse(made.toString('utf8'))
+  const { documentId } = await rpc(address, 'session')
+  for (const format of ['mp4', 'webm']) {
+    const clip = {
+      ...{ id: 'clip', name: 'clip', source: { asset, kind: 'video', name: 'clip' }, inFrame: 0, frames: seconds * fps },
+      ...{ speed: 1, fit: 'cover', transition: 'cut', transitionFrames: 0, volume: 1 },
+    }
+    const cut = { name: format, fps, width, height, clips: [clip], sounds: [], captions: [], locked: [], muted: [], solo: [], sync: [] }
+    const put = [{ id: `cut/episode-1/${format}`, params: { ...cut, created: 1 } }]
+    const saved = await rpc(address, 'execute', { command: 'film.save', args: { put, remove: [] } })
+    if (!saved.ok) throw new Error(`the cut was not saved: ${saved.message}`)
+    const what = { documentId, episodeId: 'episode-1', cut: { id: format, ...cut }, format, captions: 'none', mark: true }
+    const { id } = await rpc(address, 'exportFilm', what)
+    const until = Date.now() + START_TIMEOUT
+    let session
+    do {
+      await wait(250)
+      session = await rpc(address, 'session')
+    } while (session.filmJob.state === 'running' && Date.now() < until)
+    const { state, progress, error } = session.filmJob
+    if (state !== 'done') throw new Error(`the ${format} is ${state} at ${progress} %: ${error}`)
+    asset = session.document.nodes[`export/episode-1/${id}`].params.video.asset
+    const film = `exported.${format}`
+    await writeFile(join(home, film), await call(address, `/assets/${asset}`))
+    const { stdout } = await run('ffprobe', ['-show_entries', 'format_tags', '-of', 'json', film])
+    if (!JSON.parse(stdout).format.tags?.AIGC?.includes('"ContentProducer":"PiCreation"'))
+      throw new Error(`the ${format} carries no AI label of the app's: ${stdout}`)
+    const differ = await differing(run, film, 0, seconds - 0.5)
+    if (differ < 500) throw new Error(`the ${format} does not show 「AI 生成」: only ${differ} pixels differ once it is gone`)
+  }
 }
 
 /** An X server of its own on Linux, so the app's window never opens on the desktop of whoever runs this. */
@@ -169,8 +235,9 @@ try {
   const home = await mkdtemp(join(tmpdir(), 'picreation-smoke-'))
   cleanups.push(() => rm(home, { recursive: true, force: true, maxRetries: 5 }))
 
+  const run = programs(join(resources, 'ffmpeg'), home)
   if (mac) {
-    const encoders = await step('make films with the FFmpeg the app comes with', () => makeFilms(join(resources, 'ffmpeg'), home))
+    const encoders = await step('make films with the FFmpeg the app comes with', () => makeFilms(run, home))
     console.log(`[smoke] encoders: ${encoders.join(', ')}`)
   }
 
@@ -196,12 +263,12 @@ try {
     if (thumb.subarray(8, 12).toString('latin1') !== 'WEBP') throw new Error('the thumbnail is not a WebP')
   })
   await step('look for the runtimes and list them', async () => {
-    const post = { method: 'POST', headers: { 'content-type': 'application/json' }, body: '[]' }
-    await call(address, '/rpc/componentCheck', post)
-    const { components } = JSON.parse((await call(address, '/rpc/session', post)).toString('utf8'))
+    await rpc(address, 'componentCheck')
+    const { components } = await rpc(address, 'session')
     if (!Array.isArray(components) || !components.length) throw new Error(`no components in ${JSON.stringify(components)}`)
     console.log(`[smoke] components: ${components.map((c) => `${c.id} ${c.state}`).join(', ')}`)
   })
+  if (mac) await step('export films with an AI label and a mark', () => exportLabelled(run, address, home))
 
   const env = { ...process.env, PICREATION_HOME: join(home, 'app'), PICREATION_FAKE_BACKEND: '1' }
   if (process.platform === 'linux') {
