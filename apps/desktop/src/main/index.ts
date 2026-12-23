@@ -756,7 +756,12 @@ app.on('before-quit', (event) => {
   if (quitting || !quitQuestion.answered()) return
   quitting = true
   hideWindows()
-  kernel.once('exit', () => app.quit())
+  kernel.once('exit', () => {
+    // Nothing more can be saved, so the pages are not asked whether they may close. One hidden right after a click may
+    // never answer: Chromium waits a second for it, and without end while a debugger is attached, such as Playwright's.
+    for (const open of BrowserWindow.getAllWindows()) open.destroy()
+    app.quit()
+  })
   // A kernel that already lost its channel is on its way out by itself.
   if (kernel.connected) kernel.send({ type: 'shutdown' } satisfies ShellMessage)
 })
