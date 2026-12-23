@@ -181,6 +181,7 @@ export class Comfy {
     const queued: Queued = { prompt: randomUUID(), client: randomUUID() }
     // Listening starts before the workflow is sent: a quick one can end before the server has answered.
     const watch = await this.#watch(queued, follow)
+    let taken = false
     try {
       submitted(queued)
       if (follow.signal.aborted) throw follow.signal.reason
@@ -192,6 +193,7 @@ export class Comfy {
       })
       if (typeof sent.prompt_id !== 'string' || !sent.prompt_id)
         throw failure('ComfyUI 没有确认工作流：请检查 ComfyUI 是否仍在运行后重试', 'comfy_invalid_response')
+      taken = true
       // A server older than client-chosen ids makes up its own.
       if (sent.prompt_id !== queued.prompt) {
         watch.prompt = queued.prompt = sent.prompt_id
@@ -201,13 +203,17 @@ export class Comfy {
       if (follow.signal.aborted) this.#callOff(queued.prompt)
       return await watch.images()
     } catch (error) {
-      if ((error as Partial<Failure>).code !== 'comfy_connection_lost') throw error
+      // One that went while the workflow was sent may have gone after ComfyUI took it.
+      if (!dropped(error)) throw error
     } finally {
       watch.stop()
     }
     const images = await this.#goOn(queued, follow)
     if (images) return images
-    throw failure('ComfyUI 重新启动过，没有保留这次生成，请重试', 'comfy_connection_lost')
+    throw failure(
+      taken ? 'ComfyUI 重新启动过，没有保留这次生成，请重试' : '连接中断，ComfyUI 中没有找到这次生成，请重试',
+      'comfy_connection_lost',
+    )
   }
 
   /**
@@ -277,8 +283,12 @@ export class Comfy {
     try {
       return await this.#pickUp(queued, follow)
     } catch (error) {
-      if ((error as Partial<Failure>).code !== 'comfy_connection_lost') throw error
-      return this.#goOn(queued, follow)
+      if (!dropped(error)) throw error
+      return this.#goOn(queued, follow).catch((later: unknown) => {
+        // One that was not there from the start did not stop during the run.
+        const away = (error as Failure).code !== 'comfy_connection_lost' && (later as Partial<Failure>).code === 'comfy_stopped'
+        throw away ? error : later
+      })
     }
   }
 

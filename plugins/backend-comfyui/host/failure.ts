@@ -57,8 +57,9 @@ export function answerFailure(status: number, text: string): Failure {
   const said = `HTTP ${status} ${text}`.trim()
   if (status === 401 || status === 403) return failure('ComfyUI 拒绝访问：检查反向代理的登录设置', 'comfy_auth', said)
   if (status === 404) return failure('没有找到 ComfyUI API：检查地址和 ComfyUI 版本', 'comfy_api_missing', said)
-  // Only a proxy before it answers with these, when it does not reach the ComfyUI behind it.
-  if ([502, 503, 504].includes(status)) return failure('无法连接到 ComfyUI：请确认它在运行', 'comfy_unreachable', said)
+  // Only a proxy before it answers with these, when it does not reach the ComfyUI behind it: Cloudflare's own are 520 to 530.
+  if ([502, 503, 504].includes(status) || (status >= 520 && status <= 530))
+    return failure('无法连接到 ComfyUI：请确认它在运行', 'comfy_unreachable', said)
   return failure('ComfyUI 出错，没有完成请求', 'comfy_request_failed', said)
 }
 

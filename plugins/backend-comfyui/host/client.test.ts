@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { Progress } from '@picreation/plugin-api'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Comfy } from './client.ts'
+import { Comfy, type Follow } from './client.ts'
 
 class Socket {
   static latest: Socket | undefined
@@ -157,7 +157,7 @@ describe('the ComfyUI client', () => {
       expect(ended()).toEqual([picture])
     })
 
-    it.each([502, 503, 504])('goes on after a proxy that answers %i while it does not reach ComfyUI', async (status) => {
+    it.each([502, 503, 504, 524, 530])('goes on after a proxy that answers %i while it does not reach ComfyUI', async (status) => {
       const { network, ended } = await lost()
       network.get = () => new Response('<h1>Bad Gateway</h1>', { status })
       await vi.advanceTimersByTimeAsync(10_000)
@@ -165,6 +165,46 @@ describe('the ComfyUI client', () => {
       network.get = done
       await reconnect()
       expect(ended()).toEqual([picture])
+    })
+
+    let sent = ''
+    /** `work` on a server whose proxy answers `/prompt` and the first look at the history with 502, and then `later`. */
+    const badGateway = async (work: (comfy: Comfy, follow: Follow) => Promise<unknown>, later: () => Response) => {
+      vi.useFakeTimers()
+      vi.stubGlobal('WebSocket', Socket)
+      let looks = 0
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string) => {
+          const { pathname } = new URL(url)
+          if (pathname === '/queue') return Response.json({ queue_running: [], queue_pending: [] })
+          return pathname === '/prompt' || looks++ === 0 ? new Response('', { status: 502 }) : later()
+        }),
+      )
+      const ended = work(new Comfy('http://comfy.test', () => {}), { signal: new AbortController().signal, progress: () => {} }).catch(
+        (error: unknown) => error,
+      )
+      for (let i = 0; i < 3; i++) {
+        Socket.latest!.send('open')
+        await vi.advanceTimersByTimeAsync(2_000)
+      }
+      return ended
+    }
+
+    it.each<[string, (comfy: Comfy, follow: Follow) => Promise<unknown>]>([
+      ['the proxy failed as it was sent', (comfy, follow) => comfy.run({}, follow, ({ prompt }) => (sent = prompt))],
+      [
+        'the proxy fails as it is picked up after a restart',
+        (comfy, follow) => comfy.resume({ prompt: (sent = 'p-1'), client: 'c' }, follow),
+      ],
+    ])('goes on with a workflow ComfyUI has although %s', async (_, work) => {
+      const made = await badGateway(work, () => Response.json({ [sent]: { outputs: { '9': { images: [picture] } } } }))
+      expect(made).toEqual([picture])
+    })
+
+    it('says that ComfyUI does not have a workflow the proxy failed to hand on', async () => {
+      const run = (comfy: Comfy, follow: Follow) => comfy.run({}, follow, () => {})
+      expect(await badGateway(run, () => Response.json({}))).toMatchObject({ message: '连接中断，ComfyUI 中没有找到这次生成，请重试' })
     })
 
     it('ends at once when it is cancelled, and calls the workflow off', async () => {

@@ -556,7 +556,10 @@ describe('the ComfyUI backend', () => {
   ])('%s', async (_, managed, outcome, queued) => {
     fake.play = playsOut(fake, OUTPUT)
     const backend = await backendOn(undefined, [], ownComfy().managed)
-    const state = { prompt: 'p-9', client: 'c-9', server: 'http://127.0.0.1:9', managed, seed: 4 }
+    // Nothing listens where it was kept.
+    const stopped = await fakeComfy()
+    await stopped.close()
+    const state = { prompt: 'p-9', client: 'c-9', server: stopped.url, managed, seed: 4 }
     const resumed = backend.resume(await requestFor({ model: 'sd_xl_base_1.0.safetensors' }), state, { ...job().context, credentials: {} })
     expect(
       await resumed.then(
