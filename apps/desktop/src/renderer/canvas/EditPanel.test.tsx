@@ -598,7 +598,7 @@ it.each<[string, string | null, (opened: Awaited<ReturnType<typeof finding>>) =>
         kernel.change(paint({ mask: asset('d') }))
         return Promise.resolve({ ok: true, rev: 1, result: { label: '涂抹', kept: 0, changed: {} } as never })
       })
-      return page.settle(() => undo(store))
+      return page.settle(() => void undo(store))
     },
   ],
 ])('ends the search for an object with %s, whose mask stands, and asks nothing', async (_, mask, press) => {

@@ -56,7 +56,7 @@ import { besides, draftRect, nodeRect } from '../canvas/geometry'
 import { lastStepChecks, offerOf, placesOf } from '../canvas/stepState'
 import type { State, Store } from '../store'
 import { toast } from '../toast'
-import { leftFiles, lostSoFar, saveAll } from '../unsaved'
+import { leftFiles, lostMasks, lostSoFar, saveAll } from '../unsaved'
 import { allSaved, createdId, failed, send, setRecipe, setRecipes, tell, written } from './commands'
 
 export { NODE_SIZE }
@@ -501,23 +501,10 @@ async function ready(
   try {
     if (!press.holds()) return null
     if (leftFiles(masks).length) await saveAll(false, masks)
-    const left = leftFiles(masks)
+    const lost = lostMasks(masks)
     const held = lackingMask(store.state.doc, masks)
-    if (left.length) {
-      const names = ids.flatMap((id) => (held.has(id) ? [`「${readImage(store.state.doc.nodes[id])?.name}」`] : []))
-      const all = (each: (string | undefined)[], by: string) => [...new Set(each.filter((one) => one !== undefined))].join(by)
-      const detail = all(
-        left.map((one) => one.detail),
-        '\n',
-      )
-      tell({
-        message: `${names.join('、')}未${then}，${all(
-          left.map((one) => one.state),
-          '；',
-        )}`,
-        ...(detail && { detail }),
-      })
-    }
+    const names = ids.flatMap((id) => (held.has(id) ? [`「${readImage(store.state.doc.nodes[id])?.name}」`] : []))
+    if (lost) tell({ ...lost, message: `${names.join('、')}未${then}，${lost.message}` })
     const goes = ids.filter((id) => !held.has(id))
     if (ids.length && !goes.length) return null
     if (isFilmed && !(await allSaved(then, []))) return null
