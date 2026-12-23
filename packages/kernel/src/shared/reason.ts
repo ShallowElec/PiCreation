@@ -88,6 +88,8 @@ function wordsFor(error: unknown): string | undefined {
   const { code, name } = (error ?? {}) as { code?: unknown; name?: unknown }
   const known = typeof code === 'string' && Object.hasOwn(WORDS, code) ? WORDS[code] : undefined
   if (known !== undefined) return known
+  // JSON.parse quotes the file, whose names may be Chinese.
+  if (name === 'SyntaxError') return undefined
   // What an `AbortSignal.timeout` ends a request with.
   if (name === 'TimeoutError') return TIMED_OUT
   const text = textOf(error)

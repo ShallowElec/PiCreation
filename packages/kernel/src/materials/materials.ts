@@ -27,7 +27,7 @@ import {
   type MaterialsPage,
   type MaterialsState,
 } from '../shared/materials'
-import { isFull, NO_ROOM } from '../shared/reason'
+import { because, isFull, messageOf, NO_ROOM } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { THUMB_WIDTHS, type ThumbWidth } from '../shared/thumbs'
 import { thumbnails } from '../thumbs'
@@ -129,9 +129,6 @@ interface Queue {
   held: string | null
 }
 
-/** What went wrong, for the log: what a program said, where the person is told in other words. */
-const messageOf = (error: unknown): string =>
-  !(error instanceof Error) ? String(error) : error.cause === undefined ? error.message : messageOf(error.cause)
 /** Whether a file could not be read for what is wrong with the computer now, not with the file. */
 const isHeldUp = (error: unknown) => ['unavailable', 'ENOSPC'].includes((error as { code?: string }).code ?? '')
 
@@ -228,8 +225,11 @@ export class Materials {
       // One that turned out to be damaged is being replaced by now.
       if (isBroken(error) && this.#opened) return
       this.#o.warn(`could not open the library in ${this.#o.dir}: ${messageOf(error)}`)
-      const said = isFull(error) ? NO_ROOM : `素材库打不开：${messageOf(error)}`
-      this.#why = error instanceof KernelError ? error : new KernelError('unavailable', said, { cause: error })
+      this.#why = isFull(error)
+        ? new KernelError('unavailable', NO_ROOM, { cause: error })
+        : error instanceof KernelError
+          ? error
+          : because('无法打开素材库', error)
       this.#shut()
     }
   }
@@ -523,7 +523,7 @@ export class Materials {
     const { code, cause } = error as NodeJS.ErrnoException
     if (code === 'ENOENT') return '文件已经不在了，请重新添加'
     if (code === 'EACCES' || code === 'EPERM') return '没有读取这个文件的权限'
-    if (code === 'ENOSPC') return NO_ROOM
+    if (isFull(error)) return NO_ROOM
     const known = error instanceof KernelError
     if (!known || cause) this.#o.warn(`could not read ${path} for the library: ${messageOf(cause ?? error)}`)
     return known ? error.message : '读取时出错'
@@ -533,7 +533,7 @@ export class Materials {
   async upload(body: AsyncIterable<Uint8Array>): Promise<string> {
     if (!this.#opened) throw this.#why
     return receiveUpload(this.#incoming, body).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOSPC') throw new KernelError('unavailable', NO_ROOM, { cause: error })
+      if (isFull(error)) throw new KernelError('unavailable', NO_ROOM, { cause: error })
       throw error
     })
   }
@@ -738,15 +738,20 @@ export class Materials {
     if (gone > 0) throw new KernelError('not-found', `${back.length > 0 ? `${gone} 个素材` : ''}已彻底删除，无法恢复`)
   }
 
-  /** Deletes for good what is in the 回收站, or those of `ids` that are. What is put there from now on stays there. */
+  /**
+   * Deletes for good what is in the 回收站, or those of `ids` that are. What is put there from now on stays there, and so
+   * does one whose file cannot be deleted now, as a program has it open, which is told once the others are.
+   */
   async empty(ids?: string[]): Promise<void> {
     const { last } = this.#index.get<{ last: number | null }>('SELECT max(deleted) AS last FROM item')!
-    await this.#serially(() =>
+    const { held } = await this.#serially(() =>
       ids === undefined
         ? this.#forget('item.deleted <= $last', { last })
         : this.#forget('item.deleted <= $last AND item.id IN (SELECT value FROM json_each($ids))', { last, ids: JSON.stringify(ids) }),
     )
     this.#changed(true)
+    const [first] = held
+    if (first) throw because(`「${first.name}」${held.length > 1 ? `等 ${held.length} 个素材` : ''}没有删除`, first.error)
   }
 
   /**
@@ -760,30 +765,44 @@ export class Materials {
       const thrown = await this.#forget('item.deleted < $before', { before })
       const isPlain = "note = '' AND aspects = '[]' AND NOT named AND NOT EXISTS (SELECT 1 FROM member WHERE member.item = item.key)"
       const lost = await this.#forget(`item.gone < $before AND ${isPlain}`, { before })
-      if (thrown + lost > 0) this.#changed(false)
+      for (const { error } of [...thrown.held, ...lost.held])
+        this.#o.warn(`could not delete a file of the library, which stays in the bin: ${messageOf(error)}`)
+      if (thrown.gone + lost.gone > 0) this.#changed(false)
     })
   }
 
   /**
    * Deletes for good the materials of which the condition `which` is true, with the files the library keeps of them, and
-   * answers how many; the files in linked folders stay, and stay out. The files go first: cut off in between, it leaves a
-   * material in the 回收站 that can be deleted again, and no file that nothing lists.
+   * answers how many, and those it could not, with why; the files in linked folders stay, and
+   * stay out. The files go first: cut off in between, it leaves a material in the 回收站 that can be deleted again, and
+   * no file that nothing lists.
    */
-  async #forget(which: string, params: Record<string, SQLInputValue>): Promise<number> {
+  async #forget(
+    which: string,
+    params: Record<string, SQLInputValue>,
+  ): Promise<{ gone: number; held: { item: number; name: string; error: unknown }[] }> {
     const index = this.#index
-    for (let all = 0; ;) {
+    const held: { item: number; name: string; error: unknown }[] = []
+    for (let gone = 0; ;) {
       // Asked again for each few, as some may have been taken back meanwhile.
-      const some = index.all<{ item: number; file: number; hash: string; format: string; kept: number }>(
-        `SELECT item.key AS item, file.key AS file, hash, format, kept FROM item JOIN file ON file.key = item.file
-          WHERE ${which} LIMIT ${DELETED_AT_ONCE}`,
-        params,
+      const found = index.all<{ item: number; name: string; file: number; hash: string; format: string; kept: number }>(
+        `SELECT item.key AS item, name, file.key AS file, hash, format, kept FROM item JOIN file ON file.key = item.file
+          WHERE (${which}) AND item.key NOT IN (SELECT value FROM json_each($held)) LIMIT ${DELETED_AT_ONCE}`,
+        { ...params, held: JSON.stringify(held.map(({ item }) => item)) },
       )
-      if (some.length === 0) return all
-      all += some.length
-      const items = some.map((row) => row.item)
-      this.#forgetting = new Set(items)
+      if (found.length === 0) return { gone, held }
+      this.#forgetting = new Set(found.map((row) => row.item))
       try {
-        for (const { hash, format, kept } of some) if (kept) await rm(this.#blob(hash, format), { force: true })
+        const some: typeof found = []
+        for (const row of found)
+          try {
+            if (row.kept) await rm(this.#blob(row.hash, row.format), { force: true })
+            some.push(row)
+          } catch (error) {
+            held.push({ item: row.item, name: row.name, error })
+          }
+        gone += some.length
+        const items = some.map((row) => row.item)
         const unused = index.transaction(() => {
           const files = some.map((row) => row.file)
           this.folders.forget(files)
