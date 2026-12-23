@@ -1,19 +1,20 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { fork, spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { KernelReport, ShellMessage } from './cli'
 import { IMAGE } from './shared/image'
 
 let dir: string
-let running: ChildProcessWithoutNullStreams | undefined
+let running: ChildProcess | undefined
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-cli-'))
 })
 afterEach(async () => {
-  if (running?.exitCode === null) {
+  if (running?.exitCode === null && running.signalCode === null) {
     running.kill('SIGKILL')
     await once(running, 'exit')
   }
@@ -77,6 +78,20 @@ it.each(['before', 'after'])('saves what was done also when it is told to stop j
   if (when === 'after') kernel.child.kill('SIGTERM')
   await kernel.exited
   expect(await file()).toContain('灯塔')
+})
+
+it('stops once it runs when it is told to while it starts, though the keychain listens by then', { timeout: 30_000 }, async () => {
+  const args = ['--port', '0', '--data', dir, '--projects', join(dir, 'projects'), '--keychain', ...CATALOG]
+  const kernel = fork(fileURLToPath(new URL('../test/cli.mjs', import.meta.url)), args, { silent: true })
+  running = kernel
+  const said: string[] = []
+  kernel.on('message', (report: KernelReport) => said.push(report.type))
+  // Before its first line runs: Node keeps it for the first who listens.
+  kernel.send({ type: 'shutdown' } satisfies ShellMessage)
+  await once(kernel, 'exit')
+  expect(said).toContain('ready')
+  // Only a kernel that stopped lets go of its folder.
+  expect(await readdir(dir)).not.toContain('.lock')
 })
 
 it('writes a fault that ends the gateway to its log first', { timeout: 30_000 }, async () => {

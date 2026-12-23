@@ -107,11 +107,15 @@ async function record(app: ElectronApplication, home: string) {
   phase = 'running'
   open.add(app)
   const close = app.close.bind(app)
+  const child = app.process()
   app.close = async () => {
     open.delete(app)
     phase = 'saving trace'
-    // An app that quit or crashed by itself has no context left to stop tracing in.
-    if (!context.isClosed()) await context.tracing.stop({ path })
+    // An app that quit or crashed by itself, maybe only now, has no context left to stop tracing in.
+    if (!context.isClosed())
+      await context.tracing.stop({ path }).catch((error: unknown) => {
+        if (!context.isClosed() && child.exitCode === null) throw error
+      })
     phase = 'waiting for quit'
     await close()
     phase = 'close returned'
