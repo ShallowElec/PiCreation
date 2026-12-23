@@ -368,7 +368,8 @@ export function EditTool({ page, rect, frame }: { page: EditPage; rect: Rect; fr
     case 'mask':
       return (
         <MaskTool
-          key={id}
+          // Another size clears a canvas: the tool there next goes on from what this one still stores.
+          key={`${id} ${frame.width}×${frame.height}`}
           style={style}
           width={frame.width}
           height={frame.height}

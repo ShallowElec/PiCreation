@@ -1,8 +1,8 @@
 import { createElement } from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
-import { endsInEdit } from '../unsaved'
+import { dropFile, endsInEdit } from '../unsaved'
 import { cancelGesture } from './gesture'
 import {
   BRUSH,
@@ -127,9 +127,38 @@ it('takes no stroke before the mask of the step is drawn, which would be stored 
     return onStoring.mock.calls.length
   }
   show(`${'b'.repeat(64)}.png`)
-  const before = await press()
+  const strip = mount(createElement(() => useMaskTool().status?.text))
+  const before = [await press(), strip.text()]
   await page.settle(() => images[0]!.onload())
-  expect([before, pictures, await press()]).toEqual([0, images, 1])
+  expect([before, strip.text(), pictures, await press()]).toEqual([[0, '正在加载选区…'], '', images, 1])
+})
+
+it('ends the stroke under way as a mask from elsewhere comes, which it would be stored without', async () => {
+  loads()
+  const onStoring = vi.fn()
+  const { pointer, show } = brush(none, onStoring)
+  await pointer('pointerdown', 1, 2)
+  show(`${'b'.repeat(64)}.png`)
+  await pointer('pointermove', 1, 3)
+  await pointer('pointerup', 1, 3)
+  expect(onStoring).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['is still being stored', () => new Promise<string>(none)],
+  ['could not be stored', () => Promise.reject(new Error('磁盘已满'))],
+])('shows a mask that %s once its tool is there again, to go on from it', async (_, store) => {
+  onTestFinished(() => dropFile('p/s/mask', true))
+  vi.spyOn(api, 'storePicture').mockImplementation(store)
+  const file = { name: '', card: 'p', place: 'p/s/mask', store: none as never }
+  const { page, pointer, show, pictures } = brush(none, (work) => void endsInEdit(file, work))
+  await pointer('pointerdown', 1, 2)
+  await pointer('pointerup', 1, 2)
+  await packed()
+  await page.settle()
+  page.show(null)
+  show(null)
+  expect(pictures).toEqual([expect.objectContaining({ nodeName: 'CANVAS' })])
 })
 
 it('draws a mask from elsewhere though something else is stored while it loads', async () => {
@@ -149,8 +178,11 @@ it('says that a mask did not load, and loads it again on a press on the picture'
   await page.settle(() => images[0]!.onerror())
   expect(strip.text()).toBe('选区加载失败')
   await pointer('pointerdown', 1, 2)
-  await page.settle(() => images[1]!.onload())
-  expect([strip.text(), pictures, images[1]!.src]).toEqual(['', [images[1]], images[0]!.src])
+  await page.settle(() => images[1]!.onerror())
+  expect(strip.text()).toBe('选区加载失败，清除后可重新选择')
+  await pointer('pointerdown', 1, 2)
+  await page.settle(() => images[2]!.onload())
+  expect([strip.text(), pictures, images[2]!.src]).toEqual(['', [images[2]], images[0]!.src])
 })
 
 it.each<[string, (tool: ReturnType<typeof brush>) => unknown]>([
@@ -166,8 +198,8 @@ it.each<[string, (tool: ReturnType<typeof brush>) => unknown]>([
   await tool.pointer('pointerdown', 1, 2)
   const found = objectFound()
   await givesUp(tool)
-  await expect(found).resolves.toBeUndefined()
-  expect([found === undefined, objectFound(), onStoring.mock.calls]).toEqual([false, undefined, []])
+  await expect(found).resolves.toBe('dropped')
+  expect([objectFound(), onStoring.mock.calls]).toEqual([undefined, []])
 })
 
 afterEach(() => {

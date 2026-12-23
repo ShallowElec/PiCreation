@@ -23,6 +23,9 @@ interface Point {
   y: number
 }
 
+/** How looking for an object ended: it is drawn on the mask, there is none or it could not be looked for, or it was given up. */
+type Looked = 'drawn' | 'failed' | 'dropped'
+
 /**
  * What the tool on the picture and the page share, kept for the session: the mode, the brush's size as a share of the
  * picture's width, whether it is being changed, whether the tool takes away, and what an object selection is doing,
@@ -35,7 +38,7 @@ interface MaskState {
   erase: boolean
   status: { text: string; bad: boolean; detail?: string; again?: () => void } | null
   /** What the last click asked the engine for: `over` gives it up. Nothing of it is on the mask yet, so nothing is unsaved. */
-  search: { over: AbortController; done: Promise<void> } | null
+  search: { over: AbortController; done: Promise<Looked> } | null
 }
 
 /** The brush's sizes, as shares of the picture's width, and the step `[` and `]` change it by, as its slider does. */
@@ -85,8 +88,8 @@ export function resizeBrush(by: -1 | 1): void {
   sizeBrush(Math.round((state.size + by * BRUSH.step) / BRUSH.step) * BRUSH.step)
 }
 
-/** Settles once the object being looked for is drawn on the mask or given up; undefined while none is. */
-export const objectFound = (): Promise<void> | undefined => state.search?.done
+/** Settles once the object being looked for is no longer, with how that ended; undefined while none is. */
+export const objectFound = (): Promise<Looked> | undefined => state.search?.done
 export const useFindsObject = (): boolean => useSyncExternalStore(subscribe, () => state.search !== null)
 
 /**
@@ -172,6 +175,23 @@ function endObject(object: RefObject<Selecting | null>): void {
   dropSearch()
 }
 
+/** What the strip says once a mask still loading is pressed, which takes no stroke yet. */
+const LOADING = { text: '正在加载选区…', bad: false }
+
+/** A mask as a tool draws it on canvas `el`. */
+interface Painted {
+  el: HTMLCanvasElement
+  /** The mask it was drawn on, or stored as last, which needs no drawing when it comes back as the step's. */
+  stored: string | null
+  /** Takes back the upload under way: one ending after a later one would put back an older mask, or may never end. */
+  storing: AbortController | null
+}
+/**
+ * Those the project does not have yet, by what they are stored for: the tool that is there next, as once the picture has
+ * another size, goes on from it.
+ */
+const paintings = new Map<string, Painted>()
+
 /** Stores the mask whose pixels `read` gives in the project as a PNG, until `over`; its asset id. */
 async function store(read: () => ImageData, over: AbortSignal): Promise<string> {
   try {
@@ -235,18 +255,11 @@ export function MaskTool({
   const [alt, setAlt] = useState(false)
   /** The clicks of the object being selected, drawn on the picture; null once it ends. */
   const [picked, setPicked] = useState<Pick<Selecting, 'points' | 'erase'> | null>(null)
-  /**
-   * The mask this tool stored last, which needs no drawing when it comes back as the step's, and the size the canvas was
-   * drawn at: a canvas given another size is cleared, and has to be drawn again.
-   */
-  const stored = useRef<string | null>(null)
-  const drawn = useRef('')
+  const painted = useRef<Painted | null>(null)
   /** A mask from elsewhere until it is drawn, and what loads it `again` once it failed: a stroke painted before would be stored without it. */
   const loading = useRef<{ again: (() => void) | null } | null>(null)
   const [isLoading, setLoading] = useState(false)
   const [isStoring, isUnstored] = [useIsStoring(file), useUnstored(file) !== undefined]
-  /** Takes back the upload of the mask stored last: one ending after a later one would put back an older mask, or may never end. */
-  const storing = useRef<AbortController | null>(null)
   /** The object being selected; each answer replaces its part of the mask, starting again from `before`. */
   const object = useRef<Selecting | null>(null)
   /**
@@ -264,7 +277,8 @@ export function MaskTool({
   const load = (asset: string) => {
     const now: { again: (() => void) | null } = { again: null }
     loading.current = now
-    const begin = () => {
+    /** The strip says `failure` where it does not load. */
+    const begin = (failure: string) => {
       const img = new Image()
       setLoading(true)
       img.onload = () => {
@@ -272,6 +286,7 @@ export function MaskTool({
         if (loading.current !== now || !el) return
         loading.current = null
         setLoading(false)
+        if (state.status === LOADING) update({ status: null })
         el.getContext('2d')?.drawImage(img, 0, 0, el.width, el.height)
       }
       img.onerror = () => {
@@ -279,34 +294,47 @@ export function MaskTool({
         now.again = () => {
           now.again = null
           dropSearch()
-          begin()
+          // One that fails again may be gone for good.
+          begin('选区加载失败，清除后可重新选择')
         }
         setLoading(false)
-        update({ status: { text: '选区加载失败', bad: true, again: now.again } })
+        update({ status: { text: failure, bad: true, again: now.again } })
       }
       img.src = assetUrl(asset)
     }
-    begin()
+    begin('选区加载失败')
   }
   // A mask from elsewhere (an undo, 清除 or 反选) is drawn afresh, and ends the object being selected.
   useLayoutEffect(() => {
-    const size = `${width}×${height}`
+    const [el, now] = [canvas.current, painted.current]
+    const isPending = isStoring || isUnstored
     // What is drawn here and not in the project yet stands: once it is stored, the person says whose mask is to.
-    if (size === drawn.current && (isStoring || isUnstored || mask === stored.current)) return
+    if (!el || (now && (isPending || mask === now.stored))) return
+    const ctx = context()
+    const left = isPending ? paintings.get(file) : undefined
+    if (left) {
+      painted.current = left
+      ctx?.drawImage(left.el, 0, 0, width, height)
+      left.el = el
+      return
+    }
     // 清除 was pressed meanwhile: what is still being stored would bring the mask back.
-    storing.current?.abort()
-    stored.current = mask
-    drawn.current = size
+    now?.storing?.abort()
+    paintings.delete(file)
+    painted.current = { el, stored: mask, storing: null }
     endObject(object)
     setPicked(null)
+    // Nor does the stroke or lasso under way go on: it would be stored without this mask, which is still to load.
+    last.current = null
+    unpainted.current = null
+    setLasso(null)
     loading.current = null
     setLoading(false)
-    const ctx = context()
     if (!ctx) return
     ctx.fillStyle = '#000'
     ctx.fillRect(0, 0, width, height)
     if (mask) load(mask)
-  }, [mask, width, height, isStoring, isUnstored])
+  }, [mask, width, height, file, isStoring, isUnstored])
   useEffect(() => {
     endObject(object)
     setPicked(null)
@@ -314,17 +342,17 @@ export function MaskTool({
   // A step left with an answer on its way: the answer must not reach the footer of the step shown next.
   useEffect(() => () => endObject(object), [])
 
-  /** Stores what `el`, the canvas of the tool, holds as the step's mask, though the tool is gone by then. */
-  const save = async (el: HTMLCanvasElement | null) => {
-    if (!el) return
-    storing.current?.abort()
-    storing.current = new AbortController()
-    const { signal } = storing.current
-    const seen = stored.current
+  /** Stores what `now` holds as the step's mask, though the tool is gone by then. */
+  const save = async (now: Painted) => {
+    now.storing?.abort()
+    now.storing = new AbortController()
+    const { signal } = now.storing
+    const { el, stored: seen } = now
     try {
       const asset = await store(() => el.getContext('2d')!.getImageData(0, 0, el.width, el.height), signal)
       if (signal.aborted) return
-      stored.current = asset
+      now.stored = asset
+      paintings.delete(file)
       latest.current(asset, seen)
     } catch (error) {
       // A later store has all this one had, or a mask from elsewhere took its place.
@@ -333,8 +361,10 @@ export function MaskTool({
   }
   /** Has what the canvas shows by now stored. */
   const keep = () => {
-    const el = canvas.current
-    const again = () => save(el)
+    const now = painted.current
+    if (!now) return
+    paintings.set(file, now)
+    const again = () => save(now)
     onStoring(again(), again)
   }
   const at = (e: React.PointerEvent): Point => {
@@ -391,21 +421,23 @@ export function MaskTool({
     const { signal } = over
     const given = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason as Error)))
     const look = async () => pixelsOf(await api.selectObject(source, now.points), width, height)
-    const draw = async () => {
+    const draw = async (): Promise<Looked> => {
       try {
         const found = await Promise.race([look(), given])
-        if (signal.aborted) return
+        if (signal.aborted) return 'dropped'
         ctx.putImageData(new ImageData(mergeObject(now.before.data, found, now.erase), width, height), 0, 0)
       } catch (error) {
-        if (signal.aborted) return
+        if (signal.aborted) return 'dropped'
         // The object stays as its last answer drew it; a click that found nothing is not one of its points.
         now.points = now.points.filter((q) => q !== point)
         setPicked({ points: now.points, erase: now.erase })
         const { message: text, ...said } = act.wordsOf(error)
-        return update({ search: null, status: { text, bad: true, ...said } })
+        update({ search: null, status: { text, bad: true, ...said } })
+        return 'failed'
       }
       update({ search: null, status: null })
       keep()
+      return 'drawn'
     }
     update({ search: { over, done: draw() }, status: { text: '正在分析图片…', bad: false } })
   }
@@ -450,7 +482,11 @@ export function MaskTool({
       onPointerDown={(e) => {
         if (e.button !== 0) return
         e.stopPropagation()
-        if (loading.current) return loading.current.again?.()
+        if (loading.current) {
+          if (loading.current.again) loading.current.again()
+          else update({ status: LOADING })
+          return
+        }
         if (mode === 'object') return pick(e)
         endObject(object)
         setPicked(null)
