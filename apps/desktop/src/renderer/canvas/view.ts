@@ -5,6 +5,7 @@
 import { useSyncExternalStore } from 'react'
 import { duration } from '../motion'
 import { ease, zoomAt, zoomBy, type Camera, type Point, type Viewport } from './camera'
+import { CardTiers } from './lod'
 
 export interface Open {
   node: string
@@ -56,6 +57,8 @@ export class View {
    */
   framed: string | null = null
   brought: string | null = null
+  /** How the cards were last drawn, kept as the camera is: the canvas come back to looks as it was left. */
+  readonly tiers = new CardTiers()
   #settling: ReturnType<typeof setTimeout> | undefined
   /**
    * What stands over the canvas, read when needed, so setting it emits nothing. `bottomRight` is the room, in screen px

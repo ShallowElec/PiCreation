@@ -195,14 +195,12 @@ function selectedCard(info = backend) {
   const item: Picture = { node, p, rect: nodeRect(node, p), frame: undefined }
   const store = storeWith([node], [], info)
   const view = new View()
-  const tiers = new CardTiers()
   const selected = new Set(['n1'])
   const page = mount(
     <>
       <NodesLayer
         store={store}
         view={view}
-        tiers={tiers}
         doc={store.state.doc}
         runs={new Map()}
         backend={info}
@@ -227,7 +225,7 @@ function selectedCard(info = backend) {
         found={null}
         picks={{}}
       />
-      {inspector(store, { kind: 'picture', id: 'n1' }, tiers)}
+      {inspector(store, { kind: 'picture', id: 'n1' }, view.tiers)}
     </>,
   )
   return { page, store, view }

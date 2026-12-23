@@ -37,7 +37,7 @@ import { FrameBar } from './FrameNode'
 import { Inspector, type Inspected } from './Inspector'
 import { FramesLayer } from './layers/FramesLayer'
 import { dropZones, NodesLayer } from './layers/NodesLayer'
-import { CardTiers, frameNameScale } from './lod'
+import { frameNameScale } from './lod'
 import { ScreenLayer } from './layers/ScreenLayer'
 import { blockState } from './minimapModel'
 import { Mount } from './Mount'
@@ -107,7 +107,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const [markTray, setMarkTray] = useState<HTMLDivElement | null>(null)
   const narrow = useNarrow()
   const sheet = useSheet()
-  const [tiers] = useState(() => new CardTiers())
+  const { tiers } = view
   const [wires] = useState(() => new Wires())
 
   const editState = useEditing()
@@ -903,7 +903,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       }}
     >
       <Ground view={view} wires={wires} />
-      {/* The world layers' marks, which their own place would carry off with the camera. */}
+      {/* Failed pieces' marks: in place, the world's would go off with the camera, and the screen's lie under the header. */}
       <div ref={setMarkTray} className="mount-marks" />
       <div ref={worldRef} className="world">
         <Mount id="canvas.world.frames" store={store} tray={markTray}>
@@ -922,7 +922,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           <NodesLayer
             store={store}
             view={view}
-            tiers={tiers}
             doc={doc}
             runs={runs}
             backend={backend}
@@ -1106,6 +1105,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       <ScreenLayer
         store={store}
         view={view}
+        markTray={markTray}
         empty={empty}
         depth={!!openNode}
         drafting={draft !== null || making}
