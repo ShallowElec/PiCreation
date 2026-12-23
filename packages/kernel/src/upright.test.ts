@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { lies, photo, UPRIGHT } from './fakePhoto'
-import { uprightCopies } from './upright'
+import { liesTurned, uprightCopies } from './upright'
 
 let dir = ''
 beforeEach(async () => {
@@ -48,15 +48,26 @@ describe('uprightCopies', () => {
     expect(await sharp(await upright(await asset(stored, 'png'))).metadata()).toMatchObject({ depth: 'ushort', space: 'rgb16' })
   })
 
-  it('makes one copy for all who ask, and finds it again after a restart', async () => {
+  it('makes one copy for all who ask, and none of a copy', async () => {
     const path = await asset(await photo(6).jpeg().toBuffer(), 'jpg')
     const ask = uprightCopies(join(dir, 'upright'))
-    const [copy, same] = await Promise.all([ask(path), ask(path)])
-    expect([same, await readdir(join(dir, 'upright'))]).toEqual([copy, [copy.slice(join(dir, 'upright', '/').length)]])
-    await writeFile(copy, 'kept')
-    expect(await readFile(await upright(path), 'utf8')).toBe('kept')
+    const made = [ask(path), ask(path)].map(async (copy) => (await stat(await copy)).ino)
+    const [first, second] = await Promise.all(made)
+    expect(second).toBe(first)
     // A copy handed on once more, as by a step that has an engine work on the picture it got, is not copied again.
-    expect(await upright(copy)).toBe(copy)
+    const copy = await ask(path)
+    expect([await ask(copy), (await stat(copy)).ino]).toEqual([copy, first])
+  })
+
+  it('makes one copy at a time, for each takes much memory', async () => {
+    const large = await asset(await photo(6).resize({ width: 1500, kernel: 'nearest' }).png().toBuffer(), 'png')
+    const small = await asset(await photo(6).png().toBuffer(), 'png')
+    const ask = uprightCopies(join(dir, 'upright'))
+    // Its tag is known then, so its turn comes first.
+    await liesTurned(large)
+    const done: string[] = []
+    await Promise.all([large, small].map(async (path) => done.push(await ask(path).then(() => path))))
+    expect(done).toEqual([large, small])
   })
 
   it('hands on a photo that is not all here yet as it is, and its copy once it is', async () => {

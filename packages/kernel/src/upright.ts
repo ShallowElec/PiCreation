@@ -57,6 +57,8 @@ async function turned(bytes: Uint8Array): Promise<Uint8Array> {
 export function uprightCopies(dir: string): (file: string) => Promise<string> {
   /** The files whose bytes have been compared with their names, each as it was then. */
   const compared = new Set<string>()
+  /** Copies are made one after another, for turning one large photo takes close to 1 GB. */
+  let last: Promise<unknown> = Promise.resolve()
   return async (file) => {
     const id = basename(file)
     if (!MEDIA_ID.test(id) || !isPictureAsset(id) || !(await liesTurned(file))) return file
@@ -69,12 +71,16 @@ export function uprightCopies(dir: string): (file: string) => Promise<string> {
         () => false,
       )
     if (as !== null && compared.has(as) && (await isThere())) return copy
-    const bytes = await readFile(file)
-    if (!id.startsWith(createHash('sha256').update(bytes).digest('hex'))) return file
-    if (as !== null) compared.add(as)
-    if (await isThere()) return copy
-    await mkdir(dir, { recursive: true })
-    await writeAtomic(copy, await turned(bytes))
-    return copy
+    const made = last.then(async () => {
+      const bytes = await readFile(file)
+      if (!id.startsWith(createHash('sha256').update(bytes).digest('hex'))) return file
+      if (as !== null) compared.add(as)
+      if (await isThere()) return copy
+      await mkdir(dir, { recursive: true })
+      await writeAtomic(copy, await turned(bytes))
+      return copy
+    })
+    last = made.catch(() => undefined)
+    return made
   }
 }
