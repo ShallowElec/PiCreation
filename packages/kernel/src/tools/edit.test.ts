@@ -862,13 +862,20 @@ describe('edit tools', () => {
     await call('inspect_item', { item: 'p1' })
     for (const item of ['p3', 'p4']) {
       const { text } = await call('create_pictures', { pictures: [{ ...clip, inputs: [{ from: 'p1', role: 'first' }] }] })
-      expect(text).toContain(
-        `Added ${item} "镜头 3" for shot 3, whose words it follows, which shows it from now on (clip, 1024×1024, 3 s, `,
-      )
+      expect(text).toContain(`Added ${item} "镜头 3" for shot 3, whose words it follows, which shows it from now on (clip, 1360×768, 3 s, `)
       const [episode] = readFilm(doc().nodes).film.episodes
       expect(episode!.shots).toEqual([{ id: 's3', references: [], card: pictureIds().at(-1) }])
       expect(episode!.story.shots[1]).toMatchObject({ duration: '3s', held: true })
     }
+  })
+
+  it.each([
+    ['in the shape of the film', {}, { width: 1360, height: 768 }],
+    ['at the size asked for', { width: 720, height: 1280 }, { width: 720, height: 1280 }],
+  ])('create_pictures makes a shot’s video %s', async (_, size, made) => {
+    const { call } = await storyboarded()
+    await call('create_pictures', { pictures: [{ ...clip, ...size, inputs: [{ from: 'p1', role: 'first' }] }] })
+    expect(picture(pictureIds().at(-1)!)?.recipe).toMatchObject(made)
   })
 
   it.each([

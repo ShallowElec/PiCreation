@@ -508,13 +508,15 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       const kept = new Map(await Promise.all(models.map(async (m) => [m, await options.keptSource(m, personOf(ctx))] as const)))
       // Read once the files are in, so the lines are checked on the canvas the pictures are added to.
       const doc = ctx.session.bus.document
-      const made = wanted.map(({ prompt, name, variantOf, inputs: chosen }, i) => {
+      const made = wanted.map(({ prompt, name, variantOf, inputs: chosen, width, height }, i) => {
         const inputs =
           chosen ?? (variantOf === undefined ? [] : inputEdges(doc, variantOf).map(({ edge, role }) => ({ from: edge.from.node, role })))
-        const { output } = recipes[i]!
+        const asked = recipes[i]!
+        const { output } = asked
         const shows = videoOf(doc, output, inputs)
-        const fresh = variantOf === undefined ? shotRecipe(doc, shows.shotId, recipes[i]!, offering) : recipes[i]!
-        const recipe = carrying(fresh, kept.get(fresh.model))
+        const fresh = variantOf === undefined ? shotRecipe(doc, shows.shotId, asked, offering) : asked
+        const sized = width !== undefined || height !== undefined
+        const recipe = carrying({ ...fresh, ...(sized && { width: asked.width, height: asked.height }) }, kept.get(asked.model))
         const params: ImageParams = {
           name: nameFromPrompt(prompt ?? ''),
           recipe,

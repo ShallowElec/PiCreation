@@ -1,21 +1,80 @@
-/** What a new card of a shot of a film starts with. */
+/** What a new card of a shot of a film starts with, and which of its cards have another shape than the film. */
 import type { ProjectDocument } from '@picreation/core'
-import type { Offering, Recipe } from './image'
+import type { Episode } from './film'
+import { shownResult, takes, type Offering, type Recipe } from './image'
 import { shotLength } from './shotLength'
 import { shotAt } from './shotPlaces'
+import { cardsOf } from './shots'
 
-/** The longest a recipe asks for, in seconds. */
+type Size = Pick<Recipe, 'width' | 'height'>
+
+/** The longest a recipe asks for, in seconds, and the least and the most of a side, in pixels. */
 const LONGEST = 60
+const SIDE = { min: 64, max: 4096 }
+
+/** Shapes this near to each other are one, as a model's sizes are rounded to its grid: 832×480 is its 16:9. */
+const SAME_SHAPE = 0.03
+
+/** The pixels that the sides of a model's pictures go by, where it does not say which sizes it makes. */
+const GRID = 16
+
+/** How far the shapes of `a` and `b` are apart. */
+const apart = (a: Size, b: Size) => Math.abs(Math.log((a.width * b.height) / (a.height * b.width)))
+const area = ({ width, height }: Size) => width * height
 
 /**
- * `recipe` as a new card of shot `shot` starts with it. A video is as long as its model's shortest that covers the shot, or
- * its longest when none does, since it is paid for by its length.
+ * `recipe` at the size nearest the shape of `cut` that its model offers, with about as many pixels as it has. A model that
+ * does not say which sizes it makes draws that shape itself.
  */
-export function shotRecipe(doc: ProjectDocument, shot: string | undefined, recipe: Recipe, { models }: Pick<Offering, 'models'>): Recipe {
+export function shapedRecipe(recipe: Recipe, cut: Size, offering: Offering): Recipe {
+  if (recipe.output === 'audio' || !takes(offering, recipe).size) return recipe
+  const { sizes = [], pixels, side = SIDE.max } = offering.models.find(({ id }) => id === recipe.model)?.limits ?? {}
+  const nearest = Math.max(SAME_SHAPE, Math.min(...sizes.map((size) => apart(size, cut))))
+  const [size] = sizes
+    .filter((size) => apart(size, cut) <= nearest)
+    .toSorted((a, b) => Math.abs(Math.log(area(a) / area(recipe))) - Math.abs(Math.log(area(b) / area(recipe))))
+  if (size) return { ...recipe, width: size.width, height: size.height }
+  if (apart(recipe, cut) <= SAME_SHAPE) return recipe
+  const most = Math.min(area(recipe), pixels?.max ?? Infinity)
+  const scale = Math.min(Math.sqrt(most / area(cut)), side / Math.max(cut.width, cut.height))
+  const drawn = (length: number) => Math.max(SIDE.min, Math.floor((length * scale) / GRID) * GRID)
+  return { ...recipe, width: drawn(cut.width), height: drawn(cut.height) }
+}
+
+/**
+ * `recipe` as a new card of shot `shot` starts with it: in the shape of the first cut of its episode. A video is as long as
+ * its model's shortest that covers the shot, or its longest when none does, since it is paid for by its length.
+ */
+export function shotRecipe(doc: ProjectDocument, shot: string | undefined, recipe: Recipe, offering: Offering): Recipe {
   const place = shot === undefined ? undefined : shotAt(doc.nodes, shot)
-  if (!place || recipe.output !== 'video') return recipe
+  if (!place) return recipe
+  const shaped = shapedRecipe(recipe, place.episode.cuts[0]!, offering)
+  if (recipe.output !== 'video') return shaped
   const { seconds } = shotLength(place.shot)
-  const lengths = models.find(({ id }) => id === recipe.model)?.limits?.durations?.toSorted((a, b) => a - b)
+  const lengths = offering.models.find(({ id }) => id === recipe.model)?.limits?.durations?.toSorted((a, b) => a - b)
   const duration = lengths?.find((length) => length >= seconds) ?? lengths?.at(-1) ?? Math.min(LONGEST, Math.ceil(seconds))
-  return { ...recipe, duration }
+  return { ...shaped, duration }
+}
+
+/** A card that would have another shape once made again in that of the film. */
+interface OtherShape extends Size {
+  card: string
+  /** It shows something, in the shape it was made in; else it is only set to another. */
+  made: boolean
+}
+
+/** The cards of the shots of `episode` whose shape is not that of its first cut, each with the size its model offers for that. */
+export function otherShape(doc: ProjectDocument, episode: Episode, offering: Offering): OtherShape[] {
+  const cut = episode.cuts[0]!
+  return episode.story.shots.flatMap((shot) =>
+    cardsOf(doc.nodes, shot.id).flatMap(({ id, p }) => {
+      if (!p.recipe) return []
+      const { width, height } = shapedRecipe(p.recipe, cut, offering)
+      const shown = shownResult(p)
+      const from = shown ?? p.recipe
+      // One whose model has nothing nearer the film's shape stays as it is.
+      const nearer = apart(from, cut) > SAME_SHAPE && apart({ width, height }, cut) < apart(from, cut)
+      return nearer ? [{ card: id, made: shown !== undefined, width, height }] : []
+    }),
+  )
 }

@@ -4,6 +4,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { Store } from '../store'
 import { applyShots, referenceChoices, type StoryPlan } from './apply'
+import { storyOf } from './fakeStory'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', {})
@@ -92,6 +93,13 @@ it('adds unrun shot cards with no prompt of their own, notes, a frame and dedupl
       edges: [{ from: 'ready', to: 'shot-0', port: 'reference', fromPort: 'image' }],
     },
   })
+})
+
+it('starts the card of a shot in the shape of its film', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['frame', 'shot', 'note', 'script'] } })
+  await applyShots(page(storyOf('station', '船靠岸')), plan(), { x: 0, y: 0 })
+  const { nodes } = execute.mock.calls[0]![0].args as { nodes: { type: string; params: object }[] }
+  expect(nodes.find(({ type }) => type === IMAGE)?.params).toMatchObject({ recipe: { width: 832, height: 464 } })
 })
 
 it('rejects a reference that is no longer a generated still before sending a command', async () => {

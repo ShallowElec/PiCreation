@@ -30,7 +30,7 @@ export interface Version {
 }
 
 /** What a shot shows, and the card it is on. */
-export interface Shown {
+interface Shown {
   card: string
   source: FilmSource
 }
@@ -64,7 +64,7 @@ const read = new WeakMap<NodeRecord, ShotCard | null>()
 const sorted = new WeakMap<Nodes, ReadonlyMap<string, ShotCard[]>>()
 
 /** The cards of shot `shot`, in the order the document has them. */
-function cardsOf(nodes: Nodes, shot: string): readonly ShotCard[] {
+export function cardsOf(nodes: Nodes, shot: string): readonly ShotCard[] {
   let byShot = sorted.get(nodes)
   if (!byShot) {
     const cards = Object.values(nodes).flatMap((node) => {

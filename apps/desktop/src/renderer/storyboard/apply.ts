@@ -3,6 +3,7 @@ import type { ProjectDocument } from '@picreation/core'
 import { FRAME, frameAround } from '@picreation/kernel/shared/frame'
 import { IMAGE, OUT, cardRects, kindOf, readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
 import { NODE_SIZE, cardFootprint, pictureFootprint } from '@picreation/kernel/shared/layout'
+import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
 import type { StoryDraft } from '@picreation/kernel/shared/story'
 import { NOTE, textBox, type TextParams } from '@picreation/kernel/shared/text'
 import type { Point } from '../canvas/camera'
@@ -50,7 +51,7 @@ export async function applyShots(store: Store, plan: StoryPlan, at: Point): Prom
 
   const gap = 80
   const shots = plan.shots.map((shot) => {
-    const recipe = image.newRecipe(store)
+    const recipe = shotRecipe(store.state.doc, shot.id, image.newRecipe(store), store.state.backend)
     return { shot, recipe, height: (NODE_SIZE * recipe.height) / recipe.width, words: detail(shot) }
   })
   const width = shots.length * NODE_SIZE + Math.max(0, shots.length - 1) * gap
