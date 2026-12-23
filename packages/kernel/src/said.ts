@@ -41,7 +41,8 @@ const VALUE = String.raw`(?:(\\*["'])(?:(?!\3)\\*[^\\\n])*|(?=${BARE})(?:(?<!:\s
  */
 const SECRETS: readonly (readonly [RegExp, string])[] = [
   // The query of an address, which may sign it, also of one without its server, as urllib3 names it. A job's id in it
-  // stays, as that is what a person asks its platform about.
+  // stays, as that is what a person asks its platform about; and with it any plain `id=`, whatever that names, as some
+  // platforms call a job's no more than that.
   [
     /\?(?!…)(?:(?<=:\/\/[^\s"'<>?]{1,2000}\?)|(?=[\w.~%+-]{1,100}=))(?:[^\s"'<>\x7F-\uFFFF]*?(?<=[?&])((?:(?:job|request|task)_?)?id=[\w-]{1,100}))?[^\s"'<>\x7F-\uFFFF]*…?/gi,
     '?$1…',

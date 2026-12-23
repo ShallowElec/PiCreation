@@ -924,6 +924,16 @@ it('a run weighed at nothing, as it waits for a lost job, orders none when that 
   await arrived('picture', other, 2)
 }, 60_000)
 
+it('a job at a platform runs on when the plugin of its edit step stops, and the step takes what it made once that is back', async () => {
+  const id = await ordered('step')
+  await kernel.enablePlugin('picreation.step-instruct', false)
+  await lost(id)
+  platform.says = 'completed'
+  await kernel.enablePlugin('picreation.step-instruct', true)
+  await arrived('step', id)
+  expect(platform.cancels).toBe(0)
+}, 60_000)
+
 it.each([
   ['stopped', new PluginGone('「云平台」意外退出，正在重新启动')],
   ['is starting again', new Starting('正在启动「云平台」')],
@@ -933,7 +943,7 @@ it.each([
   const requests = new PaidRequests(await KeptRuns.open(join(dir, 'kept.json'), none), none, none, none, false)
   const known = { id: 'r1', status: 'lost' as const, at: 1, title: '生成', to, state: { id: 'j1' } }
   const ends = requests.follow({ title: '生成' }, to, undefined, new AbortController().signal, known).failed(error, error)
-  expect(ends).toMatchObject({ message: '「云平台」插件已停止，任务可能已经完成并计费', request: 'r1' })
+  expect(ends).toMatchObject({ message: '插件已停止，「云平台」的任务可能已经完成并计费', request: 'r1' })
   expect(requests.all()).toMatchObject([{ id: 'r1', status: 'lost', gone: true }])
 })
 

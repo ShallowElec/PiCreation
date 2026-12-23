@@ -65,6 +65,7 @@ it.each([
   ['hf_hub_download and sk-learn need pip', 'hf_hub_download and sk-learn need pip'],
   // Its limits: what nothing marks as a secret, or a sentence might as well say.
   ['password is hunter2, pwd=hunter2', 'password is hunter2, pwd=hunter2'],
+  ['404 for https://files.example.com/people?id=ann&sig=0f3c', '404 for https://files.example.com/people?id=ann…'],
   ["auth=('ann', 'pw'), password: correcthorse", "auth=('ann', 'pw'), password: correcthorse"],
 ])('shows %j as %j', (said, shown) => {
   expect(shownSaid(said, [homedir(), '/data/kernel'])).toBe(shown)

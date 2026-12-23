@@ -154,6 +154,9 @@ export class PluginGone extends Error {
   }
 }
 
+/** Whether a paid call ended for `reason` leaves its job to run on at its platform: nobody called that off. */
+export const jobRunsOn = (reason: unknown): boolean => reason instanceof Unwatched || reason instanceof PluginGone
+
 export interface RunHooks {
   /** The run for a node now, started by `origin`, or why it cannot run. */
   job(node: string, kind: RunKind, origin?: RunOrigin): Run | string
