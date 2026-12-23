@@ -71,8 +71,8 @@ async function dropped(status: number, said: object) {
   const refused = (url: string) => down && (url !== 'hello' || status !== 401)
   const answer = (url: string) => (refused(url) ? Response.json(said, { status }) : Response.json({ protocol: PROTOCOL }))
   const asked: string[] = []
-  vi.stubGlobal('fetch', (url: string) => {
-    asked.push(url)
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+    asked.push(`${url} ${init?.body as string}`)
     return Promise.resolve(answer(url))
   })
   const opened: Record<string, () => void>[] = []
@@ -118,14 +118,27 @@ it.each([
 
 it('sends what was asked for while the kernel was gone once it is back, one time', async () => {
   const { bridge, opened, asked, up } = await dropped(503, STARTING)
-  const calls = () => asked.filter((url) => url === 'rpc/newProject').length
-  const sent = bridge.api.newProject()
+  const calls = () => asked.filter((call) => call === 'rpc/newProject []').length
+  // Pressed again, as nothing happens at first: each press is answered.
+  const sent = [bridge.api.newProject(), bridge.api.newProject(), bridge.api.newProject()]
   await vi.advanceTimersByTimeAsync(4000)
   expect(calls()).toBe(0)
   up()
   opened.at(-1)?.['open']?.()
-  await sent
+  await Promise.all(sent)
   expect(calls()).toBe(1)
+  await bridge.api.newProject()
+  expect(calls()).toBe(2)
+})
+
+it('leaves what was changed and changed back meanwhile as it was last', async () => {
+  const { bridge, opened, asked, up } = await dropped(503, STARTING)
+  const sent = ['a', 'b', 'a', 'a'].map((id) => bridge.api.openProject(id))
+  await vi.advanceTimersByTimeAsync(4000)
+  up()
+  opened.at(-1)?.['open']?.()
+  await Promise.all(sent)
+  expect(asked.filter((url) => url.startsWith('rpc/openProject'))).toEqual(['a', 'b', 'a'].map((id) => `rpc/openProject ["${id}"]`))
 })
 
 it.each([

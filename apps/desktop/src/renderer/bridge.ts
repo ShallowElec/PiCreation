@@ -54,24 +54,41 @@ function back(): void {
   gone = null
 }
 
+async function send(name: string, body: string): Promise<unknown> {
+  try {
+    return await answer(
+      await fetch(`rpc/${name}`, { method: 'POST', headers: { 'content-type': 'application/json', [CLIENT_HEADER]: client }, body }),
+    )
+  } catch (error) {
+    if (!(error instanceof KernelError)) await new Promise((resolve) => setTimeout(resolve, GOING_MS))
+    throw error
+  }
+}
+
+/**
+ * The last call of each name that waits for the kernel, which answers whoever asks the same again: a button that does
+ * nothing yet is pressed more than once. Not an earlier one, or a value changed and changed back would stay changed.
+ */
+const waiting = new Map<string, { body: string; answer: Promise<unknown> }>()
+
 const call =
   (name: string) =>
   async (...args: unknown[]): Promise<unknown> => {
     // JSON has no undefined: in a list it becomes null, which an optional argument refuses, so a left-out one is dropped.
     while (args.length && args.at(-1) === undefined) args.pop()
-    if (gone) await there()
-    try {
-      return await answer(
-        await fetch(`rpc/${name}`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', [CLIENT_HEADER]: client },
-          body: JSON.stringify(args),
-        }),
-      )
-    } catch (error) {
-      if (!(error instanceof KernelError)) await new Promise((resolve) => setTimeout(resolve, GOING_MS))
-      throw error
+    const body = JSON.stringify(args)
+    if (!gone) return send(name, body)
+    const last = waiting.get(name)
+    if (last?.body === body) return last.answer
+    const asked = {
+      body,
+      answer: there().then(() => {
+        if (waiting.get(name) === asked) waiting.delete(name)
+        return send(name, body)
+      }),
     }
+    waiting.set(name, asked)
+    return asked.answer
   }
 
 const listeners = new Map<Channel, Set<(payload: never) => void>>()
