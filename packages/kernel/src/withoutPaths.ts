@@ -16,12 +16,26 @@ const NAMED = String.raw`(?:[^${ENDS}:/${WIDE_PUNCTUATION}]|${INNER_COLON})`
 /** A character of a name in ASCII. */
 const ASCII_NAMED = String.raw`(?:[^${ENDS}:/\x7F-\uFFFF]|${INNER_COLON})`
 
+/** A word of a folder's name with spaces in it, but not one that reads as a file's ending, as in `/a/x.png and/or`. */
+const WORD = String.raw`(?:(?!\.\w+ )${NAMED})+`
+/** The folders of a path from the first one with spaces on, as in `/mnt/Li Wei/models/`, which only the `/` after them tells. */
+const SPACED = String.raw`${WORD}(?: ${WORD}){1,3}/(?:${WORD}(?: ${WORD}){0,3}/)*`
+
 /**
- * A path in an engine's words: `/…`, `~/…` or `file:///…`, not inside a longer name or path and not the `//` of a URL.
- * Its folders may be named in any script; its last part is ASCII, so the words after it, as in `x.png失败`, are not
- * taken for its name. A last part in another script, as in `/data/模型`, is left outside it (`withoutPaths`).
+ * A path in an engine's words: `/…`, `~/…`, `file:///…`, or a share's `//nas/…` and `file://nas/…`, not inside a longer
+ * name or path and not the `//` of a URL. Its folders may be named in any script; its last part is ASCII, so the words
+ * after it, as in `x.png失败`, are not taken for its name. A last part in another script, as in `/data/模型`, is left
+ * outside it (`withoutPaths`).
  */
-const PATH = String.raw`${PATH_START}(?:file://)?~?/(?!/)(?:${NAMED}*/)*${ASCII_NAMED}*`
+const PATH = String.raw`${PATH_START}(?:(?:file://[\w.-]*)?~?/(?!/)|(?<!:)//(?=[\w.-]+/))(?:(?:${NAMED}*/)+(?:${SPACED})?)?${ASCII_NAMED}*`
+
+/** A home folder named itself, whose name is its owner's: in quotes, where it may hold spaces. */
+const QUOTED_HOME = String.raw`(["'])(?:[A-Za-z]:[\\/]+Users[\\/]+|/(?:home|Users)/)[^"'\\/\n]+[\\/]*\1`
+/** One on Windows without quotes: its first word and those after it that start as a name does. */
+const WINDOWS_HOME = String.raw`(?<![A-Za-z0-9])(?:file:/{2,3})?[A-Za-z]:[\\/]+Users[\\/]+(?=(?<name>[^\\/:*?|<>${ENDS}${WIDE_PUNCTUATION}]+(?: [A-Z][^\\/:*?|<>${ENDS}${WIDE_PUNCTUATION}]*)*))\k<name>(?![^\\/:*?"'<>|\r\n${WIDE_PUNCTUATION}]*[\\/]+[^${ENDS}${WIDE_PUNCTUATION}])[\\/]*`
+/** One elsewhere whose name starts in another script than ASCII, which `PATH` leaves outside it. */
+const OTHER_HOME = String.raw`${PATH_START}(?:file://)?/(?:home|Users)/(?=[^\x00-\x7F])${NAMED}+(?!/*${NAMED})/*`
+const HOME = new RegExp(`${QUOTED_HOME}|${WINDOWS_HOME}|${OTHER_HOME}`, 'g')
 /**
  * The folders of a Windows path, up to its last part: a drive's or a share's, `C:\\…` in Python's quotes too. A `:` or a
  * quote ends them, so a folder's name may hold spaces, as `C:\Users\Li Wei\` does; before a `/`, which stands between
@@ -51,13 +65,13 @@ const FOLDER_ENDS = new RegExp(String.raw`^(?:$|[\s"',;)${WIDE_PUNCTUATION}])`)
 const A_FOLDER = '<folder>'
 
 /**
- * `text` with each absolute path of more than one part cut to its last part, and each that is one of `folders` to
- * `A_FOLDER`: an engine's words about a file, as in a failure, would tell the worker's clients where the owner keeps
- * things and who they are. A path of one part, as in `加载模型/VAE`, tells nothing and stays. A `.`, `!` or `?` that
- * ends a path ends the sentence, not the name. Its limits:
- * - a space inside a path that is not quoted shows the part after the space, but in a Windows path only one in its last part;
- * - a folder that is not one of `folders` shows its last part when named itself;
- * - `~user/…` and `file://host/…` are not cut.
+ * `text` with each absolute path of more than one part cut to its last part, and each that is one of `folders`, a home
+ * folder or a share to `A_FOLDER`: an engine's words about a file, as in a failure, would tell the worker's clients
+ * where the owner keeps things and who they are. A path of one part, as in `加载模型/VAE`, tells nothing and stays. A
+ * `.`, `!` or `?` that ends a path ends the sentence, not the name. Its limits:
+ * - a space in the last part of a path that is not quoted shows the words after it, and one in the first part all of it;
+ * - any other folder shows its last part when named itself;
+ * - `~user/…` is not cut.
  */
 export function withoutPaths(text: string, folders: readonly string[]): string {
   return pathCutter(folders)(text)
@@ -85,6 +99,7 @@ export function pathCutter(folders: readonly string[]): (text: string) => string
     // Each folder itself, first and as written, as its name may be in a script that ends a path's last part.
     const named = itself
       .reduce((cut, folder) => cut.replace(folder, A_FOLDER), text)
+      .replace(HOME, (_, quote: string | undefined) => (quote ?? '') + A_FOLDER + (quote ?? ''))
       // What is left is its last part, or nothing where the text names the folder itself.
       .replace(windows, (run: string, at: number, all: string) =>
         FOLDER_ENDS.test(all.slice(at + run.length, at + run.length + 1)) ? A_FOLDER : '',
@@ -93,11 +108,11 @@ export function pathCutter(folders: readonly string[]): (text: string) => string
     return named.replace(paths, (run: string, at: number) => {
       const path = trimEnd(run, '.!?')
       const after = run.slice(path.length)
-      const bare = trimEnd(path.replace(/^file:\/\//, ''), '/', 1)
+      const bare = trimEnd(path.replace(/^file:(?=\/\/[^/])|^file:\/\//, ''), '/', 1)
       const parts = bare.split('/').filter((part) => part !== '' && part !== '~')
       // A path whose last part is in another script, as in `/data/模型`, ends at the `/` before it; that part stays.
       if (run.endsWith('/') && parts.length > 0 && OTHER_SCRIPT.test(named.charAt(at + run.length))) return ''
-      if (known.includes(bare)) return A_FOLDER + after
+      if (known.includes(bare) || (parts.length === 2 && /^\/(?:\/|(?:home|Users)\/)/.test(bare))) return A_FOLDER + after
       return parts.length < 2 ? run : parts.at(-1) + after
     })
   }

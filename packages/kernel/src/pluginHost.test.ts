@@ -360,12 +360,12 @@ export function activate(context) {
       })
     })
 
-    it('logs what the engine said as it came but for the call’s key, and rejects with it without the computer’s paths', async () => {
+    it('rejects with what the engine said and logs it, both without the computer’s paths and the call’s key', async () => {
       const lines: string[] = []
       const host = await active(events({ log: (from, level, line) => lines.push(`${from} ${level} ${line}`) }))
       const failed = await host.invoke('backend:b', 'generate', [{ prompt: 'said' }, { key: 'sk-secret' }]).catch((error: unknown) => error)
       expect(failed).toMatchObject({ message: '缺少节点「A」', code: 'engine_error', said: 'no A in a.py for ••••' })
-      expect(lines).toContainEqual('test.c warn 「火山方舟」的原文：no A in /opt/engine/a.py for ••••')
+      expect(lines).toContainEqual('test.c warn 「火山方舟」的原文：no A in a.py for ••••')
     })
 
     it.each([

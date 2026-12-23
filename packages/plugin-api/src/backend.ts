@@ -407,8 +407,8 @@ export interface PluginFix {
  * What a run may reject with to say more than its message: `code` names what went wrong, and for `out_of_memory` the
  * app adds fixes of its own (freeing what another of its runtimes holds on the GPU, a smaller size, a shorter video)
  * after the backend's `fixes`. `said` is what the engine or platform itself said, as it came: the message is one
- * sentence for the person, and the app shows this behind 「详情」, without the computer's paths and the user's keys, and
- * writes it to the log. At most its last 4,000 characters are kept; leave out what the request held, such as the prompt.
+ * sentence for the person, and the app shows this behind 「详情」 and writes it to the log, without the computer's paths
+ * and the user's keys. At most its last 4,000 characters are kept; leave out what the request held, such as the prompt.
  * Host code has no runtime import of this package, so a backend assigns the fields to an Error:
  * `Object.assign(new Error('显存不足'), { code: 'out_of_memory', fixes, said })`.
  */

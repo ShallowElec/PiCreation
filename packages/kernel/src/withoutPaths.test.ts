@@ -43,7 +43,20 @@ it.each([
   ['open file:///mnt/数据/模型', 'open 模型'],
   ['cannot open /home/ann/模型/真人.safetensors', 'cannot open 真人.safetensors'],
   ['cannot open /srv/ann/真人.png失败', 'cannot open 真人.png失败'],
-  ['cannot list /home/李四', 'cannot list 李四'],
+  // Another person's home folder, which is their name.
+  ['cannot list /home/李四', 'cannot list <folder>'],
+  ["Permission denied: '/home/zhangsan'", "Permission denied: '<folder>'"],
+  ['could not create /Users/zhangsan/ (disk full)', 'could not create <folder> (disk full)'],
+  ["Access is denied: 'C:\\\\Users\\\\Zhang San'", "Access is denied: '<folder>'"],
+  ['cannot open C:\\Users\\Zhang San: access denied', 'cannot open <folder>: access denied'],
+  ['cannot open C:\\Users\\Zhang San\\x.png', 'cannot open x.png'],
+  // A folder's name with a space, which nothing but the path going on tells.
+  ['cannot open /mnt/Li Wei/models/x.safetensors', 'cannot open x.safetensors'],
+  ['read /a/x.png and sd15/y.png', 'read x.png and sd15/y.png'],
+  // A share.
+  ['open file://nas/ann/x.png', 'open x.png'],
+  ['//nas/ann/models/x.gguf not found', 'x.gguf not found'],
+  ['cannot list //nas/ann', 'cannot list <folder>'],
   ['cannot list /data/模型', 'cannot list 模型'],
   ['加载/模型', '加载/模型'],
   ['cannot list /home/ann/x.tar.gz', 'cannot list x.tar.gz'],

@@ -19,10 +19,44 @@ it.each([
   [`header: ${join(homedir(), 'models/sd xl.safetensors')}`, 'header: sd xl.safetensors'],
   [`cannot list ${homedir()}`, 'cannot list <folder>'],
   ['cannot open /data/kernel/x.json', 'cannot open x.json'],
+  // What signs an address, with and without its server, as urllib3 names it.
   ['403 for https://cdn.example.com/a.safetensors?X-Amz-Signature=0f3c&e=1', '403 for https://cdn.example.com/a.safetensors?…'],
-  ['Authorization: Bearer hf_abcDEF123', 'Authorization: Bearer ••••'],
+  ['见https://cdn.example.com/a?sig=0f3c，下载失败', '见https://cdn.example.com/a?…，下载失败'],
+  ['with url: /repos/a/b?X-Amz-Signature=0f3c&Key-Pair-Id=K1 (Caused by x)', 'with url: b?… (Caused by x)'],
+  ['X-Amz-Credential=AKIA/eu&X-Amz-Expires=60', 'X-Amz-Credential=••••&X-Amz-Expires=••••'],
+  // The login of an address.
+  ['http://ann:secretpw@proxy.example.com:8080 refused', 'http://••••@proxy.example.com:8080 refused'],
+  ["unable to access 'https://ann:ghp_abc123@github.com/x/y/': 403", "unable to access 'https://••••@github.com/x/y/': 403"],
+  // Headers, whole.
+  ['Authorization: Basic dXNlcjpwYXNzd29yZA==\nHost: a.example.com', 'Authorization: ••••\nHost: a.example.com'],
+  ['Authorization: Bearer hf_abcDEF123', 'Authorization: ••••'],
+  [
+    "{'authorization': 'Key 1234:abcd', 'Cookie': 'sid=a b; t=1', 'Accept': '*/*'}",
+    "{'authorization': '••••', 'Cookie': '••••', 'Accept': '*/*'}",
+  ],
+  ["curl -H 'Cookie: sid=1; t=2' -v", "curl -H 'Cookie: ••••' -v"],
+  ['{\\"authorization\\": \\"Key 1\\", \\"a\\": 1}', '{\\"authorization\\": \\"••••\\", \\"a\\": 1}'],
+  ['Bearer hf_abc is no token', 'Bearer •••• is no token'],
+  // Values a name says are secret.
   ['{"api_key": "sk-123", "token=abc"}', '{"api_key": "••••", "token=••••"}'],
+  ['authToken=ghi, "refreshToken": "def", HF_TOKEN=abc', 'authToken=••••, "refreshToken": "••••", HF_TOKEN=••••'],
+  ["password='p w d', x-api-key: jkl", "password='••••', x-api-key: ••••"],
+  // Keys on their own, by how they start.
+  ['Invalid token hf_AbCdEfGhIjKlMnOpQr passed', 'Invalid token •••• passed'],
+  ['Incorrect API key provided: sk-proj-abc123. See', 'Incorrect API key provided: ••••. See'],
   ['the tokenizer’s max_token length is 77', 'the tokenizer’s max_token length is 77'],
-])('shows a page %j as %j', (said, shown) => {
+  ['hf_hub_download and sk-learn need pip', 'hf_hub_download and sk-learn need pip'],
+])('shows %j as %j', (said, shown) => {
   expect(shownSaid(said, [homedir(), '/data/kernel'])).toBe(shown)
+})
+
+it.each([
+  ['a.', undefined],
+  ['http://', undefined],
+  ['X-Amz-', undefined],
+  ['eyJ', undefined],
+  ['?a=', '?…'],
+])('shows a line of %j 60 000 times over without stalling', (part, shown) => {
+  const said = part.repeat(60_000)
+  expect(shownSaid(said, [])).toBe(shown ?? said)
 })

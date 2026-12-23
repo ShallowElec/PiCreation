@@ -14,6 +14,11 @@ export interface LogOptions {
   /** How many lines pages can read back. */
   keep?: number
   fileBytes?: number
+  /**
+   * How a line from a plugin or its engine is kept (`shownWith`), as people send the file along; the console gets it
+   * whole. The kernel's own lines name the files they are about.
+   */
+  shown?: (message: string) => string
 }
 
 /** A batch every quarter second at most: an engine can print hundreds of lines a second while it loads. */
@@ -23,6 +28,7 @@ export class Logs {
   readonly #push: (batch: LogBatch) => void
   readonly #keep: number
   readonly #fileBytes: number
+  readonly #shown: (message: string) => string
   readonly #entries: LogEntry[] = []
   #pending: LogEntry[] = []
   #timer: NodeJS.Timeout | undefined
@@ -33,11 +39,12 @@ export class Logs {
   readonly #sizes = new Map<string, number>()
   #writing = Promise.resolve()
 
-  constructor(push: (batch: LogBatch) => void, { file, keep = 1000, fileBytes = 2 * 1024 * 1024 }: LogOptions = {}) {
+  constructor(push: (batch: LogBatch) => void, { file, keep = 1000, fileBytes = 2 * 1024 * 1024, shown = String }: LogOptions = {}) {
     this.#push = push
     this.#file = file
     this.#keep = keep
     this.#fileBytes = fileBytes
+    this.#shown = shown
   }
 
   add(source: string, level: LogLevel, message: string): void {
@@ -58,7 +65,8 @@ export class Logs {
   }
 
   #add(source: string, level: LogLevel, message: string): LogEntry {
-    const entry: LogEntry = { seq: ++this.#seq, time: Date.now(), source, level, message }
+    const kept = source === 'kernel' ? message : this.#shown(message)
+    const entry: LogEntry = { seq: ++this.#seq, time: Date.now(), source, level, message: kept }
     this.#entries.push(entry)
     if (this.#entries.length > this.#keep) this.#entries.shift()
     // Only errors are counted for the person: a warning, such as an engine's stderr while it loads, asks nothing of them.

@@ -26,6 +26,13 @@ describe('the log', () => {
     ])
   })
 
+  it('keeps a plugin’s lines as they may be shown, and the kernel’s own, which name the files they are about, whole', () => {
+    const logs = new Logs(() => {}, { shown: (said) => said.replace('/home/ann/', '') })
+    logs.add('a.plugin', 'warn', 'cannot open /home/ann/a.json')
+    logs.add('kernel', 'warn', 'cannot open /home/ann/a.json')
+    expect(logs.state().entries.map((e) => e.message)).toEqual(['cannot open a.json', 'cannot open /home/ann/a.json'])
+  })
+
   it('pushes new lines in one batch a few times a second', () => {
     vi.useFakeTimers()
     const batches: LogBatch[] = []

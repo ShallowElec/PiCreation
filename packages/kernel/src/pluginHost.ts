@@ -57,7 +57,7 @@ export interface HostEvents {
   status(): void
   /** A line for the app's log: from the plugin, under its id, or about its process, under `kernel`. */
   log(source: string, level: LogLevel, message: string): void
-  /** The folders an engine's words may name that a page is told no name of (`shownSaid`). */
+  /** The folders an engine's words may name that a page and the log are told no name of (`shownSaid`). */
   ownFolders(): string[]
   /** What a process starts with: the model library, the download queue and the proxy, as they are now. */
   shared(): SharedState
@@ -393,15 +393,15 @@ export class PluginHost {
   }
 
   /**
-   * The error a failed call of the plugin's ends in. What `engine`, the backend called, said goes to the log as it came:
-   * a page gets less of it, and the plugin's sentence stands for it there.
+   * The error a failed call of the plugin's ends in. What `engine`, the backend called, said goes to the log too, as a
+   * page may show it: there the plugin's sentence stands for it.
    */
   #failure({ error, code, fixes, said }: Extract<HostMessage, { type: 'result'; ok: false }>, engine: string | undefined): Error {
     const { id } = this.#plugin
     const words = saidBy(said)
-    if (words !== undefined && engine !== undefined) this.#events.log(id, 'warn', `「${engine}」的原文：${words}`)
     if (typeof code !== 'string' && words === undefined) return new Error(error)
     const shown = words === undefined ? undefined : shownSaid(words, this.#events.ownFolders())
+    if (shown !== undefined && engine !== undefined) this.#events.log(id, 'warn', `「${engine}」的原文：${shown}`)
     return new PluginError(error, id, typeof code === 'string' ? code : 'engine_error', fixes, shown)
   }
 
