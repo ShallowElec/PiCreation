@@ -35,7 +35,8 @@ export const VIDEO_ENCODERS: Record<ExportFormat, VideoEncoder[]> = {
     { name: 'h264_videotoolbox', codec: 'H.264', args: ['-q:v', '65', '-pix_fmt', 'yuv420p'] },
     { name: 'libx264', codec: 'H.264', args: ['-crf', '18', '-pix_fmt', 'yuv420p'] },
     // A Mac without the hardware, as a virtual machine may be, still has Apple's encoder in software, and older Macs do not
-    // play the AV1 that would come next. It has no constant quality either; the rate it picks by itself looks as good.
+    // play the AV1 that would come next. It has no constant quality either; the rate it picks by itself looks as good,
+    // except for fast movement.
     { name: 'h264_videotoolbox', codec: 'H.264', args: ['-allow_sw', '1', '-pix_fmt', 'yuv420p'] },
     { name: 'libsvtav1', codec: 'AV1', args: ['-preset', '8', '-crf', '20', '-pix_fmt', 'yuv420p'] },
   ],
