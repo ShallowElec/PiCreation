@@ -1721,6 +1721,15 @@ describe('Backends', () => {
       expect(check.mock.calls[0]?.[1]).toMatchObject({ task: 'remove-background', model: runs.model.toLowerCase() })
     })
 
+    it.each<[string, Parameters<typeof tasks>[0], Partial<TaskCall>, string]>([
+      ['the plugin of the platform it runs on', { active: [r], local: [], cloud: [cut('c')] }, {}, 'c'],
+      // A platform's model that draws from a picture also redraws part of one, though its catalog has no task of that name.
+      ['the plugin of the platform its model is on', { cloud: [r] }, { task: 'inpaint', model: 'r' }, 'c'],
+      ['the app when it runs on this computer', { active: [r], local: [cut('l')], cloud: [cut('c')] }, {}, 'PiCreation'],
+    ])('what a task makes is labelled as made by %s', (_, models, overrides, producer) => {
+      expect(tasks(models, {}).producer(call(overrides))).toBe(producer)
+    })
+
     it.each([
       ['no backend offers it', { active: [r], local: [], cloud: [] }, {}, '没有能抠图的模型：在「引擎与平台」中安装引擎或启用平台'],
       ['the model chosen for it cannot do it', { active: [r], local: [], cloud: [] }, { model: 'r' }, '「R」不能抠图'],

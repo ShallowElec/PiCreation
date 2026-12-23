@@ -4,6 +4,7 @@
  * what comes back must be a picture, which a GIF, AVIF, HEIF or TIFF becomes by turning into a PNG of its first frame.
  */
 import { loadSharp } from './loadSharp'
+import { relabelled } from './shared/aiLabel'
 import { statusProblem } from './shared/http'
 
 export interface FetchLimits {
@@ -74,5 +75,5 @@ export async function fetchPicture(url: string, limits: FetchLimits = FETCH_LIMI
     .then((m) => m.format as string)
     .catch(() => null)
   if (!format || !CONVERTED.has(format)) throw new Error('这个地址不是 PNG、JPEG、WebP、GIF 或 AVIF 图片')
-  return new Uint8Array(await sharp(bytes).png().toBuffer())
+  return new Uint8Array(await relabelled(await sharp(bytes).png().toBuffer(), bytes))
 }

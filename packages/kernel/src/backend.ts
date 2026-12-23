@@ -32,6 +32,7 @@ import { QUALITY_LEVEL_IDS, unmappedTier } from '@picreation/plugin-api/quality'
 import { outsideDefinition, refusedKey, stalled, unreachable } from '@picreation/provider-kit'
 import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import { OWNER } from './auth'
+import { APP } from './shared/aiLabel'
 import type { BackendInfo, CredentialInfo, KeyCheck, LibraryMethod, PipelineInfo, UpdatePolicy } from './shared/api'
 import { SERVER_MACHINE } from './shared/calls/machines'
 import { inputsOf, mapInputs, type Account } from './shared/calls/worker'
@@ -665,6 +666,14 @@ export class Backends {
    */
   inCloud(plugin: string, backend: string): boolean {
     return this.#declared.some((d) => d.id === backend && d.plugin === plugin) && !!this.#catalogs.get(backend)?.cloud
+  }
+
+  /** Who makes what `call` asks for, as an AI label names it: the plugin of the platform it runs on, else the app. */
+  producer(call: TaskCall): string {
+    // A model named runs where it stands, also when its catalog has no such task by name, as with a masked redraw.
+    const chosen = call.model ? { ready: { backend: this.#placeOf(call.model, call.account) } } : this.#choose(call)
+    const backend = typeof chosen === 'string' ? undefined : chosen.ready.backend
+    return (backend !== undefined && this.#catalogs.get(backend)?.cloud && this.pluginOf(backend)) || APP
   }
 
   /** What backend `backend` last reported of itself, as its plugin sent it; undefined before it did. */
