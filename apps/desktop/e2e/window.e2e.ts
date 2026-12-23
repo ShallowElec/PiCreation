@@ -39,6 +39,9 @@ test('quitting stops the kernel cleanly, which removes the kernel.json it publis
 
 test('a kernel that dies is started again under the window, which then sends what was written meanwhile', async () => {
   const home = newHome()
+  // A port of its own: the app of a test beside this one may take the default one while no kernel holds it.
+  mkdirSync(join(home, 'user-data'), { recursive: true })
+  writeFileSync(join(home, 'user-data', 'local-port.json'), JSON.stringify({ port: 47700 + test.info().parallelIndex }))
   const app = await launch(home)
   try {
     const window = await app.firstWindow()
