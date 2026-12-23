@@ -13,7 +13,7 @@ import type { Session } from '../session'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import { money, readImage, stepChain, stillOf, sumCosts, type ImageParams } from '../shared/image'
 import { KernelError } from '../shared/rpc'
-import { costSchema } from '../shared/steps'
+import { costSchema, resultsOf } from '../shared/steps'
 import type { SpendGate } from '../spend'
 import type { Plans } from './dispatcher'
 import { handle } from './handles'
@@ -67,7 +67,7 @@ interface Made {
 /** Whether a run will end without anyone doing anything: a held one waits for the person, however long a wait lasts. */
 const going = (place: RunPlace) => (place.state === 'queued' && !place.paused) || place.state === 'running'
 
-/** What `kind` of run of `p` made at or after `since`: its new results, or the outputs of its edit steps. */
+/** What `kind` of run of `p` made at or after `since`: its new results, or those of its edit steps, each run's cost with its first. */
 function madeSince(p: ImageParams, kind: RunKind, since: number): Made[] {
   if (kind === 'generate')
     return p.results.flatMap((r) => {
@@ -85,18 +85,21 @@ function madeSince(p: ImageParams, kind: RunKind, since: number): Made[] {
       ]
     })
   return stepChain(p).flatMap(({ output }) =>
-    output?.made.at === undefined || output.made.at < since
-      ? []
-      : [
-          {
-            asset: output.asset,
-            still: output.asset,
-            width: output.width,
-            height: output.height,
-            ...(output.made.seed === undefined ? {} : { seed: output.made.seed }),
-            ...(output.made.cost ? { cost: output.made.cost } : {}),
-          },
-        ],
+    resultsOf(output).flatMap((r, i, all) => {
+      const { at, seed, cost } = r.made
+      if (at === undefined || at < since) return []
+      const still = stillOf(r)
+      return [
+        {
+          asset: r.asset,
+          ...(still === undefined ? {} : { still }),
+          width: r.width,
+          height: r.height,
+          ...(seed === undefined ? {} : { seed }),
+          ...(cost && all[i - 1]?.made.at !== at ? { cost } : {}),
+        },
+      ]
+    }),
   )
 }
 
