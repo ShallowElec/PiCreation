@@ -217,9 +217,9 @@ export function runStepOf(
 /**
  * What a check of picture `p`'s steps reads besides the plugins, as one string that changes when any of it does: the
  * steps, the picture they start from, its recipe (the model that redraws, the description), which backends can run
- * what and where each model runs, which say who runs a step, what it costs and whether it can run yet, and which of
- * these and of the steps' own plugins are starting, so a check made meanwhile is made again once they are up. Not the
- * backend's downloads, which change often and none of that.
+ * what, at which prices, and where each model runs, which say who runs a step, what it costs and whether it can run yet,
+ * and which of these and of the steps' own plugins are starting, so a check made meanwhile is made again once they are
+ * up. Not the backend's downloads, which change often and none of that.
  */
 export function stepChecksKey(p: ImageParams, { backend, plugins }: Pick<State, 'backend' | 'plugins'>): string {
   const backends = backend.backends.map((b) => [b.id, b.ready, !!b.starting || b.busy !== undefined, b.missing ?? null])
@@ -232,7 +232,7 @@ export function stepChecksKey(p: ImageParams, { backend, plugins }: Pick<State, 
     p.recipe ?? null,
     backends,
     starting,
-    backend.models.map((m) => m.id),
+    backend.models.map((m) => [m.id, m.prices ?? null]),
     backend.runsOn,
     backend.starting ?? null,
   ])

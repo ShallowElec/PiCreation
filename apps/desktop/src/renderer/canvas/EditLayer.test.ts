@@ -58,12 +58,13 @@ const backend = (
     downloading?: number
     runsOn?: Record<string, string>
     plugin?: PluginInfo['state']
+    price?: number
   } = {},
 ) => {
-  const { ready = true, starting, missing, downloading = 0, runsOn = {}, plugin = 'active' } = change
+  const { ready = true, starting, missing, downloading = 0, runsOn = {}, plugin = 'active', price = 1 } = change
   const library = { items: [{ id: 'engine', progress: downloading }] }
   const info = {
-    models: ready ? [{ id: 'm', backend: 'moss' }] : [],
+    models: ready ? [{ id: 'm', backend: 'moss', prices: [{ amount: price, currency: 'CNY', per: 'hour' }] }] : [],
     backends: [
       { id: 'moss', name: 'Moss', plugin: 'moss', ready, offers: {}, library, ...(starting && { starting }), ...(missing && { missing }) },
     ],
@@ -85,6 +86,7 @@ it.each([
     [picture('m'), backend({ runsOn: { m: 'moss' } })],
     [picture('m'), backend({ runsOn: { m: 'other' } })],
   ],
+  ['the owner of its server raises the price of its GPU', [picture('m'), backend()], [picture('m'), backend({ price: 2 })]],
   ['the last engine still starting has started', [picture('m'), backend({ starting: true })], [picture('m'), backend()]],
 ] as const)('checks a picture’s steps again when %s', (_, before, after) => {
   expect(stepChecksKey(...before)).not.toBe(stepChecksKey(...after))

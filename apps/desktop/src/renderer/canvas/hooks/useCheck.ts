@@ -33,14 +33,16 @@ export interface ModelCheck {
 }
 
 /**
- * Where each of `models` runs and whether that backend can run now, as one value that changes when either does: the
- * kernel checks a run on that backend, so choosing another in 运行于, or the chosen one becoming ready, asks again.
+ * Where each of `models` runs, what it asks there and whether that backend can run now, as one value that changes when
+ * any of them does: the kernel checks a run on that backend, so choosing another in 运行于, the chosen one becoming ready
+ * or its price changing, as when a server's owner sets another, asks again.
  */
 export function placesKey(info: Pick<BackendInfo, 'models' | 'runsOn' | 'backends'>, models: readonly string[]): unknown[] {
   return models.map((model) => {
     const at = placeOf(info, model)
     const b = info.backends.find((x) => x.id === at)
-    return [at ?? null, b?.ready ?? false, b?.missing ?? null]
+    const prices = info.models.find((m) => m.id === model && m.backend === at)?.prices
+    return [at ?? null, b?.ready ?? false, b?.missing ?? null, prices ?? null]
   })
 }
 
