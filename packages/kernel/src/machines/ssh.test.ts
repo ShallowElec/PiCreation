@@ -179,7 +179,7 @@ sleep 600 & wait
       generate: () => Promise.reject(new Error('not this one')),
     })
     backends.catalog('local', LOCAL)
-    home = new SshHome(join(dir, 'ssh'), vaultOf('key'))
+    home = new SshHome(join(dir, 'ssh'), vaultOf('key'), () => undefined)
     const ssh = {
       home,
       workerArgs: ['--fake-backend'],

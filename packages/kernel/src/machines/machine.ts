@@ -69,7 +69,7 @@ import {
 import { KernelError } from '../shared/rpc'
 import type { Spend, Spender } from '../spend'
 import { WORKER_PROTOCOL } from '../worker'
-import { checkCap, costOf, INCREMENT_MS, MachineBilling, type Session as BillingSession } from './billing'
+import { checkCap, costOf, INCREMENT_MS, MachineBilling, type Owed, type Session as BillingSession } from './billing'
 import { SILENT_MS, Unreachable, WorkerClient } from './client'
 import { lacking } from './models'
 import { serverAddress } from './sshTransport'
@@ -117,6 +117,8 @@ export interface MachineRecord
    * session continues; its GPU time counts once it ends, which makes that up only out of standing time charged later.
    */
   session?: SavedSession
+  /** What of its standing time could not be charged yet; it outlives the session it is of. */
+  owed?: readonly Owed[]
 }
 
 /** A billing session as the kernel left it: what it had, when the machine was last known up, and which start it was of. */
@@ -609,7 +611,7 @@ export class Machine {
   #lookAgain = false
 
   constructor(record: MachineRecord, deps: MachineDeps) {
-    const { session } = record
+    const { session, owed } = record
     // Kept in the record until it ends, so a save before the machine is reached again does not lose it.
     this.#record = record
     this.#d = deps
@@ -628,6 +630,7 @@ export class Machine {
       },
       record.lastProject,
       session,
+      owed,
     )
   }
 
@@ -648,6 +651,7 @@ export class Machine {
       upload: _upload,
       lastProject: _project,
       session: _saved,
+      owed: _owed,
       transport: t,
       ...shown
     } = this.#record
@@ -842,17 +846,40 @@ export class Machine {
    */
   async close(): Promise<void> {
     this.#closing = true
-    await this.#billing.settle()
-    this.#saveSession()
+    await this.#settle()
     await this.stop()
   }
 
-  /** Keeps the session as it is now in the saved record, or none once it ended. */
+  /** Charges what is owed, connected or not: the machine may have been given back, and never connect again. */
+  async settleOwed(): Promise<void> {
+    if (this.#billing.owed.length) await this.#settle()
+  }
+
+  /** Charges the standing time not yet charged and what is owed. */
+  #settle(): Promise<void> {
+    return this.#savedAround(this.#billing.settle())
+  }
+
+  /**
+   * Saves the session without what `charging` charges, then what of that could not be charged, as owed. Not only once it
+   * is done: a crash meanwhile loses the charge rather than make it twice.
+   */
+  #savedAround(charging: Promise<void>): Promise<void> {
+    this.#saveSession()
+    return charging.then(() => this.#saveSession())
+  }
+
+  /** Keeps the session as it is now in the saved record, or none once it ended, and what is owed. */
   #saveSession(): void {
     const session = this.#billing.snapshot()
-    const { session: saved, ...record } = this.#record
-    if (!session && !saved) return
-    this.#record = session ? { ...record, session: { ...session, heardAt: this.#upTo(), bootedAt: this.#bootedAt } } : record
+    const { owed } = this.#billing
+    const { session: saved, owed: before, ...record } = this.#record
+    if (!session && !saved && !owed.length && !before) return
+    this.#record = {
+      ...record,
+      ...(session ? { session: { ...session, heardAt: this.#upTo(), bootedAt: this.#bootedAt } } : {}),
+      ...(owed.length ? { owed } : {}),
+    }
     this.#d.changed()
   }
 
@@ -1257,13 +1284,11 @@ export class Machine {
     // One the kernel left open was up through the gap, which is standing time charged now.
     const resumed = this.#billing.info() !== undefined
     this.#billing.begin()
-    // Saved once charged, so a crash after it neither loses the gap nor charges it again.
-    const settled = () => void this.#billing.settle().then(() => this.#saveSession())
-    if (resumed) settled()
+    if (resumed || this.#billing.owed.length) void this.#settle()
     else this.#saveSession()
     this.#capCheck()
     this.#increments = setInterval(() => {
-      settled()
+      void this.#settle()
       this.#capCheck()
     }, INCREMENT_MS)
     this.#increments.unref()
@@ -1463,10 +1488,7 @@ export class Machine {
   /** Ends the session at `at`, charging what is left of it. */
   #endSession(at: number): Promise<void> {
     clearInterval(this.#increments)
-    const ended = this.#billing.end(at)
-    // Dropped before its last charge is done: a crash meanwhile loses that charge rather than make it twice.
-    this.#saveSession()
-    return ended
+    return this.#savedAround(this.#billing.end(at))
   }
 
   /**
