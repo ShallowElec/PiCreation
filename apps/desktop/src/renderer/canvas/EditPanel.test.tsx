@@ -357,6 +357,35 @@ it.each<[string, object, Step['settings'], string | null]>([
   expect(page.text()).toContain(`未运行${says ?? '局部重绘'}`)
 })
 
+it('keeps 全部更新 in its place through a run, off and as it read, and brings none for a run of a new step alone', async () => {
+  const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const checks = [check({ seconds: 8, costs: [{ amount: 0.5, currency: 'USD' }] })]
+  const { page, store, later } = await open({ outputs: { s: ran(paint({ text: '银色' })) }, checks })
+  const update = () => page.tagged('button').filter((b) => b.class === 'states-update')
+  const read = page.said().find((name) => name.startsWith('全部更新'))
+  expect([read, update()[0]?.['aria-disabled']]).toEqual(['全部更新约 8 秒US$0.50', undefined])
+  await page.settle(() => store.set({ runs: new Map([['p', onStep]]) }))
+  await page.click(read!)
+  expect([page.said().includes(read!), update()[0]?.['aria-disabled'], run.mock.calls.length]).toEqual([true, true, 0])
+  // The step is made, then a new one is added and run at once.
+  const steps = (params: object) => {
+    const { doc } = store.state
+    const node = doc.nodes['p']!
+    store.set({ doc: { ...doc, nodes: { p: { ...node, params: { ...node.params, ...params } } } } })
+  }
+  const outputs = { s: ran(paint({ text: '金色' })) }
+  await page.settle(() => {
+    steps({ outputs })
+    store.set({ runs: new Map() })
+  })
+  await later()
+  expect(update()).toEqual([])
+  await page.settle(() => steps({ outputs, steps: [paint({ text: '金色' }), paint({ text: '小船' }, 't')] }))
+  await page.settle(() => store.set({ runs: new Map([['p', { ...onStep, step: { id: 't', index: 0, count: 1 } } as RunState]]) }))
+  await later()
+  expect(update()).toEqual([])
+})
+
 /** Event `type`, sent at `timeStamp`, which an event made here does not take. */
 const sent = (type: string, timeStamp: number, more = {}) =>
   Object.defineProperty(Object.assign(new Event(type), more), 'timeStamp', { value: timeStamp })

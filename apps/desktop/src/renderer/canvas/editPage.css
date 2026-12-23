@@ -631,7 +631,7 @@
   font-size: 12px;
 }
 
-/* The same row in the canvas's own panel, which is narrower. */
+/* The same row in the canvas's own panel, which is narrower: the time gives way and what is free does, a price never. */
 .inspector .states {
   margin: 2px 0 10px;
 }
@@ -648,7 +648,7 @@
   top: 19px;
 }
 
-.inspector .states-update > small {
+.inspector .states-update > .spare {
   display: none;
 }
 
@@ -694,7 +694,7 @@
     max-width: calc(100% - 196px);
   }
 
-  .edit-page .states-update > small {
+  .edit-page .states-update > .spare {
     display: none;
   }
 }

@@ -3,7 +3,7 @@
  * the picture's page a press looks at a state; in the panel of a picture selected on the canvas it opens the page there.
  * Under a card stands what was asked of that step, as its tool's name would be the same under many (`stepSays`).
  * A card's ⋯ turns its step off, moves or removes it, and a drag moves it too, each one undo step. 全部更新 stands at the
- * end only while something is out of date.
+ * end only while something is out of date, and keeps its place through a run.
  */
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { previewUrl, thumbUrl, type RunState } from '@picreation/kernel/shared/api'
@@ -28,6 +28,12 @@ import { blockerWords, isBusy, queuedSteps, runningStep, stepBadge, stepName } f
 
 /** How far, in px, a card has to be dragged before it moves; less is a press that chooses it. */
 const DRAG_SLOP = 4
+
+/**
+ * How long, in ms, something is out of date before 全部更新 comes. The step a press of the page's button makes is for as
+ * long as its run takes to begin, and the button would come and go with it.
+ */
+const SETTLED_MS = 300
 
 /** Step `id` of `steps` one place earlier (-1) or later (1); null when it is already first or last, or not there. */
 export function moveStep(steps: readonly Step[], id: string, by: -1 | 1): Step[] | null {
@@ -419,8 +425,9 @@ function StateCard({
 }
 
 /**
- * 全部更新: runs every step out of date, up to the first that cannot run, with what that takes and costs; nothing while the
- * picture runs, or for a moment after its run was stopped, so a second press of the stop starts nothing.
+ * 全部更新: runs every step out of date, up to the first that cannot run, with what that takes and costs. While the picture
+ * runs, and for a moment after its run was stopped, so that a second press of the stop starts nothing, it stands where it
+ * stood before, off and as it read, so the cards beside it do not move.
  */
 function UpdateAll({
   store,
@@ -449,26 +456,42 @@ function UpdateAll({
     store,
     (stop > 0 ? stale.slice(0, stop) : stale).flatMap((l) => checks.get(l.step.id) ?? []),
   )
-  if (!mayRun || !stale.length || isBusy(run) || stopped !== null) return null
-  const blocked = stop < 0 ? undefined : blockerWords(checks.get(stale[stop]!.step.id))?.tip
+  const held = isBusy(run) || stopped !== null
+  const due = mayRun && stale.length > 0
+  const [stands, setStands] = useState(due)
+  useEffect(() => {
+    if (held) return
+    const timer = setTimeout(() => setStands(due), SETTLED_MS)
+    return () => clearTimeout(timer)
+  }, [due, held])
+  const now = {
+    time: stop !== 0 && price?.seconds !== undefined && aboutSeconds(price.seconds),
+    price: stop !== 0 && price && priceText(price),
+  }
+  const read = useRef(now)
+  if (!held) read.current = now
+  if (!stands || !(due || held)) return null
+  const said = read.current
+  const blocked = held || stop < 0 ? undefined : blockerWords(checks.get(stale[stop]!.step.id))?.tip
   // A run that stops short of the steps that wait says where, so that what it makes is not taken for all of them.
   const tip = blocked && `「${stepName(kinds, stale[stop]!.step.kind)}」${blocked}`
+  const off = held || stop === 0
   return (
     <button
       className="states-update"
-      aria-disabled={stop === 0 || undefined}
+      aria-disabled={off || undefined}
       data-tip={tip}
       aria-description={tip}
       onClick={() => {
-        if (stop === 0) return
+        if (off) return
         // A change just made on the page, such as the words the press took the focus from, is in first.
         void flush().then((all) => (all ? act.runSteps(id) : undefined))
       }}
     >
       <Again />
       全部更新
-      {stop !== 0 && price?.seconds !== undefined && <small>{aboutSeconds(price.seconds)}</small>}
-      {stop !== 0 && price && <small>{priceText(price)}</small>}
+      {said.time && <small className="spare">{said.time}</small>}
+      {said.price && <small className={said.price === '免费' ? 'spare' : undefined}>{said.price}</small>}
     </button>
   )
 }
