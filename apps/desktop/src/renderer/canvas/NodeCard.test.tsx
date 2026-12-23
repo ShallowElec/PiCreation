@@ -1068,6 +1068,17 @@ it.each<[string, RunState[], { steps: string[][]; run: string[][] }]>([
   expect({ steps: runSteps.mock.calls, run: actions.run.mock.calls }).toEqual(made)
 })
 
+it('重试 of a failed generation on a card not selected names what the picture and the edit steps after it cost', async () => {
+  vi.useFakeTimers()
+  const cost = { amount: 0.04, currency: 'USD' }
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost })
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [cost] }])
+  const page = mount(card(storeWith(picture({ steps: [step('s1')] }), failedAs('generate'))))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect(page.said()).toContain('重试 · US$0.08')
+})
+
 const fal: NamedPlace = {
   backend: 'fal',
   name: 'fal',

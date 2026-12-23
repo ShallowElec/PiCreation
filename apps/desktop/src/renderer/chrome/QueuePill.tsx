@@ -11,7 +11,7 @@ import type { JobStatus } from '@picreation/plugin-api'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as act from '../actions'
 import { api } from '../bridge'
-import { useFailure, useRunStep } from '../canvas/hooks/useCheck'
+import { useAgainCosts, useFailure, useRunStep } from '../canvas/hooks/useCheck'
 import { againWords, awayTip, madeCount, phaseOf, useQueuePlace, WaitAgain, waiting } from '../canvas/RecipeBar'
 import { OrderedBy } from '../canvas/RunStatus'
 import { useHover } from '../hover'
@@ -223,7 +223,7 @@ function RequestRow({ store, request: r, mayRun, show }: { store: Store; request
   // Its run, while its picture is as that was, says why it ended, and can be made anew.
   const run = useStore(store, (s) => (r.node === undefined ? undefined : s.runs.get(r.node)))
   const ended = run?.state === 'failed' && run.request === r.id ? run : undefined
-  const again = useFailure(store, r.node ?? '', ended)
+  const again = useAgainCosts(store, ended, useFailure(store, r.node ?? '', ended))
   const [asked, setAsked] = useState<JobStatus | 'asking' | null>(null)
   const { state, tone, text } = requestText(r, name)
   const ask = async () => {
@@ -284,7 +284,7 @@ function RequestRow({ store, request: r, mayRun, show }: { store: Store; request
               data-tip={ORDERS_AGAIN}
               onClick={() => void (ended.kind === 'steps' ? act.retrySteps(store, ended) : act.runAnew(store, ended.node))}
             >
-              {againWords(ended, again?.costs, '重新生成')}
+              {againWords(ended, again, '重新生成')}
             </button>
           )}
           {r.status === 'completed' && name !== undefined && (
@@ -365,6 +365,7 @@ function QueueRow({
   const stopped = r.state === 'failed' && r.kind === 'steps' ? failure?.step : undefined
   const lost = useStore(store, (s) => (r.state === 'failed' && !onColab(r) ? lostJob(s, r.node, r.kind) : undefined))
   const retry = r.state === 'failed' && !lost && !onColab(r) && !(stopped !== undefined && (failure?.stuck || failure?.checking))
+  const costs = useAgainCosts(store, retry ? r : undefined, failure)
   const again = useStore(store, (s) => ordersAgain(s, r))
   /** The step's editor is on the canvas. */
   const edit = async (step: string) => {
@@ -397,7 +398,7 @@ function QueueRow({
           {lost && <WaitAgain lost={lost} look="link" />}
           {retry && (
             <icon.IconButton
-              label={`${againWords(r, failure?.costs, bad || r.partial ? undefined : '重新生成')}${again ? `：${ORDERS_AGAIN}` : ''}`}
+              label={`${againWords(r, costs, bad || r.partial ? undefined : '重新生成')}${again ? `：${ORDERS_AGAIN}` : ''}`}
               small
               onClick={() => void (r.kind === 'steps' ? act.retrySteps(store, r) : act.run(store, [r.node]))}
             >

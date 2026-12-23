@@ -271,6 +271,30 @@ it.each([
   expect([run.mock.calls, runSteps.mock.calls]).toEqual([[], [ran]])
 })
 
+it.each<[string, string, string, OpenRequest[]]>([
+  ['the queue row of a generation that failed', '重试 · US$0.12', '失败 1', []],
+  [
+    'the row of a request that a generation ended on',
+    '重新生成 · US$0.12',
+    '待确认 1',
+    [{ id: 'r1', title: '生成', node: 'n1', kind: 'generate', at: 1, status: 'unknown' }],
+  ],
+])('%s names what making its 2 pictures again and the edit step after them cost: %s', async (_, name, header, openRequests) => {
+  vi.useFakeTimers()
+  const cost = { amount: 0.04, currency: 'USD' }
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost })
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [cost] }])
+  const page = queued(2, { node: 'n1', state: 'failed', kind: 'generate', message: '显存不足', request: 'r1' }, (store) => {
+    const n1 = store.state.doc.nodes.n1!
+    const steps = [{ id: 's1', on: true, kind: 'test.edit:crop', version: 1, settings: {} }]
+    store.set({ doc: { ...store.state.doc, nodes: { n1: { ...n1, params: { ...n1.params, steps } } } }, openRequests })
+  })
+  await page.click(header)
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect(page.tagged('button').some((b) => String(b['aria-label']).startsWith(name)) || page.said().includes(name)).toBe(true)
+})
+
 it('a failed run’s queue row opens what the engine said in place behind 详情', async () => {
   const page = queued(1, { node: 'n1', state: 'failed', kind: 'generate', message: '显存不足', said: 'CUDA out of memory' })
   await page.click('失败 1')

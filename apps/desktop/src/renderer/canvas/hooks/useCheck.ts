@@ -255,6 +255,16 @@ async function stepsCost(store: Store, id: string, key: string, kinds: ReturnTyp
   }
 }
 
+/**
+ * What running again what failed as `run` costs together, by currency, as the button that does it names (`againWords`):
+ * the edit steps it goes through (`Failure.costs`), or, where making the picture failed, the picture and the steps after.
+ */
+export function useAgainCosts(store: Store, run: RunState | undefined, failure: Failure | undefined): Cost[] | undefined {
+  const making = run?.kind === 'generate'
+  const estimate = useEstimate(store, making ? [run.node] : [])
+  return making ? estimate?.costs : failure?.costs
+}
+
 /** What a failed run of a picture says where it shows: on its card, in its focus view and in the inspector's 状态. */
 export interface Failure {
   /**
@@ -271,7 +281,7 @@ export interface Failure {
   stuck: boolean
   /** That step's check has not come yet, so whether it is `stuck` is not known, and no 重试 is offered until it is. */
   checking: boolean
-  /** What the edit steps that running it again goes through cost together, by currency. */
+  /** What the edit steps that running a failed run of them again goes through cost together, by currency. */
   costs: Cost[]
 }
 

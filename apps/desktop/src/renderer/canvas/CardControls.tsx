@@ -88,7 +88,7 @@ import { BLOCKED, blockedTip, ORDERS_AGAIN, Stat, Unavailable } from '../ui/labe
 import { Meter } from '../ui/meters'
 import { Chip, RunMenu, Text } from './controls'
 import { JoinItems } from './EdgeChip'
-import { useCheck, useEstimate, useFailure, useStepsCost } from './hooks/useCheck'
+import { useAgainCosts, useCheck, useEstimate, useFailure, useStepsCost } from './hooks/useCheck'
 import type { NodeActions } from './ImageNode'
 import {
   engineAt,
@@ -2391,6 +2391,7 @@ export function Failed({
   const failure = useFailure(store, id, run)
   const lost = useStore(store, (s) => (retry ? lostJob(s, id, run.kind) : undefined))
   const again = useStore(store, (s) => ordersAgain(s, run))
+  const costs = useAgainCosts(store, retry && run, failure)
   // Neither opens what is already on screen: while the inspector shows this card's 状态, it would do nothing.
   const shown = useStore(store, (s) => inspected && !s.inspectorFolded && !s.foldedSections.includes('状态'))
   const details = () => {
@@ -2412,7 +2413,7 @@ export function Failed({
       />
       {retry && !lost && !failure?.stuck && !failure?.checking && (
         <button className="chip card2d-retry" data-tip={again ? ORDERS_AGAIN : undefined} onClick={retry}>
-          {againWords(run, failure?.costs)}
+          {againWords(run, costs)}
         </button>
       )}
       {!shown && !run.said && (

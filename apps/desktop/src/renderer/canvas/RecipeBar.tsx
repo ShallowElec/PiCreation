@@ -1103,7 +1103,7 @@ const againLabel = (run: Extract<RunState, { state: 'failed' }>): string => (run
 
 /**
  * What the button says that runs failed run `run` again: the price it stopped on, where it did, else its word, or
- * `word`, with what the edit steps it goes through cost together (`Failure.costs`).
+ * `word`, with what that costs together (`useAgainCosts`).
  */
 export const againWords = (run: Extract<RunState, { state: 'failed' }>, costs: Cost[] = [], word = againLabel(run)): string =>
   run.retry ? offerWords(run.retry) : [word, ...(costs.length ? [costs.map(money).join(' + ')] : [])].join(' · ')
