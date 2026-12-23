@@ -45,7 +45,7 @@ import {
   type Seen,
   type StepDef,
 } from '../editPage'
-import { chooseMaskMode, findsObject, type MaskMode } from '../MaskTool'
+import { chooseMaskMode, objectFound, type MaskMode } from '../MaskTool'
 import { isBusy, runMaking, stepName, type RunningState } from '../stepState'
 import type { Editing, EditingState } from './useEditMode'
 
@@ -287,7 +287,7 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
       if (!e || !page || !c || !holds(store.state, 'edit')) return
       const { doc, hand, own, link, file } = page
       if (hand?.kind === kind && !hand.fix && (!own || atOnce(c))) return
-      if (isStoring(file) && !findsObject()) {
+      if (isStoring(file)) {
         // The next tool takes the mask along, with the stroke just painted; one that cannot be stored keeps its tool.
         void stored(file).then((all) => {
           if (all && turn === asked && latest.current.page?.file === file) take(kind)
@@ -314,7 +314,8 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
       try {
         if (!press.holds()) return
         // However long the stroke takes to be stored, or the object to be found, the step is to run with it.
-        while (isStoring(page.file) && store.state.online) await Promise.race([stored(page.file), press.cut])
+        while ((isStoring(page.file) || objectFound()) && store.state.online)
+          await Promise.race([Promise.all([objectFound(), stored(page.file)]), press.cut])
         if (!press.holds() || !(await act.written(store, [page.node], '运行'))) return
         const { documentId, rev } = store.state
         const p = read()

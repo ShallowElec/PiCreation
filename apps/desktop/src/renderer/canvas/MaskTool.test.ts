@@ -2,9 +2,19 @@ import { createElement } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
-import { endsInEdit, isStoring } from '../unsaved'
 import { cancelGesture } from './gesture'
-import { BRUSH, chooseMaskMode, eraseMask, MaskTint, MaskTool, mergeObject, polygonMask, resizeBrush, sizeBrush } from './MaskTool'
+import {
+  BRUSH,
+  chooseMaskMode,
+  eraseMask,
+  MaskTint,
+  MaskTool,
+  mergeObject,
+  objectFound,
+  polygonMask,
+  resizeBrush,
+  sizeBrush,
+} from './MaskTool'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -80,16 +90,17 @@ it.each<[string, (tool: ReturnType<typeof brush>) => unknown]>([
   ['another way to mark is chosen', ({ page }) => page.settle(() => chooseMaskMode('brush'))],
   ['the mask is turned round', ({ show }) => show(`${'d'.repeat(64)}.png`)],
   ['the tool is left', ({ page }) => page.show(null)],
-])('an object being looked for is no longer waited for once %s', async (_, givesUp) => {
+])('an object being looked for counts as nothing to be saved, and is no longer waited for once %s', async (_, givesUp) => {
   vi.stubGlobal('Image', class {})
   vi.spyOn(api, 'selectObject').mockReturnValue(new Promise(none))
   chooseMaskMode('object')
-  const tool = brush(none, (work) => void endsInEdit({ name: '局部重绘', card: 'p', place: 'p/s/mask', store: () => work }, work))
+  const onStoring = vi.fn()
+  const tool = brush(none, onStoring)
   await tool.pointer('pointerdown', 1, 2)
-  const before = isStoring('p/s/mask')
+  const found = objectFound()
   await givesUp(tool)
-  await tool.page.settle()
-  expect([before, isStoring('p/s/mask')]).toEqual([true, false])
+  await expect(found).resolves.toBeUndefined()
+  expect([found === undefined, objectFound(), onStoring.mock.calls]).toEqual([false, undefined, []])
 })
 
 afterEach(() => {

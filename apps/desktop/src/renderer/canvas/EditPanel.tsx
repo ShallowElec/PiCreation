@@ -24,6 +24,7 @@ import { maskIn, resets, sameResult, type StepDef } from './editPage'
 import { stepIcon } from './EditRail'
 import { useStepReason } from './EditReason'
 import type { EditPage } from './hooks/useEditPage'
+import { useFindsObject } from './MaskTool'
 import { MissingStep } from './MissingNode'
 import { PictureResults } from './PictureResults'
 import { awayTip, Estimate, useStepsPrice, waitLabel, waitTip } from './RecipeBar'
@@ -46,8 +47,9 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   const backend = useStore(store, (s) => s.backend)
   const tool = toolIn(c)
   const field = tool?.key
-  // A stroke just let go is set once it is stored: the button counts it as there, and its press waits for it.
-  const storing = useIsStoring(page.file)
+  // A stroke just let go is set once it is stored, and an object clicked once it is found: the button counts either as
+  // there, and its press waits for it.
+  const [storing, finds] = [useIsStoring(page.file), useFindsObject()]
   const isSaving = useIsSaving(store, page.node)
   const pending = storing || isSaving
   const { links } = frames(page.p)
@@ -85,7 +87,7 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   function offWhy(c: StepDef): string | undefined {
     if (undone) return undefined
     if (!step.on) return blockedTip('off', '启用后才能运行')
-    const required = fieldBlocker(c.data, storing ? { ...settings, [field!]: settings[field!] ?? true } : settings)
+    const required = fieldBlocker(c.data, storing || finds ? { ...settings, [field!]: settings[field!] ?? true } : settings)
     if (required) return required
     const needed = c.data.needs.map((task) => taskBlocker(task, backend)).find((word) => word !== undefined)
     if (needed !== undefined) return needed

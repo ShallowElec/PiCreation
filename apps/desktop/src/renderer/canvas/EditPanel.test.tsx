@@ -4,7 +4,8 @@ import type { NamedPlace } from '@picreation/kernel/shared/places'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import { callOf, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import { act } from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
+import { undo } from '../actions'
 import { api } from '../bridge'
 import { commandsOf, mount } from '../fakeDom'
 import { SaveProblem } from '../film/SaveProblem'
@@ -17,7 +18,7 @@ import { EditTool, type StepKinds } from './EditLayer'
 import { EditPanel } from './EditPanel'
 import { useEditing } from './hooks/useEditMode'
 import { MarkStrip } from './MarkStrip'
-import { invertMask } from './MaskTool'
+import { chooseMaskMode, invertMask } from './MaskTool'
 import { markedPart, tilePart } from './PictureResults'
 import { StateRow } from './StateRow'
 import { keyHandlers } from './useCanvasKeys'
@@ -496,7 +497,8 @@ it('keeps every stroke painted while the project’s answers to the strokes befo
  */
 async function painting(of?: Step) {
   vi.stubGlobal('Image', class {})
-  const opened = await open({ ...(of ? { steps: [of], hand: true } : { steps: [], state: null }), data: MARKED })
+  const models = [{ id: 'm', name: 'M', backend: 'one', tiers: [], capabilities: ['segment'] }]
+  const opened = await open({ ...(of ? { steps: [of], hand: true } : { steps: [], state: null }), data: MARKED, models })
   const { page, store, at } = opened
   const files: PromiseWithResolvers<string>[] = []
   vi.spyOn(api, 'storePicture').mockImplementation((_, over) => {
@@ -553,6 +555,89 @@ it('waits for a mask whose upload is never answered only until the next stroke, 
   await page.settle(() => files[1]!.resolve(asset('e')))
   await page.settle()
   expect([kernel.step().settings['mask'], kernel.run.mock.calls.length]).toEqual([asset('e'), 1])
+})
+
+/** The tool marking a part, whose mask is `c`, with an object clicked that the engine has not found yet: `found` finds it. */
+async function finding() {
+  const opened = await painting(paint({ mask: asset('c') }))
+  const { page, tool } = opened
+  const looking = Promise.withResolvers<string>()
+  vi.spyOn(api, 'selectObject').mockReturnValue(looking.promise)
+  vi.stubGlobal(
+    'Image',
+    class {
+      decode = () => Promise.resolve()
+    },
+  )
+  vi.stubGlobal('ImageData', class {})
+  onTestFinished(() => chooseMaskMode('brush'))
+  await page.click('选择对象')
+  await tool.fire('pointerdown', 'mask-tool', { button: 0, buttons: 1, pointerId: 1 })
+  await page.settle()
+  return { ...opened, found: () => page.settle(() => looking.resolve(asset('b'))) }
+}
+
+it.each<[string, string | null, (opened: Awaited<ReturnType<typeof finding>>) => Promise<unknown>]>([
+  [
+    '反选',
+    'f',
+    async ({ page, found }) => {
+      const turned = Promise.withResolvers<string>()
+      vi.mocked(invertMask).mockReset().mockReturnValue(turned.promise)
+      await page.click('反选')
+      await found()
+      await page.settle(() => turned.resolve(asset('f')))
+    },
+  ],
+  ['清除', null, ({ page }) => page.click('清除')],
+  [
+    'an undo',
+    'd',
+    ({ page, store, kernel }) => {
+      vi.spyOn(api, 'undo').mockImplementation(() => {
+        kernel.change(paint({ mask: asset('d') }))
+        return Promise.resolve({ ok: true, rev: 1, result: { label: '涂抹', kept: 0, changed: {} } as never })
+      })
+      return page.settle(() => undo(store))
+    },
+  ],
+])('ends the search for an object with %s, whose mask stands, and asks nothing', async (_, mask, press) => {
+  const opened = await finding()
+  const { page, store, kernel, redraw, files, found } = opened
+  const during = [page.text().includes('正在分析图片…'), left()]
+  await press(opened)
+  redraw()
+  await found()
+  const notice = mount(<SaveProblem store={store} />)
+  expect({ during, after: page.text().includes('正在分析图片…') }).toEqual({ during: [true, []], after: false })
+  expect([kernel.step().settings['mask'], files.length, notice.said(), left()]).toEqual([mask && asset(mask), 0, [], []])
+})
+
+it('turns the mask round with a stroke painted after an object was given up that is still being looked for', async () => {
+  vi.mocked(invertMask).mockReset().mockResolvedValue(asset('f'))
+  const { page, kernel, redraw, files, stroke } = await finding()
+  await page.click('画笔')
+  redraw()
+  await stroke()
+  await page.click('反选')
+  await page.settle(() => files[0]!.resolve(asset('d')))
+  redraw()
+  expect([vi.mocked(invertMask).mock.calls.map(([mask]) => mask), kernel.step().settings['mask'], left()]).toEqual([
+    [asset('d')],
+    asset('f'),
+    [],
+  ])
+})
+
+it('runs a step pressed while its object is being looked for once that is found and stored, with it', async () => {
+  const { page, kernel, files, found } = await finding()
+  await page.click('重绘')
+  expect(kernel.run).not.toHaveBeenCalled()
+  await found()
+  await vi.waitFor(() => expect(files).toHaveLength(1))
+  await page.settle(() => files[0]!.resolve(asset('d')))
+  await page.settle()
+  expect([kernel.step().settings['mask'], kernel.run.mock.calls.length]).toEqual([asset('d'), 1])
 })
 
 it('stores a stroke again that could not be stored before its tool was left', async () => {

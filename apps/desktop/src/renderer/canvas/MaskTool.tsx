@@ -34,12 +34,14 @@ interface MaskState {
   sizing: boolean
   erase: boolean
   status: { text: string; bad: boolean; detail?: string } | null
+  /** What the last click asked the engine for: `over` gives it up. Nothing of it is on the mask yet, so nothing is unsaved. */
+  search: { over: AbortController; done: Promise<void> } | null
 }
 
 /** The brush's sizes, as shares of the picture's width, and the step `[` and `]` change it by, as its slider does. */
 export const BRUSH = { min: 0.01, max: 0.25, step: 0.01 }
 
-let state: MaskState = { mode: 'brush', size: 0.06, sizing: false, erase: false, status: null }
+let state: MaskState = { mode: 'brush', size: 0.06, sizing: false, erase: false, status: null, search: null }
 const listeners = new Set<() => void>()
 function update(patch: Partial<MaskState>): void {
   state = { ...state, ...patch }
@@ -83,10 +85,18 @@ export function resizeBrush(by: -1 | 1): void {
   sizeBrush(Math.round((state.size + by * BRUSH.step) / BRUSH.step) * BRUSH.step)
 }
 
-/** The objects being looked for. */
-let looking = 0
-/** Whether an object is being looked for, which the next act on the mask drops: only a mask being stored is waited for. */
-export const findsObject = (): boolean => looking > 0
+/** Settles once the object being looked for is drawn on the mask or given up; undefined while none is. */
+export const objectFound = (): Promise<void> | undefined => state.search?.done
+export const useFindsObject = (): boolean => useSyncExternalStore(subscribe, () => state.search !== null)
+
+/**
+ * Gives up the object being looked for, whose answer nothing waits for any longer, and takes what it was doing off the
+ * strip, which would otherwise keep saying so, or show its failure under the next mask step.
+ */
+export function dropSearch(): void {
+  state.search?.over.abort()
+  if (state.search || state.status) update({ search: null, status: null })
+}
 
 /** Whether a press takes away: as the strip is set, turned the other way while Alt is held. */
 const subtracting = (alt: boolean): boolean => state.erase !== alt
@@ -156,15 +166,10 @@ interface Selecting {
   before: ImageData
 }
 
-/**
- * Ends the object being selected: later clicks start another, an answer still on its way is dropped (`asked`) and nothing
- * waits for it any longer, and what it was doing leaves the panel's footer, which would otherwise keep saying so, or
- * show its failure under the next mask step.
- */
-function endObject(object: RefObject<Selecting | null>, asked: RefObject<AbortController | null>): void {
+/** Ends the object being selected: later clicks start another. */
+function endObject(object: RefObject<Selecting | null>): void {
   object.current = null
-  asked.current?.abort()
-  if (state.status) update({ status: null })
+  dropSearch()
 }
 
 /** Stores mask `pixels` in the project as a PNG, until `over`; its asset id. A failure is said in a toast, and passed on. */
@@ -233,12 +238,10 @@ export function MaskTool({
   const stored = useRef<string | null>(null)
   const drawn = useRef('')
   const [isStoring, isUnstored] = [useIsStoring(file), useUnstored(file) !== undefined]
-  /** Takes back the upload under way, null while there is none: one ending after a later one would put back an older mask, or may never end. */
+  /** Takes back the upload of the mask stored last: one ending after a later one would put back an older mask, or may never end. */
   const storing = useRef<AbortController | null>(null)
   /** The object being selected; each answer replaces its part of the mask, starting again from `before`. */
   const object = useRef<Selecting | null>(null)
-  /** Takes back the last click's question to the engine: only the last one's answer counts. */
-  const asked = useRef<AbortController | null>(null)
   /**
    * The `onMask` of the latest render: it puts the mask into the step as the step is then, and a store may end after
    * another setting of the step changed, which an older one would put back.
@@ -253,15 +256,13 @@ export function MaskTool({
   // A mask from elsewhere (an undo, 清除 or 反选) is drawn afresh, and ends the object being selected.
   useLayoutEffect(() => {
     const size = `${width}×${height}`
-    // What is drawn here and not in the project yet stands: once it is stored, the person says whose mask is to. An
-    // object still being looked for is not drawn.
-    const isDrawn = isUnstored || (isStoring && (!findsObject() || storing.current !== null))
-    if (size === drawn.current && (isDrawn || mask === stored.current)) return
+    // What is drawn here and not in the project yet stands: once it is stored, the person says whose mask is to.
+    if (size === drawn.current && (isStoring || isUnstored || mask === stored.current)) return
     // 清除 was pressed meanwhile: what is still being stored would bring the mask back.
     storing.current?.abort()
     stored.current = mask
     drawn.current = size
-    endObject(object, asked)
+    endObject(object)
     setPicked(null)
     const ctx = canvas.current?.getContext('2d', { willReadFrequently: true })
     if (!ctx) return
@@ -277,18 +278,18 @@ export function MaskTool({
     }
   }, [mask, width, height, isStoring, isUnstored])
   useEffect(() => {
-    endObject(object, asked)
+    endObject(object)
     setPicked(null)
   }, [mode])
   // A step left with an answer on its way: the answer must not reach the footer of the step shown next.
-  useEffect(() => () => endObject(object, asked), [])
+  useEffect(() => () => endObject(object), [])
 
   /** Stores what `el`, the canvas of the tool, holds as the step's mask, though the tool is gone by then. */
   const save = async (el: HTMLCanvasElement | null) => {
     if (!el) return
     storing.current?.abort()
-    const now = (storing.current = new AbortController())
-    const { signal } = now
+    storing.current = new AbortController()
+    const { signal } = storing.current
     const seen = stored.current
     try {
       const asset = await store(el.getContext('2d')!.getImageData(0, 0, el.width, el.height), signal)
@@ -298,9 +299,13 @@ export function MaskTool({
     } catch (error) {
       // A later store has all this one had, or a mask from elsewhere took its place.
       if (!signal.aborted) throw error
-    } finally {
-      if (storing.current === now) storing.current = null
     }
+  }
+  /** Has what the canvas shows by now stored. */
+  const keep = () => {
+    const el = canvas.current
+    const again = () => save(el)
+    onStoring(again(), again)
   }
   const at = (e: React.PointerEvent): Point => {
     const box = e.currentTarget.getBoundingClientRect()
@@ -338,7 +343,7 @@ export function MaskTool({
     return true
   }
   /** A click of the object mode: one more point of the object being selected, or the first of a new one. */
-  const pick = async (e: React.PointerEvent) => {
+  const pick = (e: React.PointerEvent) => {
     const ctx = context()
     if (!ctx) return
     const p = at(e)
@@ -350,29 +355,29 @@ export function MaskTool({
     now.points = [...now.points, point]
     object.current = now
     setPicked({ points: now.points, erase: now.erase })
-    asked.current?.abort()
-    const { signal } = (asked.current = new AbortController())
-    const over = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason as Error)))
-    const find = async () => pixelsOf(await api.selectObject(source, now.points), width, height)
-    update({ status: { text: '正在分析图片…', bad: false } })
-    looking++
-    try {
-      const found = await Promise.race([find(), over])
-      if (signal.aborted) return
-      ctx.putImageData(new ImageData(mergeObject(now.before.data, found, now.erase), width, height), 0, 0)
-      update({ status: null })
-    } catch (error) {
-      if (signal.aborted) return
-      // The object stays as its last answer drew it; a click that found nothing is not one of its points.
-      now.points = now.points.filter((q) => q !== point)
-      setPicked({ points: now.points, erase: now.erase })
-      const { message: text, ...said } = act.wordsOf(error)
-      update({ status: { text, bad: true, ...said } })
-      return
-    } finally {
-      looking--
+    // Each click asks again with all of them, so only the last one's answer counts.
+    dropSearch()
+    const over = new AbortController()
+    const { signal } = over
+    const given = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason as Error)))
+    const look = async () => pixelsOf(await api.selectObject(source, now.points), width, height)
+    const draw = async () => {
+      try {
+        const found = await Promise.race([look(), given])
+        if (signal.aborted) return
+        ctx.putImageData(new ImageData(mergeObject(now.before.data, found, now.erase), width, height), 0, 0)
+      } catch (error) {
+        if (signal.aborted) return
+        // The object stays as its last answer drew it; a click that found nothing is not one of its points.
+        now.points = now.points.filter((q) => q !== point)
+        setPicked({ points: now.points, erase: now.erase })
+        const { message: text, ...said } = act.wordsOf(error)
+        return update({ search: null, status: { text, bad: true, ...said } })
+      }
+      update({ search: null, status: null })
+      keep()
     }
-    await save(canvas.current)
+    update({ search: { over, done: draw() }, status: { text: '正在分析图片…', bad: false } })
   }
 
   /**
@@ -383,15 +388,13 @@ export function MaskTool({
     stroke.current?.()
     stroke.current = null
     unpainted.current = null
-    const el = canvas.current
-    const again = () => save(el)
     // A press that began elsewhere painted nothing here, so there is nothing to store.
     if (mode === 'brush' && last.current) {
       last.current = null
-      onStoring(again(), again)
+      keep()
     } else if (lasso) {
       setLasso(null)
-      if (whole && fill(lasso)) onStoring(again(), again)
+      if (whole && fill(lasso)) keep()
     }
   }
 
@@ -417,12 +420,8 @@ export function MaskTool({
       onPointerDown={(e) => {
         if (e.button !== 0) return
         e.stopPropagation()
-        if (mode === 'object') {
-          const el = canvas.current
-          onStoring(pick(e), () => save(el))
-          return
-        }
-        endObject(object, asked)
+        if (mode === 'object') return pick(e)
+        endObject(object)
         setPicked(null)
         const [el, id] = [e.currentTarget, e.pointerId]
         el.setPointerCapture(id)

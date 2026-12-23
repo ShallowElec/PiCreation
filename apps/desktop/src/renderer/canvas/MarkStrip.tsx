@@ -14,7 +14,7 @@ import { stored, useUnstored } from '../unsaved'
 import { taskBlocker, toolIn } from './EditLayer'
 import { maskIn } from './editPage'
 import type { EditPage } from './hooks/useEditPage'
-import { BRUSH, eraseMask, findsObject, invertMask, sizeBrush, useMaskTool, type MaskMode } from './MaskTool'
+import { BRUSH, dropSearch, eraseMask, invertMask, sizeBrush, useMaskTool, type MaskMode } from './MaskTool'
 
 const WAYS: { mode: MaskMode; name: string; command: 'maskBrush' | 'maskLasso' | 'maskObject'; icon: ReactNode }[] = [
   { mode: 'brush', name: '画笔', command: 'maskBrush', icon: <Pencil /> },
@@ -34,7 +34,9 @@ export function MarkStrip({ store, page }: { store: Store; page: EditPage }) {
   const mask = maskIn(c, link.step.settings)
   const picture = link.in
   const inverted = async () => {
-    if (!picture || (!findsObject() && !(await stored(file)))) return
+    // An object found while the mask is turned round would be put on the one before.
+    dropSearch()
+    if (!picture || !(await stored(file))) return
     // As the step is by now: a stroke that was still being stored is in it.
     const now = readImage(store.state.doc.nodes[page.node])?.steps.find((s) => s.id === link.step.id) ?? link.step
     const mask = maskIn(c, now.settings)
