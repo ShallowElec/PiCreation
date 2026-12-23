@@ -185,6 +185,26 @@ describe('PluginHost', () => {
     await expect(crash()).rejects.toThrow('「引擎甲」多次意外退出，已停止运行，请在「引擎与平台」中检查')
   })
 
+  it('does not ask to try again what a platform may already charge for, when a crash ends it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const source = `export function activate(context) {
+  context.backends.register({ id: 'b', catalog: () => ({ ready: true, models: [] }), onCatalog: () => {}, generate: () => process.exit(3) })
+}`
+    const host = await start(source, events(), { backends: [{ id: 'b', name: 'fal' }] })
+    const told: string[] = []
+    for (const restartIn of [1_000, 2_000, 0]) {
+      await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
+      await host.invoke('backend:b', 'generate', [{}, {}], { cloud: true }).catch((error: Error) => told.push(error.message))
+      vi.advanceTimersByTime(restartIn)
+    }
+    const maybe = '这次生成可能已经提交，请先查看结果或平台账单'
+    expect(told).toEqual([
+      `「fal」意外退出，正在重新启动。${maybe}`,
+      `「fal」意外退出，正在重新启动。${maybe}`,
+      `「fal」多次意外退出，已停止运行。${maybe}`,
+    ])
+  })
+
   it('tells a call to a plugin still activating that it is starting, not that it lacks what was called', async () => {
     const host = await start('export const activate = () => new Promise(() => {})', events())
     await expect(host.invoke('editStep:cut', 'plan', [])).rejects.toThrow('正在启动「Test」')

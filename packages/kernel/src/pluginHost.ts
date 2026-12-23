@@ -26,6 +26,8 @@ const STOP_GRACE_MS = 10_000
 export const SETTLE_MS = 30_000
 /** How long a call may go unanswered when its caller does not say, so a plugin that hangs cannot stall what waits on it. */
 export const INVOKE_TIMEOUT_MS = 60_000
+/** Told of a call a platform charges for, which nobody answers any more: trying it again could be paid for twice. */
+const MAYBE_SENT = '这次生成可能已经提交，请先查看结果或平台账单'
 /**
  * The process's entry beside this module: the built `plugin-host/index.js` in the bundle, the TypeScript source when
  * the kernel runs from source in tests, which Node runs by stripping its types.
@@ -148,6 +150,8 @@ interface Pending {
   over: AbortSignal
   /** The backend called, by the name people know it by; none for another target. */
   engine?: string
+  /** It may have sent a request a platform charges for. */
+  cloud?: boolean
 }
 
 /**
@@ -314,6 +318,7 @@ export class PluginHost {
         ...(account === undefined ? {} : { account }),
         over: over.signal,
         ...(engine === undefined ? {} : { engine }),
+        ...(cloud ? { cloud } : {}),
       })
       this.#send({ type: 'invoke', call, target, method, args })
     })
@@ -453,8 +458,8 @@ export class PluginHost {
    * plugin's backends away: for good, or until it has started again if it `restarts`, or leaves them not ready with the
    * reason a `catalog` of nothing gives.
    */
-  #drop(why: (name: string, engine: boolean) => string, then: 'restarts' | BackendCatalog | null = null): void {
-    for (const pending of this.#pending.values()) pending.reject(new Error(why(pending.engine ?? this.#name, pending.engine !== undefined)))
+  #drop(why: (name: string, call: Pick<Pending, 'engine' | 'cloud'>) => string, then: 'restarts' | BackendCatalog | null = null): void {
+    for (const pending of this.#pending.values()) pending.reject(new Error(why(pending.engine ?? this.#name, pending)))
     this.#pending.clear()
     for (const { id } of this.#plugin.backends) {
       if (then === 'restarts') this.#events.restarting(id)
@@ -471,7 +476,8 @@ export class PluginHost {
     if (this.#crashes.length >= STRIKE_CRASHES) {
       // In the words of its row on the plugins page, rather than as gone, which reads as still starting.
       this.#drop(
-        (name, engine) => `「${name}」多次意外退出，已停止运行，请在「${engine ? '引擎与平台' : '插件'}」中检查`,
+        (name, { engine, cloud }) =>
+          `「${name}」多次意外退出，已停止运行${cloud ? `。${MAYBE_SENT}` : `，请在「${engine ? '引擎与平台' : '插件'}」中检查`}`,
         nothing(STRUCK_REASON),
       )
       this.#events.log('kernel', 'error', `plugin ${id} exited with code ${code}; ${STRIKE_CRASHES} crashes in 10 min, so it stays off`)
@@ -479,7 +485,10 @@ export class PluginHost {
       return
     }
     // What a run says stays with its picture, so it has to hold once the plugin is back.
-    this.#drop((name) => `「${name}」意外退出，会自动重新启动，可以再试一次`, 'restarts')
+    this.#drop(
+      (name, { cloud }) => `「${name}」意外退出，${cloud ? `正在重新启动。${MAYBE_SENT}` : '会自动重新启动，可以再试一次'}`,
+      'restarts',
+    )
     const restartIn = Math.min(BACKOFF_MS * 2 ** (this.#crashes.length - 1), MAX_BACKOFF_MS)
     this.#events.log('kernel', 'warn', `plugin ${id} exited with code ${code}; restarting in ${restartIn / 1000} s`)
     this.#setStatus({ state: 'crashed', restartIn })
