@@ -317,7 +317,7 @@ describe('Components', () => {
         throw new Error('stopped here')
       },
     })
-    await expect(new Components(root, net, () => {}, appOnly, machine([], {})).install('uv')).rejects.toThrow('stopped here')
+    await expect(new Components(root, net, () => {}, appOnly, machine([], {})).install('uv')).rejects.toThrow('「uv」没有装好')
     expect(asked).toEqual([{ urls: [UV_URL], target: join(root, 'uv', '.downloads', UV_ASSET), size: 100, sha256: SHA }])
   })
 
@@ -340,7 +340,7 @@ describe('Components', () => {
     await midway
     expect(components.list()[0]?.progress).toEqual({ fraction: 0.25, bytesPerSecond: 50, etaSeconds: 1.5 })
     finish()
-    await expect(installing).rejects.toThrow('stopped here')
+    await expect(installing).rejects.toThrow('「uv」没有装好')
   })
 
   it('lets a removal call off an install under way, neither of them failing', async () => {
