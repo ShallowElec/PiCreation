@@ -179,6 +179,14 @@ const NO_CONNECTION = new Set([
 ])
 
 /**
+ * The sources the next attempt at `item` is to leave out, by id. A failed file is tried from another than the one that
+ * delivered most of its last attempt: bytes that failed their SHA-256 would come from there again, and a source that
+ * failed otherwise is the likeliest to fail again.
+ */
+const toAvoid = (item: Item): string[] | undefined =>
+  item.state === 'failed' && item.source ? [...new Set([...(item.avoid ?? []), item.source.id])] : item.avoid
+
+/**
  * Why a download failed, as a sentence the user reads. The downloader gives its own reasons in words already; an HTTP
  * status and the system's error codes are put into words here, and any other failure keeps its text after 下载失败.
  */
@@ -415,7 +423,18 @@ export class Downloads {
     }
     if (same) this.#items = this.#items.filter((i) => i !== same)
     const order = Math.max(0, ...this.#items.map((i) => i.order)) + 1
-    this.#items.push({ ...wanted, id, owner, state: 'queued', priority: wanted.priority ?? 0, bytes: 0, order })
+    // Asked for anew, as an engine's 重试 does, it is the same file: where it went wrong it would again.
+    const avoid = same && toAvoid(same)
+    this.#items.push({
+      ...wanted,
+      id,
+      owner,
+      state: 'queued',
+      priority: wanted.priority ?? 0,
+      bytes: 0,
+      order,
+      ...(avoid ? { avoid } : {}),
+    })
     this.#changed(true)
     this.#pump()
     return id
@@ -535,13 +554,10 @@ export class Downloads {
     for (const item of members) delete item.cancelAt
   }
 
-  /**
-   * A failed file is tried from another source than the one that delivered most of its last attempt: bytes that failed
-   * their SHA-256 would come from there again, and a source that failed otherwise is the likeliest to fail again.
-   */
   #requeue(item: Item): void {
     if (item.state !== 'paused' && item.state !== 'failed') return
-    if (item.state === 'failed' && item.source) item.avoid = [...new Set([...(item.avoid ?? []), item.source.id])]
+    const avoid = toAvoid(item)
+    if (avoid) item.avoid = avoid
     delete item.problem
     item.state = 'queued'
   }

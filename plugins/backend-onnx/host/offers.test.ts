@@ -70,13 +70,13 @@ it('says how far the download of all its files is, and calls it off as one', () 
   expect(cancel.mock.calls).toEqual([['d2']])
 })
 
-it('says why a download failed, and offers it again', () => {
+it('says why a download failed, and asks again for the same files, by which the queue knows what went wrong with each', () => {
   const { offers, item, queue, asked } = library()
   offers.download(sam!.id)
   for (const [i, d] of queue.entries()) queue[i] = { ...d, state: 'failed', problem: '磁盘空间不足' }
   expect(item()).toMatchObject({ state: 'failed', problem: '磁盘空间不足' })
   offers.download(sam!.id)
-  expect(asked).toHaveLength(8)
+  expect(asked.slice(4)).toEqual(asked.slice(0, 4))
 })
 
 it('lists a model as installed once the model library knows its folder, wherever that is', () => {

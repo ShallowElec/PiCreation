@@ -759,15 +759,17 @@ describe('Downloads as pages see them', () => {
     ])
   })
 
-  it('tries a download whose bytes failed their checksum again from another source', async () => {
+  it.each<[string, (queue: Downloads, id: string) => string]>([
+    ['resumed', (queue, id) => (queue.resume(id), id)],
+    ['asked for anew', (queue) => queue.add('test', request('model.safetensors', { sha256 }))],
+  ])('tries a download whose bytes failed their checksum again from another source when it is %s', async (_, again) => {
     corrupt = true
     const { queue } = await open(viaMirror)
     const id = queue.add('test', request('model.safetensors', { sha256 }))
     await expect(queue.finished(id)).rejects.toThrow('校验失败')
     expect(queue.groups(dir)[0]).toMatchObject({ state: 'failed', source: '镜像', problem: expect.stringContaining('校验失败') })
     seen = []
-    queue.resume(id)
-    await queue.finished(id)
+    await queue.finished(again(queue, id))
     expect(await readFile(join(dir, 'model.safetensors'))).toEqual(content)
     expect(seen.every((s) => !s.url.startsWith('/mirror/'))).toBe(true)
   })
