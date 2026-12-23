@@ -1,6 +1,5 @@
 import { createElement } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { runSteps } from '../actions'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { cancelGesture } from './gesture'
@@ -9,11 +8,10 @@ import { BRUSH, eraseMask, MaskTint, MaskTool, mergeObject, polygonMask, resizeB
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
-vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
 
 const path = (...xy: number[]) => Array.from({ length: xy.length / 2 }, (_, i) => ({ x: xy[2 * i]!, y: xy[2 * i + 1]! }))
 

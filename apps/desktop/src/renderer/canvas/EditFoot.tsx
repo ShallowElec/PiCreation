@@ -4,7 +4,6 @@
  */
 import { useEffect, useRef, type ReactNode } from 'react'
 import * as act from '../actions'
-import { api } from '../bridge'
 import { mayContinue } from '../chrome/queue'
 import { SidePanel } from '../chrome/SidePanel'
 import { Film, Picture, Spark, Stop } from '../icons'
